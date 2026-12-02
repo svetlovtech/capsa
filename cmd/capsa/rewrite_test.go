@@ -52,7 +52,7 @@ func TestEncryptDecryptCommands(t *testing.T) {
 	code, out = runArgs(t, "encrypt", "--dry-run")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, 0, mustJSON(t, out)["values_to_change"], "re-running finds nothing left")
-	code, out = runArgs(t, "encrypt")
+	code, _ = runArgs(t, "encrypt")
 	assert.Equal(t, exitFail, code, "even with nothing to change, the flag is required")
 
 	// Sealed content without a key stops both commands before a count.

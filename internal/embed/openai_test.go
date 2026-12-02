@@ -148,7 +148,7 @@ func TestOpenAIRejectsBadAnswers(t *testing.T) {
 
 	// Missing vectors with a 200 (a flaky provider): retried, then an error.
 	var empty atomic.Int32
-	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if empty.Add(1) == 1 {
 			_, _ = w.Write([]byte(`{"data":[]}`))
 			return
