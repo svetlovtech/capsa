@@ -1,41 +1,61 @@
-# AGENTS.md
+# AGENTS.md — working on capsa
 
-Instructions for AI coding agents working in this repository. The human-facing versions are [CONTRIBUTING.md](CONTRIBUTING.md) (setup, conventions) and [docs/design.md](docs/design.md) (why things are the way they are); this file is the short list an agent needs before it edits anything. To *install and configure* capsa for a user (not to work on the code), use the setup skill [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md) — it has the full path: preflight, Docker Compose / binary / fully native installs (PostgreSQL with pgvector on the host, the superuser creating the extension because pgvector is not "trusted", Ollama as a native app, systemd/launchd units), tokens, MCP clients, import, troubleshooting.
+You are a coding agent in the capsa repository. Read this file top to bottom
+before the first edit; it is the short list. The long explanations are in
+[README.md](README.md) (the product and every setting), [docs/design.md](docs/design.md)
+(why it is built this way, what was measured and rejected) and [SECURITY.md](SECURITY.md)
+(the threat model). Human-facing contribution rules: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Go development
+## 0. Before you start
 
-Before any Go coding, review, debugging, troubleshooting, or setup task, load the `samber/cc-skills-golang@golang-how-to` skill first — it routes to whichever other Go skills the task needs.
+- **Any Go work** (coding, review, debug, setup): load the `samber/cc-skills-golang@golang-how-to`
+  skill first; it routes to the other Go skills the task needs.
+- **Installing capsa for a user** (not changing code): use the setup skill
+  [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md). Do not improvise an
+  install; the skill has the three supported paths and the troubleshooting table.
+- Two facts about the model that code and docs must agree on:
+  - `memory_remember` is an **append-only episode log**. `memory_search` does not
+    search it and nothing consolidates it yet. `memory_put` is the tool for
+    knowledge that must be found later, and its description says so.
+  - Retrieval is **vector search + re-scoring, with a full-text fallback**. The
+    cross-encoder reranker (`internal/rerank`) is an opt-in second stage behind
+    `CAPSA_RERANK_BASE_URL`. **No LLM call is in the retrieval path.**
 
-## What this is
+## 1. What capsa is (30 seconds)
 
-capsa is an encrypted memory and knowledge base for AI agents: OKF v0.3 markdown bundles in PostgreSQL + pgvector, semantic search over MCP (`/mcp`), an admin REST API (`/api/admin/*`), bearer tokens with scopes, an audit log and a query log. Module `github.com/svetlovtech/capsa`, Go 1.27, stdlib `net/http`, pgx v5, cobra, mark3labs/mcp-go. Nothing is hosted but the database; the binary carries its schema.
+An encrypted memory and knowledge base for AI agents. OKF v0.3 markdown bundles
+(typed concepts with YAML frontmatter and links) live in PostgreSQL + pgvector;
+agents reach them over MCP (Streamable HTTP at `/mcp`) with bearer tokens that
+carry scopes (`read`, `write`, `admin`) and an optional bundle restriction.
+Content is sealed with AES-256-GCM per value; the binary carries its schema and
+migrates at start. Nothing is hosted but the database.
 
-Two facts about the model that docs and code must agree on:
+Request flow: agent → `internal/bearer` (token → scope) → `internal/mcp` or
+`internal/api` (handlers, no logic) → `internal/service` (domain logic, no SQL)
+→ `internal/store` (the only place that opens sealed values; all SQL) → PostgreSQL.
 
-- `memory_remember` is an **append-only episode log**. `memory_search` does not search it and nothing consolidates it into concepts yet. `memory_put` is the tool for knowledge that must be found later; the tool description says so.
-- Retrieval is vector search (exact cosine scan) + re-scoring, with a full-text fallback. An optional cross-encoder **reranker** (`internal/rerank`, `CAPSA_RERANK_BASE_URL`) re-orders the top candidates when configured; it is off by default. No LLM is in the retrieval path.
+## 2. Commands
 
-## Commands
-
-Run from the repo root. The database tests need a PostgreSQL with pgvector 0.7.0+; without `DB_PORT` they skip silently, so always set it or you will mistake a skip for a pass.
+Run from the repo root. Database tests need a PostgreSQL with pgvector 0.7+;
+**without `DB_PORT` they skip silently — a skip is not a pass.**
 
 ```bash
-# database for the tests (once)
+# test database (once)
 docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg16
 
-go build ./...
-go vet ./...
-DB_PORT=5432 DB_USER=postgres DB_PASSWORD=postgres go test -race ./...
-golangci-lint run ./...      # the CI gate (.golangci.yml, new-from-rev: origin/main — needs a full clone)
-golangci-lint fmt ./...      # gofmt + goimports
-
-# one package, one test
-DB_PORT=5432 DB_USER=postgres DB_PASSWORD=postgres go test -race ./internal/store/ -run TestContentCoverageCanary -v
+export DB="DB_PORT=5432 DB_USER=postgres DB_PASSWORD=postgres"
+go build ./... && go vet ./...
+env $DB go test -race ./...                 # the whole suite (CI runs it with -shuffle=on -count=1)
+env $DB go test -race ./internal/store/ -run TestContentCoverageCanary -v   # one test
+golangci-lint run ./...                      # the CI gate (.golangci.yml; run from the repo root)
+golangci-lint fmt ./...                      # gofmt + goimports
+make smoke                                   # end-to-end: build, doctor, serve, import, MCP search, encrypt/decrypt
 ```
 
-Other test variables: `DB_HOST` (127.0.0.1), `DB_NAME` (postgres), `DB_SSLMODE` (disable). Each database test gets its own scratch database and drops it.
+`scripts/smoke.sh` takes `CAPSA_BIN` (the binary) and optionally `SMOKE_DB_URL`
+(a PostgreSQL to create a scratch database on; otherwise it starts a container).
 
-Try the binary locally without Docker:
+Try the server by hand:
 
 ```bash
 go run ./cmd/capsa keygen
@@ -44,78 +64,150 @@ CAPSA_DATABASE_URL=... CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1 CAPSA
 go run ./cmd/capsa import --dir testdata/smoke --slug smoke     # the tiny OKF bundle of the smoke test
 ```
 
-## Package map — what belongs where
+Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 
-```
-cmd/capsa/          the CLI: main.go (exit codes), root.go (config load, lazy service),
-                    serve.go (serve, ready), doctor.go, token.go (token create|revoke), bundle.go
-                    (import, export, index, stats), rewrite.go (encrypt, decrypt), keygen.go.
-internal/api/       admin HTTP handlers under /api/admin. Routes only; logic in service.
-internal/bearer/    the one auth gate (Authorization: Bearer → token → scope). Both the MCP
-                    endpoint and the admin API go through Wrap; do not authenticate elsewhere.
-internal/database/  pool, embedded migrations (advisory lock, ledger schema_migrations), doctor.
-internal/embed/     Provider interface (Embed, Dim, Name), the OpenAI-compatible client, the
-                    deterministic fake for tests.
-internal/httpx/     JSON/error writers ({"detail": ...}) and query parsers.
-internal/mcp/       the Streamable HTTP MCP server and the tool schemas (schemas.go).
-internal/rerank/    the optional cross-encoder stage: generic / voyage / cohere request shapes,
-                    APIForHost inference. Off unless CAPSA_RERANK_BASE_URL is set.
-internal/service/   domain logic: import/export, put/deprecate, search with its full-text
-                    fallback and re-scoring, tokens, indexing, logs.
-internal/store/     the pgx repository. The ONLY package that opens sealed values (crypt.go,
-                    crypt_check.go, crypt_rewrite.go); search.go holds the shared filter;
-                    tokens.go, log.go.
-internal/testdb/    scratch databases for tests.
-config.go           (package capsa) every CAPSA_* setting, LoadConfig, Validate, the content
-                    key (file wins over the variable), the provider and repo constructors.
-server.go           (package capsa) the routes (/healthz, /readyz, /mcp, /api/admin), the
-                    startup content check, the indexing worker.
-okf/                PUBLIC package: the OKF v0.3 consumer — bundle scan, concept parsing,
-                    links, trust tier, staleness, the heading chunker. Importable by other
-                    projects; nothing under okf/ may import internal/.
-migrations/         embedded SQL (migrations.go, //go:embed *.sql).
-skills/capsa-setup/ the setup skill for AI agents (SKILL.md) — user-facing, keep it in step
-                    with the CLI and the settings.
-testdata/smoke/     a tiny OKF bundle (three fictional concepts) for the end-to-end test.
-docs/               design.md, eval/ (benchmark reports).
-```
+## 3. Where things live
 
-Rules of the map:
+| Path | What | Rules |
+|---|---|---|
+| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `token.go`, `bundle.go` (`import`, `export`, `index`, `stats`), `rewrite.go` (`encrypt`, `decrypt`), `keygen.go`. | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. Output is indented JSON on stdout (`printJSON`); diagnostics go to stderr. Commands never touch the database: `c.service()`. |
+| `internal/api/` | Admin REST handlers under `/api/admin`. | Routes only; logic in `service`. |
+| `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)`. | MCP and admin API both go through it. Never authenticate elsewhere. |
+| `internal/database/` | Pool, embedded migrations (`MigrateUp`, advisory lock, ledger `schema_migrations`), `Doctor`. | |
+| `internal/embed/` | `Provider` interface (`Embed`, `Dim`, `Name`), the OpenAI-compatible client, `NewFake(dim)` for tests. | |
+| `internal/httpx/` | JSON/error writers (`{"detail": ...}`), `StatusError`, query parsers. | |
+| `internal/mcp/` | The MCP server (`server.go`: handlers) and the tool schemas (`schemas.go`, JSON). | |
+| `internal/rerank/` | The optional cross-encoder stage: `generic` / `voyage` / `cohere` request shapes, `APIForHost`. | Off unless `CAPSA_RERANK_BASE_URL` is set; a failure falls back to the search order. |
+| `internal/service/` | Domain logic: import/export, put/deprecate, `Search` (vector → reranker → `lexRerank` → `diversify`, full-text fallback), tokens, indexing, logs. | No SQL here. |
+| `internal/store/` | The pgx repository: all SQL (`store.go`, `search.go`, `log.go`, `tokens.go`) and content sealing (`crypt.go`, `crypt_check.go`, `crypt_rewrite.go`). | **The only package that opens sealed values.** SQL is explicit and parameterized, output columns aliased `AS name`. |
+| `internal/adminui/` | The self-hosted admin page (embedded static files, served at `/admin/`). | No inline scripts or styles (CSP); render API strings with `textContent`. |
+| `internal/testdb/` | Scratch databases for tests: `New(t)` (migrated pool), `DSN(t)` (fresh, empty). | |
+| `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, the content key, provider constructors. | |
+| `server.go` | `Server`: routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/admin/`), the startup content check, the indexing worker. | |
+| `okf/` | **Public** package: the OKF v0.3 consumer (bundle scan, concept parsing, links, trust tier, the heading chunker). | Importable by other projects; may import nothing from `internal/`. |
+| `migrations/` | Embedded SQL (`//go:embed *.sql`). | New pairs only; never edit a shipped migration. |
+| `skills/capsa-setup/` | The setup skill for agents. | Keep it in step with the CLI and the settings. |
+| `testdata/smoke/` | Three fictional OKF concepts for the smoke test. | |
+| `docs/` | `design.md`, `eval/` (benchmark reports). | |
 
-- `internal/` is for everything not meant for importers. The public surface is `okf/` and the root package `capsa` (`Config`, `Server`) for tests; everything else stays internal.
-- Commands in `cmd/capsa` do not talk to the database: they call `internal/service`.
-- Handlers in `internal/api` and `internal/mcp` do not write SQL: they call `internal/service`.
-- `internal/service` does not build SQL: it calls `internal/store`. SQL belongs in `internal/store`, explicit and parameterized, with `AS name` aliases on output columns.
-- CLI flags take two dashes, with a one-letter shorthand where one makes sense (`StringVarP`/`BoolVarP`: `--name`/`-n`, `--dir`/`-d`, `--yes`/`-y`). Bare `capsa` prints help; the server is `capsa serve`. Output is indented JSON on stdout via `printJSON`; diagnostics go to stderr.
+Dependency direction: `cmd/capsa` → `internal/{api,mcp,adminui}` → `internal/service`
+→ `internal/store`. `okf/` is imported by `service` and imports nothing internal.
 
-## Migrations
+## 4. Recipes — the changes you will actually be asked for
 
-Migrations are embedded in the binary (`//go:embed *.sql` in `migrations/migrations.go`) and applied by `database.MigrateUp` at every `serve`, and by every CLI command that opens the service. To change the schema:
+**Add an MCP tool.** 1) `internal/mcp/schemas.go`: a schema constant with `name`,
+`description`, `inputSchema` and `annotations` (`readOnlyHint` / `destructiveHint` /
+`idempotentHint`). The description says what the tool does *not* do. 2) `server.go`:
+a `handleX` that starts with `requireScope(ctx, …)`, reads arguments with the
+`get*` helpers, calls the service and answers with `textResult` / `errorResult`
+(service errors are `Error: …` text, never transport failures). 3) Add it to
+`registerTools`. 4) Tests in `server_test.go` (`newFixture`). 5) README "MCP tools",
+the tool table in `skills/capsa-setup/SKILL.md`, the admin page if it lists tools.
 
-1. Add a pair `migrations/NNNNNN_name.up.sql` and `migrations/NNNNNN_name.down.sql` (the next number after the last pair; today there are `000001_init` and `000002_chunk_tsv_plain`). Both directions must work: `TestMigrationsRoundTrip` in `internal/store/store_test.go` applies up, then down, then up again.
-2. Never edit a migration that has shipped. The ledger is `schema_migrations`; a dirty ledger is reported and never forced.
-3. A new column that holds content must be sealed (next section).
+**Add a setting.** `config.go` (field, `LoadConfig`, `Validate`), `.env.example`
+with a comment — `TestEnvExampleListsOnlyWhatTheServerReads` fails if a key there is
+not read, or a read key is missing — `config_test.go`, README "Configuration", the
+table in `skills/capsa-setup/SKILL.md`.
 
-## Rules
+**Add an admin API route.** The logic as a `service` method first; then
+`internal/api/admin.go` `Register` → `route(method, path, handler)` (wrapped with the
+admin scope automatically). Respect the token's bundle restriction: bundle-scoped
+reads go through `allowed`/the service; data of the whole installation (stats, logs,
+tokens, bundle creation) behind `wholeInstallation`. `respond` maps service errors to
+statuses. Test in `admin_test.go` (`adminAPI`, `call`); README "Admin API";
+`internal/adminui/static/app.js` if the page should show it.
 
-1. **Never log content, query text or secrets.** Log identifiers (bundle slug, concept path, token name, the key id) and counts. The content key, token plaintexts, concept bodies, chunk texts and search queries never reach a log line, an error message or an HTTP error body. `slog.Warn("capsa: tool call failed", "tool", name, "error", err)` is the pattern — the tool name, not its arguments.
-2. **All content reads and writes go through `internal/store`.** It is the only place that opens sealed values (`Repo.open`, `openConcept`, `openHits`, `openPending`, `OpenJSON`). Do not read a content column (`title`, `description`, `frontmatter`, `body`, `content`, `heading`, `text`, `query`) from anywhere else: with a key set you get ciphertext, and nothing fails loudly. Reads of other columns (paths, types, tags, status, ids) are fine anywhere.
-3. **Every search mode must apply the token's bundle restriction.** Put it in `store.Filter.BundleIDs` — the shared `filterSQL` — never in the branch that resolves a bundle name. `TestTokenBundleRestrictionHoldsInEverySearchMode` guards this. The same goes for the default exclusion of non-current concepts: `IncludeNotCurrent` is the only switch, and it defaults to off in every mode.
-4. **Destructive mass operations default to `--dry-run` or require `--yes`.** `capsa encrypt` and `capsa decrypt` are the model: without `--yes` they print what they would change and exits 1. `capsa encrypt` has `--dry-run` and should be run with it first; `capsa import --prune` deletes concepts — keep it opt-in. Do not add a flag that rewrites or deletes many rows without one of these.
-5. **New content columns must be sealed and covered by `TestContentCoverageCanary`.** Write the marker through every write path, then add the column to `CountContent` (`crypt_check.go`), to `rewriteContent` (`crypt_rewrite.go`), to the probes of `proveKey`, and give it an AAD factory next to the others in `store.go`. The canary writes a marker through the store with a key set and then searches every text and jsonb column of the `memory_*` tables for it: a forgotten column fails there, not in production.
-6. **Keep the sealed form as it is.** `enc1:<key-id>:<base64(nonce||ciphertext)>`, AAD `memory:<table>:<row...>:<column>`. The prefix is what tells a sealed value from a legacy plaintext one; a second prefix means a migration of every stored value.
-7. **Sealed content has no full-text index.** `memory_chunks.tsv` is written by the store from the plaintext before sealing, and is NULL when sealed. Anything that needs the words of a chunk reads it through the store.
-8. **No LLM call in the retrieval path, and hybrid ranking is never the default.** Both were measured and lost (docs/design.md, "Decisions"). The reranker is an opt-in stage behind `CAPSA_RERANK_BASE_URL`: a failing reranker falls back to the vector order, never to an error. `memory_remember` stays append-only and unsearched until consolidation exists — do not make `memory_search` read episodes on the side.
-9. **Tests with `-race`, testify, table-driven; no network, no timing, no randomness.** Database tests use `testdb.New(t)`; embeddings use `internal/embed/fake.go`. A flaky test is rewritten or removed, never skipped.
-10. **Validate after every edit**: `golangci-lint run ./...` and, for the touched package, `DB_PORT=5432 DB_USER=postgres DB_PASSWORD=postgres go test -race ./<package>/`. Before finishing, the full cycle: lint → vet → test → build.
-11. **Keep the docs in step.** A new flag, variable, tool or route changes the README (CLI reference, Configuration, MCP tools, Admin API), `.env.example` (`TestEnvExampleListsOnlyWhatTheServerReads` enforces the reverse) and `skills/capsa-setup/SKILL.md`.
+**Change the schema.** Add `migrations/NNNNNN_name.up.sql` and `.down.sql` (the next
+number after the last pair). Both directions must work: `TestMigrationsRoundTrip`
+in `internal/store/store_test.go` goes up, down, up.
 
-## Things that bite
+**Add a column that holds content.** It must be sealed: an AAD factory next to the
+others in `store.go`; write it through `r.seal`/`r.box.SealJSON`; read it through
+`r.open`/`r.box.OpenJSON`; list it in `CountContent` (`crypt_check.go`),
+`rewriteContent` and the probes of `proveKey` (`crypt_rewrite.go`, `crypt_check.go`);
+extend `TestContentCoverageCanary`, which writes a marker through every path and
+fails if any text or jsonb column of the `memory_*` tables holds it.
 
-- `.env` wins over the environment (`godotenv.Overload`): a stale `.env` in the working directory overrides your exported `CAPSA_*` variables. `ENV_FILE` names another file.
-- `CAPSA_CONTENT_KEY_FILE` must be `chmod 600` and non-empty, else `LoadConfig` fails. `TestContentKeyFromFileWins` checks it.
-- `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` is read with `envDefault`, not `envOr`: an explicitly empty value is kept (for `bge-m3`), an unset one falls back to the Qwen3 instruction. Do not "fix" it back to `envOr`.
-- Every `CAPSA_*` key in `.env.example` must be read by `LoadConfig`, and nothing else may appear there: `TestEnvExampleListsOnlyWhatTheServerReads`. The reranker keys (`CAPSA_RERANK_*`) belong there once they are read.
-- The server refuses to start when sealed content exists and no key is configured, or when the configured key does not open the stored content. In tests, a repo with a key and rows written without it is fine (plaintext is read as is), but the reverse is an error.
-- CLI exit codes: 0 success, 1 failure, 2 usage error (unknown flag, missing `--dir`/`--slug`). Return errors; never `os.Exit` inside a command, so deferred cleanup runs.
-- `capsa ready` only probes a loopback address (`READINESS_ADDR` overrides it).
+**Change search.** The filter lives once: `store.Filter` and `filterSQL` in
+`internal/store/search.go`; both modes share it. `TestTokenBundleRestrictionHoldsInEverySearchMode`
+and the default exclusion of non-current concepts are not negotiable. Measure before
+you claim: `docs/eval/` is the benchmark and the protocol.
+
+**Add a CLI command.** One file in `cmd/capsa/`, `newXCmd(c *cli)`, registered in
+`newRootCmd` (`root.go`). Usage errors through `usagef` (exit 2); the database
+through `c.service()` (opened once, migrated). README "CLI reference" and the skill.
+
+## 5. Rules
+
+1. **Never log content, query text or secrets.** Log identifiers (slug, path, token
+   name, key id) and counts. A token plaintext, the content key, concept bodies,
+   chunk texts and search queries never reach a log line, an error or an HTTP body.
+2. **Content columns are read and written only in `internal/store`.** Elsewhere you
+   get ciphertext with no error.
+3. **Every search mode applies the token's bundle restriction** through
+   `store.Filter.BundleIDs`, never in a branch that resolves a bundle name. On reads
+   a foreign bundle answers 404 like an unknown one (`visible`); writes stay 403.
+4. **Destructive mass operations need `--yes`** (or default to `--dry-run`):
+   `capsa encrypt` and `capsa decrypt` are the model — without `--yes` they print
+   what they would change and exit 1. `capsa import --prune` stays opt-in.
+5. **The sealed form is fixed**: `enc1:<key-id>:<base64(nonce||ciphertext)>`, AAD
+   `memory:<table>:<row…>:<column>`, built by the AAD factories only.
+6. **Sealed content has no full-text index.** `memory_chunks.tsv` is NULL when
+   sealed; anything that needs a chunk's words reads through the store.
+7. **No LLM in retrieval; hybrid ranking is never the default.** A failing reranker
+   falls back to the search order, never to an error.
+8. **Tests**: `-race`, testify, table-driven, no network, no timing, no randomness.
+   Database tests use `testdb.New(t)`; embeddings use `embed.NewFake`. A flaky test is
+   rewritten or removed, never skipped.
+9. **Keep the docs in step** with every flag, variable, tool or route: README,
+   `.env.example`, `skills/capsa-setup/SKILL.md`. Add a line under `[Unreleased]` in
+   `CHANGELOG.md`.
+10. **Commits**: Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`); PRs need
+    the CI workflow green.
+
+## 6. Pitfalls
+
+- `.env` in the working directory **wins over the environment** (`godotenv.Overload`);
+  `ENV_FILE` names another file. A stale `.env` overrides your exported variables.
+- `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` is read with `envDefault`: an explicitly empty
+  value stays empty (`bge-m3` wants none), an unset one gets the Qwen3 instruction.
+- `CAPSA_CONTENT_KEY_FILE` must be `chmod 600` and non-empty; the file wins over the
+  variable; a repeated-byte or short key is refused.
+- The server **refuses to start** when sealed content exists without a key, or the key
+  does not open it. `capsa encrypt`/`decrypt` prove the key before touching a row.
+- `capsa import` without an embeddings endpoint is not an error: chunks stay pending
+  (`capsa stats`) until `CAPSA_EMBEDDINGS_BASE_URL` is set and `capsa index` runs.
+- Exit codes: 0 success, 1 failure, 2 usage error. Bare `capsa` prints help; the
+  server is `capsa serve`. `capsa ready` probes loopback only (`READINESS_ADDR`
+  overrides).
+- `golangci-lint` must run from the repo root so the repo's `.golangci.yml` applies;
+  its `new-from-rev: origin/main` needs a full clone.
+- A `read`-scope token gets 401/403 from anything that writes; the admin API needs the
+  `admin` scope, and a bundle-restricted admin token sees only its bundles.
+- pgvector is not a "trusted" extension: only a superuser can `CREATE EXTENSION
+  vector` — `capsa doctor` says so and prints the exact fix per platform.
+
+## 7. Definition of done
+
+Before you report a change: `golangci-lint fmt ./...` → `golangci-lint run ./...`
+(0 issues) → `go vet ./...` → `env $DB go test -race ./...` → `go build ./...`;
+`make smoke` when the CLI, the server or the schema changed; README, `.env.example`
+and the skill updated; a CHANGELOG line; a Conventional Commit.
+
+## 8. Roadmap — in this order
+
+Details and measurements behind each item: `docs/design.md` ("Phases", "Decisions").
+
+1. **Reranker evaluation arm** in `docs/eval` (the stage exists, the numbers for it
+   do not) and the default embedding model switch to the file-level winner.
+2. **`memory_edit`**: section-level edits with `expected_version` (409 on conflict),
+   and `expected_version` on `memory_put` / `memory_deprecate`.
+3. **Embedding model identity**: record the model per chunk and re-embed on change —
+   a second 1024-dimension model today mixes vectors silently; a byte budget on
+   results with a `truncated` flag.
+4. **Files and assets**: content-addressed blobs (zstd, sealed), text extraction,
+   upload through `internal/store`.
+5. **Tasks**: `type: Task` concepts with `depends_on` / `blocks` edges and an atomic
+   claim with a lease (a task must never stay `processing` because a worker died).
+6. **Skills**: `SKILL.md` as concepts with revisions and a separate write scope.
+7. **stdio transport** (`capsa mcp`) and an MCP Registry `server.json`.
