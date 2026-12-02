@@ -22,21 +22,7 @@ import (
 // answering the test fails.
 func New(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := DSN(t)
-	if err := database.EnsureDatabase(t.Context(), dsn); err != nil {
-		t.Fatalf("create the scratch database: %v", err)
-	}
-	t.Cleanup(func() { dropDatabase(t, dsn) })
-
-	admin, err := pgx.Connect(t.Context(), dsn)
-	if err != nil {
-		t.Fatalf("connect to the scratch database: %v", err)
-	}
-	if _, err := admin.Exec(context.Background(), `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
-		t.Fatalf("the scratch database needs pgvector: %v", err)
-	}
-	_ = admin.Close(context.Background())
-
+	dsn := Create(t)
 	if err := database.MigrateUp(t.Context(), dsn, nil); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
@@ -48,8 +34,33 @@ func New(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// DSN is the connection string of a fresh scratch database (created by the
-// caller).
+// Create makes a fresh, empty scratch database with the pgvector extension
+// for the test and returns its connection string: for a test that applies
+// the migrations itself, the way the binary does. The database is dropped
+// when the test ends.
+func Create(t *testing.T) string {
+	t.Helper()
+	dsn := DSN(t)
+	if err := database.EnsureDatabase(t.Context(), dsn); err != nil {
+		t.Fatalf("create the scratch database: %v", err)
+	}
+	// The cleanups run last-registered first: the database goes after every
+	// pool and connection the test registered on it is closed.
+	t.Cleanup(func() { dropDatabase(t, dsn) })
+
+	admin, err := pgx.Connect(t.Context(), dsn)
+	if err != nil {
+		t.Fatalf("connect to the scratch database: %v", err)
+	}
+	if _, err := admin.Exec(t.Context(), `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
+		t.Fatalf("the scratch database needs pgvector: %v", err)
+	}
+	_ = admin.Close(t.Context())
+	return dsn
+}
+
+// DSN is the connection string of a scratch database that does not exist
+// yet (Create or the caller makes it).
 func DSN(t *testing.T) string {
 	t.Helper()
 	u := instanceURL(t)
@@ -79,22 +90,25 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
+// dropDatabase removes the scratch database of dsn, whatever is connected to
+// it. It runs as a cleanup, after t.Context is closed, and a leftover is
+// worth a log line, not a failed test.
 func dropDatabase(t *testing.T, dsn string) {
 	t.Helper()
+	parsed, err := url.Parse(dsn)
+	if err != nil || len(parsed.Path) <= 1 {
+		t.Logf("cleanup: %q names no scratch database", dsn)
+		return
+	}
 	u := instanceURL(t)
-	u.Path = "/postgres"
+	u.Path = "/postgres" // the maintenance database: DROP cannot run on the target
 	conn, err := pgx.Connect(context.Background(), u.String())
 	if err != nil {
+		t.Logf("cleanup, connect to the maintenance database: %v", err)
 		return
 	}
 	defer func() { _ = conn.Close(context.Background()) }()
-	parsed, err := url.Parse(dsn)
-	if err != nil {
-		return
+	if _, err := conn.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgx.Identifier{parsed.Path[1:]}.Sanitize()+" WITH (FORCE)"); err != nil {
+		t.Logf("cleanup, drop %s: %v", parsed.Path[1:], err)
 	}
-	name := u.Path[1:]
-	if len(parsed.Path) > 1 {
-		name = parsed.Path[1:]
-	}
-	_, _ = conn.Exec(context.Background(), "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
 }
