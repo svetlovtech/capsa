@@ -38,6 +38,16 @@ type body struct {
 	K string `json:"k"`
 }
 
+func TestStatusErrorUnwrap(t *testing.T) {
+	tooLarge := &StatusError{Code: http.StatusRequestEntityTooLarge, Message: ErrBodyTooLarge.Error(), cause: ErrBodyTooLarge}
+	assert.Equal(t, "request body too large", tooLarge.Error())
+	assert.ErrorIs(t, tooLarge, ErrBodyTooLarge, "the sentinel stays reachable through the chain")
+
+	malformed := &StatusError{Code: http.StatusUnprocessableEntity, Message: "invalid body"}
+	assert.Equal(t, "invalid body", malformed.Error())
+	assert.Nil(t, errors.Unwrap(malformed), "a malformed body stands for no sentinel")
+}
+
 func TestStatusCodeOf(t *testing.T) {
 	tests := []struct {
 		name string
