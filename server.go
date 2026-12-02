@@ -93,6 +93,7 @@ func (s *Server) Start(ctx context.Context, pool *pgxpool.Pool, logger *slog.Log
 	}
 	s.svc = service.New(repo, provider, logger, service.Config{
 		Reranker: reranker, RerankCandidates: s.cfg.RerankCandidates, RerankMinScore: s.cfg.RerankMinScore,
+		TaskLease: s.cfg.TaskLease,
 	})
 	s.routes()
 	return nil
@@ -128,33 +129,61 @@ func (s *Server) Handler() http.Handler {
 // Service returns the wired service (the CLI subcommands work through it).
 func (s *Server) Service() *service.Service { return s.svc }
 
-// RunWorker embeds the chunks that a write or an import left pending while
-// the provider was down, every IndexInterval, until ctx is done.
+// RunWorker does the server's periodic work every IndexInterval until ctx
+// is done: the task leases that ran out are released, always, and the chunks
+// a write or an import left pending are embedded when there is a provider.
+// The first pass runs at start, so a restart releases what ran out while the
+// server was down without waiting an interval.
 func (s *Server) RunWorker(ctx context.Context) error {
-	if s.embed == nil {
-		<-ctx.Done()
-		return nil
+	// A hand-built Config may leave the interval at zero: then the start pass
+	// is the only one, and the worker still ends with ctx.
+	var ticks <-chan time.Time
+	if s.cfg.IndexInterval > 0 {
+		ticker := time.NewTicker(s.cfg.IndexInterval)
+		defer ticker.Stop()
+		ticks = ticker.C
 	}
-	ticker := time.NewTicker(s.cfg.IndexInterval)
-	defer ticker.Stop()
 	for {
+		s.releaseExpiredTasks(ctx)
+		if s.embed != nil {
+			s.indexPending(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
-			for {
-				n, err := s.svc.IndexPending(ctx, 256)
-				if err != nil {
-					if !errors.Is(err, context.Canceled) {
-						s.logger.Warn("capsa: indexing pending chunks", "error", err)
-					}
-					break
-				}
-				if n == 0 {
-					break
-				}
-				s.logger.Info("capsa: embedded pending chunks", "count", n)
-			}
+		case <-ticks:
 		}
+	}
+}
+
+// releaseExpiredTasks is one pass of the lease janitor: a task whose holder
+// went silent goes back to open. It needs no embeddings provider.
+func (s *Server) releaseExpiredTasks(ctx context.Context) {
+	n, err := s.svc.ReleaseExpiredTasks(ctx)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.logger.Warn("capsa: releasing expired task leases", "error", err)
+		}
+		return
+	}
+	if n > 0 {
+		s.logger.Info("capsa: tasks released whose lease ran out", "count", n)
+	}
+}
+
+// indexPending embeds the chunks left pending, until none are left.
+func (s *Server) indexPending(ctx context.Context) {
+	for {
+		n, err := s.svc.IndexPending(ctx, 256)
+		if err != nil {
+			if !errors.Is(err, context.Canceled) {
+				s.logger.Warn("capsa: indexing pending chunks", "error", err)
+			}
+			return
+		}
+		if n == 0 {
+			return
+		}
+		s.logger.Info("capsa: embedded pending chunks", "count", n)
 	}
 }
