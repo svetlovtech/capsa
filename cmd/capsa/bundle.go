@@ -10,9 +10,6 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
-// ctxBG is the context of a one-shot command.
-func ctxBG() context.Context { return context.Background() }
-
 // newImportCmd is `capsa import`: store an OKF bundle directory as a bundle.
 func newImportCmd(c *cli) *cobra.Command {
 	var dir, slug string
@@ -21,7 +18,7 @@ func newImportCmd(c *cli) *cobra.Command {
 		Use:   "import",
 		Short: "Store an OKF bundle directory in the database",
 		Args:  cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
 				return usagef("import needs --dir and --slug")
 			}
@@ -29,16 +26,16 @@ func newImportCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			st, err := svc.ImportBundle(ctxBG(), "cli", dir, slug, prune, wrap)
+			st, err := svc.ImportBundle(cmd.Context(), "cli", dir, slug, prune, wrap)
 			if err != nil {
 				return fmt.Errorf("import: %w", err)
 			}
 			if index {
-				if err := indexAll(svc, false); err != nil {
+				if err := indexAll(cmd.Context(), svc, false); err != nil {
 					return fmt.Errorf("import: %w", err)
 				}
 				// What the import reported as pending is embedded by now.
-				st.Pending = pendingOf(svc, slug)
+				st.Pending = pendingOf(cmd.Context(), svc, slug)
 			}
 			printJSON(st)
 			return nil
@@ -59,7 +56,7 @@ func newExportCmd(c *cli) *cobra.Command {
 		Use:   "export",
 		Short: "Write a bundle back as an OKF directory",
 		Args:  cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
 				return usagef("export needs --dir and --slug")
 			}
@@ -67,7 +64,7 @@ func newExportCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			n, err := svc.ExportBundle(ctxBG(), slug, dir)
+			n, err := svc.ExportBundle(cmd.Context(), slug, dir)
 			if err != nil {
 				return fmt.Errorf("export: %w", err)
 			}
@@ -86,12 +83,12 @@ func newIndexCmd(c *cli) *cobra.Command {
 		Use:   "index",
 		Short: "Embed chunks a write or an import left pending",
 		Args:  cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := c.service()
 			if err != nil {
 				return err
 			}
-			return indexAll(svc, true)
+			return indexAll(cmd.Context(), svc, true)
 		},
 	}
 }
@@ -101,10 +98,10 @@ func newIndexCmd(c *cli) *cobra.Command {
 // pending for the worker: an import is not a failure because search runs
 // full-text for now. explicit is the `capsa index` command, where the
 // absence of an endpoint is the thing to report as an error.
-func indexAll(svc *service.Service, explicit bool) error {
+func indexAll(ctx context.Context, svc *service.Service, explicit bool) error {
 	if !svc.HasEmbeddings() {
 		pending := 0
-		if bundles, err := svc.ListBundles(ctxBG()); err == nil {
+		if bundles, err := svc.ListBundles(ctx); err == nil {
 			for _, b := range bundles {
 				pending += b.Pending
 			}
@@ -117,7 +114,7 @@ func indexAll(svc *service.Service, explicit bool) error {
 	}
 	total := 0
 	for {
-		n, err := svc.IndexPending(ctxBG(), 128)
+		n, err := svc.IndexPending(ctx, 128)
 		if err != nil {
 			if total > 0 {
 				printJSON(map[string]any{"embedded": total, "pending_error": err.Error()})
@@ -134,9 +131,10 @@ func indexAll(svc *service.Service, explicit bool) error {
 	return nil
 }
 
-// pendingOf is how many chunks of the bundle still wait for an embedding.
-func pendingOf(svc *service.Service, slug string) int {
-	bundles, err := svc.ListBundles(ctxBG())
+// pendingOf is how many chunks of the bundle still wait for an embedding:
+// -1 when the bundle cannot be found or listed.
+func pendingOf(ctx context.Context, svc *service.Service, slug string) int {
+	bundles, err := svc.ListBundles(ctx)
 	if err != nil {
 		return -1
 	}
@@ -154,12 +152,12 @@ func newStatsCmd(c *cli) *cobra.Command {
 		Use:   "stats",
 		Short: "Bundles, indexing state, query-log aggregates",
 		Args:  cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := c.service()
 			if err != nil {
 				return err
 			}
-			st, err := svc.Stats(ctxBG())
+			st, err := svc.Stats(cmd.Context())
 			if err != nil {
 				return fmt.Errorf("stats: %w", err)
 			}
