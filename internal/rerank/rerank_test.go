@@ -24,6 +24,7 @@ type recorded struct {
 }
 
 func (r *recorded) handler(t *testing.T) http.Handler {
+	t.Helper()
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		t.Helper()
 		assert.Equal(t, "/v1/rerank", req.URL.Path, "the rerank route under the base")

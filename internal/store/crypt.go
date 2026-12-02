@@ -97,7 +97,7 @@ func ParseKey(s string) ([]byte, error) {
 			return b, nil
 		}
 	}
-	return nil, fmt.Errorf("capsa: content key is not base64")
+	return nil, errors.New("capsa: content key is not base64")
 }
 
 // Enabled tells whether content is sealed.
