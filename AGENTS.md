@@ -117,5 +117,5 @@ Migrations are embedded in the binary (`//go:embed *.sql` in `migrations/migrati
 - `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` is read with `envDefault`, not `envOr`: an explicitly empty value is kept (for `bge-m3`), an unset one falls back to the Qwen3 instruction. Do not "fix" it back to `envOr`.
 - Every `CAPSA_*` key in `.env.example` must be read by `LoadConfig`, and nothing else may appear there: `TestEnvExampleListsOnlyWhatTheServerReads`. The reranker keys (`CAPSA_RERANK_*`) belong there once they are read.
 - The server refuses to start when sealed content exists and no key is configured, or when the configured key does not open the stored content. In tests, a repo with a key and rows written without it is fine (plaintext is read as is), but the reverse is an error.
-- CLI exit codes: 0 success, 1 failure, 2 usage error (unknown flag, missing `--dir`/`--slug`). Return errors; never `os.Exit` inside a command, so deferred cleanup runs. The usage messages in `bundle.go` still say `-dir`/`-slug`; the flags are `--dir`/`--slug`.
+- CLI exit codes: 0 success, 1 failure, 2 usage error (unknown flag, missing `--dir`/`--slug`). Return errors; never `os.Exit` inside a command, so deferred cleanup runs.
 - `capsa ready` only probes a loopback address (`READINESS_ADDR` overrides it).
