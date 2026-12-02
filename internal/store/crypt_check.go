@@ -44,7 +44,7 @@ func (r *Repo) CountContent(ctx context.Context) (ContentCounts, error) {
 // way answers every read with an error — or, without a key handed one, reads
 // that fail one by one. The counts come back with the error, and when all is
 // well they tell the caller how many values are still in plaintext (the rows
-// written before the key was set: `service encrypt` seals them).
+// written before the key was set: `capsa encrypt` seals them).
 func (r *Repo) CheckContent(ctx context.Context) (ContentCounts, error) {
 	c, err := r.CountContent(ctx)
 	if err != nil || c.Sealed == 0 {

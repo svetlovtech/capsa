@@ -583,7 +583,7 @@ func TestEncryptAllKeepsAConcurrentWrite(t *testing.T) {
 }
 
 // The startup check: plaintext alone is fine, sealed rows need the key that
-// sealed them, and the counts tell what `service encrypt` still has to do.
+// sealed them, and the counts tell what `capsa encrypt` still has to do.
 func TestCheckContent(t *testing.T) {
 	r := testRepo(t) // plaintext
 	b := seedBundle(t, r, "check")
