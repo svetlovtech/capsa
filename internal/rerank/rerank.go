@@ -6,6 +6,7 @@
 package rerank
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -109,6 +110,7 @@ func New(cfg *Config) (Provider, error) {
 	}
 	return &httpProvider{
 		base:   strings.TrimRight(u.String(), "/"),
+		host:   u.Hostname(),
 		key:    cfg.APIKey,
 		model:  cfg.Model,
 		api:    api,
@@ -117,18 +119,22 @@ func New(cfg *Config) (Provider, error) {
 }
 
 type httpProvider struct {
-	base   string
-	key    string
-	model  string
-	api    API
+	base  string
+	host  string // the endpoint's host, named in errors and, without a model, in Name
+	key   string
+	model string
+	api   API
+	// client bounds one call.
 	client *http.Client
 }
 
+// Name is the model, or the host of an endpoint that serves whatever it
+// serves (TEI, vLLM).
 func (h *httpProvider) Name() string {
 	if h.model != "" {
 		return "rerank:" + h.model
 	}
-	return "rerank:" + hostOf(h.base)
+	return "rerank:" + h.host
 }
 
 // Rerank posts the query and the texts and returns the provider's scores.
@@ -153,7 +159,7 @@ func (h *httpProvider) Rerank(ctx context.Context, query string, texts []string)
 	}
 	resp, err := h.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("rerank %s: %w", hostOf(h.base), err)
+		return nil, fmt.Errorf("rerank %s: %w", h.host, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
@@ -161,11 +167,11 @@ func (h *httpProvider) Rerank(ctx context.Context, query string, texts []string)
 		return nil, fmt.Errorf("rerank response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("rerank %s: status %d: %s", hostOf(h.base), resp.StatusCode, snippet(raw))
+		return nil, fmt.Errorf("rerank %s: status %d: %s", h.host, resp.StatusCode, snippet(raw))
 	}
 	scores, err := parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("rerank %s: %w", hostOf(h.base), err)
+		return nil, fmt.Errorf("rerank %s: %w", h.host, err)
 	}
 	return scores, nil
 }
@@ -189,7 +195,7 @@ func (h *httpProvider) request(query string, texts []string) (io.Reader, error) 
 	if err != nil {
 		return nil, fmt.Errorf("rerank body: %w", err)
 	}
-	return strings.NewReader(string(b)), nil
+	return bytes.NewReader(b), nil
 }
 
 // item is one scored candidate in any of the response shapes.
