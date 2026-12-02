@@ -1,0 +1,79 @@
+# golangci-lint v2 configuration.
+# Canonical lint gate: `golangci-lint run ./...` locally and in CI.
+version: "2"
+
+run:
+  timeout: 10m
+
+linters:
+  default: standard
+  enable:
+    - errcheck          # unchecked errors
+    - govet             # vet, including some concurrency checks
+    - staticcheck       # correctness + simplification
+    - unused            # unused code
+    - ineffassign       # ineffective assignments
+    - bodyclose         # unclosed HTTP response bodies
+    - sqlclosecheck     # unclosed rows/stmts
+    - nilerr            # returning nil after checking err != nil
+    - noctx             # HTTP requests without context
+    - rowserrcheck      # unchecked rows.Err
+    - contextcheck      # context propagation through calls
+    - errorlint         # errors.Is/As instead of comparisons
+    - wrapcheck         # errors wrapped at package boundaries
+    - gosec             # security (Gxxx)
+    - gocritic          # style/perf checks
+    - revive            # style + exported docs
+    - misspell
+    - modernize       # rewrites to modern idioms: slices/maps, range-over-int, math/rand/v2
+    - unconvert
+    - unparam
+    - prealloc
+    - nolintlint        # //nolint must name the linter and carry a reason
+  settings:
+    gosec:
+      excludes:
+        - G304 # file inclusion via variable: paths are internal, validated in code
+        - G404 # math/rand: only used for non-crypto concerns (jitter)
+        - G704 # SSRF taint: readinessCheck validates the URL against localhost above
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+        - name: package-comments
+          disabled: true
+    errcheck:
+      exclude-functions:
+        - (io.Closer).Close
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+          - errcheck
+          - wrapcheck
+          - noctx
+      - path: tests/
+        linters:
+          - gosec
+          - wrapcheck
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  # New code must be clean; legacy findings can be triaged incrementally.
+  # Diff against origin/main, not HEAD: "new-from-rev: HEAD" compares the
+  # working tree against itself and reports nothing, silently disabling the
+  # gate both in CI and in local `make lint` (issue #864). Requires a full
+  # clone in CI (fetch-depth: 0) and a fresh origin/main locally.
+  new-from-rev: origin/main

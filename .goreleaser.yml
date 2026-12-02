@@ -1,0 +1,121 @@
+# GoReleaser: binaries for linux/darwin/windows (amd64, arm64), archives with
+# the license and README, checksums, an SBOM per archive, and a GitHub Release
+# with a grouped changelog. Validated in CI (`goreleaser check`) and run by
+# .github/workflows/release.yml on a v* tag.
+#   goreleaser check
+#   goreleaser build --snapshot --clean --single-target
+version: 2
+
+project_name: capsa
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: capsa
+    main: ./cmd/capsa
+    binary: capsa
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    # main.version is what `capsa version` prints; the package Version is what
+    # /healthz reports. The commit timestamp makes the build reproducible.
+    ldflags:
+      - -s -w -X main.version={{.Version}} -X github.com/svetlovtech/capsa.Version={{.Version}}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: default
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+sboms:
+  - id: default
+    # One SBOM per archive (SPDX JSON), named <archive>.sbom.json.
+    artifacts: archive
+
+# Signs and docker images are not produced here: there is no signing key yet,
+# and the container image is built and pushed to GHCR by release.yml.
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  use: github
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\(.+\))?!?:.+$'
+      order: 0
+    - title: Bug fixes
+      regexp: '^.*?fix(\(.+\))?!?:.+$'
+      order: 1
+    - title: Performance
+      regexp: '^.*?perf(\(.+\))?!?:.+$'
+      order: 2
+    - title: Refactoring
+      regexp: '^.*?refactor(\(.+\))?!?:.+$'
+      order: 3
+    - title: Documentation
+      regexp: '^.*?docs?(\(.+\))?!?:.+$'
+      order: 4
+    - title: Build, CI, release
+      regexp: '^.*?(build|ci|release)(\(.+\))?!?:.+$'
+      order: 5
+    - title: Tests
+      regexp: '^.*?test(\(.+\))?!?:.+$'
+      order: 6
+    - title: Chores
+      regexp: '^.*?chore(\(.+\))?!?:.+$'
+      order: 7
+    - title: Dependencies
+      regexp: '^.*?(deps|dep|bump)(\(.+\))?!?:.+$'
+      order: 8
+    - title: Other
+      order: 999
+  filters:
+    exclude:
+      - "^Merge pull request"
+      - "^Merge branch"
+      - "^Merge remote-tracking branch"
+      - "^chore\\(release\\):"
+      - "^chore\\(deps\\):"
+      - "^(build|ci|chore)\\(deps?\\):"
+
+release:
+  github:
+    owner: svetlovtech
+    name: capsa
+  draft: false
+  # A tag with a pre-release suffix (v1.2.3-rc1) publishes a pre-release.
+  prerelease: auto
+  mode: replace
+  header: |
+    ## capsa {{ .Tag }}
+
+    Encrypted memory and knowledge base for AI agents: OKF v0.3 bundles in
+    PostgreSQL + pgvector, semantic search over MCP.
+
+    Binaries for linux, darwin and windows (amd64, arm64). The Docker image is
+    `ghcr.io/svetlovtech/capsa:{{ .Version }}`. Verify the archives against
+    `checksums.txt`; each archive has an SBOM next to it.
+  footer: |
+    **Install:** unpack the archive for your platform, put `capsa` on the PATH,
+    then `capsa doctor --fix` against a PostgreSQL with pgvector. Settings are
+    `CAPSA_*` environment variables — see the README and `.env.example`.

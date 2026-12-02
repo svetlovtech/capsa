@@ -1,0 +1,152 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Filter narrows a search.
+type Filter struct {
+	// BundleID limits to one bundle ("" = every bundle).
+	BundleID string
+	// Type limits to one concept type ("" = any).
+	Type string
+	// Tags limits to concepts carrying at least one of the tags.
+	Tags []string
+	// IncludeNotCurrent also returns deprecated concepts and concepts of an
+	// unknown status; current knowledge is draft and stable (OKF §5.4).
+	IncludeNotCurrent bool
+	// BundleIDs limits to these bundles regardless of BundleID: the bundle
+	// restriction of the calling token, which must hold in every search mode
+	// whether or not the request names a bundle. nil means no restriction.
+	BundleIDs []string
+}
+
+// Hit is one chunk a search returned.
+type Hit struct {
+	ConceptID      int64      `db:"concept_id"`
+	BundleID       string     `db:"bundle_id"`
+	BundleSlug     string     `db:"bundle_slug"`
+	Path           string     `db:"path"`
+	Type           string     `db:"type"`
+	Title          string     `db:"title"`
+	Description    string     `db:"description"`
+	Status         string     `db:"status"`
+	TrustTier      string     `db:"trust_tier"`
+	StaleAfter     *time.Time `db:"stale_after"`
+	StaleMalformed bool       `db:"stale_malformed"`
+	Ord            int        `db:"ord"`
+	Heading        string     `db:"heading"`
+	Text           string     `db:"text"`
+	Version        int        `db:"version"`
+	// Score is the cosine similarity for a vector search and ts_rank_cd for
+	// a full-text one; the two are not comparable.
+	Score float32 `db:"score"`
+}
+
+const hitColumns = `c.id AS concept_id, c.bundle_id AS bundle_id, b.slug AS bundle_slug, c.path AS path,
+	c.type AS type, c.title AS title, c.description AS description, c.status AS status,
+	c.trust_tier AS trust_tier, c.stale_after AS stale_after, c.stale_malformed AS stale_malformed,
+	k.ord AS ord, k.heading AS heading, k.text AS text, c.version AS version`
+
+// filterSQL is the WHERE clause of both searches; its parameters are $1..$5.
+const filterSQL = `($1::uuid IS NULL OR c.bundle_id = $1::uuid)
+	AND (cardinality($5::uuid[]) = 0 OR c.bundle_id = ANY($5::uuid[]))
+	AND ($2::text IS NULL OR c.type = $2::text)
+	AND (cardinality($3::text[]) = 0 OR c.tags && $3::text[])
+	AND ($4::boolean OR c.status IN ('draft', 'stable'))`
+
+const hitJoins = `memory_chunks k
+	JOIN memory_concepts c ON c.id = k.concept_id
+	JOIN memory_bundles b ON b.id = c.bundle_id`
+
+func filterArgs(f *Filter) []any {
+	var bundleID, typ any
+	if f.BundleID != "" {
+		bundleID = f.BundleID
+	}
+	if f.Type != "" {
+		typ = f.Type
+	}
+	return []any{bundleID, typ, toArray(f.Tags), f.IncludeNotCurrent, toArray(f.BundleIDs)}
+}
+
+// SearchVector ranks the embedded chunks by cosine similarity to the query
+// vector. It is an exact scan: at tens of thousands of chunks that is a few
+// milliseconds, and an HNSW index only pays off beyond that.
+func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error) {
+	if len(query) != VectorDim {
+		return nil, fmt.Errorf("query vector has %d dimensions, want %d", len(query), VectorDim)
+	}
+	if !validVector(query) {
+		return nil, errors.New("query vector is unusable: NaN, Inf or all zero")
+	}
+	q := vectorLiteral(query)
+	rows, err := r.db.Query(ctx, `SELECT `+hitColumns+`, 1 - (k.embedding <=> $6::halfvec) AS score FROM `+hitJoins+
+		` WHERE k.embedding IS NOT NULL AND `+filterSQL+
+		` ORDER BY k.embedding <=> $6::halfvec, c.id, k.ord LIMIT $7`,
+		append(filterArgs(f), q, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("vector search: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Hit])
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	if err := r.openHits(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// openHits opens the chunk texts a search returns (the reranker and the agent
+// read plaintext; only the database holds it sealed).
+func (r *Repo) openHits(hits []Hit) error {
+	for i := range hits {
+		row := chunkAAD(hits[i].ConceptID, hits[i].Ord)
+		var err error
+		if hits[i].Heading, err = r.open(hits[i].Heading, row+"heading"); err != nil {
+			return err
+		}
+		if hits[i].Text, err = r.open(hits[i].Text, row+"text"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SearchFTS ranks the chunks by full-text relevance: every term is stemmed
+// with the russian configuration (which stems Latin words too) and matched
+// as a prefix. It is the fallback when no embedding provider answered, and
+// still beats grepping the files.
+func (r *Repo) SearchFTS(ctx context.Context, terms []string, f *Filter, limit int) ([]Hit, error) {
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	rows, err := r.db.Query(ctx, `WITH lex AS (
+			SELECT DISTINCT l AS lexeme
+			FROM unnest($6::text[]) AS t(word),
+			LATERAL unnest(tsvector_to_array(to_tsvector('russian', t.word))) AS l(lexeme)
+		), q AS (
+			SELECT to_tsquery('simple', string_agg(quote_literal(lexeme) || ':*', ' | ')) AS tsq FROM lex
+		)
+		SELECT `+hitColumns+`, ts_rank_cd(k.tsv, q.tsq, 1) AS score FROM q, `+hitJoins+
+		` WHERE q.tsq IS NOT NULL AND k.tsv @@ q.tsq AND `+filterSQL+
+		` ORDER BY score DESC, c.path, k.ord LIMIT $7`,
+		append(filterArgs(f), toArray(terms), limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("full-text search: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Hit])
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	if err := r.openHits(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

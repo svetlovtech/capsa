@@ -1,0 +1,184 @@
+package okf
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Bundle is a scanned OKF bundle directory.
+type Bundle struct {
+	// Root is the bundle root directory as scanned.
+	Root string
+	// Version, Title and Description come from the frontmatter of the
+	// bundle-root index.md, when it has one (§8.1). Version is "" when the
+	// bundle declares none.
+	Version     string
+	Title       string
+	Description string
+	// Concepts are the concepts of the bundle, in path order.
+	Concepts []*Concept
+	// Assets are the non-Markdown files, bundle-relative (§3.2 rule 3).
+	Assets []string
+	// NonConcepts are the .md files that are not concepts: no frontmatter
+	// or no `type` (§3.2 rule 2), bundle-relative. A consumer skips them;
+	// an importer may wrap them into concepts (okf.WrapDocument).
+	NonConcepts []string
+	// Skipped lists the symbolic links met under the root, bundle-relative.
+	// They are not followed: a link is a way out of the bundle, and a bundle
+	// is its files. The root itself may be a link (it is resolved first).
+	Skipped []string
+}
+
+// ScanBundle reads the bundle under root: dot-paths are not part of it,
+// index.md and log.md are reserved, a .md file without a `type` is skipped,
+// every other .md file is a concept, every other file is an asset. Symbolic
+// links are skipped and listed; every read goes through an os.Root, so a link
+// swapped in under the walk cannot lead outside the bundle either.
+func ScanBundle(root string) (*Bundle, error) {
+	root = filepath.Clean(root)
+	if canonical, err := filepath.EvalSymlinks(root); err == nil {
+		root = canonical // the root may itself be a link: it is the bundle the caller named
+	}
+	rt, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, fmt.Errorf("okf: open bundle root: %w", err)
+	}
+	defer func() { _ = rt.Close() }()
+	b := &Bundle{Root: root}
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(d.Name(), ".") {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, rerr := filepath.Rel(root, p)
+		if rerr != nil {
+			return fmt.Errorf("okf: relative path of %s: %w", p, rerr)
+		}
+		rel = filepath.ToSlash(rel)
+		if d.Type()&fs.ModeSymlink != 0 {
+			b.Skipped = append(b.Skipped, rel)
+			return nil
+		}
+		if !strings.HasSuffix(strings.ToLower(d.Name()), ".md") {
+			b.Assets = append(b.Assets, rel)
+			return nil
+		}
+		raw, rerr := rt.ReadFile(rel)
+		if rerr != nil {
+			return fmt.Errorf("okf: read %s: %w", rel, rerr)
+		}
+		if reserved[strings.ToLower(d.Name())] {
+			if rel == "index.md" {
+				b.readRootIndex(raw)
+			}
+			return nil
+		}
+		c, perr := ParseConcept(ConceptID(rel), path.Dir(rel), raw)
+		if errors.Is(perr, ErrNotConcept) {
+			b.NonConcepts = append(b.NonConcepts, rel)
+			return nil
+		}
+		if perr != nil {
+			return fmt.Errorf("okf: bundle file %s: %w", rel, perr)
+		}
+		b.Concepts = append(b.Concepts, c)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("okf: scan bundle: %w", err)
+	}
+	return b, nil
+}
+
+// readRootIndex reads the optional bundle metadata (§8.1).
+func (b *Bundle) readRootIndex(raw []byte) {
+	text := strings.TrimPrefix(string(raw), "\ufeff")
+	if !strings.HasPrefix(text, "---\n") {
+		return
+	}
+	rest := text[len("---\n"):]
+	end, _ := closingDelimiter(rest)
+	if end < 0 {
+		return
+	}
+	var fm map[string]any
+	if err := yaml.Unmarshal([]byte(rest[:end]), &fm); err != nil {
+		return
+	}
+	b.Version = str(fm["okf_version"])
+	b.Title = str(fm["title"])
+	b.Description = str(fm["description"])
+}
+
+// Edge kinds of the bundle graph.
+const (
+	EdgeLink         = "link"
+	EdgeSource       = "source"
+	EdgeResource     = "resource"
+	EdgeSupersededBy = "superseded_by"
+)
+
+// Edge is a directed edge of the bundle graph (§6.4): a link from a concept
+// to a concept, or a path field that resolves to a concept. Both ends are
+// concept ids.
+type Edge struct {
+	From string
+	To   string
+	Kind string
+}
+
+// Edges lists the bundle graph. A broken link is not an edge: its target is
+// not a concept of the bundle (§6.1), and neither is a link to an asset.
+func (b *Bundle) Edges() []Edge {
+	ids := make(map[string]bool, len(b.Concepts))
+	for _, c := range b.Concepts {
+		ids[c.ID] = true
+	}
+	var out []Edge
+	seen := map[Edge]bool{}
+	for _, c := range b.Concepts {
+		add := func(target, kind string) {
+			p, ok := ResolvePath(c.Dir, target)
+			if !ok {
+				return
+			}
+			id, e := strings.TrimSuffix(p, ".md"), Edge{From: c.ID, To: "", Kind: kind}
+			if !ids[id] {
+				return
+			}
+			e.To = id
+			if !seen[e] {
+				seen[e] = true
+				out = append(out, e)
+			}
+		}
+		for _, l := range c.Links {
+			add(l, EdgeLink)
+		}
+		if c.SupersededBy != "" {
+			add(c.SupersededBy, EdgeSupersededBy)
+		}
+		if r := str(c.Frontmatter["resource"]); r != "" {
+			add(r, EdgeResource)
+		}
+		for _, s := range c.Sources {
+			add(s.Resource, EdgeSource)
+		}
+	}
+	return out
+}

@@ -1,0 +1,93 @@
+# capsa — build, test and run. `make help` lists the targets.
+#
+# Everything runs with GOWORK=off: the module builds on its own, as in CI.
+# Tests need a PostgreSQL with pgvector: DB_PORT (plus DB_USER, DB_PASSWORD,
+# DB_HOST, DB_NAME) — without DB_PORT the database tests skip themselves.
+#   make test DB_PORT=5440 DB_PASSWORD=eval
+
+BINARY     := bin/capsa
+GO         := go
+VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS    := -ldflags "-s -w -X main.version=$(VERSION) -X github.com/svetlovtech/capsa.Version=$(VERSION)"
+GOLANGCI   := golangci-lint
+# Coverage floor of `make coverage-gate`, the same as CI.
+COVERAGE_MIN := 70
+
+# Test and smoke settings pass through to the tools: `make test DB_PORT=5440`.
+export DB_PORT DB_HOST DB_USER DB_PASSWORD DB_NAME
+export SMOKE_DB_URL SMOKE_PG_IMAGE
+export GOWORK := off
+
+.DEFAULT_GOAL := build
+.PHONY: help build test test-race coverage-gate lint fmt vet tidy smoke run keygen \
+         image up down clean
+
+## build: build bin/capsa with the version from git
+build:
+	$(GO) build $(LDFLAGS) -o $(BINARY) ./cmd/capsa
+
+## test: unit and database tests (DB_PORT etc. from the environment)
+test:
+	@test -n "$(DB_PORT)" || echo "DB_PORT is empty: the database tests will skip themselves (e.g. make test DB_PORT=5440)" >&2
+	$(GO) test -count=1 -coverprofile=coverage.out ./...
+
+## test-race: the CI gate — race detector, shuffled order, no cache
+test-race:
+	@test -n "$(DB_PORT)" || echo "DB_PORT is empty: the database tests will skip themselves (e.g. make test-race DB_PORT=5440)" >&2
+	$(GO) test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
+
+## coverage-gate: the CI gate in one target — test-race, then fail below $(COVERAGE_MIN)%
+coverage-gate: test-race
+	@total=$$($(GO) tool cover -func=coverage.out | awk '/^total:/ { sub(/%/, "", $$3); print $$3 }'); \
+	echo "total coverage: $${total}%"; \
+	awk -v t="$$total" -v min="$(COVERAGE_MIN)" 'BEGIN { if (t < min) { printf "coverage %s%% is below the %s%% gate\n", t, min; exit 1 } }'
+
+## lint: golangci-lint with the repo's .golangci.yml
+lint:
+	$(GOLANGCI) run ./...
+
+## fmt: gofmt + goimports through golangci-lint (the formatters of .golangci.yml)
+fmt:
+	$(GOLANGCI) fmt ./...
+
+## vet: go vet
+vet:
+	$(GO) vet ./...
+
+## tidy: go mod tidy, failing when go.mod or go.sum change
+tidy:
+	$(GO) mod tidy
+	git diff --exit-code go.mod go.sum
+
+## smoke: end-to-end smoke test (builds the binary first; see scripts/smoke.sh)
+smoke: build
+	CAPSA_BIN=$(CURDIR)/$(BINARY) scripts/smoke.sh
+
+## run: build and start the server (CAPSA_* settings from the environment or .env)
+run: build
+	./$(BINARY) serve
+
+## keygen: print a fresh content key (CAPSA_CONTENT_KEY)
+keygen:
+	$(GO) run ./cmd/capsa keygen
+
+## image: build the Docker image locally
+image:
+	docker build --build-arg VERSION=$(VERSION) -t capsa:$(VERSION) .
+
+## up: start capsa and postgres with docker compose
+up:
+	docker compose up -d
+
+## down: stop them (add -v to drop the data)
+down:
+	docker compose down
+
+## clean: remove build and coverage artifacts
+clean:
+	rm -rf bin dist coverage.out coverage.html
+
+## help: list the targets
+help:
+	@printf 'capsa make targets (VERSION=%s):\n\n' '$(VERSION)'
+	@grep -E '^## [a-z-]+:' $(MAKEFILE_LIST) | sed 's/^## /  /' | awk -F: '{ printf "  %-16s %s\n", $$1, substr($$0, index($$0, ":") + 2) }'

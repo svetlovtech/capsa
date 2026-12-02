@@ -1,0 +1,217 @@
+package okf
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const sample = `---
+type: Playbook
+title: Deploy a split service
+description: How a split Go service reaches production.
+tags: [deploy, ansible]
+status: deprecated
+superseded_by: /conventions/deploy.md
+stale_after: "2026-09-23T00:00:00Z"
+generated: { by: reference_agent/gemini-2.5-pro, at: 2026-06-20T22:53:05Z }
+verified: { by: "human:ahormati", at: "2026-06-25T09:00:00Z" }
+sources:
+  - id: runbook
+    resource: https://example.com/runbook
+    title: Runbook
+x-acme-owner: team-a
+---
+
+# Deploy
+
+Run the playbook.[^runbook] See [the layout](/conventions/monorepo-layout.md)
+and [a relative one](./neighbors/joy.md); a broken one is fine ([missing](/nope.md)).
+
+[^runbook]: Runbook
+`
+
+func TestParseConcept(t *testing.T) {
+	c, err := ParseConcept("operations/deploy", "operations", []byte(sample))
+	require.NoError(t, err)
+	assert.Equal(t, "operations/deploy", c.ID)
+	assert.Equal(t, "operations", c.Dir)
+	assert.Equal(t, "Playbook", c.Type)
+	assert.Equal(t, "Deploy a split service", c.Title)
+	assert.Equal(t, []string{"deploy", "ansible"}, c.Tags)
+	assert.Equal(t, StatusDeprecated, c.Status)
+	assert.Equal(t, "/conventions/deploy.md", c.SupersededBy)
+	assert.Equal(t, "team-a", c.Frontmatter["x-acme-owner"], "unknown keys are kept")
+	require.NotNil(t, c.StaleAfter)
+	assert.True(t, c.StaleAfter.Equal(time.Date(2026, 9, 23, 0, 0, 0, 0, time.UTC)))
+	require.NotNil(t, c.Generated)
+	assert.Equal(t, "reference_agent/gemini-2.5-pro", c.Generated.By)
+	assert.Len(t, c.Verified, 1, "a bare mapping is one event")
+	assert.Equal(t, "human:ahormati", c.Verified[0].By)
+	assert.Equal(t, Source{Resource: "https://example.com/runbook", ID: "runbook", Title: "Runbook"}, c.Sources[0])
+	assert.Equal(t, []string{"/conventions/monorepo-layout.md", "./neighbors/joy.md", "/nope.md"}, c.Links)
+	assert.True(t, strings.HasPrefix(c.Body, "\n# Deploy"), "the body starts after the closing delimiter")
+	assert.Equal(t, sample, c.Content, "the whole file is kept for export")
+}
+
+func TestParseConceptRules(t *testing.T) {
+	now := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+
+	notConcepts := map[string]string{
+		"no frontmatter": "# Just a README\n",
+		"unclosed":       "---\ntype: Playbook\n",
+		"no type":        "---\ntitle: x\n---\nbody\n",
+		"empty type":     "---\ntype: \"\"\n---\nbody\n",
+	}
+	for name, content := range notConcepts {
+		_, err := ParseConcept("readme", "", []byte(content))
+		assert.ErrorIs(t, err, ErrNotConcept, name)
+	}
+
+	// A YAML-native timestamp and a date-only value parse too (§5).
+	c, err := ParseConcept("a", "", []byte("---\ntype: x\nstale_after: 2026-09-23\n---\nb"))
+	require.NoError(t, err)
+	require.NotNil(t, c.StaleAfter)
+	assert.True(t, c.StaleAfter.Equal(time.Date(2026, 9, 23, 0, 0, 0, 0, time.UTC)))
+
+	// An unparsable stale_after is never fresh; absent and empty are the same.
+	c, err = ParseConcept("b", "", []byte("---\ntype: x\nstale_after: soon\n---\nb"))
+	require.NoError(t, err)
+	assert.True(t, c.StaleMalformed)
+	assert.Nil(t, c.StaleAfter)
+	assert.True(t, c.IsStale(now))
+	c, err = ParseConcept("c", "", []byte("---\ntype: x\nstale_after: \"\"\n---\nb"))
+	require.NoError(t, err)
+	assert.Nil(t, c.StaleAfter)
+	assert.False(t, c.IsStale(now))
+
+	// Status: absent and empty are stable; unknown values are kept raw and are not current.
+	for _, fm := range []string{"type: x\n", "type: x\nstatus: \"\"\n", "type: x\nstatus: stable\n"} {
+		c, err = ParseConcept("d", "", []byte("---\n"+fm+"---\nb"))
+		require.NoError(t, err)
+		assert.Equal(t, StatusStable, c.Status)
+		assert.True(t, c.IsCurrent())
+	}
+	c, err = ParseConcept("e", "", []byte("---\ntype: x\nstatus: archived\n---\nb"))
+	require.NoError(t, err)
+	assert.Equal(t, "archived", c.Status)
+	assert.False(t, c.IsCurrent())
+	c, err = ParseConcept("f", "", []byte("---\ntype: x\nstatus: deprecated\n---\nb"))
+	require.NoError(t, err)
+	assert.False(t, c.IsCurrent())
+
+	// A scalar tag is one tag, never split at commas (§11.2 rule 2).
+	c, err = ParseConcept("g", "", []byte("---\ntype: x\ntags: a, b\n---\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a, b"}, c.Tags)
+
+	// An event without both keys is ignored.
+	c, err = ParseConcept("h", "", []byte("---\ntype: x\nverified:\n  - { by: human:a }\n  - { at: 2026-01-01T00:00:00Z }\n  - { by: human:b, at: 2026-01-01T00:00:00Z }\n---\n"))
+	require.NoError(t, err)
+	assert.Len(t, c.Verified, 1)
+
+	// Duplicate keys are refused (a consumer MAY reject them, §4).
+	_, err = ParseConcept("i", "", []byte("---\ntype: x\ntype: y\n---\n"))
+	require.Error(t, err)
+	assert.False(t, errors.Is(err, ErrNotConcept))
+
+	// A BOM and CRLF line endings do not make a concept unparseable.
+	c, err = ParseConcept("j", "", []byte("\ufeff---\r\ntype: x\r\n---\r\nbody\r\n"))
+	require.NoError(t, err)
+	assert.Equal(t, "x", c.Type)
+}
+
+func TestTrustTier(t *testing.T) {
+	parse := func(fm string) *Concept {
+		c, err := ParseConcept("t", "", []byte("---\ntype: x\n"+fm+"---\n"))
+		require.NoError(t, err)
+		return c
+	}
+	assert.Equal(t, TrustUnverified, parse("").TrustTier(), "no verified key")
+	assert.Equal(t, TrustMachineConfirmed, parse("verified: { by: process:nightly, at: 2026-06-25T09:00:00Z }\n").TrustTier())
+	assert.Equal(t, TrustHumanReviewed, parse("verified: { by: human:a, at: 2026-06-25T09:00:00Z }\n").TrustTier())
+	// An agent rewrote the concept after the human review: not human-reviewed any more (§5.3).
+	assert.Equal(t, TrustUnverified, parse(`generated: { by: agent/1, at: 2026-06-26T00:00:00Z }
+verified: { by: human:a, at: 2026-06-25T09:00:00Z }
+`).TrustTier(), "the review predates the last change")
+	// An event at the same instant as generated.at is current.
+	assert.Equal(t, TrustHumanReviewed, parse(`generated: { by: agent/1, at: 2026-06-25T09:00:00Z }
+verified: { by: human:a, at: 2026-06-25T09:00:00Z }
+`).TrustTier())
+	// Several events: the human one counts, the older machine one is history.
+	assert.Equal(t, TrustHumanReviewed, parse(`generated: { by: agent/1, at: 2026-06-24T00:00:00Z }
+verified:
+  - { by: process:nightly, at: 2026-06-23T00:00:00Z }
+  - { by: human:a, at: 2026-06-25T09:00:00Z }
+`).TrustTier())
+}
+
+func TestIsConceptFileAndID(t *testing.T) {
+	assert.True(t, IsConceptFile("services/chat.md"))
+	assert.True(t, IsConceptFile("a/b/c.MD"))
+	assert.False(t, IsConceptFile("index.md"), "reserved")
+	assert.False(t, IsConceptFile("sub/log.md"), "reserved at any level")
+	assert.False(t, IsConceptFile(".hidden/a.md"), "dot-paths are not part of the bundle")
+	assert.False(t, IsConceptFile("a/.b.md"))
+	assert.False(t, IsConceptFile("image.png"))
+	assert.Equal(t, "services/chat", ConceptID("services/chat.md"))
+	assert.Equal(t, "", ConceptID("../outside.md"))
+	assert.Equal(t, "", ConceptID("/abs.md"))
+}
+
+func TestResolvePath(t *testing.T) {
+	for _, tc := range []struct {
+		dir, target, want string
+		in                bool
+	}{
+		{dir: "services", target: "/tables/users.md", want: "tables/users.md", in: true},
+		{dir: "services", target: "./joy.md", want: "services/joy.md", in: true},
+		{dir: "services", target: "../joy.md", want: "joy.md", in: true},
+		{dir: "services", target: "sub/../joy.md", want: "services/joy.md", in: true},
+		{dir: "", target: "joy.md", want: "joy.md", in: true},
+		{dir: "services", target: "/joy.md#links", want: "joy.md", in: true},
+		{dir: "services", target: "my%20concept.md", want: "services/my concept.md", in: true},
+		{dir: "services", target: "https://example.com/x.md", in: false},
+		{dir: "services", target: "mailto:a@b.c", in: false},
+		{dir: "services", target: "//host/x.md", in: false},
+		{dir: "services", target: "../../../etc/passwd", in: false},
+		{dir: "services", target: "/../../etc/passwd", want: "etc/passwd", in: true}, // ".." at the bundle root stays at the root
+		{dir: "", target: "#fragment-only", in: false},
+		{dir: "", target: "", in: false},
+	} {
+		got, in := ResolvePath(tc.dir, tc.target)
+		assert.Equal(t, tc.want, got, "%q from %q", tc.target, tc.dir)
+		assert.Equal(t, tc.in, in, "%q from %q", tc.target, tc.dir)
+	}
+}
+
+func TestWrapDocument(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	raw := []byte("# Deploy flow\n\nEverything deploys with Ansible from the repo root.\n\n```bash\nansible-playbook x.yml\n```\n\n- step one\n")
+	c := WrapDocument("conventions/deploy-flow", "conventions", raw, now)
+	assert.Equal(t, "conventions/deploy-flow", c.ID)
+	assert.Equal(t, DocumentType, c.Type)
+	assert.Equal(t, "Deploy flow", c.Title)
+	assert.Equal(t, "Everything deploys with Ansible from the repo root.", c.Description)
+	assert.Equal(t, StatusStable, c.Status)
+	assert.Equal(t, "conventions/deploy-flow.md", c.Frontmatter["x-memory-source"])
+	gen, ok := c.Frontmatter["generated"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "process:memory-import", gen["by"])
+	assert.Equal(t, "2026-12-01T12:00:00Z", gen["at"])
+	assert.Equal(t, TrustUnverified, c.TrustTier())
+	assert.True(t, strings.HasSuffix(c.Content, string(raw)), "the file's own text is untouched below the frontmatter")
+
+	// No heading: the title is the path; no prose: no description.
+	c = WrapDocument("notes/draft", "notes", []byte("| a | b |\n|---|---|\n"), now)
+	assert.Equal(t, "draft", c.Title)
+	assert.Empty(t, c.Description)
+	assert.Empty(t, c.Links)
+	// A long first line is cut to 200 runes.
+	c = WrapDocument("x", "", []byte(strings.Repeat("ы", 300)+"\n"), now)
+	assert.Len(t, []rune(c.Description), 200)
+}

@@ -1,0 +1,522 @@
+package service
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// ErrInvalidQuery marks an empty search.
+var ErrInvalidQuery = errors.New("capsa: query is empty")
+
+// Query is one search.
+type Query struct {
+	Text string
+	// Bundle is a slug; "" searches every bundle the token may read.
+	Bundle string
+	Type   string
+	Tags   []string
+	// IncludeNotCurrent also returns deprecated concepts.
+	IncludeNotCurrent bool
+	// Limit is 0 for DefaultLimit.
+	Limit int
+}
+
+// Hit is one result.
+type Hit struct {
+	Bundle      string  `json:"bundle"`
+	Path        string  `json:"path"`
+	Type        string  `json:"type"`
+	Title       string  `json:"title"`
+	Description string  `json:"description,omitempty"`
+	Status      string  `json:"status"`
+	TrustTier   string  `json:"trust_tier"`
+	Stale       bool    `json:"stale"`
+	Heading     string  `json:"heading,omitempty"`
+	Text        string  `json:"text"`
+	Score       float32 `json:"score"`
+	Version     int     `json:"version"`
+}
+
+// Result is a search's answer. Mode is "vector", "fts" when the embedding
+// provider was unavailable and the full-text index answered instead, with
+// "+rerank" appended when a reranker ordered the candidates. The scores of
+// the modes are not comparable.
+type Result struct {
+	Mode          string `json:"mode"`
+	Hits          []Hit  `json:"hits"`
+	LowConfidence bool   `json:"low_confidence"`
+	// Fallback says why the full-text index answered or the reranker was
+	// skipped.
+	Fallback string `json:"fallback_reason,omitempty"`
+	Reranker string `json:"reranker,omitempty"`
+}
+
+// Search ranks the chunks of the allowed bundles against the query. Every
+// call is logged: the query log is what the experiment is measured by.
+func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Result, error) {
+	start := time.Now()
+	text := strings.TrimSpace(q.Text)
+	if text == "" {
+		return nil, ErrInvalidQuery
+	}
+	limit := min(max(q.Limit, s.cfg.DefaultLimit), s.cfg.MaxLimit)
+	// A token restricted to some bundles searches only those, whether or not
+	// the request names a bundle: the restriction belongs to the one filter
+	// both search modes share, not to the branch that resolves a bundle name.
+	filter := store.Filter{Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs}
+	if q.Bundle != "" {
+		b, err := s.bundle(ctx, q.Bundle)
+		if err != nil {
+			return nil, err
+		}
+		if err := visible(tok, b); err != nil {
+			return nil, err
+		}
+		filter.BundleID = b.ID
+	}
+
+	var (
+		hits     []store.Hit
+		err      error
+		mode     = "vector"
+		fallback string
+	)
+	switch s.embed {
+	case nil:
+		mode, fallback = "fts", "no embedding provider configured"
+	default:
+		vecs, e := s.embed.Embed(ctx, []string{text}, embed.Query)
+		if e != nil {
+			mode, fallback = "fts", "embedding provider failed: "+shortErr(e)
+			s.logger.Warn("capsa: embedding provider failed, searching full-text", "error", e)
+		} else {
+			hits, err = s.repo.SearchVector(ctx, vecs[0], &filter, max(limit*4, s.cfg.RerankCandidates))
+			err = wrap("vector search", err)
+		}
+	}
+	if mode == "fts" {
+		hits, err = s.repo.SearchFTS(ctx, Terms(text), &filter, max(limit*4, s.cfg.RerankCandidates))
+		err = wrap("full-text search", err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The reranker sees the best candidates before anything is cut to the
+	// limit; when it fails, the cheap lexical pass stands and the answer
+	// says so.
+	if s.cfg.Reranker != nil && len(hits) > 1 {
+		reranked, rerr := s.rerank(ctx, text, hits, limit)
+		if rerr != nil {
+			fallback = "reranker failed: " + shortErr(rerr)
+			s.logger.Warn("capsa: reranker failed, keeping the search order", "error", rerr)
+		} else {
+			mode, hits = mode+"+rerank", reranked
+		}
+	}
+	if !strings.HasSuffix(mode, "+rerank") {
+		hits = lexRerank(hits, Terms(text), limit)
+	}
+	res := &Result{Mode: mode, Hits: make([]Hit, 0, len(hits)), Fallback: fallback, Reranker: s.cfg.RerankerName()}
+	for i := range hits {
+		h := &hits[i]
+		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
+			Description: h.Description, Status: h.Status, TrustTier: h.TrustTier,
+			Stale:   h.StaleMalformed || (h.StaleAfter != nil && !start.Before(*h.StaleAfter)),
+			Heading: h.Heading, Text: h.Text, Score: h.Score, Version: h.Version})
+	}
+	res.LowConfidence = mode == "vector" && lowConfidence(hits)
+
+	var top *float32
+	if len(hits) > 0 {
+		top = &hits[0].Score
+	}
+	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top)
+	_ = s.repo.TouchToken(ctx, tok.ID)
+	return res, nil
+}
+
+// lowConfidence flags a vector answer that may have nothing behind it: no
+// hit, a weak best score, or two candidates that are equally close. It is an
+// advisory signal — the cosine of an unanswerable question overlaps that of
+// an answerable one, so a threshold cannot replace reading the chunks.
+func lowConfidence(hits []store.Hit) bool {
+	switch {
+	case len(hits) == 0, hits[0].Score < 0.3:
+		return true
+	case len(hits) > 1 && hits[0].Score-hits[1].Score < 0.01:
+		return true
+	default:
+		return false
+	}
+}
+
+const (
+	keyBoostPerTerm = 0.02
+	keyBoostMax     = 0.06
+	maxPerConcept   = 2 // chunks of one concept among the first results
+	diversityWindow = 5
+)
+
+// rerank applies the cheap, measured tweaks on top of the provider's order:
+// a small boost for chunks that literally contain query terms (identifiers
+// and numbers stay findable whatever the model makes of them), then at most
+// two chunks per concept among the first results, so one long document
+// cannot fill the whole answer.
+func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
+	long := make([]string, 0, len(terms))
+	for _, t := range terms {
+		if len([]rune(t)) >= 4 {
+			long = append(long, t)
+		}
+	}
+	if len(long) > 0 {
+		boosted := slices.Clone(hits)
+		for i := range boosted {
+			text := strings.ToLower(boosted[i].Heading + " " + boosted[i].Text)
+			boost := 0.0
+			for _, t := range long {
+				if strings.Contains(text, t) {
+					boost += keyBoostPerTerm
+				}
+			}
+			boosted[i].Score += float32(min(boost, keyBoostMax))
+		}
+		slices.SortStableFunc(boosted, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
+		hits = boosted
+	}
+	return diversify(hits, limit)
+}
+
+// rerank lets the configured reranker order the candidates: the best
+// RerankCandidates hits go to it with their heading, its scores replace the
+// search's, hits under RerankMinScore are dropped, and the per-concept
+// diversity rule still applies to the final order.
+func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, limit int) ([]store.Hit, error) {
+	n := min(len(hits), s.cfg.RerankCandidates)
+	texts := make([]string, n)
+	for i := range n {
+		if hits[i].Heading != "" {
+			texts[i] = hits[i].Heading + "\n" + hits[i].Text
+		} else {
+			texts[i] = hits[i].Text
+		}
+	}
+	scores, err := s.cfg.Reranker.Rerank(ctx, query, texts)
+	if err != nil {
+		return nil, fmt.Errorf("rerank %s: %w", s.cfg.Reranker.Name(), err)
+	}
+	out := make([]store.Hit, 0, min(limit, len(scores)))
+	for _, sc := range scores {
+		if sc.Index < 0 || sc.Index >= n || sc.Value < s.cfg.RerankMinScore || math.IsNaN(float64(sc.Value)) {
+			continue
+		}
+		h := hits[sc.Index]
+		h.Score = sc.Value
+		out = append(out, h)
+	}
+	slices.SortStableFunc(out, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
+	return diversify(out, limit), nil
+}
+
+// diversify keeps at most maxPerConcept chunks of one concept among the
+// first results, so one long document cannot fill the whole answer.
+func diversify(hits []store.Hit, limit int) []store.Hit {
+	out := make([]store.Hit, 0, min(limit, len(hits)))
+	perConcept := map[int64]int{}
+	for i := range hits {
+		if len(out) >= limit {
+			break
+		}
+		h := &hits[i]
+		if len(out) < diversityWindow {
+			if perConcept[h.ConceptID] >= maxPerConcept {
+				continue
+			}
+			perConcept[h.ConceptID]++
+		}
+		out = append(out, *h)
+	}
+	return out
+}
+
+// Terms splits a text into the words the full-text search and the key boost
+// use: lowercase runs of letters and digits of at least two characters.
+func Terms(text string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if len([]rune(w)) >= 2 && !seen[w] {
+			seen[w] = true
+			out = append(out, w)
+		}
+		if len(out) == 32 {
+			break
+		}
+	}
+	return out
+}
+
+// shortErr keeps a provider error to one short line for logs and results.
+func shortErr(err error) string {
+	s := err.Error()
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return s[:min(len(s), 160)]
+}
+
+// wrap adds the operation to an error of the repository layer; the sentinel
+// errors stay reachable through errors.Is.
+func wrap(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+// ---------------------------------------------------------------------------
+// Episodes
+// ---------------------------------------------------------------------------
+
+// Remember stores a raw memory of an agent; a later phase consolidates
+// episodes into concepts.
+func (s *Service) Remember(ctx context.Context, tok *store.Token, slug, text string) (int64, error) {
+	text = strings.TrimSpace(text)
+	switch {
+	case text == "":
+		return 0, errors.New("capsa: episode text is empty")
+	case len(text) > 64<<10:
+		return 0, errors.New("capsa: episode text exceeds 64 KiB")
+	}
+	b, err := s.bundleForWrite(ctx, tok, slug)
+	if err != nil {
+		return 0, err
+	}
+	id, err := s.repo.InsertEpisode(ctx, b.ID, text, tok.Name)
+	if err != nil {
+		return 0, wrap("remember", err)
+	}
+	_ = s.repo.Audit(ctx, tok.ID, tok.Name, "episode.remember", b.ID, "", nil)
+	return id, nil
+}
+
+// ListEpisodes returns the newest episodes of a bundle.
+func (s *Service) ListEpisodes(ctx context.Context, tok *store.Token, slug string, limit int) ([]store.Episode, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	episodes, err := s.repo.ListEpisodes(ctx, b.ID, min(max(limit, 20), 200))
+	return episodes, wrap("list episodes", err)
+}
+
+// ---------------------------------------------------------------------------
+// Tokens
+// ---------------------------------------------------------------------------
+
+var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}
+
+// CreateToken issues a bearer token and returns its plaintext once.
+func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, bundles []string) (string, *store.Token, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 100 {
+		return "", nil, fmt.Errorf("token name must be 1..100 characters, got %q", name)
+	}
+	if len(scopes) == 0 {
+		scopes = []string{store.ScopeRead}
+	}
+	slices.Sort(scopes)
+	scopes = slices.Compact(scopes)
+	for _, sc := range scopes {
+		if !slices.Contains(allScopes, sc) {
+			return "", nil, fmt.Errorf("%w: %q", ErrInvalidScope, sc)
+		}
+	}
+	ids := make([]string, 0, len(bundles))
+	for _, slug := range bundles {
+		b, err := s.bundle(ctx, slug)
+		if err != nil {
+			return "", nil, err
+		}
+		ids = append(ids, b.ID)
+	}
+	raw := make([]byte, 24)
+	if _, err := rand.Read(raw); err != nil {
+		return "", nil, fmt.Errorf("token randomness: %w", err)
+	}
+	plaintext := "mem_" + base64.RawURLEncoding.EncodeToString(raw)
+	tok, err := s.repo.CreateToken(ctx, name, hashToken(plaintext), plaintext[:12], scopes, ids)
+	if err != nil {
+		return "", nil, wrap("create token", err)
+	}
+	_ = s.repo.Audit(ctx, tok.ID, actor, "token.create", "", "", nil)
+	return plaintext, tok, nil
+}
+
+// Authenticate resolves a bearer token; an unknown token is store.ErrNotFound
+// and a revoked one ErrForbidden.
+func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.Token, error) {
+	plaintext = strings.TrimSpace(plaintext)
+	if plaintext == "" {
+		return nil, store.ErrNotFound
+	}
+	tok, err := s.repo.GetTokenByHash(ctx, hashToken(plaintext))
+	if err != nil {
+		return nil, wrap("authenticate", err)
+	}
+	if !tok.Active() {
+		return nil, fmt.Errorf("%w: token %s is revoked", ErrForbidden, tok.Name)
+	}
+	return tok, nil
+}
+
+// ListTokens returns every token.
+func (s *Service) ListTokens(ctx context.Context) ([]store.Token, error) {
+	tokens, err := s.repo.ListTokens(ctx)
+	return tokens, wrap("list tokens", err)
+}
+
+// RevokeToken revokes a token.
+func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
+	if err := s.repo.RevokeToken(ctx, id); err != nil {
+		return wrap("revoke token", err)
+	}
+	return wrap("revoke token", s.repo.Audit(ctx, "", actor, "token.revoke", "", "", nil))
+}
+
+// RevokeTokenByName revokes the token with that name.
+func (s *Service) RevokeTokenByName(ctx context.Context, actor, name string) error {
+	tok, err := s.repo.GetTokenByName(ctx, name)
+	if err != nil {
+		return wrap("revoke token", err)
+	}
+	return s.RevokeToken(ctx, actor, tok.ID)
+}
+
+func hashToken(plaintext string) string {
+	h := sha256.Sum256([]byte(plaintext))
+	return hex.EncodeToString(h[:])
+}
+
+// ---------------------------------------------------------------------------
+// Indexing and logs
+// ---------------------------------------------------------------------------
+
+// IndexPending embeds up to batch chunks that still have no embedding — the
+// worker's and the CLI's way to finish what a write or an import left
+// pending. Returns how many chunks it embedded.
+func (s *Service) IndexPending(ctx context.Context, batch int) (int, error) {
+	if s.embed == nil {
+		return 0, ErrNoEmbeddings
+	}
+	if batch <= 0 {
+		batch = 256
+	}
+	pending, err := s.repo.ListPendingChunks(ctx, batch)
+	if err != nil || len(pending) == 0 {
+		return 0, wrap("list pending chunks", err)
+	}
+	texts := make([]string, len(pending))
+	for i := range pending {
+		texts[i] = okf.Chunk{Heading: pending[i].Heading, Text: pending[i].Text}.Input()
+	}
+	vecs, err := s.embed.Embed(ctx, texts, embed.Document)
+	if err != nil {
+		return 0, fmt.Errorf("embed pending chunks: %w", err)
+	}
+	byConcept := map[int64][]int{}
+	vecsBy := map[int64][][]float32{}
+	for i, p := range pending {
+		byConcept[p.ConceptID] = append(byConcept[p.ConceptID], p.Ord)
+		vecsBy[p.ConceptID] = append(vecsBy[p.ConceptID], vecs[i])
+	}
+	n := 0
+	for conceptID, ords := range byConcept {
+		if err := s.repo.SetChunkEmbeddings(ctx, conceptID, ords, vecsBy[conceptID]); err != nil {
+			return n, fmt.Errorf("store embeddings: %w", err)
+		}
+		n += len(ords)
+	}
+	return n, nil
+}
+
+// Stats is the experiment's dashboard: bundles and their indexing state, the
+// query log aggregates, and the token count.
+type Stats struct {
+	Bundles []BundleInfo       `json:"bundles"`
+	Queries []store.QueryStats `json:"queries"`
+	Tokens  int                `json:"tokens"`
+}
+
+// Stats returns the aggregates.
+func (s *Service) Stats(ctx context.Context) (*Stats, error) {
+	bundles, err := s.ListBundles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	queries, err := s.repo.QueryStats(ctx)
+	if err != nil {
+		return nil, wrap("query stats", err)
+	}
+	tokens, err := s.ListTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens)}, nil
+}
+
+// RecentQueries returns the newest logged searches (the admin log view).
+func (s *Service) RecentQueries(ctx context.Context, limit int) ([]store.QueryLogEntry, error) {
+	queries, err := s.repo.RecentQueries(ctx, min(max(limit, 1), 1000))
+	return queries, wrap("recent queries", err)
+}
+
+// CheckContent is the startup self-check, for the commands that rewrite:
+// a key that does not open the stored content, or sealed content with no
+// key, must stop them before anything is written.
+func (s *Service) CheckContent(ctx context.Context) (store.ContentCounts, error) {
+	c, err := s.repo.CheckContent(ctx)
+	return c, wrap("content check", err)
+}
+
+// ContentCounts reports how many stored content values are sealed and how
+// many are plaintext: what a rewrite would touch.
+func (s *Service) ContentCounts(ctx context.Context) (store.ContentCounts, error) {
+	c, err := s.repo.CountContent(ctx)
+	return c, wrap("count content", err)
+}
+
+// RewriteContent seals (seal) or opens every stored content value in place;
+// returns how many values changed.
+func (s *Service) RewriteContent(ctx context.Context, seal bool) (int, error) {
+	if seal {
+		n, err := s.repo.EncryptAll(ctx)
+		return n, wrap("encrypt", err)
+	}
+	n, err := s.repo.DecryptAll(ctx)
+	return n, wrap("decrypt", err)
+}
+
+// RecentAudit returns the newest audit rows.
+func (s *Service) RecentAudit(ctx context.Context, limit int) ([]store.AuditEntry, error) {
+	audit, err := s.repo.RecentAudit(ctx, min(max(limit, 1), 1000))
+	return audit, wrap("recent audit", err)
+}

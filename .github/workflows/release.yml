@@ -1,0 +1,144 @@
+# Release: on a v* tag, the binaries and archives through GoReleaser and the
+# multi-platform image on GHCR (ghcr.io/svetlovtech/capsa). On a push to main
+# the same image job publishes the :edge tag; on a pull request it only builds
+# (push: false) to prove the Dockerfile.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions: {}
+
+# A release in flight is never cancelled by a newer one.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOWORK: off
+
+jobs:
+  # The config is checked before anything is built or published.
+  check:
+    name: GoReleaser config
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          install-only: true
+          version: latest
+
+      - name: goreleaser check
+        run: goreleaser check
+
+  # -------------------------------------------------------------------------
+  # Binaries, archives, checksums, SBOMs and the GitHub Release.
+  # -------------------------------------------------------------------------
+  release:
+    name: GoReleaser
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The sboms section of .goreleaser.yml catalogs the archives with syft.
+      - name: Install syft
+        uses: anchore/sbom-action/download-syft@v0
+        with:
+          syft-version: latest
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: latest
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # -------------------------------------------------------------------------
+  # The container image: linux/amd64 + linux/arm64, provenance and SBOM.
+  #   tag v1.2.3  -> 1.2.3, 1.2, 1, latest (a pre-release gets no latest)
+  #   main        -> edge
+  #   every event -> sha-<commit>
+  #   pull_request: built (both platforms), never pushed.
+  # -------------------------------------------------------------------------
+  image:
+    name: Image (ghcr.io/svetlovtech/capsa)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      packages: write
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/svetlovtech/capsa
+          flavor: |
+            latest=auto
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
+            type=sha,format=long
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.version }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=capsa
+          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=capsa' || '' }}
