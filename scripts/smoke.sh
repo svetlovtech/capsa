@@ -315,7 +315,8 @@ export CAPSA_CONTENT_KEY="$("$CAPSA_BIN" keygen | jq -r .CAPSA_CONTENT_KEY)"
 [ "${#CAPSA_CONTENT_KEY}" -ge 40 ] || die "keygen did not return a content key"
 
 # Without --yes, encrypt only counts: the safety default seals nothing.
-out="$("$CAPSA_BIN" encrypt)" || die "encrypt without --yes failed"
+# Without --yes it only counts — and exits 1, so a script notices that nothing was sealed.
+if out="$("$CAPSA_BIN" encrypt)"; then die "encrypt without --yes must exit 1 after counting"; fi
 jq -e '.dry_run == true and .plaintext_values > 0 and .sealed_values == 0' <<<"$out" >/dev/null \
   || { printf '%s\n' "$out" >&2; die "encrypt without --yes must only count, not seal"; }
 
