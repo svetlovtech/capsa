@@ -1,0 +1,128 @@
+package main
+
+import (
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/testdb"
+)
+
+func TestCLILoad(t *testing.T) {
+	clearSettings(t)
+	c := &cli{}
+	err := c.load()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "configuration: CAPSA_DATABASE_URL")
+
+	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa")
+	t.Setenv("CAPSA_LOG_LEVEL", "debug")
+	require.NoError(t, c.load())
+	assert.Equal(t, "debug", c.cfg.LogLevel)
+	assert.Equal(t, "127.0.0.1:8116", c.cfg.HTTPAddr, "the defaults are the configuration's")
+
+	// ENV_FILE names the file, and the file wins over the environment.
+	env := filepath.Join(t.TempDir(), "capsa.env")
+	require.NoError(t, os.WriteFile(env, []byte("CAPSA_LOG_LEVEL=warn\nCAPSA_DATABASE_URL=postgres://from-file@db:5432/capsa\n"), 0o600))
+	t.Setenv("ENV_FILE", env)
+	t.Setenv("CAPSA_LOG_LEVEL", "debug")
+	require.NoError(t, c.load())
+	assert.Equal(t, "warn", c.cfg.LogLevel, "the file wins")
+	assert.Equal(t, "postgres://from-file@db:5432/capsa", c.cfg.DatabaseURL)
+
+	require.NoError(t, os.WriteFile(env, []byte("CAPSA_LOG_LEVEL\n"), 0o600))
+	err = c.load()
+	require.Error(t, err, "a line that is not KEY=VALUE")
+	assert.Contains(t, err.Error(), "env file")
+}
+
+func TestCLIService(t *testing.T) {
+	loaded := loadedCLI(t)
+	svc, err := loaded.service()
+	require.NoError(t, err)
+	require.NotNil(t, loaded.pool)
+	st, err := svc.Stats(t.Context())
+	require.NoError(t, err, "the service runs against the migrated schema")
+	assert.Empty(t, st.Bundles)
+
+	again, err := loaded.service()
+	require.NoError(t, err)
+	assert.Same(t, svc, again, "the service is opened once per process")
+	loaded.close()
+	loaded.close() // twice is fine
+	same, err := loaded.service()
+	require.NoError(t, err)
+	assert.Same(t, svc, same, "and stays the one that was opened")
+
+	quiet := slog.New(slog.DiscardHandler)
+	t.Run("the database does not answer", func(t *testing.T) {
+		c := &cli{cfg: capsa.Config{DatabaseURL: refusingDSN(t)}, logger: quiet}
+		_, err := c.service()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "open the database:")
+		assert.Nil(t, c.pool)
+	})
+	t.Run("the migrations fail", func(t *testing.T) {
+		dsn := testdb.Create(t)
+		conn, err := pgx.Connect(t.Context(), dsn)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close(t.Context()) })
+		// A ledger that is not one: the migrator cannot read it.
+		_, err = conn.Exec(t.Context(), `CREATE TABLE schema_migrations (x int)`)
+		require.NoError(t, err)
+		c := &cli{cfg: capsa.Config{DatabaseURL: dsn}, logger: quiet}
+		_, err = c.service()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "migrate the database:")
+		assert.Nil(t, c.pool, "a service that could not be wired releases its pool")
+		assert.Nil(t, c.svc)
+	})
+	t.Run("the embeddings configuration", func(t *testing.T) {
+		c := &cli{cfg: capsa.Config{DatabaseURL: loaded.cfg.DatabaseURL, EmbeddingsBaseURL: "http://127.0.0.1:11434/v1"}, logger: quiet}
+		_, err := c.service()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "embeddings configuration: embeddings provider:")
+	})
+	t.Run("the content key configuration", func(t *testing.T) {
+		c := &cli{cfg: capsa.Config{DatabaseURL: loaded.cfg.DatabaseURL, ContentKey: "not base64"}, logger: quiet}
+		_, err := c.service()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "content key configuration: CAPSA_CONTENT_KEY:")
+	})
+}
+
+func TestSplit(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want []string
+	}{
+		{"a comma-separated list", "read, write", []string{"read", "write"}},
+		{"one value with space around it", " read ", []string{"read"}},
+		{"an empty list", "", nil},
+		{"only separators", " , ,", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, split(tt.in))
+		})
+	}
+}
+
+func TestPrintJSON(t *testing.T) {
+	read := capsys(t)
+	printJSON(map[string]any{"slug": "ops", "n": 2})
+	assert.Equal(t, "{\n  \"n\": 2,\n  \"slug\": \"ops\"\n}\n", read().stdout, "indented, one line per key")
+
+	// A value JSON cannot hold is dropped, not panicked on: the output is
+	// best effort, the exit code is the contract.
+	read = capsys(t)
+	printJSON(make(chan int))
+	assert.Empty(t, read().stdout)
+}
