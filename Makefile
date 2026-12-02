@@ -19,8 +19,8 @@ export SMOKE_DB_URL SMOKE_PG_IMAGE
 export GOWORK := off
 
 .DEFAULT_GOAL := build
-.PHONY: help build test test-race coverage-gate lint fmt vet tidy smoke run keygen \
-         image up down clean
+.PHONY: help build test test-race coverage-gate cover lint fmt vet tidy smoke run \
+         keygen image up down clean
 
 ## build: build bin/capsa with the version from git
 build:
@@ -41,6 +41,11 @@ coverage-gate: test-race
 	@total=$$($(GO) tool cover -func=coverage.out | awk '/^total:/ { sub(/%/, "", $$3); print $$3 }'); \
 	echo "total coverage: $${total}%"; \
 	awk -v t="$$total" -v min="$(COVERAGE_MIN)" 'BEGIN { if (t < min) { printf "coverage %s%% is below the %s%% gate\n", t, min; exit 1 } }'
+
+## cover: the suite with a coverage profile, then the coverage of every package and the total
+cover: test-race
+	@awk 'NR > 1 { pkg = $$1; sub(/\/[^\/]*\.go:.*/, "", pkg); stmts[pkg] += $$2; if ($$3 > 0) hit[pkg] += $$2; all += $$2; if ($$3 > 0) done += $$2 } \
+		END { for (pkg in stmts) printf "%6.1f%%  %s\n", 100 * hit[pkg] / stmts[pkg], pkg; printf "%6.1f%%  total\n", 100 * done / all }' coverage.out | sort -k2
 
 ## lint: golangci-lint with the repo's .golangci.yml
 lint:
