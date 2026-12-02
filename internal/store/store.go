@@ -115,18 +115,27 @@ func (r *Repo) UpsertBundle(ctx context.Context, slug, title, description, versi
 	if len(settings) == 0 {
 		settings = json.RawMessage(`{}`)
 	}
-	rows, _ := r.db.Query(ctx, `INSERT INTO memory_bundles (slug, title, description, okf_version, settings)
+	rows, err := r.db.Query(ctx, `INSERT INTO memory_bundles (slug, title, description, okf_version, settings)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (slug) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description,
 			okf_version = EXCLUDED.okf_version, settings = EXCLUDED.settings, updated_at = now()
 		RETURNING `+bundleColumns, slug, title, description, version, settings)
+	if err != nil {
+		return nil, mapErr(err)
+	}
 	b, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Bundle])
-	return &b, mapErr(err)
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &b, nil
 }
 
 // GetBundle returns the bundle by slug.
 func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
-	rows, _ := r.db.Query(ctx, `SELECT `+bundleColumns+` FROM memory_bundles WHERE slug = $1`, slug)
+	rows, err := r.db.Query(ctx, `SELECT `+bundleColumns+` FROM memory_bundles WHERE slug = $1`, slug)
+	if err != nil {
+		return nil, mapErr(err)
+	}
 	b, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Bundle])
 	if err != nil {
 		return nil, mapErr(err)
@@ -278,11 +287,13 @@ func (r *Repo) UpsertConcept(ctx context.Context, c *Concept, actor string) (Ups
 	return res, nil
 }
 
-// sealedConcept is the concept's text as stored: sealed when a key is set.
+// sealedConceptFields is a concept's text as the database holds it: sealed
+// when a key is set, as written when not.
 type sealedConceptFields struct {
 	title, description, frontmatter, body, content string
 }
 
+// sealedConcept seals the text columns of the concept for its row.
 func (r *Repo) sealedConcept(c *Concept) (sealedConceptFields, error) {
 	var s sealedConceptFields
 	var err error
@@ -325,8 +336,11 @@ func (r *Repo) openConcept(c *Concept) error {
 
 // GetConcept returns the concept by bundle and path.
 func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept, error) {
-	rows, _ := r.db.Query(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
+	rows, err := r.db.Query(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
 		WHERE bundle_id = $1::uuid AND path = $2`, bundleID, path)
+	if err != nil {
+		return nil, mapErr(err)
+	}
 	c, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Concept])
 	if err != nil {
 		return nil, mapErr(err)
@@ -626,18 +640,19 @@ func (r *Repo) ListEpisodes(ctx context.Context, bundleID string, limit int) ([]
 	return out, nil
 }
 
-// vectorLiteral renders a vector for a `::halfvec` / `::vector` cast.
+// vectorLiteral renders a vector for a `::halfvec` / `::vector` cast: the
+// shortest float32 spelling of every component, no separator space.
 func vectorLiteral(v []float32) string {
-	var b strings.Builder
-	b.WriteByte('[')
+	buf := make([]byte, 0, len(v)*13+2) // the shortest float32 spelling is about a dozen characters
+	buf = append(buf, '[')
 	for i, x := range v {
 		if i > 0 {
-			b.WriteByte(',')
+			buf = append(buf, ',')
 		}
-		b.WriteString(strconv.FormatFloat(float64(x), 'g', -1, 32))
+		buf = strconv.AppendFloat(buf, float64(x), 'g', -1, 32)
 	}
-	b.WriteByte(']')
-	return b.String()
+	buf = append(buf, ']')
+	return string(buf)
 }
 
 // toArray turns nil into an empty array for NOT NULL text[] columns.
@@ -648,9 +663,11 @@ func toArray(s []string) []string {
 	return s
 }
 
-// escapeLike makes a prefix safe inside a LIKE pattern.
+// likeEscaper makes a prefix safe inside a LIKE pattern.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
+	return likeEscaper.Replace(s)
 }
 
 // mapErr translates pgx errors at the repository boundary.
