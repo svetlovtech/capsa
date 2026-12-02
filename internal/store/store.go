@@ -1,4 +1,4 @@
-// Package store is the memory service's PostgreSQL repository: OKF bundles
+// Package store is capsa's PostgreSQL repository: OKF bundles
 // and concepts with their chunks and edges, search (vector and full-text),
 // agent tokens, and the audit and query logs.
 //
