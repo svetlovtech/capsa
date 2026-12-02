@@ -56,7 +56,10 @@ func ScanBundle(root string) (*Bundle, error) {
 		if err != nil {
 			return err
 		}
-		if strings.HasPrefix(d.Name(), ".") {
+		// A dot-path is not part of the bundle (§3.1) — but the root itself
+		// is the bundle however it was named: ".", or a directory of a
+		// dot-name the caller chose.
+		if p != root && strings.HasPrefix(d.Name(), ".") {
 			if d.IsDir() {
 				return fs.SkipDir
 			}
