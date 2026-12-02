@@ -1,6 +1,6 @@
 # Contributing to capsa
 
-Thanks for your interest. This guide gets you from a clone to a passing PR in under ten minutes. For how the pieces fit, read [docs/design.md](docs/design.md); for the agent-facing rules of the repo, [AGENTS.md](AGENTS.md) says the same things for a coding agent.
+Thanks for your interest. This guide gets you from a clone to a passing PR in under ten minutes. For how the pieces fit, read [docs/design.md](docs/design.md); for why they are that way, the [journal](docs/journal/); for the agent-facing rules of the repo, [AGENTS.md](AGENTS.md) says the same things for a coding agent.
 
 ## Prerequisites
 
@@ -28,9 +28,12 @@ The tests that touch the database need the instance above. Without `DB_PORT` the
 
 ```bash
 DB_PORT=5432 DB_USER=postgres DB_PASSWORD=postgres go test -race ./...
+make cover DB_PORT=5432 DB_PASSWORD=postgres   # the same, with a profile: the coverage per package and the total
 ```
 
-`DB_HOST` (default `127.0.0.1`), `DB_NAME` (default `postgres`) and `DB_SSLMODE` (default `disable`) can be overridden the same way. Every database test gets a fresh scratch database (`capsa_<timestamp>`), migrates it the way the binary does, and drops it at the end — you need a role that may `CREATE DATABASE` and `CREATE EXTENSION vector`, which `postgres` is on the Docker image.
+CI runs the suite with `-race -shuffle=on`, gates the total coverage at 70 % and uploads the profile to Codecov; `make coverage-gate` is that gate in one command.
+
+`DB_HOST` (default `127.0.0.1`), `DB_NAME` (default `postgres`) and `DB_SSLMODE` (default `disable`) can be overridden the same way. Every database test gets a fresh scratch database (`capsa_<timestamp>`), migrates it the way the binary does, and drops it at the end — you need a role that may `CREATE DATABASE` and `CREATE EXTENSION vector`, which `postgres` is on the Docker image. The scratch databases come from `internal/testdb`: `testdb.New(t)` (migrated, with a pool) or `testdb.Create(t)` (empty, a DSN — for a test that applies the migrations itself).
 
 Lint and format:
 
@@ -40,6 +43,20 @@ golangci-lint fmt ./...     # gofmt + goimports
 ```
 
 `new-from-rev: origin/main` needs a full clone with `origin/main` fetched: a shallow clone reports nothing, which looks like a pass.
+
+### Worktrees: several changes at once
+
+One change, one branch — and when changes are developed in parallel (by people or by coding agents), one **worktree** each, so that nobody's half-finished edit sits in somebody else's working directory:
+
+```bash
+git worktree add ../capsa-memory-edit -b feat/memory-edit main
+```
+
+The rule that keeps parallel branches mergeable is ownership: the plan (or the brief, for an agent) names, for every branch, the files it owns and the files it must not touch. A file every branch needs — `CHANGELOG.md`, `cmd/capsa/root.go`, `internal/service/service.go`, `config.go` — gets one owner, or edits confined to the lines the others will not touch. Commit in small Conventional Commits: a merge can then drop the one commit that does not belong. Whoever merges does it with `git merge`, one branch at a time, resolves the conflicts in the shared files (the `[Unreleased]` list of the CHANGELOG first of all), and runs every gate after each merge, before any push.
+
+## The journal
+
+[docs/journal/](docs/journal/) is the record of the decisions behind capsa and the cases that taught something — what was done, how, and what was the case. Write an entry when a decision is worth re-reading later: a direction taken or rejected, a rule added after an incident, a bug whose root cause the fix does not show. A refactor that changes nothing observable is a commit, not an entry. The format, the numbering (next free number, never renumbered) and the index are in [docs/journal/README.md](docs/journal/README.md).
 
 ## Conventions
 
@@ -63,7 +80,7 @@ These are the rules the tests enforce. Breaking one of them is a bug even when t
 
 ## Commit style
 
-[Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`. Types in use: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`. The scope is the package or the command: `feat(mcp): add a limit to memory_list`, `fix(store): keep the tsv of unchanged chunks`. The subject is imperative, 50 characters or fewer; the body says why.
+[Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`. Types in use: `feat`, `fix`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`. The scope is the package or the command: `feat(mcp): add a limit to memory_list`, `fix(store): keep the tsv of unchanged chunks`. The subject is imperative, 50 characters or fewer; the body says why.
 
 Reference an issue with a closing keyword (`closes #12`, `fixes #34`) so the issue closes on merge.
 
