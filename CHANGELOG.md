@@ -6,7 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- `make cover`: the test suite with a coverage profile, then the coverage of every package and the total.
+- CI uploads the coverage profile to Codecov after the 70 % coverage gate (an upload that fails is not a red build).
+- `docs/journal/`: the decisions behind capsa and the cases that taught something, starting with the move out of the private monorepo, why research digests stay out of the repositories, why Apache-2.0 stays, and the slop audit of 2026-12-02.
+- The Docker image declares the Open Containers labels (title, description, source, licenses, version), so a plain `docker build` describes the image the way the GHCR image does.
+
+### Changed
+
+- The lint gate is wider: twenty-two linters and nineteen more revive rules, each clean on the whole tree when enabled.
+- `capsa doctor` asks pgvector's version once; the repository checks the error of every query; the mass rewrite reads each table through one typed helper; a 1024-dimension vector is rendered in 2 allocations instead of 1039. No change in behaviour, output or SQL.
+- The test suite covers 91 % of the statements (from 75 %): the CLI and the test database helper had no tests at all.
+
+### Fixed
+
+- `capsa import --dir .` (and a bundle root whose own name starts with a dot) scanned nothing and reported an empty bundle; with `--prune` it removed every concept of the bundle. The bundle root is scanned however it was named.
 
 ## [0.1.0] - 2026-12-02
 
