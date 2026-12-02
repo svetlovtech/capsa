@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -58,7 +58,7 @@ func writeBundle(dir string, b *store.Bundle, rows []store.ConceptContent) error
 	for _, r := range rows {
 		paths = append(paths, r.Path)
 	}
-	sort.Strings(paths)
+	slices.Sort(paths)
 	for _, p := range paths {
 		fmt.Fprintf(&sb, "- [%s](%s.md)\n", p, p)
 	}
