@@ -53,8 +53,8 @@ func TestScanBundle(t *testing.T) {
 	assert.Equal(t, "services", b.Concepts[1].Dir)
 
 	// A malformed concept is a bundle error, not a skip.
-	deleteBroken := writeBundle(t, map[string]string{"bad.md": "---\ntype: [oops\n---\n"})
-	_, err = ScanBundle(deleteBroken)
+	broken := writeBundle(t, map[string]string{"bad.md": "---\ntype: [oops\n---\n"})
+	_, err = ScanBundle(broken)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "bad.md")
 }
@@ -101,4 +101,69 @@ func TestScanBundleSkipsSymlinks(t *testing.T) {
 	assert.Equal(t, "ops/deploy", b.Concepts[0].ID)
 	assert.ElementsMatch(t, []string{"ext", "link.md"}, b.Skipped)
 	assert.Empty(t, b.Assets, "nothing from outside the bundle was even listed")
+}
+
+// The bundle's metadata comes from the frontmatter of the root index.md;
+// an index without frontmatter, or with frontmatter that does not parse,
+// gives none — it is not an error.
+func TestRootIndexMetadata(t *testing.T) {
+	for name, index := range map[string]string{
+		"plain text":            "# Ops\n",
+		"unclosed frontmatter":  "---\ntitle: Ops\n",
+		"malformed frontmatter": "---\ntitle: [Ops\n---\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, err := ScanBundle(writeBundle(t, map[string]string{"index.md": index, "a.md": "---\ntype: x\n---\n"}))
+			require.NoError(t, err)
+			assert.Empty(t, b.Title)
+			assert.Empty(t, b.Version)
+			assert.Len(t, b.Concepts, 1)
+		})
+	}
+	// No index at all.
+	b, err := ScanBundle(writeBundle(t, map[string]string{"a.md": "---\ntype: x\n---\n"}))
+	require.NoError(t, err)
+	assert.Empty(t, b.Title)
+}
+
+// An index.md in a subdirectory is reserved too: it is not a concept, and it
+// is not the bundle's index either.
+func TestNestedIndexIsNotTheRootIndex(t *testing.T) {
+	b, err := ScanBundle(writeBundle(t, map[string]string{
+		"index.md":     "---\ntitle: Root\n---\n",
+		"sub/index.md": "---\ntitle: Nested\n---\n",
+		"sub/a.md":     "---\ntype: x\n---\n",
+	}))
+	require.NoError(t, err)
+	assert.Equal(t, "Root", b.Title)
+	assert.Empty(t, b.NonConcepts, "reserved files are neither concepts nor non-concepts")
+	assert.Len(t, b.Concepts, 1)
+}
+
+// A file or a directory the process may not read is an error of the scan,
+// not a silently thinner bundle.
+func TestScanBundleRefusesWhatItCannotRead(t *testing.T) {
+	root := writeBundle(t, map[string]string{"a.md": "---\ntype: x\n---\n", "secret.md": "---\ntype: y\n---\n"})
+	secret := filepath.Join(root, "secret.md")
+	require.NoError(t, os.Chmod(secret, 0))
+	t.Cleanup(func() { _ = os.Chmod(secret, 0o600) })
+	t.Run("a file", func(t *testing.T) {
+		_, err := ScanBundle(root)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "okf: read secret.md")
+	})
+	t.Run("a directory", func(t *testing.T) {
+		require.NoError(t, os.Chmod(secret, 0o600))
+		sub := filepath.Join(root, "sub")
+		require.NoError(t, os.Mkdir(sub, 0))
+		t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
+		_, err := ScanBundle(root)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "okf: scan bundle")
+	})
+	t.Run("no root at all", func(t *testing.T) {
+		_, err := ScanBundle(filepath.Join(root, "missing"))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "okf: open bundle root")
+	})
 }
