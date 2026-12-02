@@ -116,6 +116,9 @@ func TestTaskStatus(t *testing.T) {
 	c := parse(t, "tasks/a", "---\ntype: Task\n---\n")
 	assert.Equal(t, StatusStable, c.Status)
 	assert.True(t, c.IsCurrent(), "an absent status is stable, which is current knowledge")
+	assert.Equal(t, TaskOpen, TaskStatusOf(StatusStable), "the rule for a raw status, as a store row holds it")
+	assert.Equal(t, TaskOpen, TaskStatusOf(TaskOpen))
+	assert.Equal(t, "blocked", TaskStatusOf("blocked"))
 	for _, s := range []string{TaskOpen, TaskInProgress, TaskDone, TaskFailed, TaskCancelled} {
 		assert.True(t, IsTaskStatus(s), s)
 	}

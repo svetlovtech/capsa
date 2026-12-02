@@ -36,14 +36,24 @@ var taskStatuses = []string{TaskOpen, TaskInProgress, TaskDone, TaskFailed, Task
 // IsTaskStatus reports whether s is one of the task statuses.
 func IsTaskStatus(s string) bool { return slices.Contains(taskStatuses, s) }
 
+// TaskStatusOf maps a raw status value of a Task to its lifecycle status:
+// "stable", which is what an absent status reads as, is an open task; any
+// other value is returned as written.
+func TaskStatusOf(raw string) string {
+	if raw == StatusStable {
+		return TaskOpen
+	}
+	return raw
+}
+
 // TaskStatus returns the lifecycle status of a task. The parser reads an
 // absent `status` as "stable"; for a task that is an open one. A value outside
 // the vocabulary is returned raw: it is shown as written and claims nothing.
 func (c *Concept) TaskStatus() string {
-	if c.Type == TaskType && c.Status == StatusStable {
-		return TaskOpen
+	if c.Type != TaskType {
+		return c.Status
 	}
-	return c.Status
+	return TaskStatusOf(c.Status)
 }
 
 // DependsOnKey is the extension key that holds a task's dependencies: §4.1
