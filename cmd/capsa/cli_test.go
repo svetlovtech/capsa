@@ -1,0 +1,127 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net"
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/testdb"
+)
+
+// settings are every environment variable the CLI reads. A test that does
+// not set one wants it unset: the developer's shell must not leak in.
+var settings = []string{
+	"ENV_FILE", "READINESS_ADDR",
+	"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
+	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
+	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE",
+	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
+	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
+	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE",
+}
+
+// clearSettings unsets every setting for the test and restores the
+// environment afterwards.
+func clearSettings(t *testing.T) {
+	t.Helper()
+	for _, k := range settings {
+		t.Setenv(k, "") // registers the restore to whatever the variable was
+		require.NoError(t, os.Unsetenv(k))
+	}
+}
+
+// captured is what a command printed, on stdout and on stderr.
+type captured struct {
+	stdout, stderr string
+}
+
+// capsys replaces os.Stdout and os.Stderr with pipes for the test; the
+// function it returns puts the originals back and gives what was written.
+func capsys(t *testing.T) func() captured {
+	t.Helper()
+	outR, outW, err := os.Pipe()
+	require.NoError(t, err)
+	errR, errW, err := os.Pipe()
+	require.NoError(t, err)
+	prevOut, prevErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = outW, errW
+	var out, errs bytes.Buffer
+	done := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(&out, outR)
+		_, _ = io.Copy(&errs, errR)
+		close(done)
+	}()
+	return func() captured {
+		os.Stdout, os.Stderr = prevOut, prevErr
+		_ = outW.Close()
+		_ = errW.Close()
+		<-done
+		_ = outR.Close()
+		_ = errR.Close()
+		return captured{stdout: out.String(), stderr: errs.String()}
+	}
+}
+
+// runArgs runs `capsa args...` the way main does, in an empty working
+// directory (no stray .env), and returns the exit code and the output.
+func runArgs(t *testing.T, args ...string) (int, captured) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	prev := os.Args
+	os.Args = append([]string{"capsa"}, args...)
+	t.Cleanup(func() { os.Args = prev })
+	read := capsys(t)
+	code := run()
+	return code, read()
+}
+
+// scratch makes a scratch database for the test and names it in
+// CAPSA_DATABASE_URL: what the commands of the CLI run against.
+func scratch(t *testing.T) string {
+	t.Helper()
+	dsn := testdb.Create(t)
+	t.Setenv("CAPSA_DATABASE_URL", dsn)
+	return dsn
+}
+
+// loadedCLI is a cli of a scratch database with its configuration loaded,
+// for the tests that call the helpers directly.
+func loadedCLI(t *testing.T) *cli {
+	t.Helper()
+	clearSettings(t)
+	scratch(t)
+	c := &cli{}
+	require.NoError(t, c.load())
+	return c
+}
+
+// closedPort is a local address with nothing listening: a connection to it
+// is refused at once.
+func closedPort(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := l.Addr().String()
+	require.NoError(t, l.Close())
+	return addr
+}
+
+// refusingDSN is a database URL on a closed local port.
+func refusingDSN(t *testing.T) string {
+	t.Helper()
+	return "postgres://nobody:nothing@" + closedPort(t) + "/none?sslmode=disable"
+}
+
+// mustJSON decodes the JSON object a command printed on stdout.
+func mustJSON(t *testing.T, out captured) map[string]any {
+	t.Helper()
+	var m map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out.stdout), &m), "stdout: %s\nstderr: %s", out.stdout, out.stderr)
+	return m
+}
