@@ -167,3 +167,32 @@ func TestScanBundleRefusesWhatItCannotRead(t *testing.T) {
 		assert.Contains(t, err.Error(), "okf: open bundle root")
 	})
 }
+
+// The bundle root is the bundle however it was named — "." from inside it,
+// or a directory whose own name starts with a dot. Only dot-paths under the
+// root are left out. (Before: the root's own name was taken for a dot-path,
+// and `capsa import --dir .` scanned nothing, with no error.)
+func TestScanBundleOfTheRootItself(t *testing.T) {
+	base := t.TempDir()
+	inner := writeBundle(t, map[string]string{"a.md": "---\ntype: x\n---\n", ".obsidian/x.md": "---\ntype: x\n---\n"})
+	t.Chdir(inner)
+	b, err := ScanBundle(".")
+	require.NoError(t, err)
+	ids := conceptIDs(b)
+	assert.Equal(t, []string{"a"}, ids, "the files under the working directory, without its dot-path")
+
+	dotted := filepath.Join(base, ".bundle")
+	require.NoError(t, os.MkdirAll(dotted, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dotted, "b.md"), []byte("---\ntype: x\n---\n"), 0o644))
+	b, err = ScanBundle(dotted)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"b"}, conceptIDs(b), "a dot-name of the root itself is not a dot-path inside it")
+}
+
+func conceptIDs(b *Bundle) []string {
+	ids := make([]string, 0, len(b.Concepts))
+	for _, c := range b.Concepts {
+		ids = append(ids, c.ID)
+	}
+	return ids
+}
