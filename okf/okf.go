@@ -1,0 +1,461 @@
+// Package okf is a consumer of Open Knowledge Format (OKF) v0.3 bundles.
+//
+// It implements the consumer side of the spec (SPEC.md §3–§6 and the consumer
+// rules of §11.2): finding the concepts of a bundle, parsing a concept
+// document (frontmatter + body) without ever rejecting unknown keys, resolving
+// links and path fields, and deriving the trust tier and staleness the spec
+// defines. Like the format it is minimally opinionated: only `type` is
+// required, unknown types and extension keys are kept as they are.
+package okf
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Status values of §5.4. An absent status is stable; any other value is kept
+// raw and is not current knowledge.
+const (
+	StatusDraft      = "draft"
+	StatusStable     = "stable"
+	StatusDeprecated = "deprecated"
+)
+
+// Trust tiers of §5.3, lowest to highest.
+const (
+	TrustUnverified       = "unverified"
+	TrustMachineConfirmed = "machine-confirmed"
+	TrustHumanReviewed    = "human-reviewed"
+)
+
+// reserved marks the filenames that are never concepts (§3.1).
+var reserved = map[string]bool{"index.md": true, "log.md": true}
+
+// ErrNotConcept marks a Markdown file that is not a concept: no frontmatter
+// or no `type` (§3.2 rule 2). It is not a bundle error — the file is skipped.
+var ErrNotConcept = errors.New("okf: not a concept")
+
+// Concept is one OKF concept document.
+type Concept struct {
+	// ID is the bundle-relative path without ".md": the concept id.
+	ID string
+	// Dir is the bundle-relative directory of the file; links and path
+	// fields without a leading "/" resolve from here (§6).
+	Dir   string
+	Type  string
+	Title string
+	// Description is the one-sentence summary of the frontmatter.
+	Description string
+	Tags        []string
+	// Status is never empty: "stable" when absent; an unknown value is kept
+	// raw (§5.4) and IsCurrent reports it as not current.
+	Status string
+	// StaleAfter is nil when absent or empty. StaleMalformed marks a value
+	// that did not parse: such a concept is never fresh (§5.5).
+	StaleAfter     *time.Time
+	StaleMalformed bool
+	SupersededBy   string
+	// Frontmatter holds every key as parsed, including unknown and `x-` keys.
+	Frontmatter map[string]any
+	// Generated is nil when the frontmatter has no `generated.by`.
+	Generated *Event
+	// Verified holds the events that have both `by` and `at`; a bare mapping
+	// is one event (§5.2).
+	Verified []Event
+	// Sources holds the entries that have a `resource` (§5.1).
+	Sources []Source
+	// Links are the link targets of the body, as written.
+	Links []string
+	// Body is the markdown after the frontmatter.
+	Body string
+	// Content is the whole file, for a 1:1 export.
+	Content string
+}
+
+// Event is a `generated` or `verified` entry.
+type Event struct {
+	By    string
+	At    time.Time
+	HasAt bool
+}
+
+// Source is a `sources` entry.
+type Source struct {
+	Resource string
+	ID       string
+	Title    string
+}
+
+var (
+	// inlineLink matches [text](target) and [text](target "title").
+	inlineLink = regexp.MustCompile(`\[[^\]]*\]\(\s*([^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`)
+	// refDef matches a reference-style definition, `[id]: target`. A
+	// footnote definition (`[^id]: text`) is not one.
+	refDef = regexp.MustCompile(`(?m)^ {0,3}\[[^\]^][^\]]*\]:\s*(\S+)`)
+	// atxHeading matches an ATX heading outside a code fence.
+	atxHeading = regexp.MustCompile(`^(#{1,6})\s+(.*?)\s*#*\s*$`)
+)
+
+// ParseConcept parses one concept document. id is the concept id (the
+// bundle-relative path without ".md") and dir the bundle-relative directory
+// of the file. ErrNotConcept is returned for a file that is not a concept;
+// any other error is malformed frontmatter of a file that claims to be one.
+func ParseConcept(id, dir string, content []byte) (*Concept, error) {
+	raw := strings.TrimPrefix(string(content), "\ufeff")
+	text := strings.ReplaceAll(raw, "\r\n", "\n")
+	// The file MUST start with a line that is exactly "---" (§4).
+	if !strings.HasPrefix(text, "---\n") {
+		return nil, ErrNotConcept
+	}
+	rest := text[len("---\n"):]
+	end, bodyAt := closingDelimiter(rest)
+	if end < 0 {
+		return nil, ErrNotConcept
+	}
+	var fm map[string]any
+	if err := yaml.Unmarshal([]byte(rest[:end]), &fm); err != nil {
+		return nil, fmt.Errorf("okf: %s: frontmatter: %w", id, err)
+	}
+	if typ, _ := fm["type"].(string); strings.TrimSpace(typ) == "" {
+		return nil, ErrNotConcept
+	}
+	c := &Concept{
+		ID:           id,
+		Dir:          dir,
+		Type:         strings.TrimSpace(str(fm["type"])),
+		Title:        str(fm["title"]),
+		Description:  str(fm["description"]),
+		Tags:         strList(fm["tags"]),
+		Status:       StatusStable,
+		SupersededBy: str(fm["superseded_by"]),
+		Frontmatter:  fm,
+		Content:      raw,
+	}
+	if s := str(fm["status"]); s != "" {
+		c.Status = s
+	}
+	if v, ok := fm["stale_after"]; ok && !isNull(v) {
+		if t, ok := parseTime(v); ok {
+			c.StaleAfter = &t
+		} else {
+			c.StaleMalformed = true
+		}
+	}
+	c.Generated = eventOf(fm["generated"])
+	c.Verified = eventsOf(fm["verified"])
+	c.Sources = sourcesOf(fm["sources"])
+	c.Body = rest[bodyAt:]
+	c.Links = linksOf(c.Body)
+	return c, nil
+}
+
+// closingDelimiter finds the next line that is exactly "---". It returns the
+// byte offset of that line and the offset of what follows the line.
+func closingDelimiter(s string) (lineAt, bodyAt int) {
+	off := 0
+	for {
+		nl := strings.IndexByte(s[off:], '\n')
+		line := s[off:]
+		if nl >= 0 {
+			line = s[off : off+nl]
+		}
+		if strings.TrimSuffix(line, "\r") == "---" {
+			if nl < 0 {
+				return off, len(s)
+			}
+			return off, off + nl + 1
+		}
+		if nl < 0 {
+			return -1, -1
+		}
+		off += nl + 1
+	}
+}
+
+// ConceptID turns a bundle-relative file path into a concept id: the path
+// without its ".md" suffix. A path outside the bundle yields "".
+func ConceptID(rel string) string {
+	if strings.HasPrefix(rel, "../") || rel == ".." || strings.HasPrefix(rel, "/") {
+		return ""
+	}
+	return strings.TrimSuffix(filepathSlash(rel), ".md")
+}
+
+// IsConceptFile reports whether the bundle-relative path may hold a concept:
+// a Markdown file that is not reserved and not under a dot-path (§3.2).
+func IsConceptFile(rel string) bool {
+	rel = filepathSlash(rel)
+	for part := range strings.SplitSeq(rel, "/") {
+		if strings.HasPrefix(part, ".") {
+			return false
+		}
+	}
+	base := path.Base(rel)
+	return strings.HasSuffix(strings.ToLower(base), ".md") && !reserved[strings.ToLower(base)]
+}
+
+// ResolvePath resolves a link target or a path field value (§6): an absolute
+// URL stays external, "/x" resolves from the bundle root, anything else from
+// the directory of the file. The result is a clean slash-separated bundle
+// path. inBundle is false for a value that is empty or escapes the bundle
+// root: a consumer must not read it from the file system.
+func ResolvePath(fileDir, target string) (p string, inBundle bool) {
+	t, _, _ := strings.Cut(target, "#")
+	t = strings.TrimSpace(t)
+	if t == "" || strings.HasPrefix(t, "//") {
+		return "", false
+	}
+	if u, err := url.Parse(t); err == nil && u.Scheme != "" {
+		return "", false
+	}
+	if u, err := url.PathUnescape(t); err != nil {
+		return "", false
+	} else {
+		t = strings.ReplaceAll(u, "\\", "/")
+	}
+	if strings.HasPrefix(t, "/") {
+		p = strings.TrimPrefix(path.Clean("/"+t), "/")
+	} else {
+		p = path.Clean(path.Join(fileDir, t))
+	}
+	if p == "" || p == "." || p == ".." || strings.HasPrefix(p, "../") {
+		return "", false
+	}
+	return p, true
+}
+
+// TrustTier derives the trust tier from the CURRENT verification events
+// only: an event is current when its `at` is not before `generated.at`, or
+// when there is no `generated.at` (§5.3).
+func (c *Concept) TrustTier() string {
+	var generated time.Time
+	hasGenerated := c.Generated != nil && c.Generated.HasAt
+	if hasGenerated {
+		generated = c.Generated.At
+	}
+	human, machine := false, false
+	for _, e := range c.Verified {
+		if !e.HasAt || (hasGenerated && e.At.Before(generated)) {
+			continue
+		}
+		if strings.HasPrefix(e.By, "human:") {
+			human = true
+		} else {
+			machine = true
+		}
+	}
+	switch {
+	case human:
+		return TrustHumanReviewed
+	case machine:
+		return TrustMachineConfirmed
+	default:
+		return TrustUnverified
+	}
+}
+
+// IsStale reports the staleness decision of §5.5: a concept is stale when
+// now >= stale_after, and a stale_after that did not parse is never fresh.
+func (c *Concept) IsStale(now time.Time) bool {
+	if c.StaleMalformed {
+		return true
+	}
+	return c.StaleAfter != nil && !now.Before(*c.StaleAfter)
+}
+
+// IsCurrent reports whether the concept belongs to current knowledge: draft
+// and stable do, deprecated and unknown statuses do not (§5.4).
+func (c *Concept) IsCurrent() bool {
+	return c.Status == StatusStable || c.Status == StatusDraft
+}
+
+// DocumentType is the type WrapDocument gives a plain markdown file.
+const DocumentType = "Document"
+
+// WrapDocument turns a plain markdown file (no OKF frontmatter) into a
+// concept: frontmatter with a type, a title from the first ATX heading (or
+// the path), a description from the first prose line, and `generated` by the
+// importing process. The body is the file as it is. Such a concept is a
+// projection of a document that is not maintained as OKF — a README, an
+// AGENTS.md — and keeps the file's own text untouched below the frontmatter.
+func WrapDocument(id, dir string, raw []byte, now time.Time) *Concept {
+	text := strings.TrimPrefix(string(raw), "\ufeff")
+	title := path.Base(id)
+	for _, s := range splitSections(strings.ReplaceAll(text, "\r\n", "\n")) {
+		if len(s.breadcrumb) > 0 {
+			title = strings.Join(s.breadcrumb, " > ")
+			break
+		}
+	}
+	fm := map[string]any{
+		"type":            DocumentType,
+		"title":           title,
+		"description":     firstProseLine(text),
+		"status":          StatusStable,
+		"generated":       map[string]any{"by": "process:memory-import", "at": now.UTC().Format(time.RFC3339)},
+		"x-memory-source": id + ".md",
+	}
+	head, _ := yaml.Marshal(fm)
+	content := "---\n" + string(head) + "---\n\n" + strings.TrimPrefix(text, "\n")
+	c, err := ParseConcept(id, dir, []byte(content))
+	if err != nil {
+		// A synthesized frontmatter with plain values cannot fail to parse.
+		panic("okf: wrap document: " + err.Error())
+	}
+	return c
+}
+
+// firstProseLine is the first line of the body that reads as text: not
+// blank, not a heading, not a table row, not code, cut to 200 runes.
+func firstProseLine(text string) string {
+	inFence := false
+	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		t := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~"):
+			inFence = !inFence
+			continue
+		case inFence || t == "" || strings.HasPrefix(t, "#") || strings.HasPrefix(t, "|") || strings.HasPrefix(t, "!["):
+			continue
+		}
+		t = strings.TrimLeft(t, ">-*0123456789. ")
+		if t == "" {
+			continue
+		}
+		r := []rune(t)
+		if len(r) > 200 {
+			r = r[:200]
+		}
+		return string(r)
+	}
+	return ""
+}
+
+func linksOf(body string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(groups [][]string) {
+		for _, m := range groups {
+			if t := m[1]; t != "" && !seen[t] {
+				seen[t] = true
+				out = append(out, t)
+			}
+		}
+	}
+	add(inlineLink.FindAllStringSubmatch(body, -1))
+	add(refDef.FindAllStringSubmatch(body, -1))
+	return out
+}
+
+// eventOf reads a single `{ by, at }` mapping; `by` is required.
+func eventOf(v any) *Event {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	by := str(m["by"])
+	if by == "" {
+		return nil
+	}
+	e := &Event{By: by}
+	if t, ok := parseTime(m["at"]); ok {
+		e.At, e.HasAt = t, true
+	}
+	return e
+}
+
+// eventsOf reads a list of `{ by, at }` events; a bare mapping is one item
+// (§5.2). An entry without both keys is ignored (§11.2 rule 3).
+func eventsOf(v any) []Event {
+	items, _ := v.([]any)
+	if m, ok := v.(map[string]any); ok {
+		items = []any{m}
+	}
+	var out []Event
+	for _, it := range items {
+		if e := eventOf(it); e != nil && e.HasAt {
+			out = append(out, *e)
+		}
+	}
+	return out
+}
+
+// sourcesOf reads the `sources` entries that carry a `resource` (§5.1).
+func sourcesOf(v any) []Source {
+	items, _ := v.([]any)
+	if m, ok := v.(map[string]any); ok {
+		items = []any{m}
+	}
+	var out []Source
+	for _, it := range items {
+		m, ok := it.(map[string]any)
+		if !ok {
+			continue
+		}
+		if r := str(m["resource"]); r != "" {
+			out = append(out, Source{Resource: r, ID: str(m["id"]), Title: str(m["title"])})
+		}
+	}
+	return out
+}
+
+// parseTime accepts a YAML-native timestamp and the two RFC 3339 forms of
+// §5: a date-time, or a full-date (the start of that day in UTC).
+func parseTime(v any) (time.Time, bool) {
+	switch t := v.(type) {
+	case time.Time:
+		return t, true
+	case string:
+		s := strings.TrimSpace(t)
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02"} {
+			if parsed, err := time.Parse(layout, s); err == nil {
+				return parsed, true
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
+// strList applies §11.2 rule 2: a list field accepts one item as a list of
+// one; a scalar `tags` value is one tag and is never split at commas.
+func strList(v any) []string {
+	var out []string
+	switch t := v.(type) {
+	case []any:
+		for _, it := range t {
+			if s := str(it); s != "" {
+				out = append(out, s)
+			}
+		}
+	case string:
+		if t != "" {
+			out = []string{t}
+		}
+	}
+	return out
+}
+
+func str(v any) string {
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t)
+	case nil:
+		return ""
+	default:
+		return strings.TrimSpace(fmt.Sprint(t))
+	}
+}
+
+// isNull applies §11.2 rule 1: a null value and an empty string are the same as an absent key.
+func isNull(v any) bool { return v == nil || v == "" }
+
+func filepathSlash(p string) string {
+	return strings.ReplaceAll(p, "\\", "/")
+}

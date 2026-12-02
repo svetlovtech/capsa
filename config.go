@@ -1,0 +1,323 @@
+// Package capsa wires the server together: its configuration, the HTTP
+// routes (the MCP endpoint, the admin API, health) and the indexing worker.
+//
+// capsa is an encrypted memory and knowledge base for AI agents: OKF v0.3
+// bundles in PostgreSQL + pgvector, semantic search over MCP, bearer tokens
+// with scopes, and an audit and query log. Nothing is hosted but the
+// database: the binary carries its schema and talks to any PostgreSQL with
+// the pgvector extension.
+//
+// Settings come from the environment with the CAPSA_ prefix, or from an env
+// file that wins over it. A local embeddings endpoint needs no API key.
+package capsa
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/joho/godotenv"
+
+	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/rerank"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// Defaults. The embeddings model is the one that won the retrieval benchmark
+// of docs/eval, 1024 dimensions through MRL; a local endpoint sets its own.
+const (
+	defaultEmbeddingsModel     = "qwen/qwen3-embedding-8b"
+	defaultEmbeddingsDim       = store.VectorDim
+	defaultEmbeddingsInputType = true
+	defaultHTTPAddr            = "127.0.0.1:8116"
+	defaultIndexInterval       = 2 * time.Minute
+	qwenQueryInstruction       = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
+)
+
+// Config is every setting of the server.
+type Config struct {
+	// DatabaseURL is the PostgreSQL connection string of the capsa database
+	// (CAPSA_DATABASE_URL). The database needs the pgvector extension.
+	DatabaseURL string
+	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR). Loopback by
+	// default: expose it deliberately, behind TLS.
+	HTTPAddr string
+	// LogLevel is debug, info, warn or error; LogFormat is text or json.
+	LogLevel  string
+	LogFormat string
+	// EmbeddingsBaseURL is an OpenAI-compatible /embeddings base: a hosted
+	// provider or a local one (TEI, Ollama's OpenAI-compatible endpoint).
+	// Empty disables vector search: the server searches full-text only.
+	// EmbeddingsAPIKey is empty for a local endpoint.
+	EmbeddingsBaseURL          string
+	EmbeddingsAPIKey           string
+	EmbeddingsModel            string
+	EmbeddingsDim              int
+	EmbeddingsQueryInstruction string
+	EmbeddingsDocPrefix        string
+	// EmbeddingsInputType sends input_type query/document (Perplexity needs it).
+	EmbeddingsInputType bool
+	// IndexInterval is how often the worker embeds chunks left pending.
+	IndexInterval time.Duration
+	// RerankBaseURL is the base of a rerank endpoint: OpenRouter
+	// (https://openrouter.ai/api/v1, model qwen/qwen3-reranker or
+	// voyage/rerank-3-lite), Voyage, Cohere, Jina, or a local vLLM / Text
+	// Embeddings Inference. Empty: no reranker, the search order stands.
+	// RerankModel is the provider's model name; RerankAPI selects the
+	// request shape (generic, voyage, cohere) and is inferred from the host
+	// when empty.
+	RerankBaseURL string
+	RerankAPIKey  string
+	RerankModel   string
+	RerankAPI     string
+	// RerankCandidates is how many of the best hits the reranker sees.
+	RerankCandidates int
+	// RerankMinScore drops reranked hits below this relevance (0: keep all).
+	RerankMinScore float32
+	// ContentKey seals the stored content: 32 bytes in base64, from
+	// CAPSA_CONTENT_KEY or from the file named by CAPSA_CONTENT_KEY_FILE
+	// (which wins). Empty stores plaintext. With a key the full-text search
+	// is off: the embedding provider still sees plaintext, the database
+	// does not.
+	ContentKey string
+}
+
+// LoadConfig reads the settings from the environment and, when it exists,
+// from the env file (which wins).
+func LoadConfig(envFile string) (Config, error) {
+	if envFile == "" {
+		envFile = ".env"
+	}
+	if _, err := os.Stat(envFile); err == nil {
+		if err := godotenv.Overload(envFile); err != nil {
+			return Config{}, fmt.Errorf("env file %s: %w", envFile, err)
+		}
+	}
+	cfg := Config{
+		DatabaseURL:                strings.TrimSpace(os.Getenv("CAPSA_DATABASE_URL")),
+		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
+		LogLevel:                   envOr("CAPSA_LOG_LEVEL", "info"),
+		LogFormat:                  envOr("CAPSA_LOG_FORMAT", "text"),
+		EmbeddingsBaseURL:          strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_BASE_URL")),
+		EmbeddingsAPIKey:           os.Getenv("CAPSA_EMBEDDINGS_API_KEY"),
+		EmbeddingsModel:            envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel),
+		EmbeddingsQueryInstruction: envDefault("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", qwenQueryInstruction),
+		EmbeddingsDocPrefix:        os.Getenv("CAPSA_EMBEDDINGS_DOC_PREFIX"),
+		EmbeddingsInputType:        defaultEmbeddingsInputType,
+		IndexInterval:              defaultIndexInterval,
+		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
+		RerankAPIKey:               os.Getenv("CAPSA_RERANK_API_KEY"),
+		RerankModel:                strings.TrimSpace(os.Getenv("CAPSA_RERANK_MODEL")),
+		RerankAPI:                  strings.TrimSpace(os.Getenv("CAPSA_RERANK_API")),
+		RerankCandidates:           defaultRerankCandidates,
+	}
+	var err error
+	if cfg.ContentKey, err = contentKey(); err != nil {
+		return cfg, err
+	}
+	if cfg.EmbeddingsDim, err = intEnv("CAPSA_EMBEDDINGS_DIM", defaultEmbeddingsDim); err != nil {
+		return cfg, err
+	}
+	if v := os.Getenv("CAPSA_EMBEDDINGS_INPUT_TYPE"); v != "" {
+		if cfg.EmbeddingsInputType, err = strconv.ParseBool(v); err != nil {
+			return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
+		}
+	}
+	if d, e := intEnv("CAPSA_INDEX_INTERVAL_SECONDS", int(defaultIndexInterval.Seconds())); e != nil {
+		return cfg, e
+	} else if d > 0 {
+		cfg.IndexInterval = time.Duration(d) * time.Second
+	}
+	if d, e := intEnv("CAPSA_RERANK_CANDIDATES", defaultRerankCandidates); e != nil {
+		return cfg, e
+	} else if d > 0 {
+		cfg.RerankCandidates = d
+	}
+	if v := strings.TrimSpace(os.Getenv("CAPSA_RERANK_MIN_SCORE")); v != "" {
+		f, e := strconv.ParseFloat(v, 32)
+		if e != nil || f < 0 || f > 1 {
+			return cfg, fmt.Errorf("CAPSA_RERANK_MIN_SCORE must be a number from 0 to 1, got %q", v)
+		}
+		cfg.RerankMinScore = float32(f)
+	}
+	if err := cfg.Validate(); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+// Validate refuses a configuration the server cannot run with.
+func (c *Config) Validate() error {
+	if c.DatabaseURL == "" {
+		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/capsa?sslmode=...)")
+	}
+	if c.EmbeddingsDim != 0 && c.EmbeddingsDim != store.VectorDim {
+		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be %d (the stored vector size); %d needs a migration first", store.VectorDim, c.EmbeddingsDim)
+	}
+	if c.EmbeddingsBaseURL != "" {
+		u, err := url.Parse(c.EmbeddingsBaseURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got %q", c.EmbeddingsBaseURL)
+		}
+		if c.EmbeddingsAPIKey != "" && strings.TrimSpace(c.EmbeddingsModel) == "" {
+			return errors.New("CAPSA_EMBEDDINGS_MODEL is required when an API key is set")
+		}
+	}
+	// Empty means the default: a Config built by hand needs neither.
+	switch c.LogLevel {
+	case "", "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("CAPSA_LOG_LEVEL must be debug, info, warn or error, got %q", c.LogLevel)
+	}
+	switch c.LogFormat {
+	case "", "text", "json":
+	default:
+		return fmt.Errorf("CAPSA_LOG_FORMAT must be text or json, got %q", c.LogFormat)
+	}
+	if _, err := c.NewContentBox(); err != nil {
+		return err
+	}
+	_, err := c.NewReranker()
+	return err
+}
+
+// defaultRerankCandidates is what the benchmark settled on: the reranker
+// sees the top 20.
+const defaultRerankCandidates = 20
+
+// NewReranker builds the reranker of the configuration; nil (and no error)
+// when no endpoint is set.
+func (c *Config) NewReranker() (rerank.Provider, error) {
+	p, err := rerank.New(&rerank.Config{BaseURL: c.RerankBaseURL, APIKey: c.RerankAPIKey, Model: c.RerankModel, API: rerank.API(c.RerankAPI)})
+	if err != nil {
+		return nil, fmt.Errorf("CAPSA_RERANK_BASE_URL: %w", err)
+	}
+	return p, nil
+}
+
+// contentKey reads the content key from CAPSA_CONTENT_KEY, or from the file
+// named by CAPSA_CONTENT_KEY_FILE when that is set. The file wins: an
+// environment variable is spread into every child process a host launches
+// (every stdio server an agent starts), while a path is not, and a file
+// carries permissions an environment cannot. The file must be readable by its
+// owner alone and must not be empty — an empty key would silently turn
+// sealing off.
+func contentKey() (string, error) {
+	path := strings.TrimSpace(os.Getenv("CAPSA_CONTENT_KEY_FILE"))
+	if path == "" {
+		return strings.TrimSpace(os.Getenv("CAPSA_CONTENT_KEY")), nil
+	}
+	if runtime.GOOS != "windows" {
+		if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0o077 != 0 { // #nosec G703 -- the key file is the operator's choice, read-only
+			return "", fmt.Errorf("CAPSA_CONTENT_KEY_FILE: %s is readable by group or others; chmod 600 it", path)
+		}
+	}
+	raw, err := os.ReadFile(path) // #nosec G703 -- the key file is the operator's choice, read-only
+	if err != nil {
+		return "", fmt.Errorf("CAPSA_CONTENT_KEY_FILE: %w", err)
+	}
+	key := strings.TrimSpace(string(raw))
+	if key == "" {
+		return "", fmt.Errorf("CAPSA_CONTENT_KEY_FILE: %s is empty", path)
+	}
+	return key, nil
+}
+
+// NewLogger builds the process logger from the configured level and format.
+func (c *Config) NewLogger() *slog.Logger {
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(c.LogLevel)); err != nil {
+		level = slog.LevelInfo
+	}
+	opts := &slog.HandlerOptions{Level: level}
+	if c.LogFormat == "json" {
+		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
+	}
+	return slog.New(slog.NewTextHandler(os.Stderr, opts))
+}
+
+// NewContentBox builds the content-sealing box from the configured key; nil
+// (and no error) when no key is set.
+func (c *Config) NewContentBox() (*store.Box, error) {
+	key, err := store.ParseKey(c.ContentKey)
+	if err != nil {
+		return nil, fmt.Errorf("CAPSA_CONTENT_KEY: %w", err)
+	}
+	box, err := store.NewBox(key)
+	if err != nil {
+		return nil, fmt.Errorf("CAPSA_CONTENT_KEY: %w", err)
+	}
+	return box, nil
+}
+
+// NewRepo returns the repository with content sealing configured.
+func (c *Config) NewRepo(db *pgxpool.Pool) (*store.Repo, error) {
+	box, err := c.NewContentBox()
+	if err != nil {
+		return nil, err
+	}
+	repo := store.New(db)
+	repo.SetBox(box)
+	return repo, nil
+}
+
+// NewProvider builds the embeddings provider: nil (no vector search) when no
+// base URL is configured. A zero dimension means the stored vector size.
+func (c *Config) NewProvider() (embed.Provider, error) {
+	if c.EmbeddingsBaseURL == "" {
+		return nil, nil
+	}
+	dim := c.EmbeddingsDim
+	if dim == 0 {
+		dim = store.VectorDim
+	}
+	p, err := embed.NewOpenAI(&embed.OpenAIConfig{
+		BaseURL:     c.EmbeddingsBaseURL,
+		APIKey:      c.EmbeddingsAPIKey,
+		Model:       c.EmbeddingsModel,
+		Dim:         dim,
+		QueryPrefix: c.EmbeddingsQueryInstruction,
+		DocPrefix:   c.EmbeddingsDocPrefix,
+		InputType:   c.EmbeddingsInputType,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("embeddings provider: %w", err)
+	}
+	return p, nil
+}
+
+func envOr(name, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// envDefault is envOr that keeps an explicitly empty value: a model that
+// expects no query instruction gets none.
+func envDefault(name, fallback string) string {
+	v, set := os.LookupEnv(name)
+	if !set {
+		return fallback
+	}
+	return strings.TrimSpace(v)
+}
+
+func intEnv(name string, fallback int) (int, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return fallback, fmt.Errorf("%s must be an integer, got %q", name, v)
+	}
+	return n, nil
+}

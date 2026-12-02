@@ -1,0 +1,126 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Scopes a token can carry.
+const (
+	ScopeRead  = "read"  // memory_search, memory_get, memory_list
+	ScopeWrite = "write" // memory_put, memory_remember, memory_deprecate
+	ScopeAdmin = "admin" // tokens, bundles, logs (admin JWT or an admin token)
+)
+
+// Token is an agent's bearer token. The plaintext exists only at creation.
+type Token struct {
+	ID   string `db:"id" json:"id"`
+	Name string `db:"name" json:"name"`
+	// TokenHash is never serialized: it is what an attacker would need to
+	// forge a token, and no API has a reason to show it.
+	TokenHash string   `db:"token_hash" json:"-"`
+	Prefix    string   `db:"prefix" json:"prefix"`
+	Scopes    []string `db:"scopes" json:"scopes"`
+	// BundleIDs restricts the token to these bundles; nil means all of them.
+	BundleIDs  []string   `db:"bundle_ids" json:"bundle_ids,omitempty"`
+	AllBundles bool       `db:"-" json:"all_bundles"`
+	CreatedAt  time.Time  `db:"created_at" json:"created_at"`
+	LastUsedAt *time.Time `db:"last_used_at" json:"last_used_at,omitempty"`
+	RevokedAt  *time.Time `db:"revoked_at" json:"revoked_at,omitempty"`
+}
+
+//nolint:gosec // G101: a column list, not a credential
+const tokenColumns = `id AS id, name AS name, token_hash AS token_hash, prefix AS prefix, scopes AS scopes,
+	bundle_ids AS bundle_ids, created_at AS created_at, last_used_at AS last_used_at, revoked_at AS revoked_at`
+
+// HasScope reports whether the token carries the scope.
+func (t *Token) HasScope(scope string) bool { return slices.Contains(t.Scopes, scope) }
+
+// Active reports whether the token may be used.
+func (t *Token) Active() bool { return t.RevokedAt == nil }
+
+// AllowsBundle reports whether the token may touch the bundle.
+func (t *Token) AllowsBundle(bundleID string) bool {
+	return len(t.BundleIDs) == 0 || slices.Contains(t.BundleIDs, bundleID)
+}
+
+// CreateToken stores a token. bundleIDs is nil for all bundles.
+func (r *Repo) CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string) (*Token, error) {
+	if len(bundleIDs) == 0 {
+		bundleIDs = nil
+	}
+	rows, _ := r.db.Query(ctx, `INSERT INTO memory_tokens (name, token_hash, prefix, scopes, bundle_ids)
+		VALUES ($1, $2, $3, $4, $5::uuid[]) RETURNING `+tokenColumns,
+		name, hash, prefix, toArray(scopes), bundleIDs)
+	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
+	if err != nil {
+		return nil, fmt.Errorf("create token: %w", mapErr(err))
+	}
+	return &tok, nil
+}
+
+// GetTokenByHash resolves a plaintext token's hash.
+func (r *Repo) GetTokenByHash(ctx context.Context, hash string) (*Token, error) {
+	rows, _ := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE token_hash = $1`, hash)
+	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &tok, nil
+}
+
+// GetToken returns the token by id.
+func (r *Repo) GetToken(ctx context.Context, id string) (*Token, error) {
+	rows, _ := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE id = $1::uuid`, id)
+	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &tok, nil
+}
+
+// ListTokens returns every token, newest first.
+func (r *Repo) ListTokens(ctx context.Context) ([]Token, error) {
+	rows, err := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list tokens: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Token])
+	return out, mapErr(err)
+}
+
+// RevokeToken revokes a token; revoking twice is not an error.
+func (r *Repo) RevokeToken(ctx context.Context, id string) error {
+	ct, err := r.db.Exec(ctx, `UPDATE memory_tokens SET revoked_at = now() WHERE id = $1::uuid AND revoked_at IS NULL`, id)
+	if err != nil {
+		return fmt.Errorf("revoke token: %w", mapErr(err))
+	}
+	if ct.RowsAffected() == 0 {
+		if _, err := r.GetToken(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// TouchToken records a use of the token.
+func (r *Repo) TouchToken(ctx context.Context, id string) error {
+	if _, err := r.db.Exec(ctx, `UPDATE memory_tokens SET last_used_at = now() WHERE id = $1::uuid`, id); err != nil {
+		return fmt.Errorf("touch token: %w", mapErr(err))
+	}
+	return nil
+}
+
+// GetTokenByName returns the token by its name.
+func (r *Repo) GetTokenByName(ctx context.Context, name string) (*Token, error) {
+	rows, _ := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE name = $1`, name)
+	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return &tok, nil
+}

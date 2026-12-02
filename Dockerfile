@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1
+# capsa — a self-contained image: the binary and nothing else. The schema is
+# embedded in the binary (go:embed in migrations/), so there is no migration
+# files to copy; the content key, when used, is mounted by the operator.
+#
+#   docker build -t capsa:local .
+#   docker build --build-arg VERSION=v1.2.3 -t ghcr.io/svetlovtech/capsa:1.2.3 .
+#
+# Run (CAPSA_DATABASE_URL is the only required setting; the database needs the
+# pgvector extension, which a superuser role gets created at start):
+#   docker run --rm -p 127.0.0.1:8116:8116 \
+#     -e CAPSA_DATABASE_URL=postgres://user:password@host:5432/capsa?sslmode=disable \
+#     capsa:local
+
+ARG GO_VERSION=1.27
+
+# ---------------------------------------------------------------------------
+# Builder. --platform=$BUILDPLATFORM: the build runs natively and cross-
+# compiles with GOOS/GOARCH (buildx sets TARGETOS/TARGETARCH) instead of
+# emulating the target under QEMU.
+# ---------------------------------------------------------------------------
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=dev
+WORKDIR /src
+
+# Dependencies first: a source change does not invalidate the module download.
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X github.com/svetlovtech/capsa.Version=${VERSION}" \
+    -o /capsa ./cmd/capsa
+
+# ---------------------------------------------------------------------------
+# Runtime: distroless static (ca-certificates included), nonroot user
+# (65532), no shell, no package manager.
+# ---------------------------------------------------------------------------
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /capsa /capsa
+ENV CAPSA_HTTP_ADDR=:8116
+EXPOSE 8116
+# `capsa ready` probes /readyz on the loopback; it needs CAPSA_DATABASE_URL set
+# like the server does (the configuration is validated before any command).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["/capsa", "ready"]
+ENTRYPOINT ["/capsa"]
+CMD ["serve"]

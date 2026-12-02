@@ -1,0 +1,128 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/spf13/cobra"
+
+	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/database"
+	"github.com/svetlovtech/capsa/internal/service"
+)
+
+// cli carries what every command needs: the configuration and the logger,
+// loaded once before the command runs, and the service, opened lazily by the
+// commands that touch the database.
+type cli struct {
+	cfg    capsa.Config
+	logger *slog.Logger
+	svc    *service.Service
+	pool   *pgxpool.Pool
+}
+
+// newRootCmd builds the command tree.
+func newRootCmd() *cobra.Command {
+	c := &cli{}
+	root := &cobra.Command{
+		Use:   "capsa",
+		Short: "Encrypted memory and knowledge base for AI agents",
+		Long: "capsa keeps OKF knowledge bundles in PostgreSQL with pgvector and serves them to\n" +
+			"agents over MCP, with the content sealed at rest. Nothing is hosted but the\n" +
+			"database: the binary creates and migrates its own schema.",
+		Version:       version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			// `capsa` alone: help, without needing a database.
+			return cmd.Help()
+		},
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Parent() == nil {
+				return nil // the root itself only prints help
+			}
+			return c.load()
+		},
+		PersistentPostRun: func(_ *cobra.Command, _ []string) {
+			c.close()
+		},
+	}
+	root.AddCommand(
+		newServeCmd(c), newReadyCmd(c), newDoctorCmd(c), newTokenCmd(c), newImportCmd(c), newExportCmd(c),
+		newIndexCmd(c), newStatsCmd(c), newKeygenCmd(), newVersionCmd(), newEncryptCmd(c), newDecryptCmd(c),
+	)
+	return root
+}
+
+// load reads the configuration and builds the logger. ENV_FILE names the env
+// file; .env in the working directory otherwise, when it exists.
+func (c *cli) load() error {
+	cfg, err := capsa.LoadConfig(os.Getenv("ENV_FILE"))
+	if err != nil {
+		return fmt.Errorf("configuration: %w", err)
+	}
+	c.cfg, c.logger = cfg, cfg.NewLogger()
+	return nil
+}
+
+// service opens the database, applies the migrations (so an import works
+// before the server has ever started) and wires the service with the
+// configured embeddings provider. It is opened once per process.
+func (c *cli) service() (*service.Service, error) {
+	if c.svc != nil {
+		return c.svc, nil
+	}
+	ctx := context.Background()
+	pool, err := database.Open(ctx, c.cfg.DatabaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("open the database: %w", err)
+	}
+	svc, err := c.wire(ctx, pool)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	c.pool, c.svc = pool, svc
+	return svc, nil
+}
+
+func (c *cli) wire(ctx context.Context, pool *pgxpool.Pool) (*service.Service, error) {
+	if err := database.MigrateUp(ctx, c.cfg.DatabaseURL, c.logger); err != nil {
+		return nil, fmt.Errorf("migrate the database: %w", err)
+	}
+	provider, err := c.cfg.NewProvider()
+	if err != nil {
+		return nil, fmt.Errorf("embeddings configuration: %w", err)
+	}
+	repo, err := c.cfg.NewRepo(pool)
+	if err != nil {
+		return nil, fmt.Errorf("content key configuration: %w", err)
+	}
+	return service.New(repo, provider, c.logger, service.Config{}), nil
+}
+
+// close releases the database of a lazily opened service.
+func (c *cli) close() {
+	if c.pool != nil {
+		c.pool.Close()
+	}
+}
+
+// newVersionCmd is `capsa version`.
+func newVersionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print the version",
+		Args:  cobra.NoArgs,
+		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
+			return nil // no configuration needed
+		},
+		RunE: func(_ *cobra.Command, _ []string) error {
+			fmt.Println(version)
+			return nil
+		},
+	}
+}

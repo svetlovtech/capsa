@@ -1,0 +1,263 @@
+package embed
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// OpenAIConfig configures an OpenAI-compatible /embeddings endpoint
+// (OpenRouter, Ollama's OpenAI layer, vLLM, ...).
+type OpenAIConfig struct {
+	// BaseURL is the API base, e.g. https://openrouter.ai/api/v1.
+	BaseURL string
+	APIKey  string
+	Model   string
+	// Dim is the stored vector size; sent as `dimensions` (MRL models).
+	Dim int
+	// QueryPrefix and DocPrefix are put before every text of that kind:
+	// Qwen3-Embedding expects an instruction before a query, e5 "query:" and
+	// "passage:".
+	QueryPrefix string
+	DocPrefix   string
+	// InputType sends input_type "query" / "document": Perplexity's
+	// embeddings refuse to answer without it.
+	InputType bool
+	// Batch is the number of texts per request (0 = 64).
+	Batch int
+	// Timeout is per request (0 = 30s).
+	Timeout time.Duration
+	// Client overrides the HTTP client (nil = Timeout applied).
+	Client *http.Client
+}
+
+// OpenAI is a Provider over an OpenAI-compatible embeddings API.
+type OpenAI struct {
+	cfg    OpenAIConfig
+	client *http.Client
+	// backoff is the base wait between retries (tests shorten it).
+	backoff time.Duration
+}
+
+const (
+	defaultBatch   = 64
+	defaultTimeout = 30 * time.Second
+	maxAttempts    = 3
+)
+
+// NewOpenAI validates the configuration and returns the provider.
+func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
+	cfg.BaseURL = strings.TrimSuffix(strings.TrimSpace(cfg.BaseURL), "/")
+	cfg.Model = strings.TrimSpace(cfg.Model)
+	switch {
+	case cfg.BaseURL == "":
+		return nil, errors.New("embed: embeddings base URL is required")
+	case cfg.Model == "":
+		return nil, errors.New("embed: embeddings model is required")
+	case cfg.Dim <= 0:
+		return nil, errors.New("embed: embeddings dimension must be positive")
+	}
+	if cfg.Batch <= 0 {
+		cfg.Batch = defaultBatch
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = defaultTimeout
+	}
+	if cfg.Client == nil {
+		cfg.Client = &http.Client{Timeout: cfg.Timeout}
+	}
+	return &OpenAI{cfg: *cfg, client: cfg.Client, backoff: time.Second}, nil
+}
+
+// Name identifies the provider by its model.
+func (p *OpenAI) Name() string { return p.cfg.Model }
+
+// Dim returns the stored vector size.
+func (p *OpenAI) Dim() int { return p.cfg.Dim }
+
+type embeddingsRequest struct {
+	Model      string   `json:"model"`
+	Input      []string `json:"input"`
+	Dimensions int      `json:"dimensions"`
+	InputType  *string  `json:"input_type,omitempty"`
+}
+
+// embeddingItem is one vector of an embeddings answer.
+type embeddingItem struct {
+	Embedding []float32 `json:"embedding"`
+	Index     int       `json:"index"`
+}
+
+type embeddingsResponse struct {
+	Data  []embeddingItem `json:"data"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// Embed sends the texts in batches, with the kind's prefix, and returns one
+// vector per text in order. A rate limit, a server error or a network error
+// is retried; a client error (bad key, unknown model) is returned at once.
+func (p *OpenAI) Embed(ctx context.Context, texts []string, kind Kind) ([][]float32, error) {
+	prefix, inputType := p.cfg.DocPrefix, "document"
+	if kind == Query {
+		prefix, inputType = p.cfg.QueryPrefix, "query"
+	}
+	out := make([][]float32, 0, len(texts))
+	for start := 0; start < len(texts); start += p.cfg.Batch {
+		end := min(start+p.cfg.Batch, len(texts))
+		batch := make([]string, 0, end-start)
+		for _, t := range texts[start:end] {
+			batch = append(batch, prefix+t)
+		}
+		vecs, err := p.request(ctx, batch, inputType)
+		if err != nil {
+			return nil, fmt.Errorf("embed %d..%d of %d with %s: %w", start, end, len(texts), p.cfg.Model, err)
+		}
+		out = append(out, vecs...)
+	}
+	return out, nil
+}
+
+// request posts one batch and retries the failures worth retrying.
+func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) ([][]float32, error) {
+	req := embeddingsRequest{Model: p.cfg.Model, Input: batch, Dimensions: p.cfg.Dim}
+	if p.cfg.InputType {
+		req.InputType = &inputType
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("embeddings request: %w", err)
+	}
+	var lastErr error
+	for attempt := range maxAttempts {
+		if attempt > 0 {
+			wait := p.backoff * time.Duration(1<<(attempt-1))
+			var retryAfter time.Duration
+			var re *statusError
+			if errors.As(lastErr, &re) && re.retryAfter > 0 {
+				retryAfter = min(re.retryAfter, 10*time.Second)
+			}
+			if retryAfter > wait {
+				wait = retryAfter
+			}
+			select {
+			case <-ctx.Done():
+				return nil, fmt.Errorf("embeddings cancelled: %w", ctx.Err())
+			case <-time.After(wait):
+			}
+		}
+		vecs, err := p.post(ctx, body, len(batch))
+		if err == nil {
+			return vecs, nil
+		}
+		lastErr = err
+		var re *statusError
+		if errors.As(err, &re) && !re.retryable {
+			return nil, err
+		}
+	}
+	return nil, lastErr
+}
+
+// statusError is an HTTP failure; retryable marks 429 and 5xx.
+type statusError struct {
+	status     int
+	message    string
+	retryAfter time.Duration
+	retryable  bool
+}
+
+func (e *statusError) Error() string {
+	if e.status == http.StatusOK {
+		return "embeddings API: " + e.message
+	}
+	return fmt.Sprintf("embeddings API status %d: %s", e.status, e.message)
+}
+
+func (p *OpenAI) post(ctx context.Context, body []byte, want int) ([][]float32, error) {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/embeddings", bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	if p.cfg.APIKey != "" {
+		httpReq.Header.Set("Authorization", "Bearer "+p.cfg.APIKey)
+	}
+	resp, err := p.client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("call embeddings API: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	// 64 vectors of 1024 floats come to about 1 MB of JSON text: a fixed
+	// 1 MiB cap truncated the answer, the cut JSON did not parse, and the
+	// client read that as "0 vectors" (first import, issue #1508). The cap
+	// follows the request: every float gets 32 bytes, plus slack.
+	limit := int64(want)*int64(p.cfg.Dim)*32 + 1<<16
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	if err != nil {
+		return nil, fmt.Errorf("read embeddings response: %w", err)
+	}
+	var out embeddingsResponse
+	if err := json.Unmarshal(raw, &out); err != nil && resp.StatusCode == http.StatusOK {
+		return nil, fmt.Errorf("embeddings API answer does not parse: %w", err)
+	}
+	message := ""
+	if out.Error != nil {
+		message = out.Error.Message
+	}
+	if resp.StatusCode != http.StatusOK {
+		se := &statusError{status: resp.StatusCode, message: truncate(message, 300)}
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests:
+			se.retryable = true
+			if secs, perr := strconv.Atoi(resp.Header.Get("Retry-After")); perr == nil && secs > 0 {
+				se.retryAfter = time.Duration(secs) * time.Second
+			}
+		case resp.StatusCode >= 500:
+			se.retryable = true
+		}
+		if se.message == "" {
+			se.message = truncate(string(raw), 300)
+		}
+		return nil, se
+	}
+	if out.Error != nil {
+		return nil, &statusError{status: resp.StatusCode, message: truncate(out.Error.Message, 300)}
+	}
+	// A 200 with fewer vectors than texts is a provider hiccup, not an answer:
+	// OpenRouter routes one model to several providers and one of them
+	// sometimes answers an empty list (seen on the first import, issue
+	// #1508). Retryable, so the next attempt lands on another provider.
+	if len(out.Data) != want {
+		return nil, &statusError{status: resp.StatusCode, retryable: true,
+			message: fmt.Sprintf("embeddings API returned %d vectors for %d texts", len(out.Data), want)}
+	}
+	slices.SortFunc(out.Data, func(a, b embeddingItem) int { return a.Index - b.Index })
+	vecs := make([][]float32, want)
+	for i, d := range out.Data {
+		if i > 0 && d.Index == out.Data[i-1].Index {
+			return nil, fmt.Errorf("embeddings API returned index %d twice", d.Index)
+		}
+		if len(d.Embedding) != p.cfg.Dim {
+			return nil, fmt.Errorf("embeddings API returned %d dimensions, want %d (is `dimensions` supported by %s?)", len(d.Embedding), p.cfg.Dim, p.cfg.Model)
+		}
+		vecs[i] = d.Embedding
+	}
+	return vecs, nil
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}

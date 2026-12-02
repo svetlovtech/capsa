@@ -1,0 +1,309 @@
+package database
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// checkOf returns the report's check of that name.
+func checkOf(t *testing.T, r Report, name string) Check {
+	t.Helper()
+	for _, c := range r.Checks {
+		if c.Name == name {
+			return c
+		}
+	}
+	t.Fatalf("no %q check in %v", name, checkNames(r))
+	return Check{}
+}
+
+// checkNames lists the names of the report's checks, in order.
+func checkNames(r Report) []string {
+	names := make([]string, 0, len(r.Checks))
+	for _, c := range r.Checks {
+		names = append(names, c.Name)
+	}
+	return names
+}
+
+// assertAllOK fails unless every check of the report is ok and needs no fix.
+func assertAllOK(t *testing.T, r Report) {
+	t.Helper()
+	assert.True(t, r.Ready, "ready: %+v", r.Checks)
+	for _, c := range r.Checks {
+		assert.Equal(t, StatusOK, c.Status, "%s: %+v", c.Name, c)
+		assert.Empty(t, c.Fix, "%s: an ok check needs no fix", c.Name)
+	}
+}
+
+// assertNoPassword fails when the report carries the credentials of u the way
+// the url spells them: the doctor masks the password and must never echo it.
+func assertNoPassword(t *testing.T, r Report, u *url.URL) {
+	t.Helper()
+	password, set := u.User.Password()
+	if !set || password == "" {
+		t.Log("the url has no password to leak")
+		return
+	}
+	raw, err := json.Marshal(r)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), url.UserPassword(u.User.Username(), password).String(), "the report never echoes the password")
+}
+
+// assertMasked fails unless the connect check shows the url of u with its
+// password replaced by the mask. The detail is the url, then ": " and the
+// server's answer; the mask itself is compared once decoded, so that the
+// assertion holds however the url package escapes the asterisks.
+func assertMasked(t *testing.T, c Check, u *url.URL) {
+	t.Helper()
+	shown, err := url.Parse(strings.SplitN(c.Detail, ": ", 2)[0])
+	require.NoError(t, err, c.Detail)
+	assert.Equal(t, u.User.Username(), shown.User.Username())
+	password, set := shown.User.Password()
+	assert.True(t, set, "the password is masked: %s", c.Detail)
+	assert.Equal(t, "***", password, "the password is masked")
+	assert.Equal(t, u.Host, shown.Host)
+	assert.Equal(t, u.Path, shown.Path)
+}
+
+// rolePassword is the password of the role TestDoctorRoleWithoutCreate makes:
+// long enough that its absence from a report means something.
+const rolePassword = "nocreate-password-not-shown"
+
+// A fresh database has no pgvector in it. The doctor names the fix, --fix
+// makes it, and the database is ready from then on with no fixing.
+func TestDoctorFreshDatabaseFixCreatesExtension(t *testing.T) {
+	ctx := t.Context()
+	dsn := scratch(t)
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+
+	before, err := Doctor(ctx, dsn, false, nil)
+	require.NoError(t, err)
+	assert.False(t, before.Ready)
+	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role"}, checkNames(before),
+		"the schema is not examined while an earlier check fails")
+	pgvector := checkOf(t, before, "pgvector")
+	assert.Equal(t, StatusFailed, pgvector.Status)
+	assert.Contains(t, pgvector.Detail, "not created")
+	assert.Contains(t, pgvector.Fix, "doctor --fix")
+
+	fixed, err := Doctor(ctx, dsn, true, logger)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role", "schema"}, checkNames(fixed))
+	assertAllOK(t, fixed)
+	assert.Contains(t, checkOf(t, fixed, "pgvector").Detail, "created in this database")
+	assert.Contains(t, logs.String(), "doctor created the pgvector extension")
+	u, err := url.Parse(dsn)
+	require.NoError(t, err)
+	assertMasked(t, checkOf(t, fixed, "connect"), u)
+	assertNoPassword(t, fixed, u)
+
+	after, err := Doctor(ctx, dsn, false, logger)
+	require.NoError(t, err)
+	assert.Equal(t, checkNames(fixed), checkNames(after))
+	assertAllOK(t, after)
+	assert.Contains(t, checkOf(t, after, "pgvector").Detail, "in this database", "created once, the extension stays")
+}
+
+func TestDoctorBadURL(t *testing.T) {
+	tests := []struct {
+		name string
+		dsn  string
+	}{
+		{"not a url", "not-a-url"},
+		{"empty", ""},
+		{"another scheme", "mysql://user@localhost/capsa"},
+		{"no host", "postgres:///capsa"},
+		{"an invalid escape", "postgres://user@localhost/capsa%zz"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report, err := Doctor(t.Context(), tt.dsn, true, nil)
+			require.NoError(t, err, "the report comes back whatever is found")
+			assert.False(t, report.Ready)
+			require.Len(t, report.Checks, 1, "nothing is examined on a bad url: %+v", report.Checks)
+			c := report.Checks[0]
+			assert.Equal(t, "database url", c.Name)
+			assert.Equal(t, StatusFailed, c.Status)
+			assert.Contains(t, c.Detail, "postgres://")
+			// The fix is a postgres url to go by.
+			fix, err := url.Parse(c.Fix)
+			require.NoError(t, err)
+			assert.Equal(t, "postgres", fix.Scheme)
+		})
+	}
+}
+
+func TestDoctorMissingDatabase(t *testing.T) {
+	u := instance(t)
+	name := "capsa_missing_" + time.Now().Format("20060102T150405.000000000")
+	u.Path = "/" + name
+
+	report, err := Doctor(t.Context(), u.String(), false, nil)
+	require.NoError(t, err)
+	assert.False(t, report.Ready)
+	assert.Equal(t, []string{"connect"}, checkNames(report), "nothing else is examined when the database does not answer")
+	c := checkOf(t, report, "connect")
+	assert.Equal(t, StatusFailed, c.Status)
+	assert.Contains(t, c.Detail, "does not exist")
+	assert.Contains(t, c.Fix, "CREATE DATABASE "+name)
+	assert.Contains(t, c.Fix, "does not exist")
+	assertMasked(t, c, u)
+	assertNoPassword(t, report, u)
+}
+
+func TestDoctorWrongPassword(t *testing.T) {
+	u := instance(t)
+	wrong := "wrong-" + time.Now().Format("20060102T150405.000000000")
+	u.User = url.UserPassword(u.User.Username(), wrong)
+
+	report, err := Doctor(t.Context(), u.String(), false, nil)
+	require.NoError(t, err)
+	assert.False(t, report.Ready)
+	assert.Equal(t, []string{"connect"}, checkNames(report))
+	c := checkOf(t, report, "connect")
+	assert.Equal(t, StatusFailed, c.Status)
+	assert.Contains(t, c.Fix, "password")
+	assert.Contains(t, c.Fix, "wrong")
+	assertMasked(t, c, u)
+	assertNoPassword(t, report, u)
+}
+
+// assertRoleRefused checks the role check of a report made as a role that may
+// not create tables, and that the report does not echo the role's password.
+func assertRoleRefused(t *testing.T, report Report, u *url.URL) {
+	t.Helper()
+	role := u.User.Username()
+	assert.Equal(t, StatusOK, checkOf(t, report, "connect").Status, "the role connects: connecting is not the problem")
+	assertMasked(t, checkOf(t, report, "connect"), u)
+	c := checkOf(t, report, "role")
+	assert.Equal(t, StatusFailed, c.Status)
+	assert.Contains(t, c.Detail, role)
+	assert.Contains(t, c.Fix, "GRANT")
+	assert.Contains(t, c.Fix, "TO "+role)
+	assertNoPassword(t, report, u)
+	raw, err := json.Marshal(report)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), rolePassword, "the report never echoes the role's password")
+}
+
+// A role that may connect but not create tables is told what to grant: the
+// doctor looks at the database the way the server will use it. Making the role
+// needs a superuser; without one the test is skipped.
+func TestDoctorRoleWithoutCreate(t *testing.T) {
+	ctx := t.Context()
+	u := instance(t)
+	dsn := u.String()
+	require.NoError(t, EnsureDatabase(ctx, dsn))
+	name := strings.TrimPrefix(u.Path, "/")
+	role := fmt.Sprintf("capsa_nocreate_%d", time.Now().UnixNano())
+	// Cleanups run last-registered first: the database must go before the
+	// role, which holds a privilege on it and cannot be dropped meanwhile.
+	t.Cleanup(func() { dropRole(t, u, role) })
+	t.Cleanup(func() { dropDatabase(t, u) })
+
+	admin := connect(t, dsn)
+	var super bool
+	require.NoError(t, admin.QueryRow(ctx, `SELECT rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&super))
+	if !super {
+		t.Skip("the test user is not a superuser: roles cannot be made here")
+	}
+	// A throwaway role; the password is a constant of this file, not a secret.
+	_, err := admin.Exec(ctx, "CREATE ROLE "+pgx.Identifier{role}.Sanitize()+" LOGIN PASSWORD '"+rolePassword+"'")
+	require.NoError(t, err)
+	_, err = admin.Exec(ctx, "GRANT CONNECT ON DATABASE "+pgx.Identifier{name}.Sanitize()+" TO "+pgx.Identifier{role}.Sanitize())
+	require.NoError(t, err)
+	asRole := *u
+	asRole.User = url.UserPassword(role, rolePassword)
+
+	// Without pgvector in the database, the role can create neither it nor
+	// the tables: both say so, and name a superuser as the way out.
+	err = MigrateUp(ctx, asRole.String(), slog.New(slog.DiscardHandler))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "superuser")
+
+	report, err := Doctor(ctx, asRole.String(), true, nil)
+	require.NoError(t, err)
+	assert.False(t, report.Ready)
+	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role"}, checkNames(report),
+		"the schema is not applied while the role cannot create tables")
+	pgvector := checkOf(t, report, "pgvector")
+	assert.Equal(t, StatusFailed, pgvector.Status)
+	assert.Contains(t, pgvector.Detail, "creating it failed", "--fix tried and could not")
+	assert.Contains(t, pgvector.Fix, "may not create the extension")
+	assertRoleRefused(t, report, &asRole)
+
+	// With pgvector in place, the role is the one thing in the way.
+	_, err = admin.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`)
+	require.NoError(t, err)
+
+	report, err = Doctor(ctx, asRole.String(), false, nil)
+	require.NoError(t, err)
+	assert.False(t, report.Ready)
+	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role"}, checkNames(report),
+		"the schema is not applied while the role cannot create tables")
+	assert.Equal(t, StatusOK, checkOf(t, report, "pgvector").Status)
+	assertRoleRefused(t, report, &asRole)
+	assert.False(t, relationExists(t, admin, "memory_bundles"), "nothing was applied")
+}
+
+func TestPgvectorInstallFix(t *testing.T) {
+	tests := []struct {
+		name  string
+		major int
+		host  string
+		want  []string
+	}{
+		{"a local server, by name", 16, "localhost", []string{"postgresql-16-pgvector", "pgvector/pgvector:pg16", "doctor --fix"}},
+		{"a local server, by address", 17, "127.0.0.1", []string{"postgresql-17-pgvector", "pgvector/pgvector:pg17"}},
+		{"supabase has it built in", 16, "db.example.supabase.co", []string{"built in", "CREATE EXTENSION vector;"}},
+		{"neon has it built in", 16, "db.example.neon.tech", []string{"Neon", "CREATE EXTENSION vector;"}},
+		{"a remote server", 15, "db.example.com", []string{"administrator", "postgresql-15-pgvector"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := pgvectorInstallFix(tt.major, tt.host)
+			for _, want := range tt.want {
+				assert.Contains(t, got, want)
+			}
+		})
+	}
+}
+
+func TestCreateExtensionFix(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"the role may not", &pgconn.PgError{Code: "42501"}, "may not create the extension"},
+		{"the files are missing", &pgconn.PgError{Code: "58P01"}, "files are missing"},
+		{"any other database error", &pgconn.PgError{Code: "53300"}, "superuser: CREATE EXTENSION vector;"},
+		{"not a database error", errors.New("boom"), "superuser: CREATE EXTENSION vector;"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Contains(t, createExtensionFix(tt.err), tt.want)
+		})
+	}
+}
+
+func TestPgMessage(t *testing.T) {
+	pgErr := &pgconn.PgError{Message: "relation does not exist"}
+	assert.Equal(t, "relation does not exist", pgMessage(pgErr))
+	assert.Equal(t, "relation does not exist", pgMessage(fmt.Errorf("migrate up: %w", pgErr)), "found through the chain")
+	assert.Equal(t, "boom", pgMessage(errors.New("boom")))
+}

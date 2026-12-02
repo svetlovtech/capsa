@@ -1,0 +1,621 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/rerank"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+func newService(t *testing.T, provider embed.Provider) (*Service, *store.Repo) {
+	t.Helper()
+	repo := store.New(testdb.New(t))
+	svc := New(repo, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	return svc, repo
+}
+
+// writeFiles lays out a bundle directory: path → content.
+func writeFiles(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, content := range files {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
+		require.NoError(t, os.WriteFile(p, []byte(content), 0o644))
+	}
+	return root
+}
+
+const chatFile = `---
+type: Service
+title: chat
+description: Telegram bridge + MCP
+tags: [backend]
+generated: { by: human:svetlovtech, at: 2026-11-09T13:47:00Z }
+verified: { by: human:reviewer, at: 2026-11-10T00:00:00Z }
+---
+# chat
+
+Прямой SSH запрещён, всё деплоится ansible'ом. См. [joy](/services/joy.md).
+`
+
+const joyFile = `---
+type: Service
+title: joy
+---
+# joy
+
+Аренда квартир. Порт 8110.
+`
+
+var tokenSeq int
+
+func token(t *testing.T, svc *Service, scopes ...string) *store.Token {
+	t.Helper()
+	tokenSeq++
+	_, tok, err := svc.CreateToken(t.Context(), "agent", "agent-"+strconv.Itoa(tokenSeq), scopes, nil)
+	require.NoError(t, err)
+	return tok
+}
+
+func TestImportExportRoundTrip(t *testing.T) {
+	svc, _ := newService(t, nil)
+	root := writeFiles(t, map[string]string{
+		"index.md":         "---\nokf_version: \"0.3\"\ntitle: Ops\n---\n# Ops\n",
+		"log.md":           "# Log\n",
+		"README.md":        "not a concept\n",
+		"services/chat.md": chatFile,
+		"services/joy.md":  joyFile,
+		"images/diag.png":  "png",
+	})
+
+	st, err := svc.ImportBundle(t.Context(), "import", root, "ops", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, ImportStats{Concepts: 2, Created: 2, Pending: 2, Edges: 1}, *st, "two concepts with one chunk each, one edge chat -> joy")
+
+	b, err := svc.bundle(t.Context(), "ops")
+	require.NoError(t, err)
+	assert.Equal(t, "Ops", b.Title)
+	assert.Equal(t, "0.3", b.OKFVersion)
+	var settings map[string]any
+	require.NoError(t, json.Unmarshal(b.Settings, &settings))
+	assert.Equal(t, "none", settings["embedding"].(map[string]any)["provider"], "no provider: recorded in the bundle settings")
+
+	c, err := svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "ops", "services/chat")
+	require.NoError(t, err)
+	assert.Equal(t, chatFile, c.Content, "stored verbatim")
+	assert.Equal(t, "human-reviewed", c.TrustTier)
+	assert.False(t, c.Stale)
+	assert.Equal(t, []string{"backend"}, c.Tags)
+	require.Len(t, c.Neighbors, 1)
+	assert.Equal(t, "services/joy", c.Neighbors[0].Path)
+
+	// Re-import: nothing changes.
+	st, err = svc.ImportBundle(t.Context(), "import", root, "ops", true, false)
+	require.NoError(t, err)
+	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 2, Edges: 1, Pending: 2}, *st, "nothing changes; the chunks still wait for a provider")
+
+	// A changed file becomes version 2; a removed file is pruned only on request.
+	require.NoError(t, os.WriteFile(filepath.Join(root, "services", "joy.md"), []byte(strings.Replace(joyFile, "8110", "8111", 1)), 0o600))
+	require.NoError(t, os.Remove(filepath.Join(root, "services", "chat.md")))
+	st, err = svc.ImportBundle(t.Context(), "import", root, "ops", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, ImportStats{Concepts: 1, Updated: 1, Edges: 0, Pending: 2}, *st, "the new chunk waits, and so does chat's (no provider)")
+	_, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "ops", "services/chat")
+	require.NoError(t, err, "still there without prune")
+	st, err = svc.ImportBundle(t.Context(), "import", root, "ops", true, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, st.Removed)
+	_, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "ops", "services/chat")
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	c, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "ops", "services/joy")
+	require.NoError(t, err)
+	assert.Equal(t, 2, c.Version)
+
+	// Export reproduces the files byte for byte and regenerates index.md.
+	out := t.TempDir()
+	n, err := svc.ExportBundle(t.Context(), "ops", out)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	raw, err := os.ReadFile(filepath.Join(out, "services", "joy.md"))
+	require.NoError(t, err)
+	assert.Equal(t, strings.Replace(joyFile, "8110", "8111", 1), string(raw))
+	idx, err := os.ReadFile(filepath.Join(out, "index.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(idx), "okf_version")
+	assert.Contains(t, string(idx), "(services/joy.md)")
+
+	_, err = svc.ExportBundle(t.Context(), "nope", out)
+	assert.ErrorIs(t, err, ErrNoBundle)
+	_, err = svc.ImportBundle(t.Context(), "import", filepath.Join(root, "missing"), "ops", false, false)
+	assert.Error(t, err)
+	_, err = svc.ImportBundle(t.Context(), "import", root, "Bad Slug", false, false)
+	assert.ErrorIs(t, err, ErrInvalidPath)
+
+	// wrap: the README without a type becomes a concept with synthesized
+	// frontmatter; a re-import of the same file is not a new version (the
+	// change detection is by the original file, not by the timestamp).
+	require.NoError(t, os.WriteFile(filepath.Join(root, "services", "joy.md"), []byte(joyFile), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "README.md"), []byte("# Ops readme\n\nHow to run things.\n"), 0o600))
+	st, err = svc.ImportBundle(t.Context(), "import", root, "wrapped", false, true)
+	require.NoError(t, err)
+	assert.Equal(t, ImportStats{Concepts: 2, Created: 2, Pending: 2}, *st, "joy.md (a concept) and the wrapped README")
+	c, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "wrapped", "README")
+	require.NoError(t, err)
+	assert.Equal(t, "Ops readme", c.Title)
+	assert.Equal(t, "Document", c.Type)
+	assert.Contains(t, c.Content, "How to run things.")
+	assert.Equal(t, 1, c.Version)
+	st, err = svc.ImportBundle(t.Context(), "import", root, "wrapped", false, true)
+	require.NoError(t, err)
+	assert.Equal(t, 2, st.Unchanged, "unchanged")
+	c, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "wrapped", "README")
+	require.NoError(t, err)
+	assert.Equal(t, 1, c.Version)
+}
+
+func TestPutAndIndex(t *testing.T) {
+	fake := embed.NewFake(1024)
+	svc, repo := newService(t, fake)
+	tok := token(t, svc, store.ScopeRead, store.ScopeWrite)
+	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "howto/pgvector", "---\ntitle: no type\n---\nbody")
+	assert.ErrorIs(t, err, ErrInvalidConcept)
+	for _, bad := range []string{"", "/abs", "../x", "a/../../b", "index", "sub/log"} {
+		_, _, err := svc.PutConcept(t.Context(), tok, "kb", bad, "---\ntype: x\n---\n")
+		assert.ErrorIs(t, err, ErrInvalidPath, bad)
+	}
+
+	v, created, err := svc.PutConcept(t.Context(), tok, "kb", "howto/runet-ip.md", `---
+type: How-to
+title: runet-ip
+---
+# runet-ip
+
+Контейнер backend_runet_ip слушает порт 8115 в проде.
+`)
+	require.NoError(t, err)
+	assert.True(t, created)
+	assert.Equal(t, 1, v.Version)
+	assert.Equal(t, "kb", v.Bundle)
+	assert.Equal(t, "howto/runet-ip", v.Path)
+	b, _ := svc.bundle(t.Context(), "kb")
+	pending, err := repo.CountPendingChunks(t.Context(), b.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 0, pending, "the concept is embedded at once when the provider answers")
+	var settings map[string]any
+	require.NoError(t, json.Unmarshal(b.Settings, &settings))
+	assert.Equal(t, "fake", settings["embedding"].(map[string]any)["model"])
+
+	// Same content: no new version. Changed: version 2.
+	_, created, err = svc.PutConcept(t.Context(), tok, "kb", "howto/runet-ip", v.Content)
+	require.NoError(t, err)
+	assert.False(t, created)
+	assert.Equal(t, 1, v.Version)
+	v, created, err = svc.PutConcept(t.Context(), tok, "kb", "howto/runet-ip", strings.Replace(v.Content, "8115", "8116", 1))
+	require.NoError(t, err)
+	assert.False(t, created)
+	assert.Equal(t, 2, v.Version)
+
+	// Vector search through the fake embedder finds the concept by its words.
+	res, err := svc.Search(t.Context(), tok, &Query{Text: "какой порт у контейнера runet-ip", Bundle: "kb"})
+	require.NoError(t, err)
+	assert.Equal(t, "vector", res.Mode)
+	require.Len(t, res.Hits, 1)
+	assert.Equal(t, "howto/runet-ip", res.Hits[0].Path)
+	assert.Contains(t, res.Hits[0].Text, "8116")
+	assert.False(t, res.LowConfidence, "one clear candidate with a lexical embedder")
+
+	// Every search is logged.
+	queries, err := repo.RecentQueries(t.Context(), 10)
+	require.NoError(t, err)
+	require.Len(t, queries, 1)
+	assert.Equal(t, "vector", queries[0].Mode)
+	assert.Equal(t, int64(1), int64(queries[0].Results))
+
+	// Deprecate: status and superseded_by land in the frontmatter of a new version.
+	v, err = svc.DeprecateConcept(t.Context(), tok, "kb", "howto/runet-ip", "howto/memory")
+	require.NoError(t, err)
+	assert.Equal(t, "deprecated", v.Status)
+	assert.Equal(t, "/howto/memory.md", v.SupersededBy)
+	assert.Equal(t, 3, v.Version)
+	assert.Contains(t, v.Content, "status: deprecated\n")
+	assert.Contains(t, v.Content, "superseded_by: /howto/memory.md\n")
+	assert.True(t, okf.IsConceptFile("howto/runet-ip.md"))
+	res, err = svc.Search(t.Context(), tok, &Query{Text: "порт контейнера", Bundle: "kb"})
+	require.NoError(t, err)
+	assert.Empty(t, res.Hits, "deprecated concepts are not current knowledge")
+	assert.True(t, res.LowConfidence)
+	res, err = svc.Search(t.Context(), tok, &Query{Text: "порт контейнера", Bundle: "kb", IncludeNotCurrent: true})
+	require.NoError(t, err)
+	assert.Len(t, res.Hits, 1)
+
+	// Audit trail.
+	audit, err := repo.RecentAudit(t.Context(), 20)
+	require.NoError(t, err)
+	actions := make([]string, 0, len(audit))
+	for _, a := range audit {
+		actions = append(actions, a.Action)
+	}
+	assert.Contains(t, actions, "concept.put")
+	assert.Contains(t, actions, "token.create")
+}
+
+func TestSetFrontmatterKeys(t *testing.T) {
+	got, err := setFrontmatterKeys("---\ntype: x\ntitle: t\nstatus: stable\n---\nbody\n", map[string]string{"status": "deprecated", "superseded_by": "/new.md"})
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: x\nsuperseded_by: /new.md\ntitle: t\nstatus: deprecated\n---\nbody\n", got, "new keys go right after type")
+	got, err = setFrontmatterKeys("---\ntype: x\nsuperseded_by: /old.md\n---\nbody", map[string]string{"superseded_by": ""})
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: x\n---\nbody", got, "an empty value removes the key")
+	_, err = setFrontmatterKeys("no frontmatter", nil)
+	assert.ErrorIs(t, err, ErrInvalidConcept)
+}
+
+func TestSearchFallbackAndScope(t *testing.T) {
+	fake := embed.NewFake(1024)
+	svc, _ := newService(t, fake)
+	tok := token(t, svc, store.ScopeRead)
+	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "hosts/contabo-main", "---\ntype: Host\n---\nПорт 8115 занят сервисом runet-ip, контейнер backend_runet_ip.\n")
+	require.NoError(t, err)
+
+	fake.Err = errors.New("provider down")
+	res, err := svc.Search(t.Context(), tok, &Query{Text: "какой сервис на порту 8115", Bundle: "kb"})
+	require.NoError(t, err)
+	assert.Equal(t, "fts", res.Mode)
+	assert.Contains(t, res.Fallback, "embedding provider failed")
+	assert.Contains(t, res.Fallback, "provider down")
+	require.Len(t, res.Hits, 1)
+	assert.Equal(t, "hosts/contabo-main", res.Hits[0].Path)
+	assert.False(t, res.LowConfidence, "confidence is a vector-mode signal")
+
+	fake.Err = nil
+	_, err = svc.Search(t.Context(), tok, &Query{Text: "проверка доступа к бандлу", Bundle: "nope"})
+	assert.ErrorIs(t, err, ErrNoBundle)
+	_, err = svc.Search(t.Context(), tok, &Query{Text: "   "})
+	assert.ErrorIs(t, err, ErrInvalidQuery)
+
+	// No provider at all: full-text from the start.
+	plain, _ := newService(t, nil)
+	ptok := token(t, plain, store.ScopeRead)
+	_, _, err = plain.PutConcept(t.Context(), ptok, "kb", "a", "---\ntype: x\n---\nЛокальная проверка\n")
+	require.NoError(t, err, "a put without a provider still stores the concept")
+	res, err = plain.Search(t.Context(), ptok, &Query{Text: "локальная проверка", Bundle: "kb"})
+	require.NoError(t, err)
+	assert.Equal(t, "fts", res.Mode)
+	assert.Equal(t, "no embedding provider configured", res.Fallback)
+	_, err = plain.IndexPending(t.Context(), 10)
+	assert.ErrorIs(t, err, ErrNoEmbeddings)
+}
+
+func TestTokenScopesAndBundles(t *testing.T) {
+	svc, _ := newService(t, nil)
+	_, err := svc.CreateBundle(t.Context(), "admin", "ops", "Operations", "runbooks")
+	require.NoError(t, err)
+	_, err = svc.CreateBundle(t.Context(), "admin", "Bad Slug", "", "")
+	assert.ErrorIs(t, err, ErrInvalidPath)
+	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
+	assert.ErrorIs(t, err, ErrExists, "a slug is unique")
+
+	plaintext, tok, err := svc.CreateToken(t.Context(), "admin", "reader", []string{"read"}, []string{"ops"})
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(plaintext, "mem_"))
+	assert.Len(t, plaintext, 36)
+	assert.Equal(t, plaintext[:12], tok.Prefix)
+	assert.NotContains(t, tok.TokenHash, plaintext, "only the hash is stored")
+
+	got, err := svc.Authenticate(t.Context(), plaintext)
+	require.NoError(t, err)
+	assert.Equal(t, tok.ID, got.ID)
+	_, err = svc.Authenticate(t.Context(), plaintext+"x")
+	assert.ErrorIs(t, err, store.ErrNotFound)
+
+	_, _, err = svc.CreateToken(t.Context(), "admin", "r", []string{"root"}, nil)
+	assert.ErrorIs(t, err, ErrInvalidScope)
+	_, _, err = svc.CreateToken(t.Context(), "admin", "r", nil, []string{"ghost"})
+	assert.ErrorIs(t, err, ErrNoBundle)
+	_, _, err = svc.CreateToken(t.Context(), "admin", " ", nil, nil)
+	assert.Error(t, err)
+	_, _, err = svc.CreateToken(t.Context(), "admin", "default", nil, nil)
+	require.NoError(t, err, "no scopes means read, no bundles means all")
+
+	// Bundle restriction: the token may touch ops, not another bundle.
+	_, _, err = svc.PutConcept(t.Context(), tok, "ops", "a", "---\ntype: x\n---\n")
+	require.NoError(t, err)
+	_, err = svc.CreateBundle(t.Context(), "admin", "kb", "", "")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), tok, "kb", "a", "---\ntype: x\n---\n")
+	assert.ErrorIs(t, err, ErrForbidden)
+	_, err = svc.Remember(t.Context(), tok, "kb", "note")
+	assert.ErrorIs(t, err, ErrForbidden)
+	id, err := svc.Remember(t.Context(), tok, "ops", "tried X, failed because of Y")
+	require.NoError(t, err)
+	assert.Greater(t, id, int64(0))
+	_, err = svc.Remember(t.Context(), tok, "ops", "  ")
+	assert.Error(t, err)
+
+	require.NoError(t, svc.RevokeToken(t.Context(), "admin", tok.ID))
+	_, err = svc.Authenticate(t.Context(), plaintext)
+	assert.ErrorIs(t, err, ErrForbidden)
+	list, err := svc.ListTokens(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, list, 2)
+	assert.ErrorIs(t, svc.RevokeToken(t.Context(), "admin", "00000000-0000-0000-0000-000000000000"), store.ErrNotFound)
+
+	st, err := svc.Stats(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, st.Bundles, 2)
+	assert.Equal(t, 2, st.Tokens)
+}
+
+func TestIndexPendingAndStats(t *testing.T) {
+	fake := embed.NewFake(1024)
+	fake.Err = errors.New("down at import time")
+	svc, repo := newService(t, fake)
+	root := writeFiles(t, map[string]string{
+		"a.md": "---\ntype: x\n---\n" + strings.Repeat("alpha beta gamma delta epsilon zeta eta theta\n\n", 60),
+		"b.md": "---\ntype: y\n---\ndelta\n",
+	})
+	st, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 4, st.Pending, "a long body is chunked; the provider was down so everything waits")
+
+	fake.Err = nil
+	n, err := svc.IndexPending(t.Context(), 1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	n, err = svc.IndexPending(t.Context(), 100)
+	require.NoError(t, err)
+	assert.Equal(t, 3, n)
+	n, err = svc.IndexPending(t.Context(), 100)
+	require.NoError(t, err)
+	assert.Equal(t, 0, n)
+
+	b, _ := svc.bundle(t.Context(), "kb")
+	pending, err := repo.CountPendingChunks(t.Context(), b.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 0, pending)
+	var settings map[string]any
+	require.NoError(t, json.Unmarshal(b.Settings, &settings))
+	assert.Equal(t, "fake", settings["embedding"].(map[string]any)["model"])
+
+	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 0, st.Pending, "a re-import leaves the embeddings alone")
+}
+
+func TestTerms(t *testing.T) {
+	assert.Equal(t, []string{"какой", "порт", "runet", "ip"}, Terms("  Какой ПОРТ у runet-ip? "), "one-letter words are dropped")
+	assert.Empty(t, Terms("a -"))
+	var many strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&many, "word%d ", i)
+	}
+	assert.Len(t, Terms(many.String()), 32, "capped")
+}
+
+func TestSearchAcrossBundlesAndFilters(t *testing.T) {
+	svc, _ := newService(t, embed.NewFake(1024))
+	tok := token(t, svc, store.ScopeRead, store.ScopeWrite)
+	for _, slug := range []string{"kb", "ops"} {
+		_, _, err := svc.PutConcept(t.Context(), tok, slug, "deploy", "---\ntype: Playbook\ntags: [prod]\n---\nДеплой через ansible playbook\n")
+		require.NoError(t, err)
+	}
+	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "hosts", "---\ntype: Host\ntags: [dev]\n---\nХост dev-lab для деплоя\n")
+	require.NoError(t, err)
+
+	res, err := svc.Search(t.Context(), tok, &Query{Text: "деплой ansible"})
+	require.NoError(t, err)
+	assert.Len(t, res.Hits, 3, "every bundle the token may read (the host chunk shares the stem депло-)")
+	res, err = svc.Search(t.Context(), tok, &Query{Text: "деплой", Type: "Host"})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1)
+	assert.Equal(t, "hosts", res.Hits[0].Path)
+	res, err = svc.Search(t.Context(), tok, &Query{Text: "деплой", Tags: []string{"prod"}})
+	require.NoError(t, err)
+	assert.Len(t, res.Hits, 2)
+	res, err = svc.Search(t.Context(), tok, &Query{Text: "деплой", Bundle: "ops"})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1)
+	assert.Equal(t, "ops", res.Hits[0].Bundle)
+	assert.Greater(t, res.Hits[0].Score, float32(0))
+
+	// Key boost: a chunk with the literal term beats an equal neighbour.
+	hits := lexRerank([]store.Hit{
+		{ConceptID: 1, Text: "про это", Score: 0.5},
+		{ConceptID: 2, Text: "про runet-ip", Score: 0.5},
+	}, []string{"runet-ip"}, 5)
+	require.Len(t, hits, 2)
+	assert.Equal(t, int64(2), hits[0].ConceptID)
+	assert.InDelta(t, 0.52, hits[0].Score, 1e-6)
+	assert.InDelta(t, 0.5, hits[1].Score, 1e-6)
+
+	// Diversity: at most two chunks of one concept among the first five.
+	many := make([]store.Hit, 0, 8)
+	for i := range 5 {
+		many = append(many, store.Hit{ConceptID: 1, Score: float32(5 - i)})
+	}
+	for i := range 3 {
+		many = append(many, store.Hit{ConceptID: 2, Score: float32(3 - i)})
+	}
+	hits = lexRerank(many, nil, 5)
+	require.Len(t, hits, 4, "two of concept 1, two of concept 2; the rest of both are held back in the window")
+	assert.Equal(t, []int64{1, 1, 2, 2}, []int64{hits[0].ConceptID, hits[1].ConceptID, hits[2].ConceptID, hits[3].ConceptID})
+
+	assert.True(t, lowConfidence(nil))
+	assert.True(t, lowConfidence([]store.Hit{{Score: 0.2}}))
+	assert.True(t, lowConfidence([]store.Hit{{Score: 0.6}, {Score: 0.595}}))
+	assert.False(t, lowConfidence([]store.Hit{{Score: 0.6}, {Score: 0.5}}))
+}
+
+// A token restricted to one bundle finds nothing from the other — in the
+// vector mode, in the full-text fallback, and when the request names no
+// bundle at all (the restriction must not live only in the branch that
+// resolves a bundle name).
+func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
+	fake := embed.NewFake(1024)
+	svc, _ := newService(t, fake)
+	writer := token(t, svc, store.ScopeWrite)
+	var err error
+	for slug, text := range map[string]string{
+		"alpha": "Альфа-деплой идёт через ansible на contabo-main",
+		"beta":  "Бета-деплой идёт через docker compose на rpi8gb",
+	} {
+		_, _, err := svc.PutConcept(t.Context(), writer, slug, "deploy", "---\ntype: Playbook\n---\n"+text+"\n")
+		require.NoError(t, err)
+	}
+	_, err = svc.IndexPending(t.Context(), 10)
+	require.NoError(t, err)
+	_, reader, err := svc.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead}, []string{"alpha"})
+	require.NoError(t, err)
+
+	only := func(res *Result) []string {
+		bundles := make([]string, 0, len(res.Hits))
+		for _, h := range res.Hits {
+			bundles = append(bundles, h.Bundle)
+		}
+		return bundles
+	}
+	for name, tc := range map[string]struct {
+		down bool
+	}{
+		"vector": {down: false},
+		"fts":    {down: true},
+	} {
+		fake.Err = nil
+		if tc.down {
+			fake.Err = errors.New("provider down")
+		}
+		res, err := svc.Search(t.Context(), reader, &Query{Text: "деплой"})
+		require.NoError(t, err, name)
+		require.NotEmpty(t, res.Hits, name)
+		assert.Equal(t, name, res.Mode, "the mode the case is named after")
+		assert.NotContains(t, only(res), "beta", "%s: no bundle named, still only the token's bundle", name)
+
+		_, err = svc.Search(t.Context(), reader, &Query{Text: "деплой", Bundle: "beta"})
+		assert.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle reads as not found, like an unknown one", name)
+
+		res, err = svc.Search(t.Context(), reader, &Query{Text: "деплой", Bundle: "alpha"})
+		require.NoError(t, err, name)
+		require.Len(t, res.Hits, 1, name)
+	}
+
+	_, _, err = svc.PutConcept(t.Context(), reader, "beta", "x", "---\ntype: x\n---\nзапись\n")
+	assert.ErrorIs(t, err, ErrForbidden, "a read token does not write")
+}
+
+// Export writes through an os.Root: a symbolic link left in the destination
+// cannot direct a write outside it.
+func TestExportRefusesASymlinkOutOfTheDirectory(t *testing.T) {
+	svc, _ := newService(t, nil)
+	writer := token(t, svc, store.ScopeWrite)
+	_, _, err := svc.PutConcept(t.Context(), writer, "kb", "sub/x", "---\ntype: Playbook\n---\nтекст\n")
+	require.NoError(t, err)
+
+	base := t.TempDir()
+	outside := filepath.Join(base, "outside")
+	out := filepath.Join(base, "out")
+	for _, d := range []string{outside, out} {
+		require.NoError(t, os.MkdirAll(d, 0o750))
+	}
+	require.NoError(t, os.Symlink(outside, filepath.Join(out, "sub")))
+
+	_, err = svc.ExportBundle(t.Context(), "kb", out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "path escapes", "the link out of the directory is refused, not followed")
+	_, statErr := os.Stat(filepath.Join(outside, "x.md"))
+	assert.True(t, os.IsNotExist(statErr), "nothing was written outside the directory")
+}
+
+// fakeReranker stands in for a cross-encoder: it ranks the candidates in the
+// order it was given, with descending scores, or fails.
+type fakeReranker struct {
+	err   error
+	order []int
+	seen  int
+}
+
+func (f *fakeReranker) Name() string { return "fake-reranker" }
+
+func (f *fakeReranker) Rerank(_ context.Context, _ string, texts []string) ([]rerank.Score, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.seen = len(texts)
+	out := make([]rerank.Score, 0, len(f.order))
+	for rank, idx := range f.order {
+		if idx < len(texts) {
+			out = append(out, rerank.Score{Index: idx, Value: 0.9 - float32(rank)*0.1})
+		}
+	}
+	return out, nil
+}
+
+// The reranker orders the candidates and its scores are the answer's; when it
+// fails the search order stands and the answer says why; a floor drops the
+// weak ones.
+func TestSearchWithReranker(t *testing.T) {
+	pool := testdb.New(t)
+	fake := embed.NewFake(1024)
+	rr := &fakeReranker{order: []int{2, 0, 1}}
+	svc := New(store.New(pool), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config{Reranker: rr, RerankCandidates: 20})
+	writer := token(t, svc, store.ScopeWrite)
+	for path, text := range map[string]string{"a": "alpha", "b": "beta", "c": "gamma"} {
+		_, _, err := svc.PutConcept(t.Context(), writer, "kb", path, "---\ntype: Note\n---\n"+text+"\n")
+		require.NoError(t, err)
+	}
+	res, err := svc.Search(t.Context(), writer, &Query{Text: "alpha beta gamma", Bundle: "kb", Limit: 5})
+	require.NoError(t, err)
+	assert.Equal(t, "vector+rerank", res.Mode)
+	assert.Equal(t, "fake-reranker", res.Reranker)
+	assert.False(t, res.LowConfidence)
+	require.Len(t, res.Hits, 3)
+	assert.Equal(t, rr.seen, 3, "the reranker saw every candidate")
+	for i := 1; i < len(res.Hits); i++ {
+		assert.GreaterOrEqual(t, res.Hits[i-1].Score, res.Hits[i].Score, "scores are the reranker's and descend")
+	}
+	assert.InDelta(t, 0.9, res.Hits[0].Score, 1e-6)
+
+	// A failing reranker is a fallback, not a failure: the vector order with
+	// the lexical pass, and the reason in the answer.
+	down := &fakeReranker{err: errors.New("provider down")}
+	svc = New(store.New(pool), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down})
+	res, err = svc.Search(t.Context(), writer, &Query{Text: "alpha beta gamma", Bundle: "kb", Limit: 5})
+	require.NoError(t, err)
+	assert.Equal(t, "vector", res.Mode)
+	assert.Contains(t, res.Fallback, "reranker failed")
+	assert.Contains(t, res.Fallback, "provider down")
+	require.Len(t, res.Hits, 3)
+
+	// A floor drops what the reranker deems barely relevant.
+	floored := New(store.New(pool), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config{Reranker: &fakeReranker{order: []int{0, 1, 2}}, RerankMinScore: 0.85})
+	res, err = floored.Search(t.Context(), writer, &Query{Text: "alpha beta gamma", Bundle: "kb", Limit: 5})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1, "only the 0.9 survives the 0.85 floor")
+
+	// Full-text mode gets reranked too.
+	fake.Err = errors.New("embeddings down")
+	svc = New(store.New(pool), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: &fakeReranker{order: []int{1, 0, 2}}})
+	res, err = svc.Search(t.Context(), writer, &Query{Text: "alpha beta gamma", Bundle: "kb", Limit: 5})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 3, "full-text finds all three, then the reranker orders them")
+	assert.Equal(t, "fts+rerank", res.Mode)
+	fake.Err = nil
+}
