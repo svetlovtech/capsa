@@ -83,7 +83,6 @@ func TestOpenAIEmbedSendsKindAndSortsByIndex(t *testing.T) {
 	assert.Equal(t, "query", got.body["input_type"])
 	assert.Equal(t, "Bearer k", got.auth)
 	assert.Equal(t, []any{"Q:three"}, got.body["input"], "batch of 2: the second call carries the third text, with the query prefix")
-
 }
 
 func TestOpenAIEmbedDocumentPrefixAndEmpty(t *testing.T) {
@@ -139,9 +138,10 @@ func TestOpenAIRejectsBadAnswers(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,2]}]}`))
 	}))
-	t.Cleanup(srv.Close) // no retries here: a bad answer is final
+	t.Cleanup(srv.Close)
 	p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "m", Dim: 3})
 	require.NoError(t, err)
+	p.backoff = time.Millisecond // the client retries every failure; a short backoff keeps the test quick
 	_, err = p.Embed(context.Background(), []string{"x"}, Query)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "2 dimensions, want 3")
@@ -269,7 +269,102 @@ func TestOpenAIReadsLargeAnswers(t *testing.T) {
 	t.Cleanup(srvBad.Close)
 	p, err = NewOpenAI(&OpenAIConfig{BaseURL: srvBad.URL, Model: "m", Dim: 3})
 	require.NoError(t, err)
+	p.backoff = time.Millisecond
 	_, err = p.Embed(context.Background(), []string{"x"}, Query)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not parse")
+}
+
+// The retry waits for the provider's Retry-After (capped at 10 s) when that
+// is longer than the backoff; a context that ends first ends the wait.
+func TestOpenAIHonoursRetryAfter(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"message":"slow down"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "m", Dim: 3})
+	require.NoError(t, err)
+	p.backoff = time.Millisecond
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	_, err = p.Embed(ctx, []string{"x"}, Query)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.DeadlineExceeded, "the wait for the retry outlived the context, which ended it")
+	assert.Equal(t, int32(1), calls.Load(), "no retry before the wait was over")
+}
+
+// What the client refuses in an answer, and what it says of a failure that
+// is not an answer at all.
+func TestOpenAIFailureShapes(t *testing.T) {
+	// A 429 whose body is not JSON: the body is the message, cut short.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(strings.Repeat("rate limited; ", 40)))
+	}))
+	t.Cleanup(srv.Close)
+	p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "m", Dim: 3})
+	require.NoError(t, err)
+	p.backoff = time.Millisecond
+	_, err = p.Embed(t.Context(), []string{"x"}, Query)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "status 429")
+	assert.Contains(t, err.Error(), "rate limited")
+	assert.Contains(t, err.Error(), "…", "a long body is cut")
+
+	// The same index twice.
+	twice := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,0,0]},{"index":0,"embedding":[0,1,0]}]}`))
+	}))
+	t.Cleanup(twice.Close)
+	p, err = NewOpenAI(&OpenAIConfig{BaseURL: twice.URL, Model: "m", Dim: 3})
+	require.NoError(t, err)
+	p.backoff = time.Millisecond
+	_, err = p.Embed(t.Context(), []string{"x", "y"}, Query)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "returned index 0 twice")
+
+	// A base URL that is not one.
+	p, err = NewOpenAI(&OpenAIConfig{BaseURL: "http://x y", Model: "m", Dim: 3})
+	require.NoError(t, err, "the base URL is not validated at construction")
+	p.backoff = time.Millisecond
+	_, err = p.Embed(t.Context(), []string{"x"}, Query)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "build request:")
+
+	// An answer cut midway.
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[`))
+		w.(http.Flusher).Flush()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		require.NoError(t, err)
+		_ = conn.Close()
+	}))
+	t.Cleanup(cut.Close)
+	p, err = NewOpenAI(&OpenAIConfig{BaseURL: cut.URL, Model: "m", Dim: 3})
+	require.NoError(t, err)
+	p.backoff = time.Millisecond
+	_, err = p.Embed(t.Context(), []string{"x"}, Query)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "embed 0..1 of 1 with m")
+	assert.NotContains(t, err.Error(), "Bearer", "the key is never in an error")
+}
+
+func TestTruncate(t *testing.T) {
+	assert.Equal(t, "short", truncate("short", 10))
+	assert.Equal(t, strings.Repeat("y", 10)+"…", truncate(strings.Repeat("y", 11), 10))
+}
+
+func TestStatusErrorMessage(t *testing.T) {
+	assert.Equal(t, "embeddings API: no credits", (&statusError{status: http.StatusOK, message: "no credits"}).Error())
+	assert.Equal(t, "embeddings API status 503: boom", (&statusError{status: http.StatusServiceUnavailable, message: "boom"}).Error())
+}
+
+func TestKindIsAnEnum(t *testing.T) {
+	assert.Equal(t, Query, Kind(0), "a zero Kind is a query")
+	assert.NotEqual(t, Query, Document)
 }
