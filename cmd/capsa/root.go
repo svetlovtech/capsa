@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/cobra"
@@ -125,4 +127,24 @@ func newVersionCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// printJSON writes v to stdout as indented JSON: the machine-readable output
+// of every command. Diagnostics go to stderr through the logger.
+func printJSON(v any) {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(v)
+}
+
+// split breaks a comma-separated list, dropping blanks: `--scopes read, write`
+// is ["read", "write"].
+func split(s string) []string {
+	var out []string
+	for p := range strings.SplitSeq(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

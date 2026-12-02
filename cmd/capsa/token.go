@@ -18,12 +18,12 @@ func newTokenCmd(c *cli) *cobra.Command {
 		Use:   "create",
 		Short: "Create a token; the secret is shown once",
 		Args:  cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := c.service()
 			if err != nil {
 				return err
 			}
-			plaintext, tok, err := svc.CreateToken(ctxBG(), "cli", tokenName, split(tokenScopes), split(tokenBundles))
+			plaintext, tok, err := svc.CreateToken(cmd.Context(), "cli", tokenName, split(tokenScopes), split(tokenBundles))
 			if err != nil {
 				return fmt.Errorf("token create: %w", err)
 			}
@@ -35,17 +35,18 @@ func newTokenCmd(c *cli) *cobra.Command {
 	create.Flags().StringVarP(&tokenName, "name", "n", "", "token name (shown in logs)")
 	create.Flags().StringVarP(&tokenScopes, "scopes", "s", "read", "comma-separated scopes: read,write,admin")
 	create.Flags().StringVarP(&tokenBundles, "bundles", "b", "", "comma-separated bundle slugs the token may touch (empty = all)")
-	revokeName := ""
+
+	var revokeName string
 	revoke := &cobra.Command{
 		Use:   "revoke",
 		Short: "Revoke a token by name",
 		Args:  cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := c.service()
 			if err != nil {
 				return err
 			}
-			if err := svc.RevokeTokenByName(ctxBG(), "cli", revokeName); err != nil {
+			if err := svc.RevokeTokenByName(cmd.Context(), "cli", revokeName); err != nil {
 				return fmt.Errorf("token revoke: %w", err)
 			}
 			printJSON(map[string]string{"revoked": revokeName})
