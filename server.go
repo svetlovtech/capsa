@@ -142,19 +142,26 @@ func (s *Server) RunWorker(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			for {
-				n, err := s.svc.IndexPending(ctx, 256)
-				if err != nil {
-					if !errors.Is(err, context.Canceled) {
-						s.logger.Warn("capsa: indexing pending chunks", "error", err)
-					}
-					break
-				}
-				if n == 0 {
-					break
-				}
-				s.logger.Info("capsa: embedded pending chunks", "count", n)
-			}
+			s.indexOnce(ctx)
 		}
+	}
+}
+
+// indexOnce embeds the pending chunks until none are left or a batch fails.
+// A failure is logged and left for the next tick: the worker outlives a
+// provider outage.
+func (s *Server) indexOnce(ctx context.Context) {
+	for {
+		n, err := s.svc.IndexPending(ctx, 256)
+		if err != nil {
+			if !errors.Is(err, context.Canceled) {
+				s.logger.Warn("capsa: indexing pending chunks", "error", err)
+			}
+			return
+		}
+		if n == 0 {
+			return
+		}
+		s.logger.Info("capsa: embedded pending chunks", "count", n)
 	}
 }
