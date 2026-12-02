@@ -62,21 +62,21 @@ in `PutConcept`, where every write passes: a Skill needs `skills`, which `write`
 
 ## Consequence
 
-  Tasks are invisible to search and `memory_list` by design. An agent that needs them must use
-  `task_list`; the wiring agent's tool descriptions have to say so.
-  Only `done` satisfies a dependency. A `failed` dependency blocks its dependents until an agent
-  replans — deliberately: nothing automatic can know whether the work still makes sense.
-  Two writes per transition: the `task.*` audit row and the generic `concept.put` of the write it is
-  made of. A reason or a title never reaches the audit detail.
-  `PutConcept` now parses before it resolves the bundle: a file that is not a concept no longer
-  leaves an empty bundle behind. A `read` token is still not refused a put by the service — that gap
-  predates this work and belongs to the transports; closing it would change what other agents' tests
-  assume.
-  The service API is one commit ahead of the transports: nothing calls it until the tools are wired.
+- Tasks are invisible to search and `memory_list` by design; an agent that needs them uses `task_list`,
+  and the tool descriptions have to say so.
+- Only `done` satisfies a dependency: a `failed` one blocks its dependents until an agent replans.
+- Two audit rows per transition: the `task.*` one and the `concept.put` of the write it is made of.
+  A reason or a title never reaches the detail.
+- `PutConcept` parses before it resolves the bundle, so a refused file leaves no empty bundle. A
+  `read` token is still not refused a put by the service — a gap that predates this work, belongs to
+  the transports, and would change what other agents' tests assume if closed here.
+- A CRLF concept file can be claimed but not rewritten (`setFrontmatterKeys` reads `---\n`): the claim
+  undoes itself and names the path. `DeprecateConcept` has the same limit. Not fixed here.
+- The service API is one step ahead of the transports: nothing calls it until the tools are wired.
 
 ## Case
 
-**The zombie no janitor would see.** The brief's rule for the janitor was "in_progress tasks whose
+**The zombie no janitor would see.** The janitor's rule as first stated was "in_progress tasks whose
 lease expired go back to open". Walking the claim step by step showed a task that rule never
 touches. The claim is two steps: the lease statement commits, then the status is written. A worker
 that dies between them leaves an `open` task with a live lease — harmless, it frees itself at
@@ -103,17 +103,17 @@ empty.
 
 ## Evidence
 
-  `TestClaimTaskRace`: eight goroutines through a barrier claim one task; exactly one wins, under
-  `-race`.
-  `TestClaimNextReadyTaskConcurrently`: three workers pull at once and get three different tasks.
-  `TestTaskLifecycle`, `TestSkillScopeMatrix`, `TestTaskBundleRestriction`,
-  `TestSkillBundleRestriction`: the transitions with every refusal, the scope matrix (a `write`
-  token cannot put a Skill, a `skills` token can and cannot put a Playbook, a `read` token reads
-  both), and the bundle rule on every path.
-  `TestTaskContentSealed`, `TestSkillContentSealed`: a marker written as a title, a body and a
-  failure reason is in no text or jsonb column of the database afterwards, the lease table and the
-  audit log included.
-  `TestMigrationsRoundTrip`: down in the migrator's order, up again.
-  The gate: `golangci-lint run ./...` 0 issues; `go vet ./...` clean; `go test -race -shuffle=on
-  -count=1 -p 2 ./...` every package ok against the shared PostgreSQL with `DB_PORT` set; `go build
-  ./...` clean.
+- `TestClaimTaskRace`: eight goroutines through a barrier claim one task; exactly one wins, `-race` on.
+  `TestClaimNextReadyTaskConcurrently`: three workers pull at once, three different tasks.
+  `TestTaskClaimIsUndoneWhenTheWriteFails`: a claim whose status write fails gives its lease back.
+- `TestTaskLifecycle`, `TestSkillScopeMatrix`, `TestTaskBundleRestriction`, `TestSkillBundleRestriction`:
+  every transition with every refusal; a `write` token cannot put a Skill, a `skills` token can and
+  cannot put a Playbook, a `read` token reads both; the bundle rule on every path.
+- `TestTaskContentSealed`, `TestSkillContentSealed`: a marker written as a title, a body and a failure
+  reason is in no text or jsonb column afterwards — the lease table and the audit log included.
+- `TestMigrationsRoundTrip`: down in the migrator's order, up again. `TestWorkerRunsTheJanitorWithoutAProvider`:
+  the janitor with no provider, at start and at the next tick.
+- The gate on the final tree: `golangci-lint run ./...` 0 issues; `go vet ./...` and `go build ./...`
+  clean; `go test -race -shuffle=on -count=1 -p 2 ./...` with `DB_PORT` set, every package `ok`:
+  root 85.3%, adminui 93.8, api 90.2, bearer 100, database 87.0, embed 93.2, httpx 95.5, mcp 82.8,
+  rerank 89.7, service 87.3, store 78.3, okf 95.3 — total 77.9%.
