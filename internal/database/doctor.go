@@ -7,23 +7,26 @@ import (
 	"log/slog"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Check statuses.
+// Status is how a check came out.
+type Status string
+
+// The statuses of the doctor's checks.
 const (
-	StatusOK      = "ok"
-	StatusWarning = "warning"
-	StatusFailed  = "failed"
+	StatusOK     Status = "ok"
+	StatusFailed Status = "failed"
 )
 
 // Check is one line of the doctor's report.
 type Check struct {
 	Name   string `json:"name"`
-	Status string `json:"status"`
+	Status Status `json:"status"`
 	Detail string `json:"detail"`
 	// Fix is what to do about it, when the status is not ok.
 	Fix string `json:"fix,omitempty"`
@@ -68,98 +71,71 @@ func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger) (Rep
 	if _, set := safe.User.Password(); set {
 		safe.User = url.UserPassword(safe.User.Username(), "***")
 	}
+	database := strings.TrimPrefix(u.Path, "/")
 
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
-		pgErr, _ := errors.AsType[*pgconn.PgError](err)
-		if pgErr == nil {
-			// pgx's connect error keeps the server's answer to itself; its
-			// message ends with the SQLSTATE.
-			if m := sqlstateRe.FindStringSubmatch(err.Error()); len(m) == 2 {
-				pgErr = &pgconn.PgError{Code: m[1], Message: err.Error()}
-			}
-		}
-		detail := err.Error()
-		if pgErr != nil {
-			detail = pgErr.Message
-		}
-		fix := "check the host, port and sslmode of CAPSA_DATABASE_URL, and that the database exists (CREATE DATABASE " +
-			strings.TrimPrefix(u.Path, "/") + "); for a local setup, docker compose up -d postgres"
-		if pgErr != nil {
-			switch pgErr.Code {
-			case "28P01": // invalid_password
-				fix = "the password of CAPSA_DATABASE_URL is wrong"
-			case "3D000": // invalid_catalog_name
-				fix = "the database does not exist: CREATE DATABASE " + strings.TrimPrefix(u.Path, "/") + "; or point CAPSA_DATABASE_URL at the right one"
-			case "28000": // invalid_authorization_specification
-				fix = "pg_hba.conf rejects this connection (host/user/auth method): check the server's pg_hba.conf and sslmode"
-			}
-		}
-		r.add(Check{Name: "connect", Status: StatusFailed, Detail: masked(&safe) + ": " + detail, Fix: fix})
+		r.add(Check{Name: "connect", Status: StatusFailed,
+			Detail: masked(&safe) + ": " + connectDetail(err),
+			Fix:    connectFix(pgErrorOf(err), database)})
 		return r, nil
 	}
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 	r.add(Check{Name: "connect", Status: StatusOK, Detail: masked(&safe)})
 
-	var (
-		version string
-		major   int
-	)
+	var version string
 	if err := conn.QueryRow(ctx, `SHOW server_version_num`).Scan(&version); err != nil {
 		return r, fmt.Errorf("read the PostgreSQL version: %w", err)
 	}
-	if _, err := fmt.Sscanf(version, "%2d", &major); err != nil {
-		return r, fmt.Errorf("parse the PostgreSQL version %q: %w", version, err)
+	major, err := serverMajor(version)
+	if err != nil {
+		return r, err
 	}
 	var full string
 	_ = conn.QueryRow(ctx, `SHOW server_version`).Scan(&full)
-	switch {
-	case major < 13:
+	if major < 13 {
 		r.add(Check{Name: "postgresql", Status: StatusFailed, Detail: full,
 			Fix: "PostgreSQL 13 or newer is needed (pgvector, gen_random_uuid): upgrade the server"})
-	default:
+	} else {
 		r.add(Check{Name: "postgresql", Status: StatusOK, Detail: full})
 	}
 
-	// Is pgvector on the server at all?
-	var available, defaultVersion string
+	// Is pgvector on the server at all? default_version is what the server
+	// could create, installed_version what this database has (NULL: none).
+	var available string
 	var installed *string
 	err = conn.QueryRow(ctx, `SELECT default_version, installed_version FROM pg_available_extensions WHERE name = 'vector'`).
-		Scan(&defaultVersion, &installed)
+		Scan(&available, &installed)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		r.add(Check{Name: "pgvector", Status: StatusFailed, Detail: "the pgvector extension is not installed on this PostgreSQL server",
 			Fix: pgvectorInstallFix(major, u.Hostname())})
 	case err != nil:
 		return r, fmt.Errorf("list the available extensions: %w", err)
-	default:
-		_ = conn.QueryRow(ctx, `SELECT default_version FROM pg_available_extensions WHERE name = 'vector'`).Scan(&available)
-		switch {
-		case older(available, MinVectorVersion):
-			r.add(Check{Name: "pgvector", Status: StatusFailed, Detail: "pgvector " + available + " on the server; capsa needs " + MinVectorVersion + " or newer (halfvec)",
-				Fix: "install a newer pgvector on the server (the packages below), then ALTER EXTENSION vector UPDATE"})
-		case installed == nil:
-			c := Check{Name: "pgvector", Status: StatusFailed, Detail: "pgvector " + available + " is on the server but not created in this database"}
-			if fix {
-				if _, err := conn.Exec(ctx, `CREATE EXTENSION vector`); err != nil {
-					c.Fix = createExtensionFix(err)
-					c.Detail += ": creating it failed (" + pgMessage(err) + ")"
-				} else {
-					c.Status, c.Detail = StatusOK, "pgvector "+available+" created in this database"
-					if logger != nil {
-						logger.Info("capsa: doctor created the pgvector extension", "version", available)
-					}
-				}
+	case older(available, MinVectorVersion):
+		r.add(Check{Name: "pgvector", Status: StatusFailed, Detail: "pgvector " + available + " on the server; capsa needs " + MinVectorVersion + " or newer (halfvec)",
+			Fix: "install a newer pgvector on the server (the packages below), then ALTER EXTENSION vector UPDATE"})
+	case installed == nil:
+		c := Check{Name: "pgvector", Status: StatusFailed, Detail: "pgvector " + available + " is on the server but not created in this database"}
+		if fix {
+			if _, err := conn.Exec(ctx, `CREATE EXTENSION vector`); err != nil {
+				c.Fix = createExtensionFix(err)
+				c.Detail += ": creating it failed (" + pgMessage(err) + ")"
 			} else {
-				c.Fix = "run `capsa doctor --fix`, or as a superuser once: CREATE EXTENSION vector;"
+				c.Status, c.Detail = StatusOK, "pgvector "+available+" created in this database"
+				if logger != nil {
+					logger.Info("capsa: doctor created the pgvector extension", "version", available)
+				}
 			}
-			r.add(c)
-		case older(*installed, MinVectorVersion):
-			r.add(Check{Name: "pgvector", Status: StatusFailed, Detail: "pgvector " + *installed + " is created here; capsa needs " + MinVectorVersion + " or newer",
-				Fix: "with pgvector " + available + " on the server, run as a superuser: ALTER EXTENSION vector UPDATE;"})
-		default:
-			r.add(Check{Name: "pgvector", Status: StatusOK, Detail: "pgvector " + *installed + " in this database"})
+		} else {
+			c.Fix = "run `capsa doctor --fix`, or as a superuser once: CREATE EXTENSION vector;"
 		}
+		r.add(c)
+	case older(*installed, MinVectorVersion):
+		r.add(Check{Name: "pgvector", Status: StatusFailed, Detail: "pgvector " + *installed + " is created here; capsa needs " + MinVectorVersion + " or newer",
+			Fix: "with pgvector " + available + " on the server, run as a superuser: ALTER EXTENSION vector UPDATE;"})
+	default:
+		r.add(Check{Name: "pgvector", Status: StatusOK, Detail: "pgvector " + *installed + " in this database"})
 	}
 
 	var mayCreate bool
@@ -172,7 +148,7 @@ func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger) (Rep
 		r.add(Check{Name: "role", Status: StatusOK, Detail: role + " may create tables in this database"})
 	} else {
 		r.add(Check{Name: "role", Status: StatusFailed, Detail: role + " may not create tables in this database",
-			Fix: "as a superuser: GRANT ALL ON DATABASE " + strings.TrimPrefix(u.Path, "/") + " TO " + role + "; and GRANT pg_read_all_data, pg_write_all_data TO " + role + " on PostgreSQL 15 or newer, or make the role the database owner"})
+			Fix: "as a superuser: GRANT ALL ON DATABASE " + database + " TO " + role + "; and GRANT pg_read_all_data, pg_write_all_data TO " + role + " on PostgreSQL 15 or newer, or make the role the database owner"})
 	}
 
 	if r.Ready {
@@ -187,6 +163,58 @@ func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger) (Rep
 	return r, nil
 }
 
+// serverMajor reads the major version out of PostgreSQL's version number
+// (show server_version_num: 160003 for 16.3).
+func serverMajor(versionNum string) (int, error) {
+	var major int
+	if _, err := fmt.Sscanf(versionNum, "%2d", &major); err != nil {
+		return 0, fmt.Errorf("parse the PostgreSQL version %q: %w", versionNum, err)
+	}
+	return major, nil
+}
+
+// pgErrorOf returns the server's answer behind a connect failure, when there
+// is one: a database error as pgx wraps it, or the SQLSTATE its message ends
+// with when it does not unwrap.
+func pgErrorOf(err error) *pgconn.PgError {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return pgErr
+	}
+	if m := sqlstateRe.FindStringSubmatch(err.Error()); len(m) == 2 {
+		return &pgconn.PgError{Code: m[1], Message: err.Error()}
+	}
+	return nil
+}
+
+// connectDetail is what the connect check shows of the failure: the server's
+// message when there is one, the error otherwise.
+func connectDetail(err error) string {
+	if pgErr := pgErrorOf(err); pgErr != nil {
+		return pgErr.Message
+	}
+	return err.Error()
+}
+
+// connectFix says what to do about a refused connection, by the SQLSTATE the
+// server answered with; database is the name in the URL, for the messages
+// that repeat it.
+func connectFix(pgErr *pgconn.PgError, database string) string {
+	generic := "check the host, port and sslmode of CAPSA_DATABASE_URL, and that the database exists (CREATE DATABASE " + database +
+		"); for a local setup, docker compose up -d postgres"
+	if pgErr == nil {
+		return generic
+	}
+	switch pgErr.Code {
+	case "28P01": // invalid_password
+		return "the password of CAPSA_DATABASE_URL is wrong"
+	case "3D000": // invalid_catalog_name
+		return "the database does not exist: CREATE DATABASE " + database + "; or point CAPSA_DATABASE_URL at the right one"
+	case "28000": // invalid_authorization_specification
+		return "pg_hba.conf rejects this connection (host/user/auth method): check the server's pg_hba.conf and sslmode"
+	}
+	return generic
+}
+
 // masked renders a URL whose password was replaced by "***": url.String
 // would percent-encode the asterisks.
 func masked(u *url.URL) string {
@@ -195,7 +223,8 @@ func masked(u *url.URL) string {
 
 // pgvectorInstallFix is how to get pgvector onto the server, by environment.
 func pgvectorInstallFix(major int, host string) string {
-	pkg := fmt.Sprintf("postgresql-%d-pgvector", major)
+	pkg := "postgresql-" + strconv.Itoa(major) + "-pgvector"
+	image := "pgvector/pgvector:pg" + strconv.Itoa(major)
 	local := host == "localhost" || host == "127.0.0.1" || host == "::1" || strings.HasSuffix(host, ".local")
 	switch {
 	case strings.HasSuffix(host, "supabase.co") || strings.HasSuffix(host, "supabase.com") || host == "db.supabase.local":
@@ -204,10 +233,10 @@ func pgvectorInstallFix(major int, host string) string {
 		return "pgvector is built in on Neon: nothing to install; run CREATE EXTENSION vector; if the role cannot"
 	case !local:
 		return "ask the server's administrator to install pgvector (https://github.com/pgvector/pgvector): Debian/Ubuntu `apt install " + pkg +
-			"`, RHEL/Rocky `dnf install pgvector_" + fmt.Sprint(major) + "`; managed clouds (RDS, Cloud SQL, Azure) ship it and need only CREATE EXTENSION vector;"
+			"`, RHEL/Rocky `dnf install pgvector_" + strconv.Itoa(major) + "`; managed clouds (RDS, Cloud SQL, Azure) ship it and need only CREATE EXTENSION vector;"
 	}
 	return "install pgvector on this server: Debian/Ubuntu `sudo apt install " + pkg + "`, Homebrew `brew install pgvector`, " +
-		"or use the pgvector/pgvector:pg" + fmt.Sprint(major) + " Docker image (docker-compose.yml in the capsa repo does); then `capsa doctor --fix`"
+		"or use the " + image + " Docker image (docker-compose.yml in the capsa repo does); then `capsa doctor --fix`"
 }
 
 // createExtensionFix says why CREATE EXTENSION failed and what to do.
