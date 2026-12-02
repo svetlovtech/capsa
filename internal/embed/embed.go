@@ -1,4 +1,4 @@
-// Package embed defines the embedding providers the memory service uses to
+// Package embed defines the embedding providers capsa uses to
 // turn text into vectors: a search query on one side, the chunks of a concept
 // on the other.
 package embed
