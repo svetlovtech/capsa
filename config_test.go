@@ -29,7 +29,7 @@ func clearEnv(t *testing.T) {
 	for _, k := range []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
 		"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 		"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE",
-		"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
+		"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
 		"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 		"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE"} {
 		prev, had := os.LookupEnv(k)
@@ -62,6 +62,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction)
 	assert.True(t, cfg.EmbeddingsInputType)
 	assert.Equal(t, 2*time.Minute, cfg.IndexInterval)
+	assert.Equal(t, 15*time.Minute, cfg.TaskLease)
 	p, err := cfg.NewProvider()
 	require.NoError(t, err)
 	assert.Nil(t, p, "no base URL: no provider, full-text only")
@@ -94,6 +95,9 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		"CAPSA_EMBEDDINGS_DIM=x":                  "must be an integer",
 		"CAPSA_EMBEDDINGS_INPUT_TYPE=x":           "must be a boolean",
 		"CAPSA_INDEX_INTERVAL_SECONDS=x":          "must be an integer",
+		"CAPSA_TASK_LEASE_SECONDS=x":              "must be an integer",
+		"CAPSA_TASK_LEASE_SECONDS=0":              "greater than 0",
+		"CAPSA_TASK_LEASE_SECONDS=-60":            "greater than 0",
 		"CAPSA_EMBEDDINGS_BASE_URL=tei:8080":      "http(s) URL",
 		"CAPSA_LOG_LEVEL=verbose":                 "CAPSA_LOG_LEVEL",
 		"CAPSA_LOG_FORMAT=yaml":                   "CAPSA_LOG_FORMAT",
@@ -103,6 +107,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		t.Setenv("CAPSA_EMBEDDINGS_DIM", "1024")
 		t.Setenv("CAPSA_EMBEDDINGS_INPUT_TYPE", "true")
 		t.Setenv("CAPSA_INDEX_INTERVAL_SECONDS", "120")
+		t.Setenv("CAPSA_TASK_LEASE_SECONDS", "900")
 		t.Setenv("CAPSA_LOG_LEVEL", "info")
 		t.Setenv("CAPSA_LOG_FORMAT", "text")
 		k, v, _ := strings.Cut(bad, "=")
@@ -116,6 +121,26 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		require.Error(t, err, bad)
 		assert.Contains(t, err.Error(), msg, bad)
 	}
+}
+
+// The task lease is a length: the default is 15 minutes, any positive
+// number of seconds is taken, and zero or a negative one is refused — a
+// lease that ends at once would hand every task to whoever asks.
+func TestTaskLeaseConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, 15*time.Minute, cfg.TaskLease, "the default")
+
+	t.Setenv("CAPSA_TASK_LEASE_SECONDS", "45")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, 45*time.Second, cfg.TaskLease)
+
+	// A Config built by hand: zero is the default, a negative one is refused.
+	assert.NoError(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}).Validate())
+	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", TaskLease: -time.Second}).Validate(), "greater than 0")
 }
 
 // .env.example is the template a local setup starts from. Every key it lists
@@ -139,7 +164,7 @@ func TestEnvExampleListsOnlyWhatTheServerReads(t *testing.T) {
 		case "CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
 			"CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_MODEL",
 			"CAPSA_EMBEDDINGS_DIM", "CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX",
-			"CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_INDEX_INTERVAL_SECONDS",
+			"CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
 			"CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
 			"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 			"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE":

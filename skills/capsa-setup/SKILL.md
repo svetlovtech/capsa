@@ -158,6 +158,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_EMBEDDINGS_API_KEY` | no | needed by a hosted provider, never by a local endpoint |
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
+| `CAPSA_TASK_LEASE_SECONDS` | no | 900 — how long a claim holds a task; a worker that goes silent loses it once the lease runs out |
 | `CAPSA_CONTENT_KEY` | no | the content key, 32 bytes in base64 — see below |
 
 **Embeddings — any OpenAI-compatible `/embeddings` endpoint. Ask the user
