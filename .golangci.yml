@@ -8,29 +8,58 @@ run:
 linters:
   default: standard
   enable:
-    - errcheck          # unchecked errors
-    - govet             # vet, including some concurrency checks
-    - staticcheck       # correctness + simplification
-    - unused            # unused code
-    - ineffassign       # ineffective assignments
-    - bodyclose         # unclosed HTTP response bodies
-    - sqlclosecheck     # unclosed rows/stmts
-    - nilerr            # returning nil after checking err != nil
-    - noctx             # HTTP requests without context
-    - rowserrcheck      # unchecked rows.Err
-    - contextcheck      # context propagation through calls
-    - errorlint         # errors.Is/As instead of comparisons
-    - wrapcheck         # errors wrapped at package boundaries
-    - gosec             # security (Gxxx)
-    - gocritic          # style/perf checks
-    - revive            # style + exported docs
+    - errcheck           # unchecked errors
+    - govet              # vet, including some concurrency checks
+    - staticcheck        # correctness + simplification
+    - unused             # unused code
+    - ineffassign        # ineffective assignments
+    - bodyclose          # unclosed HTTP response bodies
+    - sqlclosecheck      # unclosed rows/stmts
+    - nilerr             # returning nil after checking err != nil
+    - noctx              # HTTP requests without context
+    - rowserrcheck       # unchecked rows.Err
+    - contextcheck       # context propagation through calls
+    - errorlint          # errors.Is/As instead of comparisons
+    - wrapcheck          # errors wrapped at package boundaries
+    - gosec              # security (Gxxx)
+    - gocritic           # style/perf checks
+    - revive             # style + exported docs
     - misspell
-    - modernize       # rewrites to modern idioms: slices/maps, range-over-int, math/rand/v2
+    - modernize          # rewrites to modern idioms: slices/maps, range-over-int, math/rand/v2
     - unconvert
     - unparam
     - prealloc
-    - nolintlint        # //nolint must name the linter and carry a reason
+    - nolintlint         # //nolint must name the linter and carry a reason
+    # Added for Go 1.27. Each was clean on the whole tree the day it was
+    # enabled; the ones that were not, and why they stayed off, are in
+    # docs/journal/008-2026-12-02-slop-audit.md.
+    - asciicheck         # non-ASCII identifiers: homoglyphs
+    - bidichk            # bidirectional Unicode in source: trojan source
+    - containedctx       # a context.Context kept in a struct
+    - durationcheck      # time.Duration multiplied by time.Duration
+    - dupword            # "the the" in comments and strings
+    - errname            # ErrFoo / FooError
+    - exhaustive         # a switch on an enum names every value
+    - fatcontext         # contexts created in a loop and never released
+    - godot              # a declaration's comment ends with a period
+    - intrange           # range n instead of a C-style loop
+    - mirror             # strings.HasPrefix over []byte(string) conversions
+    - musttag            # structs passed to json.Marshal carry tags
+    - nilnesserr         # a nil error returned after err != nil
+    - perfsprint         # strconv over fmt for numbers
+    - predeclared        # shadowing len, cap, error, ...
+    - reassign           # package-level variables reassigned outside init
+    - recvcheck          # a type with both pointer and value receivers
+    - thelper            # a test helper calls t.Helper()
+    - usestdlibvars      # http.MethodGet, http.StatusOK over "GET", 200
+    - usetesting         # t.Setenv / t.TempDir over the os functions in tests
+    - wastedassign       # assignments never read
+    - whitespace         # stray blank lines
   settings:
+    exhaustive:
+      # A default arm is how a switch says "and the rest": for rerank.API
+      # the rest is the generic shape.
+      default-signifies-exhaustive: true
     gosec:
       excludes:
         - G304 # file inclusion via variable: paths are internal, validated in code
@@ -47,6 +76,27 @@ linters:
           disabled: true
         - name: package-comments
           disabled: true
+        # Beyond revive's defaults, the rules that read as bugs or as the
+        # Go idiom rather than taste:
+        - name: unused-parameter
+        - name: early-return
+        - name: confusing-naming
+        - name: import-shadowing
+        - name: redundant-import-alias
+        - name: unhandled-error
+        - name: deep-exit
+        - name: empty-block
+        - name: superfluous-else
+        - name: unreachable-code
+        - name: error-strings
+        - name: errorf
+        - name: bare-return
+        - name: defer
+        - name: use-any
+        - name: range-val-address
+        - name: context-as-argument
+        - name: identical-branches
+        - name: comment-spacings
     errcheck:
       exclude-functions:
         - (io.Closer).Close
@@ -74,6 +124,6 @@ issues:
   # New code must be clean; legacy findings can be triaged incrementally.
   # Diff against origin/main, not HEAD: "new-from-rev: HEAD" compares the
   # working tree against itself and reports nothing, silently disabling the
-  # gate both in CI and in local `make lint` (issue #864). Requires a full
-  # clone in CI (fetch-depth: 0) and a fresh origin/main locally.
+  # gate both in CI and in local `make lint`. Requires a full clone in CI
+  # (fetch-depth: 0) and a fresh origin/main locally.
   new-from-rev: origin/main
