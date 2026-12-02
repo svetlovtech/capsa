@@ -1,6 +1,7 @@
-# CI: lint, tests with a coverage gate, govulncheck, a cross-platform build
-# matrix, the GoReleaser config and an end-to-end smoke test. Runs on every
-# push to main and every pull request; a newer push cancels the older run.
+# CI: lint, tests with a coverage gate (the profile goes to Codecov),
+# govulncheck, a cross-platform build matrix, the GoReleaser config and an
+# end-to-end smoke test. Runs on every push to main and every pull request;
+# a newer push cancels the older run.
 name: CI
 
 on:
@@ -99,6 +100,18 @@ jobs:
           awk -v t="$total" 'BEGIN {
             if (t < 70) { printf "::error::total coverage %s%% is below the 70%% gate\n", t; exit 1 }
           }'
+
+      # The profile goes to Codecov for the trend over time and the PR
+      # comment. An upload that fails (no token yet, Codecov down) is not a
+      # red build: the gate above is the gate.
+      - name: Upload coverage to Codecov
+        if: always()
+        uses: codecov/codecov-action@v7
+        with:
+          files: coverage.out
+          disable_search: true
+          fail_ci_if_error: false
+          token: ${{ secrets.CODECOV_TOKEN }}
 
       - name: Upload coverage profile
         if: always()
