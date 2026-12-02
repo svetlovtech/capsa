@@ -53,6 +53,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(
 		newServeCmd(c), newReadyCmd(c), newDoctorCmd(c), newTokenCmd(c), newImportCmd(c), newExportCmd(c),
 		newIndexCmd(c), newStatsCmd(c), newKeygenCmd(), newVersionCmd(), newEncryptCmd(c), newDecryptCmd(c),
+		newLintCmd(c),
 	)
 	return root
 }
