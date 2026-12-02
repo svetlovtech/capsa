@@ -269,9 +269,13 @@ func TestPgvectorInstallFix(t *testing.T) {
 	}{
 		{"a local server, by name", 16, "localhost", []string{"postgresql-16-pgvector", "pgvector/pgvector:pg16", "doctor --fix"}},
 		{"a local server, by address", 17, "127.0.0.1", []string{"postgresql-17-pgvector", "pgvector/pgvector:pg17"}},
+		{"a local server, by IPv6 address", 16, "::1", []string{"postgresql-16-pgvector", "brew install pgvector"}},
+		{"a local server, by a .local name", 16, "db.mac.local", []string{"postgresql-16-pgvector", "doctor --fix"}},
 		{"supabase has it built in", 16, "db.example.supabase.co", []string{"built in", "CREATE EXTENSION vector;"}},
+		{"supabase, the .com spelling", 16, "db.example.supabase.com", []string{"built in", "CREATE EXTENSION vector;"}},
+		{"supabase, the local development host", 16, "db.supabase.local", []string{"built in"}},
 		{"neon has it built in", 16, "db.example.neon.tech", []string{"Neon", "CREATE EXTENSION vector;"}},
-		{"a remote server", 15, "db.example.com", []string{"administrator", "postgresql-15-pgvector"}},
+		{"a remote server", 15, "db.example.com", []string{"administrator", "postgresql-15-pgvector", "dnf install pgvector_15", "RDS"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -281,6 +285,72 @@ func TestPgvectorInstallFix(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The connect check says why the server refused, by SQLSTATE, and what to do
+// — and repeats the database's name where it helps.
+func TestConnectFixAndDetail(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{"no database error behind it", errors.New("dial tcp: connection refused"), []string{"check the host, port and sslmode", "CREATE DATABASE capsa"}},
+		{"a wrong password", &pgconn.PgError{Code: "28P01", Message: "password authentication failed"}, []string{"password of CAPSA_DATABASE_URL is wrong"}},
+		{"no such database", &pgconn.PgError{Code: "3D000", Message: `database "capsa" does not exist`}, []string{"CREATE DATABASE capsa"}},
+		{"pg_hba rejects the connection", &pgconn.PgError{Code: "28000", Message: "no pg_hba.conf entry"}, []string{"pg_hba.conf"}},
+		{"any other database error", &pgconn.PgError{Code: "08P01", Message: "protocol violation"}, []string{"check the host, port and sslmode"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := connectFix(pgErrorOf(tt.err), "capsa")
+			for _, want := range tt.want {
+				assert.Contains(t, got, want)
+			}
+		})
+	}
+
+	// pgx keeps the server's answer to itself: its message ends with the
+	// SQLSTATE, and the check reads it from there.
+	wrapped := errors.New(`failed to connect to ` + "`" + `host=db user=capsa database=capsa` + "`" + `: ...: password authentication failed for user "capsa" (SQLSTATE 28P01)`)
+	pgErr := pgErrorOf(wrapped)
+	require.NotNil(t, pgErr)
+	assert.Equal(t, "28P01", pgErr.Code)
+	assert.Contains(t, connectFix(pgErr, "capsa"), "password of CAPSA_DATABASE_URL is wrong")
+	assert.Equal(t, wrapped.Error(), connectDetail(wrapped), "no better message than the error's own")
+	assert.Equal(t, "password authentication failed", connectDetail(&pgconn.PgError{Code: "28P01", Message: "password authentication failed"}), "the server's message, not pgx's")
+	assert.Nil(t, pgErrorOf(errors.New("dial tcp: connection refused")))
+	assert.Equal(t, "dial tcp: connection refused", connectDetail(errors.New("dial tcp: connection refused")))
+}
+
+func TestServerMajor(t *testing.T) {
+	for num, want := range map[string]int{"160003": 16, "130000": 13, "90500": 90} {
+		major, err := serverMajor(num)
+		require.NoError(t, err, num)
+		assert.Equal(t, want, major, num)
+	}
+	_, err := serverMajor("sixteen")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sixteen")
+}
+
+func TestMasked(t *testing.T) {
+	u, err := url.Parse("postgres://capsa:s3cret@db:5432/capsa?sslmode=disable")
+	require.NoError(t, err)
+	shown := *u
+	shown.User = url.UserPassword("capsa", "***")
+	assert.Equal(t, "postgres://capsa:s3cret@db:5432/capsa?sslmode=disable", u.String())
+	assert.NotContains(t, masked(&shown), "s3cret")
+	assert.Contains(t, masked(&shown), "capsa:***@db:5432/capsa?sslmode=disable", "the asterisks as they are, not percent-encoded")
+}
+
+func TestReportAdd(t *testing.T) {
+	r := Report{Ready: true}
+	r.add(Check{Name: "connect", Status: StatusOK, Detail: "fine"})
+	assert.True(t, r.Ready, "an ok check leaves the report ready")
+	r.add(Check{Name: "pgvector", Status: StatusFailed, Detail: "missing", Fix: "install"})
+	assert.False(t, r.Ready, "one failed check and the server cannot start")
+	assert.Len(t, r.Checks, 2)
 }
 
 func TestCreateExtensionFix(t *testing.T) {
