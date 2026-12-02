@@ -41,7 +41,13 @@ func rewriteCmd(c *cli, seal bool) *cobra.Command {
 				printJSON(map[string]any{"dry_run": true, "operation": name, "values_to_change": target,
 					"sealed_values": counts.Sealed, "plaintext_values": counts.Plain,
 					"note": "nothing was changed; rerun with --yes to " + verb(seal)})
+			}
+			if dry {
 				return nil
+			}
+			if !yes {
+				// Asked for a rewrite, got a count: a script must notice.
+				return fmt.Errorf("%s changed nothing: rerun with --yes to %s", name, verb(seal))
 			}
 			n, err := svc.RewriteContent(ctxBG(), seal)
 			if err != nil {
