@@ -21,6 +21,7 @@ import (
 // and the module's migrations applied, the way the app applies them at
 // startup (internal/testdb).
 func testRepo(t *testing.T) *Repo {
+	t.Helper()
 	return New(testdb.New(t))
 }
 
