@@ -1,0 +1,787 @@
+// The OKF linter. It answers one question for an agent that maintains a
+// knowledge base: can a consumer read this, and what will it trip on? The
+// engine is deliberately permissive, like the format (§11): an error means
+// that the bundle is not conformant or that a file cannot be read as OKF,
+// and nothing else is an error. Everything the spec merely asks for — the
+// SHOULDs, the conventions an agent will trip on — is a warning; what is
+// only worth knowing (trust, staleness, history, structure) is an info.
+package okf
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Severity of a Finding.
+type Severity string
+
+// The three severities. An error means the bundle is not conformant with
+// OKF v0.3 (§11.1) or a file cannot be read as OKF. A warning is a SHOULD of
+// the spec that is violated, or something an agent will trip on. An info is
+// worth knowing: trust, staleness, history, structure.
+const (
+	SeverityError   Severity = "error"
+	SeverityWarning Severity = "warning"
+	SeverityInfo    Severity = "info"
+)
+
+// Finding is one result of the linter. A finding is the caller's own data:
+// it may quote a heading, a key, a link target or a vocabulary value of the
+// file it names, so it goes back to the caller and never into a log line.
+type Finding struct {
+	// Rule is a stable id of the registry, such as OKF-W006. OKF- rules cite
+	// the spec; CAPSA- rules cite the Task and Skill model of capsa.
+	Rule     string   `json:"rule"`
+	Severity Severity `json:"severity"`
+	// Path is bundle-relative; "" is the bundle itself.
+	Path string `json:"path"`
+	// Line is 1-based; 0 when the finding is about a file or the bundle as
+	// a whole.
+	Line int `json:"line"`
+	// Message is one sentence.
+	Message string `json:"message"`
+	// Fix is "" or a one-line description of the fix ApplyFixes can make.
+	Fix string `json:"fix,omitempty"`
+}
+
+// Rule is one entry of the registry.
+type Rule struct {
+	// ID is the stable id a Finding carries.
+	ID string
+	// Name is a short stable name of the rule (the SARIF rule name).
+	Name string
+	// Severity is the rule's severity; a Finding carries the same.
+	Severity Severity
+	// Section is the part of the OKF v0.3 spec the rule cites.
+	Section string
+	// Description is one line.
+	Description string
+}
+
+// The registry, in id order. Ids never change and are never reused: an
+// agent may filter on them and a CI may pin them.
+var registry = []Rule{
+	{ID: "OKF-E001", Name: "frontmatter-invalid", Severity: SeverityError, Section: "§4, §11.1",
+		Description: "The frontmatter block has no closing --- line, does not parse as YAML, or is not a mapping."},
+	{ID: "OKF-E002", Name: "frontmatter-duplicate-key", Severity: SeverityError, Section: "§4",
+		Description: "The frontmatter repeats a key; capsa refuses the file."},
+	{ID: "OKF-E003", Name: "file-not-utf8", Severity: SeverityError, Section: "§4",
+		Description: "The file is not valid UTF-8."},
+	{ID: "OKF-E004", Name: "reserved-frontmatter", Severity: SeverityError, Section: "§8, §9",
+		Description: "log.md, or an index.md below the bundle root, carries frontmatter."},
+	{ID: "OKF-E005", Name: "log-date-heading", Severity: SeverityError, Section: "§9",
+		Description: "A log.md date heading is not an ISO 8601 YYYY-MM-DD date."},
+	{ID: "OKF-W001", Name: "no-type", Severity: SeverityWarning, Section: "§3.2",
+		Description: "A .md file has frontmatter but no type: it is not a concept, and capsa skips it."},
+	{ID: "OKF-W002", Name: "timestamp", Severity: SeverityWarning, Section: "§5",
+		Description: "A timestamp is not an RFC 3339 date-time with an offset, nor a full-date."},
+	{ID: "OKF-W003", Name: "stale-after-malformed", Severity: SeverityWarning, Section: "§5.5",
+		Description: "stale_after does not parse, so the concept is never fresh."},
+	{ID: "OKF-W004", Name: "entry-missing-key", Severity: SeverityWarning, Section: "§5.1, §5.2, §10.2, §11.2",
+		Description: "A generated, verified, sources or parameters entry lacks its REQUIRED key; consumers ignore it."},
+	{ID: "OKF-W005", Name: "actor-form", Severity: SeverityWarning, Section: "§7",
+		Description: "generated.by, verified[].by or sources[].author is not in actor form."},
+	{ID: "OKF-W006", Name: "status-unknown", Severity: SeverityWarning, Section: "§5.4",
+		Description: "status is not draft, stable or deprecated; capsa excludes the concept from current knowledge."},
+	{ID: "OKF-W007", Name: "superseded-by-misplaced", Severity: SeverityWarning, Section: "§5.4",
+		Description: "superseded_by on a concept whose status is not deprecated."},
+	{ID: "OKF-W008", Name: "path-missing", Severity: SeverityWarning, Section: "§5.4, §6.2, §10",
+		Description: "A path field names a concept or a file that is not in the bundle."},
+	{ID: "OKF-W009", Name: "wikilink", Severity: SeverityWarning, Section: "§6.1",
+		Description: "A [[wikilink]] is not a link in OKF and never becomes an edge."},
+	{ID: "OKF-W010", Name: "link-encoding", Severity: SeverityWarning, Section: "§6",
+		Description: "A link target or a path field contains an unencoded space or a bad percent-escape."},
+	{ID: "OKF-W011", Name: "path-case-collision", Severity: SeverityWarning, Section: "§6",
+		Description: "Two paths differ only by case; paths are case-sensitive."},
+	{ID: "OKF-W012", Name: "footnote-no-source", Severity: SeverityWarning, Section: "§5.1",
+		Description: "A footnote label has no sources entry with that id."},
+	{ID: "OKF-W013", Name: "code-fence-unbalanced", Severity: SeverityWarning, Section: "§4.2",
+		Description: "A code fence is never closed: everything after it is code, with no headings."},
+	{ID: "OKF-W014", Name: "empty-body", Severity: SeverityWarning, Section: "§4.2",
+		Description: "The concept has no body: nothing to read, chunk or embed."},
+	{ID: "OKF-W015", Name: "index-entry-missing", Severity: SeverityWarning, Section: "§8",
+		Description: "An index entry points at a file that is not in the bundle."},
+	{ID: "OKF-W016", Name: "citations-list", Severity: SeverityWarning, Section: "§4.2, Appendix B",
+		Description: "A Citations body section is the v0.1 form; claims are attributed with footnotes joined to sources[].id."},
+	{ID: "OKF-W017", Name: "attested-runtime", Severity: SeverityWarning, Section: "§10.2",
+		Description: "An Attested Computation has no runtime, so it is never attestable."},
+	{ID: "OKF-W018", Name: "okf-version-unknown", Severity: SeverityWarning, Section: "§12",
+		Description: "The declared okf_version is newer than the 0.3 capsa knows, or not of the form <major>.<minor>."},
+	{ID: "OKF-W019", Name: "path-escapes", Severity: SeverityWarning, Section: "§6",
+		Description: "A link target or a path field resolves outside the bundle root: it is external, and capsa never resolves it."},
+	{ID: "OKF-W020", Name: "okf-version-unquoted", Severity: SeverityWarning, Section: "§4, §8.1",
+		Description: "okf_version is a number or a boolean, not a quoted string: 0.10 would read as 0.1."},
+	{ID: "OKF-W021", Name: "tags-not-list", Severity: SeverityWarning, Section: "§4.1, §11.2",
+		Description: "tags is a scalar, not a YAML list: it reads as one tag and is never split at commas."},
+	{ID: "OKF-W022", Name: "source-id-duplicate", Severity: SeverityWarning, Section: "§5.1",
+		Description: "Two sources entries share an id, so a footnote cannot tell them apart."},
+	{ID: "OKF-W023", Name: "computation-missing", Severity: SeverityWarning, Section: "§10.3",
+		Description: "An Attested Computation has neither a computation path nor a fenced block in its Computation section."},
+	{ID: "OKF-I001", Name: "title-missing", Severity: SeverityInfo, Section: "§4.1",
+		Description: "No title: capsa shows the filename. Fixable from the first heading, else the filename."},
+	{ID: "OKF-I002", Name: "description-missing", Severity: SeverityInfo, Section: "§4.1",
+		Description: "No description: search snippets and index entries have nothing to show. Fixable from the first prose line."},
+	{ID: "OKF-I003", Name: "generated-missing", Severity: SeverityInfo, Section: "§5.2, §5.3",
+		Description: "No generated: the concept is unverified by construction."},
+	{ID: "OKF-I004", Name: "verification-stale", Severity: SeverityInfo, Section: "§5.3",
+		Description: "No verification is current: every verified event is older than generated.at."},
+	{ID: "OKF-I005", Name: "stale", Severity: SeverityInfo, Section: "§5.5",
+		Description: "now is past stale_after: check the content again; stale does not mean false."},
+	{ID: "OKF-I006", Name: "deprecated-without-successor", Severity: SeverityInfo, Section: "§5.4",
+		Description: "A deprecated concept names no superseded_by, so a consumer cannot offer a replacement."},
+	{ID: "OKF-I007", Name: "broken-link", Severity: SeverityInfo, Section: "§6.1",
+		Description: "A link target is not in the bundle: knowledge that nobody has written yet."},
+	{ID: "OKF-I008", Name: "index-concept-missing", Severity: SeverityInfo, Section: "§8",
+		Description: "A concept is not listed in the index.md of its directory."},
+	{ID: "OKF-I009", Name: "index-entry-no-description", Severity: SeverityInfo, Section: "§8",
+		Description: "An index entry has no description."},
+	{ID: "OKF-I010", Name: "bom-crlf", Severity: SeverityInfo, Section: "§4",
+		Description: "The file starts with a byte order mark or uses CRLF line endings."},
+	{ID: "OKF-I011", Name: "heading-skip", Severity: SeverityInfo, Section: "§4.2",
+		Description: "Heading levels skip a level; structure helps agents."},
+	{ID: "OKF-I012", Name: "no-heading", Severity: SeverityInfo, Section: "§4.2",
+		Description: "The body has no heading."},
+	{ID: "OKF-I013", Name: "okf-version-legacy", Severity: SeverityInfo, Section: "§12, §12.1",
+		Description: "The bundle declares no okf_version, or one before 0.3: capsa reads it with the v0.3 rules and applies no earlier-version fallback."},
+	{ID: "OKF-I014", Name: "no-frontmatter", Severity: SeverityInfo, Section: "§3.2",
+		Description: "A .md file has no frontmatter: it is not a concept; capsa skips it on import, and memory_put refuses it."},
+	{ID: "CAPSA-E001", Name: "skill-name", Severity: SeverityError, Section: "capsa: Skill",
+		Description: "A Skill has no name: capsa cannot find or list it."},
+	{ID: "CAPSA-W001", Name: "skill-description", Severity: SeverityWarning, Section: "capsa: Skill",
+		Description: "A Skill has no description: an agent cannot tell when to use it. Fixable from the first prose line."},
+	{ID: "CAPSA-W002", Name: "task-status", Severity: SeverityWarning, Section: "capsa: Task",
+		Description: "A Task status is not one of open, in_progress, done, failed, cancelled."},
+	{ID: "CAPSA-W003", Name: "task-depends-on", Severity: SeverityWarning, Section: "capsa: Task",
+		Description: "x-capsa-depends-on names a concept that is missing from the bundle, or one that is not a Task."},
+}
+
+// Rules lists the registry in id order: what `capsa lint --rules` and the
+// MCP tool show. The copy is the caller's.
+func Rules() []Rule { return slices.Clone(registry) }
+
+// RuleByID returns the rule with that id.
+func RuleByID(id string) (Rule, bool) {
+	for _, r := range registry {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return Rule{}, false
+}
+
+// KnownVersion is the OKF version this package consumes.
+const KnownVersion = "0.3"
+
+// LintOptions tunes the linter.
+type LintOptions struct {
+	// Now is the instant the staleness rule compares against (§5.5); the
+	// zero value is time.Now() in UTC. Tests set it.
+	Now time.Time
+	// OKFVersion is the version the bundle declares (§12); "" takes the
+	// one the scan read from the root index.md.
+	OKFVersion string
+}
+
+// LintReport is the result of LintBundle.
+type LintReport struct {
+	// Findings are sorted by path, line and rule: the same bundle always
+	// lints to the same report.
+	Findings []Finding `json:"findings"`
+	Errors   int       `json:"errors"`
+	Warnings int       `json:"warnings"`
+	Infos    int       `json:"infos"`
+	// Files is how many files were linted.
+	Files int `json:"files"`
+}
+
+// Fixable returns the findings that carry a fix, in report order.
+func (r *LintReport) Fixable() []Finding {
+	var out []Finding
+	for _, f := range r.Findings {
+		if f.Fix != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// LintBundle lints a scanned bundle: every concept, the files a lenient
+// scan could not read, the reserved files, and — against the files the
+// Bundle lists — the rules that need the neighbors: links and path fields,
+// index entries, Task dependencies, paths that differ only by case.
+//
+// A Bundle built in memory from stored concepts (no Root, no Reserved, no
+// Assets) has concepts only: its non-concept .md files are not read, and a
+// link to an asset, to a plain .md file or to a directory reads as broken.
+func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
+	if b == nil {
+		return nil, errors.New("okf: lint: nil bundle")
+	}
+	l := newLinter(opts, b.Version)
+	l.bom = make(map[string]bool, len(b.ByteOrderMark))
+	for _, rel := range b.ByteOrderMark {
+		l.bom[rel] = true
+	}
+	for _, c := range b.Concepts {
+		l.addFile(c.ID + ".md")
+	}
+	for _, rel := range b.NonConcepts {
+		l.addFile(rel)
+	}
+	for _, rel := range b.Assets {
+		l.addFile(rel)
+	}
+	for _, fe := range b.FileErrors {
+		l.addFile(fe.Path)
+	}
+	for _, c := range b.Concepts {
+		l.file(c.ID, c.Dir, []byte(c.Content), c)
+	}
+	for _, fe := range b.FileErrors {
+		l.file(ConceptID(fe.Path), path.Dir(fe.Path), fe.Content, nil)
+	}
+	l.nonConcepts(b)
+	for i := range b.Reserved {
+		l.reserved(b.Reserved[i])
+	}
+	l.indexEntries(b)
+	l.resolvePending()
+	l.caseCollisions()
+	l.versionRules()
+	return l.report(), nil
+}
+
+// LintContent lints one file without bundle context: the check before a
+// memory_put. The rules that need the neighbors do not run (a broken link,
+// a path field that names a missing concept, Task dependencies, the index,
+// the version). id is the concept id (the path without ".md") and dir its
+// directory.
+func LintContent(id, dir string, content []byte, opts LintOptions) []Finding {
+	l := newLinter(opts, "")
+	l.file(id, dir, content, nil)
+	return l.sortFindings()
+}
+
+// Task statuses of the capsa Task model, and the key its dependencies live
+// under: concept ids, bundle-relative, without ".md".
+var taskStatuses = []string{"open", "in_progress", "done", "failed", "cancelled"}
+
+const dependsOnKey = "x-capsa-depends-on"
+
+// conceptSummary is what the bundle rules need to know about a concept once
+// every file is linted.
+type conceptSummary struct {
+	id, dir, typ string
+	// pending holds the path fields and the link targets of the concept,
+	// to resolve once the bundle is known.
+	pending []pendingTarget
+	depends []string
+	// dependsLine is the line of x-capsa-depends-on.
+	dependsLine int
+}
+
+// pendingTarget is a link target or a path field whose existence in the
+// bundle is checked after every file was linted.
+type pendingTarget struct {
+	// key is "" for a body link, else the name of the path field.
+	key, target string
+	line        int
+	// concept is set when the target must be a concept (superseded_by).
+	concept bool
+}
+
+// linter is one run: the findings so far and the bundle it lints against.
+type linter struct {
+	now      time.Time
+	version  string
+	findings []Finding
+	linted   int
+	counted  map[string]bool
+	// bom holds the files the scan saw starting with a byte order mark.
+	bom map[string]bool
+	// files holds every file of the bundle; dirs every directory that has
+	// a file.
+	files    map[string]bool
+	dirs     map[string]bool
+	concepts map[string]*conceptSummary
+	// versionSeen tells whether a root index.md was linted: its findings
+	// about the version are the bundle's.
+	versionSeen bool
+}
+
+func newLinter(opts LintOptions, version string) *linter {
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	if opts.OKFVersion != "" {
+		version = opts.OKFVersion
+	}
+	return &linter{now: now, version: version, counted: map[string]bool{},
+		files: map[string]bool{}, dirs: map[string]bool{}, concepts: map[string]*conceptSummary{}}
+}
+
+func (l *linter) emit(id, p string, line int, msg, fix string) {
+	r, ok := RuleByID(id)
+	if !ok {
+		panic("okf: lint: unknown rule " + id) // the registry and the rules are one code change
+	}
+	l.findings = append(l.findings, Finding{Rule: r.ID, Severity: r.Severity, Path: p, Line: line, Message: msg, Fix: fix})
+}
+
+// emitf is emit with a formatted message; a formatted message carries no fix.
+func (l *linter) emitf(id, p string, line int, format string, args ...any) {
+	l.emit(id, p, line, fmt.Sprintf(format, args...), "")
+}
+
+func (l *linter) report() *LintReport {
+	return &LintReport{Findings: l.sortFindings(), Errors: l.count(SeverityError),
+		Warnings: l.count(SeverityWarning), Infos: l.count(SeverityInfo), Files: l.linted}
+}
+
+func (l *linter) sortFindings() []Finding {
+	out := slices.Clone(l.findings)
+	slices.SortStableFunc(out, func(a, b Finding) int {
+		if c := strings.Compare(a.Path, b.Path); c != 0 {
+			return c
+		}
+		if a.Line != b.Line {
+			return a.Line - b.Line
+		}
+		return strings.Compare(a.Rule, b.Rule)
+	})
+	return out
+}
+
+func (l *linter) count(s Severity) int {
+	n := 0
+	for _, f := range l.findings {
+		if f.Severity == s {
+			n++
+		}
+	}
+	return n
+}
+
+// countFile counts a file once, however many times it is opened.
+func (l *linter) countFile(p string) {
+	if !l.counted[p] {
+		l.counted[p] = true
+		l.linted++
+	}
+}
+
+// addFile records a file of the bundle and the directories on its way.
+func (l *linter) addFile(p string) {
+	l.files[p] = true
+	for d := path.Dir(p); ; d = path.Dir(d) {
+		l.dirs[d] = true
+		if d == "" || d == "." {
+			return
+		}
+	}
+}
+
+// exists reports whether p is a file of the bundle, as written or as the
+// concept id of a ".md" file (capsa resolves both forms).
+func (l *linter) exists(p string) bool { return l.files[p] || l.files[p+".md"] }
+
+func (l *linter) isConcept(p string) bool {
+	_, ok := l.concepts[strings.TrimSuffix(p, ".md")]
+	return ok
+}
+
+func (l *linter) conceptIDs() []string {
+	ids := make([]string, 0, len(l.concepts))
+	for id := range l.concepts {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// nonConcepts reads the .md files the scan skipped (§3.2) from the bundle
+// root to say why each is not a concept: a plain README is worth an info, a
+// frontmatter block that never closes is an error. A bundle without a Root
+// lists none.
+func (l *linter) nonConcepts(b *Bundle) {
+	if b.Root == "" || len(b.NonConcepts) == 0 {
+		return
+	}
+	rt, err := os.OpenRoot(b.Root)
+	if err != nil {
+		return // the scan read the root already; one that cannot be opened now has nothing more to lint
+	}
+	defer func() { _ = rt.Close() }()
+	for _, rel := range b.NonConcepts {
+		raw, err := rt.ReadFile(rel)
+		if err != nil {
+			continue
+		}
+		l.file(ConceptID(rel), path.Dir(rel), raw, nil)
+	}
+}
+
+// reserved lints an index.md or a log.md (§8, §9).
+func (l *linter) reserved(r ReservedFile) {
+	l.addFile(r.Path)
+	if path.Base(r.Path) == "log.md" {
+		l.logFile(r)
+		return
+	}
+	l.indexFile(r)
+}
+
+func (l *linter) logFile(r ReservedFile) {
+	d := l.openDoc(r.Path, path.Dir(r.Path), r.Content)
+	if d.fatal != nil {
+		l.findings = append(l.findings, *d.fatal)
+		return
+	}
+	if d.hasFrontmatter {
+		l.emitf("OKF-E004", r.Path, 1, "log.md has no frontmatter (§9)")
+	}
+	if d.bomOrCRLF != "" {
+		l.emitf("OKF-I010", r.Path, 1, "%s (§4: a line that is exactly --- is the frontmatter delimiter)", d.bomOrCRLF)
+	}
+	for i, line := range d.lines {
+		if h, ok := headingOf(line, 2); ok {
+			if _, err := time.Parse("2006-01-02", h); err != nil {
+				l.emitf("OKF-E005", r.Path, i+1, "the log.md date heading %q is not an ISO 8601 YYYY-MM-DD date (§9)", h)
+			}
+		}
+	}
+}
+
+func (l *linter) indexFile(r ReservedFile) {
+	root := r.Path == "index.md"
+	d := l.openDoc(r.Path, path.Dir(r.Path), r.Content)
+	if d.fatal != nil {
+		l.findings = append(l.findings, *d.fatal)
+		return
+	}
+	if !root {
+		if d.hasFrontmatter {
+			l.emitf("OKF-E004", r.Path, 1, "an index.md below the bundle root has no frontmatter (§8)")
+			return
+		}
+	} else {
+		l.versionSeen = true
+		if d.hasFrontmatter {
+			if !l.parse(d) {
+				return
+			}
+			l.rootVersion(d, r.Path)
+		} else {
+			l.versionFindings("", 0, "")
+		}
+	}
+	if d.bomOrCRLF != "" {
+		l.emitf("OKF-I010", r.Path, 1, "%s (§4: a line that is exactly --- is the frontmatter delimiter)", d.bomOrCRLF)
+	}
+}
+
+// rootVersion applies the version rules (§8.1, §12) to the frontmatter of
+// the root index.md.
+func (l *linter) rootVersion(d *fileDoc, p string) {
+	k, v := d.key("okf_version")
+	if v == nil || v.Tag == "!!null" {
+		l.versionFindings("", 0, "")
+		return
+	}
+	line := d.fileLine(k)
+	if v.Tag != "!!str" {
+		// A number or a boolean: 0.10 reads as 0.1 (§4, §8.1). What capsa
+		// makes of it is not worth a second finding until it is a string.
+		l.emit("OKF-W020", p, line, "okf_version is a number or a boolean, not a quoted string: 0.10 would read as 0.1 (§8.1, §4)", "quote okf_version")
+		return
+	}
+	l.versionFindings(str(d.fm["okf_version"]), line, p)
+}
+
+// versionFindings reports what capsa makes of a declared version: nothing
+// for 0.3, a warning for anything newer or malformed, an info for an older
+// one or for none. at is the file that declares it, "" for the bundle.
+func (l *linter) versionFindings(declared string, line int, at string) {
+	if declared == "" {
+		l.emitf("OKF-I013", "", 0, "the bundle declares no okf_version: capsa reads it with the v0.3 rules (§12)")
+		return
+	}
+	major, minor, ok := parseVersion(declared)
+	switch {
+	case !ok:
+		l.emitf("OKF-W018", at, line, "okf_version %q is not of the form <major>.<minor> (§12); capsa reads the bundle with the v0.3 rules", declared)
+	case major > 0 || minor > 3:
+		l.emitf("OKF-W018", at, line, "okf_version %q is newer than the %s capsa knows: the bundle is read with the v0.3 rules, best effort (§12)", declared, KnownVersion)
+	case minor < 3:
+		l.emitf("OKF-I013", at, line, "the bundle declares okf_version %q: capsa reads it with the v0.3 rules and applies no earlier-version fallback (§12.1)", declared)
+	}
+}
+
+// versionRules covers a bundle without a root index.md — one of stored
+// concepts: the version the scan or the store recorded still decides what
+// capsa makes of the bundle.
+func (l *linter) versionRules() {
+	if !l.versionSeen {
+		l.versionFindings(l.version, 0, "")
+	}
+}
+
+func parseVersion(s string) (major, minor int, ok bool) {
+	a, b, found := strings.Cut(s, ".")
+	if !found {
+		return 0, 0, false
+	}
+	x, err := strconv.Atoi(a)
+	if err != nil || x < 0 || x > 999 {
+		return 0, 0, false
+	}
+	y, err := strconv.Atoi(b)
+	if err != nil || y < 0 || y > 999 {
+		return 0, 0, false
+	}
+	return x, y, true
+}
+
+// caseCollisions lists the paths that differ only by case (§6).
+func (l *linter) caseCollisions() {
+	seen := map[string][]string{}
+	for p := range l.files {
+		k := strings.ToLower(p)
+		seen[k] = append(seen[k], p)
+	}
+	var keys []string
+	for k, ps := range seen {
+		if len(ps) > 1 {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		ps := seen[k]
+		slices.Sort(ps)
+		l.emitf("OKF-W011", "", 0, "the paths %s differ only by case; paths are case-sensitive, and a link to the other one does not resolve (§6)", quoteList(ps))
+	}
+}
+
+func quoteList(ss []string) string {
+	quoted := make([]string, len(ss))
+	for i, s := range ss {
+		quoted[i] = strconv.Quote(s)
+	}
+	return strings.Join(quoted, " and ")
+}
+
+// indexEntries checks every index.md against the bundle (§8): an entry that
+// points at nothing is a warning, an entry without the description of its
+// concept an info, and so is a concept the index of its directory skips.
+func (l *linter) indexEntries(b *Bundle) {
+	for _, r := range b.Reserved {
+		if path.Base(r.Path) == "index.md" {
+			l.indexFileEntries(r)
+		}
+	}
+	var root *ReservedFile
+	for i := range b.Reserved {
+		if b.Reserved[i].Path == "index.md" {
+			root = &b.Reserved[i]
+		}
+	}
+	if root != nil {
+		l.indexCoverage(*root)
+	}
+}
+
+func (l *linter) indexFileEntries(r ReservedFile) {
+	d := l.openDoc(r.Path, path.Dir(r.Path), r.Content)
+	if d.fatal != nil || (r.Path != "index.md" && d.hasFrontmatter) {
+		return // already reported: unreadable, or frontmatter where none belongs
+	}
+	sc := scanBody(d.bodyLines(), d.bodyLine())
+	for _, ln := range sc.links {
+		state, p := resolveTarget(d.dir, ln.target)
+		switch state {
+		case targetEscapes:
+			l.emitf("OKF-W019", r.Path, ln.line, "the index entry %q resolves outside the bundle root: it is external, and capsa never resolves it (§6)", ln.target)
+		case targetBadEncoding:
+			l.emitf("OKF-W010", r.Path, ln.line, "the index entry %q contains an unencoded space or a bad escape: percent-encode it, as in my%%20concept.md (§6)", ln.target)
+		case targetInBundle:
+			if !l.exists(p) && !l.dirs[p] {
+				l.emitf("OKF-W015", r.Path, ln.line, "the index entry %q points at a file that is not in the bundle (§8)", ln.target)
+			} else if l.isConcept(p) && !hasDescription(ln.tail) {
+				l.emitf("OKF-I009", r.Path, ln.line, "the index entry for %q has no description (§8: entries SHOULD include the description of the concept)", ln.target)
+			}
+		}
+	}
+	for _, w := range sc.wikilinks {
+		l.emit("OKF-W009", r.Path, w.line, wikilinkMessage, "")
+	}
+}
+
+func (l *linter) indexCoverage(r ReservedFile) {
+	d := l.openDoc(r.Path, path.Dir(r.Path), r.Content)
+	if d.fatal != nil {
+		return
+	}
+	listed := map[string]bool{}
+	for _, ln := range scanBody(d.bodyLines(), d.bodyLine()).links {
+		if state, p := resolveTarget(d.dir, ln.target); state == targetInBundle {
+			listed[strings.TrimSuffix(p, ".md")] = true
+		}
+	}
+	for _, id := range l.conceptIDs() {
+		if c := l.concepts[id]; c.dir == d.dir && !listed[id] {
+			l.emitf("OKF-I008", r.Path, 0, "the concept %q is not listed in the index.md of its directory (§8)", id)
+		}
+	}
+}
+
+// resolvePending judges, now that every concept is known, the links and the
+// path fields collected while the files were linted, and the Task model.
+func (l *linter) resolvePending() {
+	for _, id := range l.conceptIDs() {
+		c := l.concepts[id]
+		seen := map[string]bool{}
+		for _, t := range c.pending {
+			if seen[t.key+"="+t.target] {
+				continue
+			}
+			seen[t.key+"="+t.target] = true
+			l.pendingTarget(c, t)
+		}
+		l.taskRules(c)
+	}
+}
+
+func (l *linter) pendingTarget(c *conceptSummary, t pendingTarget) {
+	state, resolved := resolveTarget(c.dir, t.target)
+	if state != targetInBundle {
+		return // external, escaping or malformed: reported while the file was linted
+	}
+	file := c.id + ".md"
+	switch {
+	case t.concept:
+		if !l.isConcept(resolved) {
+			l.emitf("OKF-W008", file, t.line, "%s names a concept that is not in the bundle (§5.4)", t.key)
+		}
+	case t.key != "":
+		if !l.exists(resolved) {
+			l.emitf("OKF-W008", file, t.line, "%s names a file that is not in the bundle (§6.2)", t.key)
+		}
+	case !l.exists(resolved) && !l.dirs[resolved]:
+		l.emitf("OKF-I007", file, t.line, "the link target %q is not in the bundle: knowledge that nobody has written yet (§6.1)", t.target)
+	}
+}
+
+// taskRules checks the capsa Task model: every dependency names a Task.
+func (l *linter) taskRules(c *conceptSummary) {
+	for _, dep := range c.depends {
+		target, ok := l.concepts[dep]
+		switch {
+		case !ok:
+			l.emitf("CAPSA-W003", c.id+".md", c.dependsLine, "%s names %q, which is not a concept of the bundle (ids are bundle-relative, without .md)", dependsOnKey, dep)
+		case target.typ != "Task":
+			l.emitf("CAPSA-W003", c.id+".md", c.dependsLine, "%s names %q, which is a concept of type %s, not a Task", dependsOnKey, dep, target.typ)
+		}
+	}
+}
+
+func headingOf(line string, level int) (text string, ok bool) {
+	m := atxHeading.FindStringSubmatch(line)
+	if len(m) < 2 || len(m[1]) != level {
+		return "", false
+	}
+	return m[2], true
+}
+
+// hasDescription tells whether the text after an index entry says something.
+func hasDescription(tail string) bool {
+	return strings.TrimSpace(strings.TrimLeft(tail, " \t-–—:*.~")) != ""
+}
+
+const wikilinkMessage = "a [[wikilink]] is not a link in OKF and never becomes an edge; write [text](target.md) (§6.1)"
+
+// actorOK is the actor convention of §7: `<tool>/<model>` or `<scheme>:<id>`.
+func actorOK(s string) bool {
+	scheme, id, colon := strings.Cut(s, ":")
+	if colon {
+		return validScheme(scheme) && id != "" && !strings.ContainsAny(id, " \t")
+	}
+	tool, model, slash := strings.Cut(s, "/")
+	return slash && tool != "" && model != "" && !strings.ContainsAny(s, " \t")
+}
+
+// validScheme reports whether s is a URI scheme (RFC 3986), as `human:` is.
+func validScheme(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, r := range s {
+		alpha := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+		later := r >= '0' && r <= '9' || r == '+' || r == '-' || r == '.'
+		switch {
+		case alpha:
+		case i > 0 && later:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// looksLikePath reports whether a `resource` value is a path in the bundle
+// rather than a URI or a scope descriptor (§5.1, §6.2).
+func looksLikePath(v string) bool {
+	if strings.ContainsAny(v, " \t") {
+		return false
+	}
+	p, _, _ := strings.Cut(v, "#")
+	return strings.HasPrefix(p, "/") || strings.HasPrefix(p, "./") || strings.HasPrefix(p, "../") ||
+		strings.HasSuffix(strings.ToLower(p), ".md")
+}
+
+// targetState is what §6 makes of a link target or a path field value.
+type targetState int
+
+const (
+	// targetSkip is an empty value, a fragment or an absolute URL: nothing to check.
+	targetSkip targetState = iota
+	// targetBadEncoding is a value with a space or a bad percent-escape.
+	targetBadEncoding
+	// targetEscapes resolves outside the bundle root: external (§6).
+	targetEscapes
+	// targetInBundle resolves to the returned bundle path.
+	targetInBundle
+)
+
+func resolveTarget(dir, target string) (state targetState, p string) {
+	t, _, _ := strings.Cut(strings.TrimSpace(target), "#")
+	switch {
+	case t == "":
+		return targetSkip, ""
+	case strings.HasPrefix(t, "//"), hasScheme(t):
+		return targetSkip, ""
+	case strings.ContainsAny(t, " \t"):
+		return targetBadEncoding, ""
+	}
+	if _, err := url.PathUnescape(t); err != nil {
+		return targetBadEncoding, ""
+	}
+	p, in := ResolvePath(dir, t)
+	if !in {
+		return targetEscapes, ""
+	}
+	return targetInBundle, p
+}
+
+func hasScheme(t string) bool {
+	u, err := url.Parse(t)
+	return err == nil && u.Scheme != ""
+}
