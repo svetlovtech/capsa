@@ -215,11 +215,11 @@ func ResolvePath(fileDir, target string) (p string, inBundle bool) {
 	if u, err := url.Parse(t); err == nil && u.Scheme != "" {
 		return "", false
 	}
-	if u, err := url.PathUnescape(t); err != nil {
+	u, err := url.PathUnescape(t)
+	if err != nil {
 		return "", false
-	} else {
-		t = strings.ReplaceAll(u, "\\", "/")
 	}
+	t = strings.ReplaceAll(u, "\\", "/")
 	if strings.HasPrefix(t, "/") {
 		p = strings.TrimPrefix(path.Clean("/"+t), "/")
 	} else {
@@ -371,15 +371,23 @@ func eventOf(v any) *Event {
 	return e
 }
 
-// eventsOf reads a list of `{ by, at }` events; a bare mapping is one item
-// (§5.2). An entry without both keys is ignored (§11.2 rule 3).
-func eventsOf(v any) []Event {
-	items, _ := v.([]any)
-	if m, ok := v.(map[string]any); ok {
-		items = []any{m}
+// listOf applies §11.2 rule 2 to a list field: a list is itself, a bare
+// mapping is a list of one item, anything else is no list.
+func listOf(v any) []any {
+	switch t := v.(type) {
+	case []any:
+		return t
+	case map[string]any:
+		return []any{t}
 	}
+	return nil
+}
+
+// eventsOf reads the `verified` events (§5.2): an entry without both `by`
+// and `at` is ignored (§11.2 rule 3).
+func eventsOf(v any) []Event {
 	var out []Event
-	for _, it := range items {
+	for _, it := range listOf(v) {
 		if e := eventOf(it); e != nil && e.HasAt {
 			out = append(out, *e)
 		}
@@ -389,12 +397,8 @@ func eventsOf(v any) []Event {
 
 // sourcesOf reads the `sources` entries that carry a `resource` (§5.1).
 func sourcesOf(v any) []Source {
-	items, _ := v.([]any)
-	if m, ok := v.(map[string]any); ok {
-		items = []any{m}
-	}
 	var out []Source
-	for _, it := range items {
+	for _, it := range listOf(v) {
 		m, ok := it.(map[string]any)
 		if !ok {
 			continue
