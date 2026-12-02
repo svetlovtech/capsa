@@ -1,0 +1,791 @@
+package service
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// serviceFixture is a service over a pool the tests can reach, bound to one
+// bundle slug: the task tests move a lease into the past through the pool,
+// as time passing would.
+type serviceFixture struct {
+	svc  *Service
+	repo *store.Repo
+	pool *pgxpool.Pool
+	slug string
+}
+
+func newServiceFixture(t *testing.T) serviceFixture {
+	return newServiceFixtureIn(t, "kb", Config{})
+}
+
+func newServiceFixtureIn(t *testing.T, slug string, cfg Config) serviceFixture {
+	t.Helper()
+	pool := testdb.New(t)
+	repo := store.New(pool)
+	return serviceFixture{svc: New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg), repo: repo, pool: pool, slug: slug}
+}
+
+func (f serviceFixture) id(t *testing.T, conceptPath string) int64 {
+	t.Helper()
+	b, err := f.svc.bundle(t.Context(), f.slug)
+	require.NoError(t, err)
+	c, err := f.repo.GetConcept(t.Context(), b.ID, conceptPath)
+	require.NoError(t, err)
+	return c.ID
+}
+
+// get reads a concept of the bundle.
+func (f serviceFixture) get(t *testing.T, conceptPath string) *ConceptView {
+	t.Helper()
+	return mustGet(t, f.svc, &store.Token{Scopes: []string{store.ScopeRead}}, f.slug, conceptPath)
+}
+
+// lease is the task's lease row, and whether it has one.
+func (f serviceFixture) lease(t *testing.T, conceptPath string) (store.TaskLease, bool) {
+	t.Helper()
+	lease, has, err := f.repo.GetTaskLease(t.Context(), f.id(t, conceptPath))
+	require.NoError(t, err)
+	return lease, has
+}
+
+// versions lists a task's versions, newest first.
+func (f serviceFixture) versions(t *testing.T, conceptPath string) []store.Version {
+	t.Helper()
+	vs, err := f.repo.ListVersions(t.Context(), f.id(t, conceptPath))
+	require.NoError(t, err)
+	return vs
+}
+
+// expire moves a task's lease into the past.
+func (f serviceFixture) expire(t *testing.T, conceptPath string) {
+	t.Helper()
+	_, err := f.pool.Exec(t.Context(), `UPDATE memory_task_leases SET lease_until = now() - interval '1 hour' WHERE concept_id = $1`, f.id(t, conceptPath))
+	require.NoError(t, err)
+}
+
+func auditEntries(t *testing.T, repo *store.Repo) []store.AuditEntry {
+	t.Helper()
+	audit, err := repo.RecentAudit(t.Context(), 1000)
+	require.NoError(t, err)
+	return audit
+}
+
+// auditOf finds an audit row by action and path, newest first.
+func auditOf(audit []store.AuditEntry, action, conceptPath string) *store.AuditEntry {
+	for i := range audit {
+		if audit[i].Action == action && audit[i].Path == conceptPath {
+			return &audit[i]
+		}
+	}
+	return nil
+}
+
+func mustAudit(t *testing.T, repo *store.Repo, action, conceptPath string) store.AuditEntry {
+	t.Helper()
+	e := auditOf(auditEntries(t, repo), action, conceptPath)
+	require.NotNil(t, e, "no audit row %s for %s", action, conceptPath)
+	return *e
+}
+
+func mustKey(t *testing.T, raw []byte, key string) any {
+	t.Helper()
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(raw, &m))
+	return m[key]
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+func mustGet(t *testing.T, svc *Service, tok *store.Token, slug, conceptPath string) *ConceptView {
+	t.Helper()
+	v, err := svc.GetConcept(t.Context(), tok, slug, conceptPath)
+	require.NoError(t, err)
+	return v
+}
+
+func TestTaskCreateAndList(t *testing.T) {
+	f := newServiceFixture(t)
+	svc, repo := f.svc, f.repo
+	writer := token(t, svc, store.ScopeWrite)
+	reader := token(t, svc, store.ScopeRead)
+
+	for name, tc := range map[string]struct {
+		in   TaskInput
+		want error
+	}{
+		"no title":            {TaskInput{}, ErrInvalidTask},
+		"blank title":         {TaskInput{Title: "  "}, ErrInvalidTask},
+		"absolute path":       {TaskInput{Title: "x", Path: "/abs"}, ErrInvalidTask},
+		"escaping path":       {TaskInput{Title: "x", Path: "../x"}, ErrInvalidTask},
+		"reserved path":       {TaskInput{Title: "x", Path: "index"}, ErrInvalidTask},
+		"escaping dependency": {TaskInput{Title: "x", DependsOn: []string{"../x"}}, ErrInvalidTask},
+		"url dependency":      {TaskInput{Title: "x", DependsOn: []string{"https://x.y/a.md"}}, ErrInvalidTask},
+		"self dependency":     {TaskInput{Title: "x", DependsOn: []string{"tasks/x"}}, store.ErrNotFound},
+		"unknown, no bundle":  {TaskInput{Title: "x", DependsOn: []string{"tasks/ghost"}}, ErrNoBundle},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := svc.TaskCreate(t.Context(), writer, "kb", tc.in)
+			assert.ErrorIs(t, err, tc.want)
+		})
+	}
+	bundles, err := svc.ListBundles(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, bundles, "a refused task creates no bundle")
+
+	// The path is the slug of the title unless given; dependencies normalize
+	// (a leading slash and a ".md" suffix go, a repeat is dropped).
+	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "dep"})
+	require.NoError(t, err)
+	a, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "Deploy: the thing", Description: "Once more, with feeling",
+		Body: "Run the playbook.", DependsOn: []string{"/tasks/dep.md", "tasks/dep"}})
+	require.NoError(t, err)
+	assert.Equal(t, "tasks/deploy-the-thing", a.Path)
+	assert.Equal(t, 1, a.Version)
+	assert.Equal(t, okf.TaskOpen, a.Status)
+	assert.Equal(t, okf.TaskType, a.Type)
+	assert.Contains(t, a.Content, "title: 'Deploy: the thing'\n", "a colon in a title is quoted")
+	assert.Contains(t, a.Content, "x-capsa-depends-on:\n- tasks/dep\n")
+	b, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Path: "work/b.md", Title: "b", DependsOn: []string{"/tasks/deploy-the-thing.md", "tasks/deploy-the-thing"}})
+	require.NoError(t, err)
+	assert.Equal(t, "work/b", b.Path)
+	assert.Contains(t, b.Content, "x-capsa-depends-on:\n- tasks/deploy-the-thing\n")
+	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "c", DependsOn: []string{"work/b"}})
+	require.NoError(t, err)
+
+	// The file parses back to what went in.
+	parsed, err := okf.ParseConcept(a.Path, "tasks", []byte(a.Content))
+	require.NoError(t, err)
+	assert.Equal(t, "Deploy: the thing", parsed.Title)
+	assert.Equal(t, "Once more, with feeling", parsed.Description)
+	assert.Equal(t, []string{"tasks/dep"}, parsed.DependsOn())
+	assert.Equal(t, okf.TaskOpen, parsed.TaskStatus())
+	assert.Equal(t, "Run the playbook.", strings.TrimSpace(parsed.Body))
+	audit := mustAudit(t, repo, "task.create", a.Path)
+	assert.Equal(t, writer.Name, audit.Actor)
+	assert.Equal(t, []any{"tasks/dep"}, mustKey(t, audit.Detail, "depends_on"), "identifiers only")
+
+	// The same path twice, a self-dependency, a dependency that is not a task.
+	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Path: "work/b.md", Title: "again"})
+	assert.ErrorIs(t, err, ErrExists)
+	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "tasks/notes", "---\ntype: Note\n---\n")
+	require.NoError(t, err)
+	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "self", DependsOn: []string{"tasks/self"}})
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "note", DependsOn: []string{"tasks/notes"}})
+	assert.ErrorIs(t, err, store.ErrNotFound)
+
+	// A task is not current knowledge: memory_list and memory_search leave
+	// it out; ListTasks is its listing.
+	list, err := svc.ListConcepts(t.Context(), reader, "kb", "", false)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, "tasks/notes", list[0].Path, "only the Note is current knowledge")
+	res, err := svc.Search(t.Context(), reader, &Query{Text: "playbook", Bundle: "kb"})
+	require.NoError(t, err)
+	assert.Empty(t, res.Hits, "not current knowledge is not searched")
+	res, err = svc.Search(t.Context(), reader, &Query{Text: "playbook", Bundle: "kb", IncludeNotCurrent: true})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1)
+	assert.Equal(t, "tasks/deploy-the-thing", res.Hits[0].Path, "unless asked for")
+
+	tasks, next, err := svc.ListTasks(t.Context(), reader, "kb", TaskFilter{})
+	require.NoError(t, err)
+	require.Len(t, tasks, 4)
+	assert.Equal(t, "", next)
+	byPath := map[string]TaskView{}
+	for _, tv := range tasks {
+		byPath[tv.Path] = tv
+		assert.Nil(t, tv.Lease, "nothing is claimed")
+	}
+	assert.Equal(t, "Deploy: the thing", byPath["tasks/deploy-the-thing"].Title)
+	assert.Equal(t, []string{"tasks/dep"}, byPath["tasks/deploy-the-thing"].DependsOn)
+	assert.Equal(t, []string{"tasks/dep"}, byPath["tasks/deploy-the-thing"].BlockedBy, "dep is open: a waits for it")
+	assert.False(t, byPath["tasks/deploy-the-thing"].Ready)
+	assert.True(t, byPath["tasks/dep"].Ready, "open, nothing to wait for, no lease")
+	assert.Equal(t, []string{"tasks/deploy-the-thing"}, byPath["work/b"].DependsOn)
+	assert.Equal(t, []string{"tasks/deploy-the-thing"}, byPath["work/b"].BlockedBy)
+	assert.False(t, byPath["work/b"].Ready)
+	assert.JSONEq(t, `{"path":"tasks/c","title":"c","status":"open","version":1,"depends_on":["work/b"],"blocked_by":["work/b"],"ready":false}`,
+		mustJSON(t, byPath["tasks/c"]), "depends_on and blocked_by are arrays; the lease is absent when there is none")
+
+	// Filters and the cursor.
+	tasks, next, err = svc.ListTasks(t.Context(), reader, "kb", TaskFilter{Status: okf.TaskOpen, Prefix: "work"})
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, "work/b", tasks[0].Path)
+	assert.Equal(t, "", next)
+	tasks, _, err = svc.ListTasks(t.Context(), reader, "kb", TaskFilter{Status: okf.TaskDone})
+	require.NoError(t, err)
+	assert.Empty(t, tasks)
+	_, _, err = svc.ListTasks(t.Context(), reader, "kb", TaskFilter{Status: okf.StatusStable})
+	assert.ErrorIs(t, err, ErrInvalidTask, "the filter is the task vocabulary")
+	_, _, err = svc.ListTasks(t.Context(), reader, "kb", TaskFilter{Prefix: "../x"})
+	assert.ErrorIs(t, err, ErrInvalidTask)
+	var pages []string
+	cursor := ""
+	for range 4 {
+		tasks, cursor, err = svc.ListTasks(t.Context(), reader, "kb", TaskFilter{Limit: 2, Cursor: cursor})
+		require.NoError(t, err)
+		for _, tv := range tasks {
+			pages = append(pages, tv.Path)
+		}
+		if cursor == "" {
+			break
+		}
+	}
+	assert.Equal(t, []string{"tasks/c", "tasks/dep", "tasks/deploy-the-thing", "work/b"}, pages, "path order, two per page, the cursor continues after the last one")
+
+	// The graph: depends_on one way, blocks the other.
+	// The graph: depends_on one way, and a task one edge away from both what
+	// it waits for and what waits for it. blocks is the reverse of depends_on
+	// and is computed, never stored: the neighbors show the one stored edge.
+	assert.ElementsMatch(t, []store.Neighbor{
+		{Path: "tasks/deploy-the-thing", Kind: okf.EdgeDependsOn, Out: true}, // b waits for a
+		{Path: "tasks/c", Kind: okf.EdgeDependsOn, Out: false},               // c waits for b: b blocks c
+	}, mustGet(t, svc, reader, "kb", "work/b").Neighbors)
+	assert.ElementsMatch(t, []store.Neighbor{
+		{Path: "tasks/dep", Kind: okf.EdgeDependsOn, Out: true},
+		{Path: "work/b", Kind: okf.EdgeDependsOn, Out: false},
+	}, mustGet(t, svc, reader, "kb", "tasks/deploy-the-thing").Neighbors)
+}
+
+// The transitions, one task at a time: claim, renew, complete, fail,
+// release — and every refusal on the way.
+func TestTaskLifecycle(t *testing.T) {
+	f := newServiceFixtureIn(t, "kb", Config{TaskLease: 10 * time.Minute})
+	svc, repo := f.svc, f.repo
+	worker := token(t, svc, store.ScopeWrite)
+	rival := token(t, svc, store.ScopeWrite)
+	for _, p := range []string{"tasks/a", "tasks/b", "tasks/c", "tasks/free"} {
+		_, err := svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: p, Title: p, Body: "do " + p})
+		require.NoError(t, err)
+	}
+	for p, dep := range map[string]string{"tasks/b": "tasks/a", "tasks/c": "tasks/b"} {
+		_, _, err := svc.PutConcept(t.Context(), worker, "kb", p, "---\ntype: Task\ntitle: "+p+"\nstatus: open\nx-capsa-depends-on: "+dep+"\n---\ndo "+p+"\n")
+		require.NoError(t, err)
+	}
+
+	// A blocked task is not claimable, and the error says why.
+	_, err := svc.ClaimTask(t.Context(), worker, "kb", "tasks/c", "")
+	assert.ErrorIs(t, err, ErrTaskNotReady)
+	assert.Contains(t, err.Error(), "tasks/b")
+
+	// The queue hands out the first ready task in path order; the claim is a
+	// version with the lease on it.
+	claimed, err := svc.ClaimNextTask(t.Context(), worker, "kb", "", "")
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	assert.Equal(t, "tasks/a", claimed.Path)
+	assert.Equal(t, okf.TaskInProgress, claimed.Status)
+	assert.Equal(t, 2, claimed.Version)
+	assert.Equal(t, worker.Name, claimed.Holder, "the holder is the token's name unless given")
+	assert.WithinDuration(t, time.Now().Add(10*time.Minute), claimed.LeaseExpiresAt, time.Minute)
+	assert.Contains(t, claimed.Content, "status: in_progress\n")
+	assert.Equal(t, 2, f.versions(t, "tasks/a")[0].Version)
+	assert.Equal(t, worker.Name, f.versions(t, "tasks/a")[0].Actor, "the version records who claimed")
+	lease := mustAudit(t, repo, "task.claim", "tasks/a")
+	assert.Equal(t, worker.Name, lease.Actor)
+	assert.Equal(t, worker.Name, mustKey(t, lease.Detail, "holder"))
+
+	// Everything else is blocked or held: under a prefix that matches only
+	// such tasks, the queue has nothing.
+	for _, prefix := range []string{"tasks/a", "tasks/b", "tasks/c"} {
+		next, err := svc.ClaimNextTask(t.Context(), worker, "kb", prefix, "")
+		require.NoError(t, err, prefix)
+		assert.Nil(t, next, "%s: a is held, b waits for a, c waits for b", prefix)
+	}
+	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/c", "")
+	assert.ErrorIs(t, err, ErrTaskNotReady)
+	_, err = svc.ClaimNextTask(t.Context(), worker, "kb", "../x", "")
+	assert.ErrorIs(t, err, ErrInvalidTask)
+	_, err = svc.ClaimTask(t.Context(), rival, "kb", "tasks/a", "")
+	assert.ErrorIs(t, err, ErrTaskClaimed, "a live lease is someone's")
+	for name, call := range map[string]func(tok *store.Token) error{
+		"renew": func(tok *store.Token) error {
+			_, err := svc.RenewTask(t.Context(), tok, "kb", "tasks/a", "")
+			return err
+		},
+		"complete": func(tok *store.Token) error {
+			_, err := svc.CompleteTask(t.Context(), tok, "kb", "tasks/a", "")
+			return err
+		},
+		"fail": func(tok *store.Token) error {
+			_, err := svc.FailTask(t.Context(), tok, "kb", "tasks/a", "", "x")
+			return err
+		},
+		"release": func(tok *store.Token) error {
+			_, err := svc.ReleaseTask(t.Context(), tok, "kb", "tasks/a", "")
+			return err
+		},
+	} {
+		t.Run("rival cannot "+name, func(t *testing.T) {
+			assert.ErrorIs(t, call(rival), ErrForbidden, "another token, even in the same bundle")
+		})
+	}
+	tasks, _, err := svc.ListTasks(t.Context(), worker, "kb", TaskFilter{Prefix: "tasks/a"})
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	require.NotNil(t, tasks[0].Lease, "a listing shows the live lease")
+	assert.Equal(t, worker.Name, tasks[0].Lease.Holder)
+	assert.False(t, tasks[0].Ready)
+
+	// Renewal extends the lease and writes no version.
+	renewed, err := svc.RenewTask(t.Context(), worker, "kb", "tasks/a", "")
+	require.NoError(t, err)
+	assert.Equal(t, 2, renewed.Version, "no version bump")
+	assert.Equal(t, worker.Name, renewed.Holder)
+	assert.WithinDuration(t, time.Now().Add(10*time.Minute), renewed.LeaseExpiresAt, time.Minute)
+	row, has := f.lease(t, "tasks/a")
+	require.True(t, has)
+	assert.Equal(t, worker.ID, row.TokenID, "the token is the authority")
+
+	// A task that was never claimed cannot be renewed, closed or released.
+	for name, call := range map[string]func() error{
+		"renew":    func() error { _, err := svc.RenewTask(t.Context(), worker, "kb", "tasks/free", ""); return err },
+		"complete": func() error { _, err := svc.CompleteTask(t.Context(), worker, "kb", "tasks/free", ""); return err },
+		"release":  func() error { _, err := svc.ReleaseTask(t.Context(), worker, "kb", "tasks/free", ""); return err },
+		"fail":     func() error { _, err := svc.FailTask(t.Context(), worker, "kb", "tasks/free", "", "x"); return err },
+	} {
+		t.Run("unclaimed "+name, func(t *testing.T) {
+			assert.ErrorIs(t, call(), ErrTaskNotClaimed)
+		})
+	}
+	// A concept that is not a task, and a task that does not exist.
+	_, _, err = svc.PutConcept(t.Context(), worker, "kb", "notes/x", "---\ntype: Note\n---\n")
+	require.NoError(t, err)
+	for name, call := range map[string]func() error{
+		"claim":    func() error { _, err := svc.ClaimTask(t.Context(), worker, "kb", "notes/x", ""); return err },
+		"renew":    func() error { _, err := svc.RenewTask(t.Context(), worker, "kb", "notes/x", ""); return err },
+		"complete": func() error { _, err := svc.CompleteTask(t.Context(), worker, "kb", "notes/x", ""); return err },
+		"fail":     func() error { _, err := svc.FailTask(t.Context(), worker, "kb", "notes/x", "", "x"); return err },
+		"release":  func() error { _, err := svc.ReleaseTask(t.Context(), worker, "kb", "notes/x", ""); return err },
+	} {
+		t.Run("not a task "+name, func(t *testing.T) {
+			assert.ErrorIs(t, call(), ErrNotATask)
+		})
+	}
+	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/ghost", "")
+	assert.ErrorIs(t, err, store.ErrNotFound)
+
+	// Fail with a reason: the outcome is in the body, the lease is gone.
+	failed, err := svc.FailTask(t.Context(), worker, "kb", "tasks/a", "", "The API answered 503 three times.")
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskFailed, failed.Status)
+	assert.Equal(t, 3, failed.Version)
+	assert.Contains(t, failed.Content, "status: failed\n")
+	assert.True(t, strings.HasSuffix(failed.Content, "## Outcome\n\nThe API answered 503 three times.\n"), failed.Content)
+	_, has = f.lease(t, "tasks/a")
+	assert.False(t, has, "the lease is released")
+	failure := mustAudit(t, repo, "task.fail", "tasks/a")
+	assert.Equal(t, float64(3), mustKey(t, failure.Detail, "version"))
+	assert.NotContains(t, string(failure.Detail), "503", "a reason is content: it never reaches the audit log")
+	// A closed task is not claimable; only done satisfies a dependency.
+	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/a", "")
+	assert.ErrorIs(t, err, ErrTaskNotReady)
+	next, err := svc.ClaimNextTask(t.Context(), worker, "kb", "tasks/", "")
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	assert.Equal(t, "tasks/free", next.Path, "b and c stay blocked by the failed a; free is the only one left")
+
+	// The queue's claim carries the token's name.
+	assert.Equal(t, worker.Name, next.Holder)
+	_, err = svc.ReleaseTask(t.Context(), worker, "kb", "tasks/free", "")
+	require.NoError(t, err)
+	// A holder is a bounded identifier; a refused claim changes nothing.
+	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/free", strings.Repeat("h", maxHolder+1))
+	assert.ErrorIs(t, err, ErrInvalidTask)
+	assert.Equal(t, okf.TaskOpen, f.get(t, "tasks/free").Status)
+	// A claim by name, with a path in its ".md" form and a holder of one's own.
+	claimed, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/free.md", "worker-7")
+	require.NoError(t, err)
+	assert.Equal(t, "tasks/free", claimed.Path)
+	assert.Equal(t, "worker-7", claimed.Holder)
+
+	// Release: back to open, the lease gone, the queue's again.
+	released, err := svc.ReleaseTask(t.Context(), worker, "kb", "tasks/free", "")
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskOpen, released.Status)
+	assert.Equal(t, 5, released.Version, "create, queue claim, release, claim, release")
+	_, has = f.lease(t, "tasks/free")
+	assert.False(t, has)
+	assert.Equal(t, "worker-7", mustKey(t, mustAudit(t, repo, "task.release", "tasks/free").Detail, "holder"))
+	claimed, err = svc.ClaimNextTask(t.Context(), worker, "kb", "tasks/free", "")
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	assert.Equal(t, "tasks/free", claimed.Path)
+	assert.Equal(t, 6, claimed.Version, "one version per transition")
+
+	// Complete: done, no outcome section, the lease gone.
+	done, err := svc.CompleteTask(t.Context(), worker, "kb", "tasks/free", "")
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskDone, done.Status)
+	assert.Equal(t, 7, done.Version)
+	assert.NotContains(t, done.Content, "## Outcome")
+	_, has = f.lease(t, "tasks/free")
+	assert.False(t, has)
+	assert.Len(t, f.versions(t, "tasks/free"), 7, "the history is one row per transition")
+	_, err = svc.ReleaseTask(t.Context(), worker, "kb", "tasks/free", "")
+	assert.ErrorIs(t, err, ErrTaskNotClaimed, "a closed task has no lease to release")
+
+	// Audit: every transition once, with identifiers only.
+	actions := map[string]int{}
+	for _, a := range auditEntries(t, repo) {
+		actions[a.Action]++
+	}
+	assert.Equal(t, 4, actions["task.create"])
+	assert.Equal(t, 4, actions["task.claim"])
+	assert.Equal(t, 1, actions["task.fail"])
+	assert.Equal(t, 2, actions["task.release"])
+	assert.Equal(t, 1, actions["task.complete"])
+	assert.Equal(t, 0, actions["task.renew"], "a renewal is not a transition")
+}
+
+// A worker dies: its lease runs out and the janitor writes the task back to
+// open, as a version of JanitorActor. A task never stays in_progress because
+// nobody is left to close it.
+func TestTaskJanitor(t *testing.T) {
+	f := newServiceFixture(t)
+	svc, repo := f.svc, f.repo
+	worker := token(t, svc, store.ScopeWrite)
+	for _, p := range []string{"tasks/a", "tasks/b", "tasks/zombie"} {
+		_, err := svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: p, Title: p})
+		require.NoError(t, err)
+	}
+	n, err := svc.ReleaseExpiredTasks(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, n, "nothing claimed, nothing stale")
+
+	for p, holder := range map[string]string{"tasks/a": "w-a", "tasks/b": "w-b"} {
+		_, err := svc.ClaimTask(t.Context(), worker, "kb", p, holder)
+		require.NoError(t, err)
+	}
+	n, err = svc.ReleaseExpiredTasks(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, n, "a live lease is left alone")
+	// A zombie: in_progress through a plain put, no lease at all.
+	_, _, err = svc.PutConcept(t.Context(), worker, "kb", "tasks/zombie", "---\ntype: Task\ntitle: zombie\nstatus: in_progress\n---\nwork\n")
+	require.NoError(t, err)
+
+	f.expire(t, "tasks/a")
+	n, err = svc.ReleaseExpiredTasks(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 2, n, "the expired lease and the one that never existed")
+
+	got := f.get(t, "tasks/a")
+	assert.Equal(t, okf.TaskOpen, got.Status)
+	assert.Equal(t, 3, got.Version, "open, in_progress, open: the claim and the release are the history")
+	vs := f.versions(t, "tasks/a")
+	assert.Equal(t, JanitorActor, vs[0].Actor, "the version row names the process")
+	assert.Equal(t, worker.Name, vs[1].Actor, "the claim before it")
+	assert.Contains(t, vs[0].Content, "status: open\n")
+	got = f.get(t, "tasks/zombie")
+	assert.Equal(t, okf.TaskOpen, got.Status)
+	assert.Equal(t, JanitorActor, f.versions(t, "tasks/zombie")[0].Actor)
+	got = f.get(t, "tasks/b")
+	assert.Equal(t, okf.TaskInProgress, got.Status, "a live lease is untouched")
+	_, has := f.lease(t, "tasks/a")
+	assert.False(t, has, "the lease row is gone")
+
+	audit := mustAudit(t, repo, "task.release", "tasks/a")
+	assert.Equal(t, JanitorActor, audit.Actor)
+	assert.Equal(t, "w-a", mustKey(t, audit.Detail, "holder"), "who lost it")
+	assert.Equal(t, "lease_expired", mustKey(t, audit.Detail, "reason"))
+	assert.Equal(t, JanitorActor, mustAudit(t, repo, "task.release", "tasks/zombie").Actor)
+
+	n, err = svc.ReleaseExpiredTasks(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, n, "once is enough")
+
+	// Released, a is the queue's again; b is still held.
+	claimed, err := svc.ClaimNextTask(t.Context(), worker, "kb", "", "")
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	assert.Equal(t, "tasks/a", claimed.Path)
+
+	// b's lease runs out: its holder cannot renew it any more (claim again),
+	// but work that is done can still be recorded until someone else takes
+	// the task.
+	f.expire(t, "tasks/b")
+	_, err = svc.RenewTask(t.Context(), worker, "kb", "tasks/b", "")
+	assert.ErrorIs(t, err, ErrLeaseExpired)
+	assert.Contains(t, err.Error(), "claim it again")
+	done, err := svc.CompleteTask(t.Context(), worker, "kb", "tasks/b", "")
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskDone, done.Status)
+}
+
+// Bundle restriction on every task path: a foreign bundle reads as not
+// found, and a write into it is forbidden.
+func TestTaskBundleRestriction(t *testing.T) {
+	f := newServiceFixtureIn(t, "alpha", Config{})
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+	for _, slug := range []string{"alpha", "beta"} {
+		_, err := svc.TaskCreate(t.Context(), writer, slug, TaskInput{Title: "one"})
+		require.NoError(t, err)
+	}
+	_, restricted, err := svc.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead, store.ScopeWrite}, []string{"alpha"})
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		call func(tok *store.Token) error
+		want error
+	}{
+		"list": {func(tok *store.Token) error {
+			_, _, err := svc.ListTasks(t.Context(), tok, "beta", TaskFilter{})
+			return err
+		}, ErrNoBundle},
+		"get": {func(tok *store.Token) error {
+			_, err := svc.GetConcept(t.Context(), tok, "beta", "tasks/one")
+			return err
+		}, ErrNoBundle},
+		"create": {func(tok *store.Token) error {
+			_, err := svc.TaskCreate(t.Context(), tok, "beta", TaskInput{Title: "x"})
+			return err
+		}, ErrForbidden},
+		"claim": {func(tok *store.Token) error {
+			_, err := svc.ClaimTask(t.Context(), tok, "beta", "tasks/one", "")
+			return err
+		}, ErrForbidden},
+		"next": {func(tok *store.Token) error {
+			_, err := svc.ClaimNextTask(t.Context(), tok, "beta", "", "")
+			return err
+		}, ErrForbidden},
+		"renew": {func(tok *store.Token) error {
+			_, err := svc.RenewTask(t.Context(), tok, "beta", "tasks/one", "")
+			return err
+		}, ErrForbidden},
+		"complete": {func(tok *store.Token) error {
+			_, err := svc.CompleteTask(t.Context(), tok, "beta", "tasks/one", "")
+			return err
+		}, ErrForbidden},
+		"release": {func(tok *store.Token) error {
+			_, err := svc.ReleaseTask(t.Context(), tok, "beta", "tasks/one", "")
+			return err
+		}, ErrForbidden},
+		"put": {func(tok *store.Token) error {
+			_, _, err := svc.PutConcept(t.Context(), tok, "beta", "tasks/one", "---\ntype: Task\n---\n")
+			return err
+		}, ErrForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.ErrorIs(t, tc.call(restricted), tc.want)
+		})
+	}
+	// Its own bundle is open to it.
+	tasks, _, err := svc.ListTasks(t.Context(), restricted, "alpha", TaskFilter{})
+	require.NoError(t, err)
+	assert.Len(t, tasks, 1)
+	claimed, err := svc.ClaimTask(t.Context(), restricted, "alpha", "tasks/one", "")
+	require.NoError(t, err)
+	assert.Equal(t, "tasks/one", claimed.Path)
+	// An unknown bundle is not created by a claim or a listing.
+	_, err = svc.ClaimNextTask(t.Context(), writer, "ghost", "", "")
+	assert.ErrorIs(t, err, ErrNoBundle)
+	_, _, err = svc.ListTasks(t.Context(), writer, "ghost", TaskFilter{})
+	assert.ErrorIs(t, err, ErrNoBundle)
+	bundles, err := svc.ListBundles(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, bundles, 2)
+}
+
+// Nothing of a task's content is readable in the database: the title, the
+// body, a failure reason — concept content, sealed like any other. What
+// stays open is identifiers: the path, the status, a holder name, the audit
+// detail.
+func TestTaskContentSealed(t *testing.T) {
+	key := sha256.Sum256([]byte("service task key"))
+	box, err := store.NewBox(key[:])
+	require.NoError(t, err)
+	pool := testdb.New(t)
+	repo := store.New(pool)
+	repo.SetBox(box)
+	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	const marker = "CANARY-7b31e9d0-task-content"
+	writer := token(t, svc, store.ScopeWrite)
+	v, err := svc.TaskCreate(t.Context(), writer, "sealed", TaskInput{Title: marker + " title", Description: marker + " description", Body: marker + " body"})
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), writer, "sealed", v.Path, "")
+	require.NoError(t, err)
+	_, err = svc.FailTask(t.Context(), writer, "sealed", v.Path, "", marker+" reason")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), writer, "sealed", "tasks/second", "---\ntype: Task\ntitle: "+marker+"\n---\n"+marker+"\n")
+	require.NoError(t, err)
+	assertNoPlaintext(t, pool, marker)
+	// And it reads back whole through the service.
+	got := mustGet(t, svc, writer, "sealed", v.Path)
+	assert.Contains(t, got.Content, marker+" reason")
+	assert.Equal(t, marker+" title", got.Title)
+}
+
+// assertNoPlaintext fails when any text or jsonb column of the memory tables
+// holds the marker: the canary of the content sealing, over the whole schema.
+func assertNoPlaintext(t *testing.T, pool *pgxpool.Pool, marker string) {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), `SELECT table_name, column_name FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name LIKE 'memory\_%'
+		  AND data_type IN ('text', 'character varying', 'jsonb', 'json')
+		ORDER BY 1, 2`)
+	require.NoError(t, err)
+	var cols [][2]string
+	for rows.Next() {
+		var c [2]string
+		require.NoError(t, rows.Scan(&c[0], &c[1]))
+		cols = append(cols, c)
+	}
+	require.NoError(t, rows.Err())
+	require.NotEmpty(t, cols)
+	for _, col := range cols {
+		var n int
+		require.NoError(t, pool.QueryRow(t.Context(),
+			`SELECT count(*) FROM `+pgx.Identifier{col[0]}.Sanitize()+` WHERE `+pgx.Identifier{col[1]}.Sanitize()+`::text LIKE $1`,
+			"%"+marker+"%").Scan(&n))
+		assert.Zero(t, n, "%s.%s holds the marker in plaintext", col[0], col[1])
+	}
+}
+
+// Export writes a task exactly as stored, extension key included, and an
+// import of that export stores the same bytes again.
+func TestTaskExportRoundTrip(t *testing.T) {
+	f := newServiceFixtureIn(t, "rt", Config{})
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+	const (
+		a = "---\ntype: Task\ntitle: a\nx-capsa-depends-on: [/tasks/b.md, tasks/c]\n---\nwork\n"
+		b = "---\ntype: Task\ntitle: b\n---\n"
+		c = "---\ntype: Task\nx-capsa-depends-on: tasks/b\n---\n"
+	)
+	root := writeFiles(t, map[string]string{"tasks/a.md": a, "tasks/b.md": b, "tasks/c.md": c})
+	_, err := svc.ImportBundle(t.Context(), "import", root, "rt", false, false)
+	require.NoError(t, err)
+	out := t.TempDir()
+	n, err := svc.ExportBundle(t.Context(), "rt", out)
+	require.NoError(t, err)
+	assert.Equal(t, 3, n)
+	for rel, want := range map[string]string{"tasks/a.md": a, "tasks/b.md": b, "tasks/c.md": c} {
+		raw, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(rel)))
+		require.NoError(t, err)
+		assert.Equal(t, want, string(raw), rel, "exactly as written: a leading slash, a .md suffix")
+	}
+	st, err := svc.ImportBundle(t.Context(), "import", out, "rt", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 3, st.Unchanged, "a task with its extension key round-trips")
+
+	// A task created through the service is exported the same way.
+	v, err := svc.TaskCreate(t.Context(), writer, "rt", TaskInput{Title: "created", DependsOn: []string{"/tasks/c.md"}})
+	require.NoError(t, err)
+	out2 := t.TempDir()
+	_, err = svc.ExportBundle(t.Context(), "rt", out2)
+	require.NoError(t, err)
+	raw, err := os.ReadFile(filepath.Join(out2, filepath.FromSlash(v.Path+".md")))
+	require.NoError(t, err)
+	assert.Equal(t, v.Content, string(raw))
+	assert.Contains(t, string(raw), "x-capsa-depends-on:\n- tasks/c\n")
+}
+
+func TestTitleSlug(t *testing.T) {
+	for in, want := range map[string]string{
+		"Deploy the thing":       "deploy-the-thing",
+		"  Fix  DB -- now!  ":    "fix-db-now",
+		"API v2: retry 503s":     "api-v2-retry-503s",
+		"UPPER_case":             "upper-case",
+		"A":                      "a",
+		strings.Repeat("w", 100): strings.Repeat("w", 60),
+	} {
+		got := titleSlug(in)
+		assert.Equal(t, want, got, in)
+		assert.NoError(t, ValidatePath("tasks/"+got))
+	}
+	// No ASCII letter or digit: a digest of the title, so the same title
+	// always gives the same path.
+	for _, in := range []string{"---", "Аренда квартир", ""} {
+		assert.Regexp(t, `^task-[0-9a-f]{8}$`, titleSlug(in), in)
+	}
+	assert.Equal(t, titleSlug("Аренда квартир"), titleSlug("Аренда квартир"))
+	assert.NotEqual(t, titleSlug("Аренда квартир"), titleSlug("Аренда"))
+}
+
+func TestTaskFileYAML(t *testing.T) {
+	for name, title := range map[string]string{
+		"plain": "simple", "colon": "Deploy: now", "quote": `it's "quoted"`, "newline": "line one\nline two",
+		"number": "2026-01-02", "boolean": "true", "null": "null", "list-like": "[a, b]", "hash": "# not a comment",
+		"russian": "Аренда квартир", "dash line": "- item", "percent": "%YAML", "ampersand": "a & b",
+		"trailing space": "ends with space ", "multiline description": "x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			desc := "when to use " + title
+			if title == "multiline description" {
+				desc = "line one\nline two"
+			}
+			content := taskFile(title, desc, []string{"tasks/a"}, "do it")
+			c, err := okf.ParseConcept("tasks/x", "tasks", []byte(content))
+			require.NoError(t, err, content)
+			assert.Equal(t, strings.TrimSpace(title), c.Title, "the parser trims, as for any frontmatter value")
+			assert.Equal(t, strings.TrimSpace(desc), c.Description)
+			assert.Equal(t, okf.TaskOpen, c.TaskStatus())
+			assert.Equal(t, []string{"tasks/a"}, c.DependsOn())
+			assert.Equal(t, "do it", strings.TrimSpace(c.Body))
+			assert.True(t, strings.HasPrefix(content, "---\ntype: Task\n"), content)
+		})
+	}
+	// No body, no dependencies, no description.
+	content := taskFile("t", "", nil, "  ")
+	c, err := okf.ParseConcept("tasks/x", "", []byte(content))
+	require.NoError(t, err)
+	assert.Empty(t, c.Body)
+	assert.Nil(t, c.DependsOn())
+	assert.Empty(t, c.Description)
+	assert.NotContains(t, content, okf.DependsOnKey)
+	assert.NotContains(t, content, "description")
+	assert.Equal(t, "---\ntype: Task\ntitle: t\nstatus: open\n---\n", content)
+}
+
+func TestSetOutcome(t *testing.T) {
+	for name, tc := range map[string]struct {
+		content, text, want string
+	}{
+		"appended":              {"---\ntype: Task\n---\n# Work\n\ndo it\n", "it broke", "---\ntype: Task\n---\n# Work\n\ndo it\n\n## Outcome\n\nit broke\n"},
+		"empty body":            {"---\ntype: Task\n---\n", "done", "---\ntype: Task\n---\n\n## Outcome\n\ndone\n"},
+		"replaced":              {"---\ntype: Task\n---\n## Outcome\n\nold\n\n## Notes\n\nkeep\n", "new", "---\ntype: Task\n---\n## Outcome\n\nnew\n\n## Notes\n\nkeep\n"},
+		"replaced to the end":   {"---\ntype: Task\n---\nwork\n\n## Outcome\n\nold\n### detail\n\nmore\n", "new", "---\ntype: Task\n---\nwork\n\n## Outcome\n\nnew\n"},
+		"stops at h1":           {"---\ntype: Task\n---\n## Outcome\n\nold\n# Next\n\ntext\n", "new", "---\ntype: Task\n---\n## Outcome\n\nnew\n\n# Next\n\ntext\n"},
+		"heading in a fence":    {"---\ntype: Task\n---\n## Outcome\n\nold\n```\n# not a heading\n```\nafter\n", "new", "---\ntype: Task\n---\n## Outcome\n\nnew\n"},
+		"a blank line is added": {"---\ntype: Task\n---\n## Outcome\nold\n## Next\n", "new", "---\ntype: Task\n---\n## Outcome\n\nnew\n\n## Next\n"},
+		"empty text is a no-op": {"---\ntype: Task\n---\nbody\n", "  ", "---\ntype: Task\n---\nbody\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := setOutcome(tc.content, tc.text)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			if strings.TrimSpace(tc.text) != "" {
+				c, err := okf.ParseConcept("tasks/x", "", []byte(got))
+				require.NoError(t, err)
+				assert.Contains(t, c.Body, "## Outcome\n\n"+tc.text)
+			}
+		})
+	}
+	_, err := setOutcome("no frontmatter", "x")
+	assert.ErrorIs(t, err, ErrInvalidConcept)
+}
