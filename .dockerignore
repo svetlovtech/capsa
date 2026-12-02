@@ -1,0 +1,17 @@
+# The build context holds only what `go build ./cmd/capsa` needs: everything
+# else in the checkout (a developer's .env, build artifacts, git data, the
+# site, docs) stays out of the image.
+*
+!go.mod
+!go.sum
+!*.go
+!cmd/
+!cmd/**
+!internal/
+!internal/**
+!okf/
+!okf/**
+!migrations/
+!migrations/**
+!LICENSE
+!README.md

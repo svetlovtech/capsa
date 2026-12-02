@@ -1,0 +1,75 @@
+# capsa with its own PostgreSQL (pgvector) — a local run in one command.
+#
+#   docker compose up -d                      # postgres + capsa on 127.0.0.1:8116
+#   docker compose exec capsa /capsa doctor   # the database is ready
+#   docker compose exec capsa /capsa token create --name admin --scopes admin
+#   docker compose logs capsa
+#   docker compose down                       # add -v to drop the data too
+#
+# From the host, the same database is reachable on 127.0.0.1:5432 (override
+# the port with CAPSA_PG_PORT), so the CLI built locally works against it:
+#   CAPSA_DATABASE_URL=postgres://capsa:capsa@127.0.0.1:5432/capsa?sslmode=disable capsa stats
+#
+# Tokens are never defaulted: mint them with `capsa token create` (above) and
+# hand them to agents as `Authorization: Bearer <token>`.
+#
+# Content encryption at rest is OFF by default — the database stores
+# plaintext. To turn it on, deliberately:
+#   1. mkdir -p data && docker compose run --rm capsa keygen | jq -r .CAPSA_CONTENT_KEY > data/content.key
+#      chmod 600 data/content.key
+#   2. The file must be readable by the container's user alone (uid 65532):
+#      either `sudo chown 65532:65532 data/content.key`, or uncomment `user:`
+#      below to run capsa as your own uid.
+#   3. Put CAPSA_CONTENT_KEY_FILE=/data/capsa/content.key in a .env file next
+#      to this compose file (or export it) and `docker compose up -d`.
+# The key must never be a default and never be committed (.gitignore has
+# data/): a lost key is a lost database. See README for `capsa encrypt`.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: capsa
+      POSTGRES_PASSWORD: capsa
+      POSTGRES_DB: capsa
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${CAPSA_PG_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U capsa -d capsa"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  capsa:
+    build: .
+    image: ghcr.io/svetlovtech/capsa:local
+    # Runs as the distroless nonroot user (65532) by default. To use a content
+    # key file owned by you, uncomment the next line (docker compose resolves
+    # the ids from your shell; on Linux: user: "1000:1000").
+    # user: "${CAPSA_UID:-1000}:${CAPSA_GID:-1000}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8116:8116"
+    environment:
+      CAPSA_DATABASE_URL: postgres://capsa:capsa@postgres:5432/capsa?sslmode=disable
+      CAPSA_HTTP_ADDR: :8116
+      CAPSA_LOG_FORMAT: json
+      # Embeddings (OpenAI-compatible /embeddings endpoint): empty = full-text
+      # search only, no embeddings needed. A hosted endpoint also needs the key.
+      CAPSA_EMBEDDINGS_BASE_URL: ${CAPSA_EMBEDDINGS_BASE_URL:-}
+      CAPSA_EMBEDDINGS_API_KEY: ${CAPSA_EMBEDDINGS_API_KEY:-}
+      # Optional: a chmod 600 file holding the content key (see the header).
+      # Empty = no encryption at rest.
+      CAPSA_CONTENT_KEY_FILE: ${CAPSA_CONTENT_KEY_FILE:-}
+    volumes:
+      # Where the content key file lives; ./data is created on first run and
+      # is gitignored. Nothing else is written here.
+      - ./data:/data/capsa
+    restart: unless-stopped
+
+volumes:
+  pgdata:

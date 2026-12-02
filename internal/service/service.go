@@ -1,0 +1,720 @@
+// Package service is the memory service's domain logic: OKF bundles in and
+// out, concepts with their chunks and edges, search with its full-text
+// fallback, agent tokens, and the audit trail behind every write.
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/rerank"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// Errors the API and MCP layers map to responses.
+var (
+	ErrNoBundle  = errors.New("capsa: bundle not found")
+	ErrForbidden = errors.New("capsa: token may not access this bundle")
+	// ErrInvalidConcept marks a file that is not an OKF concept (no `type`).
+	ErrInvalidConcept = errors.New("capsa: not a concept")
+	ErrInvalidScope   = errors.New("capsa: unknown scope")
+	ErrInvalidPath    = errors.New("capsa: invalid concept path")
+	// ErrExists marks a bundle slug that is taken.
+	ErrExists = errors.New("capsa: bundle already exists")
+	// ErrNoEmbeddings is returned by IndexPending when no provider is configured.
+	ErrNoEmbeddings = errors.New("capsa: no embedding provider configured")
+)
+
+// Config tunes a Service.
+type Config struct {
+	// MaxLimit caps how many results one search may return (0 = 50).
+	MaxLimit int
+	// DefaultLimit is what a search without a limit returns (0 = 8).
+	DefaultLimit int
+	// Reranker scores the best vector hits with a cross-encoder before the
+	// answer is cut to the limit (nil: the vector order stands).
+	Reranker rerank.Provider
+	// RerankCandidates is how many of the best hits the reranker sees (0 = 20).
+	RerankCandidates int
+	// RerankMinScore drops reranked hits below this relevance (0: keep all).
+	RerankMinScore float32
+}
+
+// defaultRerankCandidates is what the benchmark settled on: the reranker
+// sees the top 20, fewer cost several points of recall.
+const defaultRerankCandidates = 20
+
+// RerankerName is the reranker's name for the answer, "" when there is none.
+func (c Config) RerankerName() string {
+	if c.Reranker == nil {
+		return ""
+	}
+	return c.Reranker.Name()
+}
+
+// Service wires the repository, the embedding provider and the audit log.
+type Service struct {
+	repo   *store.Repo
+	embed  embed.Provider // nil: full-text search only
+	logger *slog.Logger
+	cfg    Config
+}
+
+// New creates the service. provider may be nil: the service then searches
+// through the full-text index only.
+func New(repo *store.Repo, provider embed.Provider, logger *slog.Logger, cfg Config) *Service {
+	if cfg.MaxLimit <= 0 {
+		cfg.MaxLimit = 50
+	}
+	if cfg.DefaultLimit <= 0 {
+		cfg.DefaultLimit = 8
+	}
+	if cfg.RerankCandidates <= 0 {
+		cfg.RerankCandidates = defaultRerankCandidates
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Service{repo: repo, embed: provider, logger: logger, cfg: cfg}
+}
+
+// HasEmbeddings reports whether vector search is available.
+func (s *Service) HasEmbeddings() bool { return s.embed != nil }
+
+// ---------------------------------------------------------------------------
+// Bundles
+// ---------------------------------------------------------------------------
+
+// BundleInfo is a bundle with its concept count.
+type BundleInfo struct {
+	ID          string          `json:"id"`
+	Slug        string          `json:"slug"`
+	Title       string          `json:"title"`
+	Description string          `json:"description"`
+	OKFVersion  string          `json:"okf_version"`
+	Concepts    int64           `json:"concepts"`
+	Pending     int             `json:"pending_chunks"`
+	Settings    json.RawMessage `json:"settings"`
+}
+
+// ListBundles returns every bundle.
+func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
+	rows, err := s.repo.ListBundles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list bundles: %w", err)
+	}
+	out := make([]BundleInfo, 0, len(rows))
+	for i := range rows {
+		r := &rows[i]
+		pending, err := s.repo.CountPendingChunks(ctx, r.ID)
+		if err != nil {
+			return nil, fmt.Errorf("count pending chunks of %s: %w", r.Slug, err)
+		}
+		out = append(out, BundleInfo{ID: r.ID, Slug: r.Slug, Title: r.Title, Description: r.Description, OKFVersion: r.OKFVersion,
+			Concepts: r.Concepts, Pending: pending, Settings: r.Settings})
+	}
+	return out, nil
+}
+
+// bundleSettings records how a bundle is indexed; the experiment checks it
+// to tell a re-index from a model switch.
+func (s *Service) bundleSettings() json.RawMessage {
+	provider, model, dim := "none", "", 0
+	if s.embed != nil {
+		provider, model, dim = "openai-compatible", s.embed.Name(), s.embed.Dim()
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"embedding": map[string]any{"provider": provider, "model": model, "dim": dim},
+		"chunk":     map[string]any{"min": okf.DefaultChunkOptions().Min, "max": okf.DefaultChunkOptions().Max},
+	})
+	return raw
+}
+
+// ensureBundle creates the bundle on first use and returns it.
+func (s *Service) ensureBundle(ctx context.Context, slug, title, description, version string) (*store.Bundle, error) {
+	if version == "" {
+		version = "0.3"
+	}
+	b, err := s.repo.UpsertBundle(ctx, slug, title, description, version, s.bundleSettings())
+	if err != nil {
+		return nil, fmt.Errorf("ensure bundle %s: %w", slug, err)
+	}
+	return b, nil
+}
+
+// bundle resolves a slug; an unknown slug is ErrNoBundle.
+func (s *Service) bundle(ctx context.Context, slug string) (*store.Bundle, error) {
+	if slug == "" {
+		return nil, ErrNoBundle
+	}
+	b, err := s.repo.GetBundle(ctx, slug)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get bundle %s: %w", slug, err)
+	}
+	return b, nil
+}
+
+// bundleForWrite resolves the bundle of a write and checks the token against
+// it. A bundle that does not exist yet is created — unless the token is
+// restricted to a list of bundles, which by definition holds existing ones.
+func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
+	b, err := s.bundle(ctx, slug)
+	switch {
+	case err == nil:
+		return b, allowed(tok, b)
+	case !errors.Is(err, ErrNoBundle):
+		return nil, err
+	case len(tok.BundleIDs) > 0:
+		return nil, fmt.Errorf("%w: %s is not one of the token's bundles", ErrForbidden, slug)
+	}
+	if !validSlug(slug) {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
+	}
+	return s.ensureBundle(ctx, slug, "", "", "")
+}
+
+// allowed checks a token's bundle restriction against a bundle for a write.
+func allowed(tok *store.Token, b *store.Bundle) error {
+	if !tok.AllowsBundle(b.ID) {
+		return fmt.Errorf("%w: %s", ErrForbidden, b.Slug)
+	}
+	return nil
+}
+
+// visible is allowed for a read: a bundle the token may not read answers
+// "not found", exactly like an unknown one — the difference between the two
+// would tell that it exists.
+func visible(tok *store.Token, b *store.Bundle) error {
+	if !tok.AllowsBundle(b.ID) {
+		return fmt.Errorf("%w: %s", ErrNoBundle, b.Slug)
+	}
+	return nil
+}
+
+// CreateBundle makes an empty bundle.
+func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, description string) (*store.Bundle, error) {
+	if !validSlug(slug) {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
+	}
+	if title == "" {
+		title = slug
+	}
+	if _, err := s.bundle(ctx, slug); err == nil {
+		return nil, fmt.Errorf("%w: %s", ErrExists, slug)
+	} else if !errors.Is(err, ErrNoBundle) {
+		return nil, err
+	}
+	b, err := s.ensureBundle(ctx, slug, title, description, "")
+	if err != nil {
+		return nil, err
+	}
+	_ = s.repo.Audit(ctx, "", actor, "bundle.create", b.ID, "", nil)
+	return b, nil
+}
+
+// DeleteBundle removes a bundle with everything in it.
+func (s *Service) DeleteBundle(ctx context.Context, actor, slug string) error {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.DeleteBundle(ctx, slug); err != nil {
+		return fmt.Errorf("delete bundle: %w", err)
+	}
+	if err := s.repo.Audit(ctx, "", actor, "bundle.delete", b.ID, "", nil); err != nil {
+		return fmt.Errorf("delete bundle: %w", err)
+	}
+	return nil
+}
+
+func validSlug(s string) bool {
+	if s == "" || len(s) > 100 {
+		return false
+	}
+	for _, r := range s {
+		if !slugRune(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// ---------------------------------------------------------------------------
+// Import and export
+// ---------------------------------------------------------------------------
+
+// ImportStats is what an import did.
+type ImportStats struct {
+	Concepts  int `json:"concepts"`
+	Created   int `json:"created"`
+	Updated   int `json:"updated"`
+	Unchanged int `json:"unchanged"`
+	Removed   int `json:"removed"`
+	Edges     int `json:"edges"`
+	Pending   int `json:"pending_chunks"`
+}
+
+// ImportBundle stores the OKF bundle under dir as slug. Unchanged concepts
+// (same content hash) are left alone, so a re-import is cheap. prune removes
+// the concepts of the bundle that the directory no longer holds; wrap turns
+// the directory's plain markdown files (no `type`) into concepts. Chunks are
+// stored without embeddings; IndexPending (the worker, or the CLI's import)
+// embeds them.
+func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, prune, wrap bool) (*ImportStats, error) {
+	if !validSlug(slug) {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
+	}
+	b, err := okf.ScanBundle(dir)
+	if err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
+	src, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
+	defer func() { _ = src.Close() }()
+	title := b.Title
+	if title == "" {
+		title = slug
+	}
+	bundle, err := s.ensureBundle(ctx, slug, title, b.Description, b.Version)
+	if err != nil {
+		return nil, err
+	}
+	// wrap turns the plain markdown files of the directory (no `type`) into
+	// concepts with synthesized frontmatter; their change detection is by
+	// the original file, so the timestamp in the frontmatter does not make
+	// every re-import a new version.
+	concepts := b.Concepts
+	sourceHashes := map[string]string{}
+	if wrap {
+		for _, rel := range b.NonConcepts {
+			raw, err := src.ReadFile(rel) // confined to the bundle root, like the scan
+			if err != nil {
+				return nil, fmt.Errorf("import bundle: %w", err)
+			}
+			c := okf.WrapDocument(okf.ConceptID(rel), path.Dir(rel), raw, time.Now())
+			sourceHashes[c.ID] = hash(string(raw))
+			concepts = append(concepts, c)
+		}
+	}
+	st := &ImportStats{Concepts: len(concepts)}
+	paths := make([]string, 0, len(concepts))
+	for _, c := range concepts {
+		paths = append(paths, c.ID)
+		row := s.conceptRow(bundle.ID, c)
+		if h, ok := sourceHashes[c.ID]; ok {
+			row.ContentHash = h
+		}
+		res, err := s.repo.UpsertConcept(ctx, row, actor)
+		if err != nil {
+			return nil, fmt.Errorf("import %s: %w", c.ID, err)
+		}
+		if !res.Changed {
+			st.Unchanged++
+			continue
+		}
+		if res.Version == 1 {
+			st.Created++
+		} else {
+			st.Updated++
+		}
+		if err := s.repo.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
+			return nil, fmt.Errorf("import %s: %w", c.ID, err)
+		}
+	}
+	if prune {
+		n, err := s.repo.DeleteConceptsNotIn(ctx, bundle.ID, paths)
+		if err != nil {
+			return nil, fmt.Errorf("import bundle: %w", err)
+		}
+		st.Removed = int(n)
+	}
+	edges, err := s.rebuildEdges(ctx, bundle.ID, concepts)
+	if err != nil {
+		return nil, err
+	}
+	st.Edges = edges
+	pending, err := s.repo.CountPendingChunks(ctx, bundle.ID)
+	if err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
+	st.Pending = pending
+	detail, _ := json.Marshal(st)
+	if err := s.repo.Audit(ctx, "", actor, "bundle.import", bundle.ID, dir, detail); err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
+	s.logger.Info("capsa: bundle imported", "bundle", slug, "concepts", st.Concepts, "created", st.Created,
+		"updated", st.Updated, "pending", st.Pending)
+	return st, nil
+}
+
+// ExportBundle writes the concepts of the bundle as OKF files under dir,
+// each exactly as stored, plus a generated root index.md. Reserved files
+// (index.md, log.md) are not stored, so the export regenerates index.md and
+// writes no log.md. Returns the number of concepts written.
+func (s *Service) ExportBundle(ctx context.Context, slug, dir string) (int, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := s.repo.ListConceptContents(ctx, b.ID)
+	if err != nil {
+		return 0, fmt.Errorf("export bundle: %w", err)
+	}
+	if err := writeBundle(dir, b, rows); err != nil {
+		return 0, fmt.Errorf("export bundle: %w", err)
+	}
+	return len(rows), nil
+}
+
+// conceptRow maps a parsed concept onto its stored row.
+func (s *Service) conceptRow(bundleID string, c *okf.Concept) *store.Concept {
+	fm, err := json.Marshal(c.Frontmatter)
+	if err != nil {
+		// A frontmatter that does not serialize (non-string keys) is stored
+		// as the raw text of the block instead of refusing the concept.
+		//nolint:errchkjson // the fallback below is always marshalable
+		fm, _ = json.Marshal(map[string]string{"_raw": c.Content[:min(len(c.Content), 8192)]})
+	}
+	title := c.Title
+	if title == "" {
+		title = path.Base(c.ID)
+	}
+	return &store.Concept{
+		BundleID: bundleID, Path: c.ID, Type: c.Type, Title: title, Description: c.Description, Tags: c.Tags,
+		Status: c.Status, StaleAfter: c.StaleAfter, StaleMalformed: c.StaleMalformed, SupersededBy: c.SupersededBy,
+		TrustTier: c.TrustTier(), Frontmatter: fm, Body: c.Body, Content: c.Content, ContentHash: hash(c.Content),
+	}
+}
+
+// chunkInputs splits a body into the chunks the service stores.
+func chunkInputs(body string) []store.ChunkInput {
+	chunks := okf.ChunkBody(body, okf.DefaultChunkOptions())
+	out := make([]store.ChunkInput, 0, len(chunks))
+	for _, c := range chunks {
+		out = append(out, store.ChunkInput{Ord: c.Ord, Heading: c.Heading, Text: c.Text})
+	}
+	return out
+}
+
+// rebuildEdges stores the bundle graph computed from the given concepts.
+func (s *Service) rebuildEdges(ctx context.Context, bundleID string, concepts []*okf.Concept) (int, error) {
+	var scan *okf.Bundle
+	if concepts == nil {
+		rows, err := s.repo.ListConceptContents(ctx, bundleID)
+		if err != nil {
+			return 0, fmt.Errorf("rebuild edges: %w", err)
+		}
+		scan = &okf.Bundle{}
+		for _, r := range rows {
+			c, err := okf.ParseConcept(r.Path, path.Dir(r.Path), []byte(r.Content))
+			if err != nil {
+				continue // a stored non-concept (should not happen) has no links
+			}
+			scan.Concepts = append(scan.Concepts, c)
+		}
+	} else {
+		scan = &okf.Bundle{Concepts: concepts}
+	}
+	edges := scan.Edges()
+	inputs := make([]store.EdgeInput, 0, len(edges))
+	for _, e := range edges {
+		inputs = append(inputs, store.EdgeInput{Src: e.From, Dst: e.To, Kind: e.Kind})
+	}
+	if err := s.repo.ReplaceEdges(ctx, bundleID, inputs); err != nil {
+		return 0, fmt.Errorf("rebuild edges: %w", err)
+	}
+	return len(inputs), nil
+}
+
+func slugRune(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_'
+}
+
+func hash(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+// ---------------------------------------------------------------------------
+// Concepts
+// ---------------------------------------------------------------------------
+
+// ConceptView is a concept as the API and MCP return it.
+type ConceptView struct {
+	Bundle       string           `json:"bundle"`
+	Path         string           `json:"path"`
+	Type         string           `json:"type"`
+	Title        string           `json:"title"`
+	Description  string           `json:"description"`
+	Tags         []string         `json:"tags,omitempty"`
+	Status       string           `json:"status"`
+	TrustTier    string           `json:"trust_tier"`
+	Stale        bool             `json:"stale"`
+	StaleAfter   *time.Time       `json:"stale_after,omitempty"`
+	SupersededBy string           `json:"superseded_by,omitempty"`
+	Version      int              `json:"version"`
+	Content      string           `json:"content"`
+	Neighbors    []store.Neighbor `json:"neighbors,omitempty"`
+}
+
+func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (*ConceptView, error) {
+	nb, err := s.repo.ListNeighbors(ctx, c.ID)
+	if err != nil {
+		return nil, fmt.Errorf("neighbors of %s: %w", c.Path, err)
+	}
+	stale := c.StaleMalformed || (c.StaleAfter != nil && !time.Now().Before(*c.StaleAfter))
+	return &ConceptView{Bundle: b.Slug, Path: c.Path, Type: c.Type, Title: c.Title, Description: c.Description,
+		Tags: c.Tags, Status: c.Status, TrustTier: c.TrustTier, Stale: stale, StaleAfter: c.StaleAfter,
+		SupersededBy: c.SupersededBy, Version: c.Version, Content: c.Content, Neighbors: nb}, nil
+}
+
+// GetConcept returns a concept.
+func (s *Service) GetConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*ConceptView, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	c, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
+	if err != nil {
+		return nil, fmt.Errorf("get concept: %w", err)
+	}
+	return s.view(ctx, b, c)
+}
+
+// ListConcepts lists the concepts of a bundle under a prefix.
+func (s *Service) ListConcepts(ctx context.Context, tok *store.Token, slug, prefix string, includeNotCurrent bool) ([]store.ConceptSummary, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	concepts, err := s.repo.ListConcepts(ctx, b.ID, NormalizePath(prefix), includeNotCurrent)
+	return concepts, wrap("list concepts", err)
+}
+
+// NormalizePath strips the ".md" suffix and slashes around a concept path.
+func NormalizePath(p string) string {
+	return strings.Trim(strings.TrimSuffix(strings.TrimSpace(p), ".md"), "/")
+}
+
+// ValidatePath reports whether p can be a concept id: a relative path inside
+// the bundle, with no reserved filename and no dot-path.
+func ValidatePath(p string) error {
+	p = strings.TrimSpace(p)
+	if strings.HasPrefix(p, "/") {
+		return fmt.Errorf("%w: absolute", ErrInvalidPath)
+	}
+	p = NormalizePath(p)
+	if p == "" {
+		return fmt.Errorf("%w: empty", ErrInvalidPath)
+	}
+	switch {
+	case strings.HasPrefix(p, "../") || p == ".." || slices.Contains(strings.Split(p, "/"), ".."):
+		return fmt.Errorf("%w: escapes the bundle", ErrInvalidPath)
+	case len(p) > 500:
+		return fmt.Errorf("%w: too long", ErrInvalidPath)
+	}
+	if !okf.IsConceptFile(p + ".md") {
+		return fmt.Errorf("%w: reserved or hidden", ErrInvalidPath)
+	}
+	return nil
+}
+
+// PutConcept stores a concept from its whole file content: a new concept, or
+// a new version of an existing one. Unchanged content is a no-op. The
+// concept is chunked and embedded at once when the provider answers; when it
+// does not, the chunks wait for the worker.
+func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string) (*ConceptView, bool, error) {
+	if err := ValidatePath(conceptPath); err != nil {
+		return nil, false, err
+	}
+	b, err := s.bundleForWrite(ctx, tok, slug)
+	if err != nil {
+		return nil, false, err
+	}
+	p := NormalizePath(conceptPath)
+	c, err := okf.ParseConcept(p, path.Dir(p), []byte(content))
+	if errors.Is(err, okf.ErrNotConcept) {
+		return nil, false, fmt.Errorf("%w: frontmatter needs a non-empty `type`", ErrInvalidConcept)
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("parse concept: %w", err)
+	}
+	row := s.conceptRow(b.ID, c)
+	_, err = s.repo.GetConcept(ctx, b.ID, p)
+	created := errors.Is(err, store.ErrNotFound)
+	if err != nil && !created {
+		return nil, false, fmt.Errorf("put concept: %w", err)
+	}
+	res, err := s.repo.UpsertConcept(ctx, row, tok.Name)
+	if err != nil {
+		return nil, false, fmt.Errorf("put concept: %w", err)
+	}
+	if res.Changed {
+		if err := s.repo.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
+			return nil, false, fmt.Errorf("put concept: %w", err)
+		}
+		if err := s.indexConcept(ctx, res.ID); err != nil {
+			s.logger.Warn("capsa: concept stored, embedding deferred", "path", p, "error", err)
+		}
+		if _, err := s.rebuildEdges(ctx, b.ID, nil); err != nil {
+			return nil, false, err
+		}
+	}
+	detail, _ := json.Marshal(map[string]any{"created": created, "version": res.Version, "hash": row.ContentHash})
+	_ = s.repo.Audit(ctx, tok.ID, tok.Name, "concept.put", b.ID, p, detail)
+	row.ID, row.Version = res.ID, res.Version
+	v, err := s.view(ctx, b, row)
+	return v, created, err
+}
+
+// DeprecateConcept marks a concept deprecated in its own frontmatter, with
+// an optional replacement, and stores that as a new version.
+func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string) (*ConceptView, error) {
+	p := NormalizePath(conceptPath)
+	if supersededBy != "" {
+		supersededBy = "/" + strings.Trim(supersededBy, "/")
+		if !strings.HasSuffix(supersededBy, ".md") {
+			supersededBy += ".md"
+		}
+	}
+	c, err := s.GetConcept(ctx, tok, slug, p)
+	if err != nil {
+		return nil, err
+	}
+	content, err := setFrontmatterKeys(c.Content, map[string]string{"status": "deprecated", "superseded_by": supersededBy})
+	if err != nil {
+		return nil, fmt.Errorf("deprecate %s: %w", p, err)
+	}
+	v, _, err := s.PutConcept(ctx, tok, slug, p, content)
+	if err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// setFrontmatterKeys returns the content with the top-level frontmatter keys
+// set, rewriting only the lines that change so a diff stays small (§4:
+// a producer should not re-serialize what it did not change). An empty value
+// removes the key.
+func setFrontmatterKeys(content string, kv map[string]string) (string, error) {
+	text := strings.TrimPrefix(content, "\ufeff")
+	if !strings.HasPrefix(text, "---\n") {
+		return "", ErrInvalidConcept
+	}
+	rest := text[len("---\n"):]
+	end, bodyAt := closingLine(rest)
+	if end < 0 {
+		return "", ErrInvalidConcept
+	}
+	fm := strings.Split(strings.TrimSuffix(rest[:end], "\n"), "\n")
+	body := rest[bodyAt:]
+	// Edit existing top-level lines in place; collect the new keys.
+	var missing []string
+	for key, val := range kv {
+		found := false
+		for i, line := range fm {
+			if strings.HasPrefix(line, key+":") {
+				found = true
+				if val == "" {
+					fm[i] = "\x00"
+				} else {
+					fm[i] = key + ": " + val
+				}
+			}
+		}
+		if !found && val != "" {
+			missing = append(missing, key+": "+val)
+		}
+	}
+	out := make([]string, 0, len(fm)+len(missing))
+	for _, line := range fm {
+		if line != "\x00" {
+			out = append(out, line)
+		}
+	}
+	// New keys go right after `type:`, else at the end of the block.
+	at := len(out)
+	for i, line := range out {
+		if strings.HasPrefix(line, "type:") {
+			at = i + 1
+			break
+		}
+	}
+	out = slices.Insert(out, at, missing...)
+	return "---\n" + strings.Join(out, "\n") + "\n---\n" + strings.TrimPrefix(body, "\n"), nil
+}
+
+// closingLine finds the `---` line that closes the frontmatter: the byte
+// offset of the line and of what follows it.
+func closingLine(s string) (lineAt, bodyAt int) {
+	off := 0
+	for {
+		nl := strings.IndexByte(s[off:], '\n')
+		line := s[off:]
+		if nl >= 0 {
+			line = s[off : off+nl]
+		}
+		if strings.TrimSuffix(line, "\r") == "---" {
+			if nl < 0 {
+				return off, len(s)
+			}
+			return off, off + nl + 1
+		}
+		if nl < 0 {
+			return -1, -1
+		}
+		off += nl + 1
+	}
+}
+
+// indexConcept embeds the pending chunks of one concept.
+func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
+	if s.embed == nil {
+		return ErrNoEmbeddings
+	}
+	pending, err := s.repo.ListPendingChunks(ctx, 1<<30)
+	if err != nil {
+		return fmt.Errorf("index concept: %w", err)
+	}
+	var ords []int
+	var texts []string
+	for _, p := range pending {
+		if p.ConceptID == conceptID {
+			ords, texts = append(ords, p.Ord), append(texts, okf.Chunk{Heading: p.Heading, Text: p.Text}.Input())
+		}
+	}
+	if len(ords) == 0 {
+		return nil
+	}
+	vecs, err := s.embed.Embed(ctx, texts, embed.Document)
+	if err != nil {
+		return fmt.Errorf("index concept: %w", err)
+	}
+	if err := s.repo.SetChunkEmbeddings(ctx, conceptID, ords, vecs); err != nil {
+		return fmt.Errorf("index concept: %w", err)
+	}
+	return nil
+}

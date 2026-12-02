@@ -1,0 +1,177 @@
+package rerank
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// server answers one rerank request and records what it got.
+type recorded struct {
+	auth   string
+	apiKey string
+	body   map[string]any
+	status int
+	reply  string
+}
+
+func (r *recorded) handler(t *testing.T) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		t.Helper()
+		assert.Equal(t, "/v1/rerank", req.URL.Path, "the rerank route under the base")
+		assert.Equal(t, "application/json", req.Header.Get("Content-Type"))
+		r.auth = req.Header.Get("Authorization")
+		r.apiKey = req.Header.Get("x-api-key")
+		raw, _ := io.ReadAll(req.Body)
+		require.NoError(t, json.Unmarshal(raw, &r.body))
+		status := r.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(r.reply))
+	})
+}
+
+func TestNewAndAPIForHost(t *testing.T) {
+	none, err := New(nil)
+	require.NoError(t, err)
+	assert.Nil(t, none, "no endpoint: no reranker")
+
+	for bad, msg := range map[string]string{
+		"tei:8080": "http(s) URL",
+	} {
+		_, err := New(&Config{BaseURL: bad})
+		require.Error(t, err, bad)
+		assert.Contains(t, err.Error(), msg)
+	}
+	_, err = New(&Config{BaseURL: "https://x.example/v1", API: "weird"})
+	require.Error(t, err)
+	_, err = New(&Config{BaseURL: "https://api.voyageai.com/v1", Model: ""})
+	require.Error(t, err, "voyage names its model")
+
+	cases := map[string]API{
+		"https://openrouter.ai/api/v1": APIGeneric,
+		"https://api.jina.ai/v1":       APIGeneric,
+		"http://127.0.0.1:8080/v1":     APIGeneric,
+		"https://api.voyageai.com/v1":  APIVoyage,
+		"https://api.cohere.com/v2":    APICohere,
+	}
+	for base, want := range cases {
+		assert.Equal(t, want, APIForHost(base), base)
+		p, err := New(&Config{BaseURL: base, Model: "m"})
+		require.NoError(t, err, base)
+		assert.Equal(t, "rerank:m", p.Name())
+	}
+}
+
+func TestRequestShapesAndResponseParses(t *testing.T) {
+	cases := []struct {
+		name   string
+		cfg    Config
+		reply  string
+		want   []Score
+		auth   string
+		apiKey string
+		check  func(t *testing.T, body map[string]any)
+	}{
+		{
+			name: "generic (OpenRouter/Jina/vLLM/TEI)", cfg: Config{BaseURL: "https://x.example/v1", Model: "qwen/qwen3-reranker", APIKey: "k"},
+			reply: `{"data":[{"index":2,"relevance_score":0.91},{"index":0,"relevance_score":0.12}]}`,
+			want:  []Score{{2, 0.91}, {0, 0.12}}, auth: "Bearer k",
+			check: func(t *testing.T, b map[string]any) {
+				assert.Equal(t, "qwen/qwen3-reranker", b["model"])
+				assert.Equal(t, float64(2), b["top_n"])
+				assert.Equal(t, []any{"a", "b"}, b["documents"])
+			},
+		},
+		{
+			name: "voyage", cfg: Config{BaseURL: "https://api.voyageai.com/v1", Model: "rerank-3-lite", APIKey: "vk"},
+			reply: `{"data":[{"index":1,"relevance_score":0.7}]}`,
+			want:  []Score{{1, 0.7}}, apiKey: "vk",
+			check: func(t *testing.T, b map[string]any) {
+				assert.Equal(t, true, b["truncation"])
+				assert.Equal(t, float64(2), b["top_k"])
+			},
+		},
+		{
+			name: "cohere", cfg: Config{BaseURL: "https://api.cohere.com/v2", Model: "rerank-v4", APIKey: "ck"},
+			reply: `{"results":[{"index":1,"relevance_score":0.5}]}`,
+			want:  []Score{{1, 0.5}}, auth: "Bearer ck",
+			check: func(t *testing.T, b map[string]any) {
+				docs, _ := b["documents"].([]any)
+				require.Len(t, docs, 2)
+				assert.Equal(t, map[string]any{"text": "a"}, docs[0])
+			},
+		},
+		{
+			name: "TEI bare array", cfg: Config{BaseURL: "http://127.0.0.1:8080"},
+			reply: `[{"index":0,"score":0.3}]`,
+			want:  []Score{{0, 0.3}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &recorded{reply: tc.reply}
+			srv := httptest.NewServer(rec.handler(t))
+			t.Cleanup(srv.Close)
+			cfg := tc.cfg
+			cfg.BaseURL = srv.URL + "/v1"
+			if tc.cfg.API != "" {
+				cfg.API = tc.cfg.API
+			} else {
+				cfg.API = APIForHost(tc.cfg.BaseURL) // the test server's host would read as generic
+			}
+			p, err := New(&cfg)
+			require.NoError(t, err)
+			scores, err := p.Rerank(context.Background(), "query", []string{"a", "b"})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, scores)
+			assert.Equal(t, tc.auth, rec.auth)
+			assert.Equal(t, tc.apiKey, rec.apiKey)
+			assert.Equal(t, "query", rec.body["query"])
+			if tc.check != nil {
+				tc.check(t, rec.body)
+			}
+		})
+	}
+}
+
+func TestErrorsAndEmpties(t *testing.T) {
+	rec := &recorded{status: http.StatusBadGateway, reply: `upstream error`}
+	srv := httptest.NewServer(rec.handler(t))
+	t.Cleanup(srv.Close)
+	p, err := New(&Config{BaseURL: srv.URL + "/v1", Model: "m"})
+	require.NoError(t, err)
+
+	_, err = p.Rerank(context.Background(), "q", []string{"a"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "status 502")
+	assert.Contains(t, err.Error(), "upstream error")
+
+	rec.status, rec.reply = 0, `{not json`
+	_, err = p.Rerank(context.Background(), "q", []string{"a"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "malformed")
+
+	rec.reply = `{"data":[]}`
+	_, err = p.Rerank(context.Background(), "q", []string{"a"})
+	require.Error(t, err, "no scores is an error, not an empty ranking")
+
+	scores, err := p.Rerank(context.Background(), "q", nil)
+	require.NoError(t, err)
+	assert.Empty(t, scores, "nothing to rerank")
+
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	rec.status, rec.reply = 0, `{"data":[{"index":0,"relevance_score":1}]}`
+	_, err = p.Rerank(cancelled, "q", []string{"a"})
+	require.True(t, errors.Is(err, context.Canceled), "the context bounds the call: %v", err)
+}

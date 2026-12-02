@@ -1,0 +1,89 @@
+# Security policy
+
+## Supported versions
+
+| Version | Supported |
+| ------- | --------- |
+| latest minor (0.1.x) | yes |
+| older | no |
+
+Security fixes land on `main` and in the next patch release. There are no backport branches.
+
+## Reporting a vulnerability
+
+Use GitHub Private Vulnerability Reporting: **Security tab → Report a vulnerability**. Do not open a public issue.
+
+You will get an acknowledgement within a few days. If a fix is warranted, it ships in a patch release and the reporter is credited in the release notes unless they prefer otherwise. Please give the maintainers reasonable time to fix the issue before disclosing it.
+
+## What capsa protects, and what it does not
+
+capsa seals **content at rest**. The threat it is built for is a database or host compromise: a dump of the database, a stolen disk, a backup that leaks, a cloud account with read access to the tables. Against that, an attacker sees the structure of the knowledge base — paths, types, tags, statuses, who wrote what and when — but not the text of a concept, a chunk, an episode or a search query.
+
+What is **not** protected:
+
+- **The capsa process.** It holds the key and works with plaintext in memory. Anyone who can run code as the capsa user, attach a debugger, or read the process environment (`/proc/<pid>/environ` when the key comes from `CAPSA_CONTENT_KEY`) has the key. This is why `CAPSA_CONTENT_KEY_FILE` is preferred: a path is not spread into child processes, and a file carries permissions an environment cannot.
+- **The embeddings provider — and the reranker, when one is configured.** A vector cannot be computed over ciphertext. Every chunk text and every query text is sent, in plaintext, to `CAPSA_EMBEDDINGS_BASE_URL` — OpenRouter, OpenAI or whichever endpoint is configured; with `CAPSA_RERANK_BASE_URL` set, the query and the top candidate texts also go to the rerank provider. A local endpoint (Ollama, TEI, vLLM) keeps that text on your host; a hosted one does not. The database never sees it in plaintext; the providers do.
+- **Anyone with a valid token.** A token with the `read` scope reads plaintext through MCP; a token with `admin` reads plaintext through the admin API. Tokens are the access control; sealing is not.
+- **Metadata.** See the list below: paths, types, tags, statuses, bundle titles and descriptions, token names, audit entries, query-log aggregates and the vectors themselves are stored in the clear. A concept path such as `incidents/2026-04-churn` says a lot on its own.
+- **Transport.** capsa speaks plain HTTP and listens on loopback by default. It has no TLS. Expose it only behind a TLS reverse proxy, or keep it on loopback; a bearer token in a header is in the clear without TLS.
+- **The vectors.** Embeddings are stored plaintext (`halfvec(1024)`). They are a function of the chunk text: they cannot be read back into text, but they allow similarity tests against known content.
+- **`content_hash`.** A SHA-256 of the whole file, stored plaintext so unchanged content is a no-op on re-import. It cannot be reversed, but it confirms a guess: if you have a candidate text, you can tell whether it is what a row holds.
+
+## The exact list of sealed and plaintext columns
+
+Sealed (AES-256-GCM, `enc1:<key-id>:<base64>` in the column):
+
+| Table | Column | Bound to (AAD) |
+| ----- | ------ | -------------- |
+| `memory_concepts` | `title`, `description`, `body`, `content` | bundle id, path, column name |
+| `memory_concepts` | `frontmatter` (jsonb; the sealed form is a JSON string) | bundle id, path, column name |
+| `memory_concept_versions` | `content` | concept id, version, column name |
+| `memory_chunks` | `heading`, `text` | concept id, ord, column name |
+| `memory_episodes` | `content` | bundle id only |
+| `memory_query_log` | `query` | table only |
+
+Plaintext, by design (the filters, listings and joins need them):
+
+| Table | Columns | Why |
+| ----- | ------- | --- |
+| `memory_bundles` | `slug`, `title`, `description`, `okf_version`, `settings`, `created_at`, `updated_at` | a bundle is addressed by its slug; its title is the listing |
+| `memory_concepts` | `id`, `bundle_id`, `path`, `type`, `tags`, `status`, `stale_after`, `stale_malformed`, `superseded_by`, `trust_tier`, `content_hash`, `version`, `created_by`, timestamps | search filters, listings, version detection |
+| `memory_concept_versions` | `version`, `content_hash`, `actor`, `created_at` | history |
+| `memory_chunks` | `id`, `concept_id`, `ord`, `embedding` (vector), `tsv` (NULL when sealed) | ranking and joins |
+| `memory_edges` | `bundle_id`, `src_id`, `dst_id`, `kind` | navigation |
+| `memory_episodes` | `actor`, `happened_at`, `consolidated_at` | listing |
+| `memory_tokens` | `name`, `token_hash` (hex SHA-256 of the plaintext), `prefix` (the first 12 characters of the plaintext), `scopes`, `bundle_ids`, timestamps | authentication and display |
+| `memory_audit_log` | `token_id`, `actor`, `action`, `bundle_id`, `path`, `detail`, `created_at` | the audit trail |
+| `memory_query_log` | `token_id`, `tool`, `bundle_id`, `mode`, `latency_ms`, `results`, `top_score`, `created_at` | "do the agents use it?" |
+
+Known limits of the binding: episodes and query-log rows are bound to their bundle and to their table, not to their row — the database assigns their ids at insert — so a sealed episode can be moved to another row of the same bundle without failing the open. Concepts, versions and chunks are bound to their row and column: a ciphertext copied elsewhere does not open.
+
+The `tsv` column deserves a note: with no key it is a full-text index of every chunk (it stores the words as lexemes, which is content); with a key the store writes NULL, which is why full-text search is off when content is sealed.
+
+## Tokens
+
+- A token is `mem_` followed by 32 base64url characters of `crypto/rand`. It is shown once, at creation (`capsa token create` or `POST /api/admin/tokens`), and never again: the database stores its hex SHA-256 (`token_hash`) and the first 12 characters (`prefix`, to recognise a token in a listing). `TokenHash` is never serialized by any API.
+- Scopes: `read` (`memory_search`, `memory_get`, `memory_list`), `write` (`memory_put`, `memory_remember`, `memory_deprecate`), `admin` (every `/api/admin` route). A token with no scope given gets `read`. Scope names are validated; an unknown scope is refused.
+- Bundle restriction: `--bundles a,b` (CLI) or `"bundles": ["a","b"]` (API) limits the token to those bundles; the restriction is resolved to bundle ids at creation. An unrestricted token (empty list) may touch every bundle. The restriction holds in every search mode and on every MCP read and write. On the admin API it applies to the concepts and episodes of a bundle (403 for the others) but **not** to the bundle listing, the stats or the two logs: a restricted admin token still sees every bundle's slug, title and description, and the audit and query logs. Give `admin` only where that is acceptable. A restricted token cannot create a bundle through MCP (`memory_put`, `memory_remember`): its list, by definition, holds existing ones. An `admin` token that carries a restriction sees only its bundles, their concepts and episodes; statistics, the query and audit logs, token management and bundle creation answer 403 to it — those need an unrestricted admin token.
+- Revocation: `capsa token revoke --name X` or `DELETE /api/admin/tokens/{id}` sets `revoked_at`; a revoked token answers 403 from then on. Revoking twice is not an error. There is no expiry — revoke tokens you no longer need.
+- The MCP endpoint (`/mcp`) accepts any valid token at the gate; each tool then checks its own scope and answers `Error: this token (name) has no "write" scope` in the tool result. The admin API checks `admin` at the gate (403 otherwise). A missing `Authorization` header is 401; an unknown or revoked token is 403; a token store that fails is 503, not "invalid token".
+- **There is no default token and no bootstrap token.** A fresh database has none, and the only way to mint the first one is the CLI against the database (`capsa token create --name admin --scopes admin`), which is why the database credentials are the real root of the system: protect them accordingly.
+- Token names are unique, 1–100 characters, and shown in logs and in the audit log. Name tokens after their owner (`agent`, `bob-laptop`).
+
+## Operational guidance
+
+- **Key first, then store.** Generate with `capsa keygen`, keep it in a password manager, point `CAPSA_CONTENT_KEY_FILE` at a `chmod 600` file, and only then import what must be sealed. Rows written before the key existed stay plaintext until `capsa encrypt` rewrites them; the server logs how many are left at every start.
+- **A lost key is a lost database.** There is no escrow and no recovery. Back up the key with the same care as the database — separately from it.
+- **Backups:** `pg_dump` of a sealed database is still sealed; a dump of a plaintext one is not. `capsa decrypt --yes` puts plaintext back into every row — use it only as a rollback or as the step before a key change, and re-encrypt (or destroy the dump) afterwards. `capsa export --slug X --dir D` writes a bundle as plaintext markdown (files `0600`, directories `0750`): treat the directory as you treat the content key file.
+- **Key rotation:** `capsa decrypt --yes` with the old key, then `capsa encrypt` with the new one. Both are mass rewrites; run them when agents are idle (the rewrite locks every row with `FOR UPDATE` and gives up after 30 s if a connection holds them).
+- **Loopback by default.** `CAPSA_HTTP_ADDR` is `127.0.0.1:8116`. Bind another address only behind TLS.
+- **The server refuses a wrong key at startup** (`proveKey` opens one sealed value of every table) and refuses sealed content with no key. It does not refuse a key with plaintext content: it warns with the count.
+- **Limits:** JSON bodies are capped at 4 MiB, an episode at 64 KiB, a concept path at 500 characters, a bundle slug at 100 (`[a-z0-9_-]`). There is no rate limiting: put it in the reverse proxy if the endpoint is reachable by others.
+
+## What capsa logs
+
+Log lines carry identifiers — bundle slugs, concept paths, token names, the key id (8 hex characters of the key's fingerprint, safe to show) — and counts. They never carry content, query text, token plaintexts or the key. The query log stores the text of every search (sealed like the rest); the audit log stores who did what to which path, with the content hash and version as detail.
+
+## Scope of this policy
+
+Encryption (AES-256-GCM), token generation (`crypto/rand`), path handling (`os.Root` on import and export; symlinks skipped), and the bearer gate are in scope. The embedding provider's handling of your text is not — read its terms, or use a local endpoint.

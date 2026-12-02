@@ -1,0 +1,227 @@
+# CI: lint, tests with a coverage gate, govulncheck, a cross-platform build
+# matrix, the GoReleaser config and an end-to-end smoke test. Runs on every
+# push to main and every pull request; a newer push cancels the older run.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Nothing is granted by default: every job declares what it needs.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: off
+
+jobs:
+  # -------------------------------------------------------------------------
+  # Lint: go mod tidy leaves no diff, go vet, golangci-lint (pinned).
+  # -------------------------------------------------------------------------
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # .golangci.yml lints new code against origin/main: a full clone.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go mod tidy leaves no diff
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          # The same version as the local gate (`golangci-lint version`).
+          version: v2.15.0
+          args: --timeout 10m
+
+  # -------------------------------------------------------------------------
+  # Test: the suite against a pgvector PostgreSQL, with -race, shuffled, and a
+  # coverage gate on the total.
+  # -------------------------------------------------------------------------
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Test
+        run: go test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
+
+      - name: Coverage gate (>= 70%)
+        run: |
+          total="$(go tool cover -func=coverage.out | awk '/^total:/ { sub(/%/, "", $3); print $3 }')"
+          echo "total coverage: ${total}%"
+          awk -v t="$total" 'BEGIN {
+            if (t < 70) { printf "::error::total coverage %s%% is below the 70%% gate\n", t; exit 1 }
+          }'
+
+      - name: Upload coverage profile
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage.out
+          retention-days: 7
+
+  # -------------------------------------------------------------------------
+  # Vulnerabilities in the code paths the module actually calls.
+  # -------------------------------------------------------------------------
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  # -------------------------------------------------------------------------
+  # The GoReleaser config, so a broken one fails on the PR and not on the tag.
+  # -------------------------------------------------------------------------
+  release-config:
+    name: GoReleaser config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          install-only: true
+          version: latest
+
+      - name: goreleaser check
+        run: goreleaser check
+
+  # -------------------------------------------------------------------------
+  # Cross-platform compile gate: every platform the release ships.
+  # -------------------------------------------------------------------------
+  build:
+    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, darwin, windows]
+        goarch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: go build ./...
+
+  # -------------------------------------------------------------------------
+  # Smoke: build the binary and run the end-to-end test against pgvector
+  # (doctor, serve, tokens, import, MCP search, export, encrypt/decrypt).
+  # -------------------------------------------------------------------------
+  smoke:
+    name: Smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # The script uses this instance (a scratch database on it) instead of
+      # starting a container of its own.
+      SMOKE_DB_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build
+        run: |
+          go build -o /tmp/capsa ./cmd/capsa
+          /tmp/capsa version
+
+      - name: Smoke test
+        env:
+          CAPSA_BIN: /tmp/capsa
+        run: scripts/smoke.sh

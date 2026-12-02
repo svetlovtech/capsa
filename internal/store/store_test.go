@@ -1,0 +1,705 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/migrations"
+)
+
+// testRepo gives every test a scratch database with the pgvector extension
+// and the module's migrations applied, the way the app applies them at
+// startup (internal/testdb).
+func testRepo(t *testing.T) *Repo {
+	return New(testdb.New(t))
+}
+
+func TestMigrationsRoundTrip(t *testing.T) {
+	r := testRepo(t)
+	tables := []string{}
+	err := r.db.QueryRow(t.Context(), `SELECT array_agg(tablename::text ORDER BY tablename) FROM pg_tables
+		WHERE schemaname = 'public' AND tablename LIKE 'memory\_%'`).Scan(&tables)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"memory_audit_log", "memory_bundles", "memory_chunks", "memory_concept_versions",
+		"memory_concepts", "memory_edges", "memory_episodes", "memory_query_log", "memory_tokens"}, tables)
+	var dim string
+	err = r.db.QueryRow(t.Context(), `SELECT format_type(atttypid, atttypmod) FROM pg_attribute
+		WHERE attrelid = 'memory_chunks'::regclass AND attname = 'embedding'`).Scan(&dim)
+	require.NoError(t, err)
+	assert.Equal(t, "halfvec(1024)", dim)
+
+	down, err := migrations.FS.ReadFile("000001_init.down.sql")
+	require.NoError(t, err)
+	_, err = r.db.Exec(context.Background(), string(down))
+	require.NoError(t, err)
+	var n int
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'memory_%'`).Scan(&n))
+	assert.Equal(t, 0, n, "the down script removes every table of the module")
+}
+
+func seedBundle(t *testing.T, r *Repo, slug string) *Bundle {
+	t.Helper()
+	b, err := r.UpsertBundle(t.Context(), slug, "Title "+slug, "", "0.3", nil)
+	require.NoError(t, err)
+	return b
+}
+
+func concept(bundleID, path, content string) *Concept {
+	return &Concept{BundleID: bundleID, Path: path, Type: "Playbook", Title: path, Tags: []string{"ops"},
+		Status: "stable", TrustTier: "unverified", Frontmatter: []byte(`{"type":"Playbook"}`), Body: content, Content: "---\ntype: Playbook\n---\n" + content, ContentHash: hashOf(content)}
+}
+
+func hashOf(s string) string {
+	h := pgx.Identifier{s}.Sanitize()
+	return h[:min(len(h), 64)]
+}
+
+func seedConcept(t *testing.T, r *Repo, bundleID, path, body string, chunks []ChunkInput) Concept {
+	t.Helper()
+	c := concept(bundleID, path, body)
+	res, err := r.UpsertConcept(t.Context(), c, "test")
+	require.NoError(t, err)
+	require.True(t, res.Changed)
+	c.ID, c.Version = res.ID, res.Version
+	require.NoError(t, r.ReplaceChunks(t.Context(), res.ID, chunks))
+	return *c
+}
+
+// unit returns a unit vector along axis i.
+func unit(i int) []float32 {
+	v := make([]float32, VectorDim)
+	v[i] = 1
+	return v
+}
+
+func TestBundles(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	other := seedBundle(t, r, "ops")
+	assert.NotEqual(t, b.ID, other.ID)
+
+	got, err := r.GetBundle(ctx, "kb")
+	require.NoError(t, err)
+	assert.Equal(t, b.ID, got.ID)
+	_, err = r.GetBundle(ctx, "nope")
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	again, err := r.UpsertBundle(ctx, "kb", "Renamed", "desc", "0.3", []byte(`{"embed":"m"}`))
+	require.NoError(t, err)
+	assert.Equal(t, b.ID, again.ID, "upsert keeps the id")
+	assert.Equal(t, "Renamed", again.Title)
+	assert.JSONEq(t, `{"embed":"m"}`, string(again.Settings))
+
+	seedConcept(t, r, b.ID, "a", "body a", nil)
+	list, err := r.ListBundles(ctx)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	assert.Equal(t, "kb", list[0].Slug)
+	assert.Equal(t, int64(1), list[0].Concepts)
+	assert.Equal(t, int64(0), list[1].Concepts, "ops has no concepts yet")
+
+	require.NoError(t, r.DeleteBundle(ctx, "kb"))
+	_, err = r.GetConcept(ctx, b.ID, "a")
+	assert.ErrorIs(t, err, ErrNotFound, "concepts go with their bundle")
+	assert.ErrorIs(t, r.DeleteBundle(ctx, "kb"), ErrNotFound)
+}
+
+func TestConceptVersions(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+
+	c := concept(b.ID, "services/chat", "v1 body")
+	res, err := r.UpsertConcept(ctx, c, "import")
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: true, Version: 1}, res)
+
+	same, err := r.UpsertConcept(ctx, c, "agent")
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: false, Version: 1}, same, "unchanged content is a no-op")
+
+	c.Body, c.Content, c.ContentHash, c.Status = "v2 body", "---\ntype: Playbook\n---\nv2 body", hashOf("v2"), "deprecated"
+	c.SupersededBy = "/services/joy.md"
+	same, err = r.UpsertConcept(ctx, c, "agent")
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: true, Version: 2}, same)
+
+	got, err := r.GetConcept(ctx, b.ID, "services/chat")
+	require.NoError(t, err)
+	assert.Equal(t, 2, got.Version)
+	assert.Equal(t, "deprecated", got.Status)
+	assert.Equal(t, "/services/joy.md", got.SupersededBy)
+	assert.Equal(t, "import", got.CreatedBy, "the creator stays; the version records the editor")
+	assert.Equal(t, []string{"ops"}, got.Tags)
+	assert.Contains(t, got.Body, "v2 body")
+
+	versions, err := r.ListVersions(ctx, res.ID)
+	require.NoError(t, err)
+	require.Len(t, versions, 2)
+	assert.Equal(t, 2, versions[0].Version)
+	assert.Equal(t, "agent", versions[0].Actor)
+	assert.Equal(t, 1, versions[1].Version)
+	assert.Equal(t, "import", versions[1].Actor)
+
+	seedConcept(t, r, b.ID, "services/joy", "joy", nil)
+	seedConcept(t, r, b.ID, "hosts/dev-lab", "lab", nil)
+	list, err := r.ListConcepts(ctx, b.ID, "services/", false)
+	require.NoError(t, err)
+	assert.Len(t, list, 1, "deprecated concepts are not current knowledge")
+	assert.Equal(t, "services/joy", list[0].Path)
+	list, err = r.ListConcepts(ctx, b.ID, "services/", true)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	assert.Equal(t, "services/chat", list[0].Path, "path order")
+	assert.Equal(t, "deprecated", list[0].Status)
+	list, err = r.ListConcepts(ctx, b.ID, "", false)
+	require.NoError(t, err)
+	assert.Len(t, list, 2)
+
+	n, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"services/chat"})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), n)
+	list, _ = r.ListConcepts(ctx, b.ID, "", true)
+	assert.Len(t, list, 1)
+}
+
+func TestChunksAndEmbeddings(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	c := seedConcept(t, r, b.ID, "a", "body", []ChunkInput{{Ord: 0, Heading: "A", Text: "first"}, {Ord: 1, Heading: "A > B", Text: "second"}})
+
+	pending, err := r.ListPendingChunks(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 2)
+	assert.Equal(t, PendingChunk{ConceptID: c.ID, Ord: 0, Heading: "A", Text: "first"}, pending[0])
+
+	require.NoError(t, r.SetChunkEmbeddings(ctx, c.ID, []int{0, 1}, [][]float32{unit(3), unit(5)}))
+	pending, err = r.ListPendingChunks(ctx, 10)
+	require.NoError(t, err)
+	assert.Empty(t, pending)
+
+	require.NoError(t, r.ReplaceChunks(ctx, c.ID, []ChunkInput{{Ord: 0, Heading: "A", Text: "replaced"}}))
+	pending, err = r.ListPendingChunks(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1, "new chunks start without an embedding")
+	assert.Equal(t, "replaced", pending[0].Text)
+
+	err = r.SetChunkEmbeddings(ctx, c.ID, []int{0}, [][]float32{unit(3)})
+	require.NoError(t, err)
+	err = r.SetChunkEmbeddings(ctx, c.ID, []int{0}, [][]float32{{1, 2, 3}})
+	require.Error(t, err, "a vector of the wrong size is refused by the column")
+}
+
+func TestSearchVector(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	ops := seedBundle(t, r, "ops")
+	chat := seedConcept(t, r, kb.ID, "services/chat", "chat body", []ChunkInput{{Ord: 0, Heading: "chat", Text: "chat chunk"}, {Ord: 1, Heading: "chat", Text: "second chunk"}})
+	joy := seedConcept(t, r, kb.ID, "services/joy", "joy body", []ChunkInput{{Ord: 0, Heading: "joy", Text: "joy chunk"}})
+	lab := seedConcept(t, r, ops.ID, "hosts/dev-lab", "lab body", []ChunkInput{{Ord: 0, Heading: "lab", Text: "lab chunk"}})
+	require.NoError(t, r.SetChunkEmbeddings(ctx, chat.ID, []int{0, 1}, [][]float32{unit(0), unit(7)}))
+	require.NoError(t, r.SetChunkEmbeddings(ctx, joy.ID, []int{0}, [][]float32{unit(7)}))
+	require.NoError(t, r.SetChunkEmbeddings(ctx, lab.ID, []int{0}, [][]float32{unit(0)}))
+
+	q := unit(7)
+
+	hits, err := r.SearchVector(ctx, q, &Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 4, "every embedded chunk, unembedded ones left out")
+	texts := make([]string, 0, len(hits))
+	for _, h := range hits {
+		texts = append(texts, h.Text)
+	}
+	// Closest first; ties break by concept id, then chunk order.
+	assert.Equal(t, []string{"second chunk", "joy chunk", "chat chunk", "lab chunk"}, texts)
+	assert.InDelta(t, 1.0, hits[0].Score, 0.001)
+	assert.InDelta(t, 0.0, hits[2].Score, 0.001)
+	assert.Equal(t, "kb", hits[1].BundleSlug)
+	assert.Equal(t, "services/joy", hits[1].Path)
+	assert.Equal(t, "Playbook", hits[0].Type)
+	assert.Equal(t, "unverified", hits[0].TrustTier)
+
+	hits, err = r.SearchVector(ctx, q, &Filter{BundleID: ops.ID}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, "lab chunk", hits[0].Text)
+
+	hits, err = r.SearchVector(ctx, q, &Filter{}, 2)
+	require.NoError(t, err)
+	assert.Len(t, hits, 2)
+
+	_, err = r.SearchVector(ctx, []float32{1, 2, 3}, &Filter{}, 10)
+	assert.Error(t, err)
+}
+
+func TestSearchFiltersAndFTS(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	ssh := seedConcept(t, r, b.ID, "conventions/deploy", "ssh", []ChunkInput{{Ord: 0, Heading: "Deploy", Text: "Прямой SSH запрещён, всё деплоится ansible'ом из репо."}})
+	port := seedConcept(t, r, b.ID, "hosts/contabo-main", "port", []ChunkInput{{Ord: 0, Heading: "Hosts", Text: "Порт 8115 занят сервисом runet-ip, контейнер backend_runet_ip."}})
+	old := concept(b.ID, "conventions/old", "old")
+	old.Status = "deprecated"
+	res, err := r.UpsertConcept(ctx, old, "test")
+	require.NoError(t, err)
+	require.NoError(t, r.ReplaceChunks(ctx, res.ID, []ChunkInput{{Ord: 0, Heading: "old", Text: "сервисом"}}))
+
+	// Russian stemming and identifier splitting.
+	hits, err := r.SearchFTS(ctx, []string{"сервисом"}, &Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1, "deprecated concepts are not current knowledge")
+	assert.Equal(t, port.Path, hits[0].Path)
+	hits, err = r.SearchFTS(ctx, []string{"сервисом"}, &Filter{IncludeNotCurrent: true}, 10)
+	require.NoError(t, err)
+	assert.Len(t, hits, 2)
+	hits, err = r.SearchFTS(ctx, []string{"backend_runet_ip"}, &Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Greater(t, hits[0].Score, float32(0))
+	hits, err = r.SearchFTS(ctx, []string{"запрещён", "ansible"}, &Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, ssh.Path, hits[0].Path)
+	hits, err = r.SearchFTS(ctx, []string{"по"}, &Filter{}, 10)
+	assert.NoError(t, err)
+	assert.Empty(t, hits, "a stop word stems to nothing")
+	hits, err = r.SearchFTS(ctx, nil, &Filter{}, 10)
+	assert.NoError(t, err)
+	assert.Empty(t, hits)
+
+	// Type and tag filters apply to both searches.
+	// A new version of the file with another type and a tag.
+	port.Type, port.Tags = "Host", []string{"prod"}
+	port.Content = "---\ntype: Host\ntags: [prod]\n---\n" + port.Body
+	port.ContentHash = hashOf(port.Content)
+	_, err = r.UpsertConcept(ctx, &port, "test")
+	require.NoError(t, err)
+	hits, err = r.SearchFTS(ctx, []string{"сервисом"}, &Filter{Type: "Host"}, 10)
+	require.NoError(t, err)
+	assert.Len(t, hits, 1)
+	hits, err = r.SearchFTS(ctx, []string{"сервисом"}, &Filter{Type: "Playbook", IncludeNotCurrent: true}, 10)
+	require.NoError(t, err)
+	assert.Len(t, hits, 1, "only the deprecated one is a Playbook")
+	hits, err = r.SearchFTS(ctx, []string{"сервисом"}, &Filter{Tags: []string{"prod"}}, 10)
+	require.NoError(t, err)
+	assert.Len(t, hits, 1)
+	hits, err = r.SearchFTS(ctx, []string{"сервисом"}, &Filter{Tags: []string{"none"}}, 10)
+	require.NoError(t, err)
+	assert.Empty(t, hits)
+}
+
+func TestEdgesAndNeighbors(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	a := seedConcept(t, r, b.ID, "a", "a", nil)
+	c := seedConcept(t, r, b.ID, "c", "c", nil)
+	seedConcept(t, r, b.ID, "d", "d", nil)
+	require.NoError(t, r.ReplaceEdges(ctx, b.ID, []EdgeInput{
+		{Src: "a", Dst: "c", Kind: "link"},
+		{Src: "a", Dst: "d", Kind: "source"},
+		{Src: "c", Dst: "a", Kind: "link"},
+		{Src: "a", Dst: "missing", Kind: "link"},
+	}))
+	nb, err := r.ListNeighbors(ctx, a.ID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []Neighbor{{Path: "c", Kind: "link", Out: true}, {Path: "d", Kind: "source", Out: true}, {Path: "c", Kind: "link", Out: false}}, nb)
+
+	require.NoError(t, r.ReplaceEdges(ctx, b.ID, []EdgeInput{{Src: "d", Dst: "a", Kind: "link"}}))
+	nb, err = r.ListNeighbors(ctx, c.ID)
+	require.NoError(t, err)
+	assert.Empty(t, nb, "replacing the graph drops the old edges")
+	nb, err = r.ListNeighbors(ctx, a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []Neighbor{{Path: "d", Kind: "link", Out: false}}, nb)
+}
+
+func TestEpisodes(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	id, err := r.InsertEpisode(ctx, b.ID, "tried X, failed because of Y", "agent-1")
+	require.NoError(t, err)
+	_, err = r.InsertEpisode(ctx, "00000000-0000-0000-0000-000000000000", "no bundle", "agent-1")
+	assert.Error(t, err, "a foreign key refuses an unknown bundle")
+	eps, err := r.ListEpisodes(ctx, b.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, eps, 1)
+	assert.Equal(t, id, eps[0].ID)
+	assert.Equal(t, "agent-1", eps[0].Actor)
+}
+
+func TestTokens(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	tok, err := r.CreateToken(ctx, "agent-1", "hash1", "mem_abc", []string{ScopeRead, ScopeWrite}, []string{b.ID})
+	require.NoError(t, err)
+	assert.Equal(t, []string{b.ID}, tok.BundleIDs)
+	assert.True(t, tok.Active())
+	assert.True(t, tok.HasScope(ScopeWrite))
+	assert.False(t, tok.HasScope(ScopeAdmin))
+	assert.True(t, tok.AllowsBundle(b.ID))
+	assert.False(t, tok.AllowsBundle("other"))
+	_, err = r.CreateToken(ctx, "agent-1", "hash2", "mem_", []string{ScopeRead}, nil)
+	assert.Error(t, err, "names are unique")
+
+	got, err := r.GetTokenByHash(ctx, "hash1")
+	require.NoError(t, err)
+	assert.Equal(t, tok.ID, got.ID)
+	assert.Nil(t, got.LastUsedAt)
+	require.NoError(t, r.TouchToken(ctx, tok.ID))
+	got, err = r.GetTokenByHash(ctx, "hash1")
+	require.NoError(t, err)
+	assert.NotNil(t, got.LastUsedAt)
+	_, err = r.GetTokenByHash(ctx, "nope")
+	assert.ErrorIs(t, err, ErrNotFound)
+
+	all, err := r.CreateToken(ctx, "agent-2", "hash2", "mem_def", []string{ScopeRead}, nil)
+	require.NoError(t, err)
+	assert.Nil(t, all.BundleIDs)
+	assert.True(t, all.AllowsBundle("anything"))
+
+	list, err := r.ListTokens(ctx)
+	require.NoError(t, err)
+	assert.Len(t, list, 2)
+	assert.Equal(t, "agent-2", list[0].Name, "newest first")
+
+	require.NoError(t, r.RevokeToken(ctx, tok.ID))
+	require.NoError(t, r.RevokeToken(ctx, tok.ID), "revoking twice is fine")
+	got, err = r.GetTokenByHash(ctx, "hash1")
+	require.NoError(t, err)
+	assert.False(t, got.Active())
+	assert.ErrorIs(t, r.RevokeToken(ctx, "00000000-0000-0000-0000-000000000000"), ErrNotFound)
+}
+
+func TestLogs(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	require.NoError(t, r.Audit(ctx, "", "import", "import", "", "", nil))
+	require.NoError(t, r.Audit(ctx, "", "agent-1", "put", "", "services/chat", []byte(`{"v":2}`)))
+	audit, err := r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, audit, 2)
+	assert.Equal(t, "put", audit[0].Action)
+	assert.Equal(t, "services/chat", audit[0].Path)
+	assert.JSONEq(t, `{"v":2}`, string(audit[0].Detail))
+	assert.JSONEq(t, `{}`, string(audit[1].Detail))
+
+	score := float32(0.7)
+	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "как задеплоить", "", "vector", 150*time.Millisecond, 3, &score))
+	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "деплой", "", "fts", 20*time.Millisecond, 0, nil))
+	queries, err := r.RecentQueries(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, queries, 2)
+	assert.Equal(t, "fts", queries[0].Mode)
+	assert.Nil(t, queries[0].TopScore)
+	assert.Equal(t, int64(150), int64(queries[1].LatencyMs))
+	assert.Equal(t, score, *queries[1].TopScore)
+
+	stats, err := r.QueryStats(ctx)
+	require.NoError(t, err)
+	require.Len(t, stats, 1)
+	assert.Equal(t, int64(2), stats[0].Calls)
+	assert.Equal(t, int64(1), stats[0].VectorCalls)
+	assert.InDelta(t, 85.0, stats[0].AvgLatencyMs, 0.01)
+	assert.InDelta(t, 1.5, stats[0].AvgResults, 0.01)
+	assert.NotNil(t, stats[0].LastUsedAt)
+}
+
+// Content sealing at the repository boundary: what goes in as plaintext comes
+// out as plaintext, while the database holds it sealed; the full-text index is
+// off (its lexemes are words), and the rows written before the key existed are
+// converted in place and converted back.
+func TestEncryptedContent(t *testing.T) {
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	r := testRepo(t)
+	r.SetBox(box)
+
+	b := seedBundle(t, r, "sealed")
+	c := concept(b.ID, "ops/deploy", "Прямой доступ запрещён, всё через ansible")
+	c.Title, c.Description = "deploy-flow", "Как деплоится"
+	res, err := r.UpsertConcept(t.Context(), c, "test")
+	require.NoError(t, err)
+	require.NoError(t, r.ReplaceChunks(t.Context(), res.ID, []ChunkInput{{Ord: 0, Heading: "Deploy", Text: c.Body}}))
+
+	// the database holds ciphertext, not content
+	var title, description, body, content, heading, text string
+	var frontmatter []byte
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT title, description, frontmatter, body, content
+		FROM memory_concepts WHERE id = $1`, res.ID).Scan(&title, &description, &frontmatter, &body, &content))
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT heading, text FROM memory_chunks WHERE concept_id = $1`, res.ID).Scan(&heading, &text))
+	for name, v := range map[string]string{"title": title, "description": description, "body": body,
+		"content": content, "heading": heading, "text": text} {
+		assert.True(t, len(v) > 6 && v[:5] == sealedPrefix, "%s is sealed", name)
+	}
+	assert.True(t, bytes.HasPrefix(frontmatter, []byte(`"`)), "the jsonb frontmatter is a JSON string holding the sealed value")
+	assert.NotContains(t, content, "ansible")
+	var tsvNull bool
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT tsv IS NULL FROM memory_chunks WHERE concept_id = $1`, res.ID).Scan(&tsvNull))
+	assert.True(t, tsvNull, "no lexemes of sealed content: the full-text index is off")
+
+	// every read returns plaintext
+	got, err := r.GetConcept(t.Context(), b.ID, "ops/deploy")
+	require.NoError(t, err)
+	assert.Equal(t, c.Content, got.Content)
+	assert.Equal(t, c.Title, got.Title)
+	assert.JSONEq(t, string(c.Frontmatter), string(got.Frontmatter))
+	list, err := r.ListConcepts(t.Context(), b.ID, "", false)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, "deploy-flow", list[0].Title)
+	versions, err := r.ListVersions(t.Context(), res.ID)
+	require.NoError(t, err)
+	require.Len(t, versions, 1)
+	assert.Equal(t, c.Content, versions[0].Content)
+	contents, err := r.ListConceptContents(t.Context(), b.ID)
+	require.NoError(t, err)
+	require.Len(t, contents, 1)
+	assert.Equal(t, c.Content, contents[0].Content)
+	pending, err := r.ListPendingChunks(t.Context(), 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, c.Body, pending[0].Text, "the indexer embeds plaintext")
+
+	// the full-text search has nothing to match
+	_, err = r.InsertEpisode(t.Context(), b.ID, "записал заметку", "agent")
+	require.NoError(t, err)
+	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", "как деплоить", b.ID, "vector", 0, 0, nil))
+	fts, err := r.SearchFTS(t.Context(), []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
+	require.NoError(t, err)
+	assert.Empty(t, fts)
+	episodes, err := r.ListEpisodes(t.Context(), b.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, episodes, 1)
+	assert.Equal(t, "записал заметку", episodes[0].Content)
+	queries, err := r.RecentQueries(t.Context(), 10)
+	require.NoError(t, err)
+	require.Len(t, queries, 1)
+	assert.Equal(t, "как деплоить", queries[0].Query)
+
+	// without the key the service refuses rather than handing out ciphertext
+	bare := New(r.db)
+	_, err = bare.GetConcept(t.Context(), b.ID, "ops/deploy")
+	require.Error(t, err)
+}
+
+// Rows written before a key existed are sealed in place and opened back.
+func TestEncryptAllAndDecryptAll(t *testing.T) {
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	r := testRepo(t) // plaintext mode
+	b := seedBundle(t, r, "legacy")
+	c := concept(b.ID, "ops/ssh", "Прямой доступ запрещён, всё через ansible")
+	res, err := r.UpsertConcept(t.Context(), c, "test")
+	require.NoError(t, err)
+	require.NoError(t, r.ReplaceChunks(t.Context(), res.ID, []ChunkInput{{Ord: 0, Heading: "Deploy", Text: c.Body}}))
+	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", "как деплоить", b.ID, "vector", 0, 0, nil))
+	fts, err := r.SearchFTS(t.Context(), []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
+	require.NoError(t, err)
+	require.Len(t, fts, 1, "plaintext rows are findable through the full-text index")
+
+	r.SetBox(box)
+	n, err := r.EncryptAll(t.Context())
+	require.NoError(t, err)
+	assert.Positive(t, n)
+	var content string
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT content FROM memory_concepts WHERE id = $1`, res.ID).Scan(&content))
+	assert.True(t, hasPrefix(content), "the legacy row is sealed in place")
+	got, err := r.GetConcept(t.Context(), b.ID, "ops/ssh")
+	require.NoError(t, err)
+	assert.Equal(t, c.Content, got.Content)
+	fts, err = r.SearchFTS(t.Context(), []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
+	require.NoError(t, err)
+	assert.Empty(t, fts, "sealed: no lexemes to match")
+	n, err = r.EncryptAll(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, n, "re-running changes nothing")
+
+	n, err = r.DecryptAll(t.Context())
+	require.NoError(t, err)
+	assert.Positive(t, n)
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT content FROM memory_concepts WHERE id = $1`, res.ID).Scan(&content))
+	assert.Equal(t, c.Content, content)
+	fts, err = r.SearchFTS(t.Context(), []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
+	require.NoError(t, err)
+	require.Len(t, fts, 1, "unsealed: the full-text index is rebuilt")
+}
+
+func hasPrefix(s string) bool { return len(s) > 6 && s[:5] == sealedPrefix }
+
+// A write that lands while EncryptAll runs is not lost: the rewrite locks the
+// rows it walks, so the writer's text is what ends up sealed — not a seal of
+// the text the writer had just replaced.
+func TestEncryptAllKeepsAConcurrentWrite(t *testing.T) {
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	r := testRepo(t) // plaintext
+	b := seedBundle(t, r, "race")
+	res, err := r.UpsertConcept(t.Context(), concept(b.ID, "ops/deploy", "старый текст"), "test")
+	require.NoError(t, err)
+
+	tx, err := r.db.Begin(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	_, err = tx.Exec(t.Context(), `UPDATE memory_concepts SET content = 'новый текст' WHERE id = $1`, res.ID)
+	require.NoError(t, err)
+
+	r.SetBox(box)
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.EncryptAll(t.Context())
+		done <- err
+	}()
+	// the rewrite is blocked on the writer's row: wait until it really is
+	require.Eventually(t, func() bool {
+		var waiting int
+		require.NoError(t, r.db.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting))
+		return waiting > 0
+	}, 10*time.Second, 20*time.Millisecond, "EncryptAll must wait for the row the writer holds")
+	require.NoError(t, tx.Commit(t.Context()))
+	require.NoError(t, <-done)
+
+	got, err := r.GetConcept(t.Context(), b.ID, "ops/deploy")
+	require.NoError(t, err)
+	assert.Equal(t, "новый текст", got.Content)
+}
+
+// The startup check: plaintext alone is fine, sealed rows need the key that
+// sealed them, and the counts tell what `service encrypt` still has to do.
+func TestCheckContent(t *testing.T) {
+	r := testRepo(t) // plaintext
+	b := seedBundle(t, r, "check")
+	_, err := r.UpsertConcept(t.Context(), concept(b.ID, "ops/deploy", "текст"), "test")
+	require.NoError(t, err)
+	c, err := r.CheckContent(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, c.Sealed)
+	assert.Positive(t, c.Plain)
+
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	r.SetBox(box)
+	c, err = r.CheckContent(t.Context()) // legacy rows, key set, no rewrite yet
+	require.NoError(t, err)
+	assert.Zero(t, c.Sealed, "nothing is sealed yet: the caller is told to run the rewrite")
+	assert.Positive(t, c.Plain)
+
+	_, err = r.EncryptAll(t.Context())
+	require.NoError(t, err)
+	c, err = r.CheckContent(t.Context())
+	require.NoError(t, err)
+	assert.Positive(t, c.Sealed)
+	assert.Zero(t, c.Plain)
+
+	other, err := NewBox(otherKey[:])
+	require.NoError(t, err)
+	r.SetBox(other)
+	_, err = r.CheckContent(t.Context())
+	require.Error(t, err, "a different key does not open what was sealed")
+	assert.Contains(t, err.Error(), "does not open")
+
+	r.SetBox(nil)
+	_, err = r.CheckContent(t.Context())
+	require.Error(t, err, "sealed content with no key")
+	assert.Contains(t, err.Error(), "no content key")
+}
+
+// Every column that holds content is sealed: a marker written through each
+// write path is found in no text or jsonb column of the database afterwards. A
+// new content column (assets, tasks) that forgets to seal fails here.
+func TestContentCoverageCanary(t *testing.T) {
+	const marker = "CANARY-9d17c4a5-sealed-content"
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	r := testRepo(t)
+	r.SetBox(box)
+	b := seedBundle(t, r, "canary")
+	c := concept(b.ID, "ops/canary", marker)
+	c.Title, c.Description = marker, marker
+	c.Frontmatter = []byte(`{"type": "Playbook", "title": "` + marker + `"}`)
+	sum := sha256.Sum256([]byte(c.Content)) // the real fingerprint, as the service computes it
+	c.ContentHash = hex.EncodeToString(sum[:])
+	res, err := r.UpsertConcept(t.Context(), c, "test")
+	require.NoError(t, err)
+	require.NoError(t, r.ReplaceChunks(t.Context(), res.ID, []ChunkInput{{Ord: 0, Heading: marker, Text: marker}}))
+	_, err = r.InsertEpisode(t.Context(), b.ID, marker, "agent")
+	require.NoError(t, err)
+	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", marker, b.ID, "vector", 0, 0, nil))
+
+	rows, err := r.db.Query(t.Context(), `SELECT table_name, column_name FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name LIKE 'memory\_%'
+		  AND data_type IN ('text', 'character varying', 'jsonb', 'json')
+		ORDER BY 1, 2`)
+	require.NoError(t, err)
+	var cols [][2]string
+	for rows.Next() {
+		var c [2]string
+		require.NoError(t, rows.Scan(&c[0], &c[1]))
+		cols = append(cols, c)
+	}
+	require.NoError(t, rows.Err())
+	require.NotEmpty(t, cols)
+	for _, col := range cols {
+		var n int
+		require.NoError(t, r.db.QueryRow(t.Context(),
+			`SELECT count(*) FROM `+pgx.Identifier{col[0]}.Sanitize()+` WHERE `+pgx.Identifier{col[1]}.Sanitize()+`::text LIKE $1`,
+			"%"+marker+"%").Scan(&n))
+		assert.Zero(t, n, "%s.%s holds the marker in plaintext", col[0], col[1])
+	}
+	// and the marker is still readable through the read paths
+	got, err := r.GetConcept(t.Context(), b.ID, "ops/canary")
+	require.NoError(t, err)
+	assert.Equal(t, marker, got.Title)
+	assert.Equal(t, c.Content, got.Content, "sealed in the database, plaintext through the read path")
+}
+
+// A vector the provider got wrong is refused before it reaches pgvector, where
+// it would fail the batch and leave the chunk unsearchable with no clear cause.
+func TestSetChunkEmbeddingsRefusesUnusableVectors(t *testing.T) {
+	r := testRepo(t)
+	b := seedBundle(t, r, "vec")
+	res, err := r.UpsertConcept(t.Context(), concept(b.ID, "a", "текст"), "test")
+	require.NoError(t, err)
+	require.NoError(t, r.ReplaceChunks(t.Context(), res.ID, []ChunkInput{{Ord: 0, Text: "нулл"}}))
+
+	good := make([]float32, VectorDim)
+	good[0] = 1
+	nan := make([]float32, VectorDim)
+	nan[0], nan[1] = 1, float32(math.NaN())
+	zero := make([]float32, VectorDim)
+
+	err = r.SetChunkEmbeddings(t.Context(), res.ID, []int{0}, [][]float32{nan})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "NaN")
+	err = r.SetChunkEmbeddings(t.Context(), res.ID, []int{0}, [][]float32{zero})
+	require.Error(t, err)
+	err = r.SetChunkEmbeddings(t.Context(), res.ID, []int{0}, [][]float32{{1, 2, 3}})
+	require.Error(t, err)
+	err = r.SetChunkEmbeddings(t.Context(), res.ID, []int{0}, nil)
+	require.Error(t, err, "a vector per ord")
+
+	pending, err := r.ListPendingChunks(t.Context(), 10)
+	require.NoError(t, err)
+	require.Len(t, pending, 1, "nothing was written: the chunk is still pending for the next indexing pass")
+	_, err = r.SearchVector(t.Context(), nan, &Filter{}, 10)
+	require.Error(t, err)
+	require.NoError(t, r.SetChunkEmbeddings(t.Context(), res.ID, []int{0}, [][]float32{good}))
+	pending, err = r.ListPendingChunks(t.Context(), 10)
+	require.NoError(t, err)
+	assert.Empty(t, pending)
+}

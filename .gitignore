@@ -1,0 +1,51 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+dist/
+# A binary built at the repo root (`go build ./cmd/capsa`)
+/capsa
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+coverage.out
+coverage.html
+
+# Dependency directories
+vendor/
+
+# Go workspace file
+go.work.sum
+
+# IDE specific files
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Environment files (CAPSA_* settings, embeddings API key)
+.env
+.env.local
+.env.*.local
+
+# Build artifacts
+/tmp/
+
+# Air hot reload
+tmp/
+
+# The content key of a docker-compose run (see docker-compose.yml): never commit
+data/
+
+# GitHub Pages (site/ is deployed from the checkout; only its cache is local)
+site/.jekyll-cache
+site/.jekyll-metadata
+site/vendor/
