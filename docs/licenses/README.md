@@ -58,15 +58,17 @@ under a module. It exits non-zero on a licence it does not recognise and on a
 `NOTICE` file be reproduced with a derivative work when there is one; the
 script is how the repository knows when there is.
 
-What it found on 2026-12-03, on the tree of `main`:
+What it found on 2026-12-03, on the tree of `main` after the MCP server moved
+to the official SDK (22 modules):
 
 | Bundled | Modules | Licences | NOTICE |
 | --- | --- | --- | --- |
-| direct | `github.com/golang-migrate/migrate/v4`, `github.com/jackc/pgx/v5`, `github.com/joho/godotenv`, `github.com/mark3labs/mcp-go` | MIT | none |
+| direct | `github.com/golang-migrate/migrate/v4`, `github.com/jackc/pgx/v5`, `github.com/joho/godotenv` | MIT | none |
 | direct | `github.com/spf13/cobra` | Apache-2.0 | none |
+| direct | `github.com/modelcontextprotocol/go-sdk` (the MCP SDK) | Apache-2.0 and MIT | none |
 | direct | `go.yaml.in/yaml/v3` | MIT and Apache-2.0, by file | one |
 | direct, tests only | `github.com/stretchr/testify` | MIT | — |
-| indirect | 13 modules (`golang.org/x/sync`, `golang.org/x/text`, `github.com/spf13/pflag`, `github.com/google/uuid`, `github.com/yosida95/uritemplate/v3`, …) | MIT, BSD-3-Clause, Apache-2.0 | none |
+| indirect | 15 modules (`golang.org/x/sync`, `golang.org/x/text`, `golang.org/x/oauth2`, `github.com/spf13/pflag`, `github.com/google/jsonschema-go`, `github.com/segmentio/encoding`, …) | MIT, BSD-3-Clause, Apache-2.0 | none |
 
 The one NOTICE file is `go.yaml.in/yaml/v3`'s. That module is not a dual
 licence: its `LICENSE` splits by file — the files ported from libyaml are under
