@@ -2,6 +2,8 @@ package service
 
 import (
 	"errors"
+	"io"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -112,4 +114,48 @@ func TestNoProviderMeansNoStaleVectors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, st.Bundles[0].Pending, "the chunk waits for a provider")
 	assert.Zero(t, st.StaleEmbeddings)
+}
+
+// A vector made before the model was recorded keeps being ranked, across a
+// model switch too: the mixing the identity stops is a vector of another
+// *known* model, and an unrecorded one is, in the common case, the very
+// model still configured. It is counted stale, and `capsa index` stamps it.
+func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
+	fake := embed.NewFake(1024)
+	f := newServiceFixture(t)
+	svc := New(f.repo, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
+	ctx := t.Context()
+	for _, p := range []string{"legacy", "recorded"} {
+		_, _, err := svc.PutConcept(ctx, writer, "kb", p, "---\ntype: Playbook\n---\n# "+p+"\n\n"+p+" the "+p+" thing\n")
+		require.NoError(t, err)
+	}
+	svc.embed = &renamedProvider{Provider: fake, name: "other-model"}
+	// The chunk of "legacy" loses its record — made before 000005.
+	_, err := f.pool.Exec(ctx, `UPDATE memory_chunks SET embedding_model = NULL
+		WHERE concept_id = (SELECT id FROM memory_concepts WHERE path = 'legacy' AND bundle_id = (SELECT id FROM memory_bundles WHERE slug = $1))`, f.slug)
+	require.NoError(t, err)
+	paths := func(q string) []string {
+		res, err := svc.Search(ctx, writer, &Query{Text: q, Bundle: f.slug})
+		require.NoError(t, err)
+		require.Equal(t, "vector", res.Mode)
+		var out []string
+		for _, h := range res.Hits {
+			out = append(out, h.Path)
+		}
+		return out
+	}
+	assert.Contains(t, paths("legacy the legacy thing"), "legacy", "ranked as if the new model made it")
+	assert.NotContains(t, paths("recorded the recorded thing"), "recorded", "the old model's recorded vector is not ranked")
+	st, err := svc.Stats(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, st.StaleEmbeddings, "the unrecorded one is counted, beside the old model's recorded one")
+	assert.Equal(t, 2, st.Bundles[0].Pending, "and both are the new model's work")
+	_, err = svc.IndexPending(ctx, 100)
+	require.NoError(t, err)
+	st, err = svc.Stats(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, st.StaleEmbeddings, "and after capsa index nothing is")
+	assert.Contains(t, paths("recorded the recorded thing"), "recorded")
+	assert.Contains(t, paths("legacy the legacy thing"), "legacy")
 }

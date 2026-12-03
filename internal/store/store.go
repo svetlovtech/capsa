@@ -1108,9 +1108,11 @@ const pendingChunkColumns = `k.concept_id AS concept_id, k.ord AS ord, k.heading
 const pendingOfSQL = `(k.embedding IS NULL OR ($6::text <> '' AND k.embedding_model IS DISTINCT FROM $6::text))`
 
 // pendingSQL is what makes a chunk pending for a provider named model: no
-// vector, or a vector another model made (NULL is a model nobody recorded).
-// With no model named — the instance has no provider — only a missing
-// vector counts: every model's vector is as good as any other's to nobody.
+// vector, or a vector another model made — or one of no recorded model
+// (NULL), which is ranked as if the configured model made it and is made
+// again so that the model is recorded. With no model named — the instance
+// has no provider — only a missing vector counts: every model's vector is
+// as good as any other's to nobody.
 const pendingSQL = `(k.embedding IS NULL OR ($1::text <> '' AND k.embedding_model IS DISTINCT FROM $1::text))`
 
 // ListPendingChunks returns up to limit chunks that are pending for model —
@@ -1407,8 +1409,10 @@ func (r *Repo) CountPendingChunks(ctx context.Context, bundleID, model string) (
 }
 
 // CountStaleEmbeddings returns how many chunks of a bundle carry a vector
-// that another model made — stored, not ranked, waiting to be made again.
-// Zero when no model is named.
+// the configured model did not make: one another model made (stored, not
+// ranked) or one of no recorded model (ranked as if the configured model
+// made it). Both are made again; what a model switch or an upgrade looks
+// like before `capsa index` has run. Zero when no model is named.
 func (r *Repo) CountStaleEmbeddings(ctx context.Context, bundleID, model string) (int, error) {
 	var n int
 	err := r.conn().QueryRow(ctx, `SELECT count(*) AS stale FROM memory_chunks k

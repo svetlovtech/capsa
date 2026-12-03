@@ -20,7 +20,11 @@ func newDoctorCmd(c *cli) *cobra.Command {
 		Short: "Check the database: PostgreSQL, pgvector, privileges, schema",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			report, err := database.Doctor(cmd.Context(), c.cfg.DatabaseURL, fix, c.logger, c.cfg.EmbeddingsBaseURL != "")
+			model := ""
+			if c.cfg.EmbeddingsBaseURL != "" {
+				model = c.cfg.EmbeddingsModel // what the service records and ranks by (Provider.Name)
+			}
+			report, err := database.Doctor(cmd.Context(), c.cfg.DatabaseURL, fix, c.logger, model)
 			if err != nil {
 				return fmt.Errorf("doctor: %w", err)
 			}
