@@ -2,6 +2,7 @@ package database
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,7 +91,7 @@ func TestDoctorFreshDatabaseFixCreatesExtension(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
 
-	before, err := Doctor(ctx, dsn, false, nil, true)
+	before, err := Doctor(ctx, dsn, false, nil, "m")
 	require.NoError(t, err)
 	assert.False(t, before.Ready)
 	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role"}, checkNames(before),
@@ -100,7 +101,7 @@ func TestDoctorFreshDatabaseFixCreatesExtension(t *testing.T) {
 	assert.Contains(t, pgvector.Detail, "not created")
 	assert.Contains(t, pgvector.Fix, "doctor --fix")
 
-	fixed, err := Doctor(ctx, dsn, true, logger, true)
+	fixed, err := Doctor(ctx, dsn, true, logger, "m")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role", "schema"}, checkNames(fixed))
 	assertAllOK(t, fixed)
@@ -111,7 +112,7 @@ func TestDoctorFreshDatabaseFixCreatesExtension(t *testing.T) {
 	assertMasked(t, checkOf(t, fixed, "connect"), u)
 	assertNoPassword(t, fixed, u)
 
-	after, err := Doctor(ctx, dsn, false, logger, true)
+	after, err := Doctor(ctx, dsn, false, logger, "m")
 	require.NoError(t, err)
 	assert.Equal(t, checkNames(fixed), checkNames(after))
 	assertAllOK(t, after)
@@ -126,7 +127,7 @@ func TestDoctorFreshDatabaseFixCreatesExtension(t *testing.T) {
 func TestDoctorWarnsWhenSealedAndNoProvider(t *testing.T) {
 	ctx := t.Context()
 	dsn := scratch(t)
-	ready, err := Doctor(ctx, dsn, true, nil, true)
+	ready, err := Doctor(ctx, dsn, true, nil, "m")
 	require.NoError(t, err)
 	require.True(t, ready.Ready)
 	assert.NotContains(t, checkNames(ready), "search", "nothing is sealed yet")
@@ -142,7 +143,7 @@ func TestDoctorWarnsWhenSealedAndNoProvider(t *testing.T) {
 		VALUES ($1, 'notes/a', 'Note', 'enc1:k:AAAA', '', '{}', 'stable', '{}', 'enc1:k:AAAA', 'enc1:k:AAAA', 'x', 'test')`, bundle)
 	require.NoError(t, err)
 
-	warned, err := Doctor(ctx, dsn, false, nil, false)
+	warned, err := Doctor(ctx, dsn, false, nil, "")
 	require.NoError(t, err)
 	assert.True(t, warned.Ready, "a warning does not stop the server")
 	search := checkOf(t, warned, "search")
@@ -152,9 +153,57 @@ func TestDoctorWarnsWhenSealedAndNoProvider(t *testing.T) {
 	assert.Contains(t, search.Fix, "CAPSA_EMBEDDINGS_BASE_URL")
 	assert.Contains(t, search.Fix, "capsa index")
 
-	fine, err := Doctor(ctx, dsn, false, nil, true)
+	fine, err := Doctor(ctx, dsn, false, nil, "m")
 	require.NoError(t, err)
 	assert.NotContains(t, checkNames(fine), "search", "with a provider configured there is nothing to say")
+}
+
+// Vectors made before the model was recorded per chunk are ranked as if the
+// configured model made them, and the doctor says how many remain and what
+// to run — while any remain. Without a provider there is nothing to say:
+// no model is configured, no vector is "of no recorded model" to anybody.
+func TestDoctorWarnsWhileChunksHaveNoRecordedModel(t *testing.T) {
+	ctx := t.Context()
+	dsn := scratch(t)
+	ready, err := Doctor(ctx, dsn, true, nil, "m")
+	require.NoError(t, err)
+	require.True(t, ready.Ready)
+	assert.NotContains(t, checkNames(ready), "embedding model", "nothing is stored yet")
+
+	conn, err := pgx.Connect(ctx, dsn)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close(context.Background()) }()
+	var bundle string
+	require.NoError(t, conn.QueryRow(ctx, `INSERT INTO memory_bundles (slug, title, okf_version, settings) VALUES ('kb', 'kb', '0.3', '{}') RETURNING id`).Scan(&bundle))
+	var concept int64
+	require.NoError(t, conn.QueryRow(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags, status, frontmatter, body, content, content_hash, created_by)
+		VALUES ($1, 'notes/a', 'Note', '', '', '{}', 'stable', '{}', '', '', 'x', 'test') RETURNING id`, bundle).Scan(&concept))
+	// Two vectors: one of no recorded model (made before 000005), one stamped.
+	vector := "'[1," + strings.Repeat("0,", 1022) + "0]'::halfvec(1024)"
+	_, err = conn.Exec(ctx, `INSERT INTO memory_chunks (concept_id, ord, heading, text, embedding, embedding_model) VALUES ($1, 0, '', 'legacy', `+vector+`, NULL)`, concept)
+	require.NoError(t, err)
+	_, err = conn.Exec(ctx, `INSERT INTO memory_chunks (concept_id, ord, heading, text, embedding, embedding_model) VALUES ($1, 1, '', 'stamped', `+vector+`, 'm')`, concept)
+	require.NoError(t, err)
+
+	warned, err := Doctor(ctx, dsn, false, nil, "m")
+	require.NoError(t, err)
+	assert.True(t, warned.Ready, "a warning does not stop the server")
+	check := checkOf(t, warned, "embedding model")
+	assert.Equal(t, StatusWarn, check.Status)
+	assert.Equal(t, "1 chunks have no recorded embedding model; they are ranked as if made by m", check.Detail)
+	assert.Equal(t, "run `capsa index` to record it; if the model was changed before this upgrade, run `capsa index` first and search again after", check.Fix)
+
+	// Without a provider the count is not the doctor's question.
+	none, err := Doctor(ctx, dsn, false, nil, "")
+	require.NoError(t, err)
+	assert.NotContains(t, checkNames(none), "embedding model")
+
+	// What `capsa index` does — stamps the model — ends the warning.
+	_, err = conn.Exec(ctx, `UPDATE memory_chunks SET embedding_model = 'm' WHERE embedding IS NOT NULL AND embedding_model IS NULL`)
+	require.NoError(t, err)
+	fine, err := Doctor(ctx, dsn, false, nil, "m")
+	require.NoError(t, err)
+	assert.NotContains(t, checkNames(fine), "embedding model", "nothing is left to record")
 }
 
 func TestDoctorBadURL(t *testing.T) {
@@ -170,7 +219,7 @@ func TestDoctorBadURL(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			report, err := Doctor(t.Context(), tt.dsn, true, nil, true)
+			report, err := Doctor(t.Context(), tt.dsn, true, nil, "m")
 			require.NoError(t, err, "the report comes back whatever is found")
 			assert.False(t, report.Ready)
 			require.Len(t, report.Checks, 1, "nothing is examined on a bad url: %+v", report.Checks)
@@ -191,7 +240,7 @@ func TestDoctorMissingDatabase(t *testing.T) {
 	name := "capsa_missing_" + time.Now().Format("20060102T150405.000000000")
 	u.Path = "/" + name
 
-	report, err := Doctor(t.Context(), u.String(), false, nil, true)
+	report, err := Doctor(t.Context(), u.String(), false, nil, "m")
 	require.NoError(t, err)
 	assert.False(t, report.Ready)
 	assert.Equal(t, []string{"connect"}, checkNames(report), "nothing else is examined when the database does not answer")
@@ -209,7 +258,7 @@ func TestDoctorWrongPassword(t *testing.T) {
 	wrong := "wrong-" + time.Now().Format("20060102T150405.000000000")
 	u.User = url.UserPassword(u.User.Username(), wrong)
 
-	report, err := Doctor(t.Context(), u.String(), false, nil, true)
+	report, err := Doctor(t.Context(), u.String(), false, nil, "m")
 	require.NoError(t, err)
 	assert.False(t, report.Ready)
 	assert.Equal(t, []string{"connect"}, checkNames(report))
@@ -274,7 +323,7 @@ func TestDoctorRoleWithoutCreate(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "superuser")
 
-	report, err := Doctor(ctx, asRole.String(), true, nil, true)
+	report, err := Doctor(ctx, asRole.String(), true, nil, "m")
 	require.NoError(t, err)
 	assert.False(t, report.Ready)
 	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role"}, checkNames(report),
@@ -289,7 +338,7 @@ func TestDoctorRoleWithoutCreate(t *testing.T) {
 	_, err = admin.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`)
 	require.NoError(t, err)
 
-	report, err = Doctor(ctx, asRole.String(), false, nil, true)
+	report, err = Doctor(ctx, asRole.String(), false, nil, "m")
 	require.NoError(t, err)
 	assert.False(t, report.Ready)
 	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role"}, checkNames(report),
