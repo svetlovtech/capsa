@@ -107,6 +107,22 @@ func TestCatalogTable(t *testing.T) {
 		}
 		fmt.Printf("  %-18s %5d %5d %5d %6d %5d %6d  (envelope: %d)\n", "sum", sum.name, sum.description, sum.input, sum.output, sum.annotations, sum.total, total-sum.total)
 	}
+
+	// The same catalog per scope profile: what a read token, a read + write
+	// token and a token with every scope pays under each group set.
+	fmt.Printf("\ncatalog: tools/list bytes per scope profile — read | read+write | all (tools)\n")
+	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
+	writer := &store.Token{Name: "writer", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	for _, set := range groupSets {
+		cells := make([]string, 0, 3)
+		for _, tok := range []*store.Token{reader, writer, allScopes} {
+			tools, _ := listedTools(t, tok, set.groups)
+			raw, err := json.Marshal(tools)
+			require.NoError(t, err)
+			cells = append(cells, fmt.Sprintf("%6d (%2d)", len(raw), len(tools.Tools)))
+		}
+		fmt.Printf("  %-14s %s\n", set.name, strings.Join(cells, " | "))
+	}
 }
 
 // The ratchet: a description is within 50 words, and a group set's catalog

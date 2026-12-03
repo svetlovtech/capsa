@@ -140,10 +140,32 @@ Bytes of `tools/list` (the compact JSON of the result), measured on
 HTTP: as first written → after the diet:
 
 | Profile | main, mcp-go (7 tools) | all groups | `CAPSA_TOOLS=memory` | `memory,lint` | `memory,tasks` | `memory,skills` |
-| --- | --- | --- | --- | --- | --- | --- |
+| --- | --- | --- | --- | --- | --- | --- | --- |
 | read | 4 583 | 13 925 → 9 671 (8 tools) | 6 826 → 4 769 (4) | 9 174 → 6 421 (5) | — → 5 970 (5) | — → 6 818 (6) |
 | read + write | 4 583 | 22 759 → 14 956 (14) | 10 460 → 7 021 (7) | 12 808 → 8 673 (8) | — → 11 255 (11) | — → 9 070 (9) |
 | all (with skills) | 4 583 | 25 375 → 16 676 (16) | 10 460 → 7 021 (7) | 12 808 → 8 673 (8) | — → 11 255 (11) | — → 10 790 (11) |
+
+After phase 3 — eighteen tools (`memory_changes`, `memory_edit`; `fields` on
+the search and the list; `expected_version` and `changed` on the writes; the
+files on `skill_get` and `skill_put`), the same measurement (`TestCatalogTable`
+prints both tables):
+
+| Profile | all groups | `CAPSA_TOOLS=memory` | `memory,lint` | `memory,tasks` | `memory,skills` |
+| --- | --- | --- | --- | --- | --- |
+| read | 12 059 (9 tools) | 6 603 (5) | 8 255 (6) | 7 804 (6) | 9 206 (7) |
+| read + write | 19 101 (16) | 10 600 (9) | 12 252 (10) | 14 846 (13) | 13 203 (11) |
+| all (with skills) | 21 355 (18) | 10 600 (9) | 12 252 (10) | 14 846 (13) | 15 457 (13) |
+
+What the two tools and the new arguments cost, per part, for all eighteen:
+descriptions 3 474 bytes, input schemas 7 985, output schemas 6 777,
+annotations 1 424, names and envelope about 430; the server's instructions
+are 606 bytes (the clause about the feed is 54). The catalog grew by 4.7 KB
+(16.7 → 21.4 KB for every tool; 7.0 → 10.6 KB for memory alone), and the
+growth is the contract of phase 3, per tool against the diet's sixteen: two
+tools (2.6 KB — `memory_changes` 1 172, `memory_edit` 1 418), the skill files
+on `skill_get` and `skill_put` (1.0 KB), the two `fields` enums (0.7 KB — the
+alternative was a free-form key list the schema could not refuse),
+`expected_version` and `changed` on the writes (0.3 KB).
 
 What a catalog weighs, and what was cut. A model in Code Mode reads the
 catalog on every turn, so every byte of it is paid for again and again. Per
@@ -180,7 +202,8 @@ input schemas (5.4 KB) and the annotations (1.3 KB). The next byte would
 cost a wrong call: an input bound dropped, an exclusion unstated, or an
 output schema hand-written and no longer derived. `CAPSA_TOOLS` is the lever
 that works: a memory server that is only a memory server pays 7 021 for a
-read + write token.
+read + write token — with phase 3's nine memory tools, 10 600, and 6 603 for
+a read token alone.
 
 ## 4. The byte budget
 
@@ -231,6 +254,12 @@ another bundle or filter is refused rather than reinterpreted. It is not
 signed: it grants nothing a token could not ask for itself — the service
 applies the token's bundle restriction on every call. `memory_list` pages of
 100 by default (at most 500); `task_list` of 50 (at most 200).
+
+The change feed's cursor is not opaque: `since` and `next_cursor` are the
+audit log's row id, an integer — `0` is the beginning, an absent `since` a
+baseline at the head, and a page ends at its last row shown or at the head
+when nothing more follows (§6a). `memory_changes` pages of 100 by default
+(at most 500).
 
 ## 6. The tools
 
@@ -381,15 +410,26 @@ return {
   versions. On unchanged runs, nothing.
 - **Verified end to end** on 2026-12-03 in an isolated OpenCode 2.4.1 (its own
   `XDG_*` directories and service port under `/tmp`, capsa configured as a
-  remote server with `oauth: false` and the bearer header), with
-  `memory_list` standing in for the feed — `memory_changes` registers in
-  phase 3 and its call shape is covered by the HTTP tests: the automation
-  fired on its first run, stayed silent on the unchanged runs (empty
-  `lastOutput`), and after a `memory_put` through another token the steered
-  session received the prompt naming the new concept. One detail learned
-  there: in Code Mode a tool's answer reaches the script **as an object,
-  already parsed** — a bare `JSON.parse` of it fails — hence the `typeof`
-  guard above.
+  remote server with `oauth: false` and the bearer header, through a logging
+  proxy), with the feed itself: the client's `tools/list` carried 18 tools
+  and `memory_changes` with `since` as an integer; a Code Mode script in the
+  isolated service — the five calls of the paging above, through OpenCode's
+  own MCP client — took a baseline (`next_cursor` = the head, 0 changes),
+  a page of 3 from `0` (`has_more: true`, `next_cursor` = the page's last
+  row), the next page from that cursor (its first row right after,
+  `has_more: false`, `next_cursor` = the head), and a cursor 1 000 past the
+  head (0 changes, `next_cursor` = the head); nothing came after the
+  baseline, as a baseline promises. An earlier run of the same recipe, with
+  `memory_list` standing in for the feed, fired on its first run, stayed
+  silent on the unchanged runs (empty `lastOutput`), and after a
+  `memory_put` through another token the steered session received the prompt
+  naming the new concept. One detail learned there: in Code Mode a tool's
+  answer reaches the script **as an object, already parsed** — a bare
+  `JSON.parse` of it fails — hence the `typeof` guard above. And a Code Mode
+  script names a server the session's catalog knows: a server configured in
+  the project's `opencode.json` was an "Unknown Code Mode tool" to the API
+  while `opencode mcp list` showed it connected; the same server in the user
+  configuration was found.
 
 **3. Push — not built.** OpenCode's events are the MCP Events extension
 (`io.modelcontextprotocol/events`): its client declares it, `list_mcp_events`
