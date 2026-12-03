@@ -103,15 +103,46 @@ func (r *Repo) InTx(ctx context.Context, fn func(tx *Repo) error) error {
 }
 
 // withTx is the transaction of a write: the one the repository is in, or a
-// new one for this write.
+// new one for this write. The closure's own errors pass as they are — a
+// conflict, a lease, a missing row is worded already — and only a failure
+// to begin or to commit is prefixed here (pgx.BeginFunc could not tell the
+// three apart, and a typed answer came out as "begin: …").
 func (r *Repo) withTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	if r.tx != nil {
 		return fn(r.tx)
 	}
-	if err := pgx.BeginFunc(ctx, r.db, fn); err != nil {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
+	// A committed transaction's rollback is a no-op: this only undoes an
+	// abandoned one.
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
 	return nil
+}
+
+// LockTimeout bounds, inside the repository's transaction, how long its
+// statements wait for a lock another connection holds: past it a statement
+// fails with SQLSTATE 55P03 and the transaction goes back. The mass rewrite
+// sets it so that a terminal never hangs; a test sets it to prove that a
+// write waits — the wait becomes an outcome and not a timing.
+func (r *Repo) LockTimeout(ctx context.Context, wait time.Duration) error {
+	if _, err := r.conn().Exec(ctx, lockTimeout(wait)); err != nil {
+		return mapErr(err)
+	}
+	return nil
+}
+
+// lockTimeout is the statement that bounds a transaction's wait for a lock
+// (SET takes no parameters, so the value is formatted in).
+func lockTimeout(wait time.Duration) string {
+	return fmt.Sprintf(`SET LOCAL lock_timeout = %d`, wait.Milliseconds())
 }
 
 // rewriteDefaultWait is how long `capsa encrypt` / `capsa decrypt` wait for
@@ -160,6 +191,9 @@ func chunkAAD(conceptID int64, ord int) string       { return aad("chunk", conce
 func versionAAD(conceptID int64, version int) string { return aad("version", conceptID, version) }
 func episodeAAD(bundleID string) string              { return aad("episode", bundleID) }
 func queryAAD() string                               { return aad("query_log") }
+func skillFileAAD(conceptID int64, filePath string) string {
+	return aad("skill_file", conceptID, filePath)
+}
 
 // Bundle is a knowledge base: one OKF bundle.
 type Bundle struct {
@@ -337,6 +371,11 @@ type WriteOptions struct {
 	// concept — the version the caller had read. A concept at another
 	// version is a VersionConflictError; so is one that does not exist yet.
 	ExpectedVersion int
+	// MustNotExist makes the write a creation only: a concept that is
+	// already there refuses it with a VersionConflictError whose Stored is
+	// the version it is at, whatever the content. Checked under the row
+	// lock, like the version.
+	MustNotExist bool
 	// ExceptLeaseOf is the token a task transition belongs to. While a lease
 	// row of another token sits on the concept, the write is refused with
 	// ErrLeaseHeld: the transition's claim was taken over after its holder
@@ -369,11 +408,33 @@ type AuditRow struct {
 	Extra map[string]any
 }
 
-// insertAudit writes an audit row in the transaction of the write it records.
+// auditLock is taken by every write of an audit row, in the write's
+// transaction and immediately before the insert. The lock is held until
+// commit, so ids are handed out in commit order: a row with a higher id is
+// never committed while one with a lower id is still in flight, and a
+// reader's `id > since` is exact — a change is never committed under an id
+// a client has moved past already. The row is written as the last
+// statement of its write (a concept write writes the chunks and the edges
+// first), so what the lock serializes is an insert and a commit.
+const auditLock = `SELECT pg_advisory_xact_lock(hashtext('capsa:audit'))`
+
+// lockAudit takes the audit lock in the transaction.
+func lockAudit(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, auditLock); err != nil {
+		return mapErr(err)
+	}
+	return nil
+}
+
+// insertAudit writes an audit row in the transaction of the write it
+// records — under the audit lock, taken here, right before the insert.
 func insertAudit(ctx context.Context, tx pgx.Tx, a AuditRow, bundleID, conceptPath string, detail map[string]any) error {
 	raw, err := json.Marshal(detail) //nolint:errchkjson // identifiers, counts and time values
 	if err != nil {
 		return fmt.Errorf("audit detail: %w", err) // not a statement: what failed is named
+	}
+	if err := lockAudit(ctx, tx); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
 		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6::jsonb)`,
@@ -391,15 +452,28 @@ var ErrVersionConflict = errors.New("capsa: version conflict")
 // one the caller expected. For a concept that does not exist, Stored is 0
 // and the error is also ErrNotFound: it says the concept is missing and
 // that the expected version was wrong, and a transport may answer either.
+// For a concept that was created while the write was on its way, Stored is
+// 1 and the text says so.
 type VersionConflictError struct {
 	Path     string
 	Stored   int
 	Expected int
+	// MustNotExist says the write was a creation only: the text says the
+	// concept exists rather than that the version is another one.
+	MustNotExist bool
+	// meanwhile says the write was unconditional and the row appeared
+	// under it: the text asks the caller to read the concept and decide.
+	meanwhile bool
 }
 
 func (e *VersionConflictError) Error() string {
-	if e.Stored == 0 {
+	switch {
+	case e.Stored == 0:
 		return fmt.Sprintf("%v: %s does not exist; expected version %d", ErrVersionConflict, e.Path, e.Expected)
+	case e.MustNotExist:
+		return fmt.Sprintf("%v: %s exists, at version %d; it was to be created new", ErrVersionConflict, e.Path, e.Stored)
+	case e.meanwhile:
+		return fmt.Sprintf("%v: %s was created meanwhile, at version %d; read it and decide", ErrVersionConflict, e.Path, e.Stored)
 	}
 	return fmt.Sprintf("%v: %s is at version %d, not %d", ErrVersionConflict, e.Path, e.Stored, e.Expected)
 }
@@ -423,99 +497,28 @@ func (r *Repo) UpsertConcept(ctx context.Context, c *Concept, actor string) (Ups
 }
 
 // UpsertConceptIfVersion is UpsertConcept for a caller that has read the
-// concept: when expectedVersion is positive, the write is refused with a
-// VersionConflictError unless the stored version is that one.
+// concept: a positive expectedVersion must be the stored one, and zero
+// means the concept must not exist yet — each is a VersionConflictError
+// otherwise.
 func (r *Repo) UpsertConceptIfVersion(ctx context.Context, c *Concept, actor string, expectedVersion int) (UpsertConceptResult, error) {
-	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{ExpectedVersion: expectedVersion})
+	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{ExpectedVersion: expectedVersion, MustNotExist: expectedVersion == 0})
 }
 
-// UpsertConceptIf is UpsertConcept under WriteOptions. The version is
-// compared under the row lock, before the content hash: a write of unchanged
-// content with a stale expected version is still a conflict.
+// UpsertConceptIf is UpsertConcept under WriteOptions. A write of unchanged
+// content at or past the version the caller read is a no-op: the content it
+// sent is what is stored — its own write, landed, whose answer was lost —
+// and it is answered as a success that changed nothing. Unchanged content
+// below the expected version is a conflict, as is changed content at any
+// other version: the version is compared under the row lock.
 func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o WriteOptions) (UpsertConceptResult, error) {
 	var res UpsertConceptResult
 	err := r.withTx(ctx, func(tx pgx.Tx) error {
-		var (
-			id      int64
-			hash    string
-			version int
-		)
-		err := tx.QueryRow(ctx, `SELECT id AS id, content_hash AS content_hash, version AS version
-			FROM memory_concepts WHERE bundle_id = $1::uuid AND path = $2 FOR UPDATE`, c.BundleID, c.Path).
-			Scan(&id, &hash, &version)
-		created := errors.Is(err, pgx.ErrNoRows)
-		switch {
-		case created:
-			if o.ExpectedVersion > 0 {
-				return &VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
-			}
-			s, serr := r.sealedConcept(c)
-			if serr != nil {
-				return serr
-			}
-			rows, qerr := tx.Query(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags,
-				status, stale_after, stale_malformed, superseded_by, trust_tier, frontmatter, body, content,
-				content_hash, created_by)
-				VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-				RETURNING id AS id, version AS version`,
-				c.BundleID, c.Path, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
-				c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, actor)
-			if qerr != nil {
-				return mapErr(qerr)
-			}
-			inserted, cerr := pgx.CollectOneRow(rows, pgx.RowToStructByName[struct {
-				ID      int64 `db:"id"`
-				Version int   `db:"version"`
-			}])
-			if cerr != nil {
-				return mapErr(cerr)
-			}
-			id, version = inserted.ID, inserted.Version
-		case err != nil:
-			return mapErr(err)
-		case o.ExpectedVersion > 0 && version != o.ExpectedVersion:
-			return &VersionConflictError{Path: c.Path, Stored: version, Expected: o.ExpectedVersion}
-		case hash == c.ContentHash:
-			// Unchanged: nothing to write, whatever the lease.
-		default:
-			s, serr := r.sealedConcept(c)
-			if serr != nil {
-				return serr
-			}
-			stored := version
-			version++
-			// The guard's clause and its two parameters exist only under a guard.
-			stmt := `UPDATE memory_concepts SET type = $3, title = $4, description = $5, tags = $6,
-				status = $7, stale_after = $8, stale_malformed = $9, superseded_by = $10, trust_tier = $11,
-				frontmatter = $12, body = $13, content = $14, content_hash = $15, version = $16, updated_at = now()
-				WHERE id = $1 AND $2::uuid = bundle_id AND version = $17`
-			args := []any{id, c.BundleID, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
-				c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, version, stored}
-			if o.ExceptLeaseOf != "" || o.AnyLeaseRefuses {
-				stmt += leaseGuard
-				args = append(args, nullIfEmpty(o.ExceptLeaseOf), o.AnyLeaseRefuses)
-			}
-			ct, uerr := tx.Exec(ctx, stmt, args...)
-			if uerr != nil {
-				return mapErr(uerr)
-			}
-			if ct.RowsAffected() == 0 {
-				return ErrLeaseHeld // the version was compared under the lock: only the lease can refuse
-			}
-		}
-		res = UpsertConceptResult{ID: id, Changed: created || hash != c.ContentHash, Version: version, Created: created}
-		if res.Changed {
-			versioned, verr := r.seal(c.Content, versionAAD(id, version)+"content")
-			if verr != nil {
-				return verr
-			}
-			if _, ierr := tx.Exec(ctx, `INSERT INTO memory_concept_versions (concept_id, version, content, content_hash, actor)
-				VALUES ($1, $2, $3, $4, $5)`, id, version, versioned, c.ContentHash, actor); ierr != nil {
-				return mapErr(ierr)
-			}
+		var err error
+		if res, err = r.conceptWrite(ctx, tx, c, actor, o); err != nil {
+			return err
 		}
 		if o.Audit != nil {
-			return r.writeAudit(ctx, tx, *o.Audit, c, res)
+			return r.conceptAudit(ctx, tx, *o.Audit, c, res)
 		}
 		return nil
 	})
@@ -528,15 +531,127 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 	return res, nil
 }
 
+// conceptWrite is the concept write itself, in the transaction given: the
+// row read under its lock, the conditions checked, the version row stored.
+// Not the audit row — that is the write's last statement and the caller's
+// to write: UpsertConceptIf writes it right here; a write with more to
+// store after the concept (a skill's files) stores that first and the row
+// last.
+func (r *Repo) conceptWrite(ctx context.Context, tx pgx.Tx, c *Concept, actor string, o WriteOptions) (UpsertConceptResult, error) {
+	var (
+		id      int64
+		hash    string
+		version int
+	)
+	err := tx.QueryRow(ctx, `SELECT id AS id, content_hash AS content_hash, version AS version
+		FROM memory_concepts WHERE bundle_id = $1::uuid AND path = $2 FOR UPDATE`, c.BundleID, c.Path).
+		Scan(&id, &hash, &version)
+	created := errors.Is(err, pgx.ErrNoRows)
+	switch {
+	case created:
+		if o.ExpectedVersion > 0 {
+			return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
+		}
+		s, serr := r.sealedConcept(c)
+		if serr != nil {
+			return UpsertConceptResult{}, serr
+		}
+		rows, qerr := tx.Query(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags,
+			status, stale_after, stale_malformed, superseded_by, trust_tier, frontmatter, body, content,
+			content_hash, created_by)
+			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			RETURNING id AS id, version AS version`,
+			c.BundleID, c.Path, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
+			c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, actor)
+		if qerr != nil {
+			if isDuplicateKey(qerr) {
+				return UpsertConceptResult{}, createdMeanwhile(c, o)
+			}
+			return UpsertConceptResult{}, mapErr(qerr)
+		}
+		inserted, cerr := pgx.CollectOneRow(rows, pgx.RowToStructByName[struct {
+			ID      int64 `db:"id"`
+			Version int   `db:"version"`
+		}])
+		if cerr != nil {
+			return UpsertConceptResult{}, mapErr(cerr)
+		}
+		id, version = inserted.ID, inserted.Version
+	case err != nil:
+		return UpsertConceptResult{}, mapErr(err)
+	case o.MustNotExist:
+		return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: version, MustNotExist: true}
+	case hash == c.ContentHash && atOrPast(version, o.ExpectedVersion):
+		// Unchanged, at or past the version read: nothing to write,
+		// whatever the lease.
+	case o.ExpectedVersion > 0 && version != o.ExpectedVersion:
+		return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: version, Expected: o.ExpectedVersion}
+	default:
+		s, serr := r.sealedConcept(c)
+		if serr != nil {
+			return UpsertConceptResult{}, serr
+		}
+		stored := version
+		version++
+		// The guard's clause and its two parameters exist only under a guard.
+		stmt := `UPDATE memory_concepts SET type = $3, title = $4, description = $5, tags = $6,
+			status = $7, stale_after = $8, stale_malformed = $9, superseded_by = $10, trust_tier = $11,
+			frontmatter = $12, body = $13, content = $14, content_hash = $15, version = $16, updated_at = now()
+			WHERE id = $1 AND $2::uuid = bundle_id AND version = $17`
+		args := []any{id, c.BundleID, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
+			c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, version, stored}
+		if o.ExceptLeaseOf != "" || o.AnyLeaseRefuses {
+			stmt += leaseGuard
+			args = append(args, nullIfEmpty(o.ExceptLeaseOf), o.AnyLeaseRefuses)
+		}
+		ct, uerr := tx.Exec(ctx, stmt, args...)
+		if uerr != nil {
+			return UpsertConceptResult{}, mapErr(uerr)
+		}
+		if ct.RowsAffected() == 0 {
+			return UpsertConceptResult{}, ErrLeaseHeld // the version was compared under the lock: only the lease can refuse
+		}
+	}
+	res := UpsertConceptResult{ID: id, Changed: created || hash != c.ContentHash, Version: version, Created: created}
+	if res.Changed {
+		versioned, verr := r.seal(c.Content, versionAAD(id, version)+"content")
+		if verr != nil {
+			return UpsertConceptResult{}, verr
+		}
+		if _, ierr := tx.Exec(ctx, `INSERT INTO memory_concept_versions (concept_id, version, content, content_hash, actor)
+			VALUES ($1, $2, $3, $4, $5)`, id, version, versioned, c.ContentHash, actor); ierr != nil {
+			return UpsertConceptResult{}, mapErr(ierr)
+		}
+	}
+	return res, nil
+}
+
+// createdMeanwhile is the answer to a first write whose insert met the
+// row of another first write of the path, committed between this one's
+// read and its insert (the unique key said so): a conflict the caller can
+// act on, not a database error. A create-only write gets the wording it
+// would have had seeing the row; an unconditional one is asked to read the
+// concept and decide.
+func createdMeanwhile(c *Concept, o WriteOptions) error {
+	return &VersionConflictError{Path: c.Path, Stored: 1, Expected: o.ExpectedVersion, MustNotExist: o.MustNotExist, meanwhile: !o.MustNotExist}
+}
+
+// atOrPast says whether a stored version is at or past the one the caller
+// read — the version it expected, when it expected one: then a write of
+// unchanged content is the caller's own, landed.
+func atOrPast(stored, expected int) bool {
+	return expected <= 0 || stored >= expected
+}
+
 // leaseGuard closes the UPDATE of a guarded concept write ($18: the token
 // whose transition it is, $19: whether any lease refuses the write).
 const leaseGuard = ` AND NOT EXISTS (SELECT 1 FROM memory_task_leases l WHERE l.concept_id = memory_concepts.id
 	AND ($19::boolean OR l.token_id IS DISTINCT FROM $18::uuid))`
 
-// writeAudit records a concept write in the audit log, inside the write's
+// conceptAudit records a concept write in the audit log, inside the write's
 // transaction. The detail is identifiers only: created, changed, the version
 // after the write and the content hash, plus what the caller adds.
-func (r *Repo) writeAudit(ctx context.Context, tx pgx.Tx, a AuditRow, c *Concept, res UpsertConceptResult) error {
+func (r *Repo) conceptAudit(ctx context.Context, tx pgx.Tx, a AuditRow, c *Concept, res UpsertConceptResult) error {
 	detail := make(map[string]any, len(a.Extra)+4)
 	maps.Copy(detail, a.Extra)
 	detail["created"] = res.Created
@@ -544,6 +659,15 @@ func (r *Repo) writeAudit(ctx context.Context, tx pgx.Tx, a AuditRow, c *Concept
 	detail["version"] = res.Version
 	detail["hash"] = c.ContentHash
 	return insertAudit(ctx, tx, a, c.BundleID, c.Path, detail)
+}
+
+// WriteAudit is conceptAudit for a write that has more to do after the
+// concept: PutConcept stores the concept with no audit option, then the
+// chunks and the edges, and calls this as its last statement — so the audit
+// lock, taken here, is held for an insert and a commit and nothing else.
+// It runs in the repository's transaction (the one an InTx opened).
+func (r *Repo) WriteAudit(ctx context.Context, a AuditRow, c *Concept, res UpsertConceptResult) error {
+	return r.withTx(ctx, func(tx pgx.Tx) error { return r.conceptAudit(ctx, tx, a, c, res) })
 }
 
 // sealedConceptFields is a concept's text as the database holds it: sealed
@@ -595,8 +719,24 @@ func (r *Repo) openConcept(c *Concept) error {
 
 // GetConcept returns the concept by bundle and path.
 func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept, error) {
-	rows, err := r.conn().Query(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
+	return r.readConcept(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
 		WHERE bundle_id = $1::uuid AND path = $2`, bundleID, path)
+}
+
+// ConceptForUpdate is GetConcept under the row lock, in the repository's
+// transaction: what a write reads about the concept it is about to store,
+// so that what it decides on — the type it overwrites, the lease that sits
+// on it, the verification events it keeps — is what the write meets.
+// ErrNotFound for a concept that is not there yet.
+func (r *Repo) ConceptForUpdate(ctx context.Context, bundleID, path string) (*Concept, error) {
+	return r.readConcept(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
+		WHERE bundle_id = $1::uuid AND path = $2 FOR UPDATE`, bundleID, path)
+}
+
+// readConcept runs a concept listing statement and opens the row it
+// returns.
+func (r *Repo) readConcept(ctx context.Context, stmt string, args ...any) (*Concept, error) {
+	rows, err := r.conn().Query(ctx, stmt, args...)
 	if err != nil {
 		return nil, opErr("get concept", err)
 	}
@@ -693,11 +833,26 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 			FROM gone`
 		args = append(args, nullIfEmpty(audit.TokenID), audit.Actor, audit.Action)
 	}
-	ct, err := r.conn().Exec(ctx, stmt, args...)
+	// In a transaction, so that the lock the audit insert takes is held
+	// until commit: the delete and its rows are one statement.
+	var n int64
+	err := r.withTx(ctx, func(tx pgx.Tx) error {
+		if audit != nil {
+			if err := lockAudit(ctx, tx); err != nil {
+				return err
+			}
+		}
+		ct, err := tx.Exec(ctx, stmt, args...)
+		if err != nil {
+			return mapErr(err)
+		}
+		n = ct.RowsAffected()
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("delete missing concepts: %w", mapErr(err))
+		return 0, fmt.Errorf("delete missing concepts: %w", err)
 	}
-	return ct.RowsAffected(), nil
+	return n, nil
 }
 
 // Version is one stored version of a concept.
@@ -746,59 +901,186 @@ const chunkTSV = `CASE WHEN $5 THEN NULL ELSE
 	setweight(to_tsvector('russian', $7), 'B') ||
 	setweight(to_tsvector('simple', regexp_replace($7, '[_.\-/]+', ' ', 'g')), 'C') END`
 
-// ReplaceChunks stores the chunks of a concept, replacing the previous ones.
-// Their embeddings start out NULL: the concept is findable through the
-// full-text index at once (unless content is sealed) and through the vector
-// index once embedded.
+// ReplaceChunks makes chunks the concept's chunks, keeping what did not
+// change. A stored chunk whose (heading, text) is one of the new ones keeps
+// its row — and its embedding — at its new place when the place moved; the
+// rows no longer matched are deleted, and the new chunks are inserted
+// pending. So an edit of one section re-embeds that section's chunks and
+// not the whole concept, and an unchanged chunk is never without its
+// vector while the provider answers. The match is on content: a chunk's
+// place (ord) shifts when a section before it grows or shrinks, and a
+// sealed row is re-sealed for the place it moves to.
 func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []ChunkInput) error {
-	if _, err := r.conn().Exec(ctx, `DELETE FROM memory_chunks WHERE concept_id = $1`, conceptID); err != nil {
-		return fmt.Errorf("delete chunks: %w", mapErr(err))
+	stored, err := r.storedChunks(ctx, conceptID)
+	if err != nil {
+		return err
 	}
-	if len(chunks) == 0 {
+	// kept[i] is the stored row of new chunk i, -1 when it is new. A row is
+	// taken once; the same place wins over a row with a vector, which wins
+	// over any other.
+	kept := make([]int, len(chunks))
+	used := make([]bool, len(stored))
+	for i, c := range chunks {
+		kept[i] = -1
+		best, bestScore := -1, -1
+		for j, s := range stored {
+			if used[j] || s.Heading != c.Heading || s.Text != c.Text {
+				continue
+			}
+			score := 0
+			switch {
+			case s.Ord == c.Ord:
+				score = 2 // the same place
+			case s.HasVec:
+				score = 1 // another place, a vector to keep
+			}
+			if score > bestScore {
+				best, bestScore = j, score
+			}
+		}
+		if best >= 0 {
+			kept[i], used[best] = best, true
+		}
+	}
+	err = r.withTx(ctx, func(tx pgx.Tx) error {
+		// A kept row that moves goes to a temporary negative place first:
+		// its new place may be held, until the delete, by a row that goes.
+		moved := &pgx.Batch{}
+		for i, c := range chunks {
+			j := kept[i]
+			if j < 0 || stored[j].Ord == c.Ord {
+				continue
+			}
+			sealedHeading, sealedText, err := r.sealedChunk(conceptID, c)
+			if err != nil {
+				return err
+			}
+			moved.Queue(`UPDATE memory_chunks SET ord = $2, heading = $3, text = $4, tsv = `+chunkTSV+` WHERE id = $1`,
+				stored[j].ID, -c.Ord-1, sealedHeading, sealedText, r.Enabled(), c.Heading, c.Text)
+		}
+		if err := tx.SendBatch(ctx, moved).Close(); err != nil {
+			return mapErr(err)
+		}
+		var gone []int64
+		for j, s := range stored {
+			if !used[j] {
+				gone = append(gone, s.ID)
+			}
+		}
+		if len(gone) > 0 {
+			if _, err := tx.Exec(ctx, `DELETE FROM memory_chunks WHERE id = ANY($1::bigint[])`, gone); err != nil {
+				return mapErr(err)
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE memory_chunks SET ord = -ord - 1 WHERE concept_id = $1 AND ord < 0`, conceptID); err != nil {
+			return mapErr(err)
+		}
+		fresh := &pgx.Batch{}
+		for i, c := range chunks {
+			if kept[i] >= 0 {
+				continue
+			}
+			sealedHeading, sealedText, err := r.sealedChunk(conceptID, c)
+			if err != nil {
+				return err
+			}
+			fresh.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text, tsv) VALUES ($1, $2, $3, $4, `+chunkTSV+`)`,
+				conceptID, c.Ord, sealedHeading, sealedText, r.Enabled(), c.Heading, c.Text)
+		}
+		if err := tx.SendBatch(ctx, fresh).Close(); err != nil {
+			return mapErr(err)
+		}
 		return nil
-	}
-	batch := &pgx.Batch{}
-	for _, c := range chunks {
-		row := chunkAAD(conceptID, c.Ord)
-		heading, err := r.seal(c.Heading, row+"heading")
-		if err != nil {
-			return err
-		}
-		text, err := r.seal(c.Text, row+"text")
-		if err != nil {
-			return err
-		}
-		batch.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text, tsv) VALUES ($1, $2, $3, $4, `+chunkTSV+`)`,
-			conceptID, c.Ord, heading, text, r.Enabled(), c.Heading, c.Text)
-	}
-	if err := r.conn().SendBatch(ctx, batch).Close(); err != nil {
-		return fmt.Errorf("insert chunks: %w", mapErr(err))
+	})
+	if err != nil {
+		return fmt.Errorf("replace chunks: %w", err)
 	}
 	return nil
 }
 
-// SetChunkEmbeddings stores the embedding of each (ord) of a concept. Every
-// vector is checked before anything is written: pgvector refuses NaN, and one
-// bad vector would fail the whole batch — the failure would then look like
-// "nothing found" on every later search.
-func (r *Repo) SetChunkEmbeddings(ctx context.Context, conceptID int64, ords []int, vecs [][]float32) error {
+// storedChunk is a chunk row as the diff reads it: opened, and whether it
+// has a vector.
+type storedChunk struct {
+	ID      int64  `db:"id"`
+	Ord     int    `db:"ord"`
+	HasVec  bool   `db:"has_vec"`
+	Heading string `db:"heading"`
+	Text    string `db:"text"`
+}
+
+// storedChunks reads a concept's chunk rows in place order, opened.
+func (r *Repo) storedChunks(ctx context.Context, conceptID int64) ([]storedChunk, error) {
+	rows, err := r.conn().Query(ctx, `SELECT id AS id, ord AS ord, heading AS heading, text AS text,
+		embedding IS NOT NULL AS has_vec FROM memory_chunks WHERE concept_id = $1 ORDER BY ord`, conceptID)
+	if err != nil {
+		return nil, fmt.Errorf("replace chunks: %w", mapErr(err))
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[storedChunk])
+	if err != nil {
+		return nil, opErr("replace chunks", err)
+	}
+	for i := range out {
+		aad := chunkAAD(conceptID, out[i].Ord)
+		if out[i].Heading, err = r.open(out[i].Heading, aad+"heading"); err != nil {
+			return nil, err
+		}
+		if out[i].Text, err = r.open(out[i].Text, aad+"text"); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// sealedChunk is a chunk's heading and text as the row at its place holds
+// them: sealed for the chunk's associated data, or as written.
+func (r *Repo) sealedChunk(conceptID int64, c ChunkInput) (heading, text string, err error) {
+	aad := chunkAAD(conceptID, c.Ord)
+	if heading, err = r.seal(c.Heading, aad+"heading"); err != nil {
+		return "", "", err
+	}
+	if text, err = r.seal(c.Text, aad+"text"); err != nil {
+		return "", "", err
+	}
+	return heading, text, nil
+}
+
+// SetChunkEmbeddings stores the embedding of each (ord) of a concept,
+// version being the one the chunks were cut from (PendingChunk.Version),
+// and returns how many it stored. A vector lands only on a chunk of the
+// concept's current version that has none: a write that moved the concept
+// on makes a late answer a no-op, so one text's vector is never stored
+// under another text. Every vector is checked before anything is written:
+// pgvector refuses NaN, and one bad vector would fail the whole batch —
+// the failure would then look like "nothing found" on every later search.
+func (r *Repo) SetChunkEmbeddings(ctx context.Context, conceptID int64, version int, ords []int, vecs [][]float32) (int, error) {
 	if len(ords) != len(vecs) {
-		return fmt.Errorf("store embeddings: %d ords for %d vectors", len(ords), len(vecs))
+		return 0, fmt.Errorf("store embeddings: %d ords for %d vectors", len(ords), len(vecs))
 	}
 	for i, ord := range ords {
 		if !validVector(vecs[i]) {
-			return fmt.Errorf("store embeddings: chunk %d has an unusable vector (length %d, NaN, Inf or all zero)", ord, len(vecs[i]))
+			return 0, fmt.Errorf("store embeddings: chunk %d has an unusable vector (length %d, NaN, Inf or all zero)", ord, len(vecs[i]))
 		}
 	}
 	batch := &pgx.Batch{}
 	for i, ord := range ords {
-		batch.Queue(`UPDATE memory_chunks SET embedding = $3::halfvec WHERE concept_id = $1 AND ord = $2`,
-			conceptID, ord, vectorLiteral(vecs[i]))
+		batch.Queue(`UPDATE memory_chunks k SET embedding = $3::halfvec FROM memory_concepts c
+			WHERE c.id = k.concept_id AND k.concept_id = $1 AND k.ord = $2 AND c.version = $4 AND k.embedding IS NULL`,
+			conceptID, ord, vectorLiteral(vecs[i]), version)
 	}
-	if err := r.conn().SendBatch(ctx, batch).Close(); err != nil {
-		return fmt.Errorf("store embeddings: %w", mapErr(err))
+	results := r.conn().SendBatch(ctx, batch)
+	stored := 0
+	for range ords {
+		tag, err := results.Exec()
+		if err != nil {
+			_ = results.Close()
+			return stored, fmt.Errorf("store embeddings: %w", mapErr(err))
+		}
+		stored += int(tag.RowsAffected())
 	}
-	return nil
+	if err := results.Close(); err != nil {
+		return stored, fmt.Errorf("store embeddings: %w", mapErr(err))
+	}
+	return stored, nil
 }
 
 // PendingChunk is a stored chunk without an embedding.
@@ -807,13 +1089,22 @@ type PendingChunk struct {
 	Ord       int    `db:"ord"`
 	Heading   string `db:"heading"`
 	Text      string `db:"text"`
+	// Version is the concept's version the chunk was cut from: the vector
+	// is stored under it (SetChunkEmbeddings), and only while it is still
+	// the concept's.
+	Version int `db:"version"`
 }
+
+// pendingChunkColumns is the listing of the pending chunks, with the
+// version of the concept each belongs to.
+const pendingChunkColumns = `k.concept_id AS concept_id, k.ord AS ord, k.heading AS heading, k.text AS text, c.version AS version`
 
 // ListPendingChunks returns up to limit chunks that still have no embedding,
 // oldest concept first.
 func (r *Repo) ListPendingChunks(ctx context.Context, limit int) ([]PendingChunk, error) {
-	rows, err := r.conn().Query(ctx, `SELECT concept_id AS concept_id, ord AS ord, heading AS heading, text AS text
-		FROM memory_chunks WHERE embedding IS NULL ORDER BY concept_id, ord LIMIT $1`, limit)
+	rows, err := r.conn().Query(ctx, `SELECT `+pendingChunkColumns+`
+		FROM memory_chunks k JOIN memory_concepts c ON c.id = k.concept_id
+		WHERE k.embedding IS NULL ORDER BY k.concept_id, k.ord LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list pending chunks: %w", err)
 	}
@@ -833,8 +1124,9 @@ func (r *Repo) ListPendingChunks(ctx context.Context, limit int) ([]PendingChunk
 // is the whole installation's, and a put that read it opened every pending
 // chunk of every concept to find its own.
 func (r *Repo) ListPendingChunksOf(ctx context.Context, conceptID int64) ([]PendingChunk, error) {
-	rows, err := r.conn().Query(ctx, `SELECT concept_id AS concept_id, ord AS ord, heading AS heading, text AS text
-		FROM memory_chunks WHERE concept_id = $1 AND embedding IS NULL ORDER BY ord`, conceptID)
+	rows, err := r.conn().Query(ctx, `SELECT `+pendingChunkColumns+`
+		FROM memory_chunks k JOIN memory_concepts c ON c.id = k.concept_id
+		WHERE k.concept_id = $1 AND k.embedding IS NULL ORDER BY k.ord`, conceptID)
 	if err != nil {
 		return nil, fmt.Errorf("list pending chunks: %w", mapErr(err))
 	}
@@ -869,6 +1161,22 @@ type EdgeInput struct {
 	Src  string
 	Dst  string
 	Kind string
+}
+
+// LockBundle takes the bundle's row lock in the repository's transaction.
+// A rebuild of a bundle's edges takes it before it reads a single concept:
+// two rebuilds then run one after the other, and the second reads what the
+// first committed. Without it a rebuild that read before another's commit
+// and wrote after it put back the links the other had removed — the
+// whole-bundle replace cannot tell a stale row from a fresh one. A put and
+// a bundle's import hold this lock from their first statement (the bundle's
+// upsert updates the row), so for them the call is a no-op; the paths that
+// resolve the bundle outside their transaction need it.
+func (r *Repo) LockBundle(ctx context.Context, bundleID string) error {
+	if _, err := r.conn().Exec(ctx, `SELECT id FROM memory_bundles WHERE id = $1::uuid FOR UPDATE`, bundleID); err != nil {
+		return fmt.Errorf("lock bundle: %w", mapErr(err))
+	}
+	return nil
 }
 
 // ReplaceEdges stores the bundle graph of a bundle, replacing the previous
@@ -1030,6 +1338,15 @@ func mapErr(err error) error {
 	}
 	return err
 }
+
+// isDuplicateKey reports PostgreSQL's unique violation (SQLSTATE 23505).
+func isDuplicateKey(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == pgErrUniqueViolation
+}
+
+// pgErrUniqueViolation is SQLSTATE 23505.
+const pgErrUniqueViolation = "23505"
 
 // ConceptContent is a concept's identity plus its whole file, what the
 // service needs to recompute the links of a bundle.

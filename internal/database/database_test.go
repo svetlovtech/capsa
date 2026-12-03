@@ -255,7 +255,7 @@ func TestMigrateUpDirtyLedgerIsReportedNotForced(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Dirty database version", "the migrator refuses a dirty ledger")
 
-	report, err := Doctor(ctx, dsn, true, nil)
+	report, err := Doctor(ctx, dsn, true, nil, true)
 	require.NoError(t, err)
 	assert.False(t, report.Ready)
 	schema := checkOf(t, report, "schema")

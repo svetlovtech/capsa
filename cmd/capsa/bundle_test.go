@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -64,13 +67,16 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, 3, mustJSON(t, out)["unchanged"], "the same files are left alone")
 
-	// With --index (the default) and no endpoint the import still succeeds,
-	// and says the chunks are pending.
+	// With --index (the default) and no endpoint the import still succeeds:
+	// one JSON document on stdout, the reason nothing was embedded on stderr.
 	code, out = runArgs(t, "import", "--dir", smoke, "--slug", "smoke")
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Contains(t, out.stdout, `"embedded": 0`)
-	assert.Contains(t, out.stdout, "no embeddings endpoint configured")
-	assert.Contains(t, out.stdout, `"unchanged": 3`)
+	got = oneJSONDocument(t, out)
+	assert.EqualValues(t, 0, got["embedded"])
+	assert.EqualValues(t, 3, got["unchanged"])
+	assert.Greater(t, got["pending_chunks"], float64(0), "nothing was embedded: every chunk still waits")
+	assert.Contains(t, out.stderr, "no embeddings endpoint configured")
+	assert.NotContains(t, out.stdout, "no embeddings endpoint", "a diagnostic never shares stdout with the answer")
 
 	// export writes the files back.
 	exported := filepath.Join(t.TempDir(), "exported")
@@ -81,6 +87,16 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 		_, err := os.Stat(filepath.Join(exported, rel))
 		assert.NoError(t, err, rel)
 	}
+	// The directory is not empty any more: a second export is refused
+	// (exit 1, nothing written) unless --yes says to write into it.
+	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", exported)
+	assert.Equal(t, exitFail, code)
+	assert.Empty(t, out.stdout)
+	assert.Contains(t, out.stderr, "directory is not empty")
+	assert.Contains(t, out.stderr, "rerun with --yes")
+	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", exported, "--yes")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.EqualValues(t, 3, mustJSON(t, out)["concepts"])
 	code, _ = runArgs(t, "export")
 	assert.Equal(t, exitUsage, code)
 	code, out = runArgs(t, "export", "--slug", "ghost", "--dir", exported)
@@ -134,23 +150,90 @@ func longBundle(t *testing.T) string {
 	return dir
 }
 
-func TestIndexAll(t *testing.T) {
+// oneJSONDocument decodes stdout as exactly one JSON object: the house rule
+// is one indented document, and a script reads it whole.
+func oneJSONDocument(t *testing.T, out captured) map[string]any {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(out.stdout))
+	var m map[string]any
+	require.NoError(t, dec.Decode(&m), "stdout: %s\nstderr: %s", out.stdout, out.stderr)
+	var extra any
+	err := dec.Decode(&extra)
+	require.ErrorIs(t, err, io.EOF, "stdout must hold one JSON document, not a second one: %s", out.stdout)
+	return m
+}
+
+// embeddingsServer answers /embeddings the way an OpenAI-compatible provider
+// does: one vector of the stored width per input, all the same.
+func embeddingsServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req) //nolint:errchkjson // a test double answers whatever it is asked
+		vec := make([]float64, store.VectorDim)
+		for i := range vec {
+			vec[i] = 0.01
+		}
+		data := make([]map[string]any, 0, len(req.Input))
+		for i := range req.Input {
+			data = append(data, map[string]any{"embedding": vec, "index": i})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data}) //nolint:errchkjson // a map of numbers
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// `capsa import` answers with one JSON document that carries the indexing
+// step too: with an embeddings endpoint the `embedded` count sits beside the
+// stats, and nothing else reaches stdout.
+func TestImportEmbedsIntoOneDocument(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	smoke := smokeBundle(t) // before the first runArgs: each call changes the working directory
+	endpoint := embeddingsServer(t)
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", endpoint.URL+"/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "bge-m3")
+	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
+
+	code, out := runArgs(t, "import", "--dir", smoke, "--slug", "smoke")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, 3, got["created"])
+	assert.Greater(t, got["embedded"], float64(0), "the pending chunks were embedded, and the count is in the document")
+	assert.EqualValues(t, 0, got["pending_chunks"], "what the import reported as pending is embedded by now")
+	assert.Contains(t, out.stderr, "embedded ", "the progress goes to stderr")
+	assert.NotContains(t, out.stdout, "chunks\n", "and only the document goes to stdout")
+
+	code, out = runArgs(t, "import", "--dir", smoke, "--slug", "smoke", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = oneJSONDocument(t, out)
+	assert.EqualValues(t, 0, got["embedded"], "--index=false: the step did not run")
+	assert.EqualValues(t, 0, got["pending_chunks"], "and nothing waited")
+}
+
+func TestEmbedPending(t *testing.T) {
 	pool := testdb.New(t)
 	logger := slog.New(slog.DiscardHandler)
 	plain := service.New(store.New(pool), nil, logger, service.Config{})
 
 	// Without an endpoint an import reports and goes on; the index command fails.
 	read := capsys(t)
-	require.NoError(t, indexAll(t.Context(), plain, false))
-	assert.JSONEq(t, `{"embedded": 0, "pending": 0, "note": "no embeddings endpoint configured; chunks stay pending until one is set (then `+"`capsa index`"+`)"}`, read().stdout)
-	read = capsys(t)
-	err := indexAll(t.Context(), plain, true)
+	step, err := embedPending(t.Context(), plain, false)
+	require.NoError(t, err)
+	assert.Zero(t, step.Embedded)
+	assert.Equal(t, "no embeddings endpoint configured; 0 chunks stay pending until one is set (then `capsa index`)", step.Note)
+	assert.Empty(t, read().stdout, "the note is the caller's to print, and never as a document")
+	_, err = embedPending(t.Context(), plain, true)
 	require.Error(t, err)
 	assert.Equal(t, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL): 0 chunks are pending", err.Error())
 	assert.Empty(t, read().stdout, "the error is the answer, not JSON")
 
 	// A provider that was down at import time leaves the chunks pending;
-	// indexAll embeds them, batch by batch.
+	// embedPending embeds them, batch by batch.
 	fake := embed.NewFake(1024)
 	svc := service.New(store.New(pool), fake, logger, service.Config{})
 	dir := longBundle(t)
@@ -161,10 +244,12 @@ func TestIndexAll(t *testing.T) {
 	assert.Equal(t, -1, pendingOf(t.Context(), svc, "ghost"))
 
 	read = capsys(t)
-	require.NoError(t, indexAll(t.Context(), svc, true))
+	step, err = embedPending(t.Context(), svc, true)
+	require.NoError(t, err)
 	out := read()
-	assert.JSONEq(t, `{"embedded": `+strconv.Itoa(st.Pending)+`}`, out.stdout)
-	assert.Contains(t, out.stderr, "embedded 128 chunks\n", "the progress goes to stderr, the result to stdout")
+	assert.Equal(t, st.Pending, step.Embedded)
+	assert.Contains(t, out.stderr, "embedded 128 chunks\n", "the progress goes to stderr")
+	assert.Empty(t, out.stdout, "nothing goes to stdout: the command that called decides the document")
 	assert.Zero(t, pendingOf(t.Context(), svc, "kb"))
 
 	// A provider that fails after the first batch: the batches that were
@@ -172,15 +257,122 @@ func TestIndexAll(t *testing.T) {
 	_, err = svc.ImportBundle(t.Context(), "test", dir, "again", false, false)
 	require.NoError(t, err)
 	down := service.New(store.New(pool), &flaky{Provider: fake, failAt: 2}, logger, service.Config{})
-	read = capsys(t)
-	err = indexAll(t.Context(), down, true)
+	step, err = embedPending(t.Context(), down, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "index pending chunks: ")
-	out = read()
-	assert.Contains(t, out.stdout, `"embedded": 128`, "what was embedded before the failure")
-	assert.Contains(t, out.stdout, `"pending_error": "embed pending chunks: provider down"`)
+	assert.Equal(t, 128, step.Embedded, "what was embedded before the failure is in the step")
+
+	// `capsa index` is where the absence of an endpoint is an error.
+	clearSettings(t)
+	t.Setenv("CAPSA_DATABASE_URL", testdb.Create(t))
+	code, out := runArgs(t, "index")
+	assert.Equal(t, exitFail, code)
+	assert.Contains(t, out.stderr, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL)")
+	assert.Contains(t, out.stderr, "chunks are pending")
+	assert.Empty(t, out.stdout)
 
 	// A closed database: nothing to count.
 	pool.Close()
 	assert.Equal(t, -1, pendingOf(t.Context(), plain, "kb"))
+}
+
+// skillsFixture is the directory of Agent Skills under testdata.
+func skillsFixture(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.Abs("../../testdata/skills")
+	require.NoError(t, err)
+	return dir
+}
+
+// `capsa import --skills` and `capsa export --skills`: the flags, the usage
+// errors, one JSON document each, and the empty-directory rule of the export.
+func TestImportExportSkillsCommands(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	src := skillsFixture(t)
+
+	for name, args := range map[string][]string{
+		"skills with wrap":      {"import", "--dir", src, "--slug", "harbor", "--skills", "--wrap"},
+		"skills without a slug": {"import", "--dir", src, "--skills"},
+		"skills without a dir":  {"export", "--slug", "harbor", "--skills"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, out := runArgs(t, args...)
+			assert.Equal(t, exitUsage, code)
+			assert.Empty(t, out.stdout)
+		})
+	}
+
+	code, out := runArgs(t, "import", "--dir", src, "--slug", "harbor", "--skills", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, 3, got["skills"])
+	assert.EqualValues(t, 3, got["created"])
+	assert.EqualValues(t, 6, got["files"])
+	assert.EqualValues(t, 0, got["embedded"])
+	assert.EqualValues(t, 3, got["pending_chunks"])
+	assert.NotContains(t, out.stdout, "concepts", "the skills report has no bundle fields")
+
+	// With the indexing step and no endpoint: one document, the reason on stderr.
+	code, out = runArgs(t, "import", "--dir", src, "--slug", "harbor", "-k")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = oneJSONDocument(t, out)
+	assert.EqualValues(t, 3, got["unchanged"], "the same folders again")
+	assert.EqualValues(t, 0, got["embedded"])
+	assert.EqualValues(t, 3, got["pending_chunks"])
+	assert.Contains(t, out.stderr, "no embeddings endpoint configured")
+
+	// export --skills: an empty directory, or none yet.
+	out1 := filepath.Join(t.TempDir(), "harbor")
+	code, out = runArgs(t, "export", "--slug", "harbor", "--dir", out1, "--skills")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = oneJSONDocument(t, out)
+	assert.EqualValues(t, 3, got["skills"])
+	assert.EqualValues(t, 6, got["files"])
+	assert.Equal(t, "harbor", got["slug"])
+	for _, rel := range []string{"deploy/SKILL.md", "deploy/scripts/rollout.sh", "triage/SKILL.md", "triage/assets/.env.example", "release-notes/SKILL.md"} {
+		_, err := os.Stat(filepath.Join(out1, filepath.FromSlash(rel)))
+		assert.NoError(t, err, rel)
+	}
+	same, err := os.ReadFile(filepath.Join(out1, "deploy", "SKILL.md"))
+	require.NoError(t, err)
+	source, err := os.ReadFile(filepath.Join(src, "deploy", "SKILL.md"))
+	require.NoError(t, err)
+	assert.Equal(t, source, same, "a SKILL.md that had the type comes back byte for byte")
+
+	// A directory that is not empty: refused with exit 1 unless --yes; the
+	// shorthand works for the flag too.
+	out2 := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(out2, "mine.txt"), []byte("keep"), 0o600))
+	code, out = runArgs(t, "export", "--slug", "harbor", "--dir", out2, "--skills")
+	assert.Equal(t, exitFail, code)
+	assert.Contains(t, out.stderr, "export: capsa: directory is not empty")
+	assert.Contains(t, out.stderr, "rerun with --yes")
+	assert.Empty(t, out.stdout)
+	entries, err := os.ReadDir(out2)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "nothing was written")
+	code, out = runArgs(t, "export", "--slug", "harbor", "--dir", out2, "-k", "-y")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.EqualValues(t, 3, oneJSONDocument(t, out)["skills"])
+	kept, err := os.ReadFile(filepath.Join(out2, "mine.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "keep", string(kept), "what was there stays")
+
+	// A bad file in the directory, an unknown bundle.
+	bad := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(bad, "s"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(bad, "s", "SKILL.md"), []byte("---\ndescription: d\n---\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(bad, "s", "logo.png"), []byte{0x89, 'P', 'N', 'G', 0}, 0o600))
+	code, out = runArgs(t, "import", "--dir", bad, "--slug", "ghost", "--skills")
+	assert.Equal(t, exitFail, code)
+	assert.Contains(t, out.stderr, "error: import:")
+	assert.Contains(t, out.stderr, "skill folder s: okf: skill folder: logo.png: not text", "the folder and the file are named, once each")
+	assert.Empty(t, out.stdout)
+	code, out = runArgs(t, "stats")
+	require.Equal(t, exitOK, code)
+	assert.NotContains(t, out.stdout, "ghost")
+	code, out = runArgs(t, "export", "--slug", "ghost", "--dir", t.TempDir(), "--skills")
+	assert.Equal(t, exitFail, code)
+	assert.Contains(t, out.stderr, "export:")
 }

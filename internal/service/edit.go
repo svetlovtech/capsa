@@ -24,8 +24,11 @@ import (
 type WriteOption func(*writeOptions)
 
 type writeOptions struct {
-	// expectedVersion is the version the caller read; 0 is no check.
+	// expectedVersion is the version the caller read, when versionChecked:
+	// zero then means the concept must not exist yet, any other value must
+	// be the stored one.
 	expectedVersion int
+	versionChecked  bool
 	// action is what the audit row of the write says: "concept.put" unless
 	// said otherwise.
 	action string
@@ -39,16 +42,26 @@ type writeOptions struct {
 	detail map[string]any
 }
 
-// ExpectVersion refuses the write when the concept is not at version n — the
-// version the caller read — and writes nothing then (ErrVersionConflict;
-// StoredVersion reads the two versions out of the error). n == 0 is no
-// check. Any other n must be the stored version, and a concept that does not
-// exist yet is refused too. The check is made in the transaction of the
-// write itself, under the row lock: two writers that read the same version
-// cannot both pass.
+// ExpectVersion makes the write conditional on the concept's version, the
+// way an agent read it: n == 0 creates only — a concept that is already
+// there is refused — and any other n must be the stored version. Without
+// the option nothing is checked. A refused write stores nothing
+// (ErrVersionConflict; StoredVersion reads the two versions out of the
+// error). The check is made in the transaction of the write itself, under
+// the row lock: two writers that read the same version cannot both pass,
+// and two creators of one path cannot both create it.
 func ExpectVersion(n int) WriteOption {
-	return func(o *writeOptions) { o.expectedVersion = n }
+	return func(o *writeOptions) { o.expectedVersion, o.versionChecked = n, true }
 }
+
+// MustNotExist is ExpectVersion(0), spelled out: the write creates the
+// concept and is refused when a concept of that path is already there.
+func MustNotExist() WriteOption { return ExpectVersion(0) }
+
+// ErrInvalidVersion marks an expected version that makes no sense where it
+// was given: negative, or "must not exist" on a write that needs the
+// concept.
+var ErrInvalidVersion = errors.New("capsa: invalid expected_version")
 
 // auditAs records the write under another action (an edit or a deprecation
 // is not a put), with identifiers to add to its detail.
@@ -79,7 +92,7 @@ func writeOpts(opts []WriteOption) writeOptions {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if o.expectedVersion > 0 {
+	if o.versionChecked {
 		if o.detail == nil {
 			o.detail = map[string]any{}
 		}
@@ -91,7 +104,8 @@ func writeOpts(opts []WriteOption) writeOptions {
 // storeOptions is the repository's view of the options of a write.
 func (o writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
 	return store.WriteOptions{
-		ExpectedVersion: o.expectedVersion, ExceptLeaseOf: o.exceptLeaseOf, AnyLeaseRefuses: o.anyLeaseRefuses,
+		ExpectedVersion: o.expectedVersion, MustNotExist: o.versionChecked && o.expectedVersion == 0,
+		ExceptLeaseOf: o.exceptLeaseOf, AnyLeaseRefuses: o.anyLeaseRefuses,
 		Audit: &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: o.action, Extra: o.detail},
 	}
 }
@@ -115,7 +129,7 @@ func StoredVersion(err error) (stored, expected int, ok bool) {
 // gave none — so that a deprecation or an edit never overwrites a change
 // that landed between its own read and its write.
 func orExpected(opts []WriteOption, read int) []WriteOption {
-	if writeOpts(opts).expectedVersion > 0 {
+	if writeOpts(opts).versionChecked {
 		return opts
 	}
 	return append(slices.Clone(opts), ExpectVersion(read))
@@ -130,10 +144,12 @@ func orExpected(opts []WriteOption, read int) []WriteOption {
 // frontmatter is left as it is — memory_put is for that.
 type Edit struct {
 	// Section names the section by its heading text, matched
-	// case-insensitively at any level; the first heading with that text is
-	// taken, and "Parent > Child" names a section under a parent when the
-	// same heading text appears more than once. With Append it is the
-	// heading to add, with or without its hashes ("Notes" or "### Notes").
+	// case-insensitively at any level; a name that addresses more than one
+	// section is refused as ambiguous, and "Parent > Child" names the one
+	// meant. With Append it is the heading to add, with or without its
+	// hashes ("Notes" or "### Notes"); a heading the body already has at
+	// that place is refused — unless the text is the one under it, which
+	// is a retried append.
 	Section string `json:"section"`
 	// Content is the new text of the section, without the heading line.
 	Content string `json:"content"`
@@ -150,21 +166,29 @@ type Edit struct {
 
 var (
 	// ErrInvalidSection marks an edit that cannot be made: two operations at
-	// once, a heading with no text, a heading of more than one line.
+	// once, a heading with no text, a heading of more than one line, a
+	// name that addresses several sections, an append or a rename that
+	// would double a heading.
 	ErrInvalidSection = errors.New("capsa: invalid section")
 	// ErrSectionNotFound marks a heading the body does not have.
 	ErrSectionNotFound = errors.New("capsa: section not found")
+	// ErrTaskBody marks a section edit of a Task. Its body is the work and
+	// the outcome, not shared knowledge: the task tools write it, and a
+	// claimed task by its holder only (PutConcept's lease guard).
+	ErrTaskBody = errors.New("capsa: the body of a task is written by the task tools")
 )
 
-// SectionNotFoundError lists the headings of the body, as breadcrumbs
-// ("Parent > Child"), for a section name that matched none.
+// SectionNotFoundError names a section the body does not have. It carries
+// the name that was asked for and nothing of the body: a heading is
+// content, and an error travels wherever a transport sends it — to a token
+// that may hold `write` without `read`. The headings of a body are a
+// successful read's to give.
 type SectionNotFoundError struct {
-	Section  string
-	Headings []string
+	Section string
 }
 
 func (e *SectionNotFoundError) Error() string {
-	return fmt.Sprintf("%v: %q", ErrSectionNotFound, e.Section)
+	return fmt.Sprintf("%v: %q; memory_get returns the concept: name the heading as it is written, or as \"Parent > Child\"", ErrSectionNotFound, e.Section)
 }
 
 func (e *SectionNotFoundError) Unwrap() error { return ErrSectionNotFound }
@@ -201,6 +225,9 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 	if err := mayPutType(tok, c.Type); err != nil {
 		return nil, false, err
 	}
+	if c.Type == okf.TaskType {
+		return nil, false, fmt.Errorf("%w: %s", ErrTaskBody, c.Path)
+	}
 	edited, info, err := applyEdit(c.Content, e)
 	if err != nil {
 		return nil, false, err
@@ -216,6 +243,9 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 		detail["heading"] = info.heading
 	}
 	v, _, err := s.PutConcept(ctx, tok, slug, conceptPath, edited, append(orExpected(opts, c.Version), auditAs("concept.edit", detail))...)
+	if v != nil {
+		v.Changed = changed // the same answer as the second return value
+	}
 	return v, changed, err
 }
 
@@ -250,16 +280,39 @@ func applyEdit(content string, e *Edit) (string, editInfo, error) {
 	o := okf.SplitSections(body)
 	nl := bodyLineBreak(body)
 	if e.Append {
-		out, err := appendSection(body, o, e.Section, sectionText(e.Content, nl), nl)
-		return front.String() + out, editInfo{op: "append"}, err
+		text := sectionText(e.Content, nl)
+		out, err := appendSection(body, o, e.Section, text, nl)
+		if err != nil {
+			return "", info, err
+		}
+		if bc, dup := newDuplicate(o, okf.SplitSections(out)); dup {
+			// The heading is there already. With the very text: the append
+			// landed and its answer was lost — a no-op. With another text:
+			// refused, so that a heading is never doubled (and a section
+			// stays addressable).
+			existing := firstOf(bc, o)
+			if ownText(body, o, existing) == strings.ReplaceAll(text, nl, "\n") {
+				return content, editInfo{op: "append", heading: headingPosition(o, existing)}, nil
+			}
+			heading, where := placeOf(bc)
+			return "", info, fmt.Errorf("%w: the heading %q exists %s; replace it, or name another", ErrInvalidSection, heading, where)
+		}
+		return front.String() + out, editInfo{op: "append"}, nil
 	}
-	i, found := o.Find(e.Section)
-	if !found {
+	matches := o.FindAll(e.Section)
+	switch len(matches) {
+	case 0:
 		if strings.TrimSpace(e.Section) == "" {
 			return "", info, fmt.Errorf("%w: name the heading to edit, or use append", ErrInvalidSection)
 		}
-		return "", info, &SectionNotFoundError{Section: e.Section, Headings: o.Breadcrumbs()}
+		return "", info, &SectionNotFoundError{Section: e.Section}
+	case 1: // the one section the name addresses
+	default:
+		// The first match would be a guess: a name that addresses several
+		// sections is refused, and the caller names the one it means.
+		return "", info, fmt.Errorf("%w: %q names %d sections; name it as \"Parent > Child\"", ErrInvalidSection, e.Section, len(matches))
 	}
+	i := matches[0]
 	info.heading = headingPosition(o, i)
 	switch {
 	case deletes:
@@ -270,11 +323,66 @@ func applyEdit(content string, e *Edit) (string, editInfo, error) {
 		if strings.ContainsAny(name, "\r\n") {
 			return "", info, fmt.Errorf("%w: a heading is one line", ErrInvalidSection)
 		}
+		out := renameSection(body, o, i, name)
+		if bc, dup := newDuplicate(o, okf.SplitSections(out)); dup {
+			heading, where := placeOf(bc)
+			return "", info, fmt.Errorf("%w: renaming it would make a second heading %q %s; name another", ErrInvalidSection, heading, where)
+		}
 		info.op = "rename"
-		return front.String() + renameSection(body, o, i, name), info, nil
+		return front.String() + out, info, nil
 	}
 	info.op = "replace"
 	return front.String() + spliceSection(body, o, i, o.End(i), sectionText(e.Content, nl), nl), info, nil
+}
+
+// newDuplicate returns the first breadcrumb — as a caller writes it,
+// "Parent > Child" — that an edit of a body turned into a duplicate: one
+// that appears at least twice afterwards and more often than before. A
+// body that already shared a heading text is not refused for it; only a
+// collision the edit causes is. Case does not count, as Find does not.
+func newDuplicate(before, after *okf.Outline) (string, bool) {
+	count := func(o *okf.Outline) map[string]int {
+		m := make(map[string]int)
+		for _, bc := range o.Breadcrumbs() {
+			m[strings.ToLower(bc)]++
+		}
+		return m
+	}
+	was, now := count(before), count(after)
+	for _, bc := range after.Breadcrumbs() {
+		key := strings.ToLower(bc)
+		if now[key] >= 2 && now[key] > was[key] {
+			return bc, true
+		}
+	}
+	return "", false
+}
+
+// firstOf is the first section of an outline whose breadcrumb is bc.
+func firstOf(bc string, o *okf.Outline) int {
+	for i := range o.Len() {
+		if strings.EqualFold(strings.Join(o.At(i).Breadcrumb, " > "), bc) {
+			return i
+		}
+	}
+	return 0
+}
+
+// ownText is the text of section i up to its first subsection — what a
+// replace of the section writes over — trimmed, with line feeds.
+func ownText(body string, o *okf.Outline, i int) string {
+	sec := o.At(i)
+	return strings.ReplaceAll(strings.TrimSpace(body[sec.Start+sec.HeadingLen:o.End(i)]), "\r\n", "\n")
+}
+
+// placeOf words where a breadcrumb's heading sits: its text — the last link
+// of the chain — and the place: under the breadcrumb above it, or at the
+// top of the body. Identifiers, never a text.
+func placeOf(bc string) (heading, where string) {
+	if parent, heading, found := strings.CutLast(bc, " > "); found {
+		return heading, "under " + strconv.Quote(parent)
+	}
+	return bc, "at the top of the body"
 }
 
 // headingPosition is the 1-based position of section i among the body's

@@ -179,6 +179,19 @@ listings). `RenewTask`, `CompleteTask`, `FailTask` and `ReleaseTask` accept a
 holder argument for symmetry with the claim and ignore it — the token is the
 authority.
 
+**The lease invariant.** *No write path changes a claimed task but its
+holder's.* The guard is the repository's (`WriteOptions.ExceptLeaseOf`, checked
+in the write's transaction, under the row lock), and every writer passes its
+own rule: a transition passes its token, the janitor passes "any lease
+refuses", and `PutConcept` — `memory_put`, `memory_deprecate`, the admin
+editor — passes the calling token whenever the file is a Task or overwrites
+one. While a lease is live, another token's put is refused with
+`store.ErrLeaseHeld`, naming the holder and until when; the holder's own put
+lands; a put of the same content changes nothing and is never refused. A
+section edit refuses every Task (`ErrTaskBody`): the body is the work and the
+outcome, not shared knowledge. An open task has no lease row, so `memory_put`
+with another status still works on it.
+
 **Errors and their status.** `ErrNoBundle`, `store.ErrNotFound` → 404;
 `ErrForbidden` → 403; `ErrInvalidTask`, `ErrNotATask`, `ErrTaskNotReady`,
 `ErrInvalidSkill`, `ErrNotASkill`, `ErrInvalidPath` → 400;
