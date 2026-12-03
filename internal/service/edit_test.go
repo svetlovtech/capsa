@@ -120,6 +120,84 @@ func TestPutConceptExpectedVersion(t *testing.T) {
 	assert.Equal(t, true, mustKey(t, put.Detail, "changed"))
 }
 
+// expected_version means one thing on every surface: absent is no check,
+// 0 is "the concept must not exist yet", n is "must be at version n". A
+// creation-only write of a path that is taken is refused with the version
+// it is at — the same content does not make it pass — and is not worded as
+// "not found".
+func TestPutConceptMustNotExist(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	const note = "---\ntype: Note\n---\nfirst\n"
+
+	v, created, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/new", note, MustNotExist())
+	require.NoError(t, err)
+	assert.True(t, created)
+	assert.Equal(t, 1, v.Version)
+	assert.Equal(t, float64(0), mustKey(t, mustAudit(t, repo, "concept.put", "notes/new").Detail, "expected_version"))
+
+	// The same call again: the concept is there, with the very content —
+	// still refused; the caller asked for a creation.
+	for name, opt := range map[string]WriteOption{"MustNotExist": MustNotExist(), "ExpectVersion(0)": ExpectVersion(0)} {
+		_, created, err = svc.PutConcept(t.Context(), writer, f.slug, "notes/new", note, opt)
+		require.ErrorIs(t, err, ErrVersionConflict, name)
+		assert.NotErrorIs(t, err, store.ErrNotFound, name)
+		assert.False(t, created, name)
+		stored, expected, ok := StoredVersion(err)
+		require.True(t, ok, name)
+		assert.Equal(t, 1, stored, name)
+		assert.Equal(t, 0, expected, name)
+	}
+	assert.EqualError(t, err, "capsa: version conflict: notes/new exists, at version 1; it was to be created new")
+	assert.Len(t, f.versions(t, "notes/new"), 1, "nothing was written")
+
+	// Without the option, a put is what it was: no check.
+	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "notes/new", note+"second\n")
+	require.NoError(t, err)
+	assert.Equal(t, 2, mustGet(t, svc, writer, f.slug, "notes/new").Version)
+
+	// A version that makes no sense is refused as an argument, before any
+	// write; so is "must not exist" on a deprecation, which needs the concept.
+	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "notes/x", note, ExpectVersion(-1))
+	assert.ErrorIs(t, err, ErrInvalidVersion)
+	_, err = svc.DeprecateConcept(t.Context(), writer, f.slug, "notes/new", "", ExpectVersion(0))
+	assert.ErrorIs(t, err, ErrInvalidVersion)
+	_, err = svc.GetConcept(t.Context(), writer, f.slug, "notes/x")
+	assert.ErrorIs(t, err, store.ErrNotFound, "nothing was created by a refused call")
+	_, err = svc.DeprecateConcept(t.Context(), writer, f.slug, "notes/new", "", MustNotExist())
+	assert.ErrorIs(t, err, ErrInvalidVersion)
+}
+
+// skill_put's expected_version moves to the same words: the option
+// MustNotExist is a creation only; the plain zero of PutSkill's own argument
+// stays what skill_put called so far — no check.
+func TestPutSkillMustNotExist(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	skilled := token(t, svc, store.ScopeSkills)
+	_, created, err := svc.PutSkill(t.Context(), skilled, f.slug, "deploy", "Deploy a service", "Run it.", 0, MustNotExist())
+	require.NoError(t, err)
+	assert.True(t, created)
+	_, created, err = svc.PutSkill(t.Context(), skilled, f.slug, "deploy", "Deploy a service", "Run it.", 0, MustNotExist())
+	require.ErrorIs(t, err, ErrVersionConflict)
+	assert.False(t, created)
+	stored, _, _ := StoredVersion(err)
+	assert.Equal(t, 1, stored)
+
+	// Zero alone is no check; a stored version must match.
+	_, created, err = svc.PutSkill(t.Context(), skilled, f.slug, "deploy", "Deploy a service", "Run it again.", 0)
+	require.NoError(t, err)
+	assert.False(t, created)
+	_, _, err = svc.PutSkill(t.Context(), skilled, f.slug, "deploy", "Deploy a service", "Run it.", 1)
+	assert.ErrorIs(t, err, ErrVersionConflict)
+	files := []SkillFileInput{{Path: "run.sh", Content: "echo run\n"}}
+	_, created, err = svc.PutSkillWithFiles(t.Context(), skilled, f.slug, "release", "Release", "Ship it.", files, 0, MustNotExist())
+	require.NoError(t, err)
+	assert.True(t, created)
+	_, created, err = svc.PutSkillWithFiles(t.Context(), skilled, f.slug, "release", "Release", "Ship it.", files, 0, MustNotExist())
+	assert.ErrorIs(t, err, ErrVersionConflict)
+	assert.False(t, created)
+}
+
 // A malformed frontmatter is refused with a sentinel that names the path and
 // nothing of the file: the parser's message may quote a key or an anchor.
 func TestPutConceptMalformedFrontmatter(t *testing.T) {

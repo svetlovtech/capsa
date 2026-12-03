@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -145,13 +146,15 @@ func (s *Service) skillByName(ctx context.Context, bundleID, name string) (*stor
 
 // PutSkill stores a skill under skills/<name>: type Skill, name, title =
 // name, description, and the body. A changed description or body is a new
-// version; an unchanged one writes nothing. expectedVersion 0 means no
-// check; any other value must be the stored version, or ErrVersionConflict
-// (StoredVersion reads the two) — for a skill that does not exist yet too.
-// On an update the keys PutSkill does not know are kept (§4.1: a producer
-// keeps what it did not change). created tells a new skill from a new
-// version. The token needs the `skills` scope; `write` alone is refused.
-func (s *Service) PutSkill(ctx context.Context, tok *store.Token, slug, name, description, body string, expectedVersion int) (*ConceptView, bool, error) {
+// version; an unchanged one writes nothing. expectedVersion 0 is no check
+// and any other value must be the stored version (ErrVersionConflict;
+// StoredVersion reads the two) — for a skill that does not exist yet too.
+// The options of a concept write apply on top: MustNotExist() makes the call
+// a creation only, refused when the skill is already there. On an update
+// the keys PutSkill does not know are kept (§4.1: a producer keeps what it
+// did not change). created tells a new skill from a new version. The token
+// needs the `skills` scope; `write` alone is refused.
+func (s *Service) PutSkill(ctx context.Context, tok *store.Token, slug, name, description, body string, expectedVersion int, opts ...WriteOption) (*ConceptView, bool, error) {
 	name = strings.TrimSpace(name)
 	if !okf.ValidSkillName(name) {
 		return nil, false, fmt.Errorf("%w: a name is 1..64 characters of [a-z0-9-], got %q", ErrInvalidSkill, name)
@@ -166,6 +169,9 @@ func (s *Service) PutSkill(ctx context.Context, tok *store.Token, slug, name, de
 	}
 	if expectedVersion < 0 {
 		return nil, false, fmt.Errorf("%w: expected_version is 0 (no check) or a stored version, got %d", ErrInvalidSkill, expectedVersion)
+	}
+	if o := writeOpts(opts); o.versionChecked && o.expectedVersion < 0 {
+		return nil, false, fmt.Errorf("%w: %d; 0 creates only, a stored version is 1 or more", ErrInvalidVersion, o.expectedVersion)
 	}
 	// The scope, before anything is written or created.
 	if err := mayPutType(tok, okf.SkillType); err != nil {
@@ -195,8 +201,14 @@ func (s *Service) PutSkill(ctx context.Context, tok *store.Token, slug, name, de
 		}
 	}
 	// The version check is the repository's, in the transaction of the write:
-	// a skill that is not there yet refuses an expected version too.
-	v, _, err := s.PutConcept(ctx, tok, slug, p, content, ExpectVersion(expectedVersion), auditAs("skill.put", nil))
+	// a skill that is not there yet refuses an expected version too. A
+	// positive expectedVersion is one of the options; zero leaves the
+	// caller's (MustNotExist, or nothing).
+	opts = slices.Clone(opts)
+	if expectedVersion > 0 {
+		opts = append(opts, ExpectVersion(expectedVersion))
+	}
+	v, _, err := s.PutConcept(ctx, tok, slug, p, content, append(opts, auditAs("skill.put", nil))...)
 	if err != nil {
 		return nil, false, err
 	}

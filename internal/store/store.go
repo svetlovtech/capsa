@@ -340,6 +340,11 @@ type WriteOptions struct {
 	// concept — the version the caller had read. A concept at another
 	// version is a VersionConflictError; so is one that does not exist yet.
 	ExpectedVersion int
+	// MustNotExist makes the write a creation only: a concept that is
+	// already there refuses it with a VersionConflictError whose Stored is
+	// the version it is at, whatever the content. Checked under the row
+	// lock, like the version.
+	MustNotExist bool
 	// ExceptLeaseOf is the token a task transition belongs to. While a lease
 	// row of another token sits on the concept, the write is refused with
 	// ErrLeaseHeld: the transition's claim was taken over after its holder
@@ -401,8 +406,11 @@ type VersionConflictError struct {
 }
 
 func (e *VersionConflictError) Error() string {
-	if e.Stored == 0 {
+	switch {
+	case e.Stored == 0:
 		return fmt.Sprintf("%v: %s does not exist; expected version %d", ErrVersionConflict, e.Path, e.Expected)
+	case e.Expected == 0:
+		return fmt.Sprintf("%v: %s exists, at version %d; it was to be created new", ErrVersionConflict, e.Path, e.Stored)
 	}
 	return fmt.Sprintf("%v: %s is at version %d, not %d", ErrVersionConflict, e.Path, e.Stored, e.Expected)
 }
@@ -426,10 +434,11 @@ func (r *Repo) UpsertConcept(ctx context.Context, c *Concept, actor string) (Ups
 }
 
 // UpsertConceptIfVersion is UpsertConcept for a caller that has read the
-// concept: when expectedVersion is positive, the write is refused with a
-// VersionConflictError unless the stored version is that one.
+// concept: a positive expectedVersion must be the stored one, and zero
+// means the concept must not exist yet — each is a VersionConflictError
+// otherwise.
 func (r *Repo) UpsertConceptIfVersion(ctx context.Context, c *Concept, actor string, expectedVersion int) (UpsertConceptResult, error) {
-	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{ExpectedVersion: expectedVersion})
+	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{ExpectedVersion: expectedVersion, MustNotExist: expectedVersion == 0})
 }
 
 // UpsertConceptIf is UpsertConcept under WriteOptions. The version is
@@ -476,6 +485,8 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 			id, version = inserted.ID, inserted.Version
 		case err != nil:
 			return mapErr(err)
+		case o.MustNotExist:
+			return &VersionConflictError{Path: c.Path, Stored: version}
 		case o.ExpectedVersion > 0 && version != o.ExpectedVersion:
 			return &VersionConflictError{Path: c.Path, Stored: version, Expected: o.ExpectedVersion}
 		case hash == c.ContentHash:

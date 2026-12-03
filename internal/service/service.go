@@ -754,6 +754,9 @@ func parse(p, content string) (*okf.Concept, error) {
 // its audit row in its own transaction.
 func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string, opts ...WriteOption) (*ConceptView, bool, error) {
 	o := writeOpts(opts)
+	if o.versionChecked && o.expectedVersion < 0 {
+		return nil, false, fmt.Errorf("%w: %d; 0 creates only, a stored version is 1 or more", ErrInvalidVersion, o.expectedVersion)
+	}
 	if err := ValidatePath(conceptPath); err != nil {
 		return nil, false, err
 	}
@@ -817,6 +820,11 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 // is checked as on PutConcept; without one, the write is conditional on the
 // version this deprecation itself read.
 func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string, opts ...WriteOption) (*ConceptView, error) {
+	if o := writeOpts(opts); o.versionChecked && o.expectedVersion < 1 {
+		// "Must not exist" on a deprecation is a contradiction: the concept
+		// is what is being deprecated.
+		return nil, fmt.Errorf("%w: %d; a deprecation needs a stored version, 1 or more", ErrInvalidVersion, o.expectedVersion)
+	}
 	p := NormalizePath(conceptPath)
 	if supersededBy != "" {
 		supersededBy = "/" + strings.Trim(supersededBy, "/")
