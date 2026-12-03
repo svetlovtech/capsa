@@ -2,6 +2,7 @@ package service
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -126,7 +128,9 @@ func TestPutSkillWithFilesWritesListsReads(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 3, rows, "created, replaced, emptied")
-	assert.Equal(t, float64(0), mustKey(t, mustAudit(t, f.repo, "skill.replace_files", "skills/deploy").Detail, "files"), "newest first: the empty set")
+	newest := mustAudit(t, f.repo, "skill.replace_files", "skills/deploy")
+	assert.Equal(t, []any{}, mustKey(t, newest.Detail, "files"), "newest first: the empty set")
+	assert.Equal(t, []any{"references/notes.md"}, mustKey(t, newest.Detail, "removed"), "and the path that went")
 
 	// A retry completes a write whose files did not land, without a second version.
 	stale, _, err := svc.PutSkill(ctx, sk, "kb", "deploy", skillDesc, "retry body", 0)
@@ -668,4 +672,137 @@ func TestExportSkillsRefuses(t *testing.T) {
 	assert.Contains(t, err.Error(), "path escapes")
 	_, statErr := os.Stat(filepath.Join(outside, okf.SkillFileName))
 	assert.True(t, os.IsNotExist(statErr), "nothing was written outside the directory")
+}
+
+// A skill and its files are one transaction: a files write whose audit row
+// cannot be written takes the SKILL.md back with it — where two commits
+// left the new SKILL.md stored and the files not. A failure in the files
+// leaves nothing: no version, no skill.
+func TestPutSkillWithFilesIsOneTransaction(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	_, plain, err := svc.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeSkills}, nil)
+	require.NoError(t, err)
+	// A token whose id the audit row cannot carry: written around the
+	// service, since the store creates ids.
+	broken := *plain
+	broken.ID = "not a uuid"
+	_, _, err = svc.PutSkillWithFiles(t.Context(), &broken, "kb", "deploy", skillDesc, skillBody, []SkillFileInput{skillFile("run.sh", "echo run\n")}, 0)
+	require.Error(t, err)
+	_, _, err = svc.PutSkillWithFiles(t.Context(), plain, "kb", "deploy", skillDesc, skillBody, []SkillFileInput{skillFile("run.sh", "echo run\n")}, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, mustGet(t, svc, plain, "kb", "skills/deploy").Version, "the first call left no version behind")
+}
+
+// The files of a skill are in the change feed: each write of them is a
+// skill.replace_files row after the skill's own, naming the skill's path
+// and — in the detail — the files' relative paths with their content hashes
+// and the paths that went, and never a byte of a file. An import of a
+// skills directory is one row of the whole bundle, as a bundle's import is.
+func TestSkillFilesAreInTheFeed(t *testing.T) {
+	svc, repo, _ := sealedService(t, nil)
+	sk := token(t, svc, store.ScopeSkills, store.ScopeRead)
+	files := []SkillFileInput{skillFile("scripts/rollout.sh", rollout), skillFile("references/rollback.md", notes)}
+	_, _, err := svc.PutSkillWithFiles(t.Context(), sk, "kb", "deploy", skillDesc, skillBody, files, 0)
+	require.NoError(t, err)
+	page, err := svc.Changes(t.Context(), sk, new(int64(0)), "", 0)
+	require.NoError(t, err)
+	require.Len(t, page.Changes, 2)
+	// One transaction: the files' row and the skill's, the skill's last —
+	// it is the write's last statement — so the files' has the lower id.
+	assert.Equal(t, []string{"skill.replace_files", "skill.put"}, kinds(page))
+	assert.Equal(t, "skills/deploy", page.Changes[0].Path)
+	assert.Equal(t, sk.Name, page.Changes[0].Actor)
+	var detail struct {
+		Changed bool                  `json:"changed"`
+		Files   []store.SkillFileInfo `json:"files"`
+		Removed []string              `json:"removed"`
+	}
+	require.NoError(t, json.Unmarshal(mustAudit(t, repo, "skill.replace_files", "skills/deploy").Detail, &detail))
+	assert.True(t, detail.Changed)
+	assert.ElementsMatch(t, []store.SkillFileInfo{{Path: "scripts/rollout.sh", SHA256: hash(rollout)}, {Path: "references/rollback.md", SHA256: hash(notes)}},
+		[]store.SkillFileInfo{{Path: detail.Files[0].Path, SHA256: detail.Files[0].SHA256}, {Path: detail.Files[1].Path, SHA256: detail.Files[1].SHA256}})
+	assert.Empty(t, detail.Removed)
+	assert.NotContains(t, string(mustAudit(t, repo, "skill.replace_files", "skills/deploy").Detail), "harbor rollout", "never a byte of a file")
+	// A set with one file gone: the row names what went.
+	_, _, err = svc.PutSkillWithFiles(t.Context(), sk, "kb", "deploy", skillDesc, skillBody, files[:1], 0)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(mustAudit(t, repo, "skill.replace_files", "skills/deploy").Detail, &detail))
+	assert.Equal(t, []string{"references/rollback.md"}, detail.Removed)
+	// The same set again: the files write no row of their own. (The put of
+	// the unchanged SKILL.md still records its no-op row, hidden from the feed.)
+	count := func() int {
+		n := 0
+		for _, a := range auditEntries(t, repo) {
+			if a.Action == "skill.replace_files" {
+				n++
+			}
+		}
+		return n
+	}
+	before := count()
+	_, _, err = svc.PutSkillWithFiles(t.Context(), sk, "kb", "deploy", skillDesc, skillBody, files[:1], 0)
+	require.NoError(t, err)
+	assert.Equal(t, before, count())
+
+	// An import of a skills directory: one row of the whole bundle, with no
+	// path — the directory is not a concept.
+	page, err = svc.Changes(t.Context(), sk, new(page.Next), "", 0)
+	require.NoError(t, err)
+	_, err = svc.ImportSkills(t.Context(), "cli", "../../testdata/skills", "kb", false)
+	require.NoError(t, err)
+	page, err = svc.Changes(t.Context(), sk, new(page.Next), "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, page.Changes)
+	last := page.Changes[len(page.Changes)-1]
+	assert.Equal(t, "bundle.import_skills", last.Kind)
+	assert.Empty(t, last.Path, "the directory is not a concept")
+	assert.Equal(t, "cli", last.Actor)
+}
+
+// An import of a skills directory is one transaction: while its audit row
+// waits for a lock another write holds, nothing of it is visible — not a
+// SKILL.md, not a file — where statement-by-statement commits showed the
+// first folders stored and the last not.
+func TestImportSkillsIsOneTransaction(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	ctx := t.Context()
+	_, err := svc.CreateBundle(ctx, "admin", f.slug, "", "")
+	require.NoError(t, err)
+	sk := token(t, svc, store.ScopeSkills)
+	// A transaction with its audit row written, held open: the import's
+	// own row waits for the lock it holds.
+	held, release, heldDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		heldDone <- f.repo.InTx(ctx, func(tx *store.Repo) error {
+			if err := tx.Audit(ctx, "", "holder", "bundle.lint_fix", "", "", nil); err != nil {
+				return err
+			}
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.ImportSkills(ctx, "cli", "../../testdata/skills", f.slug, false)
+		done <- err
+	}()
+	// the import is blocked on the audit lock: wait until it really is
+	require.Eventually(t, func() bool {
+		var waiting int
+		require.NoError(t, f.pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting))
+		return waiting > 0
+	}, 10*time.Second, 20*time.Millisecond, "the import must wait for the audit lock")
+	list, err := svc.ListSkills(ctx, sk, f.slug)
+	require.NoError(t, err)
+	assert.Empty(t, list, "nothing of it is visible while its row waits")
+	close(release)
+	require.NoError(t, <-heldDone)
+	require.NoError(t, <-done)
+	list, err = svc.ListSkills(ctx, sk, f.slug)
+	require.NoError(t, err)
+	assert.Len(t, list, 3, "and all of it is once the row landed")
 }
