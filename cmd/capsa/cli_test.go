@@ -3,12 +3,17 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
@@ -20,7 +25,7 @@ var settings = []string{
 	"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION", "CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
-	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
+	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_FTS_CONFIG", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE",
 	"CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS", "CAPSA_TOKEN",
@@ -125,4 +130,36 @@ func mustJSON(t *testing.T, out captured) map[string]any {
 	var m map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out.stdout), &m), "stdout: %s\nstderr: %s", out.stdout, out.stderr)
 	return m
+}
+
+// capsa index rebuilds the stored full-text vectors before it looks for an
+// embeddings endpoint — the backfill needs none — and then answers about the
+// pending chunks as before: with no endpoint that is an error, exit 1.
+func TestIndexRebuildsFullTextVectorsWithoutAProvider(t *testing.T) {
+	clearSettings(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	dsn := scratch(t)
+	code, out := runArgs(t, "import", "--dir", smoke, "--slug", "smoke")
+	require.Equal(t, 0, code, out.stderr)
+	pool, err := pgxpool.New(t.Context(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	// What an upgrade leaves: the vectors without their record of a shape.
+	ct, err := pool.Exec(t.Context(), `UPDATE memory_chunks SET tsv_version = 0`)
+	require.NoError(t, err)
+	n := int(ct.RowsAffected())
+	require.Positive(t, n)
+
+	code, out = runArgs(t, "index")
+	assert.Equal(t, 1, code, "no embeddings endpoint: index says so and exits 1")
+	assert.Contains(t, out.stderr, fmt.Sprintf("rebuilt the full-text vectors of %d chunks", n))
+	assert.Contains(t, out.stderr, "no embeddings endpoint configured")
+	var due int
+	require.NoError(t, pool.QueryRow(t.Context(), `SELECT count(*) FROM memory_chunks WHERE tsv_version <> 1 OR tsv_config IS DISTINCT FROM 'simple'`).Scan(&due))
+	assert.Zero(t, due, "nothing is left to rebuild")
+
+	code, out = runArgs(t, "index")
+	assert.Equal(t, 1, code)
+	assert.NotContains(t, out.stderr, "rebuilt", "nothing due, nothing said")
 }

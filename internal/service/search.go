@@ -571,3 +571,17 @@ func (s *Service) RecentAudit(ctx context.Context, limit int) ([]store.AuditEntr
 	audit, err := s.repo.RecentAudit(ctx, min(max(limit, 1), 1000))
 	return audit, wrap("recent audit", err)
 }
+
+// BackfillFTS brings up to batch stored full-text vectors to the shape the
+// store writes now and returns how many it changed: the rows written before
+// the bigram leg existed, and those built under another text-search
+// configuration. It needs no embeddings provider — the fallback is what an
+// installation without one searches with — and is run by the worker at the
+// server's start and by `capsa index`, in passes until nothing is due.
+func (s *Service) BackfillFTS(ctx context.Context, batch int) (int, error) {
+	n, err := s.repo.BackfillFTS(ctx, batch)
+	if err != nil {
+		return n, wrap("backfill full-text vectors", err)
+	}
+	return n, nil
+}
