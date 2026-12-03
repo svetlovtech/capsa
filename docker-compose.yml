@@ -13,25 +13,25 @@
 # Tokens are never defaulted: mint them with `capsa token create` (above) and
 # hand them to agents as `Authorization: Bearer <token>`.
 #
-# Content encryption at rest is OFF by default — the database stores
-# plaintext. To turn it on, deliberately:
-#   1. mkdir -p data && docker compose run --rm capsa keygen | jq -r .CAPSA_CONTENT_KEY > data/content.key
-#      chmod 600 data/content.key
-#   2. The file must be readable by the container's user alone (uid 65532):
-#      either `sudo chown 65532:65532 data/content.key`, or uncomment `user:`
-#      below to run capsa as your own uid.
-#   3. Put CAPSA_CONTENT_KEY_FILE=/data/capsa/content.key in a .env file next
-#      to this compose file (or export it) and `docker compose up -d`.
-# The key must never be a default and never be committed (.gitignore has
-# data/): a lost key is a lost database. See README for `capsa encrypt`.
+# capsa stores plaintext: the database holds the knowledge in the clear, and
+# its protection is this file's — a loopback port, a named volume — and the
+# operator's. What that is worth, and what to add to it (an encrypted volume,
+# encrypted backups), is the README's "Security model".
+#
+# The environment is a list on purpose. An entry with no `=` —
+# CAPSA_EMBEDDINGS_QUERY_INSTRUCTION below — is unset in the container unless
+# the host sets it, which the server reads as "the instruction the named model
+# needs". Written as KEY=${KEY:-} like the rest, it would be set to an empty
+# value, which the server reads as "no instruction at all", and the hosted
+# default model would be queried without its instruction.
 
 services:
   postgres:
     image: pgvector/pgvector:pg16
     environment:
-      POSTGRES_USER: capsa
-      POSTGRES_PASSWORD: capsa
-      POSTGRES_DB: capsa
+      - POSTGRES_USER=capsa
+      - POSTGRES_PASSWORD=capsa
+      - POSTGRES_DB=capsa
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
@@ -45,44 +45,53 @@ services:
   capsa:
     build: .
     image: ghcr.io/svetlovtech/capsa:local
-    # Runs as the distroless nonroot user (65532) by default. To use a content
-    # key file owned by you, uncomment the next line (docker compose resolves
-    # the ids from your shell; on Linux: user: "1000:1000").
-    # user: "${CAPSA_UID:-1000}:${CAPSA_GID:-1000}"
+    # Runs as the distroless nonroot user (65532).
     depends_on:
       postgres:
         condition: service_healthy
     ports:
       - "127.0.0.1:8116:8116"
     environment:
-      CAPSA_DATABASE_URL: postgres://capsa:capsa@postgres:5432/capsa?sslmode=disable
-      CAPSA_HTTP_ADDR: :8116
-      CAPSA_LOG_FORMAT: json
-      # Embeddings (OpenAI-compatible /embeddings endpoint): empty = full-text
-      # search only, no embeddings needed. A hosted endpoint also needs the key.
-      CAPSA_EMBEDDINGS_BASE_URL: ${CAPSA_EMBEDDINGS_BASE_URL:-}
-      CAPSA_EMBEDDINGS_API_KEY: ${CAPSA_EMBEDDINGS_API_KEY:-}
+      - CAPSA_DATABASE_URL=postgres://capsa:capsa@postgres:5432/capsa?sslmode=disable
+      - CAPSA_HTTP_ADDR=:8116
+      - CAPSA_LOG_FORMAT=json
+      # Embeddings (OpenAI-compatible /embeddings endpoint). Empty: the
+      # full-text fallback only — search by words, no vector is made. The
+      # fallback is a fallback: 24 % R@5 on the benchmark corpus where grep
+      # finds 37 % (docs/eval/fts_neutral.md). A hosted endpoint needs the key.
+      - CAPSA_EMBEDDINGS_BASE_URL=${CAPSA_EMBEDDINGS_BASE_URL:-}
+      - CAPSA_EMBEDDINGS_API_KEY=${CAPSA_EMBEDDINGS_API_KEY:-}
       # The model passes through; unset is capsa's default (a hosted Qwen3
       # embedding model). A local Ollama on the host needs its own name:
       #   CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
       #   CAPSA_EMBEDDINGS_MODEL=bge-m3
-      CAPSA_EMBEDDINGS_MODEL: ${CAPSA_EMBEDDINGS_MODEL:-qwen/qwen3-embedding-8b}
+      - CAPSA_EMBEDDINGS_MODEL=${CAPSA_EMBEDDINGS_MODEL:-qwen/qwen3-embedding-8b}
+      # Not defaulted here (see the header): unset, the server sends the
+      # named model the instruction it expects.
+      - CAPSA_EMBEDDINGS_QUERY_INSTRUCTION
+      # A second endpoint of the same model, asked once when the first fails
+      # in a way that can change. Empty: no failover.
+      - CAPSA_EMBEDDINGS_FALLBACK_URL=${CAPSA_EMBEDDINGS_FALLBACK_URL:-}
+      - CAPSA_EMBEDDINGS_FALLBACK_API_KEY=${CAPSA_EMBEDDINGS_FALLBACK_API_KEY:-}
+      # OpenRouter only: `deny` asks the providers not to collect the text.
+      - CAPSA_EMBEDDINGS_DATA_COLLECTION=${CAPSA_EMBEDDINGS_DATA_COLLECTION:-}
+      # The vector index's width per search, once the index exists (from
+      # 100,000 chunks on); empty is 100.
+      - CAPSA_VECTOR_EF_SEARCH=${CAPSA_VECTOR_EF_SEARCH:-}
+      # The PostgreSQL text-search configuration the full-text fallback
+      # matches with; empty is simple, the one without a dictionary.
+      - CAPSA_FTS_CONFIG=${CAPSA_FTS_CONFIG:-}
+      # The MCP tool groups exposed, comma-separated; empty is all five.
+      - CAPSA_TOOLS=${CAPSA_TOOLS:-}
       # Optional reranker: a cross-encoder over HTTP that re-orders the top
       # vector candidates. Empty = off.
-      CAPSA_RERANK_BASE_URL: ${CAPSA_RERANK_BASE_URL:-}
-      CAPSA_RERANK_API_KEY: ${CAPSA_RERANK_API_KEY:-}
-      CAPSA_RERANK_MODEL: ${CAPSA_RERANK_MODEL:-}
-      CAPSA_RERANK_API: ${CAPSA_RERANK_API:-}
+      - CAPSA_RERANK_BASE_URL=${CAPSA_RERANK_BASE_URL:-}
+      - CAPSA_RERANK_API_KEY=${CAPSA_RERANK_API_KEY:-}
+      - CAPSA_RERANK_MODEL=${CAPSA_RERANK_MODEL:-}
+      - CAPSA_RERANK_API=${CAPSA_RERANK_API:-}
       # Optional tuning; empty is the binary's default (info, 900 seconds).
-      CAPSA_LOG_LEVEL: ${CAPSA_LOG_LEVEL:-}
-      CAPSA_TASK_LEASE_SECONDS: ${CAPSA_TASK_LEASE_SECONDS:-}
-      # Optional: a chmod 600 file holding the content key (see the header).
-      # Empty = no encryption at rest.
-      CAPSA_CONTENT_KEY_FILE: ${CAPSA_CONTENT_KEY_FILE:-}
-    volumes:
-      # Where the content key file lives; ./data is created on first run and
-      # is gitignored. Nothing else is written here.
-      - ./data:/data/capsa
+      - CAPSA_LOG_LEVEL=${CAPSA_LOG_LEVEL:-}
+      - CAPSA_TASK_LEASE_SECONDS=${CAPSA_TASK_LEASE_SECONDS:-}
     extra_hosts:
       # Lets the container reach a provider on the host by that name (Docker
       # Desktop has it already; Linux needs this line).
