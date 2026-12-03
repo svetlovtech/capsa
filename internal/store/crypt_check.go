@@ -20,7 +20,7 @@ type ContentCounts struct {
 // form is a JSON string holding it, so there the prefix follows the quote.
 func (r *Repo) CountContent(ctx context.Context) (ContentCounts, error) {
 	var c ContentCounts
-	err := r.db.QueryRow(ctx, `
+	err := r.conn().QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE v LIKE $1 OR v LIKE $2) AS sealed,
 		       count(*) FILTER (WHERE v NOT LIKE $1 AND v NOT LIKE $2) AS plain
 		FROM (
@@ -75,7 +75,7 @@ func (r *Repo) proveKey(ctx context.Context) error {
 	// sealed in that table proves nothing and is fine; every other outcome
 	// but a clean open is an error.
 	probe := func(table, q string, dest []any, aad func() string) error {
-		err := r.db.QueryRow(ctx, q, sealedPrefix+"%").Scan(dest...)
+		err := r.conn().QueryRow(ctx, q, sealedPrefix+"%").Scan(dest...)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -50,11 +51,58 @@ var ErrNotFound = errors.New("capsa: not found")
 // service layer only ever sees plaintext.
 type Repo struct {
 	db  *pgxpool.Pool
+	tx  pgx.Tx // set inside InTx: the statements run in the caller's transaction
 	box *Box
 	// rewriteWait bounds how long the mass rewrite waits for a row another
 	// connection holds (rewriteContent); zero is rewriteDefaultWait. A test
 	// shortens it to reach the branch where the wait runs out.
 	rewriteWait time.Duration
+}
+
+// conn is what the statements run on: the pool, or the transaction of the
+// InTx the repository is in.
+type conn interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
+}
+
+func (r *Repo) conn() conn {
+	if r.tx != nil {
+		return r.tx
+	}
+	return r.db
+}
+
+// InTx runs fn with a repository whose statements run in one transaction:
+// everything fn stores commits together or not at all, with the audit row
+// it records among them — the change feed reads that log, so a write and
+// its row land or fail as one. Inside another InTx the caller's transaction
+// is used. The pool stays reachable as r.db for what must not join in.
+func (r *Repo) InTx(ctx context.Context, fn func(tx *Repo) error) error {
+	if r.tx != nil {
+		return fn(r)
+	}
+	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		return fn(&Repo{db: r.db, tx: tx, box: r.box, rewriteWait: r.rewriteWait})
+	})
+	if err != nil {
+		return fmt.Errorf("transaction: %w", err)
+	}
+	return nil
+}
+
+// withTx is the transaction of a write: the one the repository is in, or a
+// new one for this write.
+func (r *Repo) withTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	if r.tx != nil {
+		return fn(r.tx)
+	}
+	if err := pgx.BeginFunc(ctx, r.db, fn); err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	return nil
 }
 
 // rewriteDefaultWait is how long `capsa encrypt` / `capsa decrypt` wait for
@@ -126,7 +174,7 @@ func (r *Repo) UpsertBundle(ctx context.Context, slug, title, description, versi
 	if len(settings) == 0 {
 		settings = json.RawMessage(`{}`)
 	}
-	rows, err := r.db.Query(ctx, `INSERT INTO memory_bundles (slug, title, description, okf_version, settings)
+	rows, err := r.conn().Query(ctx, `INSERT INTO memory_bundles (slug, title, description, okf_version, settings)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (slug) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description,
 			okf_version = EXCLUDED.okf_version, settings = EXCLUDED.settings, updated_at = now()
@@ -141,9 +189,66 @@ func (r *Repo) UpsertBundle(ctx context.Context, slug, title, description, versi
 	return &b, nil
 }
 
+// CreateBundle stores a new bundle and records its row in the same
+// transaction. A slug that is taken is refused by the unique index (the
+// error is the database's).
+func (r *Repo) CreateBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, audit *AuditRow) (*Bundle, error) {
+	if len(settings) == 0 {
+		settings = json.RawMessage(`{}`)
+	}
+	var b Bundle
+	err := r.withTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `INSERT INTO memory_bundles (slug, title, description, okf_version, settings)
+			VALUES ($1, $2, $3, $4, $5) RETURNING `+bundleColumns, slug, title, description, version, settings)
+		if err != nil {
+			return fmt.Errorf("create bundle: %w", mapErr(err))
+		}
+		b, err = pgx.CollectOneRow(rows, pgx.RowToStructByName[Bundle])
+		if err != nil {
+			return opErr("create bundle", err)
+		}
+		if audit != nil {
+			return insertAudit(ctx, tx, *audit, b.ID, slug, detailOfExtra(audit.Extra))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+// detailOfExtra is the detail of a row without a concept's: what the caller put in Extra.
+func detailOfExtra(extra map[string]any) map[string]any {
+	if extra == nil {
+		return map[string]any{}
+	}
+	return extra
+}
+
+// DeleteBundle removes a bundle and, through the foreign keys, everything in
+// it, and records its row in the same transaction: on the database's own
+// cascade a failure takes the deletion back too.
+func (r *Repo) DeleteBundle(ctx context.Context, slug string, audit *AuditRow) error {
+	return r.withTx(ctx, func(tx pgx.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `DELETE FROM memory_bundles WHERE slug = $1 RETURNING id AS id`, slug).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("delete bundle: %w", mapErr(err))
+		}
+		if audit != nil {
+			return insertAudit(ctx, tx, *audit, id, slug, detailOfExtra(audit.Extra))
+		}
+		return nil
+	})
+}
+
 // GetBundle returns the bundle by slug.
 func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
-	rows, err := r.db.Query(ctx, `SELECT `+bundleColumns+` FROM memory_bundles WHERE slug = $1`, slug)
+	rows, err := r.conn().Query(ctx, `SELECT `+bundleColumns+` FROM memory_bundles WHERE slug = $1`, slug)
 	if err != nil {
 		return nil, opErr("get bundle", err)
 	}
@@ -164,7 +269,7 @@ type BundleWithCount struct {
 func (r *Repo) ListBundles(ctx context.Context) ([]BundleWithCount, error) {
 	// The columns are bundleColumns, unqualified: memory_bundles is the one
 	// table of the FROM, so the names resolve (the subquery's are its own).
-	rows, err := r.db.Query(ctx, `SELECT `+bundleColumns+`,
+	rows, err := r.conn().Query(ctx, `SELECT `+bundleColumns+`,
 		(SELECT count(*) FROM memory_concepts c WHERE c.bundle_id = b.id) AS concepts
 		FROM memory_bundles b ORDER BY b.slug`)
 	if err != nil {
@@ -172,18 +277,6 @@ func (r *Repo) ListBundles(ctx context.Context) ([]BundleWithCount, error) {
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[BundleWithCount])
 	return out, opErr("list bundles", err)
-}
-
-// DeleteBundle removes a bundle and, through the foreign keys, everything in it.
-func (r *Repo) DeleteBundle(ctx context.Context, slug string) error {
-	ct, err := r.db.Exec(ctx, `DELETE FROM memory_bundles WHERE slug = $1`, slug)
-	if err != nil {
-		return fmt.Errorf("delete bundle: %w", mapErr(err))
-	}
-	if ct.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 // Concept is one stored OKF concept.
@@ -247,22 +340,38 @@ type WriteOptions struct {
 	// Audit, when set, is the row the write records with itself, in the same
 	// transaction: a change the feed shows is never without its row, and a
 	// row that cannot be written takes the write back with it.
-	Audit *WriteAudit
+	Audit *AuditRow
 }
 
-// WriteAudit is the audit row a concept write records with itself. The
-// detail holds identifiers only: the write adds created, changed, version
-// (the version after the write) and the content hash; Extra adds what the
-// caller knows — which section an edit touched, never its text.
-type WriteAudit struct {
+// AuditRow is the row a write records with itself, in the write's
+// transaction — the change feed reads the audit log, so a write and its row
+// commit together or not at all. The detail holds identifiers only. A
+// concept write adds created, changed, version (the version after the
+// write) and the content hash; Extra adds what the caller knows — which
+// section an edit touched, never its text.
+type AuditRow struct {
 	// TokenID is the calling token's id, "" for none.
 	TokenID string
 	// Actor is who the row names.
 	Actor string
-	// Action is the row's action: "concept.put", "concept.edit", …
+	// Action is the row's action: "concept.put", "task.claim", "bundle.delete", …
 	Action string
 	// Extra holds identifiers to add to the detail.
 	Extra map[string]any
+}
+
+// insertAudit writes an audit row in the transaction of the write it records.
+func insertAudit(ctx context.Context, tx pgx.Tx, a AuditRow, bundleID, conceptPath string, detail map[string]any) error {
+	raw, err := json.Marshal(detail) //nolint:errchkjson // identifiers, counts and time values
+	if err != nil {
+		return fmt.Errorf("audit detail: %w", err) // not a statement: what failed is named
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
+		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6::jsonb)`,
+		nullIfEmpty(a.TokenID), a.Actor, a.Action, nullIfEmpty(bundleID), conceptPath, raw); err != nil {
+		return mapErr(err)
+	}
+	return nil
 }
 
 // ErrVersionConflict marks a write refused because the concept is not at the
@@ -316,7 +425,7 @@ func (r *Repo) UpsertConceptIfVersion(ctx context.Context, c *Concept, actor str
 // content with a stale expected version is still a conflict.
 func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o WriteOptions) (UpsertConceptResult, error) {
 	var res UpsertConceptResult
-	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+	err := r.withTx(ctx, func(tx pgx.Tx) error {
 		var (
 			id      int64
 			hash    string
@@ -415,23 +524,14 @@ const leaseGuard = ` AND NOT EXISTS (SELECT 1 FROM memory_task_leases l WHERE l.
 // writeAudit records a concept write in the audit log, inside the write's
 // transaction. The detail is identifiers only: created, changed, the version
 // after the write and the content hash, plus what the caller adds.
-func (r *Repo) writeAudit(ctx context.Context, tx pgx.Tx, a WriteAudit, c *Concept, res UpsertConceptResult) error {
+func (r *Repo) writeAudit(ctx context.Context, tx pgx.Tx, a AuditRow, c *Concept, res UpsertConceptResult) error {
 	detail := make(map[string]any, len(a.Extra)+4)
 	maps.Copy(detail, a.Extra)
 	detail["created"] = res.Created
 	detail["changed"] = res.Changed
 	detail["version"] = res.Version
 	detail["hash"] = c.ContentHash
-	raw, err := json.Marshal(detail) //nolint:errchkjson // identifiers, a hash and two booleans
-	if err != nil {
-		return fmt.Errorf("audit detail: %w", err) // not a statement: what failed is named
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
-		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6::jsonb)`,
-		nullIfEmpty(a.TokenID), a.Actor, a.Action, c.BundleID, c.Path, raw); err != nil {
-		return mapErr(err)
-	}
-	return nil
+	return insertAudit(ctx, tx, a, c.BundleID, c.Path, detail)
 }
 
 // sealedConceptFields is a concept's text as the database holds it: sealed
@@ -483,7 +583,7 @@ func (r *Repo) openConcept(c *Concept) error {
 
 // GetConcept returns the concept by bundle and path.
 func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept, error) {
-	rows, err := r.db.Query(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
+	rows, err := r.conn().Query(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
 		WHERE bundle_id = $1::uuid AND path = $2`, bundleID, path)
 	if err != nil {
 		return nil, opErr("get concept", err)
@@ -522,7 +622,7 @@ func (r *Repo) ListConcepts(ctx context.Context, bundleID, prefix string, includ
 // Not-current concepts are listed only on request.
 func (r *Repo) ListConceptsPage(ctx context.Context, bundleID, prefix, after string, limit int, includeNotCurrent bool) ([]ConceptSummary, error) {
 	// LIMIT NULL is no limit; LIMIT 0 would select nothing.
-	rows, err := r.db.Query(ctx, `SELECT bundle_id AS bundle_id, path AS path, type AS type, title AS title,
+	rows, err := r.conn().Query(ctx, `SELECT bundle_id AS bundle_id, path AS path, type AS type, title AS title,
 		description AS description, status AS status, version AS version, updated_at AS updated_at
 		FROM memory_concepts
 		WHERE bundle_id = $1::uuid AND path LIKE $2 AND path > $3 AND ($4 OR status IN ('draft', 'stable'))
@@ -567,7 +667,7 @@ func (r *Repo) openSummaries(out []ConceptSummary) error {
 // DeleteConceptsNotIn removes the concepts of the bundle whose path is not
 // in paths (an import of a bundle that lost files); returns how many went.
 func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string) (int64, error) {
-	ct, err := r.db.Exec(ctx, `DELETE FROM memory_concepts WHERE bundle_id = $1::uuid AND NOT (path = ANY($2::text[]))`,
+	ct, err := r.conn().Exec(ctx, `DELETE FROM memory_concepts WHERE bundle_id = $1::uuid AND NOT (path = ANY($2::text[]))`,
 		bundleID, toArray(paths))
 	if err != nil {
 		return 0, fmt.Errorf("delete missing concepts: %w", err)
@@ -586,7 +686,7 @@ type Version struct {
 
 // ListVersions lists the versions of a concept, newest first.
 func (r *Repo) ListVersions(ctx context.Context, conceptID int64) ([]Version, error) {
-	rows, err := r.db.Query(ctx, `SELECT version AS version, content AS content, content_hash AS content_hash,
+	rows, err := r.conn().Query(ctx, `SELECT version AS version, content AS content, content_hash AS content_hash,
 		actor AS actor, created_at AS created_at FROM memory_concept_versions
 		WHERE concept_id = $1 ORDER BY version DESC`, conceptID)
 	if err != nil {
@@ -626,7 +726,7 @@ const chunkTSV = `CASE WHEN $5 THEN NULL ELSE
 // full-text index at once (unless content is sealed) and through the vector
 // index once embedded.
 func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []ChunkInput) error {
-	if _, err := r.db.Exec(ctx, `DELETE FROM memory_chunks WHERE concept_id = $1`, conceptID); err != nil {
+	if _, err := r.conn().Exec(ctx, `DELETE FROM memory_chunks WHERE concept_id = $1`, conceptID); err != nil {
 		return fmt.Errorf("delete chunks: %w", mapErr(err))
 	}
 	if len(chunks) == 0 {
@@ -646,7 +746,7 @@ func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []Chun
 		batch.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text, tsv) VALUES ($1, $2, $3, $4, `+chunkTSV+`)`,
 			conceptID, c.Ord, heading, text, r.Enabled(), c.Heading, c.Text)
 	}
-	if err := r.db.SendBatch(ctx, batch).Close(); err != nil {
+	if err := r.conn().SendBatch(ctx, batch).Close(); err != nil {
 		return fmt.Errorf("insert chunks: %w", mapErr(err))
 	}
 	return nil
@@ -670,7 +770,7 @@ func (r *Repo) SetChunkEmbeddings(ctx context.Context, conceptID int64, ords []i
 		batch.Queue(`UPDATE memory_chunks SET embedding = $3::halfvec WHERE concept_id = $1 AND ord = $2`,
 			conceptID, ord, vectorLiteral(vecs[i]))
 	}
-	if err := r.db.SendBatch(ctx, batch).Close(); err != nil {
+	if err := r.conn().SendBatch(ctx, batch).Close(); err != nil {
 		return fmt.Errorf("store embeddings: %w", mapErr(err))
 	}
 	return nil
@@ -687,7 +787,7 @@ type PendingChunk struct {
 // ListPendingChunks returns up to limit chunks that still have no embedding,
 // oldest concept first.
 func (r *Repo) ListPendingChunks(ctx context.Context, limit int) ([]PendingChunk, error) {
-	rows, err := r.db.Query(ctx, `SELECT concept_id AS concept_id, ord AS ord, heading AS heading, text AS text
+	rows, err := r.conn().Query(ctx, `SELECT concept_id AS concept_id, ord AS ord, heading AS heading, text AS text
 		FROM memory_chunks WHERE embedding IS NULL ORDER BY concept_id, ord LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list pending chunks: %w", err)
@@ -728,7 +828,7 @@ type EdgeInput struct {
 // ReplaceEdges stores the bundle graph of a bundle, replacing the previous
 // one. Edges whose ends are not both concepts of the bundle are dropped.
 func (r *Repo) ReplaceEdges(ctx context.Context, bundleID string, edges []EdgeInput) error {
-	if _, err := r.db.Exec(ctx, `DELETE FROM memory_edges WHERE bundle_id = $1::uuid`, bundleID); err != nil {
+	if _, err := r.conn().Exec(ctx, `DELETE FROM memory_edges WHERE bundle_id = $1::uuid`, bundleID); err != nil {
 		return fmt.Errorf("delete edges: %w", mapErr(err))
 	}
 	if len(edges) == 0 {
@@ -738,7 +838,7 @@ func (r *Repo) ReplaceEdges(ctx context.Context, bundleID string, edges []EdgeIn
 	for i, e := range edges {
 		srcs[i], dsts[i], kinds[i] = e.Src, e.Dst, e.Kind
 	}
-	_, err := r.db.Exec(ctx, `INSERT INTO memory_edges (bundle_id, src_id, dst_id, kind)
+	_, err := r.conn().Exec(ctx, `INSERT INTO memory_edges (bundle_id, src_id, dst_id, kind)
 		SELECT $1::uuid, s.id, d.id, e.kind
 		FROM unnest($2::text[], $3::text[], $4::text[]) AS e(src, dst, kind)
 		JOIN memory_concepts s ON s.bundle_id = $1::uuid AND s.path = e.src
@@ -759,7 +859,7 @@ type Neighbor struct {
 
 // ListNeighbors returns the concepts linked to and from a concept.
 func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, error) {
-	rows, err := r.db.Query(ctx, `SELECT c.path AS path, e.kind AS kind, true AS out
+	rows, err := r.conn().Query(ctx, `SELECT c.path AS path, e.kind AS kind, true AS out
 		FROM memory_edges e JOIN memory_concepts c ON c.id = e.dst_id WHERE e.src_id = $1
 		UNION
 		SELECT c.path AS path, e.kind AS kind, false AS out
@@ -772,17 +872,26 @@ func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, 
 	return out, opErr("list neighbors", err)
 }
 
-// InsertEpisode stores a raw memory.
-func (r *Repo) InsertEpisode(ctx context.Context, bundleID, content, actor string) (int64, error) {
+// InsertEpisode stores a raw memory and, when audit is given, records its
+// row in the same transaction.
+func (r *Repo) InsertEpisode(ctx context.Context, bundleID, content, actor string, audit *AuditRow) (int64, error) {
 	sealed, err := r.seal(content, episodeAAD(bundleID))
 	if err != nil {
 		return 0, err
 	}
 	var id int64
-	err = r.db.QueryRow(ctx, `INSERT INTO memory_episodes (bundle_id, content, actor) VALUES ($1::uuid, $2, $3)
-		RETURNING id AS id`, bundleID, sealed, actor).Scan(&id)
+	err = r.withTx(ctx, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `INSERT INTO memory_episodes (bundle_id, content, actor) VALUES ($1::uuid, $2, $3)
+			RETURNING id AS id`, bundleID, sealed, actor).Scan(&id); err != nil {
+			return fmt.Errorf("insert episode: %w", mapErr(err))
+		}
+		if audit != nil {
+			return insertAudit(ctx, tx, *audit, bundleID, "", detailOfExtra(audit.Extra))
+		}
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("insert episode: %w", mapErr(err))
+		return 0, err
 	}
 	return id, nil
 }
@@ -797,7 +906,7 @@ type Episode struct {
 
 // ListEpisodes returns the newest episodes of a bundle.
 func (r *Repo) ListEpisodes(ctx context.Context, bundleID string, limit int) ([]Episode, error) {
-	rows, err := r.db.Query(ctx, `SELECT id AS id, content AS content, actor AS actor, happened_at AS happened_at
+	rows, err := r.conn().Query(ctx, `SELECT id AS id, content AS content, actor AS actor, happened_at AS happened_at
 		FROM memory_episodes WHERE bundle_id = $1::uuid ORDER BY id DESC LIMIT $2`, bundleID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list episodes: %w", err)
@@ -876,7 +985,7 @@ type ConceptContent struct {
 
 // ListConceptContents returns path and content of every concept of a bundle.
 func (r *Repo) ListConceptContents(ctx context.Context, bundleID string) ([]ConceptContent, error) {
-	rows, err := r.db.Query(ctx, `SELECT id AS id, path AS path, content AS content FROM memory_concepts
+	rows, err := r.conn().Query(ctx, `SELECT id AS id, path AS path, content AS content FROM memory_concepts
 		WHERE bundle_id = $1::uuid ORDER BY path`, bundleID)
 	if err != nil {
 		return nil, fmt.Errorf("list concept contents: %w", err)
@@ -896,7 +1005,7 @@ func (r *Repo) ListConceptContents(ctx context.Context, bundleID string) ([]Conc
 // CountPendingChunks returns how many chunks of a bundle still have no embedding.
 func (r *Repo) CountPendingChunks(ctx context.Context, bundleID string) (int, error) {
 	var n int
-	err := r.db.QueryRow(ctx, `SELECT count(*) AS pending FROM memory_chunks k
+	err := r.conn().QueryRow(ctx, `SELECT count(*) AS pending FROM memory_chunks k
 		JOIN memory_concepts c ON c.id = k.concept_id
 		WHERE k.embedding IS NULL AND ($1::uuid IS NULL OR c.bundle_id = $1::uuid)`, nullIfEmpty(bundleID)).Scan(&n)
 	if err != nil {

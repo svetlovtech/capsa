@@ -15,7 +15,7 @@ func (r *Repo) Audit(ctx context.Context, tokenID, actor, action, bundleID, path
 	if len(detail) == 0 {
 		detail = json.RawMessage(`{}`)
 	}
-	_, err := r.db.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
+	_, err := r.conn().Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
 		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6)`, nullIfEmpty(tokenID), actor, action, nullIfEmpty(bundleID), path, []byte(detail))
 	if err != nil {
 		return fmt.Errorf("audit: %w", mapErr(err))
@@ -35,7 +35,7 @@ type AuditEntry struct {
 
 // RecentAudit returns the newest audit rows.
 func (r *Repo) RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error) {
-	rows, err := r.db.Query(ctx, `SELECT id AS id, actor AS actor, action AS action, path AS path, detail AS detail,
+	rows, err := r.conn().Query(ctx, `SELECT id AS id, actor AS actor, action AS action, path AS path, detail AS detail,
 		created_at AS created_at FROM memory_audit_log ORDER BY id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("recent audit: %w", err)
@@ -52,7 +52,7 @@ func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mod
 	if err != nil {
 		return err
 	}
-	_, err = r.db.Exec(ctx, `INSERT INTO memory_query_log (token_id, tool, query, bundle_id, mode, latency_ms, results, top_score)
+	_, err = r.conn().Exec(ctx, `INSERT INTO memory_query_log (token_id, tool, query, bundle_id, mode, latency_ms, results, top_score)
 		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8)`,
 		nullIfEmpty(tokenID), tool, sealed, nullIfEmpty(bundleID), mode, latency.Milliseconds(), results, topScore)
 	if err != nil {
@@ -75,7 +75,7 @@ type QueryLogEntry struct {
 
 // RecentQueries returns the newest logged searches.
 func (r *Repo) RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, error) {
-	rows, err := r.db.Query(ctx, `SELECT id AS id, tool AS tool, query AS query, mode AS mode, latency_ms AS latency_ms,
+	rows, err := r.conn().Query(ctx, `SELECT id AS id, tool AS tool, query AS query, mode AS mode, latency_ms AS latency_ms,
 		results AS results, top_score AS top_score, created_at AS created_at
 		FROM memory_query_log ORDER BY id DESC LIMIT $1`, limit)
 	if err != nil {
@@ -106,7 +106,7 @@ type QueryStats struct {
 
 // QueryStats returns the per-tool aggregates.
 func (r *Repo) QueryStats(ctx context.Context) ([]QueryStats, error) {
-	rows, err := r.db.Query(ctx, `SELECT tool AS tool, count(*) AS calls,
+	rows, err := r.conn().Query(ctx, `SELECT tool AS tool, count(*) AS calls,
 		count(*) FILTER (WHERE mode = 'vector') AS vector_calls,
 		coalesce(avg(latency_ms), 0) AS avg_latency_ms,
 		coalesce(avg(results), 0) AS avg_results,

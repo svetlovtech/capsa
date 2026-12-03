@@ -136,10 +136,10 @@ func TestBundles(t *testing.T) {
 	assert.Equal(t, int64(1), list[0].Concepts)
 	assert.Equal(t, int64(0), list[1].Concepts, "ops has no concepts yet")
 
-	require.NoError(t, r.DeleteBundle(ctx, "kb"))
+	require.NoError(t, r.DeleteBundle(ctx, "kb", nil))
 	_, err = r.GetConcept(ctx, b.ID, "a")
 	assert.ErrorIs(t, err, ErrNotFound, "concepts go with their bundle")
-	assert.ErrorIs(t, r.DeleteBundle(ctx, "kb"), ErrNotFound)
+	assert.ErrorIs(t, r.DeleteBundle(ctx, "kb", nil), ErrNotFound)
 }
 
 func TestConceptVersions(t *testing.T) {
@@ -358,9 +358,9 @@ func TestEpisodes(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	id, err := r.InsertEpisode(ctx, b.ID, "tried X, failed because of Y", "agent-1")
+	id, err := r.InsertEpisode(ctx, b.ID, "tried X, failed because of Y", "agent-1", nil)
 	require.NoError(t, err)
-	_, err = r.InsertEpisode(ctx, "00000000-0000-0000-0000-000000000000", "no bundle", "agent-1")
+	_, err = r.InsertEpisode(ctx, "00000000-0000-0000-0000-000000000000", "no bundle", "agent-1", nil)
 	assert.Error(t, err, "a foreign key refuses an unknown bundle")
 	eps, err := r.ListEpisodes(ctx, b.ID, 10)
 	require.NoError(t, err)
@@ -373,7 +373,7 @@ func TestTokens(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	tok, err := r.CreateToken(ctx, "agent-1", "hash1", "mem_abc", []string{ScopeRead, ScopeWrite}, []string{b.ID})
+	tok, err := r.CreateToken(ctx, "agent-1", "hash1", "mem_abc", []string{ScopeRead, ScopeWrite}, []string{b.ID}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{b.ID}, tok.BundleIDs)
 	assert.True(t, tok.Active())
@@ -381,7 +381,7 @@ func TestTokens(t *testing.T) {
 	assert.False(t, tok.HasScope(ScopeAdmin))
 	assert.True(t, tok.AllowsBundle(b.ID))
 	assert.False(t, tok.AllowsBundle("other"))
-	_, err = r.CreateToken(ctx, "agent-1", "hash2", "mem_", []string{ScopeRead}, nil)
+	_, err = r.CreateToken(ctx, "agent-1", "hash2", "mem_", []string{ScopeRead}, nil, nil)
 	assert.Error(t, err, "names are unique")
 
 	got, err := r.GetTokenByHash(ctx, "hash1")
@@ -395,7 +395,7 @@ func TestTokens(t *testing.T) {
 	_, err = r.GetTokenByHash(ctx, "nope")
 	assert.ErrorIs(t, err, ErrNotFound)
 
-	all, err := r.CreateToken(ctx, "agent-2", "hash2", "mem_def", []string{ScopeRead}, nil)
+	all, err := r.CreateToken(ctx, "agent-2", "hash2", "mem_def", []string{ScopeRead}, nil, nil)
 	require.NoError(t, err)
 	assert.Nil(t, all.BundleIDs)
 	assert.True(t, all.AllowsBundle("anything"))
@@ -405,12 +405,12 @@ func TestTokens(t *testing.T) {
 	assert.Len(t, list, 2)
 	assert.Equal(t, "agent-2", list[0].Name, "newest first")
 
-	require.NoError(t, r.RevokeToken(ctx, tok.ID))
-	require.NoError(t, r.RevokeToken(ctx, tok.ID), "revoking twice is fine")
+	require.NoError(t, r.RevokeToken(ctx, tok.ID, nil))
+	require.NoError(t, r.RevokeToken(ctx, tok.ID, nil), "revoking twice is fine")
 	got, err = r.GetTokenByHash(ctx, "hash1")
 	require.NoError(t, err)
 	assert.False(t, got.Active())
-	assert.ErrorIs(t, r.RevokeToken(ctx, "00000000-0000-0000-0000-000000000000"), ErrNotFound)
+	assert.ErrorIs(t, r.RevokeToken(ctx, "00000000-0000-0000-0000-000000000000", nil), ErrNotFound)
 }
 
 // The result types serialize in snake_case like every other answer, and a
@@ -530,7 +530,7 @@ func TestEncryptedContent(t *testing.T) {
 	assert.Equal(t, c.Body, pending[0].Text, "the indexer embeds plaintext")
 
 	// the full-text search has nothing to match
-	_, err = r.InsertEpisode(t.Context(), b.ID, "записал заметку", "agent")
+	_, err = r.InsertEpisode(t.Context(), b.ID, "записал заметку", "agent", nil)
 	require.NoError(t, err)
 	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", "как деплоить", b.ID, "vector", 0, 0, nil))
 	fts, err := r.SearchFTS(t.Context(), []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
@@ -704,7 +704,7 @@ func TestContentCoverageCanary(t *testing.T) {
 	res, err := r.UpsertConcept(t.Context(), c, "test")
 	require.NoError(t, err)
 	require.NoError(t, r.ReplaceChunks(t.Context(), res.ID, []ChunkInput{{Ord: 0, Heading: marker, Text: marker}}))
-	_, err = r.InsertEpisode(t.Context(), b.ID, marker, "agent")
+	_, err = r.InsertEpisode(t.Context(), b.ID, marker, "agent", nil)
 	require.NoError(t, err)
 	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", marker, b.ID, "vector", 0, 0, nil))
 
@@ -844,10 +844,10 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		{"UpsertBundle", func() error { _, err := r.UpsertBundle(ctx, "kb", "t", "d", "0.3", nil); return err }},
 		{"GetBundle", func() error { _, err := r.GetBundle(ctx, "kb"); return err }},
 		{"ListBundles", func() error { _, err := r.ListBundles(ctx); return err }},
-		{"DeleteBundle", func() error { return r.DeleteBundle(ctx, "kb") }},
+		{"DeleteBundle", func() error { return r.DeleteBundle(ctx, "kb", nil) }},
 		{"UpsertConcept", func() error { _, err := r.UpsertConcept(ctx, c, "test"); return err }},
 		{"UpsertConceptIf", func() error {
-			_, err := r.UpsertConceptIf(ctx, c, "test", WriteOptions{ExpectedVersion: 2, Audit: &WriteAudit{Action: "concept.put"}})
+			_, err := r.UpsertConceptIf(ctx, c, "test", WriteOptions{ExpectedVersion: 2, Audit: &AuditRow{Action: "concept.put"}})
 			return err
 		}},
 		{"GetConcept", func() error { _, err := r.GetConcept(ctx, bundleIDZero, "a"); return err }},
@@ -861,7 +861,7 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 			return r.ReplaceEdges(ctx, bundleIDZero, []EdgeInput{{Src: "a", Dst: "b", Kind: "link"}})
 		}},
 		{"ListNeighbors", func() error { _, err := r.ListNeighbors(ctx, 1); return err }},
-		{"InsertEpisode", func() error { _, err := r.InsertEpisode(ctx, bundleIDZero, "note", "agent"); return err }},
+		{"InsertEpisode", func() error { _, err := r.InsertEpisode(ctx, bundleIDZero, "note", "agent", nil); return err }},
 		{"ListEpisodes", func() error { _, err := r.ListEpisodes(ctx, bundleIDZero, 10); return err }},
 		{"ListConceptContents", func() error { _, err := r.ListConceptContents(ctx, bundleIDZero); return err }},
 		{"CountPendingChunks", func() error { _, err := r.CountPendingChunks(ctx, ""); return err }},
@@ -870,11 +870,11 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		{"RecentAudit", func() error { _, err := r.RecentAudit(ctx, 10); return err }},
 		{"RecentQueries", func() error { _, err := r.RecentQueries(ctx, 10); return err }},
 		{"QueryStats", func() error { _, err := r.QueryStats(ctx); return err }},
-		{"CreateToken", func() error { _, err := r.CreateToken(ctx, "n", "h", "p", []string{ScopeRead}, nil); return err }},
+		{"CreateToken", func() error { _, err := r.CreateToken(ctx, "n", "h", "p", []string{ScopeRead}, nil, nil); return err }},
 		{"GetTokenByHash", func() error { _, err := r.GetTokenByHash(ctx, "h"); return err }},
 		{"GetToken", func() error { _, err := r.GetToken(ctx, bundleIDZero); return err }},
 		{"ListTokens", func() error { _, err := r.ListTokens(ctx); return err }},
-		{"RevokeToken", func() error { return r.RevokeToken(ctx, bundleIDZero) }},
+		{"RevokeToken", func() error { return r.RevokeToken(ctx, bundleIDZero, nil) }},
 		{"TouchToken", func() error { return r.TouchToken(ctx, bundleIDZero) }},
 		{"GetTokenByName", func() error { _, err := r.GetTokenByName(ctx, "n"); return err }},
 		{"SearchVector", func() error { _, err := r.SearchVector(ctx, unit(0), &Filter{}, 10); return err }},
@@ -969,7 +969,7 @@ func TestReadPathsWithTheWrongKey(t *testing.T) {
 	_, err = withKey.UpsertConcept(ctx, &c, "test")
 	require.NoError(t, err)
 	require.NoError(t, withKey.SetChunkEmbeddings(ctx, c.ID, []int{0}, [][]float32{unit(0)}))
-	_, err = withKey.InsertEpisode(ctx, b.ID, "note", "agent")
+	_, err = withKey.InsertEpisode(ctx, b.ID, "note", "agent", nil)
 	require.NoError(t, err)
 	require.NoError(t, withKey.QueryLog(ctx, "", "memory_search", "query", "", "vector", 0, 0, nil))
 
@@ -1075,7 +1075,7 @@ func TestConceptWriteRecordsItsAuditRow(t *testing.T) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	c := concept(b.ID, "a", "one")
-	audit := WriteAudit{Actor: "agent", Action: "concept.edit", Extra: map[string]any{"op": "replace", "heading": 3}}
+	audit := AuditRow{Actor: "agent", Action: "concept.edit", Extra: map[string]any{"op": "replace", "heading": 3}}
 	_, err := r.UpsertConceptIf(ctx, c, "agent", WriteOptions{Audit: &audit})
 	require.NoError(t, err)
 	rows, err := r.RecentAudit(ctx, 10)
@@ -1098,7 +1098,7 @@ func TestConceptWriteRecordsItsAuditRow(t *testing.T) {
 	assert.Equal(t, false, detailOf(t, rows[0].Detail, "changed"), "the row of a no-op says so")
 
 	// A row that cannot be written takes the write back: the token id is not a uuid.
-	bad := WriteAudit{TokenID: "not-a-uuid", Actor: "agent", Action: "concept.put"}
+	bad := AuditRow{TokenID: "not-a-uuid", Actor: "agent", Action: "concept.put"}
 	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "b", "two"), "agent", WriteOptions{Audit: &bad})
 	require.Error(t, err)
 	_, err = r.GetConcept(ctx, b.ID, "b")
