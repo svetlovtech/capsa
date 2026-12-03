@@ -56,6 +56,11 @@ type Config struct {
 	RerankMinScore float32
 	// TaskLease is how long a claim holds a task (0: DefaultTaskLease).
 	TaskLease time.Duration
+	// InboxPageBytes is the byte budget of one page of the consolidation
+	// queue, in its JSON form (0: DefaultInboxPageBytes). A page is cut to
+	// it — a prefix of its episodes in id order — before a transport's own
+	// budget sees it.
+	InboxPageBytes int
 }
 
 // defaultRerankCandidates is what the benchmark settled on: the reranker
@@ -89,6 +94,9 @@ func New(repo *store.Repo, provider embed.Provider, logger *slog.Logger, cfg Con
 	}
 	if cfg.RerankCandidates <= 0 {
 		cfg.RerankCandidates = defaultRerankCandidates
+	}
+	if cfg.InboxPageBytes <= 0 {
+		cfg.InboxPageBytes = DefaultInboxPageBytes
 	}
 	if logger == nil {
 		logger = slog.Default()
