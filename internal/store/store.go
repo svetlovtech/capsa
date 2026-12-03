@@ -835,59 +835,186 @@ const chunkTSV = `CASE WHEN $5 THEN NULL ELSE
 	setweight(to_tsvector('russian', $7), 'B') ||
 	setweight(to_tsvector('simple', regexp_replace($7, '[_.\-/]+', ' ', 'g')), 'C') END`
 
-// ReplaceChunks stores the chunks of a concept, replacing the previous ones.
-// Their embeddings start out NULL: the concept is findable through the
-// full-text index at once (unless content is sealed) and through the vector
-// index once embedded.
+// ReplaceChunks makes chunks the concept's chunks, keeping what did not
+// change. A stored chunk whose (heading, text) is one of the new ones keeps
+// its row — and its embedding — at its new place when the place moved; the
+// rows no longer matched are deleted, and the new chunks are inserted
+// pending. So an edit of one section re-embeds that section's chunks and
+// not the whole concept, and an unchanged chunk is never without its
+// vector while the provider answers. The match is on content: a chunk's
+// place (ord) shifts when a section before it grows or shrinks, and a
+// sealed row is re-sealed for the place it moves to.
 func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []ChunkInput) error {
-	if _, err := r.conn().Exec(ctx, `DELETE FROM memory_chunks WHERE concept_id = $1`, conceptID); err != nil {
-		return fmt.Errorf("delete chunks: %w", mapErr(err))
+	stored, err := r.storedChunks(ctx, conceptID)
+	if err != nil {
+		return err
 	}
-	if len(chunks) == 0 {
+	// kept[i] is the stored row of new chunk i, -1 when it is new. A row is
+	// taken once; the same place wins over a row with a vector, which wins
+	// over any other.
+	kept := make([]int, len(chunks))
+	used := make([]bool, len(stored))
+	for i, c := range chunks {
+		kept[i] = -1
+		best, bestScore := -1, -1
+		for j, s := range stored {
+			if used[j] || s.Heading != c.Heading || s.Text != c.Text {
+				continue
+			}
+			score := 0
+			switch {
+			case s.Ord == c.Ord:
+				score = 2 // the same place
+			case s.HasVec:
+				score = 1 // another place, a vector to keep
+			}
+			if score > bestScore {
+				best, bestScore = j, score
+			}
+		}
+		if best >= 0 {
+			kept[i], used[best] = best, true
+		}
+	}
+	err = r.withTx(ctx, func(tx pgx.Tx) error {
+		// A kept row that moves goes to a temporary negative place first:
+		// its new place may be held, until the delete, by a row that goes.
+		moved := &pgx.Batch{}
+		for i, c := range chunks {
+			j := kept[i]
+			if j < 0 || stored[j].Ord == c.Ord {
+				continue
+			}
+			sealedHeading, sealedText, err := r.sealedChunk(conceptID, c)
+			if err != nil {
+				return err
+			}
+			moved.Queue(`UPDATE memory_chunks SET ord = $2, heading = $3, text = $4, tsv = `+chunkTSV+` WHERE id = $1`,
+				stored[j].ID, -c.Ord-1, sealedHeading, sealedText, r.Enabled(), c.Heading, c.Text)
+		}
+		if err := tx.SendBatch(ctx, moved).Close(); err != nil {
+			return mapErr(err)
+		}
+		var gone []int64
+		for j, s := range stored {
+			if !used[j] {
+				gone = append(gone, s.ID)
+			}
+		}
+		if len(gone) > 0 {
+			if _, err := tx.Exec(ctx, `DELETE FROM memory_chunks WHERE id = ANY($1::bigint[])`, gone); err != nil {
+				return mapErr(err)
+			}
+		}
+		if _, err := tx.Exec(ctx, `UPDATE memory_chunks SET ord = -ord - 1 WHERE concept_id = $1 AND ord < 0`, conceptID); err != nil {
+			return mapErr(err)
+		}
+		fresh := &pgx.Batch{}
+		for i, c := range chunks {
+			if kept[i] >= 0 {
+				continue
+			}
+			sealedHeading, sealedText, err := r.sealedChunk(conceptID, c)
+			if err != nil {
+				return err
+			}
+			fresh.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text, tsv) VALUES ($1, $2, $3, $4, `+chunkTSV+`)`,
+				conceptID, c.Ord, sealedHeading, sealedText, r.Enabled(), c.Heading, c.Text)
+		}
+		if err := tx.SendBatch(ctx, fresh).Close(); err != nil {
+			return mapErr(err)
+		}
 		return nil
-	}
-	batch := &pgx.Batch{}
-	for _, c := range chunks {
-		row := chunkAAD(conceptID, c.Ord)
-		heading, err := r.seal(c.Heading, row+"heading")
-		if err != nil {
-			return err
-		}
-		text, err := r.seal(c.Text, row+"text")
-		if err != nil {
-			return err
-		}
-		batch.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text, tsv) VALUES ($1, $2, $3, $4, `+chunkTSV+`)`,
-			conceptID, c.Ord, heading, text, r.Enabled(), c.Heading, c.Text)
-	}
-	if err := r.conn().SendBatch(ctx, batch).Close(); err != nil {
-		return fmt.Errorf("insert chunks: %w", mapErr(err))
+	})
+	if err != nil {
+		return fmt.Errorf("replace chunks: %w", err)
 	}
 	return nil
 }
 
-// SetChunkEmbeddings stores the embedding of each (ord) of a concept. Every
-// vector is checked before anything is written: pgvector refuses NaN, and one
-// bad vector would fail the whole batch — the failure would then look like
-// "nothing found" on every later search.
-func (r *Repo) SetChunkEmbeddings(ctx context.Context, conceptID int64, ords []int, vecs [][]float32) error {
+// storedChunk is a chunk row as the diff reads it: opened, and whether it
+// has a vector.
+type storedChunk struct {
+	ID      int64  `db:"id"`
+	Ord     int    `db:"ord"`
+	HasVec  bool   `db:"has_vec"`
+	Heading string `db:"heading"`
+	Text    string `db:"text"`
+}
+
+// storedChunks reads a concept's chunk rows in place order, opened.
+func (r *Repo) storedChunks(ctx context.Context, conceptID int64) ([]storedChunk, error) {
+	rows, err := r.conn().Query(ctx, `SELECT id AS id, ord AS ord, heading AS heading, text AS text,
+		embedding IS NOT NULL AS has_vec FROM memory_chunks WHERE concept_id = $1 ORDER BY ord`, conceptID)
+	if err != nil {
+		return nil, fmt.Errorf("replace chunks: %w", mapErr(err))
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[storedChunk])
+	if err != nil {
+		return nil, opErr("replace chunks", err)
+	}
+	for i := range out {
+		aad := chunkAAD(conceptID, out[i].Ord)
+		if out[i].Heading, err = r.open(out[i].Heading, aad+"heading"); err != nil {
+			return nil, err
+		}
+		if out[i].Text, err = r.open(out[i].Text, aad+"text"); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// sealedChunk is a chunk's heading and text as the row at its place holds
+// them: sealed for the chunk's associated data, or as written.
+func (r *Repo) sealedChunk(conceptID int64, c ChunkInput) (heading, text string, err error) {
+	aad := chunkAAD(conceptID, c.Ord)
+	if heading, err = r.seal(c.Heading, aad+"heading"); err != nil {
+		return "", "", err
+	}
+	if text, err = r.seal(c.Text, aad+"text"); err != nil {
+		return "", "", err
+	}
+	return heading, text, nil
+}
+
+// SetChunkEmbeddings stores the embedding of each (ord) of a concept,
+// version being the one the chunks were cut from (PendingChunk.Version),
+// and returns how many it stored. A vector lands only on a chunk of the
+// concept's current version that has none: a write that moved the concept
+// on makes a late answer a no-op, so one text's vector is never stored
+// under another text. Every vector is checked before anything is written:
+// pgvector refuses NaN, and one bad vector would fail the whole batch —
+// the failure would then look like "nothing found" on every later search.
+func (r *Repo) SetChunkEmbeddings(ctx context.Context, conceptID int64, version int, ords []int, vecs [][]float32) (int, error) {
 	if len(ords) != len(vecs) {
-		return fmt.Errorf("store embeddings: %d ords for %d vectors", len(ords), len(vecs))
+		return 0, fmt.Errorf("store embeddings: %d ords for %d vectors", len(ords), len(vecs))
 	}
 	for i, ord := range ords {
 		if !validVector(vecs[i]) {
-			return fmt.Errorf("store embeddings: chunk %d has an unusable vector (length %d, NaN, Inf or all zero)", ord, len(vecs[i]))
+			return 0, fmt.Errorf("store embeddings: chunk %d has an unusable vector (length %d, NaN, Inf or all zero)", ord, len(vecs[i]))
 		}
 	}
 	batch := &pgx.Batch{}
 	for i, ord := range ords {
-		batch.Queue(`UPDATE memory_chunks SET embedding = $3::halfvec WHERE concept_id = $1 AND ord = $2`,
-			conceptID, ord, vectorLiteral(vecs[i]))
+		batch.Queue(`UPDATE memory_chunks k SET embedding = $3::halfvec FROM memory_concepts c
+			WHERE c.id = k.concept_id AND k.concept_id = $1 AND k.ord = $2 AND c.version = $4 AND k.embedding IS NULL`,
+			conceptID, ord, vectorLiteral(vecs[i]), version)
 	}
-	if err := r.conn().SendBatch(ctx, batch).Close(); err != nil {
-		return fmt.Errorf("store embeddings: %w", mapErr(err))
+	results := r.conn().SendBatch(ctx, batch)
+	stored := 0
+	for range ords {
+		tag, err := results.Exec()
+		if err != nil {
+			_ = results.Close()
+			return stored, fmt.Errorf("store embeddings: %w", mapErr(err))
+		}
+		stored += int(tag.RowsAffected())
 	}
-	return nil
+	if err := results.Close(); err != nil {
+		return stored, fmt.Errorf("store embeddings: %w", mapErr(err))
+	}
+	return stored, nil
 }
 
 // PendingChunk is a stored chunk without an embedding.
@@ -896,13 +1023,22 @@ type PendingChunk struct {
 	Ord       int    `db:"ord"`
 	Heading   string `db:"heading"`
 	Text      string `db:"text"`
+	// Version is the concept's version the chunk was cut from: the vector
+	// is stored under it (SetChunkEmbeddings), and only while it is still
+	// the concept's.
+	Version int `db:"version"`
 }
+
+// pendingChunkColumns is the listing of the pending chunks, with the
+// version of the concept each belongs to.
+const pendingChunkColumns = `k.concept_id AS concept_id, k.ord AS ord, k.heading AS heading, k.text AS text, c.version AS version`
 
 // ListPendingChunks returns up to limit chunks that still have no embedding,
 // oldest concept first.
 func (r *Repo) ListPendingChunks(ctx context.Context, limit int) ([]PendingChunk, error) {
-	rows, err := r.conn().Query(ctx, `SELECT concept_id AS concept_id, ord AS ord, heading AS heading, text AS text
-		FROM memory_chunks WHERE embedding IS NULL ORDER BY concept_id, ord LIMIT $1`, limit)
+	rows, err := r.conn().Query(ctx, `SELECT `+pendingChunkColumns+`
+		FROM memory_chunks k JOIN memory_concepts c ON c.id = k.concept_id
+		WHERE k.embedding IS NULL ORDER BY k.concept_id, k.ord LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list pending chunks: %w", err)
 	}
@@ -922,8 +1058,9 @@ func (r *Repo) ListPendingChunks(ctx context.Context, limit int) ([]PendingChunk
 // is the whole installation's, and a put that read it opened every pending
 // chunk of every concept to find its own.
 func (r *Repo) ListPendingChunksOf(ctx context.Context, conceptID int64) ([]PendingChunk, error) {
-	rows, err := r.conn().Query(ctx, `SELECT concept_id AS concept_id, ord AS ord, heading AS heading, text AS text
-		FROM memory_chunks WHERE concept_id = $1 AND embedding IS NULL ORDER BY ord`, conceptID)
+	rows, err := r.conn().Query(ctx, `SELECT `+pendingChunkColumns+`
+		FROM memory_chunks k JOIN memory_concepts c ON c.id = k.concept_id
+		WHERE k.concept_id = $1 AND k.embedding IS NULL ORDER BY k.ord`, conceptID)
 	if err != nil {
 		return nil, fmt.Errorf("list pending chunks: %w", mapErr(err))
 	}

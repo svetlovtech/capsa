@@ -107,6 +107,14 @@ func seedConcept(t *testing.T, r *Repo, bundleID, path, body string, chunks []Ch
 	return *c
 }
 
+// storeEmbeddings is SetChunkEmbeddings that must not fail.
+// storeEmbeddings is SetChunkEmbeddings under version 1, where the seeds are.
+func storeEmbeddings(ctx context.Context, t *testing.T, r *Repo, conceptID int64, ords []int, vecs [][]float32) {
+	t.Helper()
+	_, err := r.SetChunkEmbeddings(ctx, conceptID, 1, ords, vecs)
+	require.NoError(t, err)
+}
+
 // unit returns a unit vector along axis i.
 func unit(i int) []float32 {
 	v := make([]float32, VectorDim)
@@ -215,9 +223,9 @@ func TestChunksAndEmbeddings(t *testing.T) {
 	pending, err := r.ListPendingChunks(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 2)
-	assert.Equal(t, PendingChunk{ConceptID: c.ID, Ord: 0, Heading: "A", Text: "first"}, pending[0])
+	assert.Equal(t, PendingChunk{ConceptID: c.ID, Ord: 0, Heading: "A", Text: "first", Version: 1}, pending[0])
 
-	require.NoError(t, r.SetChunkEmbeddings(ctx, c.ID, []int{0, 1}, [][]float32{unit(3), unit(5)}))
+	storeEmbeddings(ctx, t, r, c.ID, []int{0, 1}, [][]float32{unit(3), unit(5)})
 	pending, err = r.ListPendingChunks(ctx, 10)
 	require.NoError(t, err)
 	assert.Empty(t, pending)
@@ -228,9 +236,9 @@ func TestChunksAndEmbeddings(t *testing.T) {
 	require.Len(t, pending, 1, "new chunks start without an embedding")
 	assert.Equal(t, "replaced", pending[0].Text)
 
-	err = r.SetChunkEmbeddings(ctx, c.ID, []int{0}, [][]float32{unit(3)})
+	_, err = r.SetChunkEmbeddings(ctx, c.ID, 1, []int{0}, [][]float32{unit(3)})
 	require.NoError(t, err)
-	err = r.SetChunkEmbeddings(ctx, c.ID, []int{0}, [][]float32{{1, 2, 3}})
+	_, err = r.SetChunkEmbeddings(ctx, c.ID, 1, []int{0}, [][]float32{{1, 2, 3}})
 	require.Error(t, err, "a vector of the wrong size is refused by the column")
 }
 
@@ -242,9 +250,9 @@ func TestSearchVector(t *testing.T) {
 	chat := seedConcept(t, r, kb.ID, "services/chat", "chat body", []ChunkInput{{Ord: 0, Heading: "chat", Text: "chat chunk"}, {Ord: 1, Heading: "chat", Text: "second chunk"}})
 	joy := seedConcept(t, r, kb.ID, "services/joy", "joy body", []ChunkInput{{Ord: 0, Heading: "joy", Text: "joy chunk"}})
 	lab := seedConcept(t, r, ops.ID, "hosts/dev-lab", "lab body", []ChunkInput{{Ord: 0, Heading: "lab", Text: "lab chunk"}})
-	require.NoError(t, r.SetChunkEmbeddings(ctx, chat.ID, []int{0, 1}, [][]float32{unit(0), unit(7)}))
-	require.NoError(t, r.SetChunkEmbeddings(ctx, joy.ID, []int{0}, [][]float32{unit(7)}))
-	require.NoError(t, r.SetChunkEmbeddings(ctx, lab.ID, []int{0}, [][]float32{unit(0)}))
+	storeEmbeddings(ctx, t, r, chat.ID, []int{0, 1}, [][]float32{unit(0), unit(7)})
+	storeEmbeddings(ctx, t, r, joy.ID, []int{0}, [][]float32{unit(7)})
+	storeEmbeddings(ctx, t, r, lab.ID, []int{0}, [][]float32{unit(0)})
 
 	q := unit(7)
 
@@ -759,14 +767,14 @@ func TestSetChunkEmbeddingsRefusesUnusableVectors(t *testing.T) {
 	nan[0], nan[1] = 1, float32(math.NaN())
 	zero := make([]float32, VectorDim)
 
-	err = r.SetChunkEmbeddings(t.Context(), res.ID, []int{0}, [][]float32{nan})
+	_, err = r.SetChunkEmbeddings(t.Context(), res.ID, 1, []int{0}, [][]float32{nan})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "NaN")
-	err = r.SetChunkEmbeddings(t.Context(), res.ID, []int{0}, [][]float32{zero})
+	_, err = r.SetChunkEmbeddings(t.Context(), res.ID, 1, []int{0}, [][]float32{zero})
 	require.Error(t, err)
-	err = r.SetChunkEmbeddings(t.Context(), res.ID, []int{0}, [][]float32{{1, 2, 3}})
+	_, err = r.SetChunkEmbeddings(t.Context(), res.ID, 1, []int{0}, [][]float32{{1, 2, 3}})
 	require.Error(t, err)
-	err = r.SetChunkEmbeddings(t.Context(), res.ID, []int{0}, nil)
+	_, err = r.SetChunkEmbeddings(t.Context(), res.ID, 1, []int{0}, nil)
 	require.Error(t, err, "a vector per ord")
 
 	pending, err := r.ListPendingChunks(t.Context(), 10)
@@ -774,7 +782,7 @@ func TestSetChunkEmbeddingsRefusesUnusableVectors(t *testing.T) {
 	require.Len(t, pending, 1, "nothing was written: the chunk is still pending for the next indexing pass")
 	_, err = r.SearchVector(t.Context(), nan, &Filter{}, 10)
 	require.Error(t, err)
-	require.NoError(t, r.SetChunkEmbeddings(t.Context(), res.ID, []int{0}, [][]float32{good}))
+	storeEmbeddings(t.Context(), t, r, res.ID, []int{0}, [][]float32{good})
 	pending, err = r.ListPendingChunks(t.Context(), 10)
 	require.NoError(t, err)
 	assert.Empty(t, pending)
@@ -789,17 +797,148 @@ func TestListPendingChunksOf(t *testing.T) {
 	b := seedBundle(t, r, "kb")
 	a := seedConcept(t, r, b.ID, "a", "body", []ChunkInput{{Ord: 0, Heading: "A", Text: "first"}, {Ord: 1, Heading: "A", Text: "second"}})
 	seedConcept(t, r, b.ID, "b", "body", []ChunkInput{{Ord: 0, Heading: "B", Text: "other"}})
-	require.NoError(t, r.SetChunkEmbeddings(ctx, a.ID, []int{0}, [][]float32{unit(0)}))
+	storeEmbeddings(ctx, t, r, a.ID, []int{0}, [][]float32{unit(0)})
 
 	mine, err := r.ListPendingChunksOf(ctx, a.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []PendingChunk{{ConceptID: a.ID, Ord: 1, Heading: "A", Text: "second"}}, mine, "b's chunk is not read, and a's embedded one is done")
+	assert.Equal(t, []PendingChunk{{ConceptID: a.ID, Ord: 1, Heading: "A", Text: "second", Version: 1}}, mine, "b's chunk is not read, and a's embedded one is done")
 	all, err := r.ListPendingChunks(ctx, 10)
 	require.NoError(t, err)
 	assert.Len(t, all, 2, "the indexer's listing is the whole installation's")
 	none, err := r.ListPendingChunksOf(ctx, 9999)
 	require.NoError(t, err)
 	assert.Empty(t, none)
+}
+
+// embeddingOf reads a chunk's stored vector as text.
+func embeddingOf(t *testing.T, r *Repo, conceptID int64, ord int) *string {
+	t.Helper()
+	var got *string
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT embedding::text FROM memory_chunks WHERE concept_id = $1 AND ord = $2`, conceptID, ord).Scan(&got))
+	return got
+}
+
+// axisOf is where a unit vector's 1 sits: the axis it was stored along.
+func axisOf(t *testing.T, r *Repo, conceptID int64, ord int) int {
+	t.Helper()
+	raw := embeddingOf(t, r, conceptID, ord)
+	require.NotNil(t, raw, "chunk %d has no vector", ord)
+	for i, part := range strings.Split(strings.Trim(*raw, "[]"), ",") {
+		if part == "1" {
+			return i
+		}
+	}
+	return -1
+}
+
+// rowID reads a chunk row's id.
+func rowID(t *testing.T, r *Repo, conceptID int64, ord int) int64 {
+	t.Helper()
+	var id int64
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT id FROM memory_chunks WHERE concept_id = $1 AND ord = $2`, conceptID, ord).Scan(&id))
+	return id
+}
+
+// ReplaceChunks is a diff: a chunk whose (heading, text) is unchanged keeps
+// its row and its vector — at a new place when a section before it moved
+// the chunk on — and only what changed is deleted and inserted pending.
+// Under sealing the moved row is re-sealed for its new place, so the next
+// diff still reads it.
+func TestReplaceChunksKeepsUnchangedVectors(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	abc := []ChunkInput{{Ord: 0, Heading: "H", Text: "aaa"}, {Ord: 1, Heading: "H", Text: "bbb"}, {Ord: 2, Heading: "H", Text: "ccc"}}
+	c := seedConcept(t, r, b.ID, "a", "body", abc)
+	storeEmbeddings(ctx, t, r, c.ID, []int{0, 1, 2}, [][]float32{unit(3), unit(5), unit(7)})
+	ids := []int64{rowID(t, r, c.ID, 0), rowID(t, r, c.ID, 1), rowID(t, r, c.ID, 2)}
+
+	// The same chunks again: nothing is written, no row moves.
+	require.NoError(t, r.ReplaceChunks(ctx, c.ID, abc))
+	assert.Equal(t, ids, []int64{rowID(t, r, c.ID, 0), rowID(t, r, c.ID, 1), rowID(t, r, c.ID, 2)})
+	pending, err := r.ListPendingChunksOf(ctx, c.ID)
+	require.NoError(t, err)
+	assert.Empty(t, pending)
+
+	// A section before the others grows into a chunk: every unchanged chunk
+	// moves one place on and keeps its vector; the new one waits.
+	moved := []ChunkInput{{Ord: 0, Heading: "H", Text: "xxx"}, {Ord: 1, Heading: "H", Text: "aaa"}, {Ord: 2, Heading: "H", Text: "bbb"}, {Ord: 3, Heading: "H", Text: "ccc"}}
+	require.NoError(t, r.ReplaceChunks(ctx, c.ID, moved))
+	assert.Equal(t, []int64{ids[0], ids[1], ids[2]}, []int64{rowID(t, r, c.ID, 1), rowID(t, r, c.ID, 2), rowID(t, r, c.ID, 3)}, "the rows moved, the ids did not change")
+	assert.Nil(t, embeddingOf(t, r, c.ID, 0), "the new chunk has no vector")
+	assert.Equal(t, 3, axisOf(t, r, c.ID, 1), "aaa kept unit(3)")
+	assert.Equal(t, 5, axisOf(t, r, c.ID, 2), "bbb kept unit(5)")
+	assert.Equal(t, 7, axisOf(t, r, c.ID, 3), "ccc kept unit(7)")
+	pending, err = r.ListPendingChunksOf(ctx, c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []PendingChunk{{ConceptID: c.ID, Ord: 0, Heading: "H", Text: "xxx", Version: 1}}, pending, "only the new chunk waits")
+
+	// The vector follows the text, not the place: a chunk that keeps its
+	// place with another text is a new row.
+	swapped := []ChunkInput{{Ord: 0, Heading: "H", Text: "aaa"}, {Ord: 1, Heading: "H", Text: "zzz"}, {Ord: 2, Heading: "H", Text: "bbb"}, {Ord: 3, Heading: "H", Text: "ccc"}}
+	require.NoError(t, r.ReplaceChunks(ctx, c.ID, swapped))
+	assert.Equal(t, ids[0], rowID(t, r, c.ID, 0), "aaa came back to the front: the same row, moved")
+	assert.Nil(t, embeddingOf(t, r, c.ID, 1), "zzz is new")
+
+	// Fewer chunks: the ones that are gone are deleted, the rest keeps
+	// its vectors; none leaves nothing.
+	require.NoError(t, r.ReplaceChunks(ctx, c.ID, moved[2:])) // bbb at 2, ccc at 3
+	assert.Empty(t, pendingOrds(t, r, c.ID))
+	assert.Equal(t, 2, countChunks(t, r, c.ID))
+	assert.Equal(t, 7, axisOf(t, r, c.ID, 3), "ccc kept unit(7)")
+	require.NoError(t, r.ReplaceChunks(ctx, c.ID, nil))
+	assert.Zero(t, countChunks(t, r, c.ID))
+
+	// A vector lands only under the version the chunks were cut from, and
+	// only on a chunk that has none.
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	r.SetBox(box)
+	d := seedConcept(t, r, b.ID, "sealed", "body", abc)
+	stored, err := r.SetChunkEmbeddings(ctx, d.ID, 7, []int{0}, [][]float32{unit(0)})
+	require.NoError(t, err)
+	assert.Zero(t, stored, "a version that is not the concept's stores nothing: a late answer")
+	pending, err = r.ListPendingChunksOf(ctx, d.ID)
+	require.NoError(t, err)
+	require.Len(t, pending, 3)
+	assert.Equal(t, 1, pending[0].Version)
+	stored, err = r.SetChunkEmbeddings(ctx, d.ID, pending[0].Version, []int{0}, [][]float32{unit(0)})
+	require.NoError(t, err)
+	assert.Equal(t, 1, stored)
+	stored, err = r.SetChunkEmbeddings(ctx, d.ID, pending[0].Version, []int{0}, [][]float32{unit(1)})
+	require.NoError(t, err)
+	assert.Zero(t, stored, "the chunk has a vector already: a second answer changes nothing")
+	assert.Equal(t, 0, axisOf(t, r, d.ID, 0), "and the first one stays")
+	// Sealed, the diff still reads its rows — a moved row is re-sealed for
+	// its new place — so the same chunks are all kept, vector included.
+	// (The inputs keep the places they were cut at: aaa moves from 0 to 1.)
+	require.NoError(t, r.ReplaceChunks(ctx, d.ID, moved[1:])) // aaa at 1, bbb at 2, ccc at 3
+	rows, err := r.storedChunks(ctx, d.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, "aaa", rows[0].Text)
+	assert.Equal(t, 0, axisOf(t, r, d.ID, 1), "the vector survived the move")
+	assert.Equal(t, []int{2, 3}, pendingOrds(t, r, d.ID), "bbb and ccc wait as they did: kept, not re-made; nothing new waits")
+}
+
+// pendingOrds lists the places of a concept's chunks that have no vector.
+func pendingOrds(t *testing.T, r *Repo, conceptID int64) []int {
+	t.Helper()
+	pending, err := r.ListPendingChunksOf(t.Context(), conceptID)
+	require.NoError(t, err)
+	ords := make([]int, 0, len(pending))
+	for _, p := range pending {
+		ords = append(ords, p.Ord)
+	}
+	return ords
+}
+
+// countChunks is how many chunk rows a concept has.
+func countChunks(t *testing.T, r *Repo, conceptID int64) int {
+	t.Helper()
+	var n int
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT count(*) FROM memory_chunks WHERE concept_id = $1`, conceptID).Scan(&n))
+	return n
 }
 
 // The vector text sent to pgvector: the shortest float32 spelling of every
@@ -886,7 +1025,7 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		{"DeleteConceptsNotIn", func() error { _, err := r.DeleteConceptsNotIn(ctx, bundleIDZero, nil, nil); return err }},
 		{"ListVersions", func() error { _, err := r.ListVersions(ctx, 1); return err }},
 		{"ReplaceChunks", func() error { return r.ReplaceChunks(ctx, 1, []ChunkInput{{Ord: 0, Text: "x"}}) }},
-		{"SetChunkEmbeddings", func() error { return r.SetChunkEmbeddings(ctx, 1, []int{0}, [][]float32{unit(0)}) }},
+		{"SetChunkEmbeddings", func() error { _, err := r.SetChunkEmbeddings(ctx, 1, 1, []int{0}, [][]float32{unit(0)}); return err }},
 		{"ListPendingChunks", func() error { _, err := r.ListPendingChunks(ctx, 10); return err }},
 		{"ListPendingChunksOf", func() error { _, err := r.ListPendingChunksOf(ctx, 1); return err }},
 		{"ReplaceEdges", func() error {
@@ -1005,7 +1144,7 @@ func TestReadPathsWithTheWrongKey(t *testing.T) {
 	c.Title, c.Description = "A title", "A description"
 	_, err = withKey.UpsertConcept(ctx, &c, "test")
 	require.NoError(t, err)
-	require.NoError(t, withKey.SetChunkEmbeddings(ctx, c.ID, []int{0}, [][]float32{unit(0)}))
+	storeEmbeddings(ctx, t, withKey, c.ID, []int{0}, [][]float32{unit(0)})
 	_, err = withKey.InsertEpisode(ctx, b.ID, "note", "agent", nil)
 	require.NoError(t, err)
 	require.NoError(t, withKey.QueryLog(ctx, "", "memory_search", "query", "", "vector", 0, 0, nil))

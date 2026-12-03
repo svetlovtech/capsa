@@ -941,7 +941,10 @@ func lineBreak(line string) string {
 	return "\n"
 }
 
-// indexConcept embeds the pending chunks of one concept.
+// indexConcept embeds the pending chunks of one concept. The vectors are
+// stored under the version the chunks were cut from: a write that moved the
+// concept on while the provider answered makes them a no-op, and that
+// write's own indexing stores its own.
 func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	if s.embed == nil {
 		return ErrNoEmbeddings
@@ -965,7 +968,7 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
-	if err := s.repo.SetChunkEmbeddings(ctx, conceptID, ords, vecs); err != nil {
+	if _, err := s.repo.SetChunkEmbeddings(ctx, conceptID, pending[0].Version, ords, vecs); err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
 	return nil
