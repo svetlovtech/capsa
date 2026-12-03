@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.svetlovtech/capsa",
   "title": "capsa",
-  "description": "Encrypted memory and knowledge base for AI agents: OKF markdown bundles in PostgreSQL with pgvector, served over MCP.",
+  "description": "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL with pgvector, searched by meaning and by words, consolidated by the agent, served over MCP.",
   "version": "0.2.0",
   "websiteUrl": "https://svetlovtech.github.io/capsa/",
   "repository": {
