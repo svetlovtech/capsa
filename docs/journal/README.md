@@ -58,12 +58,11 @@ claimed.
 4. Mention the entry where a reader would look for it: a rule in AGENTS.md,
    a comment next to the code, a line in the CHANGELOG.
 
-The entries 003, 010, 011 and 014 were taken on 2026-12-02 and 2026-12-03 by
-branches written in parallel with this one: 003 by the MCP server on the
-official SDK, 010 by the core fixes, 011 by the landing page, 014 by the
-skill folders. Their rows are in the index as placeholders until their files
-land; the merge replaces each with its title and its link. A number that was
-taken and never merged stays taken.
+The entries 010, 011 and 014 were taken on 2026-12-03 by branches written in
+parallel with this one: 010 by the core fixes, 011 by the landing page, 014
+by the skill folders. Their rows are in the index as placeholders until
+their files land; the merge replaces each with its title and its link. A
+number that was taken and never merged stays taken.
 
 ## Index
 
@@ -71,7 +70,7 @@ taken and never merged stays taken.
 | --- | --- | --- |
 | 001 | 2026-12-02 | [From a private experiment to capsa 0.1.0](001-2026-12-02-from-a-private-experiment.md) |
 | 002 | 2026-12-02 | [Research digests stay out of the repositories](002-2026-12-02-research-digests-stay-out.md) |
-| 003 | — | *The MCP server on the official SDK — the `feat/mcp-sdk` branch's entry; titled and linked at merge* |
+| 003 | 2026-12-03 | [The MCP server on the official SDK, revision 2026-07-28](003-2026-12-03-mcp-on-the-official-sdk.md) |
 | 004 | 2026-12-02 | [Tasks and skills as concepts, with a lease](004-2026-12-02-tasks-and-skills.md) |
 | 005 | 2026-12-02 | [A permissive OKF linter](005-2026-12-02-okf-linter.md) |
 | 006 | 2026-12-02 | [The README, the landing page and the admin console, checked against a running server](006-2026-12-02-readme-landing-admin.md) |
