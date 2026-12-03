@@ -75,7 +75,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if text == "" {
 		return nil, ErrInvalidQuery
 	}
-	limit := min(max(q.Limit, s.cfg.DefaultLimit), s.cfg.MaxLimit)
+	limit := s.answerLimit(q.Limit)
 	// A token restricted to some bundles searches only those, whether or not
 	// the request names a bundle: the restriction belongs to the one filter
 	// both search modes share, not to the branch that resolves a bundle name.
@@ -149,6 +149,17 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top)
 	_ = s.repo.TouchToken(ctx, tok.ID)
 	return res, nil
+}
+
+// answerLimit is how many hits a search answers with: the limit asked for,
+// where 0 means the default, and nothing above MaxLimit (the tool schema
+// promises 1–50). Only the answer is cut to it — the candidate pool the
+// reranker and the lexical pass work on has its own width.
+func (s *Service) answerLimit(n int) int {
+	if n == 0 {
+		return s.cfg.DefaultLimit
+	}
+	return min(max(n, 1), s.cfg.MaxLimit)
 }
 
 // lowConfidence flags a vector answer that may have nothing behind it: no
