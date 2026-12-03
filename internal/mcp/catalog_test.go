@@ -142,6 +142,7 @@ var catalogCeilings = map[string]int{
 // holds for the ones that will register too.
 func everyTool() []*gomcp.Tool {
 	return []*gomcp.Tool{searchTool, getTool, listTool, putTool, deprecateTool, rememberTool, whoamiTool, editTool, changesTool,
+		inboxTool, consolidateTool,
 		lintTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, skillListTool, skillGetTool, skillPutTool, skillDeprecateTool}
 }
 
@@ -155,14 +156,16 @@ func TestCatalogRatchet(t *testing.T) {
 	// call it prevents: the docs pass fixed these as untruths, and a diet
 	// must not bring one back.
 	for tool, needs := range map[*gomcp.Tool][]string{
-		searchTool:    {"episode log", "any language", "low_confidence"},
-		getTool:       {"trimmed", "offset=next_offset"},
-		rememberTool:  {"does not search", "memory_put"},
-		putTool:       {"frontmatter", "new version", "skills scope"},
-		changesTool:   {"since a cursor", "never content"},
-		lintTool:      {"Changes nothing unless fix is apply"},
-		taskClaimTool: {"renewed", "task:null", "lease_expires_at"},
-		skillPutTool:  {"skills scope", "expected_version"},
+		searchTool:      {"episode log", "any language", "low_confidence"},
+		getTool:         {"trimmed", "offset=next_offset"},
+		rememberTool:    {"does not search", "memory_put"},
+		putTool:         {"frontmatter", "new version", "skills scope"},
+		changesTool:     {"since a cursor", "never content"},
+		lintTool:        {"Changes nothing unless fix is apply"},
+		taskClaimTool:   {"renewed", "task:null", "lease_expires_at"},
+		skillPutTool:    {"skills scope", "expected_version"},
+		inboxTool:       {"suggestions, not decisions", "does not consolidate, search or mark", "memory_consolidate marks"},
+		consolidateTool: {"Changes no concept", "deletes nothing", "derived_from"},
 	} {
 		for _, need := range needs {
 			assert.Contains(t, tool.Description, need, "%s's description keeps %q", tool.Name, need)
