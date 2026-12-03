@@ -789,6 +789,11 @@ func TestSetOutcome(t *testing.T) {
 	}
 	_, err := setOutcome("no frontmatter", "x")
 	assert.ErrorIs(t, err, ErrInvalidConcept)
+	// Two Outcome headings: writing the reason under the first would be a
+	// guess. Refused, and the file is not returned.
+	_, err = setOutcome("---\ntype: Task\n---\n## Outcome\n\none\n\n## Notes\n\nx\n\n## Outcome\n\ntwo\n", "why")
+	require.ErrorIs(t, err, ErrInvalidTask)
+	assert.Contains(t, err.Error(), "2 sections named Outcome")
 }
 
 // The claim is two steps. When the status write fails after the lease is
