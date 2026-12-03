@@ -680,7 +680,7 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
         </details>
         <details>
           <summary>Do I need an LLM?</summary>
-          <p>No. A search is an embedding, a cosine scan over <code>halfvec(1024)</code> and a sort; there is no model call per query and no tokens to pay for. You do need an OpenAI-compatible <code>/embeddings</code> endpoint, local or hosted. Without one the search falls back to PostgreSQL full-text, which stems Russian and English, and with content sealed it does not run at all.</p>
+          <p>No. A search is an embedding, a cosine scan over <code>halfvec(1024)</code> and a sort; there is no model call per query and no tokens to pay for. You do need an OpenAI-compatible <code>/embeddings</code> endpoint, local or hosted. Without one the search falls back to PostgreSQL full-text — words and word prefixes, in any script — and with content sealed it does not run at all.</p>
         </details>
         <details>
           <summary>What if I lose the key?</summary>
