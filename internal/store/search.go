@@ -26,11 +26,15 @@ type Filter struct {
 	// restriction of the calling token, which must hold in every search mode
 	// whether or not the request names a bundle. nil means no restriction.
 	BundleIDs []string
-	// EmbeddingModel is the model the query vector was made with: only
-	// chunks whose vector the same model made are ranked, so a vector left
-	// by another model is never mixed into the ranking. The vector search
-	// requires it; the full-text search leaves it empty (no restriction: a
-	// chunk waiting for its vector is still found by its words).
+	// EmbeddingModel is the model the query vector was made with: a chunk
+	// whose vector another model made is never mixed into the ranking. A
+	// vector of no recorded model — made before the identity was kept — is a
+	// candidate for every model: the mixing this prevents is a vector of
+	// another known model, and in the common case an unrecorded one is the
+	// very model still configured. It is ranked, and pending: the worker and
+	// `capsa index` make it again with the model recorded. The vector search
+	// requires a model; the full-text search leaves it empty (no
+	// restriction: a chunk waiting for its vector is still found by its words).
 	EmbeddingModel string
 }
 
@@ -67,7 +71,7 @@ const filterSQL = `($1::uuid IS NULL OR c.bundle_id = $1::uuid)
 	AND ($2::text IS NULL OR c.type = $2::text)
 	AND (cardinality($3::text[]) = 0 OR c.tags && $3::text[])
 	AND ($4::boolean OR c.status IN ('draft', 'stable'))
-	AND ($6::text IS NULL OR k.embedding_model = $6::text)`
+	AND ($6::text IS NULL OR k.embedding_model IS NULL OR k.embedding_model = $6::text)`
 
 const hitJoins = `memory_chunks k
 	JOIN memory_concepts c ON c.id = k.concept_id
@@ -88,8 +92,9 @@ func filterArgs(f *Filter) []any {
 }
 
 // SearchVector ranks the embedded chunks by cosine similarity to the query
-// vector. Only chunks whose vector the query's model made are candidates
-// (Filter.EmbeddingModel): a vector another model left is never ranked.
+// vector. The candidates are the chunks whose vector the query's model made
+// and the chunks of no recorded model (Filter.EmbeddingModel); a vector
+// another model left is never ranked.
 //
 // The SQL orders by the distance alone: that is the one form the HNSW index
 // can answer (pgvector: the ORDER BY must be the distance operator). With
@@ -107,7 +112,7 @@ func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, lim
 		return nil, errors.New("query vector is unusable: NaN, Inf or all zero")
 	}
 	if f.EmbeddingModel == "" {
-		return nil, errors.New("vector search needs the model the query vector was made with: a chunk of another model must not be ranked beside it")
+		return nil, errors.New("vector search needs the model the query vector was made with: without it a chunk of another model would be ranked beside it")
 	}
 	q := vectorLiteral(query)
 	rows, err := r.conn().Query(ctx, `SELECT `+hitColumns+`, 1 - (k.embedding <=> $7::halfvec) AS score FROM `+hitJoins+

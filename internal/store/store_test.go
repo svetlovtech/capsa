@@ -125,8 +125,8 @@ func TestMigration005Alone(t *testing.T) {
 // (a 1024-dimension vector of another model is noise beside the query), the
 // worker and `capsa index` list them as their work, making them again
 // overwrites them, and only then are they ranked. A vector of no recorded
-// model — made before the column existed — is treated the same way, for
-// every model.
+// model — made before the column existed — is ranked by every model, and
+// is pending and stale for every model until it is made again with a name.
 func TestASecondModelsVectorsAreNotRankedAndArePending(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
@@ -171,18 +171,32 @@ func TestASecondModelsVectorsAreNotRankedAndArePending(t *testing.T) {
 	stored, err = r.SetChunkEmbeddings(ctx, c.ID, 1, "other", []int{0}, [][]float32{unit(2)})
 	require.NoError(t, err)
 	assert.Zero(t, stored, "a vector this model made is not written over")
-	// A vector of no recorded model is nobody's: refused, pending for all.
+	// A vector of no recorded model — made before the identity was kept —
+	// is ranked by every model: in the common case it is the very model
+	// still configured, and refusing it would turn search by meaning off
+	// for the whole corpus until it was made again. Pending and stale for
+	// every model, made again by any, and then recorded.
 	_, err = r.db.Exec(ctx, `UPDATE memory_chunks SET embedding_model = NULL WHERE concept_id = $1`, c.ID)
 	require.NoError(t, err)
-	assert.Zero(t, one("other"))
-	assert.Zero(t, one("m"))
-	stale, err = r.CountStaleEmbeddings(ctx, "", "m")
-	require.NoError(t, err)
-	assert.Equal(t, 1, stale, "counted for every model")
+	assert.Equal(t, 1, one("other"), "ranked as if the configured model made it")
+	assert.Equal(t, 1, one("m"))
+	assert.Equal(t, 1, one("a third model"))
+	for _, model := range []string{"m", "other"} {
+		stale, err = r.CountStaleEmbeddings(ctx, "", model)
+		require.NoError(t, err)
+		assert.Equal(t, 1, stale, "counted for %s", model)
+		pending, err = r.CountPendingChunks(ctx, "", model)
+		require.NoError(t, err)
+		assert.Equal(t, 2, pending, "pending for %s: this one and the chunk with no vector", model)
+	}
 	stored, err = r.SetChunkEmbeddings(ctx, c.ID, 1, "m", []int{0}, [][]float32{unit(3)})
 	require.NoError(t, err)
 	assert.Equal(t, 1, stored, "and made again by any")
 	assert.Equal(t, 1, one("m"))
+	assert.Zero(t, one("other"), "now a recorded model's: another model's search loses it")
+	stale, err = r.CountStaleEmbeddings(ctx, "", "m")
+	require.NoError(t, err)
+	assert.Zero(t, stale, "and nothing is left to make again for m")
 }
 
 func seedBundle(t *testing.T, r *Repo, slug string) *Bundle {

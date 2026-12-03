@@ -140,10 +140,10 @@ type BundleInfo struct {
 	OKFVersion  string `json:"okf_version"`
 	Concepts    int64  `json:"concepts"`
 	// Pending counts the chunks waiting for the configured model: no vector
-	// yet, or one another model made (they are made again, and count as
-	// pending until then — what a model switch looks like before `capsa
-	// index` has run; Stats.StaleEmbeddings says how many of them carry a
-	// stale vector).
+	// yet, or one another model made, or one of no recorded model (they are
+	// made again, and count as pending until then — what a model switch or
+	// an upgrade looks like before `capsa index` has run;
+	// Stats.StaleEmbeddings says how many of them carry a stale vector).
 	Pending  int             `json:"pending_chunks"`
 	Settings json.RawMessage `json:"settings"`
 }
@@ -178,8 +178,10 @@ func (s *Service) embedName() string {
 }
 
 // StaleEmbeddings is how many chunks of the whole installation carry a
-// vector another model made than the configured one: not ranked, and made
-// again by the worker or `capsa index`. Zero without a provider.
+// vector the configured model did not make — another model's (not ranked),
+// or of no recorded model (ranked as if the configured model made it) —
+// waiting to be made again by the worker or `capsa index`. Zero without a
+// provider.
 func (s *Service) StaleEmbeddings(ctx context.Context) (int, error) {
 	n, err := s.repo.CountStaleEmbeddings(ctx, "", s.embedName())
 	if err != nil {
