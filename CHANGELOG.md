@@ -44,7 +44,8 @@
 
 - README rewritten to be scanned: badges, a table of ways to install, the MCP tools table (one tool per line), the CLI reference with `capsa lint`, the scopes, every setting, a real trimmed tool answer, an OKF file in fifteen lines, the security model in ten lines, and eight mermaid diagrams validated against the code: a search, an import and an export, the architecture with the sealing boundary, a write and a read, encryption at rest, the life of a task, a release.
 - `docs/mcp.md`: the MCP contract — the revision in force and why, the shape of an answer, the catalog per scope and per group with its measured bytes, the byte budget, pagination, every tool's parameters and result, the admin routes, how a client learns about changes, and what is pending. Journal entry 003 records the protocol decision.
-- [AGENTS.md](AGENTS.md) as the working manual: where the linter, the tasks and the skills live, a recipe for a lint rule, and the "Run parallel agents" recipe with the rules of [journal 013](docs/journal/013-2026-12-03-what-five-clean-branches-did-to-each-other.md).
+- [AGENTS.md](AGENTS.md) as the working manual: where the linter, the tasks, the skills and the MCP server live, recipes for a lint rule and for an MCP tool as the code has it, and the "Run parallel agents" recipe with the rules of [journal 013](docs/journal/013-2026-12-03-what-five-clean-branches-did-to-each-other.md).
+- [Journal 012](docs/journal/012-2026-12-03-a-contract-before-its-code.md): what this documentation pass decided — a document states what is on `main` or what a contract fixes, a number without a report is removed, a command is run before it is kept — and the case of the two sentences of SECURITY.md.
 
 ### Changed
 
@@ -57,12 +58,17 @@
 - `tools/list` answers in a fixed order and is cached for a minute instead of five (`ttlMs: 60000`, `cacheScope: "private"`): an edited `CAPSA_TOOLS` or an upgrade is seen within minutes.
 - `.env.example` and the setup skill no longer claim a measured gain for the reranker: `docs/eval` holds no reranker measurement. The skill's Docker Compose path starts from a clone (the compose file builds from the checkout), its tool table is the contract's, and its install rows say when the packages, Scoop and Homebrew become available.
 - [SECURITY.md](SECURITY.md) says what a bundle-restricted admin token sees, as the code has it: its bundles only; the routes of the whole installation answer 403; a foreign bundle reads as 404.
-- [docs/design.md](docs/design.md) is the state of `main`: the data model with the leases and migration `000003`, the phases done and in flight, the distribution chain; the README's diagrams have their source there.
+- [docs/design.md](docs/design.md) is the state of `main`: the data model with the leases and migration `000003`, the tools and the 29 admin routes, the phases done and in flight, the distribution chain; the README's diagrams have their source there.
+- [docs/tasks-skills.md](docs/tasks-skills.md), [docs/lint.md](docs/lint.md) and [docs/releases.md](docs/releases.md) describe the tools, the routes and the release chain as they are built — `releases.md` also says what 0.1.0 shipped and what a pre-release skips (the Scoop manifest and the cask too).
+- [CONTRIBUTING.md](CONTRIBUTING.md): the gates as CI runs them, the licences script, the three rules of [journal 013](docs/journal/013-2026-12-03-what-five-clean-branches-did-to-each-other.md) in the worktree section, and four rules specific to this repository.
+- `server.json`, the packages, the Scoop manifest, the Homebrew cask, the image label and the GitHub description carry one pitch line.
 
 ### Fixed
 
 - `capsa import --dir .` (and a bundle root whose own name starts with a dot) scanned nothing and reported an empty bundle; with `--prune` it removed every concept of the bundle. The bundle root is scanned however it was named.
 - The gate help text of the admin console named `capsa token create -name admin -scopes admin`, which Cobra reads as `-n ame` and `-s copes`; it says `--name` and `--scopes` now.
+- The admin console without JavaScript showed a "Loading" spinner under the notice that JavaScript is needed, and the notice sat at the foot of an empty page: the view is hidden until the script renders a section, and the notice comes first.
+- The catalogue switch of the admin console was labelled "Include deprecated" while it was also the only way to see a task in progress, done or failed; it says what it lists.
 
 ## [0.1.0] - 2026-12-02
 
