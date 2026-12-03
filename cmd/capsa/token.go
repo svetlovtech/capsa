@@ -1,9 +1,25 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
+)
+
+// serverName is what a printed client configuration calls the server.
+const serverName = "capsa"
+
+// Transports of a client configuration: the server at a URL, or the server
+// as a process the client starts (`capsa mcp`).
+const (
+	transportHTTP  = "http"
+	transportStdio = "stdio"
 )
 
 // newTokenCmd is `capsa token create|revoke`.
@@ -14,11 +30,41 @@ func newTokenCmd(c *cli) *cobra.Command {
 		Short: "Create and revoke bearer tokens",
 		Args:  cobra.NoArgs,
 	}
+	var clientName, transport, mcpURL string
 	create := &cobra.Command{
 		Use:   "create",
 		Short: "Create a token; the secret is shown once",
-		Args:  cobra.NoArgs,
+		Long: "With --client the answer also carries client_config: the entry that connects that client\n" +
+			"with this token — over HTTP (--transport http, the default: --url, or\n" +
+			"http://<host>:<port>/mcp from CAPSA_HTTP_ADDR), or as a process (--transport stdio:\n" +
+			"`capsa mcp`, pointed at the env file in use through ENV_FILE, so the content key\n" +
+			"never leaves the export file).",
+		Args: cobra.NoArgs,
+		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
+			// The flags are parsed by now: a mistake in invoking the command
+			// is answered before any configuration is read.
+			if err := checkClientFlags(&clientName, &transport, mcpURL); err != nil {
+				return err
+			}
+			if transport == transportStdio {
+				if _, err := stdioEnvFile(); err != nil {
+					return usagef("%v", err)
+				}
+			}
+			return c.load()
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			var entry *clientEntry
+			if clientName != "" {
+				// Everything that can fail is settled before the token is
+				// minted: a token made for an entry that cannot be printed
+				// would exist, and never be handed over.
+				e, err := planClientEntry(clientName, transport, mcpURL, c)
+				if err != nil {
+					return fmt.Errorf("token create: %w", err)
+				}
+				entry = e
+			}
 			svc, err := c.service()
 			if err != nil {
 				return err
@@ -27,14 +73,21 @@ func newTokenCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("token create: %w", err)
 			}
-			printJSON(map[string]any{"token": plaintext, "note": "shown once; store it now",
-				"id": tok.ID, "name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs})
+			out := map[string]any{"token": plaintext, "note": "shown once; store it now",
+				"id": tok.ID, "name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs}
+			if entry != nil {
+				out["client_config"] = entry.forToken(plaintext)
+			}
+			printJSON(out)
 			return nil
 		},
 	}
 	create.Flags().StringVarP(&tokenName, "name", "n", "", "token name (shown in logs)")
 	create.Flags().StringVarP(&tokenScopes, "scopes", "s", "read", "comma-separated scopes: read,write,admin,skills (skills writes Skill concepts; write alone does not)")
 	create.Flags().StringVarP(&tokenBundles, "bundles", "b", "", "comma-separated bundle slugs the token may touch (empty = all)")
+	create.Flags().StringVarP(&clientName, "client", "c", "", "also print the client's configuration for this token: "+strings.Join(clientNames(), ", "))
+	create.Flags().StringVarP(&transport, "transport", "t", "", "http (the server at a URL) or stdio (the capsa mcp process); with --client")
+	create.Flags().StringVarP(&mcpURL, "url", "u", "", "where a remote client reaches /mcp (default: from CAPSA_HTTP_ADDR); with --transport http")
 
 	var revokeName string
 	revoke := &cobra.Command{
@@ -56,4 +109,398 @@ func newTokenCmd(c *cli) *cobra.Command {
 	revoke.Flags().StringVarP(&revokeName, "name", "n", "", "token name")
 	cmd.AddCommand(create, revoke)
 	return cmd
+}
+
+// ---------------------------------------------------------------------------
+// Client configurations
+// ---------------------------------------------------------------------------
+
+// client is one MCP client `--client` prints a configuration for. Every
+// shape was read in the vendor's documentation on 2026-12-03, never
+// recalled; the OpenCode ones were also run against OpenCode 2.4.1 that day
+// (`opencode mcp add` wrote them, and the server connected).
+//
+//	opencode       opencode.ai/docs/mcp-servers: mcp.servers.<name> in opencode.json
+//	claude-code    code.claude.com/docs/en/mcp: `claude mcp add`; the entry is the one of .mcp.json
+//	claude-desktop modelcontextprotocol.io, "Connect to local MCP servers" (2026-07-28):
+//	               mcpServers.<name> in claude_desktop_config.json; a remote server is a
+//	               connector added in its settings — no shape to print
+//	cursor         cursor.com/docs/context/mcp: mcpServers.<name> in .cursor/mcp.json or ~/.cursor/mcp.json
+//	codex          developers.openai.com/codex/mcp and /codex/cli/reference: config.toml, `codex mcp add`
+type client struct {
+	name      string
+	stdioOnly bool // documents no remote shape
+	// byEnvVar: the command takes the bearer by the name of a variable, so
+	// the token is handed over as the environment to set.
+	byEnvVar bool
+	// place is where the entry goes.
+	place string
+	// command is the vendor's own command, where it documents one.
+	command func(x clientArgs) string
+	// entry is the entry itself as JSON, where the vendor documents one.
+	entry func(x clientArgs) any
+	// toml is Codex's native form.
+	toml func(x clientArgs) string
+	// note is how that client keeps the token out of its file.
+	note string
+}
+
+// clientArgs is what a shape is drawn from: the URL for a remote server, the
+// binary and the environment for a process, and the token.
+type clientArgs struct {
+	url   string
+	exe   string
+	env   map[string]string
+	token string
+}
+
+var clients = []client{
+	{
+		name:  "opencode",
+		place: "mcp.servers." + serverName + " in opencode.json (the project's; `opencode mcp add --global` writes the global one)",
+		command: func(x clientArgs) string {
+			if x.url != "" {
+				return fmt.Sprintf("opencode mcp add %s --url %s --header %s", serverName, shQuote(x.url), shQuote("Authorization=Bearer "+x.token))
+			}
+			return fmt.Sprintf("opencode mcp add %s%s -- %s mcp", serverName, envFlags("--env", x.env), shQuote(x.exe))
+		},
+		entry: func(x clientArgs) any {
+			if x.url != "" {
+				// oauth: false is what the documentation says for a server
+				// that takes a header credential only.
+				return map[string]any{"type": "remote", "url": x.url, "oauth": false, "headers": bearer(x.token)}
+			}
+			return map[string]any{"type": "local", "command": []string{x.exe, "mcp"}, "environment": x.env}
+		},
+		note: `{env:CAPSA_TOKEN} in a header or an environment value keeps the token out of the file`,
+	},
+	{
+		name:  "claude-code",
+		place: "mcpServers." + serverName + " in .mcp.json (the project's) or ~/.claude.json",
+		command: func(x clientArgs) string {
+			if x.url != "" {
+				return fmt.Sprintf("claude mcp add --transport http %s %s --header %s", serverName, shQuote(x.url), shQuote("Authorization: Bearer "+x.token))
+			}
+			// The name comes before --env: right after --env the CLI reads
+			// the next word as another pair.
+			return fmt.Sprintf("claude mcp add --transport stdio %s%s -- %s mcp", serverName, envFlags("--env", x.env), shQuote(x.exe))
+		},
+		entry: func(x clientArgs) any {
+			if x.url != "" {
+				return map[string]any{"type": "http", "url": x.url, "headers": bearer(x.token)}
+			}
+			return map[string]any{"type": "stdio", "command": x.exe, "args": []string{"mcp"}, "env": x.env}
+		},
+		note: `${CAPSA_TOKEN} in a header or an environment value keeps the token out of the file`,
+	},
+	{
+		name:      "claude-desktop",
+		stdioOnly: true,
+		place:     "mcpServers." + serverName + " in claude_desktop_config.json",
+		entry: func(x clientArgs) any {
+			return map[string]any{"command": x.exe, "args": []string{"mcp"}, "env": x.env}
+		},
+	},
+	{
+		name:  "cursor",
+		place: "mcpServers." + serverName + " in .cursor/mcp.json (the project's) or ~/.cursor/mcp.json",
+		entry: func(x clientArgs) any {
+			if x.url != "" {
+				return map[string]any{"url": x.url, "headers": bearer(x.token)}
+			}
+			return map[string]any{"type": "stdio", "command": x.exe, "args": []string{"mcp"}, "env": x.env}
+		},
+		note: `${env:CAPSA_TOKEN} in a header or an environment value keeps the token out of the file`,
+	},
+	{
+		name:     "codex",
+		byEnvVar: true,
+		place:    "[mcp_servers." + serverName + "] in ~/.codex/config.toml",
+		command: func(x clientArgs) string {
+			if x.url != "" {
+				return fmt.Sprintf("codex mcp add %s --url %s --bearer-token-env-var CAPSA_TOKEN", serverName, shQuote(x.url))
+			}
+			return fmt.Sprintf("codex mcp add %s%s -- %s mcp", serverName, envFlags("--env", x.env), shQuote(x.exe))
+		},
+		toml: func(x clientArgs) string {
+			if x.url != "" {
+				return fmt.Sprintf("[mcp_servers.%s]\nurl = %q\nhttp_headers = { \"Authorization\" = %q }\n", serverName, x.url, "Bearer "+x.token)
+			}
+			var b strings.Builder
+			fmt.Fprintf(&b, "[mcp_servers.%s]\ncommand = %q\nargs = [\"mcp\"]\n\n[mcp_servers.%s.env]\n", serverName, x.exe, serverName)
+			for _, k := range envOrder {
+				fmt.Fprintf(&b, "%s = %q\n", k, x.env[k])
+			}
+			return b.String()
+		},
+	},
+}
+
+// envOrder is the order of a stdio entry's environment wherever it is
+// listed: the file first, then the token.
+var envOrder = []string{"ENV_FILE", "CAPSA_TOKEN"}
+
+// clientConfig is the `client_config` of `token create --client`: what to
+// paste where, the vendor's own command where it has one, and the token in
+// it — shown once, like the token.
+type clientConfig struct {
+	Client    string            `json:"client"`
+	Transport string            `json:"transport"`
+	URL       string            `json:"url,omitempty"`
+	Command   string            `json:"command,omitempty"`
+	File      string            `json:"file,omitempty"`
+	Entry     any               `json:"entry,omitempty"`
+	TOML      string            `json:"toml,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	Note      string            `json:"note,omitempty"`
+}
+
+// clientEntry is a client configuration settled before the token exists:
+// everything in it that can fail is decided here, and forToken only draws
+// the shapes with the token in them.
+type clientEntry struct {
+	client    client
+	transport string
+	url       string // http
+	envFile   string // stdio: the env file the server is pointed at
+	exe       string // stdio: the capsa binary, by path
+}
+
+// stdioNote says what a stdio entry depends on.
+const stdioNote = "the entry hands the server its configuration by reference (ENV_FILE) so the client's file never holds the content key: " +
+	"that path, and the paths the file names, must exist on the machine where the client runs — mint the entry there"
+
+// forToken is the client configuration with the token drawn into it.
+func (e *clientEntry) forToken(token string) clientConfig {
+	x := clientArgs{url: e.url, exe: e.exe, token: token}
+	out := clientConfig{Client: e.client.name, Transport: e.transport, File: e.client.place, Note: e.client.note, URL: e.url}
+	if e.transport == transportStdio {
+		x.env = map[string]string{"ENV_FILE": e.envFile, "CAPSA_TOKEN": token}
+		out.Note = strings.Join(nonEmpty(e.client.note, stdioNote), "; ")
+	}
+	if e.client.command != nil {
+		out.Command = e.client.command(x)
+	}
+	if e.client.entry != nil {
+		out.Entry = e.client.entry(x)
+	}
+	if e.client.toml != nil {
+		out.TOML = e.client.toml(x)
+	}
+	if e.client.byEnvVar && e.transport == transportHTTP {
+		// The command takes the bearer by the name of a variable: the token
+		// is handed over as the environment to set.
+		out.Env = map[string]string{"CAPSA_TOKEN": token}
+		out.Note = "`codex mcp add` reads the bearer from the CAPSA_TOKEN of Codex's environment; the toml carries it instead"
+	}
+	return out
+}
+
+// planClientEntry settles what the entry needs from this machine: the URL
+// and what the operator should know about it, or the env file a stdio entry
+// points at.
+func planClientEntry(clientName, transport, mcpURL string, c *cli) (*clientEntry, error) {
+	cl, _ := clientByName(clientName)
+	e := &clientEntry{client: cl, transport: transport}
+	if transport == transportHTTP {
+		var warnings []string
+		e.url, warnings = mcpAddress(mcpURL, c.cfg.HTTPAddr)
+		for _, w := range warnings {
+			c.logger.Warn(w)
+		}
+		return e, nil
+	}
+	envFile, err := stdioEnvFile()
+	if err != nil {
+		return nil, err
+	}
+	sets, err := envFileSetsToken(envFile)
+	if err != nil {
+		return nil, err
+	}
+	if sets {
+		return nil, fmt.Errorf("%s sets CAPSA_TOKEN, and an env file wins over the environment: the server would run as that token, not this one — remove the line; the entry passes the token itself", envFile)
+	}
+	e.envFile, e.exe = envFile, capsaPath()
+	return e, nil
+}
+
+// checkClientFlags refuses a client configuration that cannot be printed,
+// as a usage error: an unknown client, a transport that is not one, --url
+// without --client or on stdio, a client that documents no shape for the
+// transport. The transport is resolved to what the entry will print.
+func checkClientFlags(clientName, transport *string, mcpURL string) error {
+	if *transport != "" && *transport != transportHTTP && *transport != transportStdio {
+		return usagef("--transport is http or stdio, got %q", *transport)
+	}
+	if *clientName == "" {
+		if *transport != "" || mcpURL != "" {
+			return usagef("--transport and --url go with --client")
+		}
+		return nil
+	}
+	cl, ok := clientByName(*clientName)
+	if !ok {
+		return usagef("--client is one of %s, got %q", strings.Join(clientNames(), ", "), *clientName)
+	}
+	if *transport == "" {
+		*transport = transportHTTP
+		if cl.stdioOnly {
+			*transport = transportStdio
+		}
+	}
+	switch {
+	case *transport == transportStdio && mcpURL != "":
+		return usagef("--url is for --transport http: a stdio server is a process, not an address")
+	case cl.stdioOnly && *transport == transportHTTP:
+		return usagef("%s runs stdio servers from its configuration file; a remote server is a connector added in its settings — pass --transport stdio", cl.name)
+	case mcpURL != "" && !httpURL(mcpURL):
+		return usagef("--url must be an http(s) URL, got %q", mcpURL)
+	}
+	return nil
+}
+
+func clientByName(name string) (client, bool) {
+	for _, cl := range clients {
+		if cl.name == name {
+			return cl, true
+		}
+	}
+	return client{}, false
+}
+
+func clientNames() []string {
+	names := make([]string, 0, len(clients))
+	for _, cl := range clients {
+		names = append(names, cl.name)
+	}
+	return names
+}
+
+// mcpAddress is the URL a remote client reaches the server on: --url, or
+// http://<host>:<port>/mcp from CAPSA_HTTP_ADDR, a wildcard bound read as
+// 127.0.0.1. The warnings say what the operator should know before the URL
+// is handed out: a loopback address reaches this machine only, and plain
+// http carries the bearer token in clear.
+func mcpAddress(flag, addr string) (u string, warnings []string) {
+	if flag != "" {
+		parsed, _ := url.Parse(flag) // checkClientFlags refused what does not parse
+		if parsed.Scheme == "http" && !isLoopback(parsed.Hostname()) {
+			warnings = append(warnings, fmt.Sprintf("the URL is not https: the bearer token travels to %s in clear — put TLS in front of /mcp", parsed.Host))
+		}
+		return flag, warnings
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		host, port = addr, ""
+	}
+	wildcard := host == "" || host == "0.0.0.0" || host == "::"
+	if wildcard {
+		host = "127.0.0.1"
+	}
+	target := host
+	if port != "" {
+		target = net.JoinHostPort(host, port)
+	}
+	switch {
+	case wildcard:
+		warnings = append(warnings, fmt.Sprintf("CAPSA_HTTP_ADDR is %s — every interface: the client configuration uses 127.0.0.1; pass --url with the address other machines can reach, behind TLS", addr))
+	case isLoopback(host):
+		warnings = append(warnings, fmt.Sprintf("the server listens on %s: a client on another machine cannot reach it at this URL — pass --url with an address it can reach, behind TLS", addr))
+	}
+	return "http://" + target + "/mcp", warnings
+}
+
+func isLoopback(host string) bool {
+	return strings.EqualFold(host, "localhost") || (net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback())
+}
+
+func httpURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+}
+
+// stdioEnvFile is the env file a stdio entry hands the server: the one this
+// process loaded its configuration from, by absolute path — the client
+// starts the server from its own working directory. The settings travel by
+// reference so that the content key is printed into the export file only,
+// and so that the entry never lists "what a stdio server needs" — a list
+// that rots (journal 015).
+func stdioEnvFile() (string, error) {
+	path := strings.TrimSpace(os.Getenv("ENV_FILE"))
+	if path == "" {
+		path = ".env"
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	if _, err := os.Stat(abs); err != nil { // #nosec G703 -- the operator's env file, read-only
+		return "", errors.New("a stdio entry points the server at the env file in use, and there is none (ENV_FILE, or .env here): " +
+			"export the shared settings with `capsa config export --out FILE` and run again with ENV_FILE=FILE")
+	}
+	return abs, nil
+}
+
+// envFileSetsToken reports whether the env file sets CAPSA_TOKEN. The file
+// wins over the environment, so the server would run as that token rather
+// than the one the entry passes: the least privilege the entry was minted
+// for would be undone.
+func envFileSetsToken(path string) (bool, error) {
+	raw, err := os.ReadFile(path) // #nosec G703 -- the operator's env file, read-only
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", path, err)
+	}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "export ")
+		if strings.HasPrefix(line, "CAPSA_TOKEN=") || strings.HasPrefix(line, "CAPSA_TOKEN:") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// capsaPath is where the capsa that runs now is. A client may start its
+// servers with a bare PATH (a desktop app does), so a stdio entry names the
+// binary by path, not as `capsa`.
+func capsaPath() string {
+	exe, err := os.Executable()
+	if err != nil || !filepath.IsAbs(exe) {
+		return "capsa"
+	}
+	return exe
+}
+
+// bearer is the one header capsa takes.
+func bearer(token string) map[string]string {
+	return map[string]string{"Authorization": "Bearer " + token}
+}
+
+// envFlags is a stdio entry's environment as repeated flag arguments.
+func envFlags(flag string, env map[string]string) string {
+	var s strings.Builder
+	for _, k := range envOrder {
+		s.WriteString(" " + flag + " " + shQuote(k+"="+env[k]))
+	}
+	return s.String()
+}
+
+// nonEmpty keeps the notes that are set, for one sentence.
+func nonEmpty(notes ...string) []string {
+	var out []string
+	for _, n := range notes {
+		if n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// shQuote quotes s for a POSIX shell when it holds a character the shell
+// would read; a bare word stays bare.
+func shQuote(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\n\"'`$\\|&;<>()*?[]{}#~!") {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

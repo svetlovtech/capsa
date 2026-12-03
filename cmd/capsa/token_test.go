@@ -1,6 +1,11 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -20,6 +25,7 @@ func TestTokenCommands(t *testing.T) {
 	assert.Equal(t, []any{"read", "write"}, got["scopes"], "the comma-separated list is split")
 	assert.Nil(t, got["bundles"], "no restriction")
 	assert.Contains(t, got["note"], "shown once")
+	assert.NotContains(t, got, "client_config", "only --client prints one")
 
 	tests := []struct {
 		name string
@@ -52,4 +58,306 @@ func TestTokenCommands(t *testing.T) {
 	code, out = runArgs(t, "token", "revoke")
 	assert.Equal(t, exitFail, code, "no name: nothing to revoke")
 	assert.Contains(t, out.stderr, "token revoke:")
+}
+
+// clientEntryOf runs `token create --client` and returns the answer, its
+// client_config and stderr.
+func clientEntryOf(t *testing.T, name string, args ...string) (got, cc map[string]any, stderr string) {
+	t.Helper()
+	code, out := runArgs(t, append([]string{"token", "create", "--name", name}, args...)...)
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	cc, ok := got["client_config"].(map[string]any)
+	require.True(t, ok, "no client_config in %v", got)
+	return got, cc, out.stderr
+}
+
+// asJSON is a value as it was printed, for the assertions on its text.
+func asJSON(t *testing.T, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+// bearer is the one header capsa takes, as the printed entry carries it.
+func bearerOf(token string) map[string]any {
+	return map[string]any{"Authorization": "Bearer " + token}
+}
+
+// A client configuration that cannot be printed is a usage error, answered
+// before any configuration is read — here, with no database configured.
+func TestTokenCreateClientUsage(t *testing.T) {
+	clearSettings(t)
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"an unknown client", []string{"--client", "nope"}, "--client is one of opencode, claude-code, claude-desktop, cursor, codex"},
+		{"an unknown transport", []string{"--client", "opencode", "--transport", "carrier"}, "--transport is http or stdio"},
+		{"a transport without a client", []string{"--transport", "stdio"}, "--transport and --url go with --client"},
+		{"a url without a client", []string{"--url", "http://127.0.0.1:8116/mcp"}, "--transport and --url go with --client"},
+		{"a url on stdio", []string{"--client", "opencode", "--transport", "stdio", "--url", "http://127.0.0.1:8116/mcp"}, "--url is for --transport http"},
+		{"claude desktop over http", []string{"--client", "claude-desktop", "--transport", "http"}, "runs stdio servers"},
+		{"a url that is not http(s)", []string{"--client", "opencode", "--url", "ftp://h/mcp"}, "--url must be an http(s) URL"},
+		{"stdio without an env file", []string{"--client", "opencode", "--transport", "stdio"}, "capsa config export --out FILE"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, out := runArgs(t, append([]string{"token", "create", "--name", "x"}, tt.args...)...)
+			assert.Equal(t, exitUsage, code)
+			assert.Contains(t, out.stderr, tt.want)
+			assert.Contains(t, out.stderr, "run `capsa --help` for usage")
+			assert.Empty(t, out.stdout, "nothing is printed as a result")
+			assert.NotContains(t, out.stderr, "CAPSA_DATABASE_URL is required", "the configuration was not read")
+		})
+	}
+}
+
+// Over HTTP, every client gets the entry its documentation describes, with
+// the token in it, and the URL from --url or from CAPSA_HTTP_ADDR — with a
+// word on stderr when that address reaches this machine only, or when the
+// token would travel in clear.
+func TestTokenCreateClientHTTP(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	t.Setenv("CAPSA_HTTP_ADDR", "127.0.0.1:8116")
+	const url = "http://127.0.0.1:8116/mcp"
+	want := map[string]func(t *testing.T, cc map[string]any, token string){
+		"opencode": func(t *testing.T, cc map[string]any, token string) {
+			t.Helper()
+			assert.Equal(t, map[string]any{"type": "remote", "url": url, "oauth": false, "headers": bearerOf(token)}, cc["entry"])
+			assert.Equal(t, "opencode mcp add capsa --url "+url+" --header 'Authorization=Bearer "+token+"'", cc["command"])
+		},
+		"claude-code": func(t *testing.T, cc map[string]any, token string) {
+			t.Helper()
+			assert.Equal(t, map[string]any{"type": "http", "url": url, "headers": bearerOf(token)}, cc["entry"])
+			assert.Equal(t, "claude mcp add --transport http capsa "+url+" --header 'Authorization: Bearer "+token+"'", cc["command"])
+		},
+		"cursor": func(t *testing.T, cc map[string]any, token string) {
+			t.Helper()
+			assert.Equal(t, map[string]any{"url": url, "headers": bearerOf(token)}, cc["entry"])
+			assert.NotContains(t, cc, "command", "no command is documented: the entry goes into mcp.json")
+		},
+		"codex": func(t *testing.T, cc map[string]any, token string) {
+			t.Helper()
+			assert.NotContains(t, cc, "entry", "Codex's configuration is TOML, not JSON")
+			assert.Equal(t, "codex mcp add capsa --url "+url+" --bearer-token-env-var CAPSA_TOKEN", cc["command"])
+			assert.Equal(t, map[string]any{"CAPSA_TOKEN": token}, cc["env"], "the command reads the bearer by variable name")
+			assert.Equal(t, "[mcp_servers.capsa]\nurl = \""+url+"\"\nhttp_headers = { \"Authorization\" = \"Bearer "+token+"\" }\n", cc["toml"])
+		},
+	}
+	require.Len(t, want, len(clients)-1, "every client with a remote shape has its assertion")
+	for _, cl := range clients {
+		if cl.stdioOnly {
+			continue
+		}
+		t.Run(cl.name, func(t *testing.T) {
+			got, cc, stderr := clientEntryOf(t, "http-"+cl.name, "--client", cl.name)
+			token, _ := got["token"].(string)
+			require.True(t, strings.HasPrefix(token, "mem_"))
+			assert.Equal(t, cl.name, cc["client"])
+			assert.Equal(t, "http", cc["transport"])
+			assert.Equal(t, cl.place, cc["file"])
+			assert.Equal(t, url, cc["url"])
+			assert.Contains(t, stderr, "listens on 127.0.0.1:8116", "a loopback address reaches this machine only")
+			want[cl.name](t, cc, token)
+			assert.NotContains(t, asJSON(t, cc), "CAPSA_CONTENT_KEY", "a remote entry carries nothing of the configuration")
+		})
+	}
+
+	tests := []struct {
+		name       string
+		addr, flag string
+		wantURL    string
+		wantWarn   string
+		noWarn     string
+	}{
+		{"the default from a wildcard bind", "0.0.0.0:9000", "", "http://127.0.0.1:9000/mcp", "every interface", ""},
+		{"the default from IPv6 loopback", "[::1]:8116", "", "http://[::1]:8116/mcp", "listens on [::1]:8116", ""},
+		{"the default from a public address", "capsa.example.com:8116", "", "http://capsa.example.com:8116/mcp", "", "listens on"},
+		{"a plain http url elsewhere", "127.0.0.1:8116", "http://10.0.0.5:8116/mcp", "http://10.0.0.5:8116/mcp", "not https", "listens on"},
+		{"an https url", "127.0.0.1:8116", "https://capsa.example.com/mcp", "https://capsa.example.com/mcp", "", "not https"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("CAPSA_HTTP_ADDR", tt.addr)
+			args := []string{"--client", "cursor"}
+			if tt.flag != "" {
+				args = append(args, "--url", tt.flag)
+			}
+			_, cc, stderr := clientEntryOf(t, "url-"+strings.ReplaceAll(tt.name, " ", "-"), args...)
+			assert.Equal(t, tt.wantURL, cc["url"])
+			if tt.wantWarn != "" {
+				assert.Contains(t, stderr, tt.wantWarn)
+			}
+			if tt.noWarn != "" {
+				assert.NotContains(t, stderr, tt.noWarn)
+			}
+		})
+	}
+}
+
+// Over stdio, the entry runs the capsa of this machine and hands it the env
+// file in use by absolute path, with the token: the content key never
+// reaches the client's configuration. An env file that sets CAPSA_TOKEN is
+// refused before a token is minted.
+func TestTokenCreateClientStdio(t *testing.T) {
+	clearSettings(t)
+	dsn := scratch(t)
+	key := contentKey("MARKER content key")
+	envFile := filepath.Join(t.TempDir(), "capsa.env")
+	require.NoError(t, os.WriteFile(envFile, []byte("CAPSA_DATABASE_URL="+dsn+"\nCAPSA_CONTENT_KEY="+key+"\nCAPSA_LOG_LEVEL=debug\n"), 0o600))
+	t.Setenv("ENV_FILE", envFile)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	env := map[string]any{"ENV_FILE": envFile, "CAPSA_TOKEN": ""}
+	want := map[string]func(t *testing.T, cc map[string]any, token string){
+		"opencode": func(t *testing.T, cc map[string]any, token string) {
+			t.Helper()
+			env["CAPSA_TOKEN"] = token
+			assert.Equal(t, map[string]any{"type": "local", "command": []any{exe, "mcp"}, "environment": env}, cc["entry"])
+			assert.Equal(t, fmt.Sprintf("opencode mcp add capsa --env ENV_FILE=%s --env CAPSA_TOKEN=%s -- %s mcp", envFile, token, exe), cc["command"])
+		},
+		"claude-code": func(t *testing.T, cc map[string]any, token string) {
+			t.Helper()
+			env["CAPSA_TOKEN"] = token
+			assert.Equal(t, map[string]any{"type": "stdio", "command": exe, "args": []any{"mcp"}, "env": env}, cc["entry"])
+			assert.Equal(t, fmt.Sprintf("claude mcp add --transport stdio capsa --env ENV_FILE=%s --env CAPSA_TOKEN=%s -- %s mcp", envFile, token, exe), cc["command"])
+		},
+		"claude-desktop": func(t *testing.T, cc map[string]any, token string) {
+			t.Helper()
+			env["CAPSA_TOKEN"] = token
+			assert.Equal(t, map[string]any{"command": exe, "args": []any{"mcp"}, "env": env}, cc["entry"], "no type: the entry is the one Claude Desktop documents")
+			assert.NotContains(t, cc, "command", "no command is documented: the entry goes into the configuration file")
+		},
+		"cursor": func(t *testing.T, cc map[string]any, token string) {
+			t.Helper()
+			env["CAPSA_TOKEN"] = token
+			assert.Equal(t, map[string]any{"type": "stdio", "command": exe, "args": []any{"mcp"}, "env": env}, cc["entry"])
+		},
+		"codex": func(t *testing.T, cc map[string]any, token string) {
+			t.Helper()
+			assert.NotContains(t, cc, "entry")
+			assert.Equal(t, fmt.Sprintf("codex mcp add capsa --env ENV_FILE=%s --env CAPSA_TOKEN=%s -- %s mcp", envFile, token, exe), cc["command"])
+			assert.Equal(t, fmt.Sprintf("[mcp_servers.capsa]\ncommand = %q\nargs = [\"mcp\"]\n\n[mcp_servers.capsa.env]\nENV_FILE = %q\nCAPSA_TOKEN = %q\n", exe, envFile, token), cc["toml"])
+		},
+	}
+	require.Len(t, want, len(clients), "every client has its assertion")
+	for _, cl := range clients {
+		t.Run(cl.name, func(t *testing.T) {
+			args := []string{"--client", cl.name}
+			if !cl.stdioOnly {
+				args = append(args, "--transport", "stdio") // Claude Desktop has stdio only: its default
+			}
+			got, cc, stderr := clientEntryOf(t, "stdio-"+cl.name, args...)
+			token, _ := got["token"].(string)
+			assert.Equal(t, "stdio", cc["transport"])
+			assert.Equal(t, cl.place, cc["file"])
+			assert.Contains(t, cc["note"], "ENV_FILE", "the entry says what it depends on")
+			assert.Contains(t, asJSON(t, cc), token)
+			assert.NotContains(t, asJSON(t, cc), key, "the content key is printed into the export file only")
+			assert.NotContains(t, stderr, key)
+			assert.NotContains(t, stderr, "listens on", "a process is not an address")
+			want[cl.name](t, cc, token)
+		})
+	}
+
+	// The file wins over the environment: one that sets CAPSA_TOKEN would
+	// have the server run as that token.
+	withToken := filepath.Join(t.TempDir(), "with-token.env")
+	require.NoError(t, os.WriteFile(withToken, []byte("CAPSA_DATABASE_URL="+dsn+"\nexport CAPSA_TOKEN=mem_someoneelses\n"), 0o600))
+	t.Setenv("ENV_FILE", withToken)
+	code, out := runArgs(t, "token", "create", "--name", "x", "--client", "opencode", "--transport", "stdio")
+	assert.Equal(t, exitFail, code)
+	assert.Contains(t, out.stderr, "sets CAPSA_TOKEN")
+	assert.Empty(t, out.stdout)
+	clearSettings(t) // the refused run loaded that file into the environment
+	t.Setenv("CAPSA_DATABASE_URL", dsn)
+	code, out = runArgs(t, "stats")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.EqualValues(t, len(clients), mustJSON(t, out)["tokens"], "nothing was minted for the refused entry")
+}
+
+func TestShQuote(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"mem_abc", "mem_abc"},
+		{"http://127.0.0.1:8116/mcp", "http://127.0.0.1:8116/mcp"},
+		{"Authorization: Bearer mem_abc", "'Authorization: Bearer mem_abc'"},
+		{"http://h/db?sslmode=require&x=1", "'http://h/db?sslmode=require&x=1'"},
+		{"it's", `'it'\''s'`},
+		{"", "''"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			assert.Equal(t, tt.want, shQuote(tt.in))
+		})
+	}
+}
+
+func TestMCPAddress(t *testing.T) {
+	tests := []struct {
+		name       string
+		flag, addr string
+		wantURL    string
+		wantWarn   []string
+	}{
+		{"loopback", "", "127.0.0.1:8116", "http://127.0.0.1:8116/mcp", []string{"listens on 127.0.0.1:8116"}},
+		{"localhost", "", "localhost:8116", "http://localhost:8116/mcp", []string{"listens on localhost:8116"}},
+		{"a wildcard port", "", ":8116", "http://127.0.0.1:8116/mcp", []string{"every interface"}},
+		{"every interface", "", "0.0.0.0:8116", "http://127.0.0.1:8116/mcp", []string{"every interface"}},
+		{"IPv6 any", "", "[::]:8116", "http://127.0.0.1:8116/mcp", []string{"every interface"}},
+		{"IPv6 loopback", "", "[::1]:8116", "http://[::1]:8116/mcp", []string{"listens on"}},
+		{"a public address", "", "capsa.example.com:8116", "http://capsa.example.com:8116/mcp", nil},
+		{"an https url", "https://x.example/mcp", "127.0.0.1:8116", "https://x.example/mcp", nil},
+		{"a plain http url elsewhere", "http://x.example/mcp", "127.0.0.1:8116", "http://x.example/mcp", []string{"not https"}},
+		{"a loopback url by flag", "http://127.0.0.1:9000/mcp", "0.0.0.0:8116", "http://127.0.0.1:9000/mcp", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, warnings := mcpAddress(tt.flag, tt.addr)
+			assert.Equal(t, tt.wantURL, got)
+			assert.Len(t, warnings, len(tt.wantWarn))
+			for _, w := range tt.wantWarn {
+				assert.Contains(t, strings.Join(warnings, "\n"), w)
+			}
+		})
+	}
+}
+
+// The env file of a stdio entry is the one in use, by absolute path: ENV_FILE,
+// or .env here — or an error that says how to make one.
+func TestStdioEnvFile(t *testing.T) {
+	clearSettings(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	_, err := stdioEnvFile()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "capsa config export --out FILE")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".env"), []byte("CAPSA_LOG_LEVEL=debug\n"), 0o600))
+	path, err := stdioEnvFile()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, ".env"), path, "the default file, by absolute path")
+
+	other := filepath.Join(dir, "other.env")
+	require.NoError(t, os.WriteFile(other, []byte("CAPSA_LOG_LEVEL=debug\n# CAPSA_TOKEN=mem_commented\n"), 0o600))
+	t.Setenv("ENV_FILE", other)
+	path, err = stdioEnvFile()
+	require.NoError(t, err)
+	assert.Equal(t, other, path)
+	sets, err := envFileSetsToken(other)
+	require.NoError(t, err)
+	assert.False(t, sets, "a comment is not a setting")
+	for _, line := range []string{"CAPSA_TOKEN=mem_x\n", "export CAPSA_TOKEN=mem_x\n", "CAPSA_TOKEN: mem_x\n"} {
+		require.NoError(t, os.WriteFile(other, []byte(line), 0o600))
+		sets, err := envFileSetsToken(other)
+		require.NoError(t, err)
+		assert.True(t, sets, "%q sets the token", line)
+	}
+
+	t.Setenv("ENV_FILE", filepath.Join(dir, "missing.env"))
+	_, err = stdioEnvFile()
+	require.Error(t, err, "a file that is not there cannot be pointed at")
 }
