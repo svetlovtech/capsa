@@ -13,11 +13,16 @@
 #   5. testdata/smoke is imported as the bundle "smoke"; its chunks stay pending
 #   6. memory_search finds a fixture concept through /mcp, and a request
 #      without a token is refused with 401
-#   7. `export` writes the concept files back byte for byte
+#   7. `export` writes the concept files back byte for byte, and refuses a
+#      directory that is not empty without `--yes`
+#   7b. a directory of Agent Skills: `import --skills` stores three skills
+#      and their six files as the bundle "harbor", `export --skills` writes
+#      them back byte for byte
 #   8. `encrypt --dry-run` counts, a bare `encrypt` changes nothing, `encrypt
 #      --yes` seals the stored content (the enc1: prefix in the database), a
 #      different key is refused, `decrypt --yes` opens it again and the
-#      full-text search works once more
+#      full-text search works once more — the skill files are sealed and
+#      opened with the rest
 #   9. a revoked token is refused (403) and `stats` reflects the run
 #  10. the server, the container and the scratch database are removed on exit
 #
@@ -153,17 +158,26 @@ search_query() { # search_query <token|"">
     || die "memory_search returned no tool result: $(head -c 400 "$SMOKE_TMP/mcp.body")"
 }
 
-# sealed_concepts prints how many stored concepts carry the sealed prefix, or
-# nothing when no SQL client is available (the CLI counts cover it then).
-sealed_concepts() {
-  local sql="select count(*) from memory_concepts where content like 'enc1:%'"
+# db_count runs one count query and prints it, or nothing when no SQL client
+# is available (the CLI counts cover it then).
+db_count() { # db_count <sql>
   if [ -n "$SMOKE_CONTAINER" ]; then
-    docker exec "$SMOKE_CONTAINER" psql -U postgres -d postgres -tAc "$sql"
+    docker exec "$SMOKE_CONTAINER" psql -U postgres -d postgres -tAc "$1"
   elif command -v psql >/dev/null 2>&1; then
-    psql "$CAPSA_DATABASE_URL" -tAc "$sql"
+    psql "$CAPSA_DATABASE_URL" -tAc "$1"
   else
     log "psql is not available: the enc1: prefix is checked through the CLI counts only"
   fi
+}
+
+# sealed_concepts prints how many stored concepts carry the sealed prefix.
+sealed_concepts() {
+  db_count "select count(*) from memory_concepts where content like 'enc1:%'"
+}
+
+# sealed_skill_files is the same count over the files of the skills.
+sealed_skill_files() {
+  db_count "select count(*) from memory_skill_files where content like 'enc1:%'"
 }
 
 # ---------------------------------------------------------------------------
@@ -323,6 +337,28 @@ step 7 "export, compared with the fixture"
 # index.md is regenerated from the bundle metadata: not part of the comparison.
 diff -r --exclude=index.md "$FIXTURE" "$SMOKE_TMP/export" || die "the export differs from the fixture"
 log "export: the concept files are identical to testdata/smoke"
+# Rule 4: a directory that is not empty is refused without --yes, and --yes
+# writes into it.
+if "$CAPSA_BIN" export --slug smoke --dir "$SMOKE_TMP/export" >/dev/null 2>&1; then
+  die "export into a non-empty directory must be refused without --yes"
+fi
+"$CAPSA_BIN" export --slug smoke --dir "$SMOKE_TMP/export" --yes >/dev/null || die "export --yes failed"
+
+# ---------------------------------------------------------------------------
+# 7b. Skills: a folder per skill, its files sealed like every content column
+# ---------------------------------------------------------------------------
+step 7b "import --skills, export --skills"
+SKILLS="$ROOT/testdata/skills"
+out="$("$CAPSA_BIN" import --dir "$SKILLS" --slug harbor --skills --index=false)" || die "import --skills failed"
+jq -e '.skills == 3 and .files == 6' <<<"$out" >/dev/null \
+  || { printf '%s\n' "$out" >&2; die "import --skills should store 3 skills and their 6 files"; }
+"$CAPSA_BIN" export --slug harbor --dir "$SMOKE_TMP/skills" --skills >/dev/null || die "export --skills failed"
+# README.md sits next to the folders and is not a skill; a SKILL.md that
+# declares no type comes back with the line the import added.
+diff -r --exclude=README.md --exclude=SKILL.md "$SKILLS" "$SMOKE_TMP/skills" || die "the skill files differ from testdata/skills"
+[ "$(grep -c '^type: Skill' "$SMOKE_TMP/skills/triage/SKILL.md")" = 1 ] \
+  || die "the exported SKILL.md does not carry the type the import added"
+log "skills: 3 skills and 6 files; the files are identical to testdata/skills"
 
 # ---------------------------------------------------------------------------
 # 8. Encrypt / decrypt
@@ -352,6 +388,11 @@ if [ -n "$sealed" ]; then
   [ "$sealed" -gt 0 ] || die "no memory_concepts.content carries the enc1: prefix after encrypt --yes (count $sealed)"
   log "sealed concepts in the database: $sealed"
 fi
+sealed="$(sealed_skill_files)"
+if [ -n "$sealed" ]; then
+  [ "$sealed" -eq 6 ] || die "skill files carrying the enc1: prefix after encrypt --yes: $sealed, want 6"
+  log "sealed skill files in the database: $sealed"
+fi
 
 # A different key is refused before anything is rewritten (both commands prove
 # the key against what is sealed); the key of the run stays the same.
@@ -374,6 +415,10 @@ jq -e '.sealed_values == 0 and .plaintext_values > 0' <<<"$out" >/dev/null \
 sealed="$(sealed_concepts)"
 if [ -n "$sealed" ]; then
   [ "$sealed" -eq 0 ] || die "$sealed memory_concepts.content values still carry the enc1: prefix after decrypt --yes"
+fi
+sealed="$(sealed_skill_files)"
+if [ -n "$sealed" ]; then
+  [ "$sealed" -eq 0 ] || die "$sealed skill files still carry the enc1: prefix after decrypt --yes"
 fi
 # Unsealing rebuilds the full-text index: the search must answer again.
 search_query "$AGENT_TOKEN"

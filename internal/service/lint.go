@@ -139,7 +139,7 @@ func (s *Service) applyFixes(ctx context.Context, tok *store.Token, slug, bundle
 	for i, p := range planned {
 		v, _, err := s.PutConcept(ctx, tok, slug, p.concept.ID, p.content, withoutEdges())
 		if err != nil {
-			if _, e := s.rebuildEdges(context.WithoutCancel(ctx), s.repo, bundleID, nil); e != nil {
+			if _, e := s.rebuildEdgesNow(context.WithoutCancel(ctx), bundleID); e != nil {
 				s.logger.Warn("capsa: fixed concepts stored, their links are rebuilt by the next write", "error", e)
 			}
 			return wrote, fmt.Errorf("fix %s: %w", p.concept.ID, err)
@@ -148,11 +148,24 @@ func (s *Service) applyFixes(ctx context.Context, tok *store.Token, slug, bundle
 		wrote++
 	}
 	if wrote > 0 {
-		if _, err := s.rebuildEdges(ctx, s.repo, bundleID, nil); err != nil {
+		if _, err := s.rebuildEdgesNow(ctx, bundleID); err != nil {
 			return wrote, fmt.Errorf("fix bundle %s: %w", slug, err)
 		}
 	}
 	return wrote, nil
+}
+
+// rebuildEdgesNow is the rebuild of a bundle's edges in a transaction of
+// its own: the bundle's lock, the read, the write. (On the pool the lock
+// would be released with the statement that took it.)
+func (s *Service) rebuildEdgesNow(ctx context.Context, bundleID string) (int, error) {
+	var n int
+	err := s.repo.InTx(ctx, func(tx *store.Repo) error {
+		var err error
+		n, err = s.rebuildEdges(ctx, tx, bundleID, nil)
+		return err
+	})
+	return n, err //nolint:wrapcheck // worded inside, by the rebuild
 }
 
 // FixConcept applies the linter's safe fixes to one stored concept: a dry

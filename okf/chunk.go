@@ -276,26 +276,42 @@ func (o *Outline) Breadcrumbs() []string {
 // Child", or any end of one ("Child" under "Parent" is also written "A >
 // Parent > Child"). A breadcrumb match comes first, in document order; then
 // the first heading whose text is the name. Case and surrounding space do
-// not count. The text before the first heading has no name.
+// not count. The text before the first heading has no name. A name that
+// addresses several sections answers the first of them: an editor that
+// must not guess asks FindAll.
 func (o *Outline) Find(name string) (int, bool) {
-	want := strings.TrimSpace(name)
-	if want == "" {
+	all := o.FindAll(name)
+	if len(all) == 0 {
 		return 0, false
 	}
+	return all[0], true
+}
+
+// FindAll lists every section a name addresses, in document order — the
+// candidates Find picks its first from. A bare heading text addresses every
+// section of that text, at any level; a breadcrumb addresses the sections
+// whose breadcrumb ends with it. More than one section is an ambiguous
+// name: an editor refuses it and asks for "Parent > Child".
+func (o *Outline) FindAll(name string) []int {
+	want := strings.TrimSpace(name)
+	if want == "" {
+		return nil
+	}
 	for pass := range 2 {
+		var out []int
 		for i, s := range o.secs {
 			if s.level == 0 {
 				continue
 			}
-			if pass == 1 && strings.EqualFold(s.title, want) {
-				return i, true
-			}
-			if pass == 0 && breadcrumbHasSuffix(s.breadcrumb, want) {
-				return i, true
+			if pass == 1 && strings.EqualFold(s.title, want) || pass == 0 && breadcrumbHasSuffix(s.breadcrumb, want) {
+				out = append(out, i)
 			}
 		}
+		if len(out) > 0 {
+			return out
+		}
 	}
-	return 0, false
+	return nil
 }
 
 // breadcrumbHasSuffix reports whether want is the breadcrumb's chain of

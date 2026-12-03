@@ -63,7 +63,7 @@ parallel with this one: 010 by the core fixes, 011 by the landing page, 014
 by the skill folders. Their rows are in the index as placeholders until
 their files land; the merge replaces each with its title and its link. A
 number that was taken and never merged stays taken. The entry 015 was taken
-the same day by `feat/config-export`, and its file is on that branch.
+the same day by `feat/config-export`.
 
 ## Index
 
@@ -82,5 +82,5 @@ the same day by `feat/config-export`, and its file is on that branch.
 | 011 | — | *The landing page — the `feat/site-redesign` branch's entry; titled and linked at merge* |
 | 012 | 2026-12-03 | [A contract written before its code](012-2026-12-03-a-contract-before-its-code.md) |
 | 013 | 2026-12-03 | [What five clean branches did to each other](013-2026-12-03-what-five-clean-branches-did-to-each-other.md) |
-| 014 | — | *A skill is a folder, and its files are sealed — the `feat/skill-folders` branch's entry; titled and linked at merge* |
+| 014 | 2026-12-03 | [A skill is a folder, and its files are sealed content](014-2026-12-03-a-skill-is-a-folder.md) |
 | 015 | 2026-12-03 | [The configuration travels as one file](015-2026-12-03-the-configuration-travels-as-one-file.md) |
