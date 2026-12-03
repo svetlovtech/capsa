@@ -1,0 +1,276 @@
+# The OKF linter
+
+`capsa lint` checks an OKF v0.3 bundle — a directory, or one stored in capsa —
+and tells an agent what a consumer will make of it. The engine is the public
+`okf` package (`okf.LintBundle`, `okf.LintContent`), the fixes are
+`okf.ApplyFixes` and `okf.FixContent`, the service wraps them for stored
+bundles, and the import reports what the linter found.
+
+The spec is permissive on purpose, and so is the linter:
+
+- **error** — the bundle is not conformant (§11.1), or a file cannot be read as OKF. A
+  conformant bundle has **zero errors however ugly it is**.
+- **warning** — a SHOULD of the spec is violated, or something an agent will trip on.
+- **info** — worth knowing: trust, staleness, history, structure.
+
+Nothing that the spec merely asks for is an error. Where this differs from the
+first draft of the rule list, see [Decisions](#decisions).
+
+## CLI
+
+```bash
+capsa lint --dir PATH                 # a bundle directory (no database needed)
+capsa lint --slug SLUG                # a stored bundle, read through the service
+capsa lint --dir PATH --format json   # text (default) | json | sarif
+capsa lint --dir PATH --strict        # warnings fail too
+capsa lint --dir PATH --fix           # dry run: what would change, exit 1 if anything would
+capsa lint --dir PATH --fix --yes     # write the files (through the bundle root)
+capsa lint --slug SLUG --fix --yes    # a new version of each fixed concept, actor cli:lint
+capsa lint --rules                    # id, severity, spec section, description
+```
+
+Exit status: **0** without errors; **1** with errors, with warnings under
+`--strict`, or when a `--fix` dry run would change something (the
+`capsa encrypt` rule: a script notices that nothing was written); **2** for a
+usage error (no target, both targets, an unknown format, `--yes` without
+`--fix`, `--fix` with `--format sarif`).
+
+The text format is `path:line: severity [rule] message`; the bundle itself is
+`-`, and a finding about a file as a whole has no line. The last line is the
+verdict: `7 files checked: 3 errors, 11 warnings, 5 info. The bundle is not
+conformant.`
+
+A file whose frontmatter does not parse is a finding, not the end of the lint:
+the scan runs leniently for the linter (`okf.ScanBundleWith` with
+`ScanBundleOptions{Lenient: true}`), collects the file in `Bundle.FileErrors`
+with its content, and the other files are still linted. `capsa import` keeps
+the strict scan: a file it cannot read still stops the import.
+
+`--format sarif` prints SARIF 2.1.0 for code scanning: one run, the whole
+registry as the driver's rules, one result per finding with a `region` when the
+finding has a file, relative URIs, and a `partialFingerprints` hash of the rule,
+the path and the message (never the line number, so an alert survives a line
+shift). `gh code-scanning upload lint.sarif` accepts it.
+
+## Fixes
+
+Only deterministic, lossless edits, each tied to a finding whose `Fix` says what
+it is: a `title` from the first ATX heading (else the filename), a
+`description` from the first prose line (the logic behind `WrapDocument`), and
+`okf_version` quoted as written (so `0.10` becomes `"0.10"`, not `"0.1"`). The
+fixer edits lines and never re-marshals the frontmatter (§4: a producer should
+not re-serialize what it did not change): a new key goes right after `type:`
+(a description after `title:`), an existing empty key is set in place, and every
+other line, every unknown key, the body, the BOM and the line endings are kept
+byte for byte. No fix ever removes a key or a line of prose. Every edit is
+checked before it is kept — the result must parse and hold the intended value —
+and fixing a fixed file changes nothing.
+
+## Rules
+
+| id | severity | spec | what it says | fix |
+|---|---|---|---|---|
+| `OKF-E001` | error | §4, §11.1 | The frontmatter block has no closing --- line, does not parse as YAML, or is not a mapping. |  |
+| `OKF-E002` | error | §4 | The frontmatter repeats a key; capsa refuses the file. |  |
+| `OKF-E003` | error | §4 | The file is not valid UTF-8. |  |
+| `OKF-E004` | error | §8, §9 | log.md, or an index.md below the bundle root, carries frontmatter. |  |
+| `OKF-E005` | error | §9 | A log.md date heading is not an ISO 8601 YYYY-MM-DD date. |  |
+| `OKF-W001` | warning | §3.2 | A .md file has frontmatter but no type: it is not a concept, and capsa skips it. |  |
+| `OKF-W002` | warning | §5 | A timestamp is not an RFC 3339 date-time with an offset, nor a full-date. |  |
+| `OKF-W003` | warning | §5.5 | stale_after does not parse, so the concept is never fresh. |  |
+| `OKF-W004` | warning | §5.1, §5.2, §10.2, §11.2 | A generated, verified, sources or parameters entry lacks its REQUIRED key; consumers ignore it. |  |
+| `OKF-W005` | warning | §7 | generated.by, verified[].by or sources[].author is not in actor form. |  |
+| `OKF-W006` | warning | §5.4 | status is not draft, stable or deprecated; capsa excludes the concept from current knowledge. |  |
+| `OKF-W007` | warning | §5.4 | superseded_by on a concept whose status is not deprecated. |  |
+| `OKF-W008` | warning | §5.4, §6.2, §10 | A path field names a concept or a file that is not in the bundle. |  |
+| `OKF-W009` | warning | §6.1 | A [[wikilink]] is not a link in OKF and never becomes an edge. |  |
+| `OKF-W010` | warning | §6 | A link target or a path field contains an unencoded space or a bad percent-escape. |  |
+| `OKF-W011` | warning | §6 | Two paths differ only by case; paths are case-sensitive. |  |
+| `OKF-W012` | warning | §5.1 | A footnote label has no sources entry with that id. |  |
+| `OKF-W013` | warning | §4.2 | A code fence is never closed: everything after it is code, with no headings. |  |
+| `OKF-W014` | warning | §4.2 | The concept has no body: nothing to read, chunk or embed. |  |
+| `OKF-W015` | warning | §8 | An index entry points at a file that is not in the bundle. |  |
+| `OKF-W016` | warning | §4.2, Appendix B | A Citations body section is the v0.1 form; claims are attributed with footnotes joined to sources[].id. |  |
+| `OKF-W017` | warning | §10.2 | An Attested Computation has no runtime, so it is never attestable. |  |
+| `OKF-W018` | warning | §12 | The declared okf_version is newer than the 0.3 capsa knows, or not of the form <major>.<minor>. |  |
+| `OKF-W019` | warning | §6 | A link target or a path field resolves outside the bundle root: it is external, and capsa never resolves it. |  |
+| `OKF-W020` | warning | §4, §8.1 | okf_version is a number or a boolean, not a quoted string: 0.10 would read as 0.1. | quote `okf_version` as written |
+| `OKF-W021` | warning | §4.1, §11.2 | tags is a scalar, not a YAML list: it reads as one tag and is never split at commas. |  |
+| `OKF-W022` | warning | §5.1 | Two sources entries share an id, so a footnote cannot tell them apart. |  |
+| `OKF-W023` | warning | §10.3 | An Attested Computation has neither a computation path nor a fenced block in its Computation section. |  |
+| `OKF-I001` | info | §4.1 | No title: capsa shows the filename. | `title` from the first heading, else the filename |
+| `OKF-I002` | info | §4.1 | No description: search snippets and index entries have nothing to show. | `description` from the first prose line |
+| `OKF-I003` | info | §5.2, §5.3 | No generated: the concept is unverified by construction. |  |
+| `OKF-I004` | info | §5.3 | No verification is current: every verified event is older than generated.at. |  |
+| `OKF-I005` | info | §5.5 | now is past stale_after: check the content again; stale does not mean false. |  |
+| `OKF-I006` | info | §5.4 | A deprecated concept names no superseded_by, so a consumer cannot offer a replacement. |  |
+| `OKF-I007` | info | §6.1 | A link target is not in the bundle: knowledge that nobody has written yet. |  |
+| `OKF-I008` | info | §8 | A concept is not listed in the index.md of its directory. |  |
+| `OKF-I009` | info | §8 | An index entry has no description. |  |
+| `OKF-I010` | info | §4 | The file starts with a byte order mark or uses CRLF line endings. |  |
+| `OKF-I011` | info | §4.2 | Heading levels skip a level; structure helps agents. |  |
+| `OKF-I012` | info | §4.2 | The body has no heading. |  |
+| `OKF-I013` | info | §12, §12.1 | The bundle declares no okf_version, or one before 0.3: capsa reads it with the v0.3 rules and applies no earlier-version fallback. |  |
+| `OKF-I014` | info | §3.2 | A .md file has no frontmatter: it is not a concept; capsa skips it on import, and memory_put refuses it. |  |
+| `CAPSA-E001` | error | capsa: Skill | A Skill has no name: capsa cannot find or list it. |  |
+| `CAPSA-W001` | warning | capsa: Skill | A Skill has no description: an agent cannot tell when to use it. | `description` from the first prose line |
+| `CAPSA-W002` | warning | capsa: Task | A Task status is not one of open, in_progress, done, failed, cancelled. |  |
+| `CAPSA-W003` | warning | capsa: Task | x-capsa-depends-on names a concept that is missing from the bundle, or one that is not a Task. |  |
+
+46 rules: 6 errors, 26 warnings, 14 infos. `capsa lint --rules` prints the same
+table from the registry (`okf.Rules()`); the ids never change and are never
+reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task and
+Skill model of capsa: `type: Task` with `x-capsa-depends-on: [ids]` (concept
+ids, bundle-relative, without `.md`) and the statuses `open`, `in_progress`,
+`done`, `failed`, `cancelled`; `type: Skill` with `name` and `description`.
+
+A finding may quote a heading, a key, a link target, an actor string or a
+vocabulary value of the file it names — never body prose — and it goes back to
+the caller and never into a log line. The service logs the slug and the counts.
+
+### Directory or stored bundle
+
+A stored bundle keeps concepts only: `index.md` and `log.md` are not stored
+(the export regenerates the index), assets and the plain `.md` files are not
+stored either. A report over a stored bundle therefore has the neighbors and the
+ids, but:
+
+- `OKF-E004`, `OKF-E005`, `OKF-W015`, `OKF-I008`, `OKF-I009` (the reserved
+  files) and `OKF-I014` (a plain `.md` file) do not run; `OKF-W011` sees the
+  concepts only.
+- `OKF-W020` cannot fire (there is no root `index.md`); the version the store
+  recorded stands in for it (`OKF-W018`, `OKF-I013`).
+- A link to an asset, to a plain `.md` file, to a directory, or to `index.md`
+  / `log.md` reads as broken (`OKF-I007`): capsa cannot know it exists.
+- `OKF-I010` never fires for a byte order mark: `ParseConcept` strips it before
+  the content is stored.
+
+The report says which it is: `"source": "directory"` or `"source": "stored"`.
+
+### One file, no bundle
+
+`okf.LintContent(id, dir, content, opts)` is the check before a `memory_put`.
+The rules of the file run; the rules that need the neighbors do not: a broken
+link, a path field that names a missing concept, Task dependencies, the index,
+the version.
+
+## Service
+
+```go
+// A report over a stored bundle; a bundle the token may not read answers
+// ErrNoBundle, exactly like an unknown one.
+func (s *Service) LintBundle(ctx context.Context, tok *store.Token, slug string, opts okf.LintOptions) (*LintReport, error)
+
+// The same without a calling token (the CLI).
+func (s *Service) LintBundleAs(ctx context.Context, slug string, opts okf.LintOptions) (*LintReport, error)
+
+// The safe fixes: a dry run says what would change and writes nothing; apply
+// stores a new version of each fixed concept through PutConcept, under the
+// calling token (the write scope), and audits bundle.lint_fix. The report is
+// the one after the run.
+func (s *Service) FixBundle(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error)
+
+// The same with an actor instead of a token (the CLI writes as cli:lint).
+func (s *Service) FixBundleAs(ctx context.Context, actor, slug string, apply bool) (*LintReport, []FixedConcept, error)
+
+// The inline check before a memory_put.
+func (s *Service) LintContent(conceptPath, content string, opts okf.LintOptions) []okf.Finding
+```
+
+```go
+type LintReport struct {
+	Bundle     string `json:"bundle"`
+	OKFVersion string `json:"okf_version,omitempty"`
+	Source     string `json:"source"` // "directory" | "stored"
+	okf.LintReport          // findings, errors, warnings, infos, files
+}
+
+type FixedConcept struct {
+	Path    string   `json:"path"`    // the concept id
+	Applied []string `json:"applied"` // the fixes, as their descriptions
+	Version int      `json:"version"` // after the write; 0 in a dry run
+}
+```
+
+The content is read through the store (`ListConceptContents`) and written
+through `PutConcept`, so the sealing rules hold. `ImportStats.Lint` carries
+`LintCounts{Errors, Warnings}`: the lint never blocks an import.
+
+## The MCP tool to wire
+
+**`okf_lint`** — check a bundle, a concept, or a draft, and offer the fixes.
+Read scope to lint; the write scope for `fix: "apply"`.
+
+| parameter | | |
+|---|---|---|
+| `bundle` | string | the slug (required for the bundle form) |
+| `path` | string | a concept id: lint that concept only (optional) |
+| `content` | string | a draft OKF file: the inline check, with `path` as its id (optional) |
+| `fix` | `"none"` (default) \| `"dry_run"` \| `"apply"` | `dry_run` says what would change; `apply` stores new versions |
+
+Output: JSON text — the `LintReport` (`bundle`, `okf_version`, `source`,
+`errors`, `warnings`, `infos`, `files`, `findings[{rule, severity, path, line,
+message, fix}]`), plus `fixes[{path, applied, version}]` when `fix` is set. The
+description of the tool says what it does **not** do: it never refuses a
+concept and never changes anything unless `fix` is `apply`; errors are
+non-conformance, warnings are what an agent trips on. A caller that wants the
+rules first reads the static rule table (the `--rules` output) — 46 entries —
+or `okf.Rules()` on the server side.
+
+The admin route: `GET /api/admin/bundles/{slug}/lint` (the report) and
+`POST /api/admin/bundles/{slug}/lint/fix` (`{"apply": false}` by default), both
+behind the admin scope, both answering 404 for a bundle the token may not read.
+
+## Decisions
+
+The severities follow the spec and the official validator
+(`validate.py` in the OKF repository) rather than the first draft of the rule
+list:
+
+- **`runtime` missing on an Attested Computation** (`OKF-W017`) and **an
+  unknown `okf_version`** (`OKF-W018`) are warnings, not errors. Both are
+  conformant: §10.2 tells consumers not to show a value as attested, §12 says
+  a consumer *should not refuse* a bundle whose version it does not know. The
+  official validator reports `W111` and `okf-version-supported` the same way.
+- **A path that escapes the bundle** (`OKF-W019`) is a warning: §6 defines such
+  a value as external, and a bundle that lives in a subdirectory of a larger
+  repository may legitimately link outside itself. capsa never resolves it.
+- **A broken link** (`OKF-I007`) is an info, below the official `W115`: §6.1
+  calls it "knowledge that nobody has written yet", and `--strict` must not
+  fail a bundle for planning ahead.
+- **`okf_version` unquoted** (`OKF-W020`) is a warning, above the draft's info:
+  §4 says producers SHOULD quote what looks like a number, and `0.10` really
+  reads as `0.1` in every YAML reader.
+- **A `.md` file without frontmatter** (`OKF-I014`) is an info; the draft asked
+  for a warning only when a file has frontmatter but no `type` (`OKF-W001`),
+  and a README is what §3.2 explicitly allows.
+
+`tags` as a scalar (`OKF-W021`) and a duplicate `sources[].id` (`OKF-W022`) are
+in because an agent writes them and a consumer silently reads them wrong: one
+tag named `deploy, ansible`, a footnote that cannot tell two sources apart.
+
+## Go API
+
+```go
+type Finding struct {
+	Rule     string   `json:"rule"`     // OKF-W006
+	Severity Severity `json:"severity"` // error | warning | info
+	Path     string   `json:"path"`     // bundle-relative; "" is the bundle
+	Line     int      `json:"line"`     // 1-based; 0 for a file or the bundle
+	Message  string   `json:"message"`  // one sentence
+	Fix      string   `json:"fix,omitempty"`
+}
+
+func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error)
+func LintContent(id, dir string, content []byte, opts LintOptions) []Finding
+func ApplyFixes(fixable []Finding, files map[string][]byte) (changed map[string][]byte, applied []string, err error)
+func FixContent(id, dir string, content []byte, opts LintOptions) (fixed []byte, applied []string, err error)
+func Rules() []Rule
+func RuleByID(id string) (Rule, bool)
+```
+
+`LintOptions{Now, OKFVersion}`: `Now` is the clock of the staleness rule (the
+zero value is now); `OKFVersion` overrides the declared version. The report is
+ordered by path, line and rule, and equal from one run to the next.
+`ScanBundleWith(root, ScanBundleOptions{Lenient: true})` is the lenient scan;
+`ScanBundle` is unchanged for its callers.

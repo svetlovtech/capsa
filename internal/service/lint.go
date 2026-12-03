@@ -1,0 +1,151 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// LintSourceStored marks a report over stored concepts: the rules that need
+// the files capsa does not keep did not run (index.md, log.md, assets, the
+// plain .md files), and a link to such a file reads as broken.
+const LintSourceStored = "stored"
+
+// LintSourceDirectory marks a report over a bundle directory, where every
+// file of the bundle is there to be linted.
+const LintSourceDirectory = "directory"
+
+// LintReport is what the API and MCP return for a lint of a stored bundle.
+type LintReport struct {
+	Bundle     string `json:"bundle"`
+	OKFVersion string `json:"okf_version,omitempty"`
+	Source     string `json:"source"`
+	okf.LintReport
+}
+
+// FixedConcept is a concept the fixer changed, or — in a dry run — would
+// change. Version is the version after the write, 0 in a dry run.
+type FixedConcept struct {
+	Path    string   `json:"path"`
+	Applied []string `json:"applied"`
+	Version int      `json:"version"`
+}
+
+// LintBundle lints a stored bundle: every concept, with the neighbors it
+// has in the store. A bundle the token may not read answers ErrNoBundle,
+// exactly like an unknown one.
+func (s *Service) LintBundle(ctx context.Context, tok *store.Token, slug string, opts okf.LintOptions) (*LintReport, error) {
+	b, scan, err := s.storedBundle(ctx, tok, slug)
+	if err != nil {
+		return nil, err
+	}
+	rep, err := okf.LintBundle(scan, opts)
+	if err != nil {
+		return nil, fmt.Errorf("lint bundle %s: %w", slug, err)
+	}
+	return &LintReport{Bundle: b.Slug, OKFVersion: scan.Version, Source: LintSourceStored, LintReport: *rep}, nil
+}
+
+// LintBundleAs is LintBundle on the CLI's behalf: no calling token, so
+// every bundle is visible.
+func (s *Service) LintBundleAs(ctx context.Context, slug string, opts okf.LintOptions) (*LintReport, error) {
+	return s.LintBundle(ctx, &store.Token{Name: "cli"}, slug, opts)
+}
+
+// FixBundle applies the safe fixes to a stored bundle: a dry run returns
+// what would change and writes nothing; apply stores each fixed concept as
+// a new version through PutConcept, under the calling token, and audits
+// bundle.lint_fix. The report is the one after the run: what a dry run
+// shows is what apply would leave. The token needs the write scope to
+// apply; the bearer layer checks it.
+func (s *Service) FixBundle(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error) {
+	return s.fixBundle(ctx, tok, slug, apply)
+}
+
+// FixBundleAs is FixBundle on the CLI's behalf: no calling token, an actor
+// name for the versions and the audit trail.
+func (s *Service) FixBundleAs(ctx context.Context, actor, slug string, apply bool) (*LintReport, []FixedConcept, error) {
+	return s.fixBundle(ctx, &store.Token{Name: actor}, slug, apply)
+}
+
+func (s *Service) fixBundle(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error) {
+	b, scan, err := s.storedBundle(ctx, tok, slug)
+	if err != nil {
+		return nil, nil, err
+	}
+	fixed := []FixedConcept{}
+	for _, r := range scan.Concepts {
+		content, applied, err := okf.FixContent(r.ID, r.Dir, []byte(r.Content), okf.LintOptions{})
+		if err != nil {
+			return nil, nil, fmt.Errorf("fix %s: %w", r.ID, err)
+		}
+		if len(applied) == 0 {
+			continue
+		}
+		fc := FixedConcept{Path: r.ID, Applied: applied}
+		if apply {
+			v, _, err := s.PutConcept(ctx, tok, slug, r.ID, string(content))
+			if err != nil {
+				return nil, nil, fmt.Errorf("fix %s: %w", r.ID, err)
+			}
+			fc.Version = v.Version
+		}
+		fixed = append(fixed, fc)
+	}
+	if apply {
+		paths := make([]string, len(fixed))
+		for i, f := range fixed {
+			paths[i] = f.Path
+		}
+		detail, _ := json.Marshal(map[string]any{"fixed": len(fixed), "paths": paths})
+		if err := s.repo.Audit(ctx, tok.ID, tok.Name, "bundle.lint_fix", b.ID, "", detail); err != nil {
+			return nil, nil, fmt.Errorf("fix bundle %s: %w", slug, err)
+		}
+		s.logger.Info("capsa: bundle fixed", "bundle", slug, "concepts", len(fixed), "actor", tok.Name)
+	}
+	report, err := s.LintBundle(ctx, tok, slug, okf.LintOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	return report, fixed, nil
+}
+
+// LintContent is the inline check before a memory_put: the rules of one
+// file, without the bundle. conceptPath is what memory_put would take.
+func (s *Service) LintContent(conceptPath, content string, opts okf.LintOptions) []okf.Finding {
+	p := NormalizePath(conceptPath)
+	return okf.LintContent(p, path.Dir(p), []byte(content), opts)
+}
+
+// storedBundle resolves the slug, checks the token and reads the bundle the
+// way the linter needs it: every concept with its content, parsed.
+func (s *Service) storedBundle(ctx context.Context, tok *store.Token, slug string) (b *store.Bundle, scan *okf.Bundle, err error) {
+	if b, err = s.bundle(ctx, slug); err != nil {
+		return nil, nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, nil, err
+	}
+	rows, err := s.repo.ListConceptContents(ctx, b.ID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("lint bundle %s: %w", slug, err)
+	}
+	scan = &okf.Bundle{Version: b.OKFVersion}
+	for _, r := range rows {
+		c, err := okf.ParseConcept(r.Path, path.Dir(r.Path), []byte(r.Content))
+		switch {
+		case errors.Is(err, okf.ErrNotConcept):
+			continue // stored, but not a concept: it has no rules to break
+		case err != nil:
+			scan.FileErrors = append(scan.FileErrors, okf.FileError{Path: r.Path + ".md", Err: err, Content: []byte(r.Content)})
+		default:
+			scan.Concepts = append(scan.Concepts, c)
+		}
+	}
+	return b, scan, nil
+}
