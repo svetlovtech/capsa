@@ -100,7 +100,7 @@ them holds for a file:
 - The embedding provider never sees a file (files are not embedded); a
   reader's token does, as it does the concept.
 
-## 4. The write, and what "atomic" means today
+## 4. The write, and what "atomic" means
 
 `PutSkillWithFiles` (and `skill_put` with `files`) goes in this order:
 
@@ -108,26 +108,29 @@ them holds for a file:
    the database. A bad file answers here, and the concept does not change:
    `TestPutSkillWithFilesRefusesABadFile` writes a changed body with a bad
    file and asserts the version, the content and the files are as they were.
-2. **The scope, then the concept**, through `PutSkill`: its name and version
-   checks, its audit row.
-3. **The files, as one set**, in one transaction that takes the skill's row
-   lock first (in the mode the foreign key takes anyway, `FOR KEY SHARE`), so
-   a write cannot deadlock with the mass rewrite; the write's audit row
-   (`skill.replace_files`, with the count of files) is in that transaction
-   too. An unchanged set writes nothing: not re-sealed, not audited.
+2. **One transaction** (`store.InTx`): the bundle's row lock, then the
+   skill's; the checks the ordinary write makes under those locks (the name,
+   the expected version, the scope on the type a write replaces); the
+   concept, its chunks and the bundle's edges through the same
+   `writeConcept` every concept write uses; the files, written inside that
+   transaction (`skillFilesInTx`, in the mode the foreign key takes anyway,
+   `FOR KEY SHARE`, so a write cannot deadlock with the mass rewrite). The
+   audit rows follow: the files' `skill.replace_files`, with the count of
+   files, then the skill's `skill.put` as the write's last statement — two
+   rows, the files' the lower id, so a reader of the change feed takes a page
+   and never assumes an order within one write. An unchanged set writes
+   nothing: not re-sealed, not audited.
 
-Steps 2 and 3 are two commits. A database failure between them leaves the
-new `SKILL.md` with the previous files; the error says so and names the
-version the skill is at, and the same call again — with that version as
-`expected_version` — completes the write without a second version. Making
-the two one commit needs the concept's own write to be callable inside a
-transaction (`store.UpsertConcept` opens its own today); the step is
-prepared for it (`store.skillFilesInTx` takes the transaction).
+They were two commits — the concept, then the files — and a database failure
+between them left the new `SKILL.md` with the previous files, asking for the
+same call again. One transaction now: a refused file or a failed write leaves
+the skill exactly as it was.
 
 A directory import (`ImportSkills`) reads **every** folder and checks every
-name before the bundle is created: one bad file in the last folder refuses
-the import, and not even an empty bundle is left behind. The concepts are
-then written one by one, as `capsa import` writes a bundle's.
+name before anything is written: one bad file in the last folder refuses the
+import, and not even an empty bundle is left behind. The concepts are then
+written in one transaction, as `capsa import` writes a bundle's, under the
+bundle's lock.
 
 ## 5. The service API
 
@@ -138,7 +141,7 @@ the `read` scope (the transports check `read`; the service does not).
 
 | Method | What |
 | --- | --- |
-| `PutSkillWithFiles(ctx, tok, slug, name, description, body string, files []SkillFileInput, expectedVersion int) (*ConceptView, bool, error)` | `PutSkill` with the skill's files: `files` is the whole set after the write (an empty slice removes them all). The view is the concept's; the bool is `created`. |
+| `PutSkillWithFiles(ctx, tok, slug, name, description, body string, files []SkillFileInput, expectedVersion int, opts ...WriteOption) (*ConceptView, bool, error)` | `PutSkill` with the skill's files: `files` is the whole set after the write (an empty slice removes them all), and the concept and the files are **one transaction** (§4). `expectedVersion` is `PutSkill`'s: absent is no check, `MustNotExist()` creates only, another value must match. The view is the concept's; the bool is `created`. |
 | `ListSkillFiles(ctx, tok, slug, name string) ([]SkillFileInfo, error)` | The skill's files without their content, in path order; by name or by path. An empty list for a skill without files. |
 | `GetSkillFile(ctx, tok, slug, name, file string) (*SkillFile, error)` | One file with its content. A path that cannot be a file's is `ErrInvalidSkillFile`; a file the skill does not hold is `store.ErrNotFound`. |
 | `ImportSkills(ctx, actor, dir, slug string, prune bool) (*SkillImportStats, error)` | The CLI's: every subdirectory with a `SKILL.md` becomes a skill. No token — the actor is the command's. |
@@ -146,7 +149,11 @@ the `read` scope (the transports check `read`; the service does not).
 
 **Shapes.** `SkillFileInput` is `{path, content}`. `SkillFileInfo` is
 `{path, media_type, size, sha256, created_at}`; `SkillFile` is that with
-`content`. `SkillImportStats` is `{skills, created, updated, unchanged,
+`content`. `sha256` is a fingerprint of the file's plaintext, stored beside
+the sealed `content` — what `skill_get` answers in `files[]` and as `file`
+with `file`: it lets a client verify a download byte for byte, and it
+confirms a guess to anyone who holds the database, like `content_hash`
+(SECURITY.md, "The fingerprints"). `SkillImportStats` is `{skills, created, updated, unchanged,
 removed, files, pending_chunks}`. The media type is capsa's own table, from
 the extension (`text/markdown`, `text/x-sh`, `application/json`, …), and
 `text/plain` for an extension it does not know.
