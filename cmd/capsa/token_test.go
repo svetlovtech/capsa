@@ -200,15 +200,17 @@ func TestTokenCreateClientHTTP(t *testing.T) {
 }
 
 // Over stdio, the entry runs the capsa of this machine and hands it the env
-// file in use by absolute path, with the token: the content key never
-// reaches the client's configuration. An env file that sets CAPSA_TOKEN is
-// refused before a token is minted.
+// file in use by absolute path, with the token: no secret of the
+// configuration reaches the client's configuration. An env file that sets
+// CAPSA_TOKEN is refused before a token is minted. (A content key in that
+// file would be refused outright: it is no setting, and only `capsa decrypt`
+// reads it.)
 func TestTokenCreateClientStdio(t *testing.T) {
 	clearSettings(t)
 	dsn := scratch(t)
-	key := contentKey("MARKER content key")
+	key := "MARKER-embeddings-api-key"
 	envFile := filepath.Join(t.TempDir(), "capsa.env")
-	require.NoError(t, os.WriteFile(envFile, []byte("CAPSA_DATABASE_URL="+dsn+"\nCAPSA_CONTENT_KEY="+key+"\nCAPSA_LOG_LEVEL=debug\n"), 0o600))
+	require.NoError(t, os.WriteFile(envFile, []byte("CAPSA_DATABASE_URL="+dsn+"\nCAPSA_EMBEDDINGS_API_KEY="+key+"\nCAPSA_LOG_LEVEL=debug\n"), 0o600))
 	t.Setenv("ENV_FILE", envFile)
 	exe, err := os.Executable()
 	require.NoError(t, err)
@@ -257,7 +259,7 @@ func TestTokenCreateClientStdio(t *testing.T) {
 			assert.Equal(t, cl.place, cc["file"])
 			assert.Contains(t, cc["note"], "ENV_FILE", "the entry says what it depends on")
 			assert.Contains(t, asJSON(t, cc), token)
-			assert.NotContains(t, asJSON(t, cc), key, "the content key is printed into the export file only")
+			assert.NotContains(t, asJSON(t, cc), key, "a secret of the configuration is printed into an export file only")
 			assert.NotContains(t, stderr, key)
 			assert.NotContains(t, stderr, "listens on", "a process is not an address")
 			want[cl.name](t, cc, token)

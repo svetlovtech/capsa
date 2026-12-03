@@ -50,6 +50,14 @@ func (r *Report) add(c Check) {
 	}
 }
 
+// ContentCheck examines a database for the values a capsa 0.1.0 database
+// holds sealed, over the connection the doctor examines it with, and returns
+// the check to add — or nil when there are none. The store's count and words
+// come in through it (cmd/capsa wires them): Doctor takes it as a parameter
+// because this package is what the store's tests build on, and a direct
+// import would be a cycle there.
+type ContentCheck func(ctx context.Context, conn *pgx.Conn) (*Check, error)
+
 // sqlstateRe pulls the SQLSTATE out of a pgx connect error message.
 var sqlstateRe = regexp.MustCompile(`SQLSTATE ([0-9A-Z]{5})`)
 
@@ -61,13 +69,14 @@ const MinVectorVersion = "0.7.0"
 // enough, created in this database, and this role allowed to create tables.
 // With fix it creates the extension when the server has it and the role may.
 // model is the configured embedding model's name — "" when no provider is
-// configured. With sealed content stored and no provider, search by meaning
-// is off, and the report warns; with a model and chunks of no recorded
-// model (made before the identity was kept), they are ranked as if that
-// model made them, and the report says how many and what to run. The
-// report comes back whatever is found; the error is for failures of the
-// examination itself.
-func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger, model string) (Report, error) {
+// configured. content is the check for values a capsa 0.1.0 database holds
+// sealed (ContentCheck; nil skips it): found, the report is not ready, with
+// the way out, because the server refuses to start on them. With a model and
+// chunks of no recorded model (made before the identity was kept), they are
+// ranked as if that model made them, and the report says how many and what
+// to run. The report comes back whatever is found; the error is for failures
+// of the examination itself.
+func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger, model string, content ContentCheck) (Report, error) {
 	r := Report{Ready: true}
 	u, err := url.Parse(dsn)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Host == "" {
@@ -167,21 +176,21 @@ func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger, mode
 				Fix: "if the migrations ledger is dirty (a run interrupted halfway), inspect schema_migrations and force the version back once you have checked the database: see the capsa README"})
 		} else {
 			r.add(Check{Name: "schema", Status: StatusOK, Detail: "migrations applied"})
-			// Sealed content has no full-text index: without an embedding
-			// provider there is no search by meaning at all, and an empty
-			// answer reads as "no such knowledge". Found, not counted: one
-			// row is enough to say it.
-			if model == "" {
-				var sealed bool
-				if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_concepts WHERE content LIKE 'enc1:%' LIMIT 1)`).Scan(&sealed); err != nil {
-					return r, fmt.Errorf("look for sealed content: %w", err)
+			// Values a capsa 0.1.0 database holds sealed: the server refuses
+			// to start on them, so the report is not ready and says the way
+			// out. The count and the words are the store's, passed in
+			// (ContentCheck): this package is what the store's tests build
+			// on, and cannot import them back.
+			if content != nil {
+				check, err := content(ctx, conn)
+				if err != nil {
+					return r, fmt.Errorf("check the sealed content: %w", err)
 				}
-				if sealed {
-					r.add(Check{Name: "search", Status: StatusWarn,
-						Detail: "sealed content is stored and no embedding provider is configured: search by meaning is off",
-						Fix:    "set CAPSA_EMBEDDINGS_BASE_URL (and CAPSA_EMBEDDINGS_MODEL) and restart, then run `capsa index` to embed what is pending"})
+				if check != nil {
+					r.add(*check)
 				}
-			} else {
+			}
+			if model != "" {
 				// Vectors made before the model was recorded per chunk are
 				// ranked as if the configured model made them — in the
 				// common case it is the same model — and stay so until

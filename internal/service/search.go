@@ -540,30 +540,21 @@ func (s *Service) RecentQueries(ctx context.Context, limit int) ([]store.QueryLo
 	return queries, wrap("recent queries", err)
 }
 
-// CheckContent is the startup self-check, for the commands that rewrite:
-// a key that does not open the stored content, or sealed content with no
-// key, must stop them before anything is written.
+// CheckContent is the startup self-check, through the service: a sealed
+// value — what a 0.1.0 database holds — is refused with the way out, and
+// nothing else is. (DecryptAll and ProveContentKey, the command's own, are
+// in legacy.go.)
 func (s *Service) CheckContent(ctx context.Context) (store.ContentCounts, error) {
 	c, err := s.repo.CheckContent(ctx)
 	return c, wrap("content check", err)
 }
 
-// ContentCounts reports how many stored content values are sealed and how
-// many are plaintext: what a rewrite would touch.
+// ContentCounts reports how many stored content values are sealed — by 0.1.0
+// — and how many are plaintext: what `capsa decrypt` would open, and what
+// the console's status shows.
 func (s *Service) ContentCounts(ctx context.Context) (store.ContentCounts, error) {
 	c, err := s.repo.CountContent(ctx)
 	return c, wrap("count content", err)
-}
-
-// RewriteContent seals (seal) or opens every stored content value in place;
-// returns how many values changed.
-func (s *Service) RewriteContent(ctx context.Context, seal bool) (int, error) {
-	if seal {
-		n, err := s.repo.EncryptAll(ctx)
-		return n, wrap("encrypt", err)
-	}
-	n, err := s.repo.DecryptAll(ctx)
-	return n, wrap("decrypt", err)
 }
 
 // RecentAudit returns the newest audit rows.

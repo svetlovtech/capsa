@@ -53,7 +53,7 @@ func (r *Repo) RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 
 // Change is one thing that happened to the knowledge: a row of the audit
 // log among the actions the feed shows. The feed never opens content, so it
-// reads the same on a sealed instance with or without a key.
+// reads the same while a row is still sealed by 0.1.0 and without the key.
 type Change struct {
 	// Cursor is the audit row's id: monotonic, and the cursor a client
 	// resumes after.
@@ -137,16 +137,13 @@ func (r *Repo) Changes(ctx context.Context, since int64, limit int, bundleIDs []
 }
 
 // QueryLog records one search — the query log is what tells whether the
-// agents use the memory. topScore may be nil (no results).
+// agents use the memory. topScore may be nil (no results). The query is
+// stored as written, like every content value; the database's protection is
+// the operator's.
 func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32) error {
-	// The question an agent asked is content too: sealed with the rest.
-	sealed, err := r.seal(query, queryAAD())
-	if err != nil {
-		return err
-	}
-	_, err = r.conn().Exec(ctx, `INSERT INTO memory_query_log (token_id, tool, query, bundle_id, mode, latency_ms, results, top_score)
+	_, err := r.conn().Exec(ctx, `INSERT INTO memory_query_log (token_id, tool, query, bundle_id, mode, latency_ms, results, top_score)
 		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8)`,
-		nullIfEmpty(tokenID), tool, sealed, nullIfEmpty(bundleID), mode, latency.Milliseconds(), results, topScore)
+		nullIfEmpty(tokenID), tool, query, nullIfEmpty(bundleID), mode, latency.Milliseconds(), results, topScore)
 	if err != nil {
 		return fmt.Errorf("query log: %w", mapErr(err))
 	}

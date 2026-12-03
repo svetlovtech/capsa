@@ -18,8 +18,9 @@ import (
 // mark takes the episode out of the queue. Nothing here is a content
 // column: the vector is a function of the text stored in the clear like
 // every chunk vector, the outcome is an enum word, and the link table
-// holds ids — so nothing in this file is sealed. The episode's text is
-// opened where it is read, through episodeAAD, as everywhere.
+// holds ids. The episode's text is read where it is read, through
+// episodeAAD, as everywhere: a value 0.1.0 sealed is opened, a plaintext
+// one is read as it is.
 //
 // The service opens nothing itself: these statements return opened episodes.
 

@@ -19,7 +19,9 @@ import (
 )
 
 // settings are every environment variable the CLI reads. A test that does
-// not set one wants it unset: the developer's shell must not leak in.
+// not set one wants it unset: the developer's shell must not leak in. The
+// content key is still among them — `capsa decrypt` reads it, and every
+// other command refuses while it is set — though it is no longer a setting.
 var settings = []string{
 	"ENV_FILE", "READINESS_ADDR",
 	"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
@@ -103,7 +105,7 @@ func loadedCLI(t *testing.T) *cli {
 	clearSettings(t)
 	scratch(t)
 	c := &cli{}
-	require.NoError(t, c.load())
+	require.NoError(t, c.load("stats"))
 	return c
 }
 
