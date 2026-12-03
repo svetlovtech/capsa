@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
@@ -53,13 +54,16 @@ type Options struct {
 // another.
 const (
 	// DefaultInstructions is what a client reads about capsa when
-	// CAPSA_INSTRUCTIONS_FILE names no file.
-	DefaultInstructions = "capsa is an encrypted memory and knowledge base for AI agents: OKF markdown concepts, in bundles, found by meaning.\n" +
-		"Pick a tool: memory_search finds concepts by meaning (read the returned chunks, then memory_get for a whole file); " +
-		"memory_list shows what a bundle holds; memory_put stores knowledge that must be found later; " +
-		"memory_remember only appends a raw note — that log is append-only and memory_search does not search it.\n" +
-		"No model is called: a search is a vector scan, and low_confidence is advisory — read the chunks before trusting them. " +
-		"Paths are concept ids (a bundle-relative path without .md). Every answer is one JSON object; an isError answer carries the reason as text."
+	// CAPSA_INSTRUCTIONS_FILE names no file: what an agent needs before its
+	// first call, and nothing it can read off a tool's description.
+	DefaultInstructions = "capsa is a memory and knowledge base for AI agents: OKF markdown concepts in bundles, found by meaning. " +
+		"Search first (memory_search), then memory_get for a whole file; memory_list shows what a bundle holds; " +
+		"memory_put stores what must be found later — memory_remember only appends a raw note that search does not find. " +
+		"A cut answer says so: truncated with next_offset or next_cursor, a text ending in …(+N bytes). " +
+		"No model is called; low_confidence is advisory. Paths are concept ids (bundle-relative, without .md); every answer is one JSON object."
+	// feedInstruction is added while memory_changes is among the tools: the
+	// way to learn what changed without re-reading.
+	feedInstruction       = " To learn what changed, memory_changes since a cursor."
 	DefaultMaxResultBytes = 32 << 10
 	// cacheTTL is the ttlMs of server/discover and tools/list.
 	cacheTTL = 60 * 1000
@@ -168,7 +172,7 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 		return sdk
 	}
 	sdk := gomcp.NewServer(&gomcp.Implementation{Name: "capsa", Title: "capsa memory", Version: s.opts.Version}, &gomcp.ServerOptions{
-		Instructions: s.opts.Instructions,
+		Instructions: s.instructions(),
 		// No logging capability: the revision deprecates it, and capsa logs
 		// to its own logger.
 		Capabilities: &gomcp.ServerCapabilities{},
@@ -244,6 +248,18 @@ func (g groups) has(name string) bool {
 	return name == GroupMemory || slices.Contains(g, name)
 }
 
+// feedWired says memory_changes is registered: phase 3 sets it with the
+// service's Changes, and the instructions then point at the feed.
+var feedWired bool
+
+// instructions is what the server tells its clients.
+func (s *Server) instructions() string {
+	if feedWired && s.opts.Instructions == DefaultInstructions {
+		return DefaultInstructions + feedInstruction
+	}
+	return s.opts.Instructions
+}
+
 // scopes is the set of a token's tool-bearing scopes, the key of the servers.
 type scopes uint8
 
@@ -304,10 +320,43 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes) (order []string, s
 // is not gated: it is every valid token's, whatever the groups.
 func (s *Server) group(name string) bool { return s.groups.has(name) }
 
-// addTool registers one tool under its handler and records its place.
+// addTool registers one tool under its handler and records its place. Its
+// output schema is the one the SDK derives from the handler's output type,
+// less what a reader does not need: the `required` list and the closed
+// `additionalProperties: false` are validation constraints, and a consumer
+// of an answer reads its fields by name. Nothing else moves — the properties
+// and their types are the code's, so the schema cannot drift from the answer.
 func addTool[In, Out any](order *[]string, sdk *gomcp.Server, t *gomcp.Tool, h gomcp.ToolHandlerFor[In, Out]) {
+	if t.OutputSchema == nil {
+		if schema, err := jsonschema.For[Out](nil); err == nil {
+			slimOutput(schema)
+			t.OutputSchema = schema
+		}
+	}
 	gomcp.AddTool(sdk, t, h)
 	*order = append(*order, t.Name)
+}
+
+// slimOutput drops the validation-only keys of a derived output schema,
+// recursively.
+func slimOutput(s *jsonschema.Schema) {
+	s.Required, s.AdditionalProperties = nil, nil
+	for _, child := range s.Properties {
+		slimOutput(child)
+	}
+	for _, group := range [][]*jsonschema.Schema{s.PrefixItems, s.ItemsArray, s.AnyOf, s.OneOf, s.AllOf} {
+		for _, child := range group {
+			slimOutput(child)
+		}
+	}
+	for _, defs := range []map[string]*jsonschema.Schema{s.Defs, s.Definitions} {
+		for _, child := range defs {
+			slimOutput(child)
+		}
+	}
+	if s.Items != nil {
+		slimOutput(s.Items)
+	}
 }
 
 // refuseUnlisted is the receiving middleware that answers a call to a tool
