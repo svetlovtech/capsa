@@ -275,16 +275,16 @@ func ValidateSkillFilePath(p string) error {
 }
 
 // ValidateSkillFiles reports whether a set of files can be the files of one
-// skill: every file (ValidateSkillFile), at most MaxSkillFiles of them, no
-// path that is the skill's own file, and no two that differ only by case —
-// they would be one file on a case-insensitive disk, and the export writes
-// real folders.
+// skill: every file (ValidateSkillFile), at most MaxSkillFiles of them — the
+// one too many is named — no path that is the skill's own file, and no two
+// that differ only by case: they would be one file on a case-insensitive
+// disk, and the export writes real folders.
 func ValidateSkillFiles(files []SkillFile) error {
-	if len(files) > MaxSkillFiles {
-		return fmt.Errorf("okf: a skill holds at most %d files, got %d", MaxSkillFiles, len(files))
-	}
 	seen := make(map[string]string, len(files))
-	for _, f := range files {
+	for i, f := range files {
+		if i >= MaxSkillFiles {
+			return fmt.Errorf("okf: %s: a skill holds at most %d files", f.Path, MaxSkillFiles)
+		}
 		if err := ValidateSkillFile(f.Path, f.Content); err != nil {
 			return err
 		}
