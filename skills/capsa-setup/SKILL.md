@@ -184,6 +184,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
 | `CAPSA_TASK_LEASE_SECONDS` | no | 900 — how long a claim holds a task; an agent that goes silent loses it once the lease runs out |
+| `CAPSA_TOOLS` | no | `memory,tasks,skills,lint` — the tool groups the MCP server exposes (an allow-list); `memory` is always on, and a token sees the enabled groups its scopes allow. The next release |
 | `CAPSA_CONTENT_KEY` | no | the content key, 32 bytes in base64 — see below |
 | `CAPSA_CONTENT_KEY_FILE` | no | a `chmod 600` file with the key; preferred over the variable and wins when both are set |
 
@@ -383,8 +384,8 @@ release on. The tools the user will see:
 | `task_claim` | take the lease of a task by `path`, or of the next ready one with `next: true` and `prefix?` | write |
 | `task_update` | `action: complete`, `fail` or `release`, with `reason?` | write |
 | `skill_list` | the current skills of a bundle, by name | read |
-| `skill_get` | one skill by `name`; `content` is the instruction text | read |
-| `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `expected_version?` | skills |
+| `skill_get` | one skill by `name` — `content` is its `SKILL.md` — or one of its files with `file` | read |
+| `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `files?` (UTF-8 text, 64 KiB a file, 64 files a skill), `expected_version?` | skills |
 | `skill_deprecate` | retire a skill, optionally `superseded_by` | skills |
 
 ## 7. Bring the knowledge in
@@ -397,7 +398,12 @@ without frontmatter can be imported too with `--wrap`, which synthesizes the
 frontmatter. Two types mean more: `type: Task` (a lifecycle in `status`:
 open, in_progress, done, failed, cancelled; dependencies in
 `x-capsa-depends-on`) and `type: Skill` (`name`, `description`; the body is
-the instruction text).
+the instruction text). A skill is a folder: `<name>/SKILL.md` and the files
+it needs travel together (UTF-8 text, at most 64 KiB a file and 64 files a
+skill) and are sealed like every content column — so
+`capsa import --dir <skills-root> --slug SLUG --skills` brings a directory
+of Agent Skills in, and `capsa export --slug SLUG --dir DIR --skills` writes
+the folders back (`docs/skills.md`). Both arrive with the next release.
 
 ```bash
 capsa lint --dir ~/notes/kb                       # 46 rules against OKF v0.3; an error means not conformant
