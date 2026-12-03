@@ -250,7 +250,7 @@ func TestAdminSearchPreview(t *testing.T) {
 	logged, _ := r.obj()["queries"].([]any)
 	assert.Len(t, logged, 3)
 	for _, q := range logged {
-		assert.Equal(t, "memory_search", q.(map[string]any)["Tool"])
+		assert.Equal(t, "memory_search", q.(map[string]any)["tool"])
 	}
 
 	// A restricted admin token searches its bundles only.
@@ -329,9 +329,9 @@ func TestAdminPutConcept(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	var puts int
 	for _, e := range r.obj()["audit"].([]any) {
-		if m := e.(map[string]any); m["Action"] == "concept.put" {
+		if m := e.(map[string]any); m["action"] == "concept.put" {
 			puts++
-			assert.Equal(t, "admin:admin", m["Actor"])
+			assert.Equal(t, "admin:admin", m["actor"])
 		}
 	}
 	assert.Equal(t, 4, puts, "create, no-op, new version and the new path are each one concept.put")
@@ -484,9 +484,9 @@ func TestAdminTasks(t *testing.T) {
 	r = call(t, h, "GET", "/api/admin/audit?limit=100", admin, "")
 	var creates int
 	for _, e := range r.obj()["audit"].([]any) {
-		if m := e.(map[string]any); m["Action"] == "task.create" {
+		if m := e.(map[string]any); m["action"] == "task.create" {
 			creates++
-			assert.True(t, strings.HasPrefix(m["Actor"].(string), "admin:"), "under the admin actor: %v", m["Actor"])
+			assert.True(t, strings.HasPrefix(m["actor"].(string), "admin:"), "under the admin actor: %v", m["actor"])
 		}
 	}
 	assert.Equal(t, 3, creates)
@@ -577,8 +577,8 @@ func TestAdminLint(t *testing.T) {
 	fixes = r.obj()["fixes"].([]any)
 	require.Len(t, fixes, 1)
 	assert.Equal(t, float64(2), fixes[0].(map[string]any)["version"])
-	assert.Equal(t, "bundle.lint_fix", call(t, h, "GET", "/api/admin/audit?limit=100", admin, "").obj()["audit"].([]any)[0].(map[string]any)["Action"])
-	assert.Equal(t, "admin:admin", call(t, h, "GET", "/api/admin/audit?limit=100", admin, "").obj()["audit"].([]any)[0].(map[string]any)["Actor"])
+	assert.Equal(t, "bundle.lint_fix", call(t, h, "GET", "/api/admin/audit?limit=100", admin, "").obj()["audit"].([]any)[0].(map[string]any)["action"])
+	assert.Equal(t, "admin:admin", call(t, h, "GET", "/api/admin/audit?limit=100", admin, "").obj()["audit"].([]any)[0].(map[string]any)["actor"])
 	r = call(t, h, "GET", "/api/admin/bundles/ops/lint", admin, "")
 	assert.Equal(t, float64(0), r.obj()["warnings"], "the report is the one after the run")
 
