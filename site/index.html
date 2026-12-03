@@ -203,7 +203,7 @@ deployed instance registers with the lighthouse once a minute, …",
               <p class="cluster-example">A cluster as the inbox returns it, from the end-to-end check recorded in <code>docs/mcp.md</code> §6b: three notes about a rollback in one cluster, <code>suggest: update</code>, their candidate <code>concepts/deploys</code> at 0.85. <span class="muted">The suggestion is a heuristic, labelled as one; the candidates are the bundle's current knowledge, never a task.</span></p>
               <ol class="queue">
                 <li class="q-row q-new"><span class="q-ids">1 · 2 · 3</span>
-                  <p class="q-eps">Harbor: the runet-ip container listens on port 8115 in production, not 8110. · Порт 8115 у runet-ip занят и в стейджинге тоже… · runet-ip's health check hits /healthz every 10 s…</p>
+                  <p class="q-eps">Harbor: the runet-ip container listens on port 8115 in production, not 8110… · runet-ip's health check hits /healthz every 10 s…</p>
                   <span class="q-call"><code>memory_put</code> expected_version: 0 · derived_from: [1, 2, 3]</span>
                   <span class="q-write"><b>concepts/runet-ip</b> <span class="chip chip-ok">draft</span> v1</span>
                   <span class="q-out o-applied">applied</span></li>
@@ -218,7 +218,7 @@ deployed instance registers with the lighthouse once a minute, …",
                   <span class="q-write"><b>concepts/quay</b> <span class="chip chip-ok">draft</span> v1</span>
                   <span class="q-out o-applied">applied</span></li>
                 <li class="q-row q-edit"><span class="q-ids">8 · 9</span>
-                  <p class="q-eps">The telemetry pipeline now batches spans for 30 seconds before flushing… · Телеметрия: батчинг 30 секунд перед отправкой…</p>
+                  <p class="q-eps">The telemetry pipeline now batches spans for 30 seconds before flushing; it used to flush every 5 seconds…</p>
                   <span class="q-call"><code>memory_edit</code> one section · expected_version: the stored one · derived_from</span>
                   <span class="q-write"><b>concepts/telemetry-pipeline</b> v1 → v3</span>
                   <span class="q-out o-applied">applied</span></li>
@@ -233,7 +233,7 @@ deployed instance registers with the lighthouse once a minute, …",
                   <span class="q-write"><b>concepts/lighthouse-heartbeat</b> <span class="chip chip-ok">draft</span> v1 · a task, open</span>
                   <span class="q-out o-review">review</span></li>
                 <li class="q-row q-noop"><span class="q-ids">14 – 18</span>
-                  <p class="q-eps">Session started at 09:12… · Пользователь поблагодарил… · a reminder for a demo · Quay keeps build artifacts for 30 days… (the draft says it already)</p>
+                  <p class="q-eps">Session started at 09:12… · a reminder for a demo · Quay keeps build artifacts for 30 days… (the draft says it already)</p>
                   <span class="q-call">nothing written: session events, and what a concept says already</span>
                   <span class="q-write">—</span>
                   <span class="q-out o-noop">noop</span></li>
