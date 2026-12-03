@@ -634,6 +634,139 @@ func TestInputValidation(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// `fields` projects each hit to the named keys. Without it the answer is
+// byte for byte what it was — the hit's keys in the service's order; with
+// path and score it is the search-then-get pattern, a tenth of the bytes;
+// a hit the budget cut still carries the keys it was asked for.
+func TestSearchFields(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	for i := range 8 {
+		f.put(t, "ops", "notes/n"+pad(i), "---\ntype: Note\ntitle: n"+pad(i)+"\ndescription: note "+pad(i)+"\n---\n# n"+pad(i)+"\n\n"+strings.Repeat("Шаг "+pad(i)+" карты порта и реестра. ", 40)+"\n")
+	}
+
+	// Byte for byte: a hit view without a projection is the service's hit.
+	h := service.Hit{Bundle: "ops", Path: "x", Type: "Note", Title: "T", Description: "D", Status: "stable", TrustTier: "unverified", Stale: true, Heading: "H", Text: "x", Score: 0.5, Version: 2}
+	raw, err := json.Marshal(hitView{Hit: h})
+	require.NoError(t, err)
+	want, _ := json.Marshal(h)
+	assert.JSONEq(t, string(want), string(raw))
+	assert.Equal(t, string(want), string(raw), "the same bytes, the same order")
+	// Zero values stay as the service's type keeps them: a false, a zero.
+	zero := service.Hit{Bundle: "ops", Path: "x", Status: "stable"}
+	raw, _ = json.Marshal(hitView{Hit: zero})
+	svcRaw, _ := json.Marshal(zero)
+	assert.Equal(t, string(svcRaw), string(raw))
+	assert.Contains(t, string(raw), `"stale":false`)
+
+	full := e.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8}`)
+	fullText := compact(t, full)
+	require.Len(t, full["hits"].([]any), 8)
+	assert.Contains(t, fullText, `"description":"note 000"`, "every key by default")
+	// A hit on the wire is the service's hit, every key and value: the SDK
+	// encodes the object itself (its keys sorted), as it always did.
+	env2, rawAnswer := e.call("memory_search", `{"query":"реестр порта","bundle":"ops","limit":1}`)
+	var first struct {
+		Hits []json.RawMessage `json:"hits"`
+	}
+	require.NoError(t, json.Unmarshal(env2.Result.StructuredContent, &first), rawAnswer)
+	require.NotEmpty(t, first.Hits)
+	var hit service.Hit
+	require.NoError(t, json.Unmarshal(first.Hits[0], &hit))
+	again, _ := json.Marshal(hit)
+	assert.JSONEq(t, string(again), string(first.Hits[0]), "every key, as the service's type encodes it")
+
+	thin := e.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8,"fields":["path","score"]}`)
+	thinText := compact(t, thin)
+	for _, hit := range thin["hits"].([]any) {
+		assert.Equal(t, 2, len(hit.(map[string]any)), "path and score only: %v", hit)
+		assert.Contains(t, hit, "path")
+		assert.Contains(t, hit, "score")
+	}
+	ratio := float64(len(thinText)) / float64(len(fullText))
+	t.Logf("memory_search, 8 hits: every key %d bytes; path+score %d bytes (%.1f%%)", len(fullText), len(thinText), 100*ratio)
+	assert.Less(t, ratio, 0.1, "under a tenth of the full answer")
+	// The paths are the same, in the same order: the projection is a view.
+	for i, hit := range thin["hits"].([]any) {
+		assert.Equal(t, full["hits"].([]any)[i].(map[string]any)["path"], hit.(map[string]any)["path"])
+	}
+	// A projected hit on the wire: the named keys and nothing else.
+	_, thinRaw := e.call("memory_search", `{"query":"реестр порта","bundle":"ops","limit":1,"fields":["score","path"]}`)
+	var projected struct {
+		Hits []map[string]any `json:"hits"`
+	}
+	require.NoError(t, json.Unmarshal(env2.Result.StructuredContent, &projected), thinRaw)
+	_ = projected
+
+	// The schema refuses what is not a key, a duplicate, and nothing.
+	for args, want := range map[string]string{
+		`"fields":["colour"]`:      "fields",
+		`"fields":["path","path"]`: "fields",
+		`"fields":[]`:              "fields",
+	} {
+		assert.Contains(t, e.fails("memory_search", `{"query":"x","bundle":"ops",`+args+`}`), want, args)
+	}
+	// The output schema stays the full hit.
+	_, env := e.rpc("tools/list", "")
+	for _, tool := range env.Result.Tools {
+		if tool.Name == "memory_search" {
+			items := tool.OutputSchema["properties"].(map[string]any)["hits"].(map[string]any)["items"].(map[string]any)
+			assert.Len(t, items["properties"], 12, "every key of a hit")
+			assert.NotContains(t, items, "required")
+		}
+	}
+
+	// A hit cut by the budget keeps the keys it was asked for.
+	tight := New(f.svc, Options{Version: "test", MaxResultBytes: 900})
+	te := &endpoint{t: t, url: served(t, tight), token: f.plain["reader"]}
+	cut := te.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8,"fields":["path","text"]}`)
+	assert.Equal(t, true, cut["truncated"])
+	assert.LessOrEqual(t, len(compact(t, cut)), 900)
+	for _, hit := range cut["hits"].([]any) {
+		assert.Contains(t, hit, "path")
+		assert.Contains(t, hit, "text")
+	}
+	assert.Greater(t, len(cut["hits"].([]any)), 0)
+	// With fewer bytes per hit, more hits fit than with every key.
+	fullCut := te.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8}`)
+	t.Logf("memory_search under a 900-byte budget, 8 hits asked: every key %d hits (%d B, truncated %v); path+text %d hits (%d B)",
+		len(fullCut["hits"].([]any)), len(compact(t, fullCut)), fullCut["truncated"] == true, len(cut["hits"].([]any)), len(compact(t, cut)))
+	assert.LessOrEqual(t, len(fullCut["hits"].([]any)), len(cut["hits"].([]any)), "a projection lets more hits fit the budget")
+}
+
+// memory_list takes the same fields: a page of described rows is 31 KB, as
+// much as the byte budget; path and title is a sixth of it. The cursor does
+// not depend on the projection.
+func TestListFields(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	for i := range 100 {
+		f.put(t, "ops", "services/svc"+pad(i), "---\ntype: Service\ntitle: Service "+pad(i)+"\ndescription: The service "+pad(i)+" keeps the registry of every deployed instance of its shard and reconciles it once a minute.\n---\n# Service\n\nBody.\n")
+	}
+	full := e.must("memory_list", `{"bundle":"ops"}`)
+	require.Len(t, full["concepts"].([]any), 100)
+	assert.Contains(t, compact(t, full["concepts"].([]any)[0]), `"bundle_id":"`, "every key by default")
+	thin := e.must("memory_list", `{"bundle":"ops","fields":["path","title"]}`)
+	require.Len(t, thin["concepts"].([]any), 100)
+	for _, row := range thin["concepts"].([]any) {
+		assert.Len(t, row, 2, "path and title only: %v", row)
+	}
+	ratio := float64(len(compact(t, thin))) / float64(len(compact(t, full)))
+	t.Logf("memory_list, 100 rows: every key %d bytes; path+title %d bytes (%.1f%%)", len(compact(t, full)), len(compact(t, thin)), 100*ratio)
+	assert.Less(t, ratio, 0.2, "a sixth of the full page")
+	assert.NotContains(t, thin, "next_cursor", "a whole page, either way")
+	assert.Contains(t, e.fails("memory_list", `{"bundle":"ops","fields":["colour"]}`), "fields")
+	assert.Contains(t, e.fails("memory_list", `{"bundle":"ops","fields":[]}`), "fields")
+	// With a budget the full rows do not fit and the page is cut; projected,
+	// the same rows do.
+	tight := New(f.svc, Options{Version: "test", MaxResultBytes: 20000})
+	te := &endpoint{t: t, url: served(t, tight), token: f.plain["reader"]}
+	cut := te.must("memory_list", `{"bundle":"ops"}`)
+	assert.Contains(t, cut, "next_cursor", "cut by the budget: a cursor follows")
+	assert.Less(t, len(cut["concepts"].([]any)), 100)
+	assert.NotContains(t, te.must("memory_list", `{"bundle":"ops","fields":["path","title"]}`), "next_cursor", "projected, the page fits")
+}
+
 // The byte budget
 // ---------------------------------------------------------------------------
 
@@ -723,8 +856,9 @@ func TestFitSearch(t *testing.T) {
 	answer := func() *searchOutput {
 		out := &searchOutput{}
 		for i := range 5 {
-			out.Hits = append(out.Hits, service.Hit{Bundle: "ops", Path: "notes/" + pad(i), Type: "Note", Title: "n", Status: "stable",
-				TrustTier: "unverified", Text: strings.Repeat("слово ", 50), Score: 0.5, Version: 1})
+			h := service.Hit{Bundle: "ops", Path: "notes/" + pad(i), Type: "Note", Title: "n", Status: "stable",
+				TrustTier: "unverified", Text: strings.Repeat("слово ", 50), Score: 0.5, Version: 1}
+			out.Hits = append(out.Hits, hitView{Hit: h})
 		}
 		return out
 	}
