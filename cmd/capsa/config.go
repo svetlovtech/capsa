@@ -155,7 +155,7 @@ func newConfigShowCmd(c *cli) *cobra.Command {
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
 			p := printer{w: w}
 			for _, k := range configSettings {
-				value := shownValue(k, &c.cfg)
+				value := oneLine(shownValue(k, &c.cfg))
 				if value == "" {
 					value = "(empty)"
 				}
@@ -169,6 +169,12 @@ func newConfigShowCmd(c *cli) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&asJSON, "json", "j", false, "one JSON document instead of the table")
 	return cmd
+}
+
+// oneLine is a value with its line breaks written as \n: the default query
+// instruction holds one, and a table row is a line.
+func oneLine(v string) string {
+	return strings.NewReplacer("\n", `\n`, "\r", `\r`, "\t", `\t`).Replace(v)
 }
 
 // shownValue is a setting as `config show` prints it: a secret as set or
