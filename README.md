@@ -104,7 +104,23 @@ OpenCode V2 keeps its servers under `mcp.servers`:
 
 `oauth: false` because capsa takes a static bearer token, not an OAuth flow; `{env:CAPSA_TOKEN}` because OpenCode does not expand `$CAPSA_TOKEN`. Then, in the agent's words: *search the memory before you guess.* The tools answer JSON.
 
-A client on the same host can also run the server as a process: `capsa mcp` speaks the same tools over stdio as the one token given in `CAPSA_TOKEN` (with `CAPSA_DATABASE_URL`, as for every command). That is the entry the MCP Registry publishes ([`server.json`](server.json)), and it arrives with the next release.
+A client on the same host can also run the server as a process: `capsa mcp` speaks the same tools over stdio, every call made as the one token in `CAPSA_TOKEN`. OpenCode's local form:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "capsa": {
+        "type": "local",
+        "command": ["/usr/local/bin/capsa", "mcp"],
+        "environment": { "CAPSA_DATABASE_URL": "postgres://…", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}" }
+      }
+    }
+  }
+}
+```
+
+The token is in the process's environment, so every process that client spawns can read it: give a stdio server the least token that suffices. That is the entry the MCP Registry publishes ([`server.json`](server.json)). `capsa mcp` is on `main` and in the next release.
 
 ## How a search answers
 
@@ -231,44 +247,44 @@ stateDiagram-v2
   end note
 ```
 
-The lease lasts `CAPSA_TASK_LEASE_SECONDS` (900 by default). The server's worker returns an `in_progress` task whose lease ran out to `open` at start and at every `CAPSA_INDEX_INTERVAL_SECONDS`; a `failed` or `cancelled` dependency blocks the tasks that wait for it until an agent replans.
+The lease lasts `CAPSA_TASK_LEASE_SECONDS` (900 by default) and is renewed by calling `task_claim` again with the task's path; the server's worker returns an `in_progress` task whose lease ran out to `open` at start and at every `CAPSA_INDEX_INTERVAL_SECONDS`; a `failed` or `cancelled` dependency blocks the tasks that wait for it until an agent replans.
 
 ## MCP tools
 
-Eighteen tools over Streamable HTTP at `/mcp` and over stdio, protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/) (a stateless core: no sessions; structured content with an output schema; a tool's error is an `isError` answer naming the cause). What a token sees in `tools/list` is two filters, an allow-list and a grant: the tool groups the configuration enables — `CAPSA_TOOLS`, among `memory` (nine tools, always on), `tasks` (four), `skills` (four) and `lint` (one); all four by default — and what the token's scopes allow. 0.1.0 shipped the seven `memory_*` tools; the other eleven and the new revision arrive with the next release. Every answer is one JSON object. Paths are OKF concept ids: the bundle-relative file path without `.md` (for example `services/chat`). To add a tool, add a row.
+Seventeen tools today, over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/): a stateless core with no sessions, every answer one JSON object in `structuredContent` and as the text, with an output schema; a tool's error is an `isError` answer naming the tool and the cause. What a token sees in `tools/list` is two filters, an allow-list and a grant: the tool groups the configuration enables — `CAPSA_TOOLS`, among `memory`, `tasks`, `skills` and `lint`; all four by default, and `memory` always on — and what the token's scopes allow. With every group on, a read token sees 8 tools, `read` + `write` 14, every scope 16; with `CAPSA_TOOLS=memory`, 4 and 7 (measured on 2026-12-03). The list is in a fixed order and cached for a minute, private to the token. 0.1.0 shipped the seven `memory_*` tools on the old transport; everything in this section is on `main` and in the next release. [docs/mcp.md](docs/mcp.md) is the contract.
+
+No answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (32 KiB by default) as JSON: a file comes back as a window with `truncated` and `next_offset`, a search keeps every hit but shortens the chunk texts with a marker that says how many bytes were left out (and drops the lowest-ranked ones, counted in `hits_dropped`, only when even their metadata does not fit), a page is cut with a cursor. Paths are OKF concept ids: the bundle-relative file path without `.md` (for example `services/chat`). To add a tool, add a row.
 
 | Tool | Scope | Parameters | Returns |
 | --- | --- | --- | --- |
-| `memory_search` | `read` | `query` (required), `bundle`, `type`, `tags[]`, `limit` (1–50, default 8; a value below 8 is raised to 8 today), `include_deprecated` | `{mode, hits[], low_confidence, fallback_reason?, reranker?}`; a hit: `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score`, `version` |
-| `memory_get` | `read` | `bundle`, `path` (both required) | The concept: `content` (the whole file), `type`, `title`, `description`, `tags`, `status`, `trust_tier`, `stale`, `superseded_by`, `version`, and `neighbors` (path, link kind, direction) |
-| `memory_list` | `read` | `bundle` (required), `prefix`, `include_deprecated` | `{concepts: […]}`: path, type, title, description, status, version, updated at |
-| `memory_put` | `write` | `bundle`, `path`, `content` (all required; the whole file), `expected_version?` | `{bundle, path, version, created, status, trust_tier}`. A new path creates; changed content stores a new version; unchanged content is a no-op. With `expected_version` (the version the caller read; 0 for a concept that must not exist yet) a concept at another version is refused and left alone. **The tool for knowledge the agent must find later.** |
-| `memory_edit` | `write` | `bundle`, `path`, `expected_version` (required), `heading` (the section to replace), the section's new text — or no heading, to append at the end | The concept with its new version. A section-level edit of the body: every other byte of the file stays as it was. A concept at another version is refused and left alone. |
+| `memory_search` | `read` | `query` (required), `bundle`, `type`, `tags[]`, `limit` (1–50, default 8; a value below 8 is raised to 8 today), `include_deprecated` | `{mode, hits[], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`; a hit: `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score`, `version`. Does not search the episode log. |
+| `memory_get` | `read` | `bundle`, `path` (required), `offset`, `limit` (bytes of content) | The concept: `content`, `type`, `title`, `description`, `tags`, `status`, `trust_tier`, `stale`, `stale_after`, `superseded_by`, `version`, `neighbors`; `truncated`, `next_offset`, `content_bytes`, `neighbors_total` when the byte budget cut it — call again with `next_offset`. |
+| `memory_list` | `read` | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500, default 100), `cursor` | `{concepts: […]}` (path, type, title, description, status, version, updated at) and `next_cursor`; a cursor sent with another bundle, prefix or switch is refused. Tasks are not listed: `task_list`. |
+| `memory_put` | `write` | `bundle`, `path`, `content` (required; the whole file) | `{bundle, path, version, created, status, trust_tier}`. A new path creates; changed content stores a new version; unchanged content is a no-op. **The tool for knowledge the agent must find later.** A `type: Skill` file needs the `skills` scope. |
+| `memory_deprecate` | `write` | `bundle`, `path` (required), `superseded_by` | `{bundle, path, status, superseded_by, version}`. Rewrites only the `status` and `superseded_by` lines, as a new version; nothing is deleted. |
 | `memory_remember` | `write` | `bundle`, `text` (required; at most 64 KiB) | `{episode_id}`. Appends a raw note to the bundle's episode log: **append-only, and `memory_search` does not search it**; nothing consolidates it yet. For session events and context. |
-| `memory_deprecate` | `write` | `bundle`, `path` (required), `superseded_by`, `expected_version?` | `{bundle, path, status, superseded_by, version}`. Rewrites only the `status` and `superseded_by` lines, as a new version. |
-| `memory_whoami` | any valid token | none | `{name, scopes, bundles, all_bundles}` |
-| `memory_changes` | `read` | `since?` (an opaque cursor; absent means the newest changes), `limit?`, `bundle?` | `{changes: [{cursor, time, kind, bundle, path, version}], next_cursor, has_more}`: the change feed, oldest first — a concept put, edited, deprecated or removed; a task claimed, completed, failed or released; a skill put or deprecated; an import; a bundle deleted — each with the version after the change. Identifiers and versions only, never content. |
-| `okf_lint` | `read`; `write` for `fix: "apply"` | `bundle`, `path?` (one concept), `content?` (a draft, with `path` as its id), `fix?`: `none` (the default), `dry_run`, `apply` | The report of the OKF linter — `{errors, warnings, infos, files, findings[]}` with `rule`, `severity`, `path`, `line`, `message` and the `fix` offered — and with `fix`, the fixes applied or proposed. It never refuses a concept and changes nothing unless `fix` is `apply`. |
-| `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]` (ids of tasks of the bundle), `body?` | `{bundle, path, title, status: open, version}`. Creates the task; it does not claim it. |
-| `task_list` | `read` | `bundle` (required), `status?`, `prefix?`, `limit?`, `cursor?` | `{tasks: [{path, title, status, version, depends_on[], blocked_by[], ready, lease?{holder, expires_at}}], next_cursor}` |
-| `task_claim` | `write` | `bundle` (required) and either `path` (that task) or `next: true` with `prefix?` (the first ready task under it); `holder?` | The claimed task — its `content` is the work — with `holder` and `lease_expires_at`. With `next` and nothing ready, no error and no task. Only the claiming token may update or release it afterwards. |
-| `task_update` | `write` | `bundle`, `path` (required), `action`: `complete`, `fail` or `release`, `reason?` (with `fail`, written under `## Outcome` in the body) | `{bundle, path, status, version}` |
-| `skill_list` | `read` | `bundle` (required) | `{skills: [{path, name, description, version, updated_at}]}`: the current skills, by name |
-| `skill_get` | `read` | `bundle`, `name` (required), `file?` (one file of the skill, by name) | The skill: `content` is the instruction text of its `SKILL.md`; with `file`, that file's text. The files travel with the skill and are sealed like every content column. |
-| `skill_put` | `skills` | `bundle`, `name`, `description`, `body` (required), `files?` (by name: UTF-8 text, at most 64 KiB a file and 64 files a skill), `expected_version?` | `{bundle, path, name, version, created}`. Stores it under `skills/<name>` with its files; an update keeps the keys the tool does not know. |
-| `skill_deprecate` | `skills` | `bundle`, `name` (required), `superseded_by?` | `{bundle, path, status, superseded_by, version}` |
+| `memory_whoami` | any valid token | none | `{name, scopes, bundles, all_bundles, version, catalog_hash}`. The bundles as slugs; `version` is the server's and `catalog_hash` covers what decides the catalog — a changed hash means `tools/list` again. |
+| `okf_lint` | `read`; `write` for `fix: "apply"` | `bundle` (a stored bundle), `path?` (that concept only), `content?` (a draft, with `path` as its id), `fix?`: `none` (the default), `dry_run`, `apply` | The report — `{errors, warnings, infos, files, findings[]}` with `rule`, `severity`, `path`, `line`, `message` and the `fix` offered — and `fixes[]` with a fix; `truncated`, `findings_total` when cut. It never refuses a concept and changes nothing unless `fix` is `apply`, which is for a whole stored bundle; a draft cannot be fixed. |
+| `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]` (ids of tasks of the bundle), `body?` | `{bundle, path, title, status, version}`. Creates the task, `open`; it does not claim it. |
+| `task_list` | `read` | `bundle` (required), `status?` (`open`, `in_progress`, `done`, `failed`, `cancelled`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: [{path, title, status, version, depends_on[], blocked_by[], ready, lease?{holder, expires_at}}], next_cursor?}` |
+| `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters) | `{task: {…the concept, content included — that is the work —, holder, lease_expires_at}, renewed?}`; `task: null` when nothing is ready, which is not an error. Called again with `path` while the token holds the task, it renews the lease: `renewed: true`, no version. |
+| `task_update` | `write` | `bundle`, `path`, `action` (required): `complete`, `fail`, `release`; `reason?` (with `fail`: stored under `## Outcome` in the body) | `{bundle, path, status, version}`. Only the token that holds the lease may; the lease ends with it. |
+| `skill_list` | `read` | `bundle` (required) | `{skills: [{path, name, description, version, updated_at}]}` in name order; a deprecated skill is left out; `truncated`, `skills_total` when cut. |
+| `skill_get` | `read` | `bundle`, `name` (required; a concept id works for a skill stored under another path), `offset`, `limit` | The skill as a concept — `content` is its `SKILL.md` — with the same `truncated`, `next_offset` as `memory_get`. |
+| `skill_put` | `skills` | `bundle`, `name` (required; 1–64 of `a-z0-9-`), `description`, `body` (required), `expected_version?` | `{bundle, path, name, version, created}`. Stores it under `skills/<name>`; an update keeps the keys the tool does not know; another version than `expected_version` is a conflict and changes nothing. |
+| `skill_deprecate` | `skills` | `bundle`, `name` (required), `superseded_by?` | `{bundle, path, status, superseded_by, version}`. It leaves `skill_list` and stays readable. |
 
-Scopes: `read` covers the readers (`memory_search`, `memory_get`, `memory_list`, `memory_changes`, `skill_list`, `skill_get`, and the report of `okf_lint`); `write` the writers (`memory_put`, `memory_edit`, `memory_remember`, `memory_deprecate`, the task tools, and `okf_lint` with `fix: "apply"`); `skills` writes Skill concepts (`skill_put`, `skill_deprecate`) — `write` does not imply it and neither does `admin`, and `skills` alone writes nothing else; `admin` is the REST API and the admin page. A tool whose group is disabled, or which the token's scopes do not allow, is not in the token's `tools/list`; a direct call answers an error naming the scope it lacks.
+Written and tested, not registered yet (the service methods they wait for are named in [docs/mcp.md §9](docs/mcp.md)): `memory_edit` (one section of a body by its heading, with `expected_version`), `memory_changes` (the change feed), `expected_version` on `memory_put` and `memory_deprecate`, and a skill's files on `skill_put` and `skill_get`.
+
+Scopes: `read` covers the readers (`memory_search`, `memory_get`, `memory_list`, `task_list`, `skill_list`, `skill_get`, and the report of `okf_lint`); `write` the writers (`memory_put`, `memory_remember`, `memory_deprecate`, the task tools, and `okf_lint` with `fix: "apply"`); `skills` writes Skill concepts (`skill_put`, `skill_deprecate`) — `write` does not imply it and neither does `admin`, and `skills` alone writes nothing else; `admin` is the REST API and the admin page. A tool the scopes leave out is not in the token's `tools/list`, and called by name it answers with the scope it needs; a tool of a disabled group is an unknown tool. `write` does not imply `read` on the listing: a write-only token sees the write tools and `memory_whoami`.
 
 ## How an agent learns about changes
 
-Several agents write to one memory, and every client caches what it reads. Three mechanisms keep an agent from working on what is no longer there:
+Several agents write to one memory, and every client caches what it reads. What is built, and what is not, is in [docs/mcp.md §6a](docs/mcp.md); the short form:
 
-- **The change feed.** `memory_changes` answers what changed since a cursor, oldest first, with `next_cursor` and `has_more` to continue with: each change carries its cursor, time, kind, bundle, path and the version after it — never content. An agent that keeps its last cursor asks for everything since, then fetches the changed paths with `memory_get` and compares versions before it edits. The feed is the audit log, so a write that left no audit row is a change no agent can see.
-- **A version on every write.** Every concept carries a `version`, and `memory_put`, `memory_edit` and `memory_deprecate` take `expected_version` — the version the caller last read. A write against a concept that moved on is refused and changes nothing, so two agents cannot overwrite each other silently; the admin console's editor sends the version it opened the same way. A task goes further: only the token that holds its lease updates it.
-- **Cache hints.** Results carry cache hints and the tool list a time to live, private to the token, so an edited `CAPSA_TOOLS`, a changed scope or an upgrade is seen within minutes without a restart; over stdio the server also sends the revision's notifications.
-
-The reference is [docs/mcp.md](docs/mcp.md), "How a client learns about changes".
+- **A version on every concept.** `memory_get` and `skill_get` return `version`, and `skill_put` takes `expected_version` — the version the caller last read; another version is a conflict and nothing changes. The admin console's editor sends the version it opened the same way. A task goes further: only the token that holds its lease updates it. (`memory_edit`, and `expected_version` on `memory_put` and `memory_deprecate`, are written and not registered yet.)
+- **The catalog is revalidated cheaply.** `tools/list` and `server/discover` carry a time to live of a minute, private to the token, so an edited `CAPSA_TOOLS` or an upgrade is seen within minutes of a reconnect; `memory_whoami` carries the server's `version` and a `catalog_hash`, and a changed hash means run `tools/list` again. A tool result carries no cache hint: a cached concept is revalidated through its `version`.
+- **The change feed is in flight.** `memory_changes` — what changed since a cursor, identifiers and versions only, never content — is declared and tested, and waits for the service's `Changes`. Until it lands an agent re-reads what it uses and compares versions. Nothing is pushed: no private notification is built, and MCP resources are not exposed; docs/mcp.md says why each was evaluated and left.
 
 ## CLI reference
 
@@ -290,7 +306,7 @@ Cobra: flags take two dashes, with a one-letter shorthand where listed. Every co
 | `capsa keygen` | none | Prints a fresh content key. Needs no configuration. |
 | `capsa encrypt` | `--dry-run`, `--yes`/`-y` | Seals every plaintext content value in place. `--dry-run` counts and exits 0; without `--yes` it counts and exits 1; `--yes` rewrites. Proves the key first. |
 | `capsa decrypt` | `--dry-run`, `--yes`/`-y` | The inverse: plaintext back into every row. The same three modes; `--yes` is the only one that writes. |
-| `capsa mcp` | none; reads `CAPSA_DATABASE_URL` and `CAPSA_TOKEN` | The MCP server over stdio for a local client: the same tools, as the one token given in the environment. Arrives with the next release. |
+| `capsa mcp` | none; reads `CAPSA_DATABASE_URL` and `CAPSA_TOKEN` | The MCP server over stdio for a client on the same host: the same tools as `/mcp`, every call made as the token in `CAPSA_TOKEN`. Exit 2 without the token (a usage error that says how to mint one), exit 1 for a token that is not active. Only the protocol reaches stdout; diagnostics go to stderr. It ends when the client closes the stream. |
 | `capsa version`, `capsa --version` | none | Print the version. |
 
 ## Configuration
@@ -312,8 +328,9 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_EMBEDDINGS_INPUT_TYPE` | `true` | Sends `input_type: query\|document` with each request. Perplexity's embeddings refuse to answer without it; set `false` for a provider that rejects the field. |
 | `CAPSA_INDEX_INTERVAL_SECONDS` | `120` | How often the worker embeds chunks left pending (a write while the embeddings endpoint was down) and returns `in_progress` tasks whose lease ran out to `open`. |
 | `CAPSA_TASK_LEASE_SECONDS` | `900` | How long a claim holds a task; must be greater than 0. The database clock decides when a lease has run out. |
-| `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file with the instructions the MCP server hands a client on connect — what capsa is and how to pick a tool. Empty: the built-in text. Arrives with the next release. |
-| `CAPSA_TOOLS` | `memory,tasks,skills,lint` (all four) | The tool groups the MCP server exposes: an allow-list among `memory`, `tasks`, `skills` and `lint`. `memory` is always on; `CAPSA_TOOLS=memory` exposes the nine memory tools and nothing else. A token sees the enabled groups its scopes allow. Arrives with the next release. |
+| `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file whose text replaces the MCP server's built-in instructions — what capsa is and how to pick a tool, read by every client. Empty: the built-in text. The file must hold something; at most 16 KiB. |
+| `CAPSA_MCP_MAX_RESULT_BYTES` | `32768` | No MCP answer is larger than this as JSON; a longer one is cut and says so: a file as a window with `truncated` and `next_offset`, a search with shortened chunks, a page with a cursor. At least 1024. |
+| `CAPSA_TOOLS` | *(empty: all four)* | The MCP tool groups exposed, comma-separated: `memory`, `tasks`, `skills`, `lint`. `memory` is always on; an unknown name is refused at start. A token sees these groups its scopes allow. |
 | `CAPSA_RERANK_BASE_URL` | *(empty)* | Optional reranker endpoint, any provider with an HTTP `/rerank` route. Empty: no reranking. See [Reranking](#reranking-optional). |
 | `CAPSA_RERANK_API_KEY` | *(empty)* | Key for a hosted reranker; empty for a local one. |
 | `CAPSA_RERANK_MODEL` | *(empty)* | The reranker's model name, as the provider spells it. |
@@ -323,7 +340,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_CONTENT_KEY` | *(empty)* | The content key: 32 bytes in base64, from `capsa keygen`. Empty stores plaintext. Set it **before** storing anything that must be sealed. |
 | `CAPSA_CONTENT_KEY_FILE` | *(empty)* | A file (`chmod 600`) holding the key. Preferred over the variable and wins when both are set. Must be readable by its owner alone and non-empty. |
 
-Two more variables, not server settings: `ENV_FILE` (another env file than `.env`) and `READINESS_ADDR` (what `capsa ready` probes). The tests read `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_NAME`, `DB_SSLMODE`; see [Development](#development).
+The MCP settings (`CAPSA_INSTRUCTIONS_FILE`, `CAPSA_MCP_MAX_RESULT_BYTES`, `CAPSA_TOOLS`) and `CAPSA_TASK_LEASE_SECONDS` are on `main` and in the next release, not in 0.1.0. Three more variables, not server settings: `ENV_FILE` (another env file than `.env`), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). The tests read `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_NAME`, `DB_SSLMODE`; see [Development](#development).
 
 ### Embeddings
 
@@ -438,7 +455,7 @@ flowchart LR
 One process over one database. Every request passes `internal/bearer` once; the handlers hold no logic; the service holds no SQL; and only `internal/store` ever opens a sealed value — which is why a content column read anywhere else returns ciphertext without an error.
 
 ```
-cmd/capsa/          the CLI (cobra): serve, ready, doctor, token, import, export, index, stats, lint, keygen, encrypt, decrypt
+cmd/capsa/          the CLI (cobra): serve, ready, doctor, token, import, export, index, stats, lint, mcp, keygen, encrypt, decrypt
 config.go server.go package capsa: CAPSA_* settings + .env, the routes, the startup content check, the worker (lease janitor, pending chunks)
 okf/                public OKF v0.3 package: bundle scan, concept parsing, links, trust tier, the heading chunker,
                     the Task and Skill vocabulary, the linter (46 rules) and its fixes
@@ -448,14 +465,14 @@ internal/bearer/    the one auth gate: Authorization: Bearer → token → scope
 internal/database/  pool, embedded migrations (advisory lock, schema_migrations), doctor
 internal/embed/     Provider interface, OpenAI-compatible client, deterministic fake for tests
 internal/httpx/     JSON and error writers, the 4 MiB body cap
-internal/mcp/       the MCP server: the tool schemas and the handlers
+internal/mcp/       the MCP server: the schemas, one file per tool family (memory, tasks, skills, lint), the byte budget, the cursors
 internal/rerank/    optional cross-encoder stage: generic / voyage / cohere request shapes
 internal/service/   domain: import/export, put/deprecate, search + fallback + re-scoring, tasks, skills, lint, tokens, indexing, logs
 internal/store/     pgx repository: the only package that opens sealed values; vector and full-text search; task leases
 migrations/         embedded SQL, NNNNNN_name.up.sql / .down.sql pairs (three today)
 ```
 
-Dependencies: pgx v5, golang-migrate v4, the official MCP SDK (`github.com/modelcontextprotocol/go-sdk`, which replaces `mark3labs/mcp-go` in the next release), cobra, testify, `go.yaml.in/yaml/v3`. Stdlib `net/http`, no framework. [`scripts/thirdparty.sh`](scripts/thirdparty.sh) lists every module the binary bundles with its licence; CI fails on one it does not know.
+Dependencies: pgx v5, golang-migrate v4, the official MCP SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0), cobra, testify, `go.yaml.in/yaml/v3`. Stdlib `net/http`, no framework. [`scripts/thirdparty.sh`](scripts/thirdparty.sh) lists every module the binary bundles with its licence; CI fails on one it does not know.
 
 ### A write and a read, end to end
 
@@ -515,7 +532,7 @@ sequenceDiagram
 
 The admin page at `/admin/` is served by the binary (embedded static files, no build step, a CSP without `inline`). It opens with a status strip (health, version, sealed or plaintext, vector search or not, pending chunks), and works by task: browse bundles and read or edit concepts, preview a search exactly as an agent gets it, mint and revoke tokens (the form offers the four scopes), read the query log and the audit log. The token is kept in the browser tab's session storage and sent only as a bearer header. A bundle-restricted admin token gets the sections it may use: Browse and Search.
 
-All routes are under `/api/admin` and need a bearer token with the `admin` scope (`Authorization: Bearer mem_…`). Errors are JSON `{"detail": "…"}`: 401 no header, 403 invalid or revoked token, missing scope, or a bundle-restricted token on a whole-installation route; 404 unknown bundle or row (a bundle outside a restricted token's list reads the same way); 400 invalid concept, path, scope or query; 409 a taken slug or a version conflict; 422 malformed body; 413 body over 4 MiB; 503 token store unavailable.
+All routes are under `/api/admin` and need a bearer token with the `admin` scope (`Authorization: Bearer mem_…`); a task or skill transition is audited as `admin:<token name>`. Errors are JSON `{"detail": "…"}`: 401 no header, 403 invalid or revoked token, missing scope, or a bundle-restricted token on a whole-installation route; 404 unknown bundle or row (a bundle outside a restricted token's list reads the same way); 400 invalid concept, path, scope or query; 409 a taken slug or a version conflict; 422 malformed body; 413 body over 4 MiB; 503 token store unavailable.
 
 | Method and path | Body / query | Response |
 | --- | --- | --- |
@@ -526,6 +543,18 @@ All routes are under `/api/admin` and need a bearer token with the `admin` scope
 | `GET /api/admin/bundles/{slug}/concepts/{path...}` | none | One concept: the whole file, neighbours, version, staleness. |
 | `PUT /api/admin/bundles/{slug}/concepts/{path...}` | `{"content": "…"}`, optional `"expected_version": N` | Stores the whole file as `memory_put` would, audited as `admin:<token name>`; 201 when created, else 200, with `{bundle, path, version, created, status, trust_tier}`. The bundle must exist (404). With `expected_version` (0 for a concept that must not exist yet) a concept at another version answers 409 and is left alone. |
 | `GET /api/admin/bundles/{slug}/episodes` | `?limit=50` (20–200) | `{"episodes": [...]}`: the raw notes, newest first. |
+| `GET /api/admin/bundles/{slug}/lint` | none | The lint report of the stored bundle, as `okf_lint` answers it. |
+| `POST /api/admin/bundles/{slug}/lint/fix` | `{"apply": false}` (the default: a dry run) | The report and `fixes[]`; with `apply` the fixes are stored as new versions (audit `bundle.lint_fix`). |
+| `GET /api/admin/bundles/{slug}/tasks` | `?status=`, `?prefix=`, `?limit=`, `?cursor=` | `{tasks: [...], next_cursor}`: as `task_list`. |
+| `POST /api/admin/bundles/{slug}/tasks` | `task_create`'s body: `title`, `description?`, `path?`, `depends_on?[]`, `body?` | The new task. |
+| `POST /api/admin/bundles/{slug}/tasks/claim` | `{"path": …}` | The claimed task with its lease; 409 when another holder has it. |
+| `POST /api/admin/bundles/{slug}/tasks/claim-next` | `{"prefix?": …, "holder?": …}` | `{task: …}`, or `{task: null}` when nothing is ready. |
+| `POST /api/admin/bundles/{slug}/tasks/renew` | `{"path": …}` | The task with the extended lease; the caller must hold it. |
+| `POST /api/admin/bundles/{slug}/tasks/complete`, `…/fail`, `…/release` | `{"path": …}`, with `{"reason": …}` for `fail` | The task after the transition. The action is in the path and the task in the body because Go's router cannot follow a `{...}` wildcard with a literal. |
+| `GET /api/admin/bundles/{slug}/skills` | none | `{skills: [...]}`: as `skill_list`. |
+| `GET /api/admin/bundles/{slug}/skills/{name...}` | none | The skill: its file, status and version. |
+| `PUT /api/admin/bundles/{slug}/skills/{name...}` | `{"description", "body", "expected_version"?}` | The skill after the write; a version conflict is 409. |
+| `POST /api/admin/bundles/{slug}/skills/deprecate` | `{"name": …, "superseded_by"?}` | The skill after the transition. |
 | `GET /api/admin/search` | `?q=` (required), `?bundle=`, `?limit=` (8–50) | The `memory_search` answer: `{mode, hits[], low_confidence, fallback_reason?, reranker?}`, with the admin token as the caller, so its bundle restriction holds. Logged in the query log like any search. |
 | `GET /api/admin/status` | none | `{"embeddings": bool, "sealed_values": N, "plaintext_values": M}`: whether vector search is available and how the stored content sits. |
 | `GET /api/admin/tokens` | none | `{"tokens": [...]}`: name, prefix, scopes, bundles, last use, revoked at. Never the hash. |
@@ -535,7 +564,7 @@ All routes are under `/api/admin` and need a bearer token with the `admin` scope
 | `GET /api/admin/queries` | `?limit=100` (max 1000) | `{"queries": [...]}`: the newest searches. |
 | `GET /api/admin/audit` | `?limit=100` (max 1000) | `{"audit": [...]}`: the newest writes. |
 
-The first token cannot come from the API (a fresh database has none): mint it with `capsa token create --name admin --scopes admin`. The linter, the tasks and the skills have no admin routes yet; [docs/lint.md](docs/lint.md) and [docs/tasks-skills.md](docs/tasks-skills.md) name the ones planned.
+The first token cannot come from the API (a fresh database has none): mint it with `capsa token create --name admin --scopes admin`. The task, skill and lint routes answer the shapes the MCP tools answer; a bundle outside a restricted token's list reads as 404 and refuses a write with 403, like every other route.
 
 ## Development
 
@@ -574,18 +603,18 @@ A tag `vX.Y.Z` on `main` runs `.github/workflows/release.yml`: GoReleaser builds
 
 **In flight** (a branch was being written on 2026-12-03; none of it is on `main` yet):
 
-- The MCP server on the official SDK, protocol revision 2026-07-28 as a stateless core, and `capsa mcp` over stdio — with the tools `memory_edit`, `memory_changes`, `okf_lint`, `task_create`, `task_list`, `task_claim`, `task_update`, `skill_list`, `skill_get`, `skill_put`, `skill_deprecate`, `expected_version` on `memory_put` and `memory_deprecate`, and the `CAPSA_TOOLS` allow-list of tool groups.
-- A skill as a folder: `<name>/SKILL.md` and its files, stored with the skill and sealed like every content column; `capsa import --skills` and `capsa export --skills`; `files` on `skill_put` and `file` on `skill_get`.
-- Embedding model identity: record the model per chunk and re-embed on change (a second 1024-dimension model today mixes vectors silently), with a byte budget on results and a `truncated` flag.
+- `memory_edit` (one section by its heading, `expected_version`), `expected_version` on `memory_put` and `memory_deprecate`, and the change feed `memory_changes` — schemas written and tested, registered once the service has the methods ([docs/mcp.md §9](docs/mcp.md)).
+- A skill as a folder: `<name>/SKILL.md` and its files, stored with the skill and sealed like every content column; `capsa import --skills` and `capsa export --skills`; `files` on `skill_put` and `file` on `skill_get` ([docs/skills.md](docs/skills.md)).
+- Embedding model identity: record the model per chunk and re-embed on change (a second 1024-dimension model today mixes vectors silently).
 
-**On `main`, waiting for the next release**: tasks with a lease (the domain layer, migration `000003`, the lease janitor); skills under the `skills` scope; the OKF linter (`capsa lint`, 46 rules, and the `lint` counts of `capsa import`); the admin console, the admin routes for search, status and the editor; the distribution chain (packages, Scoop, Homebrew cask, install script, MCP Registry); CI under a 44-linter gate and a 91.4 % coverage of the statements.
+**On `main`, waiting for the next release**: the MCP server on the official SDK as revision 2026-07-28 — stateless, structured content, `isError`, `tools/list` filtered by scope and by `CAPSA_TOOLS`, a byte budget on every answer — and `capsa mcp` over stdio; the ten task, skill and lint tools and their admin routes; tasks with a lease (migration `000003`, the janitor); skills under the `skills` scope; the OKF linter (`capsa lint`, 46 rules); the admin console; the distribution chain (packages, Scoop, Homebrew cask, install script, MCP Registry); CI under a 44-linter gate with a 91.4 % coverage of the statements.
 
 **Next, in this order:**
 
 1. The reranker evaluation arm in `docs/eval`: the stage exists, its numbers do not.
 2. Files and assets: content-addressed blobs (zstd, sealed), text extraction, upload.
 3. Consolidation of the episode log into concepts, and forgetting.
-4. The admin routes for tasks, skills and the linter.
+4. Push: nothing is pushed today (docs/mcp.md §6a); a client that subscribes to change notifications would change that.
 
 ## License
 
