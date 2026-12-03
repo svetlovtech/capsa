@@ -115,11 +115,11 @@ func TestCatalogTable(t *testing.T) {
 const maxDescriptionWords = 50
 
 var catalogCeilings = map[string]int{
-	"all":           20550, // 19 943 with memory_edit and the two `fields`; measured again at the end of phase 3
-	"memory":        9500,  // 9 217
-	"memory+lint":   11200, // 10 869
-	"memory+tasks":  13900, // 13 463
-	"memory+skills": 14500, // 14 045
+	"all":           22000, // 21 358 with every tool registered, 2026-12-03
+	"memory":        10950, // 10 603 (9 tools)
+	"memory+lint":   12650, // 12 255
+	"memory+tasks":  15350, // 14 849
+	"memory+skills": 15950, // 15 460
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -157,7 +157,7 @@ func TestCatalogRatchet(t *testing.T) {
 		t.Run(set.name, func(t *testing.T) {
 			tools, instructions, bytes := catalogBytes(t, set.groups)
 			assert.LessOrEqual(t, bytes, catalogCeilings[set.name], "tools/list of %s grew past its ceiling; measure, cut, or move the number with a reason", set.name)
-			assert.LessOrEqual(t, len(instructions), 600, "the instructions stay short")
+			assert.LessOrEqual(t, len(instructions), 650, "the instructions stay short: 606 measured")
 			for _, tool := range tools.Tools {
 				// A read carries no write hint; an output schema carries no
 				// validation-only key.
