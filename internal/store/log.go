@@ -44,6 +44,67 @@ func (r *Repo) RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 	return out, opErr("recent audit", err)
 }
 
+// Change is one thing that happened to the knowledge: a row of the audit
+// log among the actions the feed shows. The feed never opens content, so it
+// reads the same on a sealed instance with or without a key.
+type Change struct {
+	// Cursor is the audit row's id: monotonic, and the cursor a client
+	// resumes after.
+	Cursor int64 `db:"cursor" json:"cursor"`
+	// At is when the change was written.
+	At time.Time `db:"at" json:"at"`
+	// Kind is the action: concept.put, concept.edit, concept.deprecate,
+	// concept.delete, task.create, task.claim, task.complete, task.fail,
+	// task.release, skill.put, bundle.import, bundle.delete.
+	Kind string `db:"kind" json:"kind"`
+	// Bundle is the bundle's slug — of a deleted bundle, the slug its row
+	// carries.
+	Bundle string `db:"bundle" json:"bundle"`
+	// Path is the concept's path — of a deleted concept too; empty for a
+	// change of a whole bundle (its import, its deletion).
+	Path string `db:"path" json:"path,omitempty"`
+	// Version is the concept's version after the change; for a delete, the
+	// version it had; 0 for a bundle-wide change.
+	Version int `db:"version" json:"version,omitempty"`
+}
+
+// changeActions are the actions the change feed shows: what changed the
+// knowledge. Not the tokens', not an episode (an append-only log nobody
+// searches), not a bundle's creation (empty: its first concept is the
+// change), not a lint run's summary (each fixed concept is a concept.put).
+var changeActions = []string{
+	"concept.put", "concept.edit", "concept.deprecate", "concept.delete",
+	"task.create", "task.claim", "task.complete", "task.fail", "task.release",
+	"skill.put", "bundle.import", "bundle.delete",
+}
+
+// Changes returns up to limit changes after the cursor since, oldest first,
+// of the given bundles only (nil: every bundle), and the head — the newest
+// id of the audit log, where the next page starts when this one is the last.
+// A row of a write that changed nothing (changed: false) is not a change.
+func (r *Repo) Changes(ctx context.Context, since int64, limit int, bundleIDs []string) ([]Change, int64, error) {
+	rows, err := r.conn().Query(ctx, `SELECT a.id AS cursor, a.created_at AS at, a.action AS kind,
+		coalesce(b.slug, a.detail->>'slug', '') AS bundle,
+		CASE WHEN a.action IN ('bundle.import', 'bundle.delete') THEN '' ELSE a.path END AS path,
+		coalesce((a.detail->>'version')::int, 0) AS version
+		FROM memory_audit_log a LEFT JOIN memory_bundles b ON b.id = a.bundle_id
+		WHERE a.id > $1 AND a.action = ANY($2::text[]) AND a.detail->>'changed' IS DISTINCT FROM 'false'
+			AND (cardinality($3::uuid[]) = 0 OR a.bundle_id = ANY($3::uuid[]))
+		ORDER BY a.id LIMIT $4`, since, changeActions, toArray(bundleIDs), limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("changes: %w", mapErr(err))
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Change])
+	if err != nil {
+		return nil, 0, opErr("changes", err)
+	}
+	var head int64
+	if err := r.conn().QueryRow(ctx, `SELECT coalesce(max(id), 0) AS head FROM memory_audit_log`).Scan(&head); err != nil {
+		return nil, 0, opErr("changes", err)
+	}
+	return out, head, nil
+}
+
 // QueryLog records one search — the query log is what tells whether the
 // agents use the memory. topScore may be nil (no results).
 func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32) error {

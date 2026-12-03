@@ -194,7 +194,7 @@ func TestConceptVersions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, list, 2)
 
-	n, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"services/chat"})
+	n, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"services/chat"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), n)
 	list, _ = r.ListConcepts(ctx, b.ID, "", true)
@@ -771,6 +771,28 @@ func TestSetChunkEmbeddingsRefusesUnusableVectors(t *testing.T) {
 	assert.Empty(t, pending)
 }
 
+// The pending chunks of one concept are that concept's alone, in order, and
+// only the ones still without an embedding: what a write of the concept
+// embeds. The installation-wide listing is the indexer's.
+func TestListPendingChunksOf(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	a := seedConcept(t, r, b.ID, "a", "body", []ChunkInput{{Ord: 0, Heading: "A", Text: "first"}, {Ord: 1, Heading: "A", Text: "second"}})
+	seedConcept(t, r, b.ID, "b", "body", []ChunkInput{{Ord: 0, Heading: "B", Text: "other"}})
+	require.NoError(t, r.SetChunkEmbeddings(ctx, a.ID, []int{0}, [][]float32{unit(0)}))
+
+	mine, err := r.ListPendingChunksOf(ctx, a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []PendingChunk{{ConceptID: a.ID, Ord: 1, Heading: "A", Text: "second"}}, mine, "b's chunk is not read, and a's embedded one is done")
+	all, err := r.ListPendingChunks(ctx, 10)
+	require.NoError(t, err)
+	assert.Len(t, all, 2, "the indexer's listing is the whole installation's")
+	none, err := r.ListPendingChunksOf(ctx, 9999)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+}
+
 // The vector text sent to pgvector: the shortest float32 spelling of every
 // component, and nothing else.
 func TestVectorLiteral(t *testing.T) {
@@ -852,11 +874,12 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		}},
 		{"GetConcept", func() error { _, err := r.GetConcept(ctx, bundleIDZero, "a"); return err }},
 		{"ListConcepts", func() error { _, err := r.ListConcepts(ctx, bundleIDZero, "", false); return err }},
-		{"DeleteConceptsNotIn", func() error { _, err := r.DeleteConceptsNotIn(ctx, bundleIDZero, nil); return err }},
+		{"DeleteConceptsNotIn", func() error { _, err := r.DeleteConceptsNotIn(ctx, bundleIDZero, nil, nil); return err }},
 		{"ListVersions", func() error { _, err := r.ListVersions(ctx, 1); return err }},
 		{"ReplaceChunks", func() error { return r.ReplaceChunks(ctx, 1, []ChunkInput{{Ord: 0, Text: "x"}}) }},
 		{"SetChunkEmbeddings", func() error { return r.SetChunkEmbeddings(ctx, 1, []int{0}, [][]float32{unit(0)}) }},
 		{"ListPendingChunks", func() error { _, err := r.ListPendingChunks(ctx, 10); return err }},
+		{"ListPendingChunksOf", func() error { _, err := r.ListPendingChunksOf(ctx, 1); return err }},
 		{"ReplaceEdges", func() error {
 			return r.ReplaceEdges(ctx, bundleIDZero, []EdgeInput{{Src: "a", Dst: "b", Kind: "link"}})
 		}},
@@ -895,6 +918,11 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		{"ExpireTaskLeases", func() error { _, err := r.ExpireTaskLeases(ctx, 10); return err }},
 		{"ListConceptsByType", func() error { _, err := r.ListConceptsByType(ctx, bundleIDZero, "Task", TypedQuery{}); return err }},
 		{"ListDependsOn", func() error { _, err := r.ListDependsOn(ctx, bundleIDZero, []int64{1}); return err }},
+		{"Changes", func() error { _, _, err := r.Changes(ctx, 0, 10, nil); return err }},
+		{"DeleteConceptsNotIn audited", func() error {
+			_, err := r.DeleteConceptsNotIn(ctx, bundleIDZero, nil, &AuditRow{Actor: "a", Action: "concept.delete"})
+			return err
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

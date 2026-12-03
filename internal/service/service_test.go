@@ -554,6 +554,43 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	assert.ErrorIs(t, err, ErrForbidden, "a write into a foreign bundle is forbidden: the restriction holds on writes too")
 	_, _, err = svc.PutConcept(t.Context(), reader, "alpha", "x", "---\ntype: x\n---\nзапись\n")
 	require.NoError(t, err, "and the token's own bundle is open to its writes")
+
+	// The same with the reranker on, in both modes: the candidates come from
+	// the filtered pool, so the reranker never sees — and never scores — a
+	// chunk of the other bundle. Every other filter applies beside the
+	// restriction: a type, tags, and deprecated concepts on request.
+	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4}}
+	_, _, err = svc.PutConcept(t.Context(), writer, "beta", "tagged", "---\ntype: Playbook\ntags: [prod]\nstatus: deprecated\n---\nБета-деплой\n")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), writer, "alpha", "tagged", "---\ntype: Playbook\ntags: [prod]\nstatus: deprecated\n---\nАльфа-деплой\n")
+	require.NoError(t, err)
+	fake.Err = nil
+	_, err = svc.IndexPending(t.Context(), 10)
+	require.NoError(t, err)
+	withRerank := New(svc.repo, fake, svc.logger, Config{Reranker: rr, RerankCandidates: 20})
+	for name, down := range map[string]bool{"vector+rerank": false, "fts+rerank": true} {
+		fake.Err = nil
+		if down {
+			fake.Err = errors.New("provider down")
+		}
+		base, _, _ := strings.Cut(name, "+")
+		res, err := withRerank.Search(t.Context(), reader, &Query{Text: "деплой", Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Tags: []string{"prod"}})
+		require.NoError(t, err, name)
+		assert.True(t, strings.HasPrefix(res.Mode, base), "%s: got %s", name, res.Mode)
+		assert.NotEmpty(t, only(res), "%s: the token's own deprecated, tagged Playbook is there", name)
+		assert.NotContains(t, only(res), "beta", "%s: the other bundle's never appears", name)
+		_, err = withRerank.Search(t.Context(), reader, &Query{Text: "деплой", Bundle: "beta", IncludeNotCurrent: true})
+		assert.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle named is not found", name)
+		// The unrestricted writer sees both bundles' Playbooks, deprecated
+		// or not — and with four candidates the reranker does run, on a
+		// pool that was filtered before it.
+		res, err = withRerank.Search(t.Context(), writer, &Query{Text: "деплой", Limit: 50, IncludeNotCurrent: true, Type: "Playbook"})
+		require.NoError(t, err, name)
+		assert.Equal(t, name, res.Mode, "the reranker ran")
+		assert.Len(t, res.Hits, 4, name)
+		assert.ElementsMatch(t, []string{"alpha", "alpha", "beta", "beta"}, only(res))
+	}
+	fake.Err = nil
 }
 
 // Export writes through an os.Root: a symbolic link left in the destination

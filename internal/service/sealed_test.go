@@ -13,6 +13,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // sealedService is a service over a sealed repository: what goes in through
@@ -58,4 +59,56 @@ SEALED-Прямой SSH запрещён, всё деплоится ansible'ом
 		assert.NotContains(t, v, "enc1:", "no ciphertext reaches a caller")
 	}
 	assertNoPlaintext(t, pool, "SEALED-")
+}
+
+// The write paths that arrived with the edit and the linter's fix store their
+// content sealed on a sealed instance — the edited section, the title a fix
+// takes from a heading, the generation stamp — and their audit rows hold
+// identifiers only: the heading's position, never its text or the section's.
+func TestSealedEditAndLintFix(t *testing.T) {
+	fake := embed.NewFake(1024)
+	svc, repo, pool := sealedService(t, fake)
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills)
+	const marker = "SEALED-EDIT-4b2f"
+	_, _, err := svc.PutConcept(t.Context(), writer, "sealed", "notes/bare",
+		"---\ntype: Note\ndescription: "+marker+" description\n---\n# "+marker+" heading\n\n"+marker+" body\n")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), writer, "sealed", "skills/legacy",
+		"---\ntype: Skill\nname: legacy\ntitle: legacy\ndescription: d\nverified: { by: human:a, at: 2026-01-01T00:00:00Z }\n---\n## Steps\n\n"+marker+" skill body\n")
+	require.NoError(t, err)
+
+	// An edit of the Note, and one of the Skill (the stamp lands in its
+	// frontmatter, sealed with the rest).
+	v, changed, err := svc.EditConcept(t.Context(), writer, "sealed", "notes/bare", &Edit{Section: marker + " heading", Content: marker + " new text"})
+	require.NoError(t, err)
+	require.True(t, changed)
+	assert.Contains(t, v.Content, marker+" new text")
+	skill, changed, err := svc.EditConcept(t.Context(), writer, "sealed", "skills/legacy", &Edit{Section: "Steps", Content: marker + " new skill text"})
+	require.NoError(t, err)
+	require.True(t, changed)
+	assert.Equal(t, okf.TrustUnverified, skill.TrustTier, "the stamp made the file's verification older than its generation")
+	assert.Contains(t, skill.Content, "generated:")
+
+	// The linter's fix: the Note has no title; the fix takes its heading.
+	_, fixed, err := svc.FixBundle(t.Context(), writer, "sealed", true)
+	require.NoError(t, err)
+	require.Len(t, fixed, 1)
+	assert.Contains(t, mustGet(t, svc, writer, "sealed", "notes/bare").Content, "title: "+marker+" heading")
+
+	// A search finds it, in plaintext, and logs its query sealed.
+	res, err := svc.Search(t.Context(), writer, &Query{Text: marker + " new text", Bundle: "sealed", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1)
+	assert.Equal(t, "notes/bare", res.Hits[0].Path)
+	assert.Equal(t, marker+" heading", res.Hits[0].Title, "the title the fix took from the heading, in plaintext")
+
+	// Nothing of it is in the database, the audit log included: the rows
+	// say which heading position was edited, never its text.
+	assertNoPlaintext(t, pool, "SEALED-")
+	for _, a := range auditEntries(t, repo) {
+		assert.NotContains(t, string(a.Detail), marker, "%s of %s", a.Action, a.Path)
+	}
+	row := mustAudit(t, repo, "concept.edit", "notes/bare")
+	assert.Equal(t, "replace", mustKey(t, row.Detail, "op"))
+	assert.Equal(t, float64(1), mustKey(t, row.Detail, "heading"))
 }
