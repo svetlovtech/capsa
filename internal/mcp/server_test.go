@@ -1,8 +1,10 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -1055,6 +1057,49 @@ func TestTransportRules(t *testing.T) {
 	status, raw = e.do(req)
 	require.Equal(t, http.StatusOK, status, raw)
 	assert.Contains(t, raw, `"capsa"`)
+}
+
+// The SDK's logger keeps every line but one: a cancelled Run is a clean
+// stop, not an error. Warnings and real errors still reach the server's
+// logger; the per-request session bookkeeping at info does not.
+func TestSDKLogger(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	h := sdkLog{logger.Handler()}
+	assert.False(t, h.Enabled(t.Context(), slog.LevelInfo), "session bookkeeping: dropped")
+	assert.True(t, h.Enabled(t.Context(), slog.LevelWarn))
+	for name, c := range map[string]struct {
+		msg   string
+		err   error
+		quiet bool
+	}{
+		"a cancelled run":    {"server run cancelled", context.Canceled, true},
+		"a real error":       {"failed to connect", io.ErrUnexpectedEOF, false},
+		"another line":       {"server session ended with error", context.Canceled, false},
+		"a run that failed":  {"server run cancelled", errors.New("boom"), false},
+		"no error attribute": {"server run cancelled", nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs.Reset()
+			r := slog.NewRecord(time.Now(), slog.LevelError, c.msg, 0)
+			if c.err != nil {
+				r.AddAttrs(slog.Any("error", c.err))
+			}
+			require.NoError(t, h.Handle(t.Context(), r))
+			if c.quiet {
+				assert.Empty(t, logs.String(), "a clean stop says nothing")
+			} else {
+				assert.Contains(t, logs.String(), c.msg)
+			}
+		})
+	}
+	// Through a group and attributes, the rule holds.
+	grouped := h.WithGroup("sdk").WithAttrs([]slog.Attr{slog.String("server", "capsa")})
+	logs.Reset()
+	r := slog.NewRecord(time.Now(), slog.LevelError, "server run cancelled", 0)
+	r.AddAttrs(slog.Any("error", context.Canceled))
+	require.NoError(t, grouped.Handle(t.Context(), r))
+	assert.Empty(t, logs.String())
 }
 
 // ---------------------------------------------------------------------------
