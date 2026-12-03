@@ -2,8 +2,10 @@ package service
 
 import (
 	"crypto/sha256"
+	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -185,61 +187,83 @@ func TestSkillPutGetList(t *testing.T) {
 	assert.Equal(t, "skills/"+strings.Repeat("a", okf.MaxSkillName), long.Path)
 }
 
-// The scope rule: a Skill is written only with the `skills` scope — `write`
-// alone is refused, `admin` does not imply it — and `skills` alone writes
-// nothing else. Reading is for every read token.
-func TestSkillScopeMatrix(t *testing.T) {
+// The scope matrix of the service, checked by the service itself so that no
+// transport can bypass it. `read` writes nothing. `write` writes every
+// concept but a Skill, moves tasks, leaves episodes and applies lint fixes.
+// `skills` writes Skill concepts only. `admin` writes as `write` does (the
+// admin API stores concepts and moves tasks through the service with its
+// token) and, like `write`, does not imply `skills`. A scope refusal is
+// ErrForbidden naming the scope; any other answer — a task nobody holds, a
+// concept that is not there — means the scope let the call through.
+func TestScopeMatrix(t *testing.T) {
 	svc := newServiceFixture(t).svc
 	const (
-		skill    = "---\ntype: Skill\nname: plain\ndescription: d\n---\nbody\n"
+		skill    = "---\ntype: Skill\nname: plain\ntitle: plain\ndescription: d\n---\nbody\n" // lint-clean: the fixer finds nothing in it
 		playbook = "---\ntype: Playbook\n---\ntext\n"
 	)
+	everything := []string{"PutSkill", "put a Skill", "put a Playbook", "deprecate a Skill", "deprecate a Playbook", "remember",
+		"task", "claim", "claim next", "renew", "complete", "fail", "release", "lint fix"}
+	skillWrites := []string{"PutSkill", "put a Skill", "deprecate a Skill"}
+	otherWrites := []string{"put a Playbook", "deprecate a Playbook", "remember", "task", "claim", "claim next", "renew", "complete", "fail", "release", "lint fix"}
 	cases := map[string]struct {
-		scopes                           []string
-		putSkill, putConceptSkill        bool
-		putConceptOther, task, deprecate bool
+		scopes  []string
+		refused []string // the calls the scope set may not make
 	}{
-		"read":         {[]string{store.ScopeRead}, false, false, true, true, false},
-		"write":        {[]string{store.ScopeWrite}, false, false, true, true, false},
-		"admin":        {[]string{store.ScopeAdmin}, false, false, true, true, false},
-		"skills":       {[]string{store.ScopeSkills}, true, true, false, false, true},
-		"read+skills":  {[]string{store.ScopeRead, store.ScopeSkills}, true, true, false, false, true},
-		"write+skills": {[]string{store.ScopeWrite, store.ScopeSkills}, true, true, true, true, true},
-		"all":          {[]string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin, store.ScopeSkills}, true, true, true, true, true},
+		"read":         {[]string{store.ScopeRead}, everything},
+		"write":        {[]string{store.ScopeWrite}, skillWrites},
+		"admin":        {[]string{store.ScopeAdmin}, skillWrites},
+		"skills":       {[]string{store.ScopeSkills}, otherWrites},
+		"read+skills":  {[]string{store.ScopeRead, store.ScopeSkills}, otherWrites},
+		"write+skills": {[]string{store.ScopeWrite, store.ScopeSkills}, nil},
+		"admin+skills": {[]string{store.ScopeAdmin, store.ScopeSkills}, nil},
 	}
-	owner := token(t, svc, store.ScopeWrite, store.ScopeSkills) // makes the fixture: a skill to deprecate
+	owner := token(t, svc, store.ScopeWrite, store.ScopeSkills) // makes the fixture
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			slug := strings.ReplaceAll(name, "+", "-")
 			tok := token(t, svc, tc.scopes...)
 			_, _, err := svc.PutConcept(t.Context(), owner, slug, "skills/plain", skill)
 			require.NoError(t, err)
-			_, _, err = svc.PutSkill(t.Context(), tok, slug, "s", "d", "b", 0)
-			assert.Equal(t, tc.putSkill, err == nil, "PutSkill: %v", err)
-			if err != nil {
-				assert.ErrorIs(t, err, ErrForbidden)
+			_, _, err = svc.PutConcept(t.Context(), owner, slug, "notes/p", playbook)
+			require.NoError(t, err)
+			for _, path := range []string{"tasks/a", "tasks/b"} {
+				_, err = svc.TaskCreate(t.Context(), owner, slug, TaskInput{Path: path, Title: path})
+				require.NoError(t, err)
 			}
-			_, _, err = svc.PutConcept(t.Context(), tok, slug, "skills/plain", skill)
-			assert.Equal(t, tc.putConceptSkill, err == nil, "PutConcept of a Skill: %v", err)
-			if err != nil {
-				assert.ErrorIs(t, err, ErrForbidden, "write alone does not rewrite the skills it runs under")
+			_, err = svc.ClaimTask(t.Context(), owner, slug, "tasks/a", "") // a task somebody else holds
+			require.NoError(t, err)
+			refusedByScope := func(err error) bool {
+				return err != nil && errors.Is(err, ErrForbidden) && strings.Contains(err.Error(), "scope")
 			}
-			// The service checks no `write` scope (the transports do); what
-			// it checks is that `skills` alone grants nothing else.
-			_, _, err = svc.PutConcept(t.Context(), tok, slug, "notes/p", playbook)
-			assert.Equal(t, tc.putConceptOther, err == nil, "PutConcept of another type: %v", err)
-			if err != nil {
-				assert.ErrorIs(t, err, ErrForbidden)
+			calls := map[string]func() error{
+				"PutSkill": func() error { _, _, err := svc.PutSkill(t.Context(), tok, slug, "s", "d", "b", 0); return err },
+				"put a Skill": func() error {
+					_, _, err := svc.PutConcept(t.Context(), tok, slug, "skills/other", strings.ReplaceAll(skill, "plain", "other"))
+					return err
+				},
+				"put a Playbook":       func() error { _, _, err := svc.PutConcept(t.Context(), tok, slug, "notes/q", playbook); return err },
+				"deprecate a Skill":    func() error { _, err := svc.DeprecateSkill(t.Context(), tok, slug, "plain", ""); return err },
+				"deprecate a Playbook": func() error { _, err := svc.DeprecateConcept(t.Context(), tok, slug, "notes/p", ""); return err },
+				"remember":             func() error { _, err := svc.Remember(t.Context(), tok, slug, "a note"); return err },
+				"task":                 func() error { _, err := svc.TaskCreate(t.Context(), tok, slug, TaskInput{Title: "t"}); return err },
+				"claim":                func() error { _, err := svc.ClaimTask(t.Context(), tok, slug, "tasks/b", ""); return err },
+				"claim next":           func() error { _, err := svc.ClaimNextTask(t.Context(), tok, slug, "", ""); return err },
+				"renew":                func() error { _, err := svc.RenewTask(t.Context(), tok, slug, "tasks/a", ""); return err },
+				"complete":             func() error { _, err := svc.CompleteTask(t.Context(), tok, slug, "tasks/a", ""); return err },
+				"fail":                 func() error { _, err := svc.FailTask(t.Context(), tok, slug, "tasks/a", "", "x"); return err },
+				"release":              func() error { _, err := svc.ReleaseTask(t.Context(), tok, slug, "tasks/a", ""); return err },
+				"lint fix":             func() error { _, _, err := svc.FixBundle(t.Context(), tok, slug, true); return err },
 			}
-			_, err = svc.TaskCreate(t.Context(), tok, slug, TaskInput{Title: "t"})
-			assert.Equal(t, tc.task, err == nil, "a task is not a Skill: %v", err)
-			if err != nil {
-				assert.ErrorIs(t, err, ErrForbidden)
+			for call, do := range calls {
+				err := do()
+				assert.Equal(t, slices.Contains(tc.refused, call), refusedByScope(err), "%s: %v", call, err)
 			}
-			_, err = svc.DeprecateConcept(t.Context(), tok, slug, "skills/plain", "")
-			assert.Equal(t, tc.deprecate, err == nil, "deprecating a Skill changes it: %v", err)
-			if err != nil {
+			// A refused write leaves nothing behind: no bundle, no version.
+			if slices.Contains(tc.refused, "put a Playbook") {
+				_, _, err := svc.PutConcept(t.Context(), tok, "fresh-"+slug, "notes/q", playbook)
 				assert.ErrorIs(t, err, ErrForbidden)
+				_, err = svc.bundle(t.Context(), "fresh-"+slug)
+				assert.ErrorIs(t, err, ErrNoBundle, "a refused put creates no bundle")
 			}
 		})
 	}

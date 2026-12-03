@@ -297,8 +297,14 @@ func TestSetFrontmatterKeys(t *testing.T) {
 func TestSearchFallbackAndScope(t *testing.T) {
 	fake := embed.NewFake(1024)
 	svc, _ := newService(t, fake)
+	writer := token(t, svc, store.ScopeWrite)
 	tok := token(t, svc, store.ScopeRead)
-	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "hosts/contabo-main", "---\ntype: Host\n---\nПорт 8115 занят сервисом runet-ip, контейнер backend_runet_ip.\n")
+	// The service checks the write scope itself, whatever the transport did.
+	const host = "---\ntype: Host\n---\nПорт 8115 занят сервисом runet-ip, контейнер backend_runet_ip.\n"
+	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "hosts/contabo-main", host)
+	assert.ErrorIs(t, err, ErrForbidden, "a read token does not write")
+	assert.Contains(t, err.Error(), `"write" scope`)
+	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "hosts/contabo-main", host)
 	require.NoError(t, err)
 
 	fake.Err = errors.New("provider down")
@@ -319,7 +325,7 @@ func TestSearchFallbackAndScope(t *testing.T) {
 
 	// No provider at all: full-text from the start.
 	plain, _ := newService(t, nil)
-	ptok := token(t, plain, store.ScopeRead)
+	ptok := token(t, plain, store.ScopeWrite)
 	_, _, err = plain.PutConcept(t.Context(), ptok, "kb", "a", "---\ntype: x\n---\nЛокальная проверка\n")
 	require.NoError(t, err, "a put without a provider still stores the concept")
 	res, err = plain.Search(t.Context(), ptok, &Query{Text: "локальная проверка", Bundle: "kb"})
@@ -339,7 +345,8 @@ func TestTokenScopesAndBundles(t *testing.T) {
 	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
 	assert.ErrorIs(t, err, ErrExists, "a slug is unique")
 
-	plaintext, tok, err := svc.CreateToken(t.Context(), "admin", "reader", []string{"read"}, []string{"ops"})
+	// Bundle restriction: the token may touch ops, not another bundle.
+	plaintext, tok, err := svc.CreateToken(t.Context(), "admin", "reader", []string{store.ScopeRead, store.ScopeWrite}, []string{"ops"})
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(plaintext, "mem_"))
 	assert.Len(t, plaintext, 36)
@@ -508,7 +515,8 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	}
 	_, err = svc.IndexPending(t.Context(), 10)
 	require.NoError(t, err)
-	_, reader, err := svc.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead}, []string{"alpha"})
+	// The same restriction on a write: the token reads and writes alpha only.
+	_, reader, err := svc.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead, store.ScopeWrite}, []string{"alpha"})
 	require.NoError(t, err)
 
 	only := func(res *Result) []string {
@@ -543,7 +551,9 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	}
 
 	_, _, err = svc.PutConcept(t.Context(), reader, "beta", "x", "---\ntype: x\n---\nзапись\n")
-	assert.ErrorIs(t, err, ErrForbidden, "a read token does not write")
+	assert.ErrorIs(t, err, ErrForbidden, "a write into a foreign bundle is forbidden: the restriction holds on writes too")
+	_, _, err = svc.PutConcept(t.Context(), reader, "alpha", "x", "---\ntype: x\n---\nзапись\n")
+	require.NoError(t, err, "and the token's own bundle is open to its writes")
 }
 
 // Export writes through an os.Root: a symbolic link left in the destination
