@@ -68,6 +68,17 @@ windows amd64/arm64. Take the latest from
 `checksums.txt`, unpack into a directory on `PATH`. With Go 1.27 installed,
 `go install github.com/svetlovtech/capsa/cmd/capsa@latest` works too.
 
+The shorter ways, when the user's system has them:
+
+| System | Install |
+| --- | --- |
+| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` (downloads, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`; `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`) |
+| Debian, Ubuntu | `sudo apt install ./capsa_<version>_linux_amd64.deb` from the release |
+| RHEL, Fedora | `sudo dnf install ./capsa_<version>_linux_amd64.rpm` |
+| Alpine | `sudo apk add --allow-untrusted ./capsa_<version>_linux_amd64.apk` |
+| Windows | `scoop bucket add capsa https://github.com/svetlovtech/capsa` then `scoop install capsa/capsa` |
+| macOS | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` (the binary is not signed with an Apple Developer ID; the cask clears the quarantine flag) |
+
 ```bash
 capsa version
 ```

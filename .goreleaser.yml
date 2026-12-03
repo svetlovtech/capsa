@@ -1,7 +1,8 @@
 # GoReleaser: binaries for linux/darwin/windows (amd64, arm64), archives with
-# the license and README, checksums, an SBOM per archive, and a GitHub Release
-# with a grouped changelog. Validated in CI (`goreleaser check`) and run by
-# .github/workflows/release.yml on a v* tag.
+# the license and README, Linux packages (.deb/.rpm/.apk), a Scoop manifest
+# and a Homebrew cask pushed back into this repository, checksums, an SBOM per
+# archive, and a GitHub Release with a grouped changelog. Validated in CI
+# (`goreleaser check`) and run by .github/workflows/release.yml on a v* tag.
 #   goreleaser check
 #   goreleaser build --snapshot --clean --single-target
 version: 2
@@ -50,8 +51,90 @@ sboms:
     # One SBOM per archive (SPDX JSON), named <archive>.sbom.json.
     artifacts: archive
 
-# Signs and docker images are not produced here: there is no signing key yet,
-# and the container image is built and pushed to GHCR by release.yml.
+# Linux packages for the distributions that install them: Debian/Ubuntu, RHEL/
+# Fedora, Alpine. Same binary as the archives, /usr/bin/capsa, the README under
+# /usr/share/doc. The formats are built for linux amd64 and arm64 only.
+nfpms:
+  - id: default
+    package_name: capsa
+    vendor: svetlovtech
+    homepage: https://svetlovtech.github.io/capsa/
+    maintainer: Aleksei Svetlov <svetlovtech@users.noreply.github.com>
+    description: >-
+      Encrypted memory and knowledge base for AI agents: OKF markdown bundles
+      in PostgreSQL with pgvector, served over MCP, sealed at rest.
+    license: Apache-2.0
+    formats:
+      - deb
+      - rpm
+      - apk
+    bindir: /usr/bin
+    section: utils
+    priority: optional
+    contents:
+      - src: README.md
+        dst: /usr/share/doc/capsa/README.md
+    deb:
+      lintian_overrides:
+        - statically-linked-binary
+        - changelog-file-missing-in-native-package
+
+# Windows: Scoop. The manifest is committed to THIS repository (the default
+# GITHUB_TOKEN is enough for the same repository), at its root, which is where
+# Scoop expects a bucket's manifests:
+#   scoop bucket add capsa https://github.com/svetlovtech/capsa
+#   scoop install capsa/capsa
+scoops:
+  - name: capsa
+    repository:
+      owner: svetlovtech
+      name: capsa
+      branch: main
+    commit_msg_template: "chore(release): scoop manifest for capsa {{ .Tag }} [skip ci]"
+    commit_author:
+      name: svetlovtech
+      email: svetlovtech@users.noreply.github.com
+    homepage: https://svetlovtech.github.io/capsa/
+    description: Encrypted memory and knowledge base for AI agents (MCP over PostgreSQL + pgvector).
+    license: Apache-2.0
+    # A pre-release tag (v1.2.3-rc1) does not move the stable channels.
+    skip_upload: auto
+
+# macOS (and Linux): Homebrew. GoReleaser writes a cask, the form Homebrew now
+# wants for pre-built binaries. It is committed to THIS repository under
+# Casks/, so it works with the default GITHUB_TOKEN:
+#   brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb
+# A proper tap (svetlovtech/homebrew-capsa, `brew install svetlovtech/capsa/capsa`)
+# needs a separate repository and a token that can write to it: change
+# `repository` to the tap and pass HOMEBREW_TAP_TOKEN once it exists
+# (docs/releases.md). The binary is not signed with an Apple Developer ID, so
+# the cask clears the quarantine flag on install (docs/releases.md).
+homebrew_casks:
+  - name: capsa
+    repository:
+      owner: svetlovtech
+      name: capsa
+      branch: main
+    directory: Casks
+    binaries:
+      - capsa
+    commit_msg_template: "chore(release): homebrew cask for capsa {{ .Tag }} [skip ci]"
+    commit_author:
+      name: svetlovtech
+      email: svetlovtech@users.noreply.github.com
+    homepage: https://svetlovtech.github.io/capsa/
+    description: Encrypted memory and knowledge base for AI agents (MCP over PostgreSQL + pgvector).
+    caveats: |
+      capsa is not signed with an Apple Developer ID. The cask clears the
+      quarantine flag at install time; if macOS still refuses to run it:
+        xattr -dr com.apple.quarantine #{bin}/capsa
+    hooks:
+      post:
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/capsa"]
+          end
+    skip_upload: auto
 
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
@@ -111,11 +194,21 @@ release:
 
     Encrypted memory and knowledge base for AI agents: OKF v0.3 bundles in
     PostgreSQL + pgvector, semantic search over MCP.
-
-    Binaries for linux, darwin and windows (amd64, arm64). The Docker image is
+  footer: |
+    **Install.** Archives for linux, darwin and windows (amd64, arm64), Linux
+    packages (`.deb`, `.rpm`, `.apk`), the Docker image
     `ghcr.io/svetlovtech/capsa:{{ .Version }}`. Verify the archives against
     `checksums.txt`; each archive has an SBOM next to it.
-  footer: |
-    **Install:** unpack the archive for your platform, put `capsa` on the PATH,
-    then `capsa doctor --fix` against a PostgreSQL with pgvector. Settings are
+
+    | System | Command |
+    | --- | --- |
+    | Linux / macOS (script) | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` |
+    | Debian, Ubuntu | `sudo apt install ./capsa_{{ .Version }}_linux_amd64.deb` |
+    | RHEL, Fedora | `sudo dnf install ./capsa_{{ .Version }}_linux_amd64.rpm` |
+    | Alpine | `sudo apk add --allow-untrusted ./capsa_{{ .Version }}_linux_amd64.apk` |
+    | Windows (Scoop) | `scoop bucket add capsa https://github.com/svetlovtech/capsa && scoop install capsa/capsa` |
+    | macOS (Homebrew) | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` |
+    | From source (Go 1.27) | `go install github.com/svetlovtech/capsa/cmd/capsa@{{ .Version }}` |
+
+    Then `capsa doctor --fix` against a PostgreSQL with pgvector. Settings are
     `CAPSA_*` environment variables — see the README and `.env.example`.
