@@ -84,11 +84,20 @@ func (r *Repo) InTx(ctx context.Context, fn func(tx *Repo) error) error {
 	if r.tx != nil {
 		return fn(r)
 	}
-	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
-		return fn(&Repo{db: r.db, tx: tx, box: r.box, rewriteWait: r.rewriteWait})
-	})
+	// fn's own errors are worded by fn: they pass through as they are, and
+	// only a failure to begin or to commit is prefixed here.
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("transaction: %w", err)
+		return fmt.Errorf("begin: %w", err)
+	}
+	// A committed transaction's rollback is a no-op: this only undoes an
+	// abandoned one.
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(&Repo{db: r.db, tx: tx, box: r.box, rewriteWait: r.rewriteWait}); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
 }
@@ -511,6 +520,9 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 		return nil
 	})
 	if err != nil {
+		if isAnswer(err) {
+			return UpsertConceptResult{}, err // a conflict, a lease, a missing row: worded already
+		}
 		return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err)
 	}
 	return res, nil
@@ -992,10 +1004,20 @@ func escapeLike(s string) string {
 // inner statement's. A row that is not there is ErrNotFound itself: that is
 // an answer, and the service says which lookup gave it.
 func opErr(op string, err error) error {
+	err = mapErr(err) // pgx's "no rows" becomes ErrNotFound here, not after the check
 	if err == nil || errors.Is(err, ErrNotFound) {
-		return mapErr(err)
+		return err
 	}
-	return fmt.Errorf("%s: %w", op, mapErr(err))
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+// isAnswer reports whether err is one of the repository's typed answers —
+// a version conflict, a lease held by another token, a row that is not
+// there. These are worded completely and are never prefixed with an
+// operation: a client reads "capsa: version conflict: x is at version 2,
+// not 1" as it is.
+func isAnswer(err error) bool {
+	return errors.Is(err, ErrNotFound) || errors.Is(err, ErrVersionConflict) || errors.Is(err, ErrLeaseHeld)
 }
 
 // mapErr translates pgx errors at the repository boundary.
