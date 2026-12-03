@@ -77,6 +77,7 @@ func TestEncryptDecryptCommands(t *testing.T) {
 	code, out = runArgs(t, "decrypt", "--yes")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Greater(t, mustJSON(t, out)["values_changed"], float64(0))
+	assert.Contains(t, mustJSON(t, out)["next"], "remove CAPSA_CONTENT_KEY and CAPSA_CONTENT_KEY_FILE", "turning encryption off is the decrypt and then the key gone")
 	code, out = runArgs(t, "decrypt")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "decrypt changed nothing: rerun with --yes to put plaintext back into every sealed row")

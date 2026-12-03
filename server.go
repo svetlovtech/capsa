@@ -33,6 +33,9 @@ type Server struct {
 	pool             *pgxpool.Pool
 	logger           *slog.Logger
 	mux              *http.ServeMux
+	// instructions is what the MCP server tells its clients: the file named
+	// by CAPSA_INSTRUCTIONS_FILE, or "" for the built-in text.
+	instructions string
 }
 
 // NewServer builds a server. provider nil means the configured embeddings
@@ -48,11 +51,13 @@ func (s *Server) Start(ctx context.Context, pool *pgxpool.Pool, logger *slog.Log
 		logger = slog.Default()
 	}
 	s.pool, s.logger = pool, logger
+	// Always: a hand-built Config with an injected provider (the tests) is
+	// refused like a loaded one, not served with a setting nobody checked.
+	if err := s.cfg.Validate(); err != nil {
+		return fmt.Errorf("capsa: configuration: %w", err)
+	}
 	provider := s.providerOverride
 	if provider == nil {
-		if err := s.cfg.Validate(); err != nil {
-			return err
-		}
 		var err error
 		if provider, err = s.cfg.NewProvider(); err != nil {
 			return err
@@ -95,6 +100,9 @@ func (s *Server) Start(ctx context.Context, pool *pgxpool.Pool, logger *slog.Log
 		Reranker: reranker, RerankCandidates: s.cfg.RerankCandidates, RerankMinScore: s.cfg.RerankMinScore,
 		TaskLease: s.cfg.TaskLease,
 	})
+	if s.instructions, err = s.cfg.InstructionsText(); err != nil {
+		return err
+	}
 	s.routes()
 	return nil
 }
@@ -112,7 +120,9 @@ func (s *Server) routes() {
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ready"})
 	})
-	mux.Handle("/mcp", mcp.New(s.svc).Handler())
+	mux.Handle("/mcp", mcp.New(s.svc, mcp.Options{
+		Version: Version, Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
+	}).Handler())
 	api.NewHandler(s.svc).Register(mux)
 	// The admin page is static and open; the data behind it is not: every
 	// /api/admin call it makes needs the admin token the user enters.

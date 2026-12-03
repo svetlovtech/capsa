@@ -196,30 +196,33 @@ The content is read through the store (`ListConceptContents`) and written
 through `PutConcept`, so the sealing rules hold. `ImportStats.Lint` carries
 `LintCounts{Errors, Warnings}`: the lint never blocks an import.
 
-## The MCP tool to wire
+## The MCP tool and the admin routes
 
-**`okf_lint`** — check a bundle, a concept, or a draft, and offer the fixes.
-Read scope to lint; the write scope for `fix: "apply"`.
+**`okf_lint`** is registered on `main` (`internal/mcp/lint.go`): the linter
+never refuses a concept and changes nothing unless `fix` is `apply`. It is
+not marked read-only on purpose — a host that auto-approved reads would
+store fixes without asking.
 
 | parameter | | |
 |---|---|---|
-| `bundle` | string | the slug (required for the bundle form) |
-| `path` | string | a concept id: lint that concept only (optional) |
-| `content` | string | a draft OKF file: the inline check, with `path` as its id (optional) |
-| `fix` | `"none"` (default) \| `"dry_run"` \| `"apply"` | `dry_run` says what would change; `apply` stores new versions |
+| `bundle` | string | a stored bundle: lint it |
+| `path` | string | with `bundle`: lint that concept only. With `content`: the draft's concept id |
+| `content` | string | a draft OKF file: the inline check, the rules of one file, without the bundle (cannot be fixed here; write the fixed text with `memory_put`) |
+| `fix` | `"none"` (default) \| `"dry_run"` \| `"apply"` | `dry_run` says what apply would change; `apply` stores the safe fixes as new versions — the `write` scope, a whole bundle, with no `path` |
 
-Output: JSON text — the `LintReport` (`bundle`, `okf_version`, `source`,
-`errors`, `warnings`, `infos`, `files`, `findings[{rule, severity, path, line,
-message, fix}]`), plus `fixes[{path, applied, version}]` when `fix` is set. The
-description of the tool says what it does **not** do: it never refuses a
-concept and never changes anything unless `fix` is `apply`; errors are
-non-conformance, warnings are what an agent trips on. A caller that wants the
-rules first reads the static rule table (the `--rules` output) — 46 entries —
-or `okf.Rules()` on the server side.
+Output: one JSON object — the `LintReport` (`source` `"stored"` or
+`"content"`, `errors`, `warnings`, `infos`, `files`, `findings[{rule,
+severity, path, line, message, fix}]`), plus `fixes[{path, applied,
+version}]` with a fix, and `truncated`, `findings_total` when the byte budget
+cut the findings. A finding may quote a heading, a key or a link target, never
+body prose; the report goes back to the caller and never into a log line.
 
-The admin route: `GET /api/admin/bundles/{slug}/lint` (the report) and
-`POST /api/admin/bundles/{slug}/lint/fix` (`{"apply": false}` by default), both
-behind the admin scope, both answering 404 for a bundle the token may not read.
+The admin routes (`internal/api/admin.go`): `GET
+/api/admin/bundles/{slug}/lint` answers the report of a stored bundle, and
+`POST /api/admin/bundles/{slug}/lint/fix` answers `{report, fixes}` — a dry
+run unless the body says `{"apply": true}`, which stores the fixes. Both are
+behind the admin scope and answer 404 for a bundle the token may not read;
+the fix is refused with 403 for a bundle outside a restricted token's list.
 
 ## Decisions
 
