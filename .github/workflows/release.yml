@@ -1,7 +1,9 @@
-# Release: on a v* tag, the binaries and archives through GoReleaser and the
-# multi-platform image on GHCR (ghcr.io/svetlovtech/capsa). On a push to main
-# the same image job publishes the :edge tag; on a pull request it only builds
-# (push: false) to prove the Dockerfile.
+# Release: on a v* tag, the binaries and archives through GoReleaser — with
+# the Linux packages (.deb/.rpm/.apk) and the Scoop manifest and Homebrew
+# cask it commits back into this repository — and the multi-platform image on
+# GHCR (ghcr.io/svetlovtech/capsa); then server.json is published to the MCP
+# Registry. On a push to main the same image job publishes the :edge tag; on a
+# pull request it only builds (push: false) to prove the Dockerfile.
 name: Release
 
 on:
@@ -127,6 +129,10 @@ jobs:
             type=semver,pattern={{major}}
             type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
             type=sha,format=long
+          # The registry job below lists this image as the server's package; the
+          # MCP Registry checks this label against the name in server.json.
+          labels: |
+            io.modelcontextprotocol.server.name=io.github.svetlovtech/capsa
 
       - name: Build and push
         uses: docker/build-push-action@v7
@@ -142,3 +148,65 @@ jobs:
           sbom: true
           cache-from: type=gha,scope=capsa
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=capsa' || '' }}
+
+  # -------------------------------------------------------------------------
+  # The MCP Registry (registry.modelcontextprotocol.io): server.json at the
+  # repository root, with the version and the image tag taken from this
+  # release. The namespace io.github.svetlovtech is proven with the workflow's
+  # OIDC token — no stored secret. The image must exist first (the registry
+  # reads its io.modelcontextprotocol.server.name label), so this job waits
+  # for the image. Runs for releases only, never for a pre-release tag.
+  # -------------------------------------------------------------------------
+  registry:
+    name: MCP Registry (server.json)
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-')
+    needs: [release, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      # Pinned deliberately; verify the Sigstore bundle before running it.
+      MCP_PUBLISHER_VERSION: v1.8.21
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Stamp the release version into server.json
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          jq --arg v "$version" \
+            '.version = $v
+             | .packages[0].version = $v
+             | .packages[0].identifier = "ghcr.io/svetlovtech/capsa:" + $v' \
+            server.json > server.tmp.json
+          mv server.tmp.json server.json
+          cat server.json
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+          rm -f "$archive" "$archive.sigstore.json"
+
+      - name: Validate server.json
+        run: ./mcp-publisher validate
+
+      - name: Authenticate to the MCP Registry
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish
+        run: ./mcp-publisher publish
