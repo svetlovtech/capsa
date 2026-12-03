@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -40,6 +42,18 @@ type writeOptions struct {
 	noEdges bool
 	// detail holds identifiers the audit row adds to its own.
 	detail map[string]any
+	// derivedFrom is the episodes a write cites (DerivedFrom): distinct ids
+	// in id order, behind a pointer — the options travel by value through
+	// every write, and stay small (episodes reads them).
+	derivedFrom *[]int64
+}
+
+// episodes is the ids a write cites, nil for none.
+func (o writeOptions) episodes() []int64 {
+	if o.derivedFrom == nil {
+		return nil
+	}
+	return *o.derivedFrom
 }
 
 // ExpectVersion makes the write conditional on the concept's version, the
@@ -101,12 +115,20 @@ func writeOpts(opts []WriteOption) writeOptions {
 	return o
 }
 
-// storeOptions is the repository's view of the options of a write.
+// storeOptions is the repository's view of the options of a write. The audit
+// row's detail carries the episodes a write cites, beside what the write
+// itself adds: identifiers, never a text.
 func (o writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
+	detail := o.detail
+	if o.derivedFrom != nil {
+		detail = make(map[string]any, len(o.detail)+1)
+		maps.Copy(detail, o.detail)
+		detail["episodes"] = *o.derivedFrom
+	}
 	return store.WriteOptions{
 		ExpectedVersion: o.expectedVersion, MustNotExist: o.versionChecked && o.expectedVersion == 0,
 		ExceptLeaseOf: o.exceptLeaseOf, AnyLeaseRefuses: o.anyLeaseRefuses,
-		Audit: &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: o.action, Extra: o.detail},
+		Audit: &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: o.action, Extra: detail},
 	}
 }
 
@@ -608,4 +630,206 @@ func indentation(line string) string {
 
 func indented(line string) bool {
 	return strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t")
+}
+
+// ---------------------------------------------------------------------------
+// The episodes a write was derived from
+// ---------------------------------------------------------------------------
+
+// DerivedFromKey is the frontmatter key that holds the episodes a concept
+// was written from: a list of episode ids. An `x-` key, by the convention
+// x-capsa-depends-on set (OKF §4.1: a producer names its own keys
+// x-<producer>-<name>), and not `sources`: an entry there costs some 170
+// bytes an episode in every memory_get against about 15 for an id here, and
+// an episode is in no bundle directory that a `sources.resource` could name
+// until episodes export (journal 016).
+const DerivedFromKey = "x-capsa-derived-from"
+
+// MaxDerivedFrom is the most episodes one write may cite.
+const MaxDerivedFrom = 200
+
+// ErrHumanReviewed marks a write refused because the concept it cites
+// episodes onto is human-reviewed. A whole-file put does not restamp
+// generated.at (journal 010), so a verified concept could otherwise change
+// under a person's verification and keep its tier; the draft-and-task path
+// is the only one a consolidated write has to a verified concept.
+var ErrHumanReviewed = errors.New("capsa: a human-reviewed concept is not rewritten by a write that cites episodes")
+
+// DerivedFrom cites the episodes a write consolidates. Their ids are merged
+// into the file's x-capsa-derived-from as a line edit — the entries the
+// file already has stay in order, none is repeated, a CRLF file stays CRLF
+// — and the write records them in one transaction three times: in the file,
+// in memory_episode_sources (so the inbox shows cited_by and the console
+// lists a concept's episodes without opening sealed files) and in the audit
+// row's `episodes`. Every id must be an episode of the write's bundle,
+// whatever its state — citing an old, consolidated episode is legitimate
+// provenance; a foreign id refuses the write (store.ErrNotFound) and
+// nothing is stored. Onto a human-reviewed concept the write is refused
+// with ErrHumanReviewed. A later whole-file put that drops the key empties
+// the link rows: the table follows the file.
+func DerivedFrom(ids []int64) WriteOption {
+	return func(o *writeOptions) {
+		if len(ids) == 0 {
+			o.derivedFrom = nil
+			return
+		}
+		distinct := slices.Compact(slices.Sorted(slices.Values(slices.Clone(ids))))
+		o.derivedFrom = &distinct
+	}
+}
+
+// ErrInvalidDerivedFrom marks cited episodes that make no sense: an id
+// that is not positive, or too many of them.
+var ErrInvalidDerivedFrom = errors.New("capsa: invalid derived_from")
+
+// checkDerivedFrom refuses ids that cannot be an episode's, or too many.
+func checkDerivedFrom(ids []int64) error {
+	if len(ids) > MaxDerivedFrom {
+		return fmt.Errorf("%w: at most %d episodes a write, got %d", ErrInvalidDerivedFrom, MaxDerivedFrom, len(ids))
+	}
+	for _, id := range ids {
+		if id <= 0 {
+			return fmt.Errorf("%w: an episode id is 1 or more, got %d", ErrInvalidDerivedFrom, id)
+		}
+	}
+	return nil
+}
+
+// withDerivedFrom is the concept of a write read again with the cited
+// episodes merged into its file: the merged file is what is stored — one
+// version, one content hash. A file that cites them all already is read as
+// it is.
+func withDerivedFrom(p, content string, c *okf.Concept, o writeOptions) (*okf.Concept, error) {
+	ids := o.episodes()
+	if len(ids) == 0 {
+		return c, nil
+	}
+	if err := checkDerivedFrom(ids); err != nil {
+		return nil, err
+	}
+	merged, err := mergeDerivedFrom(content, ids)
+	if err != nil {
+		return nil, fmt.Errorf("derived_from: %w", err)
+	}
+	if merged == content {
+		return c, nil
+	}
+	return parse(p, merged)
+}
+
+// mergeDerivedFrom returns the content with the ids added to its
+// x-capsa-derived-from: the entries the file has stay first, in their
+// order, and each new id follows; none is repeated. A flow list is
+// rewritten on its own line, a block list gains item lines after its last
+// item, and a missing key gets a line where setFrontmatterKeys puts a new
+// one — right after `type:`, else at the end of the block. Everything else
+// stays byte for byte: the delimiters, a byte order mark, the body, the
+// file's line endings.
+func mergeDerivedFrom(content string, ids []int64) (string, error) {
+	existing := derivedFromOfContent(content)
+	merged := slices.Clone(existing)
+	for _, id := range ids {
+		if !slices.Contains(merged, id) {
+			merged = append(merged, id)
+		}
+	}
+	if len(merged) == len(existing) {
+		return content, nil // the file cites them all already
+	}
+	idsOf := func(list []int64) string {
+		parts := make([]string, len(list))
+		for i, id := range list {
+			parts[i] = strconv.FormatInt(id, 10)
+		}
+		return strings.Join(parts, ", ")
+	}
+	added := merged[len(existing):] // what the file did not have, in order
+	return editFrontmatter(content, func(lines []string, nl string) []string {
+		key := DerivedFromKey + ":"
+		i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, key) })
+		if i < 0 {
+			// A missing key goes right after `type:`, else at the end of the
+			// block, with the line break of the line it follows.
+			at, br := len(lines), nl
+			for j, l := range lines {
+				if strings.HasPrefix(l, "type:") {
+					at, br = j+1, lineBreak(l)
+					break
+				}
+			}
+			if at == len(lines) && len(lines) > 0 {
+				br = lineBreak(lines[len(lines)-1])
+			}
+			return slices.Insert(lines, at, key+" ["+idsOf(merged)+"]"+br)
+		}
+		line := lines[i]
+		br := lineBreak(line)
+		value := strings.TrimSuffix(line[len(key):], br)
+		if strings.TrimSpace(value) == "" && i+1 < len(lines) && indented(lines[i+1]) {
+			// A block list: the new ids join as item lines, at the list's
+			// own indentation, after its last item.
+			indent := indentation(lines[i+1])
+			at := i + 1
+			for at < len(lines) && indented(lines[at]) {
+				at++
+			}
+			items := make([]string, 0, len(added))
+			for _, id := range added {
+				items = append(items, indent+"- "+strconv.FormatInt(id, 10)+br)
+			}
+			return slices.Insert(lines, at, items...)
+		}
+		// A flow list — or a scalar that should have been one: the line is
+		// rewritten in place, a comment after the list kept.
+		_, comment, _ := strings.CutLast(value, "]")
+		lines[i] = key + " [" + idsOf(merged) + "]" + comment + br
+		return lines
+	})
+}
+
+// derivedFromOfContent is derivedFromOf on a concept file.
+func derivedFromOfContent(content string) []int64 {
+	c, err := okf.ParseConcept("", "", []byte(content))
+	if err != nil {
+		return nil
+	}
+	return derivedFromOf(c.Frontmatter)
+}
+
+// derivedFromOf reads the ids in a frontmatter's x-capsa-derived-from, in
+// their order and without repeats. A list is a list; a bare value is a list
+// of one (§11.2 rule 2); an entry that is not a positive integer is dropped
+// — it cannot name an episode, as a dependency that does not normalize is
+// dropped.
+func derivedFromOf(fm map[string]any) []int64 {
+	var out []int64
+	add := func(v any) {
+		var id int64
+		switch t := v.(type) {
+		case int:
+			id = int64(t)
+		case int64:
+			id = t
+		case uint64:
+			if t <= math.MaxInt64 {
+				id = int64(t)
+			}
+		case float64:
+			id = int64(t)
+		case string:
+			id, _ = strconv.ParseInt(strings.TrimSpace(t), 10, 64)
+		}
+		if id > 0 && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	switch v := fm[DerivedFromKey].(type) {
+	case []any:
+		for _, it := range v {
+			add(it)
+		}
+	default:
+		add(v)
+	}
+	return out
 }

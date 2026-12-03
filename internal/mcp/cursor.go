@@ -8,24 +8,28 @@ import (
 )
 
 // A cursor is opaque and stable: the base64url of a JSON object that says
-// which listing stopped and where. It names a position — the last path a page
-// returned — never a row number, so rows added before it are seen on the next
-// call from the start and nothing is returned twice; and because it carries
-// the listing's own filters, a cursor sent with another bundle or filter is
-// refused rather than reinterpreted. It is not signed: it grants nothing a
-// token could not ask for itself — the service applies the token's bundle
-// restriction on every call.
+// which listing stopped and where. It names a position by its key — the last
+// path a page returned, or the last episode id of a queue page — never an
+// offset, so nothing is returned twice and a row added before the position
+// is seen from the start; and because it carries the listing's own filters, a
+// cursor sent with another bundle or filter is refused rather than
+// reinterpreted. It is not signed: it grants nothing a token could not ask
+// for itself — the service applies the token's bundle restriction on every
+// call.
 type cursor struct {
 	Bundle string `json:"b"`
 	Prefix string `json:"p"`
 	Status string `json:"s"`
 	All    bool   `json:"a"`
 	After  string `json:"after"`
+	// Listing names a listing that is neither a concept's nor a task's page
+	// (the consolidation queue); empty for those two, whose shape predates it.
+	Listing string `json:"l,omitempty"`
 }
 
 var errBadCursor = errors.New("not a cursor this server issued")
 
-func encodeCursor(c cursor) string {
+func encodeCursor(c *cursor) string {
 	raw, _ := json.Marshal(c) //nolint:errchkjson // strings and a bool
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
