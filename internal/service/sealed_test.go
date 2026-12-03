@@ -2,6 +2,7 @@ package service
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"testing"
@@ -111,4 +112,52 @@ func TestSealedEditAndLintFix(t *testing.T) {
 	row := mustAudit(t, repo, "concept.edit", "notes/bare")
 	assert.Equal(t, "replace", mustKey(t, row.Detail, "op"))
 	assert.Equal(t, float64(1), mustKey(t, row.Detail, "heading"))
+}
+
+// A sealed instance with no embedding provider cannot search by meaning:
+// the vectors are never made and the full-text index is empty for sealed
+// content by design. The search used to answer an empty page with
+// low_confidence false — "no such knowledge" — where the truth is that the
+// instance cannot look. It says so now: the reason names both halves, and
+// the answer is flagged. The message carries no content and no query.
+func TestSealedSearchWithoutAProviderSaysSo(t *testing.T) {
+	const marker = "SEALED-BLIND-7c1a"
+	svc, _, pool := sealedService(t, nil)
+	writer := token(t, svc, store.ScopeWrite, store.ScopeRead)
+	_, _, err := svc.PutConcept(t.Context(), writer, "sealed", "notes/a", "---\ntype: Note\ntitle: "+marker+"\n---\n"+marker+" words\n")
+	require.NoError(t, err)
+	assertNoPlaintext(t, pool, marker)
+
+	res, err := svc.Search(t.Context(), writer, &Query{Text: marker + " words", Bundle: "sealed"})
+	require.NoError(t, err)
+	assert.Empty(t, res.Hits, "nothing can be found: no vector, no full-text index")
+	assert.Equal(t, "fts", res.Mode)
+	assert.Equal(t, "no embedding provider is configured, and sealed content has no full-text index: search by meaning is off", res.Fallback)
+	assert.True(t, res.LowConfidence, "the answer is flagged: it may have nothing behind it")
+	raw, err := json.Marshal(res)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), marker, "no content and no query in the answer's reason")
+	assert.Contains(t, string(raw), `"low_confidence":true`)
+
+	// The same content with a provider: found by its vector, no reason.
+	withProvider, _, _ := sealedService(t, embed.NewFake(1024))
+	_, _, err = withProvider.PutConcept(t.Context(), writer, "sealed", "notes/a", "---\ntype: Note\ntitle: "+marker+"\n---\n"+marker+" words\n")
+	require.NoError(t, err)
+	res, err = withProvider.Search(t.Context(), writer, &Query{Text: marker + " words", Bundle: "sealed"})
+	require.NoError(t, err)
+	assert.Equal(t, "vector", res.Mode)
+	assert.Empty(t, res.Fallback)
+	require.Len(t, res.Hits, 1)
+
+	// Unsealed with no provider: the full-text index does the search, and
+	// the reason says only that there is no provider.
+	plain, _ := newService(t, nil)
+	_, _, err = plain.PutConcept(t.Context(), writer, "kb", "notes/a", "---\ntype: Note\n---\n"+marker+" words\n")
+	require.NoError(t, err)
+	res, err = plain.Search(t.Context(), writer, &Query{Text: marker + " words", Bundle: "kb"})
+	require.NoError(t, err)
+	assert.Equal(t, "fts", res.Mode)
+	assert.Equal(t, "no embedding provider configured", res.Fallback)
+	assert.False(t, res.LowConfidence, "found by the full-text index: nothing is blind")
+	require.Len(t, res.Hits, 1)
 }
