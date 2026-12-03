@@ -969,6 +969,15 @@
       : el('span', null, chip('full-text only', 'warn'), el('small', null, 'no embeddings endpoint'));
   }
 
+  // waitingNode is how many episodes wait in the consolidation queue, over
+  // every bundle: a backlog a person may want to clear by hand.
+  function waitingNode(status) {
+    if (!status) return el('span', { class: 'muted' }, '—');
+    const waiting = Number(pick(status, 'episodes_waiting')) || 0;
+    if (waiting === 0) return '0';
+    return el('span', null, chip(int.format(waiting), 'warn'), el('small', null, 'memory_remember notes no agent consolidated yet'));
+  }
+
   function renderTally(node, bundles) {
     const sum = (key) => bundles.reduce((n, b) => n + (Number(pick(b, key)) || 0), 0);
     const pending = sum('pending_chunks');
@@ -981,6 +990,7 @@
       item('Bundles', fmtInt(bundles.length)),
       item('Concepts', fmtInt(sum('concepts'))),
       item('Pending chunks', pending > 0 ? chip(int.format(pending), 'warn') : '0'),
+      item('Episodes waiting', waitingNode(state.status)),
       item('Tokens', state.stats ? fmtInt(pick(state.stats, 'tokens')) : el('span', { class: 'muted' }, '—')),
     );
   }
@@ -1286,6 +1296,10 @@
       fact('Lease', 'claimed; the server returns the task to open when the lease runs out (CAPSA_TASK_LEASE_SECONDS, 900 s by default)');
     }
     if (type === 'Skill') fact('Skill name', frontmatterValue(frontmatter, 'name'));
+    // The episodes a concept was written from (x-capsa-derived-from): the
+    // provenance of a consolidation, read off the file.
+    const derived = derivedFrom(frontmatter);
+    if (derived.length) fact('Derived from episodes', derived.join(', '));
     const links = neighbors.map((n) => {
       const nPath = pick(n, 'Path', 'path') || '';
       const out = pick(n, 'Out', 'out');
@@ -1443,29 +1457,148 @@
 
   /* ---------- episodes ---------- */
 
+  // OUTCOMES is what a mark can say, in the words the console and the tools
+  // share, with a line of help for a person deciding, and what else the
+  // outcome names.
+  const OUTCOMES = [
+    { value: 'noop', label: 'Nothing to add', input: null, help: 'noise, or what a concept says already: the note stays, listed as noop' },
+    { value: 'applied', label: 'Concepts written', input: 'Concept paths', help: 'the concepts written for these episodes, their paths separated by commas' },
+    { value: 'review', label: 'Needs a review', input: 'Review task', help: 'the path of the task that holds them' },
+  ];
+
+  // episodeStateChip is an episode's place: waiting in the queue, or how it
+  // left it. The colour is a second signal only.
+  function episodeStateChip(episode) {
+    const outcome = pick(episode, 'outcome') || '';
+    if (!outcome) return chip('waiting', 'warn');
+    return chip(outcome, outcome === 'applied' ? 'ok' : outcome === 'review' ? 'warn' : '');
+  }
+
+  // derivedFrom reads the episode ids a concept's x-capsa-derived-from
+  // names: a flow list on the key's line, or the item lines under it.
+  function derivedFrom(raw) {
+    const lines = String(raw || '').split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const m = /^x-capsa-derived-from:(.*)$/.exec(lines[i]);
+      if (!m) continue;
+      const ids = m[1].match(/\d+/g) || [];
+      if (ids.length) return ids;
+      for (let j = i + 1; j < lines.length && /^\s+-\s*/.test(lines[j]); j++) {
+        const id = /\d+/.exec(lines[j]);
+        if (id) ids.push(id[0]);
+      }
+      return ids;
+    }
+    return [];
+  }
+
+  // markBar is how a person clears the queue: the waiting episodes ticked in
+  // the table, an outcome, and what the outcome names. One question per
+  // decision: the console's dialog asks before the mark, and the answer is
+  // an alert with the counts.
+  function markBar(zoneEl, checkboxes) {
+    const outcome = el('select', { id: 'episodes-outcome' }, ...OUTCOMES.map((o) => el('option', { value: o.value }, o.label)));
+    const help = el('p', { class: 'help', id: 'episodes-outcome-help' }, OUTCOMES[0].help);
+    const names = el('input', { id: 'episodes-names', type: 'text', class: 'mono', autocomplete: 'off', spellcheck: 'false',
+      placeholder: 'notes/deploy, runbooks/rollback' });
+    const namesLabel = el('label', { for: 'episodes-names' }, 'Concept paths');
+    const namesField = el('div', { class: 'field' }, namesLabel, names);
+    const count = el('span', { class: 'muted' }, '0 selected');
+    const mark = el('button', { type: 'button', class: 'btn', disabled: true }, 'Mark selected');
+    const ticked = () => checkboxes.filter((c) => c.checked);
+    const current = () => OUTCOMES.find((o) => o.value === outcome.value) || OUTCOMES[0];
+    const sync = () => {
+      help.textContent = current().help;
+      namesLabel.textContent = current().input || '';
+      namesField.hidden = !current().input;
+    };
+    const update = () => {
+      count.textContent = int.format(ticked().length) + ' selected';
+      mark.disabled = ticked().length === 0;
+    };
+    checkboxes.forEach((c) => c.addEventListener('change', update));
+    outcome.addEventListener('change', sync);
+    const all = el('button', { type: 'button', class: 'btn btn-quiet', onclick: () => {
+      const on = ticked().length !== checkboxes.length;
+      checkboxes.forEach((c) => { c.checked = on; });
+      update();
+    } }, 'Select all waiting');
+    mark.addEventListener('click', () => {
+      const ids = ticked().map((c) => Number(c.dataset.id));
+      const chosen = current();
+      const written = names.value.split(',').map((p) => p.trim()).filter(Boolean);
+      const lead = chosen.value === 'noop'
+        ? 'They leave the queue and are listed as noop. The notes stay, and nothing else changes.'
+        : chosen.value === 'applied'
+          ? 'They leave the queue, listed as applied with the concepts named.'
+          : 'They leave the queue, listed as review with the task named.';
+      confirmDialog({
+        trigger: mark, title: 'Mark ' + int.format(ids.length) + ' episodes', confirmLabel: 'Mark', lead,
+        action: async () => {
+          const out = await api('/bundles/' + enc(state.bundle) + '/episodes/consolidate', {
+            method: 'POST',
+            body: { episodes: ids, outcome: chosen.value, paths: chosen.value === 'applied' ? written : [], task: chosen.value === 'review' ? names.value.trim() : '' },
+          });
+          const already = (pick(out, 'already') || []).length;
+          alertNode('notice', 'Marked ' + int.format((pick(out, 'marked') || []).length) + ' episodes as ' + chosen.value + '.',
+            already ? int.format(already) + ' were consolidated already.' : int.format(pick(out, 'remaining')) + ' still waiting.', mainAlerts());
+          loadEpisodes(zoneEl);
+        },
+      });
+    });
+    sync();
+    update();
+    return el('div', { class: 'episodes-tools', role: 'group', 'aria-label': 'Mark waiting episodes' },
+      field('episodes-outcome', 'Outcome', outcome, help), namesField,
+      el('div', { class: 'field' }, count, el('div', { class: 'head-actions' }, all, mark)));
+  }
+
+  // loadEpisodes is the bundle's episode log: the newest notes, each with
+  // its state and the concepts that cite it, and how many still wait.
   async function loadEpisodes(zoneEl) {
     const slug = state.bundle;
     const body = el('div', { class: 'zone-body' });
-    zoneEl.replaceChildren(
-      zoneHead('episodes-title', 'Episodes', el('p', { class: 'zone-sub' }, 'Raw memories, the newest ' + EPISODE_LIMIT)),
-      body);
+    const sub = el('p', { class: 'zone-sub' }, 'Raw memories, the newest ' + EPISODE_LIMIT);
+    zoneEl.replaceChildren(zoneHead('episodes-title', 'Episodes', sub), body);
     zoneEl.setAttribute('aria-labelledby', 'episodes-title');
     const data = await fetchInto(body, 'episodes', 'Loading episodes',
       () => api('/bundles/' + enc(slug) + '/episodes?limit=' + EPISODE_LIMIT), () => loadEpisodes(zoneEl));
     if (!data) return;
     const episodes = pick(data, 'episodes') || [];
+    const waiting = Number(pick(data, 'remaining')) || 0;
+    sub.textContent = 'Raw memories, the newest ' + EPISODE_LIMIT + ' · ' + int.format(waiting) + ' waiting in the queue';
     if (!episodes.length) {
-      body.append(emptyNode('No episodes yet. Agents add them through memory_remember.'));
+      body.append(emptyNode('No episodes yet. Agents add them through memory_remember; an agent consolidates them through memory_inbox.'));
       return;
     }
+    const waitingBoxes = [];
+    const rows = episodes.map((ep) => {
+      const id = pick(ep, 'id');
+      const cited = pick(ep, 'cited_by') || [];
+      let box = null;
+      if (!pick(ep, 'outcome')) {
+        box = el('input', { type: 'checkbox', 'aria-label': 'Select episode ' + fmtInt(id) });
+        box.dataset.id = String(id);
+        waitingBoxes.push(box);
+      }
+      return [
+        box || '',
+        fmtInt(id),
+        timeNode(pick(ep, 'happened_at')),
+        el('span', { class: 'mono' }, pick(ep, 'actor') || '—'),
+        el('div', { class: 'pre-cell' }, pick(ep, 'content') || ''),
+        el('span', { class: 'nowrap' }, episodeStateChip(ep)),
+        cited.length
+          ? el('span', { class: 'cited-by' }, ...cited.map((conceptPath, i) => [i ? ', ' : null,
+            el('button', { type: 'button', class: 'link mono', onclick: () => openConcept($('.viewer-doc'), conceptPath) }, conceptPath)]))
+          : el('span', { class: 'muted' }, '—'),
+      ];
+    });
+    if (waitingBoxes.length) body.append(markBar(zoneEl, waitingBoxes));
     body.append(table([
-      { label: '#', num: true }, { label: 'Happened' }, { label: 'Actor' }, { label: 'Content' },
-    ], episodes.map((ep) => [
-      fmtInt(pick(ep, 'ID', 'id')),
-      timeNode(pick(ep, 'HappenedAt', 'happened_at')),
-      el('span', { class: 'mono' }, pick(ep, 'Actor', 'actor') || '—'),
-      el('div', { class: 'pre-cell' }, pick(ep, 'Content', 'content') || ''),
-    ])));
+      { label: 'Mark', nowrap: true }, { label: '#', num: true }, { label: 'Happened' }, { label: 'Actor' },
+      { label: 'Content' }, { label: 'State' }, { label: 'Cited by' },
+    ], rows));
   }
 
   async function renderBundle(view, ticket) {

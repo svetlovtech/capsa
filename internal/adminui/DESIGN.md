@@ -23,13 +23,13 @@ under the dialog, no card grids.
 catalogue list on the left (hanging monospace paths, type and version
 beneath), the document on the right (facts, frontmatter, the text set in the
 serif, neighbours). The first screen of Browse carries the status strip: the
-eight figures that answer "is it healthy and what is in it".
+nine figures that answer "is it healthy and what is in it".
 
 ## Navigation, by task
 
 | Section | The task | Data |
 |---|---|---|
-| Browse | Is it healthy, what is in it; open a bundle, read or edit a concept, create or delete a bundle | `/healthz`, `/status`, `/stats`, `/bundles`, `/bundles/{slug}/concepts…`, `/episodes` |
+| Browse | Is it healthy, what is in it; open a bundle, read or edit a concept, create or delete a bundle, clear the episode queue | `/healthz`, `/status`, `/stats`, `/bundles`, `/bundles/{slug}/concepts…`, `/episodes`, `/episodes/consolidate` |
 | Search | Run a real search and read the answer an agent gets | `/search`, `/bundles` |
 | Tokens | Mint, read once, revoke | `/tokens` |
 
@@ -70,11 +70,16 @@ lighter than the surface, off-white text.
 
 ## Components beyond the stock set
 
-**Status strip.** A `dl` of eight figures in two rows of four: status, version,
-content (sealed, plaintext, mixed, empty, restricted), search (vector or
-full-text only), bundles, concepts, pending chunks, tokens. A state is a chip
-plus a line of explanation under it ("42 sealed, 7 plaintext: run capsa
-encrypt"); the colour never carries the meaning alone.
+**Status strip.** A `dl` of nine figures in three rows of three: status,
+version, content (sealed, plaintext, mixed, empty, restricted), search
+(vector or full-text only), bundles, concepts, pending chunks, episodes
+waiting, tokens — the two backlogs side by side in the last row. A state is
+a chip plus a line of explanation under it ("42 sealed, 7 plaintext: run
+capsa encrypt", "3 memory_remember notes no agent consolidated yet"); the
+colour never carries the meaning alone. Episodes waiting is
+whole-installation data (`/status`), so a bundle-restricted token sees the
+same dash as for content and search; its bundle's own count is the Episodes
+zone's sub-line.
 
 **Reader.** The concept's body rendered through a reading subset of
 CommonMark (headings, fenced code with its language in the corner, lists
@@ -84,7 +89,10 @@ text, sticky on wide screens, a row of chips under 960px; a contents link
 moves focus to its heading. Links to `.md` files and to extension-less paths
 open the concept; other schemes open in a new tab; anything else stays text.
 "Raw file" shows the verbatim content. Frontmatter is a key/value list with
-its nested lines in monospace, not a block of YAML.
+its nested lines in monospace, not a block of YAML. A concept written from
+episodes carries their ids as a `Derived from episodes` fact, read off its
+`x-capsa-derived-from` — the provenance of a consolidation, shown where the
+other facts of the concept are.
 
 **Editor.** The whole file in a monospace `textarea`; Save and Ctrl+S send
 the content with `expected_version`, the version the editor opened. A 409 is
@@ -100,6 +108,19 @@ and says when the answer came from a fallback or is flagged low confidence.
 A hit is its score in tabular figures in the margin, the chunk text exactly
 as the agent reads it (line breaks kept), its heading, type, status, trust
 tier and version, and a path that opens the concept in the viewer.
+
+**Episode log and the mark bar.** The Episodes zone lists the newest notes
+with their place — `waiting` in the consolidation queue, or the outcome
+that took them out (`applied`, `noop`, `review`) — and `Cited by`, the
+concepts whose `x-capsa-derived-from` names the note, each a link into the
+reader. The zone's sub-line says how many still wait. Above the table, when
+anything waits, the mark bar is how a person clears junk: a checkbox a
+waiting note (Select all waiting for the lot), an outcome with one line of
+help, the paths or the task the outcome names, and `Mark selected`, quiet
+until a note is ticked. One question per decision: the console's dialog asks
+before the mark, and the answer is an alert with the counts. The mark is
+`memory_consolidate` through the admin route, audited as `admin:<name>`;
+it changes no concept, and the notes stay.
 
 **Segmented control.** Reader / Raw file as two buttons with `aria-pressed`;
 the pressed one sits on the accent wash.
