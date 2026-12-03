@@ -82,3 +82,5 @@ number that was taken and never merged stays taken.
 | 012 | 2026-12-03 | [A contract written before its code](012-2026-12-03-a-contract-before-its-code.md) |
 | 013 | 2026-12-03 | [What five clean branches did to each other](013-2026-12-03-what-five-clean-branches-did-to-each-other.md) |
 | 014 | 2026-12-03 | [A skill is a folder, and its files are sealed content](014-2026-12-03-a-skill-is-a-folder.md) |
+| 015 | — | *Reserved — the entry of a branch in flight; titled and linked at its merge* |
+| 016 | 2026-12-03 | [The agent decides, capsa proposes; a consolidation never deprecates](016-2026-12-03-the-agent-decides-capsa-proposes.md) |
