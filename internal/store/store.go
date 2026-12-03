@@ -666,11 +666,24 @@ func (r *Repo) openSummaries(out []ConceptSummary) error {
 
 // DeleteConceptsNotIn removes the concepts of the bundle whose path is not
 // in paths (an import of a bundle that lost files); returns how many went.
-func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string) (int64, error) {
-	ct, err := r.conn().Exec(ctx, `DELETE FROM memory_concepts WHERE bundle_id = $1::uuid AND NOT (path = ANY($2::text[]))`,
-		bundleID, toArray(paths))
+// With an audit row, each deleted concept gets one (action, bundle, path
+// and the version it had) in the same statement: a client of the change
+// feed can drop what it cached, and a deleted concept is never without its
+// row. Only the named bundle's concepts are touched, whatever their path.
+func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string, audit *AuditRow) (int64, error) {
+	stmt := `DELETE FROM memory_concepts WHERE bundle_id = $1::uuid AND NOT (path = ANY($2::text[]))`
+	args := []any{bundleID, toArray(paths)}
+	if audit != nil {
+		stmt = `WITH gone AS (` + stmt + ` RETURNING path, version)
+			INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
+			SELECT $3::uuid, $4, $5, $1::uuid, gone.path,
+				json_build_object('deleted', true, 'version', gone.version, 'changed', true)
+			FROM gone`
+		args = append(args, nullIfEmpty(audit.TokenID), audit.Actor, audit.Action)
+	}
+	ct, err := r.conn().Exec(ctx, stmt, args...)
 	if err != nil {
-		return 0, fmt.Errorf("delete missing concepts: %w", err)
+		return 0, fmt.Errorf("delete missing concepts: %w", mapErr(err))
 	}
 	return ct.RowsAffected(), nil
 }
@@ -791,6 +804,27 @@ func (r *Repo) ListPendingChunks(ctx context.Context, limit int) ([]PendingChunk
 		FROM memory_chunks WHERE embedding IS NULL ORDER BY concept_id, ord LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list pending chunks: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[PendingChunk])
+	if err != nil {
+		return nil, opErr("list pending chunks", err)
+	}
+	if err := r.openPending(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListPendingChunksOf returns the chunks of one concept that still have no
+// embedding, in order: what a write of that concept embeds at once. It
+// reads that concept's rows only — the indexer's listing (ListPendingChunks)
+// is the whole installation's, and a put that read it opened every pending
+// chunk of every concept to find its own.
+func (r *Repo) ListPendingChunksOf(ctx context.Context, conceptID int64) ([]PendingChunk, error) {
+	rows, err := r.conn().Query(ctx, `SELECT concept_id AS concept_id, ord AS ord, heading AS heading, text AS text
+		FROM memory_chunks WHERE concept_id = $1 AND embedding IS NULL ORDER BY ord`, conceptID)
+	if err != nil {
+		return nil, fmt.Errorf("list pending chunks: %w", mapErr(err))
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[PendingChunk])
 	if err != nil {
