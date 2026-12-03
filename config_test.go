@@ -450,3 +450,41 @@ func TestConstructors(t *testing.T) {
 	_, err = cfg.NewRepo(nil)
 	require.Error(t, err)
 }
+
+// The query instruction follows the model when the setting is left to
+// capsa: a Qwen3 embedding model takes Qwen's, any other model none. Unset
+// used to give Qwen's instruction to every model — bge-m3, e5, OpenAI's —
+// unless the user knew to set the variable to an empty string. An
+// explicitly empty value stays empty; an explicit value wins.
+func TestQueryInstructionFollowsTheModel(t *testing.T) {
+	for name, tc := range map[string]struct {
+		model       string
+		instruction string
+		explicit    bool
+		want        string
+	}{
+		"the default model":                 {model: "", want: qwenQueryInstruction},
+		"a Qwen3 embedding model":           {model: "qwen/qwen3-embedding-4b", want: qwenQueryInstruction},
+		"a Qwen3 embedding model, any case": {model: "Qwen/Qwen3-Embedding-4B", want: qwenQueryInstruction},
+		"a Qwen3 embedding model on Ollama": {model: "qwen3-embedding:0.6b", want: qwenQueryInstruction},
+		"bge-m3":                            {model: "bge-m3", want: ""},
+		"e5":                                {model: "intfloat/multilingual-e5-large", want: ""},
+		"OpenAI":                            {model: "text-embedding-3-small", want: ""},
+		"an unknown model":                  {model: "some/model-capsa-never-heard-of", want: ""},
+		"bge-m3 with an explicit value":     {model: "bge-m3", instruction: "query: ", explicit: true, want: "query:"},
+		"Qwen with an explicitly empty one": {model: "qwen/qwen3-embedding-8b", explicit: true, want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			withDatabase(t)
+			if tc.model != "" {
+				t.Setenv("CAPSA_EMBEDDINGS_MODEL", tc.model)
+			}
+			if tc.explicit {
+				t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", tc.instruction)
+			}
+			cfg, err := LoadConfig("")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, cfg.EmbeddingsQueryInstruction)
+		})
+	}
+}
