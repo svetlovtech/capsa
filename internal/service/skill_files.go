@@ -299,6 +299,10 @@ func (s *Service) ImportSkills(ctx context.Context, actor, dir, slug string, pru
 	// commit together or not at all. (It wrote statement by statement: a
 	// failure halfway left some folders in and others out.)
 	err = s.repo.InTx(ctx, func(tx *store.Repo) error {
+		// The bundle's lock first, before a concept row — the writers' order.
+		if err := tx.LockBundle(ctx, b.ID); err != nil {
+			return fmt.Errorf("import skills: %w", err)
+		}
 		for i, f := range folders {
 			p := paths[i]
 			c, err := okf.ParseConcept(p, skillsDir, f.Skill.Doc.Content)

@@ -581,7 +581,17 @@ func chunkInputs(body string) []store.ChunkInput {
 // rebuildEdges stores the bundle graph computed from the given concepts. Of
 // the task edges only depends_on is stored: blocks is its reverse, which
 // Edges computes, and a relationship is stored once.
+//
+// The bundle's row lock comes first, before a concept is read: a rebuild
+// is whole-bundle — delete everything, insert what the files say now — so
+// one that read before another's commit and wrote after it would put back
+// the links the other removed. Under the lock the second rebuild reads
+// what the first committed. For a put or a bundle's import the lock is
+// held since its first statement and this only re-takes it.
 func (s *Service) rebuildEdges(ctx context.Context, repo *store.Repo, bundleID string, concepts []*okf.Concept) (int, error) {
+	if err := repo.LockBundle(ctx, bundleID); err != nil {
+		return 0, fmt.Errorf("rebuild edges: %w", err)
+	}
 	var scan *okf.Bundle
 	if concepts == nil {
 		rows, err := repo.ListConceptContents(ctx, bundleID)
@@ -843,6 +853,15 @@ func (s *Service) writeConcept(ctx context.Context, tx *store.Repo, tok *store.T
 	b, err := s.bundleForWriteOn(ctx, tx, tok, slug)
 	if err != nil {
 		return nil, nil, res, err
+	}
+	// The bundle's row lock, before a concept row is locked: every writer
+	// to a bundle takes its locks in this order — the bundle, then its
+	// concepts — as a bundle's deletion does (the row, then the cascade), so
+	// the two wait for each other instead of deadlocking. Held to the
+	// commit, it is what makes the rebuild's whole-bundle read and write
+	// one step: a second writer reads what the first committed.
+	if err := tx.LockBundle(ctx, b.ID); err != nil {
+		return nil, nil, res, fmt.Errorf("put concept: %w", err)
 	}
 	// What the write meets, read under the row lock: the concept it
 	// overwrites, if there is one.
