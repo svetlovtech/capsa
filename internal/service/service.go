@@ -1,6 +1,7 @@
-// Package service is the memory service's domain logic: OKF bundles in and
-// out, concepts with their chunks and edges, search with its full-text
-// fallback, agent tokens, and the audit trail behind every write.
+// Package service is capsa's domain logic: OKF bundles in and out, concepts
+// with their chunks and edges, tasks with their lease, skills, search with
+// its full-text fallback, agent tokens, and the audit trail behind every
+// write.
 package service
 
 import (
@@ -11,11 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/rerank"
@@ -144,12 +148,13 @@ func (s *Service) bundleSettings() json.RawMessage {
 	return raw
 }
 
-// ensureBundle creates the bundle on first use and returns it.
-func (s *Service) ensureBundle(ctx context.Context, slug, title, description, version string) (*store.Bundle, error) {
+// ensureBundle creates the bundle on first use — or refreshes its metadata —
+// and returns it, through the repository the caller's write runs on.
+func (s *Service) ensureBundle(ctx context.Context, repo *store.Repo, slug, title, description, version string) (*store.Bundle, error) {
 	if version == "" {
 		version = "0.3"
 	}
-	b, err := s.repo.UpsertBundle(ctx, slug, title, description, version, s.bundleSettings())
+	b, err := repo.UpsertBundle(ctx, slug, title, description, version, s.bundleSettings())
 	if err != nil {
 		return nil, fmt.Errorf("ensure bundle %s: %w", slug, err)
 	}
@@ -158,10 +163,16 @@ func (s *Service) ensureBundle(ctx context.Context, slug, title, description, ve
 
 // bundle resolves a slug; an unknown slug is ErrNoBundle.
 func (s *Service) bundle(ctx context.Context, slug string) (*store.Bundle, error) {
+	return s.bundleOn(ctx, s.repo, slug)
+}
+
+// bundleOn is bundle on a given repository: the pool's, or the transaction
+// of a write.
+func (s *Service) bundleOn(ctx context.Context, repo *store.Repo, slug string) (*store.Bundle, error) {
 	if slug == "" {
 		return nil, ErrNoBundle
 	}
-	b, err := s.repo.GetBundle(ctx, slug)
+	b, err := repo.GetBundle(ctx, slug)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
 	}
@@ -175,7 +186,14 @@ func (s *Service) bundle(ctx context.Context, slug string) (*store.Bundle, error
 // it. A bundle that does not exist yet is created — unless the token is
 // restricted to a list of bundles, which by definition holds existing ones.
 func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
-	b, err := s.bundle(ctx, slug)
+	return s.bundleForWriteOn(ctx, s.repo, tok, slug)
+}
+
+// bundleForWriteOn is bundleForWrite on a given repository — the
+// transaction of the write, so that a bundle created on first use commits
+// with the write or not at all.
+func (s *Service) bundleForWriteOn(ctx context.Context, repo *store.Repo, tok *store.Token, slug string) (*store.Bundle, error) {
+	b, err := s.bundleOn(ctx, repo, slug)
 	switch {
 	case err == nil:
 		return b, allowed(tok, b)
@@ -187,7 +205,7 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
-	return s.ensureBundle(ctx, slug, "", "", "")
+	return s.ensureBundle(ctx, repo, slug, "", "", "")
 }
 
 // allowed checks a token's bundle restriction against a bundle for a write.
@@ -208,19 +226,43 @@ func visible(tok *store.Token, b *store.Bundle) error {
 	return nil
 }
 
+// mayWrite is the service's own check of the write scope, so that no
+// transport can bypass it. The bearer layer and the tool handlers check what
+// a route needs; a write through any other door — a new admin route, the
+// stdio server — is refused here as well, and refused before anything is
+// created. `admin` may write: the admin API stores concepts and moves tasks
+// through the service with its token. What `admin` does not imply is the
+// right to write a Skill — the type rule of mayPutType, which applies to
+// everyone. And `skills` alone grants nothing but Skills.
+func mayWrite(tok *store.Token) error {
+	switch {
+	case tok.HasScope(store.ScopeWrite), tok.HasScope(store.ScopeAdmin):
+		return nil
+	case tok.HasScope(store.ScopeSkills):
+		return fmt.Errorf("%w: the %q scope alone writes Skills only", ErrForbidden, store.ScopeSkills)
+	}
+	return fmt.Errorf("%w: this token (%s) has no %q scope", ErrForbidden, tok.Name, store.ScopeWrite)
+}
+
 // mayPutType applies the scope rule of a concept type to a write. A Skill is
 // the text an agent runs under, so an agent must not be able to rewrite the
 // skills it runs under: writing one takes the `skills` scope, which `write`
-// does not imply and `admin` does not either. And `skills` alone grants
-// nothing else: a token that carries it without `write` writes Skills only.
+// does not imply and `admin` does not either. Every other type takes the
+// write scope (mayWrite).
 func mayPutType(tok *store.Token, typ string) error {
-	switch {
-	case typ == okf.SkillType && !tok.HasScope(store.ScopeSkills):
-		return fmt.Errorf("%w: writing a Skill needs the %q scope", ErrForbidden, store.ScopeSkills)
-	case typ != okf.SkillType && tok.HasScope(store.ScopeSkills) && !tok.HasScope(store.ScopeWrite):
-		return fmt.Errorf("%w: the %q scope alone writes Skills only", ErrForbidden, store.ScopeSkills)
+	if typ == okf.SkillType {
+		if !tok.HasScope(store.ScopeSkills) {
+			return fmt.Errorf("%w: writing a Skill needs the %q scope", ErrForbidden, store.ScopeSkills)
+		}
+		return nil
 	}
-	return nil
+	return mayWrite(tok)
+}
+
+// systemToken stands in for a caller that is the process itself: the CLI,
+// which holds the database and may write anything, Skills included.
+func systemToken(name string) *store.Token {
+	return &store.Token{Name: name, Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin, store.ScopeSkills}}
 }
 
 // CreateBundle makes an empty bundle.
@@ -236,27 +278,68 @@ func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, descript
 	} else if !errors.Is(err, ErrNoBundle) {
 		return nil, err
 	}
-	b, err := s.ensureBundle(ctx, slug, title, description, "")
-	if err != nil {
+	if _, err := s.bundle(ctx, slug); err == nil {
+		return nil, fmt.Errorf("%w: %s", ErrExists, slug)
+	} else if !errors.Is(err, ErrNoBundle) {
 		return nil, err
 	}
-	_ = s.repo.Audit(ctx, "", actor, "bundle.create", b.ID, "", nil)
+	b, err := s.repo.CreateBundle(ctx, slug, title, description, "0.3", s.bundleSettings(),
+		&store.AuditRow{Actor: actor, Action: "bundle.create", Extra: map[string]any{"slug": slug}})
+	if err != nil {
+		return nil, fmt.Errorf("create bundle %s: %w", slug, err)
+	}
 	return b, nil
 }
 
 // DeleteBundle removes a bundle with everything in it.
 func (s *Service) DeleteBundle(ctx context.Context, actor, slug string) error {
-	b, err := s.bundle(ctx, slug)
-	if err != nil {
+	if _, err := s.bundle(ctx, slug); err != nil {
 		return err
 	}
-	if err := s.repo.DeleteBundle(ctx, slug); err != nil {
-		return fmt.Errorf("delete bundle: %w", err)
-	}
-	if err := s.repo.Audit(ctx, "", actor, "bundle.delete", b.ID, "", nil); err != nil {
+	err := s.repo.DeleteBundle(ctx, slug, &store.AuditRow{Actor: actor, Action: "bundle.delete", Extra: map[string]any{"slug": slug}})
+	if err != nil {
 		return fmt.Errorf("delete bundle: %w", err)
 	}
 	return nil
+}
+
+// The audit policy of the service, decided with the change feed in mind (the
+// feed reads the audit log): a write commits with its audit row or not at
+// all. Every write that changes knowledge records its row in its own
+// transaction — a concept write (store.WriteOptions.Audit), an episode, a
+// token, a bundle, an import (store.InTx), a task transition (the status
+// write's row is the transition's) — so the row is there whenever the write
+// is, and a row that cannot be written takes the write back: the caller is
+// told, and nothing half-landed.
+//
+// audit is for the one row that is not the record of a change but a note
+// about a run whose every change already has its own row: the summary of a
+// lint fix (bundle.lint_fix; each fixed concept is a concept.put in its own
+// write). Such a row is best-effort: the run stands, and a failed row is
+// logged — a warning with the identifiers of the write (action, bundle,
+// path) and the database's error code, which is what tells an operator what
+// the log is missing. The row holds identifiers only, and so does the log
+// line. It runs without the caller's cancellation.
+func (s *Service) audit(ctx context.Context, tokenID, actor, action, bundleID, conceptPath string, detail any) {
+	var raw json.RawMessage
+	if detail != nil {
+		raw, _ = json.Marshal(detail) //nolint:errchkjson // identifiers, counts and time values
+	}
+	err := s.repo.Audit(context.WithoutCancel(ctx), tokenID, actor, action, bundleID, conceptPath, raw)
+	if err != nil {
+		s.logger.Warn("capsa: audit row not written; the write stands", "action", action, "bundle", bundleID,
+			"path", conceptPath, "error", auditFailure(err))
+	}
+}
+
+// auditFailure says why an audit row failed without the row in it: a database
+// error is named by its code and constraint, because its message quotes the
+// row it refused.
+func auditFailure(err error) string {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return fmt.Sprintf("code=%s constraint=%s", pgErr.Code, pgErr.ConstraintName)
+	}
+	return shortErr(err)
 }
 
 func validSlug(s string) bool {
@@ -318,7 +401,26 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 	if title == "" {
 		title = slug
 	}
-	bundle, err := s.ensureBundle(ctx, slug, title, b.Description, b.Version)
+	// The whole import is one transaction, its audit row included: a bundle
+	// is stored whole or not at all — an import that fails on its last
+	// concept no longer leaves the ones before it in the database, and the
+	// change feed never misses an import whose row could not be written.
+	var st *ImportStats
+	err = s.repo.InTx(ctx, func(tx *store.Repo) error {
+		st, err = s.importInTx(ctx, tx, actor, src, b, slug, title, prune, wrap)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// importInTx is the body of an import, on the repository of its
+// transaction: every statement it makes commits with the audit row it ends
+// with.
+func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string, src *os.Root, b *okf.Bundle, slug, title string, prune, wrap bool) (*ImportStats, error) {
+	bundle, err := s.ensureBundle(ctx, repo, slug, title, b.Description, b.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +454,7 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 		if h, ok := sourceHashes[c.ID]; ok {
 			row.ContentHash = h
 		}
-		res, err := s.repo.UpsertConcept(ctx, row, actor)
+		res, err := repo.UpsertConcept(ctx, row, actor)
 		if err != nil {
 			return nil, fmt.Errorf("import %s: %w", c.ID, err)
 		}
@@ -365,29 +467,36 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 		} else {
 			st.Updated++
 		}
-		if err := s.repo.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
+		if err := repo.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
 			return nil, fmt.Errorf("import %s: %w", c.ID, err)
 		}
 	}
 	if prune {
-		n, err := s.repo.DeleteConceptsNotIn(ctx, bundle.ID, paths)
+		// Each pruned concept gets its concept.delete row in the delete's
+		// own statement: a client of the change feed drops what it cached.
+		n, err := repo.DeleteConceptsNotIn(ctx, bundle.ID, paths, &store.AuditRow{Actor: actor, Action: "concept.delete"})
 		if err != nil {
 			return nil, fmt.Errorf("import bundle: %w", err)
 		}
 		st.Removed = int(n)
 	}
-	edges, err := s.rebuildEdges(ctx, bundle.ID, concepts)
+	edges, err := s.rebuildEdges(ctx, repo, bundle.ID, concepts)
 	if err != nil {
 		return nil, err
 	}
 	st.Edges = edges
-	pending, err := s.repo.CountPendingChunks(ctx, bundle.ID)
+	pending, err := repo.CountPendingChunks(ctx, bundle.ID)
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	st.Pending = pending
-	detail, _ := json.Marshal(st)
-	if err := s.repo.Audit(ctx, "", actor, "bundle.import", bundle.ID, dir, detail); err != nil {
+	detail, err := json.Marshal(st) //nolint:errchkjson // counts
+	if err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
+	// The row of the import is written in its transaction: it is there
+	// whenever the import is, and never without it.
+	if err := repo.Audit(ctx, "", actor, "bundle.import", bundle.ID, b.Root, detail); err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	s.logger.Info("capsa: bundle imported", "bundle", slug, "concepts", st.Concepts, "created", st.Created,
@@ -447,10 +556,10 @@ func chunkInputs(body string) []store.ChunkInput {
 // rebuildEdges stores the bundle graph computed from the given concepts. Of
 // the task edges only depends_on is stored: blocks is its reverse, which
 // Edges computes, and a relationship is stored once.
-func (s *Service) rebuildEdges(ctx context.Context, bundleID string, concepts []*okf.Concept) (int, error) {
+func (s *Service) rebuildEdges(ctx context.Context, repo *store.Repo, bundleID string, concepts []*okf.Concept) (int, error) {
 	var scan *okf.Bundle
 	if concepts == nil {
-		rows, err := s.repo.ListConceptContents(ctx, bundleID)
+		rows, err := repo.ListConceptContents(ctx, bundleID)
 		if err != nil {
 			return 0, fmt.Errorf("rebuild edges: %w", err)
 		}
@@ -473,7 +582,7 @@ func (s *Service) rebuildEdges(ctx context.Context, bundleID string, concepts []
 		}
 		inputs = append(inputs, store.EdgeInput{Src: e.From, Dst: e.To, Kind: e.Kind})
 	}
-	if err := s.repo.ReplaceEdges(ctx, bundleID, inputs); err != nil {
+	if err := repo.ReplaceEdges(ctx, bundleID, inputs); err != nil {
 		return 0, fmt.Errorf("rebuild edges: %w", err)
 	}
 	return len(inputs), nil
@@ -550,6 +659,48 @@ func (s *Service) ListConcepts(ctx context.Context, tok *store.Token, slug, pref
 	return concepts, wrap("list concepts", err)
 }
 
+// Page sizes of a bundle listing.
+const (
+	DefaultListLimit = 200
+	MaxListLimit     = 1000
+)
+
+// ConceptPage is one page of a bundle's concepts, in path order. NextCursor
+// is the path of the last concept of the page, and empty on the last page.
+type ConceptPage struct {
+	Concepts   []store.ConceptSummary `json:"concepts"`
+	NextCursor string                 `json:"next_cursor,omitempty"`
+}
+
+// ListConceptsPage lists up to limit concepts of a bundle under a prefix, in
+// path order, starting after cursor (the path the previous page ended at).
+// limit 0 is DefaultListLimit; anything else is clamped to 1..MaxListLimit —
+// a small page is small, it is not raised to the default.
+func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, prefix, cursor string, limit int, includeNotCurrent bool) (*ConceptPage, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	switch limit {
+	case 0:
+		limit = DefaultListLimit
+	default:
+		limit = min(max(limit, 1), MaxListLimit)
+	}
+	rows, err := s.repo.ListConceptsPage(ctx, b.ID, NormalizePath(prefix), cursor, limit+1, includeNotCurrent)
+	if err != nil {
+		return nil, wrap("list concepts", err)
+	}
+	page := &ConceptPage{Concepts: rows}
+	if len(rows) > limit {
+		page.Concepts, page.NextCursor = rows[:limit], rows[limit-1].Path
+	}
+	return page, nil
+}
+
 // NormalizePath strips the ".md" suffix and slashes around a concept path.
 func NormalizePath(p string) string {
 	return strings.Trim(strings.TrimSuffix(strings.TrimSpace(p), ".md"), "/")
@@ -578,60 +729,94 @@ func ValidatePath(p string) error {
 	return nil
 }
 
+// ErrMalformedFrontmatter marks frontmatter that does not parse as YAML.
+// The parser's own message may quote the file — a key, an anchor name — so
+// it is never part of the error: the error names the path, nothing more.
+var ErrMalformedFrontmatter = errors.New("capsa: frontmatter does not parse")
+
+// parse reads a concept file; a file without a type is ErrInvalidConcept.
+func parse(p, content string) (*okf.Concept, error) {
+	c, err := okf.ParseConcept(p, path.Dir(p), []byte(content))
+	if errors.Is(err, okf.ErrNotConcept) {
+		return nil, fmt.Errorf("%w: frontmatter needs a non-empty `type`", ErrInvalidConcept)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrMalformedFrontmatter, p)
+	}
+	return c, nil
+}
+
 // PutConcept stores a concept from its whole file content: a new concept, or
 // a new version of an existing one. Unchanged content is a no-op. The
 // concept is chunked and embedded at once when the provider answers; when it
-// does not, the chunks wait for the worker.
-func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string) (*ConceptView, bool, error) {
+// does not, the chunks wait for the worker. ExpectVersion refuses the write
+// when the concept is not at the version the caller read. The write records
+// its audit row in its own transaction.
+func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string, opts ...WriteOption) (*ConceptView, bool, error) {
+	o := writeOpts(opts)
 	if err := ValidatePath(conceptPath); err != nil {
 		return nil, false, err
 	}
 	p := NormalizePath(conceptPath)
-	c, err := okf.ParseConcept(p, path.Dir(p), []byte(content))
-	if errors.Is(err, okf.ErrNotConcept) {
-		return nil, false, fmt.Errorf("%w: frontmatter needs a non-empty `type`", ErrInvalidConcept)
-	}
+	c, err := parse(p, content)
 	if err != nil {
-		return nil, false, fmt.Errorf("parse concept: %w", err)
+		return nil, false, err
 	}
 	if err := mayPutType(tok, c.Type); err != nil {
 		return nil, false, err
 	}
-	b, err := s.bundleForWrite(ctx, tok, slug)
+	row := s.conceptRow("", c) // the bundle is known inside the transaction
+	// One transaction: the bundle when the write creates it, the concept and
+	// its audit row, the chunks and the edges commit together or not at all.
+	// (A chunk write that failed used to leave the new version stored with
+	// the previous version's chunks; a refused row left an empty bundle.)
+	var (
+		b   *store.Bundle
+		res store.UpsertConceptResult
+	)
+	err = s.repo.InTx(ctx, func(tx *store.Repo) error {
+		b, err = s.bundleForWriteOn(ctx, tx, tok, slug)
+		if err != nil {
+			return err
+		}
+		row.BundleID = b.ID
+		res, err = tx.UpsertConceptIf(ctx, row, tok.Name, o.storeOptions(tok))
+		if err != nil {
+			if errors.Is(err, store.ErrVersionConflict) || errors.Is(err, store.ErrLeaseHeld) {
+				return err //nolint:wrapcheck // an answer of the write, worded already: a prefix would bury the conflict
+			}
+			return fmt.Errorf("put concept: %w", err)
+		}
+		if !res.Changed {
+			return nil
+		}
+		if err := tx.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
+			return fmt.Errorf("put concept: %w", err)
+		}
+		if o.noEdges {
+			return nil
+		}
+		_, err = s.rebuildEdges(ctx, tx, b.ID, nil)
+		return err
+	})
 	if err != nil {
 		return nil, false, err
 	}
-	row := s.conceptRow(b.ID, c)
-	_, err = s.repo.GetConcept(ctx, b.ID, p)
-	created := errors.Is(err, store.ErrNotFound)
-	if err != nil && !created {
-		return nil, false, fmt.Errorf("put concept: %w", err)
-	}
-	res, err := s.repo.UpsertConcept(ctx, row, tok.Name)
-	if err != nil {
-		return nil, false, fmt.Errorf("put concept: %w", err)
-	}
 	if res.Changed {
-		if err := s.repo.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
-			return nil, false, fmt.Errorf("put concept: %w", err)
-		}
 		if err := s.indexConcept(ctx, res.ID); err != nil {
 			s.logger.Warn("capsa: concept stored, embedding deferred", "path", p, "error", err)
 		}
-		if _, err := s.rebuildEdges(ctx, b.ID, nil); err != nil {
-			return nil, false, err
-		}
 	}
-	detail, _ := json.Marshal(map[string]any{"created": created, "version": res.Version, "hash": row.ContentHash})
-	_ = s.repo.Audit(ctx, tok.ID, tok.Name, "concept.put", b.ID, p, detail)
 	row.ID, row.Version = res.ID, res.Version
 	v, err := s.view(ctx, b, row)
-	return v, created, err
+	return v, res.Created, err
 }
 
 // DeprecateConcept marks a concept deprecated in its own frontmatter, with
-// an optional replacement, and stores that as a new version.
-func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string) (*ConceptView, error) {
+// an optional replacement, and stores that as a new version. ExpectVersion
+// is checked as on PutConcept; without one, the write is conditional on the
+// version this deprecation itself read.
+func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string, opts ...WriteOption) (*ConceptView, error) {
 	p := NormalizePath(conceptPath)
 	if supersededBy != "" {
 		supersededBy = "/" + strings.Trim(supersededBy, "/")
@@ -647,7 +832,7 @@ func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, 
 	if err != nil {
 		return nil, fmt.Errorf("deprecate %s: %w", p, err)
 	}
-	v, _, err := s.PutConcept(ctx, tok, slug, p, content)
+	v, _, err := s.PutConcept(ctx, tok, slug, p, content, append(orExpected(opts, c.Version), auditAs("concept.deprecate", nil))...)
 	if err != nil {
 		return nil, err
 	}
@@ -657,76 +842,78 @@ func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, 
 // setFrontmatterKeys returns the content with the top-level frontmatter keys
 // set, rewriting only the lines that change so a diff stays small (§4:
 // a producer should not re-serialize what it did not change). An empty value
-// removes the key.
+// removes the key. Everything else — the delimiters, the body, the line
+// endings, a byte order mark — stays byte for byte.
 func setFrontmatterKeys(content string, kv map[string]string) (string, error) {
-	text := strings.TrimPrefix(content, "\ufeff")
-	if !strings.HasPrefix(text, "---\n") {
-		return "", ErrInvalidConcept
-	}
-	rest := text[len("---\n"):]
-	end, bodyAt := closingLine(rest)
-	if end < 0 {
-		return "", ErrInvalidConcept
-	}
-	fm := strings.Split(strings.TrimSuffix(rest[:end], "\n"), "\n")
-	body := rest[bodyAt:]
-	// Edit existing top-level lines in place; collect the new keys.
-	var missing []string
-	for key, val := range kv {
-		found := false
-		for i, line := range fm {
-			if strings.HasPrefix(line, key+":") {
+	return editFrontmatter(content, func(lines []string, nl string) []string {
+		// Edit existing top-level lines in place, in a fixed order; collect
+		// the new keys. A removed line becomes removed and is dropped below.
+		const removed = "\x00"
+		var missing []string
+		for _, key := range slices.Sorted(maps.Keys(kv)) {
+			val, found := kv[key], false
+			for i, line := range lines {
+				if !strings.HasPrefix(line, key+":") {
+					continue
+				}
 				found = true
 				if val == "" {
-					fm[i] = "\x00"
+					lines[i] = removed
 				} else {
-					fm[i] = key + ": " + val
+					lines[i] = key + ": " + val + lineBreak(line)
 				}
 			}
+			if !found && val != "" {
+				missing = append(missing, key+": "+val)
+			}
 		}
-		if !found && val != "" {
-			missing = append(missing, key+": "+val)
+		out := make([]string, 0, len(lines)+len(missing))
+		for _, line := range lines {
+			if line != removed {
+				out = append(out, line)
+			}
 		}
-	}
-	out := make([]string, 0, len(fm)+len(missing))
-	for _, line := range fm {
-		if line != "\x00" {
-			out = append(out, line)
+		// New keys go right after `type:`, else at the end of the block, with
+		// the line break of the line they follow.
+		at, br := len(out), nl
+		for i, line := range out {
+			if strings.HasPrefix(line, "type:") {
+				at, br = i+1, lineBreak(line)
+				break
+			}
 		}
-	}
-	// New keys go right after `type:`, else at the end of the block.
-	at := len(out)
-	for i, line := range out {
-		if strings.HasPrefix(line, "type:") {
-			at = i + 1
-			break
+		if at == len(out) && len(out) > 0 {
+			br = lineBreak(out[len(out)-1])
 		}
-	}
-	out = slices.Insert(out, at, missing...)
-	return "---\n" + strings.Join(out, "\n") + "\n---\n" + strings.TrimPrefix(body, "\n"), nil
+		for i, l := range missing {
+			out = slices.Insert(out, at+i, l+br)
+		}
+		return out
+	})
 }
 
-// closingLine finds the `---` line that closes the frontmatter: the byte
-// offset of the line and of what follows it.
-func closingLine(s string) (lineAt, bodyAt int) {
-	off := 0
-	for {
-		nl := strings.IndexByte(s[off:], '\n')
-		line := s[off:]
-		if nl >= 0 {
-			line = s[off : off+nl]
-		}
-		if strings.TrimSuffix(line, "\r") == "---" {
-			if nl < 0 {
-				return off, len(s)
-			}
-			return off, off + nl + 1
-		}
-		if nl < 0 {
-			return -1, -1
-		}
-		off += nl + 1
+// editFrontmatter returns the content with the lines of its frontmatter
+// rewritten by fn. The delimiters, a byte order mark, the body and every
+// line fn leaves alone stay byte for byte, so a CRLF file stays CRLF. fn
+// receives the lines between the delimiters, each with its own line break,
+// and nl, the file's line break; it returns the lines to store in their
+// place. A file that is not a concept is ErrInvalidConcept.
+func editFrontmatter(content string, fn func(lines []string, nl string) []string) (string, error) {
+	front, body, ok := okf.SplitFrontmatter(content)
+	if !ok {
+		return "", ErrInvalidConcept
 	}
+	front.Lines = fn(front.Lines, lineBreak(front.Open))
+	return front.String() + body, nil
+}
+
+// lineBreak is how a line ends: "\r\n" or "\n". A line without either (the
+// last line of a file) is taken to end like the others, with "\n".
+func lineBreak(line string) string {
+	if strings.HasSuffix(line, "\r\n") {
+		return "\r\n"
+	}
+	return "\n"
 }
 
 // indexConcept embeds the pending chunks of one concept.
@@ -734,16 +921,17 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	if s.embed == nil {
 		return ErrNoEmbeddings
 	}
-	pending, err := s.repo.ListPendingChunks(ctx, 1<<30)
+	// This concept's pending chunks and no others: the whole installation's
+	// listing used to be read and opened here, on every put, for the chunks
+	// of one concept to be picked out of it.
+	pending, err := s.repo.ListPendingChunksOf(ctx, conceptID)
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
 	var ords []int
 	var texts []string
 	for _, p := range pending {
-		if p.ConceptID == conceptID {
-			ords, texts = append(ords, p.Ord), append(texts, okf.Chunk{Heading: p.Heading, Text: p.Text}.Input())
-		}
+		ords, texts = append(ords, p.Ord), append(texts, okf.Chunk{Heading: p.Heading, Text: p.Text}.Input())
 	}
 	if len(ords) == 0 {
 		return nil

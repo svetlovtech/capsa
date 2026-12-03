@@ -2,6 +2,8 @@ package okf
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -226,6 +228,118 @@ func TestWrapDocument(t *testing.T) {
 	assert.Len(t, []rune(c.Description), 200)
 }
 
+// SplitFrontmatter is the one definition of where the frontmatter block ends,
+// for every writer: the block comes back as the file holds it, line break by
+// line break, so a writer that changes one line puts the rest back byte for
+// byte.
+func TestSplitFrontmatter(t *testing.T) {
+	cases := map[string]struct {
+		in    string
+		open  string
+		lines []string
+		close string
+		body  string
+		text  string
+	}{
+		"line feeds": {
+			in: "---\ntype: x\nstatus: open\n---\n# Title\n\nbody\n", open: "---\n", lines: []string{"type: x\n", "status: open\n"},
+			close: "---\n", body: "# Title\n\nbody\n", text: "type: x\nstatus: open\n"},
+		"CRLF": {
+			in: "---\r\ntype: x\r\nstatus: open\r\n---\r\n# Title\r\n\r\nbody\r\n", open: "---\r\n", lines: []string{"type: x\r\n", "status: open\r\n"},
+			close: "---\r\n", body: "# Title\r\n\r\nbody\r\n", text: "type: x\nstatus: open\n"},
+		"byte order mark before the opening line": {
+			in: "\ufeff---\r\ntype: x\r\n---\r\n", open: "\ufeff---\r\n", lines: []string{"type: x\r\n"}, close: "---\r\n", body: "", text: "type: x\n"},
+		"mixed line breaks": {
+			in: "---\r\ntype: x\n---\nbody", open: "---\r\n", lines: []string{"type: x\n"}, close: "---\n", body: "body", text: "type: x\n"},
+		"an empty block": {
+			in: "---\n---\n\n# Title\n", open: "---\n", lines: nil, close: "---\n", body: "\n# Title\n", text: ""},
+		"the closing line without a line break": {
+			in: "---\ntype: x\n---", open: "---\n", lines: []string{"type: x\n"}, close: "---", body: "", text: "type: x\n"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			front, body, ok := SplitFrontmatter(tc.in)
+			require.True(t, ok)
+			assert.Equal(t, tc.open, front.Open)
+			assert.Equal(t, tc.lines, front.Lines)
+			assert.Equal(t, tc.close, front.Close)
+			assert.Equal(t, tc.body, body)
+			assert.Equal(t, tc.text, front.Text(), "as a YAML reader wants it")
+			assert.Equal(t, tc.in, front.String()+body, "the block and the body are the file, byte for byte")
+			// A writer's round trip: a changed line keeps the file's own break.
+			if len(front.Lines) > 0 {
+				edited := front
+				edited.Lines = append([]string{front.Lines[0]}, front.Lines[1:]...)
+				assert.Equal(t, tc.in, edited.String()+body)
+			}
+		})
+	}
+	for name, in := range map[string]string{
+		"never closes":                            "---\ntype: x\n",
+		"no opening line":                         "type: x\n---\n",
+		"a delimiter with more on the line":       "---\ntype: x\n--- more\n",
+		"an indented opening line":                " ---\ntype: x\n---\n",
+		"an empty file":                           "",
+		"a lone carriage return is no line break": "---\rtype: x\r---\r",
+		"a byte order mark alone":                 "\ufeff",
+	} {
+		_, body, ok := SplitFrontmatter(in)
+		assert.False(t, ok, name)
+		assert.Empty(t, body, name)
+	}
+}
+
+// A bundle index saved with CRLF line endings carries its metadata like any
+// other: the root index used to be read with a line-feed-only rule.
+func TestScanBundleReadsACRLFIndex(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "index.md"),
+		[]byte("---\r\nokf_version: \"0.3\"\r\ntitle: Ops\r\n---\r\n# Ops\r\n"), 0o644))
+	b, err := ScanBundle(root)
+	require.NoError(t, err)
+	assert.Equal(t, "0.3", b.Version)
+	assert.Equal(t, "Ops", b.Title)
+}
+
+// The heading rule is CommonMark's: a closing sequence of hashes counts as
+// one only when a space or a tab precedes it. `## C#` used to lose its last
+// hash, and `### ##` is an empty heading, not "##".
+func TestHeadingClosingSequence(t *testing.T) {
+	for _, tc := range []struct {
+		line  string
+		level int
+		title string
+	}{
+		{"## C#", 2, "C#"}, {"## Title ##", 2, "Title"}, {"## Title#", 2, "Title#"}, {"## Title ###  ", 2, "Title"},
+		{"### ##", 3, ""}, {"# #", 1, ""}, {"##  Title", 2, "Title"}, {"##\ta tab", 2, "a tab"}, {"## ", 2, ""},
+	} {
+		level, title, ok := ATXHeading(tc.line)
+		require.True(t, ok, tc.line)
+		assert.Equal(t, tc.level, level, tc.line)
+		assert.Equal(t, tc.title, title, tc.line)
+	}
+	for _, line := range []string{"####### seven hashes", "#no space", "##", "#"} {
+		_, _, ok := ATXHeading(line)
+		assert.False(t, ok, line)
+	}
+	c, err := ParseConcept("a", "", []byte("---\ntype: Note\n---\n## C#\n\nThe language.\n"))
+	require.NoError(t, err)
+	chunks := ChunkBody(c.Body, DefaultChunkOptions())
+	require.Len(t, chunks, 1)
+	assert.Equal(t, "C#", chunks[0].Heading, "the chunk is headed with the whole heading")
+}
+
+// An image is not a link: `![alt](x)` embeds an asset and Edges makes no
+// edge to it, whatever its target is named.
+func TestImagesAreNotLinks(t *testing.T) {
+	c, err := ParseConcept("a", "", []byte("---\ntype: Note\n---\n![diagram](diagram.md)\nSee [b](b.md) and ![x](b.md).\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"b.md"}, c.Links)
+	b := &Bundle{Concepts: []*Concept{c, {ID: "b", Dir: ""}, {ID: "diagram", Dir: ""}}}
+	edges := b.Edges()
+	assert.Equal(t, []Edge{{From: "a", To: "b", Kind: EdgeLink}}, edges)
+}
+
 // A closing delimiter as the last line, without a newline after it, closes
 // the frontmatter; a file without one is not a concept.
 func TestClosingDelimiterAtTheEnd(t *testing.T) {
@@ -269,5 +383,5 @@ func TestFrontmatterValues(t *testing.T) {
 func TestLinksOf(t *testing.T) {
 	c, err := ParseConcept("a", "", []byte("---\ntype: x\n---\n[a](/a.md) [b](/b.md \"title\") [c](/c.md 'q')\n\n[ref]: /d.md\n[^fn]: footnote text\n![img](/i.png)\n"))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/a.md", "/b.md", "/c.md", "/i.png", "/d.md"}, c.Links)
+	assert.Equal(t, []string{"/a.md", "/b.md", "/c.md", "/d.md"}, c.Links, "the image is not a link: an embedded asset is no edge to a concept")
 }

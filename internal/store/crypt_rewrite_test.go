@@ -1,7 +1,9 @@
 package store
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -97,4 +99,38 @@ func TestEncryptAllNeedsAKey(t *testing.T) {
 func TestB2I(t *testing.T) {
 	assert.Equal(t, 1, b2i(true))
 	assert.Equal(t, 0, b2i(false))
+}
+
+// The rewrite waits for a row another connection holds only as long as it
+// is told to, then fails with the message that names the cause — a run when
+// agents are idle — and changes nothing. The wait is shortened for the test;
+// the database's clock ends it, not the test's.
+func TestRewriteGivesUpOnAHeldRow(t *testing.T) {
+	r := testRepo(t) // plaintext
+	ctx := t.Context()
+	b := seedBundle(t, r, "held")
+	res, err := r.UpsertConcept(ctx, concept(b.ID, "ops/ssh", "текст"), "test")
+	require.NoError(t, err)
+	holder, err := r.db.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Rollback(context.Background()) })
+	_, err = holder.Exec(ctx, `UPDATE memory_concepts SET content = 'новый текст' WHERE id = $1`, res.ID)
+	require.NoError(t, err)
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	r.SetBox(box)
+	r.rewriteWait = 20 * time.Millisecond
+
+	n, err := r.EncryptAll(ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "a connection holds content rows", err)
+	assert.Zero(t, n, "nothing was rewritten")
+	var stored string
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT content FROM memory_concepts WHERE id = $1`, res.ID).Scan(&stored))
+	assert.False(t, hasPrefix(stored), "the row is as the holder left it")
+
+	require.NoError(t, holder.Rollback(ctx))
+	n, err = r.EncryptAll(ctx)
+	require.NoError(t, err, "with the lock gone the rewrite goes through")
+	assert.Positive(t, n)
 }

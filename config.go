@@ -41,7 +41,24 @@ const (
 	defaultIndexInterval       = 2 * time.Minute
 	defaultTaskLease           = 900 * time.Second
 	qwenQueryInstruction       = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
+	// qwenFamily spells the Qwen3 embedding models as their names do, on any
+	// provider: qwen/qwen3-embedding-8b, Qwen/Qwen3-Embedding-4B, and the
+	// Ollama tag qwen3-embedding:0.6b.
+	qwenFamily = "qwen3-embedding"
 )
+
+// queryInstructionOf is the instruction the queries sent to a model need
+// when the setting is left to capsa: the Qwen3 embedding instruction for a
+// model of that family (by its name), none for any other model. capsa knows
+// of no other model that takes one, and a wrong instruction in front of a
+// query is worse than none: it used to be Qwen's, for every model, unless
+// the user knew to set CAPSA_EMBEDDINGS_QUERY_INSTRUCTION to nothing.
+func queryInstructionOf(model string) string {
+	if strings.Contains(strings.ToLower(model), qwenFamily) {
+		return qwenQueryInstruction
+	}
+	return ""
+}
 
 // Config is every setting of the server.
 type Config struct {
@@ -125,6 +142,7 @@ func LoadConfig(envFile string) (Config, error) {
 			return Config{}, fmt.Errorf("env file %s: %w", envFile, err)
 		}
 	}
+	model := envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel)
 	cfg := Config{
 		DatabaseURL:                strings.TrimSpace(os.Getenv("CAPSA_DATABASE_URL")),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
@@ -132,8 +150,8 @@ func LoadConfig(envFile string) (Config, error) {
 		LogFormat:                  envOr("CAPSA_LOG_FORMAT", "text"),
 		EmbeddingsBaseURL:          strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_BASE_URL")),
 		EmbeddingsAPIKey:           os.Getenv("CAPSA_EMBEDDINGS_API_KEY"),
-		EmbeddingsModel:            envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel),
-		EmbeddingsQueryInstruction: envDefault("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", qwenQueryInstruction),
+		EmbeddingsModel:            model,
+		EmbeddingsQueryInstruction: envDefault("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", queryInstructionOf(model)),
 		EmbeddingsDocPrefix:        os.Getenv("CAPSA_EMBEDDINGS_DOC_PREFIX"),
 		EmbeddingsInputType:        defaultEmbeddingsInputType,
 		IndexInterval:              defaultIndexInterval,
@@ -164,28 +182,29 @@ func LoadConfig(envFile string) (Config, error) {
 			return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
 		}
 	}
-	if d, e := intEnv("CAPSA_INDEX_INTERVAL_SECONDS", int(defaultIndexInterval.Seconds())); e != nil {
-		return cfg, e
-	} else if d > 0 {
-		cfg.IndexInterval = time.Duration(d) * time.Second
+	if cfg.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
+		return cfg, err
 	}
 	// A lease is a length: zero or a negative one is not a default but a
-	// mistake, and it is refused as such.
-	if d, e := intEnv("CAPSA_TASK_LEASE_SECONDS", int(defaultTaskLease.Seconds())); e != nil {
-		return cfg, e
-	} else if d <= 0 {
-		return cfg, fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", d)
-	} else {
-		cfg.TaskLease = time.Duration(d) * time.Second
+	// mistake, and it is refused as such (unlike the interval's).
+	lease, err := intEnv("CAPSA_TASK_LEASE_SECONDS", int(defaultTaskLease.Seconds()))
+	if err != nil {
+		return cfg, err
 	}
-	if d, e := intEnv("CAPSA_RERANK_CANDIDATES", defaultRerankCandidates); e != nil {
-		return cfg, e
-	} else if d > 0 {
-		cfg.RerankCandidates = d
+	if lease <= 0 {
+		return cfg, fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", lease)
+	}
+	cfg.TaskLease = time.Duration(lease) * time.Second
+	candidates, err := intEnv("CAPSA_RERANK_CANDIDATES", defaultRerankCandidates)
+	if err != nil {
+		return cfg, err
+	}
+	if candidates > 0 {
+		cfg.RerankCandidates = candidates
 	}
 	if v := strings.TrimSpace(os.Getenv("CAPSA_RERANK_MIN_SCORE")); v != "" {
-		f, e := strconv.ParseFloat(v, 32)
-		if e != nil || f < 0 || f > 1 {
+		f, err := strconv.ParseFloat(v, 32)
+		if err != nil || f < 0 || f > 1 {
 			return cfg, fmt.Errorf("CAPSA_RERANK_MIN_SCORE must be a number from 0 to 1, got %q", v)
 		}
 		cfg.RerankMinScore = float32(f)
@@ -194,6 +213,19 @@ func LoadConfig(envFile string) (Config, error) {
 		return cfg, err
 	}
 	return cfg, nil
+}
+
+// durationEnv reads a setting in seconds: zero or a negative value keeps
+// the default, a value that is not an integer is refused.
+func durationEnv(name string, fallback time.Duration) (time.Duration, error) {
+	n, err := intEnv(name, int(fallback.Seconds()))
+	if err != nil {
+		return 0, err
+	}
+	if n <= 0 {
+		return fallback, nil
+	}
+	return time.Duration(n) * time.Second, nil
 }
 
 // Validate refuses a configuration the server cannot run with.
