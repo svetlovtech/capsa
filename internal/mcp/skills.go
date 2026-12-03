@@ -15,32 +15,27 @@ import (
 
 var (
 	skillListTool = &gomcp.Tool{
-		Name: "skill_list",
-		Description: "List a bundle's skills: path, name, description, version. Deprecated skills are left out. " +
-			"Example: skill_list({bundle:\"ops\"})",
+		Name:        "skill_list",
+		Description: "List a bundle's skills: path, name, description, version; deprecated ones are left out.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(skillListSchema),
 	}
 	skillGetTool = &gomcp.Tool{
-		Name: "skill_get",
-		Description: "Read one skill by name: content is its file, the instruction text after the frontmatter. Over the byte budget, content is trimmed: call again with offset=next_offset. " +
-			"Writing needs skill_put. " +
-			"Example: skill_get({bundle:\"ops\", name:\"deploy\"})",
+		Name:        "skill_get",
+		Description: "Read one skill: content is its file, the instruction text after the frontmatter. Over the byte budget, trimmed — call again with offset=next_offset.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(skillGetSchema),
 	}
 	skillPutTool = &gomcp.Tool{
 		Name: "skill_put",
-		Description: "Create or update a skill under skills/<name> from its description (when to use it) and body (the instructions). An update keeps unknown keys; " +
-			"expected_version, when given, must be the stored version or nothing changes. Needs the skills scope. " +
-			"Example: skill_put({bundle:\"ops\", name:\"deploy\", description:\"How to deploy\", body:\"1. Tag the commit\"})",
+		Description: "Create or update a skill under skills/<name> from its description (when to use it) and body (the instructions). " +
+			"expected_version, when given, must be the stored version or nothing changes. Needs the skills scope.",
 		Annotations: &versionedAdditive,
 		InputSchema: json.RawMessage(skillPutSchema),
 	}
 	skillDeprecateTool = &gomcp.Tool{
-		Name: "skill_deprecate",
-		Description: "Retire a skill: status deprecated, superseded_by optional; it leaves skill_list and stays readable. Needs the skills scope. " +
-			"Example: skill_deprecate({bundle:\"ops\", name:\"deploy\"})",
+		Name:        "skill_deprecate",
+		Description: "Retire a skill: status deprecated, superseded_by optional; it leaves skill_list and stays readable. Needs the skills scope.",
 		Annotations: &destructive,
 		InputSchema: json.RawMessage(skillDeprecateSchema),
 	}

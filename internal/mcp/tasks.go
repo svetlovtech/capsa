@@ -18,32 +18,27 @@ import (
 
 var (
 	taskCreateTool = &gomcp.Tool{
-		Name: "task_create",
-		Description: "Create a task (status open) from a title, a description and the work as body; path defaults to tasks/<slug of the title>; depends_on are tasks to finish first. " +
-			"Does not claim it: task_claim does. " +
-			"Example: task_create({bundle:\"ops\", title:\"Deploy the release\", depends_on:[\"tasks/changelog\"]})",
+		Name:        "task_create",
+		Description: "Create a task (status open) from a title and the work as body; depends_on are tasks to finish first. Does not claim it: task_claim does.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskCreateSchema),
 	}
 	taskListTool = &gomcp.Tool{
-		Name: "task_list",
-		Description: "List a bundle's tasks in path order: status, version, depends_on, blocked_by, whether ready, and the live lease. Filter by status or prefix; follow next_cursor. " +
-			"Example: task_list({bundle:\"ops\", status:\"open\"})",
+		Name:        "task_list",
+		Description: "List a bundle's tasks in path order: status, version, depends_on, blocked_by, ready, and the live lease. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(taskListSchema),
 	}
 	taskClaimTool = &gomcp.Tool{
 		Name: "task_claim",
-		Description: "Claim a task to work on — atomically, one winner per task. path claims that task (renewed when this token holds it); next:true takes the next ready task under prefix, " +
-			"task:null when nothing is ready. Renew or task_update before lease_expires_at, or the task goes back to open. " +
-			"Example: task_claim({bundle:\"ops\", next:true})",
+		Description: "Claim a task to work on, atomically. path claims that task — renewed when this token holds it; next:true takes the next ready task under prefix, task:null when nothing is ready. " +
+			"Renew or task_update before lease_expires_at, or the task returns to open.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
 	taskUpdateTool = &gomcp.Tool{
-		Name: "task_update",
-		Description: "Close or give back a claimed task: complete, fail (with a reason) or release. Only the holder may; the lease ends with it. " +
-			"Example: task_update({bundle:\"ops\", path:\"tasks/deploy\", action:\"complete\"})",
+		Name:        "task_update",
+		Description: "Close or give back a claimed task: complete, fail (with a reason) or release. Only the holder may.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
 	}
