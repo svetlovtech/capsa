@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"math"
 	"testing"
 	"time"
@@ -408,6 +409,32 @@ func TestTokens(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, got.Active())
 	assert.ErrorIs(t, r.RevokeToken(ctx, "00000000-0000-0000-0000-000000000000"), ErrNotFound)
+}
+
+// The result types serialize in snake_case like every other answer, and a
+// JSON column is an object in the output, not the base64 of its bytes.
+func TestResultTypesSerializeInSnakeCase(t *testing.T) {
+	at := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	raw, err := json.Marshal(ConceptSummary{BundleID: bundleIDZero, Path: "services/chat", Type: "Service", Title: "chat",
+		Description: "Telegram bridge", Status: "stable", Version: 2, UpdatedAt: at})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"bundle_id":"`+bundleIDZero+`","path":"services/chat","type":"Service","title":"chat",
+		"description":"Telegram bridge","status":"stable","version":2,"updated_at":"2026-12-03T10:00:00Z"}`, string(raw))
+	assert.NotContains(t, string(raw), "BundleID", "no Go field name reaches a caller")
+
+	raw, err = json.Marshal([]Neighbor{{Path: "services/joy", Kind: "link", Out: true}})
+	require.NoError(t, err)
+	assert.Equal(t, `[{"path":"services/joy","kind":"link","out":true}]`, string(raw))
+
+	raw, err = json.Marshal(AuditEntry{ID: 7, Actor: "agent", Action: "concept.put", Path: "services/chat", Detail: json.RawMessage(`{"version": 2}`), CreatedAt: at})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"id":7,"actor":"agent","action":"concept.put","path":"services/chat","detail":{"version":2},
+		"created_at":"2026-12-03T10:00:00Z"}`, string(raw), "the detail is the JSON object, not base64")
+
+	raw, err = json.Marshal(Bundle{Slug: "kb", Settings: json.RawMessage(`{"embedding":{"model":"m"}}`)})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"id":"","slug":"kb","title":"","description":"","okf_version":"","settings":{"embedding":{"model":"m"}},
+		"created_at":"0001-01-01T00:00:00Z","updated_at":"0001-01-01T00:00:00Z"}`, string(raw))
 }
 
 func TestLogs(t *testing.T) {
