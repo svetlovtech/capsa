@@ -385,7 +385,11 @@ curl -s http://127.0.0.1:8116/mcp \
 `tools/list` answers with the tools the configuration enables and the
 token's scopes allow — seven on 0.1.0, seventeen on `main` and in the next
 release: with every group on, a read token sees 8, `read,write` 14, every
-scope 16; with `CAPSA_TOOLS=memory`, 4 and 7. The tools the user will see:
+scope 16; with `CAPSA_TOOLS=memory`, 4 and 7. The catalog is printed into
+the model's context on every turn in a Code Mode client: about 20.7 KB
+with every scope, 8.7 KB for a memory-only `read,write` token (measured
+2026-12-03), which is the reason to set `CAPSA_TOOLS`. The tools the user
+will see:
 
 | tool | does | scope |
 |---|---|---|
@@ -411,13 +415,14 @@ Written and not registered yet: `memory_edit`, `memory_changes`,
 files (`docs/mcp.md` §9 names what each waits for).
 
 When several agents write to the same memory, tell the client's agent what
-holds today: `skill_put` takes `expected_version`, so a stale write is
-refused instead of overwriting somebody else's; `memory_get` and
-`skill_get` return `version` to compare against; and `memory_whoami`'s
+holds today — nothing is pushed, it is all pull (`docs/mcp.md` §6a):
+`memory_changes` (written, waiting for its service method) will list what
+changed since a cursor, identifiers and versions only, and the agent
+refetches those paths and compares versions; `memory_whoami`'s
 `catalog_hash` changes when the server's catalog did — after an upgrade or
-an edited `CAPSA_TOOLS` — which means `tools/list` again. Nothing is
-pushed, and the change feed is not registered yet: an agent re-reads what
-it uses. `docs/mcp.md` §6a has the reference.
+an edited `CAPSA_TOOLS` — which means `tools/list` again; and an OpenCode
+automation recipe (docs/mcp.md §6a) has a Code Mode script poll the feed
+and steer the session. Server push waits for the SDK; do not promise it.
 
 ## 7. Bring the knowledge in
 
