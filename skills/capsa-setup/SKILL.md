@@ -53,17 +53,25 @@ docker compose ps                # postgres healthy, capsa running
 The clone is needed: the compose file builds the image from the checkout
 (`build: .`), so a directory that holds only `docker-compose.yml` fails with
 `failed to read dockerfile`. It starts `pgvector/pgvector:pg16` and capsa on
-`127.0.0.1:8116`. Only three settings reach the container from `~/capsa/.env`:
-`CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY` and
-`CAPSA_CONTENT_KEY_FILE` — and `CAPSA_EMBEDDINGS_MODEL` is **not** one of them,
-so with compose the embeddings endpoint must serve the default model name
-(`qwen/qwen3-embedding-8b`, OpenRouter). A local Ollama through compose needs
-the model name in the compose file itself: add
-`CAPSA_EMBEDDINGS_MODEL: ${CAPSA_EMBEDDINGS_MODEL:-}` to the `capsa` service,
-or use Path B or C. The rest of this skill uses `capsa ...` for the CLI: with
-compose that is `docker compose exec capsa /capsa ...`, or install the binary
-alongside (Path B) and point it at the same database — both talk to the same
-Postgres, so the CLI and the server see the same data.
+`127.0.0.1:8116`. These settings reach the container from `~/capsa/.env`:
+`CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY`,
+`CAPSA_EMBEDDINGS_MODEL`, the four `CAPSA_RERANK_*` and
+`CAPSA_CONTENT_KEY_FILE`. An Ollama on the host is reachable from the
+container by `host.docker.internal` (on Linux too: the compose file maps
+it), so a private, local setup is two lines in that file:
+
+```dotenv
+CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
+CAPSA_EMBEDDINGS_MODEL=bge-m3
+```
+
+(`CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` does not pass through compose; `bge-m3`
+runs there with the default instruction, which works.) Without a content key
+file the container stores plaintext — encryption is optional. The rest of
+this skill uses `capsa ...` for the CLI: with compose that is
+`docker compose exec capsa /capsa ...`, or install the binary alongside
+(Path B) and point it at the same database — both talk to the same Postgres,
+so the CLI and the server see the same data.
 
 ### Path B — Binary
 
@@ -232,10 +240,17 @@ relevance. When the reranker fails, search still answers in the vector order
 and the result carries `"fallback_reason": "reranker failed: ..."`. Verify: a
 search answers with `"mode": "vector+rerank"` and a `"reranker"` name.
 
-**Content key — explain in two sentences, then let the user choose:**
-with a key, everything the agents write is sealed in the database and the key
-is the only way back (a lost key is a lost database; keep it in a password
-manager before anything is stored). Without a key the content is stored as is.
+**Content key — say first that encryption is optional and off by default:**
+without a key the content is stored as plaintext, and that is a fully
+supported mode. Then the two sentences, and let the user choose: with a key,
+everything the agents write is sealed in the database and the key is the only
+way back (a lost key is a lost database; keep it in a password manager before
+anything is stored). If the user does not want encryption, leave the key out
+— and if a key is already configured, turn it off in this order: with the key
+still in the environment, `capsa decrypt --yes` (every sealed row back to
+plaintext; its answer's `next` field says the rest), **then** remove
+`CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` and restart — while a key is
+configured, a row written after the decrypt is sealed again.
 
 ```bash
 capsa keygen      # prints CAPSA_CONTENT_KEY and the warning
@@ -245,7 +260,8 @@ Prefer `CAPSA_CONTENT_KEY_FILE` pointing at a `chmod 600` file over the
 variable (an environment is inherited by every child process; a file is not).
 Set the key **before** the first import: rows written without it stay
 plaintext until `capsa encrypt --yes` rewrites them (it only counts without `--yes`), which the server logs at every
-start. Record where the key lives — the final report must say it.
+start. Record where the key lives, or that the user chose plaintext — the
+final report must say which.
 
 ## 3. Verify the database
 
@@ -420,9 +436,11 @@ holds today — nothing is pushed, it is all pull (`docs/mcp.md` §6a):
 changed since a cursor, identifiers and versions only, and the agent
 refetches those paths and compares versions; `memory_whoami`'s
 `catalog_hash` changes when the server's catalog did — after an upgrade or
-an edited `CAPSA_TOOLS` — which means `tools/list` again; and an OpenCode
-automation recipe (docs/mcp.md §6a) has a Code Mode script poll the feed
-and steer the session. Server push waits for the SDK; do not promise it.
+an edited `CAPSA_TOOLS` — which means `tools/list` again; and for a client
+that should act on a change by itself, an OpenCode automation — a Code Mode
+script on an interval that polls and steers the session (the script is in
+`docs/mcp.md` §6a, verified end to end with `memory_list` standing in for
+the feed). Server push waits for the SDK; do not promise it.
 
 ## 7. Bring the knowledge in
 
@@ -468,7 +486,9 @@ End with a short report: what was installed and where, the server address,
 embeddings option is active, what was imported, and the one command to check
 it is alive (`capsa ready`). Mention the two operations the user will need
 eventually: `pg_dump` for backups (the database is the whole state, the key is
-not in it) and `capsa encrypt --yes` if content was stored before the key was set.
+not in it) and `capsa encrypt --yes` if content was stored before the key was
+set — or, to do without encryption from then on, `capsa decrypt --yes` and
+then the key removed from the environment.
 
 ## Troubleshooting
 
@@ -481,13 +501,14 @@ not in it) and `capsa encrypt --yes` if content was stored before the key was se
 | doctor: `pgvector ... not installed on this PostgreSQL server` | the server lacks the extension files | the `fix` text names the package per platform; Docker users switch to `pgvector/pgvector:pg16`; then `capsa doctor --fix` |
 | doctor: `not created in this database` | extension present, not enabled here | `capsa doctor --fix`; if it fails on privilege (pgvector is not "trusted"), once as a superuser: `CREATE EXTENSION vector;` in the capsa database |
 | doctor: `needs 0.7.0 or newer` | old pgvector | upgrade the package, then `ALTER EXTENSION vector UPDATE;` |
-| server refuses to start: `sealed but no content key` | the key is missing from the environment | restore `CAPSA_CONTENT_KEY` / `CAPSA_CONTENT_KEY_FILE` — the same key, not a new one |
+| server refuses to start: `N content values are sealed but no content key is configured` | the key was removed before the rows were decrypted | restore `CAPSA_CONTENT_KEY` / `CAPSA_CONTENT_KEY_FILE` — the same key, not a new one. Then, to stay without encryption: `capsa decrypt --yes` first, remove the key second (the other order is this row) |
 | server refuses to start: `does not open the stored content` | a different key | find the original key; without it the sealed content is unrecoverable |
-| server warns `N content values are still in plaintext` | content was stored before the key was set | `capsa encrypt` (counts), then `capsa encrypt --yes` |
+| server warns `N content values are still in plaintext` | content was stored before the key was set | by design when no key is configured; with one, `capsa encrypt` (counts), then `capsa encrypt --yes` |
+| the user wants encryption off | a key is configured | with the key still set, `capsa decrypt --yes` (its `next` field says the rest); then remove `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` and restart — new rows are sealed again while a key is configured |
 | search finds nothing after an import | no embeddings endpoint → full-text only (and nothing at all with a key set), or chunks still pending | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint and restart |
 | `address already in use` | 8116 taken | `CAPSA_HTTP_ADDR=127.0.0.1:<other port>` |
 | server log: `embedding provider failed, searching full-text` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
-| the endpoint answers `model not found` under Docker Compose | compose passes only `CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY` and `CAPSA_CONTENT_KEY_FILE`: a local model name set in `.env` does not reach the container | add `CAPSA_EMBEDDINGS_MODEL: ${CAPSA_EMBEDDINGS_MODEL:-}` to the `capsa` service, or use Path B or C |
+| the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
 | search answers `"mode": "vector"` though a reranker is configured, with a `fallback_reason` | the reranker failed (key, model name, endpoint down) | read the reason; `curl -X POST $CAPSA_RERANK_BASE_URL/rerank ...` by hand |
 | `embeddings API returned N dimensions, want 1024` | the model's size differs | pick a 1024-dimension model, or a migration is needed before another size can be stored |
 | `capsa lint --fix` exits 1 | a dry run found something to change; nothing was written | `capsa lint --fix --yes` to write it |
