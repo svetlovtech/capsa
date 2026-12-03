@@ -486,6 +486,12 @@ func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string
 		if err := repo.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
 			return nil, fmt.Errorf("import %s: %w", c.ID, err)
 		}
+		// An imported file's x-capsa-derived-from is followed as any write's
+		// is — for the ids that are episodes of this bundle (a directory
+		// exported from another installation carries none that are).
+		if err := repo.ReplaceEpisodeSources(ctx, res.ID, derivedFromOf(c.Frontmatter)); err != nil {
+			return nil, fmt.Errorf("import %s: %w", c.ID, err)
+		}
 	}
 	if prune {
 		// Each pruned concept gets its concept.delete row in the delete's
@@ -818,6 +824,11 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 	if err := mayPutType(tok, c.Type); err != nil {
 		return nil, false, err
 	}
+	// The episodes a write cites are merged into the file before it is
+	// stored: the merged file is the version.
+	if c, err = withDerivedFrom(p, content, c, o); err != nil {
+		return nil, false, err
+	}
 	var (
 		b   *store.Bundle
 		row *store.Concept
@@ -875,6 +886,25 @@ func (s *Service) writeConcept(ctx context.Context, tx *store.Repo, tok *store.T
 	if err := mayVerify(tok, stored, c); err != nil {
 		return nil, nil, res, err
 	}
+	// A write that cites episodes (DerivedFrom) meets two rules here, under
+	// the locks: every id is an episode of this bundle — a foreign one is
+	// not provenance, and the write is refused with nothing stored — and a
+	// human-reviewed concept is not rewritten by it (ErrHumanReviewed).
+	if o.derivedFrom != nil {
+		if stored != nil && stored.TrustTier == okf.TrustHumanReviewed {
+			return nil, nil, res, fmt.Errorf("%w: %s; write the new claim as a draft beside it (memory_put with "+
+				"expected_version 0 and status draft, x-capsa-conflicts-with naming %s) and open a review task with task_create for both paths",
+				ErrHumanReviewed, p, p)
+		}
+		ids := o.episodes()
+		mine, err := tx.EpisodeIDsOfBundle(ctx, b.ID, ids)
+		if err != nil {
+			return nil, nil, res, fmt.Errorf("put concept: %w", err)
+		}
+		if len(mine) != len(ids) {
+			return nil, nil, res, fmt.Errorf("%w: an episode cited in derived_from is not an episode of bundle %s", store.ErrNotFound, b.Slug)
+		}
+	}
 	if stored != nil {
 		content, stamp, err := s.newGeneration(tok, stored, row.Content, c)
 		if err != nil {
@@ -920,6 +950,12 @@ func (s *Service) writeConcept(ctx context.Context, tx *store.Repo, tok *store.T
 			if _, err := s.rebuildEdges(ctx, tx, b.ID, nil); err != nil {
 				return nil, nil, res, err
 			}
+		}
+		// The link rows follow the file: what its x-capsa-derived-from says
+		// now, in the write's transaction — a later whole-file put that
+		// drops the key empties them.
+		if err := tx.ReplaceEpisodeSources(ctx, res.ID, derivedFromOf(c.Frontmatter)); err != nil {
+			return nil, nil, res, fmt.Errorf("put concept: %w", err)
 		}
 	}
 	if more != nil {
