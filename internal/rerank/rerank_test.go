@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,7 @@ type recorded struct {
 }
 
 func (r *recorded) handler(t *testing.T) http.Handler {
+	t.Helper()
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		t.Helper()
 		assert.Equal(t, "/v1/rerank", req.URL.Path, "the rerank route under the base")
@@ -45,13 +47,14 @@ func TestNewAndAPIForHost(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, none, "no endpoint: no reranker")
 
-	for bad, msg := range map[string]string{
-		"tei:8080": "http(s) URL",
-	} {
-		_, err := New(&Config{BaseURL: bad})
-		require.Error(t, err, bad)
-		assert.Contains(t, err.Error(), msg)
-	}
+	_, err = New(&Config{BaseURL: "tei:8080"})
+	require.Error(t, err, "not an http(s) URL")
+	assert.Contains(t, err.Error(), "http(s) URL")
+	_, err = New(&Config{BaseURL: "https:///v1"})
+	require.Error(t, err, "no host in the URL")
+	none, err = New(&Config{BaseURL: "   "})
+	require.NoError(t, err)
+	assert.Nil(t, none, "a blank endpoint is no endpoint")
 	_, err = New(&Config{BaseURL: "https://x.example/v1", API: "weird"})
 	require.Error(t, err)
 	_, err = New(&Config{BaseURL: "https://api.voyageai.com/v1", Model: ""})
@@ -70,6 +73,9 @@ func TestNewAndAPIForHost(t *testing.T) {
 		require.NoError(t, err, base)
 		assert.Equal(t, "rerank:m", p.Name())
 	}
+	assert.Equal(t, APICohere, APIForHost("https://API.Cohere.AI/v2"), "any case, either domain")
+	assert.Equal(t, APIGeneric, APIForHost("https://voyageai.com.evil.example/v1"), "a suffix is a host suffix, not a string one: evil.example")
+	assert.Equal(t, APIGeneric, APIForHost("tei:8080"), "no host to tell")
 }
 
 func TestRequestShapesAndResponseParses(t *testing.T) {
@@ -87,6 +93,7 @@ func TestRequestShapesAndResponseParses(t *testing.T) {
 			reply: `{"data":[{"index":2,"relevance_score":0.91},{"index":0,"relevance_score":0.12}]}`,
 			want:  []Score{{2, 0.91}, {0, 0.12}}, auth: "Bearer k",
 			check: func(t *testing.T, b map[string]any) {
+				t.Helper()
 				assert.Equal(t, "qwen/qwen3-reranker", b["model"])
 				assert.Equal(t, float64(2), b["top_n"])
 				assert.Equal(t, []any{"a", "b"}, b["documents"])
@@ -97,6 +104,7 @@ func TestRequestShapesAndResponseParses(t *testing.T) {
 			reply: `{"data":[{"index":1,"relevance_score":0.7}]}`,
 			want:  []Score{{1, 0.7}}, apiKey: "vk",
 			check: func(t *testing.T, b map[string]any) {
+				t.Helper()
 				assert.Equal(t, true, b["truncation"])
 				assert.Equal(t, float64(2), b["top_k"])
 			},
@@ -106,6 +114,7 @@ func TestRequestShapesAndResponseParses(t *testing.T) {
 			reply: `{"results":[{"index":1,"relevance_score":0.5}]}`,
 			want:  []Score{{1, 0.5}}, auth: "Bearer ck",
 			check: func(t *testing.T, b map[string]any) {
+				t.Helper()
 				docs, _ := b["documents"].([]any)
 				require.Len(t, docs, 2)
 				assert.Equal(t, map[string]any{"text": "a"}, docs[0])
@@ -174,4 +183,64 @@ func TestErrorsAndEmpties(t *testing.T) {
 	rec.status, rec.reply = 0, `{"data":[{"index":0,"relevance_score":1}]}`
 	_, err = p.Rerank(cancelled, "q", []string{"a"})
 	require.True(t, errors.Is(err, context.Canceled), "the context bounds the call: %v", err)
+}
+
+// What the client refuses: an answer it cannot read, a body it cannot
+// parse, scores that are not scores.
+func TestRerankFailureShapes(t *testing.T) {
+	// A long error body is cut to a snippet.
+	rec := &recorded{status: http.StatusBadGateway, reply: strings.Repeat("upstream error; ", 30)}
+	srv := httptest.NewServer(rec.handler(t))
+	t.Cleanup(srv.Close)
+	p, err := New(&Config{BaseURL: srv.URL + "/v1", Model: "m"})
+	require.NoError(t, err)
+	_, err = p.Rerank(t.Context(), "q", []string{"a"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "status 502: upstream error;")
+	assert.Contains(t, err.Error(), "…")
+
+	// Scores without an index, or without a value, are not scores.
+	for _, reply := range []string{
+		`{"data":[{"relevance_score":0.9}]}`,
+		`{"data":[{"index":0}]}`,
+		`{"data":[{"index":null,"relevance_score":0.9}]}`,
+		`{}`,
+	} {
+		rec.status, rec.reply = 0, reply
+		_, err = p.Rerank(t.Context(), "q", []string{"a"})
+		require.Error(t, err, reply)
+		assert.Contains(t, err.Error(), "no scores in the response")
+	}
+	rec.reply = `not json at all`
+	_, err = p.Rerank(t.Context(), "q", []string{"a"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "malformed response")
+
+	// A score that names nothing the request sent is passed on as it is: the
+	// service drops it (rerank in service/search.go).
+	rec.reply = `{"data":[{"index":7,"relevance_score":0.5}]}`
+	scores, err := p.Rerank(t.Context(), "q", []string{"a"})
+	require.NoError(t, err)
+	assert.Equal(t, []Score{{7, 0.5}}, scores)
+
+	// An answer cut midway.
+	cut := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[`))
+		w.(http.Flusher).Flush()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		require.NoError(t, err)
+		_ = conn.Close()
+	}))
+	t.Cleanup(cut.Close)
+	p, err = New(&Config{BaseURL: cut.URL + "/v1", Model: "m"})
+	require.NoError(t, err)
+	_, err = p.Rerank(t.Context(), "q", []string{"a"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "rerank response:")
+
+	// Without a model the host is the name; an unknown host is generic.
+	p, err = New(&Config{BaseURL: "http://tei.internal:8080/v1"})
+	require.NoError(t, err)
+	assert.Equal(t, "rerank:tei.internal", p.Name())
+	assert.Equal(t, "", hostOf("http://[::1"), "a URL that does not parse has no host")
 }

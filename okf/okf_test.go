@@ -211,7 +211,63 @@ func TestWrapDocument(t *testing.T) {
 	assert.Equal(t, "draft", c.Title)
 	assert.Empty(t, c.Description)
 	assert.Empty(t, c.Links)
+	// An image line and a fence are not prose; a quote or a list item is,
+	// with its marker trimmed.
+	c = WrapDocument("x", "", []byte("![alt](pic.png)\n```\ncode\n```\n"), now)
+	assert.Empty(t, c.Description, "nothing that reads as prose")
+	c = WrapDocument("x", "", []byte("![alt](pic.png)\n> quoted\n"), now)
+	assert.Equal(t, "quoted", c.Description)
+	c = WrapDocument("x", "", []byte("- a list item\n"), now)
+	assert.Equal(t, "a list item", c.Description)
+	c = WrapDocument("x", "", []byte("![alt](pic.png)\n2. a numbered answer\n"), now)
+	assert.Equal(t, "a numbered answer", c.Description, "the first prose line, its list marker trimmed")
 	// A long first line is cut to 200 runes.
 	c = WrapDocument("x", "", []byte(strings.Repeat("ы", 300)+"\n"), now)
 	assert.Len(t, []rune(c.Description), 200)
+}
+
+// A closing delimiter as the last line, without a newline after it, closes
+// the frontmatter; a file without one is not a concept.
+func TestClosingDelimiterAtTheEnd(t *testing.T) {
+	c, err := ParseConcept("a", "", []byte("---\ntype: x\n---"))
+	require.NoError(t, err)
+	assert.Empty(t, c.Body, "nothing follows the delimiter")
+	c, err = ParseConcept("a", "", []byte("---\r\ntype: x\r\n---\r\nbody"))
+	require.NoError(t, err, "a carriage return before the newline is not part of the delimiter")
+	assert.Equal(t, "body", c.Body)
+	_, err = ParseConcept("a", "", []byte("---\ntype: x\n--- more\n"))
+	assert.ErrorIs(t, err, ErrNotConcept, "a line with more than the delimiter does not close it")
+}
+
+// The frontmatter's scalars and lists as the spec reads them.
+func TestFrontmatterValues(t *testing.T) {
+	// A type that is not a string is no type: the file is not a concept.
+	_, err := ParseConcept("a", "", []byte("---\ntype: 7\n---\nb"))
+	assert.ErrorIs(t, err, ErrNotConcept)
+
+	c, err := ParseConcept("a", "", []byte("---\ntype: x\ntitle: true\nstatus: stable\nsources: { resource: /a.md, id: one }\nverified:\n  - 7\n  - nothing\n---\nb"))
+	require.NoError(t, err)
+	assert.Equal(t, "true", c.Title, "a boolean is read as text")
+	assert.Empty(t, c.Verified, "entries that are not mappings are ignored")
+	assert.Equal(t, []Source{{Resource: "/a.md", ID: "one"}}, c.Sources, "a bare mapping is one source")
+	c, err = ParseConcept("a", "", []byte("---\ntype: x\nsources:\n  - 7\n  - { id: no resource }\n---\nb"))
+	require.NoError(t, err)
+	assert.Empty(t, c.Sources, "entries that are not mappings, or have no resource, are no sources")
+
+	for target, want := range map[string]string{"my%20concept.md": "my concept.md", "a%2Fb": "a/b"} {
+		got, in := ResolvePath("", target)
+		assert.True(t, in)
+		assert.Equal(t, want, got)
+	}
+	_, in := ResolvePath("", "my%zzconcept.md")
+	assert.False(t, in, "an escape that does not decode resolves nothing")
+}
+
+// A link of every shape: inline, with a title, a reference definition. An
+// image is matched like a link (Edges drops it: its target is no concept); a
+// footnote definition is not one.
+func TestLinksOf(t *testing.T) {
+	c, err := ParseConcept("a", "", []byte("---\ntype: x\n---\n[a](/a.md) [b](/b.md \"title\") [c](/c.md 'q')\n\n[ref]: /d.md\n[^fn]: footnote text\n![img](/i.png)\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/a.md", "/b.md", "/c.md", "/i.png", "/d.md"}, c.Links)
 }

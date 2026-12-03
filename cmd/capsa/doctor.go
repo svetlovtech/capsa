@@ -19,8 +19,8 @@ func newDoctorCmd(c *cli) *cobra.Command {
 		Use:   "doctor",
 		Short: "Check the database: PostgreSQL, pgvector, privileges, schema",
 		Args:  cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
-			report, err := database.Doctor(ctxBG(), c.cfg.DatabaseURL, fix, c.logger)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			report, err := database.Doctor(cmd.Context(), c.cfg.DatabaseURL, fix, c.logger)
 			if err != nil {
 				return fmt.Errorf("doctor: %w", err)
 			}
