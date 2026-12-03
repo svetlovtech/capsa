@@ -472,7 +472,9 @@ func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string
 		}
 	}
 	if prune {
-		n, err := repo.DeleteConceptsNotIn(ctx, bundle.ID, paths)
+		// Each pruned concept gets its concept.delete row in the delete's
+		// own statement: a client of the change feed drops what it cached.
+		n, err := repo.DeleteConceptsNotIn(ctx, bundle.ID, paths, &store.AuditRow{Actor: actor, Action: "concept.delete"})
 		if err != nil {
 			return nil, fmt.Errorf("import bundle: %w", err)
 		}
@@ -916,16 +918,17 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	if s.embed == nil {
 		return ErrNoEmbeddings
 	}
-	pending, err := s.repo.ListPendingChunks(ctx, 1<<30)
+	// This concept's pending chunks and no others: the whole installation's
+	// listing used to be read and opened here, on every put, for the chunks
+	// of one concept to be picked out of it.
+	pending, err := s.repo.ListPendingChunksOf(ctx, conceptID)
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
 	var ords []int
 	var texts []string
 	for _, p := range pending {
-		if p.ConceptID == conceptID {
-			ords, texts = append(ords, p.Ord), append(texts, okf.Chunk{Heading: p.Heading, Text: p.Text}.Input())
-		}
+		ords, texts = append(ords, p.Ord), append(texts, okf.Chunk{Heading: p.Heading, Text: p.Text}.Input())
 	}
 	if len(ords) == 0 {
 		return nil
