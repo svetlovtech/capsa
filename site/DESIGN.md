@@ -386,7 +386,19 @@ is the external link check, and only for files the tree has and GitHub's
 `main` does not yet (`docs/releases.md`,
 `skills/capsa-consolidate/SKILL.md`, `docs/eval/fts_neutral.md`,
 `docs/journal/README.md`): they resolve with the push. Every other external
-link answered 200. Lighthouse's figures are in the report of the pass.
+link answered 200. Lighthouse 13.5.0, desktop preset, against a local server:
+performance 100, accessibility 100, best practices 100, SEO 100 (FCP 0.3 s,
+LCP 0.6 s, TBT 0 ms, CLS 0). Its mobile emulation: performance 95,
+accessibility 100, best practices 100, SEO 100 (FCP 1.8 s, LCP 2.7 s,
+TBT 100 ms, CLS 0). The CSS and the script are not minified on purpose: the
+brief asked for files one can read in one sitting. The page as loaded is
+about 330 KB with both fonts.
+
+One finding of that run: a station dimmed to 35 % while the pass plays fails
+contrast (3.0:1 and 2.2:1), and Lighthouse audits the first screen while the
+sequence runs. The pass now moves between two states that each pass (the
+muted ink with a hollow dot, the light ink with a filled dot and a green
+number); nothing on the page is dimmed below 4.5:1 at any step.
 
 The screenshots for the owner are viewport slices stitched afterwards: a
 whole-page capture of a page this tall renders circles where the page has
