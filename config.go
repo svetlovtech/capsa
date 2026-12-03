@@ -29,6 +29,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
+	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -440,6 +441,23 @@ func httpURL(raw string) error {
 		return errors.New("not an http(s) URL")
 	}
 	return nil
+}
+
+// NewService builds the service every door shares — the server's and the
+// CLI's (`capsa mcp`, `capsa index`, `capsa lint --slug` …) — from the
+// loaded settings: the reranker with its candidates and floor, and the task
+// lease. One construction, so that a search or a claim over stdio is what
+// it is over HTTP: the CLI's service used to be built with an empty
+// service.Config, and `capsa mcp` searched without the configured reranker
+// and claimed with the default lease.
+func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *slog.Logger) (*service.Service, error) {
+	reranker, err := c.NewReranker()
+	if err != nil {
+		return nil, err
+	}
+	return service.New(repo, provider, logger, service.Config{
+		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
+	}), nil
 }
 
 // NewProvider builds the embeddings provider: nil (no vector search) when no

@@ -104,7 +104,7 @@ func (c *cli) wire(ctx context.Context, pool *pgxpool.Pool) (*service.Service, e
 	if err != nil {
 		return nil, fmt.Errorf("content key configuration: %w", err)
 	}
-	return service.New(repo, provider, c.logger, service.Config{}), nil
+	return c.cfg.NewService(repo, provider, c.logger) //nolint:wrapcheck // its one error is the reranker's, worded with the setting's name already
 }
 
 // close releases the database of a lazily opened service.

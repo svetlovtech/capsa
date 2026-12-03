@@ -116,6 +116,14 @@ func failoverOf(p embed.Provider) *embed.Failover {
 	return nil
 }
 
+// Config is the service's configuration as it was built, the defaults
+// applied: the reranker's candidates and floor, the search's limits and the
+// task lease. A copy.
+func (s *Service) Config() Config { return s.cfg }
+
+// RerankerName is the reranker's name, "" when none is configured.
+func (s *Service) RerankerName() string { return s.cfg.RerankerName() }
+
 // HasEmbeddings reports whether vector search is available.
 func (s *Service) HasEmbeddings() bool { return s.embed != nil }
 

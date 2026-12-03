@@ -89,17 +89,16 @@ func (s *Server) Start(ctx context.Context, pool *pgxpool.Pool, logger *slog.Log
 	default:
 		logger.Info("capsa: content sealed at rest (AES-256-GCM); full-text search is off", "values", counts.Sealed, "key", repo.KeyID())
 	}
-	reranker, err := s.cfg.NewReranker()
+	// The same construction as the CLI's service (Config.NewService): what
+	// `capsa serve` searches and claims with is what `capsa mcp` does.
+	svc, err := s.cfg.NewService(repo, provider, logger)
 	if err != nil {
 		return err
 	}
-	if reranker != nil {
-		logger.Info("capsa: reranker on", "reranker", reranker.Name(), "candidates", s.cfg.RerankCandidates)
+	s.svc = svc
+	if name := svc.RerankerName(); name != "" {
+		logger.Info("capsa: reranker on", "reranker", name, "candidates", s.cfg.RerankCandidates)
 	}
-	s.svc = service.New(repo, provider, logger, service.Config{
-		Reranker: reranker, RerankCandidates: s.cfg.RerankCandidates, RerankMinScore: s.cfg.RerankMinScore,
-		TaskLease: s.cfg.TaskLease,
-	})
 	if s.instructions, err = s.cfg.InstructionsText(); err != nil {
 		return err
 	}
