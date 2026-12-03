@@ -65,6 +65,7 @@
 - [docs/tasks-skills.md](docs/tasks-skills.md), [docs/lint.md](docs/lint.md) and [docs/releases.md](docs/releases.md) describe the tools, the routes and the release chain as they are built — `releases.md` also says what 0.1.0 shipped and what a pre-release skips (the Scoop manifest and the cask too).
 - [CONTRIBUTING.md](CONTRIBUTING.md): the gates as CI runs them, the licences script, the three rules of [journal 013](docs/journal/013-2026-12-03-what-five-clean-branches-did-to-each-other.md) in the worktree section, and four rules specific to this repository.
 - `server.json`, the packages, the Scoop manifest, the Homebrew cask, the image label and the GitHub description carry one pitch line.
+- The MCP catalog is lighter: every tool's description is within 50 words (examples only where two arguments must go together), the derived output schemas drop their validation-only keys, a read carries no `destructiveHint`, and the server's instructions are shorter — `tools/list` 20 810 → 16 676 bytes for every tool, 8 684 → 7 021 for `memory` (`TestCatalogTable` prints the table, `TestCatalogRatchet` holds the ceilings). `memory_get`'s `neighbors` are `path`, `kind`, `out` (they serialized as Go field names).
 
 ### Fixed
 
