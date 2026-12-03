@@ -1051,8 +1051,8 @@ func TestReadPathsWithTheWrongKey(t *testing.T) {
 
 // The expected version of a write is checked in the write's transaction,
 // under the row lock: a concept at another version refuses the write, so
-// does one that does not exist, and unchanged content with a stale version
-// is refused as well.
+// does one that does not exist; unchanged content at or past the version
+// read is a no-op, and below it a conflict.
 func TestUpsertConceptIfVersion(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
@@ -1067,9 +1067,15 @@ func TestUpsertConceptIfVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: true, Version: 2}, got)
 
-	// A stale version is refused, and the error names the stored one; the
-	// same content does not make a stale version pass.
+	// The same call again — its answer was lost — is a no-op success: the
+	// content sent is what is stored, at or past the version it read.
 	got, err = r.UpsertConceptIfVersion(ctx, v2, "agent", 1)
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: false, Version: 2}, got)
+
+	// Changed content at a stale version is refused, and the error names the
+	// stored one.
+	got, err = r.UpsertConceptIfVersion(ctx, concept(b.ID, "a", "three"), "agent", 1)
 	require.ErrorIs(t, err, ErrVersionConflict)
 	var conflict *VersionConflictError
 	require.ErrorAs(t, err, &conflict)
@@ -1082,6 +1088,13 @@ func TestUpsertConceptIfVersion(t *testing.T) {
 	versions, err := r.ListVersions(ctx, res.ID)
 	require.NoError(t, err)
 	assert.Len(t, versions, 2, "nothing was written")
+
+	// Unchanged content below the expected version: the caller read a
+	// version that is not the stored one — a conflict, not a no-op.
+	_, err = r.UpsertConceptIfVersion(ctx, v2, "agent", 3)
+	require.ErrorIs(t, err, ErrVersionConflict)
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, VersionConflictError{Path: "a", Stored: 2, Expected: 3}, *conflict)
 
 	// The same content at the right version is a no-op.
 	got, err = r.UpsertConceptIfVersion(ctx, v2, "agent", 2)
