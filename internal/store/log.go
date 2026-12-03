@@ -41,7 +41,7 @@ func (r *Repo) RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 		return nil, fmt.Errorf("recent audit: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[AuditEntry])
-	return out, mapErr(err)
+	return out, opErr("recent audit", err)
 }
 
 // QueryLog records one search — the query log is what tells whether the
@@ -83,7 +83,7 @@ func (r *Repo) RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, e
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[QueryLogEntry])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("recent queries", err)
 	}
 	for i := range out {
 		if out[i].Query, err = r.open(out[i].Query, queryAAD()); err != nil {
@@ -116,7 +116,7 @@ func (r *Repo) QueryStats(ctx context.Context) ([]QueryStats, error) {
 		return nil, fmt.Errorf("query stats: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[QueryStats])
-	return out, mapErr(err)
+	return out, opErr("query stats", err)
 }
 
 func nullIfEmpty(s string) any {

@@ -75,11 +75,11 @@ func (r *Repo) CreateToken(ctx context.Context, name, hash, prefix string, scope
 func (r *Repo) GetTokenByHash(ctx context.Context, hash string) (*Token, error) {
 	rows, err := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE token_hash = $1`, hash)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get token by hash", err)
 	}
 	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get token by hash", err)
 	}
 	return &tok, nil
 }
@@ -88,11 +88,11 @@ func (r *Repo) GetTokenByHash(ctx context.Context, hash string) (*Token, error) 
 func (r *Repo) GetToken(ctx context.Context, id string) (*Token, error) {
 	rows, err := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE id = $1::uuid`, id)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get token", err)
 	}
 	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get token", err)
 	}
 	return &tok, nil
 }
@@ -104,7 +104,7 @@ func (r *Repo) ListTokens(ctx context.Context) ([]Token, error) {
 		return nil, fmt.Errorf("list tokens: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Token])
-	return out, mapErr(err)
+	return out, opErr("list tokens", err)
 }
 
 // RevokeToken revokes a token; revoking twice is not an error.
@@ -133,11 +133,11 @@ func (r *Repo) TouchToken(ctx context.Context, id string) error {
 func (r *Repo) GetTokenByName(ctx context.Context, name string) (*Token, error) {
 	rows, err := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE name = $1`, name)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get token by name", err)
 	}
 	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get token by name", err)
 	}
 	return &tok, nil
 }
