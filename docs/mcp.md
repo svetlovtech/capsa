@@ -116,21 +116,38 @@ claim, create, update), skills (list, get, put, deprecate), and
   request.
 
 Bytes of `tools/list` (the compact JSON of the result), measured on
-2026-12-03 over `testdata/smoke`:
+2026-12-03 — "before" as first written, "after" slimmed:
 
-| Profile | main, mcp-go (7 tools, no output schemas, every token) | this server, all groups | `CAPSA_TOOLS=memory` | `CAPSA_TOOLS=memory,lint` |
+| Profile | main, mcp-go (7 tools) | all groups, before → after | `CAPSA_TOOLS=memory`, before → after | `memory,lint`, before → after |
 | --- | --- | --- | --- | --- |
-| read | 4 583 | 13 925 (8 tools) | 6 826 (4) | 9 174 (5) |
-| read + write | 4 583 | 22 759 (14) | 10 460 (7) | 12 808 (8) |
-| all (with skills) | 4 583 | 25 375 (16) | 10 460 (7) | 12 808 (8) |
+| read | 4 583 | 13 925 → 12 001 (8 tools) | 6 826 → 5 780 (4) | 9 174 → 7 871 (5) |
+| read + write | 4 583 | 22 759 → 18 642 (14) | 10 460 → 8 656 (7) | 12 808 → 10 747 (8) |
+| all (with skills) | 4 583 | 25 375 → 20 748 (16) | 10 460 → 8 656 (7) | 12 808 → 10 747 (8) |
 
-The catalog costs more because each tool now carries an output schema and a
-longer description, and because a token sees ten tools it could not call
-before. A memory server that is only a memory server pays 10 460 for a
-read + write token — and a model reads the catalog on every turn, which is
-what `CAPSA_TOOLS` is for. Per tool, the three parts are roughly: description
-180–710 bytes, input schema 60–690, output schema 120–1 160 (the task and
-skill views are the wide ones).
+What a catalog weighs, and what was cut. A model in Code Mode reads the
+catalog on every turn, so every byte of it is paid for again and again. Per
+tool the entry is its description, its input schema, its output schema and its
+annotations; for all sixteen tools, before → after: descriptions 6 410 →
+4 124 bytes, input schemas 7 336 → 5 457, output schemas 8 646 → 8 102,
+annotations and JSON structure about 3 100. Cut: wording that repeated the
+name, descriptions on arguments whose names already say them (`bundle`,
+`path`, `content`, `name`, `title`…; a test keeps every other argument
+described), and the claimed task's view — the whole concept with its
+neighbours — narrowed to what a worker needs. Kept: types, required, ranges,
+enums and defaults, the "what it does **not** do" sentence, one example call
+each, and the four annotations.
+
+**The honest minimum is higher than the goal** (18 KB for all groups, 8 KB for
+memory). What remains is the SDK's output schemas (8.1 KB for sixteen tools:
+every property's type, the `required` list, closed objects — derived from the
+code, so a shape can never drift), the descriptions (4.1 KB: what it does,
+what it does not do, an example — 258 bytes a tool), the input schemas
+(5.5 KB) and the annotations (1.4 KB: four hints on sixteen tools). Reaching
+18 KB would mean dropping the examples (−0.9 KB), the annotations (−1.4 KB)
+or hand-writing looser output schemas (−1.5 KB, and no longer derived); each
+loses something the brief or the model's code needs. `CAPSA_TOOLS` is the
+lever that works: a memory server that is only a memory server pays 8 656 for
+a read + write token.
 
 ## 4. The byte budget
 

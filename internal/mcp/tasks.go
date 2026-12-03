@@ -19,34 +19,31 @@ import (
 var (
 	taskCreateTool = &gomcp.Tool{
 		Name: "task_create",
-		Description: "Create a task (a concept of type Task, status open) from a title, an optional description and the work as the body's markdown; " +
-			"path is optional (tasks/<slug of the title> by default); depends_on names the tasks that must be done before this one can be claimed. " +
-			"Does not claim or start the task: task_claim does. Example: task_create({bundle:\"ops\", title:\"Deploy the release\", depends_on:[\"tasks/write-the-changelog\"]})",
+		Description: "Create a task (status open) from a title, a description and the work as body; path defaults to tasks/<slug of the title>; depends_on are tasks to finish first. " +
+			"Does not claim it: task_claim does. " +
+			"Example: task_create({bundle:\"ops\", title:\"Deploy the release\", depends_on:[\"tasks/changelog\"]})",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskCreateSchema),
 	}
 	taskListTool = &gomcp.Tool{
 		Name: "task_list",
-		Description: "List the tasks of a bundle in path order: status, version, dependencies (depends_on), the ones not done yet (blocked_by), " +
-			"whether the task is ready to claim, and the lease when one is live. status filters (open, in_progress, done, failed, cancelled); prefix narrows. " +
-			"Read-only. Pages of 50 by default: follow next_cursor. Example: task_list({bundle:\"ops\", status:\"open\"})",
+		Description: "List a bundle's tasks in path order: status, version, depends_on, blocked_by, whether ready, and the live lease. Filter by status or prefix; follow next_cursor. " +
+			"Example: task_list({bundle:\"ops\", status:\"open\"})",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(taskListSchema),
 	}
 	taskClaimTool = &gomcp.Tool{
 		Name: "task_claim",
-		Description: "Take a task to work on. The claim is atomic: two agents racing for one task get exactly one winner. " +
-			"path claims that task — renewed when this token already holds it; next:true claims the next ready task under prefix and answers task:null when nothing is ready, which is not an error. " +
-			"The task carries the work (content), holder and lease_expires_at: renew it (call again with path) or task_update it before then, or it goes back to open. " +
-			"Does not create or complete tasks. Example: task_claim({bundle:\"ops\", next:true})",
+		Description: "Claim a task to work on — atomically, one winner per task. path claims that task (renewed when this token holds it); next:true takes the next ready task under prefix, " +
+			"task:null when nothing is ready. Renew or task_update before lease_expires_at, or the task goes back to open. " +
+			"Example: task_claim({bundle:\"ops\", next:true})",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
 	taskUpdateTool = &gomcp.Tool{
 		Name: "task_update",
-		Description: "Close or give back a claimed task: complete (status done), fail (status failed, with the reason stored under ## Outcome) or release (back to open). " +
-			"Only the token that holds the lease may, and the lease ends with it. Does not delete the task or edit its text beyond the outcome. " +
-			"Example: task_update({bundle:\"ops\", path:\"tasks/deploy-the-release\", action:\"complete\"})",
+		Description: "Close or give back a claimed task: complete, fail (with a reason) or release. Only the holder may; the lease ends with it. " +
+			"Example: task_update({bundle:\"ops\", path:\"tasks/deploy\", action:\"complete\"})",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
 	}
@@ -90,10 +87,20 @@ type taskClaimInput struct {
 	Holder string `json:"holder"`
 }
 
-// claimedTask is a claimed task: the concept (content is the work) with the
-// lease, in the content window of the byte budget.
+// claimedTask is a claimed task: the work (content, in a window of the byte
+// budget), where it is, its status and version, and the lease. It is what a
+// worker needs and nothing else — the concept's neighbours and metadata are
+// a memory_get away.
 type claimedTask struct {
-	conceptOutput
+	Bundle         string    `json:"bundle"`
+	Path           string    `json:"path"`
+	Title          string    `json:"title"`
+	Status         string    `json:"status"`
+	Version        int       `json:"version"`
+	Content        string    `json:"content"`
+	Truncated      bool      `json:"truncated"`
+	NextOffset     int       `json:"next_offset,omitempty"`
+	ContentBytes   int       `json:"content_bytes,omitempty"`
 	Holder         string    `json:"holder"`
 	LeaseExpiresAt time.Time `json:"lease_expires_at"`
 }
@@ -212,8 +219,22 @@ func (s *Server) taskClaim(ctx context.Context, _ *gomcp.CallToolRequest, in tas
 		return nil, out, nil // nothing ready: task:null
 	}
 	out.Renewed = renewed
-	out.Task = &claimedTask{conceptOutput: s.concept(task.ConceptView, 0, 0), Holder: task.Holder, LeaseExpiresAt: task.LeaseExpiresAt}
+	out.Task = s.claimed(task)
 	return nil, out, nil
+}
+
+// claimed is the answer's view of a claimed task, its content in a window.
+func (s *Server) claimed(task *service.ClaimedTask) *claimedTask {
+	out := &claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
+		Holder: task.Holder, LeaseExpiresAt: task.LeaseExpiresAt}
+	overhead := jsonBytes(claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
+		Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31, Holder: task.Holder, LeaseExpiresAt: task.LeaseExpiresAt})
+	w := s.cut(task.Content, 0, 0, s.opts.MaxResultBytes-overhead)
+	out.Content, out.Truncated = w.part, w.more
+	if w.more {
+		out.NextOffset, out.ContentBytes = w.next, w.size
+	}
+	return out
 }
 
 func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in taskUpdateInput) (*gomcp.CallToolResult, taskUpdateOutput, error) {
