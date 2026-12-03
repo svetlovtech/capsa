@@ -44,6 +44,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("GET", "/bundles/{slug}/concepts/{path...}", h.getConcept)
 	route("PUT", "/bundles/{slug}/concepts/{path...}", h.putConcept)
 	route("GET", "/bundles/{slug}/episodes", h.listEpisodes)
+	route("POST", "/bundles/{slug}/episodes/consolidate", h.consolidateEpisodes)
 	route("GET", "/search", h.search)
 	route("GET", "/status", h.status)
 	route("GET", "/bundles/{slug}/lint", h.lintBundle)
@@ -209,10 +210,14 @@ type statusView struct {
 	// written before a key existed stay plaintext until `capsa encrypt`.
 	Sealed    int `json:"sealed_values"`
 	Plaintext int `json:"plaintext_values"`
+	// EpisodesWaiting is how many episodes wait in the consolidation queue,
+	// over every bundle.
+	EpisodesWaiting int `json:"episodes_waiting"`
 }
 
-// status reports whether vector search is available and how much stored
-// content is sealed. It is whole-installation data.
+// status reports whether vector search is available, how much stored
+// content is sealed, and how many episodes wait. It is whole-installation
+// data.
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
 		return
@@ -222,12 +227,45 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), Sealed: counts.Sealed, Plaintext: counts.Plain}, nil)
+	waiting, err := h.svc.WaitingEpisodes(r.Context())
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), Sealed: counts.Sealed, Plaintext: counts.Plain, EpisodesWaiting: waiting}, nil)
 }
 
+// listEpisodes is the bundle's episode log as the console lists it: the
+// newest episodes with their state — waiting, or consolidated with an
+// outcome — and the concepts that cite each, plus how many still wait. A
+// bundle the token may not read answers not found, through the service.
 func (h *Handler) listEpisodes(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.ListEpisodes(r.Context(), adminToken(r), r.PathValue("slug"), httpx.QueryInt(r, "limit", 50))
-	respond(w, map[string]any{"episodes": out}, err)
+	out, err := h.svc.Episodes(r.Context(), adminToken(r), r.PathValue("slug"), httpx.QueryInt(r, "limit", 50))
+	respond(w, out, err)
+}
+
+// consolidateEpisodes marks episodes consolidated, as memory_consolidate
+// does: a person clears junk from the queue with it. The bundle must exist
+// (404) and one outside a restricted token's list is refused (403); the
+// mark runs under "admin:<token name>", like every write here.
+func (h *Handler) consolidateEpisodes(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	var req struct {
+		Episodes []int64  `json:"episodes"`
+		Outcome  string   `json:"outcome"`
+		Paths    []string `json:"paths"`
+		Task     string   `json:"task"`
+	}
+	if err := httpx.ReadJSON(r, &req); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	out, err := h.svc.Consolidate(r.Context(), actorToken(r), slug, req.Episodes, req.Outcome, req.Paths, req.Task)
+	respond(w, out, err)
 }
 
 func (h *Handler) listTokens(w http.ResponseWriter, r *http.Request) {
@@ -667,11 +705,12 @@ func respond(w http.ResponseWriter, v any, err error) {
 		errors.Is(err, service.ErrInvalidScope), errors.Is(err, service.ErrInvalidQuery),
 		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
 		errors.Is(err, service.ErrTaskNotReady), errors.Is(err, service.ErrInvalidSkill),
-		errors.Is(err, service.ErrNotASkill):
+		errors.Is(err, service.ErrNotASkill), errors.Is(err, service.ErrInvalidInbox),
+		errors.Is(err, service.ErrInvalidConsolidation), errors.Is(err, service.ErrInvalidDerivedFrom):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
-		errors.Is(err, service.ErrVersionConflict):
+		errors.Is(err, service.ErrVersionConflict), errors.Is(err, service.ErrHumanReviewed):
 		status = http.StatusConflict
 	}
 	if status == http.StatusInternalServerError && strings.Contains(err.Error(), "unique constraint") {
