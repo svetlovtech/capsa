@@ -338,7 +338,12 @@ func TestNewOpenAIValidatesConfig(t *testing.T) {
 	assert.Equal(t, 3, p.Dim())
 	assert.Equal(t, defaultBatch, p.cfg.Batch)
 	assert.Equal(t, DefaultTimeout, p.cfg.Client.Timeout)
+	assert.Equal(t, DefaultTimeout, p.Timeout())
 	assert.Equal(t, "http://x", p.cfg.BaseURL, "the trailing slash is trimmed")
+	p, err = NewOpenAI(&OpenAIConfig{BaseURL: "http://x", Model: "m", Dim: 3, Timeout: 45 * time.Second})
+	require.NoError(t, err)
+	assert.Equal(t, 45*time.Second, p.Timeout(), "a time given is the time a request gets")
+	assert.Equal(t, 45*time.Second, p.cfg.Client.Timeout, "and the client's")
 }
 
 // sized is an endpoint that answers at once, but only a few texts at once: a
