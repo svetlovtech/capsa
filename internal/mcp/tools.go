@@ -53,7 +53,7 @@ var (
 var (
 	searchTool = &gomcp.Tool{
 		Name: "memory_search",
-		Description: "Find concepts by meaning, in Russian or English: matching chunks with their path — memory_get reads the whole file. " +
+		Description: "Find concepts by meaning, in any language the embedding model covers: matching chunks with their path — memory_get reads the whole file. " +
 			"Does not search the episode log (memory_remember). low_confidence=true: read the chunks before trusting them. " +
 			"Example: memory_search({query:\"how does an instance register\", bundle:\"ops\"})",
 		Annotations: &readOnly,
