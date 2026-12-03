@@ -617,6 +617,12 @@ type ConceptView struct {
 	Version      int              `json:"version"`
 	Content      string           `json:"content"`
 	Neighbors    []store.Neighbor `json:"neighbors,omitempty"`
+	// Changed says whether the write that returns this view stored a new
+	// version. False for a write that changed nothing — the same content
+	// put again, a deprecation of what is deprecated, an edit that reads
+	// the same — which is a success, and an agent must see it as one. A
+	// read leaves it empty.
+	Changed bool `json:"changed,omitempty"`
 }
 
 func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (*ConceptView, error) {
@@ -747,11 +753,12 @@ func parse(p, content string) (*okf.Concept, error) {
 }
 
 // PutConcept stores a concept from its whole file content: a new concept, or
-// a new version of an existing one. Unchanged content is a no-op. The
-// concept is chunked and embedded at once when the provider answers; when it
-// does not, the chunks wait for the worker. ExpectVersion refuses the write
-// when the concept is not at the version the caller read. The write records
-// its audit row in its own transaction.
+// a new version of an existing one. Unchanged content is a no-op, and the
+// view says so (Changed false, with the stored version). The concept is
+// chunked and embedded at once when the provider answers; when it does not,
+// the chunks wait for the worker. ExpectVersion refuses the write when the
+// concept is not at the version the caller read. The write records its
+// audit row in its own transaction.
 func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string, opts ...WriteOption) (*ConceptView, bool, error) {
 	o := writeOpts(opts)
 	if o.versionChecked && o.expectedVersion < 0 {
@@ -812,13 +819,17 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 	}
 	row.ID, row.Version = res.ID, res.Version
 	v, err := s.view(ctx, b, row)
+	if v != nil {
+		v.Changed = res.Changed
+	}
 	return v, res.Created, err
 }
 
 // DeprecateConcept marks a concept deprecated in its own frontmatter, with
 // an optional replacement, and stores that as a new version. ExpectVersion
 // is checked as on PutConcept; without one, the write is conditional on the
-// version this deprecation itself read.
+// version this deprecation itself read. Deprecating a concept that is
+// deprecated already changes nothing: the view says so (Changed false).
 func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string, opts ...WriteOption) (*ConceptView, error) {
 	if o := writeOpts(opts); o.versionChecked && o.expectedVersion < 1 {
 		// "Must not exist" on a deprecation is a contradiction: the concept

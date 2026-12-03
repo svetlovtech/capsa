@@ -236,6 +236,9 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 		detail["heading"] = info.heading
 	}
 	v, _, err := s.PutConcept(ctx, tok, slug, conceptPath, edited, append(orExpected(opts, c.Version), auditAs("concept.edit", detail))...)
+	if v != nil {
+		v.Changed = changed // the same answer as the second return value
+	}
 	return v, changed, err
 }
 
