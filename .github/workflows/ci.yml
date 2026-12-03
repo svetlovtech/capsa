@@ -231,7 +231,7 @@ jobs:
 
   # -------------------------------------------------------------------------
   # Smoke: build the binary and run the end-to-end test against pgvector
-  # (doctor, serve, tokens, import, MCP search, export, encrypt/decrypt).
+  # (doctor, serve, tokens, import, MCP search, export, decrypt).
   # -------------------------------------------------------------------------
   smoke:
     name: Smoke

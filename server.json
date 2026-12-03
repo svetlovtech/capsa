@@ -43,7 +43,7 @@
         },
         {
           "name": "CAPSA_EMBEDDINGS_BASE_URL",
-          "description": "An OpenAI-compatible embeddings endpoint (Ollama, TEI, vLLM, OpenRouter, OpenAI). Without it search is full-text only — and off entirely when a content key is set.",
+          "description": "An OpenAI-compatible embeddings endpoint (Ollama, TEI, vLLM, OpenRouter, OpenAI). Without it search is by words only, through the full-text fallback.",
           "isRequired": false,
           "format": "string"
         },
@@ -51,13 +51,6 @@
           "name": "CAPSA_EMBEDDINGS_MODEL",
           "description": "The embeddings model, as the provider spells it (bge-m3 for Ollama; the default is the hosted OpenRouter model).",
           "isRequired": false,
-          "format": "string"
-        },
-        {
-          "name": "CAPSA_CONTENT_KEY",
-          "description": "The content key (from `capsa keygen`) when the stored content is sealed. Required to read a sealed database.",
-          "isRequired": false,
-          "isSecret": true,
           "format": "string"
         }
       ]

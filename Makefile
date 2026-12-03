@@ -20,7 +20,7 @@ export GOWORK := off
 
 .DEFAULT_GOAL := build
 .PHONY: help build test test-race coverage-gate cover lint fmt vet tidy smoke run \
-         keygen image up down clean
+         image up down clean
 
 ## build: build bin/capsa with the version from git
 build:
@@ -71,10 +71,6 @@ smoke: build
 ## run: build and start the server (CAPSA_* settings from the environment or .env)
 run: build
 	./$(BINARY) serve
-
-## keygen: print a fresh content key (CAPSA_CONTENT_KEY)
-keygen:
-	$(GO) run ./cmd/capsa keygen
 
 ## image: build the Docker image locally (with the third-party notices)
 image:
