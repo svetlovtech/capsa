@@ -93,7 +93,27 @@ func New(repo *store.Repo, provider embed.Provider, logger *slog.Logger, cfg Con
 	if logger == nil {
 		logger = slog.Default()
 	}
+	// A failover endpoint says when it answered: by host, an identifier, at
+	// debug — never a text, never a vector.
+	if fo := failoverOf(provider); fo != nil {
+		fo.OnFallback = func(host string) {
+			logger.Debug("capsa: embeddings answered by the fallback endpoint", "host", host)
+		}
+	}
 	return &Service{repo: repo, embed: provider, logger: logger, cfg: cfg}
+}
+
+// failoverOf is the failover under a provider, if there is one: the
+// provider itself, or the one its query cache wraps.
+func failoverOf(p embed.Provider) *embed.Failover {
+	switch v := p.(type) {
+	case *embed.Failover:
+		return v
+	case *embed.Cached:
+		fo, _ := v.Inner().(*embed.Failover)
+		return fo
+	}
+	return nil
 }
 
 // HasEmbeddings reports whether vector search is available.

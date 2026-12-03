@@ -69,6 +69,9 @@ func (c *Cached) Name() string { return c.p.Name() }
 // Dim returns the wrapped provider's vector size.
 func (c *Cached) Dim() int { return c.p.Dim() }
 
+// Inner is the wrapped provider.
+func (c *Cached) Inner() Provider { return c.p }
+
 // Stats is how many query vectors the cache answered and how many it asked
 // the provider for: counts, never a text or a vector.
 func (c *Cached) Stats() (hits, misses int64) {
