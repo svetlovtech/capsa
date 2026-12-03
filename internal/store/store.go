@@ -51,10 +51,20 @@ var ErrNotFound = errors.New("capsa: not found")
 type Repo struct {
 	db  *pgxpool.Pool
 	box *Box
+	// rewriteWait bounds how long the mass rewrite waits for a row another
+	// connection holds (rewriteContent); zero is rewriteDefaultWait. A test
+	// shortens it to reach the branch where the wait runs out.
+	rewriteWait time.Duration
 }
 
+// rewriteDefaultWait is how long `capsa encrypt` / `capsa decrypt` wait for
+// a row another connection holds before they fail with a message: an agent
+// writing, a transaction left open. A rewrite that waits for ever is a
+// rewrite that hangs an operator's terminal.
+const rewriteDefaultWait = 30 * time.Second
+
 // New returns a repository over the service's pool, in plaintext mode.
-func New(db *pgxpool.Pool) *Repo { return &Repo{db: db} }
+func New(db *pgxpool.Pool) *Repo { return &Repo{db: db, rewriteWait: rewriteDefaultWait} }
 
 // SetBox turns content sealing on. nil keeps plaintext.
 func (r *Repo) SetBox(b *Box) { r.box = b }
@@ -122,11 +132,11 @@ func (r *Repo) UpsertBundle(ctx context.Context, slug, title, description, versi
 			okf_version = EXCLUDED.okf_version, settings = EXCLUDED.settings, updated_at = now()
 		RETURNING `+bundleColumns, slug, title, description, version, settings)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("upsert bundle", err)
 	}
 	b, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Bundle])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("upsert bundle", err)
 	}
 	return &b, nil
 }
@@ -135,11 +145,11 @@ func (r *Repo) UpsertBundle(ctx context.Context, slug, title, description, versi
 func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
 	rows, err := r.db.Query(ctx, `SELECT `+bundleColumns+` FROM memory_bundles WHERE slug = $1`, slug)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get bundle", err)
 	}
 	b, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Bundle])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get bundle", err)
 	}
 	return &b, nil
 }
@@ -152,22 +162,23 @@ type BundleWithCount struct {
 
 // ListBundles returns every bundle with its concept count.
 func (r *Repo) ListBundles(ctx context.Context) ([]BundleWithCount, error) {
-	rows, err := r.db.Query(ctx, `SELECT b.id AS id, b.slug AS slug, b.title AS title, b.description AS description,
-		b.okf_version AS okf_version, b.settings AS settings, b.created_at AS created_at, b.updated_at AS updated_at,
+	// The columns are bundleColumns, unqualified: memory_bundles is the one
+	// table of the FROM, so the names resolve (the subquery's are its own).
+	rows, err := r.db.Query(ctx, `SELECT `+bundleColumns+`,
 		(SELECT count(*) FROM memory_concepts c WHERE c.bundle_id = b.id) AS concepts
 		FROM memory_bundles b ORDER BY b.slug`)
 	if err != nil {
 		return nil, fmt.Errorf("list bundles: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[BundleWithCount])
-	return out, mapErr(err)
+	return out, opErr("list bundles", err)
 }
 
 // DeleteBundle removes a bundle and, through the foreign keys, everything in it.
 func (r *Repo) DeleteBundle(ctx context.Context, slug string) error {
 	ct, err := r.db.Exec(ctx, `DELETE FROM memory_bundles WHERE slug = $1`, slug)
 	if err != nil {
-		return fmt.Errorf("delete bundle: %w", err)
+		return fmt.Errorf("delete bundle: %w", mapErr(err))
 	}
 	if ct.RowsAffected() == 0 {
 		return ErrNotFound
@@ -382,7 +393,7 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 			}
 			if _, ierr := tx.Exec(ctx, `INSERT INTO memory_concept_versions (concept_id, version, content, content_hash, actor)
 				VALUES ($1, $2, $3, $4, $5)`, id, version, versioned, c.ContentHash, actor); ierr != nil {
-				return fmt.Errorf("insert version: %w", mapErr(ierr))
+				return mapErr(ierr)
 			}
 		}
 		if o.Audit != nil {
@@ -413,12 +424,12 @@ func (r *Repo) writeAudit(ctx context.Context, tx pgx.Tx, a WriteAudit, c *Conce
 	detail["hash"] = c.ContentHash
 	raw, err := json.Marshal(detail) //nolint:errchkjson // identifiers, a hash and two booleans
 	if err != nil {
-		return fmt.Errorf("audit detail: %w", err)
+		return fmt.Errorf("audit detail: %w", err) // not a statement: what failed is named
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
 		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6::jsonb)`,
 		nullIfEmpty(a.TokenID), a.Actor, a.Action, c.BundleID, c.Path, raw); err != nil {
-		return fmt.Errorf("audit: %w", mapErr(err))
+		return mapErr(err)
 	}
 	return nil
 }
@@ -475,11 +486,11 @@ func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept,
 	rows, err := r.db.Query(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
 		WHERE bundle_id = $1::uuid AND path = $2`, bundleID, path)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get concept", err)
 	}
 	c, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Concept])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get concept", err)
 	}
 	if err := r.openConcept(&c); err != nil {
 		return nil, err
@@ -583,7 +594,7 @@ func (r *Repo) ListVersions(ctx context.Context, conceptID int64) ([]Version, er
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Version])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("list versions", err)
 	}
 	for i := range out {
 		if out[i].Content, err = r.open(out[i].Content, versionAAD(conceptID, out[i].Version)+"content"); err != nil {
@@ -683,7 +694,7 @@ func (r *Repo) ListPendingChunks(ctx context.Context, limit int) ([]PendingChunk
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[PendingChunk])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("list pending chunks", err)
 	}
 	if err := r.openPending(out); err != nil {
 		return nil, err
@@ -758,7 +769,7 @@ func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, 
 		return nil, fmt.Errorf("list neighbors: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Neighbor])
-	return out, mapErr(err)
+	return out, opErr("list neighbors", err)
 }
 
 // InsertEpisode stores a raw memory.
@@ -793,7 +804,7 @@ func (r *Repo) ListEpisodes(ctx context.Context, bundleID string, limit int) ([]
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Episode])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("list episodes", err)
 	}
 	for i := range out {
 		if out[i].Content, err = r.open(out[i].Content, episodeAAD(bundleID)); err != nil {
@@ -833,6 +844,17 @@ func escapeLike(s string) string {
 	return likeEscaper.Replace(s)
 }
 
+// opErr is the repository's one convention for a failed statement: it
+// carries the name of its operation, once — the method's, never also an
+// inner statement's. A row that is not there is ErrNotFound itself: that is
+// an answer, and the service says which lookup gave it.
+func opErr(op string, err error) error {
+	if err == nil || errors.Is(err, ErrNotFound) {
+		return mapErr(err)
+	}
+	return fmt.Errorf("%s: %w", op, mapErr(err))
+}
+
 // mapErr translates pgx errors at the repository boundary.
 func mapErr(err error) error {
 	if err == nil {
@@ -861,7 +883,7 @@ func (r *Repo) ListConceptContents(ctx context.Context, bundleID string) ([]Conc
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[ConceptContent])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("list concept contents", err)
 	}
 	for i := range out {
 		if out[i].Content, err = r.open(out[i].Content, conceptAAD(bundleID, out[i].Path)+"content"); err != nil {

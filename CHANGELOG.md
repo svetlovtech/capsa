@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - The lint gate is wider: twenty-two linters and nineteen more revive rules, each clean on the whole tree when enabled.
+- The repository has one convention for a failed statement (`opErr`): it carries the name of its operation once, and a row that is not there is `ErrNotFound` itself. A failure that surfaced while rows were collected named no operation ("closed pool"), and `upsert concept` named two ("upsert concept: insert concept: …"). Only error texts change. `ListBundles` selects `bundleColumns` instead of a column list spelled by hand; the mass rewrite's lock wait is a repository setting (`Repo.rewriteWait`, 30 s) instead of a literal in the SQL, so the branch where the wait runs out is tested — the database's clock ends the wait, not the test's. `LoadConfig` reads its settings in seconds through early returns; the lease still refuses zero and a negative value.
 - `capsa doctor` asks pgvector's version once; the repository checks the error of every query; the mass rewrite reads each table through one typed helper; a 1024-dimension vector is rendered in 2 allocations instead of 1039. No change in behaviour, output or SQL.
 - The test suite covers 91 % of the statements (from 75 %): the CLI and the test database helper had no tests at all.
 - `memory_put` of a `type: Skill` concept is refused (`ErrForbidden`) from a token without the `skills` scope; a token with `skills` but without `write` may put Skills only.

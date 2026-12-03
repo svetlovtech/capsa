@@ -181,7 +181,7 @@ func (r *Repo) ListTaskLeases(ctx context.Context, bundleID string) ([]TaskLease
 		return nil, fmt.Errorf("list task leases: %w", mapErr(err))
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[TaskLease])
-	return out, mapErr(err)
+	return out, opErr("list task leases", err)
 }
 
 // ReleaseTaskLease deletes the lease of the task when it is the token's.
@@ -344,5 +344,5 @@ func (r *Repo) ListDependsOn(ctx context.Context, bundleID string, conceptIDs []
 		return nil, fmt.Errorf("list dependencies: %w", mapErr(err))
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[DependencyEdge])
-	return out, mapErr(err)
+	return out, opErr("list dependencies", err)
 }

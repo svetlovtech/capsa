@@ -95,7 +95,7 @@ func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, lim
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Hit])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("vector search", err)
 	}
 	if err := r.openHits(out); err != nil {
 		return nil, err
@@ -152,7 +152,7 @@ func (r *Repo) SearchFTS(ctx context.Context, terms []string, f *Filter, limit i
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Hit])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("full-text search", err)
 	}
 	if err := r.openHits(out); err != nil {
 		return nil, err
