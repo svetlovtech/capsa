@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/joho/godotenv"
 	"github.com/svetlovtech/capsa/internal/database"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
@@ -563,7 +564,12 @@ func TestQueryInstructionFollowsTheModel(t *testing.T) {
 		"e5":                                {model: "intfloat/multilingual-e5-large", want: ""},
 		"OpenAI":                            {model: "text-embedding-3-small", want: ""},
 		"an unknown model":                  {model: "some/model-capsa-never-heard-of", want: ""},
-		"bge-m3 with an explicit value":     {model: "bge-m3", instruction: "query: ", explicit: true, want: "query:"},
+		// An explicit value is taken as written — its last space is part of
+		// it (e5's prefix is `query: ` then the passage); it used to be
+		// trimmed, and the model saw `query:` glued to the query.
+		"bge-m3 with an explicit value":     {model: "bge-m3", instruction: "query: ", explicit: true, want: "query: "},
+		"the default's text, set by hand":   {model: "qwen/qwen3-embedding-8b", instruction: qwenQueryInstruction, explicit: true, want: qwenQueryInstruction},
+		"only a line break at its ends":     {model: "bge-m3", instruction: "\r\nquery: \n", explicit: true, want: "query: "},
 		"Qwen with an explicitly empty one": {model: "qwen/qwen3-embedding-8b", explicit: true, want: ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -643,4 +649,28 @@ func failoverUnder(p embed.Provider) *embed.Failover {
 	}
 	fo, _ := p.(*embed.Failover)
 	return fo
+}
+
+// .env.example's query instruction means what the built-in default does.
+// godotenv turns a \n into a newline only inside quotes, and the template's
+// line used to be unquoted: a configuration copied from it sent the model a
+// backslash and an n where the default has a newline — two instructions in
+// one installation, and the template's the wrong one.
+func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
+	clearEnv(t)
+	raw, err := os.ReadFile(".env.example")
+	require.NoError(t, err)
+	values, err := godotenv.Parse(bytes.NewReader(raw))
+	require.NoError(t, err)
+	got := values["CAPSA_EMBEDDINGS_QUERY_INSTRUCTION"]
+	assert.Contains(t, got, "\nQuery:", "a newline, not a backslash and an n")
+	assert.NotContains(t, got, `\n`, "no literal backslash reaches the model")
+	assert.Equal(t, queryInstructionOf(defaultEmbeddingsModel), got, "the template's value is the default, byte for byte")
+	// And through the loader, as an env file: the template loads with the
+	// default instruction, byte for byte, trailing space included.
+	env := filepath.Join(t.TempDir(), ".env.template")
+	require.NoError(t, os.WriteFile(env, raw, 0o600))
+	cfg, err := LoadConfig(env)
+	require.NoError(t, err)
+	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction, "with the default model, the instruction the template spells")
 }

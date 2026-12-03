@@ -177,7 +177,7 @@ func LoadConfig(envFile string) (Config, error) {
 		EmbeddingsBaseURL:          strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_BASE_URL")),
 		EmbeddingsAPIKey:           os.Getenv("CAPSA_EMBEDDINGS_API_KEY"),
 		EmbeddingsModel:            model,
-		EmbeddingsQueryInstruction: envDefault("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", queryInstructionOf(model)),
+		EmbeddingsQueryInstruction: envInstruction("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", queryInstructionOf(model)),
 		EmbeddingsDocPrefix:        os.Getenv("CAPSA_EMBEDDINGS_DOC_PREFIX"),
 		EmbeddingsInputType:        defaultEmbeddingsInputType,
 		EmbeddingsDataCollection:   strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_DATA_COLLECTION")),
@@ -517,14 +517,20 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
-// envDefault is envOr that keeps an explicitly empty value: a model that
-// expects no query instruction gets none.
-func envDefault(name, fallback string) string {
+// envInstruction is envOr that keeps an explicitly empty value — a model
+// that expects no query instruction gets none — and keeps the value as
+// written, cutting only line breaks at its ends. An instruction is a prefix
+// put before every query, and its last space is part of it: Qwen3's is
+// `Query: ` and the query follows directly, as the built-in default spells
+// it. The value used to be trimmed like the others, so an instruction copied
+// from the README lost that space — `Query:` then the query, where the
+// default gives `Query: ` then the query — and no test read the value back.
+func envInstruction(name, fallback string) string {
 	v, set := os.LookupEnv(name)
 	if !set {
 		return fallback
 	}
-	return strings.TrimSpace(v)
+	return strings.Trim(v, "\r\n")
 }
 
 func intEnv(name string, fallback int) (int, error) {
