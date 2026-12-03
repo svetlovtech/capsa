@@ -8,43 +8,53 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Tasks as concepts of `type: Task` in the domain layer: the lifecycle in the OKF `status` field (`open`, `in_progress`, `done`, `failed`, `cancelled`), dependencies as the extension key `x-capsa-depends-on` (concept ids; `depends_on` edges, with `blocks` derived from them), and an atomic claim with a lease — `INSERT … ON CONFLICT DO UPDATE … WHERE lease_until <= now()` — so two agents racing for a task get exactly one winner. `ClaimNextTask` is the work queue (`FOR UPDATE SKIP LOCKED`: two workers never take the same task). Service methods: `TaskCreate`, `ClaimTask`, `ClaimNextTask`, `RenewTask`, `CompleteTask`, `FailTask`, `ReleaseTask`, `ListTasks`, `ReleaseExpiredTasks`. Tasks are not current knowledge and keep out of `memory_search` and the default `memory_list`.
-- Migration `000003_tasks`: `memory_task_leases` (no content in it, so nothing sealed). Both directions work.
-- A lease janitor in the server's worker: an `in_progress` task whose lease ran out — or whose worker died — goes back to `open` as a version of `process:lease-janitor`. It runs at start and at every `CAPSA_INDEX_INTERVAL_SECONDS`, also without an embeddings provider.
-- `CAPSA_TASK_LEASE_SECONDS` (default 900, must be greater than 0): how long a claim holds a task.
-- Skills as concepts of `type: Skill` with `name` and `description` — the keys of an Agent Skills `SKILL.md` — stored under `skills/<name>`: `ListSkills`, `GetSkill`, `PutSkill` (with `expected_version`, `ErrVersionConflict`; an update keeps unknown keys), `DeprecateSkill`.
-- The `skills` scope (`capsa token create --scopes …,skills`): writing a Skill needs it, `write` alone does not imply it and neither does `admin`; `skills` alone writes nothing else.
-- `docs/tasks-skills.md`: the model, the scopes rule, the service API, and the MCP tools and admin routes to wire.
-- `make cover`: the test suite with a coverage profile, then the coverage of every package and the total.
-- CI uploads the coverage profile to Codecov after the 70 % coverage gate (an upload that fails is not a red build).
-- `docs/journal/`: the decisions behind capsa and the cases that taught something, starting with the move out of the private monorepo, why research digests stay out of the repositories, why Apache-2.0 stays, and the slop audit of 2026-12-02.
+**Tasks and skills**
+
+- Tasks as concepts of `type: Task`: the lifecycle in the OKF `status` field (`open`, `in_progress`, `done`, `failed`, `cancelled`), dependencies as the extension key `x-capsa-depends-on` (stored once, as `depends_on` edges; `blocks` is derived), and an atomic claim with a lease — `INSERT … ON CONFLICT DO UPDATE … WHERE lease_until <= now()` — so two agents racing for a task get exactly one winner. `ClaimNextTask` is the work queue (`FOR UPDATE SKIP LOCKED`: two workers never take the same task). Tasks are not current knowledge and stay out of `memory_search` and the default `memory_list`. Migration `000003_tasks`: `memory_task_leases`, which holds no content, so nothing in it is sealed. Service: `TaskCreate`, `ClaimTask`, `ClaimNextTask`, `RenewTask`, `CompleteTask`, `FailTask`, `ReleaseTask`, `ListTasks`, `ReleaseExpiredTasks`.
+- A lease janitor in the server's worker: an `in_progress` task whose lease ran out — or whose worker died — goes back to `open` as a version of `process:lease-janitor`, at start and at every `CAPSA_INDEX_INTERVAL_SECONDS`, with or without an embeddings provider. `CAPSA_TASK_LEASE_SECONDS` (default 900, must be greater than 0) is how long a claim holds a task.
+- Skills as concepts of `type: Skill` with `name` and `description` — the keys of an Agent Skills `SKILL.md` — stored under `skills/<name>`: `ListSkills`, `GetSkill`, `PutSkill` (with `expected_version`; an update keeps the keys it does not know), `DeprecateSkill`.
+- The `skills` scope (`capsa token create --scopes read,write,skills`): writing a Skill needs it; `write` does not imply it and neither does `admin`, and `skills` alone writes nothing else. The rule lives in `service.PutConcept`, so `memory_put` and `memory_deprecate` of a Skill are refused without it too.
+
+**The OKF linter**
+
+- `capsa lint`: checks a bundle directory (`--dir`) or a stored bundle (`--slug`) against OKF v0.3 and the Task and Skill model — 46 rules with stable ids (`OKF-E001`…, `CAPSA-W001`…); an error is non-conformance only, so a conformant bundle lints to zero errors however ugly it is. `--format text|json|sarif` (SARIF 2.1.0 for code scanning), `--rules`, `--strict`, and `--fix`: a dry run by default (exit 1 when something would change), `--yes` writes the directory or a new version of each fixed concept (actor `cli:lint`). The fixes are line edits only and keep every other byte. The engine is public: `okf.LintBundle`, `okf.LintContent`, `okf.ApplyFixes`, `okf.FixContent`, `okf.Rules`. See [docs/lint.md](docs/lint.md).
+- Service: `LintBundle`, `LintBundleAs`, `FixBundle`, `FixBundleAs` (audit `bundle.lint_fix`), `LintContent`. `capsa import` reports `lint: {errors, warnings}` — what the linter found; the lint never blocks an import.
+
+**The admin console and the landing page**
+
+- Admin API: `GET /api/admin/search` runs a search with the admin token as the caller (its bundle restriction holds); `PUT /api/admin/bundles/{slug}/concepts/{path...}` stores a concept's whole file with an optional `expected_version` (409 on a mismatch); `GET /api/admin/status` reports whether vector search is available and how many stored content values are sealed.
+- The admin console rebuilt: a status strip on Browse (health, version, sealed or plaintext, vector search, pending chunks), browse, a search preview that shows an agent's answer, a reader with a table of contents, an editor whose save carries the version it opened. A bundle-restricted admin token can enter and gets the sections it may use. The token form offers the `skills` scope; the reader shows a task's lifecycle status and a skill's name.
+- Landing page `site/`: rebuilt on a design system shared with the console (self-hosted Source Serif 4 and Source Sans 3, OKLCH tokens, a designed dark mode), with an Open Graph image, a favicon and JSON-LD.
+
+**Distribution and licences**
+
+- Linux packages (`.deb`, `.rpm`, `.apk` for amd64 and arm64), a Scoop manifest and a Homebrew cask with every release, an install script ([`scripts/install.sh`](scripts/install.sh): downloads the archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`), and `server.json` published to the MCP Registry (`io.github.svetlovtech/capsa`). The matrix and what is still open are in [docs/releases.md](docs/releases.md).
+- [`scripts/thirdparty.sh`](scripts/thirdparty.sh) lists every module the binary bundles with the licence read from its root, and exits non-zero on a licence it does not know or a `NOTICE` file that is not reproduced under `docs/licenses/notices/`; CI runs it. One was found and is carried: `go.yaml.in/yaml/v3` is MIT for the files ported from libyaml and Apache-2.0 for the rest, and ships a `NOTICE`. Every release archive and package now carries a generated `THIRD-PARTY.md` with the notices, and the image too.
+- [`docs/licenses/`](docs/licenses/README.md): the SIL Open Font License 1.1 and the notices of the landing page's two fonts, verified against Adobe's repositories on 2026-12-03.
 - The Docker image declares the Open Containers labels (title, description, source, licenses, version), so a plain `docker build` describes the image the way the GHCR image does.
-- An OKF linter, `capsa lint`: checks a bundle directory (`--dir`) or a stored bundle (`--slug`) against OKF v0.3 and the capsa Task and Skill model — 46 rules with stable ids (`OKF-E001`…, `CAPSA-W001`…); errors are non-conformance only, so a conformant bundle lints to zero errors however ugly it is. `--format text|json|sarif` (SARIF 2.1.0 for code scanning), `--rules`, `--strict`, and `--fix`: a dry run by default (exit 1 when something would change), `--yes` writes the directory or stores a new version of each fixed concept (actor `cli:lint`). The fixes are line edits only — a `title` from the first heading, a `description` from the first prose line, `okf_version` quoted as written — and keep every other byte. The engine is public: `okf.LintBundle`, `okf.LintContent`, `okf.ApplyFixes`, `okf.FixContent`, `okf.Rules`; `okf.ScanBundleWith` with `ScanBundleOptions{Lenient: true}` collects a file it cannot read in `Bundle.FileErrors` instead of failing the scan. See `docs/lint.md`.
-- Service: `LintBundle`, `LintBundleAs`, `FixBundle`, `FixBundleAs` (audit `bundle.lint_fix`), `LintContent` — the API the `okf_lint` tool and the admin route are wired on.
-- Admin API: `GET /api/admin/search` runs a search with the admin token as the caller (its bundle restriction holds), `PUT /api/admin/bundles/{slug}/concepts/{path...}` stores a concept's whole file with an optional `expected_version` (409 on a mismatch), and `GET /api/admin/status` reports whether vector search is available and how many stored content values are sealed.
-- Admin page: a status strip on Browse (health, version, sealed or plaintext, vector search, pending chunks), a search preview that shows an agent's answer, a reader that renders markdown with a table of contents, and an editor whose save carries the version it opened. A bundle-restricted admin token can now enter the console and gets the sections it may use.
-- Landing page: `site/` rebuilt on a design system shared with the admin page (self-hosted Source Serif 4 and Source Sans 3, OKLCH tokens, a designed dark mode), with an Open Graph image, a favicon and JSON-LD.
-- Linux packages (`.deb`, `.rpm`, `.apk` for amd64 and arm64), a Scoop manifest and a Homebrew cask with every release, an install script (`scripts/install.sh`: downloads the right archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`), and `server.json` published to the MCP Registry (`io.github.svetlovtech/capsa`). The distribution matrix and what is still open are in [docs/releases.md](docs/releases.md).
+- `make cover`: the test suite with a coverage profile, then the coverage of every package and the total. CI uploads the profile to Codecov after the coverage gate (an upload that fails is not a red build).
+- [docs/journal/](docs/journal/README.md): the decisions behind capsa and the cases that taught something, with an index of every number taken.
+
+**Documentation**
+
+- README rewritten to be scanned: badges, a table of ways to install, the MCP tools table (one tool per line), the CLI reference with `capsa lint`, the scopes, every setting, a real trimmed tool answer, an OKF file in fifteen lines, the security model in ten lines, and eight mermaid diagrams validated against the code: a search, an import and an export, the architecture with the sealing boundary, a write and a read, encryption at rest, the life of a task, a release.
+- [AGENTS.md](AGENTS.md) as the working manual: where the linter, the tasks and the skills live, a recipe for a lint rule, and the "Run parallel agents" recipe with the rules of [journal 013](docs/journal/013-2026-12-03-what-five-clean-branches-did-to-each-other.md).
 
 ### Changed
 
-- The lint gate is wider: twenty-two linters and nineteen more revive rules, each clean on the whole tree when enabled.
+- The lint gate is wider: 44 linters and 21 revive rules, each clean on the whole tree when enabled. CI now runs the first gate of the definition of done too, `golangci-lint fmt` (gofmt and goimports).
 - `capsa doctor` asks pgvector's version once; the repository checks the error of every query; the mass rewrite reads each table through one typed helper; a 1024-dimension vector is rendered in 2 allocations instead of 1039. No change in behaviour, output or SQL.
-- The test suite covers 91 % of the statements (from 75 %): the CLI and the test database helper had no tests at all.
-- `memory_put` of a `type: Skill` concept is refused (`ErrForbidden`) from a token without the `skills` scope; a token with `skills` but without `write` may put Skills only.
+- The test suite covers 91.4 % of the statements (from 74.7 %): the CLI and the test database helper had no tests at all.
 - `memory_put` parses the file before it resolves the bundle, so a file that is not a concept no longer leaves an empty bundle behind.
 - The worker no longer returns early when no embeddings provider is configured.
-- `capsa import` reports `lint: {errors, warnings}` in its JSON — what the linter found in the directory; the lint never blocks an import, and a file that does not parse still stops it as before.
+- `.env.example` and the setup skill no longer claim a measured gain for the reranker: `docs/eval` holds no reranker measurement. The skill's Docker Compose path starts from a clone (the compose file builds from the checkout), its tool table is the contract's, and its install rows say when the packages, Scoop and Homebrew become available.
+- [SECURITY.md](SECURITY.md) says what a bundle-restricted admin token sees, as the code has it: its bundles only; the routes of the whole installation answer 403; a foreign bundle reads as 404.
+- [docs/design.md](docs/design.md) is the state of `main`: the data model with the leases and migration `000003`, the phases done and in flight, the distribution chain; the README's diagrams have their source there.
 
 ### Fixed
 
 - `capsa import --dir .` (and a bundle root whose own name starts with a dot) scanned nothing and reported an empty bundle; with `--prune` it removed every concept of the bundle. The bundle root is scanned however it was named.
-
-### Docs
-
-- README rewritten to be scannable: badges, a table of ways to install, a mermaid diagram of a search, a real trimmed tool answer, an OKF file in fifteen lines, the OpenCode V2 client shape, the security model in ten lines, and a roadmap that names what lands in 0.2.0.
-- Design notes for the admin page (`internal/adminui/DESIGN.md`) and the landing page (`site/DESIGN.md`), each with the headless method and its audit.
-- Engineering journal `docs/journal/` opened with entry 006.
+- The gate help text of the admin console named `capsa token create -name admin -scopes admin`, which Cobra reads as `-n ame` and `-s copes`; it says `--name` and `--scopes` now.
 
 ## [0.1.0] - 2026-12-02
 
