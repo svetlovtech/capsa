@@ -220,8 +220,8 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 				batch.Queue(`UPDATE memory_chunks SET heading = $3, text = $4, tsv = NULL WHERE concept_id = $1 AND ord = $2`,
 					k.ConceptID, k.Ord, heading, text)
 			} else {
-				batch.Queue(`UPDATE memory_chunks SET heading = $3, text = $4, tsv = `+chunkTSV+` WHERE concept_id = $1 AND ord = $2`,
-					k.ConceptID, k.Ord, heading, text, false, heading, text)
+				batch.Queue(`UPDATE memory_chunks SET heading = $3, text = $4, tsv = `+r.chunkTSVAt(5)+`, tsv_version = $9, tsv_config = $10 WHERE concept_id = $1 AND ord = $2`,
+					k.ConceptID, k.Ord, heading, text, false, heading, text, bigramVector(heading, text), tsvShape, r.ftsConfig)
 			}
 			n += changed
 		}

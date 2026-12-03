@@ -175,25 +175,30 @@ func (r *Repo) openHits(hits []Hit) error {
 	return nil
 }
 
-// SearchFTS ranks the chunks by full-text relevance: every term is stemmed
-// with the russian configuration (which stems Latin words too) and matched
-// as a prefix. It is the fallback when no embedding provider answered, and
-// still beats grepping the files.
+// SearchFTS ranks the chunks by full-text relevance. The terms come from
+// the service; ftsQuery splits them: a word goes through the configured
+// text-search configuration and is matched as a prefix, a term of an
+// unspaced script by its bigrams (fts.go). It is the fallback when no
+// embedding provider answered, and still beats grepping the files.
 func (r *Repo) SearchFTS(ctx context.Context, terms []string, f *Filter, limit int) ([]Hit, error) {
-	if len(terms) == 0 {
+	words, fragments := ftsQuery(terms, r.configName() == noDictionary)
+	if len(words) == 0 && len(fragments) == 0 {
 		return nil, nil
 	}
 	rows, err := r.conn().Query(ctx, `WITH lex AS (
-			SELECT DISTINCT l AS lexeme
-			FROM unnest($7::text[]) AS t(word),
-			LATERAL unnest(tsvector_to_array(to_tsvector('russian', t.word))) AS l(lexeme)
-		), q AS (
-			SELECT to_tsquery('simple', string_agg(quote_literal(lexeme) || ':*', ' | ')) AS tsq FROM lex
-		)
-		SELECT `+hitColumns+`, ts_rank_cd(k.tsv, q.tsq, 1) AS score FROM q, `+hitJoins+
+		SELECT DISTINCT l AS lexeme
+		FROM unnest($7::text[]) AS t(word),
+		LATERAL unnest(tsvector_to_array(to_tsvector('`+r.configName()+`', t.word))) AS l(lexeme)
+	), q AS (
+		SELECT to_tsquery('simple', NULLIF(array_to_string(ARRAY[
+			(SELECT string_agg(quote_literal(lexeme) || ':*', ' | ') FROM lex),
+			(SELECT string_agg(fragment, ' | ') FROM unnest($9::text[]) AS b(fragment))
+		], ' | '), '')) AS tsq
+	)
+	SELECT `+hitColumns+`, ts_rank_cd(k.tsv, q.tsq, 1) AS score FROM q, `+hitJoins+
 		` WHERE q.tsq IS NOT NULL AND k.tsv @@ q.tsq AND `+filterSQL+
 		` ORDER BY score DESC, c.path, k.ord LIMIT $8`,
-		append(filterArgs(f), toArray(terms), limit)...)
+		append(filterArgs(f), toArray(words), limit, toArray(fragments))...)
 	if err != nil {
 		return nil, fmt.Errorf("full-text search: %w", err)
 	}
