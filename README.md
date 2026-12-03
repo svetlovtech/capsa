@@ -235,7 +235,7 @@ The lease lasts `CAPSA_TASK_LEASE_SECONDS` (900 by default). The server's worker
 
 ## MCP tools
 
-Seventeen tools over Streamable HTTP at `/mcp` and over stdio, protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/) (a stateless core: no sessions; structured content with an output schema; a tool's error is an `isError` answer naming the cause). What a token sees in `tools/list` is two filters, an allow-list and a grant: the tool groups the configuration enables — `CAPSA_TOOLS`, among `memory` (eight tools, always on), `tasks` (four), `skills` (four) and `lint` (one); all four by default — and what the token's scopes allow. 0.1.0 shipped the seven `memory_*` tools; the other ten and the new revision arrive with the next release. Every answer is one JSON object. Paths are OKF concept ids: the bundle-relative file path without `.md` (for example `services/chat`). To add a tool, add a row.
+Eighteen tools over Streamable HTTP at `/mcp` and over stdio, protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/) (a stateless core: no sessions; structured content with an output schema; a tool's error is an `isError` answer naming the cause). What a token sees in `tools/list` is two filters, an allow-list and a grant: the tool groups the configuration enables — `CAPSA_TOOLS`, among `memory` (nine tools, always on), `tasks` (four), `skills` (four) and `lint` (one); all four by default — and what the token's scopes allow. 0.1.0 shipped the seven `memory_*` tools; the other eleven and the new revision arrive with the next release. Every answer is one JSON object. Paths are OKF concept ids: the bundle-relative file path without `.md` (for example `services/chat`). To add a tool, add a row.
 
 | Tool | Scope | Parameters | Returns |
 | --- | --- | --- | --- |
@@ -247,6 +247,7 @@ Seventeen tools over Streamable HTTP at `/mcp` and over stdio, protocol revision
 | `memory_remember` | `write` | `bundle`, `text` (required; at most 64 KiB) | `{episode_id}`. Appends a raw note to the bundle's episode log: **append-only, and `memory_search` does not search it**; nothing consolidates it yet. For session events and context. |
 | `memory_deprecate` | `write` | `bundle`, `path` (required), `superseded_by`, `expected_version?` | `{bundle, path, status, superseded_by, version}`. Rewrites only the `status` and `superseded_by` lines, as a new version. |
 | `memory_whoami` | any valid token | none | `{name, scopes, bundles, all_bundles}` |
+| `memory_changes` | `read` | `since?` (an opaque cursor; absent means the newest changes), `limit?`, `bundle?` | `{changes: [{cursor, time, kind, bundle, path, version}], next_cursor, has_more}`: the change feed, oldest first — a concept put, edited, deprecated or removed; a task claimed, completed, failed or released; a skill put or deprecated; an import; a bundle deleted — each with the version after the change. Identifiers and versions only, never content. |
 | `okf_lint` | `read`; `write` for `fix: "apply"` | `bundle`, `path?` (one concept), `content?` (a draft, with `path` as its id), `fix?`: `none` (the default), `dry_run`, `apply` | The report of the OKF linter — `{errors, warnings, infos, files, findings[]}` with `rule`, `severity`, `path`, `line`, `message` and the `fix` offered — and with `fix`, the fixes applied or proposed. It never refuses a concept and changes nothing unless `fix` is `apply`. |
 | `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]` (ids of tasks of the bundle), `body?` | `{bundle, path, title, status: open, version}`. Creates the task; it does not claim it. |
 | `task_list` | `read` | `bundle` (required), `status?`, `prefix?`, `limit?`, `cursor?` | `{tasks: [{path, title, status, version, depends_on[], blocked_by[], ready, lease?{holder, expires_at}}], next_cursor}` |
@@ -257,7 +258,17 @@ Seventeen tools over Streamable HTTP at `/mcp` and over stdio, protocol revision
 | `skill_put` | `skills` | `bundle`, `name`, `description`, `body` (required), `files?` (by name: UTF-8 text, at most 64 KiB a file and 64 files a skill), `expected_version?` | `{bundle, path, name, version, created}`. Stores it under `skills/<name>` with its files; an update keeps the keys the tool does not know. |
 | `skill_deprecate` | `skills` | `bundle`, `name` (required), `superseded_by?` | `{bundle, path, status, superseded_by, version}` |
 
-Scopes: `read` covers the readers (`memory_search`, `memory_get`, `memory_list`, `skill_list`, `skill_get`, and the report of `okf_lint`); `write` the writers (`memory_put`, `memory_edit`, `memory_remember`, `memory_deprecate`, the task tools, and `okf_lint` with `fix: "apply"`); `skills` writes Skill concepts (`skill_put`, `skill_deprecate`) — `write` does not imply it and neither does `admin`, and `skills` alone writes nothing else; `admin` is the REST API and the admin page. A tool whose group is disabled, or which the token's scopes do not allow, is not in the token's `tools/list`; a direct call answers an error naming the scope it lacks.
+Scopes: `read` covers the readers (`memory_search`, `memory_get`, `memory_list`, `memory_changes`, `skill_list`, `skill_get`, and the report of `okf_lint`); `write` the writers (`memory_put`, `memory_edit`, `memory_remember`, `memory_deprecate`, the task tools, and `okf_lint` with `fix: "apply"`); `skills` writes Skill concepts (`skill_put`, `skill_deprecate`) — `write` does not imply it and neither does `admin`, and `skills` alone writes nothing else; `admin` is the REST API and the admin page. A tool whose group is disabled, or which the token's scopes do not allow, is not in the token's `tools/list`; a direct call answers an error naming the scope it lacks.
+
+## How an agent learns about changes
+
+Several agents write to one memory, and every client caches what it reads. Three mechanisms keep an agent from working on what is no longer there:
+
+- **The change feed.** `memory_changes` answers what changed since a cursor, oldest first, with `next_cursor` and `has_more` to continue with: each change carries its cursor, time, kind, bundle, path and the version after it — never content. An agent that keeps its last cursor asks for everything since, then fetches the changed paths with `memory_get` and compares versions before it edits. The feed is the audit log, so a write that left no audit row is a change no agent can see.
+- **A version on every write.** Every concept carries a `version`, and `memory_put`, `memory_edit` and `memory_deprecate` take `expected_version` — the version the caller last read. A write against a concept that moved on is refused and changes nothing, so two agents cannot overwrite each other silently; the admin console's editor sends the version it opened the same way. A task goes further: only the token that holds its lease updates it.
+- **Cache hints.** Results carry cache hints and the tool list a time to live, private to the token, so an edited `CAPSA_TOOLS`, a changed scope or an upgrade is seen within minutes without a restart; over stdio the server also sends the revision's notifications.
+
+The reference is [docs/mcp.md](docs/mcp.md), "How a client learns about changes".
 
 ## CLI reference
 
@@ -302,7 +313,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_INDEX_INTERVAL_SECONDS` | `120` | How often the worker embeds chunks left pending (a write while the embeddings endpoint was down) and returns `in_progress` tasks whose lease ran out to `open`. |
 | `CAPSA_TASK_LEASE_SECONDS` | `900` | How long a claim holds a task; must be greater than 0. The database clock decides when a lease has run out. |
 | `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file with the instructions the MCP server hands a client on connect — what capsa is and how to pick a tool. Empty: the built-in text. Arrives with the next release. |
-| `CAPSA_TOOLS` | `memory,tasks,skills,lint` (all four) | The tool groups the MCP server exposes: an allow-list among `memory`, `tasks`, `skills` and `lint`. `memory` is always on; `CAPSA_TOOLS=memory` exposes the eight memory tools and nothing else. A token sees the enabled groups its scopes allow. Arrives with the next release. |
+| `CAPSA_TOOLS` | `memory,tasks,skills,lint` (all four) | The tool groups the MCP server exposes: an allow-list among `memory`, `tasks`, `skills` and `lint`. `memory` is always on; `CAPSA_TOOLS=memory` exposes the nine memory tools and nothing else. A token sees the enabled groups its scopes allow. Arrives with the next release. |
 | `CAPSA_RERANK_BASE_URL` | *(empty)* | Optional reranker endpoint, any provider with an HTTP `/rerank` route. Empty: no reranking. See [Reranking](#reranking-optional). |
 | `CAPSA_RERANK_API_KEY` | *(empty)* | Key for a hosted reranker; empty for a local one. |
 | `CAPSA_RERANK_MODEL` | *(empty)* | The reranker's model name, as the provider spells it. |
@@ -563,7 +574,7 @@ A tag `vX.Y.Z` on `main` runs `.github/workflows/release.yml`: GoReleaser builds
 
 **In flight** (a branch was being written on 2026-12-03; none of it is on `main` yet):
 
-- The MCP server on the official SDK, protocol revision 2026-07-28 as a stateless core, and `capsa mcp` over stdio — with the tools `memory_edit`, `okf_lint`, `task_create`, `task_list`, `task_claim`, `task_update`, `skill_list`, `skill_get`, `skill_put`, `skill_deprecate`, `expected_version` on `memory_put` and `memory_deprecate`, and the `CAPSA_TOOLS` allow-list of tool groups.
+- The MCP server on the official SDK, protocol revision 2026-07-28 as a stateless core, and `capsa mcp` over stdio — with the tools `memory_edit`, `memory_changes`, `okf_lint`, `task_create`, `task_list`, `task_claim`, `task_update`, `skill_list`, `skill_get`, `skill_put`, `skill_deprecate`, `expected_version` on `memory_put` and `memory_deprecate`, and the `CAPSA_TOOLS` allow-list of tool groups.
 - A skill as a folder: `<name>/SKILL.md` and its files, stored with the skill and sealed like every content column; `capsa import --skills` and `capsa export --skills`; `files` on `skill_put` and `file` on `skill_get`.
 - Embedding model identity: record the model per chunk and re-embed on change (a second 1024-dimension model today mixes vectors silently), with a byte budget on results and a `truncated` flag.
 

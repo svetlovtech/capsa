@@ -37,6 +37,14 @@ before the first edit; it is the short list. The long explanations are in
     `draft | stable | deprecated`, so a task is not current knowledge:
     `memory_search` and the default `memory_list` never show it, `task_list`
     does.
+  - **The change feed is the audit log** (2026-12-03; `memory_changes` is in
+    flight with the MCP branch, §8): a write without its audit row is a change
+    no agent can see. So a write commits with its audit row or not at all. On
+    `main` today the concept, import and bundle paths fail the write when the
+    audit row fails; the task and skill transitions (`auditWrite`), `Remember`
+    and `CreateToken` drop the failure and commit — journal 008 lists the two
+    policies. A new write path records its audit row in the same transaction
+    as the write, and does not follow the second group.
 
 ## 1. What capsa is (30 seconds)
 
