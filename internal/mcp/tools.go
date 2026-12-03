@@ -21,10 +21,10 @@ import (
 // Changes.
 var changesTool = &gomcp.Tool{
 	Name: "memory_changes",
-	Description: "List what changed since a cursor — concepts put, edited, deprecated or removed, tasks that changed state, " +
-		"skills and their files, imports — oldest first, each with its cursor (monotonic), time, kind, bundle, path and version: identifiers only, never content. " +
-		"Refetch a changed concept by path and compare the version with what you cached. absent since means the newest changes; follow next_cursor while has_more. " +
-		"Does not push: call it when you need to know. Example: memory_changes({since:\"1724\"})",
+	Description: "List what changed since a cursor — concepts put, edited, deprecated, removed; tasks that changed state; skills; imports — oldest first: cursor, time, kind, bundle, path, version. " +
+		"Identifiers only, never content: refetch a path and compare the version with what you cached. Absent since: the newest changes; follow next_cursor while has_more. " +
+		"Does not push. " +
+		"Example: memory_changes({since:\"1724\"})",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(changesSchema),
 }
@@ -53,56 +53,55 @@ var (
 var (
 	searchTool = &gomcp.Tool{
 		Name: "memory_search",
-		Description: "Semantic search over the agent memory (OKF knowledge bases): finds concepts by meaning, across Russian and English, " +
-			"even when the query shares no keyword with the text. Returns the best-matching chunks with their concept path; call memory_get for a concept's whole file. " +
-			"Does not search the episode log (memory_remember). low_confidence=true means the answer may have nothing behind it: read the chunks before trusting them, or rephrase the query. " +
-			"Example: memory_search({query:\"how does a deployed instance register with the fleet\", bundle:\"ops\", limit:5})",
+		Description: "Find concepts by meaning, in Russian or English: matching chunks with their path — memory_get reads the whole file. " +
+			"Does not search the episode log (memory_remember). low_confidence=true: read the chunks before trusting them. " +
+			"Example: memory_search({query:\"how does an instance register\", bundle:\"ops\"})",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(searchSchema),
 	}
 	getTool = &gomcp.Tool{
 		Name: "memory_get",
-		Description: "Read one concept: its markdown file (frontmatter and body), status, trust tier, staleness, version and the concepts linked to it. " +
-			"Does not search: memory_search does. A file longer than the byte budget comes back trimmed, with truncated=true and next_offset: call again with that offset for the rest. " +
+		Description: "Read one concept: its file (frontmatter and body), status, trust tier, version and linked concepts. Does not search. " +
+			"Over the byte budget, content is trimmed: call again with offset=next_offset. " +
 			"Example: memory_get({bundle:\"ops\", path:\"hosts/contabo-main\"})",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(getSchema),
 	}
 	listTool = &gomcp.Tool{
 		Name: "memory_list",
-		Description: "List the concepts of a bundle, optionally under a path prefix: path, type, title, description, status, version. " +
-			"Use it to see what a bundle holds before searching. Deprecated concepts are left out unless include_deprecated; tasks have their own listing (task_list). " +
-			"Read-only; pages of 100 by default, follow next_cursor. Example: memory_list({bundle:\"ops\", prefix:\"services/\"})",
+		Description: "List a bundle's concepts under a path prefix: path, type, title, description, status, version. Deprecated only with include_deprecated; tasks have task_list. " +
+			"Follow next_cursor. " +
+			"Example: memory_list({bundle:\"ops\", prefix:\"services/\"})",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(listSchema),
 	}
 	rememberTool = &gomcp.Tool{
-		Name:        "memory_remember",
-		Description: "Store a raw note in the bundle's episode log: what happened, what you tried, what the user prefers. Notes are an append-only log — memory_search does not search them, so for knowledge you want found later use memory_put. Good for session events and context. Example: memory_remember({bundle:\"ops\", text:\"2026-12-03: the deploy to canary failed on the migration; rolled back\"})",
+		Name: "memory_remember",
+		Description: "Append a raw note to the bundle's episode log: a session event, what was tried, a preference. Append-only, and memory_search does not search it — " +
+			"knowledge to find later goes through memory_put. " +
+			"Example: memory_remember({bundle:\"ops\", text:\"deploy to canary failed; rolled back\"})",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(rememberSchema),
 	}
 	putTool = &gomcp.Tool{
 		Name: "memory_put",
-		Description: "Write or update a concept as an OKF markdown file: YAML frontmatter with at least a non-empty type, then the markdown body. " +
-			"A new path creates the concept; the same path with changed content stores a new version (unchanged content is a no-op). The tool for knowledge the agent must find later. " +
-			"Does not edit one section (memory_edit) and does not append to the episode log (memory_remember). A type: Skill concept needs the skills scope. " +
-			"Recommended frontmatter: type, title, description, tags, status (draft|stable), generated: { by, at }. Link concepts with markdown links ([title](/path/to/concept.md)). " +
-			"Example: memory_put({bundle:\"ops\", path:\"howto/deploy-memory\", content:\"---\\ntype: How-to\\n---\\n...\"})",
+		Description: "Store a concept as an OKF file: YAML frontmatter with at least a type, then markdown. A new path creates it, changed content is a new version. " +
+			"The tool for knowledge that must be found later. Does not edit one section (memory_edit) or append to the episode log (memory_remember); a type: Skill needs the skills scope. " +
+			"Example: memory_put({bundle:\"ops\", path:\"howto/deploy\", content:\"---\\ntype: How-to\\n---\\n…\"})",
 		Annotations: &versionedAdditive,
 		InputSchema: json.RawMessage(putSchema),
 	}
 	deprecateTool = &gomcp.Tool{
 		Name: "memory_deprecate",
-		Description: "Retire a concept: sets status: deprecated in its frontmatter (and superseded_by when a replacement exists). " +
-			"Deprecated concepts are kept for links and history and drop out of search results; nothing is deleted. " +
-			"Example: memory_deprecate({bundle:\"ops\", path:\"hosts/old-main\", superseded_by:\"hosts/contabo-main\"})",
+		Description: "Retire a concept: status deprecated, with superseded_by when a replacement exists. Nothing is deleted; it leaves search results. " +
+			"Example: memory_deprecate({bundle:\"ops\", path:\"hosts/old\", superseded_by:\"hosts/new\"})",
 		Annotations: &destructive,
 		InputSchema: json.RawMessage(deprecateSchema),
 	}
 	whoamiTool = &gomcp.Tool{
-		Name:        "memory_whoami",
-		Description: "Show this token: its name, its scopes, and the bundles it may touch (all of them, or a list of slugs). Does not read or write any concept. Call it first when unsure what the token may do. Example: memory_whoami({})",
+		Name: "memory_whoami",
+		Description: "Show this token: name, scopes, the bundles it may touch, the server's version and catalog_hash. Reads no concept. " +
+			"Example: memory_whoami({})",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(whoamiSchema),
 	}
@@ -110,10 +109,9 @@ var (
 	// editTool is memory_edit, registered once the service has EditConcept.
 	editTool = &gomcp.Tool{
 		Name: "memory_edit",
-		Description: "Edit one section of a concept's body — the text under the heading `section` — and store the result as a new version: " +
-			"the section's text is replaced, or appended to with append=true. The frontmatter and every other section stay as they are. " +
-			"expected_version, when given, must be the concept's current version; another version is a conflict and nothing changes. " +
-			"Does not write the frontmatter: memory_put for that. Example: memory_edit({bundle:\"ops\", path:\"runbooks/restore\", section:\"Rollback\", content:\"...\", expected_version:3})",
+		Description: "Replace or append one section of a concept's body — the text under the heading section — as a new version; the frontmatter and other sections stay. " +
+			"expected_version, when given, must be the current version or nothing changes. Does not write the frontmatter: memory_put for that. " +
+			"Example: memory_edit({bundle:\"ops\", path:\"runbooks/restore\", section:\"Rollback\", content:\"…\", expected_version:3})",
 		Annotations: &versionedAdditive,
 		InputSchema: json.RawMessage(editSchema),
 	}
@@ -354,22 +352,20 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	return nil, out, nil
 }
 
-// concept prepares a concept view for an answer: the content from offset as
-// a window of the byte budget, and — when even an empty window leaves the
-// answer too large — fewer neighbours.
+// concept prepares a concept view for an answer: its content as a window of
+// the byte budget, and — when even an empty window leaves the answer too
+// large — fewer neighbours.
 func (s *Server) concept(v *service.ConceptView, offset, limit int) conceptOutput {
+	out := conceptOutput{ConceptView: *v}
 	// The overhead is the answer with no content and the widest window
 	// fields: the budget leaves the window what is left.
 	probe := conceptOutput{ConceptView: *v, Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31}
 	probe.Content = ""
 	w := s.cut(v.Content, offset, limit, s.opts.MaxResultBytes-jsonBytes(probe))
-	out := probe
-	out.Truncated = w.more
-	out.NextOffset, out.ContentBytes = 0, 0
+	out.Content, out.Truncated = w.part, w.more
 	if w.more {
 		out.NextOffset, out.ContentBytes = w.next, w.size
 	}
-	out.Content = w.part
 	if !s.fits(&out) && len(out.Neighbors) > 0 {
 		out.NeighborsTotal = len(out.Neighbors)
 		out.Neighbors = fitRows(s, out.Neighbors, func(rows []store.Neighbor) any {

@@ -44,7 +44,7 @@ func TestServerWiresEverything(t *testing.T) {
 	pool := testdb.New(t)
 	repo := store.New(pool)
 	fake := embed.NewFake(1024)
-	srv := NewServer(&Config{IndexInterval: 50 * time.Millisecond, EmbeddingsModel: "fake"}, fake)
+	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", IndexInterval: 50 * time.Millisecond, EmbeddingsModel: "fake"}, fake)
 	require.NoError(t, srv.Start(context.Background(), pool, quietLogger()))
 	assert.True(t, srv.svc.HasEmbeddings())
 	assert.Same(t, srv.svc, srv.Service(), "the CLI subcommands work through the service")
@@ -95,12 +95,14 @@ func TestServerWiresEverything(t *testing.T) {
 	cancel()
 	<-done
 
-	// A bad configuration is reported at startup, not at the first request.
-	bad := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", EmbeddingsDim: 7}, nil)
+	// A bad configuration is reported at startup, not at the first request —
+	// with an injected provider too: Validate always runs, and a fake provider
+	// needs no embeddings URL, only the database the server is wired over.
+	bad := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", EmbeddingsDim: 7}, embed.NewFake(1024))
 	err = bad.Start(context.Background(), pool, quietLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "1024")
-	mismatch := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, embed.NewFake(8))
+	mismatch := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", EmbeddingsModel: "fake"}, embed.NewFake(8))
 	err = mismatch.Start(context.Background(), pool, quietLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "dimensions")
@@ -132,8 +134,8 @@ func TestServerStartRefusals(t *testing.T) {
 		want string
 	}{
 		{"a provider that cannot be built", NewServer(&Config{DatabaseURL: "postgres://u:p@db/capsa", EmbeddingsBaseURL: "http://x/v1"}, nil), "embeddings provider:"},
-		{"a reranker that cannot be built", NewServer(&Config{RerankBaseURL: "https://x/v1", RerankAPI: "nope"}, embed.NewFake(1024)), "unknown rerank API"},
-		{"a content key that is not one", NewServer(&Config{ContentKey: "not base64"}, embed.NewFake(1024)), "CAPSA_CONTENT_KEY:"},
+		{"a reranker that cannot be built", NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", RerankBaseURL: "https://x/v1", RerankAPI: "nope"}, embed.NewFake(1024)), "unknown rerank API"},
+		{"a content key that is not one", NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", ContentKey: "not base64"}, embed.NewFake(1024)), "CAPSA_CONTENT_KEY:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -159,7 +161,7 @@ func TestServerStartRefusals(t *testing.T) {
 // many candidates it sees.
 func TestServerWithReranker(t *testing.T) {
 	pool := testdb.New(t)
-	cfg := &Config{RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
+	cfg := &Config{DatabaseURL: "postgres://u:p@db:5432/capsa", RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
 	srv := NewServer(cfg, embed.NewFake(1024))
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), pool, logger))
@@ -185,7 +187,7 @@ func TestServerReportsTheContentState(t *testing.T) {
 	box, err := store.NewBox(raw)
 	require.NoError(t, err)
 	logger, logs := logging()
-	srv := NewServer(&Config{ContentKey: key}, embed.NewFake(1024))
+	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", ContentKey: key}, embed.NewFake(1024))
 	require.NoError(t, srv.Start(t.Context(), pool, logger))
 	assert.Contains(t, logs.String(), "content values are still in plaintext", "rows written before the key: a warning, not an error")
 	assert.Contains(t, logs.String(), "capsa encrypt")
@@ -197,7 +199,7 @@ func TestServerReportsTheContentState(t *testing.T) {
 	require.NoError(t, err)
 
 	logs.Reset()
-	srv = NewServer(&Config{ContentKey: key}, embed.NewFake(1024))
+	srv = NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", ContentKey: key}, embed.NewFake(1024))
 	require.NoError(t, srv.Start(t.Context(), pool, logger))
 	assert.Contains(t, logs.String(), "content sealed at rest (AES-256-GCM); full-text search is off")
 	assert.NotContains(t, logs.String(), key, "the key never reaches a log line")
@@ -207,7 +209,7 @@ func TestServerReportsTheContentState(t *testing.T) {
 		{"another key", keyOf("another key"), "does not open the stored content"},
 	} {
 		t.Run(wrong.name, func(t *testing.T) {
-			err := NewServer(&Config{ContentKey: wrong.key}, embed.NewFake(1024)).Start(t.Context(), pool, quietLogger())
+			err := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", ContentKey: wrong.key}, embed.NewFake(1024)).Start(t.Context(), pool, quietLogger())
 			require.Error(t, err, "the server refuses to start")
 			assert.Contains(t, err.Error(), wrong.want)
 		})
@@ -220,7 +222,7 @@ func TestServerReportsTheContentState(t *testing.T) {
 func TestIndexOnce(t *testing.T) {
 	pool := testdb.New(t)
 	fake := embed.NewFake(1024)
-	srv := NewServer(&Config{}, fake)
+	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, fake)
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), pool, logger))
 	pending := func() int {
