@@ -411,6 +411,8 @@ func sarifSeverity(s okf.Severity) string {
 		return "error"
 	case okf.SeverityWarning:
 		return "warning"
+	case okf.SeverityInfo:
+		return "note"
 	}
 	return "note"
 }

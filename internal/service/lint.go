@@ -64,16 +64,16 @@ func (s *Service) LintBundleAs(ctx context.Context, slug string, opts okf.LintOp
 // shows is what apply would leave. The token needs the write scope to
 // apply; the bearer layer checks it.
 func (s *Service) FixBundle(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error) {
-	return s.fixBundle(ctx, tok, slug, apply)
+	return s.fixBundleWith(ctx, tok, slug, apply)
 }
 
 // FixBundleAs is FixBundle on the CLI's behalf: no calling token, an actor
 // name for the versions and the audit trail.
 func (s *Service) FixBundleAs(ctx context.Context, actor, slug string, apply bool) (*LintReport, []FixedConcept, error) {
-	return s.fixBundle(ctx, &store.Token{Name: actor}, slug, apply)
+	return s.fixBundleWith(ctx, &store.Token{Name: actor}, slug, apply)
 }
 
-func (s *Service) fixBundle(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error) {
+func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error) {
 	b, scan, err := s.storedBundle(ctx, tok, slug)
 	if err != nil {
 		return nil, nil, err
