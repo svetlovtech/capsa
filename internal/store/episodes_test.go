@@ -48,39 +48,56 @@ func TestEpisodeQueue(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, n)
 	assert.Equal(t, queue[0].HappenedAt, oldest, "the oldest waiting episode is the first in the queue")
+	waiting, err := r.CountWaitingEpisodes(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 3, waiting, "over every bundle: the console's figure")
 	rest, err := r.ListEpisodeQueue(ctx, b.ID, queue[1].ID, 10)
 	require.NoError(t, err)
 	assert.Equal(t, []int64{three}, []int64{rest[0].ID}, "the cursor resumes after the last id")
 
-	unembedded, err := r.ListUnembeddedEpisodes(ctx, b.ID, 10)
+	unembedded, err := r.ListUnembeddedEpisodes(ctx, b.ID, "fake-a", 10)
 	require.NoError(t, err)
 	assert.Len(t, unembedded, 3)
-	unembedded, err = r.ListUnembeddedEpisodes(ctx, "", 10)
+	unembedded, err = r.ListUnembeddedEpisodes(ctx, "", "fake-a", 10)
 	require.NoError(t, err)
 	assert.Len(t, unembedded, 3, "no bundle: every bundle's backlog, the worker's pass")
 
 	// Every vector is checked before anything is written.
-	err = r.SetEpisodeEmbeddings(ctx, []int64{one, two}, [][]float32{unit(0)})
+	err = r.SetEpisodeEmbeddings(ctx, []int64{one, two}, "fake-a", [][]float32{unit(0)})
 	require.Error(t, err, "an id per vector")
 	bad := unit(0)
 	bad[5] = float32(math.NaN())
-	err = r.SetEpisodeEmbeddings(ctx, []int64{one, two}, [][]float32{unit(0), bad})
+	err = r.SetEpisodeEmbeddings(ctx, []int64{one, two}, "fake-a", [][]float32{unit(0), bad})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unusable vector")
 	_, _, hasVector := episodeState(t, r, one)
 	assert.False(t, hasVector, "nothing was written")
-	require.NoError(t, r.SetEpisodeEmbeddings(ctx, []int64{one, two, three}, [][]float32{unit(0), unit(0), unit(1)}))
+	require.NoError(t, r.SetEpisodeEmbeddings(ctx, []int64{one, two, three}, "fake-a", [][]float32{unit(0), unit(0), unit(1)}))
 	queue, err = r.ListEpisodeQueue(ctx, b.ID, 0, 10)
 	require.NoError(t, err)
 	assert.Len(t, queue[0].Vector, VectorDim)
 	assert.InDelta(t, 1, queue[0].Vector[0], 1e-6, "the vector reads back as numbers")
-	unembedded, err = r.ListUnembeddedEpisodes(ctx, b.ID, 10)
+	unembedded, err = r.ListUnembeddedEpisodes(ctx, b.ID, "fake-a", 10)
 	require.NoError(t, err)
-	assert.Empty(t, unembedded)
+	assert.Empty(t, unembedded, "nothing waits for this model")
+	unembedded, err = r.ListUnembeddedEpisodes(ctx, b.ID, "fake-b", 10)
+	require.NoError(t, err)
+	assert.Len(t, unembedded, 3, "another model's vectors are pending again: the whole queue, after a switch")
+	for _, e := range unembedded {
+		assert.Equal(t, "fake-a", e.Model)
+	}
+
+	// A vector another model made is no direction to compare by: the rent
+	// note, re-made by model B, has no sibling among model A's notes.
+	require.NoError(t, r.SetEpisodeEmbeddings(ctx, []int64{three}, "fake-b", [][]float32{unit(0)}))
+	refs, err := r.EpisodeNeighbors(ctx, b.ID, []int64{three}, 2)
+	require.NoError(t, err)
+	assert.Empty(t, refs[three])
+	require.NoError(t, r.SetEpisodeEmbeddings(ctx, []int64{three}, "fake-a", [][]float32{unit(1)}))
 
 	// Neighbours: the two ansible notes are each other's nearest; the rent
 	// note is orthogonal to both, and ties break by id.
-	refs, err := r.EpisodeNeighbors(ctx, b.ID, []int64{one, three}, 2)
+	refs, err = r.EpisodeNeighbors(ctx, b.ID, []int64{one, three}, 2)
 	require.NoError(t, err)
 	assert.Equal(t, []EpisodeRef{{ID: two, Score: 1}, {ID: three, Score: 0}}, refs[one])
 	assert.Equal(t, []EpisodeRef{{ID: one, Score: 0}, {ID: two, Score: 0}}, refs[three])
@@ -166,10 +183,11 @@ func TestEpisodeStatementsAgainstAClosedDatabase(t *testing.T) {
 		call func() error
 	}{
 		{"ListEpisodeQueue", func() error { _, err := r.ListEpisodeQueue(ctx, bundleIDZero, 0, 1); return err }},
-		{"ListUnembeddedEpisodes", func() error { _, err := r.ListUnembeddedEpisodes(ctx, "", 1); return err }},
-		{"SetEpisodeEmbeddings", func() error { return r.SetEpisodeEmbeddings(ctx, []int64{1}, [][]float32{unit(0)}) }},
+		{"ListUnembeddedEpisodes", func() error { _, err := r.ListUnembeddedEpisodes(ctx, "", "m", 1); return err }},
+		{"SetEpisodeEmbeddings", func() error { return r.SetEpisodeEmbeddings(ctx, []int64{1}, "m", [][]float32{unit(0)}) }},
 		{"EpisodeNeighbors", func() error { _, err := r.EpisodeNeighbors(ctx, bundleIDZero, []int64{1}, 2); return err }},
 		{"CountEpisodeQueue", func() error { _, _, err := r.CountEpisodeQueue(ctx, bundleIDZero); return err }},
+		{"CountWaitingEpisodes", func() error { _, err := r.CountWaitingEpisodes(ctx); return err }},
 		{"MarkEpisodesConsolidated", func() error {
 			_, _, err := r.MarkEpisodesConsolidated(ctx, bundleIDZero, []int64{1}, "noop", nil)
 			return err

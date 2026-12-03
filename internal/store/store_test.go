@@ -75,8 +75,8 @@ func TestMigrationsRoundTrip(t *testing.T) {
 	assert.Contains(t, tables, "memory_episode_sources")
 	var episodeColumns []string
 	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT array_agg(attname::text ORDER BY attname) FROM pg_attribute
-		WHERE attrelid = 'memory_episodes'::regclass AND attname IN ('embedding', 'outcome')`).Scan(&episodeColumns))
-	assert.Equal(t, []string{"embedding", "outcome"}, episodeColumns, "and the episode's two columns")
+		WHERE attrelid = 'memory_episodes'::regclass AND attname IN ('embedding', 'embedding_model', 'outcome')`).Scan(&episodeColumns))
+	assert.Equal(t, []string{"embedding", "embedding_model", "outcome"}, episodeColumns, "and the episode's three columns")
 	var partial string
 	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT indexdef FROM pg_indexes WHERE indexname = 'memory_episodes_queue_idx'`).Scan(&partial))
 	assert.Contains(t, partial, "WHERE (consolidated_at IS NULL)", "the queue's index is partial: only what waits")
@@ -881,7 +881,7 @@ func TestContentCoverageCanary(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, queue, 1)
 	assert.Equal(t, marker, queue[0].Content, "the queue opens the episode; the loop above found its text nowhere else")
-	require.NoError(t, r.SetEpisodeEmbeddings(t.Context(), []int64{episode}, [][]float32{unit(0)}))
+	require.NoError(t, r.SetEpisodeEmbeddings(t.Context(), []int64{episode}, "test-model", [][]float32{unit(0)}))
 	marked, _, err := r.MarkEpisodesConsolidated(t.Context(), b.ID, []int64{episode}, "applied",
 		&AuditRow{Actor: "agent", Action: "episode.consolidate"})
 	require.NoError(t, err)
