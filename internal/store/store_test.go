@@ -864,6 +864,18 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		{"CheckContent", func() error { _, err := r.CheckContent(ctx); return err }},
 		{"EncryptAll", func() error { _, err := r.EncryptAll(ctx); return err }},
 		{"DecryptAll", func() error { _, err := r.DecryptAll(ctx); return err }},
+		{"ClaimTask", func() error { _, _, err := r.ClaimTask(ctx, 1, bundleIDZero, "holder", time.Minute); return err }},
+		{"ClaimNextReadyTask", func() error {
+			_, _, err := r.ClaimNextReadyTask(ctx, bundleIDZero, "", bundleIDZero, "holder", time.Minute)
+			return err
+		}},
+		{"RenewTaskLease", func() error { _, _, err := r.RenewTaskLease(ctx, 1, bundleIDZero, time.Minute); return err }},
+		{"GetTaskLease", func() error { _, _, err := r.GetTaskLease(ctx, 1); return err }},
+		{"ListTaskLeases", func() error { _, err := r.ListTaskLeases(ctx, bundleIDZero); return err }},
+		{"ReleaseTaskLease", func() error { _, err := r.ReleaseTaskLease(ctx, 1, bundleIDZero); return err }},
+		{"ExpireTaskLeases", func() error { _, err := r.ExpireTaskLeases(ctx, 10); return err }},
+		{"ListConceptsByType", func() error { _, err := r.ListConceptsByType(ctx, bundleIDZero, "Task", TypedQuery{}); return err }},
+		{"ListDependsOn", func() error { _, err := r.ListDependsOn(ctx, bundleIDZero, []int64{1}); return err }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
