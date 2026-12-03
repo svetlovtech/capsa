@@ -989,10 +989,23 @@ func (s *Service) writeConcept(ctx context.Context, tx *store.Repo, tok *store.T
 	so.Audit = nil
 	// The lease invariant: a claimed task is changed by its holder's hand
 	// only. A put of a Task — or of anything over a Task — is refused while
-	// another token holds its lease, unless the caller is a transition (its
-	// own token) or the janitor (any lease refuses).
+	// a lease another token holds sits on it. A transition names its own
+	// token and the janitor its rule; every other caller is judged by the
+	// token it carries — and one that carries none holds no lease, so any
+	// lease at all refuses its write (the CLI's system token: `capsa lint
+	// --slug --fix` leaves a claimed task alone, as `okf_lint` does). The
+	// janitor is the one writer without a token that changes a task somebody
+	// held, and it is no door: `ExpireTaskLeases` deletes the lease that ran
+	// out — on the database's clock — before the write, which then runs
+	// under the strictest rule, so a live lease, or a claim that landed after
+	// the expiry, refuses it.
 	if c.Type == okf.TaskType || (stored != nil && stored.Type == okf.TaskType) {
-		if o.exceptLeaseOf == "" && !o.anyLeaseRefuses {
+		switch {
+		case o.exceptLeaseOf != "", o.anyLeaseRefuses:
+			// The caller named its rule: a transition, or the janitor.
+		case tok.ID == "":
+			so.AnyLeaseRefuses = true
+		default:
 			so.ExceptLeaseOf = tok.ID
 		}
 	}

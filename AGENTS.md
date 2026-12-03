@@ -195,8 +195,11 @@ the scope check before anything is written — and it **records its audit row as
 statement, in the same transaction** (`WriteOptions.Audit` / `AuditRow`, or `InTx` for a
 write that spans statements; `LockBundle` first when it touches a bundle's concepts).
 Under the audit lock the ids follow commits, so the feed never skips the change; a row
-that cannot be written takes the write back with it. A writer that is a token passes it;
-the CLI's `systemToken` is the process and is held by no lease.
+that cannot be written takes the write back with it. A writer that is a token passes
+it; a writer with no token of its own — the CLI's `systemToken` — holds no lease, so
+**any** lease on the task refuses its write (`writeConcept` sets that rule for it). The
+one exception is the janitor, and it is no door: `ExpireTaskLeases` removes the lease
+that ran out before the write, which then runs under the same rule.
 
 **Add an admin API route.** The logic as a `service` method first; then
 `internal/api/admin.go` `Register` → `route(method, path, handler)` (wrapped with the
