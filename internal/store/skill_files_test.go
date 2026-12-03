@@ -142,7 +142,7 @@ func TestSkillFilesAuditCommitsWithTheFiles(t *testing.T) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	c := seedSkill(t, r, b.ID, "skills/deploy")
-	tok, err := r.CreateToken(ctx, "agent", "hash", "mem_a", []string{ScopeSkills}, nil)
+	tok, err := r.CreateToken(ctx, "agent", "hash", "mem_a", []string{ScopeSkills}, nil, nil)
 	require.NoError(t, err)
 	audit := &SkillFilesAudit{TokenID: tok.ID, Actor: "agent", BundleID: b.ID, Path: c.Path}
 	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("a.txt", "b.txt"), audit))
