@@ -62,7 +62,8 @@ type Change struct {
 	At time.Time `db:"at" json:"at"`
 	// Kind is the action: concept.put, concept.edit, concept.deprecate,
 	// concept.delete, task.create, task.claim, task.complete, task.fail,
-	// task.release, skill.put, bundle.import, bundle.delete.
+	// task.release, skill.put, skill.replace_files, bundle.import,
+	// bundle.import_skills, bundle.delete.
 	Kind string `db:"kind" json:"kind"`
 	// Actor is whose write it was — a token's name, an identifier, never
 	// content — so that a client can skip its own. Empty for a row that
@@ -79,14 +80,20 @@ type Change struct {
 	Version int `db:"version" json:"version,omitempty"`
 }
 
+// bundleActions are the actions of a whole bundle, whose row names a
+// directory or nothing: the feed shows them with no path.
+var bundleActions = []string{"bundle.import", "bundle.import_skills", "bundle.delete"}
+
 // changeActions are the actions the change feed shows: what changed the
 // knowledge. Not the tokens', not an episode (an append-only log nobody
 // searches), not a bundle's creation (empty: its first concept is the
 // change), not a lint run's summary (each fixed concept is a concept.put).
+// A skill's files are a change: a skill is its SKILL.md and what it loads.
 var changeActions = []string{
 	"concept.put", "concept.edit", "concept.deprecate", "concept.delete",
 	"task.create", "task.claim", "task.complete", "task.fail", "task.release",
-	"skill.put", "bundle.import", "bundle.delete",
+	"skill.put", "skill.replace_files",
+	"bundle.import", "bundle.import_skills", "bundle.delete",
 }
 
 // AuditHead is the newest id of the audit log — where a baseline cursor
@@ -106,12 +113,12 @@ func (r *Repo) AuditHead(ctx context.Context) (int64, error) {
 func (r *Repo) Changes(ctx context.Context, since int64, limit int, bundleIDs []string) ([]Change, int64, error) {
 	rows, err := r.conn().Query(ctx, `SELECT a.id AS cursor, a.created_at AS at, a.action AS kind, a.actor AS actor,
 		coalesce(b.slug, a.detail->>'slug', '') AS bundle,
-		CASE WHEN a.action IN ('bundle.import', 'bundle.delete') THEN '' ELSE a.path END AS path,
+		CASE WHEN a.action = ANY($5::text[]) THEN '' ELSE a.path END AS path,
 		coalesce((a.detail->>'version')::int, 0) AS version
 		FROM memory_audit_log a LEFT JOIN memory_bundles b ON b.id = a.bundle_id
 		WHERE a.id > $1 AND a.action = ANY($2::text[]) AND a.detail->>'changed' IS DISTINCT FROM 'false'
 			AND (cardinality($3::uuid[]) = 0 OR a.bundle_id = ANY($3::uuid[]))
-		ORDER BY a.id LIMIT $4`, since, changeActions, toArray(bundleIDs), limit)
+		ORDER BY a.id LIMIT $4`, since, changeActions, toArray(bundleIDs), limit, bundleActions)
 	if err != nil {
 		return nil, 0, fmt.Errorf("changes: %w", mapErr(err))
 	}

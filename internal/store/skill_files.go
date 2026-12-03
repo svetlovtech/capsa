@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -82,28 +82,31 @@ type SkillFilesAudit struct {
 // removes them all. The concept must exist (a foreign key says so). Every
 // value is sealed for its (concept, path) — the natural key — never for the
 // row's id, which the insert assigns. With an audit row, the two commit
-// together: a change no audit row mentions never happened.
+// together: a change no audit row mentions never happened. In the
+// repository's transaction when there is one, so that a skill's SKILL.md
+// and its files are one commit.
 func (r *Repo) ReplaceSkillFiles(ctx context.Context, conceptID int64, files []SkillFileInput, audit *SkillFilesAudit) error {
-	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+	err := r.withTx(ctx, func(tx pgx.Tx) error {
 		return r.skillFilesInTx(ctx, tx, conceptID, files, audit)
 	})
 	if err != nil {
-		return fmt.Errorf("replace skill files: %w", mapErr(err))
+		return fmt.Errorf("replace skill files: %w", err)
 	}
 	return nil
 }
 
-// skillFilesInTx is ReplaceSkillFiles' step inside the transaction. It takes
-// the transaction so that a concept and its files can be one commit as soon
-// as the concept's own write (store.UpsertConcept) is tx-aware; today they
-// are two commits, in that order.
+// skillFilesInTx is ReplaceSkillFiles' step inside a transaction: a skill
+// and its files are one commit. The concept's row lock comes first, in the
+// mode the foreign key of the insert takes anyway (FOR KEY SHARE): the
+// mass rewrite locks concepts before skill files, and a write that takes
+// them in the same order waits for it instead of deadlocking with it.
 func (r *Repo) skillFilesInTx(ctx context.Context, tx pgx.Tx, conceptID int64, files []SkillFileInput, audit *SkillFilesAudit) error {
-	// The concept's row lock comes first, in the mode the foreign key of the
-	// insert takes anyway (FOR KEY SHARE): the mass rewrite locks concepts
-	// before skill files, and a write that takes them in the same order waits
-	// for it instead of deadlocking with it.
 	if _, err := tx.Exec(ctx, `SELECT id FROM memory_concepts WHERE id = $1 FOR KEY SHARE`, conceptID); err != nil {
 		return fmt.Errorf("lock skill: %w", mapErr(err))
+	}
+	before, err := skillFileHashes(ctx, tx, conceptID)
+	if err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM memory_skill_files WHERE concept_id = $1`, conceptID); err != nil {
 		return fmt.Errorf("delete skill files: %w", mapErr(err))
@@ -123,19 +126,66 @@ func (r *Repo) skillFilesInTx(ctx context.Context, tx pgx.Tx, conceptID int64, f
 		}
 	}
 	// The audit row is written for an empty set too: removing every file is
-	// a write. Under the audit lock, like every row.
+	// a write. Its detail is identifiers and fingerprints — the files'
+	// relative paths with their content hashes, and the paths that went —
+	// never a byte of a file.
 	if audit != nil {
-		detail, _ := json.Marshal(map[string]int{"files": len(files)}) //nolint:errchkjson // a count
-		if err := lockAudit(ctx, tx); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
-			VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6)`, nullIfEmpty(audit.TokenID), audit.Actor, skillFilesAction,
-			nullIfEmpty(audit.BundleID), audit.Path, detail); err != nil {
-			return fmt.Errorf("audit skill files: %w", mapErr(err))
+		if err := insertAudit(ctx, tx, AuditRow{TokenID: audit.TokenID, Actor: audit.Actor, Action: skillFilesAction},
+			audit.BundleID, audit.Path, skillFilesDetail(before, files)); err != nil {
+			return fmt.Errorf("audit skill files: %w", err)
 		}
 	}
 	return nil
+}
+
+// skillFileHashes is a skill's stored set: each file's path and content hash.
+func skillFileHashes(ctx context.Context, tx pgx.Tx, conceptID int64) (map[string]string, error) {
+	rows, err := tx.Query(ctx, `SELECT path AS path, sha256 AS sha256 FROM memory_skill_files WHERE concept_id = $1`, conceptID)
+	if err != nil {
+		return nil, fmt.Errorf("list skill files: %w", mapErr(err))
+	}
+	stored, err := pgx.CollectRows(rows, pgx.RowToStructByName[struct {
+		Path   string `db:"path"`
+		SHA256 string `db:"sha256"`
+	}])
+	if err != nil {
+		return nil, opErr("list skill files", err)
+	}
+	out := make(map[string]string, len(stored))
+	for _, f := range stored {
+		out[f.Path] = f.SHA256
+	}
+	return out, nil
+}
+
+// skillFilesDetail is what the audit row of a files write says: the set the
+// skill holds afterwards — each file's path and content hash — and the
+// paths that were removed. Fingerprints, not content: a sha256 is the same
+// class of value as the concept hash the concept rows carry.
+type skillFileFingerprint struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+func skillFilesDetail(before map[string]string, files []SkillFileInput) map[string]any {
+	after := make([]skillFileFingerprint, 0, len(files))
+	seen := make(map[string]bool, len(files))
+	for _, f := range files {
+		after = append(after, skillFileFingerprint{Path: f.Path, SHA256: contentHash(f.Content)})
+		seen[f.Path] = true
+	}
+	var removed []string
+	for path := range before {
+		if !seen[path] {
+			removed = append(removed, path)
+		}
+	}
+	slices.Sort(removed) // a map's order is not the log's
+	detail := map[string]any{"changed": true, "files": after}
+	if len(removed) > 0 {
+		detail["removed"] = removed
+	}
+	return detail
 }
 
 // skillFilesAction is the audit action of a write of a skill's files; the
