@@ -83,6 +83,13 @@ type Config struct {
 	EmbeddingsDocPrefix        string
 	// EmbeddingsInputType sends input_type query/document (Perplexity needs it).
 	EmbeddingsInputType bool
+	// EmbeddingsDataCollection is "deny" to send OpenRouter's
+	// provider.data_collection "deny" with every embeddings call — the text
+	// goes only to providers that do not collect user data — or empty to
+	// send nothing. Opt-in by setting, not by host: another endpoint may
+	// refuse a field it does not know. A request to the providers, not a
+	// guarantee.
+	EmbeddingsDataCollection string
 	// IndexInterval is how often the worker embeds chunks left pending and
 	// releases the task leases that ran out.
 	IndexInterval time.Duration
@@ -154,6 +161,7 @@ func LoadConfig(envFile string) (Config, error) {
 		EmbeddingsQueryInstruction: envDefault("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", queryInstructionOf(model)),
 		EmbeddingsDocPrefix:        os.Getenv("CAPSA_EMBEDDINGS_DOC_PREFIX"),
 		EmbeddingsInputType:        defaultEmbeddingsInputType,
+		EmbeddingsDataCollection:   strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_DATA_COLLECTION")),
 		IndexInterval:              defaultIndexInterval,
 		TaskLease:                  defaultTaskLease,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
@@ -244,6 +252,9 @@ func (c *Config) Validate() error {
 		if c.EmbeddingsAPIKey != "" && strings.TrimSpace(c.EmbeddingsModel) == "" {
 			return errors.New("CAPSA_EMBEDDINGS_MODEL is required when an API key is set")
 		}
+	}
+	if c.EmbeddingsDataCollection != "" && c.EmbeddingsDataCollection != embed.DenyDataCollection {
+		return fmt.Errorf("CAPSA_EMBEDDINGS_DATA_COLLECTION must be %q or empty, got %q", embed.DenyDataCollection, c.EmbeddingsDataCollection)
 	}
 	// Empty means the default: a Config built by hand needs neither.
 	switch c.LogLevel {
@@ -398,6 +409,8 @@ func (c *Config) NewProvider() (embed.Provider, error) {
 		QueryPrefix: c.EmbeddingsQueryInstruction,
 		DocPrefix:   c.EmbeddingsDocPrefix,
 		InputType:   c.EmbeddingsInputType,
+		// Set only when asked for: the field is not sent at all otherwise.
+		DataCollection: c.EmbeddingsDataCollection,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("embeddings provider: %w", err)
