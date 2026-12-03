@@ -25,6 +25,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Admin page: a status strip on Browse (health, version, sealed or plaintext, vector search, pending chunks), a search preview that shows an agent's answer, a reader that renders markdown with a table of contents, and an editor whose save carries the version it opened. A bundle-restricted admin token can now enter the console and gets the sections it may use.
 - Landing page: `site/` rebuilt on a design system shared with the admin page (self-hosted Source Serif 4 and Source Sans 3, OKLCH tokens, a designed dark mode), with an Open Graph image, a favicon and JSON-LD.
 - Linux packages (`.deb`, `.rpm`, `.apk` for amd64 and arm64), a Scoop manifest and a Homebrew cask with every release, an install script (`scripts/install.sh`: downloads the right archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`), and `server.json` published to the MCP Registry (`io.github.svetlovtech/capsa`). The distribution matrix and what is still open are in [docs/releases.md](docs/releases.md).
+- The MCP server on the official Go SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0; `mark3labs/mcp-go` is gone), speaking revision 2026-07-28 of the protocol: a stateless core at `/mcp` — no sessions, no handshake, `server/discover`, every request carrying its version in `_meta` and the `Mcp-Method`/`Mcp-Name` headers, a foreign `Origin` answered with 403, a legacy `initialize` still served — and the same tools over stdio with `capsa mcp` (one token, from `CAPSA_TOKEN`; a usage error without it). See `docs/mcp.md`.
+- Ten tools over the service layer that had no transport: `okf_lint` (a stored bundle, one concept, or a draft; `fix: none | dry_run | apply`), `task_create`, `task_list`, `task_claim` (a path, renewed when the token holds it, or the next ready task — `task: null` when nothing is ready), `task_update` (`complete | fail | release`), `skill_list`, `skill_get`, `skill_put` (`expected_version`), `skill_deprecate`. `memory_get` and `skill_get` take `offset` and `limit`; `memory_list` pages behind an opaque cursor.
+- Every tool answers with one object in two serializations: the data in `structuredContent` and the same object as compact JSON in the text — what OpenCode's Code Mode hands the model's code — with an `outputSchema` derived from the code, `readOnlyHint` on the reads, and `isError` answers that name the tool and the cause. A token's `tools/list` holds only the tools its scopes allow, in a fixed order, cached for a minute (`cacheScope: private`); a tool left out is refused with the scope it needs.
+- A byte budget on every answer (`CAPSA_MCP_MAX_RESULT_BYTES`, default 32 KiB): a long content comes back as a window with `truncated` and `next_offset`, search chunks are shortened with a marker, a page is cut with its cursor.
+- `CAPSA_TOOLS`: the tool groups the server exposes (`memory`, `tasks`, `skills`, `lint`), all by default, `memory` always on.
+- `CAPSA_INSTRUCTIONS_FILE`: a file whose text replaces the MCP server's built-in instructions.
+- Admin API: `GET /api/admin/bundles/{slug}/lint` and `POST …/lint/fix` (`{"apply": false}` is a dry run); the task routes — `GET|POST …/tasks`, and `POST …/tasks/{claim, claim-next, renew, complete, fail, release}` with the task's `path` in the body; the skill routes — `GET …/skills`, `GET|PUT …/skills/{name}`, `POST …/skills/deprecate`. `respond` maps the service's task and skill errors: the invalid ones to 400, the conflicts to 409.
+- `memory_whoami` reports the bundles as slugs, the server's `version` and a `catalog_hash` (the version, the instructions and the tool groups) for telling a changed catalog from a cached one.
 
 ### Changed
 
@@ -35,6 +43,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `memory_put` parses the file before it resolves the bundle, so a file that is not a concept no longer leaves an empty bundle behind.
 - The worker no longer returns early when no embeddings provider is configured.
 - `capsa import` reports `lint: {errors, warnings}` in its JSON — what the linter found in the directory; the lint never blocks an import, and a file that does not parse still stops it as before.
+- The MCP wire format: a POST carries `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, the `_meta` triple of the revision, and `Accept: application/json, text/event-stream`; answers are `application/json` with `resultType: "complete"`. `scripts/smoke.sh` speaks it and checks `server/discover` and `tools/list`.
+- `tools/list` answers in a fixed order and is cached for a minute instead of five (`ttlMs: 60000`, `cacheScope: "private"`): an edited `CAPSA_TOOLS` or an upgrade is seen within minutes.
 
 ### Fixed
 
@@ -45,6 +55,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - README rewritten to be scannable: badges, a table of ways to install, a mermaid diagram of a search, a real trimmed tool answer, an OKF file in fifteen lines, the OpenCode V2 client shape, the security model in ten lines, and a roadmap that names what lands in 0.2.0.
 - Design notes for the admin page (`internal/adminui/DESIGN.md`) and the landing page (`site/DESIGN.md`), each with the headless method and its audit.
 - Engineering journal `docs/journal/` opened with entry 006.
+- `docs/mcp.md`: the MCP contract — the revision in force and why, the shape of an answer, the catalog per scope and per group with its measured bytes, the byte budget, pagination, every tool's parameters and result, the admin routes, how a client learns about changes, and what is pending. Journal entry 003 records the protocol decision.
 
 ## [0.1.0] - 2026-12-02
 

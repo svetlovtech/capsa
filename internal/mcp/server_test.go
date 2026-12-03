@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -307,6 +308,7 @@ func TestSchemas(t *testing.T) {
 		"deprecate": deprecateSchema, "whoami": whoamiSchema, "edit": editSchema, "lint": lintSchema,
 		"task_create": taskCreateSchema, "task_list": taskListSchema, "task_claim": taskClaimSchema, "task_update": taskUpdateSchema,
 		"skill_list": skillListSchema, "skill_get": skillGetSchema, "skill_put": skillPutSchema, "skill_deprecate": skillDeprecateSchema,
+		"changes": changesSchema,
 	} {
 		t.Run(name, func(t *testing.T) {
 			var s map[string]any
@@ -322,8 +324,9 @@ func TestSchemas(t *testing.T) {
 				}
 			}
 			// Every schema that takes arguments says what it needs: a
-			// required list, or anyOf.
-			if _, ok := s["anyOf"]; !ok && len(s["properties"].(map[string]any)) > 0 {
+			// required list, or anyOf — unless every argument is optional
+			// by design, as the feed's are.
+			if _, ok := s["anyOf"]; !ok && name != "changes" && len(s["properties"].(map[string]any)) > 0 {
 				assert.NotEmpty(t, s["required"])
 			}
 		})
@@ -342,6 +345,13 @@ func TestSchemas(t *testing.T) {
 	assert.ElementsMatch(t, []string{"bundle", "path", "section", "content", "append", "expected_version"}, keys)
 	assert.Equal(t, "memory_edit", editTool.Name, "the tool is defined, and registered once the service has EditConcept")
 	assert.Equal(t, editSchema, string(editTool.InputSchema.(json.RawMessage)))
+	assert.Equal(t, "memory_changes", changesTool.Name, "the feed tool too, once the service has Changes")
+	assert.Equal(t, changesSchema, string(changesTool.InputSchema.(json.RawMessage)))
+	assert.Equal(t, true, changesTool.Annotations.ReadOnlyHint)
+	var feed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(changesSchema), &feed))
+	assert.ElementsMatch(t, []string{"since", "limit", "bundle"}, keysOf(feed["properties"].(map[string]any)))
+	assert.Empty(t, feed["required"], "every argument is optional: the newest changes by default")
 }
 
 const conceptFile = "---\ntype: Host\ntitle: contabo-main\n---\n# contabo-main\n\nПорт 8115 занят сервисом runet-ip, контейнер backend_runet_ip.\n"
@@ -849,6 +859,62 @@ func TestSkillTools(t *testing.T) {
 	assert.Contains(t, skill.fails("skill_get", `{"bundle":"ops","name":"ghost"}`), "Error: skill_get: capsa: not found")
 }
 
+// memory_whoami carries the server's version and a hash of what decides
+// the catalog, so a client can tell a new catalog (CAPSA_TOOLS edited, an
+// upgrade, new instructions) from the one it cached — without a tools/list.
+func TestWhoamiTellsTheCatalog(t *testing.T) {
+	f := newFixture(t)
+	base := New(f.svc, Options{Version: "1.2.3", Instructions: "a", Groups: []string{"memory"}})
+	who := f.served(t, base, f.plain["reader"]).must("memory_whoami", `{}`)
+	assert.Equal(t, "1.2.3", who["version"])
+	hash, _ := who["catalog_hash"].(string)
+	require.Len(t, hash, 16, "eight bytes in hex")
+	// The same inputs: the same hash. A changed version, instructions or
+	// groups: another one.
+	same := New(f.svc, Options{Version: "1.2.3", Instructions: "a", Groups: []string{"memory"}})
+	assert.Equal(t, hash, f.served(t, same, f.plain["reader"]).must("memory_whoami", `{}`)["catalog_hash"])
+	for name, srv := range map[string]*Server{
+		"version":      New(f.svc, Options{Version: "1.2.4", Instructions: "a", Groups: []string{"memory"}}),
+		"instructions": New(f.svc, Options{Version: "1.2.3", Instructions: "b", Groups: []string{"memory"}}),
+		"groups":       New(f.svc, Options{Version: "1.2.3", Instructions: "a", Groups: []string{"memory", "lint"}}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.NotEqual(t, hash, f.served(t, srv, f.plain["reader"]).must("memory_whoami", `{}`)["catalog_hash"])
+		})
+	}
+}
+
+// The feed's shape is identifiers and versions, never content: a change
+// names what to refetch, and the client compares the version.
+func TestChangesShape(t *testing.T) {
+	page := changesOutput{Changes: []change{{Cursor: 1725, At: time.Unix(1_765_000_000, 0).UTC(), Kind: "concept.put", Bundle: "ops", Path: "hosts/x", Version: 3}}}
+	raw := compact(t, page)
+	for _, key := range []string{`"cursor":1725`, `"kind":"concept.put"`, `"bundle":"ops"`, `"path":"hosts/x"`, `"version":3`, `"has_more":false`} {
+		assert.Contains(t, raw, key)
+	}
+	assert.NotContains(t, raw, "next_cursor", "absent when the feed is exhausted")
+	assert.NotContains(t, raw, "content")
+	var in changesInput
+	require.NoError(t, json.Unmarshal([]byte(`{"since":"1725","limit":50,"bundle":"ops"}`), &in))
+	assert.Equal(t, changesInput{Since: "1725", Limit: 50, Bundle: "ops"}, in, "the input type reads the schema's names")
+}
+
+// keysOf lists a JSON object's keys, sorted.
+func keysOf(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for key := range m {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// served is the endpoint of srv on a real server, as a fixture would make it.
+func (f *fixture) served(t *testing.T, srv *Server, token string) *endpoint {
+	t.Helper()
+	return &endpoint{t: t, url: served(t, srv), token: token}
+}
+
 // ---------------------------------------------------------------------------
 // stdio, and the client library
 // ---------------------------------------------------------------------------
@@ -901,6 +967,7 @@ func TestDiscover(t *testing.T) {
 	info, _ := env.Result.Meta["io.modelcontextprotocol/serverInfo"].(map[string]any)
 	assert.Equal(t, "capsa", info["name"])
 	assert.Equal(t, "test", info["version"])
+	assert.Equal(t, cacheTTL, 60*1000, "a minute: an edited CAPSA_TOOLS or an upgrade is seen within minutes")
 	assert.Equal(t, DefaultInstructions, env.Result.Instructions)
 	assert.Equal(t, cacheTTL, env.Result.TTLMs)
 	assert.Equal(t, "private", env.Result.CacheScope, "one token's view: never public")
