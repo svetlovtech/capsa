@@ -523,6 +523,44 @@ func mustNames(t *testing.T, e *endpoint) []string {
 // answer and in the output schema. The store's own type carries database
 // tags only, and an answer built from it as it was serialized with Go field
 // names.
+// memory_list pages through the service: a page of the limit, a cursor
+// bound to its listing, no row twice and none left out — across more pages
+// than one service page.
+func TestListPagesThroughTheService(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	for i := range 250 {
+		f.put(t, "ops", "notes/n"+fmt.Sprintf("%03d", i), "---\ntype: Note\ntitle: n\n---\nNote.\n")
+	}
+	seen := map[string]bool{}
+	pages := 0
+	cursor := ""
+	for {
+		args := `{"bundle":"ops","prefix":"notes/"`
+		if cursor != "" {
+			args += `,"cursor":` + js(cursor)
+		}
+		page := e.must("memory_list", args+`}`)
+		for _, c := range summaries(t, page["concepts"]) {
+			assert.False(t, seen[c.Path], "%s twice", c.Path)
+			seen[c.Path] = true
+		}
+		pages++
+		next, _ := page["next_cursor"].(string)
+		if next == "" {
+			break
+		}
+		cursor = next
+		require.Less(t, pages, 10, "the pages end")
+	}
+	assert.Len(t, seen, 250, "every concept came through")
+	assert.Equal(t, 3, pages, "the default page of 100, then 100, then 50")
+	// The limit is honoured below the default, and a foreign listing's
+	// cursor is refused.
+	assert.Len(t, e.must("memory_list", `{"bundle":"ops","prefix":"notes/","limit":7}`)["concepts"].([]any), 7)
+	assert.Contains(t, e.fails("memory_list", `{"bundle":"beta","cursor":`+js(cursor)+`}`), "another listing")
+}
+
 func TestNeighborsAreSnakeCase(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain["reader"])
