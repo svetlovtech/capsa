@@ -1,0 +1,247 @@
+# Tasks and skills
+
+Two concept types the domain layer gives a meaning to: a **task** is a unit of
+work an agent claims with a lease, does and closes; a **skill** is the
+instruction text an agent follows, written only by a token that holds a
+separate scope. Both are ordinary OKF v0.3 concepts — stored verbatim,
+versioned, sealed like everything else — so a bundle that holds them still
+exports 1:1 and reads the same in any other OKF consumer.
+
+This document is the contract for wiring them into MCP and the admin API. The
+service methods exist (`internal/service/tasks.go`, `skills.go`); the tools and
+the routes do not yet.
+
+## 1. The model
+
+### A task is a concept with `type: Task`
+
+```markdown
+---
+type: Task
+title: Deploy the release
+description: One sentence on what has to happen.
+status: open
+x-capsa-depends-on:
+- tasks/write-the-changelog
+---
+
+The body is the work: what to do, in which order, what "done" means.
+```
+
+- **The lifecycle lives in the OKF `status` field**: `open` → `in_progress`
+  → `done` | `failed` | `cancelled`. §5.4 of the spec keeps the vocabulary
+  open — a value outside `draft | stable | deprecated` is kept raw and is
+  *not current knowledge*. That is deliberate and has a consequence agents must
+  know: **tasks drop out of `memory_search` and the default `memory_list`**;
+  they have a listing of their own (`task_list`). A task with no `status` is
+  open (the parser reads an absent status as `stable`; for a task that is
+  `open`).
+- **Dependencies are an extension key**: `x-capsa-depends-on`, a list of
+  concept ids, bundle-relative (§4.1: producers name their own keys
+  `x-<producer>-<name>`; §12.2 defers typed relationships until the community
+  agrees on one form). A leading `/`, a `#fragment` and a `.md` suffix are
+  accepted and normalized. A dependency that is not an existing task of the
+  bundle is refused at creation — it could never be satisfied.
+- **Edges**: `okf.Bundle.Edges()` emits `depends_on` (task → the task it waits
+  for) and derives `blocks` from it. Only `depends_on` is stored: a
+  relationship is kept once, and the reverse is computed. `memory_get` shows
+  a task's neighbours as `depends_on` edges in and out.
+- **Ready** means: status `open`, every dependency `done`, and no live lease.
+  Only `done` satisfies a dependency; a `failed` or `cancelled` one blocks
+  its dependents until an agent replans (cancels them, or re-creates the work).
+
+### The lease
+
+Two agents race for a task; exactly one wins. A task never stays
+`in_progress` because a worker died.
+
+- `memory_task_leases` holds one row per claimed task: the claiming token's
+  id, a holder name, when it was claimed, and `lease_until`. It holds no
+  content, so nothing in it is sealed.
+- **The claim is one statement**: `INSERT … ON CONFLICT (concept_id) DO UPDATE
+  SET … WHERE lease_until <= now()`. Concurrent callers serialize on the
+  conflict; the first inserts, every other one re-evaluates the `WHERE`
+  against the committed row, finds a live lease and writes nothing. A lease
+  that ran out is free.
+- **The queue** (`ClaimNextTask`) picks the first ready task in path order
+  under `FOR UPDATE SKIP LOCKED`, so two workers pulling at once get two
+  different tasks, never the same one.
+- **Length**: `CAPSA_TASK_LEASE_SECONDS` (default 900). The database clock
+  decides when a lease has run out and when a new one does.
+- **The claim is a version.** After the lease is taken, `status: in_progress`
+  is written through the ordinary write path: one version per transition is
+  the history (`create → in_progress → done`). If that write fails the lease
+  is given back, so a claim leaves nothing behind.
+- **Renewal** extends a *live* lease and writes no version. A lease that ran
+  out is not renewed — the holder claims again like anyone else — which is
+  what keeps a renewal from racing a fresh claim.
+- **Who may**: renew, complete, fail and release are the lease's token's
+  alone. Another token gets `ErrForbidden` even in the same bundle. A lease
+  that ran out still names its holder until someone else takes the task or
+  the janitor releases it: work that is done can still be recorded.
+- **The janitor** (`ReleaseExpiredTasks`) runs in the server's worker at start
+  and at every `CAPSA_INDEX_INTERVAL_SECONDS`, whether or not an embeddings
+  provider is configured. An `in_progress` task with no live lease — its
+  worker died, or its lease ran out — goes back to `open` as a new version
+  whose actor is `process:lease-janitor`, and its lease row is gone. Two
+  replicas may run it at once: `SKIP LOCKED` keeps them off the same task.
+
+### A skill is a concept with `type: Skill`
+
+```markdown
+---
+type: Skill
+name: deploy
+title: deploy
+description: How to deploy — when a release has to go out.
+---
+
+The body is the instruction text an agent follows.
+```
+
+- `name` is 1..64 characters of `[a-z0-9-]` — the Agent Skills grammar, and
+  one that is safe as a path segment — and unique inside the bundle.
+  `description` is one sentence: when to use it. `title` is the name.
+- **A skill's name is its address**: `skill_put` stores it under
+  `skills/<name>`. A skill imported under another path (a directory of Agent
+  Skills, `<name>/SKILL.md`) is found by its frontmatter `name`, and its name
+  is taken. This is what makes "compatible in spirit with `SKILL.md`" true:
+  the two frontmatter keys are the same, so a skills directory can be wrapped
+  in later.
+- A skill is current knowledge (`status` is absent, so `stable`): agents find
+  it through `memory_search`, and `memory_list` shows it. A deprecated skill
+  leaves `skill_list` and stays readable.
+- An update keeps the keys `skill_put` does not know (§4.1: a producer keeps
+  what it did not change) and rewrites the description and the body.
+
+## 2. The scopes rule
+
+| scope | reads | writes |
+|---|---|---|
+| `read` | everything, skills and tasks included | — |
+| `write` | everything | every concept **but** a Skill; task transitions |
+| `skills` | everything | Skill concepts only |
+| `admin` | everything | the admin API; **does not imply `skills`** |
+
+An agent must not be able to rewrite the skills it runs under. So writing a
+`type: Skill` concept — `skill_put`, `memory_put` of a Skill, deprecating one
+— needs the `skills` scope, which `write` does not imply and `admin` does not
+either. And `skills` alone grants nothing else: a token that carries it
+without `write` cannot put a Playbook or create a task. The rule is enforced
+in `service.PutConcept`, so every path that writes a concept goes through it.
+
+The transports keep checking `write` as they do today; the service checks the
+type rule. The `read` scope is checked at the transports only (unchanged).
+
+## 3. The service API
+
+Every method takes `ctx` and the calling `*store.Token`; the bundle
+restriction holds on each path (a foreign bundle reads as `ErrNoBundle`, a
+write into one is `ErrForbidden`).
+
+| Method | What |
+|---|---|
+| `TaskCreate(ctx, tok, slug, in TaskInput) (*ConceptView, error)` | A new task: `type Task`, `status open`, dependencies in `x-capsa-depends-on`. `in.Path` empty → `tasks/<slug of the title>`. `ErrExists` when the path is taken; `store.ErrNotFound` when a dependency is not a task of the bundle. |
+| `ClaimTask(ctx, tok, slug, path, holder string) (*ClaimedTask, error)` | Takes the lease of an open (or lease-less `in_progress`) ready task and writes `in_progress` as a new version. |
+| `ClaimNextTask(ctx, tok, slug, prefix, holder string) (*ClaimedTask, error)` | The queue: one ready task in path order under the prefix; `nil, nil` when nothing is ready. |
+| `RenewTask(ctx, tok, slug, path, _ string) (*ClaimedTask, error)` | Extends a live lease; no version. |
+| `CompleteTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status done`, a new version, the lease released. |
+| `FailTask(ctx, tok, slug, path, _, reason string) (*ConceptView, error)` | `status failed` with the reason under `## Outcome` in the body. |
+| `ReleaseTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | An `in_progress` task goes back to `open`; the lease is released. |
+| `ListTasks(ctx, tok, slug, in TaskFilter) ([]TaskView, string, error)` | A page of tasks with `depends_on`, `blocked_by`, `ready` and the live lease; the cursor for the next page. |
+| `ReleaseExpiredTasks(ctx) (int, error)` | The janitor; no token — it is the process's. |
+| `ListSkills(ctx, tok, slug) ([]SkillSummary, error)` | The current skills, by name. |
+| `GetSkill(ctx, tok, slug, name string) (*ConceptView, error)` | By name, or by path. |
+| `PutSkill(ctx, tok, slug, name, description, body string, expectedVersion int) (*ConceptView, bool, error)` | Creates or updates under `skills/<name>`; `expectedVersion` 0 is no check, another value must match (`ErrVersionConflict`). The bool is `created`. |
+| `DeprecateSkill(ctx, tok, slug, name, supersededBy string) (*ConceptView, error)` | `DeprecateConcept` on the skill; needs `skills`. |
+
+The holder of a lease is the token's name unless the caller passes one (at
+most 100 characters: it is an identifier, stored unsealed and shown in
+listings). `RenewTask`, `CompleteTask`, `FailTask` and `ReleaseTask` accept a
+holder argument for symmetry with the claim and ignore it — the token is the
+authority.
+
+**Errors and their status.** `ErrNoBundle`, `store.ErrNotFound` → 404;
+`ErrForbidden` → 403; `ErrInvalidTask`, `ErrNotATask`, `ErrTaskNotReady`,
+`ErrInvalidSkill`, `ErrNotASkill`, `ErrInvalidPath` → 400;
+`ErrTaskClaimed`, `ErrTaskNotClaimed`, `ErrLeaseExpired`,
+`ErrVersionConflict`, `ErrExists` → 409. Over MCP they are `Error: …` text, as
+every service error is.
+
+**Views.** `TaskView` is `{path, title, status, version, depends_on[],
+blocked_by[], ready, lease?{holder, expires_at}}` — the two lists are always
+arrays, `lease` only when one is live. `ClaimedTask` is the `ConceptView`
+(content included: that is the work) plus `holder` and `lease_expires_at`.
+`SkillSummary` is `{path, name, description, version, updated_at}`.
+
+**Audit.** `task.create`, `task.claim`, `task.complete`, `task.fail`,
+`task.release` (the janitor's too, actor `process:lease-janitor`, detail
+`reason: lease_expired`) and `skill.put`. A renewal is not a transition and
+writes none. The detail holds identifiers and versions, never a title, a
+reason or a body.
+
+## 4. The MCP tools to wire
+
+Every answer is JSON text, as today. The scope is what `requireScope` checks.
+
+| tool | scope | parameters | output |
+|---|---|---|---|
+| `task_create` | `write` | `bundle`, `title`, `description?`, `path?`, `depends_on?: string[]`, `body?` | `{bundle, path, title, status, version}` |
+| `task_list` | `read` | `bundle`, `status?`, `prefix?`, `limit?`, `cursor?` | `{tasks: TaskView[], next_cursor}` |
+| `task_claim` | `write` | `bundle`, `path`, `holder?` | `ClaimedTask` |
+| `task_claim_next` | `write` | `bundle`, `prefix?`, `holder?` | `ClaimedTask`, or `{task: null}` when nothing is ready |
+| `task_renew` | `write` | `bundle`, `path` | `ClaimedTask` |
+| `task_complete` | `write` | `bundle`, `path` | `{bundle, path, status, version}` |
+| `task_fail` | `write` | `bundle`, `path`, `reason?` | `{bundle, path, status, version}` |
+| `task_release` | `write` | `bundle`, `path` | `{bundle, path, status, version}` |
+| `skill_list` | `read` | `bundle` | `{skills: SkillSummary[]}` |
+| `skill_get` | `read` | `bundle`, `name` | `ConceptView` — `content` is the instruction text |
+| `skill_put` | `skills` | `bundle`, `name`, `description`, `body`, `expected_version?` | `{bundle, path, name, version, created}` |
+| `skill_deprecate` | `skills` | `bundle`, `name`, `superseded_by?` | `{bundle, path, status, superseded_by, version}` |
+
+A description says what a tool does *not* do (AGENTS.md §4). For these:
+`task_create` does not claim the task; `task_claim_next` returns no error when
+nothing is ready; `task_renew` writes no version; `memory_put` of a Skill
+needs the `skills` scope and is refused with `write` alone; `skill_put` is
+refused when `expected_version` is not the stored version. `task_claim`
+should tell the agent the lease length and that it must renew or finish
+before `lease_expires_at`.
+
+`memory_put` stays behind `write`; the service refuses a Skill from a token
+without `skills`. The wiring needs nothing there but the error text.
+
+## 5. The admin routes to wire
+
+Behind the admin scope, with the admin token's bundle restriction as for
+concepts (`h.allowed`). `respond` maps the errors as in §3; add the task and
+skill errors to its switch.
+
+```
+GET  /api/admin/bundles/{slug}/tasks?status=&prefix=&limit=&cursor=   → {tasks, next_cursor}
+POST /api/admin/bundles/{slug}/tasks                                  → TaskCreate body
+POST /api/admin/bundles/{slug}/tasks/claim-next                       → {prefix?, holder?}
+POST /api/admin/bundles/{slug}/tasks/{path...}/claim                  → {holder?}
+POST /api/admin/bundles/{slug}/tasks/{path...}/renew
+POST /api/admin/bundles/{slug}/tasks/{path...}/complete
+POST /api/admin/bundles/{slug}/tasks/{path...}/fail                   → {reason?}
+POST /api/admin/bundles/{slug}/tasks/{path...}/release
+GET  /api/admin/bundles/{slug}/skills                                 → {skills}
+GET  /api/admin/bundles/{slug}/skills/{name...}
+PUT  /api/admin/bundles/{slug}/skills/{name...}                       → {description, body, expected_version?}
+POST /api/admin/bundles/{slug}/skills/{name...}/deprecate             → {superseded_by?}
+```
+
+`skill_put` through the admin API needs an admin token that also carries
+`skills`: `admin` does not imply it.
+
+## 6. The CLI
+
+- `capsa token create --scopes read,write,skills` — the `skills` scope is
+  accepted, and named in the help.
+- `CAPSA_TASK_LEASE_SECONDS` in `.env.example` and `skills/capsa-setup/SKILL.md`.
+- Not built, and what a later step would add: `capsa import --dir <skills-dir>
+  --skills` wrapping a directory of Agent Skills (`<name>/SKILL.md`) into
+  Skill concepts under `skills/<name>`, and `capsa export --skills` writing
+  them back as `SKILL.md` files. The service side is ready for it: such a
+  directory imported as a plain bundle already lists and reads correctly
+  (`skill_list` shows `legacy/SKILL` as the name `legacy`).

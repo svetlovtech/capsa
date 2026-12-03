@@ -31,7 +31,7 @@ var (
 var settings = []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE",
-	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
+	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE"}
 
@@ -86,6 +86,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, 2*time.Minute, cfg.IndexInterval)
 	assert.Equal(t, 20, cfg.RerankCandidates)
 	assert.Zero(t, cfg.RerankMinScore)
+	assert.Equal(t, 15*time.Minute, cfg.TaskLease)
 	p, err := cfg.NewProvider()
 	require.NoError(t, err)
 	assert.Nil(t, p, "no base URL: no provider, full-text only")
@@ -144,6 +145,9 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a base URL without a host", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://"}, "http(s) URL"},
 		{"a log level that does not exist", map[string]string{"CAPSA_LOG_LEVEL": "verbose"}, "CAPSA_LOG_LEVEL"},
 		{"a log format that does not exist", map[string]string{"CAPSA_LOG_FORMAT": "yaml"}, "CAPSA_LOG_FORMAT"},
+		{"a lease that is not a number", map[string]string{"CAPSA_TASK_LEASE_SECONDS": "x"}, "must be an integer"},
+		{"a lease of zero", map[string]string{"CAPSA_TASK_LEASE_SECONDS": "0"}, "greater than 0"},
+		{"a lease that is negative", map[string]string{"CAPSA_TASK_LEASE_SECONDS": "-60"}, "greater than 0"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -159,6 +163,26 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, defaultEmbeddingsModel, cfg.EmbeddingsModel)
+}
+
+// The task lease is a length: the default is 15 minutes, any positive
+// number of seconds is taken, and zero or a negative one is refused — a
+// lease that ends at once would hand every task to whoever asks.
+func TestTaskLeaseConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, 15*time.Minute, cfg.TaskLease, "the default")
+
+	t.Setenv("CAPSA_TASK_LEASE_SECONDS", "45")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, 45*time.Second, cfg.TaskLease)
+
+	// A Config built by hand: zero is the default, a negative one is refused.
+	assert.NoError(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}).Validate())
+	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", TaskLease: -time.Second}).Validate(), "greater than 0")
 }
 
 // .env.example is the template a local setup starts from. Every key it lists

@@ -134,6 +134,13 @@ const (
 	EdgeSource       = "source"
 	EdgeResource     = "resource"
 	EdgeSupersededBy = "superseded_by"
+	// EdgeDependsOn goes from a task to the task it waits for (the
+	// DependsOnKey extension key, §6.4: a path field that resolves to a
+	// concept is an edge).
+	EdgeDependsOn = "depends_on"
+	// EdgeBlocks is its reverse: from the dependency to the task it holds
+	// up. It is computed here and never written to a file.
+	EdgeBlocks = "blocks"
 )
 
 // Edge is a directed edge of the bundle graph (§6.4): a link from a concept
@@ -146,7 +153,9 @@ type Edge struct {
 }
 
 // Edges lists the bundle graph. A broken link is not an edge: its target is
-// not a concept of the bundle (§6.1), and neither is a link to an asset.
+// not a concept of the bundle (§6.1), and neither is a link to an asset. The
+// `blocks` edges are derived here from the `depends_on` ones and never stored
+// in a file: the frontmatter of a task names what it waits for once.
 func (b *Bundle) Edges() []Edge {
 	ids := make(map[string]bool, len(b.Concepts))
 	for _, c := range b.Concepts {
@@ -154,33 +163,43 @@ func (b *Bundle) Edges() []Edge {
 	}
 	var out []Edge
 	seen := map[Edge]bool{}
+	add := func(from, to, kind string) {
+		e := Edge{From: from, To: to, Kind: kind}
+		if ids[to] && !seen[e] {
+			seen[e] = true
+			out = append(out, e)
+		}
+	}
 	for _, c := range b.Concepts {
-		add := func(target, kind string) {
+		resolve := func(target, kind string) {
 			p, ok := ResolvePath(c.Dir, target)
 			if !ok {
 				return
 			}
-			id, e := strings.TrimSuffix(p, ".md"), Edge{From: c.ID, To: "", Kind: kind}
-			if !ids[id] {
-				return
-			}
-			e.To = id
-			if !seen[e] {
-				seen[e] = true
-				out = append(out, e)
-			}
+			add(c.ID, strings.TrimSuffix(p, ".md"), kind)
 		}
 		for _, l := range c.Links {
-			add(l, EdgeLink)
+			resolve(l, EdgeLink)
 		}
 		if c.SupersededBy != "" {
-			add(c.SupersededBy, EdgeSupersededBy)
+			resolve(c.SupersededBy, EdgeSupersededBy)
 		}
 		if r := str(c.Frontmatter["resource"]); r != "" {
-			add(r, EdgeResource)
+			resolve(r, EdgeResource)
 		}
 		for _, s := range c.Sources {
-			add(s.Resource, EdgeSource)
+			resolve(s.Resource, EdgeSource)
+		}
+		// A dependency is already a concept id (DependsOn normalizes it), so
+		// it needs no resolution — only the check that it is in the bundle,
+		// which add makes on the target of an edge: here that is the task
+		// itself for the reverse edge, so the dependency is checked first.
+		for _, dep := range c.DependsOn() {
+			if !ids[dep] {
+				continue
+			}
+			add(c.ID, dep, EdgeDependsOn)
+			add(dep, c.ID, EdgeBlocks)
 		}
 	}
 	return out

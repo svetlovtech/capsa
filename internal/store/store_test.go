@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/database"
 	"github.com/svetlovtech/capsa/internal/testdb"
 	"github.com/svetlovtech/capsa/migrations"
 )
@@ -32,20 +33,40 @@ func TestMigrationsRoundTrip(t *testing.T) {
 		WHERE schemaname = 'public' AND tablename LIKE 'memory\_%'`).Scan(&tables)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"memory_audit_log", "memory_bundles", "memory_chunks", "memory_concept_versions",
-		"memory_concepts", "memory_edges", "memory_episodes", "memory_query_log", "memory_tokens"}, tables)
+		"memory_concepts", "memory_edges", "memory_episodes", "memory_query_log", "memory_task_leases", "memory_tokens"}, tables)
 	var dim string
 	err = r.db.QueryRow(t.Context(), `SELECT format_type(atttypid, atttypmod) FROM pg_attribute
 		WHERE attrelid = 'memory_chunks'::regclass AND attname = 'embedding'`).Scan(&dim)
 	require.NoError(t, err)
 	assert.Equal(t, "halfvec(1024)", dim)
 
-	down, err := migrations.FS.ReadFile("000001_init.down.sql")
-	require.NoError(t, err)
-	_, err = r.db.Exec(context.Background(), string(down))
-	require.NoError(t, err)
+	// Down, in the reverse order the migrator runs the pairs (a later pair
+	// may depend on an earlier table: the lease table references
+	// memory_concepts), then up again: both directions work.
+	for _, name := range []string{"000003_tasks.down.sql", "000002_chunk_tsv_plain.down.sql", "000001_init.down.sql"} {
+		down, err := migrations.FS.ReadFile(name)
+		require.NoError(t, err)
+		_, err = r.db.Exec(context.Background(), string(down))
+		require.NoError(t, err, name)
+	}
 	var n int
 	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tablename LIKE 'memory_%'`).Scan(&n))
-	assert.Equal(t, 0, n, "the down script removes every table of the module")
+	assert.Equal(t, 0, n, "the down scripts remove every table of the module")
+
+	// The migrator would have emptied its ledger on the way down; the manual
+	// scripts above did not, so a re-up would be a no-op.
+	_, err = r.db.Exec(context.Background(), `DELETE FROM schema_migrations`)
+	require.NoError(t, err)
+	require.NoError(t, database.MigrateUp(context.Background(), r.db.Config().ConnString(), nil))
+	tables = nil
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT array_agg(tablename::text ORDER BY tablename) FROM pg_tables
+		WHERE schemaname = 'public' AND tablename LIKE 'memory\_%'`).Scan(&tables))
+	assert.Len(t, tables, 10, "up again brings every table back, the lease table included")
+	assert.Contains(t, tables, "memory_task_leases")
+	var cascades string
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT confdeltype FROM pg_constraint
+		WHERE conrelid = 'memory_task_leases'::regclass AND contype = 'f'`).Scan(&cascades))
+	assert.Equal(t, "c", cascades, "a deleted task takes its lease with it")
 }
 
 func seedBundle(t *testing.T, r *Repo, slug string) *Bundle {

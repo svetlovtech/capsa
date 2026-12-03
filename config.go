@@ -38,6 +38,7 @@ const (
 	defaultEmbeddingsInputType = true
 	defaultHTTPAddr            = "127.0.0.1:8116"
 	defaultIndexInterval       = 2 * time.Minute
+	defaultTaskLease           = 900 * time.Second
 	qwenQueryInstruction       = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
 )
 
@@ -64,8 +65,12 @@ type Config struct {
 	EmbeddingsDocPrefix        string
 	// EmbeddingsInputType sends input_type query/document (Perplexity needs it).
 	EmbeddingsInputType bool
-	// IndexInterval is how often the worker embeds chunks left pending.
+	// IndexInterval is how often the worker embeds chunks left pending and
+	// releases the task leases that ran out.
 	IndexInterval time.Duration
+	// TaskLease is how long a claim holds a task (CAPSA_TASK_LEASE_SECONDS;
+	// 0: the default of 15 minutes).
+	TaskLease time.Duration
 	// RerankBaseURL is the base of a rerank endpoint: OpenRouter
 	// (https://openrouter.ai/api/v1, model qwen/qwen3-reranker or
 	// voyage/rerank-3-lite), Voyage, Cohere, Jina, or a local vLLM / Text
@@ -112,6 +117,7 @@ func LoadConfig(envFile string) (Config, error) {
 		EmbeddingsDocPrefix:        os.Getenv("CAPSA_EMBEDDINGS_DOC_PREFIX"),
 		EmbeddingsInputType:        defaultEmbeddingsInputType,
 		IndexInterval:              defaultIndexInterval,
+		TaskLease:                  defaultTaskLease,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
 		RerankAPIKey:               os.Getenv("CAPSA_RERANK_API_KEY"),
 		RerankModel:                strings.TrimSpace(os.Getenv("CAPSA_RERANK_MODEL")),
@@ -134,6 +140,15 @@ func LoadConfig(envFile string) (Config, error) {
 		return cfg, e
 	} else if d > 0 {
 		cfg.IndexInterval = time.Duration(d) * time.Second
+	}
+	// A lease is a length: zero or a negative one is not a default but a
+	// mistake, and it is refused as such.
+	if d, e := intEnv("CAPSA_TASK_LEASE_SECONDS", int(defaultTaskLease.Seconds())); e != nil {
+		return cfg, e
+	} else if d <= 0 {
+		return cfg, fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", d)
+	} else {
+		cfg.TaskLease = time.Duration(d) * time.Second
 	}
 	if d, e := intEnv("CAPSA_RERANK_CANDIDATES", defaultRerankCandidates); e != nil {
 		return cfg, e
@@ -180,6 +195,10 @@ func (c *Config) Validate() error {
 	case "", "text", "json":
 	default:
 		return fmt.Errorf("CAPSA_LOG_FORMAT must be text or json, got %q", c.LogFormat)
+	}
+	// Empty means the default: a Config built by hand needs neither.
+	if c.TaskLease < 0 {
+		return fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", int(c.TaskLease.Seconds()))
 	}
 	if _, err := c.NewContentBox(); err != nil {
 		return err
