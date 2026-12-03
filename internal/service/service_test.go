@@ -590,6 +590,24 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		assert.Len(t, res.Hits, 4, name)
 		assert.ElementsMatch(t, []string{"alpha", "alpha", "beta", "beta"}, only(res))
 	}
+
+	// The feed is a read like the others: with no bundle named the
+	// restricted token never sees a change of the other bundle; a foreign
+	// bundle named is not found; its own narrows the feed and shows it.
+	feed, err := svc.Changes(t.Context(), reader, new(int64(0)), "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, feed.Changes, "the token's own writes are changes")
+	for _, c := range feed.Changes {
+		assert.Equal(t, "alpha", c.Bundle, "no bundle named, still only the token's bundle")
+	}
+	_, err = svc.Changes(t.Context(), reader, new(int64(0)), "beta", 0)
+	assert.ErrorIs(t, err, ErrNoBundle, "a foreign bundle named reads as not found, like an unknown one")
+	feed, err = svc.Changes(t.Context(), reader, new(int64(0)), "alpha", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, feed.Changes)
+	for _, c := range feed.Changes {
+		assert.Equal(t, "alpha", c.Bundle)
+	}
 	fake.Err = nil
 }
 
