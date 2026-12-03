@@ -81,6 +81,7 @@ var configSettings = []setting{
 	{name: "CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", value: func(c *capsa.Config) string { return c.EmbeddingsQueryInstruction }, scope: shared},
 	{name: "CAPSA_EMBEDDINGS_DOC_PREFIX", value: func(c *capsa.Config) string { return c.EmbeddingsDocPrefix }, scope: shared},
 	{name: "CAPSA_EMBEDDINGS_INPUT_TYPE", value: func(c *capsa.Config) string { return strconv.FormatBool(c.EmbeddingsInputType) }, scope: shared},
+	{name: "CAPSA_EMBEDDINGS_DATA_COLLECTION", value: func(c *capsa.Config) string { return c.EmbeddingsDataCollection }, scope: shared},
 	{name: "CAPSA_INDEX_INTERVAL_SECONDS", value: func(c *capsa.Config) string { return seconds(c.IndexInterval) }, scope: shared},
 	{name: "CAPSA_TASK_LEASE_SECONDS", value: func(c *capsa.Config) string { return seconds(c.TaskLease) }, scope: shared,
 		note: "how long a claim holds a task"},
