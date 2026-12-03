@@ -97,10 +97,20 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		err      error
 		mode     = "vector"
 		fallback string
+		blind    bool // the fallback cannot see sealed content
 	)
 	switch s.embed {
 	case nil:
 		mode, fallback = "fts", "no embedding provider configured"
+		if s.repo.Enabled() {
+			// Sealed content has no full-text index — its tsv is NULL by
+			// design — so with no provider there is nothing to search it
+			// by: the fallback below finds plaintext rows only. The answer
+			// says so and is flagged: an agent must not read "nothing
+			// found" as "no such knowledge".
+			fallback = "no embedding provider is configured, and sealed content has no full-text index: search by meaning is off"
+			blind = true
+		}
 	default:
 		vecs, e := s.embed.Embed(ctx, []string{text}, embed.Query)
 		if e != nil {
@@ -141,7 +151,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 			Stale:   h.StaleMalformed || (h.StaleAfter != nil && !start.Before(*h.StaleAfter)),
 			Heading: h.Heading, Text: h.Text, Score: h.Score, Version: h.Version})
 	}
-	res.LowConfidence = mode == "vector" && lowConfidence(hits)
+	res.LowConfidence = blind || (mode == "vector" && lowConfidence(hits))
 
 	var top *float32
 	if len(hits) > 0 {
@@ -457,18 +467,23 @@ func (s *Service) IndexPending(ctx context.Context, batch int) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("embed pending chunks: %w", err)
 	}
+	// Per concept: its ords with their vectors, and the version its chunks
+	// were cut from — the store takes a vector only under that version.
 	byConcept := map[int64][]int{}
 	vecsBy := map[int64][][]float32{}
+	versionBy := map[int64]int{}
 	for i, p := range pending {
 		byConcept[p.ConceptID] = append(byConcept[p.ConceptID], p.Ord)
 		vecsBy[p.ConceptID] = append(vecsBy[p.ConceptID], vecs[i])
+		versionBy[p.ConceptID] = p.Version
 	}
 	n := 0
 	for conceptID, ords := range byConcept {
-		if err := s.repo.SetChunkEmbeddings(ctx, conceptID, ords, vecsBy[conceptID]); err != nil {
+		stored, err := s.repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], ords, vecsBy[conceptID])
+		if err != nil {
 			return n, fmt.Errorf("store embeddings: %w", err)
 		}
-		n += len(ords)
+		n += stored // a concept written again meanwhile kept its old vectors out: those chunks are the new write's to embed
 	}
 	return n, nil
 }
