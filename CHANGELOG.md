@@ -39,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `capsa import --dir .` (and a bundle root whose own name starts with a dot) scanned nothing and reported an empty bundle; with `--prune` it removed every concept of the bundle. The bundle root is scanned however it was named.
+- The reranker's request shape is inferred from the endpoint's domain, not from the end of its host name: `notvoyageai.com` was taken for Voyage and would have been sent an `x-api-key` instead of a bearer token. The host itself or a subdomain of a provider's domain matches; a look-alike is generic.
 
 ### Docs
 
