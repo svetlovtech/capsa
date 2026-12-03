@@ -300,6 +300,7 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes) (order []string, s
 	add(scRead, store.ScopeRead, GroupMemory, searchTool.Name, func() { addTool(&order, sdk, searchTool, s.search) })
 	add(scRead, store.ScopeRead, GroupMemory, getTool.Name, func() { addTool(&order, sdk, getTool, s.get) })
 	add(scRead, store.ScopeRead, GroupMemory, listTool.Name, func() { addTool(&order, sdk, listTool, s.list) })
+	add(scWrite, store.ScopeWrite, GroupMemory, editTool.Name, func() { addTool(&order, sdk, editTool, s.edit) })
 	add(scWrite, store.ScopeWrite, GroupMemory, putTool.Name, func() { addTool(&order, sdk, putTool, s.put) })
 	add(scWrite, store.ScopeWrite, GroupMemory, deprecateTool.Name, func() { addTool(&order, sdk, deprecateTool, s.deprecate) })
 	add(scWrite, store.ScopeWrite, GroupMemory, rememberTool.Name, func() { addTool(&order, sdk, rememberTool, s.remember) })

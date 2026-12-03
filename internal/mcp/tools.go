@@ -43,6 +43,11 @@ var (
 	versionedAdditive = gomcp.ToolAnnotations{
 		IdempotentHint: true, DestructiveHint: new(false), OpenWorldHint: new(false),
 	}
+	// edited is a section edit: a write that loses nothing (every change is a
+	// version — the house definition of destructiveHint: false), and not
+	// idempotent until the service refuses a repeated append and answers a
+	// repeated replace as a no-op for every operation.
+	edited = gomcp.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(false)}
 	// destructive retires something; repeating it changes nothing more.
 	destructive = gomcp.ToolAnnotations{
 		IdempotentHint: true, DestructiveHint: new(true), OpenWorldHint: new(false),
@@ -95,12 +100,12 @@ var (
 		InputSchema: json.RawMessage(whoamiSchema),
 	}
 
-	// editTool is memory_edit, registered once the service has EditConcept.
+	// editTool is memory_edit: the section-level write, next to memory_put.
 	editTool = &gomcp.Tool{
 		Name: "memory_edit",
-		Description: "Replace or append one section of a concept's body — the text under the heading section — as a new version; the frontmatter and other sections stay. " +
-			"expected_version, when given, must be the current version or nothing changes; memory_put for the frontmatter.",
-		Annotations: &versionedAdditive,
+		Description: "Replace, append, delete or rename one section of a concept's body — addressed by its heading — as a new version; the frontmatter stays. " +
+			"Does not edit a task (task_update) or the frontmatter (memory_put). expected_version, when given, must be the current version.",
+		Annotations: &edited,
 		InputSchema: json.RawMessage(editSchema),
 	}
 )
@@ -235,10 +240,36 @@ type putOutput struct {
 	TrustTier string `json:"trust_tier"`
 }
 
+// editInput mirrors the service's Edit field by field, in snake_case.
+type editInput struct {
+	Bundle          string `json:"bundle"`
+	Path            string `json:"path"`
+	Section         string `json:"section"`
+	Content         string `json:"content"`
+	Append          bool   `json:"append"`
+	Delete          bool   `json:"delete"`
+	Rename          string `json:"rename"`
+	ExpectedVersion int    `json:"expected_version"`
+}
+
+// editOutput is what an edit answers: where it landed, the version after
+// it, and whether anything changed — an edit that re-applies the text
+// already there writes nothing and says so.
+type editOutput struct {
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Version int    `json:"version"`
+	Changed bool   `json:"changed"`
+	// Op is what was done: replace, append, delete or rename.
+	Op string `json:"op"`
+}
+
 type deprecateInput struct {
 	Bundle       string `json:"bundle"`
 	Path         string `json:"path"`
 	SupersededBy string `json:"superseded_by"`
+	// ExpectedVersion is 0 when absent; the schema's minimum is 1.
+	ExpectedVersion int `json:"expected_version"`
 }
 
 type deprecateOutput struct {
@@ -501,11 +532,63 @@ func (s *Server) deprecate(ctx context.Context, _ *gomcp.CallToolRequest, in dep
 	if res != nil {
 		return res, out, nil
 	}
-	v, err := s.svc.DeprecateConcept(ctx, tok, in.Bundle, in.Path, in.SupersededBy)
+	var opts []service.WriteOption
+	if in.ExpectedVersion > 0 {
+		opts = append(opts, service.ExpectVersion(in.ExpectedVersion))
+	}
+	v, err := s.svc.DeprecateConcept(ctx, tok, in.Bundle, in.Path, in.SupersededBy, opts...)
 	if err != nil {
 		return fail("deprecate", err), out, nil
 	}
 	out = deprecateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, SupersededBy: v.SupersededBy, Version: v.Version}
+	return nil, out, nil
+}
+
+// edit replaces, appends, deletes or renames one section. The combinations
+// the schema cannot refuse are refused here, before anything is read: a
+// replace with no text, an append with none, a delete or a rename that
+// carries text, two operations at once.
+func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInput) (*gomcp.CallToolResult, editOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+	var out editOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	renames := strings.TrimSpace(in.Rename) != ""
+	text := strings.TrimSpace(in.Content) != ""
+	switch {
+	case in.Delete && renames:
+		return invalid("memory_edit", "a section is deleted or renamed, not both"), out, nil
+	case in.Append && (in.Delete || renames):
+		return invalid("memory_edit", "append takes a heading and text, nothing else"), out, nil
+	case (in.Delete || renames) && text:
+		return invalid("memory_edit", "a delete or a rename takes no content"), out, nil
+	case in.Append && !text:
+		return invalid("memory_edit", "an append needs the new section's text in content"), out, nil
+	case !in.Append && !in.Delete && !renames && !text:
+		return invalid("memory_edit", "a replace needs the section's new text in content"), out, nil
+	}
+	var opts []service.WriteOption
+	if in.ExpectedVersion > 0 {
+		opts = append(opts, service.ExpectVersion(in.ExpectedVersion))
+	}
+	v, changed, err := s.svc.EditConcept(ctx, tok, in.Bundle, in.Path, &service.Edit{
+		Section: in.Section, Content: in.Content, Append: in.Append, Delete: in.Delete, Rename: in.Rename,
+	}, opts...)
+	if err != nil {
+		return fail("memory_edit", err), out, nil
+	}
+	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: changed}
+	switch {
+	case in.Append:
+		out.Op = "append"
+	case in.Delete:
+		out.Op = "delete"
+	case renames:
+		out.Op = "rename"
+	default:
+		out.Op = "replace"
+	}
 	return nil, out, nil
 }
 
