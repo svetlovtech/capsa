@@ -285,11 +285,16 @@ func diversify(hits []store.Hit, limit int) []store.Hit {
 }
 
 // Terms splits a text into the words the full-text search and the key boost
-// use: lowercase runs of letters and digits of at least two characters.
+// use: lowercase runs of letters, digits and combining marks of at least two
+// characters. A mark belongs to its word: in the scripts written with vowel
+// signs and tone marks the mark is a character of the word, and a split
+// there would cut the word in pieces.
 func Terms(text string) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
+	}) {
 		if utf8.RuneCountInString(w) >= 2 && !seen[w] {
 			seen[w] = true
 			out = append(out, w)
