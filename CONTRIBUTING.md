@@ -27,19 +27,20 @@ go vet ./...
 The tests that touch the database need the instance above. Without `DB_PORT` they skip; with `DB_PORT` set and PostgreSQL not answering, they fail.
 
 ```bash
-DB_PORT=5432 DB_USER=postgres DB_PASSWORD=postgres go test -race ./...
+DB_PORT=5432 DB_USER=postgres DB_PASSWORD=postgres go test -race -shuffle=on -count=1 ./...
 make cover DB_PORT=5432 DB_PASSWORD=postgres   # the same, with a profile: the coverage per package and the total
 ```
 
-CI runs the suite with `-race -shuffle=on`, gates the total coverage at 70 % and uploads the profile to Codecov; `make coverage-gate` is that gate in one command.
+CI runs the suite with `-race -shuffle=on`, gates the total coverage at 70 % and uploads the profile to Codecov; `make coverage-gate` is that gate in one command. The tree covers 91.4 % of the statements (measured 2026-12-03); the gate is a floor, not a target.
 
 `DB_HOST` (default `127.0.0.1`), `DB_NAME` (default `postgres`) and `DB_SSLMODE` (default `disable`) can be overridden the same way. Every database test gets a fresh scratch database (`capsa_<timestamp>`), migrates it the way the binary does, and drops it at the end — you need a role that may `CREATE DATABASE` and `CREATE EXTENSION vector`, which `postgres` is on the Docker image. The scratch databases come from `internal/testdb`: `testdb.New(t)` (migrated, with a pool) or `testdb.Create(t)` (empty, a DSN — for a test that applies the migrations itself).
 
 Lint and format:
 
 ```bash
-golangci-lint run ./...     # the CI gate; reports only new code (new-from-rev: origin/main)
-golangci-lint fmt ./...     # gofmt + goimports
+golangci-lint fmt --diff ./...   # gofmt + goimports; exits 1 on a file it would rewrite
+golangci-lint run ./...          # the CI gate: 44 linters and 21 revive rules (.golangci.yml)
+scripts/thirdparty.sh            # the licences of what the binary bundles; non-zero on a problem
 ```
 
 `new-from-rev: origin/main` needs a full clone with `origin/main` fetched: a shallow clone reports nothing, which looks like a pass.
@@ -52,7 +53,13 @@ One change, one branch — and when changes are developed in parallel (by people
 git worktree add ../capsa-memory-edit -b feat/memory-edit main
 ```
 
-The rule that keeps parallel branches mergeable is ownership: the plan (or the brief, for an agent) names, for every branch, the files it owns and the files it must not touch. A file every branch needs — `CHANGELOG.md`, `cmd/capsa/root.go`, `internal/service/service.go`, `config.go` — gets one owner, or edits confined to the lines the others will not touch. Commit in small Conventional Commits: a merge can then drop the one commit that does not belong. Whoever merges does it with `git merge`, one branch at a time, resolves the conflicts in the shared files (the `[Unreleased]` list of the CHANGELOG first of all), and runs every gate after each merge, before any push.
+The rule that keeps parallel branches mergeable is ownership: the plan (or the brief, for an agent) names, for every branch, the files it owns and the files it must not touch. A file every branch needs — `CHANGELOG.md`, `cmd/capsa/root.go`, `internal/service/service.go`, `config.go` — gets one owner, or edits confined to the lines the others will not touch. Commit in small Conventional Commits: a merge can then drop the one commit that does not belong.
+
+Whoever merges does it with `git merge`, one branch at a time, resolves the conflicts in the shared files (the `[Unreleased]` list of the CHANGELOG first of all), and then — [journal 013](docs/journal/013-2026-12-03-what-five-clean-branches-did-to-each-other.md):
+
+- **Builds and vets before anything else.** Git reports a conflict when two branches change the same lines; it reports nothing when two branches add a function of the same name to two files of one package, and that is a compile error.
+- **Runs every gate after each merge** — build, vet, fmt, lint, the suite with the database, smoke — and calls a merge done only when they are green on the merged tree, not when its last conflict is resolved.
+- **Removes a worktree only when its agent's run has ended**: its final report is in, or the session list says it is idle. A clean tree proves nothing about a running agent.
 
 ## The journal
 
@@ -61,7 +68,7 @@ The rule that keeps parallel branches mergeable is ownership: the plan (or the b
 ## Conventions
 
 - **Formatting** is `gofmt` and `goimports`, through `golangci-lint fmt`. Don't hand-format.
-- **Lint** is `golangci-lint run ./...` with `.golangci.yml`: `errcheck`, `govet`, `staticcheck`, `errorlint`, `wrapcheck`, `gosec`, `gocritic`, `revive`, `modernize` and friends. A `//nolint` must name the linter and carry a reason (`//nolint:gosec // G304: ...`); `nolintlint` enforces it.
+- **Lint** is `golangci-lint run ./...` with `.golangci.yml`: 44 linters, among them `errcheck`, `govet`, `staticcheck`, `errorlint`, `wrapcheck`, `gosec`, `gocritic`, `revive` (21 rules) and `modernize`, each clean on the whole tree. A `//nolint` must name the linter and carry a reason (`//nolint:gosec // G304: ...`); `nolintlint` enforces it.
 - **Tests** run with `-race`. Use [testify](https://github.com/stretchr/testify) (`require` to set up, `assert` to check) and table-driven tests (`map[string]struct{name, ...}` with `t.Run`). Tests that need the database call `testdb.New(t)`; tests that need an embedding provider use the deterministic fake in `internal/embed/fake.go`, never the network. A test that depends on timing, the network or random data is a bug: rewrite it against an in-memory or deterministic double.
 - **Errors** are wrapped at package boundaries (`fmt.Errorf("op: %w", err)`) and sentinel errors stay reachable through `errors.Is`. Prefer `errors.AsType` over `errors.As` where the type is known.
 - **Doc comments** start with the name and say why, when and what can go wrong — not what the signature already shows.
@@ -77,6 +84,9 @@ These are the rules the tests enforce. Breaking one of them is a bug even when t
 3. **Every search mode applies the token's bundle restriction.** `store.Filter.BundleIDs` is the one filter both the vector and the full-text search share; `TestTokenBundleRestrictionHoldsInEverySearchMode` fails when a mode forgets it.
 4. **Destructive mass operations default to `--dry-run` or require `--yes`.** `capsa decrypt` is the model: without `--yes` it only counts and exits non-zero.
 5. **A new content column must be sealed and covered by `TestContentCoverageCanary`.** Add its AAD factory next to the others in `internal/store/store.go` (the write path, every read path, the rewrite and the startup key check all go through them), add the column to `CountContent` and `rewriteContent`, and the canary will find it.
+6. **A new dependency passes `scripts/thirdparty.sh`.** The script reads the licence at the module's root and fails on one it does not know or on a `NOTICE` file not carried under `docs/licenses/notices/`; a licence it has never seen gets a signature in the script, and the module's notice travels in the release's `THIRD-PARTY.md`.
+7. **Writing a Skill needs the `skills` scope.** `write` does not imply it and neither does `admin`; the rule lives in `service.PutConcept`, so every path that writes a concept goes through it.
+8. **The change feed is the audit log.** A write commits with its audit row or not at all: a write whose audit row is dropped is a change no agent can see, since the change feed (`memory_changes`) is built on that log.
 
 ## Commit style
 
@@ -88,7 +98,7 @@ Reference an issue with a closing keyword (`closes #12`, `fixes #34`) so the iss
 
 1. Fork, branch from `main` (`feat/short-name`), commit, push.
 2. Open the PR against `svetlovtech/capsa:main`. Describe what changes for the user, not what the diff contains.
-3. CI (`.github/workflows/ci.yml`) must be green: lint, vet, build and `go test -race ./...` against `pgvector/pgvector:pg16`. A red test step is the failing test itself; read its output.
+3. CI (`.github/workflows/ci.yml`) must be green: fmt, lint, vet, the licences of the bundled modules, `go test -race -shuffle=on` against `pgvector/pgvector:pg16` with the coverage gate, govulncheck, the GoReleaser config, a build of every release target, and the smoke test. A red test step is the failing test itself; read its output.
 4. Keep the PR to one change. A refactor and a feature in one PR are two PRs.
 5. Update `CHANGELOG.md` under `[Unreleased]` for anything a user would notice, and the README when a flag, a variable or a tool changes.
 
