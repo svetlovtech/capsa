@@ -26,6 +26,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -92,7 +93,26 @@ type Config struct {
 	// is off: the embedding provider still sees plaintext, the database
 	// does not.
 	ContentKey string
+	// InstructionsFile names a file whose text replaces the MCP server's
+	// default instructions (CAPSA_INSTRUCTIONS_FILE): what capsa is and how
+	// to pick a tool, read by every client. Empty: the built-in text.
+	InstructionsFile string
+	// MaxResultBytes bounds every MCP tool answer, as JSON
+	// (CAPSA_MCP_MAX_RESULT_BYTES; 0: mcp.DefaultMaxResultBytes). A longer
+	// answer is cut and says so, with the way to fetch the rest.
+	MaxResultBytes int
+	// Tools is the MCP tool groups the server exposes (CAPSA_TOOLS): a
+	// subset of mcp.AllGroups. Empty: all of them. memory is always on.
+	Tools []string
 }
+
+// Limits of the MCP settings. Instructions go into every client's context,
+// so a file is bounded; a budget under a kibibyte leaves no room for an
+// answer's own fields.
+const (
+	maxInstructionsBytes = 16 << 10
+	minMaxResultBytes    = 1024
+)
 
 // LoadConfig reads the settings from the environment and, when it exists,
 // from the env file (which wins).
@@ -123,10 +143,18 @@ func LoadConfig(envFile string) (Config, error) {
 		RerankModel:                strings.TrimSpace(os.Getenv("CAPSA_RERANK_MODEL")),
 		RerankAPI:                  strings.TrimSpace(os.Getenv("CAPSA_RERANK_API")),
 		RerankCandidates:           defaultRerankCandidates,
+		InstructionsFile:           strings.TrimSpace(os.Getenv("CAPSA_INSTRUCTIONS_FILE")),
+		MaxResultBytes:             mcp.DefaultMaxResultBytes,
 	}
 	var err error
 	if cfg.ContentKey, err = contentKey(); err != nil {
 		return cfg, err
+	}
+	if cfg.MaxResultBytes, err = intEnv("CAPSA_MCP_MAX_RESULT_BYTES", mcp.DefaultMaxResultBytes); err != nil {
+		return cfg, err
+	}
+	if cfg.Tools, err = mcp.ParseGroups(os.Getenv("CAPSA_TOOLS")); err != nil {
+		return cfg, fmt.Errorf("CAPSA_TOOLS: %w", err)
 	}
 	if cfg.EmbeddingsDim, err = intEnv("CAPSA_EMBEDDINGS_DIM", defaultEmbeddingsDim); err != nil {
 		return cfg, err
@@ -203,8 +231,41 @@ func (c *Config) Validate() error {
 	if _, err := c.NewContentBox(); err != nil {
 		return err
 	}
+	// Empty or zero is the default: a Config built by hand needs neither.
+	if c.MaxResultBytes != 0 && c.MaxResultBytes < minMaxResultBytes {
+		return fmt.Errorf("CAPSA_MCP_MAX_RESULT_BYTES must be at least %d, got %d", minMaxResultBytes, c.MaxResultBytes)
+	}
+	if _, err := c.InstructionsText(); err != nil {
+		return err
+	}
+	// A Config built by hand names groups too; nothing means all of them.
+	if _, err := mcp.ParseGroups(strings.Join(c.Tools, ",")); err != nil {
+		return fmt.Errorf("CAPSA_TOOLS: %w", err)
+	}
 	_, err := c.NewReranker()
 	return err
+}
+
+// InstructionsText is the MCP server's instructions: the file named by
+// CAPSA_INSTRUCTIONS_FILE, or "" when none is set (the server then uses its
+// built-in text). An empty file is a mistake, not a way to say nothing: the
+// instructions are how a client learns to pick a tool.
+func (c *Config) InstructionsText() (string, error) {
+	if c.InstructionsFile == "" {
+		return "", nil
+	}
+	raw, err := os.ReadFile(c.InstructionsFile) // #nosec G703 -- the operator's file, read-only
+	if err != nil {
+		return "", fmt.Errorf("CAPSA_INSTRUCTIONS_FILE: %w", err)
+	}
+	text := strings.TrimSpace(string(raw))
+	if text == "" {
+		return "", fmt.Errorf("CAPSA_INSTRUCTIONS_FILE: %s is empty", c.InstructionsFile)
+	}
+	if len(text) > maxInstructionsBytes {
+		return "", fmt.Errorf("CAPSA_INSTRUCTIONS_FILE: %s is %d bytes, at most %d", c.InstructionsFile, len(text), maxInstructionsBytes)
+	}
+	return text, nil
 }
 
 // defaultRerankCandidates is what the benchmark settled on: the reranker

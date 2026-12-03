@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -33,7 +34,7 @@ var settings = []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVE
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE",
 	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
-	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE"}
+	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
 
 // clearEnv unsets every setting (an empty value means "set to empty" for the
 // query instruction, so unset, not blank) and points ENV_FILE at nothing.
@@ -183,6 +184,83 @@ func TestTaskLeaseConfig(t *testing.T) {
 	// A Config built by hand: zero is the default, a negative one is refused.
 	assert.NoError(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}).Validate())
 	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", TaskLease: -time.Second}).Validate(), "greater than 0")
+}
+
+// The MCP settings: the instructions come from a file that must hold
+// something, and the byte budget has a floor — under it no answer's own
+// fields would fit.
+func TestMCPConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.InstructionsFile)
+	assert.Equal(t, mcp.DefaultMaxResultBytes, cfg.MaxResultBytes, "the default")
+	text, err := cfg.InstructionsText()
+	require.NoError(t, err)
+	assert.Empty(t, text, "no file: the server's built-in text")
+
+	file := filepath.Join(t.TempDir(), "instructions.md")
+	require.NoError(t, os.WriteFile(file, []byte("  Search before you guess.\n"), 0o600))
+	t.Setenv("CAPSA_INSTRUCTIONS_FILE", file)
+	t.Setenv("CAPSA_MCP_MAX_RESULT_BYTES", "8192")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, file, cfg.InstructionsFile)
+	assert.Equal(t, 8192, cfg.MaxResultBytes)
+	text, err = cfg.InstructionsText()
+	require.NoError(t, err)
+	assert.Equal(t, "Search before you guess.", text, "trimmed")
+
+	for name, content := range map[string]string{
+		"an empty file":       "",
+		"a file over the cap": strings.Repeat("x", maxInstructionsBytes+1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
+			assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", InstructionsFile: file}).Validate(), "CAPSA_INSTRUCTIONS_FILE:")
+		})
+	}
+	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", InstructionsFile: filepath.Join(t.TempDir(), "none")}).Validate(), "CAPSA_INSTRUCTIONS_FILE:")
+	assert.NoError(t, os.WriteFile(file, []byte("ok"), 0o600))
+
+	// A Config built by hand: zero is the default, a budget under the floor
+	// is refused at load, with a clear message.
+	assert.NoError(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}).Validate())
+	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", MaxResultBytes: 512}).Validate(), "at least 1024")
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_MCP_MAX_RESULT_BYTES": "512"}), "at least 1024")
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_MCP_MAX_RESULT_BYTES": "many"}), "must be an integer")
+}
+
+// The tool groups: every group by default, an allow-list when one is given,
+// memory always among them whatever is asked.
+func TestToolGroupsConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, mcp.AllGroups, cfg.Tools, "the default is every group")
+
+	for name, c := range map[string]struct {
+		env  string
+		want []string
+	}{
+		"one group":  {"memory", []string{"memory"}},
+		"padded":     {" memory , lint ", []string{"lint", "memory"}},
+		"duplicate":  {"lint,lint", []string{"lint", "memory"}},
+		"two groups": {"tasks,skills", []string{"memory", "skills", "tasks"}},
+		"empty":      {",", mcp.AllGroups},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("CAPSA_TOOLS", c.env)
+			cfg, err := LoadConfig("")
+			require.NoError(t, err)
+			assert.Equal(t, c.want, cfg.Tools)
+		})
+	}
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_TOOLS": "memory,notes"}), `unknown tool group "notes"`)
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_TOOLS": "Memory"}), `unknown tool group "Memory"`)
+	// A Config built by hand: nothing is every group, an unknown one is refused.
+	assert.NoError(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}).Validate())
+	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", Tools: []string{"memory", "notes"}}).Validate(), "unknown tool group")
 }
 
 // .env.example is the template a local setup starts from. Every key it lists
