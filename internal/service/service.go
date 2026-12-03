@@ -1,6 +1,7 @@
-// Package service is the memory service's domain logic: OKF bundles in and
-// out, concepts with their chunks and edges, search with its full-text
-// fallback, agent tokens, and the audit trail behind every write.
+// Package service is capsa's domain logic: OKF bundles in and out, concepts
+// with their chunks and edges, tasks with their lease, skills, search with
+// its full-text fallback, agent tokens, and the audit trail behind every
+// write.
 package service
 
 import (
