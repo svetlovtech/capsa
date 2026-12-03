@@ -793,7 +793,7 @@ func TestTaskTools(t *testing.T) {
 	task := claim["task"].(map[string]any)
 	assert.Equal(t, "tasks/write-the-changelog", task["path"])
 	assert.Equal(t, "in_progress", task["status"])
-	assert.Equal(t, "1. List the changes\n", strings.TrimPrefix(task["content"].(string), "---\ntype: Task\ntitle: Write the changelog\nstatus: in_progress\n---\n"),
+	assert.Equal(t, "\n1. List the changes\n", strings.TrimPrefix(task["content"].(string), "---\ntype: Task\ntitle: Write the changelog\nstatus: in_progress\n---\n"),
 		"content is the task's file: the work follows the frontmatter")
 	assert.Equal(t, "writer", task["holder"])
 	assert.Contains(t, task["lease_expires_at"], "T")
@@ -1181,7 +1181,7 @@ func summaries(t *testing.T, rows any) []store.ConceptSummary {
 	raw, err := json.Marshal(rows)
 	require.NoError(t, err)
 	var out []store.ConceptSummary
-	require.NoError(t, json.Unmarshal(raw, &out)) //nolint:musttag // the store's type: its JSON names are the store's to tag
+	require.NoError(t, json.Unmarshal(raw, &out))
 	return out
 }
 
