@@ -21,20 +21,19 @@ import (
 // Changes.
 var changesTool = &gomcp.Tool{
 	Name: "memory_changes",
-	Description: "List what changed since a cursor — concepts put, edited, deprecated, removed; tasks that changed state; skills; imports — oldest first: cursor, time, kind, bundle, path, version. " +
-		"Identifiers only, never content: refetch a path and compare the version with what you cached. Absent since: the newest changes; follow next_cursor while has_more. " +
-		"Does not push. " +
-		"Example: memory_changes({since:\"1724\"})",
+	Description: "List what changed since a cursor — concepts put, edited, deprecated, removed; tasks, skills, imports — oldest first, as identifiers and versions, never content: refetch a path and compare the version. " +
+		"Absent since: the newest changes. Does not push.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(changesSchema),
 }
 
 // Annotations. A host may auto-approve a read; it asks before a write.
-// capsa's world is closed: nothing here talks to the open web.
+// capsa's world is closed: nothing here talks to the open web. The two write
+// hints are meaningful only when readOnlyHint is false (the specification),
+// so the reads carry none: the catalog pays for every byte.
 var (
 	readOnly = gomcp.ToolAnnotations{
-		ReadOnlyHint: true, IdempotentHint: true,
-		DestructiveHint: new(false), OpenWorldHint: new(false),
+		ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false),
 	}
 	// additive is a write that loses nothing: every change is a new version.
 	additive = gomcp.ToolAnnotations{
@@ -53,55 +52,45 @@ var (
 var (
 	searchTool = &gomcp.Tool{
 		Name: "memory_search",
-		Description: "Find concepts by meaning, in any language the embedding model covers: matching chunks with their path — memory_get reads the whole file. " +
-			"Does not search the episode log (memory_remember). low_confidence=true: read the chunks before trusting them. " +
-			"Example: memory_search({query:\"how does an instance register\", bundle:\"ops\"})",
+		Description: "Find concepts by meaning, in any language the embedding model covers; returns matching chunks with their path — memory_get reads the whole file. " +
+			"Does not search the episode log (memory_remember). low_confidence=true: read the chunks before trusting them.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(searchSchema),
 	}
 	getTool = &gomcp.Tool{
-		Name: "memory_get",
-		Description: "Read one concept: its file (frontmatter and body), status, trust tier, version and linked concepts. Does not search. " +
-			"Over the byte budget, content is trimmed: call again with offset=next_offset. " +
-			"Example: memory_get({bundle:\"ops\", path:\"hosts/contabo-main\"})",
+		Name:        "memory_get",
+		Description: "Read one concept: its file, status, trust tier, version and linked concepts. Over the byte budget, content is trimmed — call again with offset=next_offset.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(getSchema),
 	}
 	listTool = &gomcp.Tool{
-		Name: "memory_list",
-		Description: "List a bundle's concepts under a path prefix: path, type, title, description, status, version. Deprecated only with include_deprecated; tasks have task_list. " +
-			"Follow next_cursor. " +
-			"Example: memory_list({bundle:\"ops\", prefix:\"services/\"})",
+		Name:        "memory_list",
+		Description: "List a bundle's concepts under a path prefix: path, type, title, status, version. Deprecated only with include_deprecated; tasks have task_list. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(listSchema),
 	}
 	rememberTool = &gomcp.Tool{
-		Name: "memory_remember",
-		Description: "Append a raw note to the bundle's episode log: a session event, what was tried, a preference. Append-only, and memory_search does not search it — " +
-			"knowledge to find later goes through memory_put. " +
-			"Example: memory_remember({bundle:\"ops\", text:\"deploy to canary failed; rolled back\"})",
+		Name:        "memory_remember",
+		Description: "Append a raw note to the bundle's episode log — a session event, a preference. Append-only, and memory_search does not search it: knowledge to find later goes through memory_put.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(rememberSchema),
 	}
 	putTool = &gomcp.Tool{
 		Name: "memory_put",
 		Description: "Store a concept as an OKF file: YAML frontmatter with at least a type, then markdown. A new path creates it, changed content is a new version. " +
-			"The tool for knowledge that must be found later. Does not edit one section (memory_edit) or append to the episode log (memory_remember); a type: Skill needs the skills scope. " +
-			"Example: memory_put({bundle:\"ops\", path:\"howto/deploy\", content:\"---\\ntype: How-to\\n---\\n…\"})",
+			"For knowledge that must be found later; does not edit one section (memory_edit). A type: Skill needs the skills scope.",
 		Annotations: &versionedAdditive,
 		InputSchema: json.RawMessage(putSchema),
 	}
 	deprecateTool = &gomcp.Tool{
-		Name: "memory_deprecate",
-		Description: "Retire a concept: status deprecated, with superseded_by when a replacement exists. Nothing is deleted; it leaves search results. " +
-			"Example: memory_deprecate({bundle:\"ops\", path:\"hosts/old\", superseded_by:\"hosts/new\"})",
+		Name:        "memory_deprecate",
+		Description: "Retire a concept: status deprecated, with superseded_by when a replacement exists. Nothing is deleted; it leaves search results.",
 		Annotations: &destructive,
 		InputSchema: json.RawMessage(deprecateSchema),
 	}
 	whoamiTool = &gomcp.Tool{
-		Name: "memory_whoami",
-		Description: "Show this token: name, scopes, the bundles it may touch, the server's version and catalog_hash. Reads no concept. " +
-			"Example: memory_whoami({})",
+		Name:        "memory_whoami",
+		Description: "Show this token: name, scopes, the bundles it may touch, the server's version and catalog_hash. Reads no concept.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(whoamiSchema),
 	}
@@ -110,8 +99,7 @@ var (
 	editTool = &gomcp.Tool{
 		Name: "memory_edit",
 		Description: "Replace or append one section of a concept's body — the text under the heading section — as a new version; the frontmatter and other sections stay. " +
-			"expected_version, when given, must be the current version or nothing changes. Does not write the frontmatter: memory_put for that. " +
-			"Example: memory_edit({bundle:\"ops\", path:\"runbooks/restore\", section:\"Rollback\", content:\"…\", expected_version:3})",
+			"expected_version, when given, must be the current version or nothing changes; memory_put for the frontmatter.",
 		Annotations: &versionedAdditive,
 		InputSchema: json.RawMessage(editSchema),
 	}
@@ -149,10 +137,27 @@ type getInput struct {
 	Limit  int    `json:"limit"`
 }
 
-// conceptOutput is a concept as the service returns it, with the content
-// window the byte budget may have cut.
+// conceptOutput is a concept as the service returns it — its fields, named
+// as the contract names them — with the content window of the byte budget.
+// The fields are declared here rather than embedded from the service's view
+// because the neighbours are a view of this package: the store's type carries
+// database tags only, and placed as it is into an answer it serialized with
+// Go field names (Path, Kind, Out) — a byte-level contract bug.
 type conceptOutput struct {
-	service.ConceptView
+	Bundle       string         `json:"bundle"`
+	Path         string         `json:"path"`
+	Type         string         `json:"type"`
+	Title        string         `json:"title"`
+	Description  string         `json:"description"`
+	Tags         []string       `json:"tags,omitempty"`
+	Status       string         `json:"status"`
+	TrustTier    string         `json:"trust_tier"`
+	Stale        bool           `json:"stale"`
+	StaleAfter   *time.Time     `json:"stale_after,omitempty"`
+	SupersededBy string         `json:"superseded_by,omitempty"`
+	Version      int            `json:"version"`
+	Content      string         `json:"content"`
+	Neighbors    []neighborView `json:"neighbors,omitempty"`
 	// Truncated says the content continues after this window, or that the
 	// linked concepts were cut (neighbors_total says how many there are).
 	Truncated bool `json:"truncated"`
@@ -163,6 +168,28 @@ type conceptOutput struct {
 	ContentBytes int `json:"content_bytes,omitempty"`
 	// NeighborsTotal is how many concepts are linked, when the list was cut.
 	NeighborsTotal int `json:"neighbors_total,omitempty"`
+}
+
+// neighborView is a concept one link away: its path, the link's kind, and
+// whether the link leaves this concept (out true) or enters it.
+type neighborView struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+	Out  bool   `json:"out"`
+}
+
+// viewOf is the concept as an answer carries it, content included.
+func viewOf(v *service.ConceptView) conceptOutput {
+	neighbors := make([]neighborView, 0, len(v.Neighbors))
+	for _, n := range v.Neighbors {
+		neighbors = append(neighbors, neighborView{Path: n.Path, Kind: n.Kind, Out: n.Out})
+	}
+	if v.Neighbors == nil {
+		neighbors = nil
+	}
+	return conceptOutput{Bundle: v.Bundle, Path: v.Path, Type: v.Type, Title: v.Title, Description: v.Description, Tags: v.Tags,
+		Status: v.Status, TrustTier: v.TrustTier, Stale: v.Stale, StaleAfter: v.StaleAfter, SupersededBy: v.SupersededBy,
+		Version: v.Version, Content: v.Content, Neighbors: neighbors}
 }
 
 type listInput struct {
@@ -356,19 +383,20 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 // the byte budget, and — when even an empty window leaves the answer too
 // large — fewer neighbours.
 func (s *Server) concept(v *service.ConceptView, offset, limit int) conceptOutput {
-	out := conceptOutput{ConceptView: *v}
 	// The overhead is the answer with no content and the widest window
 	// fields: the budget leaves the window what is left.
-	probe := conceptOutput{ConceptView: *v, Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31}
+	probe := viewOf(v)
+	probe.Truncated, probe.NextOffset, probe.ContentBytes = true, 1<<30, 1<<31
 	probe.Content = ""
 	w := s.cut(v.Content, offset, limit, s.opts.MaxResultBytes-jsonBytes(probe))
+	out := viewOf(v)
 	out.Content, out.Truncated = w.part, w.more
 	if w.more {
 		out.NextOffset, out.ContentBytes = w.next, w.size
 	}
 	if !s.fits(&out) && len(out.Neighbors) > 0 {
 		out.NeighborsTotal = len(out.Neighbors)
-		out.Neighbors = fitRows(s, out.Neighbors, func(rows []store.Neighbor) any {
+		out.Neighbors = fitRows(s, out.Neighbors, func(rows []neighborView) any {
 			c := out
 			c.Neighbors = rows
 			return &c

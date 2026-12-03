@@ -257,11 +257,16 @@ func TestToolsListPerScope(t *testing.T) {
 			for _, tool := range env.Result.Tools {
 				names = append(names, tool.Name)
 				assert.Equal(t, "object", tool.OutputSchema["type"], "%s carries an output schema", tool.Name)
-				assert.Equal(t, false, tool.OutputSchema["additionalProperties"], "%s's output schema is closed", tool.Name)
+				// The derived schema without its validation-only keys: a
+				// reader needs the properties and their types, nothing else.
+				assert.NotContains(t, tool.OutputSchema, "additionalProperties", "%s's output schema carries no validation-only key", tool.Name)
+				assert.NotContains(t, tool.OutputSchema, "required", tool.Name)
 				assert.Equal(t, false, tool.Annotations["openWorldHint"], "%s is closed-world", tool.Name)
+				if readTools[tool.Name] {
+					assert.NotContains(t, tool.Annotations, "destructiveHint", "%s is a read: the write hints are not meaningful and not sent", tool.Name)
+				}
 				assert.Equal(t, false, tool.InputSchema["additionalProperties"], "%s refuses unknown arguments", tool.Name)
-				assert.Contains(t, tool.Description, "Example:", "%s carries an example call", tool.Name)
-				assert.Less(t, len(strings.Fields(tool.Description)), 125, "%s's description is short", tool.Name)
+				assert.Less(t, len(strings.Fields(tool.Description)), 51, "%s's description is within 50 words", tool.Name)
 				assert.Equal(t, readTools[tool.Name], tool.Annotations["readOnlyHint"] == true, "%s: readOnlyHint on every read tool and only those", tool.Name)
 				if !readTools[tool.Name] {
 					assert.Contains(t, tool.Annotations, "destructiveHint", "%s says whether it is destructive", tool.Name)
@@ -512,6 +517,43 @@ func mustNames(t *testing.T, e *endpoint) []string {
 		names = append(names, tool.Name)
 	}
 	return names
+}
+
+// A neighbour is named as the contract names it — path, kind, out — in the
+// answer and in the output schema. The store's own type carries database
+// tags only, and an answer built from it as it was serialized with Go field
+// names.
+func TestNeighborsAreSnakeCase(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	f.put(t, "ops", "hosts/a", "---\ntype: Host\ntitle: A\n---\n# A\n\nSee [B](/hosts/b.md) for the registry.\n")
+	f.put(t, "ops", "hosts/b", "---\ntype: Host\ntitle: B\n---\n# B\n\nThe registry.\n")
+	for path, out := range map[string]bool{"hosts/a": true, "hosts/b": false} {
+		get := e.must("memory_get", `{"bundle":"ops","path":"`+path+`"}`)
+		neighbors := get["neighbors"].([]any)
+		require.Len(t, neighbors, 1, path)
+		other := "hosts/b"
+		if path == other {
+			other = "hosts/a"
+		}
+		assert.Equal(t, map[string]any{"path": other, "kind": "link", "out": out}, neighbors[0], "out: the link leaves %s", path)
+		for _, key := range []string{"Path", "Kind", "Out"} {
+			assert.NotContains(t, neighbors[0], key)
+		}
+	}
+	// The output schema says the same.
+	_, env := e.rpc("tools/list", "")
+	for _, tool := range env.Result.Tools {
+		if tool.Name != "memory_get" {
+			continue
+		}
+		items := tool.OutputSchema["properties"].(map[string]any)["neighbors"].(map[string]any)["items"].(map[string]any)
+		assert.Equal(t, map[string]any{"path": map[string]any{"type": "string"}, "kind": map[string]any{"type": "string"}, "out": map[string]any{"type": "boolean"}},
+			items["properties"])
+	}
+	// A concept with no links carries no neighbours at all.
+	f.put(t, "ops", "hosts/alone", "---\ntype: Host\ntitle: Alone\n---\n# Alone\n")
+	assert.NotContains(t, e.must("memory_get", `{"bundle":"ops","path":"hosts/alone"}`), "neighbors")
 }
 
 func TestInputValidation(t *testing.T) {
