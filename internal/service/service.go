@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -657,76 +658,78 @@ func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, 
 // setFrontmatterKeys returns the content with the top-level frontmatter keys
 // set, rewriting only the lines that change so a diff stays small (§4:
 // a producer should not re-serialize what it did not change). An empty value
-// removes the key.
+// removes the key. Everything else — the delimiters, the body, the line
+// endings, a byte order mark — stays byte for byte.
 func setFrontmatterKeys(content string, kv map[string]string) (string, error) {
-	text := strings.TrimPrefix(content, "\ufeff")
-	if !strings.HasPrefix(text, "---\n") {
-		return "", ErrInvalidConcept
-	}
-	rest := text[len("---\n"):]
-	end, bodyAt := closingLine(rest)
-	if end < 0 {
-		return "", ErrInvalidConcept
-	}
-	fm := strings.Split(strings.TrimSuffix(rest[:end], "\n"), "\n")
-	body := rest[bodyAt:]
-	// Edit existing top-level lines in place; collect the new keys.
-	var missing []string
-	for key, val := range kv {
-		found := false
-		for i, line := range fm {
-			if strings.HasPrefix(line, key+":") {
+	return editFrontmatter(content, func(lines []string, nl string) []string {
+		// Edit existing top-level lines in place, in a fixed order; collect
+		// the new keys. A removed line becomes removed and is dropped below.
+		const removed = "\x00"
+		var missing []string
+		for _, key := range slices.Sorted(maps.Keys(kv)) {
+			val, found := kv[key], false
+			for i, line := range lines {
+				if !strings.HasPrefix(line, key+":") {
+					continue
+				}
 				found = true
 				if val == "" {
-					fm[i] = "\x00"
+					lines[i] = removed
 				} else {
-					fm[i] = key + ": " + val
+					lines[i] = key + ": " + val + lineBreak(line)
 				}
 			}
+			if !found && val != "" {
+				missing = append(missing, key+": "+val)
+			}
 		}
-		if !found && val != "" {
-			missing = append(missing, key+": "+val)
+		out := make([]string, 0, len(lines)+len(missing))
+		for _, line := range lines {
+			if line != removed {
+				out = append(out, line)
+			}
 		}
-	}
-	out := make([]string, 0, len(fm)+len(missing))
-	for _, line := range fm {
-		if line != "\x00" {
-			out = append(out, line)
+		// New keys go right after `type:`, else at the end of the block, with
+		// the line break of the line they follow.
+		at, br := len(out), nl
+		for i, line := range out {
+			if strings.HasPrefix(line, "type:") {
+				at, br = i+1, lineBreak(line)
+				break
+			}
 		}
-	}
-	// New keys go right after `type:`, else at the end of the block.
-	at := len(out)
-	for i, line := range out {
-		if strings.HasPrefix(line, "type:") {
-			at = i + 1
-			break
+		if at == len(out) && len(out) > 0 {
+			br = lineBreak(out[len(out)-1])
 		}
-	}
-	out = slices.Insert(out, at, missing...)
-	return "---\n" + strings.Join(out, "\n") + "\n---\n" + strings.TrimPrefix(body, "\n"), nil
+		for i, l := range missing {
+			out = slices.Insert(out, at+i, l+br)
+		}
+		return out
+	})
 }
 
-// closingLine finds the `---` line that closes the frontmatter: the byte
-// offset of the line and of what follows it.
-func closingLine(s string) (lineAt, bodyAt int) {
-	off := 0
-	for {
-		nl := strings.IndexByte(s[off:], '\n')
-		line := s[off:]
-		if nl >= 0 {
-			line = s[off : off+nl]
-		}
-		if strings.TrimSuffix(line, "\r") == "---" {
-			if nl < 0 {
-				return off, len(s)
-			}
-			return off, off + nl + 1
-		}
-		if nl < 0 {
-			return -1, -1
-		}
-		off += nl + 1
+// editFrontmatter returns the content with the lines of its frontmatter
+// rewritten by fn. The delimiters, a byte order mark, the body and every
+// line fn leaves alone stay byte for byte, so a CRLF file stays CRLF. fn
+// receives the lines between the delimiters, each with its own line break,
+// and nl, the file's line break; it returns the lines to store in their
+// place. A file that is not a concept is ErrInvalidConcept.
+func editFrontmatter(content string, fn func(lines []string, nl string) []string) (string, error) {
+	front, body, ok := okf.SplitFrontmatter(content)
+	if !ok {
+		return "", ErrInvalidConcept
 	}
+	front.Lines = fn(front.Lines, lineBreak(front.Open))
+	return front.String() + body, nil
+}
+
+// lineBreak is how a line ends: "\r\n" or "\n". A line without either (the
+// last line of a file) is taken to end like the others, with "\n".
+func lineBreak(line string) string {
+	if strings.HasSuffix(line, "\r\n") {
+		return "\r\n"
+	}
+	return "\n"
 }
 
 // indexConcept embeds the pending chunks of one concept.

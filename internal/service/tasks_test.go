@@ -793,28 +793,33 @@ func TestSetOutcome(t *testing.T) {
 
 // The claim is two steps. When the status write fails after the lease is
 // taken, the lease is given back: a claim that did not complete leaves
-// nothing behind. The failure here is deterministic: a file with CRLF line
-// endings parses, but the frontmatter rewrite refuses it (setFrontmatterKeys
-// reads "---\n", a limitation that predates tasks and that DeprecateConcept
-// shares).
+// nothing behind. The failure here is deterministic: a row whose file lost
+// its `type` (written around the service) reads back as a task — the column
+// says Task — and is refused by the writer, which reads the file again.
 func TestTaskClaimIsUndoneWhenTheWriteFails(t *testing.T) {
 	f := newServiceFixture(t)
 	svc, repo := f.svc, f.repo
 	writer := token(t, svc, store.ScopeWrite)
-	root := writeFiles(t, map[string]string{
-		"tasks/crlf.md": "---\r\ntype: Task\r\ntitle: crlf\r\nstatus: open\r\n---\r\nwork\r\n",
-	})
-	_, err := svc.ImportBundle(t.Context(), "import", root, f.slug, false, false)
-	require.NoError(t, err, "a CRLF file is a concept")
-	before := f.get(t, "tasks/crlf")
+	v, err := svc.TaskCreate(t.Context(), writer, f.slug, TaskInput{Title: "broken"})
+	require.NoError(t, err)
+	b, err := svc.bundle(t.Context(), f.slug)
+	require.NoError(t, err)
+	row := &store.Concept{BundleID: b.ID, Path: v.Path, Type: okf.TaskType, Title: "broken", Status: okf.TaskOpen,
+		Frontmatter: []byte(`{"title": "broken", "status": "open"}`), Body: "work\n",
+		Content: "---\ntitle: broken\nstatus: open\n---\nwork\n"}
+	row.ContentHash = hash(row.Content)
+	_, err = repo.UpsertConcept(t.Context(), row, "test")
+	require.NoError(t, err)
+	before := f.get(t, v.Path)
 	assert.Equal(t, okf.TaskOpen, before.Status)
+	assert.Equal(t, okf.TaskType, before.Type, "the column still says Task")
 
-	_, err = svc.ClaimTask(t.Context(), writer, f.slug, "tasks/crlf", "")
-	require.Error(t, err, "the status write refuses the file")
-	assert.Contains(t, err.Error(), "rewrite tasks/crlf")
-	_, has := f.lease(t, "tasks/crlf")
+	_, err = svc.ClaimTask(t.Context(), writer, f.slug, v.Path, "")
+	require.Error(t, err, "the status write refuses the file: its type is gone")
+	assert.ErrorIs(t, err, ErrInvalidConcept)
+	_, has := f.lease(t, v.Path)
 	assert.False(t, has, "the lease taken before the write is given back")
-	after := f.get(t, "tasks/crlf")
+	after := f.get(t, v.Path)
 	assert.Equal(t, before.Version, after.Version, "nothing was written")
 	assert.Equal(t, okf.TaskOpen, after.Status)
 
@@ -822,21 +827,21 @@ func TestTaskClaimIsUndoneWhenTheWriteFails(t *testing.T) {
 	next, err := svc.ClaimNextTask(t.Context(), writer, f.slug, "", "")
 	require.Error(t, err)
 	assert.Nil(t, next)
-	_, has = f.lease(t, "tasks/crlf")
+	_, has = f.lease(t, v.Path)
 	assert.False(t, has)
 	// No transition was recorded as claimed.
-	assert.Nil(t, auditOf(auditEntries(t, repo), "task.claim", "tasks/crlf"))
+	assert.Nil(t, auditOf(auditEntries(t, repo), "task.claim", v.Path))
 
 	// When even the release fails, it is said, and the janitor sweeps the
 	// lease once it expires.
-	v, err := svc.TaskCreate(t.Context(), writer, f.slug, TaskInput{Title: "plain"})
+	plain, err := svc.TaskCreate(t.Context(), writer, f.slug, TaskInput{Title: "plain"})
 	require.NoError(t, err)
-	_, err = svc.ClaimTask(t.Context(), writer, f.slug, v.Path, "")
+	_, err = svc.ClaimTask(t.Context(), writer, f.slug, plain.Path, "")
 	require.NoError(t, err)
-	svc.undoClaim(t.Context(), f.id(t, v.Path), v.Path, &store.Token{ID: "not-a-uuid"})
-	_, has = f.lease(t, v.Path)
+	svc.undoClaim(t.Context(), f.id(t, plain.Path), plain.Path, &store.Token{ID: "not-a-uuid"})
+	_, has = f.lease(t, plain.Path)
 	assert.True(t, has, "the lease is still there")
-	svc.undoClaim(t.Context(), f.id(t, v.Path), v.Path, writer)
-	_, has = f.lease(t, v.Path)
+	svc.undoClaim(t.Context(), f.id(t, plain.Path), plain.Path, writer)
+	_, has = f.lease(t, plain.Path)
 	assert.False(t, has, "released by the token that holds it")
 }
