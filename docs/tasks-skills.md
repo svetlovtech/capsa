@@ -8,12 +8,10 @@ versioned, sealed like everything else — so a bundle that holds them still
 exports 1:1 and reads the same in any other OKF consumer.
 
 This document is the model, the scopes rule, the service API on `main`
-(`internal/service/tasks.go`, `skills.go`) and the tools as their contract
-fixes them (§4). The state on 2026-12-03: the domain layer, migration
-`000003` and the lease janitor are on `main`; the MCP tools are in flight
-with the branch that moves the server to the official SDK; the admin routes
-of §5 are not wired. The README's "MCP tools" table is the user-facing
-version of §4, one tool per line.
+(`internal/service/tasks.go`, `skills.go`), the MCP tools and the admin
+routes as they are registered and wired (2026-12-03). The README's "MCP
+tools" table is the user-facing version of §4, one tool per line;
+[mcp.md](mcp.md) is the contract.
 
 A skill is a folder: in flight on `feat/skill-folders`, a skill is
 `<name>/SKILL.md` and the files it needs (UTF-8 text, at most 64 KiB a file
@@ -202,89 +200,67 @@ reason or a body.
 
 ## 4. The MCP tools
 
-The contract of 2026-12-03 — eighteen tools over Streamable HTTP at `/mcp`
-and over stdio, revision 2026-07-28. Eight of them are the task and skill
-tools below; every answer is one JSON object; the scope is what the token
-carries, intersected with the groups `CAPSA_TOOLS` enables. In flight with
-the branch that moves the server to the official SDK; the names may still
-move with a reason, and the merge reconciles them.
+Registered on `main` since 2026-12-03 (`internal/mcp/tasks.go`, `skills.go`), over the server described in [mcp.md](mcp.md) — the contract, and the table that wins if the two ever differ. Every answer is one JSON object in `structuredContent` and as the text; a page or a view that outgrows the byte budget is cut and says so.
 
 | tool | scope | parameters | output |
 |---|---|---|---|
-| `task_create` | `write` | `bundle`, `title`, `description?`, `path?`, `depends_on?: string[]`, `body?` | `{bundle, path, title, status, version}` |
-| `task_list` | `read` | `bundle`, `status?`, `prefix?`, `limit?`, `cursor?` | `{tasks: TaskView[], next_cursor}` |
-| `task_claim` | `write` | `bundle`, and either `path` (that task) or `next: true` with `prefix?` (the first ready task under it); `holder?` | the claimed task — `ClaimedTask`, content included — or no task and no error when nothing is ready |
-| `task_update` | `write` | `bundle`, `path`, `action: complete \| fail \| release`, `reason?` | `{bundle, path, status, version}` |
-| `skill_list` | `read` | `bundle` | `{skills: SkillSummary[]}` |
-| `skill_get` | `read` | `bundle`, `name`, `file?` | the skill — `content` is the instruction text of its `SKILL.md`; with `file`, that file's text |
-| `skill_put` | `skills` | `bundle`, `name`, `description`, `body`, `files?`, `expected_version?` | `{bundle, path, name, version, created}` |
-| `skill_deprecate` | `skills` | `bundle`, `name`, `superseded_by?` | `{bundle, path, status, superseded_by, version}` |
+| `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]`, `body?` | `{bundle, path, title, status, version}` |
+| `task_list` | `read` | `bundle` (required), `status?` (`open`, `in_progress`, `done`, `failed`, `cancelled`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` |
+| `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters) | `{task: {…the concept, `holder`, `lease_expires_at`} \| null, renewed?}` — `task: null` when nothing is ready, which is not an error |
+| `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason?` (with `fail`: stored under `## Outcome`) | `{bundle, path, status, version}` |
+| `skill_list` | `read` | `bundle` (required) | `{skills: SkillSummary[], truncated?, skills_total?}`, in name order; a deprecated skill is left out |
+| `skill_get` | `read` | `bundle`, `name` (required; a concept id works for a skill stored under another path), `offset`, `limit` | the skill as a concept (the shape of `memory_get`): `content` is its file |
+| `skill_put` | `skills` | `bundle`, `name` (`^[a-z0-9-]{1,64}$`), `description`, `body` (required), `expected_version?` (0: no check) | `{bundle, path, name, version, created}` |
+| `skill_deprecate` | `skills` | `bundle`, `name` (required), `superseded_by?` | `{bundle, path, status, superseded_by, version}` |
 
-What the service has and the contract leaves out: **renewal**. `RenewTask`
-is a service method (§3) and no tool calls it. So a task must be finished
-within `CAPSA_TASK_LEASE_SECONDS` (900 s by default); one that outlives its
-lease goes back to `open` through the janitor while its holder may still be
-working, a second agent may claim it, and the first holder's `task_update`
-then answers `ErrTaskNotClaimed` — unless nobody has taken the task and the
-janitor has not run yet, in which case the lease still names the holder and
-the work can be recorded (§1, "Who may"). An agent that works long should
-raise `CAPSA_TASK_LEASE_SECONDS` or finish in steps, each its own task.
+**Renewal is a second `task_claim`.** `task_claim` with `path` on a task the token already holds calls `RenewTask`: the lease is extended, `renewed: true` is answered and no version is written — which is what keeps a renewal from racing a fresh claim (§1). So a task that outlives `CAPSA_TASK_LEASE_SECONDS` is kept by calling `task_claim` again before `lease_expires_at`; the tool's description tells the model so. One limit stays: a task that is claimed through the admin route (`POST …/tasks/claim`) is renewed through the admin route too, since the lease names the token that took it.
 
 A description says what a tool does *not* do (AGENTS.md §4). For these:
 `task_create` does not claim the task; `task_claim` with `next` returns no
 error when nothing is ready; `memory_put` of a Skill needs the `skills` scope
 and is refused with `write` alone; `skill_put` is refused when
 `expected_version` is not the stored version. `task_claim` tells the agent
-the lease length and that it must finish before `lease_expires_at`.
+the lease length and that it must renew or finish before `lease_expires_at`.
 
 `memory_put` stays behind `write`; the service refuses a Skill from a token
-without `skills`. The wiring needs nothing there but the error text.
+without `skills`. The error text is the whole of that wiring.
 
-## 5. The admin routes, not wired
+## 5. The admin routes
 
-Not wired. Behind the admin scope, with the admin token's bundle restriction
-as for concepts (`h.allowed` for a read, `h.existingBundle` for a write).
-`respond` maps the errors as in §3; the task and skill errors must be added
-to its switch (`ErrVersionConflict`, `ErrTaskClaimed`,
-`ErrTaskNotClaimed`, `ErrLeaseExpired`, `ErrExists` to 409; the invalid ones
-and `ErrNotATask`, `ErrNotASkill`, `ErrTaskNotReady` to 400), or they answer
-500. The shape they would take:
+Wired on `main` (`internal/api/admin.go`), behind the admin scope, with the
+admin token's bundle restriction as for concepts: a read goes through the
+service (a foreign bundle answers 404 like an unknown one), a write starts
+with `existingBundle` (404 for an unknown bundle — the admin API never
+creates one — 403 for one outside a restricted token's list) and is audited
+as `admin:<token name>`. The routes answer the shapes the tools answer.
 
 ```
-GET  /api/admin/bundles/{slug}/tasks?status=&prefix=&limit=&cursor=   → {tasks, next_cursor}
-POST /api/admin/bundles/{slug}/tasks                                  → TaskCreate body
-POST /api/admin/bundles/{slug}/tasks/claim-next                       → {prefix?, holder?}
-POST /api/admin/bundles/{slug}/tasks/{path...}/claim                  → {holder?}
-POST /api/admin/bundles/{slug}/tasks/{path...}/renew
-POST /api/admin/bundles/{slug}/tasks/{path...}/complete
-POST /api/admin/bundles/{slug}/tasks/{path...}/fail                   → {reason?}
-POST /api/admin/bundles/{slug}/tasks/{path...}/release
-GET  /api/admin/bundles/{slug}/skills                                 → {skills}
-GET  /api/admin/bundles/{slug}/skills/{name...}
-PUT  /api/admin/bundles/{slug}/skills/{name...}                       → {description, body, expected_version?}
-POST /api/admin/bundles/{slug}/skills/{name...}/deprecate             → {superseded_by?}
+GET  /api/admin/bundles/{slug}/lint                          → LintReport
+POST /api/admin/bundles/{slug}/lint/fix    {"apply": false} → {LintReport, fixes[]}; apply stores the fixes
+GET  /api/admin/bundles/{slug}/tasks?status=&prefix=&limit=&cursor= → {tasks, next_cursor}
+POST /api/admin/bundles/{slug}/tasks       {title, description?, path?, depends_on?[], body?} → the task
+POST /api/admin/bundles/{slug}/tasks/claim         {"path"}                  → the claimed task, with its lease
+POST /api/admin/bundles/{slug}/tasks/claim-next     {"prefix?", "holder?"}   → {task: … | null}
+POST /api/admin/bundles/{slug}/tasks/renew          {"path"}                  → the task with the extended lease
+POST /api/admin/bundles/{slug}/tasks/complete       {"path"}                  → the task
+POST /api/admin/bundles/{slug}/tasks/fail           {"path", "reason?"}      → the task
+POST /api/admin/bundles/{slug}/tasks/release        {"path"}                  → the task
+GET  /api/admin/bundles/{slug}/skills                          → {skills}
+GET  /api/admin/bundles/{slug}/skills/{name...}                → the skill
+PUT  /api/admin/bundles/{slug}/skills/{name...}     {"description", "body", "expected_version?"} → the skill
+POST /api/admin/bundles/{slug}/skills/deprecate     {"name", "superseded_by?"} → the skill
 ```
 
-`skill_put` through the admin API needs an admin token that also carries
-`skills`: `admin` does not imply it.
+A transition names its action in the path and the task in the body: Go's
+`ServeMux` cannot follow a `{...}` wildcard with a literal, so a task's path
+cannot be followed by `/claim`. `respond` maps the service's errors: the
+invalid ones and `ErrNotATask`, `ErrNotASkill`, `ErrTaskNotReady` to 400;
+`ErrExists`, `ErrTaskClaimed`, `ErrTaskNotClaimed`, `ErrLeaseExpired` and
+`ErrVersionConflict` to 409. `skill_put` through the admin API needs an
+admin token that also carries `skills`: `admin` does not imply it.
 
 ## 6. The CLI
 
-- On `main`: `capsa token create --scopes read,write,skills` — the `skills`
-  scope is accepted and named in the help; `CAPSA_TASK_LEASE_SECONDS` in
-  `.env.example`, the README and the setup skill; `capsa lint` checks a Task's
-  status and dependencies and a Skill's name and description (`CAPSA-E001`,
-  `CAPSA-W001`…`CAPSA-W003` of [lint.md](lint.md)).
-- In flight on `feat/skill-folders`: `capsa import --dir <skills-root> --slug
-  SLUG --skills` wraps a directory of Agent Skills (`<name>/SKILL.md` and its
-  files) into Skill concepts under `skills/<name>`, the files sealed; `capsa
-  export --slug SLUG --dir DIR --skills` writes the folders back
-  ([skills.md](skills.md)). Until it lands, such a directory imported as a
-  plain bundle already lists and reads correctly (`skill_list` shows
-  `legacy/SKILL` as the name `legacy`).
-- One trap of the CLI's fixer, found on 2026-12-03 and not fixed:
-  `capsa lint --slug SLUG --fix --yes` writes through `PutConcept` as a token
-  with no scopes, so a Skill that needs a fix is refused ("writing a Skill
-  needs the \"skills\" scope") and the concepts before it are already
-  written when the command exits 1 (`internal/service/lint.go`,
-  `fixBundleWith`).
+- On `main`: `capsa token create --scopes read,write,skills` — the `skills` scope is accepted and named in the help; `CAPSA_TASK_LEASE_SECONDS` in `.env.example`, the README and the setup skill; `capsa lint` checks a Task's status and dependencies and a Skill's name and description (`CAPSA-E001`, `CAPSA-W001`…`CAPSA-W003` of [lint.md](lint.md)).
+- In flight on `feat/skill-folders`: `capsa import --dir <skills-root> --slug SLUG --skills` wraps a directory of Agent Skills (`<name>/SKILL.md` and its files) into Skill concepts under `skills/<name>`, the files sealed; `capsa export --slug SLUG --dir DIR --skills` writes the folders back ([skills.md](skills.md)). Until it lands, such a directory imported as a plain bundle already lists and reads correctly (`skill_list` shows `legacy/SKILL` as the name `legacy`).
+- One trap of the CLI's fixer, found on 2026-12-03 and not fixed: `capsa lint --slug SLUG --fix --yes` writes through `PutConcept` as a token with no scopes, so a Skill that needs a fix is refused ("writing a Skill needs the \"skills\" scope") and the concepts before it are already written when the command exits 1 (`internal/service/lint.go`, `fixBundleWith`). The MCP tool and the admin route are not touched: they write as the calling token.
