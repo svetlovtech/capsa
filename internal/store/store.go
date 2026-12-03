@@ -103,13 +103,26 @@ func (r *Repo) InTx(ctx context.Context, fn func(tx *Repo) error) error {
 }
 
 // withTx is the transaction of a write: the one the repository is in, or a
-// new one for this write.
+// new one for this write. The closure's own errors pass as they are — a
+// conflict, a lease, a missing row is worded already — and only a failure
+// to begin or to commit is prefixed here (pgx.BeginFunc could not tell the
+// three apart, and a typed answer came out as "begin: …").
 func (r *Repo) withTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	if r.tx != nil {
 		return fn(r.tx)
 	}
-	if err := pgx.BeginFunc(ctx, r.db, fn); err != nil {
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
 		return fmt.Errorf("begin: %w", err)
+	}
+	// A committed transaction's rollback is a no-op: this only undoes an
+	// abandoned one.
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
 }
