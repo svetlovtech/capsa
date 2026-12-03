@@ -257,11 +257,16 @@ func TestToolsListPerScope(t *testing.T) {
 			for _, tool := range env.Result.Tools {
 				names = append(names, tool.Name)
 				assert.Equal(t, "object", tool.OutputSchema["type"], "%s carries an output schema", tool.Name)
-				assert.Equal(t, false, tool.OutputSchema["additionalProperties"], "%s's output schema is closed", tool.Name)
+				// The derived schema without its validation-only keys: a
+				// reader needs the properties and their types, nothing else.
+				assert.NotContains(t, tool.OutputSchema, "additionalProperties", "%s's output schema carries no validation-only key", tool.Name)
+				assert.NotContains(t, tool.OutputSchema, "required", tool.Name)
 				assert.Equal(t, false, tool.Annotations["openWorldHint"], "%s is closed-world", tool.Name)
+				if readTools[tool.Name] {
+					assert.NotContains(t, tool.Annotations, "destructiveHint", "%s is a read: the write hints are not meaningful and not sent", tool.Name)
+				}
 				assert.Equal(t, false, tool.InputSchema["additionalProperties"], "%s refuses unknown arguments", tool.Name)
-				assert.Contains(t, tool.Description, "Example:", "%s carries an example call", tool.Name)
-				assert.Less(t, len(strings.Fields(tool.Description)), 125, "%s's description is short", tool.Name)
+				assert.Less(t, len(strings.Fields(tool.Description)), 51, "%s's description is within 50 words", tool.Name)
 				assert.Equal(t, readTools[tool.Name], tool.Annotations["readOnlyHint"] == true, "%s: readOnlyHint on every read tool and only those", tool.Name)
 				if !readTools[tool.Name] {
 					assert.Contains(t, tool.Annotations, "destructiveHint", "%s says whether it is destructive", tool.Name)
