@@ -74,7 +74,7 @@ reads the same data from the structured field. Never two shapes.
 - Lists are arrays, never `null`: `hits`, `concepts`, `tasks`, `skills`,
   `findings`, `depends_on`.
 - An error is `isError: true` with a text that names the tool and the cause:
-  `Error: get: get concept: capsa: not found`. Never a transport failure, never
+  `Error: memory_get: get concept: capsa: not found`. Never a transport failure, never
   a partial result. The two protocol errors are the SDK's own: a tool that
   does not exist on the server (-32602, "unknown tool") and a version the
   server does not speak (-32022).
@@ -102,8 +102,8 @@ claim, create, update), skills (list, get, put, deprecate), and
   from both transports, and a call to it is answered as the revision answers
   an unknown tool (-32602).
 - **Annotations** on every tool: `readOnlyHint` on the reads and only those
-  (`memory_search`, `memory_get`, `memory_list`, `task_list`, `skill_list`,
-  `skill_get`, `memory_whoami`), so a host can auto-approve them;
+  (`memory_search`, `memory_get`, `memory_list`, `memory_changes`, `task_list`,
+  `skill_list`, `skill_get`, `memory_whoami`), so a host can auto-approve them;
   `destructiveHint` says whether a write loses something (only `deprecate`
   does: it retires); `openWorldHint` is false everywhere — capsa's world is
   closed. `okf_lint` is **not** marked read-only: `fix: apply` writes, and a
@@ -117,8 +117,9 @@ claim, create, update), skills (list, get, put, deprecate), and
   A host that reads `false` as "safe to auto-approve" should know that the
   current text is replaced on every surface an agent reads, and that no
   tool restores a version today: the previous text is in the store, not one
-  call away. `idempotentHint` is `false` on `memory_edit` (until the service is
-  idempotent for every operation), `task_claim`, `task_create`,
+  call away. `idempotentHint` is `false` on `memory_edit` — honestly `true` only if
+  `expected_version` were required on every edit: a repeated replace without
+  it rewrites whatever the section holds by then — and on `task_claim`, `task_create`,
   `task_update` and `okf_lint` (a repeated call has an effect — another
   lease, another task, a transition, a stored fix) and on `memory_remember`
   (it appends); it is `true` where repeated input changes nothing more:
@@ -246,12 +247,12 @@ carry `readOnlyHint`.
 | `memory_search` | read | `query` (required), `bundle`, `type`, `tags[]`, `limit` (1–50, default 8), `include_deprecated`, `fields[]` (the hit's keys; `uniqueItems`, at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`. Does not search the episode log. **`fields` is a projection**: each hit carries only the named keys, in the hit's order — `path` and `score` is the search-then-get pattern. Absent, the answer is byte for byte what it was. The output schema stays the full hit (a partial object validates: the catalog's schemas carry no `required`). The projection is applied before the byte budget, so more hits fit, and a hit the budget cut keeps the keys it was asked for. Measured (2026-12-03, the fake embedder): 8 hits of 700-byte chunks with every key 7 232 B, with `path`+`score` 376 B — 5 %. An unknown key is refused by the schema. |
 | `memory_get` | read | `bundle`, `path` (required), `offset`, `limit` | The concept: `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, truncated, next_offset?, content_bytes?, neighbors_total?}`; a neighbour: `{path, kind, out}` — `out` true when the link leaves the concept, false when it enters |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `fields[]` (the row's keys) | `{concepts[…], next_cursor?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}` (the store's JSON names). Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search` — a page of 100 described rows is 31 KB, as much as the byte budget; `path`+`title` is 4.9 KB. The cursor does not depend on the projection. |
-| `memory_put` | write | `bundle`, `path`, `content` (required) | `{bundle, path, version, created, status, trust_tier}`. Unchanged content is a no-op. A `type: Skill` needs the skills scope. |
-| `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version}`. Nothing is deleted. A stale `expected_version` is refused naming both versions, and nothing changes. |
+| `memory_put` | write | `bundle`, `path`, `content` (required), `expected_version` | `{bundle, path, version, created, status, trust_tier, changed}`. **`expected_version` has three states**: absent is no check; `0` creates only (the write is refused when the path exists: "… exists, at version N; memory_get it, then put with expected_version N — or another path"); `n` must be the stored version (another version is a conflict naming both: "… is at version 4, not 3; memory_get it, then write with expected_version 4", and nothing changes). A retried write whose content is already stored is a **no-op success** — `changed: false` with the stored version — never a conflict; create-only is the one refusal a retry does not soften. `changed` is always said. A `type: Skill` needs the skills scope; a claimed task is its holder's to write (another token's put is refused: the task is held). |
+| `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. A stale `expected_version` is refused naming both versions, and nothing changes; deprecating what is deprecated already changes nothing (`changed: false`). |
 | `memory_remember` | write | `bundle`, `text` (required, at most 64 KiB) | `{episode_id}`. Append-only; `memory_search` does not search it. |
 | `memory_whoami` | any | — | `{name, scopes, bundles (slugs), all_bundles, version, catalog_hash}` — §6a |
-| `memory_changes` | read | `since` (the `next_cursor` of the last page; absent: the newest changes), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, bundle, path, version}], next_cursor?, has_more}`, oldest first. Identifiers and versions only, never content. §6a. *Pending* — §9. |
-| `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` | `{bundle, path, version, changed, op}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is false when the edit lands the text already there (no version is written). `section` is a heading's text (`Rollback`, or `Parent > Child` when the text appears twice). `append` adds a **new section with that heading at the end of the body** — it does not add text to an existing section; `delete` takes the subsections with it; `rename` keeps the text. Refused as arguments: a replace with no `content`, an `append` with none, a `delete` or `rename` that carries `content`, two operations at once. The frontmatter never moves (`memory_put`); a `type: Task` is refused by the service — `task_update` writes a task. Annotations: `destructiveHint: false` (the house definition, §3), `idempotentHint: false` until the service is idempotent for every operation. |
+| `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; **absent: a baseline at the head** — no changes, `next_cursor` = the head, so a client that starts there hears only what comes next and replays nothing of the past), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, actor?, bundle, path?, version?}], next_cursor, has_more}`, oldest first; `next_cursor` is always there (a number), `has_more` whether another page follows; the last page ends at the head of the log, so a client that polls moves past the rows the feed does not show (a write that changed nothing, a token's); a cursor past the head comes back with the head. `actor` is the token's name, so a client can skip its own writes. The fourteen kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `skill.put`, `skill.replace_files`, `bundle.import`, `bundle.import_skills`, `bundle.delete`. A skill written with its files is two rows, the files' the lower id (the skill's row is the write's last statement): take a page, never assume an order within one write. `bundle` narrows to one the token may read; a foreign or unknown bundle answers as unknown. The byte budget cuts a page and the cursor follows the last row kept. Identifiers and versions only, never content; nothing is pushed. §6a. |
+| `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1) | `{bundle, path, version, changed, op}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is always said, false when the edit lands the text already there (no version is written). `section` is a heading's text (`Rollback`, or `Parent > Child` when the text appears twice; a bare name that matches more than one section is refused as ambiguous). `append` adds a **new section with that heading at the end of the body** — it does not add text to an existing section, and a heading that exists is refused; `delete` takes the subsections with it; `rename` keeps the text and refuses a heading that would duplicate one. Refused as arguments: a replace with no `content`, an `append` with none, a `delete` or `rename` that carries `content`, two operations at once. The frontmatter never moves (`memory_put`). **A `type: Task` is refused**: "… is a task: its body is written by the task tools (task_update; task_create), not memory_edit". A stale `expected_version` is a conflict naming both versions. Annotations: `destructiveHint: false` (the house definition, §3), `idempotentHint: false` (§3). |
 
 ### Lint
 
@@ -298,17 +299,24 @@ force and against OpenCode's client (read from its binary on 2026-12-03);
 what holds is built, what does not is written here and not faked.
 
 **1. The feed: `memory_changes`** (the `memory` group, a read; wired with the
-service's `Changes`). It lists the changes since an opaque cursor — the audit
-log's id, monotonic — oldest first, each with its cursor, time, kind
+service's `Changes`). It lists the changes since a cursor — the audit log's
+row id, an integer, monotonic — oldest first, each with its cursor, time, kind
 (`concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`,
-`task.claim`, `task.complete`, `task.fail`, `task.release`, `skill.put`,
-`skill.deprecate`, `bundle.import`, `bundle.delete`), bundle, path and
-version, then `next_cursor` and `has_more`. Identifiers and versions only,
-never content: a client refetches exactly the changed concepts by path and
-compares the version with what it cached. The token's bundle restriction
-applies to the feed as to every read (a foreign bundle's change never
-appears), and the byte budget to a page. Without `since` it answers the
-newest changes, so a client that lost its cursor starts over from the end.
+`task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`,
+`skill.put`, `skill.replace_files`, `bundle.import`, `bundle.import_skills`,
+`bundle.delete`), `actor` (the token's name, so a client can skip its own
+writes), bundle, path and version, then `next_cursor` and `has_more`.
+Identifiers and versions only, never content: a client refetches exactly the
+changed concepts by path and compares the version with what it cached. The
+token's bundle restriction applies to the feed as to every read (a foreign
+bundle's change never appears), and the byte budget to a page — cut, the
+cursor follows the last row kept. **An absent `since` is a baseline at the
+head**: no changes, and `next_cursor` is the head of the log, so a client that
+starts there hears only what comes next and replays nothing of the past; `0`
+is the beginning, for a client that wants the history. A skill written with
+its files is two rows, the files' the lower id (the skill's row is the write's
+last statement): a client takes a page and never assumes an order within one
+write.
 
 A client in Code Mode, which caches `memory_get` by path and version:
 
@@ -321,7 +329,7 @@ for (const c of feed.changes) {
   const fresh = await tools.capsa.memory_get({ bundle: c.bundle, path: c.path });
   if (fresh.version !== state.cache.get(c.bundle + "/" + c.path).version) state.cache.set(c.bundle + "/" + c.path, fresh);
 }
-state.cursor = feed.next_cursor ?? feed.changes.at(-1)?.cursor ?? state.cursor;
+state.cursor = feed.next_cursor;                                 // always there
 if (feed.has_more) /* call again with the new cursor */;
 ```
 
@@ -338,14 +346,14 @@ message, no model call — so the cost of "nothing changed" is one `tools/list`
 // input = { state, now, runs, args }; state starts null.
 const feedOf = async (args) => { const r = await tools.capsa.memory_changes(args); return typeof r === "string" ? JSON.parse(r) : r; };
 if (state === null) {                                   // first run: a baseline, nothing to say
-  const newest = await feedOf({ limit: 1 });            // since absent: the newest changes
-  return { state: { cursor: newest.next_cursor ?? newest.changes.at(-1)?.cursor ?? 0 } };
+  const baseline = await feedOf({});                    // since absent: no changes, next_cursor = the head
+  return { state: { cursor: baseline.next_cursor } };
 }
 const feed = await feedOf({ since: state.cursor, limit: 100 });
-if (!feed.changes?.length) return;                      // quiet: nothing changed
+if (!feed.changes?.length) return { state: { cursor: feed.next_cursor } }; // quiet: nothing changed, the cursor moves to the head
 const lines = feed.changes.map((c) => `${c.kind} ${c.bundle}/${c.path} v${c.version}`);
 return {
-  state: { cursor: feed.next_cursor ?? feed.changes.at(-1)?.cursor ?? state.cursor },
+  state: { cursor: feed.next_cursor },                     // always there: the last row's id, or the head
   send: { prompt: `capsa changed — ${feed.changes.length} change(s) since cursor ${state.cursor}` +
                    `${feed.has_more ? " (more in the feed: call memory_changes again)" : ""}:\n` +
                    `${lines.join("\n")}\nRefetch what you use (memory_get by path) and compare the version with what you cached.` },
@@ -460,24 +468,22 @@ token's, on the configured groups, as over HTTP.
 | `CAPSA_TOOLS` | *(empty: all)* | The tool groups exposed: `memory`, `tasks`, `skills`, `lint`. `memory` is always on; an unknown name is refused at load. |
 | `CAPSA_TOKEN` | — | Only for `capsa mcp`: the token every call is made with. |
 
-## 9. Pending, and what it needs from the service
+## 9. What is registered, and what is not
 
-Registered in phase 3: `memory_edit` (§6), `expected_version` on
-`memory_deprecate`, `memory_list` on the service's page, and the skill files
-on `skill_put` and `skill_get`. Still waiting for the service's branch:
+Phase 3 registered everything the service has: `memory_edit`,
+`expected_version` on `memory_put`, `memory_deprecate`, `memory_edit` and
+`skill_put` (absent, `0`, `n` — one meaning everywhere), `changed` in the
+answers of the three writes, `memory_changes` (a baseline, a bundle, the
+actor), `memory_list` on the service's page, the skill files on
+`skill_put` and `skill_get` (one transaction), and `fields` on
+`memory_search` and `memory_list`. Not built, and why:
 
-- **`memory_changes`**: the schema and the output type are written and tested
-  (§6a); the tool registers with the service's `Changes` that takes a
-  baseline (an absent `since`), a `bundle` filter and the `actor` on a row.
-- **`expected_version` on `memory_put`** with `0` meaning create-only: the
-  service's `MustNotExist`. The schema constant is written.
-- **`changed` in the answers of `memory_put` and `memory_deprecate`**: the
-  service's write knows whether anything changed; the tool answers it when
-  the service does.
-- **`memory_edit` on a `type: Task`**: the service refuses it with
-  `ErrTaskBody`; the tool's answer will say the task tools write a task.
-- A paged `skill_list` and a paged lint report: a large bundle is cut to the
-  byte budget and the cut is said, as today.
+- **Push**: §6a, 3 — the SDK cannot send a server's own notification.
+- **A paged `skill_list` and a paged lint report**: a large bundle is cut to
+  the byte budget and the cut is said (`truncated`, the total), as today.
+- **`memory_restore`**: no tool reads or restores a version; the house
+  definition of `destructiveHint: false` (§3) leans on the versions being in
+  the store.
 
 ## 10. OpenCode
 
