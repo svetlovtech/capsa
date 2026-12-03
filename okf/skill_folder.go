@@ -152,7 +152,8 @@ type SkillFolder struct {
 // refused by path and never followed; so is anything that is not a regular
 // file; a file that is not text, or too long, and a set that is too large or
 // whose paths differ only by case. Nothing is read outside the folder: every
-// read goes through an os.Root.
+// read goes through an os.Root. An error names the file, relative to the
+// folder, never its content; nothing is returned with it.
 func LoadSkillFolder(dir string) (*SkillFolder, error) {
 	rt, err := os.OpenRoot(dir)
 	if err != nil {
@@ -183,16 +184,17 @@ func LoadSkillFolder(dir string) (*SkillFolder, error) {
 	if !ValidSkillName(f.Name) {
 		return nil, fmt.Errorf("okf: skill folder %s: %q is not a skill name (1..64 characters of [a-z0-9-])", filepath.Base(dir), f.Name)
 	}
+	// The walk's messages carry no prefix: one is added below, once.
 	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return fmt.Errorf("read: %w", err)
 		}
 		if p == dir {
 			return nil
 		}
 		rel, err := filepath.Rel(dir, p)
 		if err != nil {
-			return fmt.Errorf("okf: relative path of %s: %w", p, err)
+			return fmt.Errorf("relative path of %s: %w", p, err)
 		}
 		rel = filepath.ToSlash(rel)
 		if rel == SkillFileName {
@@ -200,29 +202,29 @@ func LoadSkillFolder(dir string) (*SkillFolder, error) {
 		}
 		switch {
 		case d.Type()&fs.ModeSymlink != 0:
-			return fmt.Errorf("okf: %s: a symbolic link is not a skill file (it is never followed)", rel)
+			return fmt.Errorf("%s: a symbolic link is not a skill file (it is never followed)", rel)
 		case d.IsDir():
 			return nil
 		case !d.Type().IsRegular():
-			return fmt.Errorf("okf: %s: not a regular file", rel)
+			return fmt.Errorf("%s: not a regular file", rel)
 		case len(f.Files) >= MaxSkillFiles:
-			return fmt.Errorf("okf: %s: a skill holds at most %d files", rel, MaxSkillFiles)
+			return fmt.Errorf("%s: a skill holds at most %d files", rel, MaxSkillFiles)
 		}
 		content, err := rt.ReadFile(rel)
 		if err != nil {
-			return fmt.Errorf("okf: read %s: %w", rel, err)
+			return fmt.Errorf("read %s: %w", rel, err)
 		}
-		if err := ValidateSkillFile(rel, content); err != nil {
+		if err := checkSkillFile(rel, content); err != nil {
 			return err
 		}
 		f.Files = append(f.Files, SkillFile{Path: rel, Content: content})
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("okf: read skill folder: %w", err)
+		return nil, fmt.Errorf("okf: skill folder: %w", err)
 	}
-	if err := ValidateSkillFiles(f.Files); err != nil {
-		return nil, err
+	if err := checkSkillFiles(f.Files); err != nil {
+		return nil, fmt.Errorf("okf: %w", err)
 	}
 	return f, nil
 }
@@ -232,14 +234,23 @@ func LoadSkillFolder(dir string) (*SkillFolder, error) {
 // UTF-8 (a byte order mark tolerated), with no NUL byte. An error names the
 // path, never the content.
 func ValidateSkillFile(filePath string, content []byte) error {
-	if err := ValidateSkillFilePath(filePath); err != nil {
+	if err := checkSkillFile(filePath, content); err != nil {
+		return fmt.Errorf("okf: %w", err)
+	}
+	return nil
+}
+
+// checkSkillFile is ValidateSkillFile with its messages unprefixed: the
+// prefix is added once, by the exported function or by LoadSkillFolder.
+func checkSkillFile(filePath string, content []byte) error {
+	if err := checkSkillFilePath(filePath); err != nil {
 		return err
 	}
 	if len(content) > MaxSkillFileSize {
-		return fmt.Errorf("okf: %s: %d bytes, a skill file is at most %d", filePath, len(content), MaxSkillFileSize)
+		return fmt.Errorf("%s: %d bytes, a skill file is at most %d", filePath, len(content), MaxSkillFileSize)
 	}
 	if !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0 {
-		return fmt.Errorf("okf: %s: not text (UTF-8, no NUL byte); a binary file cannot be a skill file in this release", filePath)
+		return fmt.Errorf("%s: not text (UTF-8, no NUL byte); a binary file cannot be a skill file in this release", filePath)
 	}
 	return nil
 }
@@ -249,26 +260,34 @@ func ValidateSkillFile(filePath string, content []byte) error {
 // `..`, no absolute path, no backslash, no empty or `.` segment, no drive
 // letter, no control character, at most MaxSkillFilePath bytes.
 func ValidateSkillFilePath(p string) error {
+	if err := checkSkillFilePath(p); err != nil {
+		return fmt.Errorf("okf: %w", err)
+	}
+	return nil
+}
+
+// checkSkillFilePath is ValidateSkillFilePath with its messages unprefixed.
+func checkSkillFilePath(p string) error {
 	cleaned := path.Clean(p)
 	switch {
 	case p == "":
-		return errors.New("okf: a skill file path is empty")
+		return errors.New("a skill file path is empty")
 	case strings.ContainsRune(p, '\\'):
-		return fmt.Errorf("okf: %s: a backslash (paths are slash-separated)", p)
+		return fmt.Errorf("%s: a backslash (paths are slash-separated)", p)
 	case strings.HasPrefix(p, "/"):
-		return fmt.Errorf("okf: %s: an absolute path (paths are relative to the skill's folder)", p)
+		return fmt.Errorf("%s: an absolute path (paths are relative to the skill's folder)", p)
 	case len(p) >= 2 && p[1] == ':' && isASCIILetter(p[0]):
-		return fmt.Errorf("okf: %s: a drive letter (paths are relative to the skill's folder)", p)
+		return fmt.Errorf("%s: a drive letter (paths are relative to the skill's folder)", p)
 	case cleaned == ".." || strings.HasPrefix(cleaned, "../") || p == ".":
-		return fmt.Errorf("okf: %s: escapes the skill's folder", p)
+		return fmt.Errorf("%s: escapes the skill's folder", p)
 	case cleaned != p:
-		return fmt.Errorf("okf: %s: not in normal form (no empty or `.` segment, no trailing slash)", p)
+		return fmt.Errorf("%s: not in normal form (no empty or `.` segment, no trailing slash)", p)
 	case len(p) > MaxSkillFilePath:
-		return fmt.Errorf("okf: %s: a skill file path is at most %d bytes", p, MaxSkillFilePath)
+		return fmt.Errorf("%s: a skill file path is at most %d bytes", p, MaxSkillFilePath)
 	}
 	for _, r := range p {
 		if r < 0x20 || r == 0x7f {
-			return fmt.Errorf("okf: %s: a control character in the path", p)
+			return fmt.Errorf("%s: a control character in the path", p)
 		}
 	}
 	return nil
@@ -280,20 +299,28 @@ func ValidateSkillFilePath(p string) error {
 // that differ only by case: they would be one file on a case-insensitive
 // disk, and the export writes real folders.
 func ValidateSkillFiles(files []SkillFile) error {
+	if err := checkSkillFiles(files); err != nil {
+		return fmt.Errorf("okf: %w", err)
+	}
+	return nil
+}
+
+// checkSkillFiles is ValidateSkillFiles with its messages unprefixed.
+func checkSkillFiles(files []SkillFile) error {
 	seen := make(map[string]string, len(files))
 	for i, f := range files {
 		if i >= MaxSkillFiles {
-			return fmt.Errorf("okf: %s: a skill holds at most %d files", f.Path, MaxSkillFiles)
+			return fmt.Errorf("%s: a skill holds at most %d files", f.Path, MaxSkillFiles)
 		}
-		if err := ValidateSkillFile(f.Path, f.Content); err != nil {
+		if err := checkSkillFile(f.Path, f.Content); err != nil {
 			return err
 		}
 		key := strings.ToLower(f.Path)
 		switch {
 		case strings.EqualFold(f.Path, SkillFileName):
-			return fmt.Errorf("okf: %s: the skill's own file, not one of its files", f.Path)
+			return fmt.Errorf("%s: the skill's own file, not one of its files", f.Path)
 		case seen[key] != "":
-			return fmt.Errorf("okf: %s: differs from %s only by case", f.Path, seen[key])
+			return fmt.Errorf("%s: differs from %s only by case", f.Path, seen[key])
 		}
 		seen[key] = f.Path
 	}
