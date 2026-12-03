@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>capsa: encrypted memory and knowledge base for AI agents</title>
-  <meta name="description" content="capsa keeps an AI agent's memory as OKF markdown in PostgreSQL with pgvector, seals the content at rest with AES-256-GCM and serves it over MCP. Self-hosted: one binary, one database, local or hosted embeddings, no LLM in the retrieval path.">
+  <meta name="description" content="capsa keeps an AI agent's memory as OKF markdown in PostgreSQL with pgvector and serves it over MCP. Sealing at rest (AES-256-GCM, off by default) is a choice: set a key and a dump of the database is not a knowledge leak. Self-hosted: one binary, one database, no LLM in the retrieval path.">
   <meta name="author" content="Aleksei Svetlov">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f6f9fa" media="(prefers-color-scheme: light)">
@@ -39,7 +39,7 @@
     "url": "https://svetlovtech.github.io/capsa/",
     "downloadUrl": "https://github.com/svetlovtech/capsa/releases/latest",
     "codeRepository": "https://github.com/svetlovtech/capsa",
-    "description": "An encrypted memory and knowledge base for AI agents: OKF v0.3 markdown bundles in PostgreSQL with pgvector, content sealed at rest with AES-256-GCM, semantic search over MCP (Streamable HTTP).",
+    "description": "A memory and knowledge base for AI agents: OKF v0.3 markdown bundles in PostgreSQL with pgvector, content sealed at rest with AES-256-GCM when a key is set (off by default), semantic search over MCP (Streamable HTTP and stdio).",
     "operatingSystem": "Linux, macOS, Windows",
     "applicationCategory": "DeveloperApplication",
     "inLanguage": "en",
@@ -72,7 +72,8 @@
       <h1 id="hero-title"><span class="h1-a">Memory your agent can search.</span> <span class="h1-b">A database that cannot read it.</span></h1>
 
       <div class="hero-side hero-agent">
-        <p class="lede">capsa keeps an agent's knowledge as OKF markdown in PostgreSQL with pgvector, seals every content value at rest, and serves it over MCP with a bearer token. For developers who give an agent a memory, and self-hosters who care where the text goes.</p>
+        <div class="hero-lead">
+        <p class="lede">capsa keeps an agent's knowledge as OKF markdown in PostgreSQL with pgvector and serves it over MCP with a bearer token. Sealing at rest is a choice: off by default, on with a key. For developers who give an agent a memory, and self-hosters who care where the text goes.</p>
         <div class="install">
           <pre><code id="install-cmd">go install github.com/svetlovtech/capsa/cmd/capsa@latest</code></pre>
           <button type="button" class="btn btn-quiet copy-btn" data-copy="install-cmd" aria-label="Copy the install command">Copy</button>
@@ -82,8 +83,9 @@
           <a class="btn btn-secondary" href="#quickstart">The five-minute path</a>
         </div>
         <p class="note">Apache-2.0 · Go 1.27 · PostgreSQL 13+ with pgvector 0.7 · Linux, macOS, Windows · Docker Compose, install script, .deb .rpm .apk, Homebrew cask, Scoop, go install</p>
+        </div>
         <ul class="who">
-          <li><span class="who-for">for a coding agent</span>that should find what it was told last week, by meaning, in Russian or English</li>
+          <li><span class="who-for">for a coding agent</span>that should find what it was told last week, by meaning, in any language the embedding model covers</li>
           <li><span class="who-for">for a fleet of agents</span>sharing one knowledge base, each with a token that names what it may read and write</li>
           <li><span class="who-for">for a self-hoster</span>whose backups, dumps and stolen disks must not be readable</li>
         </ul>
@@ -106,7 +108,7 @@
             <div class="field sealable" data-seal="2"><dt>description</dt>
               <dd class="sealed"><span class="cipher">enc1:38c2a197:WylHyNqUNp/nLJ332gQUbvxiols0BGmGjTaTE8UVJvpxy87jAJHppSXYgTdA8IF+tuUrkC59sQE9JBR1kv9Iej5RtZWf8kt3…</span><span class="plain">The beacon service of the Harbor stack that keeps the registry of every deployed instance.</span><span class="seal">sealed</span></dd></div>
             <div class="field sealable" data-seal="3"><dt>content</dt>
-              <dd class="sealed"><span class="cipher">enc1:38c2a197:/Tg0dHJ+ahPp/OY5cqGXOyNUhJOx8EIngWIPvlZg6T9/1I7mhub8FxiQ8uv4jzpiHx6xvBpvuUAFpOxurkI25vrUWzX6p7L+i+Fmxt5nb8Byg/aKw2jv/Zh1qStF3zj8ZaoshP0hjaG42et…</span><span class="plain">---
+              <dd class="sealed"><span class="cipher">enc1:38c2a197:/Tg0dHJ+ahPp/OY5cqGXOyNUhJOx8EIngWIPvlZg6T9/1I7mhub8FxiQ8uv4jzpiHx6xv…</span><span class="plain">---
 type: Service
 title: Harbor Lighthouse
 … the whole file, 941 bytes, verbatim</span><span class="seal">sealed</span></dd></div>
@@ -116,7 +118,12 @@ title: Harbor Lighthouse
             <span class="label">the agent reads, over MCP</span>
             <p>Harbor Lighthouse. The beacon service of the Harbor stack that keeps the registry of every deployed instance.</p>
           </div>
-          <p class="demo-caption">Sealed in a scratch run with a throwaway key, discarded afterwards: the key exists nowhere now.</p>
+          <div class="choice">
+            <p class="choice-title">Encryption is a choice. The same row, as the database holds it either way:</p>
+            <div class="choice-row"><span class="choice-key">no key <em>the default</em></span><code>title: Harbor Lighthouse</code></div>
+            <div class="choice-row"><span class="choice-key">a key <em>CAPSA_CONTENT_KEY</em></span><code>title: enc1:38c2a197:hiIy1K7JWu4jirRnHmeMfBeodY1g0hJpAmCfC1yy9HT204Z/PY6nBYwg5wIT</code></div>
+            <p class="choice-how"><code>capsa encrypt --yes</code> seals a whole database. To turn it off, <code>capsa decrypt --yes</code> first and remove the key second: while a key is set, new rows are sealed again. The sealed values here are from a scratch run with a throwaway key, discarded afterwards.</p>
+          </div>
           <button type="button" class="btn btn-quiet replay" data-replay="hero-seal" hidden>Replay the seal</button>
         </div>
       </div>
@@ -126,7 +133,7 @@ title: Harbor Lighthouse
     <section class="choices" id="choices" aria-labelledby="choices-title">
       <div class="section-head">
         <h2 id="choices-title">Four choices, each shown running</h2>
-        <p>Not a feature list: four things capsa does that others leave out, with the values a real run produced.</p>
+        <p>Not a feature list: four things capsa does that others leave out, each one a choice you make, with the values a real run produced.</p>
       </div>
 
       <div class="plates">
@@ -144,9 +151,9 @@ title: Harbor Lighthouse
           <article class="plate" id="sealed" aria-labelledby="sealed-title">
             <div class="plate-head">
               <h3 id="sealed-title">Encrypted at rest, bound to its row</h3>
-              <p>Every content value is sealed on its way into PostgreSQL and opened on its way out: AES-256-GCM, a random nonce per value, <code>enc1:&lt;key-id&gt;:&lt;base64(nonce‖ciphertext)&gt;</code>. The associated data names the table, the row and the column, so a ciphertext copied elsewhere is refused, not read.</p>
+              <p>Off by default: without a content key the row is stored as plaintext, and that is a supported mode. With a key, every content value is sealed on its way into PostgreSQL and opened on its way out: AES-256-GCM, a random nonce per value, <code>enc1:&lt;key-id&gt;:&lt;base64(nonce‖ciphertext)&gt;</code>. The associated data names the table, the row and the column, so a ciphertext copied elsewhere is refused, not read. <code>capsa encrypt --yes</code> and <code>capsa decrypt --yes</code> take a whole database either way; to turn sealing off, decrypt first, then remove the key.</p>
             </div>
-            <figure class="figure demo" id="bound" data-demo="bound" data-step="5">
+            <figure class="figure demo" id="bound" data-demo="bound" data-step="4">
               <figcaption class="figure-bar"><span>memory_concepts</span><span>title · the same key 38c2a197</span></figcaption>
               <div class="bound-rows">
                 <div class="bound-row" data-row="deploys">
@@ -373,9 +380,9 @@ region and build. …</code></pre>
                     <span class="mem-path">concepts/harbor-lighthouse</span>
                     <span class="mem-version"><b class="v v1">version 1</b><b class="v v2">version 2</b></span>
                     <ol class="feed-lines">
-                      <li><span class="where">concepts/harbor-lighthouse</span><span class="ver">v2</span><span class="kind">updated</span></li>
+                      <li><span class="where">concept.put</span><span class="ver">smoke/concepts/harbor-lighthouse</span><span class="kind">v2</span></li>
                     </ol>
-                    <p class="feed-note">the feed, asked with a cursor: one line per change, path and version. Never the content.</p>
+                    <p class="feed-note">the feed, asked with <code>since</code>: one line per change, its kind, its path and its version. Never the content.</p>
                   </div>
                   <span class="runner feed-a" aria-hidden="true"></span>
                   <span class="runner feed-b" aria-hidden="true"></span>
@@ -385,10 +392,10 @@ region and build. …</code></pre>
                 </div>
                 <ol class="eventlog">
                   <li class="ev ev-0"><span class="ev-who">agent-a</span><code>memory_put</code><span class="ev-out ok">stored: version 1 → 2</span></li>
-                  <li class="ev ev-1"><span class="ev-who">agent-b</span><code>memory_changes</code><span class="ev-out">1 change: concepts/harbor-lighthouse, v2</span></li>
+                  <li class="ev ev-1"><span class="ev-who">agent-b</span><code>memory_changes</code><span class="ev-out">1 change: concept.put smoke/concepts/harbor-lighthouse v2</span></li>
                   <li class="ev ev-2"><span class="ev-who">agent-b</span><code>memory_get</code><span class="ev-out ok">refetched that concept only: v2</span></li>
                   <li class="ev ev-3"><span class="ev-who">agent-c</span><code>memory_edit</code><span class="ev-out no">refused: version conflict (409). capsa keeps version 2</span></li>
-                  <li class="ev ev-4"><span class="ev-who">agent-c</span><code>memory_changes</code><span class="ev-out">1 change: concepts/harbor-lighthouse, v2</span></li>
+                  <li class="ev ev-4"><span class="ev-who">agent-c</span><code>memory_changes</code><span class="ev-out">1 change: concept.put smoke/concepts/harbor-lighthouse v2</span></li>
                   <li class="ev ev-5"><span class="ev-who">agent-c</span><code>memory_get</code><span class="ev-out ok">refetched that concept only: v2</span></li>
                 </ol>
                 <details class="demo-text">
@@ -511,6 +518,24 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
 }</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the OpenCode entry">Copy</button></div>
             <p class="note"><code>oauth: false</code> because capsa takes a static bearer token; <code>{env:CAPSA_TOKEN}</code> because OpenCode does not expand <code>$CAPSA_TOKEN</code>.</p>
           </div>
+          <div class="client wide">
+            <h3>On the same host as the database: stdio, as one token</h3>
+            <div class="code"><pre><code>{
+  "mcp": {
+    "servers": {
+      "capsa": {
+        "type": "local",
+        "command": ["/usr/local/bin/capsa", "mcp"],
+        "environment": {
+          "CAPSA_DATABASE_URL": "postgres://…",
+          "CAPSA_TOKEN": "{env:CAPSA_TOKEN}"
+        }
+      }
+    }
+  }
+}</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the stdio entry">Copy</button></div>
+            <p class="note"><code>capsa mcp</code> runs the same tools over stdin and stdout. Every call is made as the one token in <code>CAPSA_TOKEN</code>: the server never runs with more rights than a token grants.</p>
+          </div>
         </details>
         <p class="prose">Then, in the agent's words: <q>search the memory before you guess.</q> The whole configuration, every setting and the agent-assisted install are in the <a href="https://github.com/svetlovtech/capsa#readme">README</a> and <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md">skills/capsa-setup</a>.</p>
       </div>
@@ -519,8 +544,8 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
     <!-- ===== tools ===== -->
     <section class="section full" id="tools" aria-labelledby="tools-title">
       <div class="section-head">
-        <h2 id="tools-title">Eighteen tools over Streamable HTTP</h2>
-        <p>MCP revision 2026-07-28, at <code>/mcp</code>, with a bearer token. Every answer is JSON text. Paths are OKF concept ids: the bundle-relative file path without <code>.md</code>.</p>
+        <h2 id="tools-title">Eighteen tools over MCP</h2>
+        <p>MCP revision 2026-07-28: Streamable HTTP at <code>/mcp</code> with a bearer token, or stdio with <code>capsa mcp</code> as one token. Every answer is one object, compact JSON. Paths are OKF concept ids: the bundle-relative file path without <code>.md</code>.</p>
       </div>
       <div class="section-body">
         <div class="filter" role="group" aria-label="Show tools by scope" hidden>
@@ -535,22 +560,22 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
               <tr><th scope="col">Tool</th><th scope="col">Scope</th><th scope="col">Parameters</th><th scope="col">Does</th></tr>
             </thead>
             <tbody>
-              <tr data-scope="read"><td class="mono">memory_search</td><td class="mono"><span class="scope">read</span></td><td class="mono small">query · bundle · type · tags[] · limit · include_deprecated</td><td>Semantic search by meaning, across Russian and English, with filters on bundle, type and tags. Returns chunks with their concept path and score, the mode it answered in, and an advisory <code>low_confidence</code>.</td></tr>
-              <tr data-scope="read"><td class="mono">memory_get</td><td class="mono"><span class="scope">read</span></td><td class="mono small">bundle · path</td><td>One concept: its whole markdown file, status, trust tier, staleness, version, and the concepts linked to and from it.</td></tr>
-              <tr data-scope="read"><td class="mono">memory_list</td><td class="mono"><span class="scope">read</span></td><td class="mono small">bundle · prefix · include_deprecated</td><td>The concepts of a bundle, optionally under a path prefix. To see what is there before searching.</td></tr>
-              <tr data-scope="write"><td class="mono">memory_put</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · path · content · expected_version</td><td>Writes a concept as a whole OKF file. A new path creates it, changed content stores a new version, unchanged content is a no-op. The tool for knowledge that must be found later.</td></tr>
-              <tr data-scope="write"><td class="mono">memory_edit</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · path · a section · expected_version</td><td>Edits one section of a concept instead of rewriting the file. With <code>expected_version</code> a concept at another version answers 409 and is left alone.</td></tr>
-              <tr data-scope="read"><td class="mono">memory_changes</td><td class="mono"><span class="scope">read</span></td><td class="mono small">bundle · cursor</td><td>The change feed: what changed since a cursor, one line per change with its path and version, never content. Agents that share one memory learn of each other's writes from it and refetch only what moved.</td></tr>
+              <tr data-scope="read"><td class="mono">memory_search</td><td class="mono"><span class="scope">read</span></td><td class="mono small">query · bundle · type · tags[] · limit · include_deprecated</td><td>Semantic search by meaning, in any language the embedding model covers, with filters on bundle, type and tags. Returns chunks with their concept path and score, the mode it answered in, and an advisory <code>low_confidence</code>.</td></tr>
+              <tr data-scope="read"><td class="mono">memory_get</td><td class="mono"><span class="scope">read</span></td><td class="mono small">bundle · path · offset · limit</td><td>One concept: its whole markdown file, status, trust tier, staleness, version, and the concepts linked to and from it. A file over the byte budget comes back as a window.</td></tr>
+              <tr data-scope="read"><td class="mono">memory_list</td><td class="mono"><span class="scope">read</span></td><td class="mono small">bundle · prefix · include_deprecated · limit · cursor</td><td>The concepts of a bundle, a page at a time, optionally under a path prefix. To see what is there before searching.</td></tr>
+              <tr data-scope="write"><td class="mono">memory_put</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · path · content</td><td>Writes a concept as a whole OKF file. A new path creates it, changed content stores a new version, unchanged content is a no-op. The tool for knowledge that must be found later.</td></tr>
+              <tr data-scope="write"><td class="mono">memory_edit</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · path · a section and its new text · expected_version</td><td>Edits one section of a concept instead of rewriting the file. With <code>expected_version</code> a concept at another version answers 409 and is left alone.</td></tr>
+              <tr data-scope="read"><td class="mono">memory_changes</td><td class="mono"><span class="scope">read</span></td><td class="mono small">since · limit · bundle</td><td>The change feed: what changed since a cursor, oldest first, each change with its kind, bundle, path and version. Identifiers and versions only, never content. Agents that share one memory learn of each other's writes from it and refetch only what moved.</td></tr>
               <tr data-scope="write"><td class="mono">memory_remember</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · text</td><td>Appends a raw note to the bundle's episode log. Append-only, and not searched: for session events, not for knowledge.</td></tr>
-              <tr data-scope="write"><td class="mono">memory_deprecate</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · path · superseded_by · expected_version</td><td>Retires a concept, optionally superseded by another, as a new version. Deprecated concepts stay for links and history and leave the search.</td></tr>
+              <tr data-scope="write"><td class="mono">memory_deprecate</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · path · superseded_by</td><td>Retires a concept, optionally superseded by another, as a new version. Deprecated concepts stay for links and history and leave the search.</td></tr>
               <tr data-scope="read"><td class="mono">memory_whoami</td><td class="mono"><span class="scope">any</span></td><td class="mono small">none</td><td>The token's name, scopes and the bundles it may touch.</td></tr>
-              <tr data-scope="read"><td class="mono">okf_lint</td><td class="mono"><span class="scope">read</span></td><td class="mono small">bundle · path · content · fix</td><td>Checks a stored bundle, one concept or a draft file against the 46 linter rules. <code>fix: "apply"</code> needs the write scope and stores the three deterministic fixes; it never refuses a concept.</td></tr>
-              <tr data-scope="write"><td class="mono">task_create</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · title · description · depends_on[] · body</td><td>A new task, <code>type: Task</code>, status open, its dependencies in <code>x-capsa-depends-on</code>. Does not claim it.</td></tr>
+              <tr data-scope="read"><td class="mono">okf_lint</td><td class="mono"><span class="scope">read</span></td><td class="mono small">bundle or content · path · fix</td><td>Checks a stored bundle, one concept or a draft file against the 46 linter rules. <code>fix: "apply"</code> needs the write scope and stores the three deterministic fixes; it never refuses a concept.</td></tr>
+              <tr data-scope="write"><td class="mono">task_create</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · title · description · path · depends_on[] · body</td><td>A new task, <code>type: Task</code>, status open, its dependencies in <code>x-capsa-depends-on</code>. Does not claim it.</td></tr>
               <tr data-scope="read"><td class="mono">task_list</td><td class="mono"><span class="scope">read</span></td><td class="mono small">bundle · status · prefix · limit · cursor</td><td>Tasks with the tasks they depend on, the ones they block, whether each is ready, and its live lease.</td></tr>
-              <tr data-scope="write"><td class="mono">task_claim</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · path · holder</td><td>Takes the lease of a ready task and writes in_progress as a new version. Two agents racing get exactly one winner; the other is refused with 409.</td></tr>
-              <tr data-scope="write"><td class="mono">task_update</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · path · the transition</td><td>Moves a claimed task on: done, failed with a reason, or released back to open. Only the lease's token may; each transition is a version.</td></tr>
+              <tr data-scope="write"><td class="mono">task_claim</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · path or next · prefix · holder</td><td>Takes the lease of a ready task, or of the next ready one under a prefix, and writes in_progress as a new version. On a task this token already holds it renews the lease instead. Two agents racing get exactly one winner; the other is refused.</td></tr>
+              <tr data-scope="write"><td class="mono">task_update</td><td class="mono"><span class="scope">write</span></td><td class="mono small">bundle · path · action · reason</td><td>Moves a claimed task on: <code>complete</code>, <code>fail</code> with a reason, or <code>release</code> back to open. Only the holder may; each transition is a version.</td></tr>
               <tr data-scope="read"><td class="mono">skill_list</td><td class="mono"><span class="scope">read</span></td><td class="mono small">bundle</td><td>The current skills of a bundle, by name, with the one sentence that says when to use each.</td></tr>
-              <tr data-scope="read"><td class="mono">skill_get</td><td class="mono"><span class="scope">read</span></td><td class="mono small">bundle · name</td><td>A skill: the instruction text an agent follows, stored as a concept of <code>type: Skill</code>.</td></tr>
+              <tr data-scope="read"><td class="mono">skill_get</td><td class="mono"><span class="scope">read</span></td><td class="mono small">bundle · name · offset · limit</td><td>A skill: the instruction text an agent follows, stored as a concept of <code>type: Skill</code>.</td></tr>
               <tr data-scope="skills"><td class="mono">skill_put</td><td class="mono"><span class="scope">skills</span></td><td class="mono small">bundle · name · description · body · expected_version</td><td>Writes a skill under <code>skills/&lt;name&gt;</code>. Needs the <code>skills</code> scope, which <code>write</code> does not imply: an agent must not rewrite the skills it runs under.</td></tr>
               <tr data-scope="skills"><td class="mono">skill_deprecate</td><td class="mono"><span class="scope">skills</span></td><td class="mono small">bundle · name · superseded_by</td><td>Retires a skill. It leaves <code>skill_list</code> and stays readable.</td></tr>
             </tbody>
@@ -569,10 +594,10 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
       <div class="section-body">
         <div class="bars demo" id="bars" data-demo="bars" data-step="4">
           <ol>
-            <li><span class="bar-label">grep, literal</span><span class="bar" aria-hidden="true"><i style="--v: .37"></i></span><span class="bar-value">37 %</span></li>
-            <li><span class="bar-label">PostgreSQL full-text over chunks</span><span class="bar" aria-hidden="true"><i style="--v: .69"></i></span><span class="bar-value">69 %</span></li>
-            <li><span class="bar-label">vectors, <span class="mono">bge-m3</span> (local)</span><span class="bar" aria-hidden="true"><i style="--v: .91"></i></span><span class="bar-value">91 %</span></li>
-            <li class="lead"><span class="bar-label">vectors, <span class="mono">qwen3-embedding-8b</span> <span class="chip chip-ok">default</span></span><span class="bar" aria-hidden="true"><i style="--v: .93"></i></span><span class="bar-value">93 %</span></li>
+            <li><span class="bar-label">grep, literal</span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">37 %</span></li>
+            <li><span class="bar-label">PostgreSQL full-text over chunks</span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">69 %</span></li>
+            <li><span class="bar-label">vectors, <span class="mono">bge-m3</span> (local)</span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">91 %</span></li>
+            <li class="lead"><span class="bar-label">vectors, <span class="mono">qwen3-embedding-8b</span> <span class="chip chip-ok">default</span></span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">93 %</span></li>
           </ol>
           <p class="bar-caption">R@5, strict gold set: a hit is the gold file among the first five.</p>
           <button type="button" class="btn btn-quiet replay" data-replay="bars" hidden>Replay</button>
@@ -600,6 +625,21 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
         <div class="security">
           <h3>The security model in ten lines</h3>
           <p class="muted">The short form; the threat model, the exact column lists and how to report a vulnerability are in <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+          <figure class="flow" role="group" aria-labelledby="flow-title">
+            <figcaption id="flow-title" class="figure-bar"><span>the boundary</span><span>what crosses it, and in which form</span></figcaption>
+            <div class="flow-grid">
+              <div class="bnode bnode-a"><h4>Agent</h4><p>Claude Code, Cursor, OpenCode, any MCP client. A bearer token with a scope.</p><span class="mono">memory_search</span></div>
+              <div class="arrow" aria-hidden="true"><span>MCP, bearer token</span></div>
+              <div class="bnode bnode-c"><h4>capsa</h4><p>One binary. Holds the key, opens what it reads, seals what it writes.</p><span class="mono">AES-256-GCM · bound to row and column</span></div>
+              <div class="arrow" aria-hidden="true"><span>SQL: sealed values</span></div>
+              <div class="bnode bnode-p"><h4>PostgreSQL</h4><p>The whole state: concepts, chunks, vectors, tokens, logs. Nothing else to run.</p><span class="mono">enc1:&lt;key-id&gt;:&lt;base64&gt;</span></div>
+              <div class="bnode bnode-e"><h4>Embedding provider <span class="chip chip-wax">sees plaintext</span></h4><p>Every chunk when it is indexed and every query. <code>CAPSA_EMBEDDINGS_BASE_URL</code>: Ollama or TEI on your host keeps the text there.</p></div>
+            </div>
+            <div class="edge">
+              <span><span class="edge-line" aria-hidden="true"></span>Sealed or token-gated. The database never sees plaintext.</span>
+              <span><span class="edge-line dashed" aria-hidden="true"></span>Plaintext leaves capsa for one thing: the embedding provider.</span>
+            </div>
+          </figure>
           <ol>
             <li>Sealing protects against a database or host compromise: a dump, a stolen disk, a leaked backup shows ciphertext, not knowledge.</li>
             <li>It does not protect the shape of the knowledge base: paths, types, tags, statuses and bundle titles are plaintext, and <code>incidents/2026-04-churn</code> says a lot on its own.</li>
@@ -631,12 +671,16 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
     <section class="section faq" id="faq" aria-labelledby="faq-title">
       <div class="section-head">
         <h2 id="faq-title">Questions</h2>
-        <p>The six asked most, answered plainly.</p>
+        <p>The seven asked most, answered plainly.</p>
       </div>
       <div class="section-body">
         <details>
+          <summary>Is encryption mandatory?</summary>
+          <p>No. Without a content key the database stores plaintext, and that is a supported mode: an instance on one machine may not need more. Set a key and new writes are sealed; <code>capsa encrypt --yes</code> seals what is already there. To turn it off, run <code>capsa decrypt --yes</code> first and remove the key second: while a key is configured, new rows are sealed again, and a key removed first leaves sealed rows the server refuses to start on. Key first, then store: a lost key is a lost database.</p>
+        </details>
+        <details>
           <summary>Do I need an LLM?</summary>
-          <p>No. A search is an embedding, a cosine scan over <code>halfvec(1024)</code> and a sort; there is no model call per query and no tokens to pay for. You do need an OpenAI-compatible <code>/embeddings</code> endpoint, local or hosted. Without one the search runs full-text only, and with content sealed it does not run at all.</p>
+          <p>No. A search is an embedding, a cosine scan over <code>halfvec(1024)</code> and a sort; there is no model call per query and no tokens to pay for. You do need an OpenAI-compatible <code>/embeddings</code> endpoint, local or hosted. Without one the search falls back to PostgreSQL full-text, which stems Russian and English, and with content sealed it does not run at all.</p>
         </details>
         <details>
           <summary>What if I lose the key?</summary>
