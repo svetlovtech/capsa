@@ -109,16 +109,23 @@ free_port() {
 
 # mcp posts one JSON-RPC request to /mcp and prints the HTTP status; the body
 # lands in $SMOKE_TMP/mcp.body. An empty token sends no Authorization header.
+# The request speaks the 2026-07-28 revision: the protocol version and the
+# method travel in headers and in _meta, stateless — no session, no handshake.
 mcp() { # mcp <token|""> <method> <params>
-  local token="$1" method="$2" params="$3" body
-  body="$(jq -cn --arg m "$method" --argjson p "$params" '{jsonrpc:"2.0",id:1,method:$m,params:$p}')"
+  local token="$1" method="$2" params="$3" body name
+  body="$(jq -cn --arg m "$method" --argjson p "$params" \
+    '{jsonrpc:"2.0",id:1,method:$m,params:($p + {_meta:{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{name:"smoke",version:"0"},"io.modelcontextprotocol/clientCapabilities":{}}})}')"
+  name="$method"
+  [ "$method" != tools/call ] || name="$(jq -r '.name' <<<"$params")"
   if [ -n "$token" ]; then
     curl -sS --max-time 20 -o "$SMOKE_TMP/mcp.body" -w '%{http_code}' -X POST "$BASE/mcp" \
       -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+      -H "Mcp-Method: $method" -H "Mcp-Name: $name" -H "MCP-Protocol-Version: 2026-07-28" \
       -H "Accept: application/json, text/event-stream" --data "$body"
   else
     curl -sS --max-time 20 -o "$SMOKE_TMP/mcp.body" -w '%{http_code}' -X POST "$BASE/mcp" \
       -H "Content-Type: application/json" \
+      -H "Mcp-Method: $method" -H "Mcp-Name: $name" -H "MCP-Protocol-Version: 2026-07-28" \
       -H "Accept: application/json, text/event-stream" --data "$body"
   fi
 }
@@ -279,6 +286,21 @@ log "imported: $(jq -c '{concepts, created, edges, pending_chunks}' <<<"$out")"
 # 6. Search over MCP
 # ---------------------------------------------------------------------------
 step 6 "memory_search over /mcp"
+# The revision's entry point: no handshake, one request, the catalog cached.
+status="$(mcp "$AGENT_TOKEN" server/discover '{}')" || die "the request to $BASE/mcp failed"
+[ "$status" = 200 ] || { cat "$SMOKE_TMP/mcp.body" >&2; die "server/discover answered HTTP $status, want 200"; }
+rpc_result | jq -e '.result.resultType == "complete" and .result.ttlMs > 0 and .result.cacheScope == "private"
+  and (.result.supportedVersions | index("2026-07-28") != null) and (.result.instructions | length > 0)' >/dev/null \
+  || { cat "$SMOKE_TMP/mcp.body" >&2; die "server/discover did not answer the 2026-07-28 shape"; }
+log "discover: $(rpc_result | jq -c '{versions: .result.supportedVersions, ttlMs: .result.ttlMs}')"
+status="$(mcp "$AGENT_TOKEN" tools/list '{}')" || die "the request to $BASE/mcp failed"
+[ "$status" = 200 ] || { cat "$SMOKE_TMP/mcp.body" >&2; die "tools/list answered HTTP $status, want 200"; }
+rpc_result | jq -e '(.result.tools | map(.name) | index("memory_search") != null)
+  and (.result.tools | map(.name) | index("memory_put") != null)
+  and (.result.tools | all(.outputSchema.type == "object" and .annotations.openWorldHint == false))' >/dev/null \
+  || { cat "$SMOKE_TMP/mcp.body" >&2; die "tools/list did not list the agent's tools with output schemas"; }
+log "tools: $(rpc_result | jq -c '[.result.tools[].name]')"
+
 search_query "$AGENT_TOKEN"
 jq -e --arg p "$EXPECT_PATH" --arg q "$QUERY" '
   (.mode == "fts")
