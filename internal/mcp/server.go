@@ -40,7 +40,8 @@ type Options struct {
 	// MaxResultBytes bounds every tool answer; 0: DefaultMaxResultBytes.
 	MaxResultBytes int
 	// Groups is the tool groups the server exposes (CAPSA_TOOLS): a subset
-	// of the memory, tasks, skills and lint groups. Empty: all of them.
+	// of the memory, consolidate, tasks, skills and lint groups. Empty: all
+	// of them.
 	Groups []string
 	// Logger receives what the transport has to say at warning level and
 	// above; nil discards it.
@@ -194,16 +195,19 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 // The tool groups (CAPSA_TOOLS). A memory server that is only a memory
 // server must not carry the task, skill and lint tools into the catalog a
 // model reads on every turn: the configuration decides what an agent sees,
-// and a token's scopes decide what it may call.
+// and a token's scopes decide what it may call. The consolidation queue is
+// a group of its own, not part of memory: an installation whose agents never
+// consolidate does not pay for the queue in the catalog.
 const (
-	GroupMemory = "memory"
-	GroupTasks  = "tasks"
-	GroupSkills = "skills"
-	GroupLint   = "lint"
+	GroupMemory      = "memory"
+	GroupConsolidate = "consolidate"
+	GroupTasks       = "tasks"
+	GroupSkills      = "skills"
+	GroupLint        = "lint"
 )
 
 // AllGroups is every group, in the order they are documented.
-var AllGroups = []string{GroupMemory, GroupTasks, GroupSkills, GroupLint}
+var AllGroups = []string{GroupMemory, GroupConsolidate, GroupTasks, GroupSkills, GroupLint}
 
 // groups is the enabled set; empty means all of them, and memory is always
 // one of them — it cannot be turned off.
@@ -220,7 +224,7 @@ func ParseGroups(s string) ([]string, error) {
 			continue
 		}
 		if !slices.Contains(AllGroups, name) {
-			return nil, fmt.Errorf("unknown tool group %q (memory, tasks, skills, lint)", name)
+			return nil, fmt.Errorf("unknown tool group %q (%s)", name, strings.Join(AllGroups, ", "))
 		}
 		seen[name] = true
 	}
@@ -267,10 +271,11 @@ func scopesOf(tok *store.Token) scopes {
 
 // registerTools adds the tools the configuration's groups and the token's
 // scopes both allow, and returns them in the order tools/list answers them —
-// a reader's tools first, then the writes, then the lint, task and skill
-// tools, and memory_whoami last: the order a model reads a catalog — with
-// the tools the scopes leave out, and the scope each needs. A tool of a
-// disabled group is simply not there: on this server it is an unknown tool.
+// a reader's tools first, then the writes, then the consolidation queue,
+// the lint, task and skill tools, and memory_whoami last: the order a model
+// reads a catalog — with the tools the scopes leave out, and the scope each
+// needs. A tool of a disabled group is simply not there: on this server it
+// is an unknown tool.
 func (s *Server) registerTools(sdk *gomcp.Server, set scopes) (order []string, skipped map[string]string) {
 	skipped = map[string]string{}
 	add := func(bit scopes, scope, group, name string, register func()) {
