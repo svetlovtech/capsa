@@ -104,6 +104,30 @@ func TestIndexPage(t *testing.T) {
 	require.Len(t, scripts, 1, "one script, the application")
 	assert.Contains(t, scripts[0], `src="static/app.js"`)
 	assert.Contains(t, page, `<link rel="stylesheet" href="static/style.css">`)
+	// The icons the console builds with: one symbol per name app.js uses.
+	app, err := fs.ReadFile(assets, "app.js")
+	require.NoError(t, err)
+	used := regexp.MustCompile(`icon\('i-([a-z]+)'`).FindAllStringSubmatch(string(app), -1)
+	require.NotEmpty(t, used)
+	for _, u := range used {
+		assert.Contains(t, page, `<symbol id="i-`+u[1]+`"`, "the sprite defines i-"+u[1])
+	}
+}
+
+// TestAppTalksToTheAdminRoutes guards the contract between the page and the
+// admin API: the routes the console calls, with the methods the API answers.
+func TestAppTalksToTheAdminRoutes(t *testing.T) {
+	app, err := fs.ReadFile(assets, "app.js")
+	require.NoError(t, err)
+	for _, call := range []string{
+		"api('/status')", "api('/stats')", "api('/bundles'", "api('/search?' + query.toString())",
+		`method: 'PUT'`, "expected_version", "api('/tokens'", "api('/queries?limit='", "api('/audit?limit='", "/concepts/' + encPath(",
+	} {
+		assert.Contains(t, string(app), call)
+	}
+	// Every request stays on this origin: no absolute URL is ever fetched.
+	assert.NotContains(t, string(app), "fetch('http")
+	assert.NotContains(t, string(app), `fetch("http`)
 }
 
 func TestEveryAssetIsServed(t *testing.T) {
