@@ -60,7 +60,7 @@ func millis(d time.Duration) int64 { return d.Milliseconds() }
 // with no live lease is one whose holder died or ran out of time. Returns
 // claimed=false when another token holds the lease; nothing was written then.
 func (r *Repo) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration) (TaskLease, bool, error) {
-	rows, _ := r.db.Query(ctx, `INSERT INTO memory_task_leases (concept_id, token_id, holder, lease_until)
+	rows, err := r.db.Query(ctx, `INSERT INTO memory_task_leases (concept_id, token_id, holder, lease_until)
 		SELECT c.id, $2::uuid, $3, now() + $4 * interval '1 millisecond'
 		FROM memory_concepts c
 		WHERE c.id = $1 AND c.type = '`+taskType+`' AND c.status IN `+claimableSQL+`
@@ -68,6 +68,9 @@ func (r *Repo) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder s
 			claimed_at = now(), lease_until = EXCLUDED.lease_until
 		WHERE memory_task_leases.lease_until <= now()
 		RETURNING `+leaseReturning, conceptID, tokenID, holder, millis(lease))
+	if err != nil {
+		return TaskLease{}, false, fmt.Errorf("claim task: %w", mapErr(err))
+	}
 	l, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[TaskLease])
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TaskLease{}, false, nil
@@ -92,7 +95,7 @@ type ClaimedTaskRow struct {
 // is claiming and moves on to the next one. Returns ok=false when nothing is
 // ready for this caller.
 func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
-	rows, _ := r.db.Query(ctx, `WITH candidate AS (
+	rows, err := r.db.Query(ctx, `WITH candidate AS (
 			SELECT c.id
 			FROM memory_concepts c
 			WHERE c.bundle_id = $1::uuid AND c.type = '`+taskType+`' AND c.status IN `+statusOpen+`
@@ -115,6 +118,9 @@ func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID
 			x.claimed_at AS claimed_at, x.lease_until AS lease_until, true AS live, c.path AS path
 		FROM claimed x JOIN memory_concepts c ON c.id = x.concept_id`,
 		bundleID, escapeLike(prefix)+"%", tokenID, holder, millis(lease))
+	if err != nil {
+		return ClaimedTaskRow{}, false, fmt.Errorf("claim next task: %w", mapErr(err))
+	}
 	got, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[ClaimedTaskRow])
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ClaimedTaskRow{}, false, nil
@@ -131,9 +137,12 @@ func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID
 // another token's lease is never touched. Returns false when nothing was
 // renewed.
 func (r *Repo) RenewTaskLease(ctx context.Context, conceptID int64, tokenID string, lease time.Duration) (TaskLease, bool, error) {
-	rows, _ := r.db.Query(ctx, `UPDATE memory_task_leases SET lease_until = now() + $3 * interval '1 millisecond'
+	rows, err := r.db.Query(ctx, `UPDATE memory_task_leases SET lease_until = now() + $3 * interval '1 millisecond'
 		WHERE concept_id = $1 AND token_id = $2::uuid AND lease_until > now()
 		RETURNING `+leaseReturning, conceptID, tokenID, millis(lease))
+	if err != nil {
+		return TaskLease{}, false, fmt.Errorf("renew task lease: %w", mapErr(err))
+	}
 	l, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[TaskLease])
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TaskLease{}, false, nil
@@ -146,7 +155,10 @@ func (r *Repo) RenewTaskLease(ctx context.Context, conceptID int64, tokenID stri
 
 // GetTaskLease returns the lease row of the task, false when it has none.
 func (r *Repo) GetTaskLease(ctx context.Context, conceptID int64) (TaskLease, bool, error) {
-	rows, _ := r.db.Query(ctx, `SELECT `+leaseReturning+` FROM memory_task_leases WHERE concept_id = $1`, conceptID)
+	rows, err := r.db.Query(ctx, `SELECT `+leaseReturning+` FROM memory_task_leases WHERE concept_id = $1`, conceptID)
+	if err != nil {
+		return TaskLease{}, false, fmt.Errorf("get task lease: %w", mapErr(err))
+	}
 	l, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[TaskLease])
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TaskLease{}, false, nil
