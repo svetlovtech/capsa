@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/database"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -32,7 +33,7 @@ var (
 var settings = []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
-	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
+	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
 
@@ -85,6 +86,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction)
 	assert.True(t, cfg.EmbeddingsInputType)
 	assert.Equal(t, 2*time.Minute, cfg.IndexInterval)
+	assert.Equal(t, database.DefaultVectorEFSearch, cfg.VectorEFSearch, "the default: an unset or empty setting")
 	assert.Equal(t, 20, cfg.RerankCandidates)
 	assert.Zero(t, cfg.RerankMinScore)
 	assert.Equal(t, 15*time.Minute, cfg.TaskLease)
@@ -98,6 +100,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("CAPSA_EMBEDDINGS_DOC_PREFIX", "passage: ")
 	t.Setenv("CAPSA_EMBEDDINGS_INPUT_TYPE", "false")
 	t.Setenv("CAPSA_EMBEDDINGS_DATA_COLLECTION", "deny")
+	t.Setenv("CAPSA_VECTOR_EF_SEARCH", "400")
 	t.Setenv("CAPSA_INDEX_INTERVAL_SECONDS", "30")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
@@ -108,6 +111,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, cfg.EmbeddingsQueryInstruction)
 	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "query: ")
+	assert.Equal(t, 400, cfg.VectorEFSearch)
 	assert.Equal(t, 30*time.Second, cfg.IndexInterval)
 	assert.False(t, cfg.EmbeddingsInputType)
 	assert.Equal(t, "deny", cfg.EmbeddingsDataCollection, "read as written: the provider sends it (internal/embed pins the body)")
@@ -145,6 +149,8 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"an input type that is not a boolean", map[string]string{"CAPSA_EMBEDDINGS_INPUT_TYPE": "x"}, "must be a boolean"},
 		{"a data collection that is not deny", map[string]string{"CAPSA_EMBEDDINGS_DATA_COLLECTION": "allow"}, `must be "deny" or empty`},
 		{"an interval that is not a number", map[string]string{"CAPSA_INDEX_INTERVAL_SECONDS": "x"}, "must be an integer"},
+		{"an ef_search that is not a number", map[string]string{"CAPSA_VECTOR_EF_SEARCH": "x"}, "must be an integer"},
+		{"an ef_search of zero", map[string]string{"CAPSA_VECTOR_EF_SEARCH": "0"}, "1 or more"},
 		{"a base URL that is not http(s)", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "tei:8080"}, "http(s) URL"},
 		{"a base URL without a host", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://"}, "http(s) URL"},
 		{"a log level that does not exist", map[string]string{"CAPSA_LOG_LEVEL": "verbose"}, "CAPSA_LOG_LEVEL"},

@@ -2,6 +2,7 @@ package store
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -124,4 +125,64 @@ func TestSearchFTSRefusesAHitThatDoesNotOpen(t *testing.T) {
 	require.Error(t, err, "the tsv still matches; the text it points at does not open")
 	assert.Contains(t, err.Error(), "no content key is configured")
 	assert.Nil(t, hits)
+}
+
+// A vector search orders equal distances deterministically — the older
+// concept first, then the chunk's place — because the SQL now orders by the
+// distance alone (the one form the HNSW index can answer) and the database
+// returns ties in any order: the exact scan's top-N sort is not stable, and
+// the index's is the graph's. The order is the service's, set after the
+// read; the answer must not depend on the plan.
+func TestSearchVectorOrdersTiesDeterministically(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	// Three concepts with the same two chunk vectors each: every distance
+	// ties, across concepts and within them.
+	same := []ChunkInput{{Ord: 0, Heading: "H", Text: "alpha"}, {Ord: 1, Heading: "H", Text: "beta"}}
+	ids := make([]int64, 3)
+	for i, path := range []string{"c", "a", "b"} {
+		c := seedConcept(t, r, b.ID, path, "body", same)
+		ids[i] = c.ID
+		storeEmbeddings(ctx, t, r, c.ID, []int{0, 1}, [][]float32{unit(0), unit(0)})
+	}
+	// ids are in creation order c, a, b: the older concept first means c
+	// before a before b whatever their names.
+	want := make([][2]int64, 0, 6)
+	for _, id := range ids {
+		want = append(want, [2]int64{id, 0}, [2]int64{id, 1})
+	}
+	for range 5 {
+		hits, err := r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m"}, 10)
+		require.NoError(t, err)
+		require.Len(t, hits, 6)
+		got := make([][2]int64, 0, 6)
+		for _, h := range hits {
+			assert.Equal(t, float32(1), h.Score)
+			got = append(got, [2]int64{h.ConceptID, int64(h.Ord)})
+		}
+		assert.Equal(t, want, got, "the same order every time")
+	}
+	// A nearer vector leads whatever its concept's age: every other chunk
+	// becomes a little farther from the query.
+	near := make([]float32, VectorDim)
+	near[0], near[1] = 1, 0.5 // cosine 0.894 with the query
+	_, err := r.db.Exec(ctx, `UPDATE memory_chunks SET embedding = $2::halfvec WHERE NOT (concept_id = $1 AND ord = 0)`, ids[2], vectorLiteral(near))
+	require.NoError(t, err)
+	hits, err := r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m"}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 6)
+	assert.Equal(t, ids[2], hits[0].ConceptID, "the exact match leads")
+	assert.Equal(t, 0, hits[0].Ord)
+	assert.Greater(t, hits[0].Score, hits[1].Score)
+	assert.Equal(t, append(slices.Clone(want[:4]), want[5]), got2(hits[1:]), "and the ties behind it keep their order")
+}
+
+// got2 is the (concept, ord) of each hit.
+func got2(hits []Hit) [][2]int64 {
+	out := make([][2]int64, 0, len(hits))
+	for i := range hits {
+		out = append(out, [2]int64{hits[i].ConceptID, int64(hits[i].Ord)})
+	}
+	return out
 }
