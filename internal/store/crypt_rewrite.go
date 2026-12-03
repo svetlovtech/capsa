@@ -97,6 +97,13 @@ type queryRow struct {
 	Query string `db:"query"`
 }
 
+type skillFileRow struct {
+	ID        int64  `db:"id"`
+	ConceptID int64  `db:"concept_id"`
+	Path      string `db:"path"`
+	Content   string `db:"content"`
+}
+
 // lockedRows reads every row of a SELECT ... FOR UPDATE into memory, for the
 // rewrite: the lock the statement took is held until the transaction ends.
 func lockedRows[T any](ctx context.Context, tx pgx.Tx, table, query string) ([]T, error) {
@@ -264,6 +271,30 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 		if qbatch.Len() > 0 {
 			if err := tx.SendBatch(ctx, qbatch).Close(); err != nil {
 				return fmt.Errorf("rewrite query log: %w", err)
+			}
+		}
+
+		// skill files: content
+		skillFiles, err := lockedRows[skillFileRow](ctx, tx, "skill files", `SELECT id, concept_id, path, content
+			FROM memory_skill_files ORDER BY id FOR UPDATE`)
+		if err != nil {
+			return err
+		}
+		fbatch := &pgx.Batch{}
+		for _, f := range skillFiles {
+			content, ch, err := r.rewrite(seal, f.Content, skillFileAAD(f.ConceptID, f.Path)+"content")
+			if err != nil {
+				return err
+			}
+			if !ch {
+				continue
+			}
+			fbatch.Queue(`UPDATE memory_skill_files SET content = $2 WHERE id = $1`, f.ID, content)
+			n++
+		}
+		if fbatch.Len() > 0 {
+			if err := tx.SendBatch(ctx, fbatch).Close(); err != nil {
+				return fmt.Errorf("rewrite skill files: %w", err)
 			}
 		}
 		return nil
