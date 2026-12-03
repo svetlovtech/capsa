@@ -65,17 +65,18 @@ type SkillDoc struct {
 // `license`, `compatibility`, `metadata`, `allowed-tools`, OKF keys — is
 // kept as written: capsa adds one line and changes none.
 func ParseSkillDoc(raw []byte) (*SkillDoc, error) {
-	open, body, ok := splitSkillDoc(raw)
-	if !ok {
+	// Where the block opens and closes is the parser's one definition (a byte
+	// order mark and CRLF line endings included), not a copy for skills.
+	s := string(raw)
+	sp, ok := findFrontmatter(s)
+	if sp.open == 0 {
 		return nil, fmt.Errorf("okf: %s: no frontmatter (it must open with a `---` block that has a description)", SkillFileName)
 	}
-	text := strings.ReplaceAll(string(body), "\r\n", "\n")
-	end, _ := closingDelimiter(text)
-	if end < 0 {
+	if !ok {
 		return nil, fmt.Errorf("okf: %s: the frontmatter is not closed", SkillFileName)
 	}
 	var fm map[string]any
-	if err := yaml.Unmarshal([]byte(text[:end]), &fm); err != nil {
+	if err := yaml.Unmarshal([]byte(strings.ReplaceAll(s[sp.open:sp.closeAt], "\r\n", "\n")), &fm); err != nil {
 		return nil, fmt.Errorf("okf: %s: frontmatter: %w", SkillFileName, err)
 	}
 	if typ, hasType := fm["type"]; hasType {
@@ -94,37 +95,16 @@ func ParseSkillDoc(raw []byte) (*SkillDoc, error) {
 	}
 	// One line, right after the opening delimiter, in the file's own line
 	// ending: the rest of the file is untouched.
-	nl := []byte("\n")
-	if bytes.HasSuffix(open, []byte("\r\n")) {
-		nl = []byte("\r\n")
+	nl := "\n"
+	if strings.HasSuffix(s[:sp.open], "\r\n") {
+		nl = "\r\n"
 	}
-	line := append([]byte("type: "+SkillType), nl...)
 	return &SkillDoc{
 		Name:        str(fm[SkillNameKey]),
 		Description: str(fm["description"]),
-		Content:     bytes.Join([][]byte{raw[:len(open)], line, raw[len(open):]}, nil),
+		Content:     []byte(s[:sp.open] + "type: " + SkillType + nl + s[sp.open:]),
 		AddedType:   true,
 	}, nil
-}
-
-// splitSkillDoc splits a SKILL.md into its opening delimiter line (a byte
-// order mark included) and what follows it. ok is false when the file does
-// not open with a line that is exactly `---`.
-func splitSkillDoc(raw []byte) (open, body []byte, ok bool) {
-	rest := bytes.TrimPrefix(raw, []byte("\ufeff"))
-	if !bytes.HasPrefix(rest, []byte("---")) {
-		return nil, nil, false
-	}
-	nl := bytes.IndexByte(rest, '\n')
-	if nl < 0 {
-		return nil, nil, false
-	}
-	line := rest[3:nl] // between the dashes and the newline: "" or "\r"
-	if len(line) > 0 && string(line) != "\r" {
-		return nil, nil, false
-	}
-	at := len(raw) - len(rest) + nl + 1
-	return raw[:at], raw[at:], true
 }
 
 // SkillFile is one file of a skill folder: a path relative to the folder,
