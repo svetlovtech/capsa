@@ -204,7 +204,7 @@ func TestReadPathsRefuseAColumnSealedWithAnotherKey(t *testing.T) {
 		{"chunk heading", chunkAAD(c.ID, 0) + "heading", func(v string) {
 			_, err := r.db.Exec(ctx, `UPDATE memory_chunks SET heading = $2 WHERE concept_id = $1 AND ord = 0`, c.ID, v)
 			require.NoError(t, err)
-		}, func() error { _, err := r.ListPendingChunks(ctx, 10); return err }},
+		}, func() error { _, err := r.ListPendingChunks(ctx, 10, "m"); return err }},
 	}
 	for _, col := range columns {
 		t.Run(col.name, func(t *testing.T) {

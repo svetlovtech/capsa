@@ -45,6 +45,10 @@ type OpenAIConfig struct {
 	Timeout time.Duration
 	// Client overrides the HTTP client (nil = Timeout applied).
 	Client *http.Client
+	// Attempts is how many times a request that failed in a way that can
+	// change is tried, with backoff, before its error is final (0 = 3). A
+	// failover's second endpoint takes 1: it is the one more try.
+	Attempts int
 }
 
 // OpenAI is a Provider over an OpenAI-compatible embeddings API.
@@ -53,6 +57,8 @@ type OpenAI struct {
 	client *http.Client
 	// backoff is the base wait between retries (tests shorten it).
 	backoff time.Duration
+	// attempts is OpenAIConfig.Attempts, the default applied.
+	attempts int
 }
 
 const (
@@ -84,7 +90,11 @@ func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: cfg.Timeout}
 	}
-	return &OpenAI{cfg: *cfg, client: cfg.Client, backoff: time.Second}, nil
+	attempts := cfg.Attempts
+	if attempts <= 0 {
+		attempts = maxAttempts
+	}
+	return &OpenAI{cfg: *cfg, client: cfg.Client, backoff: time.Second, attempts: attempts}, nil
 }
 
 // Name identifies the provider by its model.
@@ -164,7 +174,7 @@ func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) 
 		return nil, fmt.Errorf("embeddings request: %w", err)
 	}
 	var lastErr error
-	for attempt := range maxAttempts {
+	for attempt := range p.attempts {
 		if attempt > 0 {
 			wait := p.backoff * time.Duration(1<<(attempt-1))
 			var retryAfter time.Duration
@@ -185,19 +195,20 @@ func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) 
 			return vecs, nil
 		}
 		lastErr = err
-		if !retryable(err) {
+		if !Retryable(err) {
 			return nil, err
 		}
 	}
 	return nil, lastErr
 }
 
-// retryable reports whether asking again can change the outcome: a rate limit,
+// Retryable reports whether asking again can change the outcome: a rate
+// limit,
 // a server error, an answer with the wrong number of vectors, or an exchange
 // that did not complete. Anything else is final — a client error, a wrong
 // dimension, an index twice, a body that does not parse — and is returned at
 // once: the same answer came back after every backoff.
-func retryable(err error) bool {
+func Retryable(err error) bool {
 	if se, ok := errors.AsType[*statusError](err); ok {
 		return se.retryable
 	}

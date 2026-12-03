@@ -93,8 +93,36 @@ func New(repo *store.Repo, provider embed.Provider, logger *slog.Logger, cfg Con
 	if logger == nil {
 		logger = slog.Default()
 	}
+	// A failover endpoint says when it answered: by host, an identifier, at
+	// debug — never a text, never a vector.
+	if fo := failoverOf(provider); fo != nil {
+		fo.OnFallback = func(host string) {
+			logger.Debug("capsa: embeddings answered by the fallback endpoint", "host", host)
+		}
+	}
 	return &Service{repo: repo, embed: provider, logger: logger, cfg: cfg}
 }
+
+// failoverOf is the failover under a provider, if there is one: the
+// provider itself, or the one its query cache wraps.
+func failoverOf(p embed.Provider) *embed.Failover {
+	switch v := p.(type) {
+	case *embed.Failover:
+		return v
+	case *embed.Cached:
+		fo, _ := v.Inner().(*embed.Failover)
+		return fo
+	}
+	return nil
+}
+
+// Config is the service's configuration as it was built, the defaults
+// applied: the reranker's candidates and floor, the search's limits and the
+// task lease. A copy.
+func (s *Service) Config() Config { return s.cfg }
+
+// RerankerName is the reranker's name, "" when none is configured.
+func (s *Service) RerankerName() string { return s.cfg.RerankerName() }
 
 // HasEmbeddings reports whether vector search is available.
 func (s *Service) HasEmbeddings() bool { return s.embed != nil }
@@ -105,14 +133,19 @@ func (s *Service) HasEmbeddings() bool { return s.embed != nil }
 
 // BundleInfo is a bundle with its concept count.
 type BundleInfo struct {
-	ID          string          `json:"id"`
-	Slug        string          `json:"slug"`
-	Title       string          `json:"title"`
-	Description string          `json:"description"`
-	OKFVersion  string          `json:"okf_version"`
-	Concepts    int64           `json:"concepts"`
-	Pending     int             `json:"pending_chunks"`
-	Settings    json.RawMessage `json:"settings"`
+	ID          string `json:"id"`
+	Slug        string `json:"slug"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	OKFVersion  string `json:"okf_version"`
+	Concepts    int64  `json:"concepts"`
+	// Pending counts the chunks waiting for the configured model: no vector
+	// yet, or one another model made, or one of no recorded model (they are
+	// made again, and count as pending until then — what a model switch or
+	// an upgrade looks like before `capsa index` has run;
+	// Stats.StaleEmbeddings says how many of them carry a stale vector).
+	Pending  int             `json:"pending_chunks"`
+	Settings json.RawMessage `json:"settings"`
 }
 
 // ListBundles returns every bundle.
@@ -121,10 +154,11 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list bundles: %w", err)
 	}
+	model := s.embedName()
 	out := make([]BundleInfo, 0, len(rows))
 	for i := range rows {
 		r := &rows[i]
-		pending, err := s.repo.CountPendingChunks(ctx, r.ID)
+		pending, err := s.repo.CountPendingChunks(ctx, r.ID, model)
 		if err != nil {
 			return nil, fmt.Errorf("count pending chunks of %s: %w", r.Slug, err)
 		}
@@ -132,6 +166,28 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 			Concepts: r.Concepts, Pending: pending, Settings: r.Settings})
 	}
 	return out, nil
+}
+
+// embedName is the configured embedding model's name — the identity every
+// vector is recorded with and ranked by — or "" when there is no provider.
+func (s *Service) embedName() string {
+	if s.embed == nil {
+		return ""
+	}
+	return s.embed.Name()
+}
+
+// StaleEmbeddings is how many chunks of the whole installation carry a
+// vector the configured model did not make — another model's (not ranked),
+// or of no recorded model (ranked as if the configured model made it) —
+// waiting to be made again by the worker or `capsa index`. Zero without a
+// provider.
+func (s *Service) StaleEmbeddings(ctx context.Context) (int, error) {
+	n, err := s.repo.CountStaleEmbeddings(ctx, "", s.embedName())
+	if err != nil {
+		return 0, fmt.Errorf("stale embeddings: %w", err)
+	}
+	return n, nil
 }
 
 // bundleSettings records how a bundle is indexed; the experiment checks it
@@ -501,7 +557,7 @@ func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string
 		return nil, err
 	}
 	st.Edges = edges
-	pending, err := repo.CountPendingChunks(ctx, bundle.ID)
+	pending, err := repo.CountPendingChunks(ctx, bundle.ID, s.embedName())
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
@@ -1083,7 +1139,7 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	// This concept's pending chunks and no others: the whole installation's
 	// listing used to be read and opened here, on every put, for the chunks
 	// of one concept to be picked out of it.
-	pending, err := s.repo.ListPendingChunksOf(ctx, conceptID)
+	pending, err := s.repo.ListPendingChunksOf(ctx, conceptID, s.embed.Name())
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
@@ -1099,7 +1155,7 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
-	if _, err := s.repo.SetChunkEmbeddings(ctx, conceptID, pending[0].Version, ords, vecs); err != nil {
+	if _, err := s.repo.SetChunkEmbeddings(ctx, conceptID, pending[0].Version, s.embed.Name(), ords, vecs); err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
 	return nil
