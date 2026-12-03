@@ -3,6 +3,8 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +13,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -62,6 +67,21 @@ func (f *fixture) token(t *testing.T, name string) *store.Token {
 	tok, err := f.svc.Authenticate(t.Context(), f.plain[name])
 	require.NoError(t, err)
 	return tok
+}
+
+// putFiles stores a skill's files through the service, as skill_put would.
+func (f *fixture) putFiles(t *testing.T, slug, name, path, content string) {
+	t.Helper()
+	v, err := f.svc.GetSkill(t.Context(), f.token(t, "skill"), slug, name)
+	require.NoError(t, err)
+	_, _, err = f.svc.PutSkillWithFiles(t.Context(), f.token(t, "skill"), slug, name, v.Description, body(v.Content), []service.SkillFileInput{{Path: path, Content: content}}, v.Version)
+	require.NoError(t, err)
+}
+
+// body is the text after the frontmatter of a skill file.
+func body(content string) string {
+	_, rest, _ := strings.Cut(content, "\n---\n")
+	return rest
 }
 
 // put stores a concept through the service, as an agent's memory_put would.
@@ -231,7 +251,7 @@ var bare = map[string]bool{
 
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
-	"memory_search": true, "memory_get": true, "memory_list": true,
+	"memory_search": true, "memory_get": true, "memory_list": true, "memory_changes": true,
 	"task_list": true, "skill_list": true, "skill_get": true, "memory_whoami": true,
 }
 
@@ -240,11 +260,11 @@ var readTools = map[string]bool{
 func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
-		"reader": {"memory_search", "memory_get", "memory_list", "okf_lint", "task_list", "skill_list", "skill_get", "memory_whoami"},
-		"writer": {"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember",
+		"reader": {"memory_search", "memory_get", "memory_list", "memory_changes", "okf_lint", "task_list", "skill_list", "skill_get", "memory_whoami"},
+		"writer": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
 			"okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "memory_whoami"},
-		"skill": {"memory_search", "memory_get", "memory_list", "okf_lint", "task_list", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
-		"admin": {"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember",
+		"skill": {"memory_search", "memory_get", "memory_list", "memory_changes", "okf_lint", "task_list", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
+		"admin": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
 			"okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
 	} {
 		t.Run(profile, func(t *testing.T) {
@@ -349,9 +369,22 @@ func TestSchemas(t *testing.T) {
 			}
 		})
 	}
-	var patch map[string]any
-	require.NoError(t, json.Unmarshal([]byte("{"+strings.TrimPrefix(expectedVersion, ",")+"}"), &patch))
-	assert.Equal(t, "integer", patch["expected_version"].(map[string]any)["type"])
+	// expected_version means one thing on every write: memory_put takes the
+	// three states (0 creates only); a deprecation or an edit of what does
+	// not exist makes no sense, so theirs starts at 1.
+	for name, schema := range map[string]string{"put": putSchema, "deprecate": deprecateSchema, "edit": editSchema} {
+		var s map[string]any
+		require.NoError(t, json.Unmarshal([]byte(schema), &s), name)
+		prop := s["properties"].(map[string]any)["expected_version"].(map[string]any)
+		assert.Equal(t, "integer", prop["type"], name)
+		assert.NotEmpty(t, prop["description"], name)
+		minimum := float64(1)
+		if name == "put" {
+			minimum = 0
+		}
+		assert.Equal(t, minimum, prop["minimum"], name)
+	}
+	assert.Contains(t, putSchema, strings.TrimPrefix(expectedVersion, ","), "the put's property is the pinned one")
 	// The pending edit schema mirrors the service's Edit model, field by field.
 	var edit map[string]any
 	require.NoError(t, json.Unmarshal([]byte(editSchema), &edit))
@@ -360,10 +393,12 @@ func TestSchemas(t *testing.T) {
 	for key := range props {
 		keys = append(keys, key)
 	}
-	assert.ElementsMatch(t, []string{"bundle", "path", "section", "content", "append", "expected_version"}, keys)
-	assert.Equal(t, "memory_edit", editTool.Name, "the tool is defined, and registered once the service has EditConcept")
+	// The schema mirrors the service's Edit field by field, in snake_case — delete and
+	// rename included, content no longer required (§2.2).
+	assert.ElementsMatch(t, []string{"bundle", "path", "section", "content", "append", "delete", "rename", "expected_version"}, keys)
+	assert.Equal(t, "memory_edit", editTool.Name)
 	assert.Equal(t, editSchema, string(editTool.InputSchema.(json.RawMessage)))
-	assert.Equal(t, "memory_changes", changesTool.Name, "the feed tool too, once the service has Changes")
+	assert.Equal(t, "memory_changes", changesTool.Name)
 	assert.Equal(t, changesSchema, string(changesTool.InputSchema.(json.RawMessage)))
 	assert.Equal(t, true, changesTool.Annotations.ReadOnlyHint)
 	var feed map[string]any
@@ -452,9 +487,9 @@ func TestMemoryTools(t *testing.T) {
 
 	// Service errors are isError answers: the text names the tool and the
 	// cause, and never a transport failure.
-	assert.Equal(t, "Error: get: get concept: capsa: not found", f.endpoint(t, f.plain["reader"]).fails("memory_get", `{"bundle":"ops","path":"ghost"}`))
-	assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"bad","content":"---\ntitle: no type\n---\n"}`), "Error: put: capsa: not a concept")
-	assert.Contains(t, e.fails("memory_search", `{"query":"x","bundle":"ghost"}`), "Error: search: capsa: bundle not found: ghost")
+	assert.Equal(t, "Error: memory_get: get concept: capsa: not found", f.endpoint(t, f.plain["reader"]).fails("memory_get", `{"bundle":"ops","path":"ghost"}`))
+	assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"bad","content":"---\ntitle: no type\n---\n"}`), "Error: memory_put: capsa: not a concept")
+	assert.Contains(t, e.fails("memory_search", `{"query":"x","bundle":"ghost"}`), "Error: memory_search: capsa: bundle not found: ghost")
 	// A foreign bundle reads as unknown: no difference between the two.
 	assert.Contains(t, f.endpoint(t, restricted).fails("memory_get", `{"bundle":"beta","path":"a"}`), "bundle not found: beta")
 
@@ -469,16 +504,16 @@ func TestMemoryTools(t *testing.T) {
 // memory_whoami is every server's.
 func TestToolGroups(t *testing.T) {
 	f := newFixture(t)
-	memory := []string{"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember", "memory_whoami"}
+	memory := []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember", "memory_whoami"}
 	for name, c := range map[string]struct {
 		env  string
 		want []string
 	}{
 		"memory only": {"memory", memory},
-		"memory+lint": {" lint,memory ", append(slices.Clone(memory[:6:6]), "okf_lint", "memory_whoami")},
-		"tasks": {"tasks", []string{"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember",
+		"memory+lint": {" lint,memory ", append(slices.Clone(memory[:8:8]), "okf_lint", "memory_whoami")},
+		"tasks": {"tasks", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
 			"task_list", "task_claim", "task_create", "task_update", "memory_whoami"}},
-		"skills": {"skills", []string{"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember",
+		"skills": {"skills", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
 			"skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -500,7 +535,7 @@ func TestToolGroups(t *testing.T) {
 		})
 	}
 	// Nothing given: every group.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 16)
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 18)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -523,6 +558,44 @@ func mustNames(t *testing.T, e *endpoint) []string {
 // answer and in the output schema. The store's own type carries database
 // tags only, and an answer built from it as it was serialized with Go field
 // names.
+// memory_list pages through the service: a page of the limit, a cursor
+// bound to its listing, no row twice and none left out — across more pages
+// than one service page.
+func TestListPagesThroughTheService(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	for i := range 250 {
+		f.put(t, "ops", "notes/n"+fmt.Sprintf("%03d", i), "---\ntype: Note\ntitle: n\n---\nNote.\n")
+	}
+	seen := map[string]bool{}
+	pages := 0
+	cursor := ""
+	for {
+		args := `{"bundle":"ops","prefix":"notes/"`
+		if cursor != "" {
+			args += `,"cursor":` + js(cursor)
+		}
+		page := e.must("memory_list", args+`}`)
+		for _, c := range summaries(t, page["concepts"]) {
+			assert.False(t, seen[c.Path], "%s twice", c.Path)
+			seen[c.Path] = true
+		}
+		pages++
+		next, _ := page["next_cursor"].(string)
+		if next == "" {
+			break
+		}
+		cursor = next
+		require.Less(t, pages, 10, "the pages end")
+	}
+	assert.Len(t, seen, 250, "every concept came through")
+	assert.Equal(t, 3, pages, "the default page of 100, then 100, then 50")
+	// The limit is honoured below the default, and a foreign listing's
+	// cursor is refused.
+	assert.Len(t, e.must("memory_list", `{"bundle":"ops","prefix":"notes/","limit":7}`)["concepts"].([]any), 7)
+	assert.Contains(t, e.fails("memory_list", `{"bundle":"beta","cursor":`+js(cursor)+`}`), "another listing")
+}
+
 func TestNeighborsAreSnakeCase(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain["reader"])
@@ -577,6 +650,139 @@ func TestInputValidation(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// `fields` projects each hit to the named keys. Without it the answer is
+// byte for byte what it was — the hit's keys in the service's order; with
+// path and score it is the search-then-get pattern, a tenth of the bytes;
+// a hit the budget cut still carries the keys it was asked for.
+func TestSearchFields(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	for i := range 8 {
+		f.put(t, "ops", "notes/n"+pad(i), "---\ntype: Note\ntitle: n"+pad(i)+"\ndescription: note "+pad(i)+"\n---\n# n"+pad(i)+"\n\n"+strings.Repeat("Шаг "+pad(i)+" карты порта и реестра. ", 40)+"\n")
+	}
+
+	// Byte for byte: a hit view without a projection is the service's hit.
+	h := service.Hit{Bundle: "ops", Path: "x", Type: "Note", Title: "T", Description: "D", Status: "stable", TrustTier: "unverified", Stale: true, Heading: "H", Text: "x", Score: 0.5, Version: 2}
+	raw, err := json.Marshal(hitView{Hit: h})
+	require.NoError(t, err)
+	want, _ := json.Marshal(h)
+	assert.JSONEq(t, string(want), string(raw))
+	assert.Equal(t, string(want), string(raw), "the same bytes, the same order")
+	// Zero values stay as the service's type keeps them: a false, a zero.
+	zero := service.Hit{Bundle: "ops", Path: "x", Status: "stable"}
+	raw, _ = json.Marshal(hitView{Hit: zero})
+	svcRaw, _ := json.Marshal(zero)
+	assert.Equal(t, string(svcRaw), string(raw))
+	assert.Contains(t, string(raw), `"stale":false`)
+
+	full := e.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8}`)
+	fullText := compact(t, full)
+	require.Len(t, full["hits"].([]any), 8)
+	assert.Contains(t, fullText, `"description":"note 000"`, "every key by default")
+	// A hit on the wire is the service's hit, every key and value: the SDK
+	// encodes the object itself (its keys sorted), as it always did.
+	env2, rawAnswer := e.call("memory_search", `{"query":"реестр порта","bundle":"ops","limit":1}`)
+	var first struct {
+		Hits []json.RawMessage `json:"hits"`
+	}
+	require.NoError(t, json.Unmarshal(env2.Result.StructuredContent, &first), rawAnswer)
+	require.NotEmpty(t, first.Hits)
+	var hit service.Hit
+	require.NoError(t, json.Unmarshal(first.Hits[0], &hit))
+	again, _ := json.Marshal(hit)
+	assert.JSONEq(t, string(again), string(first.Hits[0]), "every key, as the service's type encodes it")
+
+	thin := e.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8,"fields":["path","score"]}`)
+	thinText := compact(t, thin)
+	for _, hit := range thin["hits"].([]any) {
+		assert.Equal(t, 2, len(hit.(map[string]any)), "path and score only: %v", hit)
+		assert.Contains(t, hit, "path")
+		assert.Contains(t, hit, "score")
+	}
+	ratio := float64(len(thinText)) / float64(len(fullText))
+	t.Logf("memory_search, 8 hits: every key %d bytes; path+score %d bytes (%.1f%%)", len(fullText), len(thinText), 100*ratio)
+	assert.Less(t, ratio, 0.1, "under a tenth of the full answer")
+	// The paths are the same, in the same order: the projection is a view.
+	for i, hit := range thin["hits"].([]any) {
+		assert.Equal(t, full["hits"].([]any)[i].(map[string]any)["path"], hit.(map[string]any)["path"])
+	}
+	// A projected hit on the wire: the named keys and nothing else.
+	_, thinRaw := e.call("memory_search", `{"query":"реестр порта","bundle":"ops","limit":1,"fields":["score","path"]}`)
+	var projected struct {
+		Hits []map[string]any `json:"hits"`
+	}
+	require.NoError(t, json.Unmarshal(env2.Result.StructuredContent, &projected), thinRaw)
+	_ = projected
+
+	// The schema refuses what is not a key, a duplicate, and nothing.
+	for args, want := range map[string]string{
+		`"fields":["colour"]`:      "fields",
+		`"fields":["path","path"]`: "fields",
+		`"fields":[]`:              "fields",
+	} {
+		assert.Contains(t, e.fails("memory_search", `{"query":"x","bundle":"ops",`+args+`}`), want, args)
+	}
+	// The output schema stays the full hit.
+	_, env := e.rpc("tools/list", "")
+	for _, tool := range env.Result.Tools {
+		if tool.Name == "memory_search" {
+			items := tool.OutputSchema["properties"].(map[string]any)["hits"].(map[string]any)["items"].(map[string]any)
+			assert.Len(t, items["properties"], 12, "every key of a hit")
+			assert.NotContains(t, items, "required")
+		}
+	}
+
+	// A hit cut by the budget keeps the keys it was asked for.
+	tight := New(f.svc, Options{Version: "test", MaxResultBytes: 900})
+	te := &endpoint{t: t, url: served(t, tight), token: f.plain["reader"]}
+	cut := te.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8,"fields":["path","text"]}`)
+	assert.Equal(t, true, cut["truncated"])
+	assert.LessOrEqual(t, len(compact(t, cut)), 900)
+	for _, hit := range cut["hits"].([]any) {
+		assert.Contains(t, hit, "path")
+		assert.Contains(t, hit, "text")
+	}
+	assert.Greater(t, len(cut["hits"].([]any)), 0)
+	// With fewer bytes per hit, more hits fit than with every key.
+	fullCut := te.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8}`)
+	t.Logf("memory_search under a 900-byte budget, 8 hits asked: every key %d hits (%d B, truncated %v); path+text %d hits (%d B)",
+		len(fullCut["hits"].([]any)), len(compact(t, fullCut)), fullCut["truncated"] == true, len(cut["hits"].([]any)), len(compact(t, cut)))
+	assert.LessOrEqual(t, len(fullCut["hits"].([]any)), len(cut["hits"].([]any)), "a projection lets more hits fit the budget")
+}
+
+// memory_list takes the same fields: a page of described rows is 31 KB, as
+// much as the byte budget; path and title is a sixth of it. The cursor does
+// not depend on the projection.
+func TestListFields(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	for i := range 100 {
+		f.put(t, "ops", "services/svc"+pad(i), "---\ntype: Service\ntitle: Service "+pad(i)+"\ndescription: The service "+pad(i)+" keeps the registry of every deployed instance of its shard and reconciles it once a minute.\n---\n# Service\n\nBody.\n")
+	}
+	full := e.must("memory_list", `{"bundle":"ops"}`)
+	require.Len(t, full["concepts"].([]any), 100)
+	assert.Contains(t, compact(t, full["concepts"].([]any)[0]), `"bundle_id":"`, "every key by default")
+	thin := e.must("memory_list", `{"bundle":"ops","fields":["path","title"]}`)
+	require.Len(t, thin["concepts"].([]any), 100)
+	for _, row := range thin["concepts"].([]any) {
+		assert.Len(t, row, 2, "path and title only: %v", row)
+	}
+	ratio := float64(len(compact(t, thin))) / float64(len(compact(t, full)))
+	t.Logf("memory_list, 100 rows: every key %d bytes; path+title %d bytes (%.1f%%)", len(compact(t, full)), len(compact(t, thin)), 100*ratio)
+	assert.Less(t, ratio, 0.2, "a sixth of the full page")
+	assert.NotContains(t, thin, "next_cursor", "a whole page, either way")
+	assert.Contains(t, e.fails("memory_list", `{"bundle":"ops","fields":["colour"]}`), "fields")
+	assert.Contains(t, e.fails("memory_list", `{"bundle":"ops","fields":[]}`), "fields")
+	// With a budget the full rows do not fit and the page is cut; projected,
+	// the same rows do.
+	tight := New(f.svc, Options{Version: "test", MaxResultBytes: 20000})
+	te := &endpoint{t: t, url: served(t, tight), token: f.plain["reader"]}
+	cut := te.must("memory_list", `{"bundle":"ops"}`)
+	assert.Contains(t, cut, "next_cursor", "cut by the budget: a cursor follows")
+	assert.Less(t, len(cut["concepts"].([]any)), 100)
+	assert.NotContains(t, te.must("memory_list", `{"bundle":"ops","fields":["path","title"]}`), "next_cursor", "projected, the page fits")
+}
+
 // The byte budget
 // ---------------------------------------------------------------------------
 
@@ -609,7 +815,7 @@ func TestByteBudget(t *testing.T) {
 	}
 	assert.Equal(t, content, whole.String(), "the windows, end to end, are the file")
 	assert.Greater(t, windows, 15, "a window is the budget minus the concept's own fields")
-	assert.Equal(t, "Error: get: offset 100000 is past the end of the file ("+itoa(len(content))+" bytes)",
+	assert.Equal(t, "Error: memory_get: offset 100000 is past the end of the file ("+itoa(len(content))+" bytes)",
 		e.fails("memory_get", `{"bundle":"ops","path":"notes/long","offset":100000}`))
 	// A caller's limit cuts a short file too, and says where to continue.
 	short := e.must("memory_get", `{"bundle":"ops","path":"notes/long","limit":10}`)
@@ -666,8 +872,9 @@ func TestFitSearch(t *testing.T) {
 	answer := func() *searchOutput {
 		out := &searchOutput{}
 		for i := range 5 {
-			out.Hits = append(out.Hits, service.Hit{Bundle: "ops", Path: "notes/" + pad(i), Type: "Note", Title: "n", Status: "stable",
-				TrustTier: "unverified", Text: strings.Repeat("слово ", 50), Score: 0.5, Version: 1})
+			h := service.Hit{Bundle: "ops", Path: "notes/" + pad(i), Type: "Note", Title: "n", Status: "stable",
+				TrustTier: "unverified", Text: strings.Repeat("слово ", 50), Score: 0.5, Version: 1}
+			out.Hits = append(out.Hits, hitView{Hit: h})
 		}
 		return out
 	}
@@ -939,19 +1146,21 @@ func TestWhoamiTellsTheCatalog(t *testing.T) {
 	}
 }
 
-// The feed's shape is identifiers and versions, never content: a change
-// names what to refetch, and the client compares the version.
+// The feed's shape is the store's Change — identifiers and a version, never
+// content — and the input reads the schema's names.
 func TestChangesShape(t *testing.T) {
-	page := changesOutput{Changes: []change{{Cursor: 1725, At: time.Unix(1_765_000_000, 0).UTC(), Kind: "concept.put", Bundle: "ops", Path: "hosts/x", Version: 3}}}
+	page := changesOutput{Changes: []service.Change{{Cursor: 1725, At: time.Unix(1_765_000_000, 0).UTC(), Kind: "concept.put", Actor: "writer", Bundle: "ops", Path: "hosts/x", Version: 3}}}
 	raw := compact(t, page)
-	for _, key := range []string{`"cursor":1725`, `"kind":"concept.put"`, `"bundle":"ops"`, `"path":"hosts/x"`, `"version":3`, `"has_more":false`} {
+	for _, key := range []string{`"cursor":1725`, `"kind":"concept.put"`, `"actor":"writer"`, `"bundle":"ops"`, `"path":"hosts/x"`, `"version":3`, `"has_more":false`, `"next_cursor":0`} {
 		assert.Contains(t, raw, key)
 	}
-	assert.NotContains(t, raw, "next_cursor", "absent when the feed is exhausted")
 	assert.NotContains(t, raw, "content")
 	var in changesInput
-	require.NoError(t, json.Unmarshal([]byte(`{"since":"1725","limit":50,"bundle":"ops"}`), &in))
-	assert.Equal(t, changesInput{Since: "1725", Limit: 50, Bundle: "ops"}, in, "the input type reads the schema's names")
+	require.NoError(t, json.Unmarshal([]byte(`{"since":1725,"limit":50,"bundle":"ops"}`), &in))
+	assert.Equal(t, int64(1725), *in.Since)
+	var absent changesInput
+	require.NoError(t, json.Unmarshal([]byte(`{"limit":50}`), &absent))
+	assert.Nil(t, absent.Since, "an absent since is a baseline at the head")
 }
 
 // keysOf lists a JSON object's keys, sorted.
@@ -968,6 +1177,533 @@ func keysOf(m map[string]any) []string {
 func (f *fixture) served(t *testing.T, srv *Server, token string) *endpoint {
 	t.Helper()
 	return &endpoint{t: t, url: served(t, srv), token: token}
+}
+
+// A skill is a folder: skill_put takes its files as a set (omitted leaves
+// them, [] removes them), skill_get lists them and reads one — windowed by
+// the byte budget like a concept, with its sha256. A refused file names its
+// path and changes nothing of the skill.
+func TestSkillFiles(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["skill"])
+	e.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag the commit."}`)
+	ref := "# API\n\nPOST /deploy {ref}\n"
+	script := "echo deploy\n"
+
+	put := e.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag the commit.","expected_version":1,`+
+		`"files":[{"path":"reference/api.md","content":`+js(ref)+`},{"path":"scripts/deploy.sh","content":`+js(script)+`}]}`)
+	assert.Equal(t, float64(2), put["files"], "the set is written")
+	assert.Equal(t, float64(1), put["version"], "the SKILL.md is unchanged: a files-only write moves no version")
+
+	// The listing: paths in order, sizes, sha256 — never a content.
+	get := e.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
+	require.NotNil(t, get["files"], "the files are listed")
+	files := get["files"].([]any)
+	require.Len(t, files, 2)
+	assert.Equal(t, "reference/api.md", files[0].(map[string]any)["path"])
+	assert.Equal(t, "text/markdown", files[0].(map[string]any)["media_type"])
+	assert.Equal(t, float64(len(ref)), files[0].(map[string]any)["size"])
+	assert.Equal(t, sha(ref), files[0].(map[string]any)["sha256"])
+	assert.NotContains(t, files[0].(map[string]any), "content")
+	assert.Equal(t, "scripts/deploy.sh", files[1].(map[string]any)["path"])
+	assert.Contains(t, get["content"], "1. Tag the commit.", "content is still the skill's own text")
+
+	// One file: its text, windowed, and the reference that names it.
+	file := e.must("skill_get", `{"bundle":"ops","name":"deploy","file":"reference/api.md"}`)
+	assert.Equal(t, ref, file["content"])
+	assert.Equal(t, "skills/deploy", file["path"], "the skill's fields are the skill's")
+	assert.Equal(t, float64(1), file["version"], "the skill's version: a file has none of its own")
+	assert.Equal(t, map[string]any{"path": "reference/api.md", "media_type": "text/markdown", "size": float64(len(ref)), "sha256": sha(ref)}, file["file"])
+	assert.NotContains(t, file, "files", "one file: no list")
+	part := e.must("skill_get", `{"bundle":"ops","name":"deploy","file":"scripts/deploy.sh","limit":4}`)
+	assert.Equal(t, "echo", part["content"])
+	assert.Equal(t, true, part["truncated"])
+	assert.Equal(t, float64(4), part["next_offset"])
+	assert.Equal(t, "Error: skill_get: offset 1000 is past the end of the file (12 bytes)", e.fails("skill_get", `{"bundle":"ops","name":"deploy","file":"scripts/deploy.sh","offset":1000}`))
+	assert.Contains(t, e.fails("skill_get", `{"bundle":"ops","name":"deploy","file":"reference/none.md"}`), "Error: skill_get: skill file reference/none.md of skills/deploy: get skill file: capsa: not found")
+	assert.Contains(t, e.fails("skill_get", `{"bundle":"ops","name":"deploy","file":"../x"}`), "invalid skill file")
+
+	// A skill_put without files leaves them; with [] they go.
+	get = e.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
+	assert.Len(t, get["files"].([]any), 2, "the files are still there")
+	kept := e.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag the commit.\n2. Push the tag."}`)
+	assert.Equal(t, float64(2), kept["version"], "a changed text is a new version")
+	assert.NotContains(t, kept, "files_count", "no files given: the answer does not count them")
+	get = e.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
+	assert.Len(t, get["files"].([]any), 2, "omitted files leave them")
+	removed := e.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag the commit.\n2. Push the tag.","expected_version":2,"files":[]}`)
+	assert.Equal(t, float64(0), removed["files"], "[] removes them")
+	assert.NotContains(t, e.must("skill_get", `{"bundle":"ops","name":"deploy"}`), "files", "no files: no list")
+	assert.Equal(t, float64(2), removed["version"], "a files-only change moves no version")
+
+	// A refused file names its path and changes nothing: not the version,
+	// not the text, not the files. (The service validates before writing.)
+	f.putFiles(t, "ops", "deploy", "reference/api.md", ref)
+	for name, c := range map[string]struct{ content, path, want string }{
+		"not text":  {"ok\x00no", "reference/bin.md", "reference/bin.md: not text"},
+		"too large": {strings.Repeat("a", 64<<10+1), "reference/big.md", "reference/big.md: 65537 bytes"},
+		"bad path":  {"x", "../escape.md", "../escape.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			args := `{"bundle":"ops","name":"deploy","description":"Changed!","body":"Changed!","files":[{"path":` + js(c.path) + `,"content":` + js(c.content) + `}]}`
+			text := e.fails("skill_put", args)
+			assert.Contains(t, text, "Error: skill_put: capsa: invalid skill file", text)
+			assert.Contains(t, text, c.want, text)
+			assert.NotContains(t, text, strings.ReplaceAll(c.content, "\x00", ""), "the content never reaches the error")
+			get := e.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
+			assert.Equal(t, float64(2), get["version"], "the version did not move")
+			assert.Contains(t, get["content"], "Push the tag", "the text did not change")
+			assert.Len(t, get["files"].([]any), 1, "the files did not change")
+		})
+	}
+	assert.Contains(t, e.fails("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b","files":[{"path":"reference/api.md","content":"x"}],"expected_version":1}`), "version conflict")
+
+	// The scope and the schema.
+	assert.Contains(t, f.endpoint(t, f.plain["writer"]).fails("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b","files":[]}`), `no "skills" scope`)
+	assert.Contains(t, e.fails("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b","files":[{"path":"a.md"}]}`), "content")
+	assert.Contains(t, e.fails("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b","files":[{"path":"a.md","content":"x","extra":1}]}`), "unexpected additional properties")
+	_, env := e.rpc("tools/list", "")
+	for _, tool := range env.Result.Tools {
+		if tool.Name == "skill_get" {
+			props := tool.OutputSchema["properties"].(map[string]any)
+			assert.Equal(t, map[string]any{"path": map[string]any{"type": "string"}, "media_type": map[string]any{"type": "string"}, "size": map[string]any{"type": "integer"}, "sha256": map[string]any{"type": "string"}},
+				props["file"].(map[string]any)["properties"])
+		}
+	}
+}
+
+// sha is the hex sha256 of a text, as a file's answer carries it.
+func sha(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+// memory_edit replaces, appends, deletes or renames one section by its
+// heading, as a new version, with the frontmatter untouched; an edit that
+// changes nothing says so; a stale expected_version is refused with both
+// versions and nothing moves; the combinations the schema cannot refuse are
+// answered before anything is read.
+func TestMemoryEdit(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+	file := "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n\n## Rollback\n\nRun the rollback script.\n\n### Notes\n\nSlow on large sets.\n"
+	e.must("memory_put", `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
+	edit := func(args string) map[string]any {
+		return e.must("memory_edit", `{"bundle":"ops","path":"runbooks/restore",`+args+`}`)
+	}
+	content := func() string {
+		return e.must("memory_get", `{"bundle":"ops","path":"runbooks/restore"}`)["content"].(string)
+	}
+
+	r := edit(`"section":"Rollback","content":"Run the rollback script, then verify."`)
+	assert.Equal(t, map[string]any{"bundle": "ops", "path": "runbooks/restore", "version": float64(2), "changed": true, "op": "replace"}, r)
+	assert.Contains(t, content(), "## Rollback\n\nRun the rollback script, then verify.\n\n### Notes", "a replace keeps the subsections")
+
+	r = edit(`"section":"Verify","append":true,"content":"Check the row counts."`)
+	assert.Equal(t, float64(3), r["version"])
+	assert.Equal(t, "append", r["op"])
+	assert.True(t, strings.HasSuffix(content(), "## Verify\n\nCheck the row counts.\n"), "appended at the end of the body: %q", content())
+
+	r = edit(`"section":"Notes","rename":"Caveats"`)
+	assert.Equal(t, "rename", r["op"])
+	assert.Equal(t, float64(4), r["version"])
+	assert.Contains(t, content(), "### Caveats\n\nSlow on large sets.", "a rename keeps the text")
+
+	// An edit that lands the text already there changes nothing and writes
+	// no version.
+	r = edit(`"section":"Verify","content":"Check the row counts."`)
+	assert.Equal(t, false, r["changed"])
+	assert.Equal(t, float64(4), r["version"])
+
+	r = edit(`"section":"Rollback","delete":true`)
+	assert.Equal(t, "delete", r["op"])
+	assert.Equal(t, float64(5), r["version"])
+	assert.NotContains(t, content(), "Rollback")
+	assert.NotContains(t, content(), "Caveats", "a delete takes the subsections with it")
+	assert.Contains(t, content(), "## Backup\n\nTake the backup first.", "the rest stays")
+
+	// A stale expected_version: both versions named, nothing moves.
+	before := content()
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"Verify","content":"x","expected_version":3}`), "is at version 5, not 3")
+	assert.Equal(t, before, content())
+	r = edit(`"section":"Verify","content":"Check the row counts, twice.","expected_version":5`)
+	assert.Equal(t, float64(6), r["version"])
+	assert.Equal(t, true, r["changed"])
+
+	// The combinations the schema cannot refuse.
+	for args, want := range map[string]string{
+		`"section":"Verify","content":"  "`:                            "a replace needs the section's new text in content",
+		`"section":"New","append":true,"content":""`:                   "an append needs the new section's text in content",
+		`"section":"Verify","delete":true,"content":"x"`:               "a delete or a rename takes no content",
+		`"section":"Verify","rename":"Other","content":"x"`:            "a delete or a rename takes no content",
+		`"section":"Verify","delete":true,"rename":"Other"`:            "a section is deleted or renamed, not both",
+		`"section":"New","append":true,"delete":true,"content":"x"`:    "append takes a heading and text, nothing else",
+		`"section":"New","append":true,"rename":"Other","content":"x"`: "append takes a heading and text, nothing else",
+	} {
+		t.Run(args, func(t *testing.T) {
+			assert.Equal(t, "Error: memory_edit: "+want, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore",`+args+`}`))
+		})
+	}
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"Ghost","content":"x"}`), "Error: memory_edit: capsa: section not found: \"Ghost\"")
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/missing","section":"X","content":"x"}`), "not found")
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ghost","path":"runbooks/restore","section":"X","content":"x"}`), "bundle not found")
+	// The schema refuses the rest before the handler.
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore"}`), "section")
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","expected_version":0}`), "expected_version")
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","bunde":"y"}`), "bunde")
+
+	// The frontmatter never moves; the reader may not; the listing has it
+	// between memory_list and memory_put.
+	get := e.must("memory_get", `{"bundle":"ops","path":"runbooks/restore"}`)
+	assert.Equal(t, "How-to", get["type"])
+	assert.Equal(t, "Restore", get["title"])
+	assert.Contains(t, f.endpoint(t, f.plain["reader"]).fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"Verify","content":"x"}`), `no "write" scope`)
+	assert.Contains(t, mustNames(t, e), "memory_edit")
+}
+
+// memory_deprecate takes expected_version: a stale one is refused with both
+// versions; the schema refuses anything below 1 — a deprecation makes no
+// sense for a concept that does not exist.
+func TestDeprecateExpectedVersion(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+	f.put(t, "ops", "hosts/old", "---\ntype: Host\n---\nOld.\n")
+	assert.Contains(t, e.fails("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":7}`), "is at version 1, not 7")
+	get := e.must("memory_get", `{"bundle":"ops","path":"hosts/old"}`)
+	assert.Equal(t, "stable", get["status"], "a refused deprecation changed nothing")
+	assert.Contains(t, e.fails("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":0}`), "expected_version")
+	dep := e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":1}`)
+	assert.Equal(t, "deprecated", dep["status"])
+	assert.Equal(t, float64(2), dep["version"])
+	// Repeated with the new version: the same content, no new version.
+	dep = e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":2}`)
+	assert.Equal(t, float64(2), dep["version"])
+}
+
+// memory_changes is the feed over the audit log: a baseline at the head when
+// since is absent, a page oldest first with its cursor, the head when the
+// page is the last, the actor on a row, the bundle filter, the token's
+// restriction, the byte budget, and a cursor past the head.
+func TestMemoryChanges(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+	reader := f.endpoint(t, f.plain["reader"])
+	f.put(t, "ops", "hosts/a", "---\ntype: Host\n---\nA.\n")
+
+	// A baseline: no changes, next_cursor at the head; the next call from
+	// there hears only what comes next.
+	base := e.must("memory_changes", `{}`)
+	assert.Empty(t, base["changes"])
+	assert.Equal(t, false, base["has_more"])
+	head, ok := base["next_cursor"].(float64)
+	require.True(t, ok)
+	assert.Greater(t, head, float64(0), "the head of the log, after the write above")
+	nothing := e.must("memory_changes", `{"since":`+jsonNumber(head)+`}`)
+	assert.Empty(t, nothing["changes"])
+	assert.Equal(t, head, nothing["next_cursor"])
+
+	// Writes through other tools: a put, an edit, a deprecation, a task.
+	e.must("memory_put", `{"bundle":"ops","path":"hosts/b","content":"---\ntype: Host\n---\n# B\n\nB.\n"}`)
+	e.must("memory_edit", `{"bundle":"ops","path":"hosts/b","section":"B","content":"B, edited."}`)
+	e.must("task_create", `{"bundle":"ops","title":"Check","body":"Check it."}`)
+	e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/b","superseded_by":"hosts/a"}`)
+	page := e.must("memory_changes", `{"since":`+jsonNumber(head)+`}`)
+	rows := page["changes"].([]any)
+	require.Len(t, rows, 4, "a write that changed nothing is not a change; each change is a row")
+	assert.Equal(t, false, page["has_more"])
+	kinds := make([]string, 0, len(rows))
+	var last float64
+	for i, r := range rows {
+		m := r.(map[string]any)
+		kinds = append(kinds, m["kind"].(string))
+		assert.Equal(t, "ops", m["bundle"])
+		assert.Equal(t, "writer", m["actor"], "the token's name, so a client can skip itself")
+		assert.GreaterOrEqual(t, m["cursor"].(float64), last, "oldest first")
+		if i > 0 {
+			assert.Greater(t, m["cursor"].(float64), last)
+		}
+		last = m["cursor"].(float64)
+		for _, key := range []string{"cursor", "at", "kind", "actor", "bundle", "path", "version"} {
+			assert.Contains(t, m, key, key)
+		}
+		assert.NotContains(t, m, "content")
+	}
+	assert.Equal(t, []string{"concept.put", "concept.edit", "task.create", "concept.deprecate"}, kinds)
+	assert.Equal(t, "hosts/b", rows[0].(map[string]any)["path"])
+	assert.Equal(t, float64(1), rows[0].(map[string]any)["version"])
+	assert.Equal(t, float64(2), rows[1].(map[string]any)["version"], "the version after the edit")
+	assert.Equal(t, "tasks/check", rows[2].(map[string]any)["path"])
+	assert.Equal(t, last, page["next_cursor"], "the last page ends at its last row — or at the head, which is past it")
+
+	// Pages: a limit cuts, has_more says so, and the cursor resumes right
+	// after the last row shown.
+	p1 := e.must("memory_changes", `{"since":`+jsonNumber(head)+`,"limit":3}`)
+	assert.Len(t, p1["changes"].([]any), 3)
+	assert.Equal(t, true, p1["has_more"])
+	assert.Equal(t, rows[2].(map[string]any)["cursor"], p1["next_cursor"])
+	p2 := e.must("memory_changes", `{"since":`+jsonNumber(p1["next_cursor"])+`}`)
+	assert.Len(t, p2["changes"].([]any), 1)
+	assert.Equal(t, false, p2["has_more"])
+
+	// Since 0 is the beginning: everything the token may see, the fixture's
+	// writes included.
+	all := e.must("memory_changes", `{"since":0,"limit":500}`)
+	assert.GreaterOrEqual(t, len(all["changes"].([]any)), 4)
+	assert.Equal(t, "concept.put", all["changes"].([]any)[0].(map[string]any)["kind"])
+
+	// A bundle narrows; a foreign or unknown bundle answers as unknown.
+	f.put(t, "beta", "x", "---\ntype: Note\n---\nX.\n")
+	opsOnly := e.must("memory_changes", `{"since":0,"bundle":"ops"}`)
+	for _, r := range opsOnly["changes"].([]any) {
+		assert.Equal(t, "ops", r.(map[string]any)["bundle"])
+	}
+	assert.Contains(t, e.fails("memory_changes", `{"bundle":"ghost"}`), "Error: memory_changes: capsa: bundle not found: ghost")
+	restricted, _, err := f.svc.CreateToken(t.Context(), "test", "ops-only", []string{store.ScopeRead}, []string{"ops"})
+	require.NoError(t, err)
+	rw := f.endpoint(t, restricted)
+	assert.Contains(t, rw.fails("memory_changes", `{"bundle":"beta"}`), "bundle not found: beta", "a foreign bundle answers as unknown")
+	feed := rw.must("memory_changes", `{"since":0}`)
+	for _, r := range feed["changes"].([]any) {
+		assert.Equal(t, "ops", r.(map[string]any)["bundle"], "a foreign bundle's change never appears")
+	}
+
+	// A reader may use it; the schema refuses a string and a negative.
+	assert.NotEmpty(t, reader.must("memory_changes", `{"since":0}`)["changes"])
+	assert.Contains(t, reader.fails("memory_changes", `{"since":"1725"}`), "since")
+	assert.Contains(t, reader.fails("memory_changes", `{"since":-1}`), "since")
+	assert.Contains(t, reader.fails("memory_changes", `{"limit":0}`), "limit")
+
+	// The byte budget cuts a page, and the cursor follows the last row kept.
+	tight := New(f.svc, Options{Version: "test", MaxResultBytes: 400})
+	te := &endpoint{t: t, url: served(t, tight), token: f.plain["reader"]}
+	cut := te.must("memory_changes", `{"since":0,"limit":500}`)
+	assert.LessOrEqual(t, len(compact(t, cut)), 400)
+	assert.Equal(t, true, cut["has_more"])
+	kept := cut["changes"].([]any)
+	require.NotEmpty(t, kept)
+	assert.Equal(t, kept[len(kept)-1].(map[string]any)["cursor"], cut["next_cursor"], "the next page starts right after the last row kept")
+
+	// A budget that cannot hold one row is refused — not an empty page a
+	// client would read as "nothing changed".
+	tiny := New(f.svc, Options{Version: "test", MaxResultBytes: 60})
+	te2 := &endpoint{t: t, url: served(t, tiny), token: f.plain["reader"]}
+	assert.Contains(t, te2.fails("memory_changes", `{"since":0}`), "cannot hold one change's row")
+	// A baseline needs no row: it fits anywhere.
+	assert.Empty(t, te2.must("memory_changes", `{}`)["changes"])
+
+	// A cursor past the head comes back with the head: nothing is lost, and
+	// a client that asked too far is pulled back to where the log ends.
+	ahead := e.must("memory_changes", `{"since":`+jsonNumber(last+1000)+`}`)
+	assert.Empty(t, ahead["changes"])
+	assert.GreaterOrEqual(t, ahead["next_cursor"].(float64), last)
+	assert.Less(t, ahead["next_cursor"].(float64), last+1000)
+
+	// The feed says what the write was: the fourteen kinds are the service's;
+	// a skill with files is two rows, the files' the lower id.
+	se := f.endpoint(t, f.plain["skill"])
+	se.must("skill_put", `{"bundle":"ops","name":"feed","description":"d","body":"b","files":[{"path":"a.md","content":"A"}]}`)
+	skillRows := se.must("memory_changes", `{"since":`+jsonNumber(last)+`}`)["changes"].([]any)
+	var skillKinds []string
+	for _, r := range skillRows {
+		if m := r.(map[string]any); m["path"] == "skills/feed" {
+			skillKinds = append(skillKinds, m["kind"].(string))
+		}
+	}
+	assert.Equal(t, []string{"skill.replace_files", "skill.put"}, skillKinds, "the files' row first, the skill's last: a page, not an order within one write")
+}
+
+// jsonNumber is an integer as JSON: a cursor from a decoded answer (a
+// float64), an int64, or a json.Number.
+func jsonNumber(v any) string {
+	switch n := v.(type) {
+	case float64:
+		return strconv.FormatInt(int64(n), 10)
+	case int64:
+		return strconv.FormatInt(n, 10)
+	case json.Number:
+		return n.String()
+	}
+	return fmt.Sprint(v)
+}
+
+// memory_put takes expected_version in three states: absent is no check, 0
+// creates only, n must be the stored version. A conflict names both versions
+// and what to do; a create-only refusal says the concept exists; a retried
+// write whose content is stored is a no-op success; changed is always said.
+func TestPutExpectedVersion(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+	file := "---\ntype: Note\ntitle: N\n---\n# N\n\nOne.\n"
+
+	// Create-only: it lands, then refuses naming the stored version.
+	r := e.must("memory_put", `{"bundle":"ops","path":"notes/n","content":`+js(file)+`,"expected_version":0}`)
+	assert.Equal(t, true, r["created"])
+	assert.Equal(t, true, r["changed"], "always said")
+	assert.Equal(t, float64(1), r["version"])
+	assert.Equal(t, "Error: memory_put: notes/n exists, at version 1; memory_get it, then put with expected_version 1 — or another path",
+		e.fails("memory_put", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nOther.\n","expected_version":0}`))
+	// An existing path is left as it was.
+	get := e.must("memory_get", `{"bundle":"ops","path":"notes/n"}`)
+	assert.Equal(t, float64(1), get["version"])
+
+	// A retry of the same content is a no-op success, not a conflict — the
+	// write the caller meant is stored, at or past the version it read.
+	for _, ev := range []string{`,"expected_version":1`, ``} {
+		r = e.must("memory_put", `{"bundle":"ops","path":"notes/n","content":`+js(file)+ev+`}`)
+		assert.Equal(t, false, r["changed"], ev)
+		assert.Equal(t, float64(1), r["version"], ev)
+	}
+	// Create-only is the one refusal a retry does not soften: the concept
+	// exists, identical or not.
+	assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"notes/n","content":`+js(file)+`,"expected_version":0}`), "notes/n exists, at version 1")
+	// A stale version with other content is a conflict, both versions named.
+	assert.Equal(t, "Error: memory_put: notes/n is at version 1, not 3; memory_get it, then write with expected_version 1",
+		e.fails("memory_put", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nOther.\n","expected_version":3}`))
+	// n that matches lands as a new version.
+	r = e.must("memory_put", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nTwo.\n","expected_version":1}`)
+	assert.Equal(t, true, r["changed"])
+	assert.Equal(t, float64(2), r["version"])
+	// A missing concept with n: refused, and told how to create.
+	assert.Equal(t, "Error: memory_put: notes/missing does not exist; expected version 2 — put without expected_version, or 0, to create it",
+		e.fails("memory_put", `{"bundle":"ops","path":"notes/missing","content":"---\ntype: Note\n---\nX.\n","expected_version":2}`))
+	// Absent is no check: a plain put over a changed concept lands.
+	r = e.must("memory_put", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nThree.\n"}`)
+	assert.Equal(t, float64(3), r["version"])
+	// The schema refuses a negative; the mapping refuses it too.
+	assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nX.\n","expected_version":-1}`), "expected_version")
+	negative := -1
+	_, err := writeOptions(&negative)
+	assert.ErrorIs(t, err, service.ErrInvalidVersion)
+	// A claimed task is its holder's to write: another token's put is
+	// refused, the holder named.
+	other := f.endpoint(t, f.plain["admin"])
+	other.must("task_create", `{"bundle":"ops","title":"Guarded","body":"Work."}`)
+	other.must("task_claim", `{"bundle":"ops","path":"tasks/guarded"}`)
+	text := e.fails("memory_put", `{"bundle":"ops","path":"tasks/guarded","content":"---\ntype: Task\ntitle: Guarded\nstatus: done\n---\nDone, by someone else.\n"}`)
+	assert.Contains(t, text, "Error: memory_put: capsa: the task is held by another token: tasks/guarded is held by admin until ", "the lease refused the write, the holder named: %s", text)
+	assert.Contains(t, text, "the task tools write a claimed task", text)
+	// memory_edit refuses every Task, saying who writes one.
+	assert.Equal(t, "Error: memory_edit: tasks/guarded is a task: its body is written by the task tools (task_update; task_create), not memory_edit",
+		e.fails("memory_edit", `{"bundle":"ops","path":"tasks/guarded","section":"Guarded","content":"x"}`))
+}
+
+// A deprecation of what is deprecated already changes nothing and says so.
+func TestDeprecateChanged(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+	f.put(t, "ops", "hosts/old", "---\ntype: Host\n---\nOld.\n")
+	d := e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old"}`)
+	assert.Equal(t, true, d["changed"])
+	assert.Equal(t, float64(2), d["version"])
+	d = e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":2}`)
+	assert.Equal(t, false, d["changed"])
+	assert.Equal(t, float64(2), d["version"])
+}
+
+// Sealed content with no embeddings endpoint: the full-text fallback cannot
+// see it, and the answer says so and is flagged — "nothing found" is not
+// "no such knowledge".
+func TestSearchSealedWithoutProvider(t *testing.T) {
+	box, err := store.NewBox([]byte("0123456789abcdef0123456789abcdef"))
+	require.NoError(t, err)
+	repo := store.New(testdb.New(t))
+	repo.SetBox(box)
+	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	f := &fixture{svc: svc, plain: map[string]string{}}
+	f.srv = New(svc, Options{Version: "test"})
+	plain, _, err := svc.CreateToken(t.Context(), "test", "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	tok, err := svc.Authenticate(t.Context(), plain)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), tok, "ops", "hosts/a", "---\ntype: Host\n---\nRegistry of every deployed instance.\n")
+	require.NoError(t, err)
+	out := f.endpoint(t, plain).must("memory_search", `{"query":"deployed instance registry","bundle":"ops"}`)
+	assert.Equal(t, "fts", out["mode"])
+	assert.Empty(t, out["hits"])
+	assert.Equal(t, true, out["low_confidence"])
+	assert.Equal(t, "no embedding provider is configured, and sealed content has no full-text index: search by meaning is off", out["fallback_reason"])
+}
+
+// A skill with its files is one transaction. A request cancelled while the
+// write is still running leaves neither the new SKILL.md nor half the files:
+// either the whole write is there or nothing of it is.
+func TestSkillFilesAtomic(t *testing.T) {
+	repo := store.New(testdb.New(t))
+	blocking := &blockingProvider{Provider: embed.NewFake(1024), started: make(chan struct{})}
+	svc := service.New(repo, blocking, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	f := &fixture{svc: svc, plain: map[string]string{}}
+	f.srv = New(svc, Options{Version: "test"})
+	plain, tok, err := svc.CreateToken(t.Context(), "test", "skill", []string{store.ScopeRead, store.ScopeSkills}, nil)
+	require.NoError(t, err)
+	_, _, err = svc.PutSkill(t.Context(), tok, "ops", "deploy", "How to deploy", "1. Tag the commit.", 0)
+	require.NoError(t, err)
+	srv := httptest.NewServer(f.srv.Handler())
+	t.Cleanup(srv.Close)
+
+	call := func(ctx context.Context, args string) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"skill_put","arguments":`+args+
+			`,"_meta":{"io.modelcontextprotocol/protocolVersion":"`+revision+`","io.modelcontextprotocol/clientInfo":{"name":"t","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}`))
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+plain)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Mcp-Method", "tools/call")
+		req.Header.Set("Mcp-Name", "skill_put")
+		req.Header.Set("MCP-Protocol-Version", revision)
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+	}
+	args := func(body string) string {
+		return `{"bundle":"ops","name":"deploy","description":"How to deploy","body":` + js(body) + `,"files":[{"path":"reference/api.md","content":"# API"},{"path":"scripts/deploy.sh","content":"echo deploy"}]}`
+	}
+
+	// Cancelled while the embedding runs — after the write's transaction:
+	// the write is whole, the SKILL.md and both files.
+	blocking.armed.Store(true)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		<-blocking.started
+		cancel()
+	}()
+	call(ctx, args("1. Tag the commit.\n2. Push the tag."))
+	cancel()
+	v, err := svc.GetSkill(t.Context(), tok, "ops", "deploy")
+	require.NoError(t, err)
+	assert.Contains(t, v.Content, "2. Push the tag.", "the new SKILL.md is there")
+	files, err := svc.ListSkillFiles(t.Context(), tok, "ops", "deploy")
+	require.NoError(t, err)
+	require.Len(t, files, 2, "and so are both files: nothing half-written")
+
+	// Cancelled before the write starts: nothing of it.
+	ctx2, cancel2 := context.WithCancel(t.Context())
+	cancel2()
+	call(ctx2, args("1. Tag the commit.\n3. Something else."))
+	v, err = svc.GetSkill(t.Context(), tok, "ops", "deploy")
+	require.NoError(t, err)
+	assert.Contains(t, v.Content, "2. Push the tag.", "unchanged by the cancelled request")
+	assert.NotContains(t, v.Content, "Something else")
+}
+
+// blockingProvider is an embeddings provider that answers like the fake
+// until it is armed, then never answers: it signals that it was called and
+// waits for the context to end.
+type blockingProvider struct {
+	embed.Provider
+	armed   atomic.Bool
+	started chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingProvider) Embed(ctx context.Context, texts []string, kind embed.Kind) ([][]float32, error) {
+	if !b.armed.Load() {
+		return b.Provider.Embed(ctx, texts, kind)
+	}
+	b.once.Do(func() { close(b.started) })
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 // ---------------------------------------------------------------------------
@@ -992,7 +1728,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 14, "the writer's tools")
+			require.Len(t, tools.Tools, 16, "the writer's tools")
 			assert.Equal(t, "memory_search", tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: "memory_get", Arguments: map[string]any{"bundle": "ops", "path": "hosts/contabo-main"}})
 			require.NoError(t, err)

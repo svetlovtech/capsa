@@ -19,7 +19,8 @@ const searchSchema = `{
     "type": {"type": "string", "description": "An OKF type, e.g. Service"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, default 8"},
-    "include_deprecated": {"type": "boolean"}
+    "include_deprecated": {"type": "boolean"},
+    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each hit; absent: every key. path and score is the search-then-get pattern"}
   },
   "required": ["query"],
   "additionalProperties": false
@@ -44,7 +45,8 @@ const listSchema = `{
     "prefix": {"type": "string", "description": "A path prefix, e.g. services/"},
     "include_deprecated": {"type": "boolean"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Per page, default 100"},
-    "cursor": {"type": "string", "description": "The previous page's next_cursor"}
+    "cursor": {"type": "string", "description": "The previous page's next_cursor"},
+    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle_id", "path", "type", "title", "description", "status", "version", "updated_at"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each row; absent: every key"}
   },
   "required": ["bundle"],
   "additionalProperties": false
@@ -65,7 +67,7 @@ const putSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "path": {"type": "string"},
-    "content": {"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown"}
+    "content": {"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown"}` + expectedVersion + `
   },
   "required": ["bundle", "path", "content"],
   "additionalProperties": false
@@ -76,23 +78,26 @@ const deprecateSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "path": {"type": "string"},
-    "superseded_by": {"type": "string", "description": "The replacing concept, if any"}
+    "superseded_by": {"type": "string", "description": "The replacing concept, if any"},
+    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the stored version; absent: no check"}
   },
   "required": ["bundle", "path"],
   "additionalProperties": false
 }`
 
-// expectedVersion is the property memory_put and memory_deprecate gain with
-// the service's version check. Registered with it, not before: an argument a
-// tool takes and ignores would be a promise broken.
-const expectedVersion = `,"expected_version": {"type": "integer", "minimum": 0, "description": "The version the concept must be at (0: it must not exist yet); another version is a conflict and nothing changes"}`
+// expectedVersion is memory_put's `expected_version` property: the three
+// states are the admin API's — absent is no check, 0 is create-only, n must
+// be the stored version. A deprecation or an edit makes no sense for a
+// concept that does not exist, so their properties have a minimum of 1.
+const expectedVersion = `,"expected_version": {"type": "integer", "minimum": 0, "description": "Absent: no check. 0: the concept must not exist. n: the stored version the write expects"}`
 
 // changesSchema is memory_changes' input: the feed of what changed, oldest
-// first, from a cursor. The tool is registered once the service has Changes.
+// first, from a cursor — an integer, the audit row's id. An absent since is
+// a baseline at the head.
 const changesSchema = `{
   "type": "object",
   "properties": {
-    "since": {"type": "string", "description": "The last page's next_cursor; absent: the newest changes"},
+    "since": {"type": "integer", "minimum": 0, "description": "The last page's next_cursor; 0 is the beginning; absent: a baseline at the head (no changes, next_cursor = the head)"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Per page, default 100"},
     "bundle": {"type": "string", "description": "Only the changes of this bundle slug"}
   },
@@ -112,12 +117,14 @@ const editSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "path": {"type": "string"},
-    "section": {"type": "string", "description": "Heading text without its #s, e.g. Rollback"},
-    "content": {"type": "string", "description": "The section's new markdown"},
-    "append": {"type": "boolean", "description": "Append to the section instead of replacing it"},
-    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the current version, or nothing changes"}
+    "section": {"type": "string", "description": "The section's heading text, e.g. Rollback, or Parent > Child; with append, the heading to add"},
+    "content": {"type": "string", "description": "The section's new text; not with delete or rename"},
+    "append": {"type": "boolean", "description": "Add a new section with this heading at the end of the body; the heading must not exist yet"},
+    "delete": {"type": "boolean", "description": "Remove the section with everything under it"},
+    "rename": {"type": "string", "description": "A new heading text; the section's text stays"},
+    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the stored version; absent: no check"}
   },
-  "required": ["bundle", "path", "section", "content"],
+  "required": ["bundle", "path", "section"],
   "additionalProperties": false
 }`
 
@@ -200,6 +207,7 @@ const skillGetSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "name": {"type": "string", "description": "Skill name or concept id"},
+    "file": {"type": "string", "description": "One of the skill's files, as files lists it: content is that file's text, and file names it"},
     "offset": {"type": "integer", "minimum": 0, "description": "Byte offset; next_offset of a trimmed answer"},
     "limit": {"type": "integer", "minimum": 1, "description": "Max content bytes"}
   },
@@ -214,7 +222,16 @@ const skillPutSchema = `{
     "name": {"type": "string", "pattern": "^[a-z0-9-]{1,64}$"},
     "description": {"type": "string", "minLength": 1, "description": "One sentence: when to use it"},
     "body": {"type": "string", "description": "The instructions, as markdown"},
-    "expected_version": {"type": "integer", "minimum": 0, "description": "The stored version an update expects; 0: no check"}
+    "files": {"type": "array", "maxItems": 64, "description": "The skill's files, replaced as a set: omitted leaves them, [] removes them", "items": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "description": "Relative to the skill's folder, e.g. reference/api.md"},
+        "content": {"type": "string", "description": "UTF-8 text, at most 64 KiB"}
+      },
+      "required": ["path", "content"],
+      "additionalProperties": false
+    }},
+    "expected_version": {"type": "integer", "minimum": 0, "description": "Absent: no check. 0: the skill must not exist. n: the stored version an update expects"}
   },
   "required": ["bundle", "name", "description", "body"],
   "additionalProperties": false
