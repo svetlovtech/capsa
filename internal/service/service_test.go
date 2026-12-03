@@ -195,7 +195,7 @@ title: runet-ip
 	assert.Equal(t, "kb", v.Bundle)
 	assert.Equal(t, "howto/runet-ip", v.Path)
 	b, _ := svc.bundle(t.Context(), "kb")
-	pending, err := repo.CountPendingChunks(t.Context(), b.ID)
+	pending, err := repo.CountPendingChunks(t.Context(), b.ID, "fake")
 	require.NoError(t, err)
 	assert.Equal(t, 0, pending, "the concept is embedded at once when the provider answers")
 	var settings map[string]any
@@ -421,7 +421,7 @@ func TestIndexPendingAndStats(t *testing.T) {
 	assert.Equal(t, 0, n)
 
 	b, _ := svc.bundle(t.Context(), "kb")
-	pending, err := repo.CountPendingChunks(t.Context(), b.ID)
+	pending, err := repo.CountPendingChunks(t.Context(), b.ID, "fake")
 	require.NoError(t, err)
 	assert.Equal(t, 0, pending)
 	var settings map[string]any
