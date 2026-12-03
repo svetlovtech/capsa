@@ -1697,8 +1697,13 @@ textarea.editor {
 
 /* ---------- noscript ---------- */
 
+/* The notice of a page without JavaScript: the first thing on it, over the
+   empty shell (with JavaScript the element is not rendered at all). */
 .noscript {
-  margin: var(--space-5);
+  position: absolute;
+  top: var(--space-5);
+  left: var(--space-5);
+  max-width: 36ch;
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--color-warning);
   border-radius: var(--radius);

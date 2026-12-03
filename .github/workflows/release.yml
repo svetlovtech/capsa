@@ -102,6 +102,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The image carries the licences and notices of every module the binary
+      # bundles (scripts/thirdparty.sh --notices); the Dockerfile copies the
+      # file when it exists. The script fails here on a licence it does not
+      # know, before anything is pushed.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Third-party notices
+        run: scripts/thirdparty.sh --notices > THIRD-PARTY.md
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
 
