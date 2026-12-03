@@ -165,7 +165,7 @@ func (s *Server) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in task
 	pageOf := func(rows []service.TaskView) *taskListOutput {
 		o := taskListOutput{Tasks: rows}
 		if len(rows) > 0 {
-			o.NextCursor = encodeCursor(cursor{Bundle: in.Bundle, Prefix: in.Prefix, Status: in.Status, After: rows[len(rows)-1].Path})
+			o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, Status: in.Status, After: rows[len(rows)-1].Path})
 		}
 		return &o
 	}
