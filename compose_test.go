@@ -2,6 +2,7 @@ package capsa
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,26 +11,55 @@ import (
 )
 
 // The compose file is the first run most people make: it passes the server
-// only what the server reads, and its default for the embeddings model is
-// the binary's own — a name written twice must not drift apart.
+// only what the server reads, its default for the embeddings model is the
+// binary's own — a name written twice must not drift apart — and an unset
+// value is off, not a default written there.
 func TestComposePassesWhatTheServerReads(t *testing.T) {
 	raw, err := os.ReadFile("docker-compose.yml")
 	require.NoError(t, err)
 	var doc struct {
 		Services map[string]struct {
-			Environment map[string]string `yaml:"environment"`
+			// A list, not a map: an entry with no `=` is unset in the
+			// container unless the host sets it (docker compose v2.40.3,
+			// 2026-12-03), which is what the query instruction needs.
+			Environment []string `yaml:"environment"`
 		} `yaml:"services"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &doc))
-	env := doc.Services["capsa"].Environment
-	require.NotEmpty(t, env)
+	entries := doc.Services["capsa"].Environment
+	require.NotEmpty(t, entries)
+	env, bare := map[string]string{}, map[string]bool{}
+	for _, entry := range entries {
+		name, value, assigned := strings.Cut(entry, "=")
+		assert.NotContains(t, env, name, "%s is passed once", name)
+		env[name], bare[name] = value, !assigned
+	}
 
 	for k := range env {
 		assert.Contains(t, settings, k, "docker-compose.yml passes %s, which the server does not read", k)
 	}
 	assert.Equal(t, "${CAPSA_EMBEDDINGS_MODEL:-"+defaultEmbeddingsModel+"}", env["CAPSA_EMBEDDINGS_MODEL"],
 		"the compose default of the embeddings model is the binary's")
-	for _, k := range []string{"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_RERANK_BASE_URL", "CAPSA_CONTENT_KEY_FILE"} {
+	// An unset value is off, not a default written there — for the reranker
+	// and the embeddings, and for the settings a compose run had no way to
+	// reach before 0.2.0: the full-text configuration, the tool groups, the
+	// fallback endpoint, the data-collection request and the index's width.
+	for _, k := range []string{"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_RERANK_BASE_URL", "CAPSA_FTS_CONFIG", "CAPSA_TOOLS",
+		"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_DATA_COLLECTION", "CAPSA_VECTOR_EF_SEARCH"} {
 		assert.Equal(t, "${"+k+":-}", env[k], "%s passes through, and an unset value is off, not a default written here", k)
 	}
+	// The content key is no setting: `capsa decrypt` reads it alone, and
+	// every other command refuses while it is set.
+	assert.NotContains(t, env, "CAPSA_CONTENT_KEY")
+	assert.NotContains(t, env, "CAPSA_CONTENT_KEY_FILE")
+	// The instruction is the one setting an empty value does not mean the
+	// default for: unset, the server sends the named model its own; empty,
+	// it sends none. So it is the one bare entry.
+	var bareNames []string
+	for k, isBare := range bare {
+		if isBare {
+			bareNames = append(bareNames, k)
+		}
+	}
+	assert.Equal(t, []string{"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION"}, bareNames, "no default here, not even an empty one")
 }
