@@ -8,6 +8,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // Prefix is where the admin API is mounted.
@@ -44,6 +46,23 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("GET", "/bundles/{slug}/episodes", h.listEpisodes)
 	route("GET", "/search", h.search)
 	route("GET", "/status", h.status)
+	route("GET", "/bundles/{slug}/lint", h.lintBundle)
+	route("POST", "/bundles/{slug}/lint/fix", h.lintFix)
+	route("GET", "/bundles/{slug}/tasks", h.listTasks)
+	route("POST", "/bundles/{slug}/tasks", h.createTask)
+	// A transition names its action in the path and the task in the body: the
+	// mux cannot follow a {...} wildcard with a literal, so a task's path
+	// cannot be followed by /claim.
+	route("POST", "/bundles/{slug}/tasks/claim", h.claimTask)
+	route("POST", "/bundles/{slug}/tasks/claim-next", h.claimNextTask)
+	route("POST", "/bundles/{slug}/tasks/renew", h.renewTask)
+	route("POST", "/bundles/{slug}/tasks/complete", h.completeTask)
+	route("POST", "/bundles/{slug}/tasks/fail", h.failTask)
+	route("POST", "/bundles/{slug}/tasks/release", h.releaseTask)
+	route("GET", "/bundles/{slug}/skills", h.listSkills)
+	route("GET", "/bundles/{slug}/skills/{name...}", h.getSkill)
+	route("PUT", "/bundles/{slug}/skills/{name...}", h.putSkill)
+	route("POST", "/bundles/{slug}/skills/deprecate", h.deprecateSkill)
 	route("GET", "/tokens", h.listTokens)
 	route("POST", "/tokens", h.createToken)
 	route("DELETE", "/tokens/{id}", h.revokeToken)
@@ -151,9 +170,7 @@ func (h *Handler) putConcept(w http.ResponseWriter, r *http.Request) {
 	}
 	// The service audits and signs under the token's name; through the admin
 	// API that is "admin:<name>", like every other write here.
-	actor := *tok
-	actor.Name = adminActor(r)
-	v, created, err := h.svc.PutConcept(r.Context(), &actor, slug, conceptPath, req.Content)
+	v, created, err := h.svc.PutConcept(r.Context(), actorToken(r), slug, conceptPath, req.Content)
 	if err != nil {
 		respond(w, nil, err)
 		return
@@ -276,6 +293,292 @@ func (h *Handler) audit(w http.ResponseWriter, r *http.Request) {
 	respond(w, map[string]any{"audit": out}, err)
 }
 
+// ---------------------------------------------------------------------------
+// Lint, tasks and skills: the other transport over the same service. The
+// MCP tools are the contract; these routes answer the same shapes, so the
+// console and a script see what an agent sees. A read goes to the service,
+// which answers a bundle the token may not read as not found; a write does
+// not create a bundle (POST /bundles does), is refused with 403 for a
+// foreign one, and runs under "admin:<token name>".
+// ---------------------------------------------------------------------------
+
+func (h *Handler) lintBundle(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	out, err := h.svc.LintBundle(r.Context(), adminToken(r), slug, okf.LintOptions{})
+	respond(w, out, err)
+}
+
+// lintFix applies the safe fixes of a stored bundle: a dry run unless the
+// body says apply, which stores a new version of each fixed concept.
+func (h *Handler) lintFix(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	var req struct {
+		Apply bool `json:"apply"`
+	}
+	if r.ContentLength != 0 {
+		if err := httpx.ReadJSON(r, &req); err != nil {
+			respond(w, nil, err)
+			return
+		}
+	}
+	report, fixed, err := h.svc.FixBundle(r.Context(), actorToken(r), slug, req.Apply)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	respond(w, lintFixView{LintReport: *report, Fixes: fixed}, nil)
+}
+
+// lintFixView is the report after the run and what it changed (or would).
+type lintFixView struct {
+	service.LintReport
+	Fixes []service.FixedConcept `json:"fixes"`
+}
+
+func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	q := r.URL.Query()
+	out, next, err := h.svc.ListTasks(r.Context(), adminToken(r), slug, service.TaskFilter{
+		Status: q.Get("status"), Prefix: q.Get("prefix"), Limit: httpx.QueryInt(r, "limit", 0), Cursor: q.Get("cursor"),
+	})
+	respond(w, map[string]any{"tasks": out, "next_cursor": next}, err)
+}
+
+func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	// The service's TaskInput has no JSON names of its own; the body is the
+	// task_create tool's arguments.
+	var req struct {
+		service.TaskInput
+		DependsOn []string `json:"depends_on"`
+	}
+	if err := httpx.ReadJSON(r, &req); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	req.TaskInput.DependsOn = req.DependsOn
+	v, err := h.svc.TaskCreate(r.Context(), actorToken(r), slug, req.TaskInput)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
+		"bundle": v.Bundle, "path": v.Path, "title": v.Title, "status": v.Status, "version": v.Version,
+	})
+}
+
+// claimNextTask takes the next ready task of the bundle for the admin token;
+// task is null when nothing is ready, as the tool answers.
+func (h *Handler) claimNextTask(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	var req struct {
+		Prefix string `json:"prefix"`
+		Holder string `json:"holder"`
+	}
+	if r.ContentLength != 0 {
+		if err := httpx.ReadJSON(r, &req); err != nil {
+			respond(w, nil, err)
+			return
+		}
+	}
+	task, err := h.svc.ClaimNextTask(r.Context(), actorToken(r), slug, req.Prefix, req.Holder)
+	respond(w, map[string]any{"task": task}, err)
+}
+
+// taskRef is the body of a transition: the task, and what the transition
+// takes with it — the holder of a claim, the reason of a failure.
+type taskRef struct {
+	Path   string `json:"path"`
+	Holder string `json:"holder"`
+	Reason string `json:"reason"`
+}
+
+// taskOf reads the body of a transition; the task's path is required.
+func taskOf(w http.ResponseWriter, r *http.Request) (taskRef, bool) {
+	var req taskRef
+	if r.ContentLength != 0 {
+		if err := httpx.ReadJSON(r, &req); err != nil {
+			respond(w, nil, err)
+			return req, false
+		}
+	}
+	if req.Path == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "the body needs the task's path")
+		return req, false
+	}
+	return req, true
+}
+
+func (h *Handler) claimTask(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	req, ok := taskOf(w, r)
+	if !ok {
+		return
+	}
+	task, err := h.svc.ClaimTask(r.Context(), actorToken(r), slug, req.Path, req.Holder)
+	respond(w, task, err)
+}
+
+func (h *Handler) renewTask(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	req, ok := taskOf(w, r)
+	if !ok {
+		return
+	}
+	task, err := h.svc.RenewTask(r.Context(), actorToken(r), slug, req.Path, req.Holder)
+	respond(w, task, err)
+}
+
+// transition runs one of the three closers: complete, fail (with its
+// reason) and release. It answers what changed: the status and the version.
+func (h *Handler) transition(w http.ResponseWriter, r *http.Request, run func(context.Context, *store.Token, string, string) (*service.ConceptView, error)) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	req, ok := taskOf(w, r)
+	if !ok {
+		return
+	}
+	v, err := run(r.Context(), actorToken(r), slug, req.Path)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"bundle": v.Bundle, "path": v.Path, "status": v.Status, "version": v.Version})
+}
+
+func (h *Handler) completeTask(w http.ResponseWriter, r *http.Request) {
+	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
+		return h.svc.CompleteTask(ctx, tok, slug, path, "")
+	})
+}
+
+func (h *Handler) failTask(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	req, ok := taskOf(w, r)
+	if !ok {
+		return
+	}
+	v, err := h.svc.FailTask(r.Context(), actorToken(r), slug, req.Path, "", req.Reason)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"bundle": v.Bundle, "path": v.Path, "status": v.Status, "version": v.Version})
+}
+
+func (h *Handler) releaseTask(w http.ResponseWriter, r *http.Request) {
+	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
+		return h.svc.ReleaseTask(ctx, tok, slug, path, "")
+	})
+}
+
+func (h *Handler) listSkills(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	out, err := h.svc.ListSkills(r.Context(), adminToken(r), slug)
+	respond(w, map[string]any{"skills": out}, err)
+}
+
+func (h *Handler) getSkill(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	out, err := h.svc.GetSkill(r.Context(), adminToken(r), slug, r.PathValue("name"))
+	respond(w, out, err)
+}
+
+// putSkill stores a skill: 201 when created, 200 for a new version. The
+// token needs the skills scope as well as admin: admin does not imply it,
+// and the service refuses without it.
+func (h *Handler) putSkill(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	var req struct {
+		Description     string `json:"description"`
+		Body            string `json:"body"`
+		ExpectedVersion int    `json:"expected_version"`
+	}
+	if err := httpx.ReadJSON(r, &req); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	v, created, err := h.svc.PutSkill(r.Context(), actorToken(r), slug, r.PathValue("name"), req.Description, req.Body, req.ExpectedVersion)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	httpx.WriteJSON(w, status, map[string]any{
+		"bundle": v.Bundle, "path": v.Path, "name": r.PathValue("name"), "version": v.Version, "created": created,
+	})
+}
+
+func (h *Handler) deprecateSkill(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	var req struct {
+		Name         string `json:"name"`
+		SupersededBy string `json:"superseded_by"`
+	}
+	if err := httpx.ReadJSON(r, &req); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	if req.Name == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "the body needs the skill's name")
+		return
+	}
+	v, err := h.svc.DeprecateSkill(r.Context(), actorToken(r), slug, req.Name, req.SupersededBy)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"bundle": v.Bundle, "path": v.Path, "status": v.Status, "superseded_by": v.SupersededBy, "version": v.Version,
+	})
+}
+
+// actorToken is the admin token under the name every write through the admin
+// API is audited and versioned with: "admin:<name>".
+func actorToken(r *http.Request) *store.Token {
+	tok := *adminToken(r)
+	tok.Name = adminActor(r)
+	return &tok
+}
+
 // wholeInstallation writes the refusal for the routes that show every
 // bundle's data when the admin token is restricted to some bundles.
 func wholeInstallation(w http.ResponseWriter, r *http.Request) bool {
@@ -361,9 +664,14 @@ func respond(w http.ResponseWriter, v any, err error) {
 	case errors.Is(err, service.ErrForbidden):
 		status = http.StatusForbidden
 	case errors.Is(err, service.ErrInvalidConcept), errors.Is(err, service.ErrInvalidPath),
-		errors.Is(err, service.ErrInvalidScope), errors.Is(err, service.ErrInvalidQuery):
+		errors.Is(err, service.ErrInvalidScope), errors.Is(err, service.ErrInvalidQuery),
+		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
+		errors.Is(err, service.ErrTaskNotReady), errors.Is(err, service.ErrInvalidSkill),
+		errors.Is(err, service.ErrNotASkill):
 		status = http.StatusBadRequest
-	case errors.Is(err, service.ErrExists):
+	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
+		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
+		errors.Is(err, service.ErrVersionConflict):
 		status = http.StatusConflict
 	}
 	if status == http.StatusInternalServerError && strings.Contains(err.Error(), "unique constraint") {
