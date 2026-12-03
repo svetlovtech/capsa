@@ -95,15 +95,15 @@ func queryAAD() string                               { return aad("query_log") }
 
 // Bundle is a knowledge base: one OKF bundle.
 type Bundle struct {
-	ID          string `db:"id"`
-	Slug        string `db:"slug"`
-	Title       string `db:"title"`
-	Description string `db:"description"`
-	OKFVersion  string `db:"okf_version"`
+	ID          string `db:"id" json:"id"`
+	Slug        string `db:"slug" json:"slug"`
+	Title       string `db:"title" json:"title"`
+	Description string `db:"description" json:"description"`
+	OKFVersion  string `db:"okf_version" json:"okf_version"`
 	// Settings records how the bundle is indexed (embedding provider, model).
-	Settings  []byte    `db:"settings"`
-	CreatedAt time.Time `db:"created_at"`
-	UpdatedAt time.Time `db:"updated_at"`
+	Settings  json.RawMessage `db:"settings" json:"settings"`
+	CreatedAt time.Time       `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time       `db:"updated_at" json:"updated_at"`
 }
 
 const bundleColumns = `id AS id, slug AS slug, title AS title, description AS description,
@@ -146,7 +146,7 @@ func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
 // BundleWithCount is a bundle with its number of concepts.
 type BundleWithCount struct {
 	Bundle
-	Concepts int64 `db:"concepts"`
+	Concepts int64 `db:"concepts" json:"concepts"`
 }
 
 // ListBundles returns every bundle with its concept count.
@@ -206,9 +206,9 @@ const conceptColumns = `id AS id, bundle_id AS bundle_id, path AS path, type AS 
 
 // UpsertConceptResult tells what UpsertConcept did.
 type UpsertConceptResult struct {
-	ID      int64
-	Changed bool
-	Version int
+	ID      int64 `json:"id"`
+	Changed bool  `json:"changed"`
+	Version int   `json:"version"`
 }
 
 // UpsertConcept inserts the concept, or — when its content hash changed —
@@ -353,14 +353,14 @@ func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept,
 
 // ConceptSummary is a listing entry.
 type ConceptSummary struct {
-	BundleID    string    `db:"bundle_id"`
-	Path        string    `db:"path"`
-	Type        string    `db:"type"`
-	Title       string    `db:"title"`
-	Description string    `db:"description"`
-	Status      string    `db:"status"`
-	Version     int       `db:"version"`
-	UpdatedAt   time.Time `db:"updated_at"`
+	BundleID    string    `db:"bundle_id" json:"bundle_id"`
+	Path        string    `db:"path" json:"path"`
+	Type        string    `db:"type" json:"type"`
+	Title       string    `db:"title" json:"title"`
+	Description string    `db:"description" json:"description"`
+	Status      string    `db:"status" json:"status"`
+	Version     int       `db:"version" json:"version"`
+	UpdatedAt   time.Time `db:"updated_at" json:"updated_at"`
 }
 
 // ListConcepts lists the concepts of a bundle under a path prefix, in path
@@ -403,11 +403,11 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 
 // Version is one stored version of a concept.
 type Version struct {
-	Version     int       `db:"version"`
-	Content     string    `db:"content"`
-	ContentHash string    `db:"content_hash"`
-	Actor       string    `db:"actor"`
-	CreatedAt   time.Time `db:"created_at"`
+	Version     int       `db:"version" json:"version"`
+	Content     string    `db:"content" json:"content"`
+	ContentHash string    `db:"content_hash" json:"content_hash"`
+	Actor       string    `db:"actor" json:"actor"`
+	CreatedAt   time.Time `db:"created_at" json:"created_at"`
 }
 
 // ListVersions lists the versions of a concept, newest first.
@@ -578,9 +578,9 @@ func (r *Repo) ReplaceEdges(ctx context.Context, bundleID string, edges []EdgeIn
 
 // Neighbor is a concept one edge away.
 type Neighbor struct {
-	Path string `db:"path"`
-	Kind string `db:"kind"`
-	Out  bool   `db:"out"`
+	Path string `db:"path" json:"path"`
+	Kind string `db:"kind" json:"kind"`
+	Out  bool   `db:"out" json:"out"`
 }
 
 // ListNeighbors returns the concepts linked to and from a concept.
@@ -615,10 +615,10 @@ func (r *Repo) InsertEpisode(ctx context.Context, bundleID, content, actor strin
 
 // Episode is a stored raw memory.
 type Episode struct {
-	ID         int64     `db:"id"`
-	Content    string    `db:"content"`
-	Actor      string    `db:"actor"`
-	HappenedAt time.Time `db:"happened_at"`
+	ID         int64     `db:"id" json:"id"`
+	Content    string    `db:"content" json:"content"`
+	Actor      string    `db:"actor" json:"actor"`
+	HappenedAt time.Time `db:"happened_at" json:"happened_at"`
 }
 
 // ListEpisodes returns the newest episodes of a bundle.

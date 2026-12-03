@@ -25,12 +25,12 @@ func (r *Repo) Audit(ctx context.Context, tokenID, actor, action, bundleID, path
 
 // AuditEntry is one audit row.
 type AuditEntry struct {
-	ID        int64     `db:"id"`
-	Actor     string    `db:"actor"`
-	Action    string    `db:"action"`
-	Path      string    `db:"path"`
-	Detail    []byte    `db:"detail"`
-	CreatedAt time.Time `db:"created_at"`
+	ID        int64           `db:"id" json:"id"`
+	Actor     string          `db:"actor" json:"actor"`
+	Action    string          `db:"action" json:"action"`
+	Path      string          `db:"path" json:"path"`
+	Detail    json.RawMessage `db:"detail" json:"detail"`
+	CreatedAt time.Time       `db:"created_at" json:"created_at"`
 }
 
 // RecentAudit returns the newest audit rows.
@@ -63,14 +63,14 @@ func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mod
 
 // QueryLogEntry is one logged search.
 type QueryLogEntry struct {
-	ID        int64     `db:"id"`
-	Tool      string    `db:"tool"`
-	Query     string    `db:"query"`
-	Mode      string    `db:"mode"`
-	LatencyMs int       `db:"latency_ms"`
-	Results   int       `db:"results"`
-	TopScore  *float32  `db:"top_score"`
-	CreatedAt time.Time `db:"created_at"`
+	ID        int64     `db:"id" json:"id"`
+	Tool      string    `db:"tool" json:"tool"`
+	Query     string    `db:"query" json:"query"`
+	Mode      string    `db:"mode" json:"mode"`
+	LatencyMs int       `db:"latency_ms" json:"latency_ms"`
+	Results   int       `db:"results" json:"results"`
+	TopScore  *float32  `db:"top_score" json:"top_score"`
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
 }
 
 // RecentQueries returns the newest logged searches.

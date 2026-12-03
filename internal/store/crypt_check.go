@@ -11,8 +11,8 @@ import (
 // ContentCounts is how many stored content values are sealed and how many are
 // still in plaintext, over every content column of every table.
 type ContentCounts struct {
-	Sealed int
-	Plain  int
+	Sealed int `json:"sealed"`
+	Plain  int `json:"plain"`
 }
 
 // CountContent counts the sealed and the plaintext content values. A sealed
