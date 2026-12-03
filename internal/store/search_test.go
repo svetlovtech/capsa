@@ -30,14 +30,13 @@ func TestSearchVectorRefusesUnusableQueries(t *testing.T) {
 	assert.Empty(t, hits)
 }
 
-// A search on a sealed instance answers in plaintext. The hit's heading and
+// A search on a database 0.1.0 left answers in plaintext. The hit's heading and
 // text were opened; its title and description come from the concept row and
 // went out as the ciphertext itself (`enc1:…` as the title of every result).
 func TestSealedSearchOpensTitleAndDescription(t *testing.T) {
 	box, err := NewBox(testKey[:])
 	require.NoError(t, err)
 	r := testRepo(t)
-	r.SetBox(box)
 	ctx := t.Context()
 	b := seedBundle(t, r, "sealed")
 	c := concept(b.ID, "services/deploy", "deploy body")
@@ -46,6 +45,8 @@ func TestSealedSearchOpensTitleAndDescription(t *testing.T) {
 	require.NoError(t, err)
 	c.ID = res.ID
 	require.NoError(t, r.ReplaceChunks(ctx, c.ID, []ChunkInput{{Ord: 0, Heading: "Deploy", Text: "deploy with ansible"}}))
+	sealAs010(ctx, t, r, box) // as 0.1.0 left it
+	r.SetBox(box)
 	var stored string
 	require.NoError(t, r.db.QueryRow(ctx, `SELECT title FROM memory_concepts WHERE id = $1`, c.ID).Scan(&stored))
 	assert.True(t, hasPrefix(stored), "the row is sealed")

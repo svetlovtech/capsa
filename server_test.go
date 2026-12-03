@@ -3,8 +3,6 @@ package capsa
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"io"
 	"log/slog"
@@ -32,12 +30,6 @@ func quietLogger() *slog.Logger {
 func logging() (*slog.Logger, *bytes.Buffer) {
 	var logs bytes.Buffer
 	return slog.New(slog.NewTextHandler(&logs, nil)), &logs
-}
-
-// keyOf is the base64 spelling of a content key.
-func keyOf(seed string) string {
-	sum := sha256.Sum256([]byte(seed))
-	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
 func TestServerWiresEverything(t *testing.T) {
@@ -135,7 +127,6 @@ func TestServerStartRefusals(t *testing.T) {
 	}{
 		{"a provider that cannot be built", NewServer(&Config{DatabaseURL: "postgres://u:p@db/capsa", EmbeddingsBaseURL: "http://x/v1"}, nil), "embeddings provider:"},
 		{"a reranker that cannot be built", NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", RerankBaseURL: "https://x/v1", RerankAPI: "nope"}, embed.NewFake(1024)), "unknown rerank API"},
-		{"a content key that is not one", NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", ContentKey: "not base64"}, embed.NewFake(1024)), "CAPSA_CONTENT_KEY:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -170,50 +161,55 @@ func TestServerWithReranker(t *testing.T) {
 	assert.Contains(t, logs.String(), "candidates=7")
 }
 
-// The startup content check says what is stored — and the key never reaches
-// a log line.
-func TestServerReportsTheContentState(t *testing.T) {
+// The startup check refuses a sealed value — what a capsa 0.1.0 database
+// holds — with the count and the way out, and the server starts again once
+// the values are opened: a plaintext database is the only one it serves, and
+// it serves it without a word about content. No key is configured anywhere
+// in the server, so none can reach a log line.
+func TestServerRefusesASealedDatabase(t *testing.T) {
 	pool := testdb.New(t)
 	plain := store.New(pool)
 	b, err := plain.UpsertBundle(t.Context(), "kb", "KB", "", "0.3", nil)
 	require.NoError(t, err)
-	_, err = plain.UpsertConcept(t.Context(), &store.Concept{BundleID: b.ID, Path: "a", Type: "Note", Title: "a", Status: "stable",
+	res, err := plain.UpsertConcept(t.Context(), &store.Concept{BundleID: b.ID, Path: "a", Type: "Note", Title: "a", Status: "stable",
 		TrustTier: "unverified", Frontmatter: []byte(`{"type":"Note"}`), Body: "текст", Content: "---\ntype: Note\n---\nтекст\n", ContentHash: "h"}, "test")
 	require.NoError(t, err)
-
-	key := keyOf("the content key")
-	raw, err := store.ParseKey(key)
-	require.NoError(t, err)
-	box, err := store.NewBox(raw)
-	require.NoError(t, err)
 	logger, logs := logging()
-	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", ContentKey: key}, embed.NewFake(1024))
+	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, embed.NewFake(1024))
 	require.NoError(t, srv.Start(t.Context(), pool, logger))
-	assert.Contains(t, logs.String(), "content values are still in plaintext", "rows written before the key: a warning, not an error")
-	assert.Contains(t, logs.String(), "capsa encrypt")
-	assert.Contains(t, logs.String(), "key="+box.KeyID(), "the fingerprint, which is safe to show")
+	assert.NotContains(t, logs.String(), "content", "a plaintext database starts without a word about content")
 
-	sealed := store.New(pool)
-	sealed.SetBox(box)
-	_, err = sealed.EncryptAll(t.Context())
+	// What 0.1.0 left: a value in the sealed form. The check counts by the
+	// prefix — what the value opens to is `capsa decrypt`'s, not the
+	// server's — so one prefix-bearing value is the whole database's state.
+	var content string
+	require.NoError(t, pool.QueryRow(t.Context(), `SELECT content FROM memory_concepts WHERE id = $1`, res.ID).Scan(&content))
+	_, err = pool.Exec(t.Context(), `UPDATE memory_concepts SET content = 'enc1:3ffd7a39:AAAA' WHERE id = $1`, res.ID)
 	require.NoError(t, err)
 
 	logs.Reset()
-	srv = NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", ContentKey: key}, embed.NewFake(1024))
-	require.NoError(t, srv.Start(t.Context(), pool, logger))
-	assert.Contains(t, logs.String(), "content sealed at rest (AES-256-GCM); full-text search is off")
-	assert.NotContains(t, logs.String(), key, "the key never reaches a log line")
+	refusing := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, embed.NewFake(1024))
+	err = refusing.Start(t.Context(), pool, quietLogger())
+	require.Error(t, err, "the server refuses to start")
+	assert.Contains(t, err.Error(), "capsa: content check at startup:")
+	assert.Contains(t, err.Error(), store.SealedContentDetail(1))
+	assert.Contains(t, err.Error(), store.SealedContentFix)
+	assert.Contains(t, err.Error(), "`capsa decrypt --yes`", "the way out is named")
+	assert.Contains(t, err.Error(), "CAPSA_CONTENT_KEY", "and the key it takes")
+	assert.NotContains(t, err.Error(), "текст", "no content in the message")
+	assert.NotContains(t, logs.String(), "sealed", "the refusal is the error's to make, not a log line's")
+	assert.Nil(t, refusing.Handler(), "no routes of a server that did not start")
+	assert.Nil(t, refusing.Service())
 
-	for _, wrong := range []struct{ name, key, want string }{
-		{"no key", "", "no content key is configured"},
-		{"another key", keyOf("another key"), "does not open the stored content"},
-	} {
-		t.Run(wrong.name, func(t *testing.T) {
-			err := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", ContentKey: wrong.key}, embed.NewFake(1024)).Start(t.Context(), pool, quietLogger())
-			require.Error(t, err, "the server refuses to start")
-			assert.Contains(t, err.Error(), wrong.want)
-		})
-	}
+	// Opened — by `capsa decrypt`, which the command's own tests run — the
+	// server starts again.
+	_, err = pool.Exec(t.Context(), `UPDATE memory_concepts SET content = $2 WHERE id = $1`, res.ID, content)
+	require.NoError(t, err)
+	logs.Reset()
+	srv = NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, embed.NewFake(1024))
+	require.NoError(t, srv.Start(t.Context(), pool, logger))
+	assert.NotContains(t, logs.String(), "content")
+	assert.NotContains(t, logs.String(), "key=", "no key is configured, so none is logged")
 }
 
 // One pass of the worker: nothing pending is nothing to do; a provider that

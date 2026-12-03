@@ -2,8 +2,6 @@ package service
 
 import (
 	"encoding/json"
-	"io"
-	"log/slog"
 	"strings"
 	"testing"
 
@@ -27,7 +25,7 @@ func kinds(page *ChangePage) []string {
 // and replays nothing of the past. The baseline names a bundle it cannot
 // read like an unknown one.
 func TestChangesBaseline(t *testing.T) {
-	svc, _, _ := sealedService(t, nil)
+	svc, _ := newService(t, nil)
 	writer := token(t, svc, store.ScopeWrite)
 	for _, slug := range []string{"alpha", "beta"} {
 		_, _, err := svc.PutConcept(t.Context(), writer, slug, "notes/a", "---\ntype: Note\n---\n"+slug+"\n")
@@ -68,7 +66,7 @@ func TestChangesBaseline(t *testing.T) {
 // episode, an empty bundle's creation, a lint run's summary (its concepts
 // are puts), a write that changed nothing.
 func TestChangesShowsWhatChanged(t *testing.T) {
-	svc, _, pool := sealedService(t, embed.NewFake(1024))
+	svc, _ := newService(t, embed.NewFake(1024))
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills)
 	page, err := svc.Changes(t.Context(), writer, new(int64(0)), "", 0)
 	require.NoError(t, err)
@@ -167,7 +165,6 @@ func TestChangesShowsWhatChanged(t *testing.T) {
 	require.Len(t, one.Changes, 1)
 	assert.True(t, one.HasMore)
 	assert.Equal(t, cursors[0], one.Next, "the last change of a full page")
-	assertNoPlaintext(t, pool, "SEALED-")
 }
 
 func isSorted(xs []int64) bool {
@@ -184,7 +181,7 @@ func isSorted(xs []int64) bool {
 // bundle narrows the feed and must be one the token may read; every change
 // carries the actor, a token's name.
 func TestChangesRestrictionAndScope(t *testing.T) {
-	svc, _, _ := sealedService(t, nil)
+	svc, _ := newService(t, nil)
 	writer := token(t, svc, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, "alpha", "notes/a", "---\ntype: Note\n---\nalpha\n")
 	require.NoError(t, err)
@@ -233,7 +230,7 @@ func TestChangesRestrictionAndScope(t *testing.T) {
 // the same path stands. A bundle's deletion is one change naming the bundle,
 // although the bundle row is gone.
 func TestChangesDeletes(t *testing.T) {
-	svc, _, _ := sealedService(t, nil)
+	svc, _ := newService(t, nil)
 	writer := token(t, svc, store.ScopeWrite)
 	for _, slug := range []string{"kb", "other"} {
 		_, _, err := svc.PutConcept(t.Context(), writer, slug, "notes/kept", "---\ntype: Note\n---\nkept\n")
@@ -267,26 +264,23 @@ func TestChangesDeletes(t *testing.T) {
 		"one change for the bundle, its slug read from the row since the bundle is gone")
 }
 
-// The feed opens no content: on a sealed instance it reads the same with no
-// key at all, and a marker written through a put is in no page.
+// The feed reads no content: a marker written through a put — its title and
+// its body — is in the database, and in no page. Identifiers and versions
+// only, whatever was written.
 func TestChangesOpenNothing(t *testing.T) {
-	svc, repo, pool := sealedService(t, embed.NewFake(1024))
+	svc, _ := newService(t, embed.NewFake(1024))
 	writer := token(t, svc, store.ScopeWrite)
-	const marker = "SEALED-FEED-91cc-content-never-in-a-page"
+	const marker = "FEED-91cc-content-never-in-a-page"
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/a", "---\ntype: Note\ntitle: "+marker+"\n---\n"+marker+"\n")
 	require.NoError(t, err)
-	require.True(t, repo.Enabled())
-	// A service with no key over the sealed database: every read of content
-	// fails here, and the feed does not read any.
-	keyless := New(store.New(pool), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
-	page, err := keyless.Changes(t.Context(), writer, new(int64(0)), "", 0)
+	got, err := svc.GetConcept(t.Context(), writer, "kb", "notes/a")
+	require.NoError(t, err)
+	require.Contains(t, got.Content, marker, "it is stored, all of it")
+	page, err := svc.Changes(t.Context(), writer, new(int64(0)), "", 0)
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 1)
+	assert.Equal(t, "notes/a", page.Changes[0].Path, "the path is an identifier: it is the feed's to show")
 	raw, err := json.Marshal(page)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), marker)
-	assert.NotContains(t, string(raw), "enc1:")
-	_, err = keyless.GetConcept(t.Context(), writer, "kb", "notes/a")
-	require.Error(t, err, "while a read of content does need the key")
-	assertNoPlaintext(t, pool, "SEALED-")
 }

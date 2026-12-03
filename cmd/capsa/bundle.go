@@ -67,7 +67,7 @@ func newImportCmd(c *cli) *cobra.Command {
 	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "remove concepts of the bundle that the directory no longer holds (skills only, with --skills)")
 	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import")
 	cmd.Flags().BoolVarP(&wrap, "wrap", "w", false, "also import the plain markdown files (no OKF type) as concepts with synthesized frontmatter")
-	cmd.Flags().BoolVarP(&skills, "skills", "k", false, "the directory is one of Agent Skills: every subdirectory with a SKILL.md becomes a skill, its files sealed with it")
+	cmd.Flags().BoolVarP(&skills, "skills", "k", false, "the directory is one of Agent Skills: every subdirectory with a SKILL.md becomes a skill, stored with its files")
 	return cmd
 }
 
