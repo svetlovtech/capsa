@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -67,14 +68,24 @@ type SkillConcept struct {
 	Content string `db:"content"`
 }
 
+// SkillFilesAudit is the audit row a write of a skill's files records; the
+// row commits with the files or not at all.
+type SkillFilesAudit struct {
+	TokenID  string
+	Actor    string
+	BundleID string
+	Path     string
+}
+
 // ReplaceSkillFiles stores files as the whole set of the concept's skill
 // files, replacing the previous ones, in one transaction: an empty list
 // removes them all. The concept must exist (a foreign key says so). Every
 // value is sealed for its (concept, path) — the natural key — never for the
-// row's id, which the insert assigns.
-func (r *Repo) ReplaceSkillFiles(ctx context.Context, conceptID int64, files []SkillFileInput) error {
+// row's id, which the insert assigns. With an audit row, the two commit
+// together: a change no audit row mentions never happened.
+func (r *Repo) ReplaceSkillFiles(ctx context.Context, conceptID int64, files []SkillFileInput, audit *SkillFilesAudit) error {
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
-		return r.skillFilesInTx(ctx, tx, conceptID, files)
+		return r.skillFilesInTx(ctx, tx, conceptID, files, audit)
 	})
 	if err != nil {
 		return fmt.Errorf("replace skill files: %w", mapErr(err))
@@ -86,7 +97,7 @@ func (r *Repo) ReplaceSkillFiles(ctx context.Context, conceptID int64, files []S
 // the transaction so that a concept and its files can be one commit as soon
 // as the concept's own write (store.UpsertConcept) is tx-aware; today they
 // are two commits, in that order.
-func (r *Repo) skillFilesInTx(ctx context.Context, tx pgx.Tx, conceptID int64, files []SkillFileInput) error {
+func (r *Repo) skillFilesInTx(ctx context.Context, tx pgx.Tx, conceptID int64, files []SkillFileInput, audit *SkillFilesAudit) error {
 	// The concept's row lock comes first, in the mode the foreign key of the
 	// insert takes anyway (FOR KEY SHARE): the mass rewrite locks concepts
 	// before skill files, and a write that takes them in the same order waits
@@ -97,23 +108,36 @@ func (r *Repo) skillFilesInTx(ctx context.Context, tx pgx.Tx, conceptID int64, f
 	if _, err := tx.Exec(ctx, `DELETE FROM memory_skill_files WHERE concept_id = $1`, conceptID); err != nil {
 		return fmt.Errorf("delete skill files: %w", mapErr(err))
 	}
-	if len(files) == 0 {
-		return nil
-	}
-	batch := &pgx.Batch{}
-	for _, f := range files {
-		sealed, err := r.seal(f.Content, skillFileAAD(conceptID, f.Path)+"content")
-		if err != nil {
-			return err
+	if len(files) > 0 {
+		batch := &pgx.Batch{}
+		for _, f := range files {
+			sealed, err := r.seal(f.Content, skillFileAAD(conceptID, f.Path)+"content")
+			if err != nil {
+				return err
+			}
+			batch.Queue(`INSERT INTO memory_skill_files (concept_id, path, media_type, size, sha256, content)
+				VALUES ($1, $2, $3, $4, $5, $6)`, conceptID, f.Path, f.MediaType, len(f.Content), contentHash(f.Content), sealed)
 		}
-		batch.Queue(`INSERT INTO memory_skill_files (concept_id, path, media_type, size, sha256, content)
-			VALUES ($1, $2, $3, $4, $5, $6)`, conceptID, f.Path, f.MediaType, len(f.Content), contentHash(f.Content), sealed)
+		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+			return fmt.Errorf("insert skill files: %w", err)
+		}
 	}
-	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
-		return fmt.Errorf("insert skill files: %w", err)
+	// The audit row is written for an empty set too: removing every file is
+	// a write.
+	if audit != nil {
+		detail, _ := json.Marshal(map[string]int{"files": len(files)}) //nolint:errchkjson // a count
+		if _, err := tx.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
+			VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6)`, nullIfEmpty(audit.TokenID), audit.Actor, skillFilesAction,
+			nullIfEmpty(audit.BundleID), audit.Path, detail); err != nil {
+			return fmt.Errorf("audit skill files: %w", mapErr(err))
+		}
 	}
 	return nil
 }
+
+// skillFilesAction is the audit action of a write of a skill's files; the
+// detail holds how many the skill holds afterwards.
+const skillFilesAction = "skill.replace_files"
 
 // ListSkillFiles lists the files of a skill without their content, in path order.
 func (r *Repo) ListSkillFiles(ctx context.Context, conceptID int64) ([]SkillFileInfo, error) {

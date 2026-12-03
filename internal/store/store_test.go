@@ -669,7 +669,7 @@ func TestContentCoverageCanary(t *testing.T) {
 	_, err = r.InsertEpisode(t.Context(), b.ID, marker, "agent")
 	require.NoError(t, err)
 	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", marker, b.ID, "vector", 0, 0, nil))
-	require.NoError(t, r.ReplaceSkillFiles(t.Context(), res.ID, []SkillFileInput{{Path: "scripts/run.sh", MediaType: "text/x-sh", Content: marker}}))
+	require.NoError(t, r.ReplaceSkillFiles(t.Context(), res.ID, []SkillFileInput{{Path: "scripts/run.sh", MediaType: "text/x-sh", Content: marker}}, nil))
 
 	rows, err := r.db.Query(t.Context(), `SELECT table_name, column_name FROM information_schema.columns
 		WHERE table_schema = 'public' AND table_name LIKE 'memory\_%'
