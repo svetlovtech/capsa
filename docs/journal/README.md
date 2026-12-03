@@ -85,3 +85,4 @@ the same day by `feat/config-export`.
 | 014 | 2026-12-03 | [A skill is a folder, and its files are sealed content](014-2026-12-03-a-skill-is-a-folder.md) |
 | 015 | 2026-12-03 | [The configuration travels as one file](015-2026-12-03-the-configuration-travels-as-one-file.md) |
 | 016 | 2026-12-03 | [The agent decides, capsa proposes; a consolidation never deprecates](016-2026-12-03-the-agent-decides-capsa-proposes.md) |
+| 019 | 2026-12-03 | [The landing page for 0.2.0: the product first, sealing last](019-2026-12-03-the-landing-page-for-0.2.0.md) |

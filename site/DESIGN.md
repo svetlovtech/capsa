@@ -10,25 +10,36 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
 - Artifact type: landing page, the technical / developer-tool variant, with
   the product embedded as running figures (motion as demonstration). Show
   the product, not adjectives; code and real values; honest performance claims.
-- Positioning: technical, self-hosted, security-first. Audience: developers who
-  give an AI agent a memory, a fleet of agents sharing one knowledge base, and
-  self-hosters who care where the text goes. Primary action: get capsa (the
-  GitHub repository, the install command).
+- Positioning: technical, self-hosted, plain. Audience: developers who give an
+  AI agent a memory, a fleet of agents sharing one knowledge base, and
+  self-hosters who want one binary and one database. Primary action: get
+  capsa (the GitHub repository, the install command).
 - Adjectives and their visual moves:
-  - sealed: a sealing-wax red that marks sealed things only, and nothing else;
-    the sealed form `enc1:<key-id>:<base64>` shown as the database holds it,
-    and the `sealed` stamp that lands on a value as it is sealed.
+  - plain (new, the direction of 2026-12-03 evening): the plaintext mode is
+    the main path, and the page's first screen says what the product does for
+    an agent; nothing on it is sealed unless the reader reaches the last
+    plate.
+  - consolidating (new): the queue as a ledger that fills, a station at a
+    time; every number a real pass produced.
   - precise: hairline rules, tabular monospace figures, a 2px radius, a strict
     two-column register grid.
-  - demonstrated (new): every claim runs as a sequence the eye can follow: a
-    value seals, a query travels, a copy is refused, a lease drains. Motion
+  - demonstrated: every claim runs as a sequence the eye can follow: a pass
+    walks its stations, a query travels, a lease drains, a value seals. Motion
     is a diagram that moves, never decoration.
-  - measured: the benchmark as bars and as a table with its caveat, numbers
-    from the run where others put adjectives.
+  - measured: the benchmark as bars and as a table with its caveat, the
+    fallback priced as it is, numbers from a run where others put adjectives.
   - self-hosted: a three-node boundary drawn with rules, nothing cloud-shaped.
-- Aesthetic essence: ledger, ink, seal, drawn.
-- Single-minded proposition: the database holds ciphertext; the agent reads
-  plaintext; capsa is the seam between them, holding the key.
+  - sealed (a choice, the last plate): a sealing-wax red that marks sealed
+    things only, and nothing else; the sealed form `enc1:<key-id>:<base64>`
+    beside the plaintext row, and the `sealed` stamp that lands on a value.
+- Aesthetic essence: ledger, ink, queue.
+- Single-minded proposition: the agent remembers, capsa proposes, the agent
+  decides, and the knowledge is found again, on your own PostgreSQL.
+- The direction (journal 018 and 019): the owner's words of 2026-12-03,
+  "let's maybe not encrypt, then full-text search over the content is
+  available too". Sealing is a secondary feature, a choice, off by default,
+  one plate. His standing rule: no language is named as the product's scope
+  anywhere.
 - Archetype: Sage.
 - References: admire the console's own "ink ledger" (same words, same ink);
   an archival register (rules and columns, a wax seal on what is closed); a
@@ -49,28 +60,34 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
   page first shows sealing, it says so in one visible sentence, with the two
   commands and the order that turns it off (decrypt first, remove the key
   second).
-- Candidates of this pass: (1) the seam: the first screen split by a wax rule
-  between the agent's plaintext and the database's ciphertext, with the
-  differentiators as wide figures beside a sticky index; (2) a headline that
-  seals itself and opens on hover, the cursor as the key: rejected, touch
-  devices have no hover and the first screen must be readable to everyone;
-  (3) a terminal ledger in monospace throughout: rejected before (journal
-  006), hard on long copy. (1) was built.
+- Candidates of the first pass (2026-12-03 morning): (1) the seam: the first
+  screen split by a wax rule between the agent's plaintext and the database's
+  ciphertext; (2) a headline that seals itself and opens on hover: rejected,
+  touch devices have no hover; (3) a terminal ledger in monospace throughout:
+  rejected (journal 006). (1) was built, and the evening's direction moved it
+  to the last plate.
+- Candidates of the second pass (0.2.0): (1) the loop: the hero runs one
+  consolidation pass as a ledger beside the pitch, and the queue plate shows
+  the pass in its detail; (2) a search in the hero, the query travelling both
+  lanes: rejected, the retrieval plate already shows it and the pass is what
+  is new; (3) the queue plate as the first screen: rejected, twenty episodes
+  are too much to read before the pitch. (1) was built.
 
 ## Aesthetic
 
-- Direction: "Ledger, drawn": the register of 2026-12-03 with a motion layer
-  that only ever draws a sequence the text also states.
+- Direction: "Ledger, drawn": the register with a motion layer that only ever
+  draws a sequence the text also states.
 - Defining trait: a register, not cards. Every section is a ledger row: the
   heading in the left column, the content in the right, a hairline between
   rows. Rules group; nothing is boxed except the figures that are literally
-  data (the sealed row, the four plates, the terminal).
-- Signature move: the seam. The hero is split by a 1px wax rule labelled
-  "capsa holds the key": the plaintext world on the left, the row as
-  PostgreSQL holds it on the right. The rule draws itself on load and the
-  three content values seal in sequence, each with a stamp. The same
-  grammar (plaintext on one side, `enc1:` on the other) returns in the first
-  plate, where a copied ciphertext is refused.
+  data (the pass, the plates, the terminal).
+- Signature move: the pass as a ledger. The hero's right column is the
+  consolidation pass of 2026-12-03 as five stations on a line, each with the
+  number the run produced, and it plays once on load: remember, inbox, the
+  agent decides, consolidate, search; the last number is zero model calls by
+  capsa. The queue plate is the same pass in detail. The seam of the first
+  pass survives only in the last plate, where the plaintext row sits beside
+  the sealed one.
 
 ## Typography
 
@@ -85,8 +102,8 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
 - The licence of both families in one file: `fonts/OFL.txt`, linked from the
   footer and credited in the head of `style.css`.
 - Scale: ratio 1.25 (major third) over a 17px base: 14, 17, 21, 26, 33, 41;
-  the h1 is fluid, `clamp(2.125rem, 1.4rem + 3vw, 3.5rem)`, two sentences on
-  two lines, the second in weight 400 and the muted ink.
+  the h1 is fluid, `clamp(2rem, 1.3rem + 2.6vw, 3rem)`, two sentences, the
+  second in weight 400 and the muted ink.
 - Weights: 400 and 600. Measure: 66ch for prose, 46ch for the lede. Tracking:
   -0.015em on the h1, -0.01em on h2 and h3. No italics: the faces are
   shipped without one, and nothing on the page needs one.
@@ -143,20 +160,28 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
   gutter, inside a 76rem wrap; the two sections that hold a wide table
   (tools, proof) take the whole wrap with the heading above. The wrap went
   from 72rem to 76rem for the plates.
-- The hero: `7fr / 1px / 5fr`. The h1 spans the top; below it the seam is the
-  middle column, the agent's side (lede, install, actions, "for whom") on
-  the left, the register on the right. The seam carries a vertical label.
-  On wide screens the left side's two groups sit at its top and bottom, so
-  the column ends with the register.
-- Under the sealed row, the choice: the same value as the database holds it
-  without a key (`title: Harbor Lighthouse`, the default) and with one
-  (`enc1:38c2a197:…`), then `capsa encrypt --yes` and the order that turns
-  sealing off. The first plate opens with the same sentence and the
-  questions answer "Is encryption mandatory?" with no.
-- Signature layout move: the four plates beside a sticky rail. The rail
-  (13rem) lists the four choices and marks the one in view with a wax dot
+- The hero: `7fr / 5fr`, a 48px gutter, no seam. The h1 spans the top in two
+  voices (the claim in 600, the second sentence in 400 and the muted ink);
+  the left side is the lede, the install line, the actions and "for whom",
+  its two groups at the top and bottom on wide screens; the right side is
+  the pass.
+- The plates, beside the sticky rail, in this order: search by meaning and
+  by words; the queue; work an agent can run (the race, the feed); plain
+  markdown; encryption is a choice. The last plate holds the register of the
+  first pass: the row sealing as the plate comes into view, and under it the
+  choice, the same value as the database holds it without a key
+  (`title: Harbor Lighthouse`, the default) and with one (`enc1:38c2a197:…`),
+  then `capsa encrypt --yes` and the order that turns sealing off.
+- Signature layout move: the five plates beside a sticky rail. The rail
+  (13rem) lists them and marks the one in view with a wax dot
   (`aria-current`); the plates keep the figure wide. From 70rem the rail
   becomes a row of chips above the plates.
+- The queue plate: a list of eight rows, each a group of episodes (their ids,
+  their text as the service agent's run wrote them, trimmed with "…"), the
+  agent's call under it, the write's path, status and version, and the
+  outcome chip at the right. A cluster example from `docs/mcp.md` §6b sits
+  above, the mark and the feed under; two columns of prose close it. On a
+  phone each row stacks.
 - Density: airy between sections, medium within. Scanning: Z across the hero,
   then the rail as a table of contents the reader follows down.
 - Responsive: from 60rem everything is one column and the seam is not drawn;
@@ -167,12 +192,16 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
 
 ## The tools table
 
-- Eighteen rows, in the order of `docs/mcp.md` §6: the memory tools
-  (search, get, list, put, edit, changes, remember, deprecate, whoami),
-  `okf_lint`, the four task tools and the four skill tools. Parameters are
-  the contract's names; `memory_changes` and `memory_edit` are the two that
-  register when the service has `Changes` and `EditConcept` (its §9), so the
-  page is published after them. The filter counts: read 9, write 7, skills 2.
+- Twenty rows in the house order of `internal/mcp/server.go` (which is the
+  order of `docs/mcp.md` §6): memory_search, get, list, changes, edit, put,
+  deprecate, remember; memory_inbox and memory_consolidate (the
+  `consolidate` group); `okf_lint`; task_list, claim, create, update;
+  skill_list, get, put, deprecate; `memory_whoami` last. Every parameter is
+  the contract's: `expected_version` with its three states on `memory_put`,
+  `fields[]` on search and list, `derived_from[]`, `files[]` and `file` with
+  `sha256`, `memory_changes` with its baseline at the head, the inbox's two
+  forms. The filter is by group: memory 9, consolidate 2, lint 1, tasks 4,
+  skills 4.
 - A cell's text comes from the contract, not from memory: `task_claim`
   renews a task the token holds; `task_update` takes an `action`;
   `expected_version` is on `skill_put` and `memory_edit`, not yet on
@@ -189,8 +218,9 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
   2px pine underline; arrow keys cycle, Home and End jump; without JavaScript
   every panel shows, stacked, because the page ships without `hidden` and the
   script adds it.
-- Scope filter over the tools: four `chip-btn`s with `aria-pressed`; hidden
-  in the markup and shown by the script, so without it all 18 rows show.
+- Group filter over the tools: six `chip-btn`s with `aria-pressed` (all,
+  memory, consolidate, lint, tasks, skills); hidden in the markup and shown by
+  the script, so without it all 20 rows show.
 - Tools table: hovering or focusing a row fills its 2px pine rule
   (`scaleY`) and tints the tool name; the information is the same without
   the hover. Text left, figures right in tabular numerals, light separators.
@@ -217,18 +247,17 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
   travel, 900ms for a bar; `--ease-out: cubic-bezier(0.23, 1, 0.32, 1)`,
   `--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1)`; linear for the lease
   draining and the crossfades.
-- The sequences:
-  1. The hero (steps 0 to 4): the seam draws top to bottom (`scaleY`), then
-     title, description and content seal in turn: a cover holding the
-     plaintext slides right (`translateX(101%)`) off the ciphertext beneath,
-     its leading edge a 2px wax head, and the stamp fades in.
-  2. Bound (0 to 4): a copy of the lighthouse ciphertext travels from its row
-     to the deploys row (`translate` to a measured offset), the row's own
-     value dims, the verdict stamps in, the copy fades and the row returns.
-  3. The path (0 to 6): a dot walks the line (`translateX` of a full-width
+- The sequences (all opacity unless said):
+  1. The loop (0 to 5), on load: the five stations of the pass light one
+     after another, their dots filling; the line with the run's totals fades
+     in last.
+  2. The path (0 to 6): a dot walks the line (`translateX` of a full-width
      carrier, in sixths), each node fills and each panel wakes as it passes;
-     the optional branch and the absent box fade in after the scan; the
-     answer last.
+     the lane (the fallback on words, the optional branch, the absent LLM)
+     fades in after the scan; the answer last.
+  3. The queue (0 to 7): the cluster example, then the drafts' calls and
+     writes, the edits', the review row (the refusal in wax), the noop row,
+     the outcome chips and the mark, the feed.
   4. Round trip (0 to 4): the import arrow, the export arrow, then the
      linter prints its lines four at a time and the verdict.
   5. The race (0 to 6): two runners leave the workers and meet at the task
@@ -240,14 +269,15 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
      third agent's stale edit crosses, is struck through and refused, then
      it reads the feed and catches up.
   7. The bars (0 to 4): each bar grows from the left (`scaleX`).
-  8. The terminal: a blank copy of the text is laid over the invisible full
+  8. The seal (0 to 4), in the last plate: a cover holding the plaintext
+     slides right (`translateX(101%)`) off the ciphertext beneath, its edge a
+     2px wax head, and the stamp fades in; three values in turn.
+  9. The terminal: a blank copy of the text is laid over the invisible full
      text (which keeps the height, so nothing shifts); commands type at
      7 ms a character, prompts first, comments and outputs print at once.
      Skip completes it at once and removes the copy.
 - Reduced motion: nothing is armed; every `transition` and `animation` is
   none; the figures and the terminal show their markup.
-- The hero's sealed row: before, during and after
-  (`site-shots/seal-frame-0.png`, `-1`, `-3`).
 
 ## Iconography
 
@@ -262,17 +292,29 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
 
 - Mode: product visuals, no photography and no illustration. Everything that
   looks like a picture on the page is made of the product's own data: a
-  database row, a search's intermediate scores, a lint report, an event log.
-- Rules: show real values (the sealed values, the cosines, the key-term
-  boosts and the query log are from the scratch run of 2026-12-03, below),
-  label what is open and what is sealed, and let the dark block be the one
-  dark surface in light mode.
-- The scratch run: a database on the test server (PostgreSQL 16.16, pgvector
-  0.8.7), `capsa keygen`, the key in a chmod 600 file, `capsa doctor --fix`,
-  `capsa import --dir testdata/smoke --slug smoke` with `bge-m3` on a local
-  Ollama, two searches, `capsa export` (the three concepts back byte for
-  byte, `index.md` regenerated), then the key file deleted and the database
-  dropped. Key id `38c2a197`; the page says the key exists nowhere.
+  consolidation pass, a search's intermediate scores, a lint report, an
+  event log, a database row.
+- Three runs, named where their values appear:
+  1. The service agent's consolidation pass by hand (2026-12-03; bge-m3 on a
+     local Ollama; a sealed scratch database; the smoke bundle as `harbor`;
+     `/tmp/opencode/consolidation/`, its `tally.tsv`, `episodes.txt`,
+     `writes/` and the console's screenshots): twenty episodes, twenty-four
+     calls, 22,829 bytes read and 4,555 written, five drafts, three section
+     edits (`concepts/deploys` v1 to v2, `concepts/telemetry-pipeline` v1 to
+     v3), one task, thirteen applied, two review, five noop, no model call by
+     capsa. The page quotes these and re-ran nothing.
+  2. The scratch run of the morning (2026-12-03; a throwaway key, discarded;
+     bge-m3; `testdata/smoke`): the sealed values of the last plate, the
+     cosines and key-term boosts of the search plate, the query log's sealed
+     query. Key id `38c2a197`.
+  3. The scratch run of the evening (2026-12-03; main@1335b73; no key; bge-m3;
+     `testdata/smoke`; database dropped, token deleted): the terminal's
+     outputs (`doctor --fix`, `token create --client opencode`, `import`,
+     `config export --out`, `config check`), the search answer with its
+     titles (2,351 bytes; 288 with `fields`), the fallback's `mode: fts`.
+- The benchmark: vectors and grep from `docs/eval/models_strict.md`; the
+  fallback from `docs/eval/fts_neutral.md` (2026-12-03), 24 % R@5 through
+  the product, against the 69 % of a spike the page names as never shipped.
 - Avoid: stock people, gradient blobs, isometric servers, hand-drawn mascots,
   decorative grid backgrounds. The page has no texture beyond its rules.
 
@@ -287,14 +329,15 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
 
 ## Accessibility
 
-- Contrast: 39 text/background pairs of both modes computed against WCAG
+- Contrast: 45 text/background pairs of both modes computed against WCAG
   AA with `contrast.mjs` over the OKLCH tokens, all passing. The closest
   text pairs are the wax text on its wash (5.1:1 light, 5.7:1 dark), the
-  pine on its chip (5.6:1 light) and the muted ink on the surface (6.0:1
-  light). The strong border used as a control's edge is 3.7:1 against the
-  page and 3.9:1 against the raised surface in light, 4.0:1 and 3.2:1 in
-  dark, above the 3:1 non-text minimum. The terminal's muted text on the
-  dark block is 8.7:1 (light block) and 9.1:1 (dark block).
+  pine on its chip (5.6:1 light; the queue's `applied`), the amber on its
+  wash (5.4:1 light, 7.5:1 dark; `review`) and the muted ink on the surface
+  (6.0:1 light). The strong border used as a control's edge is 3.7:1 against
+  the page and 3.9:1 against the raised surface in light, 4.0:1 and 3.2:1 in
+  dark, above the 3:1 non-text minimum. The dark block's muted text is 8.7:1
+  (light mode) and 9.1:1 (dark); its green numbers 12.5:1.
 - Every animated demonstration is also a text: the ordered list in its
   `<details>`, and the event log of the race and the feed is always visible.
   Decorative runners, nodes and the line are `aria-hidden`; the figures are
@@ -322,82 +365,104 @@ under `prefers-color-scheme`. The table above is the light palette.
 `drive-site.mjs` (puppeteer-core over Chrome, served under a sub-path,
 `/capsa/`, the way Pages serves it) checks: build (no script errors, every
 request same-origin, the committed woff2 files); layout shift under 0.005
-while the hero seals; every demonstration observed through `data-step` from
+while the hero plays; every demonstration observed through `data-step` from
 0 while playing to its final step at rest, and its final frame by computed
-style; Replay from 0 to the end; the scope filter; the truth of every `enc1:`
-string against the scratch run's values and the lint verdict and the
-benchmark table against the measured ones; one h1, headings in order,
-landmarks, names, no duplicate ids, targets; the tabs; Skip on the terminal
-and the copy of the whole path; every link (anchors, relative files on disk,
-external links answered); the meta tags and `og.png` at 1200×630; no
-horizontal overflow at six widths in both themes; the page without JavaScript
-(every panel, every figure complete, nothing waiting); reduced motion
-(nothing transitions, nothing is armed). A stack-based check of the HTML
-nesting (`nest.py`) runs beside it. `contrast.mjs` computes the token pairs.
+style; Replay from 0 to the end; the group filter and the house order of the
+twenty tools; the truth of every `enc1:` string against the morning run's
+values, of the lint verdict, of the benchmark table (the fallback row from
+`fts_neutral.md`, the spike's number once, in its footnote), of the rule
+that no two languages are named, and of four sentences the page must carry
+(capsa calls no model; human-reviewed; encrypted backups; words and word
+prefixes); one h1, headings in order, landmarks, names, no duplicate ids,
+targets; the tabs; Skip on the terminal and the copy of the whole path;
+every link (anchors, relative files on disk, external links answered); the
+meta tags and `og.png` at 1200×630; no horizontal overflow at six widths in
+both themes; the page without JavaScript; reduced motion. A stack-based
+check of the HTML nesting (`nest.py`) runs beside it. `contrast.mjs`
+computes the token pairs.
 
-The run of 2026-12-03 (the last): 26 checks, 25 passed. The one that did not
-is the external link check, and only for two files the tree has and GitHub's
-`main` does not yet: `docs/releases.md` and `docs/journal/README.md` (both
-404 until the orchestrator pushes). Every other external link answered 200
-(`links.json`). Lighthouse 13.5.0, desktop preset, against a local server:
+The run of 2026-12-03 for 0.2.0: 26 checks, 25 passed. The one that did not
+is the external link check, and only for files the tree has and GitHub's
+`main` does not yet (`docs/releases.md`,
+`skills/capsa-consolidate/SKILL.md`, `docs/eval/fts_neutral.md`,
+`docs/journal/README.md`): they resolve with the push. Every other external
+link answered 200. Lighthouse 13.5.0, desktop preset, against a local server:
 performance 100, accessibility 100, best practices 100, SEO 100 (FCP 0.3 s,
-LCP 0.6 s, TBT 0 ms, CLS 0). Its mobile emulation: performance 89
-(accessibility 100; TBT 300 ms, LCP 2.6 s on a simulated slow phone). The CSS
-and the script are not minified on purpose: the brief asked for files one
-can read in one sitting. The whole page is 306 KB with both fonts.
+LCP 0.6 s, TBT 0 ms, CLS 0). Its mobile emulation: performance 95,
+accessibility 100, best practices 100, SEO 100 (FCP 1.8 s, LCP 2.7 s,
+TBT 100 ms, CLS 0). The CSS and the script are not minified on purpose: the
+brief asked for files one can read in one sitting. The page as loaded is
+about 330 KB with both fonts.
+
+One finding of that run: a station dimmed to 35 % while the pass plays fails
+contrast (3.0:1 and 2.2:1), and Lighthouse audits the first screen while the
+sequence runs. The pass now moves between two states that each pass (the
+muted ink with a hollow dot, the light ink with a filled dot and a green
+number); nothing on the page is dimmed below 4.5:1 at any step.
 
 The screenshots for the owner are viewport slices stitched afterwards: a
 whole-page capture of a page this tall renders circles where the page has
-dots, and it trips every observer on the page. In those captures the rail is
-made static so it appears once.
+dots, and an element capture resizes the viewport and re-evaluates every
+media query. In those captures the rail is made static so it appears once.
 
-Three defects the first renders found, worth knowing: a `::before` on a
-`tr` becomes an anonymous cell and shifted every column of the tools table;
-a class named `.node` in the boundary diagram padded the retrieval line's
-dots to 52px; a typing loop that reset its clock on every tick never passed
-its first pause.
+Defects the first renders of this pass found: an assembler that dropped the
+Twitter tags and put the boundary diagram above its heading (a skipped level);
+a lane class that did not land, so the fallback box sat under two columns;
+an outcome chip stretched to its row's height.
 
-## Slop audit (2026-12-03)
+## Slop audit (2026-12-03, the 0.2.0 pass)
 
-- Result: pass after the fixes the first headless run found.
-- Color: one ink and one wax, an amber only where the linter says "warning";
-  no gradient, no glow, no indigo; the background is the console's cool
-  paper, not a cream by reflex.
+- Result: pass after the fixes the first headless run found (a skipped
+  heading level, dropped meta tags, a lane class that did not land).
+- Color: one ink and one wax, an amber where the queue says "review" or the
+  linter "warning"; no gradient, no glow, no indigo; the cool paper, not a
+  cream by reflex.
 - Typography: Source Serif 4 over Source Sans 3, a 1.25 ratio, nothing under
-  13px; no italic serif hero, no kicker chips above headings,
-  no numbered section markers (the rail's list has no numbers).
-- Layout: the hero is split by the seam, not centred; the plates sit beside a
-  sticky rail; no card grid, no bento, no nested cards; the only bordered
-  boxes are the figures, the terminal and the code. Bare-structure check
-  (`divergence.md` §6): stripped of its skin the page is "split hero, rail
-  plus four wide figures, a terminal, two tables, ten lines, questions",
-  which is not "hero, three cards, logos, tabs, CTA".
+  13px; the h1 at 3rem in two voices; no kicker chips above headings; no
+  numbered section markers (the rail's list has no numbers; the ten lines are
+  a list the README numbers too).
+- Layout: the hero is two columns, the pitch and the pass; the plates sit
+  beside a sticky rail; no card grid, no bento, no nested cards; the only
+  bordered boxes are the figures, the terminal and the code. Bare-structure
+  check (`divergence.md` §6): stripped of its skin the page is "split hero,
+  rail plus five wide figures, a terminal, a tools table, a benchmark, ten
+  lines, questions", which is not "hero, three cards, logos, tabs, CTA".
 - Layout defects checked on the render: no horizontal overflow at six widths
   in both themes; no text under a sticky bar (the rail is sticky only on wide
-  screens and sits in its own column); headings sit closer to their content
-  than to the preceding block; the long commands wrap instead of clipping.
+  screens, in its own column); headings sit closer to their content than to
+  the preceding block; long commands wrap instead of clipping.
 - Visual detail: no side-tab accents, no shadow stacked on a border, radius
   at most 8px, no glass, no stripes, no mascot.
-- Motion: eight sequences, each a diagram of something the page also states;
+- Motion: nine sequences, each a diagram of something the page also states;
   transform and opacity only, with colour fades on statuses; reduced motion
   and no JavaScript both leave the page complete; nothing loops or blinks;
-  no identical fade-in-up on sections (the sections do not animate at all).
+  the sections do not animate.
 - Components: hover, active, focus on the buttons; the tabs have a selected
   state and keyboard support; the filter has a pressed state; labels are
   visible text.
 - Dark mode: near-black, off-white, lighter accent, borders lighter than the
-  surface; the sealed block the darkest surface; verified by screenshot.
+  surface; the dark block is the same in both themes; verified by screenshot.
 - Accessibility gate: contrast both modes, focus ring present, keyboard path,
   target sizes, names on controls, headings in order, landmarks.
-- Signature: the seam, present in the hero and in the OG image.
+- Signature: the pass as a ledger, in the hero, the queue plate and the OG
+  image.
 - Copy: no em-dash rhythm (the page uses none), no buzzwords, no "Not a
   feature. A platform." cadence; every claim carries a number, a value or a
-  link.
-- Headless run: 26 checks at 1440, 1024, 768, 390, 360 and 320, light and
-  dark, with and without JavaScript, under reduced motion: 25 passed, and
-  the twenty-sixth waits for two files to reach GitHub.
+  link; no language named as the scope; the fallback called a floor.
+- Headless run: 26 checks, 25 passed; the twenty-sixth waits for four files
+  to reach GitHub.
 
 ## Changelog
+
+- 2026-12-03 (0.2.0): the plaintext mode is the main path. The hero is the
+  pitch and one consolidation pass as a ledger; the queue plate shows the
+  pass (episodes, clusters as suggestions, the agent's writes, a draft and a
+  task for a verified concept, the marks, the feed); the sealed row moved to
+  the last plate; the search plate gained the fallback lane, and the bars and
+  the table price it at 24 % against 91 and 93; twenty tools in five groups
+  with a group filter; the terminal in the plaintext mode with
+  `token create --client` and `config export`; the security model states the
+  two positions; the OG image re-rendered for the pitch.
 
 - 2026-12-03 (second pass): the redesign. The seam hero that seals its row on
   load; four plates beside a sticky rail and a fifth figure under the tasks
