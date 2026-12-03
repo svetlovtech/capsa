@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -61,8 +60,9 @@ func (s *Service) LintBundleAs(ctx context.Context, slug string, opts okf.LintOp
 // what would change and writes nothing; apply stores each fixed concept as
 // a new version through PutConcept, under the calling token, and audits
 // bundle.lint_fix. The report is the one after the run: what a dry run
-// shows is what apply would leave. The token needs the write scope to
-// apply; the bearer layer checks it.
+// shows is what apply would leave. Applying takes the write scope, as every
+// write does (a Skill among the fixed concepts takes `skills`, as always);
+// the service checks it.
 func (s *Service) FixBundle(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error) {
 	return s.fixBundleWith(ctx, tok, slug, apply)
 }
@@ -70,15 +70,23 @@ func (s *Service) FixBundle(ctx context.Context, tok *store.Token, slug string, 
 // FixBundleAs is FixBundle on the CLI's behalf: no calling token, an actor
 // name for the versions and the audit trail.
 func (s *Service) FixBundleAs(ctx context.Context, actor, slug string, apply bool) (*LintReport, []FixedConcept, error) {
-	return s.fixBundleWith(ctx, &store.Token{Name: actor}, slug, apply)
+	return s.fixBundleWith(ctx, systemToken(actor), slug, apply)
 }
 
 func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error) {
+	if apply {
+		if err := mayWrite(tok); err != nil {
+			return nil, nil, err
+		}
+	}
 	b, scan, err := s.storedBundle(ctx, tok, slug)
 	if err != nil {
 		return nil, nil, err
 	}
-	fixed := []FixedConcept{}
+	// Nothing is written until every fix is known to apply: a token that may
+	// not write one concept of the bundle (a Skill without `skills`) changes
+	// nothing — rather than the concepts before it, and no row for the run.
+	fixed, planned := []FixedConcept{}, []plannedFix{}
 	for _, r := range scan.Concepts {
 		content, applied, err := okf.FixContent(r.ID, r.Dir, []byte(r.Content), okf.LintOptions{})
 		if err != nil {
@@ -87,25 +95,24 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 		if len(applied) == 0 {
 			continue
 		}
-		fc := FixedConcept{Path: r.ID, Applied: applied}
 		if apply {
-			v, _, err := s.PutConcept(ctx, tok, slug, r.ID, string(content))
-			if err != nil {
-				return nil, nil, fmt.Errorf("fix %s: %w", r.ID, err)
+			if err := mayPutType(tok, r.Type); err != nil {
+				return nil, nil, fmt.Errorf("fix %s: nothing was written, the run stops here: %w", r.ID, err)
 			}
-			fc.Version = v.Version
 		}
-		fixed = append(fixed, fc)
+		fixed = append(fixed, FixedConcept{Path: r.ID, Applied: applied})
+		planned = append(planned, plannedFix{concept: r, content: string(content)})
 	}
 	if apply {
+		wrote, err := s.applyFixes(ctx, tok, slug, b.ID, planned, fixed)
+		if err != nil {
+			return nil, fixed[:wrote], err
+		}
 		paths := make([]string, len(fixed))
 		for i, f := range fixed {
 			paths[i] = f.Path
 		}
-		detail, _ := json.Marshal(map[string]any{"fixed": len(fixed), "paths": paths})
-		if err := s.repo.Audit(ctx, tok.ID, tok.Name, "bundle.lint_fix", b.ID, "", detail); err != nil {
-			return nil, nil, fmt.Errorf("fix bundle %s: %w", slug, err)
-		}
+		s.audit(ctx, tok.ID, tok.Name, "bundle.lint_fix", b.ID, "", map[string]any{"fixed": len(fixed), "paths": paths})
 		s.logger.Info("capsa: bundle fixed", "bundle", slug, "concepts", len(fixed), "actor", tok.Name)
 	}
 	report, err := s.LintBundle(ctx, tok, slug, okf.LintOptions{})
@@ -113,6 +120,83 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 		return nil, nil, err
 	}
 	return report, fixed, nil
+}
+
+// plannedFix is one fix a run will store: the concept and its fixed file.
+type plannedFix struct {
+	concept *okf.Concept
+	content string
+}
+
+// applyFixes stores each planned fix as a new version under the token, and
+// rebuilds the edges of the bundle once at the end: a write of a concept
+// otherwise recomputes the links of the whole bundle, and a fix run cost
+// the bundle's size per fixed concept. When a write fails, the concepts
+// before it stand (each a complete version of itself) and the graph follows
+// them. It returns how many were written.
+func (s *Service) applyFixes(ctx context.Context, tok *store.Token, slug, bundleID string, planned []plannedFix, fixed []FixedConcept) (int, error) {
+	wrote := 0
+	for i, p := range planned {
+		v, _, err := s.PutConcept(ctx, tok, slug, p.concept.ID, p.content, withoutEdges())
+		if err != nil {
+			if _, e := s.rebuildEdges(context.WithoutCancel(ctx), s.repo, bundleID, nil); e != nil {
+				s.logger.Warn("capsa: fixed concepts stored, their links are rebuilt by the next write", "error", e)
+			}
+			return wrote, fmt.Errorf("fix %s: %w", p.concept.ID, err)
+		}
+		fixed[i].Version = v.Version
+		wrote++
+	}
+	if wrote > 0 {
+		if _, err := s.rebuildEdges(ctx, s.repo, bundleID, nil); err != nil {
+			return wrote, fmt.Errorf("fix bundle %s: %w", slug, err)
+		}
+	}
+	return wrote, nil
+}
+
+// FixConcept applies the linter's safe fixes to one stored concept: a dry
+// run (apply false) returns what would change and writes nothing; apply
+// stores the fixed file as a new version through PutConcept, under the
+// calling token — which takes the write scope, and `skills` for a Skill.
+// An empty answer means the concept needs no fix.
+func (s *Service) FixConcept(ctx context.Context, tok *store.Token, slug, conceptPath string, apply bool) ([]string, error) {
+	if apply {
+		if err := mayWrite(tok); err != nil {
+			return nil, err
+		}
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	p := NormalizePath(conceptPath)
+	if err := ValidatePath(p); err != nil {
+		return nil, err
+	}
+	c, err := s.repo.GetConcept(ctx, b.ID, p)
+	if err != nil {
+		return nil, fmt.Errorf("fix %s: %w", p, err)
+	}
+	if apply {
+		if err := mayPutType(tok, c.Type); err != nil {
+			return nil, err
+		}
+	}
+	content, applied, err := okf.FixContent(p, path.Dir(p), []byte(c.Content), okf.LintOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("fix %s: %w", p, err)
+	}
+	if !apply || len(applied) == 0 {
+		return applied, nil
+	}
+	if _, _, err := s.PutConcept(ctx, tok, slug, p, string(content), ExpectVersion(c.Version)); err != nil {
+		return nil, err
+	}
+	return applied, nil
 }
 
 // LintContent is the inline check before a memory_put: the rules of one

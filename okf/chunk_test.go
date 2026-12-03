@@ -146,3 +146,66 @@ func TestChunkOptions(t *testing.T) {
 	}
 	assert.Equal(t, ChunkOptions{Min: 700, Max: 1400}, DefaultChunkOptions())
 }
+
+// The Outline is the chunker's cut of a body with byte offsets: the one
+// definition of a section that an editor shares with ChunkBody. On a body as
+// written — CRLF included — every offset lands where it says.
+func TestSplitSectionsOffsets(t *testing.T) {
+	for name, body := range map[string]string{
+		"LF":   "# Title\n\nintro\n\n## Steps\n\ndo it\n\n### Step 1\n\nfirst\n\n## Notes\n\nkeep\n",
+		"CRLF": "# Title\r\n\r\nintro\r\n\r\n## Steps\r\n\r\ndo it\r\n\r\n### Step 1\r\n\r\nfirst\r\n\r\n## Notes\r\n\r\nkeep\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := SplitSections(body)
+			require.Equal(t, 4, o.Len(), "four headings, and no text before the first")
+			var titles []string
+			for i := range o.Len() {
+				s := o.At(i)
+				titles = append(titles, s.Title)
+				assert.Equal(t, "#"+strings.Repeat("#", s.Level-1)+" "+s.Title, strings.TrimRight(body[s.Start:s.Start+s.HeadingLen], "\r\n"), "the heading line, as written")
+			}
+			assert.Equal(t, []string{"Title", "Steps", "Step 1", "Notes"}, titles, "in document order")
+		})
+	}
+}
+
+// An Outline names its sections the way a writer does, and tells where a
+// section's own text ends and where the whole subtree under it ends.
+func TestOutlineFindsAndEnds(t *testing.T) {
+	body := "# Guide\n\nintro\n\n## Setup\n\na\n\n## Steps\n\nb\n\n### Step 1\n\nfirst\n\n### Step 2\n\nsecond\n\n## Notes\n\nkeep\n"
+	o := SplitSections(body)
+	assert.Equal(t, []string{"Guide", "Guide > Setup", "Guide > Steps", "Guide > Steps > Step 1", "Guide > Steps > Step 2", "Guide > Notes"}, o.Breadcrumbs())
+
+	for name, want := range map[string]int{"Guide": 0, "guide": 0, "Setup": 1, "steps": 2, "Steps > Step 1": 3, "Guide > Steps > Step 1": 3, "Step 1": 3} {
+		i, ok := o.Find(name)
+		assert.True(t, ok, name)
+		if ok {
+			assert.Equal(t, want, i, name)
+		}
+	}
+	for _, name := range []string{"", "Nothing", "Steps > Notes"} {
+		_, ok := o.Find(name)
+		assert.False(t, ok, name)
+	}
+
+	at := func(name string) int {
+		i, ok := o.Find(name)
+		require.True(t, ok, name)
+		return i
+	}
+	// A replace touches the section's own text: up to its first subsection
+	// or the next heading. A delete takes the subsections with it.
+	end, sub := o.End(at("Steps")), o.SubtreeEnd(at("Steps"))
+	assert.Equal(t, "### Step 1", body[end:end+10])
+	assert.Equal(t, "## Notes", body[sub:sub+8])
+	assert.Equal(t, len(body), o.SubtreeEnd(at("Notes")), "the last section runs to the end")
+	assert.True(t, strings.HasSuffix(body[:o.End(at("Guide"))], "intro\n\n"), "the title's own text ends at the next heading")
+	assert.Equal(t, "b", strings.TrimSpace(body[o.End(at("Steps"))-len("b\n\n"):o.End(at("Steps"))]), "Steps' own text is the line before its subsection")
+
+	// A heading in a code fence is text, and a name that is only in a fence
+	// is not found.
+	fenced := SplitSections("# A\n\n```\n## not a heading\n```\n\n## B\n")
+	assert.Equal(t, []string{"A", "A > B"}, fenced.Breadcrumbs())
+	_, ok := fenced.Find("not a heading")
+	assert.False(t, ok)
+}

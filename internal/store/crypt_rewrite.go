@@ -115,11 +115,14 @@ func lockedRows[T any](ctx context.Context, tx pgx.Tx, table, query string) ([]T
 // values that are not yet in the target form, in one transaction. The rows are
 // locked for the walk (FOR UPDATE): a write that lands meanwhile waits and
 // then sees the rewritten row, instead of being overwritten with a seal of
-// the text it replaced. The wait for such a writer is bounded.
+// the text it replaced. The wait for such a writer is bounded
+// (Repo.rewriteWait): after it the run fails with a message, not a
+// half-rewrite.
 func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 	n := 0
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '30s'`); err != nil {
+		// SET takes no parameters; the value is the repository's own integer.
+		if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = %d`, r.rewriteWait.Milliseconds())); err != nil {
 			return fmt.Errorf("set lock timeout: %w", err)
 		}
 

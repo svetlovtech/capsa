@@ -12,12 +12,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -49,11 +51,77 @@ var ErrNotFound = errors.New("capsa: not found")
 // service layer only ever sees plaintext.
 type Repo struct {
 	db  *pgxpool.Pool
+	tx  pgx.Tx // set inside InTx: the statements run in the caller's transaction
 	box *Box
+	// rewriteWait bounds how long the mass rewrite waits for a row another
+	// connection holds (rewriteContent); zero is rewriteDefaultWait. A test
+	// shortens it to reach the branch where the wait runs out.
+	rewriteWait time.Duration
 }
 
+// conn is what the statements run on: the pool, or the transaction of the
+// InTx the repository is in.
+type conn interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults
+}
+
+func (r *Repo) conn() conn {
+	if r.tx != nil {
+		return r.tx
+	}
+	return r.db
+}
+
+// InTx runs fn with a repository whose statements run in one transaction:
+// everything fn stores commits together or not at all, with the audit row
+// it records among them — the change feed reads that log, so a write and
+// its row land or fail as one. Inside another InTx the caller's transaction
+// is used. The pool stays reachable as r.db for what must not join in.
+func (r *Repo) InTx(ctx context.Context, fn func(tx *Repo) error) error {
+	if r.tx != nil {
+		return fn(r)
+	}
+	// fn's own errors are worded by fn: they pass through as they are, and
+	// only a failure to begin or to commit is prefixed here.
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	// A committed transaction's rollback is a no-op: this only undoes an
+	// abandoned one.
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(&Repo{db: r.db, tx: tx, box: r.box, rewriteWait: r.rewriteWait}); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+// withTx is the transaction of a write: the one the repository is in, or a
+// new one for this write.
+func (r *Repo) withTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	if r.tx != nil {
+		return fn(r.tx)
+	}
+	if err := pgx.BeginFunc(ctx, r.db, fn); err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	return nil
+}
+
+// rewriteDefaultWait is how long `capsa encrypt` / `capsa decrypt` wait for
+// a row another connection holds before they fail with a message: an agent
+// writing, a transaction left open. A rewrite that waits for ever is a
+// rewrite that hangs an operator's terminal.
+const rewriteDefaultWait = 30 * time.Second
+
 // New returns a repository over the service's pool, in plaintext mode.
-func New(db *pgxpool.Pool) *Repo { return &Repo{db: db} }
+func New(db *pgxpool.Pool) *Repo { return &Repo{db: db, rewriteWait: rewriteDefaultWait} }
 
 // SetBox turns content sealing on. nil keeps plaintext.
 func (r *Repo) SetBox(b *Box) { r.box = b }
@@ -95,15 +163,15 @@ func queryAAD() string                               { return aad("query_log") }
 
 // Bundle is a knowledge base: one OKF bundle.
 type Bundle struct {
-	ID          string `db:"id"`
-	Slug        string `db:"slug"`
-	Title       string `db:"title"`
-	Description string `db:"description"`
-	OKFVersion  string `db:"okf_version"`
+	ID          string `db:"id" json:"id"`
+	Slug        string `db:"slug" json:"slug"`
+	Title       string `db:"title" json:"title"`
+	Description string `db:"description" json:"description"`
+	OKFVersion  string `db:"okf_version" json:"okf_version"`
 	// Settings records how the bundle is indexed (embedding provider, model).
-	Settings  []byte    `db:"settings"`
-	CreatedAt time.Time `db:"created_at"`
-	UpdatedAt time.Time `db:"updated_at"`
+	Settings  json.RawMessage `db:"settings" json:"settings"`
+	CreatedAt time.Time       `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time       `db:"updated_at" json:"updated_at"`
 }
 
 const bundleColumns = `id AS id, slug AS slug, title AS title, description AS description,
@@ -115,30 +183,87 @@ func (r *Repo) UpsertBundle(ctx context.Context, slug, title, description, versi
 	if len(settings) == 0 {
 		settings = json.RawMessage(`{}`)
 	}
-	rows, err := r.db.Query(ctx, `INSERT INTO memory_bundles (slug, title, description, okf_version, settings)
+	rows, err := r.conn().Query(ctx, `INSERT INTO memory_bundles (slug, title, description, okf_version, settings)
 		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (slug) DO UPDATE SET title = EXCLUDED.title, description = EXCLUDED.description,
 			okf_version = EXCLUDED.okf_version, settings = EXCLUDED.settings, updated_at = now()
 		RETURNING `+bundleColumns, slug, title, description, version, settings)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("upsert bundle", err)
 	}
 	b, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Bundle])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("upsert bundle", err)
 	}
 	return &b, nil
 }
 
+// CreateBundle stores a new bundle and records its row in the same
+// transaction. A slug that is taken is refused by the unique index (the
+// error is the database's).
+func (r *Repo) CreateBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, audit *AuditRow) (*Bundle, error) {
+	if len(settings) == 0 {
+		settings = json.RawMessage(`{}`)
+	}
+	var b Bundle
+	err := r.withTx(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `INSERT INTO memory_bundles (slug, title, description, okf_version, settings)
+			VALUES ($1, $2, $3, $4, $5) RETURNING `+bundleColumns, slug, title, description, version, settings)
+		if err != nil {
+			return fmt.Errorf("create bundle: %w", mapErr(err))
+		}
+		b, err = pgx.CollectOneRow(rows, pgx.RowToStructByName[Bundle])
+		if err != nil {
+			return opErr("create bundle", err)
+		}
+		if audit != nil {
+			return insertAudit(ctx, tx, *audit, b.ID, slug, detailOfExtra(audit.Extra))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+// detailOfExtra is the detail of a row without a concept's: what the caller put in Extra.
+func detailOfExtra(extra map[string]any) map[string]any {
+	if extra == nil {
+		return map[string]any{}
+	}
+	return extra
+}
+
+// DeleteBundle removes a bundle and, through the foreign keys, everything in
+// it, and records its row in the same transaction: on the database's own
+// cascade a failure takes the deletion back too.
+func (r *Repo) DeleteBundle(ctx context.Context, slug string, audit *AuditRow) error {
+	return r.withTx(ctx, func(tx pgx.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `DELETE FROM memory_bundles WHERE slug = $1 RETURNING id AS id`, slug).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("delete bundle: %w", mapErr(err))
+		}
+		if audit != nil {
+			return insertAudit(ctx, tx, *audit, id, slug, detailOfExtra(audit.Extra))
+		}
+		return nil
+	})
+}
+
 // GetBundle returns the bundle by slug.
 func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
-	rows, err := r.db.Query(ctx, `SELECT `+bundleColumns+` FROM memory_bundles WHERE slug = $1`, slug)
+	rows, err := r.conn().Query(ctx, `SELECT `+bundleColumns+` FROM memory_bundles WHERE slug = $1`, slug)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get bundle", err)
 	}
 	b, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Bundle])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get bundle", err)
 	}
 	return &b, nil
 }
@@ -146,32 +271,21 @@ func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
 // BundleWithCount is a bundle with its number of concepts.
 type BundleWithCount struct {
 	Bundle
-	Concepts int64 `db:"concepts"`
+	Concepts int64 `db:"concepts" json:"concepts"`
 }
 
 // ListBundles returns every bundle with its concept count.
 func (r *Repo) ListBundles(ctx context.Context) ([]BundleWithCount, error) {
-	rows, err := r.db.Query(ctx, `SELECT b.id AS id, b.slug AS slug, b.title AS title, b.description AS description,
-		b.okf_version AS okf_version, b.settings AS settings, b.created_at AS created_at, b.updated_at AS updated_at,
+	// The columns are bundleColumns, unqualified: memory_bundles is the one
+	// table of the FROM, so the names resolve (the subquery's are its own).
+	rows, err := r.conn().Query(ctx, `SELECT `+bundleColumns+`,
 		(SELECT count(*) FROM memory_concepts c WHERE c.bundle_id = b.id) AS concepts
 		FROM memory_bundles b ORDER BY b.slug`)
 	if err != nil {
 		return nil, fmt.Errorf("list bundles: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[BundleWithCount])
-	return out, mapErr(err)
-}
-
-// DeleteBundle removes a bundle and, through the foreign keys, everything in it.
-func (r *Repo) DeleteBundle(ctx context.Context, slug string) error {
-	ct, err := r.db.Exec(ctx, `DELETE FROM memory_bundles WHERE slug = $1`, slug)
-	if err != nil {
-		return fmt.Errorf("delete bundle: %w", err)
-	}
-	if ct.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return out, opErr("list bundles", err)
 }
 
 // Concept is one stored OKF concept.
@@ -206,17 +320,121 @@ const conceptColumns = `id AS id, bundle_id AS bundle_id, path AS path, type AS 
 
 // UpsertConceptResult tells what UpsertConcept did.
 type UpsertConceptResult struct {
-	ID      int64
-	Changed bool
-	Version int
+	ID      int64 `json:"id"`
+	Changed bool  `json:"changed"`
+	Version int   `json:"version"`
+	// Created is true when the concept did not exist before the write.
+	Created bool `json:"created"`
 }
+
+// WriteOptions is what a concept write is made conditional on, and what it
+// records with itself. The zero value is an unconditional write that records
+// nothing here (the import's way): every condition is checked in the
+// transaction of the write itself, under the row lock, so two writers that
+// read the same version cannot both pass.
+type WriteOptions struct {
+	// ExpectedVersion, when positive, must be the stored version of the
+	// concept — the version the caller had read. A concept at another
+	// version is a VersionConflictError; so is one that does not exist yet.
+	ExpectedVersion int
+	// ExceptLeaseOf is the token a task transition belongs to. While a lease
+	// row of another token sits on the concept, the write is refused with
+	// ErrLeaseHeld: the transition's claim was taken over after its holder
+	// last looked. Only a write that changes content is refused: an
+	// unchanged one writes nothing.
+	ExceptLeaseOf string
+	// AnyLeaseRefuses is the janitor's rule: the write is refused while any
+	// lease row sits on the concept, whoever holds it.
+	AnyLeaseRefuses bool
+	// Audit, when set, is the row the write records with itself, in the same
+	// transaction: a change the feed shows is never without its row, and a
+	// row that cannot be written takes the write back with it.
+	Audit *AuditRow
+}
+
+// AuditRow is the row a write records with itself, in the write's
+// transaction — the change feed reads the audit log, so a write and its row
+// commit together or not at all. The detail holds identifiers only. A
+// concept write adds created, changed, version (the version after the
+// write) and the content hash; Extra adds what the caller knows — which
+// section an edit touched, never its text.
+type AuditRow struct {
+	// TokenID is the calling token's id, "" for none.
+	TokenID string
+	// Actor is who the row names.
+	Actor string
+	// Action is the row's action: "concept.put", "task.claim", "bundle.delete", …
+	Action string
+	// Extra holds identifiers to add to the detail.
+	Extra map[string]any
+}
+
+// insertAudit writes an audit row in the transaction of the write it records.
+func insertAudit(ctx context.Context, tx pgx.Tx, a AuditRow, bundleID, conceptPath string, detail map[string]any) error {
+	raw, err := json.Marshal(detail) //nolint:errchkjson // identifiers, counts and time values
+	if err != nil {
+		return fmt.Errorf("audit detail: %w", err) // not a statement: what failed is named
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
+		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6::jsonb)`,
+		nullIfEmpty(a.TokenID), a.Actor, a.Action, nullIfEmpty(bundleID), conceptPath, raw); err != nil {
+		return mapErr(err)
+	}
+	return nil
+}
+
+// ErrVersionConflict marks a write refused because the concept is not at the
+// version the caller had read.
+var ErrVersionConflict = errors.New("capsa: version conflict")
+
+// VersionConflictError says which version the concept is at instead of the
+// one the caller expected. For a concept that does not exist, Stored is 0
+// and the error is also ErrNotFound: it says the concept is missing and
+// that the expected version was wrong, and a transport may answer either.
+type VersionConflictError struct {
+	Path     string
+	Stored   int
+	Expected int
+}
+
+func (e *VersionConflictError) Error() string {
+	if e.Stored == 0 {
+		return fmt.Sprintf("%v: %s does not exist; expected version %d", ErrVersionConflict, e.Path, e.Expected)
+	}
+	return fmt.Sprintf("%v: %s is at version %d, not %d", ErrVersionConflict, e.Path, e.Stored, e.Expected)
+}
+
+func (e *VersionConflictError) Unwrap() error { return ErrVersionConflict }
+
+// Is makes a conflict on a missing concept answer to ErrNotFound too.
+func (e *VersionConflictError) Is(target error) bool {
+	return e.Stored == 0 && target == ErrNotFound
+}
+
+// ErrLeaseHeld marks a task write refused because another token held the
+// lease when the write ran.
+var ErrLeaseHeld = errors.New("capsa: the task is held by another token")
 
 // UpsertConcept inserts the concept, or — when its content hash changed —
 // stores a new version of it; unchanged content is left alone. The actor is
-// recorded on the version row.
+// recorded on the version row. It is UpsertConceptIf with no condition.
 func (r *Repo) UpsertConcept(ctx context.Context, c *Concept, actor string) (UpsertConceptResult, error) {
+	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{})
+}
+
+// UpsertConceptIfVersion is UpsertConcept for a caller that has read the
+// concept: when expectedVersion is positive, the write is refused with a
+// VersionConflictError unless the stored version is that one.
+func (r *Repo) UpsertConceptIfVersion(ctx context.Context, c *Concept, actor string, expectedVersion int) (UpsertConceptResult, error) {
+	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{ExpectedVersion: expectedVersion})
+}
+
+// UpsertConceptIf is UpsertConcept under WriteOptions. The version is
+// compared under the row lock, before the content hash: a write of unchanged
+// content with a stale expected version is still a conflict.
+func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o WriteOptions) (UpsertConceptResult, error) {
 	var res UpsertConceptResult
-	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+	err := r.withTx(ctx, func(tx pgx.Tx) error {
 		var (
 			id      int64
 			hash    string
@@ -225,66 +443,107 @@ func (r *Repo) UpsertConcept(ctx context.Context, c *Concept, actor string) (Ups
 		err := tx.QueryRow(ctx, `SELECT id AS id, content_hash AS content_hash, version AS version
 			FROM memory_concepts WHERE bundle_id = $1::uuid AND path = $2 FOR UPDATE`, c.BundleID, c.Path).
 			Scan(&id, &hash, &version)
+		created := errors.Is(err, pgx.ErrNoRows)
 		switch {
-		case errors.Is(err, pgx.ErrNoRows):
+		case created:
+			if o.ExpectedVersion > 0 {
+				return &VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
+			}
 			s, serr := r.sealedConcept(c)
 			if serr != nil {
 				return serr
 			}
-			rows, _ := tx.Query(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags,
+			rows, qerr := tx.Query(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags,
 				status, stale_after, stale_malformed, superseded_by, trust_tier, frontmatter, body, content,
 				content_hash, created_by)
 				VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 				RETURNING id AS id, version AS version`,
 				c.BundleID, c.Path, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
 				c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, actor)
-			inserted, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[struct {
+			if qerr != nil {
+				return mapErr(qerr)
+			}
+			inserted, cerr := pgx.CollectOneRow(rows, pgx.RowToStructByName[struct {
 				ID      int64 `db:"id"`
 				Version int   `db:"version"`
 			}])
-			if err != nil {
-				return fmt.Errorf("insert concept: %w", mapErr(err))
+			if cerr != nil {
+				return mapErr(cerr)
 			}
 			id, version = inserted.ID, inserted.Version
 		case err != nil:
-			return fmt.Errorf("lock concept: %w", mapErr(err))
+			return mapErr(err)
+		case o.ExpectedVersion > 0 && version != o.ExpectedVersion:
+			return &VersionConflictError{Path: c.Path, Stored: version, Expected: o.ExpectedVersion}
 		case hash == c.ContentHash:
-			res = UpsertConceptResult{ID: id, Changed: false, Version: version}
-			return nil
+			// Unchanged: nothing to write, whatever the lease.
 		default:
-			version++
 			s, serr := r.sealedConcept(c)
 			if serr != nil {
 				return serr
 			}
-			ct, err := tx.Exec(ctx, `UPDATE memory_concepts SET type = $3, title = $4, description = $5, tags = $6,
+			stored := version
+			version++
+			// The guard's clause and its two parameters exist only under a guard.
+			stmt := `UPDATE memory_concepts SET type = $3, title = $4, description = $5, tags = $6,
 				status = $7, stale_after = $8, stale_malformed = $9, superseded_by = $10, trust_tier = $11,
 				frontmatter = $12, body = $13, content = $14, content_hash = $15, version = $16, updated_at = now()
-				WHERE id = $1 AND $2::uuid = bundle_id`,
-				id, c.BundleID, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
-				c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, version)
-			if err != nil {
-				return fmt.Errorf("update concept: %w", mapErr(err))
+				WHERE id = $1 AND $2::uuid = bundle_id AND version = $17`
+			args := []any{id, c.BundleID, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
+				c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, version, stored}
+			if o.ExceptLeaseOf != "" || o.AnyLeaseRefuses {
+				stmt += leaseGuard
+				args = append(args, nullIfEmpty(o.ExceptLeaseOf), o.AnyLeaseRefuses)
+			}
+			ct, uerr := tx.Exec(ctx, stmt, args...)
+			if uerr != nil {
+				return mapErr(uerr)
 			}
 			if ct.RowsAffected() == 0 {
-				return ErrNotFound
+				return ErrLeaseHeld // the version was compared under the lock: only the lease can refuse
 			}
 		}
-		versioned, verr := r.seal(c.Content, versionAAD(id, version)+"content")
-		if verr != nil {
-			return verr
+		res = UpsertConceptResult{ID: id, Changed: created || hash != c.ContentHash, Version: version, Created: created}
+		if res.Changed {
+			versioned, verr := r.seal(c.Content, versionAAD(id, version)+"content")
+			if verr != nil {
+				return verr
+			}
+			if _, ierr := tx.Exec(ctx, `INSERT INTO memory_concept_versions (concept_id, version, content, content_hash, actor)
+				VALUES ($1, $2, $3, $4, $5)`, id, version, versioned, c.ContentHash, actor); ierr != nil {
+				return mapErr(ierr)
+			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO memory_concept_versions (concept_id, version, content, content_hash, actor)
-			VALUES ($1, $2, $3, $4, $5)`, id, version, versioned, c.ContentHash, actor); err != nil {
-			return fmt.Errorf("insert version: %w", mapErr(err))
+		if o.Audit != nil {
+			return r.writeAudit(ctx, tx, *o.Audit, c, res)
 		}
-		res = UpsertConceptResult{ID: id, Changed: true, Version: version}
 		return nil
 	})
 	if err != nil {
+		if isAnswer(err) {
+			return UpsertConceptResult{}, err // a conflict, a lease, a missing row: worded already
+		}
 		return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err)
 	}
 	return res, nil
+}
+
+// leaseGuard closes the UPDATE of a guarded concept write ($18: the token
+// whose transition it is, $19: whether any lease refuses the write).
+const leaseGuard = ` AND NOT EXISTS (SELECT 1 FROM memory_task_leases l WHERE l.concept_id = memory_concepts.id
+	AND ($19::boolean OR l.token_id IS DISTINCT FROM $18::uuid))`
+
+// writeAudit records a concept write in the audit log, inside the write's
+// transaction. The detail is identifiers only: created, changed, the version
+// after the write and the content hash, plus what the caller adds.
+func (r *Repo) writeAudit(ctx context.Context, tx pgx.Tx, a AuditRow, c *Concept, res UpsertConceptResult) error {
+	detail := make(map[string]any, len(a.Extra)+4)
+	maps.Copy(detail, a.Extra)
+	detail["created"] = res.Created
+	detail["changed"] = res.Changed
+	detail["version"] = res.Version
+	detail["hash"] = c.ContentHash
+	return insertAudit(ctx, tx, a, c.BundleID, c.Path, detail)
 }
 
 // sealedConceptFields is a concept's text as the database holds it: sealed
@@ -336,14 +595,14 @@ func (r *Repo) openConcept(c *Concept) error {
 
 // GetConcept returns the concept by bundle and path.
 func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept, error) {
-	rows, err := r.db.Query(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
+	rows, err := r.conn().Query(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
 		WHERE bundle_id = $1::uuid AND path = $2`, bundleID, path)
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get concept", err)
 	}
 	c, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Concept])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("get concept", err)
 	}
 	if err := r.openConcept(&c); err != nil {
 		return nil, err
@@ -353,66 +612,106 @@ func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept,
 
 // ConceptSummary is a listing entry.
 type ConceptSummary struct {
-	BundleID    string    `db:"bundle_id"`
-	Path        string    `db:"path"`
-	Type        string    `db:"type"`
-	Title       string    `db:"title"`
-	Description string    `db:"description"`
-	Status      string    `db:"status"`
-	Version     int       `db:"version"`
-	UpdatedAt   time.Time `db:"updated_at"`
+	BundleID    string    `db:"bundle_id" json:"bundle_id"`
+	Path        string    `db:"path" json:"path"`
+	Type        string    `db:"type" json:"type"`
+	Title       string    `db:"title" json:"title"`
+	Description string    `db:"description" json:"description"`
+	Status      string    `db:"status" json:"status"`
+	Version     int       `db:"version" json:"version"`
+	UpdatedAt   time.Time `db:"updated_at" json:"updated_at"`
 }
 
 // ListConcepts lists the concepts of a bundle under a path prefix, in path
 // order. Not-current concepts (deprecated, unknown status) are listed only
 // on request.
 func (r *Repo) ListConcepts(ctx context.Context, bundleID, prefix string, includeNotCurrent bool) ([]ConceptSummary, error) {
-	rows, err := r.db.Query(ctx, `SELECT bundle_id AS bundle_id, path AS path, type AS type, title AS title,
+	return r.ListConceptsPage(ctx, bundleID, prefix, "", 0, includeNotCurrent)
+}
+
+// ListConceptsPage lists up to limit concepts of a bundle whose path is under
+// prefix and comes after after, in path order; a limit of 0 means no limit.
+// Not-current concepts are listed only on request.
+func (r *Repo) ListConceptsPage(ctx context.Context, bundleID, prefix, after string, limit int, includeNotCurrent bool) ([]ConceptSummary, error) {
+	// LIMIT NULL is no limit; LIMIT 0 would select nothing.
+	rows, err := r.conn().Query(ctx, `SELECT bundle_id AS bundle_id, path AS path, type AS type, title AS title,
 		description AS description, status AS status, version AS version, updated_at AS updated_at
-		FROM memory_concepts WHERE bundle_id = $1::uuid AND path LIKE $2 AND ($3 OR status IN ('draft', 'stable'))
-		ORDER BY path`, bundleID, escapeLike(prefix)+"%", includeNotCurrent)
+		FROM memory_concepts
+		WHERE bundle_id = $1::uuid AND path LIKE $2 AND path > $3 AND ($4 OR status IN ('draft', 'stable'))
+		ORDER BY path LIMIT $5`, bundleID, escapeLike(prefix)+"%", after, includeNotCurrent, nullIfZero(limit))
 	if err != nil {
-		return nil, fmt.Errorf("list concepts: %w", err)
+		return nil, fmt.Errorf("list concepts: %w", mapErr(err))
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[ConceptSummary])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, fmt.Errorf("list concepts: %w", mapErr(err))
 	}
-	for i := range out {
-		row := conceptAAD(out[i].BundleID, out[i].Path)
-		if out[i].Title, err = r.open(out[i].Title, row+"title"); err != nil {
-			return nil, err
-		}
-		if out[i].Description, err = r.open(out[i].Description, row+"description"); err != nil {
-			return nil, err
-		}
+	if err := r.openSummaries(out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
+// nullIfZero is a limit for a LIMIT clause: NULL (no limit) when zero.
+func nullIfZero(n int) *int {
+	if n == 0 {
+		return nil
+	}
+	return &n
+}
+
+// openSummaries opens the concept columns of a listing in place: they were
+// sealed with the concept's AAD, as the row write sealed them.
+func (r *Repo) openSummaries(out []ConceptSummary) error {
+	for i := range out {
+		row := conceptAAD(out[i].BundleID, out[i].Path)
+		var err error
+		if out[i].Title, err = r.open(out[i].Title, row+"title"); err != nil {
+			return err
+		}
+		if out[i].Description, err = r.open(out[i].Description, row+"description"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // DeleteConceptsNotIn removes the concepts of the bundle whose path is not
 // in paths (an import of a bundle that lost files); returns how many went.
-func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string) (int64, error) {
-	ct, err := r.db.Exec(ctx, `DELETE FROM memory_concepts WHERE bundle_id = $1::uuid AND NOT (path = ANY($2::text[]))`,
-		bundleID, toArray(paths))
+// With an audit row, each deleted concept gets one (action, bundle, path
+// and the version it had) in the same statement: a client of the change
+// feed can drop what it cached, and a deleted concept is never without its
+// row. Only the named bundle's concepts are touched, whatever their path.
+func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string, audit *AuditRow) (int64, error) {
+	stmt := `DELETE FROM memory_concepts WHERE bundle_id = $1::uuid AND NOT (path = ANY($2::text[]))`
+	args := []any{bundleID, toArray(paths)}
+	if audit != nil {
+		stmt = `WITH gone AS (` + stmt + ` RETURNING path, version)
+			INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
+			SELECT $3::uuid, $4, $5, $1::uuid, gone.path,
+				json_build_object('deleted', true, 'version', gone.version, 'changed', true)
+			FROM gone`
+		args = append(args, nullIfEmpty(audit.TokenID), audit.Actor, audit.Action)
+	}
+	ct, err := r.conn().Exec(ctx, stmt, args...)
 	if err != nil {
-		return 0, fmt.Errorf("delete missing concepts: %w", err)
+		return 0, fmt.Errorf("delete missing concepts: %w", mapErr(err))
 	}
 	return ct.RowsAffected(), nil
 }
 
 // Version is one stored version of a concept.
 type Version struct {
-	Version     int       `db:"version"`
-	Content     string    `db:"content"`
-	ContentHash string    `db:"content_hash"`
-	Actor       string    `db:"actor"`
-	CreatedAt   time.Time `db:"created_at"`
+	Version     int       `db:"version" json:"version"`
+	Content     string    `db:"content" json:"content"`
+	ContentHash string    `db:"content_hash" json:"content_hash"`
+	Actor       string    `db:"actor" json:"actor"`
+	CreatedAt   time.Time `db:"created_at" json:"created_at"`
 }
 
 // ListVersions lists the versions of a concept, newest first.
 func (r *Repo) ListVersions(ctx context.Context, conceptID int64) ([]Version, error) {
-	rows, err := r.db.Query(ctx, `SELECT version AS version, content AS content, content_hash AS content_hash,
+	rows, err := r.conn().Query(ctx, `SELECT version AS version, content AS content, content_hash AS content_hash,
 		actor AS actor, created_at AS created_at FROM memory_concept_versions
 		WHERE concept_id = $1 ORDER BY version DESC`, conceptID)
 	if err != nil {
@@ -420,7 +719,7 @@ func (r *Repo) ListVersions(ctx context.Context, conceptID int64) ([]Version, er
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Version])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("list versions", err)
 	}
 	for i := range out {
 		if out[i].Content, err = r.open(out[i].Content, versionAAD(conceptID, out[i].Version)+"content"); err != nil {
@@ -452,7 +751,7 @@ const chunkTSV = `CASE WHEN $5 THEN NULL ELSE
 // full-text index at once (unless content is sealed) and through the vector
 // index once embedded.
 func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []ChunkInput) error {
-	if _, err := r.db.Exec(ctx, `DELETE FROM memory_chunks WHERE concept_id = $1`, conceptID); err != nil {
+	if _, err := r.conn().Exec(ctx, `DELETE FROM memory_chunks WHERE concept_id = $1`, conceptID); err != nil {
 		return fmt.Errorf("delete chunks: %w", mapErr(err))
 	}
 	if len(chunks) == 0 {
@@ -472,7 +771,7 @@ func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []Chun
 		batch.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text, tsv) VALUES ($1, $2, $3, $4, `+chunkTSV+`)`,
 			conceptID, c.Ord, heading, text, r.Enabled(), c.Heading, c.Text)
 	}
-	if err := r.db.SendBatch(ctx, batch).Close(); err != nil {
+	if err := r.conn().SendBatch(ctx, batch).Close(); err != nil {
 		return fmt.Errorf("insert chunks: %w", mapErr(err))
 	}
 	return nil
@@ -496,7 +795,7 @@ func (r *Repo) SetChunkEmbeddings(ctx context.Context, conceptID int64, ords []i
 		batch.Queue(`UPDATE memory_chunks SET embedding = $3::halfvec WHERE concept_id = $1 AND ord = $2`,
 			conceptID, ord, vectorLiteral(vecs[i]))
 	}
-	if err := r.db.SendBatch(ctx, batch).Close(); err != nil {
+	if err := r.conn().SendBatch(ctx, batch).Close(); err != nil {
 		return fmt.Errorf("store embeddings: %w", mapErr(err))
 	}
 	return nil
@@ -513,14 +812,35 @@ type PendingChunk struct {
 // ListPendingChunks returns up to limit chunks that still have no embedding,
 // oldest concept first.
 func (r *Repo) ListPendingChunks(ctx context.Context, limit int) ([]PendingChunk, error) {
-	rows, err := r.db.Query(ctx, `SELECT concept_id AS concept_id, ord AS ord, heading AS heading, text AS text
+	rows, err := r.conn().Query(ctx, `SELECT concept_id AS concept_id, ord AS ord, heading AS heading, text AS text
 		FROM memory_chunks WHERE embedding IS NULL ORDER BY concept_id, ord LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list pending chunks: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[PendingChunk])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("list pending chunks", err)
+	}
+	if err := r.openPending(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ListPendingChunksOf returns the chunks of one concept that still have no
+// embedding, in order: what a write of that concept embeds at once. It
+// reads that concept's rows only — the indexer's listing (ListPendingChunks)
+// is the whole installation's, and a put that read it opened every pending
+// chunk of every concept to find its own.
+func (r *Repo) ListPendingChunksOf(ctx context.Context, conceptID int64) ([]PendingChunk, error) {
+	rows, err := r.conn().Query(ctx, `SELECT concept_id AS concept_id, ord AS ord, heading AS heading, text AS text
+		FROM memory_chunks WHERE concept_id = $1 AND embedding IS NULL ORDER BY ord`, conceptID)
+	if err != nil {
+		return nil, fmt.Errorf("list pending chunks: %w", mapErr(err))
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[PendingChunk])
+	if err != nil {
+		return nil, opErr("list pending chunks", err)
 	}
 	if err := r.openPending(out); err != nil {
 		return nil, err
@@ -554,7 +874,7 @@ type EdgeInput struct {
 // ReplaceEdges stores the bundle graph of a bundle, replacing the previous
 // one. Edges whose ends are not both concepts of the bundle are dropped.
 func (r *Repo) ReplaceEdges(ctx context.Context, bundleID string, edges []EdgeInput) error {
-	if _, err := r.db.Exec(ctx, `DELETE FROM memory_edges WHERE bundle_id = $1::uuid`, bundleID); err != nil {
+	if _, err := r.conn().Exec(ctx, `DELETE FROM memory_edges WHERE bundle_id = $1::uuid`, bundleID); err != nil {
 		return fmt.Errorf("delete edges: %w", mapErr(err))
 	}
 	if len(edges) == 0 {
@@ -564,7 +884,7 @@ func (r *Repo) ReplaceEdges(ctx context.Context, bundleID string, edges []EdgeIn
 	for i, e := range edges {
 		srcs[i], dsts[i], kinds[i] = e.Src, e.Dst, e.Kind
 	}
-	_, err := r.db.Exec(ctx, `INSERT INTO memory_edges (bundle_id, src_id, dst_id, kind)
+	_, err := r.conn().Exec(ctx, `INSERT INTO memory_edges (bundle_id, src_id, dst_id, kind)
 		SELECT $1::uuid, s.id, d.id, e.kind
 		FROM unnest($2::text[], $3::text[], $4::text[]) AS e(src, dst, kind)
 		JOIN memory_concepts s ON s.bundle_id = $1::uuid AND s.path = e.src
@@ -578,14 +898,14 @@ func (r *Repo) ReplaceEdges(ctx context.Context, bundleID string, edges []EdgeIn
 
 // Neighbor is a concept one edge away.
 type Neighbor struct {
-	Path string `db:"path"`
-	Kind string `db:"kind"`
-	Out  bool   `db:"out"`
+	Path string `db:"path" json:"path"`
+	Kind string `db:"kind" json:"kind"`
+	Out  bool   `db:"out" json:"out"`
 }
 
 // ListNeighbors returns the concepts linked to and from a concept.
 func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, error) {
-	rows, err := r.db.Query(ctx, `SELECT c.path AS path, e.kind AS kind, true AS out
+	rows, err := r.conn().Query(ctx, `SELECT c.path AS path, e.kind AS kind, true AS out
 		FROM memory_edges e JOIN memory_concepts c ON c.id = e.dst_id WHERE e.src_id = $1
 		UNION
 		SELECT c.path AS path, e.kind AS kind, false AS out
@@ -595,42 +915,51 @@ func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, 
 		return nil, fmt.Errorf("list neighbors: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Neighbor])
-	return out, mapErr(err)
+	return out, opErr("list neighbors", err)
 }
 
-// InsertEpisode stores a raw memory.
-func (r *Repo) InsertEpisode(ctx context.Context, bundleID, content, actor string) (int64, error) {
+// InsertEpisode stores a raw memory and, when audit is given, records its
+// row in the same transaction.
+func (r *Repo) InsertEpisode(ctx context.Context, bundleID, content, actor string, audit *AuditRow) (int64, error) {
 	sealed, err := r.seal(content, episodeAAD(bundleID))
 	if err != nil {
 		return 0, err
 	}
 	var id int64
-	err = r.db.QueryRow(ctx, `INSERT INTO memory_episodes (bundle_id, content, actor) VALUES ($1::uuid, $2, $3)
-		RETURNING id AS id`, bundleID, sealed, actor).Scan(&id)
+	err = r.withTx(ctx, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `INSERT INTO memory_episodes (bundle_id, content, actor) VALUES ($1::uuid, $2, $3)
+			RETURNING id AS id`, bundleID, sealed, actor).Scan(&id); err != nil {
+			return fmt.Errorf("insert episode: %w", mapErr(err))
+		}
+		if audit != nil {
+			return insertAudit(ctx, tx, *audit, bundleID, "", detailOfExtra(audit.Extra))
+		}
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("insert episode: %w", mapErr(err))
+		return 0, err
 	}
 	return id, nil
 }
 
 // Episode is a stored raw memory.
 type Episode struct {
-	ID         int64     `db:"id"`
-	Content    string    `db:"content"`
-	Actor      string    `db:"actor"`
-	HappenedAt time.Time `db:"happened_at"`
+	ID         int64     `db:"id" json:"id"`
+	Content    string    `db:"content" json:"content"`
+	Actor      string    `db:"actor" json:"actor"`
+	HappenedAt time.Time `db:"happened_at" json:"happened_at"`
 }
 
 // ListEpisodes returns the newest episodes of a bundle.
 func (r *Repo) ListEpisodes(ctx context.Context, bundleID string, limit int) ([]Episode, error) {
-	rows, err := r.db.Query(ctx, `SELECT id AS id, content AS content, actor AS actor, happened_at AS happened_at
+	rows, err := r.conn().Query(ctx, `SELECT id AS id, content AS content, actor AS actor, happened_at AS happened_at
 		FROM memory_episodes WHERE bundle_id = $1::uuid ORDER BY id DESC LIMIT $2`, bundleID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list episodes: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Episode])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("list episodes", err)
 	}
 	for i := range out {
 		if out[i].Content, err = r.open(out[i].Content, episodeAAD(bundleID)); err != nil {
@@ -670,6 +999,27 @@ func escapeLike(s string) string {
 	return likeEscaper.Replace(s)
 }
 
+// opErr is the repository's one convention for a failed statement: it
+// carries the name of its operation, once — the method's, never also an
+// inner statement's. A row that is not there is ErrNotFound itself: that is
+// an answer, and the service says which lookup gave it.
+func opErr(op string, err error) error {
+	err = mapErr(err) // pgx's "no rows" becomes ErrNotFound here, not after the check
+	if err == nil || errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
+
+// isAnswer reports whether err is one of the repository's typed answers —
+// a version conflict, a lease held by another token, a row that is not
+// there. These are worded completely and are never prefixed with an
+// operation: a client reads "capsa: version conflict: x is at version 2,
+// not 1" as it is.
+func isAnswer(err error) bool {
+	return errors.Is(err, ErrNotFound) || errors.Is(err, ErrVersionConflict) || errors.Is(err, ErrLeaseHeld)
+}
+
 // mapErr translates pgx errors at the repository boundary.
 func mapErr(err error) error {
 	if err == nil {
@@ -691,14 +1041,14 @@ type ConceptContent struct {
 
 // ListConceptContents returns path and content of every concept of a bundle.
 func (r *Repo) ListConceptContents(ctx context.Context, bundleID string) ([]ConceptContent, error) {
-	rows, err := r.db.Query(ctx, `SELECT id AS id, path AS path, content AS content FROM memory_concepts
+	rows, err := r.conn().Query(ctx, `SELECT id AS id, path AS path, content AS content FROM memory_concepts
 		WHERE bundle_id = $1::uuid ORDER BY path`, bundleID)
 	if err != nil {
 		return nil, fmt.Errorf("list concept contents: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[ConceptContent])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("list concept contents", err)
 	}
 	for i := range out {
 		if out[i].Content, err = r.open(out[i].Content, conceptAAD(bundleID, out[i].Path)+"content"); err != nil {
@@ -711,7 +1061,7 @@ func (r *Repo) ListConceptContents(ctx context.Context, bundleID string) ([]Conc
 // CountPendingChunks returns how many chunks of a bundle still have no embedding.
 func (r *Repo) CountPendingChunks(ctx context.Context, bundleID string) (int, error) {
 	var n int
-	err := r.db.QueryRow(ctx, `SELECT count(*) AS pending FROM memory_chunks k
+	err := r.conn().QueryRow(ctx, `SELECT count(*) AS pending FROM memory_chunks k
 		JOIN memory_concepts c ON c.id = k.concept_id
 		WHERE k.embedding IS NULL AND ($1::uuid IS NULL OR c.bundle_id = $1::uuid)`, nullIfEmpty(bundleID)).Scan(&n)
 	if err != nil {

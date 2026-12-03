@@ -15,7 +15,7 @@ func (r *Repo) Audit(ctx context.Context, tokenID, actor, action, bundleID, path
 	if len(detail) == 0 {
 		detail = json.RawMessage(`{}`)
 	}
-	_, err := r.db.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
+	_, err := r.conn().Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
 		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6)`, nullIfEmpty(tokenID), actor, action, nullIfEmpty(bundleID), path, []byte(detail))
 	if err != nil {
 		return fmt.Errorf("audit: %w", mapErr(err))
@@ -25,23 +25,84 @@ func (r *Repo) Audit(ctx context.Context, tokenID, actor, action, bundleID, path
 
 // AuditEntry is one audit row.
 type AuditEntry struct {
-	ID        int64     `db:"id"`
-	Actor     string    `db:"actor"`
-	Action    string    `db:"action"`
-	Path      string    `db:"path"`
-	Detail    []byte    `db:"detail"`
-	CreatedAt time.Time `db:"created_at"`
+	ID        int64           `db:"id" json:"id"`
+	Actor     string          `db:"actor" json:"actor"`
+	Action    string          `db:"action" json:"action"`
+	Path      string          `db:"path" json:"path"`
+	Detail    json.RawMessage `db:"detail" json:"detail"`
+	CreatedAt time.Time       `db:"created_at" json:"created_at"`
 }
 
 // RecentAudit returns the newest audit rows.
 func (r *Repo) RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error) {
-	rows, err := r.db.Query(ctx, `SELECT id AS id, actor AS actor, action AS action, path AS path, detail AS detail,
+	rows, err := r.conn().Query(ctx, `SELECT id AS id, actor AS actor, action AS action, path AS path, detail AS detail,
 		created_at AS created_at FROM memory_audit_log ORDER BY id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("recent audit: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[AuditEntry])
-	return out, mapErr(err)
+	return out, opErr("recent audit", err)
+}
+
+// Change is one thing that happened to the knowledge: a row of the audit
+// log among the actions the feed shows. The feed never opens content, so it
+// reads the same on a sealed instance with or without a key.
+type Change struct {
+	// Cursor is the audit row's id: monotonic, and the cursor a client
+	// resumes after.
+	Cursor int64 `db:"cursor" json:"cursor"`
+	// At is when the change was written.
+	At time.Time `db:"at" json:"at"`
+	// Kind is the action: concept.put, concept.edit, concept.deprecate,
+	// concept.delete, task.create, task.claim, task.complete, task.fail,
+	// task.release, skill.put, bundle.import, bundle.delete.
+	Kind string `db:"kind" json:"kind"`
+	// Bundle is the bundle's slug — of a deleted bundle, the slug its row
+	// carries.
+	Bundle string `db:"bundle" json:"bundle"`
+	// Path is the concept's path — of a deleted concept too; empty for a
+	// change of a whole bundle (its import, its deletion).
+	Path string `db:"path" json:"path,omitempty"`
+	// Version is the concept's version after the change; for a delete, the
+	// version it had; 0 for a bundle-wide change.
+	Version int `db:"version" json:"version,omitempty"`
+}
+
+// changeActions are the actions the change feed shows: what changed the
+// knowledge. Not the tokens', not an episode (an append-only log nobody
+// searches), not a bundle's creation (empty: its first concept is the
+// change), not a lint run's summary (each fixed concept is a concept.put).
+var changeActions = []string{
+	"concept.put", "concept.edit", "concept.deprecate", "concept.delete",
+	"task.create", "task.claim", "task.complete", "task.fail", "task.release",
+	"skill.put", "bundle.import", "bundle.delete",
+}
+
+// Changes returns up to limit changes after the cursor since, oldest first,
+// of the given bundles only (nil: every bundle), and the head — the newest
+// id of the audit log, where the next page starts when this one is the last.
+// A row of a write that changed nothing (changed: false) is not a change.
+func (r *Repo) Changes(ctx context.Context, since int64, limit int, bundleIDs []string) ([]Change, int64, error) {
+	rows, err := r.conn().Query(ctx, `SELECT a.id AS cursor, a.created_at AS at, a.action AS kind,
+		coalesce(b.slug, a.detail->>'slug', '') AS bundle,
+		CASE WHEN a.action IN ('bundle.import', 'bundle.delete') THEN '' ELSE a.path END AS path,
+		coalesce((a.detail->>'version')::int, 0) AS version
+		FROM memory_audit_log a LEFT JOIN memory_bundles b ON b.id = a.bundle_id
+		WHERE a.id > $1 AND a.action = ANY($2::text[]) AND a.detail->>'changed' IS DISTINCT FROM 'false'
+			AND (cardinality($3::uuid[]) = 0 OR a.bundle_id = ANY($3::uuid[]))
+		ORDER BY a.id LIMIT $4`, since, changeActions, toArray(bundleIDs), limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("changes: %w", mapErr(err))
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Change])
+	if err != nil {
+		return nil, 0, opErr("changes", err)
+	}
+	var head int64
+	if err := r.conn().QueryRow(ctx, `SELECT coalesce(max(id), 0) AS head FROM memory_audit_log`).Scan(&head); err != nil {
+		return nil, 0, opErr("changes", err)
+	}
+	return out, head, nil
 }
 
 // QueryLog records one search — the query log is what tells whether the
@@ -52,7 +113,7 @@ func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mod
 	if err != nil {
 		return err
 	}
-	_, err = r.db.Exec(ctx, `INSERT INTO memory_query_log (token_id, tool, query, bundle_id, mode, latency_ms, results, top_score)
+	_, err = r.conn().Exec(ctx, `INSERT INTO memory_query_log (token_id, tool, query, bundle_id, mode, latency_ms, results, top_score)
 		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6, $7, $8)`,
 		nullIfEmpty(tokenID), tool, sealed, nullIfEmpty(bundleID), mode, latency.Milliseconds(), results, topScore)
 	if err != nil {
@@ -63,19 +124,19 @@ func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mod
 
 // QueryLogEntry is one logged search.
 type QueryLogEntry struct {
-	ID        int64     `db:"id"`
-	Tool      string    `db:"tool"`
-	Query     string    `db:"query"`
-	Mode      string    `db:"mode"`
-	LatencyMs int       `db:"latency_ms"`
-	Results   int       `db:"results"`
-	TopScore  *float32  `db:"top_score"`
-	CreatedAt time.Time `db:"created_at"`
+	ID        int64     `db:"id" json:"id"`
+	Tool      string    `db:"tool" json:"tool"`
+	Query     string    `db:"query" json:"query"`
+	Mode      string    `db:"mode" json:"mode"`
+	LatencyMs int       `db:"latency_ms" json:"latency_ms"`
+	Results   int       `db:"results" json:"results"`
+	TopScore  *float32  `db:"top_score" json:"top_score"`
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
 }
 
 // RecentQueries returns the newest logged searches.
 func (r *Repo) RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, error) {
-	rows, err := r.db.Query(ctx, `SELECT id AS id, tool AS tool, query AS query, mode AS mode, latency_ms AS latency_ms,
+	rows, err := r.conn().Query(ctx, `SELECT id AS id, tool AS tool, query AS query, mode AS mode, latency_ms AS latency_ms,
 		results AS results, top_score AS top_score, created_at AS created_at
 		FROM memory_query_log ORDER BY id DESC LIMIT $1`, limit)
 	if err != nil {
@@ -83,7 +144,7 @@ func (r *Repo) RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, e
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[QueryLogEntry])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("recent queries", err)
 	}
 	for i := range out {
 		if out[i].Query, err = r.open(out[i].Query, queryAAD()); err != nil {
@@ -106,7 +167,7 @@ type QueryStats struct {
 
 // QueryStats returns the per-tool aggregates.
 func (r *Repo) QueryStats(ctx context.Context) ([]QueryStats, error) {
-	rows, err := r.db.Query(ctx, `SELECT tool AS tool, count(*) AS calls,
+	rows, err := r.conn().Query(ctx, `SELECT tool AS tool, count(*) AS calls,
 		count(*) FILTER (WHERE mode = 'vector') AS vector_calls,
 		coalesce(avg(latency_ms), 0) AS avg_latency_ms,
 		coalesce(avg(results), 0) AS avg_results,
@@ -116,7 +177,7 @@ func (r *Repo) QueryStats(ctx context.Context) ([]QueryStats, error) {
 		return nil, fmt.Errorf("query stats: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[QueryStats])
-	return out, mapErr(err)
+	return out, opErr("query stats", err)
 }
 
 func nullIfEmpty(s string) any {

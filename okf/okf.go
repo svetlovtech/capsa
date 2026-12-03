@@ -94,13 +94,13 @@ type Source struct {
 }
 
 var (
-	// inlineLink matches [text](target) and [text](target "title").
-	inlineLink = regexp.MustCompile(`\[[^\]]*\]\(\s*([^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`)
+	// inlineLink matches [text](target) and [text](target "title"). An image
+	// is matched too, with its "!" in the first group, so that linksOf can
+	// leave it out: an embedded asset is not a link to a concept.
+	inlineLink = regexp.MustCompile(`(!?)\[[^\]]*\]\(\s*([^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`)
 	// refDef matches a reference-style definition, `[id]: target`. A
 	// footnote definition (`[^id]: text`) is not one.
 	refDef = regexp.MustCompile(`(?m)^ {0,3}\[[^\]^][^\]]*\]:\s*(\S+)`)
-	// atxHeading matches an ATX heading outside a code fence.
-	atxHeading = regexp.MustCompile(`^(#{1,6})\s+(.*?)\s*#*\s*$`)
 )
 
 // ParseConcept parses one concept document. id is the concept id (the
@@ -111,16 +111,12 @@ func ParseConcept(id, dir string, content []byte) (*Concept, error) {
 	raw := strings.TrimPrefix(string(content), "\ufeff")
 	text := strings.ReplaceAll(raw, "\r\n", "\n")
 	// The file MUST start with a line that is exactly "---" (§4).
-	if !strings.HasPrefix(text, "---\n") {
-		return nil, ErrNotConcept
-	}
-	rest := text[len("---\n"):]
-	end, bodyAt := closingDelimiter(rest)
-	if end < 0 {
+	front, body, ok := SplitFrontmatter(text)
+	if !ok {
 		return nil, ErrNotConcept
 	}
 	var fm map[string]any
-	if err := yaml.Unmarshal([]byte(rest[:end]), &fm); err != nil {
+	if err := yaml.Unmarshal([]byte(front.Text()), &fm); err != nil {
 		return nil, fmt.Errorf("okf: %s: frontmatter: %w", id, err)
 	}
 	if typ, _ := fm["type"].(string); strings.TrimSpace(typ) == "" {
@@ -151,15 +147,87 @@ func ParseConcept(id, dir string, content []byte) (*Concept, error) {
 	c.Generated = eventOf(fm["generated"])
 	c.Verified = eventsOf(fm["verified"])
 	c.Sources = sourcesOf(fm["sources"])
-	c.Body = rest[bodyAt:]
+	c.Body = body
 	c.Links = linksOf(c.Body)
 	return c, nil
 }
 
-// closingDelimiter finds the next line that is exactly "---". It returns the
-// byte offset of that line and the offset of what follows the line.
-func closingDelimiter(s string) (lineAt, bodyAt int) {
-	off := 0
+// Frontmatter is the frontmatter block of a concept file, cut the way a
+// writer needs it: the two delimiter lines and the lines between them, each
+// with the line break it was written with.
+type Frontmatter struct {
+	// Open is the opening line, "---" with its line break. A byte order mark
+	// before it stays in front of it, as the file was written.
+	Open string
+	// Lines are the lines between the delimiters, each ending with its own
+	// line break.
+	Lines []string
+	// Close is the closing line, "---" with its line break when the file has
+	// one after it.
+	Close string
+}
+
+// String is the block as the file holds it, byte for byte.
+func (f Frontmatter) String() string {
+	return f.Open + strings.Join(f.Lines, "") + f.Close
+}
+
+// Text is the block as a YAML reader wants it: the lines between the
+// delimiters, each ending with a line feed.
+func (f Frontmatter) Text() string {
+	var b strings.Builder
+	for _, l := range f.Lines {
+		b.WriteString(strings.TrimSuffix(strings.TrimSuffix(l, "\n"), "\r"))
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// SplitFrontmatter divides a concept file into its frontmatter block and the
+// body that follows it, both as the file holds them: line feeds, CRLF line
+// breaks and a byte order mark stay where they are, so a writer that changes
+// one line can put everything else back byte for byte. ok is false for a
+// file that is not a concept (§4): no first line that is exactly "---", or
+// a block that never closes. This is the one definition of where the block
+// ends — the parser, the bundle index, the linter and the fixers, and every
+// writer of the service go through it.
+func SplitFrontmatter(content string) (front Frontmatter, body string, ok bool) {
+	sp, ok := findFrontmatter(content)
+	if !ok {
+		return Frontmatter{}, "", false
+	}
+	lines := splitKeep(content[:sp.body])
+	front = Frontmatter{Open: lines[0], Close: lines[len(lines)-1]}
+	if len(lines) > 2 {
+		front.Lines = lines[1 : len(lines)-1]
+	}
+	return front, content[sp.body:], true
+}
+
+// fmSpan is where the frontmatter block of a file is, in bytes of the text:
+// after the byte order mark, past the opening line, at the closing line, and
+// where the body starts.
+type fmSpan struct{ bom, open, closeAt, body int }
+
+// findFrontmatter locates the frontmatter block of a file as written (§4):
+// a byte order mark, a first line that is exactly "---", and the next line
+// that is exactly "---" again. A carriage return before the line feed is not
+// part of a line. ok is false when the block does not close; open is then
+// past the opening line when the file has one, and 0 when it has none.
+func findFrontmatter(s string) (sp fmSpan, ok bool) {
+	if strings.HasPrefix(s, "\ufeff") {
+		sp.bom = len("\ufeff")
+	}
+	rest := s[sp.bom:]
+	switch {
+	case strings.HasPrefix(rest, "---\n"):
+		sp.open = sp.bom + len("---\n")
+	case strings.HasPrefix(rest, "---\r\n"):
+		sp.open = sp.bom + len("---\r\n")
+	default:
+		return sp, false
+	}
+	off := sp.open
 	for {
 		nl := strings.IndexByte(s[off:], '\n')
 		line := s[off:]
@@ -167,16 +235,32 @@ func closingDelimiter(s string) (lineAt, bodyAt int) {
 			line = s[off : off+nl]
 		}
 		if strings.TrimSuffix(line, "\r") == "---" {
-			if nl < 0 {
-				return off, len(s)
+			sp.closeAt = off
+			sp.body = len(s)
+			if nl >= 0 {
+				sp.body = off + nl + 1
 			}
-			return off, off + nl + 1
+			return sp, true
 		}
 		if nl < 0 {
-			return -1, -1
+			return sp, false
 		}
 		off += nl + 1
 	}
+}
+
+// splitKeep cuts s at its line feeds and keeps them: every piece but the
+// last ends with "\n".
+func splitKeep(s string) []string {
+	var out []string
+	for s != "" {
+		i := strings.IndexByte(s, '\n')
+		if i < 0 {
+			return append(out, s)
+		}
+		out, s = append(out, s[:i+1]), s[i+1:]
+	}
+	return out
 }
 
 // ConceptID turns a bundle-relative file path into a concept id: the path
@@ -288,7 +372,7 @@ const DocumentType = "Document"
 func WrapDocument(id, dir string, raw []byte, now time.Time) *Concept {
 	text := strings.TrimPrefix(string(raw), "\ufeff")
 	title := path.Base(id)
-	for _, s := range splitSections(strings.ReplaceAll(text, "\r\n", "\n")) {
+	for _, s := range SplitSections(strings.ReplaceAll(text, "\r\n", "\n")).secs {
 		if len(s.breadcrumb) > 0 {
 			title = strings.Join(s.breadcrumb, " > ")
 			break
@@ -341,16 +425,20 @@ func firstProseLine(text string) string {
 func linksOf(body string) []string {
 	var out []string
 	seen := map[string]bool{}
-	add := func(groups [][]string) {
-		for _, m := range groups {
-			if t := m[1]; t != "" && !seen[t] {
-				seen[t] = true
-				out = append(out, t)
-			}
+	add := func(t string) {
+		if t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
 		}
 	}
-	add(inlineLink.FindAllStringSubmatch(body, -1))
-	add(refDef.FindAllStringSubmatch(body, -1))
+	for _, m := range inlineLink.FindAllStringSubmatch(body, -1) {
+		if m[1] == "" {
+			add(m[2]) // an image (m[1] == "!") embeds an asset: it is no link
+		}
+	}
+	for _, m := range refDef.FindAllStringSubmatch(body, -1) {
+		add(m[1])
+	}
 	return out
 }
 

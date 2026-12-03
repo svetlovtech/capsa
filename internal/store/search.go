@@ -86,7 +86,7 @@ func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, lim
 		return nil, errors.New("query vector is unusable: NaN, Inf or all zero")
 	}
 	q := vectorLiteral(query)
-	rows, err := r.db.Query(ctx, `SELECT `+hitColumns+`, 1 - (k.embedding <=> $6::halfvec) AS score FROM `+hitJoins+
+	rows, err := r.conn().Query(ctx, `SELECT `+hitColumns+`, 1 - (k.embedding <=> $6::halfvec) AS score FROM `+hitJoins+
 		` WHERE k.embedding IS NOT NULL AND `+filterSQL+
 		` ORDER BY k.embedding <=> $6::halfvec, c.id, k.ord LIMIT $7`,
 		append(filterArgs(f), q, limit)...)
@@ -95,7 +95,7 @@ func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, lim
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Hit])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("vector search", err)
 	}
 	if err := r.openHits(out); err != nil {
 		return nil, err
@@ -103,16 +103,25 @@ func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, lim
 	return out, nil
 }
 
-// openHits opens the chunk texts a search returns (the reranker and the agent
-// read plaintext; only the database holds it sealed).
+// openHits opens what a search returns: the chunk texts (the reranker and
+// the agent read plaintext; only the database holds it sealed) and the
+// concept's title and description, sealed by the row write with the concept's
+// AAD — the same factories UpsertConcept seals them with (store.go).
 func (r *Repo) openHits(hits []Hit) error {
 	for i := range hits {
-		row := chunkAAD(hits[i].ConceptID, hits[i].Ord)
+		chunk := chunkAAD(hits[i].ConceptID, hits[i].Ord)
+		concept := conceptAAD(hits[i].BundleID, hits[i].Path)
 		var err error
-		if hits[i].Heading, err = r.open(hits[i].Heading, row+"heading"); err != nil {
+		if hits[i].Heading, err = r.open(hits[i].Heading, chunk+"heading"); err != nil {
 			return err
 		}
-		if hits[i].Text, err = r.open(hits[i].Text, row+"text"); err != nil {
+		if hits[i].Text, err = r.open(hits[i].Text, chunk+"text"); err != nil {
+			return err
+		}
+		if hits[i].Title, err = r.open(hits[i].Title, concept+"title"); err != nil {
+			return err
+		}
+		if hits[i].Description, err = r.open(hits[i].Description, concept+"description"); err != nil {
 			return err
 		}
 	}
@@ -127,7 +136,7 @@ func (r *Repo) SearchFTS(ctx context.Context, terms []string, f *Filter, limit i
 	if len(terms) == 0 {
 		return nil, nil
 	}
-	rows, err := r.db.Query(ctx, `WITH lex AS (
+	rows, err := r.conn().Query(ctx, `WITH lex AS (
 			SELECT DISTINCT l AS lexeme
 			FROM unnest($6::text[]) AS t(word),
 			LATERAL unnest(tsvector_to_array(to_tsvector('russian', t.word))) AS l(lexeme)
@@ -143,7 +152,7 @@ func (r *Repo) SearchFTS(ctx context.Context, terms []string, f *Filter, limit i
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Hit])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, opErr("full-text search", err)
 	}
 	if err := r.openHits(out); err != nil {
 		return nil, err
