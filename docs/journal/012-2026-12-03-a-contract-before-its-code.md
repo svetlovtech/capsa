@@ -107,6 +107,6 @@ not.
 - The console: 72 checks at four widths with and without JavaScript, and
   the 36-check drive of 2026-12-03 run again unchanged
   (`internal/adminui/DESIGN.md`).
-- `scripts/thirdparty.sh` on the tree of `main`: 20 modules, every licence
-  known, one `NOTICE` — `go.yaml.in/yaml/v3`, MIT for the files ported from
-  libyaml and Apache-2.0 for the rest.
+- `scripts/thirdparty.sh`: 20 modules on the tree before the MCP merge, 22
+  after it, every licence known and one `NOTICE` — `go.yaml.in/yaml/v3`,
+  MIT for the files ported from libyaml and Apache-2.0 for the rest.

@@ -407,7 +407,7 @@ stateDiagram-v2
 
 The invariant: **a task never stays `in_progress` because a worker died.** The claim is one statement (`INSERT … ON CONFLICT (concept_id) DO UPDATE … WHERE lease_until <= now()`), so concurrent claimants serialize on the conflict and exactly one wins; the status write that follows is a version through the ordinary write path, and a claim whose status write fails gives its lease back. The janitor (`ReleaseExpiredTasks`, in the server's worker at start and at every `CAPSA_INDEX_INTERVAL_SECONDS`, with or without an embeddings provider) returns an `in_progress` task with no live lease to `open` as `process:lease-janitor`. The database clock decides when a lease has run out. Renewal is a second `task_claim` with the task's path: the service's `RenewTask` extends a live lease and writes no version, so a task that outlives `CAPSA_TASK_LEASE_SECONDS` (900 s by default) is kept by claiming it again before `lease_expires_at`.
 
-A **skill as a folder** is in flight on `feat/skill-folders`: `<name>/SKILL.md` and the files it needs, stored with the skill and sealed like every content column, with `capsa import --skills` and `capsa export --skills` ([`skills.md`](skills.md)).
+A **skill as a folder** is in flight on `feat/skill-folders`: `<name>/SKILL.md` and the files it needs, stored with the skill and sealed like every content column, with `capsa import --skills` and `capsa export --skills` ([`skills.md`](`skills.md`, in flight)).
 
 ## 10. The linter
 

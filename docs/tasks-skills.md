@@ -19,7 +19,7 @@ and 64 files a skill; binary assets in a later release), stored as skill
 files of the Skill concept and **sealed like every content column** — covered
 by `capsa encrypt` and `capsa decrypt` and by the startup key check.
 `capsa import --dir <skills-root> --slug SLUG --skills` and `capsa export
---slug SLUG --dir DIR --skills` are its CLI; [skills.md](skills.md) is its
+--slug SLUG --dir DIR --skills` are its CLI; `skills.md` is its
 reference page.
 
 ## 1. The model
@@ -128,7 +128,7 @@ The body is the instruction text an agent follows.
   `capsa import --skills` — and goes back out as the same folders
   (`capsa export --skills`). `skill_put` takes `files`, `skill_get` takes
   `file` (in flight on `feat/skill-folders`; the limits and the flag names are
-  [skills.md](skills.md)'s).
+  `skills.md`'s).
 - An update keeps the keys `skill_put` does not know (§4.1: a producer keeps
   what it did not change) and rewrites the description and the body.
 
@@ -262,5 +262,5 @@ admin token that also carries `skills`: `admin` does not imply it.
 ## 6. The CLI
 
 - On `main`: `capsa token create --scopes read,write,skills` — the `skills` scope is accepted and named in the help; `CAPSA_TASK_LEASE_SECONDS` in `.env.example`, the README and the setup skill; `capsa lint` checks a Task's status and dependencies and a Skill's name and description (`CAPSA-E001`, `CAPSA-W001`…`CAPSA-W003` of [lint.md](lint.md)).
-- In flight on `feat/skill-folders`: `capsa import --dir <skills-root> --slug SLUG --skills` wraps a directory of Agent Skills (`<name>/SKILL.md` and its files) into Skill concepts under `skills/<name>`, the files sealed; `capsa export --slug SLUG --dir DIR --skills` writes the folders back ([skills.md](skills.md)). Until it lands, such a directory imported as a plain bundle already lists and reads correctly (`skill_list` shows `legacy/SKILL` as the name `legacy`).
+- In flight on `feat/skill-folders`: `capsa import --dir <skills-root> --slug SLUG --skills` wraps a directory of Agent Skills (`<name>/SKILL.md` and its files) into Skill concepts under `skills/<name>`, the files sealed; `capsa export --slug SLUG --dir DIR --skills` writes the folders back (`skills.md`). Until it lands, such a directory imported as a plain bundle already lists and reads correctly (`skill_list` shows `legacy/SKILL` as the name `legacy`).
 - One trap of the CLI's fixer, found on 2026-12-03 and not fixed: `capsa lint --slug SLUG --fix --yes` writes through `PutConcept` as a token with no scopes, so a Skill that needs a fix is refused ("writing a Skill needs the \"skills\" scope") and the concepts before it are already written when the command exits 1 (`internal/service/lint.go`, `fixBundleWith`). The MCP tool and the admin route are not touched: they write as the calling token.
