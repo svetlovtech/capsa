@@ -503,27 +503,54 @@ type ConceptSummary struct {
 // order. Not-current concepts (deprecated, unknown status) are listed only
 // on request.
 func (r *Repo) ListConcepts(ctx context.Context, bundleID, prefix string, includeNotCurrent bool) ([]ConceptSummary, error) {
+	return r.ListConceptsPage(ctx, bundleID, prefix, "", 0, includeNotCurrent)
+}
+
+// ListConceptsPage lists up to limit concepts of a bundle whose path is under
+// prefix and comes after after, in path order; a limit of 0 means no limit.
+// Not-current concepts are listed only on request.
+func (r *Repo) ListConceptsPage(ctx context.Context, bundleID, prefix, after string, limit int, includeNotCurrent bool) ([]ConceptSummary, error) {
+	// LIMIT NULL is no limit; LIMIT 0 would select nothing.
 	rows, err := r.db.Query(ctx, `SELECT bundle_id AS bundle_id, path AS path, type AS type, title AS title,
 		description AS description, status AS status, version AS version, updated_at AS updated_at
-		FROM memory_concepts WHERE bundle_id = $1::uuid AND path LIKE $2 AND ($3 OR status IN ('draft', 'stable'))
-		ORDER BY path`, bundleID, escapeLike(prefix)+"%", includeNotCurrent)
+		FROM memory_concepts
+		WHERE bundle_id = $1::uuid AND path LIKE $2 AND path > $3 AND ($4 OR status IN ('draft', 'stable'))
+		ORDER BY path LIMIT $5`, bundleID, escapeLike(prefix)+"%", after, includeNotCurrent, nullIfZero(limit))
 	if err != nil {
-		return nil, fmt.Errorf("list concepts: %w", err)
+		return nil, fmt.Errorf("list concepts: %w", mapErr(err))
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[ConceptSummary])
 	if err != nil {
-		return nil, mapErr(err)
+		return nil, fmt.Errorf("list concepts: %w", mapErr(err))
 	}
-	for i := range out {
-		row := conceptAAD(out[i].BundleID, out[i].Path)
-		if out[i].Title, err = r.open(out[i].Title, row+"title"); err != nil {
-			return nil, err
-		}
-		if out[i].Description, err = r.open(out[i].Description, row+"description"); err != nil {
-			return nil, err
-		}
+	if err := r.openSummaries(out); err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+// nullIfZero is a limit for a LIMIT clause: NULL (no limit) when zero.
+func nullIfZero(n int) *int {
+	if n == 0 {
+		return nil
+	}
+	return &n
+}
+
+// openSummaries opens the concept columns of a listing in place: they were
+// sealed with the concept's AAD, as the row write sealed them.
+func (r *Repo) openSummaries(out []ConceptSummary) error {
+	for i := range out {
+		row := conceptAAD(out[i].BundleID, out[i].Path)
+		var err error
+		if out[i].Title, err = r.open(out[i].Title, row+"title"); err != nil {
+			return err
+		}
+		if out[i].Description, err = r.open(out[i].Description, row+"description"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DeleteConceptsNotIn removes the concepts of the bundle whose path is not

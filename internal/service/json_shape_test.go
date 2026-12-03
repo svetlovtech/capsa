@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -12,26 +13,31 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// The tools and the admin API answer in snake_case (`trust_tier`,
-// `lease_expires_at`). A result struct that carried only `db` tags broke that
-// with its Go field names (`{"Path":…,"Out":true}`), and a JSON column held
-// as []byte went out as base64. This test finds every struct an exported
-// function of the service or of the repository returns — through results,
-// slices, pointers, maps and embedded fields — and holds each to one shape.
+// The tools and the admin API speak snake_case in both directions
+// (`trust_tier`, `lease_expires_at`, `depends_on`). A result struct that
+// carried only `db` tags broke that with its Go field names
+// (`{"Path":…,"Out":true}`); an input struct without tags dropped what was
+// sent to it — `TaskInput.depends_on` never arrived, and the task was
+// created without its dependency. This test finds every struct that crosses
+// JSON — the parameters and the results of the exported functions of the
+// service and of the repository, through slices, pointers, maps and embedded
+// fields — and holds each to one shape.
 
 // snakeKey is a JSON key as every answer spells them.
 var snakeKey = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// neverSerialized are result types that stay between the service and the
-// repository: rows, and the signals the repository answers the service with.
-// They carry text, or are never handed to a transport, so they are given no
-// JSON shape on purpose; a transport that needs one of them gets a view
-// built for it (ConceptView, service.Hit, TaskView, LeaseView). A new entry
-// needs a reason of the same kind; an entry that leaves needs its tags.
-var neverSerialized = map[string]string{
+// neverJSON are types that stay between the service and the repository: rows,
+// the signals the repository answers the service with, and the values the
+// service builds in code to ask it something. They carry text, or are never
+// handed to a transport, so they are given no JSON shape on purpose; a
+// transport that needs one of them gets a view built for it (ConceptView,
+// service.Hit, TaskView, LeaseView). A new entry needs a reason of the same
+// kind; an entry that leaves needs its tags.
+var neverJSON = map[string]string{
 	"store.Concept":        "a concept row: the service builds ConceptView from it",
 	"store.PendingChunk":   "a chunk the indexer embeds: its text goes to the provider, not to a caller",
 	"store.ConceptContent": "the files of a bundle, for the exporter and the edge rebuild",
@@ -41,12 +47,21 @@ var neverSerialized = map[string]string{
 	"store.StaleTask":      "what the janitor writes back",
 	"store.TypedConcept":   "a row of the task and skill listings; TaskView and SkillSummary are the answers",
 	"store.DependencyEdge": "a depends_on edge with its status; ListTasks folds it into TaskView",
+	"store.ChunkInput":     "a chunk to store, built by the service: its text goes to the embedding provider",
+	"store.EdgeInput":      "an edge to store, computed by the service",
+	"store.Filter":         "the parameters of the searches' WHERE clause, built by the service",
+	"store.TypedQuery":     "the page of a typed listing, built by the service",
+	"store.WriteOptions":   "the conditions of a concept write, built by the service",
+	"store.WriteAudit":     "what a concept write records, built by the service",
+	"service.Config":       "the constructor's configuration, built in code",
 }
 
 // pkgSource is a package as this test reads it: its structs by type name,
-// and the types named in the results of its exported functions and methods.
+// and the types named in the parameters and the results of its exported
+// functions and methods.
 type pkgSource struct {
 	structs map[string]*ast.StructType
+	params  []ast.Expr
 	results []ast.Expr
 }
 
@@ -81,7 +96,15 @@ func (src *pkgSource) add(f *ast.File) {
 				}
 			}
 		case *ast.FuncDecl:
-			if d.Name.IsExported() && d.Type.Results != nil {
+			if !d.Name.IsExported() {
+				continue
+			}
+			if d.Type.Params != nil {
+				for _, p := range d.Type.Params.List {
+					src.params = append(src.params, p.Type)
+				}
+			}
+			if d.Type.Results != nil {
 				for _, r := range d.Type.Results.List {
 					src.results = append(src.results, r.Type)
 				}
@@ -128,9 +151,10 @@ func splitQualifiedName(q string) (pkg, name string) {
 	return pkg, name
 }
 
-// resultTypes walks from the results of the exported functions to every
-// struct of the given packages they reach, embedded fields included.
-func resultTypes(pkgs map[string]*pkgSource) []string {
+// jsonTypes walks from the parameters and the results of the exported
+// functions to every struct of the given packages they reach — through the
+// exported and the embedded fields, what encoding/json reads and writes.
+func jsonTypes(pkgs map[string]*pkgSource) []string {
 	var out []string
 	seen := map[string]bool{}
 	var push func(x ast.Expr, self string)
@@ -147,11 +171,14 @@ func resultTypes(pkgs map[string]*pkgSource) []string {
 		out = append(out, q)
 		for _, f := range pkgs[pkg].structs[name].Fields.List {
 			if len(f.Names) == 0 || f.Names[0].IsExported() {
-				push(f.Type, pkg) // what encoding/json writes out: exported and embedded fields
+				push(f.Type, pkg) // what encoding/json reads and writes: exported and embedded fields
 			}
 		}
 	}
 	for self, src := range pkgs {
+		for _, x := range src.params {
+			push(x, self)
+		}
 		for _, r := range src.results {
 			push(r, self)
 		}
@@ -159,13 +186,13 @@ func resultTypes(pkgs map[string]*pkgSource) []string {
 	return out
 }
 
-// shapeProblems lists the fields of the result types that break the rule: an
+// shapeProblems lists the fields of the JSON types that break the rule: an
 // exported field without a snake_case `json` key, and a []byte that would go
 // out as base64 (a JSON column is json.RawMessage). `-` opts a field out, and
-// neverSerialized opts a whole type out.
+// neverJSON opts a whole type out.
 func shapeProblems(pkgs map[string]*pkgSource, never map[string]string) []string {
 	var bad []string
-	for _, q := range resultTypes(pkgs) {
+	for _, q := range jsonTypes(pkgs) {
 		if _, optOut := never[q]; optOut {
 			continue
 		}
@@ -197,19 +224,22 @@ func shapeProblems(pkgs map[string]*pkgSource, never map[string]string) []string
 	return bad
 }
 
-func TestResultTypesHaveASnakeCaseJSONShape(t *testing.T) {
+func TestJSONTypesHaveASnakeCaseShape(t *testing.T) {
 	pkgs := map[string]*pkgSource{"service": readPackage(t, "."), "store": readPackage(t, "../store")}
 	require.NotNil(t, pkgs["store"].structs["ConceptSummary"], "the repository's source was read")
 	require.NotNil(t, pkgs["service"].structs["ConceptView"], "the service's source was read")
 
-	reached := resultTypes(pkgs)
-	for _, want := range []string{"store.ConceptSummary", "store.Neighbor", "store.AuditEntry", "store.Bundle", "service.ConceptView", "service.ClaimedTask"} {
-		require.Contains(t, reached, want, "a type a transport serializes must be among the results")
+	reached := jsonTypes(pkgs)
+	for _, want := range []string{"store.ConceptSummary", "store.Neighbor", "store.AuditEntry", "store.Bundle", "service.ConceptView",
+		"service.ClaimedTask", "service.TaskInput", "service.TaskFilter", "service.Query", "service.Edit", "store.Token"} {
+		require.Contains(t, reached, want, "a type that crosses JSON must be among the parameters and the results")
 	}
-	require.Empty(t, shapeProblems(pkgs, neverSerialized), "result types without a snake_case JSON shape")
+	require.Empty(t, shapeProblems(pkgs, neverJSON), "types without a snake_case JSON shape")
 }
 
-// The rule itself, on a package written for it.
+// The rule itself, on a package written for it: a parameter is walked like a
+// result, an interface parameter is nobody's, and an opted-out type is left
+// alone.
 func TestJSONShapeRule(t *testing.T) {
 	src := &pkgSource{structs: map[string]*ast.StructType{}}
 	f, err := parser.ParseFile(gotoken.NewFileSet(), "shape.go", []byte("package shape\n"+`
@@ -227,7 +257,7 @@ func TestJSONShapeRule(t *testing.T) {
 	type Param struct{ Q string }
 	type Unreached struct{ Also string }
 	var errNone error
-	func New(p Param) (*Row, []*Embedded, map[string]Row, error) {
+	func New(p *Param, r io.Reader) (*Row, []*Embedded, map[string]Row, error) {
 		var row *Row
 		var rows []*Embedded
 		return row, rows, map[string]Row{}, errNone
@@ -238,13 +268,34 @@ func TestJSONShapeRule(t *testing.T) {
 	pkgs := map[string]*pkgSource{"shape": src}
 
 	assertShape := require.New(t)
-	assertShape.ElementsMatch([]string{"shape.Row", "shape.Embedded"}, resultTypes(pkgs),
-		"every result, and the structs embedded in them; a parameter and an unreached type are not results")
+	assertShape.ElementsMatch([]string{"shape.Row", "shape.Param", "shape.Embedded"}, jsonTypes(pkgs),
+		"every parameter and result, and the structs embedded in them; io.Reader is another package's, Unreached is nobody's")
 	assertShape.Equal([]string{
+		"shape.Param.Q: json tag \"\", want a snake_case key",
 		"shape.Row.Raw: []byte goes out as base64; a JSON column is json.RawMessage",
 		"shape.Row.Camel: json tag \"camelCase\", want a snake_case key",
 		"shape.Row.Tagless: json tag \"\", want a snake_case key",
 		"shape.Embedded.Public: json tag \"\", want a snake_case key",
 	}, shapeProblems(pkgs, map[string]string{}), "OK, Spare and Hidden pass; inner and the embedded field are not named")
-	assertShape.Empty(shapeProblems(pkgs, map[string]string{"shape.Row": "opted out", "shape.Embedded": "opted out"}))
+	assertShape.Equal([]string{"shape.Param.Q: json tag \"\", want a snake_case key"},
+		shapeProblems(pkgs, map[string]string{"shape.Row": "opted out", "shape.Embedded": "opted out"}))
+	assertShape.Empty(shapeProblems(pkgs, map[string]string{"shape.Row": "out", "shape.Embedded": "out", "shape.Param": "out"}))
+}
+
+// The input types read what a transport hands them. TaskInput without tags
+// took a JSON body and silently dropped depends_on: the task was created
+// with no dependency, and the caller was told it was.
+func TestInputTypesReadJSON(t *testing.T) {
+	var in TaskInput
+	require.NoError(t, json.Unmarshal([]byte(`{"title":"x","path":"tasks/x","depends_on":["tasks/a","tasks/b"],"body":"b"}`), &in))
+	assert.Equal(t, TaskInput{Path: "tasks/x", Title: "x", DependsOn: []string{"tasks/a", "tasks/b"}, Body: "b"}, in)
+	var q Query
+	require.NoError(t, json.Unmarshal([]byte(`{"text":"q","bundle":"b","type":"Note","tags":["a"],"include_deprecated":true,"limit":3}`), &q))
+	assert.Equal(t, Query{Text: "q", Bundle: "b", Type: "Note", Tags: []string{"a"}, IncludeNotCurrent: true, Limit: 3}, q)
+	var f TaskFilter
+	require.NoError(t, json.Unmarshal([]byte(`{"status":"open","prefix":"tasks","limit":2,"cursor":"tasks/a"}`), &f))
+	assert.Equal(t, TaskFilter{Status: "open", Prefix: "tasks", Limit: 2, Cursor: "tasks/a"}, f)
+	var e Edit
+	require.NoError(t, json.Unmarshal([]byte(`{"section":"Notes","content":"x","append":true,"rename":"r"}`), &e))
+	assert.Equal(t, Edit{Section: "Notes", Content: "x", Append: true, Rename: "r"}, e)
 }
