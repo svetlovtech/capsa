@@ -1,0 +1,337 @@
+package service
+
+import (
+	"crypto/sha256"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+const (
+	skillDesc = "How to deploy: when a release must go out"
+	skillBody = "Run `capsa deploy`, then watch the ready check."
+)
+
+func TestSkillPutGetList(t *testing.T) {
+	f := newServiceFixture(t)
+	svc, repo := f.svc, f.repo
+	sk := token(t, svc, store.ScopeSkills)
+	reader := token(t, svc, store.ScopeRead)
+	writer := token(t, svc, store.ScopeWrite)
+
+	for name, tc := range map[string]struct {
+		name, desc string
+		version    int
+		want       error
+	}{
+		"empty name":       {"", "d", 0, ErrInvalidSkill},
+		"upper case":       {"Deploy", "d", 0, ErrInvalidSkill},
+		"space":            {"deploy app", "d", 0, ErrInvalidSkill},
+		"underscore":       {"deploy_app", "d", 0, ErrInvalidSkill},
+		"slash":            {"skills/deploy", "d", 0, ErrInvalidSkill},
+		"dot":              {"deploy.md", "d", 0, ErrInvalidSkill},
+		"cyrillic":         {"деплой", "d", 0, ErrInvalidSkill},
+		"too long":         {strings.Repeat("a", okf.MaxSkillName+1), "d", 0, ErrInvalidSkill},
+		"no description":   {"deploy", "  ", 0, ErrInvalidSkill},
+		"negative version": {"deploy", "d", -1, ErrInvalidSkill},
+		"reserved name":    {"index", "d", 0, ErrInvalidSkill}, // skills/index is a reserved file
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := svc.PutSkill(t.Context(), sk, "kb", tc.name, tc.desc, "body", tc.version)
+			assert.ErrorIs(t, err, tc.want)
+		})
+	}
+	bundles, err := svc.ListBundles(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, bundles, "a refused skill creates no bundle")
+
+	// Create: skills/<name>, title = name, the description quoted when it
+	// must be.
+	v, created, err := svc.PutSkill(t.Context(), sk, "kb", " deploy ", skillDesc, skillBody, 0)
+	require.NoError(t, err)
+	assert.True(t, created)
+	assert.Equal(t, "skills/deploy", v.Path)
+	assert.Equal(t, okf.SkillType, v.Type)
+	assert.Equal(t, 1, v.Version)
+	assert.Equal(t, okf.StatusStable, v.Status, "current knowledge: an agent finds it through search")
+	assert.Equal(t, "deploy", v.Title)
+	assert.Equal(t, skillDesc, v.Description)
+	assert.Equal(t, "---\ntype: Skill\nname: deploy\ntitle: deploy\ndescription: "+yamlValue(skillDesc)+"\n---\n\n"+skillBody+"\n", v.Content)
+	c, err := okf.ParseConcept(v.Path, "skills", []byte(v.Content))
+	require.NoError(t, err)
+	assert.Equal(t, "deploy", c.SkillName())
+	assert.Equal(t, skillBody, strings.TrimSpace(c.Body))
+	audit := mustAudit(t, repo, "skill.put", "skills/deploy")
+	assert.Equal(t, sk.Name, audit.Actor)
+	assert.Equal(t, true, mustKey(t, audit.Detail, "created"))
+
+	// Read by name, by path, with a .md; a name that is not there; a
+	// concept at the path that is not a skill.
+	named, err := svc.GetSkill(t.Context(), reader, "kb", "deploy")
+	require.NoError(t, err)
+	assert.Equal(t, v.Path, named.Path)
+	pathed, err := svc.GetSkill(t.Context(), reader, "kb", "skills/deploy.md")
+	require.NoError(t, err)
+	assert.Equal(t, v.Path, pathed.Path)
+	_, err = svc.GetSkill(t.Context(), reader, "kb", "nope")
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, err = svc.GetSkill(t.Context(), reader, "kb", "../x")
+	assert.ErrorIs(t, err, ErrInvalidSkill)
+	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "skills/notes", "---\ntype: Note\n---\n")
+	require.NoError(t, err)
+	_, err = svc.GetSkill(t.Context(), reader, "kb", "notes")
+	assert.ErrorIs(t, err, ErrNotASkill)
+	skills, err := svc.ListSkills(t.Context(), reader, "kb")
+	require.NoError(t, err)
+	require.Len(t, skills, 1)
+	assert.Equal(t, SkillSummary{Path: "skills/deploy", Name: "deploy", Description: skillDesc, Version: 1}, SkillSummary{Path: skills[0].Path, Name: skills[0].Name,
+		Description: skills[0].Description, Version: skills[0].Version})
+	assert.False(t, skills[0].UpdatedAt.IsZero())
+	assert.Contains(t, mustJSON(t, skills), `"path":"skills/deploy","name":"deploy"`, "the listing is JSON with name and path")
+
+	// The same skill again: nothing written. A change with the right
+	// expected version: a version. A stale one: a conflict.
+	v2, created, err := svc.PutSkill(t.Context(), sk, "kb", "deploy", skillDesc, skillBody, 0)
+	require.NoError(t, err)
+	assert.False(t, created)
+	assert.Equal(t, 1, v2.Version, "unchanged content is a no-op")
+	v3, created, err := svc.PutSkill(t.Context(), sk, "kb", "deploy", skillDesc, skillBody+" More.", 1)
+	require.NoError(t, err)
+	assert.False(t, created)
+	assert.Equal(t, 2, v3.Version)
+	_, _, err = svc.PutSkill(t.Context(), sk, "kb", "deploy", skillDesc, skillBody+" Even more.", 1)
+	assert.ErrorIs(t, err, ErrVersionConflict)
+	_, _, err = svc.PutSkill(t.Context(), sk, "kb", "deploy", "A new sentence.", skillBody, 0)
+	require.NoError(t, err, "0 is no check")
+
+	// An update keeps the keys PutSkill does not know (§4.1) and rewrites
+	// the ones it does.
+	const hand = "---\ntype: Skill\nname: hand\ntitle: Hand\ndescription: old\ntags: [a]\nx-acme-owner: team-a\nstatus: draft\n---\nold body\n"
+	_, _, err = svc.PutConcept(t.Context(), sk, "kb", "skills/hand", hand)
+	require.NoError(t, err, "a skills token writes a Skill through the plain put too")
+	hv, created, err := svc.PutSkill(t.Context(), sk, "kb", "hand", "new: when to use", "new body", 0)
+	require.NoError(t, err)
+	assert.False(t, created, "an update, not a second skill")
+	assert.Equal(t, 2, hv.Version)
+	// The description is rewritten where it stood; the other keys stay as they are.
+	assert.Equal(t, "---\ntype: Skill\nname: hand\ntitle: hand\ndescription: 'new: when to use'\ntags: [a]\nx-acme-owner: team-a\nstatus: draft\n---\n\nnew body\n", hv.Content)
+
+	// A concept that is not a skill sits at the path.
+	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "skills/taken", "---\ntype: Note\n---\n")
+	require.NoError(t, err)
+	_, _, err = svc.PutSkill(t.Context(), sk, "kb", "taken", "d", "b", 0)
+	assert.ErrorIs(t, err, ErrExists)
+
+	// A skill imported under another path is found by its frontmatter name;
+	// its name is taken; one without a name goes by its path.
+	root := writeFiles(t, map[string]string{
+		"legacy/SKILL.md": "---\ntype: Skill\nname: legacy\ndescription: imported\n---\nimported body\n",
+		"tools/x.md":      "---\ntype: Skill\ndescription: no name here\n---\n",
+	})
+	_, err = svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
+	require.NoError(t, err)
+	got, err := svc.GetSkill(t.Context(), reader, "kb", "legacy")
+	require.NoError(t, err)
+	assert.Equal(t, "legacy/SKILL", got.Path, "by its frontmatter name, wherever it lives")
+	assert.Equal(t, got.Path, mustGet(t, svc, reader, "kb", "legacy/SKILL.md").Path, "and by path")
+	_, _, err = svc.PutSkill(t.Context(), sk, "kb", "legacy", "d", "b", 0)
+	assert.ErrorIs(t, err, ErrExists, "the name is unique inside the bundle")
+	assert.Contains(t, err.Error(), "legacy/SKILL")
+	skills, err = svc.ListSkills(t.Context(), reader, "kb")
+	require.NoError(t, err)
+	byName := map[string]SkillSummary{}
+	for _, s := range skills {
+		byName[s.Path] = s
+	}
+	assert.Equal(t, "legacy", byName["legacy/SKILL"].Name)
+	assert.Equal(t, "x", byName["tools/x"].Name, "no frontmatter name: the last path segment")
+	assert.Equal(t, "hand", byName["skills/hand"].Name)
+	assert.Len(t, skills, 4, "the Note at skills/notes and skills/taken are not skills")
+
+	// Deprecate: a version with status deprecated and the replacement; the
+	// skill leaves the listing and stays readable.
+	old, err := svc.GetSkill(t.Context(), reader, "kb", "deploy")
+	require.NoError(t, err)
+	dep, err := svc.DeprecateSkill(t.Context(), sk, "kb", "deploy", "skills/hand")
+	require.NoError(t, err)
+	assert.Equal(t, okf.StatusDeprecated, dep.Status)
+	assert.Equal(t, old.Version+1, dep.Version)
+	assert.Equal(t, "/skills/hand.md", dep.SupersededBy)
+	skills, err = svc.ListSkills(t.Context(), reader, "kb")
+	require.NoError(t, err)
+	assert.Len(t, skills, 3, "no longer current knowledge")
+	still, err := svc.GetSkill(t.Context(), reader, "kb", "deploy")
+	require.NoError(t, err)
+	assert.Equal(t, "skills/deploy", still.Path, "still readable by name")
+	_, err = svc.GetSkill(t.Context(), reader, "nope", "deploy")
+	assert.ErrorIs(t, err, ErrNoBundle)
+	_, err = svc.DeprecateSkill(t.Context(), sk, "nope", "deploy", "")
+	assert.ErrorIs(t, err, ErrNoBundle)
+	_, err = svc.DeprecateSkill(t.Context(), sk, "kb", "notes", "")
+	assert.ErrorIs(t, err, ErrNotASkill)
+
+	// The longest name is fine.
+	long, created, err := svc.PutSkill(t.Context(), sk, "kb", strings.Repeat("a", okf.MaxSkillName), "d", "b", 0)
+	require.NoError(t, err)
+	assert.True(t, created)
+	assert.Equal(t, "skills/"+strings.Repeat("a", okf.MaxSkillName), long.Path)
+}
+
+// The scope rule: a Skill is written only with the `skills` scope — `write`
+// alone is refused, `admin` does not imply it — and `skills` alone writes
+// nothing else. Reading is for every read token.
+func TestSkillScopeMatrix(t *testing.T) {
+	svc := newServiceFixture(t).svc
+	const (
+		skill    = "---\ntype: Skill\nname: plain\ndescription: d\n---\nbody\n"
+		playbook = "---\ntype: Playbook\n---\ntext\n"
+	)
+	cases := map[string]struct {
+		scopes                           []string
+		putSkill, putConceptSkill        bool
+		putConceptOther, task, deprecate bool
+	}{
+		"read":         {[]string{store.ScopeRead}, false, false, true, true, false},
+		"write":        {[]string{store.ScopeWrite}, false, false, true, true, false},
+		"admin":        {[]string{store.ScopeAdmin}, false, false, true, true, false},
+		"skills":       {[]string{store.ScopeSkills}, true, true, false, false, true},
+		"read+skills":  {[]string{store.ScopeRead, store.ScopeSkills}, true, true, false, false, true},
+		"write+skills": {[]string{store.ScopeWrite, store.ScopeSkills}, true, true, true, true, true},
+		"all":          {[]string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin, store.ScopeSkills}, true, true, true, true, true},
+	}
+	owner := token(t, svc, store.ScopeWrite, store.ScopeSkills) // makes the fixture: a skill to deprecate
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			slug := strings.ReplaceAll(name, "+", "-")
+			tok := token(t, svc, tc.scopes...)
+			_, _, err := svc.PutConcept(t.Context(), owner, slug, "skills/plain", skill)
+			require.NoError(t, err)
+			_, _, err = svc.PutSkill(t.Context(), tok, slug, "s", "d", "b", 0)
+			assert.Equal(t, tc.putSkill, err == nil, "PutSkill: %v", err)
+			if err != nil {
+				assert.ErrorIs(t, err, ErrForbidden)
+			}
+			_, _, err = svc.PutConcept(t.Context(), tok, slug, "skills/plain", skill)
+			assert.Equal(t, tc.putConceptSkill, err == nil, "PutConcept of a Skill: %v", err)
+			if err != nil {
+				assert.ErrorIs(t, err, ErrForbidden, "write alone does not rewrite the skills it runs under")
+			}
+			// The service checks no `write` scope (the transports do); what
+			// it checks is that `skills` alone grants nothing else.
+			_, _, err = svc.PutConcept(t.Context(), tok, slug, "notes/p", playbook)
+			assert.Equal(t, tc.putConceptOther, err == nil, "PutConcept of another type: %v", err)
+			if err != nil {
+				assert.ErrorIs(t, err, ErrForbidden)
+			}
+			_, err = svc.TaskCreate(t.Context(), tok, slug, TaskInput{Title: "t"})
+			assert.Equal(t, tc.task, err == nil, "a task is not a Skill: %v", err)
+			if err != nil {
+				assert.ErrorIs(t, err, ErrForbidden)
+			}
+			_, err = svc.DeprecateConcept(t.Context(), tok, slug, "skills/plain", "")
+			assert.Equal(t, tc.deprecate, err == nil, "deprecating a Skill changes it: %v", err)
+			if err != nil {
+				assert.ErrorIs(t, err, ErrForbidden)
+			}
+		})
+	}
+	// A read token reads both, and search finds a skill like any current
+	// concept; it writes neither.
+	reader := token(t, svc, store.ScopeRead)
+	_, _, err := svc.PutConcept(t.Context(), owner, "kb", "skills/plain", skill)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), owner, "kb", "notes/p", playbook)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), reader, "kb", "skills/s", skill)
+	assert.ErrorIs(t, err, ErrForbidden)
+	named, err := svc.GetSkill(t.Context(), reader, "kb", "plain")
+	require.NoError(t, err)
+	assert.Equal(t, "skills/plain", named.Path)
+	assert.Equal(t, "notes/p", mustGet(t, svc, reader, "kb", "notes/p").Path)
+	skills, err := svc.ListSkills(t.Context(), reader, "kb")
+	require.NoError(t, err)
+	assert.Len(t, skills, 1)
+	res, err := svc.Search(t.Context(), reader, &Query{Text: "body", Bundle: "kb"})
+	require.NoError(t, err)
+	require.Len(t, res.Hits, 1)
+	assert.Equal(t, "skills/plain", res.Hits[0].Path, "a skill is current knowledge and is searched")
+	// `skills` is a scope CreateToken accepts, and no other is.
+	_, _, err = svc.CreateToken(t.Context(), "admin", "skill-token", []string{store.ScopeSkills}, nil)
+	require.NoError(t, err)
+	_, _, err = svc.CreateToken(t.Context(), "admin", "skill-token-2", []string{"skill"}, nil)
+	assert.ErrorIs(t, err, ErrInvalidScope)
+}
+
+// Bundle restriction on every skill path: a foreign bundle reads as not
+// found, a write into it is forbidden.
+func TestSkillBundleRestriction(t *testing.T) {
+	svc := newServiceFixture(t).svc
+	writer := token(t, svc, store.ScopeWrite, store.ScopeSkills)
+	for _, slug := range []string{"alpha", "beta"} {
+		_, _, err := svc.PutSkill(t.Context(), writer, slug, "s", "d", "b", 0)
+		require.NoError(t, err)
+	}
+	_, restricted, err := svc.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead, store.ScopeSkills}, []string{"alpha"})
+	require.NoError(t, err)
+	for name, tc := range map[string]struct {
+		call func() error
+		want error
+	}{
+		"get":  {func() error { _, err := svc.GetSkill(t.Context(), restricted, "beta", "s"); return err }, ErrNoBundle},
+		"list": {func() error { _, err := svc.ListSkills(t.Context(), restricted, "beta"); return err }, ErrNoBundle},
+		"put":  {func() error { _, _, err := svc.PutSkill(t.Context(), restricted, "beta", "s", "d", "b", 0); return err }, ErrForbidden},
+		"put plain": {func() error {
+			_, _, err := svc.PutConcept(t.Context(), restricted, "beta", "skills/s", "---\ntype: Skill\nname: s\n---\n")
+			return err
+		}, ErrForbidden},
+		"deprecate": {func() error { _, err := svc.DeprecateSkill(t.Context(), restricted, "beta", "s", ""); return err }, ErrNoBundle},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.ErrorIs(t, tc.call(), tc.want)
+		})
+	}
+	// Its own bundle is open to it.
+	v, created, err := svc.PutSkill(t.Context(), restricted, "alpha", "s", "d", "b 2", 0)
+	require.NoError(t, err)
+	assert.False(t, created)
+	assert.Equal(t, 2, v.Version)
+	// A restricted token never creates a bundle.
+	_, _, err = svc.PutSkill(t.Context(), restricted, "gamma", "s", "d", "b", 0)
+	assert.ErrorIs(t, err, ErrForbidden)
+	bundles, err := svc.ListBundles(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, bundles, 2)
+}
+
+// Nothing of a skill's text is readable in the database: the description
+// and the body are concept content, sealed like any other.
+func TestSkillContentSealed(t *testing.T) {
+	key := sha256.Sum256([]byte("service skill key"))
+	box, err := store.NewBox(key[:])
+	require.NoError(t, err)
+	pool := testdb.New(t)
+	repo := store.New(pool)
+	repo.SetBox(box)
+	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	const marker = "CANARY-9c52af1b-skill-content"
+	sk := token(t, svc, store.ScopeSkills)
+	v, _, err := svc.PutSkill(t.Context(), sk, "sealed", "deploy", "When to use "+marker, marker+" body", 0)
+	require.NoError(t, err)
+	_, _, err = svc.PutSkill(t.Context(), sk, "sealed", "deploy", "When to use "+marker, marker+" body", v.Version)
+	require.NoError(t, err)
+	assertNoPlaintext(t, pool, marker)
+	got, err := svc.GetSkill(t.Context(), sk, "sealed", "deploy")
+	require.NoError(t, err)
+	parsed, err := okf.ParseConcept(got.Path, "skills", []byte(got.Content))
+	require.NoError(t, err)
+	assert.Equal(t, marker+" body", strings.TrimSpace(parsed.Body), "sealed in the database, plaintext through the read path")
+	assert.Equal(t, "When to use "+marker, got.Description)
+}
