@@ -101,6 +101,9 @@ type Config struct {
 	// (CAPSA_MCP_MAX_RESULT_BYTES; 0: mcp.DefaultMaxResultBytes). A longer
 	// answer is cut and says so, with the way to fetch the rest.
 	MaxResultBytes int
+	// Tools is the MCP tool groups the server exposes (CAPSA_TOOLS): a
+	// subset of mcp.AllGroups. Empty: all of them. memory is always on.
+	Tools []string
 }
 
 // Limits of the MCP settings. Instructions go into every client's context,
@@ -149,6 +152,9 @@ func LoadConfig(envFile string) (Config, error) {
 	}
 	if cfg.MaxResultBytes, err = intEnv("CAPSA_MCP_MAX_RESULT_BYTES", mcp.DefaultMaxResultBytes); err != nil {
 		return cfg, err
+	}
+	if cfg.Tools, err = mcp.ParseGroups(os.Getenv("CAPSA_TOOLS")); err != nil {
+		return cfg, fmt.Errorf("CAPSA_TOOLS: %w", err)
 	}
 	if cfg.EmbeddingsDim, err = intEnv("CAPSA_EMBEDDINGS_DIM", defaultEmbeddingsDim); err != nil {
 		return cfg, err
@@ -231,6 +237,10 @@ func (c *Config) Validate() error {
 	}
 	if _, err := c.InstructionsText(); err != nil {
 		return err
+	}
+	// A Config built by hand names groups too; nothing means all of them.
+	if _, err := mcp.ParseGroups(strings.Join(c.Tools, ",")); err != nil {
+		return fmt.Errorf("CAPSA_TOOLS: %w", err)
 	}
 	_, err := c.NewReranker()
 	return err
