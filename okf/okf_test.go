@@ -301,6 +301,45 @@ func TestScanBundleReadsACRLFIndex(t *testing.T) {
 	assert.Equal(t, "Ops", b.Title)
 }
 
+// The heading rule is CommonMark's: a closing sequence of hashes counts as
+// one only when a space or a tab precedes it. `## C#` used to lose its last
+// hash, and `### ##` is an empty heading, not "##".
+func TestHeadingClosingSequence(t *testing.T) {
+	for _, tc := range []struct {
+		line  string
+		level int
+		title string
+	}{
+		{"## C#", 2, "C#"}, {"## Title ##", 2, "Title"}, {"## Title#", 2, "Title#"}, {"## Title ###  ", 2, "Title"},
+		{"### ##", 3, ""}, {"# #", 1, ""}, {"##  Title", 2, "Title"}, {"##\ta tab", 2, "a tab"}, {"## ", 2, ""},
+	} {
+		level, title, ok := ATXHeading(tc.line)
+		require.True(t, ok, tc.line)
+		assert.Equal(t, tc.level, level, tc.line)
+		assert.Equal(t, tc.title, title, tc.line)
+	}
+	for _, line := range []string{"####### seven hashes", "#no space", "##", "#"} {
+		_, _, ok := ATXHeading(line)
+		assert.False(t, ok, line)
+	}
+	c, err := ParseConcept("a", "", []byte("---\ntype: Note\n---\n## C#\n\nThe language.\n"))
+	require.NoError(t, err)
+	chunks := ChunkBody(c.Body, DefaultChunkOptions())
+	require.Len(t, chunks, 1)
+	assert.Equal(t, "C#", chunks[0].Heading, "the chunk is headed with the whole heading")
+}
+
+// An image is not a link: `![alt](x)` embeds an asset and Edges makes no
+// edge to it, whatever its target is named.
+func TestImagesAreNotLinks(t *testing.T) {
+	c, err := ParseConcept("a", "", []byte("---\ntype: Note\n---\n![diagram](diagram.md)\nSee [b](b.md) and ![x](b.md).\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"b.md"}, c.Links)
+	b := &Bundle{Concepts: []*Concept{c, {ID: "b", Dir: ""}, {ID: "diagram", Dir: ""}}}
+	edges := b.Edges()
+	assert.Equal(t, []Edge{{From: "a", To: "b", Kind: EdgeLink}}, edges)
+}
+
 // A closing delimiter as the last line, without a newline after it, closes
 // the frontmatter; a file without one is not a concept.
 func TestClosingDelimiterAtTheEnd(t *testing.T) {
@@ -344,5 +383,5 @@ func TestFrontmatterValues(t *testing.T) {
 func TestLinksOf(t *testing.T) {
 	c, err := ParseConcept("a", "", []byte("---\ntype: x\n---\n[a](/a.md) [b](/b.md \"title\") [c](/c.md 'q')\n\n[ref]: /d.md\n[^fn]: footnote text\n![img](/i.png)\n"))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"/a.md", "/b.md", "/c.md", "/i.png", "/d.md"}, c.Links)
+	assert.Equal(t, []string{"/a.md", "/b.md", "/c.md", "/d.md"}, c.Links, "the image is not a link: an embedded asset is no edge to a concept")
 }
