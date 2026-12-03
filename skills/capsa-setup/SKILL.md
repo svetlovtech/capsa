@@ -363,10 +363,11 @@ curl -s http://127.0.0.1:8116/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-`tools/list` answers with the tools the token's scopes allow — seven on 0.1.0
-(`memory_search`, `memory_get`, `memory_list`, `memory_remember`,
-`memory_put`, `memory_deprecate`, `memory_whoami`), seventeen from the next
-release on. The tools the user will see:
+`tools/list` answers with the tools the configuration enables and the
+token's scopes allow — seven on 0.1.0 (`memory_search`, `memory_get`,
+`memory_list`, `memory_remember`, `memory_put`, `memory_deprecate`,
+`memory_whoami`), eighteen from the next release on. The tools the user
+will see:
 
 | tool | does | scope |
 |---|---|---|
@@ -378,6 +379,7 @@ release on. The tools the user will see:
 | `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; not searched | write |
 | `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path | write |
 | `memory_whoami` | this token: name, scopes, bundles | any valid token |
+| `memory_changes` | the change feed since a cursor: what changed, where, and the version after it — never content | read |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
 | `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?` | write |
 | `task_list` | the tasks of a bundle: status, dependencies, `ready`, the live lease | read |
@@ -387,6 +389,14 @@ release on. The tools the user will see:
 | `skill_get` | one skill by `name` — `content` is its `SKILL.md` — or one of its files with `file` | read |
 | `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `files?` (UTF-8 text, 64 KiB a file, 64 files a skill), `expected_version?` | skills |
 | `skill_deprecate` | retire a skill, optionally `superseded_by` | skills |
+
+When several agents write to the same memory, tell the client's agent three
+things: `memory_changes` since its last cursor says what changed (then
+`memory_get` those paths and compare versions); every write takes
+`expected_version`, so a stale write is refused instead of overwriting
+somebody else's; and tool lists and results are cached for minutes, so a
+change to `CAPSA_TOOLS` or to the token's scopes is seen within minutes.
+`docs/mcp.md` has the reference.
 
 ## 7. Bring the knowledge in
 

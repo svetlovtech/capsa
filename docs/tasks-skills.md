@@ -202,7 +202,7 @@ reason or a body.
 
 ## 4. The MCP tools
 
-The contract of 2026-12-03 — seventeen tools over Streamable HTTP at `/mcp`
+The contract of 2026-12-03 — eighteen tools over Streamable HTTP at `/mcp`
 and over stdio, revision 2026-07-28. Eight of them are the task and skill
 tools below; every answer is one JSON object; the scope is what the token
 carries, intersected with the groups `CAPSA_TOOLS` enables. In flight with
