@@ -522,6 +522,8 @@ func TestConsolidate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, page.Episodes, "the queue is empty")
 	assert.Zero(t, page.Remaining)
+	assert.Equal(t, "vector", page.Mode, "an empty page is not a fallback: the provider is up, nothing waits")
+	assert.Empty(t, page.FallbackReason)
 
 	// A foreign id refuses the call and nothing is marked.
 	four := remember(t, svc, writer, "kb", harborNote)

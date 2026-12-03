@@ -1548,9 +1548,11 @@
     });
     sync();
     update();
+    outcome.setAttribute('aria-describedby', 'episodes-outcome-help');
     return el('div', { class: 'episodes-tools', role: 'group', 'aria-label': 'Mark waiting episodes' },
-      field('episodes-outcome', 'Outcome', outcome, help), namesField,
-      el('div', { class: 'field' }, count, el('div', { class: 'head-actions' }, all, mark)));
+      field('episodes-outcome', 'Outcome', outcome), namesField,
+      el('div', { class: 'field' }, count, el('div', { class: 'head-actions' }, all, mark)),
+      help);
   }
 
   // loadEpisodes is the bundle's episode log: the newest notes, each with

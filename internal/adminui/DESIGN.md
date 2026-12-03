@@ -211,6 +211,22 @@ system Chrome, no browser download), twice:
    notice at the foot of an empty page, and a switch labelled "Include
    deprecated" that was the only way to see a task in progress.
 
+4. **The consolidation pass of 2026-12-03** (the queue in the console:
+   the ninth figure, a note's state and cited by, the mark bar, the reader's
+   derived-from fact). Headless Chrome against a live instance with a content
+   key and a local `bge-m3`: twenty episodes remembered over MCP, the strip
+   reading "Episodes waiting 20", twenty rows `waiting`, the bar quiet until
+   a note was ticked, its outcome naming what it needs, and episode 17
+   marked `noop` through the dialog ("Marked 1 episodes as noop.", the zone
+   then counting 19). After an agent's pass over the queue (five drafts,
+   three edits, a task; thirteen `applied`, five `noop`, two `review`), the
+   same drive read the strip at 0, the zone's outcomes with fifteen rows of
+   cited-by links, no bar, and the draft's reader fact "Derived from
+   episodes 1, 2, 3". Screenshots at 1440, zero console errors. The drive
+   found the bar's actions sitting lower than its other two controls (only
+   the outcome had a line of help under it): the help moved to a row of its
+   own, and the three controls share a top edge (68, 68, 68).
+
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
 empty state ran together without a space; the concept zone widened a 390px
