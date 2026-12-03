@@ -22,6 +22,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // Two distinct 32-byte keys for the sealing tests (a repeated byte would be
@@ -36,7 +37,7 @@ var settings = []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVE
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
 	"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
-	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
+	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_FTS_CONFIG", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
 
@@ -520,7 +521,7 @@ func TestConstructors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, box, "no key: no box")
 
-	repo, err := cfg.NewRepo(nil)
+	repo, err := cfg.NewRepo(t.Context(), nil)
 	require.NoError(t, err)
 	assert.False(t, repo.Enabled())
 	assert.Empty(t, repo.KeyID())
@@ -531,7 +532,7 @@ func TestConstructors(t *testing.T) {
 	require.NotNil(t, box)
 	assert.Len(t, box.KeyID(), 8, "the fingerprint is 8 hex characters")
 
-	repo, err = cfg.NewRepo(nil)
+	repo, err = cfg.NewRepo(t.Context(), nil)
 	require.NoError(t, err)
 	assert.True(t, repo.Enabled(), "the repository seals with the key")
 	assert.Equal(t, box.KeyID(), repo.KeyID())
@@ -540,7 +541,7 @@ func TestConstructors(t *testing.T) {
 	_, err = cfg.NewContentBox()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CAPSA_CONTENT_KEY:")
-	_, err = cfg.NewRepo(nil)
+	_, err = cfg.NewRepo(t.Context(), nil)
 	require.Error(t, err)
 }
 
@@ -673,4 +674,46 @@ func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
 	cfg, err := LoadConfig(env)
 	require.NoError(t, err)
 	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction, "with the default model, the instruction the template spells")
+}
+
+// CAPSA_FTS_CONFIG: the default; a name that is not a name, refused at load;
+// a name the database has not, refused at the first connection; one it has,
+// taken. The default is not asked for: every database has it.
+func TestFTSConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "simple", cfg.FTSConfig, "the default")
+	t.Setenv("CAPSA_FTS_CONFIG", "another_configuration")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err, "a name is the database's to judge, not the load's")
+	assert.Equal(t, "another_configuration", cfg.FTSConfig)
+	t.Setenv("CAPSA_FTS_CONFIG", "Not A Name")
+	_, err = LoadConfig("")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CAPSA_FTS_CONFIG")
+
+	handBuilt := &Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}
+	require.NoError(t, handBuilt.Validate())
+	assert.Equal(t, "simple", handBuilt.FTSConfig, "empty in a Config built by hand is the default")
+	handBuilt.FTSConfig = "pg_catalog.simple"
+	assert.ErrorContains(t, handBuilt.Validate(), "CAPSA_FTS_CONFIG", "a schema-qualified name is not a name")
+
+	pool := testdb.New(t)
+	unknown := &Config{FTSConfig: "no_such_configuration"}
+	_, err = unknown.NewRepo(t.Context(), pool)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CAPSA_FTS_CONFIG")
+	assert.Contains(t, err.Error(), "no_such_configuration")
+
+	known := &Config{FTSConfig: "another_configuration"}
+	var name string
+	require.NoError(t, pool.QueryRow(t.Context(), `SELECT cfgname FROM pg_ts_config WHERE cfgname <> 'simple' ORDER BY 1 LIMIT 1`).Scan(&name))
+	known.FTSConfig = name
+	repo, err := known.NewRepo(t.Context(), pool)
+	require.NoError(t, err)
+	assert.NotNil(t, repo)
+
+	_, err = (&Config{}).NewRepo(t.Context(), pool)
+	require.NoError(t, err, "the default is not asked for")
 }

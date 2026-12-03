@@ -71,7 +71,7 @@ func (s *Server) Start(ctx context.Context, pool *pgxpool.Pool, logger *slog.Log
 	}
 	s.embed = provider
 
-	repo, err := s.cfg.NewRepo(pool)
+	repo, err := s.cfg.NewRepo(ctx, pool)
 	if err != nil {
 		return err
 	}
@@ -142,8 +142,10 @@ func (s *Server) Service() *service.Service { return s.svc }
 // is done: the task leases that ran out are released, always, and the chunks
 // a write or an import left pending are embedded when there is a provider.
 // The first pass runs at start, so a restart releases what ran out while the
-// server was down without waiting an interval.
+// server was down without waiting an interval. The stored full-text vectors
+// are brought to the store's shape at start too, once (backfillFTS).
 func (s *Server) RunWorker(ctx context.Context) error {
+	s.backfillFTS(ctx)
 	// A hand-built Config may leave the interval at zero: then the start pass
 	// is the only one, and the worker still ends with ctx.
 	var ticks <-chan time.Time
@@ -196,5 +198,32 @@ func (s *Server) indexOnce(ctx context.Context) {
 			return
 		}
 		s.logger.Info("capsa: embedded pending chunks", "count", n)
+	}
+}
+
+// backfillFTS brings the stored full-text vectors to the shape the store
+// writes now — after an upgrade, or after CAPSA_FTS_CONFIG changed — in
+// passes until none is due or a batch fails; a failure is logged and left to
+// the next start or to `capsa index`. It runs once, at the server's start,
+// and needs no embeddings provider: a vector becomes due only by an upgrade
+// or by a restart under another configuration, never by a write. A pass on
+// a large table is a scan a tick would not want.
+func (s *Server) backfillFTS(ctx context.Context) {
+	total := 0
+	for {
+		n, err := s.svc.BackfillFTS(ctx, 256)
+		if err != nil {
+			if !errors.Is(err, context.Canceled) {
+				s.logger.Warn("capsa: backfilling full-text vectors", "error", err)
+			}
+			return
+		}
+		total += n
+		if n == 0 {
+			if total > 0 {
+				s.logger.Info("capsa: full-text vectors brought to the current shape", "count", total)
+			}
+			return
+		}
 	}
 }
