@@ -491,11 +491,12 @@ a:hover {
   color: var(--color-accent-fg);
 }
 
-/* ---------- the hero: the headline, then the world split by the seam ---------- */
+/* ---------- the hero: the product, and one pass of it running ---------- */
 
 .hero {
   display: grid;
-  grid-template-columns: minmax(0, 7fr) 1px minmax(0, 5fr);
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  column-gap: var(--s-6);
   padding: var(--s-5) 0 var(--s-7);
 }
 
@@ -503,11 +504,11 @@ a:hover {
   grid-row: 1;
   grid-column: 1 / -1;
   font-family: var(--font-display);
-  font-size: clamp(2.125rem, 1.4rem + 3vw, 3.5rem);
+  font-size: clamp(2rem, 1.3rem + 2.6vw, 3rem);
   font-weight: 600;
-  line-height: 1.08;
+  line-height: 1.1;
   letter-spacing: -0.015em;
-  max-width: 32ch;
+  max-width: 40ch;
   margin-bottom: var(--s-5);
 }
 
@@ -597,34 +598,10 @@ a:hover {
   color: var(--color-fg);
 }
 
-/* The seam: one wax rule between the two worlds. */
-.seam {
-  grid-row: 2;
-  grid-column: 2;
-  position: relative;
-  background: var(--color-wax);
-  transform-origin: top;
-}
-
-.seam-label {
-  position: absolute;
-  top: var(--s-3);
-  left: 50%;
-  writing-mode: vertical-rl;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: 0.06em;
-  white-space: nowrap;
-  color: var(--color-wax);
-  background: var(--color-bg);
-  padding: var(--s-2) 0;
-  transform: translateX(-50%);
-}
-
 .hero-db {
   grid-row: 2;
-  grid-column: 3;
-  padding-left: var(--s-6);
+  grid-column: 2;
+  padding-left: 0;
 }
 
 /* The register: a row of memory_concepts as the database holds it. */
@@ -806,36 +783,162 @@ a:hover {
 }
 
 /* Step rules of the hero seal: the final state is the markup; a step puts
-   the cover back on the fields not yet sealed, and the seam is still being drawn. */
-html.motion .hero .seam {
-  transition: transform 600ms var(--ease-out);
+   the cover back on the fields not yet sealed. */
+/* The register inside the encryption plate: no radius of its own. */
+.register-inset {
+  border-radius: 0;
 }
 
-html.motion .hero[data-step="0"] .seam {
-  transform: scaleY(0);
-}
-
-html.motion .hero .sealable .plain {
+html.motion #seal .sealable .plain {
   transition: transform 700ms var(--ease-in-out);
 }
 
-html.motion .hero .sealable .seal {
+html.motion #seal .sealable .seal {
   transition: opacity var(--duration-slow) var(--ease-out), transform var(--duration-slow) var(--ease-out);
 }
 
-html.motion .hero[data-step="0"] .sealable .plain,
-html.motion .hero[data-step="1"] .sealable[data-seal="2"] .plain,
-html.motion .hero[data-step="1"] .sealable[data-seal="3"] .plain,
-html.motion .hero[data-step="2"] .sealable[data-seal="3"] .plain {
+html.motion #seal[data-step="0"] .sealable .plain,
+html.motion #seal[data-step="1"] .sealable[data-seal="2"] .plain,
+html.motion #seal[data-step="1"] .sealable[data-seal="3"] .plain,
+html.motion #seal[data-step="2"] .sealable[data-seal="3"] .plain {
   transform: none;
 }
 
-html.motion .hero[data-step="0"] .sealable .seal,
-html.motion .hero[data-step="1"] .sealable[data-seal="2"] .seal,
-html.motion .hero[data-step="1"] .sealable[data-seal="3"] .seal,
-html.motion .hero[data-step="2"] .sealable[data-seal="3"] .seal {
+html.motion #seal[data-step="0"] .sealable .seal,
+html.motion #seal[data-step="1"] .sealable[data-seal="2"] .seal,
+html.motion #seal[data-step="1"] .sealable[data-seal="3"] .seal,
+html.motion #seal[data-step="2"] .sealable[data-seal="3"] .seal {
   opacity: 0;
   transform: translateY(4px);
+}
+
+/* ---------- the hero's loop: one consolidation pass ---------- */
+
+.loop {
+  background: var(--color-term);
+  color: var(--color-term-fg);
+  border-radius: var(--radius);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+
+.loop-steps {
+  position: relative;
+  display: grid;
+  padding: var(--s-1) var(--s-3);
+}
+
+/* One line joins the stations; the dots sit on it. */
+.loop-steps::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--s-3) + 0.375rem);
+  top: var(--s-4);
+  bottom: var(--s-4);
+  width: 2px;
+  background: var(--color-term-rule-strong);
+}
+
+.loop-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  column-gap: var(--s-2);
+  row-gap: 2px;
+  padding: var(--s-2) 0;
+  transition: opacity var(--duration-slow) var(--ease-out);
+}
+
+.loop-dot {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-top: 0.35em;
+  border: 2px solid var(--color-accent);
+  border-radius: 50%;
+  background: var(--color-accent);
+  transition: background-color var(--duration) linear;
+}
+
+.loop-step code {
+  grid-column: 2;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--color-term-fg);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.loop-step p {
+  grid-column: 2;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--color-term-muted);
+}
+
+.loop-step p code {
+  font-size: 0.9em;
+  font-weight: 400;
+  color: var(--color-term-fg);
+}
+
+.loop-num {
+  grid-column: 3;
+  grid-row: 1 / 3;
+  align-self: center;
+  color: var(--color-term-accent);
+  white-space: nowrap;
+}
+
+.loop-foot {
+  padding: var(--s-2) var(--s-3) var(--s-3);
+  color: var(--color-term-muted);
+}
+
+.loop-foot strong {
+  color: var(--color-term-fg);
+}
+
+.loop .replay {
+  margin: 0 var(--s-3) var(--s-3);
+  background: transparent;
+  border-color: var(--color-term-rule-strong);
+  color: var(--color-term-fg);
+}
+
+.loop .replay:hover {
+  background: var(--color-term-rule);
+}
+
+html.motion #loop .loop-step,
+html.motion #loop .loop-foot {
+  transition: opacity var(--duration-slow) var(--ease-out);
+}
+
+html.motion #loop[data-step="0"] .loop-step,
+html.motion #loop[data-step="1"] .loop-step:nth-child(n + 2),
+html.motion #loop[data-step="2"] .loop-step:nth-child(n + 3),
+html.motion #loop[data-step="3"] .loop-step:nth-child(n + 4),
+html.motion #loop[data-step="4"] .loop-step:nth-child(n + 5),
+html.motion #loop[data-step="0"] .loop-foot,
+html.motion #loop[data-step="1"] .loop-foot,
+html.motion #loop[data-step="2"] .loop-foot,
+html.motion #loop[data-step="3"] .loop-foot,
+html.motion #loop[data-step="4"] .loop-foot {
+  opacity: 0.35;
+}
+
+html.motion #loop[data-step="0"] .loop-dot,
+html.motion #loop[data-step="1"] .loop-step:nth-child(n + 2) .loop-dot,
+html.motion #loop[data-step="2"] .loop-step:nth-child(n + 3) .loop-dot,
+html.motion #loop[data-step="3"] .loop-step:nth-child(n + 4) .loop-dot,
+html.motion #loop[data-step="4"] .loop-step:nth-child(n + 5) .loop-dot {
+  background: var(--color-term);
 }
 
 /* ---------- the ledger: heading left, content right ---------- */
@@ -1379,6 +1482,19 @@ html.motion #bound[data-step="3"] .bound-row[data-row="deploys"] .row-plain {
   align-items: start;
 }
 
+.branch-three {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.branch-box.fts {
+  border-color: var(--color-accent);
+}
+
+.branch-box.fts .st-name {
+  color: var(--color-accent);
+}
+
 .branch-box {
   padding: var(--s-2) var(--s-3);
   border: 1px dashed var(--color-border-strong);
@@ -1482,7 +1598,186 @@ html.motion #path[data-step="5"] .figure-foot.answer {
   transform: translateY(4px);
 }
 
-/* ---------- plate 3: markdown in and out ---------- */
+/* ---------- the queue: capsa proposes, the agent decides ---------- */
+
+.cluster-example {
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.cluster-example code {
+  font-size: 0.9em;
+}
+
+.queue {
+  display: grid;
+}
+
+.q-row {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr) auto;
+  column-gap: var(--s-3);
+  row-gap: 3px;
+  padding: var(--s-2) var(--s-3);
+  border-top: 1px solid var(--color-border);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+
+.q-row:first-child {
+  border-top: 0;
+}
+
+.q-ids {
+  grid-row: 1 / 4;
+  padding-top: 0.15em;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.q-eps {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--color-fg);
+}
+
+.q-call {
+  grid-column: 2;
+  grid-row: 2;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-accent);
+}
+
+.q-call code {
+  font-size: 1em;
+}
+
+.q-call b {
+  color: var(--color-wax);
+  font-weight: 600;
+}
+
+.q-write {
+  grid-column: 2;
+  grid-row: 3;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-fg);
+}
+
+.q-write b {
+  font-weight: 600;
+}
+
+.q-write .chip {
+  margin-left: 0.4em;
+}
+
+.q-out {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+  align-self: start;
+  padding: 0 0.6em;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.7;
+  white-space: nowrap;
+}
+
+.o-applied {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.o-review {
+  border-color: var(--color-warn);
+  background: var(--color-warn-soft);
+  color: var(--color-warn);
+}
+
+.o-noop {
+  color: var(--color-muted);
+}
+
+.q-mark {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-3);
+  border-top: 2px solid var(--color-border-strong);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+.q-mark b {
+  color: var(--color-accent);
+  margin-left: 0.6em;
+}
+
+.q-mark span {
+  color: var(--color-muted);
+}
+
+.q-mark code {
+  font-size: 1em;
+}
+
+.q-mark .q-feed code {
+  color: var(--color-fg);
+}
+
+html.motion #inbox .q-call,
+html.motion #inbox .q-write,
+html.motion #inbox .q-out,
+html.motion #inbox .q-mark > div,
+html.motion #inbox .cluster-example {
+  transition: opacity var(--duration-slow) var(--ease-out), transform var(--duration-slow) var(--ease-out);
+}
+
+html.motion #inbox[data-step="0"] .cluster-example,
+html.motion #inbox[data-step="0"] .q-call,
+html.motion #inbox[data-step="0"] .q-write,
+html.motion #inbox[data-step="0"] .q-mark > div,
+html.motion #inbox[data-step="1"] .q-call,
+html.motion #inbox[data-step="1"] .q-write,
+html.motion #inbox[data-step="1"] .q-mark > div,
+html.motion #inbox[data-step="2"] .q-edit .q-call,
+html.motion #inbox[data-step="2"] .q-edit .q-write,
+html.motion #inbox[data-step="2"] .q-review .q-call,
+html.motion #inbox[data-step="2"] .q-review .q-write,
+html.motion #inbox[data-step="2"] .q-noop .q-call,
+html.motion #inbox[data-step="2"] .q-noop .q-write,
+html.motion #inbox[data-step="2"] .q-mark > div,
+html.motion #inbox[data-step="3"] .q-review .q-call,
+html.motion #inbox[data-step="3"] .q-review .q-write,
+html.motion #inbox[data-step="3"] .q-noop .q-call,
+html.motion #inbox[data-step="3"] .q-noop .q-write,
+html.motion #inbox[data-step="3"] .q-mark > div,
+html.motion #inbox[data-step="4"] .q-noop .q-call,
+html.motion #inbox[data-step="4"] .q-noop .q-write,
+html.motion #inbox[data-step="4"] .q-mark > div,
+html.motion #inbox[data-step="5"] .q-mark > div,
+html.motion #inbox[data-step="6"] .q-feed,
+html.motion #inbox[data-step="0"] .q-out,
+html.motion #inbox[data-step="1"] .q-out,
+html.motion #inbox[data-step="2"] .q-out,
+html.motion #inbox[data-step="3"] .q-out,
+html.motion #inbox[data-step="4"] .q-out,
+html.motion #inbox[data-step="5"] .q-out {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+/* ---------- plate: markdown in and out ---------- */
 
 .roundtrip {
   display: grid;
@@ -2536,7 +2831,8 @@ td.mono {
 
 .tools th:nth-child(2),
 .tools td:nth-child(2) {
-  width: 6rem;
+  width: 9rem;
+  white-space: nowrap;
 }
 
 .tools th:nth-child(3),
@@ -2593,9 +2889,9 @@ td.mono {
   overflow: hidden;
 }
 
-/* Each bar's length is its recall at 5 (docs/eval/models_strict.md). */
-.bars li:nth-child(1) .bar i { --v: 0.37; }
-.bars li:nth-child(2) .bar i { --v: 0.69; }
+/* Each bar's length is its recall at 5: the fallback from docs/eval/fts_neutral.md, the others from docs/eval/models_strict.md (both 2026-12-03). */
+.bars li:nth-child(1) .bar i { --v: 0.24; }
+.bars li:nth-child(2) .bar i { --v: 0.37; }
 .bars li:nth-child(3) .bar i { --v: 0.91; }
 .bars li:nth-child(4) .bar i { --v: 0.93; }
 
@@ -2998,10 +3294,6 @@ footer a:hover {
     padding: 0;
   }
 
-  .seam {
-    display: none;
-  }
-
   .section,
   .closing {
     gap: var(--s-3);
@@ -3098,6 +3390,39 @@ footer a:hover {
   .tools td,
   .tools th {
     padding-right: var(--s-2);
+  }
+
+  .q-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .q-ids {
+    grid-row: 1;
+    grid-column: 1;
+    padding: 0;
+  }
+
+  .q-eps {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .q-out {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .q-call,
+  .q-write {
+    grid-column: 1 / -1;
+  }
+
+  .q-call {
+    grid-row: 3;
+  }
+
+  .q-write {
+    grid-row: 4;
   }
 }
 

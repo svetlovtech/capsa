@@ -1,9 +1,12 @@
 /* capsa landing page: progressive enhancements, no build step. Without this
    script the page is complete: every tab panel shows, every tool row shows,
    every demonstration sits in its final state and the terminal is full.
+   Groups: the tools filter. The demonstrations: the hero's loop, the
+   retrieval path, the queue, a claim race, the feed, a file round trip,
+   the bars and the sealed row; the terminal types the five-minute path.
    1. Tabs for the ways to install, with the keyboard moving between them.
    2. Copy buttons beside the commands and client entries.
-   3. A scope filter over the tools table.
+   3. A group filter over the tools table.
    4. Demonstrations: with motion allowed, each figure replays its sequence
       once when it comes into view, and a Replay button runs it again. The
       script only moves a step attribute; CSS does the rest, with transform
@@ -105,7 +108,7 @@
     });
   }
 
-  /* ---------- the tools filter ---------- */
+  /* ---------- the tools filter, by group ---------- */
 
   const filter = document.querySelector('.filter');
   if (filter) {
@@ -115,9 +118,9 @@
     filter.addEventListener('click', (e) => {
       const button = e.target.closest('.chip-btn');
       if (!button) return;
-      const scope = button.getAttribute('data-scope');
+      const group = button.getAttribute('data-group');
       for (const other of buttons) other.setAttribute('aria-pressed', other === button ? 'true' : 'false');
-      for (const row of rows) row.hidden = scope !== 'all' && row.getAttribute('data-scope') !== scope;
+      for (const row of rows) row.hidden = group !== 'all' && row.getAttribute('data-group') !== group;
     });
   }
 
@@ -153,28 +156,6 @@
     if (!el) return;
     demos.push({ el, name, final: el.getAttribute('data-step'), schedule, measure, timers: [], observed });
   };
-
-  // The copy of the lighthouse ciphertext travels from its own row to the deploys row.
-  add(
-    'bound',
-    [
-      [400, 1],
-      [1400, 2],
-      [2400, 3],
-      [4200, 4],
-    ],
-    (el) => {
-      const rows = el.querySelector('.bound-rows');
-      const from = rel(el.querySelector('[data-row="lighthouse"] .row-cipher'), rows);
-      const to = rel(el.querySelector('[data-row="deploys"] .row-cipher'), rows);
-      const pad = parseFloat(getComputedStyle(el.querySelector('.moved')).paddingTop) || 0;
-      el.style.setProperty('--from-x', from.x + 'px');
-      el.style.setProperty('--from-y', from.y - pad + 'px');
-      el.style.setProperty('--to-x', to.x + 'px');
-      el.style.setProperty('--to-y', to.y - pad + 'px');
-    },
-    true
-  );
 
   // The centre of each named element, relative to the stage the runners cross.
   const centres = (el, stageSel, spots) => {
@@ -279,14 +260,45 @@
     null,
     true
   );
-  // The hero is in view at load: it plays at once and is never observed.
+  // The sealed row seals in its plate, when the plate comes into view.
   add(
-    'hero-seal',
+    'seal',
     [
       [500, 1],
       [1500, 2],
       [2500, 3],
       [3600, 4],
+    ],
+    null,
+    true
+  );
+
+  // The queue: the inbox, then the drafts, the edits, the review, the noop,
+  // the marks and the feed.
+  add(
+    'inbox',
+    [
+      [400, 1],
+      [1300, 2],
+      [2300, 3],
+      [3300, 4],
+      [4300, 5],
+      [5400, 6],
+      [6600, 7],
+    ],
+    null,
+    true
+  );
+
+  // The hero's loop is in view at load: it plays at once and is never observed.
+  add(
+    'loop',
+    [
+      [400, 1],
+      [1400, 2],
+      [2800, 3],
+      [4100, 4],
+      [5300, 5],
     ],
     null,
     false
@@ -537,8 +549,8 @@
 
   arm();
 
-  // The hero is the first screen: it seals once, while the reader is there.
-  const hero = demos.find((d) => d.name === 'hero-seal');
+  // The hero is the first screen: its pass plays once, while the reader is there.
+  const hero = demos.find((d) => d.name === 'loop');
   if (hero && canMove()) {
     armStep(hero);
     play(hero);
