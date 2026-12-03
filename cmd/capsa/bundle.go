@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -10,51 +11,102 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
-// newImportCmd is `capsa import`: store an OKF bundle directory as a bundle.
+// newImportCmd is `capsa import`: store an OKF bundle directory — or, with
+// --skills, a directory of Agent Skills — as a bundle.
 func newImportCmd(c *cli) *cobra.Command {
 	var dir, slug string
-	var prune, index, wrap bool
+	var prune, index, wrap, skills bool
 	cmd := &cobra.Command{
 		Use:   "import",
-		Short: "Store an OKF bundle directory in the database",
+		Short: "Store an OKF bundle directory, or a directory of skills, in the database",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
 				return usagef("import needs --dir and --slug")
 			}
+			if skills && wrap {
+				return usagef("import takes --skills or --wrap, not both: a skills directory has no plain markdown to wrap")
+			}
 			svc, err := c.service()
 			if err != nil {
 				return err
+			}
+			// One indented JSON document on stdout, whatever happened: the
+			// import's stats and its indexing step in it. Diagnostics go to
+			// stderr, so a script reads stdout as one answer.
+			if skills {
+				st, err := svc.ImportSkills(cmd.Context(), "cli", dir, slug, prune)
+				if err != nil {
+					return fmt.Errorf("import: %w", err)
+				}
+				report := skillsImportReport{SkillImportStats: *st}
+				if index {
+					if report.Embedded, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
+						return fmt.Errorf("import: %w", err)
+					}
+				}
+				printJSON(report)
+				return nil
 			}
 			st, err := svc.ImportBundle(cmd.Context(), "cli", dir, slug, prune, wrap)
 			if err != nil {
 				return fmt.Errorf("import: %w", err)
 			}
+			report := importReport{ImportStats: *st}
 			if index {
-				if err := indexAll(cmd.Context(), svc, false); err != nil {
+				if report.Embedded, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
 					return fmt.Errorf("import: %w", err)
 				}
-				// What the import reported as pending is embedded by now.
-				st.Pending = pendingOf(cmd.Context(), svc, slug)
 			}
-			printJSON(st)
+			printJSON(report)
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&dir, "dir", "d", "", "bundle directory (OKF markdown tree)")
+	cmd.Flags().StringVarP(&dir, "dir", "d", "", "bundle directory (OKF markdown tree), or a directory of skills with --skills")
 	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug")
-	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "remove concepts of the bundle that the directory no longer holds")
+	cmd.Flags().BoolVarP(&prune, "prune", "p", false, "remove concepts of the bundle that the directory no longer holds (skills only, with --skills)")
 	cmd.Flags().BoolVarP(&index, "index", "i", true, "embed the chunks left pending after the import")
 	cmd.Flags().BoolVarP(&wrap, "wrap", "w", false, "also import the plain markdown files (no OKF type) as concepts with synthesized frontmatter")
+	cmd.Flags().BoolVarP(&skills, "skills", "k", false, "the directory is one of Agent Skills: every subdirectory with a SKILL.md becomes a skill, its files sealed with it")
 	return cmd
 }
 
-// newExportCmd is `capsa export`: write a bundle back as an OKF directory.
+// importReport is what `capsa import` prints: the stats of the import and
+// its indexing step, as one document.
+type importReport struct {
+	service.ImportStats
+	Embedded int `json:"embedded"`
+}
+
+// skillsImportReport is importReport for `capsa import --skills`.
+type skillsImportReport struct {
+	service.SkillImportStats
+	Embedded int `json:"embedded"`
+}
+
+// embedAfterImport is the indexing step of `capsa import`: it embeds every
+// pending chunk, says on stderr when it could not, and returns how many it
+// embedded and how many chunks of the bundle still wait.
+func embedAfterImport(cmd *cobra.Command, svc *service.Service, slug string) (embedded, pending int, err error) {
+	step, err := embedPending(cmd.Context(), svc, false)
+	if step.Note != "" {
+		fmt.Fprintln(os.Stderr, step.Note)
+	}
+	if err != nil {
+		return step.Embedded, -1, err
+	}
+	// What the import reported as pending is embedded by now.
+	return step.Embedded, pendingOf(cmd.Context(), svc, slug), nil
+}
+
+// newExportCmd is `capsa export`: write a bundle back as an OKF directory,
+// or, with --skills, its skills as folders.
 func newExportCmd(c *cli) *cobra.Command {
 	var dir, slug string
+	var skills, yes bool
 	cmd := &cobra.Command{
 		Use:   "export",
-		Short: "Write a bundle back as an OKF directory",
+		Short: "Write a bundle back as an OKF directory, or its skills as folders",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if dir == "" || slug == "" {
@@ -64,16 +116,32 @@ func newExportCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			n, err := svc.ExportBundle(cmd.Context(), slug, dir)
+			if !skills {
+				n, err := svc.ExportBundle(cmd.Context(), slug, dir, yes)
+				if err != nil {
+					if errors.Is(err, service.ErrDirNotEmpty) {
+						return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
+					}
+					return fmt.Errorf("export: %w", err)
+				}
+				printJSON(map[string]any{"slug": slug, "concepts": n, "dir": dir})
+				return nil
+			}
+			n, files, err := svc.ExportSkills(cmd.Context(), slug, dir, yes)
 			if err != nil {
+				if errors.Is(err, service.ErrDirNotEmpty) {
+					return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
+				}
 				return fmt.Errorf("export: %w", err)
 			}
-			printJSON(map[string]any{"slug": slug, "concepts": n, "dir": dir})
+			printJSON(map[string]any{"slug": slug, "skills": n, "files": files, "dir": dir})
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug")
-	cmd.Flags().StringVarP(&dir, "dir", "d", "", "output directory")
+	cmd.Flags().StringVarP(&dir, "dir", "d", "", "output directory (empty, or not yet there, unless --yes)")
+	cmd.Flags().BoolVarP(&skills, "skills", "k", false, "write the bundle's skills back as folders: <name>/SKILL.md and its files, byte for byte")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "write into a directory that is not empty, replacing the files of the same name")
 	return cmd
 }
 
@@ -88,17 +156,34 @@ func newIndexCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return indexAll(cmd.Context(), svc, true)
+			step, err := embedPending(cmd.Context(), svc, true)
+			if err != nil {
+				if step.Embedded > 0 {
+					printJSON(map[string]any{"embedded": step.Embedded, "pending_error": err.Error()})
+				}
+				return err
+			}
+			printJSON(map[string]any{"embedded": step.Embedded})
+			return nil
 		},
 	}
 }
 
-// indexAll embeds every pending chunk, batch by batch, and prints the total.
-// Without an embeddings endpoint it reports that and leaves the chunks
-// pending for the worker: an import is not a failure because search runs
-// full-text for now. explicit is the `capsa index` command, where the
-// absence of an endpoint is the thing to report as an error.
-func indexAll(ctx context.Context, svc *service.Service, explicit bool) error {
+// indexStep is what an indexing step did.
+type indexStep struct {
+	// Embedded is how many chunks were embedded.
+	Embedded int
+	// Note says why nothing was embedded: no embeddings endpoint.
+	Note string
+}
+
+// embedPending embeds every pending chunk, batch by batch. Without an
+// embeddings endpoint it says so in the note and leaves the chunks pending
+// for the worker: an import is not a failure because search runs full-text
+// for now. explicit is the `capsa index` command, where the absence of an
+// endpoint is the thing to report as an error. It prints nothing on stdout:
+// the command that called it decides what one document answers.
+func embedPending(ctx context.Context, svc *service.Service, explicit bool) (indexStep, error) {
 	if !svc.HasEmbeddings() {
 		pending := 0
 		if bundles, err := svc.ListBundles(ctx); err == nil {
@@ -107,19 +192,15 @@ func indexAll(ctx context.Context, svc *service.Service, explicit bool) error {
 			}
 		}
 		if explicit {
-			return fmt.Errorf("no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL): %d chunks are pending", pending)
+			return indexStep{}, fmt.Errorf("no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL): %d chunks are pending", pending)
 		}
-		printJSON(map[string]any{"embedded": 0, "pending": pending, "note": "no embeddings endpoint configured; chunks stay pending until one is set (then `capsa index`)"})
-		return nil
+		return indexStep{Note: fmt.Sprintf("no embeddings endpoint configured; %d chunks stay pending until one is set (then `capsa index`)", pending)}, nil
 	}
 	total := 0
 	for {
 		n, err := svc.IndexPending(ctx, 128)
 		if err != nil {
-			if total > 0 {
-				printJSON(map[string]any{"embedded": total, "pending_error": err.Error()})
-			}
-			return fmt.Errorf("index pending chunks: %w", err)
+			return indexStep{Embedded: total}, fmt.Errorf("index pending chunks: %w", err)
 		}
 		total += n
 		if n == 0 {
@@ -127,8 +208,7 @@ func indexAll(ctx context.Context, svc *service.Service, explicit bool) error {
 		}
 		fmt.Fprintf(os.Stderr, "embedded %d chunks\n", total)
 	}
-	printJSON(map[string]any{"embedded": total})
-	return nil
+	return indexStep{Embedded: total}, nil
 }
 
 // pendingOf is how many chunks of the bundle still wait for an embedding:

@@ -799,14 +799,19 @@ func writeBody(b *strings.Builder, closing, body string) {
 	}
 }
 
-// outcomeHeading is the body section a failure writes, as it is appended.
-const outcomeHeading = "## Outcome"
+// outcomeHeading is the body section a failure writes: its name as an
+// editor addresses it, and with its hashes as it is appended.
+const (
+	outcomeName    = "Outcome"
+	outcomeHeading = "## " + outcomeName
+)
 
 // setOutcome returns the content with text under the `## Outcome` section of
 // its body: the section is replaced when the body has one — with everything
 // under it — else it is appended at the end. Sections are what the chunker
 // says they are (okf.SplitSections), so a heading inside a fenced block is
-// text, and the file keeps its own line endings.
+// text, and the file keeps its own line endings. A body with two Outcome
+// headings is refused: writing the reason under the first would be a guess.
 func setOutcome(content, text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -819,9 +824,14 @@ func setOutcome(content, text string) (string, error) {
 	o := okf.SplitSections(body)
 	nl := bodyLineBreak(body)
 	text = sectionText(text, nl)
-	if i, found := o.Find("Outcome"); found {
-		return front.String() + spliceSection(body, o, i, o.SubtreeEnd(i), text, nl), nil
+	matches := o.FindAll(outcomeName)
+	switch len(matches) {
+	case 1:
+		return front.String() + spliceSection(body, o, matches[0], o.SubtreeEnd(matches[0]), text, nl), nil
+	case 0:
+		out, err := appendSection(body, o, outcomeHeading, text, nl)
+		return front.String() + out, err
+	default:
+		return "", fmt.Errorf("%w: the body has %d sections named Outcome", ErrInvalidTask, len(matches))
 	}
-	out, err := appendSection(body, o, outcomeHeading, text, nl)
-	return front.String() + out, err
 }

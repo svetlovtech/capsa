@@ -31,7 +31,7 @@ var (
 // settings are every variable LoadConfig reads.
 var settings = []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
-	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE",
+	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
 	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
@@ -97,6 +97,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "query: ")
 	t.Setenv("CAPSA_EMBEDDINGS_DOC_PREFIX", "passage: ")
 	t.Setenv("CAPSA_EMBEDDINGS_INPUT_TYPE", "false")
+	t.Setenv("CAPSA_EMBEDDINGS_DATA_COLLECTION", "deny")
 	t.Setenv("CAPSA_INDEX_INTERVAL_SECONDS", "30")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
@@ -109,6 +110,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "query: ")
 	assert.Equal(t, 30*time.Second, cfg.IndexInterval)
 	assert.False(t, cfg.EmbeddingsInputType)
+	assert.Equal(t, "deny", cfg.EmbeddingsDataCollection, "read as written: the provider sends it (internal/embed pins the body)")
 	p, err = cfg.NewProvider()
 	require.NoError(t, err)
 	require.NotNil(t, p)
@@ -141,6 +143,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a dimension that needs a migration", map[string]string{"CAPSA_EMBEDDINGS_DIM": "7"}, "must be 1024"},
 		{"a dimension that is not a number", map[string]string{"CAPSA_EMBEDDINGS_DIM": "x"}, "must be an integer"},
 		{"an input type that is not a boolean", map[string]string{"CAPSA_EMBEDDINGS_INPUT_TYPE": "x"}, "must be a boolean"},
+		{"a data collection that is not deny", map[string]string{"CAPSA_EMBEDDINGS_DATA_COLLECTION": "allow"}, `must be "deny" or empty`},
 		{"an interval that is not a number", map[string]string{"CAPSA_INDEX_INTERVAL_SECONDS": "x"}, "must be an integer"},
 		{"a base URL that is not http(s)", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "tei:8080"}, "http(s) URL"},
 		{"a base URL without a host", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://"}, "http(s) URL"},

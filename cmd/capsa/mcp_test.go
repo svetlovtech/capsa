@@ -65,7 +65,7 @@ func TestMCPCmdOverStdio(t *testing.T) {
 	require.NoError(t, err)
 	tools, err := cs.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 14, "a read+write token's tools")
+	require.Len(t, tools.Tools, 16, "a read+write token's tools")
 	assert.Equal(t, "memory_search", tools.Tools[0].Name)
 	res, err := cs.CallTool(t.Context(), &gomcp.CallToolParams{Name: "memory_whoami", Arguments: map[string]any{}})
 	require.NoError(t, err)
