@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/database"
+	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -574,4 +575,22 @@ func TestQueryInstructionFollowsTheModel(t *testing.T) {
 			assert.Equal(t, tc.want, cfg.EmbeddingsQueryInstruction)
 		})
 	}
+}
+
+// The provider the configuration builds caches queries: a repeated query
+// is not sent again, and the provider's name — the vectors' identity — is
+// the wrapped one's.
+func TestNewProviderCachesQueries(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa?sslmode=disable")
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "intfloat/multilingual-e5-large")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	p, err := cfg.NewProvider()
+	require.NoError(t, err)
+	cached, ok := p.(*embed.Cached)
+	require.True(t, ok, "a *embed.Cached: %T", p)
+	assert.Equal(t, "intfloat/multilingual-e5-large", cached.Name(), "the wrapped provider's model")
+	assert.Equal(t, embed.DefaultQueryCacheEntries, 4096, "4,096 vectors in fp16: 8 MB")
 }
