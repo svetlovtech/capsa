@@ -201,7 +201,7 @@ func (s *Service) PutSkill(ctx context.Context, tok *store.Token, slug, name, de
 	if err != nil {
 		return nil, false, err
 	}
-	s.auditWrite(ctx, tok.ID, tok.Name, "skill.put", b.ID, p, map[string]any{"created": created, "version": v.Version})
+	s.audit(ctx, tok.ID, tok.Name, "skill.put", b.ID, p, map[string]any{"created": created, "version": v.Version})
 	return v, created, nil
 }
 
