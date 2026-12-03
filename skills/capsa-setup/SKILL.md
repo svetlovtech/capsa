@@ -1,16 +1,19 @@
 ---
 name: capsa-setup
-description: Install and configure capsa — an encrypted memory and knowledge base for AI agents — as an MCP server for this user. Use when the user asks to set up capsa, install capsa, add persistent memory to an agent (Claude Code, Cursor, Cline, OpenCode, Claude Desktop), connect capsa MCP, import an OKF knowledge bundle into capsa, or troubleshoot a capsa server.
+description: Install and configure capsa — a memory and knowledge base for AI agents — as an MCP server for this user. Use when the user asks to set up capsa, install capsa, add persistent memory to an agent (Claude Code, Cursor, Cline, OpenCode, Claude Desktop), connect capsa MCP, import an OKF knowledge bundle or a directory of skills into capsa, use one capsa database from another machine, or troubleshoot a capsa server.
 ---
 
 # capsa setup
 
 capsa keeps an agent's memory and knowledge base — OKF markdown bundles — in
-PostgreSQL with pgvector and serves them over MCP. The content is sealed at
-rest (AES-256-GCM) and nothing is hosted but the database: one binary, or one
-`docker compose up`. When this skill ends the user has: a running server on
-loopback, a token in their MCP client, and (optionally) their knowledge
-imported and searchable.
+PostgreSQL with pgvector and serves them over MCP: search by meaning and by
+words, whole-file reads, writes under a version check, a queue of remembered
+notes an agent consolidates, tasks with a lease, skills with their files. The
+main path stores plaintext in the database; the text can be sealed at rest
+(AES-256-GCM, optional and off by default). Nothing is hosted but the
+database: one binary, or one `docker compose up`. When this skill ends the
+user has: a running server on loopback, a token in their MCP client, and
+(optionally) their knowledge imported and searchable.
 
 Work through the steps in order and verify each one before the next. Ask the
 user only where a step says so; everything else is deterministic.
@@ -55,8 +58,11 @@ The clone is needed: the compose file builds the image from the checkout
 `failed to read dockerfile`. It starts `pgvector/pgvector:pg16` and capsa on
 `127.0.0.1:8116`. These settings reach the container from `~/capsa/.env`:
 `CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY`,
-`CAPSA_EMBEDDINGS_MODEL`, the four `CAPSA_RERANK_*` and
-`CAPSA_CONTENT_KEY_FILE`. An Ollama on the host is reachable from the
+`CAPSA_EMBEDDINGS_MODEL`, the four `CAPSA_RERANK_*`,
+`CAPSA_TASK_LEASE_SECONDS`, `CAPSA_LOG_LEVEL` and `CAPSA_CONTENT_KEY_FILE` —
+no other does (`CAPSA_FTS_CONFIG`, `CAPSA_TOOLS` and the fallback endpoint
+included: one of those needs its own `environment:` line in the compose
+file, or the binary of Path B). An Ollama on the host is reachable from the
 container by `host.docker.internal` (on Linux too: the compose file maps
 it), so a private, local setup is two lines in that file:
 
@@ -65,10 +71,8 @@ CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
 CAPSA_EMBEDDINGS_MODEL=bge-m3
 ```
 
-(`CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` does not pass through compose; `bge-m3`
-runs there with the default instruction, which works.) Without a content key
-file the container stores plaintext — encryption is optional. The rest of
-this skill uses `capsa ...` for the CLI: with compose that is
+Without a content key file the container stores plaintext — the main path.
+The rest of this skill uses `capsa ...` for the CLI: with compose that is
 `docker compose exec capsa /capsa ...`, or install the binary alongside
 (Path B) and point it at the same database — both talk to the same Postgres,
 so the CLI and the server see the same data.
@@ -88,7 +92,7 @@ before you promise a row: the assets of the latest release at
 
 | System | Install | Available |
 | --- | --- | --- |
-| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` (downloads the latest archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`; `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`) | today |
+| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` (downloads the latest archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`; `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`) | from the release that pushes it — the script is in the tree, and its URL answered 404 on 2026-12-03 (0.1.0 was the latest release) |
 | Debian, Ubuntu | `sudo apt install ./capsa_<version>_linux_amd64.deb` from the release | from the first release with Linux packages — 0.1.0 has archives only |
 | RHEL, Fedora | `sudo dnf install ./capsa_<version>_linux_amd64.rpm` | the same |
 | Alpine | `sudo apk add --allow-untrusted ./capsa_<version>_linux_amd64.apk` | the same |
@@ -117,7 +121,8 @@ newer, then pgvector for that exact major version:
 
 Then create the database and its role. Make the role the **owner** of the
 database: on PostgreSQL 15+ only the owner may create tables in `public`, and
-capsa creates its own schema:
+capsa creates its own schema. The role owns capsa's tables and nothing else,
+and the password is stored as SCRAM:
 
 ```sql
 -- as the superuser (sudo -u postgres psql, or psql -U postgres)
@@ -130,7 +135,11 @@ CREATE EXTENSION IF NOT EXISTS vector;
 
 Without the superuser step `capsa doctor --fix` stops at the pgvector check
 and says exactly this; the rest (`GRANT`-free, since the role owns the
-database) is nothing.
+database) is nothing. Keep the database on loopback or a Unix socket
+(`listen_addresses`, `pg_hba.conf`), and `scram-sha-256` for the password:
+in the plaintext mode capsa is as safe as its PostgreSQL, and the README's
+"Encryption" section has the whole recipe, encrypted backups included —
+pgBackRest and WAL-G encrypt nothing unless their cipher setting is on.
 
 **Embeddings without Docker: Ollama as a native app** (ollama.com — macOS,
 Windows, Linux). Pull a 1024-dimension model so it matches the stored vectors:
@@ -143,9 +152,13 @@ curl -s localhost:11434/api/show -d '{"model":"bge-m3"}' | grep -o '"bert.embedd
 ```
 
 Then `CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1`,
-`CAPSA_EMBEDDINGS_MODEL=bge-m3`, no key. `bge-m3` wants no query instruction:
-set `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION=` (empty); the Qwen3 models keep the
-default instruction.
+`CAPSA_EMBEDDINGS_MODEL=bge-m3`, no key. `bge-m3` wants no query instruction
+and needs nothing set: leave `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` unset, and
+capsa gives each model what it needs (the Qwen3 models get theirs). Warn
+about speed when the machine has no GPU: a local model on a CPU can be
+slower than the 30 s an embeddings request gets (on a CPU-only Ollama here
+`bge-m3` took 4–6 s a chunk, 2026-12-03), and a large import then ends with
+`context deadline exceeded` — the troubleshooting table has the row.
 
 **Keep it running without Docker.** Offer a service unit once `capsa serve`
 works in the foreground; ask before installing one.
@@ -156,7 +169,7 @@ systemd user unit (`~/.config/systemd/user/capsa.service`, then
 
 ```ini
 [Unit]
-Description=capsa — encrypted memory and knowledge base for AI agents
+Description=capsa — memory and knowledge base for AI agents
 After=network-online.target
 
 [Service]
@@ -187,12 +200,19 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_DATABASE_URL` | yes | `postgres://user:password@host:5432/capsa?sslmode=disable` — the database capsa owns; the binary creates and migrates the schema itself |
 | `CAPSA_HTTP_ADDR` | no | `127.0.0.1:8116` (loopback). Keep it loopback unless the user runs a reverse proxy with TLS in front |
 | `CAPSA_LOG_FORMAT` | no | `text` for a terminal, `json` for a log pipeline |
-| `CAPSA_EMBEDDINGS_BASE_URL` | no | see below; empty = vector search off, full-text only — and with a content key, search off entirely |
+| `CAPSA_EMBEDDINGS_BASE_URL` | no | see below; empty = search on the words alone (the fallback) — and with a content key, search off entirely |
 | `CAPSA_EMBEDDINGS_API_KEY` | no | needed by a hosted provider, never by a local endpoint |
+| `CAPSA_EMBEDDINGS_MODEL` | no | `qwen/qwen3-embedding-8b` by default; recorded with every vector, so switching it is this changed and `capsa index` run |
+| `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` | no | unset: what the named model needs (`bge-m3` gets none, a Qwen3 embedding model gets Qwen's); an explicit value is sent as written |
+| `CAPSA_EMBEDDINGS_FALLBACK_URL`, `CAPSA_EMBEDDINGS_FALLBACK_API_KEY` | no | a second endpoint serving the same model, asked once when the first fails in a way that can change; it sees every text the first one does |
+| `CAPSA_EMBEDDINGS_DATA_COLLECTION` | no | `deny` with OpenRouter: asks its providers not to keep the text (a request, not a guarantee); leave empty for any other endpoint |
+| `CAPSA_FTS_CONFIG` | no | `simple`: the PostgreSQL text-search configuration the fallback matches words with (`\dF` in psql lists the database's); an installation in one language can name one that stems it |
+| `CAPSA_VECTOR_EF_SEARCH` | no | 100: how many candidates the vector index walks; matters from 100,000 chunks on, when the index is built |
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
+| `CAPSA_INDEX_INTERVAL_SECONDS` | no | 120 — how often the worker embeds what a write left pending and returns expired task leases |
 | `CAPSA_TASK_LEASE_SECONDS` | no | 900 — how long a claim holds a task; an agent that goes silent loses it once the lease runs out |
-| `CAPSA_TOOLS` | no | empty = all four tool groups — `memory`, `tasks`, `skills`, `lint`; `memory` is always on, an unknown name is refused at start, and a token sees the enabled groups its scopes allow. `CAPSA_TOOLS=memory` makes a memory server that is only a memory |
+| `CAPSA_TOOLS` | no | empty = all five tool groups — `memory`, `consolidate`, `tasks`, `skills`, `lint`; `memory` is always on, an unknown name is refused at start, and a token sees the enabled groups its scopes allow. `CAPSA_TOOLS=memory` makes a memory server that is only a memory |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | no | 32768 — no MCP answer is larger as JSON; a longer one is cut and says so (`truncated`, `next_offset`, `next_cursor`); at least 1024 |
 | `CAPSA_INSTRUCTIONS_FILE` | no | empty = the built-in instructions every client reads; a file must hold something (at most 16 KiB) |
 | `CAPSA_CONTENT_KEY` | no | the content key, 32 bytes in base64 — see below |
@@ -205,12 +225,12 @@ Qwen3 fit; a model with another size is refused with a clear message):**
 
 | option | `CAPSA_EMBEDDINGS_BASE_URL` | `CAPSA_EMBEDDINGS_MODEL` | key | notes |
 |---|---|---|---|---|
-| OpenRouter — one key, every model | `https://openrouter.ai/api/v1` | `qwen/qwen3-embedding-8b` (default, the benchmark winner: strict R@5 93 %) or `perplexity/pplx-embed-v2-context-0.6b` (90 %; also embeds images) | `CAPSA_EMBEDDINGS_API_KEY` | fractions of a cent per thousand queries; the provider sees the text it embeds; `CAPSA_EMBEDDINGS_INPUT_TYPE=true` (default) |
+| OpenRouter — one key, every model | `https://openrouter.ai/api/v1` | `qwen/qwen3-embedding-8b` (default, the benchmark winner: strict R@5 93 %) or `perplexity/pplx-embed-v2-context-0.6b` (90 %; also embeds images) | `CAPSA_EMBEDDINGS_API_KEY` | $0.010 per 1M tokens for the default (OpenRouter's catalogue, 2026-12-03); the provider sees the text it embeds — `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` asks it not to keep the text; `CAPSA_EMBEDDINGS_INPUT_TYPE=true` (default) |
 | OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | key | `dimensions=1024` is sent for you |
-| Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `bge-m3` (the measured local model: strict R@5 91 %) or `qwen3-embedding:0.6b` (1024 dims; not in the benchmark reports) | none | `bge-m3` takes no query instruction: `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION=` (empty) |
+| Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `bge-m3` (the measured local model: strict R@5 91 %) or `qwen3-embedding:0.6b` (1024 dims; not in the benchmark reports) | none | no query instruction to set; slow on a CPU (above) |
 | Text Embeddings Inference — private, fastest local | `http://127.0.0.1:8080/v1` | whatever TEI serves | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false` if the endpoint rejects the field |
 | vLLM — private | `http://127.0.0.1:8000/v1` | whatever vLLM serves | none | same |
-| none for now | *(empty)* | — | — | search is full-text, matching words and word prefixes in any script — and off entirely when a content key is set; stored chunks are embedded by the worker once a provider appears (`capsa index`) |
+| none for now | *(empty)* | — | — | search runs on the words alone, in any script — a fallback, not a peer: on the benchmark corpus it found 24 % R@5 where the vectors find 91–93 %, and below grep's 37 % (`docs/eval/fts_neutral.md`); off entirely when a content key is set. Stored chunks are embedded by the worker once a provider appears (`capsa index`) |
 
 Check a local model's size before committing to it: `ollama show <model> |
 grep embedding` must say 1024. After the first import with embeddings on,
@@ -240,12 +260,15 @@ relevance. When the reranker fails, search still answers in the vector order
 and the result carries `"fallback_reason": "reranker failed: ..."`. Verify: a
 search answers with `"mode": "vector+rerank"` and a `"reranker"` name.
 
-**Content key — say first that encryption is optional and off by default:**
-without a key the content is stored as plaintext, and that is a fully
-supported mode. Then the two sentences, and let the user choose: with a key,
-everything the agents write is sealed in the database and the key is the only
-way back (a lost key is a lost database; keep it in a password manager before
-anything is stored). If the user does not want encryption, leave the key out
+**Plaintext or sealed — say first that the plaintext mode is the main path**
+and a fully supported one: without a key the content is stored as plaintext,
+and capsa is then as safe as its PostgreSQL — loopback or a Unix socket,
+SCRAM, a dedicated role, an encrypted volume, and backups encrypted by the
+operator. Then the two sentences, and let the user choose: with a key,
+everything the agents write is sealed in the database — search then runs on
+vectors only, the full-text fallback is off — and the key is the only way
+back (a lost key is a lost database; keep it in a password manager before
+anything is stored). If the user does not want sealing, leave the key out
 — and if a key is already configured, turn it off in this order: with the key
 still in the environment, `capsa decrypt --yes` (every sealed row back to
 plaintext; its answer's `next` field says the rest), **then** remove
@@ -276,8 +299,11 @@ on the server, created in this database, version ≥ 0.7.0 (`halfvec`) — that
 this role may create tables, and applies the schema. `--fix` creates the
 extension when the server has it and the role may; nothing else is changed.
 Every failed check prints a `fix` with the command for the environment (Docker
-image, `apt install postgresql-16-pgvector`, Homebrew, managed clouds). When
-`"ready": true`, continue.
+image, `apt install postgresql-16-pgvector`, Homebrew, managed clouds). A row
+with `"status": "warn"` leaves `"ready": true`: read its `fix` (the
+troubleshooting table has the two). `CAPSA_FTS_CONFIG` is not checked here —
+a name the database lacks surfaces at the first connection of the next
+command. When `"ready": true`, continue.
 
 ## 4. Run the server
 
@@ -292,7 +318,8 @@ Routes: MCP at `/mcp` and over stdio (`capsa mcp`), admin API at
 `/readyz`. Everything but health and the
 console's static page needs a bearer token. The console works by task — a
 status strip (health, version, sealed or plaintext, vector search, pending
-chunks), browsing and editing concepts, a search preview, tokens, the query
+chunks, the episodes waiting), browsing and editing concepts, a search
+preview, the episode queue with its mark, tokens, the query
 log and the audit log — and takes the admin token in the browser tab; a
 bundle-restricted admin token gets Browse and Search only. The admin API
 also has the lint, task and skill routes (`docs/lint.md`,
@@ -313,10 +340,11 @@ capsa token create --name <client>-<user> --scopes read,write        # for the M
 answer's `client_config`: `--client opencode|claude-code|claude-desktop|cursor|codex`,
 over HTTP by default (`--transport http`: `--url`, or
 `http://<host>:<port>/mcp` from `CAPSA_HTTP_ADDR`) or as a process
-(`--transport stdio`: `capsa mcp`, pointed at the env file in use by absolute
-path through `ENV_FILE` — there must be one: `capsa config export --out FILE`
-first; the content key never enters a client's file). `claude-desktop` takes
-stdio only. Prefer it to the JSON blocks of step 6.
+(`--transport stdio`: `capsa mcp`, handed the configuration by reference —
+the entry carries `ENV_FILE`, the env file in use as an absolute path, and
+the token; there must be one: `capsa config export --out FILE` first, a
+usage error otherwise — so the content key never enters a client's file).
+`claude-desktop` takes stdio only. Prefer it to the JSON blocks of step 6.
 
 Optional `--bundles kb,ops` limits a token to those bundles. The slugs must
 exist already — capsa resolves them to bundle ids at creation and answers
@@ -380,9 +408,9 @@ object directly under `mcp`:
 
 A client on the same host can also run the server as a process — `capsa mcp`
 over stdio, every call made as the token in `CAPSA_TOKEN` (exit 2 without
-it, exit 1 for a token that is not active). OpenCode's local form; the token
-is in the process's environment, so give a stdio server the least token
-that suffices:
+it, exit 1 for a token that is not active) and the service's configuration
+read as every command reads it. The entry `capsa token create --client
+opencode --transport stdio` prints, with `ENV_FILE` set, is this shape:
 
 ```json
 {
@@ -391,12 +419,17 @@ that suffices:
       "capsa": {
         "type": "local",
         "command": ["/usr/local/bin/capsa", "mcp"],
-        "environment": { "CAPSA_DATABASE_URL": "postgres://…", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}" }
+        "environment": { "ENV_FILE": "/home/me/.config/capsa.env", "CAPSA_TOKEN": "<token>" }
       }
     }
   }
 }
 ```
+
+The token is in the process's environment, so give a stdio server the least
+token that suffices. Over stdio a client initializes the session before its
+first call — a `tools/list` sent first is refused as "invalid during session
+initialization"; the clients above do it in their own order.
 
 Then prove it without the client, so a later client problem is the client's:
 
@@ -409,26 +442,26 @@ curl -s http://127.0.0.1:8116/mcp \
 ```
 
 `tools/list` answers with the tools the configuration enables and the
-token's scopes allow — seven on 0.1.0, seventeen on `main` and in the next
-release: with every group on, a read token sees 8, `read,write` 14, every
-scope 16; with `CAPSA_TOOLS=memory`, 4 and 7. The catalog is printed into
-the model's context on every turn in a Code Mode client: about 20.7 KB
-with every scope, 8.7 KB for a memory-only `read,write` token (measured
-2026-12-03), which is the reason to set `CAPSA_TOOLS`. The tools the user
-will see:
+token's scopes allow: with every group on, a `read,write` token sees 18
+tools (20 for every scope, 10 for `read`); with `CAPSA_TOOLS=memory`, 9 for
+`read,write`. The catalog is printed into the model's context on every turn
+in a Code Mode client: 23 936 B for that `read,write` token with every
+group, 26 190 B with every scope, 11 001 B for a memory-only `read,write`
+token (measured 2026-12-03), which is the reason to set `CAPSA_TOOLS`. The
+tools the user will see:
 
 | tool | does | scope |
 |---|---|---|
-| `memory_search` | semantic (or full-text) search over current concepts; `bundle`, `type`, `tags`, `limit`, `include_deprecated` | read |
+| `memory_search` | find concepts by meaning — or by words, when no embeddings provider answers (`mode: fts`); `bundle`, `type`, `tags`, `limit`, `include_deprecated`, `fields` (the keys each hit carries: `path`, `score` is the search-then-get pattern) | read |
 | `memory_get` | one concept by `bundle` + `path`, with content, frontmatter and neighbours; `offset`, `limit` when the byte budget cut it | read |
-| `memory_list` | concepts of a bundle by `prefix`, pages of 100 behind a cursor | read |
-| `memory_put` | store or replace a concept from a markdown document (needs `type:` in the frontmatter); `expected_version` (0: create only) | write |
-| `memory_edit` | replace, append, delete or rename one section of a concept by its heading, with `expected_version`; the frontmatter is left as it is | write |
-| `memory_changes` | what changed since a cursor — identifiers and versions only, no content | read |
-| `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; an agent consolidates the queue | write |
+| `memory_list` | concepts of a bundle by `prefix`, pages of 100 behind a cursor; `fields` as on the search | read |
+| `memory_put` | store or replace a concept from a markdown document (needs `type:` in the frontmatter); `expected_version` (absent: no check, `0`: create only, `n`: must match); `derived_from` names the episodes it consolidates | write |
+| `memory_edit` | replace, append, delete or rename one section of a concept by its heading, with `expected_version`; the frontmatter is left as it is; a task is refused | write |
+| `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path; `expected_version` | write |
+| `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; not searched; an agent consolidates the queue | write |
 | `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; `cursor`, `limit`, or one `episode` with `offset` | read |
 | `memory_consolidate` | mark episodes consolidated — `applied` with the `paths` written, `noop`, or `review` with a `task` — so the inbox stops listing them; changes no concept | write |
-| `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path | write |
+| `memory_changes` | what changed since a cursor (the audit log's row id) — identifiers and versions only, no content; an absent `since` is a baseline at the head | read |
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
 | `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?` | write |
@@ -436,14 +469,9 @@ will see:
 | `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one with `next: true` and `prefix?` | write |
 | `task_update` | `action: complete`, `fail` or `release`, with `reason?` | write |
 | `skill_list` | the current skills of a bundle, by name | read |
-| `skill_get` | one skill by `name` — `content` is its `SKILL.md` | read |
-| `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `expected_version?` | skills |
+| `skill_get` | one skill by `name` — `content` is its `SKILL.md` and `files` its other files; with `file`, that file's text, windowed | read |
+| `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `files` (the whole set of its files — omitted leaves them, `[]` removes them), `expected_version?`; one transaction | skills |
 | `skill_deprecate` | retire a skill, optionally `superseded_by` | skills |
-
-Arriving with the next release: the consolidation queue — `memory_inbox`,
-`memory_consolidate` and `derived_from` on `memory_put` and `memory_edit`
-(`skills/capsa-consolidate/SKILL.md`) — which the table already lists so
-that one table serves both releases.
 
 When several agents write to the same memory, tell the client's agent what
 holds today — nothing is pushed, it is all pull (`docs/mcp.md` §6a):
@@ -453,9 +481,9 @@ versions only, and the agent refetches those paths and compares versions;
 `catalog_hash` changes when the server's catalog did — after an upgrade or
 an edited `CAPSA_TOOLS` — which means `tools/list` again; and for a client
 that should act on a change by itself, an OpenCode automation — a Code Mode
-script on an interval that polls and steers the session (the script is in
-`docs/mcp.md` §6a, verified end to end with `memory_list` standing in for
-the feed). Server push waits for the SDK; do not promise it.
+script on an interval that polls and steers the session (the scripts are in
+`docs/mcp.md` §6a for the feed and §6b for the inbox, both verified end to
+end on 2026-12-03). Server push waits for the SDK; do not promise it.
 
 ## 7. Bring the knowledge in
 
@@ -469,10 +497,9 @@ open, in_progress, done, failed, cancelled; dependencies in
 `x-capsa-depends-on`) and `type: Skill` (`name`, `description`; the body is
 the instruction text). A skill is a folder: `<name>/SKILL.md` and the files
 it needs travel together (UTF-8 text, at most 64 KiB a file and 64 files a
-skill) and are sealed like every content column — so
-`capsa import --dir <skills-root> --slug SLUG --skills` brings a directory
-of Agent Skills in, and `capsa export --slug SLUG --dir DIR --skills` writes
-the folders back (`docs/skills.md`). Both arrive with the next release.
+skill) — so `capsa import --dir <skills-root> --slug SLUG --skills` brings a
+directory of Agent Skills in, and `capsa export --slug SLUG --dir DIR
+--skills` writes the folders back (`docs/skills.md`).
 
 ```bash
 capsa lint --dir ~/notes/kb                       # 46 rules against OKF v0.3; an error means not conformant
@@ -487,9 +514,12 @@ run that says what it would change and exits 1 when something would (add
 never blocked by them. `capsa import` prints one JSON document: the
 statistics of the import with its indexing step inside (`embedded`: how
 many pending chunks were embedded; `pending_chunks`: how many still wait).
-Re-importing is cheap: unchanged concepts (same content hash) are skipped,
-changed ones get a new version. To get the knowledge back out: `capsa export --slug kb --dir
-/tmp/kb` — the same files, plus a regenerated `index.md`.
+A large bundle on a slow local model: `--index=false` stores it at once and
+leaves every chunk pending. Re-importing is cheap: unchanged concepts (same
+content hash) are skipped, changed ones get a new version. To get the
+knowledge back out: `capsa export --slug kb --dir /tmp/kb` — the same
+files, plus a regenerated `index.md`, into an empty directory (a non-empty
+one is refused: `--yes` writes into it).
 
 A token limited to the new bundles is minted now, not before: `capsa token
 create --name <client>-<user> --scopes read,write --bundles kb`.
@@ -513,7 +543,7 @@ things make it happen:
 - Poll the queue on a schedule: an OpenCode automation reads
   `memory_inbox` with `limit: 1` — one small read, `remaining` and
   `oldest_at`, no model call — and steers a session when episodes wait (the
-  script is in `docs/mcp.md` §6c). Without a scheduler, consolidation
+  script is in `docs/mcp.md` §6b). Without a scheduler, consolidation
   happens when the user asks for it.
 
 The token for the pass is `read,write`, never `skills`.
@@ -521,25 +551,28 @@ The token for the pass is `read,write`, never `skills`.
 ## 8. Hand over
 
 End with a short report: what was installed and where, the server address,
-**where the content key and the tokens are stored** (not their values), which
-embeddings option is active, what was imported, and the one command to check
-it is alive (`capsa ready`). Mention the two operations the user will need
-eventually: `pg_dump` for backups (the database is the whole state, the key is
-not in it) and `capsa encrypt --yes` if content was stored before the key was
-set — or, to do without encryption from then on, `capsa decrypt --yes` and
-then the key removed from the environment.
+**where the content key and the tokens are stored** (not their values — or
+that the user chose plaintext), which embeddings option is active, what was
+imported, and the one command to check it is alive (`capsa ready`). Mention
+the two operations the user will need eventually: backups — in the plaintext
+mode an unencrypted backup is the whole knowledge base in the clear, so the
+backup tool's cipher must be on (pgBackRest and WAL-G encrypt nothing by
+default); the key is never in a dump — and `capsa encrypt --yes` if content
+was stored before the key was set, or, to do without sealing from then on,
+`capsa decrypt --yes` and then the key removed from the environment.
 
 For a second machine on the same database — the user asks for one, or the
 client will run elsewhere — the configuration travels as one file:
-`capsa config export --out FILE` here (it holds the content key: mode 0600,
-never into a repository), carry the file and the binary, then there
-`ENV_FILE=FILE capsa config check` (the database reached, the key opens what
-is sealed, `key: matches`; the embedding model to compare), `ENV_FILE=FILE
-capsa serve` if that machine serves too, and `ENV_FILE=FILE capsa token
-create --client <name>` for its client — minted where the client runs, since
-a stdio entry names that machine's env file. The embedding model must be the
-same wherever anything is embedded: the database does not record which model
-made its vectors.
+`capsa config export --out FILE` here (it holds the content key and the API
+keys: mode 0600, never into a repository), carry the file and the binary,
+then there `ENV_FILE=FILE capsa config check` (the database reached, the key
+opens what is sealed, `key: matches`; a warning asks to compare the
+embeddings block — the model is recorded per chunk, so another model's
+vectors are not ranked there and `capsa index` makes them again, but the
+instruction and the prefix are not recorded), `ENV_FILE=FILE capsa serve` if
+that machine serves too, and `ENV_FILE=FILE capsa token create --client
+<name>` for its client — minted where the client runs, since a stdio entry
+names that machine's env file.
 
 ## Troubleshooting
 
@@ -552,24 +585,42 @@ made its vectors.
 | doctor: `pgvector ... not installed on this PostgreSQL server` | the server lacks the extension files | the `fix` text names the package per platform; Docker users switch to `pgvector/pgvector:pg16`; then `capsa doctor --fix` |
 | doctor: `not created in this database` | extension present, not enabled here | `capsa doctor --fix`; if it fails on privilege (pgvector is not "trusted"), once as a superuser: `CREATE EXTENSION vector;` in the capsa database |
 | doctor: `needs 0.7.0 or newer` | old pgvector | upgrade the package, then `ALTER EXTENSION vector UPDATE;` |
+| doctor: `"status": "warn"`, `embedding model`: `N chunks have no recorded embedding model; they are ranked as if made by <model>` | the vectors were made before the model was recorded per chunk (an upgrade from 0.1.x) | `capsa index` records it; if the model was changed before the upgrade, run `capsa index` first and search again after. `ready` stays true |
+| doctor: `"status": "warn"`, `search`: `sealed content is stored and no embedding provider is configured` | a content key is set and no endpoint is: sealed chunks have no full-text index, so search by meaning is off | set `CAPSA_EMBEDDINGS_BASE_URL` (and `CAPSA_EMBEDDINGS_MODEL`) and restart, then `capsa index`; or `capsa decrypt --yes` to go back to the plaintext mode. `ready` stays true |
+| a command exits 1: `CAPSA_FTS_CONFIG: "<name>" is not a text-search configuration of this database (\dF lists them)` | the name is not one of the database's text-search configurations (`capsa doctor` does not check it) | `\dF` in psql lists them; set one, or empty for the default |
 | server refuses to start: `N content values are sealed but no content key is configured` | the key was removed before the rows were decrypted | restore `CAPSA_CONTENT_KEY` / `CAPSA_CONTENT_KEY_FILE` — the same key, not a new one. Then, to stay without encryption: `capsa decrypt --yes` first, remove the key second (the other order is this row) |
 | server refuses to start: `does not open the stored content` | a different key | find the original key; without it the sealed content is unrecoverable |
 | server warns `N content values are still in plaintext` | content was stored before the key was set | by design when no key is configured; with one, `capsa encrypt` (counts), then `capsa encrypt --yes` |
-| the user wants encryption off | a key is configured | with the key still set, `capsa decrypt --yes` (its `next` field says the rest); then remove `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` and restart — new rows are sealed again while a key is configured |
-| search finds nothing after an import | no embeddings endpoint → full-text only (and nothing at all with a key set), or chunks still pending | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint and restart |
+| the user wants sealing off | a key is configured | with the key still set, `capsa decrypt --yes` (its `next` field says the rest); then remove `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` and restart — new rows are sealed again while a key is configured |
+| search finds nothing after an import | no embeddings endpoint → the words alone (and nothing at all with a key set), or chunks still pending | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint and restart |
+| search answers `"mode": "fts"` though an endpoint is configured, with a `fallback_reason` | the endpoint was down, slow, or refused the model for that call | read the reason; a local model on a CPU may be too slow for the 30 s a request gets (next row) |
+| `capsa import` exits 1 with `context deadline exceeded` — or the server logs `indexing pending chunks` with the same error every interval | a local model on a CPU is slower than the 30 s an embeddings request gets (on a CPU-only Ollama here `bge-m3` took 4–6 s a chunk, 2026-12-03); the bundle is stored, its chunks are pending | by design; give the model a GPU, use a smaller one (`qwen3-embedding:0.6b`) or a hosted endpoint, then `capsa index` — the worker retries on its own at every `CAPSA_INDEX_INTERVAL_SECONDS` |
+| `capsa index` exits 1: `no embeddings endpoint configured ... N chunks are pending` | no endpoint is set; the stored full-text vectors were rebuilt first (`rebuilt the full-text vectors of N chunks` on stderr) | by design; the chunks wait for an endpoint |
 | `address already in use` | 8116 taken | `CAPSA_HTTP_ADDR=127.0.0.1:<other port>` |
 | server log: `embedding provider failed, searching full-text` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
 | the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
 | search answers `"mode": "vector"` though a reranker is configured, with a `fallback_reason` | the reranker failed (key, model name, endpoint down) | read the reason; `curl -X POST $CAPSA_RERANK_BASE_URL/rerank ...` by hand |
 | `embeddings API returned N dimensions, want 1024` | the model's size differs | pick a 1024-dimension model, or a migration is needed before another size can be stored |
+| `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export and `--skills` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
 | `capsa lint --fix` exits 1 | a dry run found something to change; nothing was written | `capsa lint --fix --yes` to write it |
+| `capsa lint --fix --yes`, `okf_lint` with `fix: apply` or the admin lint route stop with `fix <path>: the task is held by another token: <path> is held by <holder> until …` | a task of the bundle is claimed, and over MCP and the admin API the fix writes as the calling token — a claimed task is its holder's to write | by design; the fix lands when the lease ends or is released, or run it as the holder. The CLI's `capsa lint --slug --fix --yes` runs as the process and is held by no lease |
 | `capsa lint` prints `error [OKF-E…]` | the bundle is not conformant to OKF v0.3 | read `path:line`; `capsa lint --rules` says what each rule means; `docs/lint.md` has the table |
 | `memory_put` answers `writing a Skill needs the "skills" scope` | the token has `write` but not `skills` | by design; `capsa token create ... --scopes read,write,skills` for a client that may change skills |
+| `memory_put` answers `... exists, at version N; memory_get it, then put with expected_version N — or another path` | `expected_version: 0` (create only) on a path that is taken | `memory_get` it and put with its version, or choose another path |
+| `memory_put` or `memory_edit` answers `... is at version 4, not 3` | a version conflict: the concept moved on since it was read | `memory_get` it, re-apply the change, write with the new version; nothing was changed |
+| `memory_put` answers `the task is held by another token: <path> is held by <holder> until …` | the path is a task another token has claimed: while a lease is live, no write changes the task but its holder's | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s), or claim it yourself when it is free |
+| `memory_edit` answers `... is a task: its body is written by the task tools` | a section edit on a `type: Task` | `task_update` (with a claim) or `task_create` write a task; `memory_edit` never does |
+| `memory_put` or `memory_edit` with `derived_from` answers `a human-reviewed concept is not rewritten by a write that cites episodes: <path>; write the new claim as a draft beside it ...` | the write would change a concept a person verified | write a new draft linked to it and a review task (`memory_consolidate` with `outcome: review`), as the answer says |
+| `memory_put` answers `a verified event is added or changed, and only an "admin" token writes one` | the file carries a `verified` event that is new or changed, and the token is not an admin | by design: a person's badge is an admin's to write; drop the event from the file |
 | `task_claim` answers `task is claimed by another holder` | another token holds a live lease | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s), or claim the next ready task |
 | `task_update` answers `task is not claimed by this token` | the lease ran out and the server returned the task to `open`, or another token holds it | claim it again, then update |
+| `memory_changes` answers `{"changes": [], "next_cursor": N}` on the first call | `since` was absent: a baseline at the head, nothing replayed — not an error | store `next_cursor` and ask again with `since: N`; `since: 0` for the whole history |
+| `memory_inbox` answers `"mode": "time"` with a `fallback_reason` | no embeddings provider (or it failed): episodes in time order, one cluster each, no candidates | set an endpoint for clusters and candidates; the agent can still read and consolidate the notes |
 | MCP client says the server is unreachable | the server binds loopback and the client runs elsewhere (container, VM, WSL) | expose it deliberately: a reverse proxy with TLS in front, or `CAPSA_HTTP_ADDR=0.0.0.0:8116` on a trusted network — tokens still gate every route |
 | `capsa mcp` exits 2: `CAPSA_TOKEN is required` | the stdio server has no token to act as | `capsa token create --name <client>-<user> --scopes read,write`, and set it in the server's environment; never run a stdio server with the admin token |
 | `capsa mcp` exits 1: `CAPSA_TOKEN is not an active token` | revoked, unknown, or mistyped | mint a new one; the error never echoes the value |
+| a stdio client answers `method "tools/list" is invalid during session initialization` | a request was sent before `initialize` (over stdio the session is initialized first) | the client's own order does it; a hand-made probe sends `initialize` first |
+| `capsa token create --transport stdio` exits 2: `a stdio entry points the server at the env file in use, and there is none (ENV_FILE, or .env here)` | a stdio entry names an env file by reference and none is in use | `capsa config export --out FILE`, then run again with `ENV_FILE=FILE` |
 | `capsa config check` exits 1 with `key: wrong` or `key: missing` | another machine's key is not the one that sealed the content, or none is configured | take the key from the export of the machine that sealed it; without it the sealed content is unrecoverable |
 | a tool call answers `this token (…) has no "write" scope` | the token's scopes leave the tool out; the client cached a list from before the token changed | mint the token with the scope it needs; the client runs `tools/list` again |
 | a tool call answers `unknown tool "task_list"` | the tool's group is off in `CAPSA_TOOLS` | add the group to `CAPSA_TOOLS` and restart, or drop the tool from the client's instructions |
@@ -588,5 +639,8 @@ made its vectors.
 - Default to loopback and to least privilege: a `read,write` token for the
   client, the `admin` token only for administration, `-bundles` when the user
   names one knowledge base, `skills` only for a client that must change them.
+- Say whether the backups are encrypted: in the plaintext mode an unencrypted
+  backup is the whole knowledge base in the clear, and pgBackRest and WAL-G
+  encrypt nothing until their cipher setting is on.
 - Verify each step's output before moving on; when a step fails, show the
   user the exact error and the fix, not a guess.
