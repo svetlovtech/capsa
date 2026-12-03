@@ -1367,6 +1367,21 @@ func TestConceptWriteUnderALease(t *testing.T) {
 	assert.Equal(t, 3, got.Version)
 }
 
+// A write's own answer is never prefixed with the transaction's: called on
+// the pool, outside any InTx, a conflict reads "capsa: version conflict: …"
+// — where a blanket "begin: " used to sit in front of it, because
+// pgx.BeginFunc hands the closure's error back like a failure to begin.
+func TestAnAnswerIsNeverPrefixedWithBegin(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	_, err := r.UpsertConcept(ctx, concept(b.ID, "a", "one"), "test")
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIfVersion(ctx, concept(b.ID, "a", "two"), "agent", 5)
+	require.ErrorIs(t, err, ErrVersionConflict)
+	assert.EqualError(t, err, "capsa: version conflict: a is at version 1, not 5")
+}
+
 // A concept of a bundle that does not exist is refused by the foreign key,
 // not stored: the repository's errors carry the statement's cause.
 func TestUpsertConceptOfAnUnknownBundle(t *testing.T) {
