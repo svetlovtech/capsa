@@ -120,7 +120,7 @@ func (s *Server) Handler() http.Handler {
 		// a rebinding attack could ride (every request carries a bearer), and
 		// the origin check below covers the browser case.
 		DisableLocalhostProtection: true,
-		Logger:                     slog.New(warnOnly{s.opts.Logger.Handler()}),
+		Logger:                     slog.New(sdkLog{s.opts.Logger.Handler()}),
 	})
 	// The revision asks servers to validate Origin on POST and to answer a
 	// foreign one with 403. The SDK applies none by default; the standard
@@ -173,7 +173,7 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 		// to its own logger.
 		Capabilities: &gomcp.ServerCapabilities{},
 		SchemaCache:  s.schemas,
-		Logger:       slog.New(warnOnly{s.opts.Logger.Handler()}),
+		Logger:       slog.New(sdkLog{s.opts.Logger.Handler()}),
 		// Every cacheable result is one token's view: private, never public
 		// (the SDK's default).
 		SetCacheable: func(_ context.Context, _ gomcp.Request, c *gomcp.Cacheable) {
@@ -352,15 +352,34 @@ func orderTools(order []string) gomcp.Middleware {
 	}
 }
 
-// warnOnly is a handler that drops everything below a warning: the SDK logs
-// a session's lifecycle at info, and a stateless server mints one per request.
-type warnOnly struct{ inner slog.Handler }
+// sdkLog is the logger the SDK gets: everything at warning and above — the
+// SDK logs a session's lifecycle at info, and a stateless server mints one
+// per request — minus one line. Run logs "server run cancelled" at error
+// level when its context ends, which on `capsa mcp` is a signal or a client
+// that closed its stream: a clean stop is not an error. Every other line
+// reaches the server's logger.
+type sdkLog struct{ inner slog.Handler }
 
-func (w warnOnly) Enabled(_ context.Context, level slog.Level) bool { return level >= slog.LevelWarn }
-func (w warnOnly) Handle(ctx context.Context, r slog.Record) error { //nolint:gocritic // the slog.Handler signature
-	return w.inner.Handle(ctx, r) //nolint:wrapcheck // the handler's error is the caller's
+func (l sdkLog) Enabled(_ context.Context, level slog.Level) bool { return level >= slog.LevelWarn }
+
+func (l sdkLog) Handle(ctx context.Context, r slog.Record) error { //nolint:gocritic // the slog.Handler signature
+	if r.Message == "server run cancelled" && cancelled(&r) {
+		return nil
+	}
+	return l.inner.Handle(ctx, r) //nolint:wrapcheck // the handler's error is the caller's
 }
-func (w warnOnly) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return warnOnly{w.inner.WithAttrs(attrs)}
+
+func (l sdkLog) WithAttrs(attrs []slog.Attr) slog.Handler { return sdkLog{l.inner.WithAttrs(attrs)} }
+func (l sdkLog) WithGroup(name string) slog.Handler       { return sdkLog{l.inner.WithGroup(name)} }
+
+// cancelled says whether the record's error attribute is a cancelled context.
+func cancelled(r *slog.Record) bool {
+	found := false
+	r.Attrs(func(a slog.Attr) bool {
+		if err, ok := a.Value.Any().(error); ok && errors.Is(err, context.Canceled) {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
-func (w warnOnly) WithGroup(name string) slog.Handler { return warnOnly{w.inner.WithGroup(name)} }

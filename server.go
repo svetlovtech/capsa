@@ -51,11 +51,13 @@ func (s *Server) Start(ctx context.Context, pool *pgxpool.Pool, logger *slog.Log
 		logger = slog.Default()
 	}
 	s.pool, s.logger = pool, logger
+	// Always: a hand-built Config with an injected provider (the tests) is
+	// refused like a loaded one, not served with a setting nobody checked.
+	if err := s.cfg.Validate(); err != nil {
+		return fmt.Errorf("capsa: configuration: %w", err)
+	}
 	provider := s.providerOverride
 	if provider == nil {
-		if err := s.cfg.Validate(); err != nil {
-			return err
-		}
 		var err error
 		if provider, err = s.cfg.NewProvider(); err != nil {
 			return err

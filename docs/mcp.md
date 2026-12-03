@@ -116,21 +116,38 @@ claim, create, update), skills (list, get, put, deprecate), and
   request.
 
 Bytes of `tools/list` (the compact JSON of the result), measured on
-2026-12-03 over `testdata/smoke`:
+2026-12-03 — "before" as first written, "after" slimmed:
 
-| Profile | main, mcp-go (7 tools, no output schemas, every token) | this server, all groups | `CAPSA_TOOLS=memory` | `CAPSA_TOOLS=memory,lint` |
+| Profile | main, mcp-go (7 tools) | all groups, before → after | `CAPSA_TOOLS=memory`, before → after | `memory,lint`, before → after |
 | --- | --- | --- | --- | --- |
-| read | 4 583 | 13 925 (8 tools) | 6 826 (4) | 9 174 (5) |
-| read + write | 4 583 | 22 759 (14) | 10 460 (7) | 12 808 (8) |
-| all (with skills) | 4 583 | 25 375 (16) | 10 460 (7) | 12 808 (8) |
+| read | 4 583 | 13 925 → 12 001 (8 tools) | 6 826 → 5 780 (4) | 9 174 → 7 871 (5) |
+| read + write | 4 583 | 22 759 → 18 642 (14) | 10 460 → 8 656 (7) | 12 808 → 10 747 (8) |
+| all (with skills) | 4 583 | 25 375 → 20 748 (16) | 10 460 → 8 656 (7) | 12 808 → 10 747 (8) |
 
-The catalog costs more because each tool now carries an output schema and a
-longer description, and because a token sees ten tools it could not call
-before. A memory server that is only a memory server pays 10 460 for a
-read + write token — and a model reads the catalog on every turn, which is
-what `CAPSA_TOOLS` is for. Per tool, the three parts are roughly: description
-180–710 bytes, input schema 60–690, output schema 120–1 160 (the task and
-skill views are the wide ones).
+What a catalog weighs, and what was cut. A model in Code Mode reads the
+catalog on every turn, so every byte of it is paid for again and again. Per
+tool the entry is its description, its input schema, its output schema and its
+annotations; for all sixteen tools, before → after: descriptions 6 410 →
+4 124 bytes, input schemas 7 336 → 5 457, output schemas 8 646 → 8 102,
+annotations and JSON structure about 3 100. Cut: wording that repeated the
+name, descriptions on arguments whose names already say them (`bundle`,
+`path`, `content`, `name`, `title`…; a test keeps every other argument
+described), and the claimed task's view — the whole concept with its
+neighbours — narrowed to what a worker needs. Kept: types, required, ranges,
+enums and defaults, the "what it does **not** do" sentence, one example call
+each, and the four annotations.
+
+**The honest minimum is higher than the goal** (18 KB for all groups, 8 KB for
+memory). What remains is the SDK's output schemas (8.1 KB for sixteen tools:
+every property's type, the `required` list, closed objects — derived from the
+code, so a shape can never drift), the descriptions (4.1 KB: what it does,
+what it does not do, an example — 258 bytes a tool), the input schemas
+(5.5 KB) and the annotations (1.4 KB: four hints on sixteen tools). Reaching
+18 KB would mean dropping the examples (−0.9 KB), the annotations (−1.4 KB)
+or hand-writing looser output schemas (−1.5 KB, and no longer derived); each
+loses something the brief or the model's code needs. `CAPSA_TOOLS` is the
+lever that works: a memory server that is only a memory server pays 8 656 for
+a read + write token.
 
 ## 4. The byte budget
 
@@ -288,27 +305,58 @@ this server offers, and it runs `server/discover` and `tools/list` again. A
 token's scopes never change, so for one token the hash moves only between
 server starts.
 
-**3. Push — evaluated, and where it holds.** The revision's push channel is
-`subscriptions/listen`: a client opts in to `toolsListChanged`,
-`promptsListChanged`, `resourcesListChanged` or `resourceSubscriptions`, and
-the server sends its notifications on that stream (`notifications/tools/
-list_changed`, `notifications/resources/list_changed`,
-`notifications/resources/updated`), tagged with a subscription id. The SDK
-implements it on both transports, stateless HTTP included. OpenCode's client
-auto-opens a listen for the two list-changed kinds whenever the server
-advertises the capability — capsa's tools do, by default — and on
-`notifications/tools/list_changed` it fetches `tools/list` again; that
-notification is the one a capsa client can rely on. capsa has nothing to send
-on it today: the catalog does not change while the process runs, and after a
-restart there is no process to send it — a stdio client respawns the server
-and fetches a fresh catalog, an HTTP client probes again, and a session that
-held its catalog across the restart sees the TTL pass or an "unknown tool"
-error, which the revision names as the signal to re-fetch. For knowledge
-changes the revision's notification is `notifications/resources/updated`, for
-a client subscribed to a resource URI; OpenCode subscribes to no URI by
-itself, and a notification would invalidate a cache, not wake a model — the
-agent would still ask the feed. So the feed carries it, and no private
-notification is built.
+**3. Push — evaluated against the revision, OpenCode's client and a live
+run; not built.** What a client can be told is defined by the revision and
+its extensions, so each channel was read before any was built:
+
+- *The revision's notifications* go over `subscriptions/listen`:
+  `notifications/tools/list_changed`, `notifications/resources/list_changed`,
+  `notifications/resources/updated`. OpenCode's client (2.4.1, read from its
+  binary and seen live through a logging proxy) auto-opens a listen for the
+  list-changed kinds when the server advertises the capability and fetches
+  `tools/list` again on `notifications/tools/list_changed` — that one holds.
+  capsa has nothing to send on it: the catalog does not change while the
+  process runs, and after a restart there is no process to send it (a stdio
+  client respawns the server and fetches a fresh catalog; an HTTP client
+  probes again; a session that held its catalog across the restart sees the
+  TTL pass or an "unknown tool" error, which the revision names as the signal
+  to re-fetch). A knowledge change has no notification OpenCode's client acts
+  on: `resources/updated` needs a resource subscription it does not make, and
+  a notification invalidates a cache, it does not wake a model.
+- *OpenCode's own events* are the **MCP Events extension**
+  (`io.modelcontextprotocol/events`, Beta, SEP-3415 Final; it needs this
+  revision). OpenCode's client declares the extension in its capabilities
+  (seen in the live probe), its `list_mcp_events` tool is the extension's
+  `events/list`, and an automation with `{type: "event", server, event,
+  args}` subscribes with **push — `events/stream`** (the binary: the
+  `events/stream` request with an infinite timeout and heartbeat monitoring,
+  the error "No push event type … on MCP server …", arguments validated
+  against the event type's `inputSchema`). This is the channel that would
+  carry capsa's changes, and it is specified, not private. What it needs from
+  a server: advertise the extension in `server/discover`; `events/list` with
+  each event type's `name`, `inputSchema`, `payloadSchema` and `delivery`;
+  and for push a long-lived `events/stream` request on which the server
+  writes `notifications/events/active`, then `notifications/events/event`
+  (`{eventId, name, timestamp, data, cursor}`, tagged with the stream's
+  subscription id), heartbeats, and a final result. The official Go SDK
+  v1.9.0 — still the latest on 2026-12-03 — has no way for a server to send
+  a notification of its own (only progress, list-changed and resource-updated
+  are exposed; the session's connection is not), so push cannot be built on
+  it. The request/response half can: `events/list` and `events/poll` are
+  plain methods, and a scratch stdio server advertising the extension with
+  those two answered OpenCode 2.4.1 ("connected"; `events/poll` returning
+  occurrences with cursors). But an OpenCode automation refuses a type whose
+  `delivery` lacks `"push"` — and creating one is allowed only from a tool
+  call in a local session, which this harness does for a configured server
+  only; the shared harness was not reconfigured for a test.
+
+  What is ready for the day the SDK allows it (or for a client that polls):
+  the event type `memory.changed` — `inputSchema` `{bundle?}`, `payloadSchema`
+  the identifiers of one change and its cursor (`eventId` = the audit log's
+  id, `cursor` = the same id, so a client resumes and `memory_changes` takes
+  over), `delivery` `["poll"]` now and `"push"` when it can be sent — over
+  the same `Changes` the feed uses. Until then the feed carries it, and no
+  private notification is built.
 
 **4. Resources — not built.** The revision's resource model (list,
 templates, read, update notifications) could expose every concept as
