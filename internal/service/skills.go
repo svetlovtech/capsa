@@ -257,11 +257,11 @@ func updateSkillFile(content, name, description, body string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	front, _, err := splitFrontmatter(content)
-	if err != nil {
-		return "", err
+	front, _, ok := okf.SplitFrontmatter(content)
+	if !ok {
+		return "", ErrInvalidConcept
 	}
 	var out strings.Builder
-	writeBody(&out, front, body)
+	writeBody(&out, front.String(), body)
 	return out.String(), nil
 }

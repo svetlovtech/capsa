@@ -265,6 +265,33 @@ func TestSetFrontmatterKeys(t *testing.T) {
 	assert.Equal(t, "---\ntype: x\n---\nbody", got, "an empty value removes the key")
 	_, err = setFrontmatterKeys("no frontmatter", nil)
 	assert.ErrorIs(t, err, ErrInvalidConcept)
+	_, err = setFrontmatterKeys("---\ntype: x\n", nil)
+	assert.ErrorIs(t, err, ErrInvalidConcept, "a block that never closes")
+
+	// A CRLF file keeps every line break, a byte order mark stays in front,
+	// and a new line takes the file's own break.
+	got, err = setFrontmatterKeys("\ufeff---\r\ntype: x\r\nstatus: stable\r\n---\r\n\r\nbody\r\n", map[string]string{"status": "deprecated", "superseded_by": "/new.md"})
+	require.NoError(t, err)
+	assert.Equal(t, "\ufeff---\r\ntype: x\r\nsuperseded_by: /new.md\r\nstatus: deprecated\r\n---\r\n\r\nbody\r\n", got)
+	got, err = setFrontmatterKeys("---\r\ntype: x\r\nsuperseded_by: /old.md\r\n---\r\nbody\r\n", map[string]string{"superseded_by": ""})
+	require.NoError(t, err)
+	assert.Equal(t, "---\r\ntype: x\r\n---\r\nbody\r\n", got, "a removed line takes its line break with it")
+
+	// What is not changed stays byte for byte: the blank line after the block
+	// used to be dropped, and the body's own indentation is kept.
+	got, err = setFrontmatterKeys("---\ntype: x\n---\n\n  indented body\n", map[string]string{"status": "deprecated"})
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: x\nstatus: deprecated\n---\n\n  indented body\n", got)
+	got, err = setFrontmatterKeys("---\r\n---\r\n\r\nbody\r\n", map[string]string{"type": "Note"})
+	require.NoError(t, err)
+	assert.Equal(t, "---\r\ntype: Note\r\n---\r\n\r\nbody\r\n", got, "an empty block takes the key with the file's line break")
+	got, err = setFrontmatterKeys("---\ntype: x\n---", map[string]string{"status": "deprecated"})
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: x\nstatus: deprecated\n---", got, "a file that ends with the delimiter")
+	// Several new keys land in a fixed order whatever the map's iteration.
+	got, err = setFrontmatterKeys("---\ntype: x\n---\n", map[string]string{"status": "deprecated", "superseded_by": "/new.md"})
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: x\nstatus: deprecated\nsuperseded_by: /new.md\n---\n", got)
 }
 
 func TestSearchFallbackAndScope(t *testing.T) {
