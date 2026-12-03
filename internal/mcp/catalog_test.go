@@ -115,11 +115,11 @@ func TestCatalogTable(t *testing.T) {
 const maxDescriptionWords = 50
 
 var catalogCeilings = map[string]int{
-	"all":           17200, // 16 707 measured on 2026-12-03
+	"all":           18300, // 17 756 with the skill files; measured again at the end of phase 3
 	"memory":        7250,  // 7 028
 	"memory+lint":   8950,  // 8 680
 	"memory+tasks":  11650, // 11 274
-	"memory+skills": 11150, // 10 809
+	"memory+skills": 12250, // 11 858 with the skill files
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap

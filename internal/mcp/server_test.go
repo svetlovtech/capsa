@@ -3,6 +3,8 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,6 +64,21 @@ func (f *fixture) token(t *testing.T, name string) *store.Token {
 	tok, err := f.svc.Authenticate(t.Context(), f.plain[name])
 	require.NoError(t, err)
 	return tok
+}
+
+// putFiles stores a skill's files through the service, as skill_put would.
+func (f *fixture) putFiles(t *testing.T, slug, name, path, content string) {
+	t.Helper()
+	v, err := f.svc.GetSkill(t.Context(), f.token(t, "skill"), slug, name)
+	require.NoError(t, err)
+	_, _, err = f.svc.PutSkillWithFiles(t.Context(), f.token(t, "skill"), slug, name, v.Description, body(v.Content), []service.SkillFileInput{{Path: path, Content: content}}, v.Version)
+	require.NoError(t, err)
+}
+
+// body is the text after the frontmatter of a skill file.
+func body(content string) string {
+	_, rest, _ := strings.Cut(content, "\n---\n")
+	return rest
 }
 
 // put stores a concept through the service, as an agent's memory_put would.
@@ -1006,6 +1023,105 @@ func keysOf(m map[string]any) []string {
 func (f *fixture) served(t *testing.T, srv *Server, token string) *endpoint {
 	t.Helper()
 	return &endpoint{t: t, url: served(t, srv), token: token}
+}
+
+// A skill is a folder: skill_put takes its files as a set (omitted leaves
+// them, [] removes them), skill_get lists them and reads one — windowed by
+// the byte budget like a concept, with its sha256. A refused file names its
+// path and changes nothing of the skill.
+func TestSkillFiles(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["skill"])
+	e.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag the commit."}`)
+	ref := "# API\n\nPOST /deploy {ref}\n"
+	script := "echo deploy\n"
+
+	put := e.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag the commit.","expected_version":1,`+
+		`"files":[{"path":"reference/api.md","content":`+js(ref)+`},{"path":"scripts/deploy.sh","content":`+js(script)+`}]}`)
+	assert.Equal(t, float64(2), put["files"], "the set is written")
+	assert.Equal(t, float64(1), put["version"], "the SKILL.md is unchanged: a files-only write moves no version")
+
+	// The listing: paths in order, sizes, sha256 — never a content.
+	get := e.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
+	require.NotNil(t, get["files"], "the files are listed")
+	files := get["files"].([]any)
+	require.Len(t, files, 2)
+	assert.Equal(t, "reference/api.md", files[0].(map[string]any)["path"])
+	assert.Equal(t, "text/markdown", files[0].(map[string]any)["media_type"])
+	assert.Equal(t, float64(len(ref)), files[0].(map[string]any)["size"])
+	assert.Equal(t, sha(ref), files[0].(map[string]any)["sha256"])
+	assert.NotContains(t, files[0].(map[string]any), "content")
+	assert.Equal(t, "scripts/deploy.sh", files[1].(map[string]any)["path"])
+	assert.Contains(t, get["content"], "1. Tag the commit.", "content is still the skill's own text")
+
+	// One file: its text, windowed, and the reference that names it.
+	file := e.must("skill_get", `{"bundle":"ops","name":"deploy","file":"reference/api.md"}`)
+	assert.Equal(t, ref, file["content"])
+	assert.Equal(t, "skills/deploy", file["path"], "the skill's fields are the skill's")
+	assert.Equal(t, float64(1), file["version"], "the skill's version: a file has none of its own")
+	assert.Equal(t, map[string]any{"path": "reference/api.md", "media_type": "text/markdown", "size": float64(len(ref)), "sha256": sha(ref)}, file["file"])
+	assert.NotContains(t, file, "files", "one file: no list")
+	part := e.must("skill_get", `{"bundle":"ops","name":"deploy","file":"scripts/deploy.sh","limit":4}`)
+	assert.Equal(t, "echo", part["content"])
+	assert.Equal(t, true, part["truncated"])
+	assert.Equal(t, float64(4), part["next_offset"])
+	assert.Equal(t, "Error: skill_get: offset 1000 is past the end of the file (12 bytes)", e.fails("skill_get", `{"bundle":"ops","name":"deploy","file":"scripts/deploy.sh","offset":1000}`))
+	assert.Contains(t, e.fails("skill_get", `{"bundle":"ops","name":"deploy","file":"reference/none.md"}`), "Error: skill_get: skill file reference/none.md of skills/deploy: get skill file: capsa: not found")
+	assert.Contains(t, e.fails("skill_get", `{"bundle":"ops","name":"deploy","file":"../x"}`), "invalid skill file")
+
+	// A skill_put without files leaves them; with [] they go.
+	get = e.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
+	assert.Len(t, get["files"].([]any), 2, "the files are still there")
+	kept := e.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag the commit.\n2. Push the tag."}`)
+	assert.Equal(t, float64(2), kept["version"], "a changed text is a new version")
+	assert.NotContains(t, kept, "files_count", "no files given: the answer does not count them")
+	get = e.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
+	assert.Len(t, get["files"].([]any), 2, "omitted files leave them")
+	removed := e.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag the commit.\n2. Push the tag.","expected_version":2,"files":[]}`)
+	assert.Equal(t, float64(0), removed["files"], "[] removes them")
+	assert.NotContains(t, e.must("skill_get", `{"bundle":"ops","name":"deploy"}`), "files", "no files: no list")
+	assert.Equal(t, float64(2), removed["version"], "a files-only change moves no version")
+
+	// A refused file names its path and changes nothing: not the version,
+	// not the text, not the files. (The service validates before writing.)
+	f.putFiles(t, "ops", "deploy", "reference/api.md", ref)
+	for name, c := range map[string]struct{ content, path, want string }{
+		"not text":  {"ok\x00no", "reference/bin.md", "reference/bin.md: not text"},
+		"too large": {strings.Repeat("a", 64<<10+1), "reference/big.md", "reference/big.md: 65537 bytes"},
+		"bad path":  {"x", "../escape.md", "../escape.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			args := `{"bundle":"ops","name":"deploy","description":"Changed!","body":"Changed!","files":[{"path":` + js(c.path) + `,"content":` + js(c.content) + `}]}`
+			text := e.fails("skill_put", args)
+			assert.Contains(t, text, "Error: skill_put: capsa: invalid skill file", text)
+			assert.Contains(t, text, c.want, text)
+			assert.NotContains(t, text, strings.ReplaceAll(c.content, "\x00", ""), "the content never reaches the error")
+			get := e.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
+			assert.Equal(t, float64(2), get["version"], "the version did not move")
+			assert.Contains(t, get["content"], "Push the tag", "the text did not change")
+			assert.Len(t, get["files"].([]any), 1, "the files did not change")
+		})
+	}
+	assert.Contains(t, e.fails("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b","files":[{"path":"reference/api.md","content":"x"}],"expected_version":1}`), "version conflict")
+
+	// The scope and the schema.
+	assert.Contains(t, f.endpoint(t, f.plain["writer"]).fails("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b","files":[]}`), `no "skills" scope`)
+	assert.Contains(t, e.fails("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b","files":[{"path":"a.md"}]}`), "content")
+	assert.Contains(t, e.fails("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b","files":[{"path":"a.md","content":"x","extra":1}]}`), "unexpected additional properties")
+	_, env := e.rpc("tools/list", "")
+	for _, tool := range env.Result.Tools {
+		if tool.Name == "skill_get" {
+			props := tool.OutputSchema["properties"].(map[string]any)
+			assert.Equal(t, map[string]any{"path": map[string]any{"type": "string"}, "media_type": map[string]any{"type": "string"}, "size": map[string]any{"type": "integer"}, "sha256": map[string]any{"type": "string"}},
+				props["file"].(map[string]any)["properties"])
+		}
+	}
+}
+
+// sha is the hex sha256 of a text, as a file's answer carries it.
+func sha(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
 }
 
 // ---------------------------------------------------------------------------
