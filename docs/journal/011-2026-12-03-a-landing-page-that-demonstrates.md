@@ -40,14 +40,25 @@ ciphertext (the case of journal 006, still open). The retrieval numbers are
 the run's: the cosine order put `deploys` first by 0.003, the key-term boost
 moved `harbor-lighthouse` to the top, and the page says so.
 
+**Sealing is a choice, and the first screen says so.** The owner read the
+previous page as if encryption were mandatory (2026-12-03). It is off by
+default and a supported mode without a key. The hero now shows the same
+value as the database holds it without a key and with one, and names the two
+commands that change a whole database, in the order that works: decrypt
+first, remove the key second, because a key still configured seals the next
+row again. The plate that demonstrates the binding opens with the same
+sentence, and a question in the list asks it outright.
+
 **Eighteen tools, ten of them not yet on main.** The orchestrator's count
 for the MCP branch in flight: the seven tools of 0.1.0, `memory_edit`,
 `memory_changes`, `okf_lint`, four task tools and four skill tools. The
 seven were checked against `internal/mcp/schemas.go`; the others against
 `docs/tasks-skills.md` and `docs/lint.md`, which are the contract the branch
-implements. Two parameter cells (`memory_edit`, `task_update`) say what the
-tool takes rather than names nobody could check. The page must not be
-published before that branch is on main.
+implements. On main@27bb4ce the branch is merged and `docs/mcp.md` is the
+contract: the rows follow it, parameter by parameter; `memory_changes` and
+`memory_edit` are registered when the service has `Changes` and
+`EditConcept` (its §9), and the feed figure shows the shape §6a states. The
+page must not be published before those two land.
 
 **Rejected.** A headline that seals itself and opens on hover, the cursor as
 the key: touch devices have no hover, and the first screen must be readable
