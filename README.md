@@ -3,13 +3,13 @@
 [![CI](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml/badge.svg)](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/svetlovtech/capsa)](https://github.com/svetlovtech/capsa/releases) [![License](https://img.shields.io/github/license/svetlovtech/capsa)](LICENSE) [![Go](https://img.shields.io/github/go-mod/go-version/svetlovtech/capsa)](https://go.dev/) [![Go Reference](https://pkg.go.dev/badge/github.com/svetlovtech/capsa.svg)](https://pkg.go.dev/github.com/svetlovtech/capsa) [![Codecov](https://codecov.io/gh/svetlovtech/capsa/graph/badge.svg)](https://codecov.io/gh/svetlovtech/capsa)
 [![ghcr.io/svetlovtech/capsa:latest](https://img.shields.io/badge/ghcr.io-svetlovtech%2Fcapsa%3Alatest-333333?logo=docker&labelColor=555)](https://github.com/svetlovtech/capsa/pkgs/container/capsa) [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-333333)](https://modelcontextprotocol.io/specification/2026-07-28/) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-00675a)](CONTRIBUTING.md)
 
-**capsa** is an encrypted memory and knowledge base for AI agents. It stores [OKF](https://okf.md) (Open Knowledge Format) markdown bundles in PostgreSQL with pgvector, seals the content at rest with AES-256-GCM, and serves them over MCP (Streamable HTTP at `/mcp`): semantic search by meaning across Russian and English, whole-file reads, versioned writes, tasks with a lease, skills under their own scope, bearer tokens with scopes. Nothing is hosted but the database: the binary carries its schema and talks to any PostgreSQL with pgvector. Landing page: [svetlovtech.github.io/capsa](https://svetlovtech.github.io/capsa/).
+**capsa** is an encrypted memory and knowledge base for AI agents. It stores [OKF](https://okf.md) (Open Knowledge Format) markdown bundles in PostgreSQL with pgvector, can seal the content at rest with AES-256-GCM (optional, and off by default), and serves them over MCP (Streamable HTTP at `/mcp`): semantic search by meaning across Russian and English, whole-file reads, versioned writes, tasks with a lease, skills under their own scope, bearer tokens with scopes. Nothing is hosted but the database: the binary carries its schema and talks to any PostgreSQL with pgvector. Landing page: [svetlovtech.github.io/capsa](https://svetlovtech.github.io/capsa/).
 
 ## Why capsa
 
 Four choices, each of which is a decision rather than a feature checkbox:
 
-- **Encrypted at rest.** A dump of the database is not a knowledge leak. Concept text, chunks, versions, raw notes and even the agents' search queries are sealed per value, each bound to its row and column. The vectors and the structural columns (paths, types, tags, statuses) stay plaintext so filters still run. See [Security model](#security-model-in-ten-lines) for exactly what that means and what it does not.
+- **Encryption at rest — optional, and off by default.** Without a content key, a run stores plaintext, and that is a fully supported mode, not a lesser one. With a key, a dump of the database is not a knowledge leak: concept text, chunks, versions, raw notes and even the agents' search queries are sealed per value, each bound to its row and column, and `capsa encrypt` / `capsa decrypt` move a database either way. The vectors and the structural columns (paths, types, tags, statuses) stay plaintext so filters still run. See [Encryption](#encryption-optional-off-by-default) and the [security model](#security-model-in-ten-lines) for exactly what that means and what it does not.
 - **Postgres only.** No Qdrant, no Redis, no object store. One database to back up, one thing to operate; the vectors sit beside the rows the filters need. Migrations are embedded and applied at start.
 - **OKF is the format.** A knowledge base is a directory of typed markdown files with YAML frontmatter and links: readable by agents, diffable by people, exportable 1:1 from the database with `capsa export`. capsa is a consumer of the format, not a lock-in.
 - **No LLM in the retrieval path.** A search is an embedding, a cosine scan and a sort: no model call per query, no tokens, milliseconds. Point `CAPSA_EMBEDDINGS_BASE_URL` at a local Ollama or TEI and the text never leaves your host; point it at OpenRouter for the best-measured model. An optional cross-encoder reranker is a second stage you can switch on.
@@ -19,7 +19,7 @@ Four choices, each of which is a decision rather than a feature checkbox:
 | Way | Command | What you get |
 | --- | --- | --- |
 | GitHub Releases | [releases/latest](https://github.com/svetlovtech/capsa/releases/latest): `capsa_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), linux/darwin/windows amd64+arm64, an SBOM per archive and `checksums.txt` | The binary, `LICENSE` and `README.md`; unpack into a directory on `PATH` |
-| Docker Compose | `git clone https://github.com/svetlovtech/capsa.git && cd capsa && docker compose up -d` | PostgreSQL (pgvector) + capsa on `http://127.0.0.1:8116`, built from the clone; the CLI as `docker compose exec capsa /capsa <command>`. Only three settings reach the container from a `.env` next to the compose file: the embeddings endpoint, its key and the content key file — a local embeddings model also needs `CAPSA_EMBEDDINGS_MODEL` added to the `capsa` service |
+| Docker Compose | `git clone https://github.com/svetlovtech/capsa.git && cd capsa && docker compose up -d` | PostgreSQL (pgvector) + capsa on `http://127.0.0.1:8116`, built from the clone; the CLI as `docker compose exec capsa /capsa <command>`. The embeddings endpoint, key and model, the reranker settings and the content key file reach the container from a `.env` next to the compose file. An Ollama on the host is `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` with `CAPSA_EMBEDDINGS_MODEL=bge-m3` in that file. No key, no encryption: plaintext. |
 | `go install` | `go install github.com/svetlovtech/capsa/cmd/capsa@latest` (Go 1.27) | The binary in `$(go env GOPATH)/bin` |
 | Container image | `docker pull ghcr.io/svetlovtech/capsa:latest` | The distroless image; it needs a database with pgvector |
 
@@ -284,9 +284,9 @@ Several agents write to one memory, and every client caches what it reads. capsa
 
 - **The feed.** `memory_changes` lists what changed since an opaque cursor — each change with its cursor, time, kind, bundle, path and the version after it; identifiers and versions only, never content — oldest first, with `next_cursor` and `has_more`. An agent that keeps its last cursor asks for everything since, then fetches the changed paths with `memory_get` and compares versions before it edits. The tool is written and tested and waits for the service's `Changes`; until it lands, an agent re-reads what it uses.
 - **Versions and a cheap revalidation of the catalog.** `memory_get` and `skill_get` return `version`, and `skill_put` takes `expected_version`: a write against a concept that moved on is refused and changes nothing (`memory_edit`, and `expected_version` on `memory_put` and `memory_deprecate`, are written and not registered yet). `server/discover` and `tools/list` carry a time to live of a minute, private to the token, and `memory_whoami` carries the server's `version` and a `catalog_hash`: one call tells a client that the catalog it cached — from before an upgrade, or from before `CAPSA_TOOLS` was edited — is not the one this server offers, and to run `tools/list` again.
-- **An OpenCode automation.** For the client that can act on a change by itself: a recipe in docs/mcp.md §6a where a Code Mode script polls the feed every few minutes and steers the session when something changed (being written; it needs the feed).
+- **An OpenCode automation.** Nothing has to push for this: an automation runs a Code Mode script every few minutes with no model, keeps its cursor between runs, and `send.prompt` steers the session when something changed; a run with nothing to say costs one small read. The script is in docs/mcp.md §6a, verified end to end on 2026-12-03 with `memory_list` standing in for the feed until it registers.
 
-Server push waits for the SDK: OpenCode's events are the MCP Events extension, whose push needs a server's own notification, and the official Go SDK v1.9.0 cannot send one; capsa builds no private protocol in the meantime. MCP resources are not exposed either — docs/mcp.md says why each was evaluated and left.
+Server push waits for the SDK: OpenCode's events are the MCP Events extension, whose push needs a server's own notification, and the official Go SDK v1.9.0 cannot send one; the automation is the pattern that works today, and no private protocol is built. MCP resources are not exposed either — docs/mcp.md says why each was evaluated and left.
 
 ## CLI reference
 
@@ -307,7 +307,7 @@ Cobra: flags take two dashes, with a one-letter shorthand where listed. Every co
 | `capsa stats` | none | Bundles with indexing state, query-log aggregates per tool, token count. |
 | `capsa keygen` | none | Prints a fresh content key. Needs no configuration. |
 | `capsa encrypt` | `--dry-run`, `--yes`/`-y` | Seals every plaintext content value in place. `--dry-run` counts and exits 0; without `--yes` it counts and exits 1; `--yes` rewrites. Proves the key first. |
-| `capsa decrypt` | `--dry-run`, `--yes`/`-y` | The inverse: plaintext back into every row. The same three modes; `--yes` is the only one that writes. |
+| `capsa decrypt` | `--dry-run`, `--yes`/`-y` | Opens every sealed value: turn encryption off, or prepare a key change — plaintext back into every row. The same three modes; `--yes` is the only one that writes. The answer carries `next`: to stay without encryption, remove `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` from the environment and restart, because a row written while a key is configured is sealed again. |
 | `capsa mcp` | none; reads `CAPSA_DATABASE_URL` and `CAPSA_TOKEN` | The MCP server over stdio for a client on the same host: the same tools as `/mcp`, every call made as the token in `CAPSA_TOKEN`. Exit 2 without the token (a usage error that says how to mint one), exit 1 for a token that is not active. Only the protocol reaches stdout; diagnostics go to stderr. It ends when the client closes the stream. |
 | `capsa version`, `capsa --version` | none | Print the version. |
 
@@ -351,7 +351,7 @@ Any OpenAI-compatible `/embeddings` endpoint works. The stored vectors are 1024-
 | Provider | `CAPSA_EMBEDDINGS_BASE_URL` | `CAPSA_EMBEDDINGS_MODEL` | Key | Notes |
 | --- | --- | --- | --- | --- |
 | OpenRouter | `https://openrouter.ai/api/v1` | `qwen/qwen3-embedding-8b` (default) | yes | The best-measured model (strict R@5 93 %, MRR 0.804). 1024 dims through MRL; keeps the default query instruction. |
-| Ollama, native or Docker | `http://127.0.0.1:11434/v1` | `bge-m3` or `qwen3-embedding:0.6b` | no | Both 1024 dims. `bge-m3` takes **no query instruction**: set `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION=` (empty). The Qwen3 model keeps the default. Check with `ollama show <model>`. |
+| Ollama, native or Docker | `http://127.0.0.1:11434/v1` (`http://host.docker.internal:11434/v1` for capsa under Docker Compose) | `bge-m3` or `qwen3-embedding:0.6b` | no | Both 1024 dims. `bge-m3` takes **no query instruction**: set `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION=` (empty). The Qwen3 model keeps the default. Check with `ollama show <model>`. (Docker Compose does not pass the instruction through: there `bge-m3` runs with the default one, which works — the same three hits on `testdata/smoke`, with other scores.) |
 | Text Embeddings Inference | `http://127.0.0.1:8080/v1` | whatever TEI serves | no | Local; no external dependency. |
 | OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | yes | Both take `dimensions: 1024`, which is already the default. |
 
@@ -363,9 +363,9 @@ With `CAPSA_RERANK_BASE_URL` set, `memory_search` sends its top `CAPSA_RERANK_CA
 
 The request shape is inferred from the host (`CAPSA_RERANK_API` overrides it). Off by default: vectors alone measured well, a reranker is one more network call per query, and it is a second provider that sees the query and the candidate texts in plaintext. **Ollama has no rerank endpoint**, so a local reranker is TEI or vLLM. The cross-encoder stage has no benchmark report under `docs/eval` yet — expect no measured gain. The measurement on record is an LLM reranker at +2 p.p. R@5 for 5–30 s per query, which is why nothing in the retrieval path calls a model by default.
 
-## Encryption
+## Encryption (optional, off by default)
 
-**The model.** With a key set, every content value is sealed on its way into the database and opened on its way out: AES-256-GCM, a random nonce per value, stored as `enc1:<key-id>:<base64>` in the existing text columns. The associated data binds each value to its row and column, so a ciphertext copied to another row does not open. The key id (8 hex characters of the key's fingerprint) is recorded in every value, which is what makes a rotation possible and a wrong key legible.
+**The choice.** Encryption is the presence of a content key. Without one — the default — everything is stored as plaintext, and that is a fully supported mode: every tool works, nothing asks for a key, and search keeps its full-text fallback (which sealing turns off). With one, every content value is sealed on its way into the database and opened on its way out: AES-256-GCM, a random nonce per value, stored as `enc1:<key-id>:<base64>` in the existing text columns. The associated data binds each value to its row and column, so a ciphertext copied to another row does not open. The key id (8 hex characters of the key's fingerprint) is recorded in every value, which is what makes a rotation possible and a wrong key legible.
 
 | Sealed | Plaintext, by design |
 | --- | --- |
@@ -395,7 +395,16 @@ capsa doctor --fix && capsa serve                       # 3. only now import wha
 
 Rows written before the key existed stay plaintext until `capsa encrypt --yes` rewrites them (the server logs how many are left at every start). A key is never generated implicitly at first start: one that was generated and then lost takes the database with it.
 
-**`capsa encrypt` and `capsa decrypt` are the same command in two directions.** Each proves first that the configured key opens what is already sealed. `--dry-run` counts and exits 0; without `--yes` it prints what it would change and exits 1, so a script notices that nothing was sealed; `--yes` rewrites every remaining value **in one transaction** with `FOR UPDATE` on every table, so a concurrent write waits and then sees the rewritten row instead of being overwritten. A connection that holds content rows for 30 s fails the run with a message, not a half-rewrite. Sealing a chunk sets its `tsv` to NULL; unsealing rebuilds it. Key rotation is the two commands: `decrypt --yes` with the old key, `encrypt --yes` with the new one.
+**Turn it off.** With the key still configured, decrypt first and remove the key second — the order matters:
+
+```bash
+capsa decrypt --yes     # every sealed row back to plaintext; the answer's `next` field says the rest
+# then remove CAPSA_CONTENT_KEY and CAPSA_CONTENT_KEY_FILE from the environment and restart capsa
+```
+
+Encryption is the presence of the key: while one is configured, a row written after the decrypt is sealed again, so the decrypt alone does not turn it off. **The trap is the other order.** Removing the key *before* the decrypt leaves sealed rows, and the server refuses to start: `N content values are sealed but no content key is configured`. The way back is the key, once: put it back, run `capsa decrypt --yes`, then remove it for good.
+
+**`capsa encrypt` and `capsa decrypt` are the same command in two directions.** Each proves first that the configured key opens what is already sealed — which is why the decrypt cannot repair the trap above without the key. `--dry-run` counts and exits 0; without `--yes` it prints what it would change and exits 1, so a script notices that nothing was sealed; `--yes` rewrites every remaining value **in one transaction** with `FOR UPDATE` on every table, so a concurrent write waits and then sees the rewritten row instead of being overwritten. A connection that holds content rows for 30 s fails the run with a message, not a half-rewrite. Sealing a chunk sets its `tsv` to NULL; unsealing rebuilds it. Key rotation is the two commands: `decrypt --yes` with the old key, `encrypt --yes` with the new one. Every answer of either ends in a `next` line: for a decrypt, to stay without encryption, remove the key and restart; for an encrypt, to keep the key with the database's backups.
 
 **Backup advice.** Back up the key with the same care as the database, separately from it. A `pg_dump` of a sealed database is still sealed; a dump made while rows were plaintext is not. `capsa export` writes plaintext markdown: treat the output directory as you treat the key file. And again: **a lost key is a lost database.**
 
@@ -403,7 +412,7 @@ Rows written before the key existed stay plaintext until `capsa encrypt --yes` r
 
 The short form; [SECURITY.md](SECURITY.md) has the threat model, the exact column lists, how tokens are stored, and how to report a vulnerability.
 
-1. Sealing protects against a database or host compromise: a dump, a stolen disk, a leaked backup shows ciphertext, not knowledge.
+1. Sealing is optional and off by default. With a key it protects against a database or host compromise: a dump, a stolen disk, a leaked backup shows ciphertext, not knowledge. Without one, the database holds plaintext.
 2. It does not protect the shape of the knowledge base: paths, types, tags, statuses and bundle titles are plaintext, and `incidents/2026-04-churn` says a lot on its own.
 3. It does not protect the vectors (a function of the text, stored plaintext) or `content_hash` (confirms a guess).
 4. The capsa process holds the key and works with plaintext in memory; anyone who can run code as that user has the key.
@@ -412,7 +421,7 @@ The short form; [SECURITY.md](SECURITY.md) has the threat model, the exact colum
 7. Tokens are `mem_` plus 32 random base64url characters, shown once, stored as a SHA-256 with the first 12 characters for display; no default token exists, the first is minted with the CLI.
 8. Scopes are `read`, `write`, `skills` and `admin`, with an optional bundle restriction that holds in every search mode and on every read and write; a foreign bundle answers 404 on reads, 403 on writes. A bundle-restricted admin token sees its bundles only — the routes of the whole installation answer 403.
 9. The server speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; there is no rate limiting.
-10. A lost key is a lost database: no escrow, no recovery. Key first, then store.
+10. A lost key is a lost database: no escrow, no recovery. Key first, then store — and `capsa decrypt --yes`, then the key removed, to do without it.
 
 ## Retrieval quality
 
