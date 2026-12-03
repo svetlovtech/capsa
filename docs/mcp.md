@@ -611,6 +611,32 @@ return { send: { prompt: `capsa has unconsolidated episodes — ${waiting.join("
   between the writes and the mark puts the episode back in the queue, and
   its `cited_by` then names the concept: the next pass marks it without
   writing.
+- **Verified end to end** on 2026-12-03 in an isolated OpenCode 2.4.1 (its
+  own `XDG_*` directories and service port under `/tmp`, a remote server
+  with `oauth: false` and the bearer header, through a logging proxy), with
+  the queue itself and `bge-m3` on Ollama. The client's `tools/list` carried
+  20 tools, both of the queue's among them. Over the wire, four notes came
+  in `mode: vector`: the three about the rollback in one cluster (`suggest:
+  update`, the runbook their candidate at 0.85, each with two `related`
+  siblings), the fourth alone (`new`); the `episode` form paged one at
+  `offset: 10`; a mark's cross-field refusal, a `noop` mark and its retry
+  under `already` answered as §6 says. The automation above — verbatim, at a
+  20-second interval — ran with no model call: its first run, with three
+  notes waiting, returned nothing (an empty `lastOutput`); after twenty
+  more, its second run steered the session with a user-role message
+  ("capsa has unconsolidated episodes — runbooks: 23 episodes, oldest …",
+  metadata `automation: {name: "capsa inbox", run: 2}`). A second script
+  marked three episodes through OpenCode's own client (`marked: [5, 6, 7]`,
+  the retry `already: [5, 6, 7]`, `remaining` 20 → 17) and met a refusal the
+  way Code Mode hands one. With `CAPSA_TOOLS=memory,tasks,skills,lint` the
+  same client's `tools/list` carried 18 tools (21 757 B) without the queue's,
+  a call to either answered `unknown tool` (-32602), and the service refused
+  an automation naming `memory_inbox` ("Unknown Code Mode tool"). Three
+  details learned there: an automation's code names its tools statically
+  (`tools.capsa.memory_inbox`, never `tools.capsa[name]`); a tool's `isError`
+  is thrown in Code Mode, so a script that wants the refusal's text catches
+  it; and the steered session's own model call is not part of the check — in
+  the isolated instance the free provider answered 429 to it.
 
 ## 7. stdio: `capsa mcp`
 
