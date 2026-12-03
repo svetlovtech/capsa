@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 
+	"github.com/svetlovtech/capsa/internal/database"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
@@ -90,6 +91,14 @@ type Config struct {
 	// refuse a field it does not know. A request to the providers, not a
 	// guarantee.
 	EmbeddingsDataCollection string
+	// VectorEFSearch is hnsw.ef_search on every pooled connection: how many
+	// candidates the vector index walks per search (CAPSA_VECTOR_EF_SEARCH;
+	// default 100, minimum 1). More is a better recall at a slower search.
+	// It matters once the index exists — database.VectorIndexMinRows chunks
+	// or more; below that every search is an exact scan. Zero in a Config
+	// built by hand is the default (Validate); the setting itself refuses a
+	// zero (LoadConfig).
+	VectorEFSearch int
 	// IndexInterval is how often the worker embeds chunks left pending and
 	// releases the task leases that ran out.
 	IndexInterval time.Duration
@@ -162,6 +171,7 @@ func LoadConfig(envFile string) (Config, error) {
 		EmbeddingsDocPrefix:        os.Getenv("CAPSA_EMBEDDINGS_DOC_PREFIX"),
 		EmbeddingsInputType:        defaultEmbeddingsInputType,
 		EmbeddingsDataCollection:   strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_DATA_COLLECTION")),
+		VectorEFSearch:             database.DefaultVectorEFSearch,
 		IndexInterval:              defaultIndexInterval,
 		TaskLease:                  defaultTaskLease,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
@@ -189,6 +199,14 @@ func LoadConfig(envFile string) (Config, error) {
 		if cfg.EmbeddingsInputType, err = strconv.ParseBool(v); err != nil {
 			return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
 		}
+	}
+	// A width of zero candidates is not a default but a mistake, and is
+	// refused as such; empty is the default.
+	if cfg.VectorEFSearch, err = intEnv("CAPSA_VECTOR_EF_SEARCH", database.DefaultVectorEFSearch); err != nil {
+		return cfg, err
+	}
+	if cfg.VectorEFSearch < 1 {
+		return cfg, fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", cfg.VectorEFSearch)
 	}
 	if cfg.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
 		return cfg, err
@@ -255,6 +273,9 @@ func (c *Config) Validate() error {
 	}
 	if c.EmbeddingsDataCollection != "" && c.EmbeddingsDataCollection != embed.DenyDataCollection {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DATA_COLLECTION must be %q or empty, got %q", embed.DenyDataCollection, c.EmbeddingsDataCollection)
+	}
+	if c.VectorEFSearch < 0 {
+		return fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", c.VectorEFSearch)
 	}
 	// Empty means the default: a Config built by hand needs neither.
 	switch c.LogLevel {

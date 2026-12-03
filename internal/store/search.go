@@ -1,9 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -88,6 +90,15 @@ func filterArgs(f *Filter) []any {
 // SearchVector ranks the embedded chunks by cosine similarity to the query
 // vector. Only chunks whose vector the query's model made are candidates
 // (Filter.EmbeddingModel): a vector another model left is never ranked.
+//
+// The SQL orders by the distance alone: that is the one form the HNSW index
+// can answer (pgvector: the ORDER BY must be the distance operator). With
+// the tie-breakers in the statement — `ORDER BY distance, c.id, k.ord`, as
+// it was — the planner could not use the index at all, forced to it or not,
+// and took the concept b-tree and a sort instead (measured on this box,
+// scratch pgvector 0.8.7, 2026-12-03). The order among equal distances is
+// set here instead (orderHits), so the answer reads the same as it did.
+// Until the index exists (database.VectorIndexMinRows) the scan is exact.
 func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error) {
 	if len(query) != VectorDim {
 		return nil, fmt.Errorf("query vector has %d dimensions, want %d", len(query), VectorDim)
@@ -101,7 +112,7 @@ func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, lim
 	q := vectorLiteral(query)
 	rows, err := r.conn().Query(ctx, `SELECT `+hitColumns+`, 1 - (k.embedding <=> $7::halfvec) AS score FROM `+hitJoins+
 		` WHERE k.embedding IS NOT NULL AND `+filterSQL+
-		` ORDER BY k.embedding <=> $7::halfvec, c.id, k.ord LIMIT $8`,
+		` ORDER BY k.embedding <=> $7::halfvec LIMIT $8`,
 		append(filterArgs(f), q, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("vector search: %w", err)
@@ -113,7 +124,25 @@ func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, lim
 	if err := r.openHits(out); err != nil {
 		return nil, err
 	}
+	orderHits(out)
 	return out, nil
+}
+
+// orderHits puts a vector search's candidates in the order the answer
+// promises: the nearest first, and among equal distances the older concept
+// first, then the chunk's place. The database returns equal distances in
+// any order (the exact scan's top-N sort is not stable, and the index's is
+// the graph's); the answer must not depend on it.
+func orderHits(hits []Hit) {
+	slices.SortStableFunc(hits, func(a, b Hit) int {
+		if c := cmp.Compare(b.Score, a.Score); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.ConceptID, b.ConceptID); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Ord, b.Ord)
+	})
 }
 
 // openHits opens what a search returns: the chunk texts (the reranker and
