@@ -1089,7 +1089,8 @@ func TestUpsertConceptIfVersion(t *testing.T) {
 	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: false, Version: 2}, got)
 
 	// A concept that does not exist yet with an expected version: a conflict
-	// that is also not found. Zero creates it.
+	// that is also not found. Zero creates it — once: a concept that is
+	// there is refused, whatever the content.
 	fresh := concept(b.ID, "new", "n")
 	_, err = r.UpsertConceptIfVersion(ctx, fresh, "agent", 3)
 	require.ErrorIs(t, err, ErrVersionConflict)
@@ -1102,6 +1103,23 @@ func TestUpsertConceptIfVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, got.Version)
 	assert.True(t, got.Created)
+
+	// Creation only, on a concept that is there: the same content does not
+	// make it pass, and the error is not "not found".
+	for name, o := range map[string]WriteOptions{
+		"UpsertConceptIfVersion": {ExpectedVersion: 0, MustNotExist: true},
+		"MustNotExist alone":     {MustNotExist: true},
+	} {
+		_, err = r.UpsertConceptIf(ctx, fresh, "agent", o)
+		require.ErrorIs(t, err, ErrVersionConflict, name)
+		assert.NotErrorIs(t, err, ErrNotFound, name)
+		require.ErrorAs(t, err, &conflict, name)
+		assert.Equal(t, VersionConflictError{Path: "new", Stored: 1}, *conflict, name)
+	}
+	assert.EqualError(t, (&VersionConflictError{Path: "new", Stored: 1}), "capsa: version conflict: new exists, at version 1; it was to be created new")
+	stored, err = r.GetConcept(ctx, b.ID, "new")
+	require.NoError(t, err)
+	assert.Equal(t, 1, stored.Version, "nothing was written over it")
 }
 
 // The audit row of a concept write is written in the write's transaction: it
