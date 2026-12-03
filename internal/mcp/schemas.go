@@ -76,16 +76,19 @@ const deprecateSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "path": {"type": "string"},
-    "superseded_by": {"type": "string", "description": "The replacing concept, if any"}
+    "superseded_by": {"type": "string", "description": "The replacing concept, if any"},
+    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the stored version; absent: no check"}
   },
   "required": ["bundle", "path"],
   "additionalProperties": false
 }`
 
-// expectedVersion is the property memory_put and memory_deprecate gain with
-// the service's version check. Registered with it, not before: an argument a
-// tool takes and ignores would be a promise broken.
-const expectedVersion = `,"expected_version": {"type": "integer", "minimum": 0, "description": "The version the concept must be at (0: it must not exist yet); another version is a conflict and nothing changes"}`
+// expectedVersion is the `expected_version` property memory_put gains when
+// the service's create-only flag lands. The three states are the admin API's:
+// absent is no check, 0 is create-only, n must be the stored version. A
+// deprecation makes no sense for a concept that does not exist, so
+// memory_deprecate's property has a minimum of 1 and is written in its schema.
+const expectedVersion = `,"expected_version": {"type": "integer", "minimum": 0, "description": "Absent: no check. 0: the concept must not exist. n: the stored version the write expects"}`
 
 // changesSchema is memory_changes' input: the feed of what changed, oldest
 // first, from a cursor. The tool is registered once the service has Changes.
@@ -112,12 +115,14 @@ const editSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "path": {"type": "string"},
-    "section": {"type": "string", "description": "Heading text without its #s, e.g. Rollback"},
-    "content": {"type": "string", "description": "The section's new markdown"},
-    "append": {"type": "boolean", "description": "Append to the section instead of replacing it"},
+    "section": {"type": "string", "description": "The section's heading text, e.g. Rollback, or Parent > Child; with append, the heading to add"},
+    "content": {"type": "string", "description": "The section's new text; not with delete or rename"},
+    "append": {"type": "boolean", "description": "Add a new section with this heading at the end of the body; the heading must not exist yet"},
+    "delete": {"type": "boolean", "description": "Remove the section with everything under it"},
+    "rename": {"type": "string", "description": "A new heading text; the section's text stays"},
     "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the current version, or nothing changes"}
   },
-  "required": ["bundle", "path", "section", "content"],
+  "required": ["bundle", "path", "section"],
   "additionalProperties": false
 }`
 
