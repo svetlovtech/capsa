@@ -112,16 +112,16 @@ func newExportCmd(c *cli) *cobra.Command {
 			if dir == "" || slug == "" {
 				return usagef("export needs --dir and --slug")
 			}
-			if yes && !skills {
-				return usagef("export: --yes goes with --skills, and lets it write into a directory that is not empty")
-			}
 			svc, err := c.service()
 			if err != nil {
 				return err
 			}
 			if !skills {
-				n, err := svc.ExportBundle(cmd.Context(), slug, dir)
+				n, err := svc.ExportBundle(cmd.Context(), slug, dir, yes)
 				if err != nil {
+					if errors.Is(err, service.ErrDirNotEmpty) {
+						return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
+					}
 					return fmt.Errorf("export: %w", err)
 				}
 				printJSON(map[string]any{"slug": slug, "concepts": n, "dir": dir})
@@ -141,7 +141,7 @@ func newExportCmd(c *cli) *cobra.Command {
 	cmd.Flags().StringVarP(&slug, "slug", "s", "", "bundle slug")
 	cmd.Flags().StringVarP(&dir, "dir", "d", "", "output directory (empty, or not yet there, unless --yes)")
 	cmd.Flags().BoolVarP(&skills, "skills", "k", false, "write the bundle's skills back as folders: <name>/SKILL.md and its files, byte for byte")
-	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --skills: write into a directory that is not empty, replacing the files of the same name")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "write into a directory that is not empty, replacing the files of the same name")
 	return cmd
 }
 

@@ -408,7 +408,10 @@ func (s *Service) ExportSkills(ctx context.Context, slug, dir string, overwrite 
 		return 0, 0, err
 	}
 	if err := exportDirState(dir, overwrite); err != nil {
-		return 0, 0, err
+		if errors.Is(err, ErrDirNotEmpty) {
+			return 0, 0, err // worded for the command that reports it
+		}
+		return 0, 0, fmt.Errorf("export skills: %w", err)
 	}
 	docs, err := s.repo.ListSkillConcepts(ctx, b.ID)
 	if err != nil {
@@ -476,13 +479,16 @@ func (s *Service) ExportSkills(ctx context.Context, slug, dir string, overwrite 
 // exportDirState reports whether dir can take an export: it does not exist
 // yet, or it is empty; otherwise overwrite must be set. Nothing on disk is
 // overwritten silently.
+// exportDirState is the directory rule of every export: dir is written
+// only when it does not exist yet or is empty, unless overwrite is set.
+// Its refusal (ErrDirNotEmpty) is worded for the command that reports it.
 func exportDirState(dir string, overwrite bool) error {
 	entries, err := os.ReadDir(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case err != nil:
-		return fmt.Errorf("export skills: %w", err)
+		return fmt.Errorf("%w", err) // the caller names the export
 	case len(entries) == 0:
 		return nil
 	case !overwrite:
