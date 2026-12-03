@@ -130,7 +130,7 @@ func TestImportExportRoundTrip(t *testing.T) {
 
 	// Export reproduces the files byte for byte and regenerates index.md.
 	out := t.TempDir()
-	n, err := svc.ExportBundle(t.Context(), "ops", out)
+	n, err := svc.ExportBundle(t.Context(), "ops", out, false)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	raw, err := os.ReadFile(filepath.Join(out, "services", "joy.md"))
@@ -141,7 +141,7 @@ func TestImportExportRoundTrip(t *testing.T) {
 	assert.Contains(t, string(idx), "okf_version")
 	assert.Contains(t, string(idx), "(services/joy.md)")
 
-	_, err = svc.ExportBundle(t.Context(), "nope", out)
+	_, err = svc.ExportBundle(t.Context(), "nope", out, false)
 	assert.ErrorIs(t, err, ErrNoBundle)
 	_, err = svc.ImportBundle(t.Context(), "import", filepath.Join(root, "missing"), "ops", false, false)
 	assert.Error(t, err)
@@ -590,6 +590,24 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 		assert.Len(t, res.Hits, 4, name)
 		assert.ElementsMatch(t, []string{"alpha", "alpha", "beta", "beta"}, only(res))
 	}
+
+	// The feed is a read like the others: with no bundle named the
+	// restricted token never sees a change of the other bundle; a foreign
+	// bundle named is not found; its own narrows the feed and shows it.
+	feed, err := svc.Changes(t.Context(), reader, new(int64(0)), "", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, feed.Changes, "the token's own writes are changes")
+	for _, c := range feed.Changes {
+		assert.Equal(t, "alpha", c.Bundle, "no bundle named, still only the token's bundle")
+	}
+	_, err = svc.Changes(t.Context(), reader, new(int64(0)), "beta", 0)
+	assert.ErrorIs(t, err, ErrNoBundle, "a foreign bundle named reads as not found, like an unknown one")
+	feed, err = svc.Changes(t.Context(), reader, new(int64(0)), "alpha", 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, feed.Changes)
+	for _, c := range feed.Changes {
+		assert.Equal(t, "alpha", c.Bundle)
+	}
 	fake.Err = nil
 }
 
@@ -609,7 +627,12 @@ func TestExportRefusesASymlinkOutOfTheDirectory(t *testing.T) {
 	}
 	require.NoError(t, os.Symlink(outside, filepath.Join(out, "sub")))
 
-	_, err = svc.ExportBundle(t.Context(), "kb", out)
+	// The directory holds an entry: the rule refuses it before any write
+	// (overwrite off). With overwrite on, the link is still refused — never
+	// followed — by the root every file is written through.
+	_, err = svc.ExportBundle(t.Context(), "kb", out, false)
+	assert.ErrorIs(t, err, ErrDirNotEmpty)
+	_, err = svc.ExportBundle(t.Context(), "kb", out, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "path escapes", "the link out of the directory is refused, not followed")
 	_, statErr := os.Stat(filepath.Join(outside, "x.md"))

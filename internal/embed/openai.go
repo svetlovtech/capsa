@@ -31,6 +31,14 @@ type OpenAIConfig struct {
 	// InputType sends input_type "query" / "document": Perplexity's
 	// embeddings refuse to answer without it.
 	InputType bool
+	// DataCollection is OpenRouter's provider.data_collection: "deny" asks
+	// that the text go only to providers that do not collect user data.
+	// Empty sends nothing — other OpenAI-compatible endpoints may refuse a
+	// field they do not know, so it is opt-in by setting, never by host. It
+	// is a request to the providers, not a guarantee: OpenRouter says its
+	// own data-policy tags are its best knowledge, not the providers' word.
+	// (OpenRouter's embeddings page, read 2026-12-03.)
+	DataCollection string
 	// Batch is the number of texts per request (0 = 64).
 	Batch int
 	// Timeout is per request (0 = 30s).
@@ -64,6 +72,8 @@ func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
 		return nil, errors.New("embed: embeddings model is required")
 	case cfg.Dim <= 0:
 		return nil, errors.New("embed: embeddings dimension must be positive")
+	case cfg.DataCollection != "" && cfg.DataCollection != DenyDataCollection:
+		return nil, fmt.Errorf("embed: embeddings data collection must be %q or empty, got %q", DenyDataCollection, cfg.DataCollection)
 	}
 	if cfg.Batch <= 0 {
 		cfg.Batch = defaultBatch
@@ -83,11 +93,22 @@ func (p *OpenAI) Name() string { return p.cfg.Model }
 // Dim returns the stored vector size.
 func (p *OpenAI) Dim() int { return p.cfg.Dim }
 
+// DenyDataCollection is the one value of DataCollection: OpenRouter's
+// provider.data_collection "deny", the only routing preference capsa sends.
+const DenyDataCollection = "deny"
+
 type embeddingsRequest struct {
-	Model      string   `json:"model"`
-	Input      []string `json:"input"`
-	Dimensions int      `json:"dimensions"`
-	InputType  *string  `json:"input_type,omitempty"`
+	Model      string        `json:"model"`
+	Input      []string      `json:"input"`
+	Dimensions int           `json:"dimensions"`
+	InputType  *string       `json:"input_type,omitempty"`
+	Provider   *providerPref `json:"provider,omitempty"`
+}
+
+// providerPref is OpenRouter's provider object, with the one preference
+// capsa has a setting for.
+type providerPref struct {
+	DataCollection string `json:"data_collection"`
 }
 
 // embeddingItem is one vector of an embeddings answer.
@@ -134,6 +155,9 @@ func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) 
 	req := embeddingsRequest{Model: p.cfg.Model, Input: batch, Dimensions: p.cfg.Dim}
 	if p.cfg.InputType {
 		req.InputType = &inputType
+	}
+	if p.cfg.DataCollection != "" {
+		req.Provider = &providerPref{DataCollection: p.cfg.DataCollection}
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
