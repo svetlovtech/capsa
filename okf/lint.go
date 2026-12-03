@@ -269,10 +269,8 @@ func LintContent(id, dir string, content []byte, opts LintOptions) []Finding {
 	return l.sortFindings()
 }
 
-// Task statuses of the capsa Task model, and the key its dependencies live
-// under: concept ids, bundle-relative, without ".md".
-var taskStatuses = []string{"open", "in_progress", "done", "failed", "cancelled"}
-
+// The key a task's dependencies live under: concept ids, bundle-relative,
+// without ".md". The statuses themselves are the Task model's (tasks.go).
 const dependsOnKey = "x-capsa-depends-on"
 
 // conceptSummary is what the bundle rules need to know about a concept once
