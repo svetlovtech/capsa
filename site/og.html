@@ -2,9 +2,9 @@
 <!-- The source of og.png (1200x630), rendered with headless Chrome:
        google-chrome --headless=new --no-sandbox --allow-file-access-from-files --hide-scrollbars
          --window-size=1200,630 --screenshot=og.png file:///.../site/og.html
-     Its stylesheet is og.css (no inline style in site/).
-     Same words, ink and seam as the page; it is not linked from anywhere.
-     The sealed values are the page's: a scratch run with a discarded key. -->
+     Its stylesheet is og.css (no inline style in site/). It is not linked
+     from anywhere. The numbers are the service agent's consolidation pass of
+     2026-12-03, as the page quotes them. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -13,21 +13,21 @@
 </head>
 <body>
 <div class="sheet">
-  <div class="agent">
+  <div class="pitch">
     <div class="wordmark"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.25"/><path d="M6.5 6.5v7M10 6.5v7M13.5 6.5v7"/></svg>capsa</div>
-    <h1>Memory your agent can search.<span>A database that cannot read it.</span></h1>
-    <p class="lede">OKF markdown in PostgreSQL with pgvector, served over MCP. Sealing at rest (AES-256-GCM) is a choice, off by default. Nothing is hosted but the database.</p>
-    <p class="facts"><span>Apache-2.0</span><span>no LLM in retrieval</span><span>18 MCP tools</span></p>
+    <h1>A memory your agent searches by meaning and by words.<span>Knowledge it consolidates from what it remembers.</span></h1>
+    <p class="lede">OKF markdown in your own PostgreSQL with pgvector, served over MCP. capsa proposes the queue; the agent decides; capsa calls no model.</p>
+    <p class="facts"><span>Apache-2.0</span><span>20 MCP tools</span><span>nothing hosted but the database</span></p>
   </div>
-  <div class="seam"></div>
-  <div class="register">
-    <div class="register-head"><span>memory_concepts</span><span>key 38c2a197</span></div>
-    <dl>
-      <dt>path</dt><dd>concepts/harbor-lighthouse</dd>
-      <dt>title</dt><dd class="sealed">enc1:38c2a197:hiIy1K7JWu4jirRnHmeMfBeodY1g0…<span class="seal">sealed</span></dd>
-      <dt>description</dt><dd class="sealed">enc1:38c2a197:WylHyNqUNp/nLJ332gQUbvxiols0BGmGj…<span class="seal">sealed</span></dd>
-    </dl>
-    <div class="reads"><span class="label">the agent reads, over MCP</span><p>Harbor Lighthouse. The beacon service of the Harbor stack that keeps the registry of every deployed instance.</p></div>
+  <div class="loop">
+    <div class="loop-head"><span>one consolidation pass</span><span>2026-12-03</span></div>
+    <ol>
+      <li><span class="dot"></span><code>memory_remember</code><p>Twenty notes appended to the episode log.</p><b>20</b></li>
+      <li><span class="dot"></span><code>memory_inbox</code><p>What waits, in clusters, with the nearest concepts as suggestions.</p><b>remaining 20</b></li>
+      <li><span class="dot"></span><code>the agent decides</code><p>Five drafts, three section edits, a task for a contradiction with a verified concept, five left as nothing to add.</p><b>5 · 3 · 1 · 5</b></li>
+      <li><span class="dot"></span><code>memory_consolidate</code><p>The page handled is marked.</p><b>remaining 0</b></li>
+      <li><span class="dot"></span><code>memory_search</code><p>The new knowledge is found from the moment of the write.</p><b>0 model calls by capsa</b></li>
+    </ol>
   </div>
 </div>
 </body>
