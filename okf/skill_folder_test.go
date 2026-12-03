@@ -239,7 +239,7 @@ func TestValidateSkillFiles(t *testing.T) {
 	}
 	err = ValidateSkillFiles(files)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "at most 64 files, got 65")
+	assert.Contains(t, err.Error(), "f064.txt: a skill holds at most 64 files", "the one too many is named")
 }
 
 func TestSkillFileMediaType(t *testing.T) {
