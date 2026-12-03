@@ -58,28 +58,28 @@ var janitorToken = &store.Token{Name: JanitorActor, Scopes: []string{store.Scope
 // TaskInput is a new task.
 type TaskInput struct {
 	// Path is the concept id; empty means tasks/<slug of the title>.
-	Path string
+	Path string `json:"path"`
 	// Title is required.
-	Title string
+	Title string `json:"title"`
 	// Description is the one-sentence summary.
-	Description string
+	Description string `json:"description"`
 	// DependsOn are the dependencies: concept ids of existing tasks of the
 	// bundle (a leading slash and a ".md" suffix are accepted).
-	DependsOn []string
+	DependsOn []string `json:"depends_on"`
 	// Body is the work, as markdown.
-	Body string
+	Body string `json:"body"`
 }
 
 // TaskFilter narrows ListTasks.
 type TaskFilter struct {
 	// Status is one of the task statuses, or "" for all of them.
-	Status string
+	Status string `json:"status"`
 	// Prefix is a path prefix.
-	Prefix string
+	Prefix string `json:"prefix"`
 	// Limit is the page size (0: 50, at most 200).
-	Limit int
+	Limit int `json:"limit"`
 	// Cursor is the path the previous page ended at.
-	Cursor string
+	Cursor string `json:"cursor"`
 }
 
 // LeaseView is the live lease of a task.
@@ -272,7 +272,7 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrTaskClaimed, c.Path)
 	}
-	return s.claimed(ctx, tok, b, c.Path, &got)
+	return s.claimed(ctx, tok, b, c.Path, &got, c.Version)
 }
 
 // ClaimNextTask is the work queue: it claims one ready task of the bundle,
@@ -302,7 +302,7 @@ func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, pre
 	if !ok {
 		return nil, nil
 	}
-	return s.claimed(ctx, tok, b, got.Path, &got.TaskLease)
+	return s.claimed(ctx, tok, b, got.Path, &got.TaskLease, got.Version)
 }
 
 // claimable reports whether the task can be claimed: open, or in_progress
@@ -348,16 +348,24 @@ func blockedBy(deps []store.DependencyEdge) []string {
 
 // claimed finishes a claim whose lease is taken: the status in_progress is
 // written as a new version through the ordinary write path. The concept is
-// read again first: the lease is held now, so this is the content the claim
-// applies to. When the read or the write fails the lease is given back, so
-// a claim that did not complete leaves nothing behind.
-func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle, conceptPath string, lease *store.TaskLease) (*ClaimedTask, error) {
+// read again first: a task that was closed while the lease was being taken
+// — by the holder whose lease ran out, writing its result late — is not
+// claimable any more, and the claim is undone. The write is conditional on
+// the version the claim read (expected) and on this token holding the
+// lease: a change that landed in between refuses it, and the claim is undone
+// too. When the read or the write fails the lease is given back, so a claim
+// that did not complete leaves nothing behind.
+func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle, conceptPath string, lease *store.TaskLease, expected int) (*ClaimedTask, error) {
 	c, err := s.task(ctx, b, conceptPath)
 	if err != nil {
 		s.undoClaim(ctx, lease.ConceptID, conceptPath, tok)
 		return nil, err
 	}
-	v, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil)
+	if st := okf.TaskStatusOf(c.Status); st != okf.TaskOpen && st != okf.TaskInProgress {
+		s.undoClaim(ctx, c.ID, c.Path, tok)
+		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
+	}
+	v, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected))
 	if err != nil {
 		s.undoClaim(ctx, c.ID, c.Path, tok)
 		return nil, err
@@ -423,12 +431,22 @@ func (s *Service) FailTask(ctx context.Context, tok *store.Token, slug, conceptP
 // closeTask is CompleteTask and FailTask: the status and the outcome are one
 // version, and the lease goes after it. A crash in between leaves a closed
 // task with a lease the janitor sweeps — never an open task nobody holds.
+// The write is conditional on the lease being this token's at the moment it
+// lands: a holder whose lease ran out and was taken over by another token
+// cannot write its result over that token's claim.
 func (s *Service) closeTask(ctx context.Context, tok *store.Token, slug, conceptPath, status, outcome, action string) (*ConceptView, error) {
 	b, c, lease, err := s.held(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.writeTask(ctx, tok, slug, c, status, &outcome)
+	return s.closeHeld(ctx, tok, b, c, &lease, status, outcome, action)
+}
+
+// closeHeld is the write of complete or fail once held() has said the lease
+// is the token's. It is a step of its own so that the guard can be tested
+// against a claim that lands between the check and the write.
+func (s *Service) closeHeld(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, lease *store.TaskLease, status, outcome, action string) (*ConceptView, error) {
+	v, err := s.writeTask(ctx, tok, b.Slug, c, status, &outcome, holdingLease(tok.ID))
 	if err != nil {
 		return nil, err
 	}
@@ -445,7 +463,7 @@ func (s *Service) ReleaseTask(ctx context.Context, tok *store.Token, slug, conce
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.writeTask(ctx, tok, slug, c, okf.TaskOpen, nil)
+	v, err := s.writeTask(ctx, tok, slug, c, okf.TaskOpen, nil, holdingLease(tok.ID))
 	if err != nil {
 		return nil, err
 	}
@@ -508,17 +526,40 @@ func (s *Service) releaseQuietly(ctx context.Context, c *store.Concept, tok *sto
 
 // writeTask stores the task with the status — and, when outcome is not nil,
 // the `## Outcome` section of its body — as a new version, through the path
-// every concept write takes.
-func (s *Service) writeTask(ctx context.Context, tok *store.Token, slug string, c *store.Concept, status string, outcome *string) (*ConceptView, error) {
+// every concept write takes. The write is conditional on the version this
+// function read unless the caller named one, so two transitions of one task
+// cannot both land; a write refused because another token holds the lease
+// is answered with who holds it.
+func (s *Service) writeTask(ctx context.Context, tok *store.Token, slug string, c *store.Concept, status string, outcome *string, opts ...WriteOption) (*ConceptView, error) {
 	content, err := setFrontmatterKeys(c.Content, map[string]string{"status": status})
 	if err == nil && outcome != nil && strings.TrimSpace(*outcome) != "" {
-		content, err = setOutcome(content, *outcome)
+		if content, err = setOutcome(content, *outcome); err == nil && content != c.Content {
+			// The reason is capsa's own change to the body: a new generation.
+			content, err = renewGenerated(content, "capsa/"+tok.Name)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("rewrite %s: %w", c.Path, err)
 	}
-	v, _, err := s.PutConcept(ctx, tok, slug, c.Path, content)
+	v, _, err := s.PutConcept(ctx, tok, slug, c.Path, content, orExpected(opts, c.Version)...)
+	if errors.Is(err, store.ErrLeaseHeld) {
+		return nil, s.leaseTaken(ctx, c, tok)
+	}
 	return v, err
+}
+
+// leaseTaken explains a task write refused because another token held the
+// lease when it ran: the row names the holder — or is gone, and the task is
+// free again. Never a success over somebody else's claim.
+func (s *Service) leaseTaken(ctx context.Context, c *store.Concept, tok *store.Token) error {
+	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
+	if err != nil {
+		return fmt.Errorf("%w: %s; the lease could not be read: %w", ErrLeaseExpired, c.Path, err)
+	}
+	if has && lease.TokenID != tok.ID {
+		return fmt.Errorf("%w: %s is held by another token (%s)", ErrForbidden, c.Path, lease.Holder)
+	}
+	return fmt.Errorf("%w: %s ran out; claim it again", ErrLeaseExpired, c.Path)
 }
 
 // ListTasks lists the tasks of a bundle, in path order, a page at a time:
@@ -635,26 +676,44 @@ func (s *Service) ReleaseExpiredTasks(ctx context.Context) (int, error) {
 	}
 	released := 0
 	for _, st := range stale {
-		c, err := s.repo.GetConcept(ctx, st.BundleID, st.Path)
-		if errors.Is(err, store.ErrNotFound) {
-			continue // deleted meanwhile
-		}
+		ok, err := s.releaseStale(ctx, st)
 		if err != nil {
-			return released, wrap("get stale task", err)
+			return released, err
 		}
-		if okf.TaskStatusOf(c.Status) != okf.TaskInProgress {
-			continue // written back, or closed, by someone else since
+		if ok {
+			released++
 		}
-		v, err := s.writeTask(ctx, janitorToken, st.Slug, c, okf.TaskOpen, nil)
-		if err != nil {
-			s.logger.Warn("capsa: stale task not written back to open; the next pass tries again", "path", c.Path, "error", err)
-			continue
-		}
-		s.audit(ctx, "", JanitorActor, "task.release", st.BundleID, st.Path,
-			map[string]any{"reason": "lease_expired", "holder": st.Holder, "version": v.Version})
-		released++
 	}
 	return released, nil
+}
+
+// releaseStale is the janitor's write for one task whose lease it released:
+// `open`, as a new version of JanitorActor. It is a step of its own so that
+// a claim landing between the release and the write can be tested. The
+// write is conditional on no lease at all and on the version just read: a
+// token that claimed the task after the janitor released it keeps its
+// claim, and the janitor does not write `open` over it.
+func (s *Service) releaseStale(ctx context.Context, st store.StaleTask) (bool, error) {
+	c, err := s.repo.GetConcept(ctx, st.BundleID, st.Path)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil // deleted meanwhile
+	}
+	if err != nil {
+		return false, wrap("get stale task", err)
+	}
+	if okf.TaskStatusOf(c.Status) != okf.TaskInProgress {
+		return false, nil // written back, or closed, by someone else since
+	}
+	v, err := s.writeTask(ctx, janitorToken, st.Slug, c, okf.TaskOpen, nil, asJanitor())
+	if err != nil {
+		if !errors.Is(err, store.ErrLeaseHeld) && !errors.Is(err, ErrVersionConflict) {
+			s.logger.Warn("capsa: stale task not written back to open; the next pass tries again", "path", c.Path, "error", err)
+		}
+		return false, nil // claimed again, or changed, since the lease was released: not the janitor's any more
+	}
+	s.audit(ctx, "", JanitorActor, "task.release", st.BundleID, st.Path,
+		map[string]any{"reason": "lease_expired", "holder": st.Holder, "version": v.Version})
+	return true, nil
 }
 
 // taskHolder is the holder of a lease: the caller's, else the token's name.
@@ -740,12 +799,14 @@ func writeBody(b *strings.Builder, closing, body string) {
 	}
 }
 
-// outcomeHeading is the body section a completion or a failure writes.
+// outcomeHeading is the body section a failure writes, as it is appended.
 const outcomeHeading = "## Outcome"
 
-// setOutcome returns the content with text under `## Outcome` in its body:
-// the section is replaced when the body has one (its subsections go with
-// it), else appended at the end. A heading inside a fenced block is text.
+// setOutcome returns the content with text under the `## Outcome` section of
+// its body: the section is replaced when the body has one — with everything
+// under it — else it is appended at the end. Sections are what the chunker
+// says they are (okf.SplitSections), so a heading inside a fenced block is
+// text, and the file keeps its own line endings.
 func setOutcome(content, text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -755,45 +816,12 @@ func setOutcome(content, text string) (string, error) {
 	if !ok {
 		return "", ErrInvalidConcept
 	}
-	lines := strings.SplitAfter(body, "\n")
-	start, stop := -1, len(lines)
-	fenced := false
-	for i, line := range lines {
-		l := strings.TrimRight(line, "\r\n")
-		if strings.HasPrefix(l, "```") || strings.HasPrefix(l, "~~~") {
-			fenced = !fenced
-			continue
-		}
-		if fenced {
-			continue
-		}
-		if l == outcomeHeading {
-			if start < 0 {
-				start = i
-			}
-			continue
-		}
-		if start >= 0 && (strings.HasPrefix(l, "# ") || strings.HasPrefix(l, "## ")) {
-			stop = i
-			break
-		}
+	o := okf.SplitSections(body)
+	nl := bodyLineBreak(body)
+	text = sectionText(text, nl)
+	if i, found := o.Find("Outcome"); found {
+		return front.String() + spliceSection(body, o, i, o.SubtreeEnd(i), text, nl), nil
 	}
-	section := outcomeHeading + "\n\n" + text + "\n"
-	after := strings.Join(lines[stop:], "")
-	if strings.TrimSpace(after) != "" {
-		section += "\n" // a blank line before what follows the section
-	}
-	if start < 0 {
-		gap := "\n\n"
-		if strings.TrimSpace(body) == "" {
-			gap = "\n"
-		}
-		return front.String() + strings.TrimRight(body, "\n") + gap + section, nil
-	}
-	before := strings.TrimRight(strings.Join(lines[:start], ""), "\n")
-	gap := ""
-	if before != "" {
-		gap = "\n\n"
-	}
-	return front.String() + before + gap + section + after, nil
+	out, err := appendSection(body, o, outcomeHeading, text, nl)
+	return front.String() + out, err
 }

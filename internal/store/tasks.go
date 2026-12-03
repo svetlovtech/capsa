@@ -81,10 +81,14 @@ func (r *Repo) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder s
 	return l, true, nil
 }
 
-// ClaimedTaskRow is a task the queue claimed: its lease and its path.
+// ClaimedTaskRow is a task the queue claimed: its lease, its path and the
+// task's version at the claim — what the claim's status write is made
+// conditional on.
 type ClaimedTaskRow struct {
 	TaskLease
 	Path string `db:"path"`
+	// Version is the task's version when the lease was taken.
+	Version int `db:"version"`
 }
 
 // ClaimNextReadyTask claims the first ready task of the bundle in path
@@ -115,7 +119,7 @@ func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID
 			RETURNING concept_id, token_id, holder, claimed_at, lease_until
 		)
 		SELECT x.concept_id AS concept_id, x.token_id::text AS token_id, x.holder AS holder,
-			x.claimed_at AS claimed_at, x.lease_until AS lease_until, true AS live, c.path AS path
+			x.claimed_at AS claimed_at, x.lease_until AS lease_until, true AS live, c.path AS path, c.version AS version
 		FROM claimed x JOIN memory_concepts c ON c.id = x.concept_id`,
 		bundleID, escapeLike(prefix)+"%", tokenID, holder, millis(lease))
 	if err != nil {

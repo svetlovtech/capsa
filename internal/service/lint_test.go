@@ -235,3 +235,46 @@ func TestServiceLintContent(t *testing.T) {
 	assert.Equal(t, "concepts/deploy.md", findings[0].Path, "the .md is taken off the way memory_put does")
 	assert.NotContains(t, rules, "OKF-I007")
 }
+
+// FixConcept is the linter's fix for one concept: a dry run says what would
+// change and writes nothing; apply stores it as a new version under the
+// calling token, with the scope rules of any write.
+func TestFixConcept(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	owner := token(t, svc, store.ScopeWrite, store.ScopeSkills)
+	const plain = "---\ntype: Note\n---\n# Deploy\n\nRun the playbook.\n"
+	_, _, err := svc.PutConcept(t.Context(), owner, f.slug, "notes/deploy", plain)
+	require.NoError(t, err)
+
+	applied, err := svc.FixConcept(t.Context(), token(t, svc, store.ScopeRead), f.slug, "notes/deploy", false)
+	require.NoError(t, err, "a dry run is a read")
+	assert.ElementsMatch(t, []string{"add title from the first heading", "add description from the first prose line"}, applied)
+	assert.Equal(t, plain, f.get(t, "notes/deploy").Content, "and writes nothing")
+
+	_, err = svc.FixConcept(t.Context(), token(t, svc, store.ScopeRead), f.slug, "notes/deploy", true)
+	assert.ErrorIs(t, err, ErrForbidden, "applying is a write")
+	_, _, err = svc.PutConcept(t.Context(), owner, f.slug, "skills/bare", "---\ntype: Skill\nname: bare\n---\n# Bare\n\nRun it.\n")
+	require.NoError(t, err)
+	_, err = svc.FixConcept(t.Context(), token(t, svc, store.ScopeWrite), f.slug, "skills/bare", true)
+	assert.ErrorIs(t, err, ErrForbidden, "a Skill takes skills, as for any write")
+
+	applied, err = svc.FixConcept(t.Context(), owner, f.slug, "notes/deploy.md", true)
+	require.NoError(t, err)
+	require.Len(t, applied, 2)
+	got := f.get(t, "notes/deploy")
+	assert.Equal(t, 2, got.Version)
+	assert.Contains(t, got.Content, "title: Deploy\n")
+	assert.Contains(t, got.Content, "description: Run the playbook.\n")
+	assert.Equal(t, owner.Name, f.versions(t, "notes/deploy")[0].Actor)
+
+	applied, err = svc.FixConcept(t.Context(), owner, f.slug, "notes/deploy", true)
+	require.NoError(t, err)
+	assert.Empty(t, applied, "a fixed concept needs nothing")
+	assert.Equal(t, 2, got.Version, "and writes nothing")
+
+	_, err = svc.FixConcept(t.Context(), owner, f.slug, "notes/ghost", true)
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	_, err = svc.FixConcept(t.Context(), owner, "no-bundle", "notes/deploy", false)
+	assert.ErrorIs(t, err, ErrNoBundle)
+}

@@ -285,15 +285,26 @@ func (s *Service) DeleteBundle(ctx context.Context, actor, slug string) error {
 }
 
 // audit records a write in the audit log. This is the audit policy of the
-// whole service, and every write goes through it: a write that happened is
-// reported as done even when its audit row fails. The caller asked for the
-// write, not for the row, and an error would send an agent to repeat what
-// already landed — a deleted bundle, an imported bundle, a minted token whose
-// plaintext is gone. A failed row is logged instead: a warning with the
-// identifiers of the write (action, bundle, path) and the database's error
-// code. The row holds identifiers only, and so does the log line. The write
-// runs without the caller's cancellation: a request that is cancelled after
-// its write landed still gets its row.
+// whole service, decided with the change feed in mind (the feed reads this
+// log): a row that is missing is a change no connected agent hears about.
+//
+// Where the write is a transaction the repository owns, the row is part of
+// the write and never goes through here: a concept write records its row in
+// its own transaction (store.WriteOptions.Audit), so the row is there
+// whenever the write is, and a row that cannot be written takes the write
+// back — the caller is told, and nothing half-landed.
+//
+// Everywhere else the write is a single statement or a sequence the service
+// runs, and the row follows it: a write that happened is reported as done
+// even when its row fails. The caller asked for the write, not for the row,
+// and an error would send an agent to repeat what already landed — a
+// deleted bundle, an imported bundle, a minted token whose plaintext is
+// gone. A failed row is logged instead: a warning with the identifiers of
+// the write (action, bundle, path) and the database's error code, which is
+// what tells an operator that the feed may be missing a change. The row
+// holds identifiers only, and so does the log line. The row runs without the
+// caller's cancellation: a request cancelled after its write landed still
+// gets its row.
 func (s *Service) audit(ctx context.Context, tokenID, actor, action, bundleID, conceptPath string, detail any) {
 	var raw json.RawMessage
 	if detail != nil {
@@ -604,6 +615,48 @@ func (s *Service) ListConcepts(ctx context.Context, tok *store.Token, slug, pref
 	return concepts, wrap("list concepts", err)
 }
 
+// Page sizes of a bundle listing.
+const (
+	DefaultListLimit = 200
+	MaxListLimit     = 1000
+)
+
+// ConceptPage is one page of a bundle's concepts, in path order. NextCursor
+// is the path of the last concept of the page, and empty on the last page.
+type ConceptPage struct {
+	Concepts   []store.ConceptSummary `json:"concepts"`
+	NextCursor string                 `json:"next_cursor,omitempty"`
+}
+
+// ListConceptsPage lists up to limit concepts of a bundle under a prefix, in
+// path order, starting after cursor (the path the previous page ended at).
+// limit 0 is DefaultListLimit; anything else is clamped to 1..MaxListLimit —
+// a small page is small, it is not raised to the default.
+func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, prefix, cursor string, limit int, includeNotCurrent bool) (*ConceptPage, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	switch limit {
+	case 0:
+		limit = DefaultListLimit
+	default:
+		limit = min(max(limit, 1), MaxListLimit)
+	}
+	rows, err := s.repo.ListConceptsPage(ctx, b.ID, NormalizePath(prefix), cursor, limit+1, includeNotCurrent)
+	if err != nil {
+		return nil, wrap("list concepts", err)
+	}
+	page := &ConceptPage{Concepts: rows}
+	if len(rows) > limit {
+		page.Concepts, page.NextCursor = rows[:limit], rows[limit-1].Path
+	}
+	return page, nil
+}
+
 // NormalizePath strips the ".md" suffix and slashes around a concept path.
 func NormalizePath(p string) string {
 	return strings.Trim(strings.TrimSuffix(strings.TrimSpace(p), ".md"), "/")
@@ -632,21 +685,38 @@ func ValidatePath(p string) error {
 	return nil
 }
 
+// ErrMalformedFrontmatter marks frontmatter that does not parse as YAML.
+// The parser's own message may quote the file — a key, an anchor name — so
+// it is never part of the error: the error names the path, nothing more.
+var ErrMalformedFrontmatter = errors.New("capsa: frontmatter does not parse")
+
+// parse reads a concept file; a file without a type is ErrInvalidConcept.
+func parse(p, content string) (*okf.Concept, error) {
+	c, err := okf.ParseConcept(p, path.Dir(p), []byte(content))
+	if errors.Is(err, okf.ErrNotConcept) {
+		return nil, fmt.Errorf("%w: frontmatter needs a non-empty `type`", ErrInvalidConcept)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", ErrMalformedFrontmatter, p)
+	}
+	return c, nil
+}
+
 // PutConcept stores a concept from its whole file content: a new concept, or
 // a new version of an existing one. Unchanged content is a no-op. The
 // concept is chunked and embedded at once when the provider answers; when it
-// does not, the chunks wait for the worker.
-func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string) (*ConceptView, bool, error) {
+// does not, the chunks wait for the worker. ExpectVersion refuses the write
+// when the concept is not at the version the caller read. The write records
+// its audit row in its own transaction.
+func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string, opts ...WriteOption) (*ConceptView, bool, error) {
+	o := writeOpts(opts)
 	if err := ValidatePath(conceptPath); err != nil {
 		return nil, false, err
 	}
 	p := NormalizePath(conceptPath)
-	c, err := okf.ParseConcept(p, path.Dir(p), []byte(content))
-	if errors.Is(err, okf.ErrNotConcept) {
-		return nil, false, fmt.Errorf("%w: frontmatter needs a non-empty `type`", ErrInvalidConcept)
-	}
+	c, err := parse(p, content)
 	if err != nil {
-		return nil, false, fmt.Errorf("parse concept: %w", err)
+		return nil, false, err
 	}
 	if err := mayPutType(tok, c.Type); err != nil {
 		return nil, false, err
@@ -656,12 +726,7 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 		return nil, false, err
 	}
 	row := s.conceptRow(b.ID, c)
-	_, err = s.repo.GetConcept(ctx, b.ID, p)
-	created := errors.Is(err, store.ErrNotFound)
-	if err != nil && !created {
-		return nil, false, fmt.Errorf("put concept: %w", err)
-	}
-	res, err := s.repo.UpsertConcept(ctx, row, tok.Name)
+	res, err := s.repo.UpsertConceptIf(ctx, row, tok.Name, o.storeOptions(tok))
 	if err != nil {
 		return nil, false, fmt.Errorf("put concept: %w", err)
 	}
@@ -676,15 +741,16 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 			return nil, false, err
 		}
 	}
-	s.audit(ctx, tok.ID, tok.Name, "concept.put", b.ID, p, map[string]any{"created": created, "version": res.Version, "hash": row.ContentHash})
 	row.ID, row.Version = res.ID, res.Version
 	v, err := s.view(ctx, b, row)
-	return v, created, err
+	return v, res.Created, err
 }
 
 // DeprecateConcept marks a concept deprecated in its own frontmatter, with
-// an optional replacement, and stores that as a new version.
-func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string) (*ConceptView, error) {
+// an optional replacement, and stores that as a new version. ExpectVersion
+// is checked as on PutConcept; without one, the write is conditional on the
+// version this deprecation itself read.
+func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string, opts ...WriteOption) (*ConceptView, error) {
 	p := NormalizePath(conceptPath)
 	if supersededBy != "" {
 		supersededBy = "/" + strings.Trim(supersededBy, "/")
@@ -700,7 +766,7 @@ func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, 
 	if err != nil {
 		return nil, fmt.Errorf("deprecate %s: %w", p, err)
 	}
-	v, _, err := s.PutConcept(ctx, tok, slug, p, content)
+	v, _, err := s.PutConcept(ctx, tok, slug, p, content, append(orExpected(opts, c.Version), auditAs("concept.deprecate", nil))...)
 	if err != nil {
 		return nil, err
 	}

@@ -24,9 +24,8 @@ import (
 // service's own; the transports map ErrInvalidSkill to 400, ErrNotASkill to
 // 400, ErrExists and ErrVersionConflict to 409.
 var (
-	ErrNotASkill       = errors.New("capsa: not a skill")
-	ErrInvalidSkill    = errors.New("capsa: invalid skill")
-	ErrVersionConflict = errors.New("capsa: version conflict")
+	ErrNotASkill    = errors.New("capsa: not a skill")
+	ErrInvalidSkill = errors.New("capsa: invalid skill")
 )
 
 const (
@@ -147,7 +146,8 @@ func (s *Service) skillByName(ctx context.Context, bundleID, name string) (*stor
 // PutSkill stores a skill under skills/<name>: type Skill, name, title =
 // name, description, and the body. A changed description or body is a new
 // version; an unchanged one writes nothing. expectedVersion 0 means no
-// check; any other value must be the stored version, or ErrVersionConflict.
+// check; any other value must be the stored version, or ErrVersionConflict
+// (StoredVersion reads the two) — for a skill that does not exist yet too.
 // On an update the keys PutSkill does not know are kept (§4.1: a producer
 // keeps what it did not change). created tells a new skill from a new
 // version. The token needs the `skills` scope; `write` alone is refused.
@@ -188,20 +188,18 @@ func (s *Service) PutSkill(ctx context.Context, tok *store.Token, slug, name, de
 			return nil, false, err
 		}
 	}
-	if !created && expectedVersion != 0 && expectedVersion != existing.Version {
-		return nil, false, fmt.Errorf("%w: %s is at version %d, expected %d", ErrVersionConflict, p, existing.Version, expectedVersion)
-	}
 	content := newSkillFile(name, description, body)
 	if !created {
 		if content, err = updateSkillFile(existing.Content, name, description, body); err != nil {
 			return nil, false, fmt.Errorf("rewrite %s: %w", p, err)
 		}
 	}
-	v, _, err := s.PutConcept(ctx, tok, slug, p, content)
+	// The version check is the repository's, in the transaction of the write:
+	// a skill that is not there yet refuses an expected version too.
+	v, _, err := s.PutConcept(ctx, tok, slug, p, content, ExpectVersion(expectedVersion), auditAs("skill.put", nil))
 	if err != nil {
 		return nil, false, err
 	}
-	s.audit(ctx, tok.ID, tok.Name, "skill.put", b.ID, p, map[string]any{"created": created, "version": v.Version})
 	return v, created, nil
 }
 

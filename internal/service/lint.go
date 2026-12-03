@@ -117,6 +117,50 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 	return report, fixed, nil
 }
 
+// FixConcept applies the linter's safe fixes to one stored concept: a dry
+// run (apply false) returns what would change and writes nothing; apply
+// stores the fixed file as a new version through PutConcept, under the
+// calling token — which takes the write scope, and `skills` for a Skill.
+// An empty answer means the concept needs no fix.
+func (s *Service) FixConcept(ctx context.Context, tok *store.Token, slug, conceptPath string, apply bool) ([]string, error) {
+	if apply {
+		if err := mayWrite(tok); err != nil {
+			return nil, err
+		}
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	p := NormalizePath(conceptPath)
+	if err := ValidatePath(p); err != nil {
+		return nil, err
+	}
+	c, err := s.repo.GetConcept(ctx, b.ID, p)
+	if err != nil {
+		return nil, fmt.Errorf("fix %s: %w", p, err)
+	}
+	if apply {
+		if err := mayPutType(tok, c.Type); err != nil {
+			return nil, err
+		}
+	}
+	content, applied, err := okf.FixContent(p, path.Dir(p), []byte(c.Content), okf.LintOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("fix %s: %w", p, err)
+	}
+	if !apply || len(applied) == 0 {
+		return applied, nil
+	}
+	if _, _, err := s.PutConcept(ctx, tok, slug, p, string(content), ExpectVersion(c.Version)); err != nil {
+		return nil, err
+	}
+	return applied, nil
+}
+
 // LintContent is the inline check before a memory_put: the rules of one
 // file, without the bundle. conceptPath is what memory_put would take.
 func (s *Service) LintContent(conceptPath, content string, opts okf.LintOptions) []okf.Finding {

@@ -26,15 +26,16 @@ var ErrInvalidQuery = errors.New("capsa: query is empty")
 
 // Query is one search.
 type Query struct {
-	Text string
+	Text string `json:"text"`
 	// Bundle is a slug; "" searches every bundle the token may read.
-	Bundle string
-	Type   string
-	Tags   []string
-	// IncludeNotCurrent also returns deprecated concepts.
-	IncludeNotCurrent bool
+	Bundle string   `json:"bundle"`
+	Type   string   `json:"type"`
+	Tags   []string `json:"tags"`
+	// IncludeNotCurrent also returns deprecated concepts — the tool's
+	// `include_deprecated`.
+	IncludeNotCurrent bool `json:"include_deprecated"`
 	// Limit is 0 for DefaultLimit.
-	Limit int
+	Limit int `json:"limit"`
 }
 
 // Hit is one result.
