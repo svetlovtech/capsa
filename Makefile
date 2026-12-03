@@ -76,8 +76,9 @@ run: build
 keygen:
 	$(GO) run ./cmd/capsa keygen
 
-## image: build the Docker image locally
+## image: build the Docker image locally (with the third-party notices)
 image:
+	scripts/thirdparty.sh --notices > THIRD-PARTY.md
 	docker build --build-arg VERSION=$(VERSION) -t capsa:$(VERSION) .
 
 ## up: start capsa and postgres with docker compose
