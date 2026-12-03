@@ -1163,6 +1163,22 @@ type EdgeInput struct {
 	Kind string
 }
 
+// LockBundle takes the bundle's row lock in the repository's transaction.
+// A rebuild of a bundle's edges takes it before it reads a single concept:
+// two rebuilds then run one after the other, and the second reads what the
+// first committed. Without it a rebuild that read before another's commit
+// and wrote after it put back the links the other had removed — the
+// whole-bundle replace cannot tell a stale row from a fresh one. A put and
+// a bundle's import hold this lock from their first statement (the bundle's
+// upsert updates the row), so for them the call is a no-op; the paths that
+// resolve the bundle outside their transaction need it.
+func (r *Repo) LockBundle(ctx context.Context, bundleID string) error {
+	if _, err := r.conn().Exec(ctx, `SELECT id FROM memory_bundles WHERE id = $1::uuid FOR UPDATE`, bundleID); err != nil {
+		return fmt.Errorf("lock bundle: %w", mapErr(err))
+	}
+	return nil
+}
+
 // ReplaceEdges stores the bundle graph of a bundle, replacing the previous
 // one. Edges whose ends are not both concepts of the bundle are dropped.
 func (r *Repo) ReplaceEdges(ctx context.Context, bundleID string, edges []EdgeInput) error {

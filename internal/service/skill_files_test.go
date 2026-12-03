@@ -774,6 +774,7 @@ func TestImportSkillsIsOneTransaction(t *testing.T) {
 	// A transaction with its audit row written, held open: the import's
 	// own row waits for the lock it holds.
 	held, release, heldDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	free := releaseOnce(t, release)
 	go func() {
 		heldDone <- f.repo.InTx(ctx, func(tx *store.Repo) error {
 			if err := tx.Audit(ctx, "", "holder", "bundle.lint_fix", "", "", nil); err != nil {
@@ -799,7 +800,7 @@ func TestImportSkillsIsOneTransaction(t *testing.T) {
 	list, err := svc.ListSkills(ctx, sk, f.slug)
 	require.NoError(t, err)
 	assert.Empty(t, list, "nothing of it is visible while its row waits")
-	close(release)
+	free()
 	require.NoError(t, <-heldDone)
 	require.NoError(t, <-done)
 	list, err = svc.ListSkills(ctx, sk, f.slug)

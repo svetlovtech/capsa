@@ -51,6 +51,7 @@ func (p *lateProvider) Embed(ctx context.Context, texts []string, kind embed.Kin
 func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 	f := newServiceFixture(t)
 	late := &lateProvider{Provider: embed.NewFake(1024), entered: make(chan struct{}), release: make(chan struct{})}
+	freeA := releaseOnce(t, late.release)
 	svc := New(f.repo, late, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, f.svc, store.ScopeWrite)
 	ctx := t.Context()
@@ -65,7 +66,7 @@ func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 	_, _, err := svc.PutConcept(ctx, writer, f.slug, "notes/a", "---\ntype: Note\n---\nbeta words here\n")
 	require.NoError(t, err)
 	// A's answer arrives: for a version that is not the concept's any more.
-	close(late.release)
+	freeA()
 	require.NoError(t, <-done)
 	res, err := svc.Search(ctx, writer, &Query{Text: "beta words here", Bundle: f.slug})
 	require.NoError(t, err)
@@ -76,6 +77,7 @@ func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 	// The same with B's chunk left pending — the provider failed for B —
 	// so that only the version stands between A's answer and B's chunk.
 	late2 := &lateProvider{Provider: embed.NewFake(1024), fail: map[int32]bool{2: true}, entered: make(chan struct{}), release: make(chan struct{})}
+	freeB := releaseOnce(t, late2.release)
 	svc = New(f.repo, late2, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	done = make(chan error, 1)
 	go func() {
@@ -88,7 +90,7 @@ func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 	pending, err := f.repo.ListPendingChunksOf(ctx, f.id(t, "notes/b"))
 	require.NoError(t, err)
 	require.Len(t, pending, 1, "B's chunk waits: the provider failed for it")
-	close(late2.release)
+	freeB()
 	require.NoError(t, <-done)
 	pending, err = f.repo.ListPendingChunksOf(ctx, f.id(t, "notes/b"))
 	require.NoError(t, err)

@@ -44,6 +44,7 @@ func TestAuditIdsFollowCommits(t *testing.T) {
 		return svc.conceptRow(b.ID, c)
 	}
 	inside, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	free := releaseOnce(t, release)
 	go func() {
 		done <- repo.InTx(ctx, func(tx *store.Repo) error {
 			if _, err := tx.UpsertConceptIf(ctx, rowOf("a"), "a", store.WriteOptions{Audit: &store.AuditRow{Actor: "a", Action: "concept.put"}}); err != nil {
@@ -83,7 +84,7 @@ func TestAuditIdsFollowCommits(t *testing.T) {
 	}
 	assert.Less(t, page.Next, aID, "the head is the last committed row, before A's id")
 
-	close(release)
+	free()
 	require.NoError(t, <-done)
 	_, _, err = svc.PutConcept(ctx, writer, f.slug, "b", "---\ntype: Note\n---\nb\n")
 	require.NoError(t, err)
