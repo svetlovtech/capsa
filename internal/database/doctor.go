@@ -19,8 +19,12 @@ type Status string
 
 // The statuses of the doctor's checks.
 const (
-	StatusOK     Status = "ok"
+	StatusOK Status = "ok"
+	// StatusFailed: the server cannot start against this database.
 	StatusFailed Status = "failed"
+	// StatusWarn: the server starts, and something is off that an operator
+	// should know — it does not make the report not ready.
+	StatusWarn Status = "warn"
 )
 
 // Check is one line of the doctor's report.
@@ -56,9 +60,11 @@ const MinVectorVersion = "0.7.0"
 // PostgreSQL 13 or newer, the pgvector extension present on the server, new
 // enough, created in this database, and this role allowed to create tables.
 // With fix it creates the extension when the server has it and the role may.
+// embeddings says whether an embedding provider is configured: with sealed
+// content stored and none, search by meaning is off, and the report warns.
 // The report comes back whatever is found; the error is for failures of the
 // examination itself.
-func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger) (Report, error) {
+func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger, embeddings bool) (Report, error) {
 	r := Report{Ready: true}
 	u, err := url.Parse(dsn)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Host == "" {
@@ -158,6 +164,21 @@ func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger) (Rep
 				Fix: "if the migrations ledger is dirty (a run interrupted halfway), inspect schema_migrations and force the version back once you have checked the database: see the capsa README"})
 		} else {
 			r.add(Check{Name: "schema", Status: StatusOK, Detail: "migrations applied"})
+			// Sealed content has no full-text index: without an embedding
+			// provider there is no search by meaning at all, and an empty
+			// answer reads as "no such knowledge". Found, not counted: one
+			// row is enough to say it.
+			if !embeddings {
+				var sealed bool
+				if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_concepts WHERE content LIKE 'enc1:%' LIMIT 1)`).Scan(&sealed); err != nil {
+					return r, fmt.Errorf("look for sealed content: %w", err)
+				}
+				if sealed {
+					r.add(Check{Name: "search", Status: StatusWarn,
+						Detail: "sealed content is stored and no embedding provider is configured: search by meaning is off",
+						Fix:    "set CAPSA_EMBEDDINGS_BASE_URL (and CAPSA_EMBEDDINGS_MODEL) and restart, then run `capsa index` to embed what is pending"})
+				}
+			}
 		}
 	}
 	return r, nil
