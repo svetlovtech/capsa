@@ -220,6 +220,13 @@ func (e *endpoint) fails(name, args string) string {
 // The catalog
 // ---------------------------------------------------------------------------
 
+// bare are the argument names that need no description: the name is the
+// description, and a catalog a model reads on every turn pays for every byte.
+var bare = map[string]bool{
+	"bundle": true, "path": true, "name": true, "title": true, "description": true, "body": true, "content": true,
+	"reason": true, "superseded_by": true, "status": true, "action": true, "include_deprecated": true,
+}
+
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
 	"memory_search": true, "memory_get": true, "memory_list": true,
@@ -315,7 +322,11 @@ func TestSchemas(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(schema), &s), schema)
 			assert.Equal(t, "object", s["type"])
 			assert.Equal(t, false, s["additionalProperties"])
+			// A property is described unless its name already says it.
 			for prop, def := range s["properties"].(map[string]any) {
+				if bare[prop] {
+					continue
+				}
 				assert.NotEmpty(t, def.(map[string]any)["description"], "property %s is described", prop)
 			}
 			if required, ok := s["required"].([]any); ok {
