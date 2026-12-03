@@ -607,7 +607,7 @@ A tag `vX.Y.Z` on `main` runs `.github/workflows/release.yml`: GoReleaser builds
 - A skill as a folder: `<name>/SKILL.md` and its files, stored with the skill and sealed like every content column; `capsa import --skills` and `capsa export --skills`; `files` on `skill_put` and `file` on `skill_get` (`docs/skills.md`).
 - Embedding model identity: record the model per chunk and re-embed on change (a second 1024-dimension model today mixes vectors silently).
 
-**On `main`, waiting for the next release**: the MCP server on the official SDK as revision 2026-07-28 — stateless, structured content, `isError`, `tools/list` filtered by scope and by `CAPSA_TOOLS`, a byte budget on every answer — and `capsa mcp` over stdio; the ten task, skill and lint tools and their admin routes; tasks with a lease (migration `000003`, the janitor); skills under the `skills` scope; the OKF linter (`capsa lint`, 46 rules); the admin console; the distribution chain (packages, Scoop, Homebrew cask, install script, MCP Registry); CI under a 44-linter gate with a 91.4 % coverage of the statements.
+**On `main`, waiting for the next release**: the MCP server on the official SDK as revision 2026-07-28 — stateless, structured content, `isError`, `tools/list` filtered by scope and by `CAPSA_TOOLS`, a byte budget on every answer — and `capsa mcp` over stdio; the ten task, skill and lint tools and their admin routes; tasks with a lease (migration `000003`, the janitor); skills under the `skills` scope; the OKF linter (`capsa lint`, 46 rules); the admin console; the distribution chain (packages, Scoop, Homebrew cask, install script, MCP Registry); CI under a 44-linter gate with a 90.9 % coverage of the statements.
 
 **Next, in this order:**
 

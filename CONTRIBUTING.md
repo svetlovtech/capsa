@@ -31,7 +31,7 @@ DB_PORT=5432 DB_USER=postgres DB_PASSWORD=postgres go test -race -shuffle=on -co
 make cover DB_PORT=5432 DB_PASSWORD=postgres   # the same, with a profile: the coverage per package and the total
 ```
 
-CI runs the suite with `-race -shuffle=on`, gates the total coverage at 70 % and uploads the profile to Codecov; `make coverage-gate` is that gate in one command. The tree covers 91.4 % of the statements (measured 2026-12-03); the gate is a floor, not a target.
+CI runs the suite with `-race -shuffle=on`, gates the total coverage at 70 % and uploads the profile to Codecov; `make coverage-gate` is that gate in one command. The tree covers 90.9 % of the statements (measured 2026-12-03); the gate is a floor, not a target.
 
 `DB_HOST` (default `127.0.0.1`), `DB_NAME` (default `postgres`) and `DB_SSLMODE` (default `disable`) can be overridden the same way. Every database test gets a fresh scratch database (`capsa_<timestamp>`), migrates it the way the binary does, and drops it at the end — you need a role that may `CREATE DATABASE` and `CREATE EXTENSION vector`, which `postgres` is on the Docker image. The scratch databases come from `internal/testdb`: `testdb.New(t)` (migrated, with a pool) or `testdb.Create(t)` (empty, a DSN — for a test that applies the migrations itself).
 
