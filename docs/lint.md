@@ -193,7 +193,12 @@ type FixedConcept struct {
 ```
 
 The content is read through the store (`ListConceptContents`) and written
-through `PutConcept`, so the sealing rules hold. `ImportStats.Lint` carries
+through `PutConcept`, so the sealing rules hold — and the lease rule with
+them: a fix that touches a task another holder has claimed is refused until
+the task is free when the write is a token's (`okf_lint` with `fix: apply`,
+the admin route: "the task is held by another token"), because a claimed task
+is its holder's to write. The CLI's `FixBundleAs` runs as the process and is
+held by no lease. `ImportStats.Lint` carries
 `LintCounts{Errors, Warnings}`: the lint never blocks an import.
 
 ## The MCP tool and the admin routes
