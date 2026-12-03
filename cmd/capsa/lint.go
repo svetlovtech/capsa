@@ -190,13 +190,13 @@ func lintStored(c *cli, cmd *cobra.Command, slug, format string, strict, fix, ye
 		return err
 	}
 	if !fix {
-		report, err := svc.LintBundleAs(ctxBG(), slug, okf.LintOptions{})
+		report, err := svc.LintBundleAs(cmd.Context(), slug, okf.LintOptions{})
 		if err != nil {
 			return fmt.Errorf("lint: %w", err)
 		}
 		return printReport(cmd.OutOrStdout(), format, report, strict)
 	}
-	report, fixed, err := svc.FixBundleAs(ctxBG(), cliLintActor, slug, yes)
+	report, fixed, err := svc.FixBundleAs(cmd.Context(), cliLintActor, slug, yes)
 	if err != nil {
 		return fmt.Errorf("lint: %w", err)
 	}

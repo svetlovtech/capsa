@@ -3,7 +3,6 @@ package okf
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -191,9 +190,10 @@ func items(v *yaml.Node) []*yaml.Node {
 	return nil
 }
 
-// listOf is items over the decoded value, index by index: nil marks an
-// entry that is not a mapping.
-func listOf(v any) []map[string]any {
+// mappingsOf is items over the decoded value, index by index: nil marks an
+// entry that is not a mapping. (listOf in okf.go keeps the raw items; the
+// file rules need the mappings and their positions.)
+func mappingsOf(v any) []map[string]any {
 	switch t := v.(type) {
 	case []any:
 		out := make([]map[string]any, len(t))
@@ -297,7 +297,7 @@ func (f *fileLint) frontmatter() {
 	_, statusNode := d.key("status")
 	hasStatus := statusNode != nil && statusNode.Tag != "!!null" && strings.TrimSpace(statusNode.Value) != ""
 	if isTask {
-		if hasStatus && !slices.Contains(taskStatuses, c.Status) {
+		if hasStatus && !IsTaskStatus(c.Status) {
 			l.emitf("CAPSA-W002", p, d.keyLine("status"), "task status %s is not one of open, in_progress, done, failed, cancelled", quoteValue(c.Status))
 		}
 	} else if c.Status != StatusStable && c.Status != StatusDraft && c.Status != StatusDeprecated {
@@ -334,7 +334,7 @@ func (f *fileLint) frontmatter() {
 		f.timestamp(gm["at"], "generated.at", sub(gv, "at"), d.fileLine(gk))
 	}
 	_, vv := d.key("verified")
-	events := listOf(d.fm["verified"])
+	events := mappingsOf(d.fm["verified"])
 	for i, item := range items(vv) {
 		m := at(events, i)
 		if m == nil || str(m["by"]) == "" || isNull(m["at"]) {
@@ -357,7 +357,7 @@ func (f *fileLint) frontmatter() {
 	// Provenance (§5.1).
 	_, sv := d.key("sources")
 	f.ids = map[string]bool{}
-	sources := listOf(d.fm["sources"])
+	sources := mappingsOf(d.fm["sources"])
 	for i, item := range items(sv) {
 		m := at(sources, i)
 		if m == nil || str(m["resource"]) == "" {
@@ -403,7 +403,7 @@ func (f *fileLint) computation() {
 	if str(d.fm["runtime"]) == "" {
 		l.emit("OKF-W017", p, d.typeLine(), "an Attested Computation without runtime is never attestable: capsa must not show its values as attested (§10.2)", "")
 	}
-	params := listOf(d.fm["parameters"])
+	params := mappingsOf(d.fm["parameters"])
 	if _, pv := d.key("parameters"); pv != nil {
 		for i, item := range items(pv) {
 			if m := at(params, i); m == nil || str(m["name"]) == "" || str(m["type"]) == "" {
