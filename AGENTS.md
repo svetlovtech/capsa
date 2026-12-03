@@ -25,7 +25,7 @@ before the first edit; it is the short list. The long explanations are in
   spec revision, a provider's API, a GitHub action's major — is looked up
   (web search, the official page) and the lookup date is written next to the
   claim. It is never recalled from memory; a year-old number is a wrong number.
-- Three facts about the model that code and docs must agree on:
+- Four facts about the model that code and docs must agree on:
   - `memory_remember` is an **append-only episode log**. `memory_search` does not
     search it and nothing consolidates it yet. `memory_put` is the tool for
     knowledge that must be found later, and its description says so.
@@ -274,6 +274,11 @@ minutes away from its first write.
   variable; a repeated-byte or short key is refused.
 - The server **refuses to start** when sealed content exists without a key, or the key
   does not open it. `capsa encrypt`/`decrypt` prove the key before touching a row.
+- Encryption is optional and off by default — say so wherever a text first mentions it;
+  the owner read the product as mandatory on 2026-12-03. Turning it off is `capsa
+  decrypt --yes` first, the key removed from the environment second: while a key is
+  configured, new rows are sealed again, and a key removed first leaves sealed rows the
+  server refuses to start on.
 - `capsa import` without an embeddings endpoint is not an error: chunks stay pending
   (`capsa stats`) until `CAPSA_EMBEDDINGS_BASE_URL` is set and `capsa index` runs.
 - Exit codes: 0 success, 1 failure, 2 usage error. Bare `capsa` prints help; the

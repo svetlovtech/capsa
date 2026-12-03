@@ -17,7 +17,7 @@ You will get an acknowledgement within a few days. If a fix is warranted, it shi
 
 ## What capsa protects, and what it does not
 
-capsa seals **content at rest**. The threat it is built for is a database or host compromise: a dump of the database, a stolen disk, a backup that leaks, a cloud account with read access to the tables. Against that, an attacker sees the structure of the knowledge base — paths, types, tags, statuses, who wrote what and when — but not the text of a concept, a chunk, an episode or a search query.
+capsa can seal **content at rest**. It is optional and off by default: a run without a content key stores plaintext, and that is a supported mode — nothing in it is a misconfiguration. What follows is the threat sealing answers, for those who choose it. The threat it is built for is a database or host compromise: a dump of the database, a stolen disk, a backup that leaks, a cloud account with read access to the tables. Against that, an attacker sees the structure of the knowledge base — paths, types, tags, statuses, who wrote what and when — but not the text of a concept, a chunk, an episode or a search query.
 
 What is **not** protected:
 
@@ -79,7 +79,8 @@ The `tsv` column deserves a note: with no key it is a full-text index of every c
 
 ## Operational guidance
 
-- **Key first, then store.** Generate with `capsa keygen`, keep it in a password manager, point `CAPSA_CONTENT_KEY_FILE` at a `chmod 600` file, and only then import what must be sealed. Rows written before the key existed stay plaintext until `capsa encrypt` rewrites them; the server logs how many are left at every start.
+- **Key first, then store — or no key at all.** Without a key the content is stored as plaintext, by design. To seal: generate with `capsa keygen`, keep it in a password manager, point `CAPSA_CONTENT_KEY_FILE` at a `chmod 600` file, and only then import what must be sealed. Rows written before the key existed stay plaintext until `capsa encrypt` rewrites them; the server logs how many are left at every start.
+- **To turn encryption off, decrypt first and remove the key second.** Encryption is the presence of the key: while one is configured, a row written after `capsa decrypt --yes` is sealed again. So the order is `capsa decrypt --yes` (its answer's `next` field says the rest), then remove `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE`, then restart. The other order leaves sealed rows and a server that refuses to start — `N content values are sealed but no content key is configured`; the way back is the key, once, and the decrypt. Plaintext from then on has the exposure of this section's "not protected" list: anyone with the database has the content.
 - **A lost key is a lost database.** There is no escrow and no recovery. Back up the key with the same care as the database — separately from it.
 - **Backups:** `pg_dump` of a sealed database is still sealed; a dump of a plaintext one is not. `capsa decrypt --yes` puts plaintext back into every row — use it only as a rollback or as the step before a key change, and re-encrypt (or destroy the dump) afterwards. `capsa export --slug X --dir D` writes a bundle as plaintext markdown (files `0600`, directories `0750`): treat the directory as you treat the content key file.
 - **Key rotation:** `capsa decrypt --yes` with the old key, then `capsa encrypt --yes` with the new one. Both are mass rewrites; run them when agents are idle (the rewrite locks every row with `FOR UPDATE` and gives up after 30 s if a connection holds them). Between the two commands the content is plaintext in the database: rotate when nothing else runs, and destroy any dump taken in between.
