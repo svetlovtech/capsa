@@ -63,7 +63,7 @@ type Change struct {
 	// Kind is the action: concept.put, concept.edit, concept.deprecate,
 	// concept.delete, task.create, task.claim, task.complete, task.fail,
 	// task.release, skill.put, skill.replace_files, bundle.import,
-	// bundle.import_skills, bundle.delete.
+	// bundle.import_skills, bundle.delete, episode.consolidate.
 	Kind string `db:"kind" json:"kind"`
 	// Actor is whose write it was — a token's name, an identifier, never
 	// content — so that a client can skip its own. Empty for a row that
@@ -85,15 +85,18 @@ type Change struct {
 var bundleActions = []string{"bundle.import", "bundle.import_skills", "bundle.delete"}
 
 // changeActions are the actions the change feed shows: what changed the
-// knowledge. Not the tokens', not an episode (an append-only log nobody
-// searches), not a bundle's creation (empty: its first concept is the
+// knowledge. Not the tokens', not an episode's append (an append-only log
+// nobody searches), not a bundle's creation (empty: its first concept is the
 // change), not a lint run's summary (each fixed concept is a concept.put).
 // A skill's files are a change: a skill is its SKILL.md and what it loads.
+// An episode's mark is one too: it says the episode was handled, with which
+// outcome — a person must be able to see that in the feed (journal 016).
 var changeActions = []string{
 	"concept.put", "concept.edit", "concept.deprecate", "concept.delete",
 	"task.create", "task.claim", "task.complete", "task.fail", "task.release",
 	"skill.put", "skill.replace_files",
 	"bundle.import", "bundle.import_skills", "bundle.delete",
+	"episode.consolidate",
 }
 
 // AuditHead is the newest id of the audit log — where a baseline cursor
