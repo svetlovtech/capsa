@@ -1,6 +1,7 @@
 package okf
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -34,6 +35,39 @@ type Bundle struct {
 	// They are not followed: a link is a way out of the bundle, and a bundle
 	// is its files. The root itself may be a link (it is resolved first).
 	Skipped []string
+	// Reserved are the index.md and log.md files of the tree (§3.1) with
+	// their content, in path order. A bundle built in memory (stored
+	// concepts) has none.
+	Reserved []ReservedFile
+	// ByteOrderMark lists the Markdown files that start with a byte order
+	// mark: ParseConcept strips it before Content, so only the scan knows.
+	ByteOrderMark []string
+	// FileErrors are the files a lenient scan (ScanBundleOptions.Lenient)
+	// could not read as OKF; a strict scan fails on the first of them.
+	FileErrors []FileError
+}
+
+// ReservedFile is an index.md or log.md of a bundle, with its content.
+type ReservedFile struct {
+	Path    string
+	Content []byte
+}
+
+// FileError is a Markdown file whose frontmatter does not parse: a strict
+// scan returns it as the bundle error, a lenient one collects it here, with
+// the content, so that a linter can point at the line.
+type FileError struct {
+	Path    string
+	Err     error
+	Content []byte
+}
+
+// ScanBundleOptions tunes ScanBundleWith.
+type ScanBundleOptions struct {
+	// Lenient keeps scanning past a file whose frontmatter does not parse:
+	// the error is collected in Bundle.FileErrors instead of aborting the
+	// scan with it.
+	Lenient bool
 }
 
 // ScanBundle reads the bundle under root: dot-paths are not part of it,
@@ -42,6 +76,12 @@ type Bundle struct {
 // links are skipped and listed; every read goes through an os.Root, so a link
 // swapped in under the walk cannot lead outside the bundle either.
 func ScanBundle(root string) (*Bundle, error) {
+	return ScanBundleWith(root, ScanBundleOptions{})
+}
+
+// ScanBundleWith is ScanBundle with options: a lenient scan does not stop at
+// a file it cannot read as OKF.
+func ScanBundleWith(root string, opts ScanBundleOptions) (*Bundle, error) {
 	root = filepath.Clean(root)
 	if canonical, err := filepath.EvalSymlinks(root); err == nil {
 		root = canonical // the root may itself be a link: it is the bundle the caller named
@@ -85,7 +125,11 @@ func ScanBundle(root string) (*Bundle, error) {
 		if rerr != nil {
 			return fmt.Errorf("okf: read %s: %w", rel, rerr)
 		}
+		if bytes.HasPrefix(raw, []byte("\ufeff")) {
+			b.ByteOrderMark = append(b.ByteOrderMark, rel)
+		}
 		if reserved[strings.ToLower(d.Name())] {
+			b.Reserved = append(b.Reserved, ReservedFile{Path: rel, Content: raw})
 			if rel == "index.md" {
 				b.readRootIndex(raw)
 			}
@@ -97,7 +141,12 @@ func ScanBundle(root string) (*Bundle, error) {
 			return nil
 		}
 		if perr != nil {
-			return fmt.Errorf("okf: bundle file %s: %w", rel, perr)
+			err := fmt.Errorf("okf: bundle file %s: %w", rel, perr)
+			if opts.Lenient {
+				b.FileErrors = append(b.FileErrors, FileError{Path: rel, Err: err, Content: raw})
+				return nil
+			}
+			return err
 		}
 		b.Concepts = append(b.Concepts, c)
 		return nil

@@ -1,0 +1,217 @@
+package service
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// A report over a stored bundle has the bundle's context — the neighbors,
+// the ids — and the token's restriction: a foreign bundle is not found.
+func TestLintStoredBundle(t *testing.T) {
+	svc, _ := newService(t, nil)
+	root := writeFiles(t, map[string]string{
+		"index.md":         "---\nokf_version: \"0.3\"\n---\n# KB\n- [chat](services/chat.md)\n",
+		"log.md":           "# Log\n\n## May 1\n",
+		"README.md":        "# not stored\n",
+		"services/chat.md": "---\ntype: Service\ntitle: chat\ndescription: The bridge\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\nstatus: Active\n---\n# chat\n\nSee [joy](joy.md) and [gone](/nope.md).\n",
+		"services/joy.md":  "---\ntype: Service\ntitle: joy\ndescription: The other\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# joy\n",
+	})
+	st, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, LintCounts{Errors: 1, Warnings: 1}, st.Lint, "a log.md date and an unknown status; the import is not blocked")
+	assert.Equal(t, 2, st.Concepts)
+
+	tok := token(t, svc, store.ScopeRead)
+	rep, err := svc.LintBundle(t.Context(), tok, "kb", okf.LintOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "kb", rep.Bundle)
+	assert.Equal(t, "0.3", rep.OKFVersion)
+	assert.Equal(t, LintSourceStored, rep.Source)
+	assert.Equal(t, 2, rep.Files)
+	assert.Zero(t, rep.Errors, "the log.md is not stored, so its date is not the stored bundle's problem")
+	assert.Equal(t, []string{"services/chat.md:6:OKF-W006", "services/chat.md:10:OKF-I007"}, keysOf(rep))
+
+	// The same directory lints with more: the files capsa does not keep.
+	dir := lintDir(t, root)
+	assert.Equal(t, 1, dir.Errors)
+	assert.Len(t, dir.Findings, len(rep.Findings)+3, "the log date, the README, and the index entry without a description")
+
+	_, err = svc.CreateBundle(t.Context(), "admin", "other", "", "")
+	require.NoError(t, err)
+	_, other, err := svc.CreateToken(t.Context(), "admin", "other-only", []string{store.ScopeRead}, []string{"other"})
+	require.NoError(t, err)
+	_, err = svc.LintBundle(t.Context(), other, "kb", okf.LintOptions{})
+	assert.ErrorIs(t, err, ErrNoBundle, "a foreign bundle answers like an unknown one")
+	_, err = svc.LintBundle(t.Context(), tok, "nope", okf.LintOptions{})
+	assert.ErrorIs(t, err, ErrNoBundle)
+}
+
+// keysOf lists a report's findings as path:line:rule.
+func keysOf(rep *LintReport) []string {
+	keys := make([]string, 0, len(rep.Findings))
+	for _, f := range rep.Findings {
+		keys = append(keys, f.Path+":"+itoa(f.Line)+":"+f.Rule)
+	}
+	return keys
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
+
+// lintDir lints the directory the way the CLI does.
+func lintDir(t *testing.T, root string) *okf.LintReport {
+	t.Helper()
+	b, err := okf.ScanBundleWith(root, okf.ScanBundleOptions{Lenient: true})
+	require.NoError(t, err)
+	rep, err := okf.LintBundle(b, okf.LintOptions{})
+	require.NoError(t, err)
+	return rep
+}
+
+// The fix path: a dry run changes nothing and says what would change; apply
+// stores a new version of each fixed concept through PutConcept, under the
+// calling token, and audits it.
+func TestFixStoredBundle(t *testing.T) {
+	svc, repo := newService(t, nil)
+	writer := token(t, svc, store.ScopeWrite)
+	body := "# chat\n\nThe bridge runs on 8110. See [joy](joy.md).\n"
+	in := "---\ntype: Service\nx-keep: yes\n---\n" + body
+	_, created, err := svc.PutConcept(t.Context(), writer, "kb", "services/chat", in)
+	require.NoError(t, err)
+	assert.True(t, created)
+	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "services/joy", "---\ntype: Service\ntitle: joy\ndescription: fine\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# joy\n")
+	require.NoError(t, err)
+
+	rep, fixed, err := svc.FixBundle(t.Context(), writer, "kb", false)
+	require.NoError(t, err)
+	require.Len(t, fixed, 1)
+	assert.Equal(t, FixedConcept{Path: "services/chat", Applied: []string{"add title from the first heading", "add description from the first prose line"}}, fixed[0], "a dry run writes no version")
+	c, err := svc.GetConcept(t.Context(), writer, "kb", "services/chat")
+	require.NoError(t, err)
+	assert.Equal(t, 1, c.Version, "the dry run changed nothing")
+	assert.Equal(t, in, c.Content)
+	assert.True(t, rep.Warnings >= 0 && rep.Errors == 0, "the dry run reports what is there now")
+
+	rep, fixed, err = svc.FixBundle(t.Context(), writer, "kb", true)
+	require.NoError(t, err)
+	require.Len(t, fixed, 1)
+	assert.Equal(t, 2, fixed[0].Version)
+	assert.Equal(t, []string{"services/chat"}, pathsOf(fixed))
+	assert.False(t, hasRuleKey(rep, "OKF-I001") || hasRuleKey(rep, "OKF-I002"), "the report after apply shows what is left: nothing fixable")
+	c, err = svc.GetConcept(t.Context(), writer, "kb", "services/chat")
+	require.NoError(t, err)
+	assert.Equal(t, 2, c.Version)
+	assert.Equal(t, "chat", c.Title)
+	assert.Equal(t, "The bridge runs on 8110. See [joy](joy.md).", c.Description)
+	assert.True(t, strings.HasSuffix(c.Content, body), "the body is byte for byte what it was")
+	assert.Contains(t, c.Content, "x-keep: yes\n", "the unknown key survives")
+	assertActor(t, repo, "kb", "services/chat", 2, writer.Name, "the token is the actor of the version")
+
+	audit, err := repo.RecentAudit(t.Context(), 20)
+	require.NoError(t, err)
+	actions := make([]string, 0, len(audit))
+	for _, a := range audit {
+		actions = append(actions, a.Action)
+	}
+	assert.Contains(t, actions, "bundle.lint_fix")
+	assert.Contains(t, actions, "concept.put")
+
+	// Nothing left to fix.
+	_, fixed, err = svc.FixBundle(t.Context(), writer, "kb", true)
+	require.NoError(t, err)
+	assert.Empty(t, fixed)
+	c, err = svc.GetConcept(t.Context(), writer, "kb", "services/chat")
+	require.NoError(t, err)
+	assert.Equal(t, 2, c.Version, "a second apply writes no version")
+
+	// The CLI's path: an actor instead of a token.
+	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "draft", "---\ntype: Note\n---\n# Draft\n\nA draft note.\n")
+	require.NoError(t, err)
+	_, fixed, err = svc.FixBundleAs(t.Context(), "cli:lint", "kb", true)
+	require.NoError(t, err)
+	require.Len(t, fixed, 1)
+	assert.Equal(t, "draft", fixed[0].Path)
+	assert.Equal(t, 2, fixed[0].Version)
+	assertActor(t, repo, "kb", "draft", 2, "cli:lint", "the CLI's actor is on the version")
+
+	_, _, err = svc.FixBundle(t.Context(), writer, "nope", true)
+	assert.ErrorIs(t, err, ErrNoBundle)
+}
+
+// assertActor checks who stored one version of a concept.
+func assertActor(t *testing.T, repo *store.Repo, slug, p string, version int, actor, msg string) {
+	t.Helper()
+	b, err := repo.GetBundle(t.Context(), slug)
+	require.NoError(t, err)
+	row, err := repo.GetConcept(t.Context(), b.ID, p)
+	require.NoError(t, err)
+	versions, err := repo.ListVersions(t.Context(), row.ID)
+	require.NoError(t, err)
+	for _, v := range versions {
+		if v.Version == version {
+			assert.Equal(t, actor, v.Actor, msg)
+			return
+		}
+	}
+	t.Fatalf("no version %d of %s", version, p)
+}
+
+func pathsOf(fixed []FixedConcept) []string {
+	out := make([]string, len(fixed))
+	for i, f := range fixed {
+		out[i] = f.Path
+	}
+	return out
+}
+
+func hasRuleKey(rep *LintReport, id string) bool {
+	for _, f := range rep.Findings {
+		if f.Rule == id {
+			return true
+		}
+	}
+	return false
+}
+
+// The import reports what the linter found, and is never blocked by it.
+func TestImportReportsLintCounts(t *testing.T) {
+	svc, _ := newService(t, nil)
+	clean := writeFiles(t, map[string]string{"a.md": "---\ntype: x\ntitle: A\ndescription: A\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# A\n\nText.\n"})
+	st, err := svc.ImportBundle(t.Context(), "import", clean, "clean", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, LintCounts{}, st.Lint)
+
+	ugly := writeFiles(t, map[string]string{
+		"log.md":    "# Log\n\n## May 1\n",
+		"broken.md": "---\ntype: [oops\n---\n",
+		"status.md": "---\ntype: x\ntitle: S\ndescription: S\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\nstatus: Archived\n---\n# S\n",
+	})
+	_, err = svc.ImportBundle(t.Context(), "import", ugly, "ugly", false, false)
+	require.Error(t, err, "a file that does not parse still stops the import: that is not the linter's call")
+	ugly = writeFiles(t, map[string]string{
+		"log.md":    "# Log\n\n## May 1\n",
+		"status.md": "---\ntype: x\ntitle: S\ndescription: S\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\nstatus: Archived\n---\n# S\n",
+	})
+	st, err = svc.ImportBundle(t.Context(), "import", ugly, "ugly", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, LintCounts{Errors: 1, Warnings: 1}, st.Lint)
+	assert.Equal(t, 1, st.Created, "the concept is stored although its status is unknown")
+}
+
+func TestServiceLintContent(t *testing.T) {
+	svc, _ := newService(t, nil)
+	findings := svc.LintContent("concepts/deploy.md", "---\ntype: x\nstatus: Active\n---\n# T\n\nSee [a](./a.md).\n", okf.LintOptions{})
+	rules := make([]string, 0, len(findings))
+	for _, f := range findings {
+		rules = append(rules, f.Rule)
+	}
+	assert.Contains(t, rules, "OKF-W006")
+	assert.Equal(t, "concepts/deploy.md", findings[0].Path, "the .md is taken off the way memory_put does")
+	assert.NotContains(t, rules, "OKF-I007")
+}
