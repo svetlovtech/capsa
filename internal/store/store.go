@@ -452,18 +452,28 @@ var ErrVersionConflict = errors.New("capsa: version conflict")
 // one the caller expected. For a concept that does not exist, Stored is 0
 // and the error is also ErrNotFound: it says the concept is missing and
 // that the expected version was wrong, and a transport may answer either.
+// For a concept that was created while the write was on its way, Stored is
+// 1 and the text says so.
 type VersionConflictError struct {
 	Path     string
 	Stored   int
 	Expected int
+	// MustNotExist says the write was a creation only: the text says the
+	// concept exists rather than that the version is another one.
+	MustNotExist bool
+	// meanwhile says the write was unconditional and the row appeared
+	// under it: the text asks the caller to read the concept and decide.
+	meanwhile bool
 }
 
 func (e *VersionConflictError) Error() string {
 	switch {
 	case e.Stored == 0:
 		return fmt.Sprintf("%v: %s does not exist; expected version %d", ErrVersionConflict, e.Path, e.Expected)
-	case e.Expected == 0:
+	case e.MustNotExist:
 		return fmt.Sprintf("%v: %s exists, at version %d; it was to be created new", ErrVersionConflict, e.Path, e.Stored)
+	case e.meanwhile:
+		return fmt.Sprintf("%v: %s was created meanwhile, at version %d; read it and decide", ErrVersionConflict, e.Path, e.Stored)
 	}
 	return fmt.Sprintf("%v: %s is at version %d, not %d", ErrVersionConflict, e.Path, e.Stored, e.Expected)
 }
@@ -529,6 +539,9 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 				c.BundleID, c.Path, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
 				c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, actor)
 			if qerr != nil {
+				if isDuplicateKey(qerr) {
+					return createdMeanwhile(c, o)
+				}
 				return mapErr(qerr)
 			}
 			inserted, cerr := pgx.CollectOneRow(rows, pgx.RowToStructByName[struct {
@@ -542,7 +555,7 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 		case err != nil:
 			return mapErr(err)
 		case o.MustNotExist:
-			return &VersionConflictError{Path: c.Path, Stored: version}
+			return &VersionConflictError{Path: c.Path, Stored: version, MustNotExist: true}
 		case hash == c.ContentHash && atOrPast(version, o.ExpectedVersion):
 			// Unchanged, at or past the version read: nothing to write,
 			// whatever the lease.
@@ -597,6 +610,16 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 		return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err)
 	}
 	return res, nil
+}
+
+// createdMeanwhile is the answer to a first write whose insert met the
+// row of another first write of the path, committed between this one's
+// read and its insert (the unique key said so): a conflict the caller can
+// act on, not a database error. A create-only write gets the wording it
+// would have had seeing the row; an unconditional one is asked to read the
+// concept and decide.
+func createdMeanwhile(c *Concept, o WriteOptions) error {
+	return &VersionConflictError{Path: c.Path, Stored: 1, Expected: o.ExpectedVersion, MustNotExist: o.MustNotExist, meanwhile: !o.MustNotExist}
 }
 
 // atOrPast says whether a stored version is at or past the one the caller
@@ -1285,6 +1308,15 @@ func mapErr(err error) error {
 	}
 	return err
 }
+
+// isDuplicateKey reports PostgreSQL's unique violation (SQLSTATE 23505).
+func isDuplicateKey(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == pgErrUniqueViolation
+}
+
+// pgErrUniqueViolation is SQLSTATE 23505.
+const pgErrUniqueViolation = "23505"
 
 // ConceptContent is a concept's identity plus its whole file, what the
 // service needs to recompute the links of a bundle.

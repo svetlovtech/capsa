@@ -1266,9 +1266,9 @@ func TestUpsertConceptIfVersion(t *testing.T) {
 		require.ErrorIs(t, err, ErrVersionConflict, name)
 		assert.NotErrorIs(t, err, ErrNotFound, name)
 		require.ErrorAs(t, err, &conflict, name)
-		assert.Equal(t, VersionConflictError{Path: "new", Stored: 1}, *conflict, name)
+		assert.Equal(t, VersionConflictError{Path: "new", Stored: 1, MustNotExist: true}, *conflict, name)
 	}
-	assert.EqualError(t, (&VersionConflictError{Path: "new", Stored: 1}), "capsa: version conflict: new exists, at version 1; it was to be created new")
+	assert.EqualError(t, (&VersionConflictError{Path: "new", Stored: 1, MustNotExist: true}), "capsa: version conflict: new exists, at version 1; it was to be created new")
 	stored, err = r.GetConcept(ctx, b.ID, "new")
 	require.NoError(t, err)
 	assert.Equal(t, 1, stored.Version, "nothing was written over it")
@@ -1380,6 +1380,47 @@ func TestAnAnswerIsNeverPrefixedWithBegin(t *testing.T) {
 	_, err = r.UpsertConceptIfVersion(ctx, concept(b.ID, "a", "two"), "agent", 5)
 	require.ErrorIs(t, err, ErrVersionConflict)
 	assert.EqualError(t, err, "capsa: version conflict: a is at version 1, not 5")
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "a", "two"), "agent", WriteOptions{MustNotExist: true})
+	assert.EqualError(t, err, "capsa: version conflict: a exists, at version 1; it was to be created new")
+}
+
+// Two first writes to one path: the second's insert meets the first's row
+// as a unique violation, which the write answers as the conflict it is —
+// for a create-only write the wording it would have had seeing the row, for
+// an unconditional one a request to read and decide — where it used to
+// answer the database's error over MCP. The violation here is PostgreSQL's
+// own (a second raw insert of the key), and the visible-row path is walked
+// end to end.
+func TestACreatedMeanwhileIsAConflict(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	c := concept(b.ID, "a", "one")
+	res, err := r.UpsertConcept(ctx, c, "test")
+	require.NoError(t, err)
+	_, err = r.db.Exec(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags, status, frontmatter, body, content, content_hash, created_by)
+		VALUES ($1, $2, 'Playbook', 'a', '', '{}', 'stable', '{}', '', '', 'x', 'test')`, b.ID, "a")
+	require.Error(t, err)
+	require.True(t, isDuplicateKey(err), "the database's answer is the one the store maps: %v", err)
+	for name, o := range map[string]WriteOptions{"create only": {MustNotExist: true}, "unconditional": {}} {
+		conflict := createdMeanwhile(c, o)
+		require.ErrorIs(t, conflict, ErrVersionConflict, name)
+		assert.NotErrorIs(t, conflict, ErrNotFound, name)
+		var got *VersionConflictError
+		require.ErrorAs(t, conflict, &got, name)
+		assert.Equal(t, 1, got.Stored, name)
+		assert.Equal(t, o.MustNotExist, got.MustNotExist, name)
+	}
+	assert.EqualError(t, createdMeanwhile(c, WriteOptions{MustNotExist: true}), "capsa: version conflict: a exists, at version 1; it was to be created new")
+	assert.EqualError(t, createdMeanwhile(c, WriteOptions{}), "capsa: version conflict: a was created meanwhile, at version 1; read it and decide")
+
+	// The same answer through the write, where the row is there to be seen.
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "a", "another"), "b", WriteOptions{MustNotExist: true})
+	assert.EqualError(t, err, "capsa: version conflict: a exists, at version 1; it was to be created new")
+	stored, err := r.GetConcept(ctx, b.ID, "a")
+	require.NoError(t, err)
+	assert.Equal(t, res.Version, stored.Version, "nothing was written over the first")
+	assert.Equal(t, "one", stored.Body)
 }
 
 // A concept of a bundle that does not exist is refused by the foreign key,
