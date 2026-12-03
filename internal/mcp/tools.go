@@ -178,6 +178,12 @@ type neighborView struct {
 	Out  bool   `json:"out"`
 }
 
+// newView is viewOf's value behind a pointer, for window.
+func newView(v *service.ConceptView) *conceptOutput {
+	out := viewOf(v)
+	return &out
+}
+
 // viewOf is the concept as an answer carries it, content included.
 func viewOf(v *service.ConceptView) conceptOutput {
 	neighbors := make([]neighborView, 0, len(v.Neighbors))
@@ -383,17 +389,7 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 // the byte budget, and — when even an empty window leaves the answer too
 // large — fewer neighbours.
 func (s *Server) concept(v *service.ConceptView, offset, limit int) conceptOutput {
-	// The overhead is the answer with no content and the widest window
-	// fields: the budget leaves the window what is left.
-	probe := viewOf(v)
-	probe.Truncated, probe.NextOffset, probe.ContentBytes = true, 1<<30, 1<<31
-	probe.Content = ""
-	w := s.cut(v.Content, offset, limit, s.opts.MaxResultBytes-jsonBytes(probe))
-	out := viewOf(v)
-	out.Content, out.Truncated = w.part, w.more
-	if w.more {
-		out.NextOffset, out.ContentBytes = w.next, w.size
-	}
+	out := s.window(newView(v), v.Content, offset, limit)
 	if !s.fits(&out) && len(out.Neighbors) > 0 {
 		out.NeighborsTotal = len(out.Neighbors)
 		out.Neighbors = fitRows(s, out.Neighbors, func(rows []neighborView) any {
@@ -402,6 +398,25 @@ func (s *Server) concept(v *service.ConceptView, offset, limit int) conceptOutpu
 			return &c
 		})
 		out.Truncated = true
+	}
+	return out
+}
+
+// window fills a concept answer's content with a window of text: from
+// offset, at most limit bytes, within what the byte budget leaves once the
+// answer's own fields are counted. A window that stops short says so. base
+// is the answer with every other field set and its content ignored.
+func (s *Server) window(base *conceptOutput, content string, offset, limit int) conceptOutput {
+	// The overhead is the answer with no content and the widest window
+	// fields: the budget leaves the window what is left.
+	probe := *base
+	probe.Truncated, probe.NextOffset, probe.ContentBytes = true, 1<<30, 1<<31
+	probe.Content = ""
+	w := s.cut(content, offset, limit, s.opts.MaxResultBytes-jsonBytes(probe))
+	out := *base
+	out.Content, out.Truncated, out.NextOffset, out.ContentBytes = w.part, w.more, 0, 0
+	if w.more {
+		out.NextOffset, out.ContentBytes = w.next, w.size
 	}
 	return out
 }
