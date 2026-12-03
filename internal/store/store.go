@@ -114,6 +114,24 @@ func (r *Repo) withTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 	return nil
 }
 
+// LockTimeout bounds, inside the repository's transaction, how long its
+// statements wait for a lock another connection holds: past it a statement
+// fails with SQLSTATE 55P03 and the transaction goes back. The mass rewrite
+// sets it so that a terminal never hangs; a test sets it to prove that a
+// write waits — the wait becomes an outcome and not a timing.
+func (r *Repo) LockTimeout(ctx context.Context, wait time.Duration) error {
+	if _, err := r.conn().Exec(ctx, lockTimeout(wait)); err != nil {
+		return mapErr(err)
+	}
+	return nil
+}
+
+// lockTimeout is the statement that bounds a transaction's wait for a lock
+// (SET takes no parameters, so the value is formatted in).
+func lockTimeout(wait time.Duration) string {
+	return fmt.Sprintf(`SET LOCAL lock_timeout = %d`, wait.Milliseconds())
+}
+
 // rewriteDefaultWait is how long `capsa encrypt` / `capsa decrypt` wait for
 // a row another connection holds before they fail with a message: an agent
 // writing, a transaction left open. A rewrite that waits for ever is a
@@ -377,11 +395,33 @@ type AuditRow struct {
 	Extra map[string]any
 }
 
-// insertAudit writes an audit row in the transaction of the write it records.
+// auditLock is taken by every write of an audit row, in the write's
+// transaction and immediately before the insert. The lock is held until
+// commit, so ids are handed out in commit order: a row with a higher id is
+// never committed while one with a lower id is still in flight, and a
+// reader's `id > since` is exact — a change is never committed under an id
+// a client has moved past already. The row is written as the last
+// statement of its write (a concept write writes the chunks and the edges
+// first), so what the lock serializes is an insert and a commit.
+const auditLock = `SELECT pg_advisory_xact_lock(hashtext('capsa:audit'))`
+
+// lockAudit takes the audit lock in the transaction.
+func lockAudit(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, auditLock); err != nil {
+		return mapErr(err)
+	}
+	return nil
+}
+
+// insertAudit writes an audit row in the transaction of the write it
+// records — under the audit lock, taken here, right before the insert.
 func insertAudit(ctx context.Context, tx pgx.Tx, a AuditRow, bundleID, conceptPath string, detail map[string]any) error {
 	raw, err := json.Marshal(detail) //nolint:errchkjson // identifiers, counts and time values
 	if err != nil {
 		return fmt.Errorf("audit detail: %w", err) // not a statement: what failed is named
+	}
+	if err := lockAudit(ctx, tx); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
 		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6::jsonb)`,
@@ -533,7 +573,7 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 			}
 		}
 		if o.Audit != nil {
-			return r.writeAudit(ctx, tx, *o.Audit, c, res)
+			return r.conceptAudit(ctx, tx, *o.Audit, c, res)
 		}
 		return nil
 	})
@@ -558,10 +598,10 @@ func atOrPast(stored, expected int) bool {
 const leaseGuard = ` AND NOT EXISTS (SELECT 1 FROM memory_task_leases l WHERE l.concept_id = memory_concepts.id
 	AND ($19::boolean OR l.token_id IS DISTINCT FROM $18::uuid))`
 
-// writeAudit records a concept write in the audit log, inside the write's
+// conceptAudit records a concept write in the audit log, inside the write's
 // transaction. The detail is identifiers only: created, changed, the version
 // after the write and the content hash, plus what the caller adds.
-func (r *Repo) writeAudit(ctx context.Context, tx pgx.Tx, a AuditRow, c *Concept, res UpsertConceptResult) error {
+func (r *Repo) conceptAudit(ctx context.Context, tx pgx.Tx, a AuditRow, c *Concept, res UpsertConceptResult) error {
 	detail := make(map[string]any, len(a.Extra)+4)
 	maps.Copy(detail, a.Extra)
 	detail["created"] = res.Created
@@ -569,6 +609,15 @@ func (r *Repo) writeAudit(ctx context.Context, tx pgx.Tx, a AuditRow, c *Concept
 	detail["version"] = res.Version
 	detail["hash"] = c.ContentHash
 	return insertAudit(ctx, tx, a, c.BundleID, c.Path, detail)
+}
+
+// WriteAudit is conceptAudit for a write that has more to do after the
+// concept: PutConcept stores the concept with no audit option, then the
+// chunks and the edges, and calls this as its last statement — so the audit
+// lock, taken here, is held for an insert and a commit and nothing else.
+// It runs in the repository's transaction (the one an InTx opened).
+func (r *Repo) WriteAudit(ctx context.Context, a AuditRow, c *Concept, res UpsertConceptResult) error {
+	return r.withTx(ctx, func(tx pgx.Tx) error { return r.conceptAudit(ctx, tx, a, c, res) })
 }
 
 // sealedConceptFields is a concept's text as the database holds it: sealed
@@ -718,11 +767,26 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 			FROM gone`
 		args = append(args, nullIfEmpty(audit.TokenID), audit.Actor, audit.Action)
 	}
-	ct, err := r.conn().Exec(ctx, stmt, args...)
+	// In a transaction, so that the lock the audit insert takes is held
+	// until commit: the delete and its rows are one statement.
+	var n int64
+	err := r.withTx(ctx, func(tx pgx.Tx) error {
+		if audit != nil {
+			if err := lockAudit(ctx, tx); err != nil {
+				return err
+			}
+		}
+		ct, err := tx.Exec(ctx, stmt, args...)
+		if err != nil {
+			return mapErr(err)
+		}
+		n = ct.RowsAffected()
+		return nil
+	})
 	if err != nil {
-		return 0, fmt.Errorf("delete missing concepts: %w", mapErr(err))
+		return 0, fmt.Errorf("delete missing concepts: %w", err)
 	}
-	return ct.RowsAffected(), nil
+	return n, nil
 }
 
 // Version is one stored version of a concept.

@@ -123,9 +123,12 @@ func (r *Repo) skillFilesInTx(ctx context.Context, tx pgx.Tx, conceptID int64, f
 		}
 	}
 	// The audit row is written for an empty set too: removing every file is
-	// a write.
+	// a write. Under the audit lock, like every row.
 	if audit != nil {
 		detail, _ := json.Marshal(map[string]int{"files": len(files)}) //nolint:errchkjson // a count
+		if err := lockAudit(ctx, tx); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
 			VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6)`, nullIfEmpty(audit.TokenID), audit.Actor, skillFilesAction,
 			nullIfEmpty(audit.BundleID), audit.Path, detail); err != nil {
