@@ -25,6 +25,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Admin page: a status strip on Browse (health, version, sealed or plaintext, vector search, pending chunks), a search preview that shows an agent's answer, a reader that renders markdown with a table of contents, and an editor whose save carries the version it opened. A bundle-restricted admin token can now enter the console and gets the sections it may use.
 - Landing page: `site/` rebuilt on a design system shared with the admin page (self-hosted Source Serif 4 and Source Sans 3, OKLCH tokens, a designed dark mode), with an Open Graph image, a favicon and JSON-LD.
 - Linux packages (`.deb`, `.rpm`, `.apk` for amd64 and arm64), a Scoop manifest and a Homebrew cask with every release, an install script (`scripts/install.sh`: downloads the right archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`), and `server.json` published to the MCP Registry (`io.github.svetlovtech/capsa`). The distribution matrix and what is still open are in [docs/releases.md](docs/releases.md).
+- A skill is a folder: the `SKILL.md` as the Skill concept and the other files of the folder as skill files of that concept (migration `000004_skill_files`: path, media type, size, SHA-256 and the content, `UNIQUE (concept_id, path)`, gone with the skill). Text only in this release — UTF-8, 64 KiB a file, 64 files a skill; a binary file is refused by path and nothing of the write is stored. A symbolic link is never followed. Format: the Agent Skills specification, read on 2026-12-03.
+- A skill file's content is a content column and is sealed like every other: `memory:skill_file:<concept-id>:<path>:content` — a natural key, known before the insert. `capsa encrypt` and `capsa decrypt` rewrite the files, the startup check probes them, and the coverage canary writes a marker through the new path.
+- Service: `PutSkillWithFiles` (every file checked before anything is written; a bad file refuses the whole write and the concept does not change), `ListSkillFiles`, `GetSkillFile`, `ImportSkills`, `ExportSkills`; the errors `ErrInvalidSkillFile` and `ErrDirNotEmpty`. The parser is public: `okf.ParseSkillDoc`, `okf.LoadSkillFolder`, `okf.ValidateSkillFile`, `okf.ValidateSkillFiles`, `okf.ValidateSkillFilePath`. See [docs/skills.md](docs/skills.md).
+- Audit actions `skill.replace_files` (the count of files, in the write's own transaction) and `bundle.import_skills`.
+- `capsa import --skills`/`-k`: a directory of Agent Skills — every subdirectory with a `SKILL.md` becomes a skill under `skills/<name>`, its files sealed with it; `--prune` removes the skills the directory no longer holds. `capsa export --skills`/`-k`: the skills back as folders, byte for byte, into an empty directory — a non-empty one is refused without `--yes`/`-y`.
+- `testdata/skills/`: three fictional skills for the round trip, and `docs/journal/014`.
 
 ### Changed
 
@@ -35,10 +41,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `memory_put` parses the file before it resolves the bundle, so a file that is not a concept no longer leaves an empty bundle behind.
 - The worker no longer returns early when no embeddings provider is configured.
 - `capsa import` reports `lint: {errors, warnings}` in its JSON — what the linter found in the directory; the lint never blocks an import, and a file that does not parse still stops it as before.
+- `capsa import` prints one JSON document. It printed two when it embedded — `{"embedded": N}` and then the stats — so a script had to take the last one; the count is a field of the stats now (`embedded`), and why nothing was embedded goes to stderr. `capsa index` keeps its one document.
 
 ### Fixed
 
 - `capsa import --dir .` (and a bundle root whose own name starts with a dot) scanned nothing and reported an empty bundle; with `--prune` it removed every concept of the bundle. The bundle root is scanned however it was named.
+- `capsa export` regenerated `index.md` with paths where the source had titles: the concepts came back 1:1, the index did not. Every link is titled again, as the bundle had it. The file is still regenerated, not stored: the links come in path order, so a hand-ordered index is not byte for byte.
 
 ### Docs
 
