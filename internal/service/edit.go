@@ -172,6 +172,10 @@ var (
 	ErrInvalidSection = errors.New("capsa: invalid section")
 	// ErrSectionNotFound marks a heading the body does not have.
 	ErrSectionNotFound = errors.New("capsa: section not found")
+	// ErrTaskBody marks a section edit of a Task. Its body is the work and
+	// the outcome, not shared knowledge: the task tools write it, and a
+	// claimed task by its holder only (PutConcept's lease guard).
+	ErrTaskBody = errors.New("capsa: the body of a task is written by the task tools")
 )
 
 // SectionNotFoundError names a section the body does not have. It carries
@@ -220,6 +224,9 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 	}
 	if err := mayPutType(tok, c.Type); err != nil {
 		return nil, false, err
+	}
+	if c.Type == okf.TaskType {
+		return nil, false, fmt.Errorf("%w: %s", ErrTaskBody, c.Path)
 	}
 	edited, info, err := applyEdit(c.Content, e)
 	if err != nil {
