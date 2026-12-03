@@ -263,7 +263,11 @@ func TestToolGroupsConfig(t *testing.T) {
 		"padded":     {" memory , lint ", []string{"lint", "memory"}},
 		"duplicate":  {"lint,lint", []string{"lint", "memory"}},
 		"two groups": {"tasks,skills", []string{"memory", "skills", "tasks"}},
-		"empty":      {",", mcp.AllGroups},
+		// The consolidation queue is a group of its own: on by default, out
+		// of the catalog for an installation whose agents never consolidate.
+		"the queue alone":   {" consolidate ,memory", []string{"consolidate", "memory"}},
+		"without the queue": {"memory,tasks,skills,lint", []string{"lint", "memory", "skills", "tasks"}},
+		"empty":             {",", mcp.AllGroups},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("CAPSA_TOOLS", c.env)

@@ -927,9 +927,11 @@ textarea::placeholder {
 /* ---------- overview tally ---------- */
 
 /* Seven figures: four and three on a wide screen, as many as fit on a narrow one. */
+/* Nine figures in three rows of three: the two backlogs (chunks, episodes)
+   sit side by side in the last row. */
 .tally {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   border-top: 2px solid var(--color-border-strong);
   border-bottom: 1px solid var(--color-border);
 }
@@ -1836,4 +1838,36 @@ textarea.editor {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ---------- episodes: the mark bar above the log ---------- */
+
+.episodes-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.episodes-tools .field {
+  margin: 0;
+  min-width: 12rem;
+}
+
+.episodes-tools input[type="text"] {
+  min-width: 16rem;
+}
+
+/* The outcome's line of help sits under the controls, on a row of its own,
+   so the three controls share a baseline. */
+.episodes-tools .help {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* The cited-by paths break between segments, as paths do in the catalogue. */
+.cited-by {
+  display: inline-block;
+  overflow-wrap: anywhere;
 }
