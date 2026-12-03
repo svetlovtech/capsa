@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -61,17 +62,24 @@ type Config struct {
 	Timeout time.Duration
 }
 
-// APIForHost guesses the request shape from the endpoint's host.
+// providerDomains maps a request shape to the domains it is spoken on.
+var providerDomains = map[API][]string{
+	APIVoyage: {"voyageai.com"},
+	APICohere: {"cohere.com", "cohere.ai"},
+}
+
+// APIForHost guesses the request shape from the endpoint's host: a provider
+// is recognised by its domain, which is the host itself or one of its
+// subdomains — never a host that merely ends with the name (notvoyageai.com
+// is somebody else, and must not be handed an x-api-key).
 func APIForHost(baseURL string) API {
 	host := strings.ToLower(hostOf(baseURL))
-	switch {
-	case strings.HasSuffix(host, "voyageai.com"):
-		return APIVoyage
-	case strings.HasSuffix(host, "cohere.com"), strings.HasSuffix(host, "cohere.ai"):
-		return APICohere
-	default:
-		return APIGeneric
+	for api, domains := range providerDomains {
+		if slices.ContainsFunc(domains, func(d string) bool { return host == d || strings.HasSuffix(host, "."+d) }) {
+			return api
+		}
 	}
+	return APIGeneric
 }
 
 func hostOf(baseURL string) string {
