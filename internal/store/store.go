@@ -57,6 +57,9 @@ type Repo struct {
 	// connection holds (rewriteContent); zero is rewriteDefaultWait. A test
 	// shortens it to reach the branch where the wait runs out.
 	rewriteWait time.Duration
+	// ftsConfig is the text-search configuration the three legs of a
+	// full-text vector are built with (SetFTSConfig; fts.go); empty is simple.
+	ftsConfig string
 }
 
 // conn is what the statements run on: the pool, or the transaction of the
@@ -93,7 +96,7 @@ func (r *Repo) InTx(ctx context.Context, fn func(tx *Repo) error) error {
 	// A committed transaction's rollback is a no-op: this only undoes an
 	// abandoned one.
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(&Repo{db: r.db, tx: tx, box: r.box, rewriteWait: r.rewriteWait}); err != nil {
+	if err := fn(&Repo{db: r.db, tx: tx, box: r.box, rewriteWait: r.rewriteWait, ftsConfig: r.ftsConfig}); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -152,7 +155,9 @@ func lockTimeout(wait time.Duration) string {
 const rewriteDefaultWait = 30 * time.Second
 
 // New returns a repository over the service's pool, in plaintext mode.
-func New(db *pgxpool.Pool) *Repo { return &Repo{db: db, rewriteWait: rewriteDefaultWait} }
+func New(db *pgxpool.Pool) *Repo {
+	return &Repo{db: db, rewriteWait: rewriteDefaultWait, ftsConfig: noDictionary}
+}
 
 // SetBox turns content sealing on. nil keeps plaintext.
 func (r *Repo) SetBox(b *Box) { r.box = b }
@@ -891,16 +896,6 @@ type ChunkInput struct {
 	Text    string
 }
 
-// chunkTSV is the full-text vector of a chunk: the heading, the text (the
-// russian configuration stems Latin words too) and the text with its
-// identifier separators split (runner_maintenance -> runner maintenance). The
-// store writes it from the plaintext; with content sealed there is no
-// plaintext in the database and the full-text search is off (NULL).
-const chunkTSV = `CASE WHEN $5 THEN NULL ELSE
-	setweight(to_tsvector('simple', coalesce($6, '')), 'A') ||
-	setweight(to_tsvector('russian', $7), 'B') ||
-	setweight(to_tsvector('simple', regexp_replace($7, '[_.\-/]+', ' ', 'g')), 'C') END`
-
 // ReplaceChunks makes chunks the concept's chunks, keeping what did not
 // change. A stored chunk whose (heading, text) is one of the new ones keeps
 // its row — and its embedding — at its new place when the place moved; the
@@ -955,8 +950,8 @@ func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []Chun
 			if err != nil {
 				return err
 			}
-			moved.Queue(`UPDATE memory_chunks SET ord = $2, heading = $3, text = $4, tsv = `+chunkTSV+` WHERE id = $1`,
-				stored[j].ID, -c.Ord-1, sealedHeading, sealedText, r.Enabled(), c.Heading, c.Text)
+			moved.Queue(`UPDATE memory_chunks SET ord = $2, heading = $3, text = $4, tsv = `+r.chunkTSVAt(5)+`, tsv_version = $9, tsv_config = $10 WHERE id = $1`,
+				stored[j].ID, -c.Ord-1, sealedHeading, sealedText, r.Enabled(), c.Heading, c.Text, bigramVector(c.Heading, c.Text), tsvShape, r.ftsConfig)
 		}
 		if err := tx.SendBatch(ctx, moved).Close(); err != nil {
 			return mapErr(err)
@@ -984,8 +979,8 @@ func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []Chun
 			if err != nil {
 				return err
 			}
-			fresh.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text, tsv) VALUES ($1, $2, $3, $4, `+chunkTSV+`)`,
-				conceptID, c.Ord, sealedHeading, sealedText, r.Enabled(), c.Heading, c.Text)
+			fresh.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text, tsv, tsv_version, tsv_config) VALUES ($1, $2, $3, $4, `+r.chunkTSVAt(5)+`, $9, $10)`,
+				conceptID, c.Ord, sealedHeading, sealedText, r.Enabled(), c.Heading, c.Text, bigramVector(c.Heading, c.Text), tsvShape, r.ftsConfig)
 		}
 		if err := tx.SendBatch(ctx, fresh).Close(); err != nil {
 			return mapErr(err)
