@@ -14,12 +14,12 @@ package mcp
 const searchSchema = `{
   "type": "object",
   "properties": {
-    "query": {"type": "string", "minLength": 1, "description": "What to look for, in any language"},
-    "bundle": {"type": "string", "description": "Bundle slug to search in; omit to search every bundle this token may read"},
-    "type": {"type": "string", "description": "Only concepts of this OKF type (e.g. Host, Service, Playbook)"},
-    "tags": {"type": "array", "items": {"type": "string"}, "description": "Only concepts carrying at least one of these tags"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Max chunks to return (default 8)"},
-    "include_deprecated": {"type": "boolean", "description": "Also return deprecated concepts (default false)"}
+    "query": {"type": "string", "minLength": 1, "description": "Any language"},
+    "bundle": {"type": "string", "description": "Omit to search every bundle this token may read"},
+    "type": {"type": "string", "description": "OKF type, e.g. Service"},
+    "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks; default 8"},
+    "include_deprecated": {"type": "boolean"}
   },
   "required": ["query"],
   "additionalProperties": false
@@ -28,10 +28,10 @@ const searchSchema = `{
 const getSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"},
-    "path": {"type": "string", "description": "Concept id (e.g. services/chat)"},
-    "offset": {"type": "integer", "minimum": 0, "description": "Byte offset into the file where content starts (default 0): the next_offset of a truncated answer"},
-    "limit": {"type": "integer", "minimum": 1, "description": "Max bytes of content to return (default: the whole file, within the byte budget)"}
+    "bundle": {"type": "string"},
+    "path": {"type": "string"},
+    "offset": {"type": "integer", "minimum": 0, "description": "Byte offset; the next_offset of a truncated answer"},
+    "limit": {"type": "integer", "minimum": 1, "description": "Max bytes of content"}
   },
   "required": ["bundle", "path"],
   "additionalProperties": false
@@ -40,11 +40,11 @@ const getSchema = `{
 const listSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"},
-    "prefix": {"type": "string", "description": "Only concepts whose path starts with this prefix (e.g. services/)"},
-    "include_deprecated": {"type": "boolean", "description": "Also list deprecated concepts (default false)"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Max concepts in one page (default 100)"},
-    "cursor": {"type": "string", "description": "The next_cursor of the previous page"}
+    "bundle": {"type": "string"},
+    "prefix": {"type": "string", "description": "e.g. services/"},
+    "include_deprecated": {"type": "boolean"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Default 100"},
+    "cursor": {"type": "string", "description": "The previous page's next_cursor"}
   },
   "required": ["bundle"],
   "additionalProperties": false
@@ -53,8 +53,8 @@ const listSchema = `{
 const rememberSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug to attach the note to"},
-    "text": {"type": "string", "minLength": 1, "maxLength": 65536, "description": "The note: a few sentences with the facts worth keeping (dates, names, outcomes)"}
+    "bundle": {"type": "string"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 65536, "description": "A few sentences: dates, names, outcomes"}
   },
   "required": ["bundle", "text"],
   "additionalProperties": false
@@ -63,9 +63,9 @@ const rememberSchema = `{
 const putSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"},
-    "path": {"type": "string", "description": "Concept id (e.g. howto/deploy-memory)"},
-    "content": {"type": "string", "minLength": 1, "description": "The whole file: '---', YAML frontmatter with at least a type, '---', then the markdown body"}
+    "bundle": {"type": "string"},
+    "path": {"type": "string"},
+    "content": {"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown"}
   },
   "required": ["bundle", "path", "content"],
   "additionalProperties": false
@@ -74,9 +74,9 @@ const putSchema = `{
 const deprecateSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"},
-    "path": {"type": "string", "description": "Concept id to retire"},
-    "superseded_by": {"type": "string", "description": "Concept id that replaces it, if any"}
+    "bundle": {"type": "string"},
+    "path": {"type": "string"},
+    "superseded_by": {"type": "string", "description": "The concept that replaces it, if any"}
   },
   "required": ["bundle", "path"],
   "additionalProperties": false
@@ -110,12 +110,12 @@ const whoamiSchema = `{
 const editSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"},
-    "path": {"type": "string", "description": "Concept id"},
-    "section": {"type": "string", "description": "The heading text of the section to edit, without its #'s (e.g. Rollback)"},
-    "content": {"type": "string", "description": "The section's new text (markdown), or the text to append"},
-    "append": {"type": "boolean", "description": "Append the text to the section instead of replacing it (default false)"},
-    "expected_version": {"type": "integer", "minimum": 1, "description": "The version the concept must be at; another version is a conflict and nothing changes"}
+    "bundle": {"type": "string"},
+    "path": {"type": "string"},
+    "section": {"type": "string", "description": "Heading text without its #s, e.g. Rollback"},
+    "content": {"type": "string", "description": "The section's new markdown"},
+    "append": {"type": "boolean", "description": "Append to the section instead of replacing it"},
+    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the current version, or nothing changes"}
   },
   "required": ["bundle", "path", "section", "content"],
   "additionalProperties": false
@@ -124,10 +124,10 @@ const editSchema = `{
 const lintSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug: lint the stored bundle"},
-    "path": {"type": "string", "description": "With bundle: lint that concept only. With content: the draft's concept id"},
-    "content": {"type": "string", "description": "A draft OKF file to check before memory_put: the rules of one file run, not those that need the bundle"},
-    "fix": {"type": "string", "enum": ["none", "dry_run", "apply"], "description": "none (default): the report. dry_run: what apply would change. apply: store the safe fixes as new versions (needs the write scope; a bundle only, no path)"}
+    "bundle": {"type": "string", "description": "Lint this stored bundle"},
+    "path": {"type": "string", "description": "With bundle: that concept only. With content: the draft's id"},
+    "content": {"type": "string", "description": "A draft to check before memory_put: one file's rules only"},
+    "fix": {"type": "string", "enum": ["none", "dry_run", "apply"], "description": "apply stores the safe fixes as new versions (write scope, a whole bundle); dry_run shows them"}
   },
   "anyOf": [{"required": ["bundle"]}, {"required": ["content"]}],
   "additionalProperties": false
@@ -136,12 +136,12 @@ const lintSchema = `{
 const taskCreateSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"},
-    "title": {"type": "string", "minLength": 1, "description": "What has to happen, in one line"},
-    "description": {"type": "string", "description": "One sentence on what the task is"},
-    "path": {"type": "string", "description": "Concept id; omit for tasks/<slug of the title>"},
-    "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Concept ids of tasks that must be done before this one can be claimed"},
-    "body": {"type": "string", "description": "The work, as markdown: what to do, in which order, what done means"}
+    "bundle": {"type": "string"},
+    "title": {"type": "string", "minLength": 1, "description": "One line"},
+    "description": {"type": "string", "description": "One sentence"},
+    "path": {"type": "string", "description": "Omit for tasks/<slug of the title>"},
+    "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Tasks that must be done before this one can be claimed"},
+    "body": {"type": "string", "description": "The work, as markdown"}
   },
   "required": ["bundle", "title"],
   "additionalProperties": false
@@ -150,11 +150,11 @@ const taskCreateSchema = `{
 const taskListSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"},
-    "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled"], "description": "Only tasks in this status"},
-    "prefix": {"type": "string", "description": "Only tasks whose path starts with this prefix"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Max tasks in one page (default 50)"},
-    "cursor": {"type": "string", "description": "The next_cursor of the previous page"}
+    "bundle": {"type": "string"},
+    "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled"]},
+    "prefix": {"type": "string", "description": "A path prefix"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Default 50"},
+    "cursor": {"type": "string", "description": "The previous page's next_cursor"}
   },
   "required": ["bundle"],
   "additionalProperties": false
@@ -163,11 +163,11 @@ const taskListSchema = `{
 const taskClaimSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"},
-    "path": {"type": "string", "description": "Claim this task (renewed when this token already holds it)"},
-    "next": {"type": "boolean", "description": "Claim the next ready task under prefix instead of path"},
-    "prefix": {"type": "string", "description": "With next: only tasks whose path starts with this prefix"},
-    "holder": {"type": "string", "maxLength": 100, "description": "A name for the lease, shown in listings (default: the token's name)"}
+    "bundle": {"type": "string"},
+    "path": {"type": "string", "description": "This task; renewed when this token already holds it"},
+    "next": {"type": "boolean", "description": "The next ready task under prefix, instead of path"},
+    "prefix": {"type": "string", "description": "A path prefix"},
+    "holder": {"type": "string", "maxLength": 100, "description": "A name for the lease; default the token's name"}
   },
   "required": ["bundle"],
   "oneOf": [{"required": ["path"]}, {"required": ["next"]}],
@@ -177,10 +177,10 @@ const taskClaimSchema = `{
 const taskUpdateSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"},
-    "path": {"type": "string", "description": "The claimed task"},
-    "action": {"type": "string", "enum": ["complete", "fail", "release"], "description": "complete: done. fail: failed, with reason. release: back to open"},
-    "reason": {"type": "string", "description": "With fail: why, stored under ## Outcome in the body"}
+    "bundle": {"type": "string"},
+    "path": {"type": "string"},
+    "action": {"type": "string", "enum": ["complete", "fail", "release"]},
+    "reason": {"type": "string", "description": "With fail: why, stored under ## Outcome"}
   },
   "required": ["bundle", "path", "action"],
   "additionalProperties": false
@@ -189,7 +189,7 @@ const taskUpdateSchema = `{
 const skillListSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"}
+    "bundle": {"type": "string"}
   },
   "required": ["bundle"],
   "additionalProperties": false
@@ -198,10 +198,10 @@ const skillListSchema = `{
 const skillGetSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"},
-    "name": {"type": "string", "description": "Skill name (or a concept id, for a skill stored under another path)"},
-    "offset": {"type": "integer", "minimum": 0, "description": "Byte offset into the file where content starts (default 0)"},
-    "limit": {"type": "integer", "minimum": 1, "description": "Max bytes of content to return (default: the whole file, within the byte budget)"}
+    "bundle": {"type": "string"},
+    "name": {"type": "string", "description": "Skill name, or a concept id"},
+    "offset": {"type": "integer", "minimum": 0, "description": "Byte offset; the next_offset of a truncated answer"},
+    "limit": {"type": "integer", "minimum": 1, "description": "Max bytes of content"}
   },
   "required": ["bundle", "name"],
   "additionalProperties": false
@@ -210,11 +210,11 @@ const skillGetSchema = `{
 const skillPutSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"},
-    "name": {"type": "string", "pattern": "^[a-z0-9-]{1,64}$", "description": "Skill name: 1..64 characters of a-z, 0-9 and -"},
-    "description": {"type": "string", "minLength": 1, "description": "One sentence: when to use the skill"},
-    "body": {"type": "string", "description": "The instruction text an agent follows, as markdown"},
-    "expected_version": {"type": "integer", "minimum": 0, "description": "The stored version an update expects; omit (0) for no check. Another version is a conflict and nothing changes"}
+    "bundle": {"type": "string"},
+    "name": {"type": "string", "pattern": "^[a-z0-9-]{1,64}$"},
+    "description": {"type": "string", "minLength": 1, "description": "One sentence: when to use it"},
+    "body": {"type": "string", "description": "The instructions, as markdown"},
+    "expected_version": {"type": "integer", "minimum": 0, "description": "The stored version an update expects; 0 or omit: no check"}
   },
   "required": ["bundle", "name", "description", "body"],
   "additionalProperties": false
@@ -223,9 +223,9 @@ const skillPutSchema = `{
 const skillDeprecateSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "Bundle slug"},
-    "name": {"type": "string", "description": "Skill name"},
-    "superseded_by": {"type": "string", "description": "What replaces it, if anything"}
+    "bundle": {"type": "string"},
+    "name": {"type": "string"},
+    "superseded_by": {"type": "string", "description": "What replaces it, if any"}
   },
   "required": ["bundle", "name"],
   "additionalProperties": false
