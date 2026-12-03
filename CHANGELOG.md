@@ -45,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - README rewritten to be scannable: badges, a table of ways to install, a mermaid diagram of a search, a real trimmed tool answer, an OKF file in fifteen lines, the OpenCode V2 client shape, the security model in ten lines, and a roadmap that names what lands in 0.2.0.
 - Design notes for the admin page (`internal/adminui/DESIGN.md`) and the landing page (`site/DESIGN.md`), each with the headless method and its audit.
 - Engineering journal `docs/journal/` opened with entry 006.
+- Landing page redesigned: `site/` shows capsa running instead of describing it. Five step-by-step figures (a concept's fields sealing as a seam is drawn, a copied ciphertext refused by its row binding, a query walking the retrieval path past an absent LLM, two workers racing for one claim until the lease runs out, three agents sharing one memory through the feed and the version check), the five-minute path typed in a terminal, the benchmark as bars, eighteen MCP tools with a scope filter, the security model in ten lines. Every figure is complete without JavaScript and under reduced motion, and every sealed value is from a scratch run whose key was discarded. Journal entry 011.
 
 ## [0.1.0] - 2026-12-02
 
