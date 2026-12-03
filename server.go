@@ -112,7 +112,7 @@ func (s *Server) routes() {
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ready"})
 	})
-	mux.Handle("/mcp", mcp.New(s.svc).Handler())
+	mux.Handle("/mcp", mcp.New(s.svc, mcp.Options{Version: Version}).Handler())
 	api.NewHandler(s.svc).Register(mux)
 	// The admin page is static and open; the data behind it is not: every
 	// /api/admin call it makes needs the admin token the user enters.
