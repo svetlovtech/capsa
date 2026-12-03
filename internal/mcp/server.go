@@ -60,10 +60,8 @@ const (
 		"Search first (memory_search), then memory_get for a whole file; memory_list shows what a bundle holds; " +
 		"memory_put stores what must be found later — memory_remember only appends a raw note that search does not find. " +
 		"A cut answer says so: truncated with next_offset or next_cursor, a text ending in …(+N bytes). " +
-		"No model is called; low_confidence is advisory. Paths are concept ids (bundle-relative, without .md); every answer is one JSON object."
-	// feedInstruction is added while memory_changes is among the tools: the
-	// way to learn what changed without re-reading.
-	feedInstruction       = " To learn what changed, memory_changes since a cursor."
+		"No model is called; low_confidence is advisory. Paths are concept ids (bundle-relative, without .md); every answer is one JSON object. " +
+		"To learn what changed, memory_changes since a cursor."
 	DefaultMaxResultBytes = 32 << 10
 	// cacheTTL is the ttlMs of server/discover and tools/list.
 	cacheTTL = 60 * 1000
@@ -172,7 +170,7 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 		return sdk
 	}
 	sdk := gomcp.NewServer(&gomcp.Implementation{Name: "capsa", Title: "capsa memory", Version: s.opts.Version}, &gomcp.ServerOptions{
-		Instructions: s.instructions(),
+		Instructions: s.opts.Instructions,
 		// No logging capability: the revision deprecates it, and capsa logs
 		// to its own logger.
 		Capabilities: &gomcp.ServerCapabilities{},
@@ -248,18 +246,6 @@ func (g groups) has(name string) bool {
 	return name == GroupMemory || slices.Contains(g, name)
 }
 
-// feedWired says memory_changes is registered: phase 3 sets it with the
-// service's Changes, and the instructions then point at the feed.
-var feedWired bool
-
-// instructions is what the server tells its clients.
-func (s *Server) instructions() string {
-	if feedWired && s.opts.Instructions == DefaultInstructions {
-		return DefaultInstructions + feedInstruction
-	}
-	return s.opts.Instructions
-}
-
 // scopes is the set of a token's tool-bearing scopes, the key of the servers.
 type scopes uint8
 
@@ -300,6 +286,8 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes) (order []string, s
 	add(scRead, store.ScopeRead, GroupMemory, searchTool.Name, func() { addTool(&order, sdk, searchTool, s.search) })
 	add(scRead, store.ScopeRead, GroupMemory, getTool.Name, func() { addTool(&order, sdk, getTool, s.get) })
 	add(scRead, store.ScopeRead, GroupMemory, listTool.Name, func() { addTool(&order, sdk, listTool, s.list) })
+	add(scRead, store.ScopeRead, GroupMemory, changesTool.Name, func() { addTool(&order, sdk, changesTool, s.changes) })
+	add(scWrite, store.ScopeWrite, GroupMemory, editTool.Name, func() { addTool(&order, sdk, editTool, s.edit) })
 	add(scWrite, store.ScopeWrite, GroupMemory, putTool.Name, func() { addTool(&order, sdk, putTool, s.put) })
 	add(scWrite, store.ScopeWrite, GroupMemory, deprecateTool.Name, func() { addTool(&order, sdk, deprecateTool, s.deprecate) })
 	add(scWrite, store.ScopeWrite, GroupMemory, rememberTool.Name, func() { addTool(&order, sdk, rememberTool, s.remember) })
