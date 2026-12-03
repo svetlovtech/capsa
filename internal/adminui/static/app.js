@@ -24,7 +24,10 @@
     { id: 'queries', label: 'Queries', whole: true },
     { id: 'audit', label: 'Audit', whole: true },
   ];
-  const SCOPES = ['read', 'write', 'admin'];
+  // The four scopes of a token, in the order the form lists them. `skills`
+  // writes Skill concepts only: `write` and `admin` do not imply it, and it
+  // does not imply `write`.
+  const SCOPES = ['read', 'write', 'skills', 'admin'];
 
   // The template of a new concept: what an agent would write through memory_put.
   const NEW_CONCEPT = '---\ntype: How-to\ntitle: \ndescription: \ntags: []\nstatus: draft\n---\n\n# Title\n\nBody.\n';
@@ -206,9 +209,21 @@
     return el('span', { class: 'chip' + (kind ? ' chip-' + kind : '') }, text);
   }
 
-  function statusChip(status) {
-    const text = status || 'unknown';
-    return chip(text, text === 'deprecated' || text === 'stale' ? 'warn' : '');
+  // The lifecycle of a Task in the OKF status field. A task without a status
+  // reads as stable, which for a task is open; any other value is shown as
+  // stored.
+  const TASK_STATUSES = { stable: 'open', open: 'open', in_progress: 'in progress', done: 'done', failed: 'failed', cancelled: 'cancelled' };
+
+  // statusChip is a concept's status — for a Task its lifecycle, in words.
+  // The colour is a second signal only: done is ok and failed is a danger,
+  // and the word says the rest.
+  function statusChip(status, type) {
+    const raw = status || 'unknown';
+    const task = type === 'Task';
+    const kind = raw === 'deprecated' || raw === 'stale' ? 'warn'
+      : task && raw === 'done' ? 'ok'
+      : task && raw === 'failed' ? 'danger' : '';
+    return chip(task && TASK_STATUSES[raw] ? TASK_STATUSES[raw] : raw, kind);
   }
 
   function pageHead(title, lede, actions) {
@@ -716,6 +731,16 @@
     return dl;
   }
 
+  // frontmatterValue is the scalar value of a top-level key of a frontmatter
+  // block, with its quotes dropped; undefined when the key is absent.
+  function frontmatterValue(raw, key) {
+    for (const line of String(raw || '').split('\n')) {
+      const top = /^([^\s:#][^:]*):(?:\s+(.*))?$/.exec(line);
+      if (top && top[1] === key) return (top[2] || '').trim().replace(/^["'](.*)["']$/, '$1');
+    }
+    return undefined;
+  }
+
   function docSection(title, ...body) {
     return el('section', { class: 'doc-section' }, el('h3', null, title), ...body);
   }
@@ -1096,7 +1121,7 @@
   function renderConceptList(container, concepts, docPane) {
     if (!concepts.length) {
       container.replaceChildren(emptyNode('No concepts under this prefix.',
-        state.filter.deprecated ? null : 'Deprecated ones appear with the toggle on.'));
+        state.filter.deprecated ? null : 'Deprecated concepts and tasks outside open appear with the toggle on.'));
       return;
     }
     const withUpdated = concepts.some((c) => has(c, 'UpdatedAt', 'updated_at'));
@@ -1118,7 +1143,7 @@
           onclick: () => openConcept(docPane, path),
         }, ...segments,
         el('span', { class: 'path-sub' }, (pick(c, 'Type', 'type') || 'untyped') + ' · v' + fmtInt(pick(c, 'Version', 'version')))),
-        statusChip(pick(c, 'Status', 'status')),
+        statusChip(pick(c, 'Status', 'status'), pick(c, 'Type', 'type')),
       ];
       if (withUpdated) cells.push(timeNode(pick(c, 'UpdatedAt', 'updated_at'), true));
       return { path, open, cells };
@@ -1174,7 +1199,9 @@
             el('label', { for: 'prefix' }, 'Prefix'),
             el('div', { class: 'search' }, icon('i-search'), prefixInput),
             el('p', { class: 'help', id: 'prefix-help' }, 'Filters as you type; paths start with the prefix.')),
-          el('label', { class: 'check' }, deprecated, 'Include deprecated')),
+          // The switch lists everything that is not current knowledge:
+          // deprecated concepts, and tasks whose status is not open.
+          el('label', { class: 'check' }, deprecated, 'Include not current: deprecated, and tasks that are not open')),
         el('div', { class: 'filter-row filter-row-end' }, add)),
       list);
     zoneEl.setAttribute('aria-labelledby', titleId);
@@ -1250,6 +1277,15 @@
     };
     fact('Superseded by', pick(view, 'superseded_by'));
     fact('Stale after', pick(view, 'stale_after') ? timeNode(pick(view, 'stale_after')) : null);
+    // The two types with a meaning: a task in progress is claimed under a
+    // lease (the lease itself is not in the concept view); a skill's name is
+    // its address, the frontmatter key skill_get and skill_put take.
+    const type = pick(view, 'type') || '';
+    const rawStatus = pick(view, 'status') || '';
+    if (type === 'Task' && rawStatus === 'in_progress') {
+      fact('Lease', 'claimed; the server returns the task to open when the lease runs out (CAPSA_TASK_LEASE_SECONDS, 900 s by default)');
+    }
+    if (type === 'Skill') fact('Skill name', frontmatterValue(frontmatter, 'name'));
     const links = neighbors.map((n) => {
       const nPath = pick(n, 'Path', 'path') || '';
       const out = pick(n, 'Out', 'out');
@@ -1272,8 +1308,8 @@
         el('p', { class: 'doc-path' }, path),
         el('h2', { class: 'doc-title', tabindex: '-1' }, pick(view, 'title') || pathLeaf(path)),
         el('div', { class: 'doc-meta' },
-          chip(pick(view, 'type') || 'concept'),
-          statusChip(pick(view, 'status')),
+          chip(type || 'concept'),
+          statusChip(rawStatus, type),
           pick(view, 'stale') === true ? chip('stale', 'warn') : null,
           el('span', null, 'trust tier ' + (pick(view, 'trust_tier') || '—')),
           el('span', null, 'version ' + fmtInt(pick(view, 'version')))),
@@ -1477,7 +1513,7 @@
     const bundle = pick(hit, 'bundle') || '';
     const meta = el('p', { class: 'hit-meta' },
       chip(pick(hit, 'type') || 'concept'),
-      statusChip(pick(hit, 'status')),
+      statusChip(pick(hit, 'status'), pick(hit, 'type')),
       el('span', null, 'trust tier ' + (pick(hit, 'trust_tier') || '—')),
       el('span', null, 'version ' + fmtInt(pick(hit, 'version'))),
       pick(hit, 'stale') === true ? chip('stale', 'warn') : null);
@@ -1581,7 +1617,7 @@
     const form = el('form', { class: 'form-grid' },
       field('tk-name', 'Name', name, 'Shown in logs and the audit trail.'),
       el('fieldset', { class: 'fieldset' }, el('legend', null, 'Scopes'), el('div', { class: 'checks' }, ...boxes),
-        el('p', { class: 'help' }, 'None checked means read.')),
+        el('p', { class: 'help' }, 'None checked means read. skills writes Skill concepts only: write and admin do not imply it, and it does not imply write.')),
       field('tk-bundles', 'Bundles', bundles, 'Comma-separated slugs the token may touch; empty means all.'),
       el('div', { class: 'form-actions' }, button));
     form.addEventListener('submit', async (e) => {
