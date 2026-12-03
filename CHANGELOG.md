@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The `skills` scope (`capsa token create --scopes …,skills`): writing a Skill needs it, `write` alone does not imply it and neither does `admin`; `skills` alone writes nothing else.
 - `docs/tasks-skills.md`: the model, the scopes rule, the service API, and the MCP tools and admin routes to wire.
 - `make cover`: the test suite with a coverage profile, then the coverage of every package and the total.
+- `BenchmarkFixBundle1000` and `internal/testdb`: the scratch-database helpers take a `testing.TB`, so a benchmark gets one the way a test does.
 - CI uploads the coverage profile to Codecov after the 70 % coverage gate (an upload that fails is not a red build).
 - `docs/journal/`: the decisions behind capsa and the cases that taught something, starting with the move out of the private monorepo, why research digests stay out of the repositories, why Apache-2.0 stays, and the slop audit of 2026-12-02.
 - The Docker image declares the Open Containers labels (title, description, source, licenses, version), so a plain `docker build` describes the image the way the GHCR image does.
@@ -58,6 +59,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `okf`: an ATX heading keeps a trailing hash that no space precedes (`## C#` is the heading "C#"; `### ##` is empty; `## Title ##` is "Title"), and an image is not a link — `![alt](x.md)` drew a `link` edge to a concept. `TestLinksOf` pinned the old behaviour and now pins the rule.
 - The input types carry snake_case `json` tags too: `httpx.ReadJSON` into `TaskInput` silently dropped `depends_on`, and the task was created without its dependency. The reflection test walks the parameters and the results of every exported function of the service and of the repository.
 - Frontmatter that does not parse is `ErrMalformedFrontmatter`, naming the path: the parser's message can quote a key or an anchor name of the file, and it reached errors and logs.
+- A lint fix run (`capsa lint --slug S --fix --yes`, `FixBundle`, `FixBundleAs`) writes nothing until it knows every fix applies: a token that may not write one concept of the bundle — a Skill without `skills` — changed the concepts before it and answered with an error, leaving them written with no row for the run. Now it stops before the first write and names the concept it may not write. A run whose write fails midway leaves the concepts before it as complete versions, rebuilds their links, and says where it stopped.
+- A lint fix run rebuilds the edges of the bundle once, at its end, instead of after every fixed concept: on a bundle of 1,000 concepts that all need a fix, 95.5 s became 4.2 s (`BenchmarkFixBundle1000`, `-benchtime=2x` before and `-benchtime=3x` after, on the CI-like machine of this run).
 
 ### Docs
 
