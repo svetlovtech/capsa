@@ -40,7 +40,24 @@ const (
 	defaultIndexInterval       = 2 * time.Minute
 	defaultTaskLease           = 900 * time.Second
 	qwenQueryInstruction       = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
+	// qwenFamily spells the Qwen3 embedding models as their names do, on any
+	// provider: qwen/qwen3-embedding-8b, Qwen/Qwen3-Embedding-4B, and the
+	// Ollama tag qwen3-embedding:0.6b.
+	qwenFamily = "qwen3-embedding"
 )
+
+// queryInstructionOf is the instruction the queries sent to a model need
+// when the setting is left to capsa: the Qwen3 embedding instruction for a
+// model of that family (by its name), none for any other model. capsa knows
+// of no other model that takes one, and a wrong instruction in front of a
+// query is worse than none: it used to be Qwen's, for every model, unless
+// the user knew to set CAPSA_EMBEDDINGS_QUERY_INSTRUCTION to nothing.
+func queryInstructionOf(model string) string {
+	if strings.Contains(strings.ToLower(model), qwenFamily) {
+		return qwenQueryInstruction
+	}
+	return ""
+}
 
 // Config is every setting of the server.
 type Config struct {
@@ -105,6 +122,7 @@ func LoadConfig(envFile string) (Config, error) {
 			return Config{}, fmt.Errorf("env file %s: %w", envFile, err)
 		}
 	}
+	model := envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel)
 	cfg := Config{
 		DatabaseURL:                strings.TrimSpace(os.Getenv("CAPSA_DATABASE_URL")),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
@@ -112,8 +130,8 @@ func LoadConfig(envFile string) (Config, error) {
 		LogFormat:                  envOr("CAPSA_LOG_FORMAT", "text"),
 		EmbeddingsBaseURL:          strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_BASE_URL")),
 		EmbeddingsAPIKey:           os.Getenv("CAPSA_EMBEDDINGS_API_KEY"),
-		EmbeddingsModel:            envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel),
-		EmbeddingsQueryInstruction: envDefault("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", qwenQueryInstruction),
+		EmbeddingsModel:            model,
+		EmbeddingsQueryInstruction: envDefault("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", queryInstructionOf(model)),
 		EmbeddingsDocPrefix:        os.Getenv("CAPSA_EMBEDDINGS_DOC_PREFIX"),
 		EmbeddingsInputType:        defaultEmbeddingsInputType,
 		IndexInterval:              defaultIndexInterval,
