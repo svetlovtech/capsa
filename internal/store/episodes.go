@@ -33,6 +33,8 @@ type QueueEpisode struct {
 	Actor      string    `db:"actor" json:"actor"`
 	HappenedAt time.Time `db:"happened_at" json:"happened_at"`
 	Vector     []float32 `db:"vector" json:"-"`
+	// Model is the model that made the vector, "" when there is none.
+	Model string `db:"model" json:"-"`
 }
 
 // EpisodeRef is an episode near another one in the queue, with the cosine
@@ -43,7 +45,7 @@ type EpisodeRef struct {
 }
 
 const queueColumns = `e.id AS id, e.bundle_id AS bundle_id, e.content AS content, e.actor AS actor,
-	e.happened_at AS happened_at, e.embedding::real[] AS vector`
+	e.happened_at AS happened_at, e.embedding::real[] AS vector, coalesce(e.embedding_model, '') AS model`
 
 // openQueue collects a queue statement's rows and opens each episode's text.
 func (r *Repo) openQueue(rows pgx.Rows) ([]QueueEpisode, error) {
@@ -73,26 +75,29 @@ func (r *Repo) ListEpisodeQueue(ctx context.Context, bundleID string, after int6
 	return r.openQueue(rows)
 }
 
-// ListUnembeddedEpisodes lists the waiting episodes that have no backlog
-// vector yet, in id order — what EmbedEpisodes embeds. bundleID "" is every
-// bundle's: the worker's pass.
-func (r *Repo) ListUnembeddedEpisodes(ctx context.Context, bundleID string, limit int) ([]QueueEpisode, error) {
+// ListUnembeddedEpisodes lists the waiting episodes that are pending for
+// the model — no backlog vector, or one another model made — in id order:
+// what EmbedEpisodes embeds, which after a model switch is the whole queue
+// again. bundleID "" is every bundle's: the worker's pass.
+func (r *Repo) ListUnembeddedEpisodes(ctx context.Context, bundleID, model string, limit int) ([]QueueEpisode, error) {
 	rows, err := r.conn().Query(ctx, `SELECT `+queueColumns+`
 		FROM memory_episodes e
-		WHERE ($1::uuid IS NULL OR e.bundle_id = $1::uuid) AND e.consolidated_at IS NULL AND e.embedding IS NULL
-		ORDER BY e.id LIMIT $2`, nullIfEmpty(bundleID), limit)
+		WHERE ($1::uuid IS NULL OR e.bundle_id = $1::uuid) AND e.consolidated_at IS NULL
+			AND (e.embedding IS NULL OR e.embedding_model IS DISTINCT FROM $3::text)
+		ORDER BY e.id LIMIT $2`, nullIfEmpty(bundleID), limit, model)
 	if err != nil {
 		return nil, opErr("list unembedded episodes", err)
 	}
 	return r.openQueue(rows)
 }
 
-// SetEpisodeEmbeddings stores the backlog vector of each episode. Every
-// vector is checked before anything is written, as the chunk embeddings
-// are: pgvector refuses NaN, and one bad vector would fail the whole batch
-// and look like a queue that never embeds. An episode marked meanwhile keeps
-// no vector: the statement leaves a consolidated row alone.
-func (r *Repo) SetEpisodeEmbeddings(ctx context.Context, ids []int64, vecs [][]float32) error {
+// SetEpisodeEmbeddings stores the backlog vector of each episode, with the
+// model that made it. Every vector is checked before anything is written, as
+// the chunk embeddings are: pgvector refuses NaN, and one bad vector would
+// fail the whole batch and look like a queue that never embeds. An episode
+// marked meanwhile keeps no vector: the statement leaves a consolidated row
+// alone.
+func (r *Repo) SetEpisodeEmbeddings(ctx context.Context, ids []int64, model string, vecs [][]float32) error {
 	if len(ids) != len(vecs) {
 		return fmt.Errorf("episode embeddings: %d ids for %d vectors", len(ids), len(vecs))
 	}
@@ -103,7 +108,8 @@ func (r *Repo) SetEpisodeEmbeddings(ctx context.Context, ids []int64, vecs [][]f
 	}
 	batch := &pgx.Batch{}
 	for i, id := range ids {
-		batch.Queue(`UPDATE memory_episodes SET embedding = $2::halfvec WHERE id = $1 AND consolidated_at IS NULL`, id, vectorLiteral(vecs[i]))
+		batch.Queue(`UPDATE memory_episodes SET embedding = $2::halfvec, embedding_model = $3 WHERE id = $1 AND consolidated_at IS NULL`,
+			id, vectorLiteral(vecs[i]), model)
 	}
 	if err := r.conn().SendBatch(ctx, batch).Close(); err != nil {
 		return fmt.Errorf("store episode embeddings: %w", mapErr(err))
@@ -115,17 +121,20 @@ func (r *Repo) SetEpisodeEmbeddings(ctx context.Context, ids []int64, vecs [][]f
 // episodes of the bundle that have a vector, best first, with the cosine
 // between their backlog vectors. One statement for the whole page: a lateral
 // join runs the k-nearest lookup once per id. Waiting episodes only — a
-// consolidated one is no sibling, its vector is gone.
+// consolidated one is no sibling, its vector is gone — and of the same
+// model as the episode asked about: two models' vectors are not comparable.
 func (r *Repo) EpisodeNeighbors(ctx context.Context, bundleID string, ids []int64, k int) (map[int64][]EpisodeRef, error) {
 	out := make(map[int64][]EpisodeRef, len(ids))
 	if len(ids) == 0 || k <= 0 {
 		return out, nil
 	}
 	rows, err := r.conn().Query(ctx, `SELECT q.id AS id, n.id AS neighbor_id, (1 - (q.embedding <=> n.embedding))::real AS score
-		FROM (SELECT id, embedding FROM memory_episodes WHERE bundle_id = $1::uuid AND id = ANY($2::bigint[]) AND embedding IS NOT NULL) q
+		FROM (SELECT id, embedding, embedding_model FROM memory_episodes
+			WHERE bundle_id = $1::uuid AND id = ANY($2::bigint[]) AND embedding IS NOT NULL) q
 		CROSS JOIN LATERAL (
 			SELECT n.id, n.embedding FROM memory_episodes n
 			WHERE n.bundle_id = $1::uuid AND n.consolidated_at IS NULL AND n.embedding IS NOT NULL AND n.id <> q.id
+				AND n.embedding_model IS NOT DISTINCT FROM q.embedding_model
 			ORDER BY q.embedding <=> n.embedding, n.id
 			LIMIT $3
 		) n

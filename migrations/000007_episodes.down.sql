@@ -6,4 +6,5 @@ DROP TABLE IF EXISTS memory_episode_sources;
 DROP INDEX IF EXISTS memory_episodes_queue_idx;
 ALTER TABLE memory_episodes
     DROP COLUMN embedding,
+    DROP COLUMN embedding_model,
     DROP COLUMN outcome;
