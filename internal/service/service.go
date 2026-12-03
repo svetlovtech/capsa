@@ -211,19 +211,43 @@ func visible(tok *store.Token, b *store.Bundle) error {
 	return nil
 }
 
+// mayWrite is the service's own check of the write scope, so that no
+// transport can bypass it. The bearer layer and the tool handlers check what
+// a route needs; a write through any other door — a new admin route, the
+// stdio server — is refused here as well, and refused before anything is
+// created. `admin` may write: the admin API stores concepts and moves tasks
+// through the service with its token. What `admin` does not imply is the
+// right to write a Skill — the type rule of mayPutType, which applies to
+// everyone. And `skills` alone grants nothing but Skills.
+func mayWrite(tok *store.Token) error {
+	switch {
+	case tok.HasScope(store.ScopeWrite), tok.HasScope(store.ScopeAdmin):
+		return nil
+	case tok.HasScope(store.ScopeSkills):
+		return fmt.Errorf("%w: the %q scope alone writes Skills only", ErrForbidden, store.ScopeSkills)
+	}
+	return fmt.Errorf("%w: this token (%s) has no %q scope", ErrForbidden, tok.Name, store.ScopeWrite)
+}
+
 // mayPutType applies the scope rule of a concept type to a write. A Skill is
 // the text an agent runs under, so an agent must not be able to rewrite the
 // skills it runs under: writing one takes the `skills` scope, which `write`
-// does not imply and `admin` does not either. And `skills` alone grants
-// nothing else: a token that carries it without `write` writes Skills only.
+// does not imply and `admin` does not either. Every other type takes the
+// write scope (mayWrite).
 func mayPutType(tok *store.Token, typ string) error {
-	switch {
-	case typ == okf.SkillType && !tok.HasScope(store.ScopeSkills):
-		return fmt.Errorf("%w: writing a Skill needs the %q scope", ErrForbidden, store.ScopeSkills)
-	case typ != okf.SkillType && tok.HasScope(store.ScopeSkills) && !tok.HasScope(store.ScopeWrite):
-		return fmt.Errorf("%w: the %q scope alone writes Skills only", ErrForbidden, store.ScopeSkills)
+	if typ == okf.SkillType {
+		if !tok.HasScope(store.ScopeSkills) {
+			return fmt.Errorf("%w: writing a Skill needs the %q scope", ErrForbidden, store.ScopeSkills)
+		}
+		return nil
 	}
-	return nil
+	return mayWrite(tok)
+}
+
+// systemToken stands in for a caller that is the process itself: the CLI,
+// which holds the database and may write anything, Skills included.
+func systemToken(name string) *store.Token {
+	return &store.Token{Name: name, Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin, store.ScopeSkills}}
 }
 
 // CreateBundle makes an empty bundle.

@@ -120,8 +120,13 @@ func (s *Service) lease() time.Duration {
 }
 
 // bundleForTaskWrite resolves the bundle of a task write without creating
-// it, and checks the token against it: a foreign bundle is ErrForbidden.
+// it, and checks the token against it: a token without the write scope is
+// refused before anything is read (mayWrite), a foreign bundle is
+// ErrForbidden.
 func (s *Service) bundleForTaskWrite(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
+	if err := mayWrite(tok); err != nil {
+		return nil, err
+	}
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -144,6 +149,10 @@ func (s *Service) task(ctx context.Context, b *store.Bundle, conceptPath string)
 // TaskCreate stores a new task: type Task, status open, its dependencies in
 // x-capsa-depends-on. The bundle is created on first use, like any write.
 func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string, in TaskInput) (*ConceptView, error) { //nolint:gocritic // a request value of 88 bytes; nil is not a state
+	// The scope first: a refused task leaves no bundle and no version.
+	if err := mayWrite(tok); err != nil {
+		return nil, err
+	}
 	title := strings.TrimSpace(in.Title)
 	if title == "" {
 		return nil, fmt.Errorf("%w: a task needs a title", ErrInvalidTask)
