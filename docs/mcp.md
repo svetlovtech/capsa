@@ -305,27 +305,58 @@ this server offers, and it runs `server/discover` and `tools/list` again. A
 token's scopes never change, so for one token the hash moves only between
 server starts.
 
-**3. Push — evaluated, and where it holds.** The revision's push channel is
-`subscriptions/listen`: a client opts in to `toolsListChanged`,
-`promptsListChanged`, `resourcesListChanged` or `resourceSubscriptions`, and
-the server sends its notifications on that stream (`notifications/tools/
-list_changed`, `notifications/resources/list_changed`,
-`notifications/resources/updated`), tagged with a subscription id. The SDK
-implements it on both transports, stateless HTTP included. OpenCode's client
-auto-opens a listen for the two list-changed kinds whenever the server
-advertises the capability — capsa's tools do, by default — and on
-`notifications/tools/list_changed` it fetches `tools/list` again; that
-notification is the one a capsa client can rely on. capsa has nothing to send
-on it today: the catalog does not change while the process runs, and after a
-restart there is no process to send it — a stdio client respawns the server
-and fetches a fresh catalog, an HTTP client probes again, and a session that
-held its catalog across the restart sees the TTL pass or an "unknown tool"
-error, which the revision names as the signal to re-fetch. For knowledge
-changes the revision's notification is `notifications/resources/updated`, for
-a client subscribed to a resource URI; OpenCode subscribes to no URI by
-itself, and a notification would invalidate a cache, not wake a model — the
-agent would still ask the feed. So the feed carries it, and no private
-notification is built.
+**3. Push — evaluated against the revision, OpenCode's client and a live
+run; not built.** What a client can be told is defined by the revision and
+its extensions, so each channel was read before any was built:
+
+- *The revision's notifications* go over `subscriptions/listen`:
+  `notifications/tools/list_changed`, `notifications/resources/list_changed`,
+  `notifications/resources/updated`. OpenCode's client (2.4.1, read from its
+  binary and seen live through a logging proxy) auto-opens a listen for the
+  list-changed kinds when the server advertises the capability and fetches
+  `tools/list` again on `notifications/tools/list_changed` — that one holds.
+  capsa has nothing to send on it: the catalog does not change while the
+  process runs, and after a restart there is no process to send it (a stdio
+  client respawns the server and fetches a fresh catalog; an HTTP client
+  probes again; a session that held its catalog across the restart sees the
+  TTL pass or an "unknown tool" error, which the revision names as the signal
+  to re-fetch). A knowledge change has no notification OpenCode's client acts
+  on: `resources/updated` needs a resource subscription it does not make, and
+  a notification invalidates a cache, it does not wake a model.
+- *OpenCode's own events* are the **MCP Events extension**
+  (`io.modelcontextprotocol/events`, Beta, SEP-3415 Final; it needs this
+  revision). OpenCode's client declares the extension in its capabilities
+  (seen in the live probe), its `list_mcp_events` tool is the extension's
+  `events/list`, and an automation with `{type: "event", server, event,
+  args}` subscribes with **push — `events/stream`** (the binary: the
+  `events/stream` request with an infinite timeout and heartbeat monitoring,
+  the error "No push event type … on MCP server …", arguments validated
+  against the event type's `inputSchema`). This is the channel that would
+  carry capsa's changes, and it is specified, not private. What it needs from
+  a server: advertise the extension in `server/discover`; `events/list` with
+  each event type's `name`, `inputSchema`, `payloadSchema` and `delivery`;
+  and for push a long-lived `events/stream` request on which the server
+  writes `notifications/events/active`, then `notifications/events/event`
+  (`{eventId, name, timestamp, data, cursor}`, tagged with the stream's
+  subscription id), heartbeats, and a final result. The official Go SDK
+  v1.9.0 — still the latest on 2026-12-03 — has no way for a server to send
+  a notification of its own (only progress, list-changed and resource-updated
+  are exposed; the session's connection is not), so push cannot be built on
+  it. The request/response half can: `events/list` and `events/poll` are
+  plain methods, and a scratch stdio server advertising the extension with
+  those two answered OpenCode 2.4.1 ("connected"; `events/poll` returning
+  occurrences with cursors). But an OpenCode automation refuses a type whose
+  `delivery` lacks `"push"` — and creating one is allowed only from a tool
+  call in a local session, which this harness does for a configured server
+  only; the shared harness was not reconfigured for a test.
+
+  What is ready for the day the SDK allows it (or for a client that polls):
+  the event type `memory.changed` — `inputSchema` `{bundle?}`, `payloadSchema`
+  the identifiers of one change and its cursor (`eventId` = the audit log's
+  id, `cursor` = the same id, so a client resumes and `memory_changes` takes
+  over), `delivery` `["poll"]` now and `"push"` when it can be sent — over
+  the same `Changes` the feed uses. Until then the feed carries it, and no
+  private notification is built.
 
 **4. Resources — not built.** The revision's resource model (list,
 templates, read, update notifications) could expose every concept as
