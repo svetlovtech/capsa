@@ -284,6 +284,15 @@ type ImportStats struct {
 	Removed   int `json:"removed"`
 	Edges     int `json:"edges"`
 	Pending   int `json:"pending_chunks"`
+	// Lint counts what the linter found in the directory. It never blocks
+	// the import: the spec is permissive, and the concepts are stored.
+	Lint LintCounts `json:"lint"`
+}
+
+// LintCounts is the errors and warnings of a lint run.
+type LintCounts struct {
+	Errors   int `json:"errors"`
+	Warnings int `json:"warnings"`
 }
 
 // ImportBundle stores the OKF bundle under dir as slug. Unchanged concepts
@@ -331,6 +340,11 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 		}
 	}
 	st := &ImportStats{Concepts: len(concepts)}
+	// What the linter found in the directory; it never blocks the import
+	// (LintBundle fails only on a nil bundle).
+	if rep, lerr := okf.LintBundle(b, okf.LintOptions{}); lerr == nil {
+		st.Lint = LintCounts{Errors: rep.Errors, Warnings: rep.Warnings}
+	}
 	paths := make([]string, 0, len(concepts))
 	for _, c := range concepts {
 		paths = append(paths, c.ID)
@@ -377,7 +391,7 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	s.logger.Info("capsa: bundle imported", "bundle", slug, "concepts", st.Concepts, "created", st.Created,
-		"updated", st.Updated, "pending", st.Pending)
+		"updated", st.Updated, "pending", st.Pending, "lint_errors", st.Lint.Errors, "lint_warnings", st.Lint.Warnings)
 	return st, nil
 }
 
