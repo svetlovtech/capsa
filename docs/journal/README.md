@@ -58,12 +58,12 @@ claimed.
 4. Mention the entry where a reader would look for it: a rule in AGENTS.md,
    a comment next to the code, a line in the CHANGELOG.
 
-The entries 003, 010 and 011 were taken on 2026-12-02 and 2026-12-03 by
+The entries 003, 010, 011 and 014 were taken on 2026-12-02 and 2026-12-03 by
 branches written in parallel with this one: 003 by the MCP server on the
-official SDK, 010 by the core fixes, 011 by the landing page. Their rows are
-in the index as placeholders until their files land; the merge replaces each
-with its title and its link. A number that was taken and never merged stays
-taken.
+official SDK, 010 by the core fixes, 011 by the landing page, 014 by the
+skill folders. Their rows are in the index as placeholders until their files
+land; the merge replaces each with its title and its link. A number that was
+taken and never merged stays taken.
 
 ## Index
 
@@ -82,3 +82,4 @@ taken.
 | 011 | — | *The landing page — the `feat/site-redesign` branch's entry; titled and linked at merge* |
 | 012 | 2026-12-03 | [A contract written before its code](012-2026-12-03-a-contract-before-its-code.md) |
 | 013 | 2026-12-03 | [What five clean branches did to each other](013-2026-12-03-what-five-clean-branches-did-to-each-other.md) |
+| 014 | — | *A skill is a folder, and its files are sealed — the `feat/skill-folders` branch's entry; titled and linked at merge* |

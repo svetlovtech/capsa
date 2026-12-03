@@ -116,7 +116,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `migrations/` | Embedded SQL (`//go:embed *.sql`). | New pairs only; never edit a shipped migration. |
 | `skills/capsa-setup/` | The setup skill for agents. | Keep it in step with the CLI and the settings; every command in it must run. |
 | `testdata/smoke/` | Three fictional OKF concepts for the smoke test. | |
-| `docs/` | `design.md`, `lint.md` (the linter and its rule table), `tasks-skills.md` (the Task and Skill model, the scopes rule, what is wired), `releases.md` (the distribution chain), `eval/` (benchmark reports), `licenses/` (the licence texts that travel with the tree), `journal/` (the decisions and the cases behind them: `journal/README.md`). | An entry in `journal/` for every decision worth re-reading (rule 11); numbers are never renumbered. A number in a document is measured, and the report or the run is named. |
+| `docs/` | `design.md`, `lint.md` (the linter and its rule table), `tasks-skills.md` (the Task and Skill model, the scopes rule, what is wired), `skills.md` (a skill as a folder and its sealed files), `releases.md` (the distribution chain), `eval/` (benchmark reports), `licenses/` (the licence texts that travel with the tree), `journal/` (the decisions and the cases behind them: `journal/README.md`). | An entry in `journal/` for every decision worth re-reading (rule 11); numbers are never renumbered. A number in a document is measured, and the report or the run is named. |
 | `site/` | The landing page, published to svetlovtech.github.io/capsa by `.github/workflows/pages.yml`. | No inline scripts or styles. The fonts under `site/fonts/` are SIL OFL 1.1; their licence is in `docs/licenses/`. |
 | `.goreleaser.yml`, `.github/workflows/release.yml`, `server.json` | The release chain: archives, Linux packages, the Scoop manifest and the Homebrew cask (committed back by GoReleaser), the GHCR image, the MCP Registry entry. `docs/releases.md` is the narrative. | One product name, one pitch line, the same asset names everywhere (the README's install table, the skill, the release notes). |
 
@@ -328,7 +328,12 @@ are right until the merge lands and says so in the CHANGELOG.
 6. **Skills** — done in the domain layer: `type: Skill` concepts with revisions
    (`internal/service/skills.go`) and the separate `skills` scope. The tools
    `skill_list`, `skill_get`, `skill_put`, `skill_deprecate` are in flight with the
-   MCP branch; the admin routes are planned (`docs/tasks-skills.md`, §5).
+   MCP branch; the admin routes are planned (`docs/tasks-skills.md`, §5). In
+   flight on `feat/skill-folders`: a skill as a folder — `<name>/SKILL.md` and
+   its files, sealed like every content column; `capsa import --skills`,
+   `capsa export --skills`; `files` on `skill_put` and `file` on `skill_get`;
+   `docs/skills.md`. A new content column is sealed the way §4 says
+   (`TestContentCoverageCanary` finds one that is not).
 7. **The OKF linter** — done: 46 rules in `okf` (`okf.LintBundle`,
    `okf.LintContent`, `okf.ApplyFixes`), `capsa lint` (`cmd/capsa/lint.go`, with
    `--fix`), the service's `LintBundle`/`FixBundle`, and the `lint` counts of
@@ -338,9 +343,10 @@ are right until the merge lands and says so in the CHANGELOG.
    (`github.com/modelcontextprotocol/go-sdk`) and speaks the current revision as
    a stateless core — no sessions; `structuredContent` with an `outputSchema`;
    errors as `isError`; `tools/list` filtered by the token's scopes; server
-   instructions. Read the specification before designing against it (§0): the
-   revision in force is whatever the site says that day (2026-07-28 on
-   2026-12-03), not the one named here.
+   instructions; the `CAPSA_TOOLS` allow-list of tool groups (`memory`, always
+   on; `tasks`, `skills`, `lint`). Read the specification before designing
+   against it (§0): the revision in force is whatever the site says that day
+   (2026-07-28 on 2026-12-03), not the one named here.
 9. **stdio transport** — in flight: `capsa mcp`, a local MCP server that talks to
    the service. The MCP Registry `server.json` exists: the `registry` job of
    `.github/workflows/release.yml` publishes it (`docs/releases.md`).
