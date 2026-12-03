@@ -12,7 +12,7 @@ import (
 // each next to the concepts it is nearest to — suggestions, not decisions —
 // and memory_consolidate marks a page handled. No model is called by capsa;
 // the writes are memory_put and memory_edit with derived_from. The
-// procedure is docs/mcp.md §6c.
+// procedure is docs/mcp.md §6b.
 //
 // The handlers wait for the service's Inbox, InboxEpisode, Consolidate and
 // DerivedFrom: they are in consolidation_handlers.go, out of the build until

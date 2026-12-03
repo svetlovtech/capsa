@@ -293,7 +293,7 @@ carry `readOnlyHint`.
 | `memory_search` | read | `query` (required), `bundle`, `type`, `tags[]`, `limit` (1–50, default 8), `include_deprecated`, `fields[]` (the hit's keys; `uniqueItems`, at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`. Does not search the episode log. **`fields` is a projection**: each hit carries only the named keys, in the hit's order — `path` and `score` is the search-then-get pattern. Absent, the answer is byte for byte what it was. The output schema stays the full hit (a partial object validates: the catalog's schemas carry no `required`). The projection is applied before the byte budget, so more hits fit, and a hit the budget cut keeps the keys it was asked for. Measured (2026-12-03, the fake embedder): 8 hits of 700-byte chunks with every key 7 232 B, with `path`+`score` 376 B — 5 %. An unknown key is refused by the schema. |
 | `memory_get` | read | `bundle`, `path` (required), `offset`, `limit` | The concept: `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, truncated, next_offset?, content_bytes?, neighbors_total?}`; a neighbour: `{path, kind, out}` — `out` true when the link leaves the concept, false when it enters |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `fields[]` (the row's keys) | `{concepts[…], next_cursor?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}` (the store's JSON names). Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search` — a page of 100 described rows is 31 KB, as much as the byte budget; `path`+`title` is 4.9 KB. The cursor does not depend on the projection. |
-| `memory_put` | write | `bundle`, `path`, `content` (required), `expected_version`, `derived_from[]` (1–200 episode ids) | `{bundle, path, version, created, status, trust_tier, changed}`. **`derived_from` records provenance**: the episodes this write consolidates, written in the write's transaction into the file's `x-capsa-derived-from` (merged into the list that is there, in order, none repeated — a line edit, the file's other bytes stay), into the link table `memory_episode_sources` and into the audit row (`episodes: [ids]`). Every id must be an episode of the write's bundle, whatever its state — citing an old, consolidated episode is legitimate; a foreign id refuses the write and nothing is stored. A write with `derived_from` on a `human-reviewed` concept is **refused**: a verified concept is not changed by a consolidation (the new draft and the review task are its path, §6c); an edit without `derived_from` drops the tier to `unverified` as every edit does. **`expected_version` has three states**: absent is no check; `0` creates only (the write is refused when the path exists: "… exists, at version N; memory_get it, then put with expected_version N — or another path"); `n` must be the stored version (another version is a conflict naming both: "… is at version 4, not 3; memory_get it, then write with expected_version 4", and nothing changes). A retried write whose content is already stored is a **no-op success** — `changed: false` with the stored version — never a conflict; create-only is the one refusal a retry does not soften. `changed` is always said. A `type: Skill` needs the skills scope; a claimed task is its holder's to write (another token's put is refused: the task is held). |
+| `memory_put` | write | `bundle`, `path`, `content` (required), `expected_version`, `derived_from[]` (1–200 episode ids) | `{bundle, path, version, created, status, trust_tier, changed}`. **`derived_from` records provenance**: the episodes this write consolidates, written in the write's transaction into the file's `x-capsa-derived-from` (merged into the list that is there, in order, none repeated — a line edit, the file's other bytes stay), into the link table `memory_episode_sources` and into the audit row (`episodes: [ids]`). Every id must be an episode of the write's bundle, whatever its state — citing an old, consolidated episode is legitimate; a foreign id refuses the write and nothing is stored. A write with `derived_from` on a `human-reviewed` concept is **refused**: a verified concept is not changed by a consolidation (the new draft and the review task are its path, §6b); an edit without `derived_from` drops the tier to `unverified` as every edit does. **`expected_version` has three states**: absent is no check; `0` creates only (the write is refused when the path exists: "… exists, at version N; memory_get it, then put with expected_version N — or another path"); `n` must be the stored version (another version is a conflict naming both: "… is at version 4, not 3; memory_get it, then write with expected_version 4", and nothing changes). A retried write whose content is already stored is a **no-op success** — `changed: false` with the stored version — never a conflict; create-only is the one refusal a retry does not soften. `changed` is always said. A `type: Skill` needs the skills scope; a claimed task is its holder's to write (another token's put is refused: the task is held). |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. A stale `expected_version` is refused naming both versions, and nothing changes; deprecating what is deprecated already changes nothing (`changed: false`). |
 | `memory_remember` | write | `bundle`, `text` (required, at most 64 KiB) | `{episode_id}`. Append-only; `memory_search` does not search it. |
 | `memory_whoami` | any | — | `{name, scopes, bundles (slugs), all_bundles, version, catalog_hash}` — §6a |
@@ -304,7 +304,7 @@ carry `readOnlyHint`.
 
 The `consolidate` group. capsa proposes and records, the agent decides: no
 model is called by capsa, and no tool here writes a concept. The procedure
-an agent follows is §6c.
+an agent follows is §6b.
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
@@ -508,7 +508,7 @@ an agent needs from "this changed" is *which* paths and *what* version, which
 is the feed's answer and not a resource's. The tools answer it; one thing
 would change this: a client that subscribes to URIs and acts on the update.
 
-## 6c. Consolidation: how episodes become knowledge
+## 6b. Consolidation: how episodes become knowledge
 
 `memory_remember` appends a raw note and nothing searches it; the notes
 become knowledge when an agent consolidates them. **The agent decides, capsa
@@ -625,7 +625,7 @@ everywhere), `changed` in the answers of the writes, the skill files on
 `skill_put` and `skill_get` (one transaction), `fields` on `memory_search`
 and `memory_list`, and the consolidation queue — `memory_inbox`,
 `memory_consolidate` in the `consolidate` group, `derived_from` on
-`memory_put` and `memory_edit` (§6c). Not built, and why:
+`memory_put` and `memory_edit` (§6b). Not built, and why:
 
 - **Push**: §6a, 3 — the SDK cannot send a server's own notification.
 - **A paged `skill_list` and a paged lint report**: a large bundle is cut to
@@ -638,7 +638,7 @@ and `memory_list`, and the consolidation queue — `memory_inbox`,
   `memory_search(episodes: true)` over the whole log — they wait for the
   per-bundle key rotation that the embedding-inversion research asks for
   first, because the shortest, most personal texts are the ones inversion
-  recovers best; today the vector exists only while an episode waits (§6c).
+  recovers best; today the vector exists only while an episode waits (§6b).
   The
   built-in worker behind an opt-in `CAPSA_LLM_BASE_URL` — a second caller
   of the same service methods, for a host with no scheduler — is a write
@@ -646,7 +646,7 @@ and `memory_list`, and the consolidation queue — `memory_inbox`,
   paragraph goes into design.md §5, SECURITY.md and AGENTS.md §0 before any
   of its code exists. `sources` entries instead of `x-capsa-derived-from`
   wait for exported episodes, a `query` on the inbox for the evaluation, and
-  a lease is not wanted (§6c).
+  a lease is not wanted (§6b).
 
 ## 10. OpenCode
 
