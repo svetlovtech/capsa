@@ -60,6 +60,57 @@ func (r *Repo) rewriteJSON(seal bool, raw, aad string) (out string, changed bool
 	return string(plain), true, err
 }
 
+// The rows of the content tables as the rewrite reads them: the content
+// columns and what the AAD is built from.
+type conceptRow struct {
+	ID          int64  `db:"id"`
+	BundleID    string `db:"bundle_id"`
+	Path        string `db:"path"`
+	Title       string `db:"title"`
+	Description string `db:"description"`
+	Frontmatter string `db:"frontmatter"`
+	Body        string `db:"body"`
+	Content     string `db:"content"`
+}
+
+type versionRow struct {
+	ConceptID int64  `db:"concept_id"`
+	Version   int    `db:"version"`
+	Content   string `db:"content"`
+}
+
+type chunkRow struct {
+	ConceptID int64  `db:"concept_id"`
+	Ord       int    `db:"ord"`
+	Heading   string `db:"heading"`
+	Text      string `db:"text"`
+}
+
+type episodeRow struct {
+	ID       int64  `db:"id"`
+	BundleID string `db:"bundle_id"`
+	Content  string `db:"content"`
+}
+
+type queryRow struct {
+	ID    int64  `db:"id"`
+	Query string `db:"query"`
+}
+
+// lockedRows reads every row of a SELECT ... FOR UPDATE into memory, for the
+// rewrite: the lock the statement took is held until the transaction ends.
+func lockedRows[T any](ctx context.Context, tx pgx.Tx, table, query string) ([]T, error) {
+	rows, err := tx.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("scan %s: %w", table, err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[T])
+	if err != nil {
+		return nil, fmt.Errorf("walk %s: %w", table, err)
+	}
+	return out, nil
+}
+
 // rewriteContent walks every content column of every table and rewrites the
 // values that are not yet in the target form, in one transaction. The rows are
 // locked for the walk (FOR UPDATE): a write that lands meanwhile waits and
@@ -71,54 +122,36 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '30s'`); err != nil {
 			return fmt.Errorf("set lock timeout: %w", err)
 		}
+
 		// concepts: title, description, frontmatter, body, content
-		rows, err := tx.Query(ctx, `SELECT id, bundle_id, path, title, description, frontmatter, body, content
+		concepts, err := lockedRows[conceptRow](ctx, tx, "concepts", `SELECT id, bundle_id, path, title, description, frontmatter, body, content
 			FROM memory_concepts ORDER BY id FOR UPDATE`)
 		if err != nil {
-			return fmt.Errorf("scan concepts: %w", err)
+			return err
 		}
-		type conceptRow struct {
-			id                              int64
-			bundleID, path                  string
-			title, description, frontmatter string
-			body, content                   string
-		}
-		var cs []conceptRow
-		for rows.Next() {
-			var c conceptRow
-			if err := rows.Scan(&c.id, &c.bundleID, &c.path, &c.title, &c.description, &c.frontmatter, &c.body, &c.content); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan concept: %w", err)
-			}
-			cs = append(cs, c)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("walk concepts: %w", err)
-		}
-		for _, c := range cs {
-			row := conceptAAD(c.bundleID, c.path)
-			title, ch, err := r.rewrite(seal, c.title, row+"title")
+		for _, c := range concepts {
+			row := conceptAAD(c.BundleID, c.Path)
+			title, ch, err := r.rewrite(seal, c.Title, row+"title")
 			if err != nil {
 				return err
 			}
 			changed := b2i(ch)
-			desc, ch, err := r.rewrite(seal, c.description, row+"description")
+			desc, ch, err := r.rewrite(seal, c.Description, row+"description")
 			if err != nil {
 				return err
 			}
 			changed += b2i(ch)
-			fm, ch, err := r.rewriteJSON(seal, c.frontmatter, row+"frontmatter")
+			fm, ch, err := r.rewriteJSON(seal, c.Frontmatter, row+"frontmatter")
 			if err != nil {
 				return err
 			}
 			changed += b2i(ch)
-			body, ch, err := r.rewrite(seal, c.body, row+"body")
+			body, ch, err := r.rewrite(seal, c.Body, row+"body")
 			if err != nil {
 				return err
 			}
 			changed += b2i(ch)
-			content, ch, err := r.rewrite(seal, c.content, row+"content")
+			content, ch, err := r.rewrite(seal, c.Content, row+"content")
 			if err != nil {
 				return err
 			}
@@ -127,37 +160,19 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 				continue
 			}
 			if _, err := tx.Exec(ctx, `UPDATE memory_concepts SET title = $2, description = $3, frontmatter = $4::jsonb,
-				body = $5, content = $6 WHERE id = $1`, c.id, title, desc, fm, body, content); err != nil {
-				return fmt.Errorf("rewrite concept %d: %w", c.id, err)
+				body = $5, content = $6 WHERE id = $1`, c.ID, title, desc, fm, body, content); err != nil {
+				return fmt.Errorf("rewrite concept %d: %w", c.ID, err)
 			}
 			n += changed
 		}
 
 		// versions: content
-		vrows, err := tx.Query(ctx, `SELECT concept_id, version, content FROM memory_concept_versions ORDER BY concept_id, version FOR UPDATE`)
+		versions, err := lockedRows[versionRow](ctx, tx, "versions", `SELECT concept_id, version, content FROM memory_concept_versions ORDER BY concept_id, version FOR UPDATE`)
 		if err != nil {
-			return fmt.Errorf("scan versions: %w", err)
+			return err
 		}
-		type versionRow struct {
-			conceptID int64
-			version   int
-			content   string
-		}
-		var vs []versionRow
-		for vrows.Next() {
-			var v versionRow
-			if err := vrows.Scan(&v.conceptID, &v.version, &v.content); err != nil {
-				vrows.Close()
-				return fmt.Errorf("scan version: %w", err)
-			}
-			vs = append(vs, v)
-		}
-		vrows.Close()
-		if err := vrows.Err(); err != nil {
-			return fmt.Errorf("walk versions: %w", err)
-		}
-		for _, v := range vs {
-			content, ch, err := r.rewrite(seal, v.content, versionAAD(v.conceptID, v.version)+"content")
+		for _, v := range versions {
+			content, ch, err := r.rewrite(seal, v.Content, versionAAD(v.ConceptID, v.Version)+"content")
 			if err != nil {
 				return err
 			}
@@ -165,46 +180,26 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 				continue
 			}
 			if _, err := tx.Exec(ctx, `UPDATE memory_concept_versions SET content = $3 WHERE concept_id = $1 AND version = $2`,
-				v.conceptID, v.version, content); err != nil {
-				return fmt.Errorf("rewrite version %d/%d: %w", v.conceptID, v.version, err)
+				v.ConceptID, v.Version, content); err != nil {
+				return fmt.Errorf("rewrite version %d/%d: %w", v.ConceptID, v.Version, err)
 			}
 			n++
 		}
 
 		// chunks: heading and text; sealing drops the tsv, unsealing rebuilds it
-		krows, err := tx.Query(ctx, `SELECT concept_id, ord, heading, text FROM memory_chunks ORDER BY concept_id, ord FOR UPDATE`)
+		chunks, err := lockedRows[chunkRow](ctx, tx, "chunks", `SELECT concept_id, ord, heading, text FROM memory_chunks ORDER BY concept_id, ord FOR UPDATE`)
 		if err != nil {
-			return fmt.Errorf("scan chunks: %w", err)
-		}
-		type chunkRow struct {
-			conceptID int64
-			ord       int
-			heading   string
-			text      string
-		}
-		var ks []chunkRow
-		for krows.Next() {
-			var k chunkRow
-			if err := krows.Scan(&k.conceptID, &k.ord, &k.heading, &k.text); err != nil {
-				krows.Close()
-				return fmt.Errorf("scan chunk: %w", err)
-			}
-			ks = append(ks, k)
-		}
-		krows.Close()
-		if err := krows.Err(); err != nil {
-			return fmt.Errorf("walk chunks: %w", err)
+			return err
 		}
 		batch := &pgx.Batch{}
-		queued := 0
-		for _, k := range ks {
-			row := chunkAAD(k.conceptID, k.ord)
-			heading, ch, err := r.rewrite(seal, k.heading, row+"heading")
+		for _, k := range chunks {
+			row := chunkAAD(k.ConceptID, k.Ord)
+			heading, ch, err := r.rewrite(seal, k.Heading, row+"heading")
 			if err != nil {
 				return err
 			}
 			changed := b2i(ch)
-			text, ch, err := r.rewrite(seal, k.text, row+"text")
+			text, ch, err := r.rewrite(seal, k.Text, row+"text")
 			if err != nil {
 				return err
 			}
@@ -214,89 +209,53 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 			}
 			if seal {
 				batch.Queue(`UPDATE memory_chunks SET heading = $3, text = $4, tsv = NULL WHERE concept_id = $1 AND ord = $2`,
-					k.conceptID, k.ord, heading, text)
+					k.ConceptID, k.Ord, heading, text)
 			} else {
 				batch.Queue(`UPDATE memory_chunks SET heading = $3, text = $4, tsv = `+chunkTSV+` WHERE concept_id = $1 AND ord = $2`,
-					k.conceptID, k.ord, heading, text, false, heading, text)
+					k.ConceptID, k.Ord, heading, text, false, heading, text)
 			}
 			n += changed
-			queued++
 		}
-		if queued > 0 {
+		if batch.Len() > 0 {
 			if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 				return fmt.Errorf("rewrite chunks: %w", err)
 			}
 		}
 
 		// episodes: content
-		erows, err := tx.Query(ctx, `SELECT id, bundle_id, content FROM memory_episodes ORDER BY id FOR UPDATE`)
+		episodes, err := lockedRows[episodeRow](ctx, tx, "episodes", `SELECT id, bundle_id, content FROM memory_episodes ORDER BY id FOR UPDATE`)
 		if err != nil {
-			return fmt.Errorf("scan episodes: %w", err)
+			return err
 		}
-		type episodeRow struct {
-			id       int64
-			bundleID string
-			content  string
-		}
-		var es []episodeRow
-		for erows.Next() {
-			var e episodeRow
-			if err := erows.Scan(&e.id, &e.bundleID, &e.content); err != nil {
-				erows.Close()
-				return fmt.Errorf("scan episode: %w", err)
-			}
-			es = append(es, e)
-		}
-		erows.Close()
-		if err := erows.Err(); err != nil {
-			return fmt.Errorf("walk episodes: %w", err)
-		}
-		for _, e := range es {
-			content, ch, err := r.rewrite(seal, e.content, episodeAAD(e.bundleID))
+		for _, e := range episodes {
+			content, ch, err := r.rewrite(seal, e.Content, episodeAAD(e.BundleID))
 			if err != nil {
 				return err
 			}
 			if !ch {
 				continue
 			}
-			if _, err := tx.Exec(ctx, `UPDATE memory_episodes SET content = $2 WHERE id = $1`, e.id, content); err != nil {
-				return fmt.Errorf("rewrite episode %d: %w", e.id, err)
+			if _, err := tx.Exec(ctx, `UPDATE memory_episodes SET content = $2 WHERE id = $1`, e.ID, content); err != nil {
+				return fmt.Errorf("rewrite episode %d: %w", e.ID, err)
 			}
 			n++
 		}
 
 		// query log: query
-		qrows, err := tx.Query(ctx, `SELECT id, query FROM memory_query_log ORDER BY id FOR UPDATE`)
+		queries, err := lockedRows[queryRow](ctx, tx, "query log", `SELECT id, query FROM memory_query_log ORDER BY id FOR UPDATE`)
 		if err != nil {
-			return fmt.Errorf("scan query log: %w", err)
-		}
-		type queryRow struct {
-			id    int64
-			query string
-		}
-		var qs []queryRow
-		for qrows.Next() {
-			var q queryRow
-			if err := qrows.Scan(&q.id, &q.query); err != nil {
-				qrows.Close()
-				return fmt.Errorf("scan query: %w", err)
-			}
-			qs = append(qs, q)
-		}
-		qrows.Close()
-		if err := qrows.Err(); err != nil {
-			return fmt.Errorf("walk query log: %w", err)
+			return err
 		}
 		qbatch := &pgx.Batch{}
-		for _, q := range qs {
-			query, ch, err := r.rewrite(seal, q.query, queryAAD())
+		for _, q := range queries {
+			query, ch, err := r.rewrite(seal, q.Query, queryAAD())
 			if err != nil {
 				return err
 			}
 			if !ch {
 				continue
 			}
-			qbatch.Queue(`UPDATE memory_query_log SET query = $2 WHERE id = $1`, q.id, query)
+			qbatch.Queue(`UPDATE memory_query_log SET query = $2 WHERE id = $1`, q.ID, query)
 			n++
 		}
 		if qbatch.Len() > 0 {
@@ -307,8 +266,7 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 		return nil
 	})
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "55P03" { // lock_not_available
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "55P03" { // lock_not_available
 			return n, fmt.Errorf("rewrite content: a connection holds content rows (an agent writing, or a transaction left open); run it again when agents are idle: %w", err)
 		}
 		return n, fmt.Errorf("rewrite content: %w", err)

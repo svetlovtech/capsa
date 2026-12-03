@@ -142,8 +142,7 @@ func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) 
 		if attempt > 0 {
 			wait := p.backoff * time.Duration(1<<(attempt-1))
 			var retryAfter time.Duration
-			var re *statusError
-			if errors.As(lastErr, &re) && re.retryAfter > 0 {
+			if re, ok := errors.AsType[*statusError](lastErr); ok && re.retryAfter > 0 {
 				retryAfter = min(re.retryAfter, 10*time.Second)
 			}
 			if retryAfter > wait {
@@ -160,8 +159,7 @@ func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) 
 			return vecs, nil
 		}
 		lastErr = err
-		var re *statusError
-		if errors.As(err, &re) && !re.retryable {
+		if re, ok := errors.AsType[*statusError](err); ok && !re.retryable {
 			return nil, err
 		}
 	}
@@ -198,9 +196,9 @@ func (p *OpenAI) post(ctx context.Context, body []byte, want int) ([][]float32, 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	// 64 vectors of 1024 floats come to about 1 MB of JSON text: a fixed
-	// 1 MiB cap truncated the answer, the cut JSON did not parse, and the
-	// client read that as "0 vectors" (first import, issue #1508). The cap
-	// follows the request: every float gets 32 bytes, plus slack.
+	// 1 MiB cap truncated the answer of a first import, the cut JSON did
+	// not parse, and the client read that as "0 vectors". The cap follows
+	// the request: every float gets 32 bytes, plus slack.
 	limit := int64(want)*int64(p.cfg.Dim)*32 + 1<<16
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
@@ -235,8 +233,8 @@ func (p *OpenAI) post(ctx context.Context, body []byte, want int) ([][]float32, 
 	}
 	// A 200 with fewer vectors than texts is a provider hiccup, not an answer:
 	// OpenRouter routes one model to several providers and one of them
-	// sometimes answers an empty list (seen on the first import, issue
-	// #1508). Retryable, so the next attempt lands on another provider.
+	// sometimes answers an empty list. Retryable, so the next attempt lands
+	// on another provider.
 	if len(out.Data) != want {
 		return nil, &statusError{status: resp.StatusCode, retryable: true,
 			message: fmt.Sprintf("embeddings API returned %d vectors for %d texts", len(out.Data), want)}

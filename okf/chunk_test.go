@@ -62,3 +62,87 @@ func utf8Valid(s string) bool {
 	}
 	return true
 }
+
+// A `#` without a space after it is not a heading (CommonMark): the text
+// stays text, and the body is one section without a breadcrumb.
+func TestChunkBodyHeadingWithoutSpace(t *testing.T) {
+	chunks := ChunkBody("#Title\n\nSome text.\n", DefaultChunkOptions())
+	require.Len(t, chunks, 1)
+	assert.Empty(t, chunks[0].Heading)
+	assert.Equal(t, "#Title\n\nSome text.", chunks[0].Text)
+	assert.Equal(t, chunks[0].Text, chunks[0].Input(), "no breadcrumb: the input is the text")
+}
+
+func TestChunkBodyCRLF(t *testing.T) {
+	chunks := ChunkBody("# H\r\n\r\nFirst.\r\n\r\n## Sub\r\n\r\nSecond.\r\n", DefaultChunkOptions())
+	require.Len(t, chunks, 1, "packed while under Min")
+	assert.Equal(t, "H", chunks[0].Heading)
+	assert.Equal(t, "First.\n\n## Sub\nSecond.", chunks[0].Text, "line endings are normalised, no carriage return is left")
+}
+
+func TestChunkBodyTildeFence(t *testing.T) {
+	body := "# T\n\n~~~\n# not a heading\n~~~\n\n## Real\n\ntext\n"
+	chunks := ChunkBody(body, DefaultChunkOptions())
+	require.Len(t, chunks, 1)
+	assert.Equal(t, "T", chunks[0].Heading, "the tilde fence keeps its `#` line")
+	assert.Contains(t, chunks[0].Text, "## Real", "and the section after it is packed with the first")
+
+	// An indented fence opens and closes on the same marker.
+	indented := "# T\n\n   ```\n## inside\n```\n\n## Outside\n\ntext\n"
+	chunks = ChunkBody(indented, DefaultChunkOptions())
+	require.Len(t, chunks, 1)
+	assert.Equal(t, "T", chunks[0].Heading)
+}
+
+// A paragraph longer than Max is cut: at its last space before the limit, or
+// at the limit itself on a rune boundary when there is no space.
+func TestChunkBodyOversizedParagraph(t *testing.T) {
+	words := strings.Repeat("word ", 700) // one line of about 3500 bytes
+	chunks := ChunkBody("# T\n\n"+words+"\n", DefaultChunkOptions())
+	require.Greater(t, len(chunks), 2)
+	for _, c := range chunks {
+		assert.LessOrEqual(t, len(c.Text), 1400)
+		assert.Equal(t, "T", c.Heading, "every piece keeps the breadcrumb of its section")
+	}
+	squash := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	texts := make([]string, 0, len(chunks))
+	for _, c := range chunks {
+		texts = append(texts, c.Text)
+	}
+	assert.Equal(t, squash(words), squash(strings.Join(texts, " ")), "no word is lost between pieces")
+
+	runes := strings.Repeat("ы", 1000) // 2000 bytes, no space at all
+	chunks = ChunkBody("# T\n\n"+runes+"\n", DefaultChunkOptions())
+	require.Len(t, chunks, 2)
+	for _, c := range chunks {
+		assert.LessOrEqual(t, len(c.Text), 1400)
+		assert.True(t, utf8Valid(c.Text), "the cut lands on a rune boundary")
+	}
+	assert.Equal(t, runes, chunks[0].Text+chunks[1].Text, "and nowhere else")
+
+	// Three-byte runes: 1400 bytes fall inside one, and the cut steps back
+	// to its start.
+	wide := strings.Repeat("日", 1000) // 3000 bytes
+	chunks = ChunkBody("# T\n\n"+wide+"\n", DefaultChunkOptions())
+	require.Len(t, chunks, 3)
+	for _, c := range chunks {
+		assert.True(t, utf8Valid(c.Text), "the cut lands on a rune boundary")
+	}
+	assert.Equal(t, wide, chunks[0].Text+chunks[1].Text+chunks[2].Text)
+	assert.Len(t, []rune(chunks[0].Text), 466, "1398 bytes: the last whole rune before the limit")
+}
+
+// Options that make no sense fall back to the measured ones.
+func TestChunkOptions(t *testing.T) {
+	body := "# H\n\n" + strings.Repeat("a b c\n\n", 400)
+	want := ChunkBody(body, DefaultChunkOptions())
+	for name, opt := range map[string]ChunkOptions{
+		"none":          {},
+		"max below min": {Min: 1400, Max: 700},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, want, ChunkBody(body, opt))
+		})
+	}
+	assert.Equal(t, ChunkOptions{Min: 700, Max: 1400}, DefaultChunkOptions())
+}

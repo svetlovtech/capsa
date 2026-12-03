@@ -39,8 +39,18 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # ---------------------------------------------------------------------------
 # Runtime: distroless static (ca-certificates included), nonroot user
 # (65532), no shell, no package manager.
+#
+# The OCI labels describe the image. release.yml computes the same labels
+# with docker/metadata-action and passes them to the build, which wins over
+# the defaults here; a plain `docker build` (README, `make image`) gets these.
 # ---------------------------------------------------------------------------
 FROM gcr.io/distroless/static-debian12:nonroot
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="capsa" \
+      org.opencontainers.image.description="Encrypted memory and knowledge base for AI agents: OKF bundles in PostgreSQL + pgvector, semantic search over MCP" \
+      org.opencontainers.image.source="https://github.com/svetlovtech/capsa" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${VERSION}"
 COPY --from=build /capsa /capsa
 ENV CAPSA_HTTP_ADDR=:8116
 EXPOSE 8116

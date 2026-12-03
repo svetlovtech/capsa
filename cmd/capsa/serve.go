@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -14,6 +17,16 @@ import (
 
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/database"
+)
+
+// Timeouts of the server: a slow header is a stuck client, an idle keep-alive
+// connection is worth keeping for a while, and the shutdown after a signal
+// is bounded so a hung request cannot hold the process forever. There is no
+// write timeout: an MCP response may legitimately be slow.
+const (
+	readHeaderTimeout = 10 * time.Second
+	idleTimeout       = 2 * time.Minute
+	shutdownTimeout   = 10 * time.Second
 )
 
 // newServeCmd is `capsa serve`: migrations first, then the HTTP routes and
@@ -55,16 +68,15 @@ func serve(parent context.Context, c *cli) error {
 	httpSrv := &http.Server{
 		Addr:              c.cfg.HTTPAddr,
 		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		// No write timeout: an MCP response may legitimately be slow.
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)
 		<-ctx.Done()
 		// The shutdown outlives the cancelled start-up context.
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 		defer cancel()
 		_ = httpSrv.Shutdown(shutdownCtx)
 	}()
@@ -93,4 +105,49 @@ func newReadyCmd(c *cli) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// readinessAddrEnv names a full URL to probe instead of the configured
+// listen address (a container's healthcheck probing another container).
+const readinessAddrEnv = "READINESS_ADDR"
+
+// readinessCheck probes /readyz of the server on addr, a host:port; a URL in
+// READINESS_ADDR replaces it. Only a loopback address is probed: a wildcard
+// bind (":8116") is reached on 127.0.0.1.
+func readinessCheck(addr string) error {
+	if probe := os.Getenv(readinessAddrEnv); probe != "" {
+		addr = probe
+	} else {
+		if addr == "" {
+			addr = "127.0.0.1:8116"
+		}
+		if _, port, err := net.SplitHostPort(addr); err == nil && strings.HasPrefix(addr, ":") {
+			addr = "127.0.0.1:" + port
+		}
+		addr = "http://" + addr + "/readyz"
+	}
+	u, err := url.Parse(addr)
+	if err != nil {
+		return fmt.Errorf("invalid readiness address: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("readiness address must use http or https scheme: %s", u.Scheme)
+	}
+	if host := u.Hostname(); host != "localhost" && host != "127.0.0.1" && host != "::1" {
+		return fmt.Errorf("readiness address must target localhost: %s", host)
+	}
+	client := &http.Client{Timeout: 2 * time.Second}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, addr, http.NoBody)
+	if err != nil {
+		return fmt.Errorf("readiness request: %w", err)
+	}
+	resp, err := client.Do(req) // #nosec G107 -- the URL is restricted to http(s) and loopback above
+	if err != nil {
+		return fmt.Errorf("readiness probe: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("readiness check failed: status %d", resp.StatusCode)
+	}
+	return nil
 }

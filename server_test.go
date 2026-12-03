@@ -1,7 +1,11 @@
 package capsa
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -23,6 +27,19 @@ func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
+// logging builds a server logger over a buffer, with the handler the binary
+// uses, so a test can read what the server said.
+func logging() (*slog.Logger, *bytes.Buffer) {
+	var logs bytes.Buffer
+	return slog.New(slog.NewTextHandler(&logs, nil)), &logs
+}
+
+// keyOf is the base64 spelling of a content key.
+func keyOf(seed string) string {
+	sum := sha256.Sum256([]byte(seed))
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
 func TestServerWiresEverything(t *testing.T) {
 	pool := testdb.New(t)
 	repo := store.New(pool)
@@ -30,6 +47,7 @@ func TestServerWiresEverything(t *testing.T) {
 	srv := NewServer(&Config{IndexInterval: 50 * time.Millisecond, EmbeddingsModel: "fake"}, fake)
 	require.NoError(t, srv.Start(context.Background(), pool, quietLogger()))
 	assert.True(t, srv.svc.HasEmbeddings())
+	assert.Same(t, srv.svc, srv.Service(), "the CLI subcommands work through the service")
 
 	// Routes: health open, the admin API behind the admin scope, MCP at /mcp.
 	get := func(method, path, token string) *httptest.ResponseRecorder {
@@ -91,12 +109,149 @@ func TestServerWiresEverything(t *testing.T) {
 func TestServerWithoutProvider(t *testing.T) {
 	pool := testdb.New(t)
 	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, nil)
-	require.NoError(t, srv.Start(context.Background(), pool, quietLogger()))
+	logger, logs := logging()
+	require.NoError(t, srv.Start(context.Background(), pool, logger))
 	assert.False(t, srv.svc.HasEmbeddings())
+	assert.Contains(t, logs.String(), "CAPSA_EMBEDDINGS_BASE_URL is empty", "said once, at startup")
 	rec := httptest.NewRecorder()
 	srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/admin/bundles", http.NoBody))
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	require.NoError(t, srv.RunWorker(ctx), "nothing to index for: the worker returns at once")
+}
+
+// What Start refuses, before the first request: a provider or a reranker
+// that cannot be built, a key that is not one, a database that stopped
+// answering.
+func TestServerStartRefusals(t *testing.T) {
+	pool := testdb.New(t)
+	tests := []struct {
+		name string
+		srv  *Server
+		want string
+	}{
+		{"a provider that cannot be built", NewServer(&Config{DatabaseURL: "postgres://u:p@db/capsa", EmbeddingsBaseURL: "http://x/v1"}, nil), "embeddings provider:"},
+		{"a reranker that cannot be built", NewServer(&Config{RerankBaseURL: "https://x/v1", RerankAPI: "nope"}, embed.NewFake(1024)), "unknown rerank API"},
+		{"a content key that is not one", NewServer(&Config{ContentKey: "not base64"}, embed.NewFake(1024)), "CAPSA_CONTENT_KEY:"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.srv.Start(t.Context(), pool, quietLogger())
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
+			assert.Nil(t, tt.srv.Handler(), "nothing is served by a server that did not start")
+		})
+	}
+
+	closed := testdb.New(t)
+	closed.Close() // the test's own cleanup closes it again, which is a no-op
+	err := NewServer(&Config{DatabaseURL: "postgres://u:p@db/capsa"}, nil).Start(t.Context(), closed, nil)
+	require.Error(t, err, "a nil logger is the default one")
+	assert.Contains(t, err.Error(), "content check at startup")
+
+	fresh := NewServer(&Config{}, nil)
+	assert.Nil(t, fresh.Handler(), "no routes before Start")
+	assert.Nil(t, fresh.Service())
+}
+
+// A reranker that is configured is said at startup with its name and how
+// many candidates it sees.
+func TestServerWithReranker(t *testing.T) {
+	pool := testdb.New(t)
+	cfg := &Config{RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
+	srv := NewServer(cfg, embed.NewFake(1024))
+	logger, logs := logging()
+	require.NoError(t, srv.Start(t.Context(), pool, logger))
+	assert.Contains(t, logs.String(), "capsa: reranker on")
+	assert.Contains(t, logs.String(), "reranker=rerank:127.0.0.1")
+	assert.Contains(t, logs.String(), "candidates=7")
+}
+
+// The startup content check says what is stored — and the key never reaches
+// a log line.
+func TestServerReportsTheContentState(t *testing.T) {
+	pool := testdb.New(t)
+	plain := store.New(pool)
+	b, err := plain.UpsertBundle(t.Context(), "kb", "KB", "", "0.3", nil)
+	require.NoError(t, err)
+	_, err = plain.UpsertConcept(t.Context(), &store.Concept{BundleID: b.ID, Path: "a", Type: "Note", Title: "a", Status: "stable",
+		TrustTier: "unverified", Frontmatter: []byte(`{"type":"Note"}`), Body: "текст", Content: "---\ntype: Note\n---\nтекст\n", ContentHash: "h"}, "test")
+	require.NoError(t, err)
+
+	key := keyOf("the content key")
+	raw, err := store.ParseKey(key)
+	require.NoError(t, err)
+	box, err := store.NewBox(raw)
+	require.NoError(t, err)
+	logger, logs := logging()
+	srv := NewServer(&Config{ContentKey: key}, embed.NewFake(1024))
+	require.NoError(t, srv.Start(t.Context(), pool, logger))
+	assert.Contains(t, logs.String(), "content values are still in plaintext", "rows written before the key: a warning, not an error")
+	assert.Contains(t, logs.String(), "capsa encrypt")
+	assert.Contains(t, logs.String(), "key="+box.KeyID(), "the fingerprint, which is safe to show")
+
+	sealed := store.New(pool)
+	sealed.SetBox(box)
+	_, err = sealed.EncryptAll(t.Context())
+	require.NoError(t, err)
+
+	logs.Reset()
+	srv = NewServer(&Config{ContentKey: key}, embed.NewFake(1024))
+	require.NoError(t, srv.Start(t.Context(), pool, logger))
+	assert.Contains(t, logs.String(), "content sealed at rest (AES-256-GCM); full-text search is off")
+	assert.NotContains(t, logs.String(), key, "the key never reaches a log line")
+
+	for _, wrong := range []struct{ name, key, want string }{
+		{"no key", "", "no content key is configured"},
+		{"another key", keyOf("another key"), "does not open the stored content"},
+	} {
+		t.Run(wrong.name, func(t *testing.T) {
+			err := NewServer(&Config{ContentKey: wrong.key}, embed.NewFake(1024)).Start(t.Context(), pool, quietLogger())
+			require.Error(t, err, "the server refuses to start")
+			assert.Contains(t, err.Error(), wrong.want)
+		})
+	}
+}
+
+// One pass of the worker: nothing pending is nothing to do; a provider that
+// is down is logged and left for the next pass; the chunks are embedded
+// once it answers.
+func TestIndexOnce(t *testing.T) {
+	pool := testdb.New(t)
+	fake := embed.NewFake(1024)
+	srv := NewServer(&Config{}, fake)
+	logger, logs := logging()
+	require.NoError(t, srv.Start(t.Context(), pool, logger))
+	pending := func() int {
+		n, err := store.New(pool).CountPendingChunks(t.Context(), "")
+		require.NoError(t, err)
+		return n
+	}
+
+	srv.indexOnce(t.Context())
+	assert.Empty(t, logs.String(), "nothing pending: nothing said")
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.md"), []byte("---\ntype: x\n---\nalpha beta gamma\n"), 0o644))
+	fake.Err = errors.New("provider down")
+	_, err := srv.svc.ImportBundle(t.Context(), "test", root, "kb", false, false)
+	require.NoError(t, err)
+	require.Positive(t, pending())
+
+	srv.indexOnce(t.Context())
+	assert.Contains(t, logs.String(), "capsa: indexing pending chunks")
+	assert.Contains(t, logs.String(), "provider down")
+	assert.Positive(t, pending(), "nothing was embedded")
+
+	logs.Reset()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv.indexOnce(ctx)
+	assert.NotContains(t, logs.String(), "indexing pending chunks", "a cancelled pass is not a failure to warn about")
+
+	fake.Err = nil
+	srv.indexOnce(t.Context())
+	assert.Zero(t, pending())
+	assert.Contains(t, logs.String(), "capsa: embedded pending chunks", "count=1")
 }

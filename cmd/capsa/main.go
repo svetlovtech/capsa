@@ -17,6 +17,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// Exit codes: 0 success, 1 failure, 2 usage error.
+const (
+	exitOK    = 0
+	exitFail  = 1
+	exitUsage = 2
+)
+
 // version is set at release time with -ldflags "-X main.version=...".
 var version = "dev"
 
@@ -24,26 +31,30 @@ func main() {
 	os.Exit(run())
 }
 
-// run executes the root command and maps the failure to an exit code: 2 for a
-// usage error, 1 for anything else. Everything here returns; nothing calls
-// os.Exit in the middle of a command, so deferred cleanup runs.
+// run executes the root command and maps the failure to an exit code.
+// Everything here returns; nothing calls os.Exit in the middle of a command,
+// so deferred cleanup runs.
 func run() int {
 	root := newRootCmd()
-	// A wrong flag or an unknown command is a usage error: exit 2.
+	// A wrong flag is a usage error: cobra's own parse errors are wrapped so
+	// isUsageError can tell them from a failing command.
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return &usageError{err: err} })
 	err := root.Execute()
-	switch {
-	case err == nil, errors.Is(err, flag.ErrHelp):
-		return 0
-	}
-	if isUsageError(err) {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		fmt.Fprintln(os.Stderr, "run `capsa --help` for usage")
-		return 2
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return exitOK
 	}
 	fmt.Fprintln(os.Stderr, "error:", err)
-	return 1
+	if !isUsageError(err) {
+		return exitFail
+	}
+	fmt.Fprintln(os.Stderr, "run `capsa --help` for usage")
+	return exitUsage
 }
+
+// usagePrefixes are the messages cobra answers an unknown command or a wrong
+// number of arguments with: they bypass FlagErrorFunc, so they are recognised
+// by their text.
+var usagePrefixes = []string{"unknown command", "unknown flag", "unknown shorthand flag", "accepts "}
 
 // isUsageError tells a wrong invocation from a failure of the command.
 func isUsageError(err error) bool {
@@ -51,7 +62,7 @@ func isUsageError(err error) bool {
 		return true
 	}
 	msg := err.Error()
-	for _, prefix := range []string{"unknown command", "unknown flag", "unknown shorthand flag", "accepts "} {
+	for _, prefix := range usagePrefixes {
 		if strings.HasPrefix(msg, prefix) {
 			return true
 		}

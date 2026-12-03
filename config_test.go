@@ -2,10 +2,14 @@ package capsa
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,33 +20,51 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// Two distinct 32-byte keys for the sealing tests.
+// Two distinct 32-byte keys for the sealing tests (a repeated byte would be
+// refused as a placeholder).
 var (
 	testContentKey  = sha256.Sum256([]byte("content key"))
 	otherContentKey = sha256.Sum256([]byte("other content key"))
 )
 
+// settings are every variable LoadConfig reads.
+var settings = []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
+	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
+	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE",
+	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
+	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
+	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE"}
+
 // clearEnv unsets every setting (an empty value means "set to empty" for the
 // query instruction, so unset, not blank) and points ENV_FILE at nothing.
 func clearEnv(t *testing.T) {
 	t.Helper()
-	for _, k := range []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
-		"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
-		"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE",
-		"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
-		"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
-		"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE"} {
-		prev, had := os.LookupEnv(k)
+	for _, k := range settings {
+		t.Setenv(k, "") // registers the restore to whatever the variable was
 		require.NoError(t, os.Unsetenv(k))
-		t.Cleanup(func() {
-			if had {
-				_ = os.Setenv(k, prev)
-				return
-			}
-			_ = os.Unsetenv(k)
-		})
 	}
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+}
+
+// withDatabase is the environment of a loadable configuration: clear, with
+// the one setting capsa cannot default.
+func withDatabase(t *testing.T) {
+	t.Helper()
+	clearEnv(t)
+	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa")
+}
+
+// refusal loads a configuration of env, on top of a loadable one, and
+// returns the error that refused it.
+func refusal(t *testing.T, env map[string]string) string {
+	t.Helper()
+	withDatabase(t)
+	for k, v := range env {
+		t.Setenv(k, v)
+	}
+	_, err := LoadConfig("")
+	require.Error(t, err, "%v was accepted", env)
+	return err.Error()
 }
 
 func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
@@ -51,7 +73,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	require.Error(t, err, "the database is the one thing capsa cannot default")
 	assert.Contains(t, err.Error(), "CAPSA_DATABASE_URL")
 
-	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa")
+	withDatabase(t)
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, "127.0.0.1:8116", cfg.HTTPAddr, "loopback unless told otherwise")
@@ -62,6 +84,8 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction)
 	assert.True(t, cfg.EmbeddingsInputType)
 	assert.Equal(t, 2*time.Minute, cfg.IndexInterval)
+	assert.Equal(t, 20, cfg.RerankCandidates)
+	assert.Zero(t, cfg.RerankMinScore)
 	p, err := cfg.NewProvider()
 	require.NoError(t, err)
 	assert.Nil(t, p, "no base URL: no provider, full-text only")
@@ -89,43 +113,62 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, "intfloat/multilingual-e5-large", p.Name())
 	assert.Equal(t, store.VectorDim, p.Dim())
 
-	for bad, msg := range map[string]string{
-		"CAPSA_EMBEDDINGS_DIM=7":                  "must be 1024",
-		"CAPSA_EMBEDDINGS_DIM=x":                  "must be an integer",
-		"CAPSA_EMBEDDINGS_INPUT_TYPE=x":           "must be a boolean",
-		"CAPSA_INDEX_INTERVAL_SECONDS=x":          "must be an integer",
-		"CAPSA_EMBEDDINGS_BASE_URL=tei:8080":      "http(s) URL",
-		"CAPSA_LOG_LEVEL=verbose":                 "CAPSA_LOG_LEVEL",
-		"CAPSA_LOG_FORMAT=yaml":                   "CAPSA_LOG_FORMAT",
-		"CAPSA_EMBEDDINGS_BASE_URL=http://x/v1\n": "",
-	} {
-		t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
-		t.Setenv("CAPSA_EMBEDDINGS_DIM", "1024")
-		t.Setenv("CAPSA_EMBEDDINGS_INPUT_TYPE", "true")
-		t.Setenv("CAPSA_INDEX_INTERVAL_SECONDS", "120")
-		t.Setenv("CAPSA_LOG_LEVEL", "info")
-		t.Setenv("CAPSA_LOG_FORMAT", "text")
-		k, v, _ := strings.Cut(bad, "=")
-		v = strings.TrimSuffix(v, "\n")
-		t.Setenv(k, v)
-		_, err = LoadConfig("")
-		if msg == "" {
-			require.NoError(t, err, bad)
-			continue
-		}
-		require.Error(t, err, bad)
-		assert.Contains(t, err.Error(), msg, bad)
+	// Space around a value is not part of it.
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", " http://x/v1 \n")
+	t.Setenv("CAPSA_EMBEDDINGS_MODEL", " m ")
+	t.Setenv("CAPSA_EMBEDDINGS_DIM", " 1024 ")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "http://x/v1", cfg.EmbeddingsBaseURL)
+	assert.Equal(t, "m", cfg.EmbeddingsModel)
+
+	// A count of zero or less is the default, not a setting.
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
+	t.Setenv("CAPSA_RERANK_CANDIDATES", "0")
+	t.Setenv("CAPSA_INDEX_INTERVAL_SECONDS", "-5")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, 20, cfg.RerankCandidates)
+	assert.Equal(t, 2*time.Minute, cfg.IndexInterval)
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"a dimension that needs a migration", map[string]string{"CAPSA_EMBEDDINGS_DIM": "7"}, "must be 1024"},
+		{"a dimension that is not a number", map[string]string{"CAPSA_EMBEDDINGS_DIM": "x"}, "must be an integer"},
+		{"an input type that is not a boolean", map[string]string{"CAPSA_EMBEDDINGS_INPUT_TYPE": "x"}, "must be a boolean"},
+		{"an interval that is not a number", map[string]string{"CAPSA_INDEX_INTERVAL_SECONDS": "x"}, "must be an integer"},
+		{"a base URL that is not http(s)", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "tei:8080"}, "http(s) URL"},
+		{"a base URL without a host", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://"}, "http(s) URL"},
+		{"a log level that does not exist", map[string]string{"CAPSA_LOG_LEVEL": "verbose"}, "CAPSA_LOG_LEVEL"},
+		{"a log format that does not exist", map[string]string{"CAPSA_LOG_FORMAT": "yaml"}, "CAPSA_LOG_FORMAT"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Contains(t, refusal(t, tt.env), tt.want)
+		})
+	}
+	// An API key alone is fine: the model defaults, and the default is the
+	// one the key is for. The check that a key needs a model is Validate's,
+	// for a configuration built by hand (TestValidate).
+	withDatabase(t)
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://x/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_API_KEY", "k")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, defaultEmbeddingsModel, cfg.EmbeddingsModel)
 }
 
 // .env.example is the template a local setup starts from. Every key it lists
-// must be read by LoadConfig, and the file must load once the database is set.
+// must be read by LoadConfig, and every setting must be in it.
 func TestEnvExampleListsOnlyWhatTheServerReads(t *testing.T) {
 	const path = ".env.example"
 	clearEnv(t)
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
-	keys := map[string]bool{}
+	listed := map[string]bool{}
 	for n, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || line[0] == '#' {
@@ -135,20 +178,15 @@ func TestEnvExampleListsOnlyWhatTheServerReads(t *testing.T) {
 		if !found {
 			continue
 		}
-		switch key {
-		case "CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
-			"CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_MODEL",
-			"CAPSA_EMBEDDINGS_DIM", "CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX",
-			"CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_INDEX_INTERVAL_SECONDS",
-			"CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
-			"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
-			"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE":
-			keys[key] = true
-		default:
+		if !slices.Contains(settings, key) {
 			t.Errorf("%s:%d: no code reads %s", path, n+1, key)
+			continue
 		}
+		listed[key] = true
 	}
-	require.True(t, keys["CAPSA_DATABASE_URL"] && keys["CAPSA_CONTENT_KEY"], "the template names the essentials")
+	for _, key := range settings {
+		assert.True(t, listed[key], "%s does not list %s", path, key)
+	}
 
 	dir := t.TempDir()
 	env := filepath.Join(dir, ".env.example")
@@ -160,22 +198,22 @@ func TestEnvExampleListsOnlyWhatTheServerReads(t *testing.T) {
 // Reranking is off until an endpoint is set; the request shape follows the
 // host unless said otherwise; a floor is a number from 0 to 1.
 func TestRerankConfig(t *testing.T) {
-	clearEnv(t)
-	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa")
+	withDatabase(t)
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
 	rr, err := cfg.NewReranker()
 	require.NoError(t, err)
 	assert.Nil(t, rr, "no endpoint: no reranker")
-	assert.Equal(t, 20, cfg.RerankCandidates)
 
-	t.Setenv("CAPSA_RERANK_BASE_URL", "https://api.voyageai.com/v1")
-	_, err = LoadConfig("")
-	require.Error(t, err, "voyage needs a model")
+	voyage := "https://api.voyageai.com/v1"
+	assert.Contains(t, refusal(t, map[string]string{"CAPSA_RERANK_BASE_URL": voyage}), "rerank model is required", "voyage names its model")
+
+	withDatabase(t)
+	t.Setenv("CAPSA_RERANK_BASE_URL", voyage)
 	t.Setenv("CAPSA_RERANK_MODEL", "rerank-3-lite")
 	t.Setenv("CAPSA_RERANK_API_KEY", "vk")
 	t.Setenv("CAPSA_RERANK_CANDIDATES", "50")
-	t.Setenv("CAPSA_RERANK_MIN_SCORE", "0.2")
+	t.Setenv("CAPSA_RERANK_MIN_SCORE", " 0.2 ")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, 50, cfg.RerankCandidates)
@@ -185,26 +223,45 @@ func TestRerankConfig(t *testing.T) {
 	require.NotNil(t, rr)
 	assert.Equal(t, "rerank:rerank-3-lite", rr.Name())
 
-	for bad, msg := range map[string]string{"CAPSA_RERANK_API=nope": "unknown rerank API", "CAPSA_RERANK_MIN_SCORE=1.5": "0 to 1",
-		"CAPSA_RERANK_CANDIDATES=x": "integer", "CAPSA_RERANK_BASE_URL=ftp://x": "http(s) URL"} {
-		t.Setenv("CAPSA_RERANK_API", "")
-		t.Setenv("CAPSA_RERANK_MIN_SCORE", "0")
-		t.Setenv("CAPSA_RERANK_CANDIDATES", "20")
-		t.Setenv("CAPSA_RERANK_BASE_URL", "https://api.voyageai.com/v1")
-		k, v, _ := strings.Cut(bad, "=")
-		t.Setenv(k, v)
-		_, err = LoadConfig("")
-		require.Error(t, err, bad)
-		assert.Contains(t, err.Error(), msg, bad)
+	withModel := map[string]string{"CAPSA_RERANK_BASE_URL": voyage, "CAPSA_RERANK_MODEL": "rerank-3-lite"}
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"an API that is not one", map[string]string{"CAPSA_RERANK_API": "nope"}, "unknown rerank API"},
+		{"a floor above 1", map[string]string{"CAPSA_RERANK_MIN_SCORE": "1.5"}, "0 to 1"},
+		{"a floor below 0", map[string]string{"CAPSA_RERANK_MIN_SCORE": "-0.1"}, "0 to 1"},
+		{"a floor that is not a number", map[string]string{"CAPSA_RERANK_MIN_SCORE": "half"}, "0 to 1"},
+		{"a count that is not a number", map[string]string{"CAPSA_RERANK_CANDIDATES": "x"}, "integer"},
+		{"a base URL that is not http(s)", map[string]string{"CAPSA_RERANK_BASE_URL": "ftp://x"}, "http(s) URL"},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := maps.Clone(withModel)
+			maps.Copy(env, tt.env)
+			assert.Contains(t, refusal(t, env), tt.want)
+		})
+	}
+	t.Run("a named provider without a model", func(t *testing.T) {
+		assert.Contains(t, refusal(t, map[string]string{"CAPSA_RERANK_BASE_URL": voyage, "CAPSA_RERANK_API": "cohere"}), "rerank model is required")
+	})
+	t.Run("a generic endpoint needs no model", func(t *testing.T) {
+		withDatabase(t)
+		t.Setenv("CAPSA_RERANK_BASE_URL", "http://127.0.0.1:8080")
+		cfg, err := LoadConfig("")
+		require.NoError(t, err)
+		rr, err := cfg.NewReranker()
+		require.NoError(t, err)
+		assert.Equal(t, "rerank:127.0.0.1", rr.Name(), "the host stands in for the model")
+	})
 }
 
 // The content key comes from the variable, or from the file when
 // CAPSA_CONTENT_KEY_FILE is set — the file wins, must be private and must not
 // be empty; a placeholder key is refused.
 func TestContentKeyFromFileWins(t *testing.T) {
-	clearEnv(t)
-	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa")
+	withDatabase(t)
 	key := base64.StdEncoding.EncodeToString(testContentKey[:])
 	other := base64.StdEncoding.EncodeToString(otherContentKey[:])
 
@@ -221,12 +278,16 @@ func TestContentKeyFromFileWins(t *testing.T) {
 	assert.Equal(t, other, cfg.ContentKey, "the file wins over the variable")
 
 	require.NoError(t, os.WriteFile(file, []byte(other), 0o600))
-	require.NoError(t, os.Chmod(file, 0o644))
+	require.NoError(t, os.Chmod(file, 0o644)) // WriteFile keeps the mode of an existing file
 	_, err = LoadConfig("")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "chmod 600")
 
 	t.Setenv("CAPSA_CONTENT_KEY_FILE", filepath.Join(t.TempDir(), "missing.key"))
+	_, err = LoadConfig("")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CAPSA_CONTENT_KEY_FILE")
+	t.Setenv("CAPSA_CONTENT_KEY_FILE", t.TempDir()) // a directory: not a key file
 	_, err = LoadConfig("")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "CAPSA_CONTENT_KEY_FILE")
@@ -243,4 +304,125 @@ func TestContentKeyFromFileWins(t *testing.T) {
 	_, err = LoadConfig("")
 	require.Error(t, err, "a repeated byte is a placeholder, not a key")
 	assert.Contains(t, err.Error(), "repeated byte")
+
+	// The key of the file is taken as spelled (any base64 alphabet), trimmed.
+	raw := base64.RawURLEncoding.EncodeToString(testContentKey[:])
+	t.Setenv("CAPSA_CONTENT_KEY_FILE", file)
+	require.NoError(t, os.WriteFile(file, []byte(raw+"  \n"), 0o600))
+	require.NoError(t, os.Chmod(file, 0o600))
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, raw, cfg.ContentKey)
+}
+
+// Validate is what the server and the commands run before anything else: a
+// hand-built configuration needs neither the defaults nor the env file.
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  Config
+		want string // "" for a configuration that validates
+	}{
+		{name: "only a database", cfg: Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}},
+		{name: "no database", cfg: Config{}, want: "CAPSA_DATABASE_URL is required"},
+		{name: "a zero dimension is the stored one", cfg: Config{DatabaseURL: "x", EmbeddingsBaseURL: "http://x", EmbeddingsModel: "m"}},
+		{name: "another dimension", cfg: Config{DatabaseURL: "x", EmbeddingsDim: 7}, want: "needs a migration first"},
+		{name: "a base URL that is not http(s)", cfg: Config{DatabaseURL: "x", EmbeddingsBaseURL: "tei:8080"}, want: "http(s) URL"},
+		{name: "an API key without a model", cfg: Config{DatabaseURL: "x", EmbeddingsBaseURL: "http://x", EmbeddingsAPIKey: "k"}, want: "CAPSA_EMBEDDINGS_MODEL is required"},
+		{name: "a key that is not base64", cfg: Config{DatabaseURL: "x", ContentKey: "not base64"}, want: "CAPSA_CONTENT_KEY:"},
+		{name: "a short key", cfg: Config{DatabaseURL: "x", ContentKey: base64.StdEncoding.EncodeToString([]byte("short"))}, want: "32 bytes"},
+		{name: "an unknown rerank API", cfg: Config{DatabaseURL: "x", RerankBaseURL: "https://x", RerankAPI: "nope"}, want: "unknown rerank API"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.cfg.Validate()
+			if tt.want == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
+}
+
+func TestNewLogger(t *testing.T) {
+	tests := []struct {
+		name, level, format string
+		want                slog.Level
+		json                bool
+	}{
+		{"debug as json", "debug", "json", slog.LevelDebug, true},
+		{"warn as text", "warn", "text", slog.LevelWarn, false},
+		{"error", "error", "text", slog.LevelError, false},
+		{"empty is info", "", "", slog.LevelInfo, false},
+		{"a level that does not exist is info", "verbose", "text", slog.LevelInfo, false},
+		{"json with a level that does not exist", "verbose", "json", slog.LevelInfo, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logger := (&Config{LogLevel: tt.level, LogFormat: tt.format}).NewLogger()
+			_, isJSON := logger.Handler().(*slog.JSONHandler)
+			assert.Equal(t, tt.json, isJSON, "the format picks the handler")
+			assert.Equal(t, tt.want, lowestLevel(logger), "the level the handler answers at")
+		})
+	}
+}
+
+// lowestLevel is the lowest level the logger's handler is enabled at.
+func lowestLevel(logger *slog.Logger) slog.Level {
+	for _, l := range []slog.Level{slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError} {
+		if logger.Handler().Enabled(context.Background(), l) {
+			return l
+		}
+	}
+	return slog.LevelError + 1
+}
+
+// NewProvider builds the configured provider or nothing; NewContentBox and
+// NewRepo the box, or nothing.
+func TestConstructors(t *testing.T) {
+	cfg := &Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}
+	p, err := cfg.NewProvider()
+	require.NoError(t, err)
+	assert.Nil(t, p)
+
+	cfg.EmbeddingsBaseURL, cfg.EmbeddingsModel = "http://127.0.0.1:8080/v1", "bge-m3"
+	p, err = cfg.NewProvider()
+	require.NoError(t, err)
+	require.NotNil(t, p)
+	assert.Equal(t, "bge-m3", p.Name())
+	assert.Equal(t, store.VectorDim, p.Dim(), "a zero dimension is the stored one")
+	cfg.EmbeddingsDim = 7
+	p, err = cfg.NewProvider()
+	require.NoError(t, err)
+	assert.Equal(t, 7, p.Dim(), "unless it is set (Validate is what refuses it)")
+
+	cfg.EmbeddingsDim = 0
+	box, err := cfg.NewContentBox()
+	require.NoError(t, err)
+	assert.Nil(t, box, "no key: no box")
+
+	repo, err := cfg.NewRepo(nil)
+	require.NoError(t, err)
+	assert.False(t, repo.Enabled())
+	assert.Empty(t, repo.KeyID())
+
+	cfg.ContentKey = base64.StdEncoding.EncodeToString(testContentKey[:])
+	box, err = cfg.NewContentBox()
+	require.NoError(t, err)
+	require.NotNil(t, box)
+	assert.Len(t, box.KeyID(), 8, "the fingerprint is 8 hex characters")
+
+	repo, err = cfg.NewRepo(nil)
+	require.NoError(t, err)
+	assert.True(t, repo.Enabled(), "the repository seals with the key")
+	assert.Equal(t, box.KeyID(), repo.KeyID())
+
+	cfg.ContentKey = "not base64"
+	_, err = cfg.NewContentBox()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CAPSA_CONTENT_KEY:")
+	_, err = cfg.NewRepo(nil)
+	require.Error(t, err)
 }
