@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
@@ -91,4 +92,43 @@ func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
 
 	cancel()
 	<-done
+}
+
+// With a provider the worker's pass gives the waiting episodes their backlog
+// vectors, before the pending chunks: an episode remembered while nobody
+// read the inbox is clustered by the first read after the next tick. The log
+// line says how many, never a note.
+func TestWorkerEmbedsWaitingEpisodes(t *testing.T) {
+	pool := testdb.New(t)
+	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", IndexInterval: 40 * time.Millisecond}, embed.NewFake(1024))
+	logs := logSignal(make(chan string, 64))
+	require.NoError(t, srv.Start(context.Background(), pool, slog.New(logs)))
+	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	const note = "ЗаметкаCANARY-5177c2-worker: the worker must never log a note"
+	id, err := srv.svc.Remember(t.Context(), tok, "kb", note)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
+	logs.waitLog(t, "capsa: embedded waiting episodes")
+	cancel()
+	<-done
+	for {
+		select { // drain: nothing logged may carry the note
+		case msg := <-logs:
+			assert.NotContains(t, msg, note)
+		default:
+			goto drained
+		}
+	}
+drained:
+	var vector bool
+	require.NoError(t, pool.QueryRow(t.Context(), `SELECT embedding IS NOT NULL FROM memory_episodes WHERE id = $1`, id).Scan(&vector))
+	assert.True(t, vector, "the pass gave the episode its backlog vector")
+	page, err := srv.svc.Inbox(t.Context(), tok, "kb", 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "vector", page.Mode)
+	assert.Equal(t, 1, page.Remaining)
 }

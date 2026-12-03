@@ -422,8 +422,12 @@ will see:
 | `memory_search` | semantic (or full-text) search over current concepts; `bundle`, `type`, `tags`, `limit`, `include_deprecated` | read |
 | `memory_get` | one concept by `bundle` + `path`, with content, frontmatter and neighbours; `offset`, `limit` when the byte budget cut it | read |
 | `memory_list` | concepts of a bundle by `prefix`, pages of 100 behind a cursor | read |
-| `memory_put` | store or replace a concept from a markdown document (needs `type:` in the frontmatter) | write |
-| `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; not searched | write |
+| `memory_put` | store or replace a concept from a markdown document (needs `type:` in the frontmatter); `expected_version` (0: create only) | write |
+| `memory_edit` | replace, append, delete or rename one section of a concept by its heading, with `expected_version`; the frontmatter is left as it is | write |
+| `memory_changes` | what changed since a cursor — identifiers and versions only, no content | read |
+| `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; an agent consolidates the queue | write |
+| `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; `cursor`, `limit`, or one `episode` with `offset` | read |
+| `memory_consolidate` | mark episodes consolidated — `applied` with the `paths` written, `noop`, or `review` with a `task` — so the inbox stops listing them; changes no concept | write |
 | `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path | write |
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
@@ -436,15 +440,16 @@ will see:
 | `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `expected_version?` | skills |
 | `skill_deprecate` | retire a skill, optionally `superseded_by` | skills |
 
-Written and not registered yet: `memory_edit`, `memory_changes`,
-`expected_version` on `memory_put` and `memory_deprecate`, and a skill's
-files (`docs/mcp.md` §9 names what each waits for).
+Arriving with the next release: the consolidation queue — `memory_inbox`,
+`memory_consolidate` and `derived_from` on `memory_put` and `memory_edit`
+(`skills/capsa-consolidate/SKILL.md`) — which the table already lists so
+that one table serves both releases.
 
 When several agents write to the same memory, tell the client's agent what
 holds today — nothing is pushed, it is all pull (`docs/mcp.md` §6a):
-`memory_changes` (written, waiting for its service method) will list what
-changed since a cursor, identifiers and versions only, and the agent
-refetches those paths and compares versions; `memory_whoami`'s
+`memory_changes` lists what changed since a cursor, identifiers and
+versions only, and the agent refetches those paths and compares versions;
+`memory_whoami`'s
 `catalog_hash` changes when the server's catalog did — after an upgrade or
 an edited `CAPSA_TOOLS` — which means `tools/list` again; and for a client
 that should act on a change by itself, an OpenCode automation — a Code Mode
@@ -479,15 +484,39 @@ capsa index                                       # embeds pending chunks (needs
 `capsa lint` exits 0 without errors; `capsa lint --dir DIR --fix` is a dry
 run that says what it would change and exits 1 when something would (add
 `--yes` to write). The import reports `lint: {errors, warnings}` too and is
-never blocked by them. Mind the output of `capsa import`: when it embeds, it
-prints two JSON documents — `{"embedded": N}` first, then the statistics —
-so `jq` the last one (`tail -n 20`, or `jq -s '.[-1]'`). Re-importing is
-cheap: unchanged concepts (same content hash) are skipped, changed ones get a
-new version. To get the knowledge back out: `capsa export --slug kb --dir
+never blocked by them. `capsa import` prints one JSON document: the
+statistics of the import with its indexing step inside (`embedded`: how
+many pending chunks were embedded; `pending_chunks`: how many still wait).
+Re-importing is cheap: unchanged concepts (same content hash) are skipped,
+changed ones get a new version. To get the knowledge back out: `capsa export --slug kb --dir
 /tmp/kb` — the same files, plus a regenerated `index.md`.
 
 A token limited to the new bundles is minted now, not before: `capsa token
 create --name <client>-<user> --scopes read,write --bundles kb`.
+
+**The notes agents remember are a queue, not knowledge.** `memory_remember`
+appends raw notes to a bundle's episode log; an agent consolidates them —
+reading the queue, writing a draft, an edit or a review task, and marking
+the notes handled — with the skill `skills/capsa-consolidate/SKILL.md`. Two
+things make it happen:
+
+- Give the skill to the agent that will do the work. It is in the
+  repository's `skills/` directory, and `capsa import` stores it as a Skill
+  of the bundle (it takes the `skills` scope to write, so no consolidator
+  can rewrite it):
+
+  ```bash
+  capsa import --dir ~/capsa/skills --slug kb --skills      # capsa-setup and capsa-consolidate, as skills/<name>
+  capsa stats                                               # the bundle's skills are concepts
+  ```
+
+- Poll the queue on a schedule: an OpenCode automation reads
+  `memory_inbox` with `limit: 1` — one small read, `remaining` and
+  `oldest_at`, no model call — and steers a session when episodes wait (the
+  script is in `docs/mcp.md` §6c). Without a scheduler, consolidation
+  happens when the user asks for it.
+
+The token for the pass is `read,write`, never `skills`.
 
 ## 8. Hand over
 
