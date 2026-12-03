@@ -19,7 +19,7 @@ Four choices, each of which is a decision rather than a feature checkbox:
 | Way | Command | What you get |
 | --- | --- | --- |
 | GitHub Releases | [releases/latest](https://github.com/svetlovtech/capsa/releases/latest): `capsa_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), linux/darwin/windows amd64+arm64, an SBOM per archive and `checksums.txt` | The binary, `LICENSE` and `README.md`; unpack into a directory on `PATH` |
-| Docker Compose | `git clone https://github.com/svetlovtech/capsa.git && cd capsa && docker compose up -d` | PostgreSQL (pgvector) + capsa on `http://127.0.0.1:8116`; the CLI as `docker compose exec capsa /capsa <command>`; settings in a `.env` next to the compose file |
+| Docker Compose | `git clone https://github.com/svetlovtech/capsa.git && cd capsa && docker compose up -d` | PostgreSQL (pgvector) + capsa on `http://127.0.0.1:8116`, built from the clone; the CLI as `docker compose exec capsa /capsa <command>`. Only three settings reach the container from a `.env` next to the compose file: the embeddings endpoint, its key and the content key file — a local embeddings model also needs `CAPSA_EMBEDDINGS_MODEL` added to the `capsa` service |
 | `go install` | `go install github.com/svetlovtech/capsa/cmd/capsa@latest` (Go 1.27) | The binary in `$(go env GOPATH)/bin` |
 | Container image | `docker pull ghcr.io/svetlovtech/capsa:latest` | The distroless image; it needs a database with pgvector |
 
