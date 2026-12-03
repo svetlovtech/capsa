@@ -198,7 +198,7 @@ func ledger(t *testing.T, conn *pgx.Conn) ledgerRow {
 // ---------------------------------------------------------------------------
 
 func TestOpen(t *testing.T) {
-	pool, err := Open(t.Context(), scratch(t))
+	pool, err := OpenWithVector(t.Context(), scratch(t), DefaultVectorEFSearch)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 
@@ -213,7 +213,7 @@ func TestOpenRejectsUnreachable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	begin := time.Now()
-	pool, err := Open(ctx, closedPortDSN(t))
+	pool, err := OpenWithVector(ctx, closedPortDSN(t), DefaultVectorEFSearch)
 	require.Error(t, err)
 	assert.Nil(t, pool)
 	assert.ErrorContains(t, err, "reach database:", "the url parses; what fails is reaching the database")
@@ -223,7 +223,7 @@ func TestOpenRejectsUnreachable(t *testing.T) {
 // An url that is not a database url is refused as such, before anything is
 // reached: no pool comes back.
 func TestOpenRejectsInvalidURL(t *testing.T) {
-	pool, err := Open(t.Context(), "not a database url")
+	pool, err := OpenWithVector(t.Context(), "not a database url", DefaultVectorEFSearch)
 	require.Error(t, err)
 	assert.Nil(t, pool)
 	assert.ErrorContains(t, err, "open database:")
@@ -255,7 +255,7 @@ func TestMigrateUpDirtyLedgerIsReportedNotForced(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Dirty database version", "the migrator refuses a dirty ledger")
 
-	report, err := Doctor(ctx, dsn, true, nil, true)
+	report, err := Doctor(ctx, dsn, true, nil, "m")
 	require.NoError(t, err)
 	assert.False(t, report.Ready)
 	schema := checkOf(t, report, "schema")

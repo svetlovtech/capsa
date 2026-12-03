@@ -2,6 +2,7 @@ package store
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,12 +20,12 @@ func TestSearchVectorRefusesUnusableQueries(t *testing.T) {
 		"one Inf":       secondComponent(float32(math.Inf(-1))),
 	} {
 		t.Run(name, func(t *testing.T) {
-			hits, err := r.SearchVector(t.Context(), q, &Filter{}, 10)
+			hits, err := r.SearchVector(t.Context(), q, &Filter{EmbeddingModel: "m"}, 10)
 			require.Error(t, err)
 			assert.Nil(t, hits)
 		})
 	}
-	hits, err := r.SearchVector(t.Context(), unit(0), &Filter{}, 10)
+	hits, err := r.SearchVector(t.Context(), unit(0), &Filter{EmbeddingModel: "m"}, 10)
 	require.NoError(t, err, "a unit vector is fine, against an empty database")
 	assert.Empty(t, hits)
 }
@@ -50,7 +51,7 @@ func TestSealedSearchOpensTitleAndDescription(t *testing.T) {
 	assert.True(t, hasPrefix(stored), "the row is sealed")
 	storeEmbeddings(ctx, t, r, c.ID, []int{0}, [][]float32{unit(0)})
 
-	hits, err := r.SearchVector(ctx, unit(0), &Filter{}, 10)
+	hits, err := r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m"}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	assert.Equal(t, "deploy-flow", hits[0].Title)
@@ -76,7 +77,7 @@ func TestSealedSearchRefusesATitleFromAnotherRow(t *testing.T) {
 	c.ID = res.ID
 	require.NoError(t, r.ReplaceChunks(ctx, c.ID, []ChunkInput{{Ord: 0, Heading: "H", Text: "chunk"}}))
 	storeEmbeddings(ctx, t, r, c.ID, []int{0}, [][]float32{unit(0)})
-	hits, err := r.SearchVector(ctx, unit(0), &Filter{}, 10)
+	hits, err := r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m"}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	assert.Equal(t, "A title", hits[0].Title)
@@ -86,7 +87,7 @@ func TestSealedSearchRefusesATitleFromAnotherRow(t *testing.T) {
 	require.NoError(t, err)
 	_, err = r.db.Exec(ctx, `UPDATE memory_concepts SET title = $2 WHERE id = $1`, c.ID, moved)
 	require.NoError(t, err)
-	hits, err = r.SearchVector(ctx, unit(0), &Filter{}, 10)
+	hits, err = r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m"}, 10)
 	require.Error(t, err, "a title bound to another row does not open")
 	assert.Nil(t, hits)
 }
@@ -95,9 +96,10 @@ func TestSealedSearchRefusesATitleFromAnotherRow(t *testing.T) {
 // two searches' shared WHERE clause: nil for "no limit", an empty array for
 // "no restriction", never a NULL array.
 func TestFilterArgs(t *testing.T) {
-	assert.Equal(t, []any{nil, nil, []string{}, false, []string{}}, filterArgs(&Filter{}), "an empty filter")
-	assert.Equal(t, []any{"b", "Host", []string{"prod"}, true, []string{"x", "y"}},
-		filterArgs(&Filter{BundleID: "b", Type: "Host", Tags: []string{"prod"}, IncludeNotCurrent: true, BundleIDs: []string{"x", "y"}}))
+	assert.Equal(t, []any{nil, nil, []string{}, false, []string{}, nil}, filterArgs(&Filter{}), "an empty filter")
+	assert.Equal(t, []any{"b", "Host", []string{"prod"}, true, []string{"x", "y"}, "m"},
+		filterArgs(&Filter{BundleID: "b", Type: "Host", Tags: []string{"prod"}, IncludeNotCurrent: true, BundleIDs: []string{"x", "y"}, EmbeddingModel: "m"}))
+	assert.Equal(t, []any{nil, nil, []string{}, false, []string{}, nil}, filterArgs(&Filter{EmbeddingModel: ""}), "no model is no restriction")
 }
 
 // A full-text hit whose text does not open — a row whose tsv was written in
@@ -123,4 +125,64 @@ func TestSearchFTSRefusesAHitThatDoesNotOpen(t *testing.T) {
 	require.Error(t, err, "the tsv still matches; the text it points at does not open")
 	assert.Contains(t, err.Error(), "no content key is configured")
 	assert.Nil(t, hits)
+}
+
+// A vector search orders equal distances deterministically — the older
+// concept first, then the chunk's place — because the SQL now orders by the
+// distance alone (the one form the HNSW index can answer) and the database
+// returns ties in any order: the exact scan's top-N sort is not stable, and
+// the index's is the graph's. The order is the service's, set after the
+// read; the answer must not depend on the plan.
+func TestSearchVectorOrdersTiesDeterministically(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	// Three concepts with the same two chunk vectors each: every distance
+	// ties, across concepts and within them.
+	same := []ChunkInput{{Ord: 0, Heading: "H", Text: "alpha"}, {Ord: 1, Heading: "H", Text: "beta"}}
+	ids := make([]int64, 3)
+	for i, path := range []string{"c", "a", "b"} {
+		c := seedConcept(t, r, b.ID, path, "body", same)
+		ids[i] = c.ID
+		storeEmbeddings(ctx, t, r, c.ID, []int{0, 1}, [][]float32{unit(0), unit(0)})
+	}
+	// ids are in creation order c, a, b: the older concept first means c
+	// before a before b whatever their names.
+	want := make([][2]int64, 0, 6)
+	for _, id := range ids {
+		want = append(want, [2]int64{id, 0}, [2]int64{id, 1})
+	}
+	for range 5 {
+		hits, err := r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m"}, 10)
+		require.NoError(t, err)
+		require.Len(t, hits, 6)
+		got := make([][2]int64, 0, 6)
+		for _, h := range hits {
+			assert.Equal(t, float32(1), h.Score)
+			got = append(got, [2]int64{h.ConceptID, int64(h.Ord)})
+		}
+		assert.Equal(t, want, got, "the same order every time")
+	}
+	// A nearer vector leads whatever its concept's age: every other chunk
+	// becomes a little farther from the query.
+	near := make([]float32, VectorDim)
+	near[0], near[1] = 1, 0.5 // cosine 0.894 with the query
+	_, err := r.db.Exec(ctx, `UPDATE memory_chunks SET embedding = $2::halfvec WHERE NOT (concept_id = $1 AND ord = 0)`, ids[2], vectorLiteral(near))
+	require.NoError(t, err)
+	hits, err := r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m"}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 6)
+	assert.Equal(t, ids[2], hits[0].ConceptID, "the exact match leads")
+	assert.Equal(t, 0, hits[0].Ord)
+	assert.Greater(t, hits[0].Score, hits[1].Score)
+	assert.Equal(t, append(slices.Clone(want[:4]), want[5]), got2(hits[1:]), "and the ties behind it keep their order")
+}
+
+// got2 is the (concept, ord) of each hit.
+func got2(hits []Hit) [][2]int64 {
+	out := make([][2]int64, 0, len(hits))
+	for i := range hits {
+		out = append(out, [2]int64{hits[i].ConceptID, int64(hits[i].Ord)})
+	}
+	return out
 }

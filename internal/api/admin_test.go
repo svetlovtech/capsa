@@ -173,6 +173,14 @@ func TestAdminTokenBundleRestriction(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, call(t, h, "GET", "/api/admin/bundles/ops/concepts", restricted, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/beta/concepts", restricted, "").status, "a foreign bundle reads as not found")
+	// The episode log and the mark follow the same rule: a foreign queue is
+	// not found, a mark into it forbidden, its own open.
+	assert.Equal(t, http.StatusOK, call(t, h, "GET", "/api/admin/bundles/ops/episodes", restricted, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/beta/episodes", restricted, "").status)
+	note, err := svc.Remember(t.Context(), &store.Token{Name: "test", Scopes: []string{store.ScopeWrite}}, "ops", "a note of its own bundle")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/beta/episodes/consolidate", restricted, fmt.Sprintf(`{"episodes":[%d],"outcome":"noop"}`, note)).status)
+	assert.Equal(t, http.StatusOK, call(t, h, "POST", "/api/admin/bundles/ops/episodes/consolidate", restricted, fmt.Sprintf(`{"episodes":[%d],"outcome":"noop"}`, note)).status, "its own bundle it may mark")
 	assert.Equal(t, http.StatusForbidden, call(t, h, "DELETE", "/api/admin/bundles/beta", restricted, "").status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, "DELETE", "/api/admin/bundles/ghost", restricted, "").status)
 	assert.Equal(t, http.StatusOK, call(t, h, "DELETE", "/api/admin/bundles/ops", restricted, "").status, "its own bundle it may delete")
@@ -369,6 +377,12 @@ func TestAdminStatus(t *testing.T) {
 	assert.Equal(t, false, r.obj()["embeddings"], "no provider configured")
 	assert.Equal(t, float64(0), r.obj()["sealed_values"])
 	assert.Greater(t, r.obj()["plaintext_values"].(float64), float64(0))
+	assert.Equal(t, float64(0), r.obj()["episodes_waiting"])
+	_, err = svc.Remember(t.Context(), tok, "ops", "a note waiting in the queue")
+	require.NoError(t, err)
+	r = call(t, h, "GET", "/api/admin/status", admin, "")
+	assert.Equal(t, float64(1), r.obj()["episodes_waiting"], "the queue's count is the console's figure")
+	assert.Equal(t, float64(0), r.obj()["stale_embeddings"], "no model configured: no vector is another model's")
 
 	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
 	require.NoError(t, err)
@@ -591,4 +605,81 @@ func TestAdminLint(t *testing.T) {
 	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"beta"}`).status)
 	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/beta/lint", restricted, "").status, "a foreign bundle reads as not found")
 	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/beta/lint/fix", restricted, `{"apply":true}`).status, "a write into one is refused")
+}
+
+// The episode routes: the log with each episode's state, outcome and cited
+// by, and how many wait; and the mark — a person clears junk from the queue
+// with it — with the statuses of the mark's errors: 400 what cannot be
+// asked, 404 a foreign episode, 200 the answer of the service.
+func TestAdminEpisodes(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	tok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
+	require.NoError(t, err)
+	one, err := svc.Remember(t.Context(), tok, "ops", "the first note")
+	require.NoError(t, err)
+	two, err := svc.Remember(t.Context(), tok, "ops", "the second note")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), tok, "ops", "notes/from-one", "---\ntype: Note\n---\nfrom the first note\n", service.DerivedFrom([]int64{one}))
+	require.NoError(t, err)
+	_, err = svc.Remember(t.Context(), tok, "other", "another bundle's note")
+	require.NoError(t, err)
+
+	r := call(t, h, "GET", "/api/admin/bundles/ops/episodes", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	body := r.obj()
+	assert.Equal(t, "ops", body["bundle"])
+	assert.Equal(t, float64(2), body["remaining"])
+	assert.Contains(t, body, "oldest_at")
+	episodes, _ := body["episodes"].([]any)
+	require.Len(t, episodes, 2)
+	first, _ := episodes[1].(map[string]any) // newest first
+	assert.Equal(t, float64(one), first["id"])
+	assert.Equal(t, "the first note", first["content"])
+	assert.Equal(t, []any{"notes/from-one"}, first["cited_by"])
+	assert.NotContains(t, first, "consolidated_at", "waiting")
+	assert.NotContains(t, first, "outcome")
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/ghost/episodes", admin, "").status)
+
+	// The mark: a person clears junk. The row is written as admin:<name>.
+	r = call(t, h, "POST", "/api/admin/bundles/ops/episodes/consolidate", admin, fmt.Sprintf(`{"episodes":[%d],"outcome":"noop"}`, two))
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "ops", r.obj()["bundle"])
+	assert.Equal(t, []any{float64(two)}, r.obj()["marked"])
+	assert.Equal(t, float64(1), r.obj()["remaining"])
+	audit, err := svc.RecentAudit(t.Context(), 10)
+	require.NoError(t, err)
+	assert.Equal(t, "episode.consolidate", audit[0].Action)
+	assert.Equal(t, "admin:admin", audit[0].Actor)
+	// The same mark again: already, and no error.
+	r = call(t, h, "POST", "/api/admin/bundles/ops/episodes/consolidate", admin, fmt.Sprintf(`{"episodes":[%d],"outcome":"noop"}`, two))
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, []any{float64(two)}, r.obj()["already"])
+	assert.Empty(t, r.obj()["marked"])
+
+	for name, tc := range map[string]struct {
+		body string
+		want int
+	}{
+		"no episodes":        {`{"outcome":"noop"}`, http.StatusBadRequest},
+		"an unknown outcome": {`{"episodes":[1],"outcome":"done"}`, http.StatusBadRequest},
+		"applied, no paths":  {`{"episodes":[1],"outcome":"applied"}`, http.StatusBadRequest},
+		"a foreign episode":  {fmt.Sprintf(`{"episodes":[%d],"outcome":"noop"}`, 1<<40), http.StatusNotFound},
+		"a malformed body":   {"{", http.StatusUnprocessableEntity},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, call(t, h, "POST", "/api/admin/bundles/ops/episodes/consolidate", admin, tc.body).status)
+		})
+	}
+	assert.Equal(t, http.StatusNotFound, call(t, h, "POST", "/api/admin/bundles/ghost/episodes/consolidate", admin, `{"episodes":[1],"outcome":"noop"}`).status,
+		"the admin API never creates a bundle")
+	reader, _, err := svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/ops/episodes/consolidate", reader, `{"episodes":[1],"outcome":"noop"}`).status,
+		"the admin scope is the gate")
+	log, err := svc.Episodes(t.Context(), tok, "ops", 0)
+	require.NoError(t, err)
+	require.Len(t, log.Episodes, 2)
+	assert.Equal(t, "noop", log.Episodes[0].Outcome, "newest first: the second note was marked")
 }

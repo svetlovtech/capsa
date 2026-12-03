@@ -60,11 +60,14 @@ const MinVectorVersion = "0.7.0"
 // PostgreSQL 13 or newer, the pgvector extension present on the server, new
 // enough, created in this database, and this role allowed to create tables.
 // With fix it creates the extension when the server has it and the role may.
-// embeddings says whether an embedding provider is configured: with sealed
-// content stored and none, search by meaning is off, and the report warns.
-// The report comes back whatever is found; the error is for failures of the
+// model is the configured embedding model's name — "" when no provider is
+// configured. With sealed content stored and no provider, search by meaning
+// is off, and the report warns; with a model and chunks of no recorded
+// model (made before the identity was kept), they are ranked as if that
+// model made them, and the report says how many and what to run. The
+// report comes back whatever is found; the error is for failures of the
 // examination itself.
-func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger, embeddings bool) (Report, error) {
+func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger, model string) (Report, error) {
 	r := Report{Ready: true}
 	u, err := url.Parse(dsn)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Host == "" {
@@ -168,7 +171,7 @@ func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger, embe
 			// provider there is no search by meaning at all, and an empty
 			// answer reads as "no such knowledge". Found, not counted: one
 			// row is enough to say it.
-			if !embeddings {
+			if model == "" {
 				var sealed bool
 				if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_concepts WHERE content LIKE 'enc1:%' LIMIT 1)`).Scan(&sealed); err != nil {
 					return r, fmt.Errorf("look for sealed content: %w", err)
@@ -177,6 +180,21 @@ func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger, embe
 					r.add(Check{Name: "search", Status: StatusWarn,
 						Detail: "sealed content is stored and no embedding provider is configured: search by meaning is off",
 						Fix:    "set CAPSA_EMBEDDINGS_BASE_URL (and CAPSA_EMBEDDINGS_MODEL) and restart, then run `capsa index` to embed what is pending"})
+				}
+			} else {
+				// Vectors made before the model was recorded per chunk are
+				// ranked as if the configured model made them — in the
+				// common case it is the same model — and stay so until
+				// `capsa index` has made them again with a name. Counted:
+				// the number is what tells an operator how far the run is.
+				var unrecorded int
+				if err := conn.QueryRow(ctx, `SELECT count(*) FROM memory_chunks WHERE embedding IS NOT NULL AND embedding_model IS NULL`).Scan(&unrecorded); err != nil {
+					return r, fmt.Errorf("count the chunks of no recorded model: %w", err)
+				}
+				if unrecorded > 0 {
+					r.add(Check{Name: "embedding model", Status: StatusWarn,
+						Detail: fmt.Sprintf("%d chunks have no recorded embedding model; they are ranked as if made by %s", unrecorded, model),
+						Fix:    "run `capsa index` to record it; if the model was changed before this upgrade, run `capsa index` first and search again after"})
 				}
 			}
 		}

@@ -1,16 +1,20 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/rerank"
+	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
@@ -125,4 +129,42 @@ func TestPrintJSON(t *testing.T) {
 	read = capsys(t)
 	printJSON(make(chan int))
 	assert.Empty(t, read().stdout)
+}
+
+// The CLI's service is built from the loaded configuration, as the server's
+// is (capsa.Config.NewService): `capsa mcp` searches with the configured
+// reranker and claims with the configured lease. wire used to build it with
+// an empty service.Config — no reranker, the default lease — so the stdio
+// server answered differently from `serve`.
+func TestCLIWireCarriesTheServiceSettings(t *testing.T) {
+	clearSettings(t)
+	cfg := capsa.Config{
+		DatabaseURL:      testdb.Create(t),
+		RerankBaseURL:    "http://127.0.0.1:8099/v1",
+		RerankModel:      "reranker-x",
+		RerankCandidates: 17,
+		RerankMinScore:   0.25,
+		TaskLease:        17 * time.Second,
+	}
+	c := &cli{cfg: cfg, logger: slog.New(slog.DiscardHandler)}
+	svc, err := c.service()
+	require.NoError(t, err)
+	got := svc.Config()
+	rr, err := rerank.New(&rerank.Config{BaseURL: cfg.RerankBaseURL, Model: cfg.RerankModel, API: rerank.API(cfg.RerankAPI)})
+	require.NoError(t, err)
+	assert.Equal(t, rr.Name(), svc.RerankerName(), "the configured reranker, where there was none")
+	assert.Equal(t, 17, got.RerankCandidates)
+	assert.InDelta(t, 0.25, got.RerankMinScore, 1e-6)
+	assert.Equal(t, 17*time.Second, got.TaskLease, "the configured lease, where the default was")
+	// The server's construction, from the same settings, gives the same.
+	other, err := cfg.NewService(nil, nil, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	assert.Equal(t, serviceSettings(got), serviceSettings(other.Config()), "one construction for both doors")
+	assert.Equal(t, svc.RerankerName(), other.RerankerName())
+}
+
+// serviceSettings is a service configuration without its reranker, which is
+// a client and never equal to another client: what is compared here.
+func serviceSettings(c service.Config) string {
+	return fmt.Sprintf("limits %d/%d, candidates %d, floor %.4f, lease %s", c.MaxLimit, c.DefaultLimit, c.RerankCandidates, c.RerankMinScore, c.TaskLease)
 }

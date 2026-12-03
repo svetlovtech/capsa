@@ -1045,14 +1045,18 @@ func (r *Repo) sealedChunk(conceptID int64, c ChunkInput) (heading, text string,
 }
 
 // SetChunkEmbeddings stores the embedding of each (ord) of a concept,
-// version being the one the chunks were cut from (PendingChunk.Version),
-// and returns how many it stored. A vector lands only on a chunk of the
-// concept's current version that has none: a write that moved the concept
-// on makes a late answer a no-op, so one text's vector is never stored
-// under another text. Every vector is checked before anything is written:
+// version being the one the chunks were cut from (PendingChunk.Version) and
+// model the provider's name — the vector's identity, recorded with it
+// (memory_chunks.embedding_model) — and returns how many it stored. A
+// vector lands only on a chunk of the concept's current version that is
+// pending for this model: one with no vector, or one another model made
+// (which is how a stale vector is made again). A write that moved the
+// concept on makes a late answer a no-op, and a vector this model already
+// made is never written over, so one text's vector is never stored under
+// another text. Every vector is checked before anything is written:
 // pgvector refuses NaN, and one bad vector would fail the whole batch —
 // the failure would then look like "nothing found" on every later search.
-func (r *Repo) SetChunkEmbeddings(ctx context.Context, conceptID int64, version int, ords []int, vecs [][]float32) (int, error) {
+func (r *Repo) SetChunkEmbeddings(ctx context.Context, conceptID int64, version int, model string, ords []int, vecs [][]float32) (int, error) {
 	if len(ords) != len(vecs) {
 		return 0, fmt.Errorf("store embeddings: %d ords for %d vectors", len(ords), len(vecs))
 	}
@@ -1063,9 +1067,9 @@ func (r *Repo) SetChunkEmbeddings(ctx context.Context, conceptID int64, version 
 	}
 	batch := &pgx.Batch{}
 	for i, ord := range ords {
-		batch.Queue(`UPDATE memory_chunks k SET embedding = $3::halfvec FROM memory_concepts c
-			WHERE c.id = k.concept_id AND k.concept_id = $1 AND k.ord = $2 AND c.version = $4 AND k.embedding IS NULL`,
-			conceptID, ord, vectorLiteral(vecs[i]), version)
+		batch.Queue(`UPDATE memory_chunks k SET embedding = $3::halfvec, embedding_model = $5 FROM memory_concepts c
+			WHERE c.id = k.concept_id AND k.concept_id = $1 AND k.ord = $2 AND c.version = $4 AND `+pendingOfSQL,
+			conceptID, ord, vectorLiteral(vecs[i]), version, model, model)
 	}
 	results := r.conn().SendBatch(ctx, batch)
 	stored := 0
@@ -1099,12 +1103,26 @@ type PendingChunk struct {
 // version of the concept each belongs to.
 const pendingChunkColumns = `k.concept_id AS concept_id, k.ord AS ord, k.heading AS heading, k.text AS text, c.version AS version`
 
-// ListPendingChunks returns up to limit chunks that still have no embedding,
-// oldest concept first.
-func (r *Repo) ListPendingChunks(ctx context.Context, limit int) ([]PendingChunk, error) {
+// pendingOfSQL is pendingSQL with the model in $6 (the parameter the
+// embedding write has free).
+const pendingOfSQL = `(k.embedding IS NULL OR ($6::text <> '' AND k.embedding_model IS DISTINCT FROM $6::text))`
+
+// pendingSQL is what makes a chunk pending for a provider named model: no
+// vector, or a vector another model made — or one of no recorded model
+// (NULL), which is ranked as if the configured model made it and is made
+// again so that the model is recorded. With no model named — the instance
+// has no provider — only a missing vector counts: every model's vector is
+// as good as any other's to nobody.
+const pendingSQL = `(k.embedding IS NULL OR ($1::text <> '' AND k.embedding_model IS DISTINCT FROM $1::text))`
+
+// ListPendingChunks returns up to limit chunks that are pending for model —
+// no vector, or one made by another model — oldest concept first: the
+// worker's and `capsa index`'s work, which after a model switch is the
+// whole corpus again.
+func (r *Repo) ListPendingChunks(ctx context.Context, limit int, model string) ([]PendingChunk, error) {
 	rows, err := r.conn().Query(ctx, `SELECT `+pendingChunkColumns+`
 		FROM memory_chunks k JOIN memory_concepts c ON c.id = k.concept_id
-		WHERE k.embedding IS NULL ORDER BY k.concept_id, k.ord LIMIT $1`, limit)
+		WHERE `+pendingSQL+` ORDER BY k.concept_id, k.ord LIMIT $2`, model, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list pending chunks: %w", err)
 	}
@@ -1118,15 +1136,15 @@ func (r *Repo) ListPendingChunks(ctx context.Context, limit int) ([]PendingChunk
 	return out, nil
 }
 
-// ListPendingChunksOf returns the chunks of one concept that still have no
-// embedding, in order: what a write of that concept embeds at once. It
-// reads that concept's rows only — the indexer's listing (ListPendingChunks)
-// is the whole installation's, and a put that read it opened every pending
-// chunk of every concept to find its own.
-func (r *Repo) ListPendingChunksOf(ctx context.Context, conceptID int64) ([]PendingChunk, error) {
+// ListPendingChunksOf returns the chunks of one concept that are pending for
+// model — no vector, or one another model made — in order: what a write of
+// that concept embeds at once. It reads that concept's rows only — the
+// indexer's listing (ListPendingChunks) is the whole installation's, and a
+// put that read it opened every pending chunk of every concept to find its own.
+func (r *Repo) ListPendingChunksOf(ctx context.Context, conceptID int64, model string) ([]PendingChunk, error) {
 	rows, err := r.conn().Query(ctx, `SELECT `+pendingChunkColumns+`
 		FROM memory_chunks k JOIN memory_concepts c ON c.id = k.concept_id
-		WHERE k.concept_id = $1 AND k.embedding IS NULL ORDER BY k.ord`, conceptID)
+		WHERE k.concept_id = $2 AND `+pendingSQL+` ORDER BY k.ord`, model, conceptID)
 	if err != nil {
 		return nil, fmt.Errorf("list pending chunks: %w", mapErr(err))
 	}
@@ -1375,14 +1393,34 @@ func (r *Repo) ListConceptContents(ctx context.Context, bundleID string) ([]Conc
 	return out, nil
 }
 
-// CountPendingChunks returns how many chunks of a bundle still have no embedding.
-func (r *Repo) CountPendingChunks(ctx context.Context, bundleID string) (int, error) {
+// CountPendingChunks returns how many chunks of a bundle are pending for
+// model — no vector, or one another model made. With no model named, only a
+// missing vector counts (an instance without a provider has nobody to
+// re-embed for).
+func (r *Repo) CountPendingChunks(ctx context.Context, bundleID, model string) (int, error) {
 	var n int
 	err := r.conn().QueryRow(ctx, `SELECT count(*) AS pending FROM memory_chunks k
 		JOIN memory_concepts c ON c.id = k.concept_id
-		WHERE k.embedding IS NULL AND ($1::uuid IS NULL OR c.bundle_id = $1::uuid)`, nullIfEmpty(bundleID)).Scan(&n)
+		WHERE `+pendingSQL+` AND ($2::uuid IS NULL OR c.bundle_id = $2::uuid)`, model, nullIfEmpty(bundleID)).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("count pending chunks: %w", mapErr(err))
+	}
+	return n, nil
+}
+
+// CountStaleEmbeddings returns how many chunks of a bundle carry a vector
+// the configured model did not make: one another model made (stored, not
+// ranked) or one of no recorded model (ranked as if the configured model
+// made it). Both are made again; what a model switch or an upgrade looks
+// like before `capsa index` has run. Zero when no model is named.
+func (r *Repo) CountStaleEmbeddings(ctx context.Context, bundleID, model string) (int, error) {
+	var n int
+	err := r.conn().QueryRow(ctx, `SELECT count(*) AS stale FROM memory_chunks k
+		JOIN memory_concepts c ON c.id = k.concept_id
+		WHERE k.embedding IS NOT NULL AND $1::text <> '' AND k.embedding_model IS DISTINCT FROM $1::text
+			AND ($2::uuid IS NULL OR c.bundle_id = $2::uuid)`, model, nullIfEmpty(bundleID)).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count stale embeddings: %w", mapErr(err))
 	}
 	return n, nil
 }
