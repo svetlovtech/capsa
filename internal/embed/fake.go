@@ -33,8 +33,8 @@ func (f *Fake) Name() string { return "fake" }
 func (f *Fake) Dim() int { return f.dim }
 
 // Embed hashes the words of every text into a unit vector. The first five
-// runes of a word stand for the word, which is a crude stem in both Russian
-// and English ("деплоится" and "деплой" collide).
+// runes of a word stand for the word, which is a crude stem in an inflected
+// language (two forms of one word collide).
 func (f *Fake) Embed(_ context.Context, texts []string, _ Kind) ([][]float32, error) {
 	if f.Err != nil {
 		return nil, f.Err

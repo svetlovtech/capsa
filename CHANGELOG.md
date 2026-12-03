@@ -72,7 +72,7 @@
 - The gate help text of the admin console named `capsa token create -name admin -scopes admin`, which Cobra reads as `-n ame` and `-s copes`; it says `--name` and `--scopes` now.
 - The admin console without JavaScript showed a "Loading" spinner under the notice that JavaScript is needed, and the notice sat at the foot of an empty page: the view is hidden until the script renders a section, and the notice comes first.
 - The catalogue switch of the admin console was labelled "Include deprecated" while it was also the only way to see a task in progress, done or failed; it says what it lists.
-- `memory_search`'s description, the README and design.md said search works "in Russian or English" — an agent reading it could decide not to search in another language. The vector search works in any language the embedding model covers; only the full-text fallback (no embedding provider) stems Russian and English.
+- `memory_search`'s description, the README and design.md said search works in two languages only — an agent reading it could decide not to search in another language. The vector search works in any language the embedding model covers.
 - SECURITY.md said of the stored vectors that they "cannot be read back into text". They can, in part: embedding inversion reconstructs a chunk's text from its vector, and a similarity test against the vectors always answers. The README's security model says the same, and "a dump shows ciphertext, not knowledge" became "ciphertext, not text".
 
 ## [0.1.0] - 2026-12-02
