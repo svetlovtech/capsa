@@ -122,6 +122,7 @@ func TestAppTalksToTheAdminRoutes(t *testing.T) {
 	for _, call := range []string{
 		"api('/status')", "api('/stats')", "api('/bundles'", "api('/search?' + query.toString())",
 		`method: 'PUT'`, "expected_version", "api('/tokens'", "api('/queries?limit='", "api('/audit?limit='", "/concepts/' + encPath(",
+		"/episodes?limit='", "/episodes/consolidate'", `method: 'POST'`, "episodes_waiting",
 	} {
 		assert.Contains(t, string(app), call)
 	}

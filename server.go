@@ -89,17 +89,16 @@ func (s *Server) Start(ctx context.Context, pool *pgxpool.Pool, logger *slog.Log
 	default:
 		logger.Info("capsa: content sealed at rest (AES-256-GCM); full-text search is off", "values", counts.Sealed, "key", repo.KeyID())
 	}
-	reranker, err := s.cfg.NewReranker()
+	// The same construction as the CLI's service (Config.NewService): what
+	// `capsa serve` searches and claims with is what `capsa mcp` does.
+	svc, err := s.cfg.NewService(repo, provider, logger)
 	if err != nil {
 		return err
 	}
-	if reranker != nil {
-		logger.Info("capsa: reranker on", "reranker", reranker.Name(), "candidates", s.cfg.RerankCandidates)
+	s.svc = svc
+	if name := svc.RerankerName(); name != "" {
+		logger.Info("capsa: reranker on", "reranker", name, "candidates", s.cfg.RerankCandidates)
 	}
-	s.svc = service.New(repo, provider, logger, service.Config{
-		Reranker: reranker, RerankCandidates: s.cfg.RerankCandidates, RerankMinScore: s.cfg.RerankMinScore,
-		TaskLease: s.cfg.TaskLease,
-	})
 	if s.instructions, err = s.cfg.InstructionsText(); err != nil {
 		return err
 	}
@@ -182,9 +181,17 @@ func (s *Server) releaseExpiredTasks(ctx context.Context) {
 }
 
 // indexOnce embeds the pending chunks until none are left or a batch fails.
-// A failure is logged and left for the next tick: the worker outlives a
-// provider outage.
+// The waiting episodes get their backlog vectors first, so the consolidation
+// queue is right soon after a burst, before an inbox read. A failure is
+// logged and left for the next tick: the worker outlives a provider outage.
 func (s *Server) indexOnce(ctx context.Context) {
+	if n, err := s.svc.EmbedEpisodes(ctx, 256); err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.logger.Warn("capsa: embedding waiting episodes", "error", err)
+		}
+	} else if n > 0 {
+		s.logger.Info("capsa: embedded waiting episodes", "count", n)
+	}
 	for {
 		n, err := s.svc.IndexPending(ctx, 256)
 		if err != nil {

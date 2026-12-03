@@ -195,7 +195,7 @@ title: runet-ip
 	assert.Equal(t, "kb", v.Bundle)
 	assert.Equal(t, "howto/runet-ip", v.Path)
 	b, _ := svc.bundle(t.Context(), "kb")
-	pending, err := repo.CountPendingChunks(t.Context(), b.ID)
+	pending, err := repo.CountPendingChunks(t.Context(), b.ID, "fake")
 	require.NoError(t, err)
 	assert.Equal(t, 0, pending, "the concept is embedded at once when the provider answers")
 	var settings map[string]any
@@ -421,7 +421,7 @@ func TestIndexPendingAndStats(t *testing.T) {
 	assert.Equal(t, 0, n)
 
 	b, _ := svc.bundle(t.Context(), "kb")
-	pending, err := repo.CountPendingChunks(t.Context(), b.ID)
+	pending, err := repo.CountPendingChunks(t.Context(), b.ID, "fake")
 	require.NoError(t, err)
 	assert.Equal(t, 0, pending)
 	var settings map[string]any
@@ -608,6 +608,33 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	for _, c := range feed.Changes {
 		assert.Equal(t, "alpha", c.Bundle)
 	}
+
+	// The inbox is the search over the waiting episodes, and the restriction
+	// holds on it as on every search: the token sees no episode of the
+	// other bundle, a foreign bundle named is not found, and the candidates
+	// of its own page are its own bundle's — a task is never one.
+	alphaNote := remember(t, svc, writer, "alpha", "Альфа-деплой идёт через ansible на contabo-main")
+	remember(t, svc, writer, "beta", "Бета-деплой идёт через docker compose на rpi8gb")
+	_, err = svc.TaskCreate(t.Context(), writer, "alpha", TaskInput{Title: "deploy", Body: "Альфа-деплой идёт через ansible на contabo-main"})
+	require.NoError(t, err)
+	fake.Err = nil
+	_, err = svc.IndexPending(t.Context(), 10)
+	require.NoError(t, err)
+	page, err := svc.Inbox(t.Context(), reader, "alpha", 0, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Episodes, 1, "only the token's own episode")
+	assert.Equal(t, alphaNote, page.Episodes[0].ID)
+	require.Len(t, page.Clusters, 1)
+	require.NotEmpty(t, page.Clusters[0].Candidates)
+	assert.Equal(t, "deploy", page.Clusters[0].Candidates[0], "its own concept")
+	for _, c := range page.Candidates {
+		assert.NotEqual(t, "Task", c.Type, "a task is never a candidate")
+		assert.Equal(t, "alpha", mustGet(t, svc, reader, "alpha", c.Path).Bundle, "no concept of the other bundle")
+	}
+	_, err = svc.Inbox(t.Context(), reader, "beta", 0, 0)
+	assert.ErrorIs(t, err, ErrNoBundle, "a foreign bundle's queue is not found, like an unknown one")
+	_, err = svc.InboxEpisode(t.Context(), reader, "beta", alphaNote, 0, 0)
+	assert.ErrorIs(t, err, ErrNoBundle)
 	fake.Err = nil
 }
 

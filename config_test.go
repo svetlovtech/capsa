@@ -17,6 +17,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/joho/godotenv"
+	"github.com/svetlovtech/capsa/internal/database"
+	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -32,7 +35,8 @@ var (
 var settings = []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
-	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
+	"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
+	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
 
@@ -85,6 +89,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction)
 	assert.True(t, cfg.EmbeddingsInputType)
 	assert.Equal(t, 2*time.Minute, cfg.IndexInterval)
+	assert.Equal(t, database.DefaultVectorEFSearch, cfg.VectorEFSearch, "the default: an unset or empty setting")
 	assert.Equal(t, 20, cfg.RerankCandidates)
 	assert.Zero(t, cfg.RerankMinScore)
 	assert.Equal(t, 15*time.Minute, cfg.TaskLease)
@@ -98,6 +103,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("CAPSA_EMBEDDINGS_DOC_PREFIX", "passage: ")
 	t.Setenv("CAPSA_EMBEDDINGS_INPUT_TYPE", "false")
 	t.Setenv("CAPSA_EMBEDDINGS_DATA_COLLECTION", "deny")
+	t.Setenv("CAPSA_VECTOR_EF_SEARCH", "400")
 	t.Setenv("CAPSA_INDEX_INTERVAL_SECONDS", "30")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
@@ -108,6 +114,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, cfg.EmbeddingsQueryInstruction)
 	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "query: ")
+	assert.Equal(t, 400, cfg.VectorEFSearch)
 	assert.Equal(t, 30*time.Second, cfg.IndexInterval)
 	assert.False(t, cfg.EmbeddingsInputType)
 	assert.Equal(t, "deny", cfg.EmbeddingsDataCollection, "read as written: the provider sends it (internal/embed pins the body)")
@@ -144,7 +151,12 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a dimension that is not a number", map[string]string{"CAPSA_EMBEDDINGS_DIM": "x"}, "must be an integer"},
 		{"an input type that is not a boolean", map[string]string{"CAPSA_EMBEDDINGS_INPUT_TYPE": "x"}, "must be a boolean"},
 		{"a data collection that is not deny", map[string]string{"CAPSA_EMBEDDINGS_DATA_COLLECTION": "allow"}, `must be "deny" or empty`},
+		{"a fallback URL that is not http(s)", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://x/v1", "CAPSA_EMBEDDINGS_FALLBACK_URL": "tei:8080"}, "CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL"},
+		{"a fallback key without a URL", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://x/v1", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY": "k"}, "CAPSA_EMBEDDINGS_FALLBACK_URL is not"},
+		{"a fallback without a first endpoint", map[string]string{"CAPSA_EMBEDDINGS_FALLBACK_URL": "http://x/v1"}, "needs a first endpoint"},
 		{"an interval that is not a number", map[string]string{"CAPSA_INDEX_INTERVAL_SECONDS": "x"}, "must be an integer"},
+		{"an ef_search that is not a number", map[string]string{"CAPSA_VECTOR_EF_SEARCH": "x"}, "must be an integer"},
+		{"an ef_search of zero", map[string]string{"CAPSA_VECTOR_EF_SEARCH": "0"}, "1 or more"},
 		{"a base URL that is not http(s)", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "tei:8080"}, "http(s) URL"},
 		{"a base URL without a host", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://"}, "http(s) URL"},
 		{"a log level that does not exist", map[string]string{"CAPSA_LOG_LEVEL": "verbose"}, "CAPSA_LOG_LEVEL"},
@@ -556,7 +568,12 @@ func TestQueryInstructionFollowsTheModel(t *testing.T) {
 		"e5":                                {model: "intfloat/multilingual-e5-large", want: ""},
 		"OpenAI":                            {model: "text-embedding-3-small", want: ""},
 		"an unknown model":                  {model: "some/model-capsa-never-heard-of", want: ""},
-		"bge-m3 with an explicit value":     {model: "bge-m3", instruction: "query: ", explicit: true, want: "query:"},
+		// An explicit value is taken as written — its last space is part of
+		// it (e5's prefix is `query: ` then the passage); it used to be
+		// trimmed, and the model saw `query:` glued to the query.
+		"bge-m3 with an explicit value":     {model: "bge-m3", instruction: "query: ", explicit: true, want: "query: "},
+		"the default's text, set by hand":   {model: "qwen/qwen3-embedding-8b", instruction: qwenQueryInstruction, explicit: true, want: qwenQueryInstruction},
+		"only a line break at its ends":     {model: "bge-m3", instruction: "\r\nquery: \n", explicit: true, want: "query: "},
 		"Qwen with an explicitly empty one": {model: "qwen/qwen3-embedding-8b", explicit: true, want: ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -572,4 +589,92 @@ func TestQueryInstructionFollowsTheModel(t *testing.T) {
 			assert.Equal(t, tc.want, cfg.EmbeddingsQueryInstruction)
 		})
 	}
+}
+
+// The provider the configuration builds caches queries: a repeated query
+// is not sent again, and the provider's name — the vectors' identity — is
+// the wrapped one's.
+func TestNewProviderCachesQueries(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa?sslmode=disable")
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "intfloat/multilingual-e5-large")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	p, err := cfg.NewProvider()
+	require.NoError(t, err)
+	cached, ok := p.(*embed.Cached)
+	require.True(t, ok, "a *embed.Cached: %T", p)
+	assert.Equal(t, "intfloat/multilingual-e5-large", cached.Name(), "the wrapped provider's model")
+	assert.Equal(t, embed.DefaultQueryCacheEntries, 4096, "4,096 vectors in fp16: 8 MB")
+}
+
+// The fallback endpoint: read, validated, and built into the provider as
+// the one more try — the same model and flags, its own key, a single
+// attempt. Without the setting nothing changes: the provider is the plain
+// client under the query cache.
+func TestEmbeddingsFallback(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa?sslmode=disable")
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_API_KEY", "primary-key")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	p, err := cfg.NewProvider()
+	require.NoError(t, err)
+	assert.Nil(t, failoverUnder(p), "no fallback configured: today's provider")
+	assert.NotNil(t, p.(*embed.Cached), "under the query cache")
+
+	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_URL", " https://mirror.example/v1 ")
+	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "mirror-key")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "https://mirror.example/v1", cfg.EmbeddingsFallbackURL, "trimmed")
+	assert.Equal(t, "mirror-key", cfg.EmbeddingsFallbackAPIKey)
+	p, err = cfg.NewProvider()
+	require.NoError(t, err)
+	fo := failoverUnder(p)
+	require.NotNil(t, fo, "the fallback sits under the query cache")
+	assert.Equal(t, "mirror.example", fo.Host, "named by host: an identifier")
+	assert.Equal(t, "qwen/qwen3-embedding-8b", p.Name(), "the primary's model, the only one sent anywhere")
+
+	// A fallback with no first endpoint is refused.
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
+	_, err = LoadConfig("")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "needs a first endpoint")
+}
+
+// failoverUnder is the failover under a provider built by NewProvider, if
+// there is one: the provider itself, or the one its query cache wraps.
+func failoverUnder(p embed.Provider) *embed.Failover {
+	if cached, ok := p.(*embed.Cached); ok {
+		p = cached.Inner()
+	}
+	fo, _ := p.(*embed.Failover)
+	return fo
+}
+
+// .env.example's query instruction means what the built-in default does.
+// godotenv turns a \n into a newline only inside quotes, and the template's
+// line used to be unquoted: a configuration copied from it sent the model a
+// backslash and an n where the default has a newline — two instructions in
+// one installation, and the template's the wrong one.
+func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
+	clearEnv(t)
+	raw, err := os.ReadFile(".env.example")
+	require.NoError(t, err)
+	values, err := godotenv.Parse(bytes.NewReader(raw))
+	require.NoError(t, err)
+	got := values["CAPSA_EMBEDDINGS_QUERY_INSTRUCTION"]
+	assert.Contains(t, got, "\nQuery:", "a newline, not a backslash and an n")
+	assert.NotContains(t, got, `\n`, "no literal backslash reaches the model")
+	assert.Equal(t, queryInstructionOf(defaultEmbeddingsModel), got, "the template's value is the default, byte for byte")
+	// And through the loader, as an env file: the template loads with the
+	// default instruction, byte for byte, trailing space included.
+	env := filepath.Join(t.TempDir(), ".env.template")
+	require.NoError(t, os.WriteFile(env, raw, 0o600))
+	cfg, err := LoadConfig(env)
+	require.NoError(t, err)
+	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction, "with the default model, the instruction the template spells")
 }

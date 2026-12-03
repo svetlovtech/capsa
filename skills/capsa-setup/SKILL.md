@@ -309,6 +309,15 @@ capsa token create --name admin --scopes admin                       # for /api/
 capsa token create --name <client>-<user> --scopes read,write        # for the MCP client
 ```
 
+`--client <name>` makes `token create` print the client's entry too, in the
+answer's `client_config`: `--client opencode|claude-code|claude-desktop|cursor|codex`,
+over HTTP by default (`--transport http`: `--url`, or
+`http://<host>:<port>/mcp` from `CAPSA_HTTP_ADDR`) or as a process
+(`--transport stdio`: `capsa mcp`, pointed at the env file in use by absolute
+path through `ENV_FILE` — there must be one: `capsa config export --out FILE`
+first; the content key never enters a client's file). `claude-desktop` takes
+stdio only. Prefer it to the JSON blocks of step 6.
+
 Optional `--bundles kb,ops` limits a token to those bundles. The slugs must
 exist already — capsa resolves them to bundle ids at creation and answers
 `capsa: bundle not found` otherwise — so a restricted token is minted after
@@ -324,7 +333,8 @@ admin token in an MCP client.
 ## 6. Connect the MCP client
 
 Server address `http://127.0.0.1:8116/mcp`, header
-`Authorization: Bearer <token>`. Streamable HTTP.
+`Authorization: Bearer <token>`. Streamable HTTP. `capsa token create
+--client <name>` (step 5) prints each entry with the token in it; by hand:
 
 Claude Code:
 
@@ -412,8 +422,12 @@ will see:
 | `memory_search` | semantic (or full-text) search over current concepts; `bundle`, `type`, `tags`, `limit`, `include_deprecated` | read |
 | `memory_get` | one concept by `bundle` + `path`, with content, frontmatter and neighbours; `offset`, `limit` when the byte budget cut it | read |
 | `memory_list` | concepts of a bundle by `prefix`, pages of 100 behind a cursor | read |
-| `memory_put` | store or replace a concept from a markdown document (needs `type:` in the frontmatter) | write |
-| `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; not searched | write |
+| `memory_put` | store or replace a concept from a markdown document (needs `type:` in the frontmatter); `expected_version` (0: create only) | write |
+| `memory_edit` | replace, append, delete or rename one section of a concept by its heading, with `expected_version`; the frontmatter is left as it is | write |
+| `memory_changes` | what changed since a cursor — identifiers and versions only, no content | read |
+| `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; an agent consolidates the queue | write |
+| `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; `cursor`, `limit`, or one `episode` with `offset` | read |
+| `memory_consolidate` | mark episodes consolidated — `applied` with the `paths` written, `noop`, or `review` with a `task` — so the inbox stops listing them; changes no concept | write |
 | `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path | write |
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
@@ -426,15 +440,16 @@ will see:
 | `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `expected_version?` | skills |
 | `skill_deprecate` | retire a skill, optionally `superseded_by` | skills |
 
-Written and not registered yet: `memory_edit`, `memory_changes`,
-`expected_version` on `memory_put` and `memory_deprecate`, and a skill's
-files (`docs/mcp.md` §9 names what each waits for).
+Arriving with the next release: the consolidation queue — `memory_inbox`,
+`memory_consolidate` and `derived_from` on `memory_put` and `memory_edit`
+(`skills/capsa-consolidate/SKILL.md`) — which the table already lists so
+that one table serves both releases.
 
 When several agents write to the same memory, tell the client's agent what
 holds today — nothing is pushed, it is all pull (`docs/mcp.md` §6a):
-`memory_changes` (written, waiting for its service method) will list what
-changed since a cursor, identifiers and versions only, and the agent
-refetches those paths and compares versions; `memory_whoami`'s
+`memory_changes` lists what changed since a cursor, identifiers and
+versions only, and the agent refetches those paths and compares versions;
+`memory_whoami`'s
 `catalog_hash` changes when the server's catalog did — after an upgrade or
 an edited `CAPSA_TOOLS` — which means `tools/list` again; and for a client
 that should act on a change by itself, an OpenCode automation — a Code Mode
@@ -469,15 +484,39 @@ capsa index                                       # embeds pending chunks (needs
 `capsa lint` exits 0 without errors; `capsa lint --dir DIR --fix` is a dry
 run that says what it would change and exits 1 when something would (add
 `--yes` to write). The import reports `lint: {errors, warnings}` too and is
-never blocked by them. Mind the output of `capsa import`: when it embeds, it
-prints two JSON documents — `{"embedded": N}` first, then the statistics —
-so `jq` the last one (`tail -n 20`, or `jq -s '.[-1]'`). Re-importing is
-cheap: unchanged concepts (same content hash) are skipped, changed ones get a
-new version. To get the knowledge back out: `capsa export --slug kb --dir
+never blocked by them. `capsa import` prints one JSON document: the
+statistics of the import with its indexing step inside (`embedded`: how
+many pending chunks were embedded; `pending_chunks`: how many still wait).
+Re-importing is cheap: unchanged concepts (same content hash) are skipped,
+changed ones get a new version. To get the knowledge back out: `capsa export --slug kb --dir
 /tmp/kb` — the same files, plus a regenerated `index.md`.
 
 A token limited to the new bundles is minted now, not before: `capsa token
 create --name <client>-<user> --scopes read,write --bundles kb`.
+
+**The notes agents remember are a queue, not knowledge.** `memory_remember`
+appends raw notes to a bundle's episode log; an agent consolidates them —
+reading the queue, writing a draft, an edit or a review task, and marking
+the notes handled — with the skill `skills/capsa-consolidate/SKILL.md`. Two
+things make it happen:
+
+- Give the skill to the agent that will do the work. It is in the
+  repository's `skills/` directory, and `capsa import` stores it as a Skill
+  of the bundle (it takes the `skills` scope to write, so no consolidator
+  can rewrite it):
+
+  ```bash
+  capsa import --dir ~/capsa/skills --slug kb --skills      # capsa-setup and capsa-consolidate, as skills/<name>
+  capsa stats                                               # the bundle's skills are concepts
+  ```
+
+- Poll the queue on a schedule: an OpenCode automation reads
+  `memory_inbox` with `limit: 1` — one small read, `remaining` and
+  `oldest_at`, no model call — and steers a session when episodes wait (the
+  script is in `docs/mcp.md` §6c). Without a scheduler, consolidation
+  happens when the user asks for it.
+
+The token for the pass is `read,write`, never `skills`.
 
 ## 8. Hand over
 
@@ -489,6 +528,18 @@ eventually: `pg_dump` for backups (the database is the whole state, the key is
 not in it) and `capsa encrypt --yes` if content was stored before the key was
 set — or, to do without encryption from then on, `capsa decrypt --yes` and
 then the key removed from the environment.
+
+For a second machine on the same database — the user asks for one, or the
+client will run elsewhere — the configuration travels as one file:
+`capsa config export --out FILE` here (it holds the content key: mode 0600,
+never into a repository), carry the file and the binary, then there
+`ENV_FILE=FILE capsa config check` (the database reached, the key opens what
+is sealed, `key: matches`; the embedding model to compare), `ENV_FILE=FILE
+capsa serve` if that machine serves too, and `ENV_FILE=FILE capsa token
+create --client <name>` for its client — minted where the client runs, since
+a stdio entry names that machine's env file. The embedding model must be the
+same wherever anything is embedded: the database does not record which model
+made its vectors.
 
 ## Troubleshooting
 
@@ -519,6 +570,7 @@ then the key removed from the environment.
 | MCP client says the server is unreachable | the server binds loopback and the client runs elsewhere (container, VM, WSL) | expose it deliberately: a reverse proxy with TLS in front, or `CAPSA_HTTP_ADDR=0.0.0.0:8116` on a trusted network — tokens still gate every route |
 | `capsa mcp` exits 2: `CAPSA_TOKEN is required` | the stdio server has no token to act as | `capsa token create --name <client>-<user> --scopes read,write`, and set it in the server's environment; never run a stdio server with the admin token |
 | `capsa mcp` exits 1: `CAPSA_TOKEN is not an active token` | revoked, unknown, or mistyped | mint a new one; the error never echoes the value |
+| `capsa config check` exits 1 with `key: wrong` or `key: missing` | another machine's key is not the one that sealed the content, or none is configured | take the key from the export of the machine that sealed it; without it the sealed content is unrecoverable |
 | a tool call answers `this token (…) has no "write" scope` | the token's scopes leave the tool out; the client cached a list from before the token changed | mint the token with the scope it needs; the client runs `tools/list` again |
 | a tool call answers `unknown tool "task_list"` | the tool's group is off in `CAPSA_TOOLS` | add the group to `CAPSA_TOOLS` and restart, or drop the tool from the client's instructions |
 | the client keeps calling a tool the server no longer offers | a stale catalog: the server was upgraded or `CAPSA_TOOLS` edited | `memory_whoami.catalog_hash` differs from the one the client saw: run `tools/list` again (the list is cached for a minute) |
