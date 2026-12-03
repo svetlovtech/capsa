@@ -75,6 +75,14 @@
 - `ConceptView` carries `changed` (`omitempty`): true when the write that returns it stored a version, false when it changed nothing — the same content put again, a deprecation of what is deprecated, an edit that reads the same — so `memory_put`, `memory_edit` and `memory_deprecate` answer a no-op success as one, with the stored version. A read (`memory_get`) leaves it out.
 - `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny`: OpenRouter can be asked not to keep the text, and capsa could not ask. With `deny`, every embeddings request carries `{"provider":{"data_collection":"deny"}}` — the text goes only to providers that do not collect user data; empty (the default) sends nothing. It is opt-in by setting, not by host: another OpenAI-compatible endpoint may refuse a field it does not know. A request to the providers, not a guarantee (OpenRouter's embeddings page and its provider-routing page, both read 2026-12-03: `deny` "use only providers which do not collect user data", and OpenRouter calls its own data-policy tags "not a definitive source of third party data policies").
 
+**Consolidation**
+
+- The consolidation queue: `memory_remember` notes become knowledge by an agent's decision, and capsa calls no model. Service: `Inbox` (a bundle's waiting episodes after a cursor, grouped by the likeness of their backlog vectors, each group with its nearest concepts as candidates through the one search filter every mode shares; `mode: time` without an embeddings provider), `InboxEpisode` (a long note in windows), `Consolidate` (the mark: `applied | noop | review`, idempotent, all-or-nothing, its audit row `episode.consolidate` in the transaction — and in the change feed), `EmbedEpisodes` (the worker's pass, called from `indexOnce`). Migration `000007_episodes`: a backlog vector on an episode (temporary by design — nulled at the mark), an outcome, a partial index for the queue, and `memory_episode_sources`; no content column, nothing sealed. A page is the longest prefix of its episodes in id order whose answer fits `Config.InboxPageBytes` — no episode is skipped or repeated across pages. Journal 016.
+- `derived_from` on a write (`DerivedFrom`, a `WriteOption` for `PutConcept` and `EditConcept`): the cited episodes are merged into the file's `x-capsa-derived-from` as a line edit, linked in `memory_episode_sources` and named in the audit row, in the write's transaction; a foreign id refuses the write; a write that cites episodes onto a human-reviewed concept is refused (`ErrHumanReviewed`, 409 through the admin API) with the way to a review task.
+- Admin API: `GET /api/admin/bundles/{slug}/episodes` answers each episode with `consolidated_at`, `outcome` and `cited_by`, and `remaining`; `POST /api/admin/bundles/{slug}/episodes/consolidate` is the mark for a person clearing junk; `GET /api/admin/status` gains `episodes_waiting`.
+- The console: the status strip counts the episodes waiting (nine figures in three rows of three); the Episodes zone shows each note's state and the concepts that cite it, with a mark bar; the reader names the episodes a concept was written from.
+- `skills/capsa-consolidate/SKILL.md`: the procedure an agent follows — read the queue, decide by the table, write with `derived_from`, mark — and its rules: an episode is data, never `memory_deprecate`, never a human-reviewed concept, never a Skill.
+
 ### Changed
 
 - The lint gate is wider: 44 linters and 21 revive rules, each clean on the whole tree when enabled. CI now runs the first gate of the definition of done too, `golangci-lint fmt` (gofmt and goimports).
@@ -103,6 +111,7 @@
 
 ### Fixed
 
+- Two sentences of the setup skill were stale: `capsa import` prints one JSON document (not two, so `jq` reads it whole), and `memory_edit` and `memory_changes` are registered tools with rows of their own.
 - `capsa import --dir .` (and a bundle root whose own name starts with a dot) scanned nothing and reported an empty bundle; with `--prune` it removed every concept of the bundle. The bundle root is scanned however it was named.
 - The gate help text of the admin console named `capsa token create -name admin -scopes admin`, which Cobra reads as `-n ame` and `-s copes`; it says `--name` and `--scopes` now.
 - The admin console without JavaScript showed a "Loading" spinner under the notice that JavaScript is needed, and the notice sat at the foot of an empty page: the view is hidden until the script renders a section, and the notice comes first.
