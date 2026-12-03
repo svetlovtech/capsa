@@ -757,7 +757,10 @@ func parse(p, content string) (*okf.Concept, error) {
 // view says so (Changed false, with the stored version). The concept is
 // chunked and embedded at once when the provider answers; when it does not,
 // the chunks wait for the worker. ExpectVersion refuses the write when the
-// concept is not at the version the caller read. The write records its
+// concept is not at the version the caller read. A Task — written, or
+// overwritten — is refused with store.ErrLeaseHeld while another token holds
+// its lease: a claimed task is changed by its holder's hand only (the
+// transitions and the janitor pass their own rule). The write records its
 // audit row in its own transaction.
 func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string, opts ...WriteOption) (*ConceptView, bool, error) {
 	o := writeOpts(opts)
@@ -793,12 +796,30 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 			return err
 		}
 		row.BundleID = b.ID
+		// What the write meets, read under the row lock: the concept it
+		// overwrites, if there is one.
+		stored, err := tx.ConceptForUpdate(ctx, b.ID, p)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("put concept: %w", err)
+		}
 		so := o.storeOptions(tok)
 		audit := *so.Audit
 		so.Audit = nil
+		// The lease invariant: a claimed task is changed by its holder's
+		// hand only. A put of a Task — or of anything over a Task — is
+		// refused while another token holds its lease, unless the caller is
+		// a transition (its own token) or the janitor (any lease refuses).
+		if c.Type == okf.TaskType || (stored != nil && stored.Type == okf.TaskType) {
+			if o.exceptLeaseOf == "" && !o.anyLeaseRefuses {
+				so.ExceptLeaseOf = tok.ID
+			}
+		}
 		res, err = tx.UpsertConceptIf(ctx, row, tok.Name, so)
 		if err != nil {
-			if errors.Is(err, store.ErrVersionConflict) || errors.Is(err, store.ErrLeaseHeld) {
+			if errors.Is(err, store.ErrLeaseHeld) {
+				return s.leaseHeldOn(ctx, stored, tok)
+			}
+			if errors.Is(err, store.ErrVersionConflict) {
 				return err //nolint:wrapcheck // an answer of the write, worded already: a prefix would bury the conflict
 			}
 			return fmt.Errorf("put concept: %w", err)
@@ -816,7 +837,7 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 		return tx.WriteAudit(ctx, audit, row, res)
 	})
 	if err != nil {
-		return nil, false, err //nolint:wrapcheck // worded inside: an answer of the write as it is, the rest with its operation
+		return nil, false, err // worded inside: an answer of the write as it is, the rest with its operation
 	}
 	if res.Changed {
 		if err := s.indexConcept(ctx, res.ID); err != nil {
@@ -829,6 +850,19 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 		v.Changed = res.Changed
 	}
 	return v, res.Created, err
+}
+
+// leaseHeldOn words a put refused because another token holds the lease of
+// the task it writes: the holder and until when — identifiers — and the way
+// out. When the lease moved on between the refusal and this read, the bare
+// answer is the true one.
+func (s *Service) leaseHeldOn(ctx context.Context, c *store.Concept, tok *store.Token) error {
+	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
+	if err != nil || !has || lease.TokenID == tok.ID {
+		return store.ErrLeaseHeld
+	}
+	return fmt.Errorf("%w: %s is held by %s until %s; the task tools write a claimed task, and a put writes it once it is free",
+		store.ErrLeaseHeld, c.Path, lease.Holder, lease.LeaseUntil.UTC().Format(time.RFC3339))
 }
 
 // DeprecateConcept marks a concept deprecated in its own frontmatter, with
