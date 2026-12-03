@@ -135,6 +135,24 @@ func TestCatalogRatchet(t *testing.T) {
 		assert.LessOrEqual(t, words, maxDescriptionWords, "%s's description is within %d words", tool.Name, maxDescriptionWords)
 		assert.Contains(t, tool.Description, " ", "%s has a description", tool.Name)
 	}
+	// The sentences a model needs to pick a tool right, each one a wrong
+	// call it prevents: the docs pass fixed these as untruths, and a diet
+	// must not bring one back.
+	for tool, needs := range map[*gomcp.Tool][]string{
+		searchTool:    {"episode log", "any language", "low_confidence"},
+		getTool:       {"trimmed", "offset=next_offset"},
+		rememberTool:  {"does not search", "memory_put"},
+		putTool:       {"frontmatter", "new version", "skills scope"},
+		changesTool:   {"since a cursor", "never content"},
+		lintTool:      {"Changes nothing unless fix is apply"},
+		taskClaimTool: {"renewed", "task:null", "lease_expires_at"},
+		skillPutTool:  {"skills scope", "expected_version"},
+	} {
+		for _, need := range needs {
+			assert.Contains(t, tool.Description, need, "%s's description keeps %q", tool.Name, need)
+		}
+	}
+	assert.False(t, lintTool.Annotations.ReadOnlyHint, "okf_lint writes on fix: apply: not read-only")
 	for _, set := range groupSets {
 		t.Run(set.name, func(t *testing.T) {
 			tools, instructions, bytes := catalogBytes(t, set.groups)
