@@ -474,6 +474,8 @@ func (f *fileLint) target(value, key string, line int, concept bool) {
 	}
 	state, _ := resolveTarget(f.d.dir, value)
 	switch state {
+	case targetSkip:
+		// an empty value, a fragment or an absolute URL: nothing to check
 	case targetBadEncoding:
 		f.l.emitf("OKF-W010", f.p, line, what+" contains an unencoded space or a bad escape: percent-encode it, as in my%%20concept.md (§6)", value)
 	case targetEscapes:

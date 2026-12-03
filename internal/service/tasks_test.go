@@ -32,6 +32,7 @@ type serviceFixture struct {
 }
 
 func newServiceFixture(t *testing.T) serviceFixture {
+	t.Helper()
 	return newServiceFixtureIn(t, "kb", Config{})
 }
 
