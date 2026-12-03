@@ -36,8 +36,8 @@ func TestMigrationsRoundTrip(t *testing.T) {
 		WHERE schemaname = 'public' AND tablename LIKE 'memory\_%'`).Scan(&tables)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"memory_audit_log", "memory_bundles", "memory_chunks", "memory_concept_versions",
-		"memory_concepts", "memory_edges", "memory_episodes", "memory_query_log", "memory_skill_files",
-		"memory_task_leases", "memory_tokens"}, tables)
+		"memory_concepts", "memory_edges", "memory_episode_sources", "memory_episodes", "memory_query_log",
+		"memory_skill_files", "memory_task_leases", "memory_tokens"}, tables)
 	var dim string
 	err = r.db.QueryRow(t.Context(), `SELECT format_type(atttypid, atttypmod) FROM pg_attribute
 		WHERE attrelid = 'memory_chunks'::regclass AND attname = 'embedding'`).Scan(&dim)
@@ -47,7 +47,8 @@ func TestMigrationsRoundTrip(t *testing.T) {
 	// Down, in the reverse order the migrator runs the pairs (a later pair
 	// may depend on an earlier table: the lease table references
 	// memory_concepts), then up again: both directions work.
-	for _, name := range []string{"000004_skill_files.down.sql", "000003_tasks.down.sql", "000002_chunk_tsv_plain.down.sql", "000001_init.down.sql"} {
+	for _, name := range []string{"000007_episodes.down.sql", "000004_skill_files.down.sql", "000003_tasks.down.sql",
+		"000002_chunk_tsv_plain.down.sql", "000001_init.down.sql"} {
 		down, err := migrations.FS.ReadFile(name)
 		require.NoError(t, err)
 		_, err = r.db.Exec(context.Background(), string(down))
@@ -65,9 +66,17 @@ func TestMigrationsRoundTrip(t *testing.T) {
 	tables = nil
 	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT array_agg(tablename::text ORDER BY tablename) FROM pg_tables
 		WHERE schemaname = 'public' AND tablename LIKE 'memory\_%'`).Scan(&tables))
-	assert.Len(t, tables, 11, "up again brings every table back, the lease table and the skill files included")
+	assert.Len(t, tables, 12, "up again brings every table back: the leases, the skill files, the episode sources")
 	assert.Contains(t, tables, "memory_task_leases")
 	assert.Contains(t, tables, "memory_skill_files")
+	assert.Contains(t, tables, "memory_episode_sources")
+	var episodeColumns []string
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT array_agg(attname::text ORDER BY attname) FROM pg_attribute
+		WHERE attrelid = 'memory_episodes'::regclass AND attname IN ('embedding', 'outcome')`).Scan(&episodeColumns))
+	assert.Equal(t, []string{"embedding", "outcome"}, episodeColumns, "and the episode's two columns")
+	var partial string
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT indexdef FROM pg_indexes WHERE indexname = 'memory_episodes_queue_idx'`).Scan(&partial))
+	assert.Contains(t, partial, "WHERE (consolidated_at IS NULL)", "the queue's index is partial: only what waits")
 	var cascades string
 	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT confdeltype FROM pg_constraint
 		WHERE conrelid = 'memory_task_leases'::regclass AND contype = 'f'`).Scan(&cascades))
@@ -717,7 +726,7 @@ func TestContentCoverageCanary(t *testing.T) {
 	res, err := r.UpsertConcept(t.Context(), c, "test")
 	require.NoError(t, err)
 	require.NoError(t, r.ReplaceChunks(t.Context(), res.ID, []ChunkInput{{Ord: 0, Heading: marker, Text: marker}}))
-	_, err = r.InsertEpisode(t.Context(), b.ID, marker, "agent", nil)
+	episode, err := r.InsertEpisode(t.Context(), b.ID, marker, "agent", nil)
 	require.NoError(t, err)
 	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", marker, b.ID, "vector", 0, 0, nil))
 	require.NoError(t, r.ReplaceSkillFiles(t.Context(), res.ID, []SkillFileInput{{Path: "scripts/run.sh", MediaType: "text/x-sh", Content: marker}}, nil))
@@ -742,6 +751,19 @@ func TestContentCoverageCanary(t *testing.T) {
 			"%"+marker+"%").Scan(&n))
 		assert.Zero(t, n, "%s.%s holds the marker in plaintext", col[0], col[1])
 	}
+	// A queued episode leaves the marker only in its sealed content: the
+	// backlog vector is a function of the text and the outcome is an enum
+	// word, and neither is a content column. The queue and the mark are two
+	// more write paths, and the loop above found the marker in neither.
+	queue, err := r.ListEpisodeQueue(t.Context(), b.ID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, queue, 1)
+	assert.Equal(t, marker, queue[0].Content, "the queue opens the episode; the loop above found its text nowhere else")
+	require.NoError(t, r.SetEpisodeEmbeddings(t.Context(), []int64{episode}, [][]float32{unit(0)}))
+	marked, _, err := r.MarkEpisodesConsolidated(t.Context(), b.ID, []int64{episode}, "applied",
+		&AuditRow{Actor: "agent", Action: "episode.consolidate"})
+	require.NoError(t, err)
+	assert.Equal(t, []int64{episode}, marked)
 	// and the marker is still readable through the read paths
 	got, err := r.GetConcept(t.Context(), b.ID, "ops/canary")
 	require.NoError(t, err)
@@ -750,6 +772,11 @@ func TestContentCoverageCanary(t *testing.T) {
 	file, err := r.GetSkillFile(t.Context(), res.ID, "scripts/run.sh")
 	require.NoError(t, err)
 	assert.Equal(t, marker, file.Content, "the skill file too")
+	states, err := r.ListEpisodeStates(t.Context(), b.ID, 10)
+	require.NoError(t, err)
+	require.Len(t, states, 1)
+	assert.Equal(t, marker, states[0].Content, "the marked episode too")
+	assert.Equal(t, "applied", states[0].Outcome)
 }
 
 // A vector the provider got wrong is refused before it reaches pgvector, where
