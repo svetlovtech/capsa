@@ -90,7 +90,7 @@ func TestDoctorFreshDatabaseFixCreatesExtension(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
 
-	before, err := Doctor(ctx, dsn, false, nil)
+	before, err := Doctor(ctx, dsn, false, nil, true)
 	require.NoError(t, err)
 	assert.False(t, before.Ready)
 	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role"}, checkNames(before),
@@ -100,7 +100,7 @@ func TestDoctorFreshDatabaseFixCreatesExtension(t *testing.T) {
 	assert.Contains(t, pgvector.Detail, "not created")
 	assert.Contains(t, pgvector.Fix, "doctor --fix")
 
-	fixed, err := Doctor(ctx, dsn, true, logger)
+	fixed, err := Doctor(ctx, dsn, true, logger, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role", "schema"}, checkNames(fixed))
 	assertAllOK(t, fixed)
@@ -111,11 +111,50 @@ func TestDoctorFreshDatabaseFixCreatesExtension(t *testing.T) {
 	assertMasked(t, checkOf(t, fixed, "connect"), u)
 	assertNoPassword(t, fixed, u)
 
-	after, err := Doctor(ctx, dsn, false, logger)
+	after, err := Doctor(ctx, dsn, false, logger, true)
 	require.NoError(t, err)
 	assert.Equal(t, checkNames(fixed), checkNames(after))
 	assertAllOK(t, after)
 	assert.Contains(t, checkOf(t, after, "pgvector").Detail, "in this database", "created once, the extension stays")
+}
+
+// With sealed content stored and no embedding provider configured, search
+// by meaning is off: sealed rows have no full-text index, and there is no
+// vector to look through — an empty answer that an agent would read as "no
+// such knowledge". The doctor warns (a warning: the server starts) and says
+// what to do; with a provider configured there is nothing to say.
+func TestDoctorWarnsWhenSealedAndNoProvider(t *testing.T) {
+	ctx := t.Context()
+	dsn := scratch(t)
+	ready, err := Doctor(ctx, dsn, true, nil, true)
+	require.NoError(t, err)
+	require.True(t, ready.Ready)
+	assert.NotContains(t, checkNames(ready), "search", "nothing is sealed yet")
+
+	conn, err := pgx.Connect(ctx, dsn)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close(ctx) }()
+	var bundle string
+	require.NoError(t, conn.QueryRow(ctx, `INSERT INTO memory_bundles (slug, title, okf_version, settings) VALUES ('kb', 'kb', '0.3', '{}') RETURNING id`).Scan(&bundle))
+	// A concept in its sealed form: the doctor looks for the prefix, it
+	// has no key and reads nothing.
+	_, err = conn.Exec(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags, status, frontmatter, body, content, content_hash, created_by)
+		VALUES ($1, 'notes/a', 'Note', 'enc1:k:AAAA', '', '{}', 'stable', '{}', 'enc1:k:AAAA', 'enc1:k:AAAA', 'x', 'test')`, bundle)
+	require.NoError(t, err)
+
+	warned, err := Doctor(ctx, dsn, false, nil, false)
+	require.NoError(t, err)
+	assert.True(t, warned.Ready, "a warning does not stop the server")
+	search := checkOf(t, warned, "search")
+	assert.Equal(t, StatusWarn, search.Status)
+	assert.Contains(t, search.Detail, "sealed content is stored and no embedding provider is configured")
+	assert.Contains(t, search.Detail, "search by meaning is off")
+	assert.Contains(t, search.Fix, "CAPSA_EMBEDDINGS_BASE_URL")
+	assert.Contains(t, search.Fix, "capsa index")
+
+	fine, err := Doctor(ctx, dsn, false, nil, true)
+	require.NoError(t, err)
+	assert.NotContains(t, checkNames(fine), "search", "with a provider configured there is nothing to say")
 }
 
 func TestDoctorBadURL(t *testing.T) {
@@ -131,7 +170,7 @@ func TestDoctorBadURL(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			report, err := Doctor(t.Context(), tt.dsn, true, nil)
+			report, err := Doctor(t.Context(), tt.dsn, true, nil, true)
 			require.NoError(t, err, "the report comes back whatever is found")
 			assert.False(t, report.Ready)
 			require.Len(t, report.Checks, 1, "nothing is examined on a bad url: %+v", report.Checks)
@@ -152,7 +191,7 @@ func TestDoctorMissingDatabase(t *testing.T) {
 	name := "capsa_missing_" + time.Now().Format("20060102T150405.000000000")
 	u.Path = "/" + name
 
-	report, err := Doctor(t.Context(), u.String(), false, nil)
+	report, err := Doctor(t.Context(), u.String(), false, nil, true)
 	require.NoError(t, err)
 	assert.False(t, report.Ready)
 	assert.Equal(t, []string{"connect"}, checkNames(report), "nothing else is examined when the database does not answer")
@@ -170,7 +209,7 @@ func TestDoctorWrongPassword(t *testing.T) {
 	wrong := "wrong-" + time.Now().Format("20060102T150405.000000000")
 	u.User = url.UserPassword(u.User.Username(), wrong)
 
-	report, err := Doctor(t.Context(), u.String(), false, nil)
+	report, err := Doctor(t.Context(), u.String(), false, nil, true)
 	require.NoError(t, err)
 	assert.False(t, report.Ready)
 	assert.Equal(t, []string{"connect"}, checkNames(report))
@@ -235,7 +274,7 @@ func TestDoctorRoleWithoutCreate(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "superuser")
 
-	report, err := Doctor(ctx, asRole.String(), true, nil)
+	report, err := Doctor(ctx, asRole.String(), true, nil, true)
 	require.NoError(t, err)
 	assert.False(t, report.Ready)
 	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role"}, checkNames(report),
@@ -250,7 +289,7 @@ func TestDoctorRoleWithoutCreate(t *testing.T) {
 	_, err = admin.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`)
 	require.NoError(t, err)
 
-	report, err = Doctor(ctx, asRole.String(), false, nil)
+	report, err = Doctor(ctx, asRole.String(), false, nil, true)
 	require.NoError(t, err)
 	assert.False(t, report.Ready)
 	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role"}, checkNames(report),

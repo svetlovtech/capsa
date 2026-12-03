@@ -92,13 +92,14 @@ func TestLeaseRaceJanitorWritesAfterAFreshClaim(t *testing.T) {
 }
 
 // 3. A token took the lease, and the task is not as the claim read it when
-// the status write comes: closed, or changed — the claim is undone, its
-// lease given back.
+// the status write comes: closed, or moved by a put — the claim is undone,
+// its lease given back. A put that left the status as the claim writes it
+// makes the claim's write a no-op: the claim stands.
 func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
 	worker, rival := token(t, svc, store.ScopeWrite), token(t, svc, store.ScopeWrite)
-	for _, path := range []string{"tasks/closed", "tasks/changed"} {
+	for _, path := range []string{"tasks/closed", "tasks/changed", "tasks/same"} {
 		_, err := svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: path, Title: path})
 		require.NoError(t, err)
 		_, err = svc.ClaimTask(t.Context(), worker, f.slug, path, "")
@@ -131,13 +132,18 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 		}
 	}
 
-	// Changed under the claim: a put of the task lands after the lease
-	// statement; the claim's write expected the version it read.
+	// Moved under the claim: the task is written back to open after the
+	// lease statement — around the service, since a put under a live lease
+	// is refused (the invariant, case 6) and this is the guard of the claim
+	// itself; the claim's write expected the version it read, and wants
+	// another status than the one stored.
 	changed, ok, err := f.repo.ClaimTask(t.Context(), f.id(t, "tasks/changed"), rival.ID, rival.Name, time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
 	before := f.get(t, "tasks/changed")
-	_, _, err = svc.PutConcept(t.Context(), worker, f.slug, "tasks/changed", before.Content+"\nmore work\n")
+	reopened, err := setFrontmatterKeys(before.Content, map[string]string{"status": okf.TaskOpen})
+	require.NoError(t, err)
+	_, err = f.repo.UpsertConcept(t.Context(), taskRow(b.ID, "tasks/changed", okf.TaskOpen, reopened), "put")
 	require.NoError(t, err)
 	_, err = svc.claimed(t.Context(), rival, b, "tasks/changed", &changed, before.Version)
 	require.Error(t, err)
@@ -147,7 +153,28 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	assert.Equal(t, before.Version, expected)
 	_, has = f.lease(t, "tasks/changed")
 	assert.False(t, has, "the claim was undone; claim it again")
-	assert.Equal(t, before.Version+1, f.get(t, "tasks/changed").Version, "and the put stands")
+	moved := f.get(t, "tasks/changed")
+	assert.Equal(t, before.Version+1, moved.Version, "and the put stands")
+	assert.Equal(t, okf.TaskOpen, moved.Status)
+
+	// A write that keeps the status the claim writes: the claim's write is
+	// what is stored already — a no-op, not a conflict over a version. The
+	// claim stands and so does the write.
+	same, ok, err := f.repo.ClaimTask(t.Context(), f.id(t, "tasks/same"), rival.ID, rival.Name, time.Minute)
+	require.NoError(t, err)
+	require.True(t, ok)
+	before = f.get(t, "tasks/same")
+	_, err = f.repo.UpsertConcept(t.Context(), taskRow(b.ID, "tasks/same", okf.TaskInProgress, before.Content+"\nmore work\n"), "put")
+	require.NoError(t, err)
+	_, err = svc.claimed(t.Context(), rival, b, "tasks/same", &same, before.Version)
+	require.NoError(t, err)
+	row, has := f.lease(t, "tasks/same")
+	require.True(t, has, "the claim stands")
+	assert.Equal(t, rival.ID, row.TokenID)
+	kept := f.get(t, "tasks/same")
+	assert.Equal(t, before.Version+1, kept.Version, "the put stands: the claim wrote no version")
+	assert.Equal(t, okf.TaskInProgress, kept.Status)
+	assert.Contains(t, kept.Content, "more work")
 }
 
 // 4. The whole story in its plain order: the holder renews, the lease runs
@@ -189,4 +216,62 @@ func TestLeaseRaceInPlainOrder(t *testing.T) {
 func taskRow(bundleID, conceptPath, status, content string) *store.Concept {
 	return &store.Concept{BundleID: bundleID, Path: conceptPath, Type: okf.TaskType, Title: conceptPath, Status: status,
 		Frontmatter: []byte(`{"type": "Task", "status": "` + status + `"}`), Body: content, Content: content, ContentHash: hash(content)}
+}
+
+// 6. The invariant, whole: no write path changes a claimed task but its
+// holder's. A put of the task by another token, a Document put over it, a
+// deprecation — refused with the holder named; the same content passes
+// (nothing changes); the holder's own put lands; a section edit is refused
+// for the holder as well: the body is the task tools'. Once the task is
+// free, the other token writes it.
+func TestLeaseInvariantAHeldTaskIsWrittenByItsHolderOnly(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	holder, rival := token(t, svc, store.ScopeWrite), token(t, svc, store.ScopeWrite)
+	_, err := svc.TaskCreate(t.Context(), holder, f.slug, TaskInput{Path: "tasks/a", Title: "a", Body: "## Work\n\ndo it"})
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), holder, f.slug, "tasks/a", "")
+	require.NoError(t, err)
+	before := f.get(t, "tasks/a")
+
+	// The zombie put: done, while the holder is still working.
+	done, err := setFrontmatterKeys(before.Content, map[string]string{"status": okf.TaskDone})
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), rival, f.slug, "tasks/a", done)
+	require.ErrorIs(t, err, store.ErrLeaseHeld)
+	assert.Contains(t, err.Error(), holder.Name, "the holder is named")
+	assert.Contains(t, err.Error(), "tasks/a")
+	// The same content: nothing changes, and nothing is refused.
+	v, created, err := svc.PutConcept(t.Context(), rival, f.slug, "tasks/a", before.Content)
+	require.NoError(t, err)
+	assert.False(t, created)
+	assert.False(t, v.Changed)
+	// A Document over the task, and a deprecation: the task is a task still.
+	_, _, err = svc.PutConcept(t.Context(), rival, f.slug, "tasks/a", "---\ntype: Document\n---\nnot a task any more\n")
+	assert.ErrorIs(t, err, store.ErrLeaseHeld)
+	_, err = svc.DeprecateConcept(t.Context(), rival, f.slug, "tasks/a", "")
+	assert.ErrorIs(t, err, store.ErrLeaseHeld)
+	// A section edit: the body is the task tools', for the holder too.
+	for _, tok := range []*store.Token{rival, holder} {
+		_, _, err = svc.EditConcept(t.Context(), tok, f.slug, "tasks/a", &Edit{Section: "Work", Content: "x"})
+		require.ErrorIs(t, err, ErrTaskBody, tok.Name)
+		assert.Contains(t, err.Error(), "tasks/a", "the path, and nothing of the body")
+	}
+	after := f.get(t, "tasks/a")
+	assert.Equal(t, before.Version, after.Version, "nothing was written")
+	assert.Equal(t, okf.TaskInProgress, after.Status)
+
+	// The holder's own put lands.
+	_, _, err = svc.PutConcept(t.Context(), holder, f.slug, "tasks/a", before.Content+"\nprogress note\n")
+	require.NoError(t, err)
+	assert.Equal(t, before.Version+1, f.get(t, "tasks/a").Version)
+	// Released: the task is anyone's to write.
+	_, err = svc.ReleaseTask(t.Context(), holder, f.slug, "tasks/a", "")
+	require.NoError(t, err)
+	released := f.get(t, "tasks/a")
+	done, err = setFrontmatterKeys(released.Content, map[string]string{"status": okf.TaskDone})
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), rival, f.slug, "tasks/a", done)
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskDone, f.get(t, "tasks/a").Status)
 }
