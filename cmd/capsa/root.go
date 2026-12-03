@@ -100,7 +100,7 @@ func (c *cli) wire(ctx context.Context, pool *pgxpool.Pool) (*service.Service, e
 	if err != nil {
 		return nil, fmt.Errorf("embeddings configuration: %w", err)
 	}
-	repo, err := c.cfg.NewRepo(pool)
+	repo, err := c.cfg.NewRepo(ctx, pool)
 	if err != nil {
 		return nil, fmt.Errorf("content key configuration: %w", err)
 	}

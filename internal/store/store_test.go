@@ -50,7 +50,7 @@ func TestMigrationsRoundTrip(t *testing.T) {
 	// Down, in the reverse order the migrator runs the pairs (a later pair
 	// may depend on an earlier table: the lease table references
 	// memory_concepts), then up again: both directions work.
-	for _, name := range []string{"000007_episodes.down.sql", "000005_chunk_embedding_model.down.sql", "000004_skill_files.down.sql",
+	for _, name := range []string{"000007_episodes.down.sql", "000006_chunk_tsv_simple.down.sql", "000005_chunk_embedding_model.down.sql", "000004_skill_files.down.sql",
 		"000003_tasks.down.sql", "000002_chunk_tsv_plain.down.sql", "000001_init.down.sql"} {
 		down, err := migrations.FS.ReadFile(name)
 		require.NoError(t, err)
@@ -428,7 +428,7 @@ func TestSearchFiltersAndFTS(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, r.ReplaceChunks(ctx, res.ID, []ChunkInput{{Ord: 0, Heading: "old", Text: "сервисом"}}))
 
-	// Russian stemming and identifier splitting.
+	// Words whole and as prefixes; an identifier by its parts.
 	hits, err := r.SearchFTS(ctx, []string{"сервисом"}, &Filter{}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 1, "deprecated concepts are not current knowledge")
@@ -444,9 +444,18 @@ func TestSearchFiltersAndFTS(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	assert.Equal(t, ssh.Path, hits[0].Path)
+	// simple has no stop list and no stemmer: a two-letter word is a prefix
+	// like any other, and finds the word that starts with it (a stemmer's
+	// stop list used to drop it).
 	hits, err = r.SearchFTS(ctx, []string{"по"}, &Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, port.Path, hits[0].Path)
+	// A single character of an unspaced script has no bigram and is not a
+	// word to find: nothing is asked of the database.
+	hits, err = r.SearchFTS(ctx, []string{"的"}, &Filter{}, 10)
 	assert.NoError(t, err)
-	assert.Empty(t, hits, "a stop word stems to nothing")
+	assert.Empty(t, hits, "a lone unspaced character matches nothing")
 	hits, err = r.SearchFTS(ctx, nil, &Filter{}, 10)
 	assert.NoError(t, err)
 	assert.Empty(t, hits)

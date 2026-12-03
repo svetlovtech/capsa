@@ -12,6 +12,7 @@
 package capsa
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -109,6 +110,16 @@ type Config struct {
 	// built by hand is the default (Validate); the setting itself refuses a
 	// zero (LoadConfig).
 	VectorEFSearch int
+	// FTSConfig is the PostgreSQL text-search configuration the full-text
+	// fallback builds its stored words with and matches a query's words
+	// against (CAPSA_FTS_CONFIG): one of the database's, `\\dF` lists them.
+	// The default, simple, is the one without a dictionary — a word is kept
+	// whole for every language alike and matched by its first five characters
+	// as a prefix — so that no language is singled out; an installation in
+	// one language can name a configuration that stems it. It is checked
+	// against the database at the first connection (NewRepo); a stored
+	// vector built under another one is rebuilt by the backfill.
+	FTSConfig string
 	// IndexInterval is how often the worker embeds chunks left pending and
 	// releases the task leases that ran out.
 	IndexInterval time.Duration
@@ -220,6 +231,9 @@ func LoadConfig(envFile string) (Config, error) {
 	if cfg.VectorEFSearch < 1 {
 		return cfg, fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", cfg.VectorEFSearch)
 	}
+	if cfg.FTSConfig = envOr("CAPSA_FTS_CONFIG", store.DefaultFTSConfig); !store.ValidFTSConfig(cfg.FTSConfig) {
+		return cfg, fmt.Errorf("CAPSA_FTS_CONFIG must be a text-search configuration's name (lowercase letters, digits, underscores), got %q", cfg.FTSConfig)
+	}
 	if cfg.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
 		return cfg, err
 	}
@@ -298,6 +312,13 @@ func (c *Config) Validate() error {
 	}
 	if c.VectorEFSearch < 0 {
 		return fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", c.VectorEFSearch)
+	}
+	// Empty is the default: a Config built by hand needs neither.
+	if c.FTSConfig == "" {
+		c.FTSConfig = store.DefaultFTSConfig
+	}
+	if !store.ValidFTSConfig(c.FTSConfig) {
+		return fmt.Errorf("CAPSA_FTS_CONFIG must be a text-search configuration's name (lowercase letters, digits, underscores), got %q", c.FTSConfig)
 	}
 	// Empty means the default: a Config built by hand needs neither.
 	switch c.LogLevel {
@@ -424,13 +445,24 @@ func (c *Config) NewContentBox() (*store.Box, error) {
 }
 
 // NewRepo returns the repository with content sealing configured.
-func (c *Config) NewRepo(db *pgxpool.Pool) (*store.Repo, error) {
+func (c *Config) NewRepo(ctx context.Context, db *pgxpool.Pool) (*store.Repo, error) {
 	box, err := c.NewContentBox()
 	if err != nil {
 		return nil, err
 	}
 	repo := store.New(db)
 	repo.SetBox(box)
+	// The text-search configuration is the database's: a name the catalogue
+	// does not know is refused here, at the first connection every process
+	// makes — serve, mcp, import, index — rather than at the first write,
+	// where it would surface as a text-search error in a handler. The default
+	// is in every database's pg_catalog and is not asked for; empty, in a
+	// Config built by hand, is the default.
+	if name := c.FTSConfig; name != "" && name != store.DefaultFTSConfig {
+		if err := repo.SetFTSConfig(ctx, name); err != nil {
+			return nil, fmt.Errorf("text-search configuration: %w", err)
+		}
+	}
 	return repo, nil
 }
 
