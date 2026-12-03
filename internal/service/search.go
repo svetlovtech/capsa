@@ -117,11 +117,17 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 			mode, fallback = "fts", "embedding provider failed: "+shortErr(e)
 			s.logger.Warn("capsa: embedding provider failed, searching full-text", "error", e)
 		} else {
+			// Only chunks this model made are ranked: a vector another model
+			// left is refused, never mixed (Filter.EmbeddingModel).
+			filter.EmbeddingModel = s.embed.Name()
 			hits, err = s.repo.SearchVector(ctx, vecs[0], &filter, max(limit*4, s.cfg.RerankCandidates))
 			err = wrap("vector search", err)
 		}
 	}
 	if mode == "fts" {
+		// The full-text search ranks no vector: a chunk waiting for one, or
+		// made by another model, is still found by its words.
+		filter.EmbeddingModel = ""
 		hits, err = s.repo.SearchFTS(ctx, Terms(text), &filter, max(limit*4, s.cfg.RerankCandidates))
 		err = wrap("full-text search", err)
 	}
@@ -455,7 +461,7 @@ func (s *Service) IndexPending(ctx context.Context, batch int) (int, error) {
 	if batch <= 0 {
 		batch = 256
 	}
-	pending, err := s.repo.ListPendingChunks(ctx, batch)
+	pending, err := s.repo.ListPendingChunks(ctx, batch, s.embed.Name())
 	if err != nil || len(pending) == 0 {
 		return 0, wrap("list pending chunks", err)
 	}
@@ -479,7 +485,7 @@ func (s *Service) IndexPending(ctx context.Context, batch int) (int, error) {
 	}
 	n := 0
 	for conceptID, ords := range byConcept {
-		stored, err := s.repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], ords, vecsBy[conceptID])
+		stored, err := s.repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], s.embed.Name(), ords, vecsBy[conceptID])
 		if err != nil {
 			return n, fmt.Errorf("store embeddings: %w", err)
 		}
@@ -494,6 +500,10 @@ type Stats struct {
 	Bundles []BundleInfo       `json:"bundles"`
 	Queries []store.QueryStats `json:"queries"`
 	Tokens  int                `json:"tokens"`
+	// StaleEmbeddings counts the chunks that carry a vector another model
+	// made than the configured one: stored, not ranked, waiting to be made
+	// again by the worker or `capsa index`. Zero without a provider.
+	StaleEmbeddings int `json:"stale_embeddings"`
 }
 
 // Stats returns the aggregates.
@@ -510,7 +520,11 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens)}, nil
+	stale, err := s.StaleEmbeddings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale}, nil
 }
 
 // RecentQueries returns the newest logged searches (the admin log view).

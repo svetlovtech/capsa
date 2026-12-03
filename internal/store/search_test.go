@@ -19,12 +19,12 @@ func TestSearchVectorRefusesUnusableQueries(t *testing.T) {
 		"one Inf":       secondComponent(float32(math.Inf(-1))),
 	} {
 		t.Run(name, func(t *testing.T) {
-			hits, err := r.SearchVector(t.Context(), q, &Filter{}, 10)
+			hits, err := r.SearchVector(t.Context(), q, &Filter{EmbeddingModel: "m"}, 10)
 			require.Error(t, err)
 			assert.Nil(t, hits)
 		})
 	}
-	hits, err := r.SearchVector(t.Context(), unit(0), &Filter{}, 10)
+	hits, err := r.SearchVector(t.Context(), unit(0), &Filter{EmbeddingModel: "m"}, 10)
 	require.NoError(t, err, "a unit vector is fine, against an empty database")
 	assert.Empty(t, hits)
 }
@@ -50,7 +50,7 @@ func TestSealedSearchOpensTitleAndDescription(t *testing.T) {
 	assert.True(t, hasPrefix(stored), "the row is sealed")
 	storeEmbeddings(ctx, t, r, c.ID, []int{0}, [][]float32{unit(0)})
 
-	hits, err := r.SearchVector(ctx, unit(0), &Filter{}, 10)
+	hits, err := r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m"}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	assert.Equal(t, "deploy-flow", hits[0].Title)
@@ -76,7 +76,7 @@ func TestSealedSearchRefusesATitleFromAnotherRow(t *testing.T) {
 	c.ID = res.ID
 	require.NoError(t, r.ReplaceChunks(ctx, c.ID, []ChunkInput{{Ord: 0, Heading: "H", Text: "chunk"}}))
 	storeEmbeddings(ctx, t, r, c.ID, []int{0}, [][]float32{unit(0)})
-	hits, err := r.SearchVector(ctx, unit(0), &Filter{}, 10)
+	hits, err := r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m"}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	assert.Equal(t, "A title", hits[0].Title)
@@ -86,7 +86,7 @@ func TestSealedSearchRefusesATitleFromAnotherRow(t *testing.T) {
 	require.NoError(t, err)
 	_, err = r.db.Exec(ctx, `UPDATE memory_concepts SET title = $2 WHERE id = $1`, c.ID, moved)
 	require.NoError(t, err)
-	hits, err = r.SearchVector(ctx, unit(0), &Filter{}, 10)
+	hits, err = r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m"}, 10)
 	require.Error(t, err, "a title bound to another row does not open")
 	assert.Nil(t, hits)
 }
@@ -95,9 +95,10 @@ func TestSealedSearchRefusesATitleFromAnotherRow(t *testing.T) {
 // two searches' shared WHERE clause: nil for "no limit", an empty array for
 // "no restriction", never a NULL array.
 func TestFilterArgs(t *testing.T) {
-	assert.Equal(t, []any{nil, nil, []string{}, false, []string{}}, filterArgs(&Filter{}), "an empty filter")
-	assert.Equal(t, []any{"b", "Host", []string{"prod"}, true, []string{"x", "y"}},
-		filterArgs(&Filter{BundleID: "b", Type: "Host", Tags: []string{"prod"}, IncludeNotCurrent: true, BundleIDs: []string{"x", "y"}}))
+	assert.Equal(t, []any{nil, nil, []string{}, false, []string{}, nil}, filterArgs(&Filter{}), "an empty filter")
+	assert.Equal(t, []any{"b", "Host", []string{"prod"}, true, []string{"x", "y"}, "m"},
+		filterArgs(&Filter{BundleID: "b", Type: "Host", Tags: []string{"prod"}, IncludeNotCurrent: true, BundleIDs: []string{"x", "y"}, EmbeddingModel: "m"}))
+	assert.Equal(t, []any{nil, nil, []string{}, false, []string{}, nil}, filterArgs(&Filter{EmbeddingModel: ""}), "no model is no restriction")
 }
 
 // A full-text hit whose text does not open — a row whose tsv was written in
