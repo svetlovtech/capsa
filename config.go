@@ -436,7 +436,11 @@ func (c *Config) NewProvider() (embed.Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("embeddings provider: %w", err)
 	}
-	return p, nil
+	// Queries are cached (a repeated search skips the provider's round
+	// trip); documents pass through, their vectors being reused where they
+	// are stored. The cache holds vectors, never answers, and names the
+	// wrapped provider's model.
+	return embed.NewCached(p, embed.DefaultQueryCacheEntries), nil
 }
 
 func envOr(name, fallback string) string {
