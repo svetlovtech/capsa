@@ -66,8 +66,11 @@ Mode model the summary and nothing else. This way the model's code does
 reads the same data from the structured field. Never two shapes.
 
 - Every tool carries an `outputSchema`, derived by the SDK from the Go type
-  of its output (closed: `additionalProperties: false`), and the SDK refuses
-  an output that does not validate — a shape can never drift from its schema.
+  of its output, and the SDK refuses an output that does not validate — a
+  shape can never drift from its schema. In the catalog the derived schema
+  carries only what a reader needs — the properties and their types: the
+  `required` list and the closed `additionalProperties: false` are validation
+  constraints and are dropped at registration (§3).
 - Lists are arrays, never `null`: `hits`, `concepts`, `tasks`, `skills`,
   `findings`, `depends_on`.
 - An error is `isError: true` with a text that names the tool and the cause:
@@ -116,38 +119,51 @@ claim, create, update), skills (list, get, put, deprecate), and
   request.
 
 Bytes of `tools/list` (the compact JSON of the result), measured on
-2026-12-03 — "before" as first written, "after" slimmed:
+2026-12-03 with `go test -run TestCatalogTable -v ./internal/mcp/` and over
+HTTP: as first written → after the diet:
 
-| Profile | main, mcp-go (7 tools) | all groups, before → after | `CAPSA_TOOLS=memory`, before → after | `memory,lint`, before → after |
-| --- | --- | --- | --- | --- |
-| read | 4 583 | 13 925 → 12 001 (8 tools) | 6 826 → 5 780 (4) | 9 174 → 7 871 (5) |
-| read + write | 4 583 | 22 759 → 18 642 (14) | 10 460 → 8 656 (7) | 12 808 → 10 747 (8) |
-| all (with skills) | 4 583 | 25 375 → 20 748 (16) | 10 460 → 8 656 (7) | 12 808 → 10 747 (8) |
+| Profile | main, mcp-go (7 tools) | all groups | `CAPSA_TOOLS=memory` | `memory,lint` | `memory,tasks` | `memory,skills` |
+| --- | --- | --- | --- | --- | --- | --- |
+| read | 4 583 | 13 925 → 9 671 (8 tools) | 6 826 → 4 769 (4) | 9 174 → 6 421 (5) | — → 5 970 (5) | — → 6 818 (6) |
+| read + write | 4 583 | 22 759 → 14 956 (14) | 10 460 → 7 021 (7) | 12 808 → 8 673 (8) | — → 11 255 (11) | — → 9 070 (9) |
+| all (with skills) | 4 583 | 25 375 → 16 676 (16) | 10 460 → 7 021 (7) | 12 808 → 8 673 (8) | — → 11 255 (11) | — → 10 790 (11) |
 
 What a catalog weighs, and what was cut. A model in Code Mode reads the
 catalog on every turn, so every byte of it is paid for again and again. Per
-tool the entry is its description, its input schema, its output schema and its
-annotations; for all sixteen tools, before → after: descriptions 6 410 →
-4 124 bytes, input schemas 7 336 → 5 457, output schemas 8 646 → 8 102,
-annotations and JSON structure about 3 100. Cut: wording that repeated the
-name, descriptions on arguments whose names already say them (`bundle`,
-`path`, `content`, `name`, `title`…; a test keeps every other argument
-described), and the claimed task's view — the whole concept with its
-neighbours — narrowed to what a worker needs. Kept: types, required, ranges,
-enums and defaults, the "what it does **not** do" sentence, one example call
-each, and the four annotations.
+tool the entry is its name, description, input schema, output schema and
+annotations; for all sixteen tools, first written → after the diet:
+descriptions 6 410 → 2 727 bytes, input schemas 7 336 → 5 389, output
+schemas 8 646 → 5 799, annotations 1 436 → 1 268, names and envelope about
+400. The server's instructions went from 688 to 552 bytes.
 
-**The honest minimum is higher than the goal** (18 KB for all groups, 8 KB for
-memory). What remains is the SDK's output schemas (8.1 KB for sixteen tools:
-every property's type, the `required` list, closed objects — derived from the
-code, so a shape can never drift), the descriptions (4.1 KB: what it does,
-what it does not do, an example — 258 bytes a tool), the input schemas
-(5.5 KB) and the annotations (1.4 KB: four hints on sixteen tools). Reaching
-18 KB would mean dropping the examples (−0.9 KB), the annotations (−1.4 KB)
-or hand-writing looser output schemas (−1.5 KB, and no longer derived); each
-loses something the brief or the model's code needs. `CAPSA_TOOLS` is the
-lever that works: a memory server that is only a memory server pays 8 656 for
-a read + write token.
+- **Descriptions, within 50 words** (`TestCatalogRatchet`): the purpose and
+  every exclusion that prevents a wrong call — the episode log is not
+  searched; `task_claim` renews; `memory_get` trims over the budget and takes
+  `offset`; `okf_lint` is not read-only — and no example unless two arguments
+  must go together (the schema's own description says which). The examples
+  that repeated the schema went (−1.5 KB).
+- **Input schemas**: `additionalProperties: false`, every property described
+  in one clause, every bound written. Unchanged in substance.
+- **Output schemas**: still derived from the code, so a shape cannot drift;
+  the `required` list and the closed `additionalProperties: false` are
+  dropped at registration — a reader of an answer reads its fields by name,
+  and the validation the SDK runs on the way out still does (−2.3 KB).
+- **Annotations**: a read carries `readOnlyHint`, `idempotentHint` and
+  `openWorldHint: false`; `destructiveHint` is meaningful only when
+  `readOnlyHint` is false (the specification), so a read does not carry it
+  and a write does. The four hints stay on the writes.
+- **Kept on purpose**: `["null", "array"]` where a list may be `null`
+  (accurate); the enums, ranges and defaults in the input schemas (a wrong
+  argument costs more than the bytes); `memory_put`'s 47 words (the format
+  and the versioning are not guessable).
+
+**The honest minimum** is 16.7 KB for every tool and 7.0 KB for memory. What
+remains is the derived output schemas (5.8 KB: every property's type), the
+input schemas (5.4 KB) and the annotations (1.3 KB). The next byte would
+cost a wrong call: an input bound dropped, an exclusion unstated, or an
+output schema hand-written and no longer derived. `CAPSA_TOOLS` is the lever
+that works: a memory server that is only a memory server pays 7 021 for a
+read + write token.
 
 ## 4. The byte budget
 
@@ -202,15 +218,17 @@ applies the token's bundle restriction on every call. `memory_list` pages of
 ## 6. The tools
 
 Paths are concept ids: the bundle-relative file path without `.md`. Every
-description says what the tool does **not** do, stays under 125 words and
-carries one example call. "Read" tools carry `readOnlyHint`.
+description is within 50 words, says what the tool does **not** do and
+carries an example only where two arguments must go together;
+`TestCatalogRatchet` holds the cap and a ceiling per group set. "Read" tools
+carry `readOnlyHint`.
 
 ### Memory
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `memory_search` | read | `query` (required), `bundle`, `type`, `tags[]`, `limit` (1–50, default 8), `include_deprecated` | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`. Does not search the episode log. |
-| `memory_get` | read | `bundle`, `path` (required), `offset`, `limit` | The concept: `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, truncated, next_offset?, content_bytes?, neighbors_total?}` |
+| `memory_get` | read | `bundle`, `path` (required), `offset`, `limit` | The concept: `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, truncated, next_offset?, content_bytes?, neighbors_total?}`; a neighbour: `{path, kind, out}` — `out` true when the link leaves the concept, false when it enters |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor` | `{concepts[…], next_cursor?}`: a concept is `{path, type, title, description, status, version, updated_at}` (the store's JSON names). Tasks are left out: they are not current knowledge. |
 | `memory_put` | write | `bundle`, `path`, `content` (required) | `{bundle, path, version, created, status, trust_tier}`. Unchanged content is a no-op. A `type: Skill` needs the skills scope. |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by` | `{bundle, path, status, superseded_by, version}`. Nothing is deleted. |

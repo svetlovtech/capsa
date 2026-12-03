@@ -22,9 +22,8 @@ const lintSourceContent = "content"
 
 var lintTool = &gomcp.Tool{
 	Name: "okf_lint",
-	Description: "Check OKF conformance of a stored bundle (bundle), one concept (bundle and path) or a draft (content, with path as its id): " +
-		"errors are non-conformance, warnings what an agent trips on. Changes nothing unless fix is apply (write scope, a whole bundle); dry_run shows what apply would change. " +
-		"Example: okf_lint({content:\"---\\ntype: How-to\\n---\\n…\", path:\"howto/deploy\"})",
+	Description: "Check OKF conformance of a stored bundle, one concept (bundle and path) or a draft (content, with path as its id): errors are non-conformance, warnings what an agent trips on. " +
+		"Changes nothing unless fix is apply (write scope, a whole bundle).",
 	Annotations: &additive,
 	InputSchema: json.RawMessage(lintSchema),
 }
