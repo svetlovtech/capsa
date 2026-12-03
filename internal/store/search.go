@@ -103,16 +103,25 @@ func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, lim
 	return out, nil
 }
 
-// openHits opens the chunk texts a search returns (the reranker and the agent
-// read plaintext; only the database holds it sealed).
+// openHits opens what a search returns: the chunk texts (the reranker and
+// the agent read plaintext; only the database holds it sealed) and the
+// concept's title and description, sealed by the row write with the concept's
+// AAD — the same factories UpsertConcept seals them with (store.go).
 func (r *Repo) openHits(hits []Hit) error {
 	for i := range hits {
-		row := chunkAAD(hits[i].ConceptID, hits[i].Ord)
+		chunk := chunkAAD(hits[i].ConceptID, hits[i].Ord)
+		concept := conceptAAD(hits[i].BundleID, hits[i].Path)
 		var err error
-		if hits[i].Heading, err = r.open(hits[i].Heading, row+"heading"); err != nil {
+		if hits[i].Heading, err = r.open(hits[i].Heading, chunk+"heading"); err != nil {
 			return err
 		}
-		if hits[i].Text, err = r.open(hits[i].Text, row+"text"); err != nil {
+		if hits[i].Text, err = r.open(hits[i].Text, chunk+"text"); err != nil {
+			return err
+		}
+		if hits[i].Title, err = r.open(hits[i].Title, concept+"title"); err != nil {
+			return err
+		}
+		if hits[i].Description, err = r.open(hits[i].Description, concept+"description"); err != nil {
 			return err
 		}
 	}

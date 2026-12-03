@@ -17,6 +17,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/database"
 	"github.com/svetlovtech/capsa/internal/testdb"
 	"github.com/svetlovtech/capsa/migrations"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // testRepo gives every test a scratch database with the pgvector extension
@@ -873,6 +874,52 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 	}
 }
 
+// The reads that answer from structural columns only — paths, link kinds,
+// statuses, holder names, counts — carry no content column at all: they work
+// with no key and nothing sealed can be in their answer. Every other read
+// opens what it returns (the tests above), so no path hands out ciphertext.
+func TestStructuralReadsCarryNoContent(t *testing.T) {
+	withKey := testRepo(t)
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	withKey.SetBox(box)
+	ctx := t.Context()
+	b := seedBundle(t, withKey, "sealed")
+	seedTask(t, withKey, b.ID, "tasks/b", okf.TaskDone)
+	row := task(b.ID, "tasks/a", okf.TaskOpen)
+	row.Title = "A sealed title"
+	res, err := withKey.UpsertConcept(ctx, row, "test")
+	require.NoError(t, err)
+	row.ID = res.ID
+	require.NoError(t, withKey.ReplaceEdges(ctx, b.ID, []EdgeInput{{Src: "tasks/a", Dst: "tasks/b", Kind: okf.EdgeDependsOn}}))
+	_, ok, err := withKey.ClaimTask(ctx, row.ID, tokenID(1), "holder", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	bare := New(withKey.db) // no key: an open would fail
+	neighbors, err := bare.ListNeighbors(ctx, row.ID)
+	require.NoError(t, err)
+	deps, err := bare.ListDependsOn(ctx, b.ID, []int64{row.ID})
+	require.NoError(t, err)
+	leases, err := bare.ListTaskLeases(ctx, b.ID)
+	require.NoError(t, err)
+	_, err = bare.ListVersions(ctx, row.ID)
+	require.Error(t, err, "a version row holds content: it is opened, and needs the key")
+	_, _, err = bare.GetTaskLease(ctx, row.ID)
+	require.NoError(t, err)
+	pending, err := bare.CountPendingChunks(ctx, b.ID)
+	require.NoError(t, err)
+	for name, v := range map[string]any{"neighbors": neighbors, "depends_on": deps, "leases": leases} {
+		raw, merr := json.Marshal(v)
+		require.NoError(t, merr)
+		assert.NotContains(t, string(raw), "enc1:", "%s carry no sealed value", name)
+	}
+	assert.Equal(t, []Neighbor{{Path: "tasks/b", Kind: okf.EdgeDependsOn, Out: true}}, neighbors)
+	assert.Equal(t, []DependencyEdge{{SrcPath: "tasks/a", DstPath: "tasks/b", DstStatus: okf.TaskDone}}, deps)
+	assert.Equal(t, "holder", leases[0].Holder)
+	assert.Zero(t, pending)
+}
+
 // bundleIDZero is a well-formed bundle id for the queries that need one.
 const bundleIDZero = "00000000-0000-0000-0000-000000000000"
 
@@ -909,6 +956,10 @@ func TestReadPathsWithTheWrongKey(t *testing.T) {
 			{"ListConceptContents", func() error { _, err := repo.ListConceptContents(ctx, b.ID); return err }},
 			{"ListEpisodes", func() error { _, err := repo.ListEpisodes(ctx, b.ID, 10); return err }},
 			{"RecentQueries", func() error { _, err := repo.RecentQueries(ctx, 10); return err }},
+			{"ListConceptsByType", func() error {
+				_, err := repo.ListConceptsByType(ctx, b.ID, "Playbook", TypedQuery{}) // the task and skill listings
+				return err
+			}},
 			{"SearchVector", func() error {
 				_, err := repo.SearchVector(ctx, unit(0), &Filter{}, 10) // the embedded chunk is a hit; its text does not open
 				return err
