@@ -782,6 +782,9 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 		row.BundleID = b.ID
 		res, err = tx.UpsertConceptIf(ctx, row, tok.Name, o.storeOptions(tok))
 		if err != nil {
+			if errors.Is(err, store.ErrVersionConflict) || errors.Is(err, store.ErrLeaseHeld) {
+				return err //nolint:wrapcheck // an answer of the write, worded already: a prefix would bury the conflict
+			}
 			return fmt.Errorf("put concept: %w", err)
 		}
 		if !res.Changed {
