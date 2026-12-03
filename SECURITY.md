@@ -26,7 +26,7 @@ What is **not** protected:
 - **Anyone with a valid token.** A token with the `read` scope reads plaintext through MCP; a token with `admin` reads plaintext through the admin API. Tokens are the access control; sealing is not.
 - **Metadata.** See the list below: paths, types, tags, statuses, bundle titles and descriptions, token names, audit entries, query-log aggregates and the vectors themselves are stored in the clear. A concept path such as `incidents/2026-04-churn` says a lot on its own.
 - **Transport.** capsa speaks plain HTTP and listens on loopback by default. It has no TLS. Expose it only behind a TLS reverse proxy, or keep it on loopback; a bearer token in a header is in the clear without TLS.
-- **The vectors.** Embeddings are stored plaintext (`halfvec(1024)`). They are a function of the chunk text: they cannot be read back into text, but they allow similarity tests against known content.
+- **The vectors.** Embeddings are stored plaintext (`halfvec(1024)`). They are a function of the chunk text, and not a one-way one. They answer a similarity test against any content you can name — embed a guess, and the nearest chunks say what the memory holds about it — and *embedding inversion* reconstructs part of a chunk's text from its vector, the more the shorter the text, when the attacker has the embedding model; for open-weight models such as `bge-m3` and Qwen3-Embedding everyone has it. Sealing protects the stored text, not what a chunk means.
 - **`content_hash`.** A SHA-256 of the whole file, stored plaintext so unchanged content is a no-op on re-import. It cannot be reversed, but it confirms a guess: if you have a candidate text, you can tell whether it is what a row holds.
 
 ## The exact list of sealed and plaintext columns
