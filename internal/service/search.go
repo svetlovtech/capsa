@@ -457,18 +457,23 @@ func (s *Service) IndexPending(ctx context.Context, batch int) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("embed pending chunks: %w", err)
 	}
+	// Per concept: its ords with their vectors, and the version its chunks
+	// were cut from — the store takes a vector only under that version.
 	byConcept := map[int64][]int{}
 	vecsBy := map[int64][][]float32{}
+	versionBy := map[int64]int{}
 	for i, p := range pending {
 		byConcept[p.ConceptID] = append(byConcept[p.ConceptID], p.Ord)
 		vecsBy[p.ConceptID] = append(vecsBy[p.ConceptID], vecs[i])
+		versionBy[p.ConceptID] = p.Version
 	}
 	n := 0
 	for conceptID, ords := range byConcept {
-		if err := s.repo.SetChunkEmbeddings(ctx, conceptID, ords, vecsBy[conceptID]); err != nil {
+		stored, err := s.repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], ords, vecsBy[conceptID])
+		if err != nil {
 			return n, fmt.Errorf("store embeddings: %w", err)
 		}
-		n += len(ords)
+		n += stored // a concept written again meanwhile kept its old vectors out: those chunks are the new write's to embed
 	}
 	return n, nil
 }
