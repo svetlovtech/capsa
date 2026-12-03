@@ -1,34 +1,46 @@
 # Releases and distribution
 
-How a capsa release is cut and what each system gets. The user-facing summary
-is the README's "Quick start"; this page is for the maintainer and for anyone
-who wants to add a distribution channel.
+How a capsa release is cut and what each system gets. The user-facing summary is the README's [Get it](../README.md#get-it); this page is for the maintainer and for anyone who wants to add a distribution channel.
+
+```mermaid
+flowchart LR
+  tag["a tag vX.Y.Z on main"] --> gr["GoReleaser<br/>six archives, checksums.txt, an SBOM each,<br/>six Linux packages, the release notes"]
+  gr --> rel[("the GitHub Release<br/>+ capsa.json and Casks/capsa.rb<br/>committed back to main")]
+  tag --> img["the image job<br/>linux/amd64 and arm64,<br/>provenance, SBOM, THIRD-PARTY.md"]
+  img --> ghcr[("ghcr.io/svetlovtech/capsa<br/>X.Y.Z, X.Y, X, latest")]
+  tag --> reg["the registry job<br/>server.json, stamped with the version"]
+  img --> reg
+  reg --> mcp[("the MCP Registry<br/>io.github.svetlovtech/capsa")]
+  main["a push to main"] --> edge["the image job again"] --> ghcr2[("the same image, tag edge")]
+```
 
 ## What a release contains
 
-A release starts with a tag `vX.Y.Z` on `main`. `.github/workflows/release.yml`
-then runs three jobs in order:
+A release starts with a tag `vX.Y.Z` on `main`. `.github/workflows/release.yml` then runs its jobs:
 
 | Job | Produces | Where |
 | --- | --- | --- |
-| GoReleaser | six archives (`capsa_X.Y.Z_{linux,darwin,windows}_{amd64,arm64}`, `.zip` on Windows), `checksums.txt`, an SBOM per archive, six Linux packages (`capsa_X.Y.Z_linux_{amd64,arm64}.{deb,rpm,apk}`), a Scoop manifest, a Homebrew cask, the release notes | the GitHub Release; the Scoop manifest (`capsa.json`) and the cask (`Casks/capsa.rb`) are committed back into this repository on `main` with `[skip ci]` |
-| Image | `ghcr.io/svetlovtech/capsa:X.Y.Z`, `:X.Y`, `:X`, `:latest`, `sha-<commit>` — linux/amd64 and linux/arm64, with provenance, SBOM and the label `io.modelcontextprotocol.server.name=io.github.svetlovtech/capsa` | GHCR |
+| GoReleaser | six archives (`capsa_X.Y.Z_{linux,darwin,windows}_{amd64,arm64}`, `.tar.gz` and `.zip` on Windows), each holding `capsa`, `LICENSE`, `README.md`, `THIRD-PARTY.md` and the reproduced `NOTICE` files; `checksums.txt`; an SBOM per archive; six Linux packages (`capsa_X.Y.Z_linux_{amd64,arm64}.{deb,rpm,apk}`, the binary in `/usr/bin` and the docs under `/usr/share/doc/capsa`); the release notes | the GitHub Release; the Scoop manifest (`capsa.json`) and the Homebrew cask (`Casks/capsa.rb`) are committed back into this repository on `main` with `[skip ci]` |
+| Image | `ghcr.io/svetlovtech/capsa:X.Y.Z`, `:X.Y`, `:X`, `:latest`, `:sha-<commit>` — linux/amd64 and linux/arm64, with provenance, an SBOM, `THIRD-PARTY.md` under `/usr/share/doc/capsa`, and the label `io.modelcontextprotocol.server.name=io.github.svetlovtech/capsa` | GHCR |
 | MCP Registry | `server.json` at the repository root, stamped with the version and the image tag | registry.modelcontextprotocol.io, namespace `io.github.svetlovtech`, authenticated with the workflow's OIDC token (no stored secret) |
 
-A tag with a pre-release suffix (`v1.2.3-rc1`) publishes a pre-release: the
-cask and the registry entry are skipped, everything else is built.
+`THIRD-PARTY.md` is generated for the tree it is built from ([`scripts/thirdparty.sh`](../scripts/thirdparty.sh) `--notices`): the licence of every module the binary bundles and every `NOTICE` file in full. The same script exits non-zero on a licence it does not know or a `NOTICE` file left unreproduced, so a release cannot ship one unnoticed ([`docs/licenses/`](licenses/README.md)).
+
+**What 0.1.0 shipped, on 2026-12-02:** the six archives, an SBOM per archive and `checksums.txt` — thirteen assets, each archive holding `capsa`, `LICENSE` and `README.md`. The Linux packages, the Scoop manifest, the Homebrew cask, the install script's first use and `THIRD-PARTY.md` are built by the release chain that landed the next day: the first release cut from this configuration is the first to carry them.
+
+**A tag with a pre-release suffix** (`v1.2.3-rc1`) publishes a pre-release. The archives, the packages, the SBOMs, `checksums.txt` and the image tags `X.Y.Z-rc1` and `sha-<commit>` are built; what is skipped: the Scoop manifest and the Homebrew cask (`skip_upload: auto` in `.goreleaser.yml`, so the stable channels do not move), the `:latest` image tag, and the MCP Registry job.
 
 ## What each system gets
 
 | System | Command | Notes |
 | --- | --- | --- |
-| Linux, macOS (script) | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` | Detects the OS and the architecture, downloads the archive and `checksums.txt`, verifies the SHA-256, installs to `/usr/local/bin` when writable else `~/.local/bin`. `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`. Exit 0 / 1 / 2. |
-| Debian, Ubuntu | `sudo apt install ./capsa_X.Y.Z_linux_amd64.deb` | `/usr/bin/capsa`, README under `/usr/share/doc/capsa`. |
+| Linux, macOS (script) | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` | Detects the OS and the architecture, downloads the archive and `checksums.txt`, verifies the SHA-256, installs to `/usr/local/bin` when writable else `~/.local/bin`. `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`. Exit 0 / 1 / 2. Works against the assets of 0.1.0 (verified on 2026-12-03: a dry run, a scratch install, the usage errors). |
+| Debian, Ubuntu | `sudo apt install ./capsa_X.Y.Z_linux_amd64.deb` | `/usr/bin/capsa`, the README and `THIRD-PARTY.md` under `/usr/share/doc/capsa`. From the next release. |
 | RHEL, Fedora | `sudo dnf install ./capsa_X.Y.Z_linux_amd64.rpm` | same layout |
 | Alpine | `sudo apk add --allow-untrusted ./capsa_X.Y.Z_linux_amd64.apk` | the package is not signed with an Alpine key; `--allow-untrusted` is needed |
-| Windows | `scoop bucket add capsa https://github.com/svetlovtech/capsa` then `scoop install capsa/capsa` | The bucket is this repository: Scoop reads `capsa.json` from its root. amd64 and arm64. The `.zip` from the release works without Scoop. |
-| macOS | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` | A cask installed from a URL is not upgraded by `brew upgrade`: re-run the command to update. The binary is not signed with an Apple Developer ID; the cask clears the quarantine flag on install. |
-| Anywhere with Docker | `docker run … ghcr.io/svetlovtech/capsa:X.Y.Z` | `docker compose up` in a clone is the easiest first setup. |
+| Windows | `scoop bucket add capsa https://github.com/svetlovtech/capsa` then `scoop install capsa/capsa` | The bucket is this repository: Scoop reads `capsa.json` from its root, which GoReleaser commits back at the first release built with this chain. amd64 and arm64. The `.zip` from the release works without Scoop. |
+| macOS | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` | A cask installed from a URL is not upgraded by `brew upgrade`: re-run the command to update. The binary is not signed with an Apple Developer ID; the cask clears the quarantine flag on install. The file exists after the first release built with this chain. |
+| Anywhere with Docker | `docker run … ghcr.io/svetlovtech/capsa:X.Y.Z` | `docker compose up` in a clone is the easiest first setup (the compose file builds from the checkout). |
 | From source | `go install github.com/svetlovtech/capsa/cmd/capsa@X.Y.Z` | Go 1.27. |
 
 ## Not done yet, and what it takes
@@ -59,4 +71,14 @@ hand — they are generated.
 
 `server.json` is the one hand-written file in the chain: the workflow stamps
 the version and the image tag into it before publishing, so the committed copy
-carries the version of the release it was written for.
+carries the version of the release it was written for. It describes the
+package as the stdio server (`capsa mcp`, [`docs/mcp.md`](mcp.md) §7): the
+image's entry is `serve`, the registry entry runs `mcp` with
+`CAPSA_DATABASE_URL` and `CAPSA_TOKEN` in the environment.
+
+The release notes GoReleaser writes are its `changelog` settings in
+`.goreleaser.yml`: the commits since the last tag, grouped — Features, Bug
+fixes, Performance, Refactoring, Documentation, Build/CI, Tests, Chores —
+under a header that names the tag and one pitch line, and above a footer with
+the install table. CHANGELOG.md stays the record a reader trusts; the notes
+are the commits, grouped.
