@@ -156,9 +156,12 @@ Then `CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1`,
 and needs nothing set: leave `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` unset, and
 capsa gives each model what it needs (the Qwen3 models get theirs). Warn
 about speed when the machine has no GPU: a local model on a CPU can be
-slower than the 30 s an embeddings request gets (on a CPU-only Ollama here
-`bge-m3` took 4–6 s a chunk, 2026-12-03), and a large import then ends with
-`context deadline exceeded` — the troubleshooting table has the row.
+slower than the 30 s an embeddings request gets by default (on a CPU-only
+Ollama here `bge-m3` took 4–6 s a chunk, 2026-12-03). A batch that runs out
+of the time is split in halves down to one text, so the chunks go through a
+few at a time; a chunk the model cannot embed in time on its own still ends
+an import with `context deadline exceeded`, and `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`
+gives more time — the troubleshooting table has the rows.
 
 **Keep it running without Docker.** Offer a service unit once `capsa serve`
 works in the foreground; ask before installing one.
@@ -205,6 +208,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_EMBEDDINGS_MODEL` | no | `qwen/qwen3-embedding-8b` by default; recorded with every vector, so switching it is this changed and `capsa index` run |
 | `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` | no | unset: what the named model needs (`bge-m3` gets none, a Qwen3 embedding model gets Qwen's); an explicit value is sent as written |
 | `CAPSA_EMBEDDINGS_FALLBACK_URL`, `CAPSA_EMBEDDINGS_FALLBACK_API_KEY` | no | a second endpoint serving the same model, asked once when the first fails in a way that can change; it sees every text the first one does |
+| `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | no | `30`: how long one embeddings request gets, in seconds (at least 1). A batch that runs out of it is split in halves down to one text, so a slow local model embeds a few chunks at a time; raise it for a slow model |
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | no | `deny` with OpenRouter: asks its providers not to keep the text (a request, not a guarantee); leave empty for any other endpoint |
 | `CAPSA_FTS_CONFIG` | no | `simple`: the PostgreSQL text-search configuration the fallback matches words with (`\dF` in psql lists the database's); an installation in one language can name one that stems it |
 | `CAPSA_VECTOR_EF_SEARCH` | no | 100: how many candidates the vector index walks; matters from 100,000 chunks on, when the index is built |
@@ -593,9 +597,9 @@ names that machine's env file.
 | server warns `N content values are still in plaintext` | content was stored before the key was set | by design when no key is configured; with one, `capsa encrypt` (counts), then `capsa encrypt --yes` |
 | the user wants sealing off | a key is configured | with the key still set, `capsa decrypt --yes` (its `next` field says the rest); then remove `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` and restart — new rows are sealed again while a key is configured |
 | search finds nothing after an import | no embeddings endpoint → the words alone (and nothing at all with a key set), or chunks still pending | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint and restart |
-| search answers `"mode": "fts"` though an endpoint is configured, with a `fallback_reason` | the endpoint was down, slow, or refused the model for that call | read the reason; a local model on a CPU may be too slow for the 30 s a request gets (next row) |
-| `capsa import` exits 1 with `context deadline exceeded` — or the server logs `indexing pending chunks` with the same error every interval | a local model on a CPU is slower than the 30 s an embeddings request gets (on a CPU-only Ollama here `bge-m3` took 4–6 s a chunk, 2026-12-03); the bundle is stored, its chunks are pending | by design; give the model a GPU, use a smaller one (`qwen3-embedding:0.6b`) or a hosted endpoint, then `capsa index` — the worker retries on its own at every `CAPSA_INDEX_INTERVAL_SECONDS` |
-| `capsa index` exits 1: `no embeddings endpoint configured ... N chunks are pending` | no endpoint is set; the stored full-text vectors were rebuilt first (`rebuilt the full-text vectors of N chunks` on stderr) | by design; the chunks wait for an endpoint |
+| search answers `"mode": "fts"` though an endpoint is configured, with a `fallback_reason` | the endpoint was down, slow, or refused the model for that call | read the reason; a local model on a CPU may be too slow for the time a request gets (next row) |
+| `capsa import` exits 1 with `context deadline exceeded` — or the server logs `indexing pending chunks` with the same error every interval | a chunk the model cannot embed within `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` (30 by default) even on its own: a batch that runs out of the time is split in halves first, down to one text (on a CPU-only Ollama here `bge-m3` took 4–6 s a chunk, 2026-12-03, and a request of four — where the halving of 64 lands — takes 16–24 s); the bundle is stored, its chunks are pending | raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a slow model; or give the model a GPU, use a smaller one (`qwen3-embedding:0.6b`) or a hosted endpoint, then `capsa index` — the worker retries on its own at every `CAPSA_INDEX_INTERVAL_SECONDS` |
+| `capsa index` exits 1: `no embeddings endpoint configured ... N chunks are pending` | no endpoint is set; the stored full-text vectors were rebuilt first — the document on stdout says how many (`rebuilt`), and so does stderr when there were any | by design; the chunks wait for an endpoint |
 | `address already in use` | 8116 taken | `CAPSA_HTTP_ADDR=127.0.0.1:<other port>` |
 | server log: `embedding provider failed, searching full-text` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
 | the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
@@ -603,7 +607,7 @@ names that machine's env file.
 | `embeddings API returned N dimensions, want 1024` | the model's size differs | pick a 1024-dimension model, or a migration is needed before another size can be stored |
 | `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export and `--skills` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
 | `capsa lint --fix` exits 1 | a dry run found something to change; nothing was written | `capsa lint --fix --yes` to write it |
-| `capsa lint --fix --yes`, `okf_lint` with `fix: apply` or the admin lint route stop with `fix <path>: the task is held by another token: <path> is held by <holder> until …` | a task of the bundle is claimed, and over MCP and the admin API the fix writes as the calling token — a claimed task is its holder's to write | by design; the fix lands when the lease ends or is released, or run it as the holder. The CLI's `capsa lint --slug --fix --yes` runs as the process and is held by no lease |
+| `capsa lint --fix --yes`, `okf_lint` with `fix: apply` or the admin lint route stop with `fix <path>: the task is held by another token: <path> is held by <holder> until …` | a task of the bundle is claimed: a claimed task is its holder's to write, and the fix writes as a token — or, from the CLI, with none, which holds no lease | by design; the fixes before it stand. The fix lands when the lease ends or is released, or run it as the holder |
 | `capsa lint` prints `error [OKF-E…]` | the bundle is not conformant to OKF v0.3 | read `path:line`; `capsa lint --rules` says what each rule means; `docs/lint.md` has the table |
 | `memory_put` answers `writing a Skill needs the "skills" scope` | the token has `write` but not `skills` | by design; `capsa token create ... --scopes read,write,skills` for a client that may change skills |
 | `memory_put` answers `... exists, at version N; memory_get it, then put with expected_version N — or another path` | `expected_version: 0` (create only) on a path that is taken | `memory_get` it and put with its version, or choose another path |

@@ -145,7 +145,12 @@ func newExportCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// newIndexCmd is `capsa index`: embed every pending chunk.
+// newIndexCmd is `capsa index`: rebuild the stored full-text vectors, then
+// embed every pending chunk. One document answers on stdout whatever
+// happened — what each step did — so a script can tell that the rebuild ran
+// even when the embedding step could not: without an embeddings endpoint the
+// rebuild is done, the document says so, the reason is the command's error
+// on stderr, and the exit is 1.
 func newIndexCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "index",
@@ -156,20 +161,28 @@ func newIndexCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := rebuildFTS(cmd.Context(), svc); err != nil {
+			// The rebuild comes first: it needs no embeddings provider, so
+			// it is done by the time the embedding step stops without one.
+			rebuilt, err := rebuildFTS(cmd.Context(), svc)
+			if err != nil {
 				return err
 			}
 			step, err := embedPending(cmd.Context(), svc, true)
-			if err != nil {
-				if step.Embedded > 0 {
-					printJSON(map[string]any{"embedded": step.Embedded, "pending_error": err.Error()})
-				}
-				return err
-			}
-			printJSON(map[string]any{"embedded": step.Embedded})
-			return nil
+			// What was done stands and is the answer's, even when the
+			// embedding step failed; why it failed is the error, on stderr.
+			printJSON(indexReport{Rebuilt: rebuilt, Embedded: step.Embedded})
+			return err
 		},
 	}
+}
+
+// indexReport is what `capsa index` prints: its two steps, as one document.
+type indexReport struct {
+	// Rebuilt is how many stored full-text vectors were brought to the
+	// current shape.
+	Rebuilt int `json:"rebuilt"`
+	// Embedded is how many chunks were embedded.
+	Embedded int `json:"embedded"`
 }
 
 // indexStep is what an indexing step did.
@@ -254,13 +267,14 @@ func newStatsCmd(c *cli) *cobra.Command {
 // writes now, before anything is embedded: the rows an upgrade left without
 // their bigram leg, and those built under another text-search configuration.
 // It needs no embeddings provider, so it runs where `capsa index` would
-// otherwise stop at the first check.
-func rebuildFTS(ctx context.Context, svc *service.Service) error {
+// otherwise stop at the first check. It returns how many chunks it rebuilt
+// and says so on stderr when there were any.
+func rebuildFTS(ctx context.Context, svc *service.Service) (int, error) {
 	total := 0
 	for {
 		n, err := svc.BackfillFTS(ctx, 256)
 		if err != nil {
-			return fmt.Errorf("rebuild full-text vectors: %w", err)
+			return total, fmt.Errorf("rebuild full-text vectors: %w", err)
 		}
 		total += n
 		if n == 0 {
@@ -270,5 +284,5 @@ func rebuildFTS(ctx context.Context, svc *service.Service) error {
 	if total > 0 {
 		fmt.Fprintf(os.Stderr, "rebuilt the full-text vectors of %d chunks\n", total)
 	}
-	return nil
+	return total, nil
 }
