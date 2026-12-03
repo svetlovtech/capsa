@@ -71,7 +71,7 @@ nfpms:
     homepage: https://svetlovtech.github.io/capsa/
     maintainer: Aleksei Svetlov <svetlovtech@users.noreply.github.com>
     description: >-
-      Encrypted memory and knowledge base for AI agents: OKF markdown bundles in PostgreSQL with pgvector, served over MCP.
+      A memory and knowledge base for AI agents: OKF markdown in PostgreSQL with pgvector, searched by meaning and by words, consolidated by the agent, served over MCP.
     license: Apache-2.0
     formats:
       - deb
@@ -106,7 +106,7 @@ scoops:
       name: svetlovtech
       email: svetlovtech@users.noreply.github.com
     homepage: https://svetlovtech.github.io/capsa/
-    description: "Encrypted memory and knowledge base for AI agents: OKF markdown bundles in PostgreSQL with pgvector, served over MCP."
+    description: "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL with pgvector, searched by meaning and by words, consolidated by the agent, served over MCP."
     license: Apache-2.0
     # A pre-release tag (v1.2.3-rc1) does not move the stable channels.
     skip_upload: auto
@@ -134,7 +134,7 @@ homebrew_casks:
       name: svetlovtech
       email: svetlovtech@users.noreply.github.com
     homepage: https://svetlovtech.github.io/capsa/
-    description: "Encrypted memory and knowledge base for AI agents: OKF markdown bundles in PostgreSQL with pgvector, served over MCP."
+    description: "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL with pgvector, searched by meaning and by words, consolidated by the agent, served over MCP."
     caveats: |
       capsa is not signed with an Apple Developer ID. The cask clears the
       quarantine flag at install time; if macOS still refuses to run it:
@@ -203,7 +203,7 @@ release:
   header: |
     ## capsa {{ .Tag }}
 
-    Encrypted memory and knowledge base for AI agents: OKF markdown bundles in PostgreSQL with pgvector, served over MCP.
+    A memory and knowledge base for AI agents: OKF markdown in PostgreSQL with pgvector, searched by meaning and by words, consolidated by the agent, served over MCP.
   footer: |
     **Install.** Archives for linux, darwin and windows (amd64, arm64), Linux
     packages (`.deb`, `.rpm`, `.apk`), the Docker image

@@ -47,7 +47,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian12:nonroot
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="capsa" \
-      org.opencontainers.image.description="Encrypted memory and knowledge base for AI agents: OKF markdown bundles in PostgreSQL with pgvector, served over MCP." \
+      org.opencontainers.image.description="A memory and knowledge base for AI agents: OKF markdown in PostgreSQL with pgvector, searched by meaning and by words, consolidated by the agent, served over MCP." \
       org.opencontainers.image.source="https://github.com/svetlovtech/capsa" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}"

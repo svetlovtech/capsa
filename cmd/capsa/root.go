@@ -31,10 +31,11 @@ func newRootCmd() *cobra.Command {
 	c := &cli{}
 	root := &cobra.Command{
 		Use:   "capsa",
-		Short: "Encrypted memory and knowledge base for AI agents",
+		Short: "A memory and knowledge base for AI agents over PostgreSQL",
 		Long: "capsa keeps OKF knowledge bundles in PostgreSQL with pgvector and serves them to\n" +
-			"agents over MCP, with the content sealed at rest. Nothing is hosted but the\n" +
-			"database: the binary creates and migrates its own schema.",
+			"agents over MCP, searched by meaning and by words and consolidated by the agent.\n" +
+			"Encryption is optional and off by default. Nothing is hosted but the database:\n" +
+			"the binary creates and migrates its own schema.",
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
