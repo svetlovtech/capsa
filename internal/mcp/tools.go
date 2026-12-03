@@ -137,10 +137,27 @@ type getInput struct {
 	Limit  int    `json:"limit"`
 }
 
-// conceptOutput is a concept as the service returns it, with the content
-// window the byte budget may have cut.
+// conceptOutput is a concept as the service returns it — its fields, named
+// as the contract names them — with the content window of the byte budget.
+// The fields are declared here rather than embedded from the service's view
+// because the neighbours are a view of this package: the store's type carries
+// database tags only, and placed as it is into an answer it serialized with
+// Go field names (Path, Kind, Out) — a byte-level contract bug.
 type conceptOutput struct {
-	service.ConceptView
+	Bundle       string         `json:"bundle"`
+	Path         string         `json:"path"`
+	Type         string         `json:"type"`
+	Title        string         `json:"title"`
+	Description  string         `json:"description"`
+	Tags         []string       `json:"tags,omitempty"`
+	Status       string         `json:"status"`
+	TrustTier    string         `json:"trust_tier"`
+	Stale        bool           `json:"stale"`
+	StaleAfter   *time.Time     `json:"stale_after,omitempty"`
+	SupersededBy string         `json:"superseded_by,omitempty"`
+	Version      int            `json:"version"`
+	Content      string         `json:"content"`
+	Neighbors    []neighborView `json:"neighbors,omitempty"`
 	// Truncated says the content continues after this window, or that the
 	// linked concepts were cut (neighbors_total says how many there are).
 	Truncated bool `json:"truncated"`
@@ -151,6 +168,28 @@ type conceptOutput struct {
 	ContentBytes int `json:"content_bytes,omitempty"`
 	// NeighborsTotal is how many concepts are linked, when the list was cut.
 	NeighborsTotal int `json:"neighbors_total,omitempty"`
+}
+
+// neighborView is a concept one link away: its path, the link's kind, and
+// whether the link leaves this concept (out true) or enters it.
+type neighborView struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+	Out  bool   `json:"out"`
+}
+
+// viewOf is the concept as an answer carries it, content included.
+func viewOf(v *service.ConceptView) conceptOutput {
+	neighbors := make([]neighborView, 0, len(v.Neighbors))
+	for _, n := range v.Neighbors {
+		neighbors = append(neighbors, neighborView{Path: n.Path, Kind: n.Kind, Out: n.Out})
+	}
+	if v.Neighbors == nil {
+		neighbors = nil
+	}
+	return conceptOutput{Bundle: v.Bundle, Path: v.Path, Type: v.Type, Title: v.Title, Description: v.Description, Tags: v.Tags,
+		Status: v.Status, TrustTier: v.TrustTier, Stale: v.Stale, StaleAfter: v.StaleAfter, SupersededBy: v.SupersededBy,
+		Version: v.Version, Content: v.Content, Neighbors: neighbors}
 }
 
 type listInput struct {
@@ -344,19 +383,20 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 // the byte budget, and — when even an empty window leaves the answer too
 // large — fewer neighbours.
 func (s *Server) concept(v *service.ConceptView, offset, limit int) conceptOutput {
-	out := conceptOutput{ConceptView: *v}
 	// The overhead is the answer with no content and the widest window
 	// fields: the budget leaves the window what is left.
-	probe := conceptOutput{ConceptView: *v, Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31}
+	probe := viewOf(v)
+	probe.Truncated, probe.NextOffset, probe.ContentBytes = true, 1<<30, 1<<31
 	probe.Content = ""
 	w := s.cut(v.Content, offset, limit, s.opts.MaxResultBytes-jsonBytes(probe))
+	out := viewOf(v)
 	out.Content, out.Truncated = w.part, w.more
 	if w.more {
 		out.NextOffset, out.ContentBytes = w.next, w.size
 	}
 	if !s.fits(&out) && len(out.Neighbors) > 0 {
 		out.NeighborsTotal = len(out.Neighbors)
-		out.Neighbors = fitRows(s, out.Neighbors, func(rows []store.Neighbor) any {
+		out.Neighbors = fitRows(s, out.Neighbors, func(rows []neighborView) any {
 			c := out
 			c.Neighbors = rows
 			return &c
