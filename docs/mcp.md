@@ -1,0 +1,472 @@
+# The MCP server
+
+capsa speaks the Model Context Protocol at `/mcp` (Streamable HTTP) and over
+stdio (`capsa mcp`), with the same tools on both. This page is the contract:
+the revision, the shape of every answer, the catalog a token sees, and what
+is still pending. `internal/mcp/` is the code.
+
+## 1. The revision
+
+**2026-07-28 is the revision in force** (looked up on 2026-12-03 at
+[modelcontextprotocol.io/specification/versioning](https://modelcontextprotocol.io/specification/versioning):
+"the current protocol version is 2026-07-28"). The date 2026-11-18 that the
+page carries is its own `dateModified` — the last rebuild of that page — not a
+revision, a draft or a changelog entry; no other revision is listed. The
+previous revision, 2025-11-25, is final.
+
+What the revision asks and capsa does (the changelog of the revision:
+[major changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog)):
+
+- **A stateless core.** No sessions, no `Mcp-Session-Id`, no
+  `initialize` handshake. Every request carries the protocol version in
+  `_meta` (`io.modelcontextprotocol/protocolVersion`, with `clientInfo` and
+  `clientCapabilities`) and in the `MCP-Protocol-Version` header; the
+  `Mcp-Method` and `Mcp-Name` headers name the method and, for `tools/call`,
+  the tool. Nothing is kept between requests: N replicas serve one URL with
+  no sticky routing, and every request carries the bearer (`internal/bearer`
+  stays the one gate).
+- **`server/discover` is mandatory.** It answers the supported versions, the
+  capabilities, the identity in `_meta` and the instructions.
+- **Every result carries `resultType`** (`complete`; capsa never asks for
+  input mid-call) and the cacheable ones — `server/discover`, `tools/list` —
+  carry `ttlMs` and `cacheScope`.
+- **The headers are checked**: a method header that does not match the body
+  is a `HeaderMismatch` (-32020); a version the server does not speak is an
+  `UnsupportedProtocolVersionError` (-32022) listing the ones it does.
+- **`Origin` is validated**: a browser cross-origin POST answers 403 (the
+  standard library's `http.CrossOriginProtection`; the SDK applies none by
+  itself). A request with no browser metadata — an agent, curl — passes. An
+  `Origin` that is not the `Host` is refused, browser or not: a web client on
+  another origin needs the server in front of it, as before.
+- **Backward compatibility is kept** by the SDK: a client that opens with the
+  legacy `initialize` handshake (2025-11-25 and earlier) is served on the same
+  URL, statelessly. A client that sends neither the `_meta` triple nor the
+  handshake is refused: there is no session to have initialized.
+
+Why the official SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0, the
+latest release on 2026-12-03) and not `mark3labs/mcp-go`: the revision's
+stateless core, `server/discover`, the `_meta` triple, the header checks,
+output schemas derived from the handler's output type and validated on the
+way out, and both protocol eras over one HTTP handler and over stdio — all of
+it in the SDK, none of it in mcp-go v1.7.0. The decision is journal entry
+[003](journal/003-2026-12-03-mcp-on-the-official-sdk.md).
+
+## 2. The shape of an answer
+
+**One object, two serializations.** Every tool answers with its data in
+`structuredContent` and, as the text content, the same object as compact JSON
+— the SDK does this for a typed handler whose result sets no text. It is
+deliberate, and it is decided by how OpenCode's Code Mode reads a result
+(read from its client on 2026-12-03): `isError: true` becomes an error;
+otherwise **the text is what the model's code receives, and
+`structuredContent` is used only when there is no text.** A tool that put
+the data in `structuredContent` and a summary in the text would hand a Code
+Mode model the summary and nothing else. This way the model's code does
+`JSON.parse` on what it gets, and a client that understands `outputSchema`
+reads the same data from the structured field. Never two shapes.
+
+- Every tool carries an `outputSchema`, derived by the SDK from the Go type
+  of its output (closed: `additionalProperties: false`), and the SDK refuses
+  an output that does not validate — a shape can never drift from its schema.
+- Lists are arrays, never `null`: `hits`, `concepts`, `tasks`, `skills`,
+  `findings`, `depends_on`.
+- An error is `isError: true` with a text that names the tool and the cause:
+  `Error: get: get concept: capsa: not found`. Never a transport failure, never
+  a partial result. The two protocol errors are the SDK's own: a tool that
+  does not exist on the server (-32602, "unknown tool") and a version the
+  server does not speak (-32022).
+- Arguments are validated against the input schema before the handler runs:
+  a misspelled argument (`additionalProperties: false`), a wrong type or a
+  missing one is an `isError` answer (`validating "arguments": …`), never a
+  silently ignored value.
+
+## 3. The catalog
+
+`tools/list` answers, for the token that asked, **the tools the configured
+groups expose ∩ what the token's scopes allow**, in a fixed order — the memory
+tools (search, get, list, put, deprecate, remember), lint, tasks (list,
+claim, create, update), skills (list, get, put, deprecate), and
+`memory_whoami` last — so a host can cache the list and a prompt cache hits.
+
+- **Scopes.** A read token sees the read tools; a skills-only token the skill
+  tools and `memory_whoami`; `write` does not imply `read` on the listing, as
+  it never did on the handlers. A tool the scopes leave out is refused when
+  called by name, with the scope it needs (`this token (reader) has no "write"
+  scope`) — not "unknown tool": a model that calls a tool it was not shown
+  learns why.
+- **Groups** (`CAPSA_TOOLS`): `memory`, `tasks`, `skills`, `lint`; empty is
+  every group, `memory` is always on. A tool of a disabled group is absent
+  from both transports, and a call to it is answered as the revision answers
+  an unknown tool (-32602).
+- **Annotations** on every tool: `readOnlyHint` on the reads and only those
+  (`memory_search`, `memory_get`, `memory_list`, `task_list`, `skill_list`,
+  `skill_get`, `memory_whoami`), so a host can auto-approve them;
+  `destructiveHint` says whether a write loses something (only `deprecate`
+  does: it retires); `openWorldHint` is false everywhere — capsa's world is
+  closed. `okf_lint` is **not** marked read-only: `fix: apply` writes, and a
+  host that auto-approved it would store fixes without asking.
+- **Cache hints**: `ttlMs: 60000`, `cacheScope: "private"` on
+  `server/discover` and `tools/list`. The list depends on the token's scopes
+  and the configuration, never on the data; the SDK's default scope is
+  `public`, which would let a client share one token's catalog with another's,
+  so the server sets `private` explicitly. A minute, so that an edited
+  `CAPSA_TOOLS` or an upgrade is seen within minutes of a reconnect (§6a).
+- **One SDK server per scope set**, built on first use and cached (at most
+  eight: read × write × skills). A stateless deployment builds nothing per
+  request.
+
+Bytes of `tools/list` (the compact JSON of the result), measured on
+2026-12-03 — "before" as first written, "after" slimmed:
+
+| Profile | main, mcp-go (7 tools) | all groups, before → after | `CAPSA_TOOLS=memory`, before → after | `memory,lint`, before → after |
+| --- | --- | --- | --- | --- |
+| read | 4 583 | 13 925 → 12 001 (8 tools) | 6 826 → 5 780 (4) | 9 174 → 7 871 (5) |
+| read + write | 4 583 | 22 759 → 18 642 (14) | 10 460 → 8 656 (7) | 12 808 → 10 747 (8) |
+| all (with skills) | 4 583 | 25 375 → 20 748 (16) | 10 460 → 8 656 (7) | 12 808 → 10 747 (8) |
+
+What a catalog weighs, and what was cut. A model in Code Mode reads the
+catalog on every turn, so every byte of it is paid for again and again. Per
+tool the entry is its description, its input schema, its output schema and its
+annotations; for all sixteen tools, before → after: descriptions 6 410 →
+4 124 bytes, input schemas 7 336 → 5 457, output schemas 8 646 → 8 102,
+annotations and JSON structure about 3 100. Cut: wording that repeated the
+name, descriptions on arguments whose names already say them (`bundle`,
+`path`, `content`, `name`, `title`…; a test keeps every other argument
+described), and the claimed task's view — the whole concept with its
+neighbours — narrowed to what a worker needs. Kept: types, required, ranges,
+enums and defaults, the "what it does **not** do" sentence, one example call
+each, and the four annotations.
+
+**The honest minimum is higher than the goal** (18 KB for all groups, 8 KB for
+memory). What remains is the SDK's output schemas (8.1 KB for sixteen tools:
+every property's type, the `required` list, closed objects — derived from the
+code, so a shape can never drift), the descriptions (4.1 KB: what it does,
+what it does not do, an example — 258 bytes a tool), the input schemas
+(5.5 KB) and the annotations (1.4 KB: four hints on sixteen tools). Reaching
+18 KB would mean dropping the examples (−0.9 KB), the annotations (−1.4 KB)
+or hand-writing looser output schemas (−1.5 KB, and no longer derived); each
+loses something the brief or the model's code needs. `CAPSA_TOOLS` is the
+lever that works: a memory server that is only a memory server pays 8 656 for
+a read + write token.
+
+## 4. The byte budget
+
+No tool answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (default 32 KiB;
+at least 1 024) once encoded as JSON — the encoded size, because encoding
+grows a text (a newline is two bytes, `<` and `&` six). The default is about
+fourteen times the largest default answer over `testdata/smoke` with `bge-m3`
+on a local Ollama (bytes of the answer's text):
+
+| Tool | Largest answer | Note |
+| --- | --- | --- |
+| `memory_search` | 2 355 | 8 hits, 3 concepts; `limit: 50` over the same bundle: 2 355 |
+| `memory_get` | 1 578 | `concepts/harbor-lighthouse`, 941 bytes of file |
+| `memory_list` | 909 | the three concepts |
+| `task_claim` | 425 | a task with its body and lease |
+| `skill_get` | 419 | a skill of four lines |
+| every other tool | under 200 | |
+
+What is cut, and how the rest is fetched:
+
+- **`memory_get`, `skill_get`, `task_claim`**: a content longer than the
+  budget comes back as a window from `offset` (default 0) and at most `limit`
+  bytes, cut on a character boundary, with `truncated: true`,
+  `next_offset` and `content_bytes` (the whole file's length). Call again
+  with `offset: next_offset`; the windows, end to end, are the file. A
+  concept whose own fields are over the budget (hundreds of linked concepts)
+  has its `neighbors` cut too, and says `neighbors_total`.
+- **`memory_search`**: every chunk text is shortened first, all to the same
+  number of bytes, each ending with a marker ` …(+N bytes)`, so every hit
+  stays with its path and score — the ranking is what a search sells, and the
+  whole file is a `memory_get` away. When even the hits' metadata does not
+  fit, hits go from the end and `hits_dropped` says how many. The answer
+  carries `truncated: true` in both cases.
+- **`memory_list`, `task_list`**: a page is cut to the budget and the cursor
+  follows the last row kept.
+- **`skill_list`, `okf_lint`**: the service lists a whole bundle; a cut list
+  says `truncated: true` and its total (`skills_total`,
+  `findings_total`), and the lint of one `path` narrows a report.
+
+## 5. Pagination
+
+`memory_list` and `task_list` answer `next_cursor` when more rows follow;
+pass it back as `cursor`. The cursor is opaque (base64url of a JSON object)
+and stable: it names the last path a page returned, never a row number, so
+rows added before it are seen on the next call from the start and nothing is
+returned twice. It carries the listing's own filters, and a cursor sent with
+another bundle or filter is refused rather than reinterpreted. It is not
+signed: it grants nothing a token could not ask for itself — the service
+applies the token's bundle restriction on every call. `memory_list` pages of
+100 by default (at most 500); `task_list` of 50 (at most 200).
+
+## 6. The tools
+
+Paths are concept ids: the bundle-relative file path without `.md`. Every
+description says what the tool does **not** do, stays under 125 words and
+carries one example call. "Read" tools carry `readOnlyHint`.
+
+### Memory
+
+| Tool | Scope | Parameters | Result |
+| --- | --- | --- | --- |
+| `memory_search` | read | `query` (required), `bundle`, `type`, `tags[]`, `limit` (1–50, default 8), `include_deprecated` | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`. Does not search the episode log. |
+| `memory_get` | read | `bundle`, `path` (required), `offset`, `limit` | The concept: `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, truncated, next_offset?, content_bytes?, neighbors_total?}` |
+| `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor` | `{concepts[…], next_cursor?}`: a concept is `{path, type, title, description, status, version, updated_at}` (the store's JSON names). Tasks are left out: they are not current knowledge. |
+| `memory_put` | write | `bundle`, `path`, `content` (required) | `{bundle, path, version, created, status, trust_tier}`. Unchanged content is a no-op. A `type: Skill` needs the skills scope. |
+| `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by` | `{bundle, path, status, superseded_by, version}`. Nothing is deleted. |
+| `memory_remember` | write | `bundle`, `text` (required, at most 64 KiB) | `{episode_id}`. Append-only; `memory_search` does not search it. |
+| `memory_whoami` | any | — | `{name, scopes, bundles (slugs), all_bundles, version, catalog_hash}` — §6a |
+| `memory_changes` | read | `since` (the `next_cursor` of the last page; absent: the newest changes), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, bundle, path, version}], next_cursor?, has_more}`, oldest first. Identifiers and versions only, never content. §6a. *Pending* — §9. |
+| `memory_edit` | write | *pending* — see §9 | |
+
+### Lint
+
+| Tool | Scope | Parameters | Result |
+| --- | --- | --- | --- |
+| `okf_lint` | read; write for `fix: apply` | `bundle` or `content` (required; `content` needs `path`), `path`, `fix`: `none` \| `dry_run` \| `apply` | `{bundle?, okf_version?, source (stored \| content), errors, warnings, infos, files, findings[{rule, severity, path, line, message, fix?}], fixes?[{path, applied[], version}], truncated?, findings_total?}`. A draft (`content`) runs one file's rules and cannot be fixed here; `fix` works on a whole bundle, with no `path`. Not read-only on purpose (§3). |
+
+### Tasks
+
+| Tool | Scope | Parameters | Result |
+| --- | --- | --- | --- |
+| `task_create` | write | `bundle`, `title` (required), `description`, `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body` | `{bundle, path, title, status, version}`. Does not claim. |
+| `task_list` | read | `bundle` (required), `status` (open \| in_progress \| done \| failed \| cancelled), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, depends_on[], blocked_by[], ready, lease?{holder, expires_at}}], next_cursor?}` |
+| `task_claim` | write | `bundle` (required), `path` or `next: true`, `prefix`, `holder` | `{task: {...the concept..., holder, lease_expires_at, truncated, next_offset?, content_bytes?} \| null, renewed?}`. `task: null` when the queue has nothing ready — not an error. `path` on a task this token holds renews it (`renewed: true`, no version written). |
+| `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason` (with `fail`) | `{bundle, path, status, version}`. Only the holder may. |
+
+`task_claim` always answers one shape: the task under `task`, or `null`.
+
+### Skills
+
+| Tool | Scope | Parameters | Result |
+| --- | --- | --- | --- |
+| `skill_list` | read | `bundle` (required) | `{skills[{path, name, description, version, updated_at}], truncated?, skills_total?}`. Deprecated skills are left out. |
+| `skill_get` | read | `bundle`, `name` (required), `offset`, `limit` | The skill's concept (as `memory_get`): `content` is its file, the instruction text after the frontmatter. |
+| `skill_put` | skills | `bundle`, `name` (`^[a-z0-9-]{1,64}$`), `description`, `body` (required), `expected_version` (0: no check) | `{bundle, path, name, version, created}`. Another version is a conflict and nothing changes. |
+| `skill_deprecate` | skills | `bundle`, `name` (required), `superseded_by` | `{bundle, path, status, superseded_by, version}` |
+
+Skill **files** are pending (§9).
+
+### Errors over MCP
+
+Every service error is an `isError` answer whose text names the tool:
+`Error: <tool>: <cause>` — not found, a bundle the token may not read (as
+not found), a version conflict, a task not ready or claimed by another
+holder. A token without the scope: `Error: this token (<name>) has no
+"<scope>" scope`.
+
+## 6a. How a client learns about changes
+
+An agent that caches what it read must learn, without re-reading everything,
+that the knowledge it uses changed and what exactly; that the catalog or the
+instructions changed; and, where the transport allows, be told without
+polling. Three mechanisms, each evaluated against the text of the revision in
+force and against OpenCode's client (read from its binary on 2026-12-03);
+what holds is built, what does not is written here and not faked.
+
+**1. The feed: `memory_changes`** (the `memory` group, a read; wired with the
+service's `Changes`). It lists the changes since an opaque cursor — the audit
+log's id, monotonic — oldest first, each with its cursor, time, kind
+(`concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`,
+`task.claim`, `task.complete`, `task.fail`, `task.release`, `skill.put`,
+`skill.deprecate`, `bundle.import`, `bundle.delete`), bundle, path and
+version, then `next_cursor` and `has_more`. Identifiers and versions only,
+never content: a client refetches exactly the changed concepts by path and
+compares the version with what it cached. The token's bundle restriction
+applies to the feed as to every read (a foreign bundle's change never
+appears), and the byte budget to a page. Without `since` it answers the
+newest changes, so a client that lost its cursor starts over from the end.
+
+A client in Code Mode, which caches `memory_get` by path and version:
+
+```js
+// state.cache: Map<path, {version, concept}>; state.cursor: the last change seen
+const feed = await tools.capsa.memory_changes({ since: state.cursor, limit: 200 }); // an object, already parsed
+for (const c of feed.changes) {
+  if (!state.cache.has(c.bundle + "/" + c.path)) continue;        // not something this agent uses
+  if (c.kind === "concept.delete") { state.cache.delete(c.bundle + "/" + c.path); continue; }
+  const fresh = await tools.capsa.memory_get({ bundle: c.bundle, path: c.path });
+  if (fresh.version !== state.cache.get(c.bundle + "/" + c.path).version) state.cache.set(c.bundle + "/" + c.path, fresh);
+}
+state.cursor = feed.next_cursor ?? feed.changes.at(-1)?.cursor ?? state.cursor;
+if (feed.has_more) /* call again with the new cursor */;
+```
+
+**1b. The pattern that works today in OpenCode: an automation.** Nothing
+has to push for this: an automation runs a Code Mode script on an interval
+with no model, keeps JSON `state` between runs, and `send.prompt` steers the
+session that created it. A run that finds nothing returns nothing — no
+message, no model call — so the cost of "nothing changed" is one `tools/list`
+-free feed request per interval. The script, against `memory_changes`' shape:
+
+```js
+// tools.automation.create({ name: "capsa feed", trigger: { type: "every", every: "5 minutes" },
+//                           action: { type: "code", code: `…the function below…` } })
+// input = { state, now, runs, args }; state starts null.
+const feedOf = async (args) => { const r = await tools.capsa.memory_changes(args); return typeof r === "string" ? JSON.parse(r) : r; };
+if (state === null) {                                   // first run: a baseline, nothing to say
+  const newest = await feedOf({ limit: 1 });            // since absent: the newest changes
+  return { state: { cursor: newest.next_cursor ?? newest.changes.at(-1)?.cursor ?? 0 } };
+}
+const feed = await feedOf({ since: state.cursor, limit: 100 });
+if (!feed.changes?.length) return;                      // quiet: nothing changed
+const lines = feed.changes.map((c) => `${c.kind} ${c.bundle}/${c.path} v${c.version}`);
+return {
+  state: { cursor: feed.next_cursor ?? feed.changes.at(-1)?.cursor ?? state.cursor },
+  send: { prompt: `capsa changed — ${feed.changes.length} change(s) since cursor ${state.cursor}` +
+                   `${feed.has_more ? " (more in the feed: call memory_changes again)" : ""}:\n` +
+                   `${lines.join("\n")}\nRefetch what you use (memory_get by path) and compare the version with what you cached.` },
+};
+```
+
+- **Creating it** is a Code Mode call from the session that should learn:
+  `tools.automation.create({ name, trigger: { type: "every", every: "5 minutes" },
+  action: { type: "code", code } })`. The tools the code calls are authorized
+  once, at creation, to run unattended — capsa's reads carry `readOnlyHint`,
+  so a host that auto-approves reads does it here too. `tools.automation.list`
+  shows `runCount`, `state` and `lastOutput` ("Prompted ses_…" on a run that
+  sent, empty on a quiet one); `pause`, `resume` and `delete` manage it. The
+  same record can be made over the API (`POST /api/experimental/automation`
+  with a `sessionID`) for interval and cron triggers.
+- **The interval**: `memory_changes` since a cursor is one indexed read of the
+  audit log with the token's bundle restriction — an empty page is about a
+  hundred bytes and no model call. Five minutes suits a session that works
+  for an hour; one minute suits a busy agent; `CAPSA_MCP_MAX_RESULT_BYTES`
+  bounds a page that fell behind, and `has_more` tells the model to read on.
+- **What the user sees**: on a run with changes, the session receives a
+  user-role message from the automation (metadata `automation: {id, name,
+  run}`) listing the changes as identifiers and versions with the instruction
+  to refetch; the model then calls `memory_get` for what it uses and compares
+  versions. On unchanged runs, nothing.
+- **Verified end to end** on 2026-12-03 in an isolated OpenCode 2.4.1 (its own
+  `XDG_*` directories and service port under `/tmp`, capsa configured as a
+  remote server with `oauth: false` and the bearer header), with
+  `memory_list` standing in for the feed — `memory_changes` registers in
+  phase 3 and its call shape is covered by the HTTP tests: the automation
+  fired on its first run, stayed silent on the unchanged runs (empty
+  `lastOutput`), and after a `memory_put` through another token the steered
+  session received the prompt naming the new concept. One detail learned
+  there: in Code Mode a tool's answer reaches the script **as an object,
+  already parsed** — a bare `JSON.parse` of it fails — hence the `typeof`
+  guard above.
+
+**3. Push — not built.** OpenCode's events are the MCP Events extension
+(`io.modelcontextprotocol/events`): its client declares it, `list_mcp_events`
+is `events/list`, and an automation subscribes with push, `events/stream`
+(the binary refuses a type without `"push"` in `delivery`). The official Go
+SDK v1.9.0 — still the latest — lets a server send only its six typed
+notifications, so `events/stream` cannot be built on it; `events/list` and
+`events/poll` can (a scratch stdio server answered OpenCode 2.4.1 live), but
+an OpenCode automation does not poll. It will be built — the event type
+`memory.changed`, `eventId` and `cursor` from the audit log, payload a
+change's identifiers — over the same `Changes` the feed uses, the day the SDK
+lets a server send a notification of its own; until then the feed and the
+automation carry it, and no private notification is built. The record of
+what was tried is kept below.
+
+<details>
+<summary>What was tried for push (2026-12-03)</summary>
+
+- The revision's own notifications over `subscriptions/listen`: OpenCode's
+  client auto-listens for `toolsListChanged`/`resourcesListChanged` and
+  fetches `tools/list` again on `notifications/tools/list_changed` — the one
+  notification that holds. capsa's catalog does not change while the process
+  runs, and after a restart there is no process to send it; a knowledge change
+  has no notification OpenCode acts on (`resources/updated` needs a resource
+  subscription it does not make).
+- The Events extension: a scratch stdio server advertising it with
+  `events/list` and `events/poll` connected ("✓ evscratch connected") and
+  answered `events/poll` with cursor-tagged occurrences; creating an
+  *event* automation is refused outside a tool call in a local session
+  ("Create an event automation from a tool call in a local session"), and the
+  shared harness was not reconfigured for a test. The binary's client code
+  opens `events/stream` with an infinite timeout and heartbeat monitoring and
+  errors "No push event type … on MCP server …".
+- The Go SDK: `ServerSession` exposes `NotifyProgress`, the three list-changed
+  notifications and `NotifyResourceUpdated`; its connection and `handleNotify`
+  are unexported, and there is no `AddSendingCustomMethod` on the server.
+
+</details>
+
+**4. Resources — not built.** The revision's resource model (list,
+templates, read, update notifications) could expose every concept as
+`capsa://<bundle>/<path>` and the skills as documents with their files, and
+OpenCode has `list_mcp_resources` and `read_mcp_resource` as first-class
+tools. It would add a second read path with less than `memory_get` gives (no
+neighbours, no trust tier beyond what a resource carries), a list a large
+bundle makes heavy, and a subscription OpenCode's client does not drive; what
+an agent needs from "this changed" is *which* paths and *what* version, which
+is the feed's answer and not a resource's. The tools answer it; one thing
+would change this: a client that subscribes to URIs and acts on the update.
+
+## 7. stdio: `capsa mcp`
+
+`capsa mcp` runs the same tools over stdin and stdout (newline-delimited
+JSON-RPC) for a client on the same host as the database. Every call is made
+as **one token, from `CAPSA_TOKEN`** — a stdio server has no request to carry
+a bearer. Without the variable it is a usage error (exit 2) that says how to
+mint one; with a value that is not an active token, a failure (exit 1) that
+does not echo it. The server never runs with more rights than a token grants.
+
+```json
+{"mcp": {"servers": {"capsa": {"type": "local",
+  "command": ["/usr/local/bin/capsa", "mcp"],
+  "environment": {"CAPSA_DATABASE_URL": "postgres://…", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}"}}}}}
+```
+
+Only the protocol reaches stdout; diagnostics go to stderr. It ends when the
+client closes the stream, and a signal ends it cleanly. The catalog is the
+token's, on the configured groups, as over HTTP.
+
+## 8. Settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file whose text replaces the server's built-in instructions (what capsa is, how to pick a tool, the two facts: the episode log is append-only and unsearched; no model is called). Read by every client through `server/discover` and the system prompt OpenCode builds from it. Must hold something; at most 16 KiB. |
+| `CAPSA_MCP_MAX_RESULT_BYTES` | `32768` | The byte budget of an answer (§4). At least 1 024. |
+| `CAPSA_TOOLS` | *(empty: all)* | The tool groups exposed: `memory`, `tasks`, `skills`, `lint`. `memory` is always on; an unknown name is refused at load. |
+| `CAPSA_TOKEN` | — | Only for `capsa mcp`: the token every call is made with. |
+
+## 9. Pending, and what it needs from the service
+
+- **`memory_edit`** and `expected_version` on `memory_put` and
+  `memory_deprecate`: the schemas are written (`internal/mcp/schemas.go`) and
+  tested; the tools are registered once the service has `EditConcept` and
+  `ExpectVersion`, mirroring the real signatures. Until then neither argument
+  is advertised: an argument a tool takes and ignores would be a promise
+  broken.
+- **`memory_changes`**: the schema and the output type are written and tested;
+  the tool is registered once the service has `Changes` (§6a), with the tests
+  the contract asks: a foreign bundle's change never in a token's feed, the
+  order and the cap, a read-only token may use it.
+- **Skill files** (`skill_put` with `files[]`, `skill_get` with `file` and a
+  `files` list): with the service's `skill_files.go`. The byte budget will
+  apply to a file as it does to a concept's content — a window from `offset`
+  with `truncated` and `next_offset`, the same shape as `content`, so a
+  model's code reads a file the way it reads a concept — never a silently
+  half file.
+- **A paged `memory_list`** in the service would save the whole-bundle read
+  the tool pages in memory today: `ListConceptsPaged(ctx, tok, slug, prefix,
+  includeNotCurrent, after string, limit int)`. The same for `skill_list`
+  and a lint report.
+
+## 10. OpenCode
+
+OpenCode V2 keeps its servers under `mcp.servers`; the remote form is:
+
+```json
+{"mcp": {"servers": {"capsa": {"type": "remote", "url": "http://127.0.0.1:8116/mcp",
+  "oauth": false, "headers": {"Authorization": "Bearer {env:CAPSA_TOKEN}"}}}}}
+```
+
+`oauth: false` because capsa takes a static bearer; `{env:CAPSA_TOKEN}`
+because OpenCode does not expand `$CAPSA_TOKEN`. With the default
+`protocol: auto` it probes `server/discover` for the 2026-07-28 revision and
+speaks it when the server does — capsa does — and falls back to
+`initialize` otherwise; `protocol: legacy` skips the probe, `2026-07-28`
+requires the revision. The tools reach the model in Code Mode as
+`tools.capsa.<tool>`, with the description and the schemas from `tools/list`
+in a catalog it reads on every turn (the reason `CAPSA_TOOLS` exists), and
+what a call returns is the answer's text (§2). `readOnlyHint` is what lets a
+host skip the permission prompt for the reads. The instructions arrive in a
+`<mcp_instructions>` block of the system prompt.

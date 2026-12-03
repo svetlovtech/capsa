@@ -387,3 +387,208 @@ func TestAdminStatus(t *testing.T) {
 	assert.Greater(t, r.obj()["sealed_values"].(float64), float64(0), "every content value of the concept is sealed")
 	assert.Equal(t, float64(0), r.obj()["plaintext_values"])
 }
+
+// The task routes: create, list, claim (the next one and by path), renew,
+// complete, fail and release, with the statuses of docs/tasks-skills.md: a
+// conflict is 409, a bad task or request 400, a missing one 404.
+func TestAdminTasks(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"beta"}`).status)
+
+	r := call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, `{"title":"First","body":"1. Do it"}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	assert.Equal(t, "tasks/first", r.obj()["path"])
+	assert.Equal(t, "open", r.obj()["status"])
+	assert.Equal(t, float64(1), r.obj()["version"])
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, `{"title":"Second","path":"tasks/second","depends_on":["tasks/first"]}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	for name, c := range map[string]struct {
+		path, body, detail string
+		status             int
+	}{
+		"taken path":         {"/api/admin/bundles/ops/tasks", `{"title":"Again","path":"tasks/second"}`, "already exists", http.StatusConflict},
+		"unknown dependency": {"/api/admin/bundles/ops/tasks", `{"title":"Bad","depends_on":["tasks/ghost"]}`, "not a task of the bundle", http.StatusNotFound},
+		"no title":           {"/api/admin/bundles/ops/tasks", `{"description":"no title"}`, "needs a title", http.StatusBadRequest},
+		"malformed body":     {"/api/admin/bundles/ops/tasks", `{"title":`, "", http.StatusUnprocessableEntity},
+		"unknown bundle":     {"/api/admin/bundles/ghost/tasks", `{"title":"x"}`, "not found", http.StatusNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := call(t, h, "POST", c.path, admin, c.body)
+			assert.Equal(t, c.status, r.status, r.raw)
+			assert.Contains(t, r.obj()["detail"], c.detail)
+		})
+	}
+
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	tasks := r.obj()["tasks"].([]any)
+	require.Len(t, tasks, 2)
+	assert.Equal(t, "tasks/first", tasks[0].(map[string]any)["path"], "in path order")
+	assert.Equal(t, []any{"tasks/first"}, tasks[1].(map[string]any)["blocked_by"])
+	assert.Equal(t, "", r.obj()["next_cursor"])
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks?status=open", admin, "")
+	assert.Len(t, r.obj()["tasks"].([]any), 2)
+	assert.Equal(t, http.StatusBadRequest, call(t, h, "GET", "/api/admin/bundles/ops/tasks?status=pending", admin, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/ghost/tasks", admin, "").status)
+
+	// The queue: one ready task, then nothing — task null, not an error.
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim-next", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	task := r.obj()["task"].(map[string]any)
+	assert.Equal(t, "tasks/first", task["path"])
+	assert.Equal(t, "admin:admin", task["holder"], "audited and versioned under the admin actor")
+	assert.Contains(t, task["lease_expires_at"], "T")
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim-next", admin, `{"prefix":"tasks/second"}`)
+	assert.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Nil(t, r.obj()["task"], "task: null")
+	assert.Contains(t, r.raw, `"task":null`)
+
+	// A blocked task cannot be claimed (a bad request: nothing to claim
+	// yet); a task nobody holds cannot be closed (a conflict).
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/second"}`)
+	assert.Equal(t, http.StatusBadRequest, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "not ready")
+	assert.Equal(t, http.StatusConflict, call(t, h, "POST", "/api/admin/bundles/ops/tasks/complete", admin, `{"path":"tasks/second"}`).status)
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/first"}`)
+	assert.Equal(t, http.StatusConflict, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "in progress, held by admin:admin")
+	assert.Equal(t, http.StatusNotFound, call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/ghost"}`).status)
+
+	// Renewal extends the lease under the holder; a fail records the reason.
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/renew", admin, `{"path":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, float64(2), r.obj()["version"], "a renewal writes no version")
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/fail", admin, `{"path":"tasks/first","reason":"the migration lock"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "failed", r.obj()["status"])
+	assert.Equal(t, float64(3), r.obj()["version"])
+	r = call(t, h, "GET", "/api/admin/bundles/ops/concepts/tasks/first", admin, "")
+	assert.Contains(t, r.obj()["content"], "## Outcome\n\nthe migration lock")
+	// A closed task is not claimed; release of it is a conflict.
+	assert.Equal(t, http.StatusConflict, call(t, h, "POST", "/api/admin/bundles/ops/tasks/release", admin, `{"path":"tasks/first"}`).status)
+	assert.Equal(t, http.StatusBadRequest, call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/first"}`).status, "a failed task is not open")
+
+	// A concept that is not a task answers 400; a foreign bundle, 403 or 404.
+	require.Equal(t, http.StatusCreated, call(t, h, "PUT", "/api/admin/bundles/ops/concepts/notes/plain", admin, `{"content":"---\ntype: Note\n---\nPlain.\n"}`).status)
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"notes/plain"}`)
+	assert.Equal(t, http.StatusBadRequest, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "not a task: notes/plain")
+	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/beta/tasks", restricted, "").status, "a foreign bundle reads as not found")
+	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/beta/tasks", restricted, `{"title":"x"}`).status)
+	assert.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", restricted, `{"title":"Third"}`).status, "its own bundle it may work")
+
+	// Every write is audited under the admin actor.
+	r = call(t, h, "GET", "/api/admin/audit?limit=100", admin, "")
+	var creates int
+	for _, e := range r.obj()["audit"].([]any) {
+		if m := e.(map[string]any); m["Action"] == "task.create" {
+			creates++
+			assert.True(t, strings.HasPrefix(m["Actor"].(string), "admin:"), "under the admin actor: %v", m["Actor"])
+		}
+	}
+	assert.Equal(t, 3, creates)
+}
+
+// The skill routes: writing a skill through the admin API takes the skills
+// scope on top of admin, and expected_version is honoured.
+func TestAdminSkills(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "PUT", "/api/admin/bundles/ops/skills/deploy", admin, `{"description":"d","body":"b"}`).status, "an unknown bundle is not created")
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	r := call(t, h, "PUT", "/api/admin/bundles/ops/skills/deploy", admin, `{"description":"d","body":"b"}`)
+	assert.Equal(t, http.StatusForbidden, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], `writing a Skill needs the "skills" scope`)
+
+	skills, _, err := svc.CreateToken(t.Context(), "test", "skills-admin", []string{store.ScopeAdmin, store.ScopeSkills}, nil)
+	require.NoError(t, err)
+	r = call(t, h, "PUT", "/api/admin/bundles/ops/skills/deploy", skills, `{"description":"How to deploy","body":"1. Tag the commit"}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	assert.Equal(t, "skills/deploy", r.obj()["path"])
+	assert.Equal(t, true, r.obj()["created"])
+	assert.Equal(t, float64(1), r.obj()["version"])
+	r = call(t, h, "PUT", "/api/admin/bundles/ops/skills/deploy", skills, `{"description":"How to deploy","body":"1. Tag the commit"}`)
+	assert.Equal(t, http.StatusOK, r.status, "unchanged content is a no-op")
+	assert.Equal(t, false, r.obj()["created"])
+	r = call(t, h, "PUT", "/api/admin/bundles/ops/skills/deploy", skills, `{"description":"How to deploy","body":"1. Tag\n2. Push","expected_version":1}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, float64(2), r.obj()["version"])
+	for name, c := range map[string]struct {
+		body, detail string
+		status       int
+	}{
+		"stale version":  {`{"description":"x","body":"y","expected_version":1}`, "version conflict", http.StatusConflict},
+		"no description": {`{"body":"y"}`, "needs a description", http.StatusBadRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := call(t, h, "PUT", "/api/admin/bundles/ops/skills/deploy", skills, c.body)
+			assert.Equal(t, c.status, r.status, r.raw)
+			assert.Contains(t, r.obj()["detail"], c.detail)
+		})
+	}
+	assert.Equal(t, http.StatusBadRequest, call(t, h, "PUT", "/api/admin/bundles/ops/skills/Bad%20Name", skills, `{"description":"d","body":"b"}`).status)
+
+	r = call(t, h, "GET", "/api/admin/bundles/ops/skills", skills, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	listed := r.obj()["skills"].([]any)
+	require.Len(t, listed, 1)
+	assert.Equal(t, "deploy", listed[0].(map[string]any)["name"])
+	r = call(t, h, "GET", "/api/admin/bundles/ops/skills/deploy", skills, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "Skill", r.obj()["type"])
+	assert.Equal(t, "How to deploy", r.obj()["description"])
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/ops/skills/ghost", skills, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/ghost/skills", skills, "").status)
+
+	r = call(t, h, "POST", "/api/admin/bundles/ops/skills/deprecate", skills, `{"name":"deploy","superseded_by":"release"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "deprecated", r.obj()["status"])
+	assert.Equal(t, "/release.md", r.obj()["superseded_by"])
+	assert.Empty(t, call(t, h, "GET", "/api/admin/bundles/ops/skills", skills, "").obj()["skills"], "a deprecated skill leaves the list")
+	assert.Equal(t, http.StatusOK, call(t, h, "GET", "/api/admin/bundles/ops/skills/deploy", skills, "").status, "and stays readable")
+	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/ops/skills/deprecate", admin, `{"name":"deploy"}`).status, "admin alone may not")
+}
+
+// The lint routes: the report of a stored bundle, and its fixes — a dry run
+// unless apply is asked for.
+func TestAdminLint(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, "PUT", "/api/admin/bundles/ops/concepts/howto/deploy", admin, `{"content":"---\ntype: How-to\n---\nDeploy it.\n"}`).status)
+
+	r := call(t, h, "GET", "/api/admin/bundles/ops/lint", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "stored", r.obj()["source"])
+	assert.Equal(t, float64(1), r.obj()["files"])
+	assert.NotEmpty(t, r.obj()["findings"])
+
+	r = call(t, h, "POST", "/api/admin/bundles/ops/lint/fix", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	fixes := r.obj()["fixes"].([]any)
+	require.Len(t, fixes, 1)
+	assert.Equal(t, "howto/deploy", fixes[0].(map[string]any)["path"])
+	assert.Equal(t, float64(0), fixes[0].(map[string]any)["version"], "a dry run writes no version")
+	assert.Equal(t, float64(1), call(t, h, "GET", "/api/admin/bundles/ops/concepts/howto/deploy", admin, "").obj()["version"])
+
+	r = call(t, h, "POST", "/api/admin/bundles/ops/lint/fix", admin, `{"apply":true}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	fixes = r.obj()["fixes"].([]any)
+	require.Len(t, fixes, 1)
+	assert.Equal(t, float64(2), fixes[0].(map[string]any)["version"])
+	assert.Equal(t, "bundle.lint_fix", call(t, h, "GET", "/api/admin/audit?limit=100", admin, "").obj()["audit"].([]any)[0].(map[string]any)["Action"])
+	assert.Equal(t, "admin:admin", call(t, h, "GET", "/api/admin/audit?limit=100", admin, "").obj()["audit"].([]any)[0].(map[string]any)["Actor"])
+	r = call(t, h, "GET", "/api/admin/bundles/ops/lint", admin, "")
+	assert.Equal(t, float64(0), r.obj()["warnings"], "the report is the one after the run")
+
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/ghost/lint", admin, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "POST", "/api/admin/bundles/ghost/lint/fix", admin, `{"apply":true}`).status)
+	assert.Equal(t, http.StatusUnprocessableEntity, call(t, h, "POST", "/api/admin/bundles/ops/lint/fix", admin, `{"apply":"yes"}`).status)
+	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, call(t, h, "GET", "/api/admin/bundles/ops/lint", restricted, "").status, "its own bundle")
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"beta"}`).status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/beta/lint", restricted, "").status, "a foreign bundle reads as not found")
+	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/beta/lint/fix", restricted, `{"apply":true}`).status, "a write into one is refused")
+}
