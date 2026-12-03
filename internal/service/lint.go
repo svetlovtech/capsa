@@ -139,7 +139,7 @@ func (s *Service) applyFixes(ctx context.Context, tok *store.Token, slug, bundle
 	for i, p := range planned {
 		v, _, err := s.PutConcept(ctx, tok, slug, p.concept.ID, p.content, withoutEdges())
 		if err != nil {
-			if _, e := s.rebuildEdges(context.WithoutCancel(ctx), bundleID, nil); e != nil {
+			if _, e := s.rebuildEdges(context.WithoutCancel(ctx), s.repo, bundleID, nil); e != nil {
 				s.logger.Warn("capsa: fixed concepts stored, their links are rebuilt by the next write", "error", e)
 			}
 			return wrote, fmt.Errorf("fix %s: %w", p.concept.ID, err)
@@ -148,7 +148,7 @@ func (s *Service) applyFixes(ctx context.Context, tok *store.Token, slug, bundle
 		wrote++
 	}
 	if wrote > 0 {
-		if _, err := s.rebuildEdges(ctx, bundleID, nil); err != nil {
+		if _, err := s.rebuildEdges(ctx, s.repo, bundleID, nil); err != nil {
 			return wrote, fmt.Errorf("fix bundle %s: %w", slug, err)
 		}
 	}

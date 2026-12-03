@@ -52,7 +52,7 @@ var neverJSON = map[string]string{
 	"store.Filter":         "the parameters of the searches' WHERE clause, built by the service",
 	"store.TypedQuery":     "the page of a typed listing, built by the service",
 	"store.WriteOptions":   "the conditions of a concept write, built by the service",
-	"store.WriteAudit":     "what a concept write records, built by the service",
+	"store.AuditRow":       "what a write records with itself, built by the service",
 	"service.Config":       "the constructor's configuration, built in code",
 }
 

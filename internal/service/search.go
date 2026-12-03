@@ -323,11 +323,11 @@ func (s *Service) Remember(ctx context.Context, tok *store.Token, slug, text str
 	if err != nil {
 		return 0, err
 	}
-	id, err := s.repo.InsertEpisode(ctx, b.ID, text, tok.Name)
+	// The row is written in the episode's transaction.
+	id, err := s.repo.InsertEpisode(ctx, b.ID, text, tok.Name, &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: "episode.remember"})
 	if err != nil {
 		return 0, wrap("remember", err)
 	}
-	s.audit(ctx, tok.ID, tok.Name, "episode.remember", b.ID, "", nil)
 	return id, nil
 }
 
@@ -379,11 +379,13 @@ func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, b
 		return "", nil, fmt.Errorf("token randomness: %w", err)
 	}
 	plaintext := "mem_" + base64.RawURLEncoding.EncodeToString(raw)
-	tok, err := s.repo.CreateToken(ctx, name, hashToken(plaintext), plaintext[:12], scopes, ids)
+	// The row is written in the token's transaction; the plaintext exists
+	// once, so a token that could not be recorded is not minted at all.
+	tok, err := s.repo.CreateToken(ctx, name, hashToken(plaintext), plaintext[:12], scopes, ids,
+		&store.AuditRow{Actor: actor, Action: "token.create", Extra: map[string]any{"scopes": scopes, "bundles": ids}})
 	if err != nil {
 		return "", nil, wrap("create token", err)
 	}
-	s.audit(ctx, tok.ID, actor, "token.create", "", tok.Name, map[string]any{"scopes": scopes, "bundles": ids})
 	return plaintext, tok, nil
 }
 
@@ -412,11 +414,7 @@ func (s *Service) ListTokens(ctx context.Context) ([]store.Token, error) {
 
 // RevokeToken revokes a token.
 func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
-	if err := s.repo.RevokeToken(ctx, id); err != nil {
-		return wrap("revoke token", err)
-	}
-	s.audit(ctx, "", actor, "token.revoke", "", id, nil)
-	return nil
+	return wrap("revoke token", s.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: "token.revoke"}))
 }
 
 // RevokeTokenByName revokes the token with that name.

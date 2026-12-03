@@ -20,7 +20,7 @@ func seedEveryTable(t *testing.T, r *Repo) *Bundle {
 	require.NoError(t, err)
 	c.ID = res.ID
 	require.NoError(t, r.ReplaceChunks(ctx, c.ID, []ChunkInput{{Ord: 0, Heading: "H", Text: "chunk"}}))
-	_, err = r.InsertEpisode(ctx, b.ID, "note", "agent")
+	_, err = r.InsertEpisode(ctx, b.ID, "note", "agent", nil)
 	require.NoError(t, err)
 	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "query", "", "vector", 0, 0, nil))
 	return b
@@ -139,7 +139,7 @@ func TestCheckContentNamesTheTableThatDoesNotOpen(t *testing.T) {
 		r := testRepo(t)
 		r.SetBox(box)
 		b := seedEveryTable(t, r)
-		second, err := r.InsertEpisode(t.Context(), b.ID, "second note", "agent")
+		second, err := r.InsertEpisode(t.Context(), b.ID, "second note", "agent", nil)
 		require.NoError(t, err)
 		_, err = r.db.Exec(t.Context(), `UPDATE memory_episodes SET content = (SELECT content FROM memory_episodes WHERE bundle_id = $1::uuid AND id <> $2) WHERE id = $2`, b.ID, second)
 		require.NoError(t, err)
