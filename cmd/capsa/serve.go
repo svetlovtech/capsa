@@ -46,7 +46,7 @@ func serve(parent context.Context, c *cli) error {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := database.Open(ctx, c.cfg.DatabaseURL)
+	pool, err := database.OpenWithVector(ctx, c.cfg.DatabaseURL, c.cfg.VectorEFSearch)
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
