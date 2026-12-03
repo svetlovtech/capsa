@@ -62,6 +62,17 @@ services:
       # search only, no embeddings needed. A hosted endpoint also needs the key.
       CAPSA_EMBEDDINGS_BASE_URL: ${CAPSA_EMBEDDINGS_BASE_URL:-}
       CAPSA_EMBEDDINGS_API_KEY: ${CAPSA_EMBEDDINGS_API_KEY:-}
+      # The model passes through; unset is capsa's default (a hosted Qwen3
+      # embedding model). A local Ollama on the host needs its own name:
+      #   CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
+      #   CAPSA_EMBEDDINGS_MODEL=bge-m3
+      CAPSA_EMBEDDINGS_MODEL: ${CAPSA_EMBEDDINGS_MODEL:-qwen/qwen3-embedding-8b}
+      # Optional reranker: a cross-encoder over HTTP that re-orders the top
+      # vector candidates. Empty = off.
+      CAPSA_RERANK_BASE_URL: ${CAPSA_RERANK_BASE_URL:-}
+      CAPSA_RERANK_API_KEY: ${CAPSA_RERANK_API_KEY:-}
+      CAPSA_RERANK_MODEL: ${CAPSA_RERANK_MODEL:-}
+      CAPSA_RERANK_API: ${CAPSA_RERANK_API:-}
       # Optional: a chmod 600 file holding the content key (see the header).
       # Empty = no encryption at rest.
       CAPSA_CONTENT_KEY_FILE: ${CAPSA_CONTENT_KEY_FILE:-}
@@ -69,6 +80,10 @@ services:
       # Where the content key file lives; ./data is created on first run and
       # is gitignored. Nothing else is written here.
       - ./data:/data/capsa
+    extra_hosts:
+      # Lets the container reach a provider on the host by that name (Docker
+      # Desktop has it already; Linux needs this line).
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
 volumes:
