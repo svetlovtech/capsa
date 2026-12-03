@@ -70,6 +70,15 @@ and costs. Every number is from a named run or report. The queue plate can
 only be as detailed as the run recorded: a future run that logs its calls
 verbatim would let the plate show the sections and the clusters.
 
+Two rules of the owner, the same evening, after the first review of the page:
+**a quote is in one language** — three of the run's notes carried a sentence in
+another, and they are left out of the quotes now (the ellipsis stands for
+them), never translated, since a translated note would be the page's text
+dressed as a run's; and **the first cluster is not listed** — every note in it
+names a service by a name the owner does not want on the page, so the plate
+shows episodes 4–20 and says so. The run's figures did not move: they are the
+run's, not the list's.
+
 ## Case
 
 **Element screenshots lie about a responsive page.** An element capture
