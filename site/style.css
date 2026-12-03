@@ -915,22 +915,26 @@ html.motion #seal[data-step="2"] .sealable[data-seal="3"] .seal {
   background: var(--color-term-rule);
 }
 
-html.motion #loop .loop-step,
-html.motion #loop .loop-foot {
-  transition: opacity var(--duration-slow) var(--ease-out);
+/* The pass plays as a sequence of states that each pass contrast: a station
+   waiting for its turn is the muted ink with a hollow dot, a station reached
+   is the light ink with a filled dot and a green number. Nothing is dimmed
+   below 4.5:1 while the sequence runs. */
+html.motion #loop .loop-step code,
+html.motion #loop .loop-num {
+  transition: color var(--duration-slow) var(--ease-out);
 }
 
-html.motion #loop[data-step="0"] .loop-step,
-html.motion #loop[data-step="1"] .loop-step:nth-child(n + 2),
-html.motion #loop[data-step="2"] .loop-step:nth-child(n + 3),
-html.motion #loop[data-step="3"] .loop-step:nth-child(n + 4),
-html.motion #loop[data-step="4"] .loop-step:nth-child(n + 5),
-html.motion #loop[data-step="0"] .loop-foot,
-html.motion #loop[data-step="1"] .loop-foot,
-html.motion #loop[data-step="2"] .loop-foot,
-html.motion #loop[data-step="3"] .loop-foot,
-html.motion #loop[data-step="4"] .loop-foot {
-  opacity: 0.35;
+html.motion #loop[data-step="0"] .loop-step code,
+html.motion #loop[data-step="1"] .loop-step:nth-child(n + 2) code,
+html.motion #loop[data-step="2"] .loop-step:nth-child(n + 3) code,
+html.motion #loop[data-step="3"] .loop-step:nth-child(n + 4) code,
+html.motion #loop[data-step="4"] .loop-step:nth-child(n + 5) code,
+html.motion #loop[data-step="0"] .loop-num,
+html.motion #loop[data-step="1"] .loop-step:nth-child(n + 2) .loop-num,
+html.motion #loop[data-step="2"] .loop-step:nth-child(n + 3) .loop-num,
+html.motion #loop[data-step="3"] .loop-step:nth-child(n + 4) .loop-num,
+html.motion #loop[data-step="4"] .loop-step:nth-child(n + 5) .loop-num {
+  color: var(--color-term-muted);
 }
 
 html.motion #loop[data-step="0"] .loop-dot,
