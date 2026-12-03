@@ -323,7 +323,7 @@ func (s *Service) Remember(ctx context.Context, tok *store.Token, slug, text str
 	if err != nil {
 		return 0, wrap("remember", err)
 	}
-	_ = s.repo.Audit(ctx, tok.ID, tok.Name, "episode.remember", b.ID, "", nil)
+	s.audit(ctx, tok.ID, tok.Name, "episode.remember", b.ID, "", nil)
 	return id, nil
 }
 
@@ -379,7 +379,7 @@ func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, b
 	if err != nil {
 		return "", nil, wrap("create token", err)
 	}
-	_ = s.repo.Audit(ctx, tok.ID, actor, "token.create", "", "", nil)
+	s.audit(ctx, tok.ID, actor, "token.create", "", tok.Name, map[string]any{"scopes": scopes, "bundles": ids})
 	return plaintext, tok, nil
 }
 
@@ -411,7 +411,8 @@ func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
 	if err := s.repo.RevokeToken(ctx, id); err != nil {
 		return wrap("revoke token", err)
 	}
-	return wrap("revoke token", s.repo.Audit(ctx, "", actor, "token.revoke", "", "", nil))
+	s.audit(ctx, "", actor, "token.revoke", "", id, nil)
+	return nil
 }
 
 // RevokeTokenByName revokes the token with that name.
