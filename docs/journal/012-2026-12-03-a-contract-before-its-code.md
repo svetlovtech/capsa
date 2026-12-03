@@ -16,9 +16,10 @@ read.
 
 1. **A document states what is on `main`, or what a written contract fixes
    for a branch in flight — and nothing else.** The contract of the MCP
-   server was written by the orchestrator before its code existed: seventeen
-   tools, the scope of each, its key parameters, revision 2026-07-28 over
-   Streamable HTTP and stdio. The README and the setup skill take their tool
+   server was written by the orchestrator before its code existed: eighteen
+   tools (seventeen in its first version, `memory_changes` added the same
+   day at the owner's request), the scope of each, its key parameters,
+   revision 2026-07-28 over Streamable HTTP and stdio. The README and the setup skill take their tool
    rows from it, one tool per line, so a correction at the merge is a
    one-line edit; the report of the pass names every claim that waits on the
    merge. What no contract fixes is not written as done: the admin routes
@@ -39,7 +40,7 @@ read.
 
 ## Consequence
 
-Until the MCP branch merges, the README lists seventeen tools where
+Until the MCP branch merges, the README lists eighteen tools where
 `tools/list` returns seven. That is the price of writing from a contract,
 and it is paid on purpose: the alternative was a README that was true for a
 day. The orchestrator reconciles the rows at the merge, from the list the
