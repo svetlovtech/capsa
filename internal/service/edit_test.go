@@ -394,6 +394,57 @@ func TestEditConceptAllowsWhatTheBodyAlreadyShares(t *testing.T) {
 	assert.Contains(t, err.Error(), `"Notes" names 2 sections`)
 }
 
+// The view of a write says whether it stored a version: an agent must see
+// a no-op success as one. The first write is changed: true; the identical
+// re-put is changed: false with the stored version; a deprecation of what
+// is deprecated already is changed: false; an edit answers the same in its
+// view and as its second value; a read leaves the field out.
+func TestConceptViewSaysChanged(t *testing.T) {
+	svc, writer, _, f := newEditor(t)
+	const note = "---\ntype: Note\n---\nfirst\n"
+	v, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/a", note)
+	require.NoError(t, err)
+	assert.True(t, v.Changed)
+	assert.Equal(t, 1, v.Version)
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"changed":true`)
+
+	v, _, err = svc.PutConcept(t.Context(), writer, f.slug, "notes/a", note, ExpectVersion(1))
+	require.NoError(t, err)
+	assert.False(t, v.Changed)
+	assert.Equal(t, 1, v.Version)
+	raw, err = json.Marshal(v)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"changed"`)
+
+	v, err = svc.DeprecateConcept(t.Context(), writer, f.slug, "notes/a", "")
+	require.NoError(t, err)
+	assert.True(t, v.Changed)
+	assert.Equal(t, 2, v.Version)
+	v, err = svc.DeprecateConcept(t.Context(), writer, f.slug, "notes/a", "")
+	require.NoError(t, err)
+	assert.False(t, v.Changed, "deprecated already: nothing changed")
+	assert.Equal(t, 2, v.Version)
+
+	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "guide", guideFile)
+	require.NoError(t, err)
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Notes", Content: "Keep this instead."})
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.True(t, v.Changed)
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Notes", Content: "Keep this instead."})
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.False(t, v.Changed)
+
+	got := mustGet(t, svc, writer, f.slug, "guide")
+	assert.False(t, got.Changed)
+	raw, err = json.Marshal(got)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), `"changed"`, "a read leaves it empty")
+}
+
 // A malformed frontmatter is refused with a sentinel that names the path and
 // nothing of the file: the parser's message may quote a key or an anchor.
 func TestPutConceptMalformedFrontmatter(t *testing.T) {
