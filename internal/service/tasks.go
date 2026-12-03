@@ -750,9 +750,9 @@ func setOutcome(content, text string) (string, error) {
 	if text == "" {
 		return content, nil
 	}
-	front, body, err := splitFrontmatter(content)
-	if err != nil {
-		return "", err
+	front, body, ok := okf.SplitFrontmatter(content)
+	if !ok {
+		return "", ErrInvalidConcept
 	}
 	lines := strings.SplitAfter(body, "\n")
 	start, stop := -1, len(lines)
@@ -787,26 +787,12 @@ func setOutcome(content, text string) (string, error) {
 		if strings.TrimSpace(body) == "" {
 			gap = "\n"
 		}
-		return front + strings.TrimRight(body, "\n") + gap + section, nil
+		return front.String() + strings.TrimRight(body, "\n") + gap + section, nil
 	}
 	before := strings.TrimRight(strings.Join(lines[:start], ""), "\n")
 	gap := ""
 	if before != "" {
 		gap = "\n\n"
 	}
-	return front + before + gap + section + after, nil
-}
-
-// splitFrontmatter splits a concept file into its frontmatter block (up to
-// and including the closing line) and its body.
-func splitFrontmatter(content string) (front, body string, err error) {
-	text := strings.TrimPrefix(content, "\ufeff")
-	if !strings.HasPrefix(text, "---\n") {
-		return "", "", ErrInvalidConcept
-	}
-	rest := text[len("---\n"):]
-	if _, bodyAt := closingLine(rest); bodyAt >= 0 {
-		return text[:len("---\n")+bodyAt], rest[bodyAt:], nil
-	}
-	return "", "", ErrInvalidConcept
+	return front.String() + before + gap + section + after, nil
 }

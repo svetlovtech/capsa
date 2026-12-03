@@ -52,14 +52,11 @@ func (l *linter) openDoc(p, dir string, raw []byte) *fileDoc {
 	}
 	norm := strings.ReplaceAll(text, "\r\n", "\n")
 	d.lines = strings.Split(norm, "\n")
-	if strings.HasPrefix(norm, "---\n") {
+	if sp, ok := findFrontmatter(norm); ok {
 		d.hasFrontmatter = true
-		for i := 1; i < len(d.lines); i++ {
-			if strings.TrimSuffix(d.lines[i], "\r") == "---" {
-				d.close = i
-				break
-			}
-		}
+		d.close = strings.Count(norm[:sp.closeAt], "\n") // the closing line's index: one line feed per line before it
+	} else {
+		d.hasFrontmatter = sp.open > 0 // an opening line whose block never closes: OKF-E001 below
 	}
 	return d
 }

@@ -2,6 +2,8 @@ package okf
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -224,6 +226,79 @@ func TestWrapDocument(t *testing.T) {
 	// A long first line is cut to 200 runes.
 	c = WrapDocument("x", "", []byte(strings.Repeat("ы", 300)+"\n"), now)
 	assert.Len(t, []rune(c.Description), 200)
+}
+
+// SplitFrontmatter is the one definition of where the frontmatter block ends,
+// for every writer: the block comes back as the file holds it, line break by
+// line break, so a writer that changes one line puts the rest back byte for
+// byte.
+func TestSplitFrontmatter(t *testing.T) {
+	cases := map[string]struct {
+		in    string
+		open  string
+		lines []string
+		close string
+		body  string
+		text  string
+	}{
+		"line feeds": {
+			in: "---\ntype: x\nstatus: open\n---\n# Title\n\nbody\n", open: "---\n", lines: []string{"type: x\n", "status: open\n"},
+			close: "---\n", body: "# Title\n\nbody\n", text: "type: x\nstatus: open\n"},
+		"CRLF": {
+			in: "---\r\ntype: x\r\nstatus: open\r\n---\r\n# Title\r\n\r\nbody\r\n", open: "---\r\n", lines: []string{"type: x\r\n", "status: open\r\n"},
+			close: "---\r\n", body: "# Title\r\n\r\nbody\r\n", text: "type: x\nstatus: open\n"},
+		"byte order mark before the opening line": {
+			in: "\ufeff---\r\ntype: x\r\n---\r\n", open: "\ufeff---\r\n", lines: []string{"type: x\r\n"}, close: "---\r\n", body: "", text: "type: x\n"},
+		"mixed line breaks": {
+			in: "---\r\ntype: x\n---\nbody", open: "---\r\n", lines: []string{"type: x\n"}, close: "---\n", body: "body", text: "type: x\n"},
+		"an empty block": {
+			in: "---\n---\n\n# Title\n", open: "---\n", lines: nil, close: "---\n", body: "\n# Title\n", text: ""},
+		"the closing line without a line break": {
+			in: "---\ntype: x\n---", open: "---\n", lines: []string{"type: x\n"}, close: "---", body: "", text: "type: x\n"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			front, body, ok := SplitFrontmatter(tc.in)
+			require.True(t, ok)
+			assert.Equal(t, tc.open, front.Open)
+			assert.Equal(t, tc.lines, front.Lines)
+			assert.Equal(t, tc.close, front.Close)
+			assert.Equal(t, tc.body, body)
+			assert.Equal(t, tc.text, front.Text(), "as a YAML reader wants it")
+			assert.Equal(t, tc.in, front.String()+body, "the block and the body are the file, byte for byte")
+			// A writer's round trip: a changed line keeps the file's own break.
+			if len(front.Lines) > 0 {
+				edited := front
+				edited.Lines = append([]string{front.Lines[0]}, front.Lines[1:]...)
+				assert.Equal(t, tc.in, edited.String()+body)
+			}
+		})
+	}
+	for name, in := range map[string]string{
+		"never closes":                            "---\ntype: x\n",
+		"no opening line":                         "type: x\n---\n",
+		"a delimiter with more on the line":       "---\ntype: x\n--- more\n",
+		"an indented opening line":                " ---\ntype: x\n---\n",
+		"an empty file":                           "",
+		"a lone carriage return is no line break": "---\rtype: x\r---\r",
+		"a byte order mark alone":                 "\ufeff",
+	} {
+		_, body, ok := SplitFrontmatter(in)
+		assert.False(t, ok, name)
+		assert.Empty(t, body, name)
+	}
+}
+
+// A bundle index saved with CRLF line endings carries its metadata like any
+// other: the root index used to be read with a line-feed-only rule.
+func TestScanBundleReadsACRLFIndex(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "index.md"),
+		[]byte("---\r\nokf_version: \"0.3\"\r\ntitle: Ops\r\n---\r\n# Ops\r\n"), 0o644))
+	b, err := ScanBundle(root)
+	require.NoError(t, err)
+	assert.Equal(t, "0.3", b.Version)
+	assert.Equal(t, "Ops", b.Title)
 }
 
 // A closing delimiter as the last line, without a newline after it, closes

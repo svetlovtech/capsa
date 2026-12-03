@@ -159,17 +159,12 @@ func ScanBundleWith(root string, opts ScanBundleOptions) (*Bundle, error) {
 
 // readRootIndex reads the optional bundle metadata (§8.1).
 func (b *Bundle) readRootIndex(raw []byte) {
-	text := strings.TrimPrefix(string(raw), "\ufeff")
-	if !strings.HasPrefix(text, "---\n") {
-		return
-	}
-	rest := text[len("---\n"):]
-	end, _ := closingDelimiter(rest)
-	if end < 0 {
+	front, _, ok := SplitFrontmatter(strings.TrimPrefix(string(raw), "\ufeff"))
+	if !ok {
 		return
 	}
 	var fm map[string]any
-	if err := yaml.Unmarshal([]byte(rest[:end]), &fm); err != nil {
+	if err := yaml.Unmarshal([]byte(front.Text()), &fm); err != nil {
 		return
 	}
 	b.Version = str(fm["okf_version"])

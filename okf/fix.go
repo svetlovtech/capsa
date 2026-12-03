@@ -199,15 +199,10 @@ type document struct {
 func splitDocument(content []byte) *document {
 	text := string(content)
 	d := &document{close: -1, bom: strings.HasPrefix(text, "\ufeff")}
-	d.lines = strings.Split(strings.ReplaceAll(strings.TrimPrefix(text, "\ufeff"), "\r\n", "\n"), "\n")
-	if len(d.lines) == 0 || d.lines[0] != "---" {
-		return d
-	}
-	for i := 1; i < len(d.lines); i++ {
-		if strings.TrimSuffix(d.lines[i], "\r") == "---" {
-			d.close = i
-			return d
-		}
+	norm := strings.ReplaceAll(strings.TrimPrefix(text, "\ufeff"), "\r\n", "\n")
+	d.lines = strings.Split(norm, "\n")
+	if sp, ok := findFrontmatter(norm); ok {
+		d.close = strings.Count(norm[:sp.closeAt], "\n") // the closing line's index: one line feed per line before it
 	}
 	return d
 }
@@ -268,18 +263,6 @@ func lineTerminator(raw string) string {
 		return "\n"
 	}
 	return "\n"
-}
-
-func splitKeep(s string) []string {
-	var out []string
-	for s != "" {
-		i := strings.IndexByte(s, '\n')
-		if i < 0 {
-			return append(out, s)
-		}
-		out, s = append(out, s[:i+1]), s[i+1:]
-	}
-	return out
 }
 
 // frontmatterValue reads a top-level string key of the frontmatter block.
