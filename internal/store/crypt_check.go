@@ -51,7 +51,9 @@ func (r *Repo) CheckContent(ctx context.Context) (ContentCounts, error) {
 		return c, err
 	}
 	if !r.Enabled() {
-		return c, fmt.Errorf("%d content values are sealed but no content key is configured (CAPSA_CONTENT_KEY)", c.Sealed)
+		// The way out is in the message: an operator who removed the key to
+		// stop encrypting is stopped here, before the decrypt that lets them.
+		return c, fmt.Errorf("%d content values are sealed but no content key is configured (CAPSA_CONTENT_KEY): restore it, or — to stay without encryption — set it once more and run `capsa decrypt --yes`, then remove it", c.Sealed)
 	}
 	if err := r.proveKey(ctx); err != nil {
 		return c, fmt.Errorf("the configured content key does not open the stored content (a different key sealed it): %w", err)
