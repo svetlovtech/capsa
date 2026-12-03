@@ -1,8 +1,9 @@
 /* capsa admin console: vanilla ES2020, no framework, no build step.
    The page talks to the admin API under /api/admin on its own origin. The
    admin token lives in session storage and goes out only as a bearer header.
-   Every string that comes from the API is rendered through textContent; the
-   page never builds markup from data. */
+   Every string that comes from the API is rendered through textContent (and
+   the node builder below, which only ever creates text nodes); the page never
+   builds markup from data. */
 (function () {
   'use strict';
 
@@ -11,28 +12,42 @@
   const STORE_KEY = 'capsa.admin.token';
   const MAX_CONCEPTS = 500;
   const EPISODE_LIMIT = 50;
+  const SEARCH_LIMITS = [8, 20, 50];
 
+  // The sections, by task. A bundle-restricted admin token gets the ones that
+  // work within its bundles; the rest show the whole installation and answer
+  // 403 to it, so they are not offered.
   const SECTIONS = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'bundles', label: 'Bundles' },
-    { id: 'tokens', label: 'Tokens' },
-    { id: 'queries', label: 'Queries' },
-    { id: 'audit', label: 'Audit' },
+    { id: 'browse', label: 'Browse', whole: false },
+    { id: 'search', label: 'Search', whole: false },
+    { id: 'tokens', label: 'Tokens', whole: true },
+    { id: 'queries', label: 'Queries', whole: true },
+    { id: 'audit', label: 'Audit', whole: true },
   ];
   const SCOPES = ['read', 'write', 'admin'];
+
+  // The template of a new concept: what an agent would write through memory_put.
+  const NEW_CONCEPT = '---\ntype: How-to\ntitle: \ndescription: \ntags: []\nstatus: draft\n---\n\n# Title\n\nBody.\n';
 
   const state = {
     token: readToken(),
     section: 'gate', // gate | a section id | bundle
+    restricted: false, // the admin token is limited to some bundles
     health: null,
+    status: null, // /status: embeddings on, content sealed or plaintext
     stats: null,
     bundles: [],
     bundle: '', // the open bundle's slug
+    openPath: '', // a concept to open once its bundle has loaded
     filter: { prefix: '', deprecated: false },
     concept: null, // the open concept view
+    reader: 'read', // read | raw
+    refreshList: null, // reloads the catalogue of the open bundle
+    editing: null, // the concept being edited, to warn before leaving it
     minted: null, // the token just created, plaintext included
     queryLimit: 50,
     auditLimit: 50,
+    search: { q: '', bundle: '', limit: SEARCH_LIMITS[0] },
   };
 
   // Request counters, one per slot: an answer that arrives after a newer
@@ -229,17 +244,22 @@
   // table renders columns [{label, num?, nowrap?, actions?}] and rows of
   // nodes or strings. Numbers sit right in tabular figures.
   function table(columns, rows, cls) {
-    const classes = (c, th) => [c.num ? 'num' : '', c.actions ? 'actions' : '', c.nowrap ? 'nowrap' : '']
+    const classes = (c) => [c.num ? 'num' : '', c.actions ? 'actions' : '', c.nowrap ? 'nowrap' : '']
       .filter(Boolean).join(' ') || undefined;
-    const head = el('tr', null, ...columns.map((c) => el('th', { class: classes(c, true), scope: 'col' }, c.label)));
+    const head = el('tr', null, ...columns.map((c) => el('th', { class: classes(c), scope: 'col' }, c.label)));
     const body = el('tbody', null, ...rows.map((cells) => el('tr', null,
-      ...cells.map((cell, i) => el('td', { class: classes(columns[i], false) }, cell)))));
+      ...cells.map((cell, i) => el('td', { class: classes(columns[i]) }, cell)))));
     return el('div', { class: 'table-wrap' },
       el('table', { class: 'table' + (cls ? ' ' + cls : '') }, el('thead', null, head), body));
   }
 
   function emptyNode(...parts) {
-    return el('p', { class: 'empty' }, ...parts);
+    const node = el('p', { class: 'empty' });
+    parts.forEach((part, i) => {
+      if (i > 0 && typeof part === 'string' && typeof parts[i - 1] === 'string') node.append(' ');
+      node.append(part instanceof Node ? part : document.createTextNode(String(part)));
+    });
+    return node;
   }
 
   function loadingNode(label) {
@@ -248,11 +268,12 @@
 
   /* ---------- alerts ---------- */
 
-  function alertNode(kind, message, detail, region) {
+  function alertNode(kind, message, detail, region, extra) {
     const iconName = kind === 'notice' ? 'i-info' : 'i-alert';
     const node = el('div', { class: 'alert alert-' + kind, role: kind === 'error' ? 'alert' : 'status' },
       icon(iconName),
-      el('div', { class: 'alert-body' }, message, detail ? [' ', el('span', { class: 'muted' }, detail)] : null),
+      el('div', { class: 'alert-body' }, message, detail ? [' ', el('span', { class: 'muted' }, detail)] : null,
+        extra && extra.length ? el('div', { class: 'alert-actions' }, ...extra) : null),
       el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Dismiss', onclick: () => node.remove() },
         icon('i-close')));
     region.append(node);
@@ -262,8 +283,8 @@
 
   const mainAlerts = () => $('#alerts');
 
-  function notify(kind, message, detail, region = mainAlerts()) {
-    return alertNode(kind, message, detail, region);
+  function notify(kind, message, detail, region = mainAlerts(), extra) {
+    return alertNode(kind, message, detail, region, extra);
   }
 
   // fail shows a failed request's detail; every API error carries one.
@@ -455,27 +476,289 @@
     sync();
   }
 
+  /* ---------- markdown: the reader's rendering ---------- */
+
+  // A reading subset of CommonMark, built as nodes: ATX headings, fenced
+  // code, lists nested by indentation, quotes, rules and paragraphs; inline
+  // code, links, bold and italic. What it does not know stays as text.
+  const INLINE_CODE = /(`[^`\n]+`)/;
+  const INLINE_LINK = /(\[[^\]\n]+\]\([^)\s]+(?:\s+"[^"]*")?\))/;
+  const INLINE_EMPH = /(\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\s][^*\n]*?\*|_[^_\s][^_\n]*?_)/;
+
+  function inlineNodes(parent, text, opts) {
+    for (const part of text.split(INLINE_CODE)) {
+      if (part.length >= 2 && part.startsWith('`') && part.endsWith('`')) {
+        parent.append(el('code', null, part.slice(1, -1)));
+        continue;
+      }
+      for (const piece of part.split(INLINE_LINK)) {
+        const link = /^\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)$/.exec(piece);
+        if (link) {
+          appendLink(parent, link[1], link[2], link[3], opts);
+          continue;
+        }
+        for (const bit of piece.split(INLINE_EMPH)) {
+          const emph = /^(\*\*|__)(.+)\1$/.exec(bit) || /^(\*|_)(.+)\1$/.exec(bit);
+          if (emph) parent.append(el(emph[1].length === 2 ? 'strong' : 'em', null, emph[2]));
+          else parent.append(document.createTextNode(bit));
+        }
+      }
+    }
+  }
+
+  // conceptLink resolves a markdown link against the concept it sits in: a
+  // bundle-relative path to a .md file, or to a path without an extension (an
+  // OKF concept id). Anything else (other schemes, anchors, files of another
+  // kind) answers null: the console cannot open it.
+  function conceptLink(href, fromPath) {
+    const clean = String(href).split('#')[0].trim();
+    if (!clean || /^[a-z][a-z0-9+.-]*:/i.test(clean)) return null;
+    const last = clean.replace(/\\/g, '/').split('/').pop();
+    const ext = /\.[a-z0-9]+$/i.exec(last);
+    if (ext && ext[0].toLowerCase() !== '.md') return null;
+    const joined = clean.startsWith('/') ? clean : (fromPath ? fromPath.split('/').slice(0, -1).join('/') + '/' + clean : clean);
+    const out = [];
+    for (const seg of joined.replace(/\\/g, '/').split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') out.pop();
+      else out.push(seg);
+    }
+    return out.join('/').replace(/\.md$/i, '');
+  }
+
+  function appendLink(parent, label, href, title, opts) {
+    const target = opts.basePath !== undefined ? conceptLink(href, opts.basePath) : null;
+    if (target) {
+      const button = el('button', { type: 'button', class: 'link', onclick: () => opts.open(target) });
+      inlineNodes(button, label, opts);
+      parent.append(button);
+      return;
+    }
+    if (/^(https?:|mailto:)/i.test(href)) {
+      const a = el('a', { href, target: '_blank', rel: 'noopener noreferrer', title: title || undefined });
+      inlineNodes(a, label, opts);
+      parent.append(a);
+      return;
+    }
+    inlineNodes(parent, label, opts);
+    parent.append(el('span', { class: 'muted' }, ' (' + href + ')'));
+  }
+
+  function codeBlock(parent, code, lang) {
+    const pre = el('pre', { class: 'code', 'data-lang': lang || undefined }, el('code', null, code));
+    parent.append(pre);
+  }
+
+  // list reads one list from lines at i; nested lists are those indented
+  // deeper than its first item. Answers the node and the index after it.
+  function list(lines, i, opts) {
+    const first = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(lines[i]);
+    const base = first[1].length;
+    const ordered = /\d/.test(first[2][0]);
+    const node = el(ordered ? 'ol' : 'ul');
+    let item = null;
+    let text = [];
+    let open = false;
+    const close = () => {
+      if (open && item) inlineNodes(item, text.join(' '), opts);
+      open = false;
+      text = [];
+    };
+    while (i < lines.length) {
+      const m = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(lines[i]);
+      if (m && m[1].length === base && /\d/.test(m[2][0]) === ordered) {
+        close();
+        item = el('li');
+        node.append(item);
+        text = [m[3]];
+        open = true;
+        i++;
+        continue;
+      }
+      if (m && m[1].length > base && item) {
+        close();
+        const sub = list(lines, i, opts);
+        item.append(sub.node);
+        i = sub.next;
+        continue;
+      }
+      if (!lines[i].trim()) {
+        // A blank line ends the list unless an indented line follows.
+        if (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) {
+          i++;
+          continue;
+        }
+        break;
+      }
+      if (/^\s+\S/.test(lines[i]) && item) {
+        text.push(lines[i].trim());
+        open = true;
+        i++;
+        continue;
+      }
+      break;
+    }
+    close();
+    return { node, next: i };
+  }
+
+  // markdown renders body into parent and answers its headings
+  // [{level, id, text}] for the table of contents.
+  function markdown(parent, body, opts) {
+    const lines = String(body).replace(/\r\n?/g, '\n').split('\n');
+    const headings = [];
+    let para = [];
+    let i = 0;
+    const flush = () => {
+      if (!para.length) return;
+      const p = el('p');
+      inlineNodes(p, para.join(' '), opts);
+      parent.append(p);
+      para = [];
+    };
+    while (i < lines.length) {
+      const line = lines[i];
+      const fence = /^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/.exec(line);
+      if (fence) {
+        flush();
+        const buf = [];
+        i++;
+        while (i < lines.length && !new RegExp('^\\s{0,3}' + fence[1][0] + '{' + fence[1].length + ',}\\s*$').test(lines[i])) buf.push(lines[i++]);
+        i++;
+        codeBlock(parent, buf.join('\n'), fence[2]);
+        continue;
+      }
+      const h = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line);
+      if (h) {
+        flush();
+        const level = Math.min(h[1].length + 2, 6);
+        const id = 'sec-' + (++ids);
+        const heading = el('h' + level, { id, tabindex: '-1' });
+        inlineNodes(heading, h[2], opts);
+        parent.append(heading);
+        headings.push({ level, id, text: heading.textContent });
+        i++;
+        continue;
+      }
+      if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) {
+        flush();
+        parent.append(el('hr'));
+        i++;
+        continue;
+      }
+      if (/^\s{0,3}>/.test(line)) {
+        flush();
+        const buf = [];
+        while (i < lines.length && /^\s{0,3}>/.test(lines[i])) buf.push(lines[i++].replace(/^\s{0,3}> ?/, ''));
+        const quote = el('blockquote');
+        markdown(quote, buf.join('\n'), opts);
+        parent.append(quote);
+        continue;
+      }
+      if (/^\s*([-*+]|\d+[.)])\s+\S/.test(line)) {
+        flush();
+        const found = list(lines, i, opts);
+        parent.append(found.node);
+        i = found.next;
+        continue;
+      }
+      if (!line.trim()) {
+        flush();
+        i++;
+        continue;
+      }
+      para.push(line.trim());
+      i++;
+    }
+    flush();
+    return headings;
+  }
+
+  // toc is the table of contents of a rendered body: the headings as links.
+  function toc(headings, titleId) {
+    return el('nav', { class: 'toc', 'aria-labelledby': titleId },
+      el('h3', { id: titleId }, 'On this page'),
+      el('ol', null, ...headings.map((h) => el('li', { class: 'toc-l' + h.level },
+        el('a', { href: '#' + h.id }, h.text)))));
+  }
+
+  /* ---------- frontmatter and files ---------- */
+
+  // splitFile separates a concept's frontmatter block from its body; both
+  // come from the content when the API has no field for them.
+  function splitFile(view, content) {
+    const raw = pick(view, 'frontmatter', 'Frontmatter');
+    if (raw !== undefined) {
+      const text = typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
+      return { frontmatter: text, body: content };
+    }
+    const match = /^\ufeff?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(content);
+    if (!match) return { frontmatter: '', body: content };
+    return { frontmatter: match[1], body: content.slice(match[0].length) };
+  }
+
+  // frontmatterList renders the frontmatter block as a key/value list: a
+  // top-level key and its scalar value, then every indented line beneath it
+  // in monospace, in order and indented as written.
+  function frontmatterList(raw) {
+    const dl = el('dl', { class: 'doc-facts doc-facts-wide fm' });
+    for (const line of raw.split('\n')) {
+      if (!line.trim() || /^(#|---)/.test(line.trim())) continue;
+      const top = /^([^\s:#][^:]*):(?:\s+(.*))?$/.exec(line);
+      if (top) {
+        dl.append(el('dt', { class: 'mono' }, top[1]), el('dd', { class: 'fm-value' }, top[2] || ''));
+        continue;
+      }
+      if (!dl.lastElementChild) continue;
+      const depth = line.match(/^ */)[0].length;
+      dl.lastElementChild.append(el('div', { class: 'fm-line mono', 'data-depth': Math.min(Math.round(depth / 2), 6) }, line.trim()));
+    }
+    return dl;
+  }
+
+  function docSection(title, ...body) {
+    return el('section', { class: 'doc-section' }, el('h3', null, title), ...body);
+  }
+
+  function copyRow(text, node) {
+    return el('div', { class: 'copy-row' }, node, copyButton(() => text));
+  }
+
   /* ---------- navigation ---------- */
 
+  function sections() {
+    return SECTIONS.filter((s) => !state.restricted || !s.whole);
+  }
+
   function isActive(id) {
-    return state.section === id || (state.section === 'bundle' && id === 'bundles');
+    return state.section === id || (state.section === 'bundle' && id === 'browse');
   }
 
   function renderNav() {
-    $('#nav').replaceChildren(...SECTIONS.map((s) => el('li', null, el('button', {
+    $('#nav').replaceChildren(...sections().map((s) => el('li', null, el('button', {
       type: 'button', class: 'nav-link', 'data-section': s.id,
       'aria-current': isActive(s.id) ? 'page' : undefined,
       onclick: () => navigate(s.id),
     }, s.label))));
   }
 
+  // leaveEditor asks before an edited concept is left with unsaved changes.
+  function leaveEditor() {
+    if (!state.editing || !state.editing.dirty()) return true;
+    return window.confirm('Discard your unsaved changes to ' + (state.editing.path || 'the new concept') + '?');
+  }
+
   function navigate(section, opts = {}) {
+    if (!leaveEditor()) return;
     if (section !== state.section) clearAlerts();
     if (opts.bundle !== undefined && opts.bundle !== state.bundle) {
       state.bundle = opts.bundle;
       state.filter = { prefix: '', deprecated: false };
       state.concept = null;
+      state.refreshList = null;
     }
+    state.editing = null;
+    if (opts.path !== undefined) state.openPath = opts.path;
     state.section = section;
     const name = SECTIONS.find((s) => s.id === section);
     document.title = (name ? name.label : state.bundle) + ' · capsa admin';
@@ -488,9 +771,9 @@
     const view = $('#view');
     view.replaceChildren();
     switch (state.section) {
-      case 'overview': return renderOverview(view);
-      case 'bundles': return renderBundles(view);
+      case 'browse': return renderBrowse(view);
       case 'bundle': return renderBundle(view, ticket);
+      case 'search': return renderSearch(view);
       case 'tokens': return renderTokens(view);
       case 'queries': return renderQueries(view);
       case 'audit': return renderAudit(view);
@@ -502,6 +785,8 @@
 
   function showGate(message) {
     state.section = 'gate';
+    state.restricted = false;
+    state.status = null;
     document.title = 'capsa admin';
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
     clearAlerts();
@@ -522,9 +807,11 @@
     writeToken('');
     state.health = null;
     state.stats = null;
+    state.status = null;
     state.bundles = [];
     state.minted = null;
     state.concept = null;
+    state.editing = null;
     showGate();
   }
 
@@ -539,18 +826,19 @@
     $('#view').hidden = false;
   }
 
+  // unlock validates the token and enters the console. The bundle listing is
+  // the probe: every admin token may list, a restricted one its own bundles,
+  // where statistics and logs answer 403 to it.
   async function unlock(token) {
     const button = $('#gate-submit');
     token = token.trim();
     button.disabled = true;
     button.textContent = 'Checking';
     try {
-      const stats = await api('/stats', { token });
+      await api('/bundles', { token });
       writeToken(token);
-      state.stats = stats;
-      state.section = '';
       enterConsole();
-      navigate('overview');
+      navigate('browse');
       $('#view-title').focus();
     } catch (err) {
       const refused = err instanceof ApiError && (err.status === 401 || err.status === 403);
@@ -565,7 +853,7 @@
     }
   }
 
-  /* ---------- overview ---------- */
+  /* ---------- instance state: health, status, stats ---------- */
 
   async function loadHealth() {
     try {
@@ -578,31 +866,106 @@
     version.textContent = 'capsa ' + (state.health ? pick(state.health, 'version') || 'version unknown' : 'unreachable');
   }
 
+  // loadStatus reads the configuration state (vector search, sealing). A 403
+  // is the answer to a bundle-restricted token, which then sees less.
+  async function loadStatus() {
+    try {
+      state.status = await api('/status');
+      state.restricted = false;
+    } catch (err) {
+      state.status = null;
+      if (err instanceof ApiError && err.status === 403) {
+        state.restricted = true;
+      } else if (err instanceof ApiError && err.status === 401) {
+        return;
+      } else {
+        fail(err, 'Loading the instance status');
+      }
+    }
+    renderNav();
+  }
+
+  // loadStats reads the aggregates of the whole installation; a restricted
+  // token gets nothing and no alert.
+  async function loadStats() {
+    if (state.restricted) {
+      state.stats = null;
+      return null;
+    }
+    try {
+      state.stats = await api('/stats');
+    } catch (err) {
+      state.stats = null;
+      if (!(err instanceof ApiError && err.status === 403)) fail(err, 'Loading statistics');
+    }
+    return state.stats;
+  }
+
+  async function ensureBundles() {
+    if (state.bundles.length) return state.bundles;
+    return refreshBundles();
+  }
+
+  // refreshBundles reads the listing again; on failure the old one stands.
+  async function refreshBundles() {
+    try {
+      state.bundles = (await api('/bundles')) || [];
+    } catch (err) {
+      fail(err, 'Loading bundles');
+    }
+    return state.bundles;
+  }
+
   function healthNode() {
     const status = state.health ? pick(state.health, 'status') : null;
     if (!state.health) return chip('unreachable', 'danger');
     return chip(status || 'unknown', status === 'ok' ? 'ok' : 'warn');
   }
 
-  function renderTally(node, stats) {
-    const bundles = pick(stats, 'bundles') || [];
+  // contentNode says how the stored content sits: sealed, plaintext, or a
+  // mix of rows written before the key existed.
+  function contentNode(status) {
+    if (!status) {
+      return el('span', null, chip(state.restricted ? 'restricted' : 'unknown', 'warn'),
+        el('small', null, state.restricted ? 'needs an unrestricted admin token' : 'status unavailable'));
+    }
+    const sealed = Number(pick(status, 'sealed_values')) || 0;
+    const plain = Number(pick(status, 'plaintext_values')) || 0;
+    if (sealed > 0 && plain === 0) return el('span', null, chip('sealed', 'ok'), el('small', null, int.format(sealed) + ' values, AES-256-GCM'));
+    if (sealed > 0) return el('span', null, chip('mixed', 'warn'), el('small', null, int.format(sealed) + ' sealed, ' + int.format(plain) + ' plaintext: run capsa encrypt'));
+    if (plain > 0) return el('span', null, chip('plaintext'), el('small', null, int.format(plain) + ' values: no key, or nothing sealed yet'));
+    return el('span', null, chip('empty'), el('small', null, 'no content yet'));
+  }
+
+  function searchNode(status) {
+    if (!status) return el('span', { class: 'muted' }, '—');
+    return pick(status, 'embeddings')
+      ? el('span', null, chip('vector', 'ok'), el('small', null, 'semantic search'))
+      : el('span', null, chip('full-text only', 'warn'), el('small', null, 'no embeddings endpoint'));
+  }
+
+  function renderTally(node, bundles) {
     const sum = (key) => bundles.reduce((n, b) => n + (Number(pick(b, key)) || 0), 0);
+    const pending = sum('pending_chunks');
     const item = (term, value) => el('div', null, el('dt', null, term), el('dd', null, value));
     node.replaceChildren(
       item('Status', healthNode()),
       item('Version', state.health ? pick(state.health, 'version') || '—' : '—'),
-      item('Service', state.health ? pick(state.health, 'service') || '—' : '—'),
-      item('Tokens', fmtInt(pick(stats, 'tokens'))),
+      item('Content', contentNode(state.status)),
+      item('Search', searchNode(state.status)),
       item('Bundles', fmtInt(bundles.length)),
       item('Concepts', fmtInt(sum('concepts'))),
-      item('Pending chunks', fmtInt(sum('pending_chunks'))),
+      item('Pending chunks', pending > 0 ? chip(int.format(pending), 'warn') : '0'),
+      item('Tokens', state.stats ? fmtInt(pick(state.stats, 'tokens')) : el('span', { class: 'muted' }, '—')),
     );
   }
 
+  /* ---------- browse: the instance at a glance and its bundles ---------- */
+
   function bundlesTable(container, bundles, opts = {}) {
     if (!bundles.length) {
-      container.append(emptyNode('No bundles yet. Create the first one under Bundles.',
-        state.section === 'bundles' ? null : el('button', { type: 'button', class: 'link', onclick: () => navigate('bundles') }, 'Go to Bundles')));
+      container.append(emptyNode('No bundles yet. Create the first one here, or import one with capsa import.',
+        el('button', { type: 'button', class: 'link', onclick: () => $('#nb-slug').focus() }, 'New bundle')));
       return;
     }
     const columns = [
@@ -647,35 +1010,26 @@
     ])));
   }
 
-  async function renderOverview(view) {
-    view.append(pageHead('Overview', 'What this instance holds and how agents use it.', [refreshButton()]));
+  async function renderBrowse(view) {
+    view.append(pageHead('Browse', 'Is it healthy, and what is in it.', [refreshButton()]));
     const tally = el('dl', { class: 'tally', 'aria-label': 'Instance at a glance' });
-    const bundlesBody = el('div', { class: 'zone-body' });
-    const queriesBody = el('div', { class: 'zone-body' });
+    const formBody = el('div', { class: 'zone-body' });
+    const list = el('div', { class: 'zone-body', id: 'bundle-list' });
     view.append(tally,
-      zone('Bundles', 'Knowledge bases as OKF bundles', bundlesBody),
-      zone('Queries by tool', 'Aggregates of the query log', queriesBody));
-    tally.append(loadingNode('Loading the overview'));
-    await loadHealth();
-    const stats = await fetchInto(tally, 'overview', 'Loading the overview', () => api('/stats'), () => render());
-    if (!stats) return;
-    state.stats = stats;
-    state.bundles = pick(stats, 'bundles') || [];
-    renderTally(tally, stats);
-    bundlesTable(bundlesBody, state.bundles);
-    queryStatsTable(queriesBody, pick(stats, 'queries') || []);
+      zone('New bundle', 'An empty bundle; agents and the CLI fill it', formBody),
+      zone('All bundles', '', list));
+    tally.append(loadingNode('Loading the status'));
+    newBundleForm(formBody);
+    await Promise.all([loadHealth(), refreshBundles()]);
+    await loadStatus();
+    await loadStats();
+    renderTally(tally, state.bundles);
+    bundlesTable(list, state.bundles, { deletable: true });
   }
 
   /* ---------- bundles ---------- */
 
-  async function loadBundles(container) {
-    const bundles = await fetchInto(container, 'bundles', 'Loading bundles', () => api('/bundles'), () => loadBundles(container));
-    if (!bundles) return;
-    state.bundles = bundles;
-    bundlesTable(container, bundles, { deletable: true });
-  }
-
-  function newBundleForm(container, listContainer) {
+  function newBundleForm(container) {
     const slug = el('input', {
       id: 'nb-slug', type: 'text', class: 'mono', required: true, maxlength: 100,
       // The pattern compiles under the v flag, where "-" must be escaped.
@@ -699,9 +1053,7 @@
           method: 'POST', body: { slug: slug.value.trim(), title: title.value.trim(), description: description.value.trim() },
         });
         notify('notice', 'Created bundle ' + (pick(created, 'slug') || slug.value.trim()) + '.');
-        form.reset();
-        slug.focus();
-        if (document.contains(listContainer)) await loadBundles(listContainer);
+        render();
       } catch (err) {
         fail(err, 'Create bundle');
       } finally {
@@ -725,12 +1077,7 @@
       action: async () => {
         await api('/bundles/' + enc(slug), { method: 'DELETE' });
         notify('notice', 'Deleted bundle ' + slug + '.');
-        if (state.section === 'bundles') {
-          const list = $('#bundle-list');
-          if (list) await loadBundles(list);
-        } else if (state.section === 'overview') {
-          render();
-        }
+        render();
       },
     });
   }
@@ -739,26 +1086,12 @@
     return state.bundles.find((b) => pick(b, 'slug') === slug);
   }
 
-  async function ensureBundles() {
-    if (state.bundles.length) return state.bundles;
-    try {
-      state.bundles = (await api('/bundles')) || [];
-    } catch (err) {
-      fail(err, 'Loading bundles');
-    }
-    return state.bundles;
+  function bundleSlug(id) {
+    const found = state.bundles.find((b) => pick(b, 'id') === id);
+    return found ? pick(found, 'slug') : String(id).slice(0, 8);
   }
 
-  async function renderBundles(view) {
-    view.append(pageHead('Bundles', 'Each knowledge base is an OKF bundle of markdown concepts.', [refreshButton()]));
-    const formBody = el('div', { class: 'zone-body' });
-    const list = el('div', { class: 'zone-body', id: 'bundle-list' });
-    view.append(zone('New bundle', 'An empty bundle; agents and the CLI fill it', formBody), zone('All bundles', '', list));
-    newBundleForm(formBody, list);
-    await loadBundles(list);
-  }
-
-  /* ---------- bundle detail ---------- */
+  /* ---------- bundle detail: the finding-aid layout ---------- */
 
   function renderConceptList(container, concepts, docPane) {
     if (!concepts.length) {
@@ -773,7 +1106,8 @@
     if (withUpdated) columns.push({ label: 'Updated', nowrap: true });
     const rows = concepts.map((c) => {
       const path = pick(c, 'Path', 'path') || '';
-      const open = Boolean(state.concept && pick(state.concept, 'path') === path);
+      const open = Boolean(state.concept && pick(state.concept, 'path') === path)
+        || (Boolean(state.editing) && state.editing.path === path);
       const parts = path.split('/');
       const leaf = parts.pop();
       const segments = parts.map((seg) => el('span', { class: 'path-seg path-dir' }, seg + '/'));
@@ -806,6 +1140,7 @@
       value: state.filter.prefix, 'aria-describedby': 'prefix-help',
     });
     const deprecated = el('input', { type: 'checkbox', checked: state.filter.deprecated });
+    const add = el('button', { type: 'button', class: 'btn', onclick: () => openEditor(docPane, null) }, icon('i-plus'), 'New concept');
     const list = el('div');
     const fetchList = async () => {
       const query = new URLSearchParams();
@@ -822,6 +1157,7 @@
         : all.length + (all.length === 1 ? ' concept.' : ' concepts.');
       renderConceptList(list, shown, docPane);
     };
+    state.refreshList = fetchList;
     prefixInput.addEventListener('input', debounce(() => {
       state.filter.prefix = prefixInput.value.trim();
       fetchList();
@@ -838,25 +1174,43 @@
             el('label', { for: 'prefix' }, 'Prefix'),
             el('div', { class: 'search' }, icon('i-search'), prefixInput),
             el('p', { class: 'help', id: 'prefix-help' }, 'Filters as you type; paths start with the prefix.')),
-          el('label', { class: 'check' }, deprecated, 'Include deprecated'))),
+          el('label', { class: 'check' }, deprecated, 'Include deprecated')),
+        el('div', { class: 'filter-row filter-row-end' }, add)),
       list);
     zoneEl.setAttribute('aria-labelledby', titleId);
     await fetchList();
-    if (state.concept && pick(state.concept, 'bundle') === slug) {
+    if (state.openPath) {
+      const path = state.openPath;
+      state.openPath = '';
+      await openConcept(docPane, path);
+    } else if (state.concept && pick(state.concept, 'bundle') === slug) {
       renderDoc(docPane, state.concept);
     } else {
-      docPane.replaceChildren(emptyNode('Choose a concept from the list to read it here.'));
+      renderDocPlaceholder(docPane);
     }
   }
 
+  function renderDocPlaceholder(pane) {
+    state.editing = null;
+    pane.replaceChildren(el('div', { class: 'doc-placeholder' },
+      el('p', null, 'Choose a concept from the list to read it here.'),
+      el('button', { type: 'button', class: 'btn', onclick: () => openEditor(pane, null) }, icon('i-plus'), 'New concept')));
+  }
+
   async function openConcept(docPane, path) {
+    if (!leaveEditor()) return;
     const url = '/bundles/' + enc(state.bundle) + '/concepts/' + encPath(path);
     const view = await fetchInto(docPane, 'concept', 'Loading concept', () => api(url), () => openConcept(docPane, path));
     if (!view) return;
     state.concept = view;
+    state.reader = 'read';
     renderDoc(docPane, view);
     const heading = docPane.querySelector('.doc-title');
     if (heading) heading.focus();
+    markOpen(path);
+  }
+
+  function markOpen(path) {
     document.querySelectorAll('.list-table tbody tr').forEach((tr) => {
       const open = tr.dataset.path === path;
       tr.classList.toggle('is-open', open);
@@ -865,35 +1219,35 @@
     });
   }
 
-  // frontmatterOf reads the concept's frontmatter block: a field when the
-  // API has one, else the opening --- block of the content.
-  function frontmatterOf(view, content) {
-    const raw = pick(view, 'frontmatter', 'Frontmatter');
-    if (raw !== undefined) return typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2);
-    const match = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(content);
-    return match ? match[1] : '';
+  // readerPane is the body of a concept as the reader or as the raw file.
+  function readerPane(content, view, path, pane) {
+    const { body } = splitFile(view, content);
+    const zone = el('div', { class: 'doc-body' });
+    if (state.reader === 'raw') {
+      zone.append(copyRow(content, el('pre', { class: 'raw' }, content)));
+      return zone;
+    }
+    const rendered = el('div', { class: 'reader' });
+    const headings = markdown(rendered, body, { basePath: path, open: (target) => openConcept(pane, target) });
+    // Two headings or more earn a table of contents beside the text.
+    if (headings.length >= 2) zone.append(el('div', { class: 'reader-grid' }, toc(headings, 'toc-' + (++ids)), rendered));
+    else zone.append(rendered);
+    return zone;
   }
 
-  function docSection(title, ...body) {
-    return el('section', null, el('h3', null, title), ...body);
-  }
-
-  function copyRow(text, node) {
-    return el('div', { class: 'copy-row' }, node, copyButton(() => text));
-  }
-
+  // renderDoc is the concept reader: what it is, its frontmatter, its body.
   function renderDoc(pane, view) {
+    state.editing = null;
     const path = pick(view, 'path') || '';
     const content = pick(view, 'content') || '';
-    const frontmatter = frontmatterOf(view, content);
+    const { frontmatter } = splitFile(view, content);
     const neighbors = pick(view, 'neighbors') || [];
-    const tags = pick(view, 'tags');
+    // The parsed facts the frontmatter list does not spell out; description
+    // and tags are read off the list itself.
     const facts = [];
     const fact = (term, value) => {
       if (value) facts.push(el('dt', null, term), el('dd', null, value));
     };
-    fact('Description', pick(view, 'description'));
-    fact('Tags', Array.isArray(tags) && tags.length ? tags.join(', ') : null);
     fact('Superseded by', pick(view, 'superseded_by'));
     fact('Stale after', pick(view, 'stale_after') ? timeNode(pick(view, 'stale_after')) : null);
     const links = neighbors.map((n) => {
@@ -904,6 +1258,15 @@
         el('button', { type: 'button', class: 'link', onclick: () => openConcept(pane, nPath) }, nPath),
         el('span', { class: 'muted' }, ' ' + (pick(n, 'Kind', 'kind') || 'link') + direction));
     });
+    const read = el('button', {
+      type: 'button', class: 'seg-btn', 'aria-pressed': state.reader === 'read' ? 'true' : 'false',
+      onclick: () => { state.reader = 'read'; renderDoc(pane, view); },
+    }, 'Reader');
+    const raw = el('button', {
+      type: 'button', class: 'seg-btn', 'aria-pressed': state.reader === 'raw' ? 'true' : 'false',
+      onclick: () => { state.reader = 'raw'; renderDoc(pane, view); },
+    }, 'Raw file');
+    const edit = el('button', { type: 'button', class: 'btn', onclick: () => openEditor(pane, view) }, icon('i-edit'), 'Edit');
     pane.replaceChildren(el('article', { class: 'doc' },
       el('header', { class: 'doc-head' },
         el('p', { class: 'doc-path' }, path),
@@ -913,13 +1276,136 @@
           statusChip(pick(view, 'status')),
           pick(view, 'stale') === true ? chip('stale', 'warn') : null,
           el('span', null, 'trust tier ' + (pick(view, 'trust_tier') || '—')),
-          el('span', null, 'version ' + fmtInt(pick(view, 'version'))))),
+          el('span', null, 'version ' + fmtInt(pick(view, 'version')))),
+        el('div', { class: 'doc-tools' },
+          el('div', { class: 'seg', role: 'group', 'aria-label': 'Show the concept as' }, read, raw),
+          edit,
+          copyButton(() => content, 'Copy file'))),
       facts.length ? el('dl', { class: 'doc-facts' }, ...facts) : null,
-      docSection('Frontmatter',
-        copyRow(frontmatter, frontmatter ? el('pre', null, frontmatter) : el('p', { class: 'muted' }, 'No frontmatter block.'))),
-      docSection('Content', copyRow(content, el('pre', null, content))),
+      frontmatter.trim() ? docSection('Frontmatter', frontmatterList(frontmatter)) : null,
+      docSection(state.reader === 'raw' ? 'File' : 'Content', readerPane(content, view, path, pane)),
       links.length ? docSection('Neighbors', el('ul', { class: 'neighbors' }, ...links)) : null));
   }
+
+  /* ---------- editor ---------- */
+
+  // openEditor shows the concept as a file to edit and save as a new version,
+  // or (view null) a new concept. The save carries the version the editor
+  // opened; the API answers 409 when the concept moved on since.
+  function openEditor(pane, view) {
+    const slug = state.bundle;
+    const isNew = !view;
+    const path = view ? pick(view, 'path') || '' : '';
+    const version = view ? Number(pick(view, 'version')) || 0 : 0;
+    const content = view ? pick(view, 'content') || '' : NEW_CONCEPT;
+    const errors = el('div', { class: 'alerts', role: 'alert' });
+    const title = el('h2', { class: 'doc-title', tabindex: '-1' }, isNew ? 'New concept' : 'Edit ' + pathLeaf(path));
+    const area = el('textarea', {
+      id: 'edit-content', class: 'editor', required: true, spellcheck: 'false', autocomplete: 'off',
+      'aria-describedby': 'edit-help',
+    });
+    area.value = content;
+    const note = el('p', { class: 'help', id: 'edit-note' },
+      isNew ? 'Creates the concept at the path you give.' : 'Saving stores version ' + (version + 1) + '; version ' + version + ' stays in the history.');
+    const save = el('button', { type: 'submit', class: 'btn btn-primary' }, isNew ? 'Create concept' : 'Save');
+    const cancel = el('button', { type: 'button', class: 'btn' }, 'Cancel');
+    let pathInput = null;
+    let pathField = null;
+    if (isNew) {
+      pathInput = el('input', {
+        id: 'edit-path', type: 'text', class: 'mono', required: true, maxlength: 500, value: '',
+        autocomplete: 'off', spellcheck: 'false', placeholder: 'howto/deploy',
+      });
+      pathField = field('edit-path', 'Concept path', pathInput, 'Bundle-relative, without .md: howto/deploy.');
+    }
+    const form = el('form', { class: 'doc editor' },
+      el('header', { class: 'doc-head' },
+        el('p', { class: 'doc-path' }, isNew ? 'in ' + slug : path),
+        title,
+        pathField),
+      el('div', { class: 'field' },
+        el('label', { for: 'edit-content' }, 'The whole file'),
+        area,
+        el('p', { class: 'help', id: 'edit-help' }, 'YAML frontmatter with a non-empty type, then markdown. Ctrl+S saves.')),
+      errors,
+      el('div', { class: 'form-actions' }, save, cancel, note));
+    const original = content;
+    state.editing = {
+      path: isNew ? '' : path,
+      dirty: () => area.value !== original || (isNew && pathInput.value.trim() !== ''),
+    };
+    let busy = false;
+
+    const target = () => (isNew
+      ? pathInput.value.trim().replace(/\\/g, '/').replace(/\.md$/i, '').replace(/^\/+|\/+$/g, '')
+      : path);
+
+    const put = async (body, label) => {
+      const res = await api('/bundles/' + enc(slug) + '/concepts/' + encPath(target()), { method: 'PUT', body });
+      state.editing = null;
+      notify('notice', label + ' ' + (pick(res, 'path') || target()) + ' as version ' + fmtInt(pick(res, 'version')) + '.');
+      if (state.refreshList) await state.refreshList();
+      markOpen(pick(res, 'path') || target());
+      return openConcept(pane, pick(res, 'path') || target());
+    };
+
+    // conflict offers the two ways out of a 409: the stored version, or
+    // the editor's text over it (the stored version stays in the history).
+    // Each asks once, in its own dialog; the editor is closed before the
+    // action runs so the unsaved-changes guard does not ask again.
+    const conflict = (err) => {
+      const reload = el('button', { type: 'button', class: 'btn', onclick: () => confirmDialog({
+        trigger: reload, title: 'Load the stored version', danger: true, confirmLabel: 'Discard my edits',
+        lead: 'Your text in the editor is replaced by what is stored now. Copy anything you want to keep first.',
+        action: () => {
+          state.editing = null;
+          return openConcept(pane, target());
+        },
+      }) }, 'Load the stored version');
+      const overwrite = el('button', { type: 'button', class: 'btn', onclick: () => confirmDialog({
+        trigger: overwrite, title: 'Overwrite anyway', confirmLabel: 'Overwrite',
+        lead: 'Your text replaces the stored version as a new version. The version that changed meanwhile stays in the history.',
+        action: () => put({ content: area.value }, 'Overwrote'),
+      }) }, 'Overwrite anyway');
+      alertNode('warning', 'The concept changed while you edited it.', err.detail, errors, [reload, overwrite]);
+    };
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (busy || !form.reportValidity()) return;
+      busy = true;
+      save.disabled = true;
+      save.textContent = 'Saving';
+      errors.replaceChildren();
+      try {
+        await put({ content: area.value, expected_version: version }, isNew ? 'Created' : 'Saved');
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) conflict(err);
+        else fail(err, isNew ? 'Create concept' : 'Save concept', errors);
+      } finally {
+        busy = false;
+        save.disabled = false;
+        save.textContent = isNew ? 'Create concept' : 'Save';
+      }
+    });
+    form.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+        e.preventDefault();
+        form.requestSubmit();
+      }
+    });
+    cancel.addEventListener('click', () => {
+      if (!leaveEditor()) return;
+      if (isNew) renderDocPlaceholder(pane);
+      else renderDoc(pane, view);
+    });
+    // A path with a reserved or escaping segment is refused by the API; the
+    // editor says so before the request.
+    pane.replaceChildren(form);
+    (isNew ? pathInput : area).focus();
+  }
+
+  /* ---------- episodes ---------- */
 
   async function loadEpisodes(zoneEl) {
     const slug = state.bundle;
@@ -950,7 +1436,7 @@
     const slug = state.bundle;
     view.append(
       el('nav', { class: 'crumbs', 'aria-label': 'Breadcrumb' },
-        el('button', { type: 'button', class: 'link', onclick: () => navigate('bundles') }, 'Bundles'),
+        el('button', { type: 'button', class: 'link', onclick: () => navigate('browse') }, 'Browse'),
         el('span', { class: 'sep', 'aria-hidden': 'true' }, '›'),
         el('span', { class: 'mono' }, slug)),
       pageHead(slug, '', [refreshButton()]));
@@ -972,6 +1458,114 @@
       ].filter(Boolean).join(' · ');
     }
     await Promise.all([loadConcepts(listZone, docPane), loadEpisodes(episodesZone)]);
+  }
+
+  /* ---------- search preview ---------- */
+
+  // openHit opens a hit's concept in the bundle viewer.
+  function openHit(bundle, path) {
+    state.reader = 'read';
+    if (bundle === state.bundle && state.section === 'bundle') {
+      openConcept($('.viewer-doc'), path);
+      return;
+    }
+    navigate('bundle', { bundle, path });
+  }
+
+  function hitNode(hit) {
+    const path = pick(hit, 'path') || '';
+    const bundle = pick(hit, 'bundle') || '';
+    const meta = el('p', { class: 'hit-meta' },
+      chip(pick(hit, 'type') || 'concept'),
+      statusChip(pick(hit, 'status')),
+      el('span', null, 'trust tier ' + (pick(hit, 'trust_tier') || '—')),
+      el('span', null, 'version ' + fmtInt(pick(hit, 'version'))),
+      pick(hit, 'stale') === true ? chip('stale', 'warn') : null);
+    return el('article', { class: 'hit' },
+      el('p', { class: 'hit-score' }, el('span', { class: 'num' }, fmtNum(pick(hit, 'score'), 3)), el('span', { class: 'hit-score-label' }, 'score')),
+      el('div', { class: 'hit-main' },
+        el('p', { class: 'hit-path' },
+          el('button', { type: 'button', class: 'link mono', onclick: () => openHit(bundle, path) }, bundle + '/' + path)),
+        el('h3', { class: 'hit-title' }, pick(hit, 'title') || pathLeaf(path)),
+        meta,
+        pick(hit, 'heading') ? el('p', { class: 'hit-heading' }, pick(hit, 'heading')) : null,
+        el('p', { class: 'hit-text' }, pick(hit, 'text') || ''),
+        pick(hit, 'description') ? el('p', { class: 'hit-desc muted' }, pick(hit, 'description')) : null));
+  }
+
+  // resultHead summarises a search answer the way an agent reads it first.
+  function resultHead(result) {
+    const mode = pick(result, 'mode') || '—';
+    const hits = pick(result, 'hits') || [];
+    const head = el('div', { class: 'result-head' },
+      el('div', { class: 'result-modes' },
+        chip('mode ' + mode, mode === 'fts' ? 'warn' : 'ok'),
+        pick(result, 'reranker') ? chip('reranker ' + pick(result, 'reranker')) : null,
+        el('span', { class: 'muted' }, hits.length + (hits.length === 1 ? ' hit' : ' hits'))),
+      pick(result, 'fallback_reason')
+        ? alertInline('The answer came from a fallback.', pick(result, 'fallback_reason'))
+        : null,
+      pick(result, 'low_confidence') === true
+        ? alertInline('Low confidence: read the chunks before trusting them.', 'No strong hit, or the two best are too close to call.')
+        : null);
+    return head;
+  }
+
+  function alertInline(message, detail) {
+    return el('p', { class: 'alert-inline' }, icon('i-alert'), el('strong', null, message), ' ', el('span', { class: 'muted' }, detail || ''));
+  }
+
+  async function runSearch(container, params) {
+    const query = new URLSearchParams({ q: params.q, limit: String(params.limit) });
+    if (params.bundle) query.set('bundle', params.bundle);
+    const result = await fetchInto(container, 'search', 'Searching',
+      () => api('/search?' + query.toString()), () => runSearch(container, params));
+    if (!result) return;
+    const hits = pick(result, 'hits') || [];
+    container.append(resultHead(result));
+    if (!hits.length) {
+      container.append(emptyNode('Nothing matched.',
+        'With content sealed, search needs an embeddings endpoint; chunks still pending are not searchable yet.'));
+      return;
+    }
+    container.append(el('div', { class: 'hits' }, ...hits.map(hitNode)));
+  }
+
+  async function renderSearch(view) {
+    view.append(pageHead('Search', 'Run a real search and read what an agent gets: the same answer as memory_search.',
+      [refreshButton()]));
+    await ensureBundles();
+    const s = state.search;
+    const q = el('input', {
+      id: 'sq', type: 'search', class: 'mono', required: true, value: s.q, autocomplete: 'off', spellcheck: 'false',
+      placeholder: 'What to look for, in any language',
+    });
+    const options = state.bundles.map((b) => el('option', { value: pick(b, 'slug') || '', selected: pick(b, 'slug') === s.bundle },
+      (pick(b, 'title') || pick(b, 'slug')) + ' (' + pick(b, 'slug') + ')'));
+    const bundle = el('select', { id: 'sbundle' }, el('option', { value: '', selected: s.bundle === '' }, 'Every bundle'), ...options);
+    const limit = el('select', { id: 'slimit' }, ...SEARCH_LIMITS.map((n) => el('option', { value: n, selected: n === s.limit }, String(n))));
+    const results = el('div', { class: 'zone-body', id: 'search-results' });
+    const submit = el('button', { type: 'submit', class: 'btn btn-primary' }, icon('i-search'), 'Search');
+    const form = el('form', { class: 'filter' },
+      el('div', { class: 'filter-row' },
+        el('div', { class: 'field filter-grow' },
+          el('label', { for: 'sq' }, 'Query'),
+          el('div', { class: 'search' }, icon('i-search'), q),
+          el('p', { class: 'help', id: 'sq-help' }, 'The same filters as memory_search: a bundle and a limit. Type and tags filters are not exposed here.')),
+        field('sbundle', 'Bundle', bundle),
+        field('slimit', 'Limit', limit, 'The service never returns fewer than 8 or more than 50.')),
+      el('div', { class: 'filter-row filter-row-end' }, submit));
+    q.setAttribute('aria-describedby', 'sq-help');
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!form.reportValidity()) return;
+      state.search = { q: q.value.trim(), bundle: bundle.value, limit: Number(limit.value) };
+      runSearch(results, state.search);
+    });
+    view.append(zone('Query', 'Logged in the query log like any search', form), zone('Results', '', results));
+    if (s.q) runSearch(results, s);
+    else results.append(emptyNode('Run a search to see its answer here.'));
+    q.focus();
   }
 
   /* ---------- tokens ---------- */
@@ -1034,7 +1628,7 @@
           field('minted', 'Token', input),
           el('div', { class: 'form-actions' }, copyButton(() => plaintext, 'Copy token', input))),
         el('p', { class: 'help' }, 'Scopes: ' + ((pick(m, 'scopes') || []).join(', ') || 'read')
-          + '. Bundles: ' + (bundleIDs.length ? bundleIDs.map((id) => String(id).slice(0, 8)).join(', ') : 'all') + '.')));
+          + '. Bundles: ' + (bundleIDs.length ? bundleIDs.map(bundleSlug).join(', ') : 'all') + '.')));
     return node;
   }
 
@@ -1069,9 +1663,9 @@
       const bundleIDs = pick(t, 'bundle_ids') || [];
       const bundles = bundleIDs.length
         ? el('span', { class: 'chips' }, ...bundleIDs.map((bid) => {
-            const short = String(bid).slice(0, 8);
-            return el('span', { class: 'chip', title: String(bid) }, short);
-          }))
+          const slug = bundleSlug(bid);
+          return el('span', { class: 'chip', title: String(bid) }, slug);
+        }))
         : el('span', { class: 'muted' }, 'all');
       return [
         el('span', { class: 'cell-main' }, pick(t, 'name') || '—'),
@@ -1113,10 +1707,14 @@
   /* ---------- queries and audit ---------- */
 
   async function renderQueries(view) {
-    view.append(pageHead('Queries', 'The newest searches agents ran, newest first.',
+    view.append(pageHead('Queries', 'What agents asked, newest first, and how often.',
       [limitSelect('queries', state.queryLimit, (n) => { state.queryLimit = n; render(); }), refreshButton()]));
+    const statsBody = el('div', { class: 'zone-body' });
     const body = el('div', { class: 'zone-body' });
-    view.append(zone('Query log', '', body));
+    view.append(zone('By tool', 'Calls, the vector share, latency and results per tool', statsBody), zone('Query log', '', body));
+    const stats = await loadStats();
+    if (!stats) statsBody.append(emptyNode('The aggregates need an unrestricted admin token.'));
+    else queryStatsTable(statsBody, pick(stats, 'queries') || []);
     const data = await fetchInto(body, 'queries', 'Loading queries',
       () => api('/queries?limit=' + state.queryLimit), () => render());
     if (!data) return;
@@ -1195,6 +1793,21 @@
   }
 
   /* ---------- boot ---------- */
+
+  // A hash link of the table of contents moves focus to its heading, so the
+  // keyboard follows the jump.
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[href^="#sec-"]');
+    if (!a) return;
+    const heading = document.getElementById(a.getAttribute('href').slice(1));
+    if (heading) heading.focus();
+  });
+  window.addEventListener('beforeunload', (e) => {
+    if (state.editing && state.editing.dirty()) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
 
   function boot() {
     $('#gate-form').addEventListener('submit', (e) => {

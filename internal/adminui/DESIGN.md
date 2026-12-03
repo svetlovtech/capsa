@@ -1,14 +1,16 @@
 # capsa admin: design notes
 
 The console's design system in one place. `static/style.css` is its
-projection; when they drift, this file wins.
+projection; when they drift, this file wins. The landing page under `site/`
+is a sibling voice (same words, same ink) with its own `site/DESIGN.md`.
 
 ## What it is
 
-A settings/admin surface for one person: the maintainer of a self-hosted
-capsa instance, on a laptop, who already knows the API. It optimizes for
-finding and reading knowledge safely and for changing tokens and bundles with
-guarded destructive actions. Density is medium to high, zoned with rules.
+A console for one person: the maintainer of a self-hosted capsa instance, on
+a laptop, who already knows the API. It optimizes for finding and reading
+knowledge safely, previewing what an agent's search returns, changing a
+concept without clobbering a newer version, and managing tokens and bundles
+with guarded destructive actions. Density is medium to high, zoned with rules.
 
 **Words:** archival, precise, calm, instrument-like. *capsa* is Latin for a
 scroll-case, hence the voice of a reading room.
@@ -19,37 +21,170 @@ under the dialog, no card grids.
 
 **Signature move:** the finding-aid viewer. A bundle opens as two panes: the
 catalogue list on the left (hanging monospace paths, type and version
-beneath), the document on the right (frontmatter, content, neighbours).
+beneath), the document on the right (facts, frontmatter, the text set in the
+serif, neighbours). The first screen of Browse carries the status strip: the
+eight figures that answer "is it healthy and what is in it".
+
+## Navigation, by task
+
+| Section | The task | Data |
+|---|---|---|
+| Browse | Is it healthy, what is in it; open a bundle, read or edit a concept, create or delete a bundle | `/healthz`, `/status`, `/stats`, `/bundles`, `/bundles/{slug}/concepts…`, `/episodes` |
+| Search | Run a real search and read the answer an agent gets | `/search`, `/bundles` |
+| Tokens | Mint, read once, revoke | `/tokens` |
+| Queries | The per-tool aggregates and the newest searches | `/stats`, `/queries` |
+| Audit | Who did what | `/audit` |
+
+The gate validates a token against `/bundles`, which every admin token may
+list (a restricted one its own). `/status` then tells a bundle-restricted
+token apart (403): it gets Browse and Search only, and the figures of the
+whole installation show "needs an unrestricted admin token" instead of a
+number. The sections it cannot use are not offered, so nothing in the
+console is a dead end behind a 403.
 
 ## Tokens
 
 | role | value |
 |---|---|
 | display | system serif: Charter, Bitstream Charter, Sitka Text, Cambria, Iowan Old Style, Palatino, Georgia |
-| body | system sans (the brief allows it; legible at 13 to 14px) |
+| body | system sans (legible at 13 to 14px; the reading text uses the serif) |
 | data | system mono for slugs, paths, ids, timestamps and figures |
-| type scale | ratio 1.2 over a 14px base: 12, 13, 14, 17, 20, 24 |
+| type scale | ratio 1.2 over a 14px base: 12, 13, 14, 17, 20, 24; the reader sets its body at 16px/1.65 in the serif, a 72ch measure |
 | spacing | 4px base: 4, 8, 12, 16, 24, 32, 48 |
 | radius | 4px controls, 6px panels, a pill for status chips only |
 | edge | defined: 1px borders; a 2px rule under headings and table heads |
 | accent | pine ink `oklch(0.46 0.085 180)`, lighter `oklch(0.80 0.085 180)` in dark |
-| states | danger `oklch(0.52 0.18 27)`, warning `oklch(0.55 0.12 70)`, always with a text label |
+| states | danger `oklch(0.52 0.18 27)`, warning `oklch(0.52 0.12 70)`, always with a text label |
+| strong edge | `oklch(0.60 0.012 230)`, `oklch(0.56 0.014 220)` in dark: the one line that may be a control's edge, at 3:1 or better on every surface |
 | motion | 150ms ease-out, opacity and transform only; none under `prefers-reduced-motion` |
 
 Dark mode is a designed sibling: a near-black base tinted toward the accent
 hue, elevation by lightness, a lighter and less saturated accent, borders
 lighter than the surface, off-white text.
 
+## Components beyond the stock set
+
+**Status strip.** A `dl` of eight figures in two rows of four: status, version,
+content (sealed, plaintext, mixed, empty, restricted), search (vector or
+full-text only), bundles, concepts, pending chunks, tokens. A state is a chip
+plus a line of explanation under it ("42 sealed, 7 plaintext: run capsa
+encrypt"); the colour never carries the meaning alone.
+
+**Reader.** The concept's body rendered through a reading subset of
+CommonMark (headings, fenced code with its language in the corner, lists
+nested by indentation, quotes, rules; inline code, links, bold, italic), as
+DOM nodes only. Two headings or more earn a table of contents beside the
+text, sticky on wide screens, a row of chips under 960px; a contents link
+moves focus to its heading. Links to `.md` files and to extension-less paths
+open the concept; other schemes open in a new tab; anything else stays text.
+"Raw file" shows the verbatim content. Frontmatter is a key/value list with
+its nested lines in monospace, not a block of YAML.
+
+**Editor.** The whole file in a monospace `textarea`; Save and Ctrl+S send
+the content with `expected_version`, the version the editor opened. A 409 is
+answered in place with the two ways out, each asking once in its own dialog:
+load the stored version, or overwrite anyway (the replaced version stays in
+the history). Leaving an edited concept (another concept, another section,
+the tab) asks through the browser's own confirm; the editor's Cancel and the
+conflict actions ask in the console's dialog only.
+
+**Search preview.** The same query, bundle and limit an agent would send;
+the answer head names the mode (vector, fts, vector+rerank, the reranker),
+and says when the answer came from a fallback or is flagged low confidence.
+A hit is its score in tabular figures in the margin, the chunk text exactly
+as the agent reads it (line breaks kept), its heading, type, status, trust
+tier and version, and a path that opens the concept in the viewer.
+
+**Segmented control.** Reader / Raw file as two buttons with `aria-pressed`;
+the pressed one sits on the accent wash.
+
 ## Rules for changes
 
 - No inline script or style: the Content-Security-Policy has no
-  `unsafe-inline`. Icons are the `<symbol>` sprite in `index.html`.
-- API strings reach the DOM through `textContent` only (`ui_test.go` guards
-  it). Read fields under both key shapes with `pick(obj, 'Path', 'path')`:
-  the API mixes `json` tags with Go field names.
+  `unsafe-inline`. Icons are the `<symbol>` sprite in `index.html`, one
+  16px grid, one 1.5px stroke, round caps; `ui_test.go` checks that every
+  icon the script names is defined.
+- API strings reach the DOM through `textContent` (and the node builder,
+  which only creates text nodes); `ui_test.go` guards it. Read fields under
+  both key shapes with `pick(obj, 'Path', 'path')`: the API mixes `json`
+  tags with Go field names.
 - Buttons rank by importance: one primary per view, quiet tertiary actions in
   rows, the loud red only on the confirm inside a destructive dialog.
-- Numbers right in tabular figures; text left; light separators.
-- Every view has loading, empty and error states with a way forward.
+- Numbers right in tabular figures; text left; light separators. Identifiers
+  (slugs) never break; paths break only between segments.
+- Every view has loading, empty and error states with a way forward; a
+  failed request shows the API's `detail` with its status and a retry.
+- One question per decision. An action that already confirmed in the
+  console's dialog must not hit the leave guard again.
 - Focus: one ring treatment (a 2px ink ring with a 2px gap); dialogs move
-  focus in and return it to the trigger or the view heading.
+  focus in and return it to the trigger or the view heading; a render moves
+  focus to the view heading; a contents link moves it to its heading.
+- Tables scroll inside their wrapper: every grid item of the viewer has
+  `min-width: 0`, so a wide table never widens the page (390px held).
+
+## Checking the page
+
+Headless Chrome, driven over the DevTools protocol (`puppeteer-core` with the
+system Chrome, no browser download), twice:
+
+1. **Against a live instance.** `go build` the binary, point it at a scratch
+   pgvector database with an Ollama `bge-m3` endpoint, seed two bundles (one
+   with a deprecated concept and an episode) and three tokens (admin, a
+   bundle-restricted admin, an agent), then drive the page at
+   `http://127.0.0.1:<port>/admin/`: the gate, Browse and its strip, create
+   and delete a bundle, the catalogue with the deprecated toggle and the
+   prefix filter, the reader and its contents, the editor through a save, a
+   real 409 (the concept is changed under the editor through the API), the
+   overwrite, a new concept, a refused file, the search in vector mode and
+   across bundles, tokens (mint once, revoke), the aggregates, the audit rows
+   under `admin:<name>`, the restricted token, sign-out, 1440/768/390 without
+   horizontal overflow, dark mode, names on icon buttons, heading levels and
+   keyboard navigation. Every check is an assertion; a failure saves a
+   screenshot. Result on 2026-12-03: 36 checks, 0 failures; the only console
+   messages were the HTTP failures the checks provoke (403, 409, 400).
+2. **Against a stub API** (a 60-line Node server serving the same static
+   files with canned answers): the states a live instance cannot show on
+   demand, namely the full-text fallback, a low-confidence answer, an
+   empty answer, a reranked mode, a mixed sealing state, a route failing
+   with 500 and its retry, a refused write (403), a version conflict resolved
+   by loading the stored version, every block the reader knows, a path too
+   long for any pane at 390px, and the restricted token. Result: 20 checks,
+   0 failures.
+
+What the first run found and fixed: the slug column wrapped mid-word; the
+strip's chips sat lower than the figures beside them; two sentences of an
+empty state ran together without a space; the concept zone widened a 390px
+page by 29px (grid items without `min-width: 0`); the contents list kept the
+browser's `ol` markers and ran its items together on narrow screens; a link
+to a non-markdown file opened a concept that could not exist; and "Load the
+stored version" confirmed twice, the second time through the leave guard
+that a dismissed dialog turned into a silent no-op. The gate used to validate
+a token against `/stats`, which answers 403 to a bundle-restricted admin
+token, so such a token could not enter the console at all.
+
+## Slop audit (2026-12-03)
+
+- Artifact: settings/admin console. Words, type and palette unchanged from
+  the system above; the audit covered the new surfaces.
+- Colour: one ink, the states always with a label; no gradient, no glow.
+- Typography: the display serif for headings and the reading text, the body
+  sans for controls, the mono for data; no face below 12px; links and
+  buttons at 13 to 14px.
+- Layout: rules and zones, no card grids; the viewer's two panes and the
+  hit's score-in-the-margin are the two brief-specific moves; headings sit
+  closer to what follows than to what precedes.
+- Components: every button has hover, active, focus and disabled; the
+  segmented control has a pressed state; forms keep their text on error;
+  tables left text, right tabular figures.
+- Motion: the alert's 150ms fade and the spinner only; nothing else moves.
+- Dark mode: the same tokens as before, verified on Browse and the reader.
+- Accessibility gate: AA contrast on both modes, computed over every
+  text/background pair of the tokens (the closest: the warning chip's text on
+  its wash, 5.0:1) and the non-text pairs (a control's edge against its
+  surface, 3.2:1 or better). The gate failed twice before the fix: the
+  warning text sat at 4.43:1 on its wash, and the strong border, the line
+  every input is drawn with, was at 2.5:1 in light mode and 1.8:1 in dark.
+  Both tokens moved (warning L 0.55 to 0.52; border-strong L 0.70 to 0.60
+  and, in dark, 0.42 to 0.56). One focus ring, every icon-only button named,
+  no skipped heading level, every target 24px or more, nothing conveyed by
+  colour alone.
