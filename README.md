@@ -412,9 +412,9 @@ Encryption is the presence of the key: while one is configured, a row written af
 
 The short form; [SECURITY.md](SECURITY.md) has the threat model, the exact column lists, how tokens are stored, and how to report a vulnerability.
 
-1. Sealing is optional and off by default. With a key it protects against a database or host compromise: a dump, a stolen disk, a leaked backup shows ciphertext, not knowledge. Without one, the database holds plaintext.
+1. Sealing is optional and off by default. With a key it protects against a database or host compromise: a dump, a stolen disk, a leaked backup shows ciphertext, not text. Without one, the database holds plaintext.
 2. It does not protect the shape of the knowledge base: paths, types, tags, statuses and bundle titles are plaintext, and `incidents/2026-04-churn` says a lot on its own.
-3. It does not protect the vectors (a function of the text, stored plaintext) or `content_hash` (confirms a guess).
+3. It does not protect the vectors (a function of the text, stored plaintext: a similarity test against them always works, and embedding inversion reconstructs part of a chunk's text) or `content_hash` (confirms a guess).
 4. The capsa process holds the key and works with plaintext in memory; anyone who can run code as that user has the key.
 5. The embeddings provider sees every chunk and every query in plaintext; the reranker, when on, sees the query and the top candidates. A local endpoint keeps them on your host.
 6. Anyone with a valid token reads plaintext: sealing is not access control, tokens are.
