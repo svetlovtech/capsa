@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -678,6 +679,11 @@ func TestCheckContent(t *testing.T) {
 	_, err = r.CheckContent(t.Context())
 	require.Error(t, err, "sealed content with no key")
 	assert.Contains(t, err.Error(), "no content key")
+	// The message names both ways out: the key back, or the decrypt that
+	// lets an operator stay without encryption. Identifiers only.
+	assert.Contains(t, err.Error(), "restore it", "the key")
+	assert.Contains(t, err.Error(), "`capsa decrypt --yes`", "the way to stay without encryption")
+	assert.Equal(t, 1, strings.Count(err.Error(), "content values are sealed"), "one sentence after the count")
 }
 
 // Every column that holds content is sealed: a marker written through each
