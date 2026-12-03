@@ -57,6 +57,10 @@ type Change struct {
 	// concept.delete, task.create, task.claim, task.complete, task.fail,
 	// task.release, skill.put, bundle.import, bundle.delete.
 	Kind string `db:"kind" json:"kind"`
+	// Actor is whose write it was — a token's name, an identifier, never
+	// content — so that a client can skip its own. Empty for a row that
+	// names nobody.
+	Actor string `db:"actor" json:"actor,omitempty"`
 	// Bundle is the bundle's slug — of a deleted bundle, the slug its row
 	// carries.
 	Bundle string `db:"bundle" json:"bundle"`
@@ -78,12 +82,22 @@ var changeActions = []string{
 	"skill.put", "bundle.import", "bundle.delete",
 }
 
+// AuditHead is the newest id of the audit log — where a baseline cursor
+// starts, and where the next page begins when this one is the last.
+func (r *Repo) AuditHead(ctx context.Context) (int64, error) {
+	var head int64
+	if err := r.conn().QueryRow(ctx, `SELECT coalesce(max(id), 0) AS head FROM memory_audit_log`).Scan(&head); err != nil {
+		return 0, opErr("audit head", err)
+	}
+	return head, nil
+}
+
 // Changes returns up to limit changes after the cursor since, oldest first,
 // of the given bundles only (nil: every bundle), and the head — the newest
 // id of the audit log, where the next page starts when this one is the last.
 // A row of a write that changed nothing (changed: false) is not a change.
 func (r *Repo) Changes(ctx context.Context, since int64, limit int, bundleIDs []string) ([]Change, int64, error) {
-	rows, err := r.conn().Query(ctx, `SELECT a.id AS cursor, a.created_at AS at, a.action AS kind,
+	rows, err := r.conn().Query(ctx, `SELECT a.id AS cursor, a.created_at AS at, a.action AS kind, a.actor AS actor,
 		coalesce(b.slug, a.detail->>'slug', '') AS bundle,
 		CASE WHEN a.action IN ('bundle.import', 'bundle.delete') THEN '' ELSE a.path END AS path,
 		coalesce((a.detail->>'version')::int, 0) AS version
@@ -98,9 +112,9 @@ func (r *Repo) Changes(ctx context.Context, since int64, limit int, bundleIDs []
 	if err != nil {
 		return nil, 0, opErr("changes", err)
 	}
-	var head int64
-	if err := r.conn().QueryRow(ctx, `SELECT coalesce(max(id), 0) AS head FROM memory_audit_log`).Scan(&head); err != nil {
-		return nil, 0, opErr("changes", err)
+	head, err := r.AuditHead(ctx)
+	if err != nil {
+		return nil, 0, err
 	}
 	return out, head, nil
 }
