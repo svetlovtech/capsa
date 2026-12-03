@@ -210,7 +210,7 @@ Qwen3 fit; a model with another size is refused with a clear message):**
 | Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `bge-m3` (the measured local model: strict R@5 91 %) or `qwen3-embedding:0.6b` (1024 dims; not in the benchmark reports) | none | `bge-m3` takes no query instruction: `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION=` (empty) |
 | Text Embeddings Inference — private, fastest local | `http://127.0.0.1:8080/v1` | whatever TEI serves | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false` if the endpoint rejects the field |
 | vLLM — private | `http://127.0.0.1:8000/v1` | whatever vLLM serves | none | same |
-| none for now | *(empty)* | — | — | search is full-text (Russian and English stemming) — and off entirely when a content key is set; stored chunks are embedded by the worker once a provider appears (`capsa index`) |
+| none for now | *(empty)* | — | — | search is full-text, matching words and word prefixes in any script — and off entirely when a content key is set; stored chunks are embedded by the worker once a provider appears (`capsa index`) |
 
 Check a local model's size before committing to it: `ollama show <model> |
 grep embedding` must say 1024. After the first import with embeddings on,
