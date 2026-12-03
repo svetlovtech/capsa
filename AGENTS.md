@@ -16,7 +16,9 @@ before the first edit; it is the short list. The long explanations are in
 - **MCP work** (a tool, the transport, the server): load the `mcp-builder`
   skill, and read the protocol revision in force at
   https://modelcontextprotocol.io/specification/ before designing — not the
-  text you remember. The revision the server speaks is in §8.
+  text you remember. The revision the server speaks is in §8; its contract —
+  the shape of an answer, the catalog per scope and per group, the byte
+  budget, every tool, what is pending — is [docs/mcp.md](docs/mcp.md).
 - **UI and landing-page work** (`internal/adminui/`, `site/`): load the
   `frontend-design-deslop` skill.
 - **Anything that changes outside the repo** — an SDK's current version, a
@@ -37,9 +39,9 @@ before the first edit; it is the short list. The long explanations are in
     `draft | stable | deprecated`, so a task is not current knowledge:
     `memory_search` and the default `memory_list` never show it, `task_list`
     does.
-  - **The change feed is the audit log** (2026-12-03; `memory_changes` is in
-    flight with the MCP branch, §8): a write without its audit row is a change
-    no agent can see. So a write commits with its audit row or not at all. On
+  - **The change feed is the audit log** (2026-12-03; `memory_changes` is
+    written and waits for the service's `Changes`, §8): a write without its
+    audit row is a change no agent can see. So a write commits with its audit row or not at all. On
     `main` today the concept, import and bundle paths fail the write when the
     audit row fails; the task and skill transitions (`auditWrite`), `Remember`
     and `CreateToken` drop the failure and commit — journal 008 lists the two
@@ -50,9 +52,11 @@ before the first edit; it is the short list. The long explanations are in
 
 An encrypted memory and knowledge base for AI agents. OKF v0.3 markdown bundles
 (typed concepts with YAML frontmatter and links) live in PostgreSQL + pgvector;
-agents reach them over MCP (Streamable HTTP at `/mcp`) with bearer tokens that
-carry scopes (`read`, `write`, `skills`, `admin`) and an optional bundle
-restriction. Content is sealed with AES-256-GCM per value; the binary carries
+agents reach them over MCP — Streamable HTTP at `/mcp` and stdio (`capsa mcp`),
+protocol revision 2026-07-28 — with bearer tokens that carry scopes (`read`,
+`write`, `skills`, `admin`) and an optional bundle restriction. What a token
+sees is the configured tool groups (`CAPSA_TOOLS`) intersected with its
+scopes; no answer is larger than a byte budget. Content is sealed with AES-256-GCM per value; the binary carries
 its schema and migrates at start. Nothing is hosted but the database. `capsa
 lint` checks a bundle directory, or a stored bundle, against the OKF rules
 before an import stores it.
@@ -80,6 +84,7 @@ golangci-lint fmt ./...                      # gofmt + goimports
 make smoke                                   # end-to-end: build, doctor, serve, import, MCP search, encrypt/decrypt
 go run ./cmd/capsa lint --dir testdata/smoke # the linter over a directory; no database, exit 0
 go run ./cmd/capsa lint --rules              # the registry: 46 ids with their severity
+CAPSA_TOKEN=mem_… go run ./cmd/capsa mcp      # the same tools over stdio, as that token (only the protocol on stdout)
 scripts/thirdparty.sh                        # every module the binary bundles, with its licence; non-zero on one it does not know
 ```
 
@@ -101,14 +106,14 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 
 | Path | What | Rules |
 |---|---|---|
-| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `token.go`, `bundle.go` (`import`, `export`, `index`, `stats`), `rewrite.go` (`encrypt`, `decrypt`), `keygen.go`. | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. Output is indented JSON on stdout (`printJSON`); diagnostics go to stderr. Commands never touch the database: `c.service()`. |
+| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `token.go`, `bundle.go` (`import`, `export`, `index`, `stats`), `rewrite.go` (`encrypt`, `decrypt`), `keygen.go`, `mcp.go` (`mcp`, the server over stdio as the token in `CAPSA_TOKEN`). | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. Output is indented JSON on stdout (`printJSON`); diagnostics go to stderr. Commands never touch the database: `c.service()`. |
 | `cmd/capsa/lint.go` | `capsa lint`: `--dir PATH` or `--slug SLUG`, `--format text\|json\|sarif` (SARIF 2.1.0 for code scanning), `--rules`, `--strict`, `--fix` with `--yes`. | Usage errors through `usagef` before any configuration is read. A directory needs no configuration; a stored bundle goes through `c.service()` and writes as `cli:lint`. `--fix` without `--yes` is a dry run that exits 1 when something would change (the `capsa encrypt` rule). The fixes are line edits by `okf.ApplyFixes`; nothing is re-marshalled. |
 | `internal/api/` | Admin REST handlers under `/api/admin`. | Routes only; logic in `service`. |
 | `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)`. | MCP and admin API both go through it. Never authenticate elsewhere. |
 | `internal/database/` | Pool, embedded migrations (`MigrateUp`, advisory lock, ledger `schema_migrations`), `Doctor`. | |
 | `internal/embed/` | `Provider` interface (`Embed`, `Dim`, `Name`), the OpenAI-compatible client, `NewFake(dim)` for tests. | |
 | `internal/httpx/` | JSON/error writers (`{"detail": ...}`), `StatusError`, query parsers. | |
-| `internal/mcp/` | The MCP server (`server.go`: handlers) and the tool schemas (`schemas.go`, JSON). | The recipe in §4 says how a tool is added; §8 says what is in flight. |
+| `internal/mcp/` | The MCP server: `schemas.go` (every input schema, JSON: `additionalProperties: false`, every property described), one file per tool family — `tools.go` (memory), `tasks.go`, `skills.go`, `lint.go` — each with its tool, its typed input and output structs and its handler; `budget.go` (the byte budget: a window, a marker, a cut page); `cursor.go` (opaque, carrying its listing's filters); `server.go` (one SDK server per scope set, the groups, the scope check, the house order of `tools/list`). | An output struct is the tool's output schema — the SDK derives it. [docs/mcp.md](docs/mcp.md) is the contract; §4 is the recipe. |
 | `internal/rerank/` | The optional cross-encoder stage: `generic` / `voyage` / `cohere` request shapes, `APIForHost`. | Off unless `CAPSA_RERANK_BASE_URL` is set; a failure falls back to the search order. |
 | `internal/service/` | Domain logic: import/export, put/deprecate, `Search` (vector → reranker → `lexRerank` → `diversify`, full-text fallback), tokens, indexing, logs. `mayPutType` is the scopes rule of the Skill type. | No SQL here. |
 | `internal/service/tasks.go` | The task transitions around the lease: `TaskCreate`, `ClaimTask`, `ClaimNextTask`, `RenewTask`, `CompleteTask`, `FailTask`, `ReleaseTask`, `ListTasks`, and the janitor `ReleaseExpiredTasks`. | Every transition is a version through `PutConcept`. Only the lease's token renews, completes, fails or releases. The audit detail carries identifiers, never a title, a reason or a body. |
@@ -133,19 +138,7 @@ Dependency direction: `cmd/capsa` → `internal/{api,mcp,adminui}` → `internal
 
 ## 4. Recipes — the changes you will actually be asked for
 
-**Add an MCP tool.** 1) `internal/mcp/schemas.go`: a schema constant with `name`,
-`description`, `inputSchema` and `annotations` (`readOnlyHint` / `destructiveHint` /
-`idempotentHint`). The description says what the tool does *not* do. 2) `server.go`:
-a `handleX` that starts with `requireScope(ctx, …)`, reads arguments with the
-`get*` helpers, calls the service and answers with `textResult` / `errorResult`
-(service errors are `Error: …` text, never transport failures). 3) Add the schema
-and the handler to the slice in `registerTools`; `addTool` parses the schema and
-registers the tool. 4) Tests in `server_test.go` (`newFixture`). 5) README "MCP
-tools", the tool table in `skills/capsa-setup/SKILL.md`, the admin page if it
-lists tools. *This is the server on `main` (mcp-go). It is being moved to the
-official SDK (`github.com/modelcontextprotocol/go-sdk`) on a branch in flight —
-§8, item 8 — and the recipe is rewritten at that merge; `docs/mcp.md` is the
-contract of the new server.*
+**Add an MCP tool.** 1) `internal/mcp/schemas.go`: a schema constant — the tool's input as JSON Schema, `additionalProperties: false`, every property described, every bound written (`minimum`, `maximum`, `pattern`). 2) In the tool family's file (`tools.go`, `tasks.go`, `skills.go`, `lint.go`): the `*gomcp.Tool` (its description says what the tool does *not* do, stays under 125 words and carries one example call; `readOnly` only on reads — `okf_lint` is not one, since `fix: apply` writes), a typed input struct that mirrors the schema and an output struct (the SDK derives the `outputSchema` from it), and a handler `func (s *Server) x(ctx, *gomcp.CallToolRequest, in) (*gomcp.CallToolResult, out, error)`: first `tok, res := s.require(ctx, scope)` and `return res, out, nil` when it refuses; then the service; then `fail("tool", err)` for an error, `invalid("tool", …)` for arguments the schema could not refuse, `nil, out, nil` for the answer. 3) `server.go` `registerTools`: one `add(scopeBit, scope, group, tool.Name, func() { addTool(&order, sdk, tool, s.x) })` in the house order. 4) Tests in `server_test.go` (`newFixture`, `endpoint(t, token)`, `e.must(name, args)` for an answer, `e.fails(name, args)` for an `isError`), including a token without the scope and the listing (`mustNames`). 5) [docs/mcp.md](docs/mcp.md) §6, the README's "MCP tools" row, the row in `skills/capsa-setup/SKILL.md`, the CHANGELOG. A tool that outgrows the byte budget is fitted, never returned whole (`budget.go`); a page takes its cursor from `cursor.go`.
 
 **Add a lint rule.** 1) The registry in `okf/lint.go` (`var registry`): one
 `Rule{ID, Name, Severity, Section, Description}` in id order. An id is stable and
@@ -298,6 +291,13 @@ minutes away from its first write.
   path it takes (`memory_put`, `memory_deprecate`, the admin editor).
 - pgvector is not a "trusted" extension: only a superuser can `CREATE EXTENSION
   vector` — `capsa doctor` says so and prints the exact fix per platform.
+- `capsa mcp` needs `CAPSA_TOKEN`: exit 2 without it, exit 1 for a token that is
+  not active. The variable is in the process's environment, which every child
+  process reads — a stdio server gets the least token that suffices.
+- A tool of a disabled group (`CAPSA_TOOLS`) is an unknown tool (-32602); a tool
+  the token's scopes leave out is refused with the scope it needs. `write` does
+  not imply `read` on the listing.
+- `CAPSA_TOOLS` with an unknown name is refused at load; `memory` is always on.
 
 ## 7. Definition of done
 
@@ -319,42 +319,42 @@ are right until the merge lands and says so in the CHANGELOG.
 
 1. **Reranker evaluation arm** in `docs/eval`: the stage exists (`internal/rerank`),
    the numbers for it do not — no report under `docs/eval/` measures a reranker.
-2. **`memory_edit`** — in flight: section-level edits with `expected_version`
-   (409 on conflict), and `expected_version` on `memory_put` /
-   `memory_deprecate`.
+2. **`memory_edit`** — in flight: the tool, its schema and its tests are written
+   (`internal/mcp/tools.go`, `schemas.go`) and registered once the service has
+   `EditConcept`; with it `expected_version` on `memory_put` and
+   `memory_deprecate` (the service's `ExpectVersion`). Until then neither
+   argument is advertised ([docs/mcp.md](docs/mcp.md) §9).
 3. **Embedding model identity** — in flight: record the model per chunk and
    re-embed on change — a second 1024-dimension model today mixes vectors
-   silently; a byte budget on results with a `truncated` flag.
+   silently. (The byte budget on answers, with `truncated`, is on `main`:
+   `CAPSA_MCP_MAX_RESULT_BYTES`.)
 4. **Files and assets**: content-addressed blobs (zstd, sealed), text
-   extraction, upload through `internal/store`.
-5. **Tasks** — done in the domain layer: `type: Task` concepts with `depends_on`
-   edges and an atomic claim with a lease (`internal/service/tasks.go`,
-   `internal/store/tasks.go`, migration `000003`; a task never stays
-   `in_progress` because a worker died — the janitor in `server.go`). The tools
-   `task_create`, `task_list`, `task_claim`, `task_update` are in flight with the
-   MCP branch; the admin routes are planned (`docs/tasks-skills.md`, §5).
-6. **Skills** — done in the domain layer: `type: Skill` concepts with revisions
-   (`internal/service/skills.go`) and the separate `skills` scope. The tools
-   `skill_list`, `skill_get`, `skill_put`, `skill_deprecate` are in flight with the
-   MCP branch; the admin routes are planned (`docs/tasks-skills.md`, §5). In
-   flight on `feat/skill-folders`: a skill as a folder — `<name>/SKILL.md` and
-   its files, sealed like every content column; `capsa import --skills`,
-   `capsa export --skills`; `files` on `skill_put` and `file` on `skill_get`;
+   extraction, upload through `internal/store`. A first piece is in flight on
+   `feat/skill-folders`: a skill as a folder — `<name>/SKILL.md` and its files,
+   sealed like every content column; `capsa import --skills`, `capsa export
+   --skills`; `files` on `skill_put` and `file` on `skill_get`;
    `docs/skills.md`. A new content column is sealed the way §4 says
    (`TestContentCoverageCanary` finds one that is not).
-7. **The OKF linter** — done: 46 rules in `okf` (`okf.LintBundle`,
-   `okf.LintContent`, `okf.ApplyFixes`), `capsa lint` (`cmd/capsa/lint.go`, with
-   `--fix`), the service's `LintBundle`/`FixBundle`, and the `lint` counts of
-   `capsa import` (`docs/lint.md`). The `okf_lint` tool is in flight with the MCP
-   branch; the admin routes are planned (`docs/lint.md`).
-8. **MCP revision 2026-07-28** — in flight: the server moves to the official SDK
-   (`github.com/modelcontextprotocol/go-sdk`) and speaks the current revision as
-   a stateless core — no sessions; `structuredContent` with an `outputSchema`;
-   errors as `isError`; `tools/list` filtered by the token's scopes; server
-   instructions; the `CAPSA_TOOLS` allow-list of tool groups (`memory`, always
-   on; `tasks`, `skills`, `lint`). Read the specification before designing
-   against it (§0): the revision in force is whatever the site says that day
-   (2026-07-28 on 2026-12-03), not the one named here.
-9. **stdio transport** — in flight: `capsa mcp`, a local MCP server that talks to
-   the service. The MCP Registry `server.json` exists: the `registry` job of
-   `.github/workflows/release.yml` publishes it (`docs/releases.md`).
+5. **Tasks** — done: `type: Task` concepts with `depends_on` edges and an atomic
+   claim with a lease (`internal/service/tasks.go`, `internal/store/tasks.go`,
+   migration `000003`, the janitor in `server.go`), the tools `task_list`,
+   `task_claim` (which also renews), `task_create`, `task_update`, and the admin
+   routes (`docs/tasks-skills.md` §5).
+6. **Skills** — done: `type: Skill` concepts with revisions
+   (`internal/service/skills.go`), the separate `skills` scope, the tools
+   `skill_list`, `skill_get`, `skill_put`, `skill_deprecate`, and the admin
+   routes. In flight: a skill as a folder (item 4).
+7. **The OKF linter** — done: 46 rules in `okf`, `capsa lint` with `--fix`, the
+   service's `LintBundle`/`FixBundle`, the `okf_lint` tool and the admin routes
+   (`docs/lint.md`).
+8. **MCP revision 2026-07-28** — done on `main`: the official SDK
+   (`github.com/modelcontextprotocol/go-sdk`), a stateless core — no sessions;
+   `structuredContent` with an `outputSchema`; errors as `isError`;
+   `tools/list` filtered by the token's scopes and by `CAPSA_TOOLS`; server
+   instructions; a byte budget. In flight, phase 3 of the same branch: the
+   change feed `memory_changes` (§0's third fact). Read the specification before
+   designing against it (§0): the revision in force is whatever the site says
+   that day (2026-07-28 on 2026-12-03), not the one named here.
+9. **stdio transport** — done: `capsa mcp` (`cmd/capsa/mcp.go`). The MCP
+   Registry `server.json` is published by the `registry` job of
+   `.github/workflows/release.yml` (`docs/releases.md`).
