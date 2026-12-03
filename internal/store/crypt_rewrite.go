@@ -128,8 +128,7 @@ func lockedRows[T any](ctx context.Context, tx pgx.Tx, table, query string) ([]T
 func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 	n := 0
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
-		// SET takes no parameters; the value is the repository's own integer.
-		if _, err := tx.Exec(ctx, fmt.Sprintf(`SET LOCAL lock_timeout = %d`, r.rewriteWait.Milliseconds())); err != nil {
+		if _, err := tx.Exec(ctx, lockTimeout(r.rewriteWait)); err != nil {
 			return fmt.Errorf("set lock timeout: %w", err)
 		}
 

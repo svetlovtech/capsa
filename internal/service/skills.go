@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -145,68 +146,100 @@ func (s *Service) skillByName(ctx context.Context, bundleID, name string) (*stor
 
 // PutSkill stores a skill under skills/<name>: type Skill, name, title =
 // name, description, and the body. A changed description or body is a new
-// version; an unchanged one writes nothing. expectedVersion 0 means no
-// check; any other value must be the stored version, or ErrVersionConflict
-// (StoredVersion reads the two) — for a skill that does not exist yet too.
-// On an update the keys PutSkill does not know are kept (§4.1: a producer
-// keeps what it did not change). created tells a new skill from a new
-// version. The token needs the `skills` scope; `write` alone is refused.
-func (s *Service) PutSkill(ctx context.Context, tok *store.Token, slug, name, description, body string, expectedVersion int) (*ConceptView, bool, error) {
+// version; an unchanged one writes nothing. expectedVersion 0 is no check
+// and any other value must be the stored version (ErrVersionConflict;
+// StoredVersion reads the two) — for a skill that does not exist yet too.
+// The options of a concept write apply on top: MustNotExist() makes the call
+// a creation only, refused when the skill is already there. On an update
+// the keys PutSkill does not know are kept (§4.1: a producer keeps what it
+// did not change). created tells a new skill from a new version. The token
+// needs the `skills` scope; `write` alone is refused.
+func (s *Service) PutSkill(ctx context.Context, tok *store.Token, slug, name, description, body string, expectedVersion int, opts ...WriteOption) (*ConceptView, bool, error) {
+	prepared, err := s.prepareSkill(ctx, tok, slug, name, description, body, expectedVersion, opts)
+	if err != nil {
+		return nil, false, err
+	}
+	v, _, err := s.PutConcept(ctx, tok, slug, prepared.path, prepared.content, prepared.opts...)
+	if err != nil {
+		return nil, false, err
+	}
+	return v, prepared.created, nil
+}
+
+// preparedSkill is what prepareSkill worked out: where the skill goes, its
+// file, whether it is new, and the options its write takes.
+type preparedSkill struct {
+	path    string
+	content string
+	created bool
+	opts    []WriteOption
+}
+
+// prepareSkill is PutSkill before the write: every check, and the file. The
+// checks that need the database are reads ahead of it — the write's own
+// conditions (the version, the type it overwrites) are checked in the
+// write's transaction.
+func (s *Service) prepareSkill(ctx context.Context, tok *store.Token, slug, name, description, body string, expectedVersion int, opts []WriteOption) (*preparedSkill, error) {
 	name = strings.TrimSpace(name)
 	if !okf.ValidSkillName(name) {
-		return nil, false, fmt.Errorf("%w: a name is 1..64 characters of [a-z0-9-], got %q", ErrInvalidSkill, name)
+		return nil, fmt.Errorf("%w: a name is 1..64 characters of [a-z0-9-], got %q", ErrInvalidSkill, name)
 	}
 	p := skillsDir + "/" + name
 	if err := ValidatePath(p); err != nil {
-		return nil, false, fmt.Errorf("%w: %q is a reserved filename", ErrInvalidSkill, name) // index, log
+		return nil, fmt.Errorf("%w: %q is a reserved filename", ErrInvalidSkill, name) // index, log
 	}
 	description = strings.TrimSpace(description)
 	if description == "" {
-		return nil, false, fmt.Errorf("%w: a skill needs a description (one sentence: when to use it)", ErrInvalidSkill)
+		return nil, fmt.Errorf("%w: a skill needs a description (one sentence: when to use it)", ErrInvalidSkill)
 	}
 	if expectedVersion < 0 {
-		return nil, false, fmt.Errorf("%w: expected_version is 0 (no check) or a stored version, got %d", ErrInvalidSkill, expectedVersion)
+		return nil, fmt.Errorf("%w: expected_version is 0 (no check) or a stored version, got %d", ErrInvalidSkill, expectedVersion)
+	}
+	if o := writeOpts(opts); o.versionChecked && o.expectedVersion < 0 {
+		return nil, fmt.Errorf("%w: %d; 0 creates only, a stored version is 1 or more", ErrInvalidVersion, o.expectedVersion)
 	}
 	// The scope, before anything is written or created.
 	if err := mayPutType(tok, okf.SkillType); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	b, err := s.bundleForWrite(ctx, tok, slug)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	existing, err := s.repo.GetConcept(ctx, b.ID, p)
 	created := errors.Is(err, store.ErrNotFound)
 	if err != nil && !created {
-		return nil, false, wrap("get skill", err)
+		return nil, wrap("get skill", err)
 	}
 	if !created && existing.Type != okf.SkillType {
-		return nil, false, fmt.Errorf("%w: %s is a %s", ErrExists, p, existing.Type)
+		return nil, fmt.Errorf("%w: %s is a %s", ErrExists, p, existing.Type)
 	}
 	if created {
-		if err := s.nameTaken(ctx, b.ID, name, p); err != nil {
-			return nil, false, err
+		if err := s.nameTaken(ctx, s.repo, b.ID, name, p); err != nil {
+			return nil, err
 		}
 	}
 	content := newSkillFile(name, description, body)
 	if !created {
 		if content, err = updateSkillFile(existing.Content, name, description, body); err != nil {
-			return nil, false, fmt.Errorf("rewrite %s: %w", p, err)
+			return nil, fmt.Errorf("rewrite %s: %w", p, err)
 		}
 	}
 	// The version check is the repository's, in the transaction of the write:
-	// a skill that is not there yet refuses an expected version too.
-	v, _, err := s.PutConcept(ctx, tok, slug, p, content, ExpectVersion(expectedVersion), auditAs("skill.put", nil))
-	if err != nil {
-		return nil, false, err
+	// a skill that is not there yet refuses an expected version too. A
+	// positive expectedVersion is one of the options; zero leaves the
+	// caller's (MustNotExist, or nothing).
+	opts = slices.Clone(opts)
+	if expectedVersion > 0 {
+		opts = append(opts, ExpectVersion(expectedVersion))
 	}
-	return v, created, nil
+	return &preparedSkill{path: p, content: content, created: created, opts: append(opts, auditAs("skill.put", nil))}, nil
 }
 
 // nameTaken refuses a second skill with the name under another path: the
 // name is unique inside the bundle.
-func (s *Service) nameTaken(ctx context.Context, bundleID, name, conceptPath string) error {
-	rows, err := s.repo.ListConceptsByType(ctx, bundleID, okf.SkillType, store.TypedQuery{Limit: allSkillsLimit})
+func (s *Service) nameTaken(ctx context.Context, repo *store.Repo, bundleID, name, conceptPath string) error {
+	rows, err := repo.ListConceptsByType(ctx, bundleID, okf.SkillType, store.TypedQuery{Limit: allSkillsLimit})
 	if err != nil {
 		return wrap("list skills", err)
 	}
