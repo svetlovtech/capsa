@@ -8,7 +8,7 @@ What is built is the state of `main` on 2026-12-03: phases 0–2, content sealin
 
 **Goals**
 
-- Give an agent a memory it can *search by meaning*, in Russian and English, over documents that share no keyword with the question — and that costs the agent a few kilobytes of reading, not the whole corpus.
+- Give an agent a memory it can *search by meaning*, in any language the embedding model covers, over documents that share no keyword with the question — and that costs the agent a few kilobytes of reading, not the whole corpus.
 - Keep the knowledge in a format that outlives the tool: [OKF v0.3](https://okf.md) markdown bundles, exported 1:1. The database is a cache of the files, not the other way round.
 - Seal the content at rest so that a database dump is not a knowledge leak.
 - Run on one PostgreSQL. No second store, no message queue, no object storage: the binary carries its schema.
