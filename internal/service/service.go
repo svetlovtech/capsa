@@ -50,6 +50,8 @@ type Config struct {
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
+	// TaskLease is how long a claim holds a task (0: DefaultTaskLease).
+	TaskLease time.Duration
 }
 
 // defaultRerankCandidates is what the benchmark settled on: the reranker
@@ -202,6 +204,21 @@ func allowed(tok *store.Token, b *store.Bundle) error {
 func visible(tok *store.Token, b *store.Bundle) error {
 	if !tok.AllowsBundle(b.ID) {
 		return fmt.Errorf("%w: %s", ErrNoBundle, b.Slug)
+	}
+	return nil
+}
+
+// mayPutType applies the scope rule of a concept type to a write. A Skill is
+// the text an agent runs under, so an agent must not be able to rewrite the
+// skills it runs under: writing one takes the `skills` scope, which `write`
+// does not imply and `admin` does not either. And `skills` alone grants
+// nothing else: a token that carries it without `write` writes Skills only.
+func mayPutType(tok *store.Token, typ string) error {
+	switch {
+	case typ == okf.SkillType && !tok.HasScope(store.ScopeSkills):
+		return fmt.Errorf("%w: writing a Skill needs the %q scope", ErrForbidden, store.ScopeSkills)
+	case typ != okf.SkillType && tok.HasScope(store.ScopeSkills) && !tok.HasScope(store.ScopeWrite):
+		return fmt.Errorf("%w: the %q scope alone writes Skills only", ErrForbidden, store.ScopeSkills)
 	}
 	return nil
 }
@@ -413,7 +430,9 @@ func chunkInputs(body string) []store.ChunkInput {
 	return out
 }
 
-// rebuildEdges stores the bundle graph computed from the given concepts.
+// rebuildEdges stores the bundle graph computed from the given concepts. Of
+// the task edges only depends_on is stored: blocks is its reverse, which
+// Edges computes, and a relationship is stored once.
 func (s *Service) rebuildEdges(ctx context.Context, bundleID string, concepts []*okf.Concept) (int, error) {
 	var scan *okf.Bundle
 	if concepts == nil {
@@ -435,6 +454,9 @@ func (s *Service) rebuildEdges(ctx context.Context, bundleID string, concepts []
 	edges := scan.Edges()
 	inputs := make([]store.EdgeInput, 0, len(edges))
 	for _, e := range edges {
+		if e.Kind == okf.EdgeBlocks {
+			continue // the reverse of depends_on, computed by Edges; stored once, as depends_on
+		}
 		inputs = append(inputs, store.EdgeInput{Src: e.From, Dst: e.To, Kind: e.Kind})
 	}
 	if err := s.repo.ReplaceEdges(ctx, bundleID, inputs); err != nil {
@@ -550,10 +572,6 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 	if err := ValidatePath(conceptPath); err != nil {
 		return nil, false, err
 	}
-	b, err := s.bundleForWrite(ctx, tok, slug)
-	if err != nil {
-		return nil, false, err
-	}
 	p := NormalizePath(conceptPath)
 	c, err := okf.ParseConcept(p, path.Dir(p), []byte(content))
 	if errors.Is(err, okf.ErrNotConcept) {
@@ -561,6 +579,13 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("parse concept: %w", err)
+	}
+	if err := mayPutType(tok, c.Type); err != nil {
+		return nil, false, err
+	}
+	b, err := s.bundleForWrite(ctx, tok, slug)
+	if err != nil {
+		return nil, false, err
 	}
 	row := s.conceptRow(b.ID, c)
 	_, err = s.repo.GetConcept(ctx, b.ID, p)

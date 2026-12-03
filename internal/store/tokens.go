@@ -14,6 +14,11 @@ const (
 	ScopeRead  = "read"  // memory_search, memory_get, memory_list
 	ScopeWrite = "write" // memory_put, memory_remember, memory_deprecate
 	ScopeAdmin = "admin" // the admin API: tokens, bundles, logs
+	// ScopeSkills writes concepts of type Skill — the text an agent runs
+	// under. It is a write scope of its own: `write` alone does not change
+	// a skill, `skills` alone does not change anything else, and `admin`
+	// does not imply it.
+	ScopeSkills = "skills"
 )
 
 // Token is an agent's bearer token. The plaintext exists only at creation.
