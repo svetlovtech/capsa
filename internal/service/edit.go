@@ -24,8 +24,11 @@ import (
 type WriteOption func(*writeOptions)
 
 type writeOptions struct {
-	// expectedVersion is the version the caller read; 0 is no check.
+	// expectedVersion is the version the caller read, when versionChecked:
+	// zero then means the concept must not exist yet, any other value must
+	// be the stored one.
 	expectedVersion int
+	versionChecked  bool
 	// action is what the audit row of the write says: "concept.put" unless
 	// said otherwise.
 	action string
@@ -39,16 +42,26 @@ type writeOptions struct {
 	detail map[string]any
 }
 
-// ExpectVersion refuses the write when the concept is not at version n — the
-// version the caller read — and writes nothing then (ErrVersionConflict;
-// StoredVersion reads the two versions out of the error). n == 0 is no
-// check. Any other n must be the stored version, and a concept that does not
-// exist yet is refused too. The check is made in the transaction of the
-// write itself, under the row lock: two writers that read the same version
-// cannot both pass.
+// ExpectVersion makes the write conditional on the concept's version, the
+// way an agent read it: n == 0 creates only — a concept that is already
+// there is refused — and any other n must be the stored version. Without
+// the option nothing is checked. A refused write stores nothing
+// (ErrVersionConflict; StoredVersion reads the two versions out of the
+// error). The check is made in the transaction of the write itself, under
+// the row lock: two writers that read the same version cannot both pass,
+// and two creators of one path cannot both create it.
 func ExpectVersion(n int) WriteOption {
-	return func(o *writeOptions) { o.expectedVersion = n }
+	return func(o *writeOptions) { o.expectedVersion, o.versionChecked = n, true }
 }
+
+// MustNotExist is ExpectVersion(0), spelled out: the write creates the
+// concept and is refused when a concept of that path is already there.
+func MustNotExist() WriteOption { return ExpectVersion(0) }
+
+// ErrInvalidVersion marks an expected version that makes no sense where it
+// was given: negative, or "must not exist" on a write that needs the
+// concept.
+var ErrInvalidVersion = errors.New("capsa: invalid expected_version")
 
 // auditAs records the write under another action (an edit or a deprecation
 // is not a put), with identifiers to add to its detail.
@@ -79,7 +92,7 @@ func writeOpts(opts []WriteOption) writeOptions {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if o.expectedVersion > 0 {
+	if o.versionChecked {
 		if o.detail == nil {
 			o.detail = map[string]any{}
 		}
@@ -91,7 +104,8 @@ func writeOpts(opts []WriteOption) writeOptions {
 // storeOptions is the repository's view of the options of a write.
 func (o writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
 	return store.WriteOptions{
-		ExpectedVersion: o.expectedVersion, ExceptLeaseOf: o.exceptLeaseOf, AnyLeaseRefuses: o.anyLeaseRefuses,
+		ExpectedVersion: o.expectedVersion, MustNotExist: o.versionChecked && o.expectedVersion == 0,
+		ExceptLeaseOf: o.exceptLeaseOf, AnyLeaseRefuses: o.anyLeaseRefuses,
 		Audit: &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: o.action, Extra: o.detail},
 	}
 }
@@ -115,7 +129,7 @@ func StoredVersion(err error) (stored, expected int, ok bool) {
 // gave none — so that a deprecation or an edit never overwrites a change
 // that landed between its own read and its write.
 func orExpected(opts []WriteOption, read int) []WriteOption {
-	if writeOpts(opts).expectedVersion > 0 {
+	if writeOpts(opts).versionChecked {
 		return opts
 	}
 	return append(slices.Clone(opts), ExpectVersion(read))

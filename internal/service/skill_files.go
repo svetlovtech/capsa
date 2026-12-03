@@ -142,13 +142,13 @@ func (s *Service) replaceSkillFiles(ctx context.Context, tok *store.Token, bundl
 // removes them, and PutSkill alone never touches them. Every file is
 // checked before anything is written: a bad file — a bad path, not text,
 // too long, too many — refuses the whole write with the path in the error,
-// and the concept does not change. expectedVersion is PutSkill's. The token
-// needs the `skills` scope.
+// and the concept does not change. expectedVersion is PutSkill's, and so
+// are the options (MustNotExist). The token needs the `skills` scope.
 //
 // The concept is written first, then the files. A failure between the two
 // leaves the new SKILL.md with the previous files; the error says so, and
 // the same call again completes the write without a second version.
-func (s *Service) PutSkillWithFiles(ctx context.Context, tok *store.Token, slug, name, description, body string, files []SkillFileInput, expectedVersion int) (*ConceptView, bool, error) {
+func (s *Service) PutSkillWithFiles(ctx context.Context, tok *store.Token, slug, name, description, body string, files []SkillFileInput, expectedVersion int, opts ...WriteOption) (*ConceptView, bool, error) {
 	// The scope, before anything is validated at length or written.
 	if err := mayPutType(tok, okf.SkillType); err != nil {
 		return nil, false, err
@@ -161,7 +161,7 @@ func (s *Service) PutSkillWithFiles(ctx context.Context, tok *store.Token, slug,
 	if err != nil {
 		return nil, false, err
 	}
-	v, created, err := s.PutSkill(ctx, tok, slug, name, description, body, expectedVersion)
+	v, created, err := s.PutSkill(ctx, tok, slug, name, description, body, expectedVersion, opts...)
 	if err != nil {
 		return nil, false, err
 	}
