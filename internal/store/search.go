@@ -24,6 +24,12 @@ type Filter struct {
 	// restriction of the calling token, which must hold in every search mode
 	// whether or not the request names a bundle. nil means no restriction.
 	BundleIDs []string
+	// EmbeddingModel is the model the query vector was made with: only
+	// chunks whose vector the same model made are ranked, so a vector left
+	// by another model is never mixed into the ranking. The vector search
+	// requires it; the full-text search leaves it empty (no restriction: a
+	// chunk waiting for its vector is still found by its words).
+	EmbeddingModel string
 }
 
 // Hit is one chunk a search returned.
@@ -53,31 +59,35 @@ const hitColumns = `c.id AS concept_id, c.bundle_id AS bundle_id, b.slug AS bund
 	c.trust_tier AS trust_tier, c.stale_after AS stale_after, c.stale_malformed AS stale_malformed,
 	k.ord AS ord, k.heading AS heading, k.text AS text, c.version AS version`
 
-// filterSQL is the WHERE clause of both searches; its parameters are $1..$5.
+// filterSQL is the WHERE clause of both searches; its parameters are $1..$6.
 const filterSQL = `($1::uuid IS NULL OR c.bundle_id = $1::uuid)
 	AND (cardinality($5::uuid[]) = 0 OR c.bundle_id = ANY($5::uuid[]))
 	AND ($2::text IS NULL OR c.type = $2::text)
 	AND (cardinality($3::text[]) = 0 OR c.tags && $3::text[])
-	AND ($4::boolean OR c.status IN ('draft', 'stable'))`
+	AND ($4::boolean OR c.status IN ('draft', 'stable'))
+	AND ($6::text IS NULL OR k.embedding_model = $6::text)`
 
 const hitJoins = `memory_chunks k
 	JOIN memory_concepts c ON c.id = k.concept_id
 	JOIN memory_bundles b ON b.id = c.bundle_id`
 
 func filterArgs(f *Filter) []any {
-	var bundleID, typ any
+	var bundleID, typ, model any
 	if f.BundleID != "" {
 		bundleID = f.BundleID
 	}
 	if f.Type != "" {
 		typ = f.Type
 	}
-	return []any{bundleID, typ, toArray(f.Tags), f.IncludeNotCurrent, toArray(f.BundleIDs)}
+	if f.EmbeddingModel != "" {
+		model = f.EmbeddingModel
+	}
+	return []any{bundleID, typ, toArray(f.Tags), f.IncludeNotCurrent, toArray(f.BundleIDs), model}
 }
 
 // SearchVector ranks the embedded chunks by cosine similarity to the query
-// vector. It is an exact scan: at tens of thousands of chunks that is a few
-// milliseconds, and an HNSW index only pays off beyond that.
+// vector. Only chunks whose vector the query's model made are candidates
+// (Filter.EmbeddingModel): a vector another model left is never ranked.
 func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error) {
 	if len(query) != VectorDim {
 		return nil, fmt.Errorf("query vector has %d dimensions, want %d", len(query), VectorDim)
@@ -85,10 +95,13 @@ func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, lim
 	if !validVector(query) {
 		return nil, errors.New("query vector is unusable: NaN, Inf or all zero")
 	}
+	if f.EmbeddingModel == "" {
+		return nil, errors.New("vector search needs the model the query vector was made with: a chunk of another model must not be ranked beside it")
+	}
 	q := vectorLiteral(query)
-	rows, err := r.conn().Query(ctx, `SELECT `+hitColumns+`, 1 - (k.embedding <=> $6::halfvec) AS score FROM `+hitJoins+
+	rows, err := r.conn().Query(ctx, `SELECT `+hitColumns+`, 1 - (k.embedding <=> $7::halfvec) AS score FROM `+hitJoins+
 		` WHERE k.embedding IS NOT NULL AND `+filterSQL+
-		` ORDER BY k.embedding <=> $6::halfvec, c.id, k.ord LIMIT $7`,
+		` ORDER BY k.embedding <=> $7::halfvec, c.id, k.ord LIMIT $8`,
 		append(filterArgs(f), q, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("vector search: %w", err)
@@ -138,14 +151,14 @@ func (r *Repo) SearchFTS(ctx context.Context, terms []string, f *Filter, limit i
 	}
 	rows, err := r.conn().Query(ctx, `WITH lex AS (
 			SELECT DISTINCT l AS lexeme
-			FROM unnest($6::text[]) AS t(word),
+			FROM unnest($7::text[]) AS t(word),
 			LATERAL unnest(tsvector_to_array(to_tsvector('russian', t.word))) AS l(lexeme)
 		), q AS (
 			SELECT to_tsquery('simple', string_agg(quote_literal(lexeme) || ':*', ' | ')) AS tsq FROM lex
 		)
 		SELECT `+hitColumns+`, ts_rank_cd(k.tsv, q.tsq, 1) AS score FROM q, `+hitJoins+
 		` WHERE q.tsq IS NOT NULL AND k.tsv @@ q.tsq AND `+filterSQL+
-		` ORDER BY score DESC, c.path, k.ord LIMIT $7`,
+		` ORDER BY score DESC, c.path, k.ord LIMIT $8`,
 		append(filterArgs(f), toArray(terms), limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("full-text search: %w", err)

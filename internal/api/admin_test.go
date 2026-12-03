@@ -369,6 +369,7 @@ func TestAdminStatus(t *testing.T) {
 	assert.Equal(t, false, r.obj()["embeddings"], "no provider configured")
 	assert.Equal(t, float64(0), r.obj()["sealed_values"])
 	assert.Greater(t, r.obj()["plaintext_values"].(float64), float64(0))
+	assert.Equal(t, float64(0), r.obj()["stale_embeddings"], "no model configured: no vector is another model's")
 
 	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
 	require.NoError(t, err)
