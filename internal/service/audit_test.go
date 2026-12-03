@@ -55,9 +55,11 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", "import-target", "", "")
 	require.NoError(t, err)
+	earlyEpisode, err := svc.Remember(t.Context(), writer, "early-bundle", "a note remembered while the log works")
+	require.NoError(t, err)
 	const marker = "AUDIT-6f0c2b1e-content-never-in-a-log-line"
 
-	refuseAudit(t, pool, "concept.put", "concept.edit", "concept.deprecate", "skill.put", "episode.remember",
+	refuseAudit(t, pool, "concept.put", "concept.edit", "concept.deprecate", "skill.put", "episode.remember", "episode.consolidate",
 		"bundle.create", "bundle.delete", "bundle.import", "token.create", "token.revoke",
 		"task.create", "task.claim", "task.complete", "task.fail", "task.release")
 
@@ -77,7 +79,14 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	require.Error(t, err, "no episode without its row")
 	episodes, err := svc.ListEpisodes(t.Context(), writer, "early-bundle", 10)
 	require.NoError(t, err)
-	assert.Empty(t, episodes)
+	assert.Len(t, episodes, 1, "the one remembered while the log worked, and no other")
+	// A mark is a write too: its row refused, the episode stays in the queue.
+	_, err = svc.Consolidate(t.Context(), writer, "early-bundle", []int64{earlyEpisode}, OutcomeNoop, nil, "")
+	require.Error(t, err, "no mark without its row")
+	states, err := svc.Episodes(t.Context(), writer, "early-bundle", 10)
+	require.NoError(t, err)
+	require.Len(t, states.Episodes, 1)
+	assert.Nil(t, states.Episodes[0].ConsolidatedAt, "the mark went back")
 
 	// Tasks: every transition is its write's row.
 	_, err = svc.TaskCreate(t.Context(), writer, "tasks", TaskInput{Title: "new"})

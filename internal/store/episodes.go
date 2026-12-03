@@ -162,6 +162,17 @@ func (r *Repo) CountEpisodeQueue(ctx context.Context, bundleID string) (n int, o
 	return n, oldest, nil
 }
 
+// CountWaitingEpisodes is how many episodes wait in the queue, over every
+// bundle: the installation's figure the console shows beside its pending
+// chunks.
+func (r *Repo) CountWaitingEpisodes(ctx context.Context) (int, error) {
+	var n int
+	if err := r.conn().QueryRow(ctx, `SELECT count(*) AS waiting FROM memory_episodes WHERE consolidated_at IS NULL`).Scan(&n); err != nil {
+		return 0, opErr("count waiting episodes", err)
+	}
+	return n, nil
+}
+
 // MarkEpisodesConsolidated takes the episodes out of the queue: one
 // statement sets consolidated_at, the outcome and a NULL vector, and the
 // audit row is written in the same transaction, so a mark no row mentions
