@@ -2,7 +2,7 @@
 
 This document records why capsa is the way it is: what it stores, how a search is answered, how content is sealed, and which alternatives were measured and rejected. The benchmark reports it cites are in [`eval/`](eval/); the user-facing summary is the [README](../README.md). Numbers are quoted exactly as the reports hold them.
 
-What is built today is phases 0–2 of [§8](#8-phases) plus content sealing; an opt-in reranker stage is landing on top of them. Files, tasks, consolidation, the admin UI and the stdio transport are planned, not done; the sections that mention them say so.
+What is built is the state of `main` on 2026-12-03: phases 0–2, content sealing, the opt-in reranker stage, tasks and skills in the domain layer, the OKF linter, the admin console and the distribution chain ([§8](#8-phases)). In flight on branches that day, marked as such wherever they appear: `memory_edit`, embedding model identity, the MCP server on the official SDK as revision 2026-07-28 with stdio and the change feed, and a skill as a folder. The journal ([`journal/`](journal/)) says how it got here; the README is the user's page, and its tool table is the one table of the MCP contract.
 
 ## 1. Goals and non-goals
 
@@ -15,22 +15,22 @@ What is built today is phases 0–2 of [§8](#8-phases) plus content sealing; an
 - Put no LLM in the retrieval path: a search is a vector comparison and a sort, costs nothing per call, and answers in milliseconds.
 - Work with a local embeddings endpoint (TEI, Ollama) so that the text never leaves the host, or with a hosted one when quality is worth it.
 - Log every search and every write: the query log is what decides whether the next phases get built.
+- Let agents share work without tripping over each other: a task is claimed under a lease and only its holder closes it; a skill is text an agent follows, which it cannot rewrite under a mere `write` scope ([journal 004](journal/004-2026-12-02-tasks-and-skills.md)).
+- Tell an agent what a consumer will make of a bundle before it is stored: errors are non-conformance only ([journal 005](journal/005-2026-12-02-okf-linter.md)).
 
 **Non-goals**
 
 - Automatic consolidation of raw memories into concepts, forgetting, contradiction handling. These are write-side functions with their own tests to come. Today `memory_remember` is an **append-only episode log**: `memory_search` does not search it, and nothing reads it back into concepts yet — which is why the tool's own description steers an agent to `memory_put` for knowledge that must be found later.
 - Files and assets (PDF, images), text extraction.
-- Tasks with claim semantics.
-- An admin UI. The admin API and the CLI are the interface.
 - Typed relations in OKF (the spec defers them; `x-` keys are kept as-is).
 - Agent-issued SQL over the knowledge base.
 - Multi-tenancy beyond the token's bundle restriction, rate limiting, TLS termination (put a reverse proxy in front), an LLM gateway.
 
 ## 2. Data model
 
-One schema, `memory_*`, created by the binary from the embedded migrations (`migrations/000001_init.up.sql`, `000002_chunk_tsv_plain.up.sql`). The ledger is `schema_migrations` (golang-migrate); migrations run under a session advisory lock (`pg_advisory_lock(hashtextextended('capsa:migrations', 0))`) so replicas can start together. A dirty ledger is reported and never forced.
+One schema, `memory_*`, created by the binary from the embedded migrations (`migrations/000001_init.up.sql`, `000002_chunk_tsv_plain.up.sql`, `000003_tasks.up.sql`). The ledger is `schema_migrations` (golang-migrate); migrations run under a session advisory lock (`pg_advisory_lock(hashtextextended('capsa:migrations', 0))`) so replicas can start together. A dirty ledger is reported and never forced.
 
-A **bundle** is a knowledge base: one OKF bundle, addressed by `slug`. A **concept** is one markdown file with YAML frontmatter; it is stored three ways — parsed (`type`, `title`, `description`, `tags`, `status`, …), as `frontmatter` jsonb with every key (unknown and `x-` keys included), and verbatim as `content` for a 1:1 export. A **chunk** is a heading-delimited piece of the body with its embedding. An **edge** is a markdown link between two concepts of the same bundle. An **episode** is a raw note an agent left through `memory_remember`. **Tokens** carry scopes; the **audit log** records writes; the **query log** records searches.
+A **bundle** is a knowledge base: one OKF bundle, addressed by `slug`. A **concept** is one markdown file with YAML frontmatter; it is stored three ways — parsed (`type`, `title`, `description`, `tags`, `status`, …), as `frontmatter` jsonb with every key (unknown and `x-` keys included), and verbatim as `content` for a 1:1 export. A **chunk** is a heading-delimited piece of the body with its embedding. An **edge** is a markdown link between two concepts of the same bundle. An **episode** is a raw note an agent left through `memory_remember`. A **task lease** says who holds a claimed task and until when. **Tokens** carry scopes; the **audit log** records writes; the **query log** records searches. Tasks and skills are concepts — of `type: Task` and `type: Skill` ([§9](#9-tasks-and-skills)) — with no table of their own beyond the leases.
 
 | Table | Columns | Notes |
 | ----- | ------- | ----- |
@@ -41,8 +41,9 @@ A **bundle** is a knowledge base: one OKF bundle, addressed by `slug`. A **conce
 | `memory_edges` | `id bigserial PK`, `bundle_id uuid FK → bundles (CASCADE)`, `src_id bigint FK → concepts`, `dst_id bigint FK → concepts`, `kind text`; `UNIQUE (src_id, dst_id, kind)`; index on `dst_id` | rebuilt from the links of every concept of the bundle after a write or an import; broken links are not edges |
 | `memory_episodes` | `id bigserial PK`, `bundle_id uuid FK → bundles (CASCADE)`, `content text`, `actor text`, `happened_at timestamptz`, `consolidated_at timestamptz` | `consolidated_at` is NULL for every row today |
 | `memory_tokens` | `id uuid PK`, `name text UNIQUE`, `token_hash text UNIQUE`, `prefix text`, `scopes text[]`, `bundle_ids uuid[]` (NULL = all), `created_at`, `last_used_at`, `revoked_at` | `token_hash` is hex SHA-256 of the plaintext; `prefix` its first 12 characters |
-| `memory_audit_log` | `id bigserial PK`, `token_id uuid`, `actor text`, `action text`, `bundle_id uuid`, `path text`, `detail jsonb`, `created_at`; index `created_at DESC` | actions: `bundle.create`, `bundle.delete`, `bundle.import`, `concept.put`, `episode.remember`, `token.create`, `token.revoke` |
+| `memory_audit_log` | `id bigserial PK`, `token_id uuid`, `actor text`, `action text`, `bundle_id uuid`, `path text`, `detail jsonb`, `created_at`; index `created_at DESC` | actions: `bundle.create`, `bundle.delete`, `bundle.import`, `bundle.lint_fix`, `concept.put`, `episode.remember`, `token.create`, `token.revoke`, and the transitions of [§9](#9-tasks-and-skills): `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `skill.put` |
 | `memory_query_log` | `id bigserial PK`, `token_id uuid`, `tool text`, `query text`, `bundle_id uuid`, `mode text` (`vector` or `fts`), `latency_ms integer`, `results integer`, `top_score real`, `created_at`; index `created_at DESC` | one row per `memory_search` |
+| `memory_task_leases` | `concept_id bigint PK → concepts (CASCADE)`, `token_id uuid`, `holder text` (default empty), `claimed_at timestamptz`, `lease_until timestamptz`; index on `lease_until` | one row per claimed task; no content in it, so nothing sealed (migration `000003`) |
 
 What the OKF consumer does with a file (`okf/okf.go`): only `type` is required; a file without frontmatter or without a `type` is not a concept and is skipped, not an error. Unknown keys and types are kept. `status` absent means `stable`. `stale_after` that does not parse marks the concept `stale_malformed`, which is never fresh. The trust tier comes from the *current* `verified` events only — an event is current when its `at` is not before `generated.at`, or when there is no `generated.at`; `human:` verifiers make `human-reviewed`, any other `machine-confirmed`, none `unverified`. `index.md` and `log.md` are reserved and never concepts; neither is stored, so an export regenerates `index.md` and writes no `log.md`. `capsa import --wrap` turns the plain markdown files of a directory (a README, an AGENTS.md) into concepts of type `Document` with synthesized frontmatter; their change detection is by the original file, so the timestamp in the frontmatter does not make every re-import a new version.
 
@@ -55,7 +56,7 @@ What the OKF consumer does with a file (`okf/okf.go`): only `type` is required; 
 `service.Search` answers one `memory_search`. In order:
 
 1. **Terms.** `Terms(text)` splits the query into lowercase runs of letters and digits of at least two characters, unique, at most 32. They feed the full-text fallback and the key-term boost.
-2. **The shared filter.** `store.Filter` holds one bundle (when the request names one), the token's bundle restriction (`BundleIDs`), the type, the tags (a concept qualifies when it carries at least one of them) and `IncludeNotCurrent`. `filterSQL` is the WHERE clause of *both* search modes; the token's restriction lives there, not in the branch that resolves a bundle name, so it holds whether or not the request names a bundle. `TestTokenBundleRestrictionHoldsInEverySearchMode` guards this. By default only `draft` and `stable` concepts match: deprecated concepts and concepts of an unknown status drop out of search unless `include_deprecated` is set (`memory_list` has the same switch).
+2. **The shared filter.** `store.Filter` holds one bundle (when the request names one), the token's bundle restriction (`BundleIDs`), the type, the tags (a concept qualifies when it carries at least one of them) and `IncludeNotCurrent`. `filterSQL` is the WHERE clause of *both* search modes; the token's restriction lives there, not in the branch that resolves a bundle name, so it holds whether or not the request names a bundle. `TestTokenBundleRestrictionHoldsInEverySearchMode` guards this. By default only `draft` and `stable` concepts match: deprecated concepts and concepts of an unknown status drop out of search unless `include_deprecated` is set (`memory_list` has the same switch). A task's status — `open`, `in_progress`, `done`… — is outside that vocabulary on purpose, which is what takes tasks out of search and of the default listing; they have a listing of their own ([§9](#9-tasks-and-skills)).
 3. **Vector search** when a provider is configured and answers. The query is embedded with the provider's query instruction (`CAPSA_EMBEDDINGS_QUERY_INSTRUCTION`) and `input_type: query`. `SearchVector` is an **exact scan**: `ORDER BY k.embedding <=> $q` over the embedded chunks, `score = 1 − cosine distance`, `LIMIT limit × 4`. At tens of thousands of chunks that is a few milliseconds; an HNSW index only pays off beyond that, and the schema declares none.
 4. **Full-text fallback** when no provider is configured, or when the provider fails. `mode` becomes `fts` and `fallback_reason` says why (`no embedding provider configured`, or `embedding provider failed: …`). `SearchFTS` stems every term with the `russian` configuration (which stems Latin words too), matches each as a prefix (`lexeme:*`, OR'd), ranks with `ts_rank_cd(k.tsv, q, 1)` and returns up to `limit × 4`. Still better than grepping the files (§7), never as good as vectors. With content sealed `tsv` is NULL, so the fallback returns nothing: sealing makes the embedding endpoint a hard dependency of search.
 5. **Re-scoring.** `rerank` applies the cheap, measured tweaks on top of the provider's order. A chunk that literally contains a query term of four or more characters (in `heading + text`, lowercased) gains `0.02` per term, capped at `0.06` — identifiers and numbers stay findable whatever the model makes of them. Then a stable sort by score, and at most two chunks per concept among the first five results (`diversityWindow`), so one long document cannot fill the answer. Cut to `limit` (default 8, maximum 50).
@@ -64,7 +65,71 @@ What the OKF consumer does with a file (`okf/okf.go`): only `type` is required; 
 
 The answer is JSON: `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?}`. `mode` is `vector`, `fts`, or `vector+rerank` when the reranker is on. `score` is the cosine similarity in `vector` mode and `ts_rank_cd` in `fts` mode; the two are not comparable. `stale` is true when `stale_after` has passed or was malformed. The agent reads chunks, then calls `memory_get` for a concept's whole file.
 
-`memory_get` returns the concept (whole file, status, trust tier, staleness, supersession, version) with its neighbours over `memory_edges` — the graph is for navigation, not for ranking (§7). `memory_put` stores a whole file as a concept: a new path creates it, the same path with a changed `content_hash` stores a new version, unchanged content is a no-op; the chunks are replaced and embedded at once when the provider answers, else left for the worker. `memory_deprecate` rewrites only the `status` and `superseded_by` lines of the frontmatter and stores that as a new version. `memory_remember` appends a note to the bundle's episode log (≤ 64 KiB) — append-only, **not searched** by `memory_search`, and consolidated into concepts by nothing yet. It is the cheap way to keep session events and context; knowledge that must be found later goes through `memory_put`.
+`memory_get` returns the concept (whole file, status, trust tier, staleness, supersession, version) with its neighbours over `memory_edges` — the graph is for navigation, not for ranking (§7). `memory_put` stores a whole file as a concept: a new path creates it, the same path with a changed `content_hash` stores a new version, unchanged content is a no-op; the chunks are replaced and embedded at once when the provider answers, else left for the worker. A `type: Skill` file is refused there without the `skills` scope. `memory_deprecate` rewrites only the `status` and `superseded_by` lines of the frontmatter and stores that as a new version. `memory_remember` appends a note to the bundle's episode log (≤ 64 KiB) — append-only, **not searched** by `memory_search`, and consolidated into concepts by nothing yet. It is the cheap way to keep session events and context; knowledge that must be found later goes through `memory_put`. `memory_edit` (a section-level edit by heading, with `expected_version`) and `memory_changes` (the change feed over the audit log) are in flight with the MCP branch.
+
+The order of a write and of a read, as the README draws them (the sources of its two sequence diagrams):
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as agent
+  participant S as internal/service
+  participant R as internal/store
+  participant D as PostgreSQL
+  participant E as embedding provider
+  A->>S: memory_put(bundle, path, content)
+  S->>S: parse the file: refuse one without a type, and a Skill needs the skills scope
+  S->>R: upsert the concept
+  R->>D: the row, sealed: title, description, frontmatter, body, content<br/>AAD memory:concept:<bundle id>:<path>:<column>
+  R->>D: a version row when the content changed<br/>AAD memory:version:<concept id>:<version>:content
+  S->>R: replace the chunks
+  R->>D: heading and text sealed, AAD memory:chunk:<concept id>:<ord>:<column>,<br/>tsv NULL while sealed
+  S->>E: the chunk texts, in plaintext
+  E-->>S: vectors, halfvec(1024)
+  S->>R: store the embeddings
+  Note over S,E: no provider, or it failed: the chunks stay pending,<br/>and the worker embeds them at its next pass
+  S->>R: rebuild the edges of the bundle and audit concept.put
+  S-->>A: bundle, path, version, created, status, trust_tier
+```
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as agent
+  participant S as internal/service
+  participant E as embedding provider
+  participant R as internal/store
+  participant X as reranker (optional)
+  A->>S: memory_search(query, bundle?, type?, tags?)
+  S->>E: the query, in plaintext
+  E-->>S: the query vector
+  S->>R: SearchVector with one filter
+  Note over R: the WHERE clause both search modes share: bundle, type, tags,<br/>current concepts only, and the token's bundle restriction
+  R->>R: exact cosine scan, LIMIT limit x 4, then open the sealed chunks
+  R-->>S: the candidates
+  opt a reranker is configured
+    S->>X: the query and the top CAPSA_RERANK_CANDIDATES texts
+    X-->>S: a relevance score per candidate
+  end
+  S->>S: the reranker's order, or lexRerank: a key-term boost of 0.02 per term, cap 0.06,<br/>then at most 2 chunks per concept among the first 5, then cut to the limit
+  S->>R: one row in the query log (the query sealed) and touch the token
+  S-->>A: mode, hits, low_confidence, fallback_reason, reranker
+  Note over S,E: no provider, or it failed: the full-text fallback, mode fts
+```
+
+An import and an export are the two directions of the same projection:
+
+```mermaid
+flowchart LR
+  dir["a directory of OKF markdown"] -->|"capsa lint --dir"| lint["46 rules; an error is<br/>non-conformance only"]
+  dir -->|"capsa import --dir --slug"| scan["scan the directory<br/>index.md and log.md are reserved"]
+  scan --> counts["lint counts in the import's JSON<br/>never block it"]
+  scan --> concepts["memory_concepts<br/>the parsed columns, the frontmatter,<br/>the file verbatim; unchanged files are skipped"]
+  concepts --> chunks["memory_chunks<br/>cut by headings, 700 to 1400 bytes"]
+  concepts --> edges["memory_edges<br/>one row per link between two concepts"]
+  chunks -->|"capsa index, or the worker"| vectors["embeddings, halfvec(1024)"]
+  concepts -->|"capsa export --slug --dir"| out["the same files, byte for byte,<br/>plus a regenerated index.md"]
+```
 
 An **indexing worker** (`Server.RunWorker`, every `CAPSA_INDEX_INTERVAL_SECONDS`) embeds the chunks a write or an import left pending while the provider was down, 256 at a time. `capsa index` does the same from the CLI.
 
@@ -188,7 +253,7 @@ Paired against local bge-m3 (70 answerable questions), wins / ties / losses and 
 | `episodeAAD(bundleID)` | `memory:episode:<bundle_id>:` | **bundle, not row**: the database assigns the id at insert |
 | `queryAAD()` | `memory:query_log:` | **table, not row** |
 
-Sealed: the `title`, `description`, `frontmatter`, `body` and `content` of a concept; the `content` of a version; the `heading` and `text` of a chunk; the `content` of an episode; the `query` of a query-log row. The full list, with what stays open, is in [SECURITY.md](../SECURITY.md).
+Sealed: the `title`, `description`, `frontmatter`, `body` and `content` of a concept; the `content` of a version; the `heading` and `text` of a chunk; the `content` of an episode; the `query` of a query-log row. The files of a skill join the list when `feat/skill-folders` lands: a new content column is sealed the way the others are — an AAD factory, the write and read paths, `CountContent`, `rewriteContent`, the probes of `proveKey`, and `TestContentCoverageCanary` to find a path that forgets. The full list, with what stays open, is in [SECURITY.md](../SECURITY.md).
 
 **What stays plaintext, and why.** The structural columns the filters and listings need — `path`, `type`, `tags`, `status`, `superseded_by`, `stale_after`, `trust_tier`, the bundle `slug`, `title` and `description` — because a WHERE clause cannot run over ciphertext without leaking the same thing to the database. The vectors (`embedding`), because a vector cannot be computed over ciphertext and is needed for ranking. `content_hash`, the SHA-256 of the file, because it is what makes unchanged content a no-op on re-import and re-put. Tokens (a SHA-256 of the plaintext, the first 12 characters, scopes), the audit log and the metadata of the query log, because they are what an operator reads to run the service. Sealing is for the *text*; the *shape* of the knowledge base is open, and [SECURITY.md](../SECURITY.md) says so.
 
@@ -199,6 +264,18 @@ Sealed: the `title`, `description`, `frontmatter`, `body` and `content` of a con
 **Startup check** (`CheckContent`). `CountContent` counts the sealed and the plaintext values over every content column (in the jsonb column the prefix follows the quote). Sealed values and no key is an error — a service that starts that way answers every read with an error. With a key, `proveKey` opens the first sealed value of every table that has one (concepts, versions, chunks, episodes, query log) through the same row helpers the read paths use, so a wrong key is refused at startup rather than discovered one request at a time. Plaintext values with a key are a warning with the count ("run `capsa encrypt`"), not an error: rows written before the key existed are read as they are.
 
 **Rewrite** (`capsa encrypt`, `capsa decrypt`; `crypt_rewrite.go`). `rewriteContent` walks every content column of every table and rewrites the values not yet in the target form, **in one transaction** with `SET LOCAL lock_timeout = '30s'` and `SELECT … FOR UPDATE` on every table. A write that lands meanwhile waits for the lock and then sees the rewritten row, instead of being overwritten with a seal of the text it replaced (`TestEncryptAllKeepsAConcurrentWrite`). A connection that holds content rows for 30 s — an agent writing, a transaction left open — fails the run with "run it again when agents are idle". Sealing a chunk sets its `tsv` to NULL; unsealing rebuilds it. The command is deliberate about its blast radius: `encrypt --dry-run` only counts; `decrypt` without `--yes` prints what it would change and exits non-zero.
+
+The three moves and the one check, as the README draws them:
+
+```mermaid
+flowchart LR
+  plain["plaintext rows<br/>no key set"] -->|"capsa encrypt --yes<br/>one transaction, FOR UPDATE on every row"| sealed["sealed rows<br/>enc1:key-id:base64(nonce and ciphertext)"]
+  sealed -->|"capsa decrypt --yes"| plain
+  sealed --> start["at every start: the key check<br/>opens one sealed value of every table"]
+  start -->|"a wrong key, or sealed content and no key"| refuse["the server refuses to start"]
+  start -->|"the key opens them"| serve["serves; every read opens its value<br/>with AAD memory:table:row:column"]
+  sealed --> dump[("what the database sees: ciphertext for the text;<br/>paths, types, tags, statuses, vectors<br/>and content hashes in the clear")]
+```
 
 **Known limits.** Episodes and query-log rows are bound to their bundle and table, not to their row (their ids are assigned at insert), so a sealed episode can be moved within its bundle without failing the open. `content_hash` is a plaintext fingerprint: it confirms a guess. The vectors are a function of the content and are stored in the clear. Bundle titles and descriptions are not sealed. And a lost key is a lost database — there is no escrow, which is why the key is made deliberately (`capsa keygen`) and never at a first start.
 
@@ -250,7 +327,7 @@ The CLI (`cmd/capsa`) is the third surface and the operational one: `serve`, `re
 
 ## 7. Decisions
 
-Kept, with the reason.
+Kept, with the reason. The comparisons of this section were measured in the experiment that preceded capsa, on the question set §4 describes; the reports under [`eval/`](eval/) hold the model tables and not the hybrid, GraphRAG and LLM-rerank comparisons, which are quoted from the experiment's notes and cannot be re-run here.
 
 - **OKF as the format.** Markdown with frontmatter and links is readable by agents and by people, diffs well, and survives the tool. The database is a projection of it; `export` is the inverse of `import`.
 - **PostgreSQL only, pgvector for the vectors.** One thing to operate. The schema is embedded; the binary is the only thing that creates or changes tables.
@@ -265,24 +342,97 @@ Kept, with the reason.
 - **A startup key check.** A wrong key found one request at a time is a bad day; found at startup it is a log line.
 - **Rewrite under `FOR UPDATE` in one transaction.** A seal of the text a concurrent write replaced is data loss; the lock makes the writer wait and see the rewritten row.
 - **`low_confidence` advisory, not a refusal.** The cosine of an unanswerable question overlaps that of an answerable one for every model measured (§4.8); a threshold would refuse answerable questions. The agent reads the chunks.
+- **A task is a concept with a lease, not a row in a jobs table.** The lifecycle lives in OKF's `status`, the dependencies in an `x-` key, so a bundle that holds tasks still exports 1:1 and reads in any consumer; the lease is the one thing the format cannot carry, and it holds no content ([journal 004](journal/004-2026-12-02-tasks-and-skills.md), [§9](#9-tasks-and-skills)).
+- **`skills` is a scope of its own.** An agent must not rewrite the skills it runs under: `write` does not imply `skills`, `admin` does not either, and `skills` alone writes nothing else (journal 004).
+- **The linter is permissive because the format is.** An error is non-conformance or a file that cannot be read; every SHOULD is a warning; the fixes are line edits only, checked by re-parsing ([journal 005](journal/005-2026-12-02-okf-linter.md), [`lint.md`](lint.md)).
+- **The admin console is one page with no build step** — embedded static files, a CSP without `inline`, API strings through `textContent` — and was checked against a running instance, not against its source ([journal 006](journal/006-2026-12-02-readme-landing-admin.md), `internal/adminui/DESIGN.md`).
+- **Every system gets a package from one release pipeline**, with what is still open written down rather than promised ([journal 009](journal/009-2026-12-02-distribution.md), [`releases.md`](releases.md)).
+- **The release carries the licences and notices of what it bundles.** `scripts/thirdparty.sh` inventories the modules of the six release targets — not the module graph, which names hundreds capsa never compiles — and fails closed on a licence it does not know or a `NOTICE` file left unreproduced; one was found, in `go.yaml.in/yaml/v3`, and is carried ([`licenses/`](licenses/README.md)).
 
 Rejected outright: typed relations (the spec defers them), MCP resources (content goes through tools), an LLM gateway, agent-issued SQL, an auto-generated key (one that is generated and then lost takes the database with it), an environment variable as the preferred key source (the file wins; §5).
 
 ## 8. Phases
 
+The state on 2026-12-03. *In flight* means a branch was being written that day and nothing was merged: read it as planned, never as done.
+
 | Phase | What | Status |
 | ----- | ---- | ------ |
 | 0 | Skeleton: schema, embedded migrations under an advisory lock, CI against `pgvector/pgvector:pg16`, `doctor` | done |
 | 1 | OKF: import/export with a round trip, the v0.3 consumer rules, versions, edges | done |
-| 2 | MCP over Streamable HTTP, tokens with scopes and bundle restriction, audit and query logs | done |
+| 2 | MCP over Streamable HTTP, tokens with scopes and bundle restriction, audit and query logs | done (the server of 0.1.0, on mcp-go) |
 | — | Content sealing: the Box, AAD per row and column, the startup check, the rewrite, `tsv` as a plain column | done |
-| 3 | Reranker stage (opt-in): a cross-encoder re-orders the top vector candidates | in progress (`internal/rerank`) |
-| 4 | Section-level `memory_edit` with a version check: edit one section of a concept, refuse a stale version | planned |
-| 5 | Files and assets: blobs, upload, text extraction (pdf, docx, txt, md, html, csv, json), a local stdio MCP server that reads the bytes | planned |
-| 6 | Tasks: concepts of type `Task` with a lease-based claim (two agents race, exactly one wins) | planned |
-| 7 | Editable skills: a bundle of skills an agent reads and improves | planned |
-| 8 | stdio transport: a local MCP server that talks to the service | planned |
-| 9 | Admin UI over the admin API | planned |
+| 3 | Reranker stage (opt-in): a cross-encoder re-orders the top vector candidates | done as a stage; its evaluation arm — the numbers under `eval/` — is not written |
+| 4 | Section-level `memory_edit` with a version check: edit one section of a concept, refuse a stale version | in flight (with the MCP branch; `expected_version` on `memory_put` and `memory_deprecate` too) |
+| 5 | Files and assets: blobs, upload, text extraction (pdf, docx, txt, md, html, csv, json) | planned; a first piece is in flight — a skill's own files, sealed ([§9](#9-tasks-and-skills)) |
+| 6 | Tasks: concepts of type `Task` with a lease-based claim (two agents race, exactly one wins) | done in the domain layer and the CLI-less parts ([§9](#9-tasks-and-skills)); the tools `task_create`, `task_list`, `task_claim`, `task_update` in flight; the admin routes not wired |
+| 7 | Skills: a bundle of skills an agent reads and improves | done in the domain layer ([§9](#9-tasks-and-skills)); the tools in flight; a skill as a folder in flight; the admin routes not wired |
+| 8 | stdio transport: a local MCP server that talks to the service | in flight (`capsa mcp`); the MCP Registry `server.json` is published by the release chain |
+| 9 | Admin UI over the admin API | done (`/admin/`, `internal/adminui/`) |
 | 10 | Consolidation of episodes into concepts, and forgetting | planned |
+| — | The OKF linter: 46 rules, `capsa lint` with `--fix`, the service over stored bundles | done ([`lint.md`](lint.md)); the `okf_lint` tool in flight; the admin routes not wired |
+| — | MCP revision 2026-07-28 on the official SDK: a stateless core, structured content, `isError`, `tools/list` filtered by scope and by `CAPSA_TOOLS`, server instructions, the change feed `memory_changes` | in flight; [`mcp.md`](mcp.md) is its contract |
+| — | Distribution: archives, Linux packages, Scoop, a Homebrew cask, the install script, the GHCR image, the MCP Registry | done ([`releases.md`](releases.md)); the first release to carry the packages and the notices is the next one |
 
 Phases 3 and up are built when the query log (`/api/admin/stats`) shows agents use the memory. The sketch for consolidation, so the direction is on record: after a number of new episodes, or on a timer, an LLM extracts entities and facts from them; for each candidate it sees the top-k similar concepts and decides ADD, UPDATE, DELETE or NOOP. UPDATE stores new content with `generated` refreshed and the episode added to `sources`; a contradiction becomes `status: deprecated` with `superseded_by`, which is OKF-native; a human `verified` event is never touched automatically (the trust tier may drop, which is what §5.3 of the spec intends). Forgetting would run nightly: a concept with a low strength, no pin and no incoming links from non-deprecated concepts for 14 days is marked forgotten and leaves the default search; 90 days later it is deleted. These are write-side functions and will be tested with deterministic scenarios, not a QA benchmark.
+
+## 9. Tasks and skills
+
+Two concept types the domain layer gives a meaning to; the model, the scopes rule, the service API and what is wired are in [`tasks-skills.md`](tasks-skills.md). What belongs here is the decision and the invariant.
+
+A **task** is `type: Task`: its lifecycle in the OKF `status` field (`open`, `in_progress`, `done`, `failed`, `cancelled`), its dependencies in the extension key `x-capsa-depends-on`. A **skill** is `type: Skill` with a `name` and a `description`, stored under `skills/<name>`; its body is the instruction text an agent follows, and writing it takes the `skills` scope. Both are ordinary concepts — verbatim, versioned, sealed, exported 1:1 — so the format outlives the tool.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> open: task_create
+  open --> in_progress: task_claim takes the lease
+  in_progress --> in_progress: the holder renews the lease, no version
+  in_progress --> done: task_update complete
+  in_progress --> failed: task_update fail, with a reason
+  in_progress --> open: task_update release
+  in_progress --> open: the lease ran out, the janitor writes open
+  open --> cancelled: memory_put with status cancelled
+  done --> [*]
+  failed --> [*]
+  cancelled --> [*]
+  note right of open
+    Two agents call task_claim at once: one INSERT wins,
+    the other changes nothing and is told the task is claimed.
+    Ready means open, every dependency done, no live lease.
+  end note
+  note right of in_progress
+    Every transition is a new version of the concept.
+    The lease row holds a token id, a holder and lease_until:
+    no content, so nothing sealed.
+  end note
+```
+
+The invariant: **a task never stays `in_progress` because a worker died.** The claim is one statement (`INSERT … ON CONFLICT (concept_id) DO UPDATE … WHERE lease_until <= now()`), so concurrent claimants serialize on the conflict and exactly one wins; the status write that follows is a version through the ordinary write path, and a claim whose status write fails gives its lease back. The janitor (`ReleaseExpiredTasks`, in the server's worker at start and at every `CAPSA_INDEX_INTERVAL_SECONDS`, with or without an embeddings provider) returns an `in_progress` task with no live lease to `open` as `process:lease-janitor`. The database clock decides when a lease has run out. What the contract of the MCP tools leaves out is renewal: the service has `RenewTask` and no tool calls it, so a task must be finished within `CAPSA_TASK_LEASE_SECONDS` (900 s by default) or claimed again after the janitor returns it.
+
+A **skill as a folder** is in flight on `feat/skill-folders`: `<name>/SKILL.md` and the files it needs, stored with the skill and sealed like every content column, with `capsa import --skills` and `capsa export --skills` ([`skills.md`](skills.md)).
+
+## 10. The linter
+
+The rules, the severities and their decisions are in [`lint.md`](lint.md). The decision that belongs here: the engine is permissive because the format is — **an error is non-conformance only (§11.1), or a file that cannot be read as OKF** — and the fixes are deterministic line edits that are checked by re-parsing, so a fix can never damage a file it meant to tidy. The engine is public (`okf.LintBundle`, `okf.LintContent`, `okf.ApplyFixes`): any project that reads OKF can lint it.
+
+## 11. The surfaces in one picture
+
+```mermaid
+flowchart LR
+  agent["agent<br/>(an MCP client)"] --> bearer["internal/bearer<br/>one gate: token, scopes,<br/>bundle restriction"]
+  bearer --> mcp["internal/mcp<br/>/mcp"]
+  bearer --> api["internal/api<br/>/api/admin"]
+  console["the admin console<br/>/admin/ (static files)"] --> api
+  mcp --> svc["internal/service<br/>the domain logic, no SQL"]
+  api --> svc
+  cli["the capsa CLI<br/>import, lint, encrypt, token"] --> svc
+  subgraph boundary["the sealing boundary: the only code that opens a sealed value"]
+    store["internal/store<br/>all the SQL; seals on a write, opens on a read"]
+  end
+  svc --> store
+  store --> pg[("PostgreSQL + pgvector<br/>concepts, chunks, versions, edges, leases")]
+  svc -. "chunk texts and queries, in plaintext" .-> embed["an embedding provider<br/>Ollama, TEI, OpenRouter"]
+  svc -. "the query and the top candidates" .-> rerank["a reranker, optional<br/>TEI, vLLM, Voyage, Cohere"]
+```
+
+One process over one database. Every request passes `internal/bearer` once; the handlers hold no logic; the service holds no SQL; and only `internal/store` ever opens a sealed value. The embedding provider and the reranker sit outside the process and see plaintext — the accepted boundary of §5. The release chain has its diagram in [`releases.md`](releases.md).
