@@ -12,6 +12,26 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
+// The CLI's lint fix writes as the process: it fixes a Skill like any other
+// concept. FixBundleAs used to stand in with a token of no scope, and the
+// type rule refused every fixable Skill — `capsa lint --slug --fix --yes`
+// failed on a bundle that held one.
+func TestFixBundleAsFixesASkill(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	owner := token(t, svc, store.ScopeWrite, store.ScopeSkills)
+	_, _, err := svc.PutConcept(t.Context(), owner, f.slug, "skills/legacy", "---\ntype: Skill\nname: legacy\n---\n# Legacy\n\nHow to run the old thing.\n")
+	require.NoError(t, err)
+	_, fixed, err := svc.FixBundleAs(t.Context(), "cli:lint", f.slug, true)
+	require.NoError(t, err)
+	require.Len(t, fixed, 1)
+	assert.Equal(t, "skills/legacy", fixed[0].Path)
+	got := mustGet(t, svc, owner, f.slug, "skills/legacy")
+	assert.Contains(t, got.Content, "description: How to run the old thing.")
+	assert.Equal(t, "cli:lint", f.versions(t, "skills/legacy")[0].Actor)
+	assert.Equal(t, "cli:lint", mustAudit(t, f.repo, "bundle.lint_fix", "").Actor)
+}
+
 // A report over a stored bundle has the bundle's context — the neighbors,
 // the ids — and the token's restriction: a foreign bundle is not found.
 func TestLintStoredBundle(t *testing.T) {

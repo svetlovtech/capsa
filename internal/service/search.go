@@ -315,6 +315,9 @@ func (s *Service) Remember(ctx context.Context, tok *store.Token, slug, text str
 	case len(text) > 64<<10:
 		return 0, errors.New("capsa: episode text exceeds 64 KiB")
 	}
+	if err := mayWrite(tok); err != nil {
+		return 0, err
+	}
 	b, err := s.bundleForWrite(ctx, tok, slug)
 	if err != nil {
 		return 0, err

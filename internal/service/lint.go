@@ -60,8 +60,9 @@ func (s *Service) LintBundleAs(ctx context.Context, slug string, opts okf.LintOp
 // what would change and writes nothing; apply stores each fixed concept as
 // a new version through PutConcept, under the calling token, and audits
 // bundle.lint_fix. The report is the one after the run: what a dry run
-// shows is what apply would leave. The token needs the write scope to
-// apply; the bearer layer checks it.
+// shows is what apply would leave. Applying takes the write scope, as every
+// write does (a Skill among the fixed concepts takes `skills`, as always);
+// the service checks it.
 func (s *Service) FixBundle(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error) {
 	return s.fixBundleWith(ctx, tok, slug, apply)
 }
@@ -69,10 +70,15 @@ func (s *Service) FixBundle(ctx context.Context, tok *store.Token, slug string, 
 // FixBundleAs is FixBundle on the CLI's behalf: no calling token, an actor
 // name for the versions and the audit trail.
 func (s *Service) FixBundleAs(ctx context.Context, actor, slug string, apply bool) (*LintReport, []FixedConcept, error) {
-	return s.fixBundleWith(ctx, &store.Token{Name: actor}, slug, apply)
+	return s.fixBundleWith(ctx, systemToken(actor), slug, apply)
 }
 
 func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug string, apply bool) (*LintReport, []FixedConcept, error) {
+	if apply {
+		if err := mayWrite(tok); err != nil {
+			return nil, nil, err
+		}
+	}
 	b, scan, err := s.storedBundle(ctx, tok, slug)
 	if err != nil {
 		return nil, nil, err
