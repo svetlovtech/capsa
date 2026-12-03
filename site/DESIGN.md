@@ -176,8 +176,10 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
   (13rem) lists them and marks the one in view with a wax dot
   (`aria-current`); the plates keep the figure wide. From 70rem the rail
   becomes a row of chips above the plates.
-- The queue plate: a list of eight rows, each a group of episodes (their ids,
-  their text as the service agent's run wrote them, trimmed with "…"), the
+- The queue plate: a list of seven rows (episodes 4–20; the run's first
+  cluster is not quoted), each a group of episodes (their ids,
+  their text as the service agent's run wrote them, trimmed with "…" — a note
+  written in another language is left out of the quote, never translated), the
   agent's call under it, the write's path, status and version, and the
   outcome chip at the right. A cluster example from `docs/mcp.md` §6b sits
   above, the mark and the feed under; two columns of prose close it. On a
