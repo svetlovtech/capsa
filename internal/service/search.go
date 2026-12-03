@@ -26,15 +26,16 @@ var ErrInvalidQuery = errors.New("capsa: query is empty")
 
 // Query is one search.
 type Query struct {
-	Text string
+	Text string `json:"text"`
 	// Bundle is a slug; "" searches every bundle the token may read.
-	Bundle string
-	Type   string
-	Tags   []string
-	// IncludeNotCurrent also returns deprecated concepts.
-	IncludeNotCurrent bool
+	Bundle string   `json:"bundle"`
+	Type   string   `json:"type"`
+	Tags   []string `json:"tags"`
+	// IncludeNotCurrent also returns deprecated concepts — the tool's
+	// `include_deprecated`.
+	IncludeNotCurrent bool `json:"include_deprecated"`
 	// Limit is 0 for DefaultLimit.
-	Limit int
+	Limit int `json:"limit"`
 }
 
 // Hit is one result.
@@ -75,7 +76,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if text == "" {
 		return nil, ErrInvalidQuery
 	}
-	limit := min(max(q.Limit, s.cfg.DefaultLimit), s.cfg.MaxLimit)
+	limit := s.answerLimit(q.Limit)
 	// A token restricted to some bundles searches only those, whether or not
 	// the request names a bundle: the restriction belongs to the one filter
 	// both search modes share, not to the branch that resolves a bundle name.
@@ -149,6 +150,17 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top)
 	_ = s.repo.TouchToken(ctx, tok.ID)
 	return res, nil
+}
+
+// answerLimit is how many hits a search answers with: the limit asked for,
+// where 0 means the default, and nothing above MaxLimit (the tool schema
+// promises 1–50). Only the answer is cut to it — the candidate pool the
+// reranker and the lexical pass work on has its own width.
+func (s *Service) answerLimit(n int) int {
+	if n == 0 {
+		return s.cfg.DefaultLimit
+	}
+	return min(max(n, 1), s.cfg.MaxLimit)
 }
 
 // lowConfidence flags a vector answer that may have nothing behind it: no
@@ -304,15 +316,18 @@ func (s *Service) Remember(ctx context.Context, tok *store.Token, slug, text str
 	case len(text) > 64<<10:
 		return 0, errors.New("capsa: episode text exceeds 64 KiB")
 	}
+	if err := mayWrite(tok); err != nil {
+		return 0, err
+	}
 	b, err := s.bundleForWrite(ctx, tok, slug)
 	if err != nil {
 		return 0, err
 	}
-	id, err := s.repo.InsertEpisode(ctx, b.ID, text, tok.Name)
+	// The row is written in the episode's transaction.
+	id, err := s.repo.InsertEpisode(ctx, b.ID, text, tok.Name, &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: "episode.remember"})
 	if err != nil {
 		return 0, wrap("remember", err)
 	}
-	_ = s.repo.Audit(ctx, tok.ID, tok.Name, "episode.remember", b.ID, "", nil)
 	return id, nil
 }
 
@@ -364,11 +379,13 @@ func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, b
 		return "", nil, fmt.Errorf("token randomness: %w", err)
 	}
 	plaintext := "mem_" + base64.RawURLEncoding.EncodeToString(raw)
-	tok, err := s.repo.CreateToken(ctx, name, hashToken(plaintext), plaintext[:12], scopes, ids)
+	// The row is written in the token's transaction; the plaintext exists
+	// once, so a token that could not be recorded is not minted at all.
+	tok, err := s.repo.CreateToken(ctx, name, hashToken(plaintext), plaintext[:12], scopes, ids,
+		&store.AuditRow{Actor: actor, Action: "token.create", Extra: map[string]any{"scopes": scopes, "bundles": ids}})
 	if err != nil {
 		return "", nil, wrap("create token", err)
 	}
-	_ = s.repo.Audit(ctx, tok.ID, actor, "token.create", "", "", nil)
 	return plaintext, tok, nil
 }
 
@@ -397,10 +414,7 @@ func (s *Service) ListTokens(ctx context.Context) ([]store.Token, error) {
 
 // RevokeToken revokes a token.
 func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
-	if err := s.repo.RevokeToken(ctx, id); err != nil {
-		return wrap("revoke token", err)
-	}
-	return wrap("revoke token", s.repo.Audit(ctx, "", actor, "token.revoke", "", "", nil))
+	return wrap("revoke token", s.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: "token.revoke"}))
 }
 
 // RevokeTokenByName revokes the token with that name.

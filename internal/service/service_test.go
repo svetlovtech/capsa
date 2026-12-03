@@ -265,13 +265,46 @@ func TestSetFrontmatterKeys(t *testing.T) {
 	assert.Equal(t, "---\ntype: x\n---\nbody", got, "an empty value removes the key")
 	_, err = setFrontmatterKeys("no frontmatter", nil)
 	assert.ErrorIs(t, err, ErrInvalidConcept)
+	_, err = setFrontmatterKeys("---\ntype: x\n", nil)
+	assert.ErrorIs(t, err, ErrInvalidConcept, "a block that never closes")
+
+	// A CRLF file keeps every line break, a byte order mark stays in front,
+	// and a new line takes the file's own break.
+	got, err = setFrontmatterKeys("\ufeff---\r\ntype: x\r\nstatus: stable\r\n---\r\n\r\nbody\r\n", map[string]string{"status": "deprecated", "superseded_by": "/new.md"})
+	require.NoError(t, err)
+	assert.Equal(t, "\ufeff---\r\ntype: x\r\nsuperseded_by: /new.md\r\nstatus: deprecated\r\n---\r\n\r\nbody\r\n", got)
+	got, err = setFrontmatterKeys("---\r\ntype: x\r\nsuperseded_by: /old.md\r\n---\r\nbody\r\n", map[string]string{"superseded_by": ""})
+	require.NoError(t, err)
+	assert.Equal(t, "---\r\ntype: x\r\n---\r\nbody\r\n", got, "a removed line takes its line break with it")
+
+	// What is not changed stays byte for byte: the blank line after the block
+	// used to be dropped, and the body's own indentation is kept.
+	got, err = setFrontmatterKeys("---\ntype: x\n---\n\n  indented body\n", map[string]string{"status": "deprecated"})
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: x\nstatus: deprecated\n---\n\n  indented body\n", got)
+	got, err = setFrontmatterKeys("---\r\n---\r\n\r\nbody\r\n", map[string]string{"type": "Note"})
+	require.NoError(t, err)
+	assert.Equal(t, "---\r\ntype: Note\r\n---\r\n\r\nbody\r\n", got, "an empty block takes the key with the file's line break")
+	got, err = setFrontmatterKeys("---\ntype: x\n---", map[string]string{"status": "deprecated"})
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: x\nstatus: deprecated\n---", got, "a file that ends with the delimiter")
+	// Several new keys land in a fixed order whatever the map's iteration.
+	got, err = setFrontmatterKeys("---\ntype: x\n---\n", map[string]string{"status": "deprecated", "superseded_by": "/new.md"})
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: x\nstatus: deprecated\nsuperseded_by: /new.md\n---\n", got)
 }
 
 func TestSearchFallbackAndScope(t *testing.T) {
 	fake := embed.NewFake(1024)
 	svc, _ := newService(t, fake)
+	writer := token(t, svc, store.ScopeWrite)
 	tok := token(t, svc, store.ScopeRead)
-	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "hosts/contabo-main", "---\ntype: Host\n---\nПорт 8115 занят сервисом runet-ip, контейнер backend_runet_ip.\n")
+	// The service checks the write scope itself, whatever the transport did.
+	const host = "---\ntype: Host\n---\nПорт 8115 занят сервисом runet-ip, контейнер backend_runet_ip.\n"
+	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "hosts/contabo-main", host)
+	assert.ErrorIs(t, err, ErrForbidden, "a read token does not write")
+	assert.Contains(t, err.Error(), `"write" scope`)
+	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "hosts/contabo-main", host)
 	require.NoError(t, err)
 
 	fake.Err = errors.New("provider down")
@@ -292,7 +325,7 @@ func TestSearchFallbackAndScope(t *testing.T) {
 
 	// No provider at all: full-text from the start.
 	plain, _ := newService(t, nil)
-	ptok := token(t, plain, store.ScopeRead)
+	ptok := token(t, plain, store.ScopeWrite)
 	_, _, err = plain.PutConcept(t.Context(), ptok, "kb", "a", "---\ntype: x\n---\nЛокальная проверка\n")
 	require.NoError(t, err, "a put without a provider still stores the concept")
 	res, err = plain.Search(t.Context(), ptok, &Query{Text: "локальная проверка", Bundle: "kb"})
@@ -312,7 +345,8 @@ func TestTokenScopesAndBundles(t *testing.T) {
 	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
 	assert.ErrorIs(t, err, ErrExists, "a slug is unique")
 
-	plaintext, tok, err := svc.CreateToken(t.Context(), "admin", "reader", []string{"read"}, []string{"ops"})
+	// Bundle restriction: the token may touch ops, not another bundle.
+	plaintext, tok, err := svc.CreateToken(t.Context(), "admin", "reader", []string{store.ScopeRead, store.ScopeWrite}, []string{"ops"})
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(plaintext, "mem_"))
 	assert.Len(t, plaintext, 36)
@@ -481,7 +515,8 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	}
 	_, err = svc.IndexPending(t.Context(), 10)
 	require.NoError(t, err)
-	_, reader, err := svc.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead}, []string{"alpha"})
+	// The same restriction on a write: the token reads and writes alpha only.
+	_, reader, err := svc.CreateToken(t.Context(), "admin", "alpha-only", []string{store.ScopeRead, store.ScopeWrite}, []string{"alpha"})
 	require.NoError(t, err)
 
 	only := func(res *Result) []string {
@@ -516,7 +551,46 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	}
 
 	_, _, err = svc.PutConcept(t.Context(), reader, "beta", "x", "---\ntype: x\n---\nзапись\n")
-	assert.ErrorIs(t, err, ErrForbidden, "a read token does not write")
+	assert.ErrorIs(t, err, ErrForbidden, "a write into a foreign bundle is forbidden: the restriction holds on writes too")
+	_, _, err = svc.PutConcept(t.Context(), reader, "alpha", "x", "---\ntype: x\n---\nзапись\n")
+	require.NoError(t, err, "and the token's own bundle is open to its writes")
+
+	// The same with the reranker on, in both modes: the candidates come from
+	// the filtered pool, so the reranker never sees — and never scores — a
+	// chunk of the other bundle. Every other filter applies beside the
+	// restriction: a type, tags, and deprecated concepts on request.
+	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4}}
+	_, _, err = svc.PutConcept(t.Context(), writer, "beta", "tagged", "---\ntype: Playbook\ntags: [prod]\nstatus: deprecated\n---\nБета-деплой\n")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), writer, "alpha", "tagged", "---\ntype: Playbook\ntags: [prod]\nstatus: deprecated\n---\nАльфа-деплой\n")
+	require.NoError(t, err)
+	fake.Err = nil
+	_, err = svc.IndexPending(t.Context(), 10)
+	require.NoError(t, err)
+	withRerank := New(svc.repo, fake, svc.logger, Config{Reranker: rr, RerankCandidates: 20})
+	for name, down := range map[string]bool{"vector+rerank": false, "fts+rerank": true} {
+		fake.Err = nil
+		if down {
+			fake.Err = errors.New("provider down")
+		}
+		base, _, _ := strings.Cut(name, "+")
+		res, err := withRerank.Search(t.Context(), reader, &Query{Text: "деплой", Limit: 50, IncludeNotCurrent: true, Type: "Playbook", Tags: []string{"prod"}})
+		require.NoError(t, err, name)
+		assert.True(t, strings.HasPrefix(res.Mode, base), "%s: got %s", name, res.Mode)
+		assert.NotEmpty(t, only(res), "%s: the token's own deprecated, tagged Playbook is there", name)
+		assert.NotContains(t, only(res), "beta", "%s: the other bundle's never appears", name)
+		_, err = withRerank.Search(t.Context(), reader, &Query{Text: "деплой", Bundle: "beta", IncludeNotCurrent: true})
+		assert.ErrorIs(t, err, ErrNoBundle, "%s: a foreign bundle named is not found", name)
+		// The unrestricted writer sees both bundles' Playbooks, deprecated
+		// or not — and with four candidates the reranker does run, on a
+		// pool that was filtered before it.
+		res, err = withRerank.Search(t.Context(), writer, &Query{Text: "деплой", Limit: 50, IncludeNotCurrent: true, Type: "Playbook"})
+		require.NoError(t, err, name)
+		assert.Equal(t, name, res.Mode, "the reranker ran")
+		assert.Len(t, res.Hits, 4, name)
+		assert.ElementsMatch(t, []string{"alpha", "alpha", "beta", "beta"}, only(res))
+	}
+	fake.Err = nil
 }
 
 // Export writes through an os.Root: a symbolic link left in the destination

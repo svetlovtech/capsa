@@ -60,7 +60,7 @@ func millis(d time.Duration) int64 { return d.Milliseconds() }
 // with no live lease is one whose holder died or ran out of time. Returns
 // claimed=false when another token holds the lease; nothing was written then.
 func (r *Repo) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration) (TaskLease, bool, error) {
-	rows, _ := r.db.Query(ctx, `INSERT INTO memory_task_leases (concept_id, token_id, holder, lease_until)
+	rows, err := r.conn().Query(ctx, `INSERT INTO memory_task_leases (concept_id, token_id, holder, lease_until)
 		SELECT c.id, $2::uuid, $3, now() + $4 * interval '1 millisecond'
 		FROM memory_concepts c
 		WHERE c.id = $1 AND c.type = '`+taskType+`' AND c.status IN `+claimableSQL+`
@@ -68,6 +68,9 @@ func (r *Repo) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder s
 			claimed_at = now(), lease_until = EXCLUDED.lease_until
 		WHERE memory_task_leases.lease_until <= now()
 		RETURNING `+leaseReturning, conceptID, tokenID, holder, millis(lease))
+	if err != nil {
+		return TaskLease{}, false, fmt.Errorf("claim task: %w", mapErr(err))
+	}
 	l, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[TaskLease])
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TaskLease{}, false, nil
@@ -78,10 +81,14 @@ func (r *Repo) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder s
 	return l, true, nil
 }
 
-// ClaimedTaskRow is a task the queue claimed: its lease and its path.
+// ClaimedTaskRow is a task the queue claimed: its lease, its path and the
+// task's version at the claim — what the claim's status write is made
+// conditional on.
 type ClaimedTaskRow struct {
 	TaskLease
 	Path string `db:"path"`
+	// Version is the task's version when the lease was taken.
+	Version int `db:"version"`
 }
 
 // ClaimNextReadyTask claims the first ready task of the bundle in path
@@ -92,7 +99,7 @@ type ClaimedTaskRow struct {
 // is claiming and moves on to the next one. Returns ok=false when nothing is
 // ready for this caller.
 func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
-	rows, _ := r.db.Query(ctx, `WITH candidate AS (
+	rows, err := r.conn().Query(ctx, `WITH candidate AS (
 			SELECT c.id
 			FROM memory_concepts c
 			WHERE c.bundle_id = $1::uuid AND c.type = '`+taskType+`' AND c.status IN `+statusOpen+`
@@ -112,9 +119,12 @@ func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID
 			RETURNING concept_id, token_id, holder, claimed_at, lease_until
 		)
 		SELECT x.concept_id AS concept_id, x.token_id::text AS token_id, x.holder AS holder,
-			x.claimed_at AS claimed_at, x.lease_until AS lease_until, true AS live, c.path AS path
+			x.claimed_at AS claimed_at, x.lease_until AS lease_until, true AS live, c.path AS path, c.version AS version
 		FROM claimed x JOIN memory_concepts c ON c.id = x.concept_id`,
 		bundleID, escapeLike(prefix)+"%", tokenID, holder, millis(lease))
+	if err != nil {
+		return ClaimedTaskRow{}, false, fmt.Errorf("claim next task: %w", mapErr(err))
+	}
 	got, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[ClaimedTaskRow])
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ClaimedTaskRow{}, false, nil
@@ -131,9 +141,12 @@ func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID
 // another token's lease is never touched. Returns false when nothing was
 // renewed.
 func (r *Repo) RenewTaskLease(ctx context.Context, conceptID int64, tokenID string, lease time.Duration) (TaskLease, bool, error) {
-	rows, _ := r.db.Query(ctx, `UPDATE memory_task_leases SET lease_until = now() + $3 * interval '1 millisecond'
+	rows, err := r.conn().Query(ctx, `UPDATE memory_task_leases SET lease_until = now() + $3 * interval '1 millisecond'
 		WHERE concept_id = $1 AND token_id = $2::uuid AND lease_until > now()
 		RETURNING `+leaseReturning, conceptID, tokenID, millis(lease))
+	if err != nil {
+		return TaskLease{}, false, fmt.Errorf("renew task lease: %w", mapErr(err))
+	}
 	l, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[TaskLease])
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TaskLease{}, false, nil
@@ -146,7 +159,10 @@ func (r *Repo) RenewTaskLease(ctx context.Context, conceptID int64, tokenID stri
 
 // GetTaskLease returns the lease row of the task, false when it has none.
 func (r *Repo) GetTaskLease(ctx context.Context, conceptID int64) (TaskLease, bool, error) {
-	rows, _ := r.db.Query(ctx, `SELECT `+leaseReturning+` FROM memory_task_leases WHERE concept_id = $1`, conceptID)
+	rows, err := r.conn().Query(ctx, `SELECT `+leaseReturning+` FROM memory_task_leases WHERE concept_id = $1`, conceptID)
+	if err != nil {
+		return TaskLease{}, false, fmt.Errorf("get task lease: %w", mapErr(err))
+	}
 	l, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[TaskLease])
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TaskLease{}, false, nil
@@ -159,20 +175,20 @@ func (r *Repo) GetTaskLease(ctx context.Context, conceptID int64) (TaskLease, bo
 
 // ListTaskLeases returns the lease rows of a bundle's tasks.
 func (r *Repo) ListTaskLeases(ctx context.Context, bundleID string) ([]TaskLease, error) {
-	rows, err := r.db.Query(ctx, `SELECT `+leaseReturning+` FROM memory_task_leases l
+	rows, err := r.conn().Query(ctx, `SELECT `+leaseReturning+` FROM memory_task_leases l
 		JOIN memory_concepts c ON c.id = l.concept_id WHERE c.bundle_id = $1::uuid ORDER BY l.concept_id`, bundleID)
 	if err != nil {
 		return nil, fmt.Errorf("list task leases: %w", mapErr(err))
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[TaskLease])
-	return out, mapErr(err)
+	return out, opErr("list task leases", err)
 }
 
 // ReleaseTaskLease deletes the lease of the task when it is the token's.
 // Returns false when the task had no lease of that token: released already,
 // or run out and taken by another token.
 func (r *Repo) ReleaseTaskLease(ctx context.Context, conceptID int64, tokenID string) (bool, error) {
-	ct, err := r.db.Exec(ctx, `DELETE FROM memory_task_leases WHERE concept_id = $1 AND token_id = $2::uuid`, conceptID, tokenID)
+	ct, err := r.conn().Exec(ctx, `DELETE FROM memory_task_leases WHERE concept_id = $1 AND token_id = $2::uuid`, conceptID, tokenID)
 	if err != nil {
 		return false, fmt.Errorf("release task lease: %w", mapErr(err))
 	}
@@ -201,7 +217,7 @@ type StaleTask struct {
 // Expired rows on tasks that are not in_progress are deleted and not
 // returned: there is no status left to write.
 func (r *Repo) ExpireTaskLeases(ctx context.Context, limit int) ([]StaleTask, error) {
-	rows, err := r.db.Query(ctx, `WITH stale AS (
+	rows, err := r.conn().Query(ctx, `WITH stale AS (
 			SELECT c.id, c.bundle_id, l.holder AS holder, (l.concept_id IS NULL) AS no_lease
 			FROM memory_concepts c LEFT JOIN memory_task_leases l ON l.concept_id = c.id
 			WHERE c.type = '`+taskType+`' AND c.status = '`+statusLive+`'
@@ -231,7 +247,7 @@ func (r *Repo) ExpireTaskLeases(ctx context.Context, limit int) ([]StaleTask, er
 	// Hygiene: a lease that ran out on a task that is not in_progress (the
 	// write of done or open landed, the release of the lease after it did
 	// not) is deleted without a status write. A live one is never touched.
-	if _, err := r.db.Exec(ctx, `DELETE FROM memory_task_leases l USING memory_concepts c
+	if _, err := r.conn().Exec(ctx, `DELETE FROM memory_task_leases l USING memory_concepts c
 		WHERE c.id = l.concept_id AND c.status <> '`+statusLive+`' AND l.lease_until <= now()`); err != nil {
 		return nil, fmt.Errorf("expire task leases: %w", mapErr(err))
 	}
@@ -275,7 +291,7 @@ func (r *Repo) ListConceptsByType(ctx context.Context, bundleID, typ string, q T
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := r.db.Query(ctx, `SELECT c.id AS id, c.path AS path, c.type AS type, c.title AS title,
+	rows, err := r.conn().Query(ctx, `SELECT c.id AS id, c.path AS path, c.type AS type, c.title AS title,
 		c.description AS description, c.status AS status, c.version AS version, c.updated_at AS updated_at,
 		c.frontmatter AS frontmatter
 		FROM memory_concepts c
@@ -318,7 +334,7 @@ func (r *Repo) ListDependsOn(ctx context.Context, bundleID string, conceptIDs []
 	if len(conceptIDs) == 0 {
 		return nil, nil
 	}
-	rows, err := r.db.Query(ctx, `SELECT s.path AS src_path, d.path AS dst_path, d.status AS dst_status
+	rows, err := r.conn().Query(ctx, `SELECT s.path AS src_path, d.path AS dst_path, d.status AS dst_status
 		FROM memory_edges e
 			JOIN memory_concepts s ON s.id = e.src_id
 			JOIN memory_concepts d ON d.id = e.dst_id
@@ -328,5 +344,5 @@ func (r *Repo) ListDependsOn(ctx context.Context, bundleID string, conceptIDs []
 		return nil, fmt.Errorf("list dependencies: %w", mapErr(err))
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[DependencyEdge])
-	return out, mapErr(err)
+	return out, opErr("list dependencies", err)
 }

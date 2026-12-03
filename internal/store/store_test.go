@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/database"
 	"github.com/svetlovtech/capsa/internal/testdb"
 	"github.com/svetlovtech/capsa/migrations"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // testRepo gives every test a scratch database with the pgvector extension
@@ -133,10 +136,10 @@ func TestBundles(t *testing.T) {
 	assert.Equal(t, int64(1), list[0].Concepts)
 	assert.Equal(t, int64(0), list[1].Concepts, "ops has no concepts yet")
 
-	require.NoError(t, r.DeleteBundle(ctx, "kb"))
+	require.NoError(t, r.DeleteBundle(ctx, "kb", nil))
 	_, err = r.GetConcept(ctx, b.ID, "a")
 	assert.ErrorIs(t, err, ErrNotFound, "concepts go with their bundle")
-	assert.ErrorIs(t, r.DeleteBundle(ctx, "kb"), ErrNotFound)
+	assert.ErrorIs(t, r.DeleteBundle(ctx, "kb", nil), ErrNotFound)
 }
 
 func TestConceptVersions(t *testing.T) {
@@ -147,7 +150,7 @@ func TestConceptVersions(t *testing.T) {
 	c := concept(b.ID, "services/chat", "v1 body")
 	res, err := r.UpsertConcept(ctx, c, "import")
 	require.NoError(t, err)
-	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: true, Version: 1}, res)
+	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: true, Version: 1, Created: true}, res)
 
 	same, err := r.UpsertConcept(ctx, c, "agent")
 	require.NoError(t, err)
@@ -191,7 +194,7 @@ func TestConceptVersions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, list, 2)
 
-	n, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"services/chat"})
+	n, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"services/chat"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), n)
 	list, _ = r.ListConcepts(ctx, b.ID, "", true)
@@ -355,9 +358,9 @@ func TestEpisodes(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	id, err := r.InsertEpisode(ctx, b.ID, "tried X, failed because of Y", "agent-1")
+	id, err := r.InsertEpisode(ctx, b.ID, "tried X, failed because of Y", "agent-1", nil)
 	require.NoError(t, err)
-	_, err = r.InsertEpisode(ctx, "00000000-0000-0000-0000-000000000000", "no bundle", "agent-1")
+	_, err = r.InsertEpisode(ctx, "00000000-0000-0000-0000-000000000000", "no bundle", "agent-1", nil)
 	assert.Error(t, err, "a foreign key refuses an unknown bundle")
 	eps, err := r.ListEpisodes(ctx, b.ID, 10)
 	require.NoError(t, err)
@@ -370,7 +373,7 @@ func TestTokens(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	tok, err := r.CreateToken(ctx, "agent-1", "hash1", "mem_abc", []string{ScopeRead, ScopeWrite}, []string{b.ID})
+	tok, err := r.CreateToken(ctx, "agent-1", "hash1", "mem_abc", []string{ScopeRead, ScopeWrite}, []string{b.ID}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{b.ID}, tok.BundleIDs)
 	assert.True(t, tok.Active())
@@ -378,7 +381,7 @@ func TestTokens(t *testing.T) {
 	assert.False(t, tok.HasScope(ScopeAdmin))
 	assert.True(t, tok.AllowsBundle(b.ID))
 	assert.False(t, tok.AllowsBundle("other"))
-	_, err = r.CreateToken(ctx, "agent-1", "hash2", "mem_", []string{ScopeRead}, nil)
+	_, err = r.CreateToken(ctx, "agent-1", "hash2", "mem_", []string{ScopeRead}, nil, nil)
 	assert.Error(t, err, "names are unique")
 
 	got, err := r.GetTokenByHash(ctx, "hash1")
@@ -392,7 +395,7 @@ func TestTokens(t *testing.T) {
 	_, err = r.GetTokenByHash(ctx, "nope")
 	assert.ErrorIs(t, err, ErrNotFound)
 
-	all, err := r.CreateToken(ctx, "agent-2", "hash2", "mem_def", []string{ScopeRead}, nil)
+	all, err := r.CreateToken(ctx, "agent-2", "hash2", "mem_def", []string{ScopeRead}, nil, nil)
 	require.NoError(t, err)
 	assert.Nil(t, all.BundleIDs)
 	assert.True(t, all.AllowsBundle("anything"))
@@ -402,12 +405,38 @@ func TestTokens(t *testing.T) {
 	assert.Len(t, list, 2)
 	assert.Equal(t, "agent-2", list[0].Name, "newest first")
 
-	require.NoError(t, r.RevokeToken(ctx, tok.ID))
-	require.NoError(t, r.RevokeToken(ctx, tok.ID), "revoking twice is fine")
+	require.NoError(t, r.RevokeToken(ctx, tok.ID, nil))
+	require.NoError(t, r.RevokeToken(ctx, tok.ID, nil), "revoking twice is fine")
 	got, err = r.GetTokenByHash(ctx, "hash1")
 	require.NoError(t, err)
 	assert.False(t, got.Active())
-	assert.ErrorIs(t, r.RevokeToken(ctx, "00000000-0000-0000-0000-000000000000"), ErrNotFound)
+	assert.ErrorIs(t, r.RevokeToken(ctx, "00000000-0000-0000-0000-000000000000", nil), ErrNotFound)
+}
+
+// The result types serialize in snake_case like every other answer, and a
+// JSON column is an object in the output, not the base64 of its bytes.
+func TestResultTypesSerializeInSnakeCase(t *testing.T) {
+	at := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	raw, err := json.Marshal(ConceptSummary{BundleID: bundleIDZero, Path: "services/chat", Type: "Service", Title: "chat",
+		Description: "Telegram bridge", Status: "stable", Version: 2, UpdatedAt: at})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"bundle_id":"`+bundleIDZero+`","path":"services/chat","type":"Service","title":"chat",
+		"description":"Telegram bridge","status":"stable","version":2,"updated_at":"2026-12-03T10:00:00Z"}`, string(raw))
+	assert.NotContains(t, string(raw), "BundleID", "no Go field name reaches a caller")
+
+	raw, err = json.Marshal([]Neighbor{{Path: "services/joy", Kind: "link", Out: true}})
+	require.NoError(t, err)
+	assert.Equal(t, `[{"path":"services/joy","kind":"link","out":true}]`, string(raw))
+
+	raw, err = json.Marshal(AuditEntry{ID: 7, Actor: "agent", Action: "concept.put", Path: "services/chat", Detail: json.RawMessage(`{"version": 2}`), CreatedAt: at})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"id":7,"actor":"agent","action":"concept.put","path":"services/chat","detail":{"version":2},
+		"created_at":"2026-12-03T10:00:00Z"}`, string(raw), "the detail is the JSON object, not base64")
+
+	raw, err = json.Marshal(Bundle{Slug: "kb", Settings: json.RawMessage(`{"embedding":{"model":"m"}}`)})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"id":"","slug":"kb","title":"","description":"","okf_version":"","settings":{"embedding":{"model":"m"}},
+		"created_at":"0001-01-01T00:00:00Z","updated_at":"0001-01-01T00:00:00Z"}`, string(raw))
 }
 
 func TestLogs(t *testing.T) {
@@ -501,7 +530,7 @@ func TestEncryptedContent(t *testing.T) {
 	assert.Equal(t, c.Body, pending[0].Text, "the indexer embeds plaintext")
 
 	// the full-text search has nothing to match
-	_, err = r.InsertEpisode(t.Context(), b.ID, "записал заметку", "agent")
+	_, err = r.InsertEpisode(t.Context(), b.ID, "записал заметку", "agent", nil)
 	require.NoError(t, err)
 	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", "как деплоить", b.ID, "vector", 0, 0, nil))
 	fts, err := r.SearchFTS(t.Context(), []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
@@ -564,7 +593,16 @@ func TestEncryptAllAndDecryptAll(t *testing.T) {
 	require.Len(t, fts, 1, "unsealed: the full-text index is rebuilt")
 }
 
+// hasPrefix tells a sealed value from a plaintext one.
 func hasPrefix(s string) bool { return len(s) > 6 && s[:5] == sealedPrefix }
+
+// detailOf reads one key of an audit row's detail.
+func detailOf(t *testing.T, raw []byte, key string) any {
+	t.Helper()
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(raw, &m))
+	return m[key]
+}
 
 // A write that lands while EncryptAll runs is not lost: the rewrite locks the
 // rows it walks, so the writer's text is what ends up sealed — not a seal of
@@ -641,6 +679,11 @@ func TestCheckContent(t *testing.T) {
 	_, err = r.CheckContent(t.Context())
 	require.Error(t, err, "sealed content with no key")
 	assert.Contains(t, err.Error(), "no content key")
+	// The message names both ways out: the key back, or the decrypt that
+	// lets an operator stay without encryption. Identifiers only.
+	assert.Contains(t, err.Error(), "restore it", "the key")
+	assert.Contains(t, err.Error(), "`capsa decrypt --yes`", "the way to stay without encryption")
+	assert.Equal(t, 1, strings.Count(err.Error(), "content values are sealed"), "one sentence after the count")
 }
 
 // Every column that holds content is sealed: a marker written through each
@@ -661,7 +704,7 @@ func TestContentCoverageCanary(t *testing.T) {
 	res, err := r.UpsertConcept(t.Context(), c, "test")
 	require.NoError(t, err)
 	require.NoError(t, r.ReplaceChunks(t.Context(), res.ID, []ChunkInput{{Ord: 0, Heading: marker, Text: marker}}))
-	_, err = r.InsertEpisode(t.Context(), b.ID, marker, "agent")
+	_, err = r.InsertEpisode(t.Context(), b.ID, marker, "agent", nil)
 	require.NoError(t, err)
 	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", marker, b.ID, "vector", 0, 0, nil))
 
@@ -726,6 +769,28 @@ func TestSetChunkEmbeddingsRefusesUnusableVectors(t *testing.T) {
 	pending, err = r.ListPendingChunks(t.Context(), 10)
 	require.NoError(t, err)
 	assert.Empty(t, pending)
+}
+
+// The pending chunks of one concept are that concept's alone, in order, and
+// only the ones still without an embedding: what a write of the concept
+// embeds. The installation-wide listing is the indexer's.
+func TestListPendingChunksOf(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	a := seedConcept(t, r, b.ID, "a", "body", []ChunkInput{{Ord: 0, Heading: "A", Text: "first"}, {Ord: 1, Heading: "A", Text: "second"}})
+	seedConcept(t, r, b.ID, "b", "body", []ChunkInput{{Ord: 0, Heading: "B", Text: "other"}})
+	require.NoError(t, r.SetChunkEmbeddings(ctx, a.ID, []int{0}, [][]float32{unit(0)}))
+
+	mine, err := r.ListPendingChunksOf(ctx, a.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []PendingChunk{{ConceptID: a.ID, Ord: 1, Heading: "A", Text: "second"}}, mine, "b's chunk is not read, and a's embedded one is done")
+	all, err := r.ListPendingChunks(ctx, 10)
+	require.NoError(t, err)
+	assert.Len(t, all, 2, "the indexer's listing is the whole installation's")
+	none, err := r.ListPendingChunksOf(ctx, 9999)
+	require.NoError(t, err)
+	assert.Empty(t, none)
 }
 
 // The vector text sent to pgvector: the shortest float32 spelling of every
@@ -801,20 +866,25 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		{"UpsertBundle", func() error { _, err := r.UpsertBundle(ctx, "kb", "t", "d", "0.3", nil); return err }},
 		{"GetBundle", func() error { _, err := r.GetBundle(ctx, "kb"); return err }},
 		{"ListBundles", func() error { _, err := r.ListBundles(ctx); return err }},
-		{"DeleteBundle", func() error { return r.DeleteBundle(ctx, "kb") }},
+		{"DeleteBundle", func() error { return r.DeleteBundle(ctx, "kb", nil) }},
 		{"UpsertConcept", func() error { _, err := r.UpsertConcept(ctx, c, "test"); return err }},
+		{"UpsertConceptIf", func() error {
+			_, err := r.UpsertConceptIf(ctx, c, "test", WriteOptions{ExpectedVersion: 2, Audit: &AuditRow{Action: "concept.put"}})
+			return err
+		}},
 		{"GetConcept", func() error { _, err := r.GetConcept(ctx, bundleIDZero, "a"); return err }},
 		{"ListConcepts", func() error { _, err := r.ListConcepts(ctx, bundleIDZero, "", false); return err }},
-		{"DeleteConceptsNotIn", func() error { _, err := r.DeleteConceptsNotIn(ctx, bundleIDZero, nil); return err }},
+		{"DeleteConceptsNotIn", func() error { _, err := r.DeleteConceptsNotIn(ctx, bundleIDZero, nil, nil); return err }},
 		{"ListVersions", func() error { _, err := r.ListVersions(ctx, 1); return err }},
 		{"ReplaceChunks", func() error { return r.ReplaceChunks(ctx, 1, []ChunkInput{{Ord: 0, Text: "x"}}) }},
 		{"SetChunkEmbeddings", func() error { return r.SetChunkEmbeddings(ctx, 1, []int{0}, [][]float32{unit(0)}) }},
 		{"ListPendingChunks", func() error { _, err := r.ListPendingChunks(ctx, 10); return err }},
+		{"ListPendingChunksOf", func() error { _, err := r.ListPendingChunksOf(ctx, 1); return err }},
 		{"ReplaceEdges", func() error {
 			return r.ReplaceEdges(ctx, bundleIDZero, []EdgeInput{{Src: "a", Dst: "b", Kind: "link"}})
 		}},
 		{"ListNeighbors", func() error { _, err := r.ListNeighbors(ctx, 1); return err }},
-		{"InsertEpisode", func() error { _, err := r.InsertEpisode(ctx, bundleIDZero, "note", "agent"); return err }},
+		{"InsertEpisode", func() error { _, err := r.InsertEpisode(ctx, bundleIDZero, "note", "agent", nil); return err }},
 		{"ListEpisodes", func() error { _, err := r.ListEpisodes(ctx, bundleIDZero, 10); return err }},
 		{"ListConceptContents", func() error { _, err := r.ListConceptContents(ctx, bundleIDZero); return err }},
 		{"CountPendingChunks", func() error { _, err := r.CountPendingChunks(ctx, ""); return err }},
@@ -823,11 +893,11 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		{"RecentAudit", func() error { _, err := r.RecentAudit(ctx, 10); return err }},
 		{"RecentQueries", func() error { _, err := r.RecentQueries(ctx, 10); return err }},
 		{"QueryStats", func() error { _, err := r.QueryStats(ctx); return err }},
-		{"CreateToken", func() error { _, err := r.CreateToken(ctx, "n", "h", "p", []string{ScopeRead}, nil); return err }},
+		{"CreateToken", func() error { _, err := r.CreateToken(ctx, "n", "h", "p", []string{ScopeRead}, nil, nil); return err }},
 		{"GetTokenByHash", func() error { _, err := r.GetTokenByHash(ctx, "h"); return err }},
 		{"GetToken", func() error { _, err := r.GetToken(ctx, bundleIDZero); return err }},
 		{"ListTokens", func() error { _, err := r.ListTokens(ctx); return err }},
-		{"RevokeToken", func() error { return r.RevokeToken(ctx, bundleIDZero) }},
+		{"RevokeToken", func() error { return r.RevokeToken(ctx, bundleIDZero, nil) }},
 		{"TouchToken", func() error { return r.TouchToken(ctx, bundleIDZero) }},
 		{"GetTokenByName", func() error { _, err := r.GetTokenByName(ctx, "n"); return err }},
 		{"SearchVector", func() error { _, err := r.SearchVector(ctx, unit(0), &Filter{}, 10); return err }},
@@ -836,6 +906,23 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		{"CheckContent", func() error { _, err := r.CheckContent(ctx); return err }},
 		{"EncryptAll", func() error { _, err := r.EncryptAll(ctx); return err }},
 		{"DecryptAll", func() error { _, err := r.DecryptAll(ctx); return err }},
+		{"ClaimTask", func() error { _, _, err := r.ClaimTask(ctx, 1, bundleIDZero, "holder", time.Minute); return err }},
+		{"ClaimNextReadyTask", func() error {
+			_, _, err := r.ClaimNextReadyTask(ctx, bundleIDZero, "", bundleIDZero, "holder", time.Minute)
+			return err
+		}},
+		{"RenewTaskLease", func() error { _, _, err := r.RenewTaskLease(ctx, 1, bundleIDZero, time.Minute); return err }},
+		{"GetTaskLease", func() error { _, _, err := r.GetTaskLease(ctx, 1); return err }},
+		{"ListTaskLeases", func() error { _, err := r.ListTaskLeases(ctx, bundleIDZero); return err }},
+		{"ReleaseTaskLease", func() error { _, err := r.ReleaseTaskLease(ctx, 1, bundleIDZero); return err }},
+		{"ExpireTaskLeases", func() error { _, err := r.ExpireTaskLeases(ctx, 10); return err }},
+		{"ListConceptsByType", func() error { _, err := r.ListConceptsByType(ctx, bundleIDZero, "Task", TypedQuery{}); return err }},
+		{"ListDependsOn", func() error { _, err := r.ListDependsOn(ctx, bundleIDZero, []int64{1}); return err }},
+		{"Changes", func() error { _, _, err := r.Changes(ctx, 0, 10, nil); return err }},
+		{"DeleteConceptsNotIn audited", func() error {
+			_, err := r.DeleteConceptsNotIn(ctx, bundleIDZero, nil, &AuditRow{Actor: "a", Action: "concept.delete"})
+			return err
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -844,6 +931,52 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 			assert.Contains(t, err.Error(), "closed pool", "the cause is named: %v", err)
 		})
 	}
+}
+
+// The reads that answer from structural columns only — paths, link kinds,
+// statuses, holder names, counts — carry no content column at all: they work
+// with no key and nothing sealed can be in their answer. Every other read
+// opens what it returns (the tests above), so no path hands out ciphertext.
+func TestStructuralReadsCarryNoContent(t *testing.T) {
+	withKey := testRepo(t)
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	withKey.SetBox(box)
+	ctx := t.Context()
+	b := seedBundle(t, withKey, "sealed")
+	seedTask(t, withKey, b.ID, "tasks/b", okf.TaskDone)
+	row := task(b.ID, "tasks/a", okf.TaskOpen)
+	row.Title = "A sealed title"
+	res, err := withKey.UpsertConcept(ctx, row, "test")
+	require.NoError(t, err)
+	row.ID = res.ID
+	require.NoError(t, withKey.ReplaceEdges(ctx, b.ID, []EdgeInput{{Src: "tasks/a", Dst: "tasks/b", Kind: okf.EdgeDependsOn}}))
+	_, ok, err := withKey.ClaimTask(ctx, row.ID, tokenID(1), "holder", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	bare := New(withKey.db) // no key: an open would fail
+	neighbors, err := bare.ListNeighbors(ctx, row.ID)
+	require.NoError(t, err)
+	deps, err := bare.ListDependsOn(ctx, b.ID, []int64{row.ID})
+	require.NoError(t, err)
+	leases, err := bare.ListTaskLeases(ctx, b.ID)
+	require.NoError(t, err)
+	_, err = bare.ListVersions(ctx, row.ID)
+	require.Error(t, err, "a version row holds content: it is opened, and needs the key")
+	_, _, err = bare.GetTaskLease(ctx, row.ID)
+	require.NoError(t, err)
+	pending, err := bare.CountPendingChunks(ctx, b.ID)
+	require.NoError(t, err)
+	for name, v := range map[string]any{"neighbors": neighbors, "depends_on": deps, "leases": leases} {
+		raw, merr := json.Marshal(v)
+		require.NoError(t, merr)
+		assert.NotContains(t, string(raw), "enc1:", "%s carry no sealed value", name)
+	}
+	assert.Equal(t, []Neighbor{{Path: "tasks/b", Kind: okf.EdgeDependsOn, Out: true}}, neighbors)
+	assert.Equal(t, []DependencyEdge{{SrcPath: "tasks/a", DstPath: "tasks/b", DstStatus: okf.TaskDone}}, deps)
+	assert.Equal(t, "holder", leases[0].Holder)
+	assert.Zero(t, pending)
 }
 
 // bundleIDZero is a well-formed bundle id for the queries that need one.
@@ -864,7 +997,7 @@ func TestReadPathsWithTheWrongKey(t *testing.T) {
 	_, err = withKey.UpsertConcept(ctx, &c, "test")
 	require.NoError(t, err)
 	require.NoError(t, withKey.SetChunkEmbeddings(ctx, c.ID, []int{0}, [][]float32{unit(0)}))
-	_, err = withKey.InsertEpisode(ctx, b.ID, "note", "agent")
+	_, err = withKey.InsertEpisode(ctx, b.ID, "note", "agent", nil)
 	require.NoError(t, err)
 	require.NoError(t, withKey.QueryLog(ctx, "", "memory_search", "query", "", "vector", 0, 0, nil))
 
@@ -882,6 +1015,10 @@ func TestReadPathsWithTheWrongKey(t *testing.T) {
 			{"ListConceptContents", func() error { _, err := repo.ListConceptContents(ctx, b.ID); return err }},
 			{"ListEpisodes", func() error { _, err := repo.ListEpisodes(ctx, b.ID, 10); return err }},
 			{"RecentQueries", func() error { _, err := repo.RecentQueries(ctx, 10); return err }},
+			{"ListConceptsByType", func() error {
+				_, err := repo.ListConceptsByType(ctx, b.ID, "Playbook", TypedQuery{}) // the task and skill listings
+				return err
+			}},
 			{"SearchVector", func() error {
 				_, err := repo.SearchVector(ctx, unit(0), &Filter{}, 10) // the embedded chunk is a hit; its text does not open
 				return err
@@ -903,12 +1040,200 @@ func TestReadPathsWithTheWrongKey(t *testing.T) {
 	assert.Equal(t, key.KeyID(), withKey.KeyID())
 }
 
+// The expected version of a write is checked in the write's transaction,
+// under the row lock: a concept at another version refuses the write, so
+// does one that does not exist, and unchanged content with a stale version
+// is refused as well.
+func TestUpsertConceptIfVersion(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	res, err := r.UpsertConcept(ctx, concept(b.ID, "a", "one"), "test")
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: true, Version: 1, Created: true}, res)
+
+	// The version the caller read lets the write through.
+	v2 := concept(b.ID, "a", "two")
+	got, err := r.UpsertConceptIfVersion(ctx, v2, "agent", 1)
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: true, Version: 2}, got)
+
+	// A stale version is refused, and the error names the stored one; the
+	// same content does not make a stale version pass.
+	got, err = r.UpsertConceptIfVersion(ctx, v2, "agent", 1)
+	require.ErrorIs(t, err, ErrVersionConflict)
+	var conflict *VersionConflictError
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, VersionConflictError{Path: "a", Stored: 2, Expected: 1}, *conflict)
+	assert.Zero(t, got)
+	stored, err := r.GetConcept(ctx, b.ID, "a")
+	require.NoError(t, err)
+	assert.Equal(t, 2, stored.Version)
+	assert.Equal(t, "two", stored.Body)
+	versions, err := r.ListVersions(ctx, res.ID)
+	require.NoError(t, err)
+	assert.Len(t, versions, 2, "nothing was written")
+
+	// The same content at the right version is a no-op.
+	got, err = r.UpsertConceptIfVersion(ctx, v2, "agent", 2)
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: false, Version: 2}, got)
+
+	// A concept that does not exist yet with an expected version: a conflict
+	// that is also not found. Zero creates it.
+	fresh := concept(b.ID, "new", "n")
+	_, err = r.UpsertConceptIfVersion(ctx, fresh, "agent", 3)
+	require.ErrorIs(t, err, ErrVersionConflict)
+	assert.ErrorIs(t, err, ErrNotFound, "it says the concept is missing too")
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, VersionConflictError{Path: "new", Expected: 3}, *conflict)
+	_, err = r.GetConcept(ctx, b.ID, "new")
+	assert.ErrorIs(t, err, ErrNotFound, "nothing was created")
+	got, err = r.UpsertConceptIfVersion(ctx, fresh, "agent", 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Version)
+	assert.True(t, got.Created)
+}
+
+// The audit row of a concept write is written in the write's transaction: it
+// is there whenever the write is, and a row that cannot be written takes the
+// write back with it.
+func TestConceptWriteRecordsItsAuditRow(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	c := concept(b.ID, "a", "one")
+	audit := AuditRow{Actor: "agent", Action: "concept.edit", Extra: map[string]any{"op": "replace", "heading": 3}}
+	_, err := r.UpsertConceptIf(ctx, c, "agent", WriteOptions{Audit: &audit})
+	require.NoError(t, err)
+	rows, err := r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "concept.edit", rows[0].Action)
+	assert.Equal(t, "a", rows[0].Path)
+	assert.Equal(t, "agent", rows[0].Actor)
+	for key, want := range map[string]any{"op": "replace", "heading": float64(3), "created": true, "changed": true, "version": float64(1), "hash": c.ContentHash} {
+		assert.Equal(t, want, detailOf(t, rows[0].Detail, key), key)
+	}
+
+	// An unchanged write records a row that says nothing changed.
+	audit.Extra = nil
+	_, err = r.UpsertConceptIf(ctx, c, "agent", WriteOptions{Audit: &audit})
+	require.NoError(t, err)
+	rows, err = r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, false, detailOf(t, rows[0].Detail, "changed"), "the row of a no-op says so")
+
+	// A row that cannot be written takes the write back: the token id is not a uuid.
+	bad := AuditRow{TokenID: "not-a-uuid", Actor: "agent", Action: "concept.put"}
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "b", "two"), "agent", WriteOptions{Audit: &bad})
+	require.Error(t, err)
+	_, err = r.GetConcept(ctx, b.ID, "b")
+	assert.ErrorIs(t, err, ErrNotFound, "the write went back with its row")
+	rows, err = r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	assert.Len(t, rows, 2, "and nothing half-landed")
+
+	// Without an audit the write is the import's: no row.
+	_, err = r.UpsertConcept(ctx, concept(b.ID, "c", "three"), "import")
+	require.NoError(t, err)
+	rows, _ = r.RecentAudit(ctx, 10)
+	assert.Len(t, rows, 2)
+}
+
+// A write that changes content is refused while another token holds a lease
+// on the concept (ErrLeaseHeld): the transition's claim was taken over after
+// its holder last looked. The holder's own row lets its write through, the
+// janitor's empty token refuses on any row, and an unchanged write writes
+// nothing and is never refused.
+func TestConceptWriteUnderALease(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	row := task(b.ID, "tasks/a", okf.TaskOpen)
+	res, err := r.UpsertConcept(ctx, row, "test")
+	require.NoError(t, err)
+	_, ok, err := r.ClaimTask(ctx, res.ID, tokenID(1), "holder", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	next := task(b.ID, "tasks/a", okf.TaskDone)
+
+	for name, o := range map[string]WriteOptions{
+		"another token":  {ExceptLeaseOf: tokenID(2)},
+		"the janitor":    {AnyLeaseRefuses: true},
+		"the holder too": {ExceptLeaseOf: tokenID(1), AnyLeaseRefuses: true},
+	} {
+		_, err := r.UpsertConceptIf(ctx, next, "w", o)
+		assert.ErrorIs(t, err, ErrLeaseHeld, name)
+	}
+	stored, err := r.GetConcept(ctx, b.ID, "tasks/a")
+	require.NoError(t, err)
+	assert.Equal(t, 1, stored.Version, "nothing was written")
+
+	// The holder's own row is not in its way.
+	got, err := r.UpsertConceptIf(ctx, next, "w", WriteOptions{ExceptLeaseOf: tokenID(1)})
+	require.NoError(t, err)
+	assert.Equal(t, 2, got.Version)
+
+	// Unchanged content under a foreign lease: no write, no refusal.
+	got, err = r.UpsertConceptIf(ctx, next, "w", WriteOptions{ExceptLeaseOf: tokenID(2)})
+	require.NoError(t, err)
+	assert.False(t, got.Changed)
+
+	// An ordinary put carries no guard.
+	reopened := task(b.ID, "tasks/a", okf.TaskOpen)
+	got, err = r.UpsertConcept(ctx, reopened, "agent")
+	require.NoError(t, err)
+	assert.Equal(t, 3, got.Version)
+}
+
 // A concept of a bundle that does not exist is refused by the foreign key,
 // not stored: the repository's errors carry the statement's cause.
 func TestUpsertConceptOfAnUnknownBundle(t *testing.T) {
 	r := testRepo(t)
 	_, err := r.UpsertConcept(t.Context(), concept(bundleIDZero, "a", "body"), "test")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "upsert concept: insert concept:")
+	assert.Contains(t, err.Error(), "upsert concept:")
+	assert.NotContains(t, err.Error(), "upsert concept: insert concept:", "one operation prefix per call")
 	assert.Contains(t, err.Error(), "violates foreign key constraint")
+}
+
+// A page of a bundle's concepts is in path order, starts after the cursor,
+// and holds at most limit rows (0: every one of them).
+func TestListConceptsPage(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	for _, p := range []string{"a/1", "a/2", "a/3", "a/4", "a/5"} {
+		seedConcept(t, r, b.ID, p, "body "+p, nil)
+	}
+	paths := func(rows []ConceptSummary) []string {
+		out := make([]string, len(rows))
+		for i, c := range rows {
+			out[i] = c.Path
+		}
+		return out
+	}
+	page, err := r.ListConceptsPage(ctx, b.ID, "", "", 2, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a/1", "a/2"}, paths(page))
+	page, err = r.ListConceptsPage(ctx, b.ID, "", "a/2", 2, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a/3", "a/4"}, paths(page))
+	page, err = r.ListConceptsPage(ctx, b.ID, "", "a/4", 2, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a/5"}, paths(page))
+	page, err = r.ListConceptsPage(ctx, b.ID, "", "a/5", 2, false)
+	require.NoError(t, err)
+	assert.Empty(t, page, "a cursor past the end is an empty page")
+	page, err = r.ListConceptsPage(ctx, b.ID, "", "", 0, false)
+	require.NoError(t, err)
+	assert.Len(t, page, 5, "a limit of zero is no limit")
+	page, err = r.ListConceptsPage(ctx, b.ID, "a/", "a/1", 10, false)
+	require.NoError(t, err)
+	assert.Len(t, page, 4, "the prefix narrows, the cursor skips")
+	all, err := r.ListConcepts(ctx, b.ID, "", false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a/1", "a/2", "a/3", "a/4", "a/5"}, paths(all), "ListConcepts is the whole bundle")
 }

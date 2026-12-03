@@ -78,6 +78,46 @@ func TestNewAndAPIForHost(t *testing.T) {
 	assert.Equal(t, APIGeneric, APIForHost("tei:8080"), "no host to tell")
 }
 
+// A provider is recognised by its domain only: the host itself, or a subdomain
+// of it. A look-alike that merely ends with the name is another host, and its
+// requests go in the generic shape (a bearer token, never the x-api-key a
+// Voyage look-alike would collect). The port is not part of the host.
+func TestAPIForHostMatchesOnADomainBoundary(t *testing.T) {
+	cases := map[string]API{
+		// the providers' own domains, in any case, with or without a port
+		"https://voyageai.com/v1":                 APIVoyage,
+		"https://api.voyageai.com/v1":             APIVoyage,
+		"https://API.VOYAGEAI.COM:443/v1":         APIVoyage,
+		"http://voyageai.com:8080/v1":             APIVoyage,
+		"https://api.cohere.com/v2":               APICohere,
+		"https://cohere.ai/v1":                    APICohere,
+		"https://Cohere.com:8443":                 APICohere,
+		"https://dashboard.api.cohere.com/rerank": APICohere,
+		// look-alikes: the name is the end of the string, not of the domain
+		"https://notvoyageai.com/v1":           APIGeneric,
+		"https://api.notvoyageai.com/v1":       APIGeneric,
+		"https://voyageai.com.evil.example/v1": APIGeneric,
+		"https://evil-voyageai.com/v1":         APIGeneric,
+		"https://fakevoyageai.com:443/v1":      APIGeneric,
+		"https://notcohere.com/v2":             APIGeneric, // "not" + cohere.com
+		"https://cohere.com.evil.example/v2":   APIGeneric,
+		"https://xcohere.ai":                   APIGeneric,
+		// nobody in particular
+		"https://127.0.0.1:8080/v1":    APIGeneric,
+		"https://tei.internal:8080/v1": APIGeneric,
+	}
+	for base, want := range cases {
+		assert.Equal(t, want, APIForHost(base), base)
+	}
+	// The consequence: a look-alike is built as a generic endpoint, which
+	// serves without a model; the real Voyage host names its model.
+	lookAlike, err := New(&Config{BaseURL: "https://notvoyageai.com/v1"})
+	require.NoError(t, err)
+	assert.Equal(t, "rerank:notvoyageai.com", lookAlike.Name(), "generic: the host is the name")
+	_, err = New(&Config{BaseURL: "https://api.voyageai.com/v1"})
+	assert.Error(t, err, "voyage names its model")
+}
+
 func TestRequestShapesAndResponseParses(t *testing.T) {
 	cases := []struct {
 		name   string

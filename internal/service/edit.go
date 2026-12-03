@@ -1,0 +1,503 @@
+package service
+
+// The expected version of a write, and the section edits of a concept.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// ---------------------------------------------------------------------------
+// The expected version of a write
+// ---------------------------------------------------------------------------
+
+// WriteOption tunes the write of a concept.
+type WriteOption func(*writeOptions)
+
+type writeOptions struct {
+	// expectedVersion is the version the caller read; 0 is no check.
+	expectedVersion int
+	// action is what the audit row of the write says: "concept.put" unless
+	// said otherwise.
+	action string
+	// exceptLeaseOf is the token a task transition belongs to;
+	// anyLeaseRefuses is the janitor's rule (store.WriteOptions).
+	exceptLeaseOf   string
+	anyLeaseRefuses bool
+	// noEdges leaves the bundle's edges to the caller (withoutEdges).
+	noEdges bool
+	// detail holds identifiers the audit row adds to its own.
+	detail map[string]any
+}
+
+// ExpectVersion refuses the write when the concept is not at version n — the
+// version the caller read — and writes nothing then (ErrVersionConflict;
+// StoredVersion reads the two versions out of the error). n == 0 is no
+// check. Any other n must be the stored version, and a concept that does not
+// exist yet is refused too. The check is made in the transaction of the
+// write itself, under the row lock: two writers that read the same version
+// cannot both pass.
+func ExpectVersion(n int) WriteOption {
+	return func(o *writeOptions) { o.expectedVersion = n }
+}
+
+// auditAs records the write under another action (an edit or a deprecation
+// is not a put), with identifiers to add to its detail.
+func auditAs(action string, detail map[string]any) WriteOption {
+	return func(o *writeOptions) { o.action, o.detail = action, detail }
+}
+
+// holdingLease is the write of a task transition by its holder: it is refused
+// (store.ErrLeaseHeld) when another token holds the lease of the concept.
+func holdingLease(tokenID string) WriteOption {
+	return func(o *writeOptions) { o.exceptLeaseOf = tokenID }
+}
+
+// asJanitor is the janitor's write: refused while any lease sits on the task.
+func asJanitor() WriteOption {
+	return func(o *writeOptions) { o.anyLeaseRefuses = true }
+}
+
+// withoutEdges is a write of a run that rebuilds the bundle's edges once at
+// its end (the linter's fix): every PutConcept otherwise recomputes the
+// links of the whole bundle, which is the bundle's size per write.
+func withoutEdges() WriteOption {
+	return func(o *writeOptions) { o.noEdges = true }
+}
+
+func writeOpts(opts []WriteOption) writeOptions {
+	o := writeOptions{action: "concept.put"}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if o.expectedVersion > 0 {
+		if o.detail == nil {
+			o.detail = map[string]any{}
+		}
+		o.detail["expected_version"] = o.expectedVersion
+	}
+	return o
+}
+
+// storeOptions is the repository's view of the options of a write.
+func (o writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
+	return store.WriteOptions{
+		ExpectedVersion: o.expectedVersion, ExceptLeaseOf: o.exceptLeaseOf, AnyLeaseRefuses: o.anyLeaseRefuses,
+		Audit: &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: o.action, Extra: o.detail},
+	}
+}
+
+// ErrVersionConflict marks a write refused because the concept is at another
+// version than the caller expected, or does not exist yet.
+var ErrVersionConflict = store.ErrVersionConflict
+
+// StoredVersion returns the stored and the expected version of a version
+// conflict, and whether err is one. The stored version is 0 for a concept
+// that does not exist.
+func StoredVersion(err error) (stored, expected int, ok bool) {
+	if conflict, ok := errors.AsType[*store.VersionConflictError](err); ok {
+		return conflict.Stored, conflict.Expected, true
+	}
+	return 0, 0, false
+}
+
+// orExpected is the version a read-modify-write makes its write conditional
+// on: the caller's, or the version the service itself read when the caller
+// gave none — so that a deprecation or an edit never overwrites a change
+// that landed between its own read and its write.
+func orExpected(opts []WriteOption, read int) []WriteOption {
+	if writeOpts(opts).expectedVersion > 0 {
+		return opts
+	}
+	return append(slices.Clone(opts), ExpectVersion(read))
+}
+
+// ---------------------------------------------------------------------------
+// Section edits
+// ---------------------------------------------------------------------------
+
+// Edit is a section-level change to the body of a concept: the text under one
+// heading is replaced, or a section is appended, deleted or renamed. The
+// frontmatter is left as it is — memory_put is for that.
+type Edit struct {
+	// Section names the section by its heading text, matched
+	// case-insensitively at any level; the first heading with that text is
+	// taken, and "Parent > Child" names a section under a parent when the
+	// same heading text appears more than once. With Append it is the
+	// heading to add, with or without its hashes ("Notes" or "### Notes").
+	Section string `json:"section"`
+	// Content is the new text of the section, without the heading line.
+	Content string `json:"content"`
+	// Append adds the section at the end of the body instead of replacing
+	// an existing one.
+	Append bool `json:"append"`
+	// Delete removes the section with everything under it (its subsections).
+	// Content is ignored.
+	Delete bool `json:"delete"`
+	// Rename gives the section another heading text. Its level and its text
+	// stay; Content is ignored.
+	Rename string `json:"rename"`
+}
+
+var (
+	// ErrInvalidSection marks an edit that cannot be made: two operations at
+	// once, a heading with no text, a heading of more than one line.
+	ErrInvalidSection = errors.New("capsa: invalid section")
+	// ErrSectionNotFound marks a heading the body does not have.
+	ErrSectionNotFound = errors.New("capsa: section not found")
+)
+
+// SectionNotFoundError lists the headings of the body, as breadcrumbs
+// ("Parent > Child"), for a section name that matched none.
+type SectionNotFoundError struct {
+	Section  string
+	Headings []string
+}
+
+func (e *SectionNotFoundError) Error() string {
+	return fmt.Sprintf("%v: %q", ErrSectionNotFound, e.Section)
+}
+
+func (e *SectionNotFoundError) Unwrap() error { return ErrSectionNotFound }
+
+// EditConcept replaces the text of one section of a concept, appends,
+// deletes or renames a section, and stores the result the way PutConcept
+// does: one write path, a new version, the chunks and the edges rebuilt, one
+// audit row (`concept.edit`, identifiers only: the operation and the
+// position of the heading — its text is content). changed is false when the
+// body reads the same after the edit and nothing is written then; the
+// expected version is still checked. A section is addressed by its heading
+// text. A replace changes the text under the heading up to its first
+// subsection; a delete takes the subsections with it; a rename keeps the
+// text and changes the heading, so the chunks are re-headed. The edit itself
+// never touches the frontmatter; when the file carries `verified` events and
+// the body changed, `generated.at` is stamped with the time of the write, so
+// the concept reads as unverified until a person confirms it again (OKF
+// §5.3). The bundle must exist: an edit creates nothing.
+func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conceptPath string, e *Edit, opts ...WriteOption) (*ConceptView, bool, error) {
+	if err := ValidatePath(conceptPath); err != nil {
+		return nil, false, err
+	}
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := allowed(tok, b); err != nil {
+		return nil, false, err
+	}
+	c, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
+	if err != nil {
+		return nil, false, fmt.Errorf("get concept: %w", err)
+	}
+	if err := mayPutType(tok, c.Type); err != nil {
+		return nil, false, err
+	}
+	edited, info, err := applyEdit(c.Content, e)
+	if err != nil {
+		return nil, false, err
+	}
+	changed := edited != c.Content
+	if changed {
+		if edited, err = renewGenerated(edited, "capsa/"+tok.Name); err != nil {
+			return nil, false, err
+		}
+	}
+	detail := map[string]any{"op": info.op}
+	if info.heading > 0 {
+		detail["heading"] = info.heading
+	}
+	v, _, err := s.PutConcept(ctx, tok, slug, conceptPath, edited, append(orExpected(opts, c.Version), auditAs("concept.edit", detail))...)
+	return v, changed, err
+}
+
+// editInfo says what an edit did: its operation, and the position of the
+// heading among the body's headings (1-based; 0 for an append).
+type editInfo struct {
+	op      string
+	heading int
+}
+
+// applyEdit returns the content with e applied to its body, and what was
+// done. Everything outside the edited range stays byte for byte, the file's
+// own line endings included.
+func applyEdit(content string, e *Edit) (string, editInfo, error) {
+	var info editInfo
+	if e == nil {
+		return "", info, fmt.Errorf("%w: no edit given", ErrInvalidSection)
+	}
+	renames, deletes := strings.TrimSpace(e.Rename) != "", e.Delete
+	switch {
+	case deletes && renames:
+		return "", info, fmt.Errorf("%w: a section is deleted or renamed, not both", ErrInvalidSection)
+	case e.Append && (deletes || renames):
+		return "", info, fmt.Errorf("%w: append takes a heading and text, nothing else", ErrInvalidSection)
+	case (deletes || renames) && strings.TrimSpace(e.Content) != "":
+		return "", info, fmt.Errorf("%w: a delete or a rename takes no content", ErrInvalidSection)
+	}
+	front, body, ok := okf.SplitFrontmatter(content)
+	if !ok {
+		return "", info, ErrInvalidConcept
+	}
+	o := okf.SplitSections(body)
+	nl := bodyLineBreak(body)
+	if e.Append {
+		out, err := appendSection(body, o, e.Section, sectionText(e.Content, nl), nl)
+		return front.String() + out, editInfo{op: "append"}, err
+	}
+	i, found := o.Find(e.Section)
+	if !found {
+		if strings.TrimSpace(e.Section) == "" {
+			return "", info, fmt.Errorf("%w: name the heading to edit, or use append", ErrInvalidSection)
+		}
+		return "", info, &SectionNotFoundError{Section: e.Section, Headings: o.Breadcrumbs()}
+	}
+	info.heading = headingPosition(o, i)
+	switch {
+	case deletes:
+		info.op = "delete"
+		return front.String() + cutSection(body, o, i), info, nil
+	case renames:
+		name := strings.TrimSpace(e.Rename)
+		if strings.ContainsAny(name, "\r\n") {
+			return "", info, fmt.Errorf("%w: a heading is one line", ErrInvalidSection)
+		}
+		info.op = "rename"
+		return front.String() + renameSection(body, o, i, name), info, nil
+	}
+	info.op = "replace"
+	return front.String() + spliceSection(body, o, i, o.End(i), sectionText(e.Content, nl), nl), info, nil
+}
+
+// headingPosition is the 1-based position of section i among the body's
+// headings.
+func headingPosition(o *okf.Outline, i int) int {
+	n := 0
+	for j := 0; j <= i; j++ {
+		if o.At(j).Level > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// sectionText is the text of an edit as the body will hold it: trimmed, and
+// with the body's own line break.
+func sectionText(text, nl string) string {
+	return strings.ReplaceAll(strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n")), "\n", nl)
+}
+
+// bodyLineBreak is the line break a body is written with: CRLF when it has
+// one, a line feed otherwise.
+func bodyLineBreak(body string) string {
+	if strings.Contains(body, "\r\n") {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// spliceSection replaces the text of section i, from past its heading line
+// to end, with text. The heading line stays as written; the new text
+// follows after a blank line, and a blank line separates it from what comes
+// after — when anything does.
+func spliceSection(body string, o *okf.Outline, i, end int, text, nl string) string {
+	sec := o.At(i)
+	out := body[:sec.Start+sec.HeadingLen]
+	if text != "" {
+		out += nl + text + nl // a blank line after the heading
+	}
+	if end < len(body) {
+		out += nl // and one before what follows
+	}
+	return out + body[end:]
+}
+
+// cutSection removes section i with everything under it. What follows the
+// removed range keeps the blank line that separated it; a section that was
+// last leaves the body ending in one line break.
+func cutSection(body string, o *okf.Outline, i int) string {
+	sec := o.At(i)
+	before, after := body[:sec.Start], body[o.SubtreeEnd(i):]
+	if after == "" {
+		before = strings.TrimRight(before, "\r\n")
+		if before != "" {
+			before += bodyLineBreak(body)
+		}
+	}
+	return before + after
+}
+
+// renameSection gives section i another heading text; its level, its text
+// and its line break stay.
+func renameSection(body string, o *okf.Outline, i int, name string) string {
+	sec := o.At(i)
+	line := body[sec.Start : sec.Start+sec.HeadingLen]
+	text := strings.TrimRight(line, "\r\n")
+	return body[:sec.Start] + strings.Repeat("#", sec.Level) + " " + name + line[len(text):] + body[sec.Start+sec.HeadingLen:]
+}
+
+// appendSection adds a section at the end of the body, after a blank line
+// (after one line break when the body is empty). A heading written with its
+// hashes ("### Notes") takes that level; a bare name takes the document's
+// level (okf.Outline.DocumentLevel).
+func appendSection(body string, o *okf.Outline, heading, text, nl string) (string, error) {
+	level, title, err := appendedHeading(heading, o)
+	if err != nil {
+		return "", err
+	}
+	out := strings.TrimRight(body, "\r\n")
+	if out == "" {
+		out = nl // an empty body: one line break after the frontmatter
+	} else {
+		out += nl + nl // a blank line before the new section
+	}
+	out += strings.Repeat("#", level) + " " + title + nl
+	if text != "" {
+		out += nl + text + nl
+	}
+	return out, nil
+}
+
+// appendedHeading reads the heading an append adds.
+func appendedHeading(written string, o *okf.Outline) (level int, title string, err error) {
+	s := strings.TrimSpace(written)
+	if strings.ContainsAny(s, "\r\n") {
+		return 0, "", fmt.Errorf("%w: a heading is one line", ErrInvalidSection)
+	}
+	if level, title, ok := okf.ATXHeading(s); ok {
+		return level, title, nil
+	}
+	if s == "" || strings.Trim(s, "#\t ") == "" {
+		return 0, "", fmt.Errorf("%w: a heading needs text", ErrInvalidSection)
+	}
+	return o.DocumentLevel(), s, nil
+}
+
+// ---------------------------------------------------------------------------
+// The generation stamp
+// ---------------------------------------------------------------------------
+
+// renewGenerated stamps generated.at with now on a file that carries
+// verification events: capsa changed the body, so the write is a new
+// generation, and a verification from before it is no longer current (OKF
+// §5.3). generated.by is kept, or set to by when the file has none. Only the
+// `generated` lines change — the frontmatter is edited line by line, never
+// re-marshalled — and a file without `verified` is returned untouched. The
+// result is read back before it is returned: a stamp that did not take is an
+// error, never a stored file.
+func renewGenerated(content, by string) (string, error) {
+	c, err := okf.ParseConcept("", "", []byte(content))
+	if err != nil {
+		return content, fmt.Errorf("stamp generation: read: %w", err)
+	}
+	if len(c.Verified) == 0 {
+		return content, nil
+	}
+	if c.Generated != nil && c.Generated.By != "" {
+		by = c.Generated.By
+	}
+	stamp := time.Now().UTC().Format(time.RFC3339)
+	edited, err := editFrontmatter(content, func(lines []string, nl string) []string {
+		i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "generated:") })
+		if i < 0 {
+			// No generated key yet: a line right after `type:`, else at the end of the block.
+			at := len(lines)
+			for j, l := range lines {
+				if strings.HasPrefix(l, "type:") {
+					at = j + 1
+					break
+				}
+			}
+			return slices.Insert(lines, at, "generated: "+generatedFlow(by, stamp)+nl)
+		}
+		value := strings.TrimSuffix(strings.TrimPrefix(lines[i], "generated:"), nl)
+		switch {
+		case strings.HasPrefix(value, "{"):
+			lines[i] = "generated: " + stampFlow(value, by, stamp) + nl
+		case strings.TrimSpace(value) != "":
+			lines[i] = "generated: " + generatedFlow(by, stamp) + nl // not a mapping: a new record takes the line
+		case i+1 < len(lines) && indented(lines[i+1]):
+			return stampBlock(lines, i, by, stamp, nl)
+		default:
+			lines[i] = "generated: " + generatedFlow(by, stamp) + nl // an empty value
+		}
+		return lines
+	})
+	if err != nil {
+		return "", err
+	}
+	// Read it back: the stamp must be the current generation.
+	after, err := okf.ParseConcept("", "", []byte(edited))
+	if err != nil || after.Generated == nil || !after.Generated.HasAt || after.Generated.At.Format(time.RFC3339) != stamp || after.Generated.By != by {
+		return "", fmt.Errorf("%w: generated.at could not be stamped", ErrInvalidConcept)
+	}
+	return edited, nil
+}
+
+// generatedFlow is a one-line generation record.
+func generatedFlow(by, stamp string) string {
+	return "{ by: " + strconv.Quote(by) + ", at: " + stamp + " }"
+}
+
+// flowEntry finds a key of a one-line `{ … }` mapping: the key's value
+// starts at group 2. A quoted value is taken whole; a plain one ends at the
+// next comma or the closing brace.
+func flowEntry(mapping, key string) []int {
+	return regexp.MustCompile(`[{,]\s*` + key + `:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^,}]*)`).FindStringSubmatchIndex(mapping)
+}
+
+// stampFlow sets the `at` of a one-line `generated: { … }` mapping, keeping
+// every other entry and a comment after the brace. A missing `by` or `at`
+// is added in front.
+func stampFlow(mapping, by, stamp string) string {
+	if m := flowEntry(mapping, "at"); m != nil {
+		return mapping[:m[2]] + stamp + mapping[m[3]:]
+	}
+	added := " at: " + stamp + ","
+	if flowEntry(mapping, "by") == nil {
+		added = " by: " + strconv.Quote(by) + "," + added
+	}
+	return "{" + added + mapping[len("{"):]
+}
+
+// stampBlock stamps a block `generated:` mapping — the indented lines after
+// i. Its `at:` line gets the stamp; a missing `at:` or `by:` line is added at
+// the mapping's own indentation, `by` first.
+func stampBlock(lines []string, i int, by, stamp, nl string) []string {
+	indent := indentation(lines[i+1])
+	at, hasBy := -1, false
+	for j := i + 1; j < len(lines) && indentation(lines[j]) == indent; j++ {
+		switch key := strings.TrimPrefix(lines[j], indent); {
+		case strings.HasPrefix(key, "at:"):
+			at = j
+		case strings.HasPrefix(key, "by:"):
+			hasBy = true
+		}
+	}
+	if at >= 0 {
+		lines[at] = indent + "at: " + stamp + nl
+	} else {
+		lines = slices.Insert(lines, i+1, indent+"at: "+stamp+nl)
+	}
+	if !hasBy {
+		lines = slices.Insert(lines, i+1, indent+"by: "+strconv.Quote(by)+nl)
+	}
+	return lines
+}
+
+// indentation is the white space a frontmatter line starts with.
+func indentation(line string) string {
+	return line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+}
+
+func indented(line string) bool {
+	return strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t")
+}

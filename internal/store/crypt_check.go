@@ -11,8 +11,8 @@ import (
 // ContentCounts is how many stored content values are sealed and how many are
 // still in plaintext, over every content column of every table.
 type ContentCounts struct {
-	Sealed int
-	Plain  int
+	Sealed int `json:"sealed"`
+	Plain  int `json:"plain"`
 }
 
 // CountContent counts the sealed and the plaintext content values. A sealed
@@ -20,7 +20,7 @@ type ContentCounts struct {
 // form is a JSON string holding it, so there the prefix follows the quote.
 func (r *Repo) CountContent(ctx context.Context) (ContentCounts, error) {
 	var c ContentCounts
-	err := r.db.QueryRow(ctx, `
+	err := r.conn().QueryRow(ctx, `
 		SELECT count(*) FILTER (WHERE v LIKE $1 OR v LIKE $2) AS sealed,
 		       count(*) FILTER (WHERE v NOT LIKE $1 AND v NOT LIKE $2) AS plain
 		FROM (
@@ -51,7 +51,9 @@ func (r *Repo) CheckContent(ctx context.Context) (ContentCounts, error) {
 		return c, err
 	}
 	if !r.Enabled() {
-		return c, fmt.Errorf("%d content values are sealed but no content key is configured (CAPSA_CONTENT_KEY)", c.Sealed)
+		// The way out is in the message: an operator who removed the key to
+		// stop encrypting is stopped here, before the decrypt that lets them.
+		return c, fmt.Errorf("%d content values are sealed but no content key is configured (CAPSA_CONTENT_KEY): restore it, or — to stay without encryption — set it once more and run `capsa decrypt --yes`, then remove it", c.Sealed)
 	}
 	if err := r.proveKey(ctx); err != nil {
 		return c, fmt.Errorf("the configured content key does not open the stored content (a different key sealed it): %w", err)
@@ -73,7 +75,7 @@ func (r *Repo) proveKey(ctx context.Context) error {
 	// sealed in that table proves nothing and is fine; every other outcome
 	// but a clean open is an error.
 	probe := func(table, q string, dest []any, aad func() string) error {
-		err := r.db.QueryRow(ctx, q, sealedPrefix+"%").Scan(dest...)
+		err := r.conn().QueryRow(ctx, q, sealedPrefix+"%").Scan(dest...)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
