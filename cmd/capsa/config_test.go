@@ -345,7 +345,7 @@ func TestConfigExportRedacted(t *testing.T) {
 	assert.Contains(t, out.stdout, "CAPSA_EMBEDDINGS_API_KEY=\"<set>\"\n")
 	assert.Contains(t, out.stdout, `CAPSA_DATABASE_URL="postgres://u:<password>@127.0.0.1:5440/db?sslmode=disable&x=1"`)
 	assert.Contains(t, out.stdout, "CAPSA_EMBEDDINGS_MODEL=\"bge-m3\"\n", "what is not a secret is written as it is")
-	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", len(keysOf(shared)), 4))
+	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", len(keysOf(shared)), 5))
 	assertAbsent(t, m, out.stdout, out.stderr)
 
 	path := filepath.Join(t.TempDir(), "shared.env")
@@ -353,7 +353,7 @@ func TestConfigExportRedacted(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.Equal(t, true, got["redacted"])
-	assert.Equal(t, []string{"CAPSA_DATABASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_RERANK_API_KEY", "CAPSA_CONTENT_KEY"}, namesOf(t, got["redacted_keys"]))
+	assert.Equal(t, []string{"CAPSA_DATABASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_RERANK_API_KEY", "CAPSA_CONTENT_KEY"}, namesOf(t, got["redacted_keys"]))
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assertAbsent(t, m, string(raw))
