@@ -251,7 +251,7 @@ var bare = map[string]bool{
 
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
-	"memory_search": true, "memory_get": true, "memory_list": true, "memory_changes": true,
+	"memory_search": true, "memory_get": true, "memory_list": true, "memory_changes": true, "memory_inbox": true,
 	"task_list": true, "skill_list": true, "skill_get": true, "memory_whoami": true,
 }
 
@@ -260,12 +260,12 @@ var readTools = map[string]bool{
 func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
-		"reader": {"memory_search", "memory_get", "memory_list", "memory_changes", "okf_lint", "task_list", "skill_list", "skill_get", "memory_whoami"},
+		"reader": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "skill_list", "skill_get", "memory_whoami"},
 		"writer": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
-			"okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "memory_whoami"},
-		"skill": {"memory_search", "memory_get", "memory_list", "memory_changes", "okf_lint", "task_list", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
+			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "memory_whoami"},
+		"skill": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
 		"admin": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
-			"okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
+			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
 	} {
 		t.Run(profile, func(t *testing.T) {
 			e := f.endpoint(t, f.plain[profile])
@@ -546,7 +546,7 @@ func TestToolGroups(t *testing.T) {
 			e := &endpoint{t: t, url: served(t, srv), token: f.plain["admin"]}
 			assert.Equal(t, c.want, mustNames(t, e))
 			// A disabled group's tool is an unknown tool on this server.
-			for _, tool := range []string{"okf_lint", "task_list", "skill_get"} {
+			for _, tool := range []string{"okf_lint", "task_list", "skill_get", "memory_inbox", "memory_consolidate"} {
 				if slices.Contains(c.want, tool) {
 					continue
 				}
@@ -559,8 +559,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, "admin", e.must("memory_whoami", `{}`)["name"])
 		})
 	}
-	// Nothing given: every group.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 18)
+	// Nothing given: every group, twenty tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 20)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -1753,7 +1753,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 16, "the writer's tools")
+			require.Len(t, tools.Tools, 18, "the writer's tools")
 			assert.Equal(t, "memory_search", tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: "memory_get", Arguments: map[string]any{"bundle": "ops", "path": "hosts/contabo-main"}})
 			require.NoError(t, err)

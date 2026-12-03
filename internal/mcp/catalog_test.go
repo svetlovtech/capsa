@@ -69,6 +69,7 @@ var groupSets = []struct {
 }{
 	{"all", nil},
 	{"memory", []string{GroupMemory}},
+	{"memory+consolidate", []string{GroupMemory, GroupConsolidate}},
 	{"memory+lint", []string{GroupMemory, GroupLint}},
 	{"memory+tasks", []string{GroupMemory, GroupTasks}},
 	{"memory+skills", []string{GroupMemory, GroupSkills}},
@@ -131,11 +132,12 @@ func TestCatalogTable(t *testing.T) {
 const maxDescriptionWords = 50
 
 var catalogCeilings = map[string]int{
-	"all":           22000, // 21 358 with every tool registered, 2026-12-03
-	"memory":        10950, // 10 603 (9 tools)
-	"memory+lint":   12650, // 12 255
-	"memory+tasks":  15350, // 14 849
-	"memory+skills": 15950, // 15 460
+	"all":                27000, // 26 190 with twenty tools: the queue's two, 2026-12-03
+	"memory":             11500, // 11 001 (9 tools): derived_from on the two writes, +401
+	"memory+consolidate": 16000, // 15 435 (11 tools)
+	"memory+lint":        13200, // 12 653
+	"memory+tasks":       15800, // 15 247
+	"memory+skills":      16450, // 15 858
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -164,6 +166,7 @@ func TestCatalogRatchet(t *testing.T) {
 		lintTool:        {"Changes nothing unless fix is apply"},
 		taskClaimTool:   {"renewed", "task:null", "lease_expires_at"},
 		skillPutTool:    {"skills scope", "expected_version"},
+		editTool:        {"derived_from"},
 		inboxTool:       {"suggestions, not decisions", "does not consolidate, search or mark", "memory_consolidate marks"},
 		consolidateTool: {"Changes no concept", "deletes nothing", "derived_from"},
 	} {
