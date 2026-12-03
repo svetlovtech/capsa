@@ -580,7 +580,7 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 	pageOf := func(rows []rowView) *listOutput {
 		o := listOutput{Concepts: rows}
 		if len(rows) > 0 {
-			o.NextCursor = encodeCursor(cursor{Bundle: in.Bundle, Prefix: in.Prefix, All: in.IncludeDeprecated, After: rows[len(rows)-1].Path})
+			o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, All: in.IncludeDeprecated, After: rows[len(rows)-1].Path})
 		}
 		return &o
 	}
