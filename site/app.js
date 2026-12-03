@@ -337,7 +337,6 @@
     if (!pre) return null;
     const reserve = pre.querySelector('code');
     let typed = null;
-    let frame = 0;
     let timer = 0;
 
     // Every text node of an element, in document order, with its full text.
@@ -354,9 +353,8 @@
     };
 
     function halt() {
-      cancelAnimationFrame(frame);
       clearTimeout(timer);
-      frame = timer = 0;
+      timer = 0;
     }
 
     function finish() {
@@ -407,11 +405,19 @@
       let i = 0;
       let ci = 0;
       let last = performance.now();
+      // The time not yet spent, carried from one tick to the next: a pause
+      // is only over when the clock has really passed it.
+      let credit = 0;
       const MS_PER_CHAR = 7;
 
-      function step(now) {
-        let ms = now - last;
+      // A timer, not an animation frame: the typing follows the clock, so a
+      // tab in the background catches up instead of stalling, and a browser
+      // that shows no frames still types.
+      function step() {
+        const now = performance.now();
+        credit += now - last;
         last = now;
+        let ms = credit;
         while (i < plan.length) {
           const item = plan[i];
           if (item.pause !== undefined) {
@@ -434,10 +440,11 @@
           i += 1;
           ci = 0;
         }
-        if (i < plan.length) frame = requestAnimationFrame(step);
+        credit = ms;
+        if (i < plan.length) timer = setTimeout(step, 16);
         else timer = setTimeout(finish, 400);
       }
-      frame = requestAnimationFrame(step);
+      timer = setTimeout(step, 16);
     }
 
     return { pre, reset, type, finish };
@@ -457,8 +464,8 @@
   }
 
   function arm() {
-    root.classList.add('motion');
     if (!canMove() || preObserver) return;
+    root.classList.add('motion');
 
     // The pre-observer arms a figure just before it scrolls into view, so the
     // first frame the reader sees is the start of its sequence, never the
