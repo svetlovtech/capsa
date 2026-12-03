@@ -53,7 +53,7 @@ func TestSkillFilesReplaceListGet(t *testing.T) {
 	other := seedSkill(t, r, b.ID, "skills/triage")
 
 	// The set, in path order; the size and the hash are the store's.
-	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("references/rollback.md", "scripts/rollout.sh")))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("references/rollback.md", "scripts/rollout.sh"), nil))
 	list, err := r.ListSkillFiles(ctx, c.ID)
 	require.NoError(t, err)
 	require.Len(t, list, 2)
@@ -76,13 +76,13 @@ func TestSkillFilesReplaceListGet(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound, "a file belongs to one skill")
 
 	// The set is replaced as a whole, and an empty set empties it.
-	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("scripts/rollout.sh")))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("scripts/rollout.sh"), nil))
 	list, err = r.ListSkillFiles(ctx, c.ID)
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	assert.Equal(t, "scripts/rollout.sh", list[0].Path, "the reference is gone with the set it belonged to")
 	assert.NotEqual(t, firstID, list[0].ID, "a replaced file is a new row")
-	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, nil))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, nil, nil))
 	list, err = r.ListSkillFiles(ctx, c.ID)
 	require.NoError(t, err)
 	assert.Empty(t, list)
@@ -91,7 +91,7 @@ func TestSkillFilesReplaceListGet(t *testing.T) {
 	assert.Empty(t, empty, "a skill without files has an empty list, not an error")
 
 	// A skill that does not exist: the foreign key refuses, and nothing is stored.
-	err = r.ReplaceSkillFiles(ctx, 1<<40, fileSet("x"))
+	err = r.ReplaceSkillFiles(ctx, 1<<40, fileSet("x"), nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "replace skill files:")
 	assert.Contains(t, err.Error(), "violates foreign key constraint")
@@ -111,7 +111,7 @@ func TestDeleteSkillsNotIn(t *testing.T) {
 	legacy := seedSkill(t, r, b.ID, "legacy/SKILL")
 	seedConcept(t, r, b.ID, "notes/plain", "a Note is not a skill", nil)
 	for _, c := range []Concept{gone, kept, legacy} {
-		require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("references/a.md")))
+		require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("references/a.md"), nil))
 	}
 
 	n, err := r.DeleteSkillsNotIn(ctx, b.ID, []string{"skills/triage", "notes/plain"})
@@ -135,6 +135,47 @@ func TestDeleteSkillsNotIn(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+// The audit row of a files write commits with the files: when the row cannot
+// be written, the files are not replaced either. The detail holds a count.
+func TestSkillFilesAuditCommitsWithTheFiles(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	c := seedSkill(t, r, b.ID, "skills/deploy")
+	tok, err := r.CreateToken(ctx, "agent", "hash", "mem_a", []string{ScopeSkills}, nil)
+	require.NoError(t, err)
+	audit := &SkillFilesAudit{TokenID: tok.ID, Actor: "agent", BundleID: b.ID, Path: c.Path}
+	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("a.txt", "b.txt"), audit))
+	rows, err := r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, skillFilesAction, rows[0].Action)
+	assert.Equal(t, c.Path, rows[0].Path)
+	assert.Equal(t, "agent", rows[0].Actor)
+	assert.JSONEq(t, `{"files": 2}`, string(rows[0].Detail))
+
+	// A row that cannot be written takes the files down with it.
+	audit.TokenID = "not a uuid"
+	err = r.ReplaceSkillFiles(ctx, c.ID, fileSet("c.txt"), audit)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "audit skill files")
+	list, err := r.ListSkillFiles(ctx, c.ID)
+	require.NoError(t, err)
+	assert.Len(t, list, 2, "the previous set stands: nothing was half-written")
+
+	// Removing every file is a write too: it has its row.
+	audit.TokenID = tok.ID
+	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, nil, audit))
+	list, err = r.ListSkillFiles(ctx, c.ID)
+	require.NoError(t, err)
+	assert.Empty(t, list)
+	rows, err = r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, skillFilesAction, rows[0].Action)
+	assert.JSONEq(t, `{"files": 0}`, string(rows[0].Detail))
+}
+
 // Across the bundle: every Skill with its file, opened, each with the path
 // of the skill it belongs to — what an export writes back as folders.
 func TestListSkillContentsAcrossABundle(t *testing.T) {
@@ -147,9 +188,9 @@ func TestListSkillContentsAcrossABundle(t *testing.T) {
 	seedSkill(t, r, kb.ID, "skills/quiet")
 	seedConcept(t, r, kb.ID, "notes/plain", "a Note is not a skill", nil)
 	elsewhere := seedSkill(t, r, ops.ID, "legacy/SKILL")
-	require.NoError(t, r.ReplaceSkillFiles(ctx, deploy.ID, fileSet("b.sh", "a.sh")))
-	require.NoError(t, r.ReplaceSkillFiles(ctx, triage.ID, fileSet("references/deep/notes.md")))
-	require.NoError(t, r.ReplaceSkillFiles(ctx, elsewhere.ID, fileSet("x.md")))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, deploy.ID, fileSet("b.sh", "a.sh"), nil))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, triage.ID, fileSet("references/deep/notes.md"), nil))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, elsewhere.ID, fileSet("x.md"), nil))
 
 	docs, err := r.ListSkillConcepts(ctx, kb.ID)
 	require.NoError(t, err)
@@ -188,7 +229,7 @@ func TestSkillFilesAreSealed(t *testing.T) {
 	r.SetBox(box)
 	before, err := r.CountContent(t.Context())
 	require.NoError(t, err)
-	require.NoError(t, r.ReplaceSkillFiles(t.Context(), c.ID, []SkillFileInput{{Path: "scripts/rollout.sh", MediaType: "text/x-sh", Content: "Прямой SSH запрещён"}}))
+	require.NoError(t, r.ReplaceSkillFiles(t.Context(), c.ID, []SkillFileInput{{Path: "scripts/rollout.sh", MediaType: "text/x-sh", Content: "Прямой SSH запрещён"}}, nil))
 	after, err := r.CountContent(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, ContentCounts{Plain: before.Plain, Sealed: before.Sealed + 1}, after, "the file is one more content value, on the sealed side")
@@ -248,12 +289,12 @@ func TestSkillFileBoundToItsRow(t *testing.T) {
 	b := seedBundle(t, r, "bound")
 	c := seedSkill(t, r, b.ID, "skills/deploy")
 	second := seedSkill(t, r, b.ID, "skills/triage")
-	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("scripts/rollout.sh")))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("scripts/rollout.sh"), nil))
 	sealed := sealedColumn(t, r, `SELECT content FROM memory_skill_files WHERE concept_id = $1`, c.ID)
 
 	// Another path of the same skill: the only file row is the moved one,
 	// so the startup probe cannot miss it.
-	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("references/notes.md")))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("references/notes.md"), nil))
 	_, err = r.db.Exec(ctx, `UPDATE memory_skill_files SET content = $2 WHERE concept_id = $1`, c.ID, sealed)
 	require.NoError(t, err)
 	_, err = r.GetSkillFile(ctx, c.ID, "references/notes.md")
@@ -264,7 +305,7 @@ func TestSkillFileBoundToItsRow(t *testing.T) {
 	assert.Contains(t, err.Error(), "memory_skill_files:")
 
 	// The same path of another skill: same refusal.
-	require.NoError(t, r.ReplaceSkillFiles(ctx, second.ID, fileSet("scripts/rollout.sh")))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, second.ID, fileSet("scripts/rollout.sh"), nil))
 	_, err = r.db.Exec(ctx, `UPDATE memory_skill_files SET content = $2 WHERE concept_id = $1`, second.ID, sealed)
 	require.NoError(t, err)
 	_, err = r.GetSkillFile(ctx, second.ID, "scripts/rollout.sh")
@@ -291,7 +332,7 @@ func TestEncryptAllAndDecryptAllSkillFiles(t *testing.T) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "legacy")
 	c := seedSkill(t, r, b.ID, "skills/deploy")
-	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("a.txt", "b.txt")))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("a.txt", "b.txt"), nil))
 	before, err := r.CountContent(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, ContentCounts{Plain: countedValues}, before)
@@ -332,7 +373,7 @@ func TestEncryptAllKeepsAConcurrentSkillFileWrite(t *testing.T) {
 	r := testRepo(t) // plaintext
 	b := seedBundle(t, r, "race")
 	c := seedSkill(t, r, b.ID, "skills/deploy")
-	require.NoError(t, r.ReplaceSkillFiles(t.Context(), c.ID, fileSet("scripts/rollout.sh")))
+	require.NoError(t, r.ReplaceSkillFiles(t.Context(), c.ID, fileSet("scripts/rollout.sh"), nil))
 	var id int64
 	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT id FROM memory_skill_files WHERE concept_id = $1`, c.ID).Scan(&id))
 
@@ -375,7 +416,7 @@ func TestSkillFilesAgainstAClosedDatabase(t *testing.T) {
 		name string
 		call func() error
 	}{
-		{"ReplaceSkillFiles", func() error { return r.ReplaceSkillFiles(ctx, 1, fileSet("a")) }},
+		{"ReplaceSkillFiles", func() error { return r.ReplaceSkillFiles(ctx, 1, fileSet("a"), nil) }},
 		{"ListSkillFiles", func() error { _, err := r.ListSkillFiles(ctx, 1); return err }},
 		{"GetSkillFile", func() error { _, err := r.GetSkillFile(ctx, 1, "a"); return err }},
 		{"ListSkillFileContents", func() error { _, err := r.ListSkillFileContents(ctx, bundleIDZero); return err }},
