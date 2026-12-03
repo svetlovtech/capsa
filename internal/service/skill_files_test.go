@@ -1,11 +1,8 @@
 package service
 
 import (
-	"crypto/sha256"
 	"encoding/json"
-	"io"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -298,33 +294,6 @@ func TestSkillFileScopesAndBundles(t *testing.T) {
 	bundles, err := svc.ListBundles(ctx)
 	require.NoError(t, err)
 	assert.Len(t, bundles, 6, "the four tokens that may write made a bundle each, and alpha and beta; a restricted token never creates one")
-}
-
-// Nothing of a skill's files is readable in the database: a file's content
-// is a content column, sealed like the SKILL.md.
-func TestSkillFilesSealed(t *testing.T) {
-	key := sha256.Sum256([]byte("skill files key"))
-	box, err := store.NewBox(key[:])
-	require.NoError(t, err)
-	pool := testdb.New(t)
-	repo := store.New(pool)
-	repo.SetBox(box)
-	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
-	const marker = "CANARY-5d84ee17-skill-file-content"
-	sk := token(t, svc, store.ScopeSkills)
-	_, _, err = svc.PutSkillWithFiles(t.Context(), sk, "sealed", "deploy", "When to use "+marker, marker+" body", []SkillFileInput{
-		skillFile("references/notes.md", marker+" reference"),
-		skillFile("scripts/run.sh", "#!/bin/sh\necho "+marker+"\n"),
-	}, 0)
-	require.NoError(t, err)
-	assertNoPlaintext(t, pool, marker)
-	reader := token(t, svc, store.ScopeRead)
-	got, err := svc.GetSkillFile(t.Context(), reader, "sealed", "deploy", "scripts/run.sh")
-	require.NoError(t, err)
-	assert.Equal(t, "#!/bin/sh\necho "+marker+"\n", got.Content, "sealed in the database, plaintext through the read path")
-	var content string
-	require.NoError(t, pool.QueryRow(t.Context(), `SELECT content FROM memory_skill_files WHERE path = 'scripts/run.sh'`).Scan(&content))
-	assert.True(t, strings.HasPrefix(content, "enc1:"), "the database holds the sealed form")
 }
 
 // skillsFixture is the directory of Agent Skills under testdata.
@@ -700,7 +669,7 @@ func TestPutSkillWithFilesIsOneTransaction(t *testing.T) {
 // and the paths that went, and never a byte of a file. An import of a
 // skills directory is one row of the whole bundle, as a bundle's import is.
 func TestSkillFilesAreInTheFeed(t *testing.T) {
-	svc, repo, _ := sealedService(t, nil)
+	svc, repo := newService(t, nil)
 	sk := token(t, svc, store.ScopeSkills, store.ScopeRead)
 	files := []SkillFileInput{skillFile("scripts/rollout.sh", rollout), skillFile("references/rollback.md", notes)}
 	_, _, err := svc.PutSkillWithFiles(t.Context(), sk, "kb", "deploy", skillDesc, skillBody, files, 0)

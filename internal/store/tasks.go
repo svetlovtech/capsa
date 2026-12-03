@@ -14,7 +14,7 @@ import (
 // concept of type Task (okf); what makes it a task is its status and its
 // dependencies, both of which live in the concept and in the bundle graph.
 // This file only adds the lease, which holds no content: a token id, a
-// holder name and timestamps, so nothing here is sealed.
+// holder name and timestamps.
 
 // The task vocabulary, spelled for the statements below. okf is where it is
 // defined; TestTaskVocabulary keeps the two in step.

@@ -1625,30 +1625,6 @@ func TestDeprecateChanged(t *testing.T) {
 	assert.Equal(t, float64(2), d["version"])
 }
 
-// Sealed content with no embeddings endpoint: the full-text fallback cannot
-// see it, and the answer says so and is flagged — "nothing found" is not
-// "no such knowledge".
-func TestSearchSealedWithoutProvider(t *testing.T) {
-	box, err := store.NewBox([]byte("0123456789abcdef0123456789abcdef"))
-	require.NoError(t, err)
-	repo := store.New(testdb.New(t))
-	repo.SetBox(box)
-	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	f := &fixture{svc: svc, plain: map[string]string{}}
-	f.srv = New(svc, Options{Version: "test"})
-	plain, _, err := svc.CreateToken(t.Context(), "test", "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
-	require.NoError(t, err)
-	tok, err := svc.Authenticate(t.Context(), plain)
-	require.NoError(t, err)
-	_, _, err = svc.PutConcept(t.Context(), tok, "ops", "hosts/a", "---\ntype: Host\n---\nRegistry of every deployed instance.\n")
-	require.NoError(t, err)
-	out := f.endpoint(t, plain).must("memory_search", `{"query":"deployed instance registry","bundle":"ops"}`)
-	assert.Equal(t, "fts", out["mode"])
-	assert.Empty(t, out["hits"])
-	assert.Equal(t, true, out["low_confidence"])
-	assert.Equal(t, "no embedding provider is configured, and sealed content has no full-text index: search by meaning is off", out["fallback_reason"])
-}
-
 // A skill with its files is one transaction. A request cancelled while the
 // write is still running leaves neither the new SKILL.md nor half the files:
 // either the whole write is there or nothing of it is.

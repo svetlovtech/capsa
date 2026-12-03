@@ -14,10 +14,9 @@ import (
 // Skill files: the folder of a skill next to its SKILL.md (migration
 // 000004). The SKILL.md is the Skill concept; every other file of the folder
 // is a row of memory_skill_files — a path relative to the folder, a media
-// type, a size, a content hash and the content, which is sealed like every
-// content column. The associated data is the natural key (concept, path),
-// known before the insert, so a value is sealed for the row it will have. A
-// skill's files are replaced as a set; nothing of them is versioned.
+// type, a size, a content hash and the content, a content column like every
+// other: stored as written. A skill's files are replaced as a set; nothing
+// of them is versioned.
 //
 // The vocabulary is spelled here for the statements below; okf is where it
 // is defined, and TestSkillFileVocabulary keeps the two in step.
@@ -41,9 +40,9 @@ type SkillFileInfo struct {
 	CreatedAt time.Time `db:"created_at" json:"created_at"`
 }
 
-// SkillFile is one file of a skill with its content, opened. ConceptID is
-// the skill it belongs to: with the path, it is what the content was sealed
-// for.
+// SkillFile is one file of a skill with its content, read. ConceptID is the
+// skill it belongs to: with the path, it is what a legacy sealed value was
+// sealed for.
 type SkillFile struct {
 	SkillFileInfo
 	ConceptID int64  `db:"concept_id" json:"concept_id"`
@@ -79,12 +78,10 @@ type SkillFilesAudit struct {
 
 // ReplaceSkillFiles stores files as the whole set of the concept's skill
 // files, replacing the previous ones, in one transaction: an empty list
-// removes them all. The concept must exist (a foreign key says so). Every
-// value is sealed for its (concept, path) — the natural key — never for the
-// row's id, which the insert assigns. With an audit row, the two commit
-// together: a change no audit row mentions never happened. In the
-// repository's transaction when there is one, so that a skill's SKILL.md
-// and its files are one commit.
+// removes them all. The concept must exist (a foreign key says so). With an
+// audit row, the two commit together: a change no audit row mentions never
+// happened. In the repository's transaction when there is one, so that a
+// skill's SKILL.md and its files are one commit.
 func (r *Repo) ReplaceSkillFiles(ctx context.Context, conceptID int64, files []SkillFileInput, audit *SkillFilesAudit) error {
 	err := r.withTx(ctx, func(tx pgx.Tx) error {
 		return r.skillFilesInTx(ctx, tx, conceptID, files, audit)
@@ -98,8 +95,8 @@ func (r *Repo) ReplaceSkillFiles(ctx context.Context, conceptID int64, files []S
 // skillFilesInTx is ReplaceSkillFiles' step inside a transaction: a skill
 // and its files are one commit. The concept's row lock comes first, in the
 // mode the foreign key of the insert takes anyway (FOR KEY SHARE): the
-// mass rewrite locks concepts before skill files, and a write that takes
-// them in the same order waits for it instead of deadlocking with it.
+// rewrite of `capsa decrypt` locks concepts before skill files, and a write
+// that takes them in the same order waits for it instead of deadlocking with it.
 func (r *Repo) skillFilesInTx(ctx context.Context, tx pgx.Tx, conceptID int64, files []SkillFileInput, audit *SkillFilesAudit) error {
 	if _, err := tx.Exec(ctx, `SELECT id FROM memory_concepts WHERE id = $1 FOR KEY SHARE`, conceptID); err != nil {
 		return fmt.Errorf("lock skill: %w", mapErr(err))
@@ -114,12 +111,8 @@ func (r *Repo) skillFilesInTx(ctx context.Context, tx pgx.Tx, conceptID int64, f
 	if len(files) > 0 {
 		batch := &pgx.Batch{}
 		for _, f := range files {
-			sealed, err := r.seal(f.Content, skillFileAAD(conceptID, f.Path)+"content")
-			if err != nil {
-				return err
-			}
 			batch.Queue(`INSERT INTO memory_skill_files (concept_id, path, media_type, size, sha256, content)
-				VALUES ($1, $2, $3, $4, $5, $6)`, conceptID, f.Path, f.MediaType, len(f.Content), contentHash(f.Content), sealed)
+				VALUES ($1, $2, $3, $4, $5, $6)`, conceptID, f.Path, f.MediaType, len(f.Content), contentHash(f.Content), f.Content)
 		}
 		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 			return fmt.Errorf("insert skill files: %w", err)

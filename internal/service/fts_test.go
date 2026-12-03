@@ -56,20 +56,6 @@ func TestFullTextFallbackMatchesEveryScriptTheSameWay(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, res.Hits)
 	assert.False(t, res.LowConfidence, "confidence is a vector-mode signal")
-
-	// With a key nothing is found: a sealed row has no vector in any leg,
-	// and the answer says so.
-	sealed, _, pool := sealedService(t, nil)
-	swriter := token(t, sealed, store.ScopeRead, store.ScopeWrite)
-	for query := range fourScripts(t, sealed, "sealed") {
-		res, err := sealed.Search(t.Context(), swriter, &Query{Text: query, Bundle: "sealed"})
-		require.NoError(t, err, query)
-		assert.Equal(t, "fts", res.Mode, query)
-		assert.Empty(t, res.Hits, query)
-		assert.True(t, res.LowConfidence, query)
-		assert.Contains(t, res.Fallback, "sealed content has no full-text index", query)
-	}
-	assertNoPlaintext(t, pool, "备份")
 }
 
 // Terms keeps a combining mark with its word: in the scripts written with

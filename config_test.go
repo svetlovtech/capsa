@@ -3,8 +3,6 @@ package capsa
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/base64"
 	"log/slog"
 	"maps"
 	"os"
@@ -25,19 +23,14 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// Two distinct 32-byte keys for the sealing tests (a repeated byte would be
-// refused as a placeholder).
-var (
-	testContentKey  = sha256.Sum256([]byte("content key"))
-	otherContentKey = sha256.Sum256([]byte("other content key"))
-)
-
-// settings are every variable LoadConfig reads.
+// settings are every variable LoadConfig reads. CAPSA_CONTENT_KEY and
+// CAPSA_CONTENT_KEY_FILE are not among them: they are no longer settings
+// (journal 020), and `capsa decrypt` reads them alone.
 var settings = []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
 	"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
-	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_FTS_CONFIG", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
+	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_FTS_CONFIG", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
 
@@ -379,64 +372,6 @@ func TestRerankConfig(t *testing.T) {
 	})
 }
 
-// The content key comes from the variable, or from the file when
-// CAPSA_CONTENT_KEY_FILE is set — the file wins, must be private and must not
-// be empty; a placeholder key is refused.
-func TestContentKeyFromFileWins(t *testing.T) {
-	withDatabase(t)
-	key := base64.StdEncoding.EncodeToString(testContentKey[:])
-	other := base64.StdEncoding.EncodeToString(otherContentKey[:])
-
-	t.Setenv("CAPSA_CONTENT_KEY", key)
-	cfg, err := LoadConfig("")
-	require.NoError(t, err)
-	assert.Equal(t, key, cfg.ContentKey)
-
-	file := filepath.Join(t.TempDir(), "content.key")
-	require.NoError(t, os.WriteFile(file, []byte(other+"\n"), 0o600))
-	t.Setenv("CAPSA_CONTENT_KEY_FILE", file)
-	cfg, err = LoadConfig("")
-	require.NoError(t, err)
-	assert.Equal(t, other, cfg.ContentKey, "the file wins over the variable")
-
-	require.NoError(t, os.WriteFile(file, []byte(other), 0o600))
-	require.NoError(t, os.Chmod(file, 0o644)) // WriteFile keeps the mode of an existing file
-	_, err = LoadConfig("")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "chmod 600")
-
-	t.Setenv("CAPSA_CONTENT_KEY_FILE", filepath.Join(t.TempDir(), "missing.key"))
-	_, err = LoadConfig("")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "CAPSA_CONTENT_KEY_FILE")
-	t.Setenv("CAPSA_CONTENT_KEY_FILE", t.TempDir()) // a directory: not a key file
-	_, err = LoadConfig("")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "CAPSA_CONTENT_KEY_FILE")
-
-	t.Setenv("CAPSA_CONTENT_KEY_FILE", file)
-	require.NoError(t, os.WriteFile(file, nil, 0o600))
-	require.NoError(t, os.Chmod(file, 0o600)) // WriteFile keeps the mode of an existing file
-	_, err = LoadConfig("")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "is empty")
-
-	t.Setenv("CAPSA_CONTENT_KEY_FILE", "")
-	t.Setenv("CAPSA_CONTENT_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
-	_, err = LoadConfig("")
-	require.Error(t, err, "a repeated byte is a placeholder, not a key")
-	assert.Contains(t, err.Error(), "repeated byte")
-
-	// The key of the file is taken as spelled (any base64 alphabet), trimmed.
-	raw := base64.RawURLEncoding.EncodeToString(testContentKey[:])
-	t.Setenv("CAPSA_CONTENT_KEY_FILE", file)
-	require.NoError(t, os.WriteFile(file, []byte(raw+"  \n"), 0o600))
-	require.NoError(t, os.Chmod(file, 0o600))
-	cfg, err = LoadConfig("")
-	require.NoError(t, err)
-	assert.Equal(t, raw, cfg.ContentKey)
-}
-
 // Validate is what the server and the commands run before anything else: a
 // hand-built configuration needs neither the defaults nor the env file.
 func TestValidate(t *testing.T) {
@@ -451,8 +386,6 @@ func TestValidate(t *testing.T) {
 		{name: "another dimension", cfg: Config{DatabaseURL: "x", EmbeddingsDim: 7}, want: "needs a migration first"},
 		{name: "a base URL that is not http(s)", cfg: Config{DatabaseURL: "x", EmbeddingsBaseURL: "tei:8080"}, want: "http(s) URL"},
 		{name: "an API key without a model", cfg: Config{DatabaseURL: "x", EmbeddingsBaseURL: "http://x", EmbeddingsAPIKey: "k"}, want: "CAPSA_EMBEDDINGS_MODEL is required"},
-		{name: "a key that is not base64", cfg: Config{DatabaseURL: "x", ContentKey: "not base64"}, want: "CAPSA_CONTENT_KEY:"},
-		{name: "a short key", cfg: Config{DatabaseURL: "x", ContentKey: base64.StdEncoding.EncodeToString([]byte("short"))}, want: "32 bytes"},
 		{name: "an unknown rerank API", cfg: Config{DatabaseURL: "x", RerankBaseURL: "https://x", RerankAPI: "nope"}, want: "unknown rerank API"},
 	}
 	for _, tt := range tests {
@@ -501,8 +434,9 @@ func lowestLevel(logger *slog.Logger) slog.Level {
 	return slog.LevelError + 1
 }
 
-// NewProvider builds the configured provider or nothing; NewContentBox and
-// NewRepo the box, or nothing.
+// NewProvider builds the configured provider or nothing; NewRepo a
+// repository that holds no key — capsa stores plaintext, and a repository
+// with a key is `capsa decrypt`'s alone.
 func TestConstructors(t *testing.T) {
 	cfg := &Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}
 	p, err := cfg.NewProvider()
@@ -520,33 +454,10 @@ func TestConstructors(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 7, p.Dim(), "unless it is set (Validate is what refuses it)")
 
-	cfg.EmbeddingsDim = 0
-	box, err := cfg.NewContentBox()
-	require.NoError(t, err)
-	assert.Nil(t, box, "no key: no box")
-
 	repo, err := cfg.NewRepo(t.Context(), nil)
 	require.NoError(t, err)
-	assert.False(t, repo.Enabled())
+	assert.False(t, repo.Enabled(), "no key: the repository opens nothing sealed")
 	assert.Empty(t, repo.KeyID())
-
-	cfg.ContentKey = base64.StdEncoding.EncodeToString(testContentKey[:])
-	box, err = cfg.NewContentBox()
-	require.NoError(t, err)
-	require.NotNil(t, box)
-	assert.Len(t, box.KeyID(), 8, "the fingerprint is 8 hex characters")
-
-	repo, err = cfg.NewRepo(t.Context(), nil)
-	require.NoError(t, err)
-	assert.True(t, repo.Enabled(), "the repository seals with the key")
-	assert.Equal(t, box.KeyID(), repo.KeyID())
-
-	cfg.ContentKey = "not base64"
-	_, err = cfg.NewContentBox()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "CAPSA_CONTENT_KEY:")
-	_, err = cfg.NewRepo(t.Context(), nil)
-	require.Error(t, err)
 }
 
 // The query instruction follows the model when the setting is left to

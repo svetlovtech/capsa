@@ -11,32 +11,19 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// EncryptAll seals every plaintext content value in place — the rows written
-// before a content key was set — and returns how many values changed. It needs
-// a key; values already sealed are left alone, so it can be re-run.
-func (r *Repo) EncryptAll(ctx context.Context) (int, error) {
-	if !r.Enabled() {
-		return 0, errors.New("capsa: no content key configured (CAPSA_CONTENT_KEY)")
-	}
-	return r.rewriteContent(ctx, true)
-}
-
-// DecryptAll is EncryptAll's inverse: every sealed value goes back to
-// plaintext. A rollback, or the step before a key change.
+// DecryptAll opens every sealed content value in place — what a 0.1.0
+// database holds — and returns how many values changed. It needs the key
+// that sealed them (SetBox); a value already in plaintext is left alone, so
+// it can be re-run. Without a key the walk stops at the first sealed value
+// and nothing is changed: the rewrite is one transaction. This is the way
+// out of 0.1.0 — `capsa decrypt` — and the only write that opens a value.
 func (r *Repo) DecryptAll(ctx context.Context) (int, error) {
-	return r.rewriteContent(ctx, false)
+	return r.rewriteContent(ctx)
 }
 
-// rewrite is one value's step of EncryptAll/DecryptAll: a no-op for a value
-// already in the target form.
-func (r *Repo) rewrite(seal bool, val, aad string) (out string, changed bool, err error) {
-	if seal {
-		if strings.HasPrefix(val, sealedPrefix) {
-			return val, false, nil
-		}
-		out, err = r.seal(val, aad)
-		return out, true, err
-	}
+// openLegacy is one value's step of DecryptAll: a value 0.1.0 sealed is
+// opened for its row, a plaintext one is left as it is.
+func (r *Repo) openLegacy(val, aad string) (out string, changed bool, err error) {
 	if !strings.HasPrefix(val, sealedPrefix) {
 		return val, false, nil
 	}
@@ -44,24 +31,23 @@ func (r *Repo) rewrite(seal bool, val, aad string) (out string, changed bool, er
 	return out, true, err
 }
 
-// rewriteJSON is rewrite for a jsonb column (the concept frontmatter): the
-// sealed form is a JSON string holding the sealed value.
-func (r *Repo) rewriteJSON(seal bool, raw, aad string) (out string, changed bool, err error) {
+// openLegacyJSON is openLegacy for a jsonb column (the concept frontmatter):
+// the sealed form is a JSON string holding the sealed value; any other
+// document is left as it is.
+func (r *Repo) openLegacyJSON(raw, aad string) (out string, changed bool, err error) {
 	var inner string
-	sealed := json.Unmarshal([]byte(raw), &inner) == nil && strings.HasPrefix(inner, sealedPrefix)
-	if seal == sealed {
+	if json.Unmarshal([]byte(raw), &inner) != nil || !strings.HasPrefix(inner, sealedPrefix) {
 		return raw, false, nil
-	}
-	if seal {
-		out, err = r.box.SealJSON([]byte(raw), aad)
-		return out, true, err
 	}
 	plain, err := r.box.OpenJSON([]byte(raw), aad)
 	return string(plain), true, err
 }
 
 // The rows of the content tables as the rewrite reads them: the content
-// columns and what the AAD is built from.
+// columns and what the AAD is built from. Every column 0.1.0 sealed is
+// here, and the one that arrived after it (the skill files'); a column
+// missing from this walk would stay sealed for good, which is what
+// TestDecryptForgetsNoColumn (store_test.go) holds.
 type conceptRow struct {
 	ID          int64  `db:"id"`
 	BundleID    string `db:"bundle_id"`
@@ -118,14 +104,13 @@ func lockedRows[T any](ctx context.Context, tx pgx.Tx, table, query string) ([]T
 	return out, nil
 }
 
-// rewriteContent walks every content column of every table and rewrites the
-// values that are not yet in the target form, in one transaction. The rows are
-// locked for the walk (FOR UPDATE): a write that lands meanwhile waits and
-// then sees the rewritten row, instead of being overwritten with a seal of
-// the text it replaced. The wait for such a writer is bounded
-// (Repo.rewriteWait): after it the run fails with a message, not a
-// half-rewrite.
-func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
+// rewriteContent walks every content column of every table and opens the
+// values 0.1.0 sealed, in one transaction. The rows are locked for the walk
+// (FOR UPDATE): a write that lands meanwhile waits and then sees the
+// rewritten row, instead of being overwritten with the text it replaced. The
+// wait for such a writer is bounded (Repo.rewriteWait): after it the run
+// fails with a message, not a half-rewrite.
+func (r *Repo) rewriteContent(ctx context.Context) (int, error) {
 	n := 0
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, lockTimeout(r.rewriteWait)); err != nil {
@@ -140,27 +125,27 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 		}
 		for _, c := range concepts {
 			row := conceptAAD(c.BundleID, c.Path)
-			title, ch, err := r.rewrite(seal, c.Title, row+"title")
+			title, ch, err := r.openLegacy(c.Title, row+"title")
 			if err != nil {
 				return err
 			}
 			changed := b2i(ch)
-			desc, ch, err := r.rewrite(seal, c.Description, row+"description")
+			desc, ch, err := r.openLegacy(c.Description, row+"description")
 			if err != nil {
 				return err
 			}
 			changed += b2i(ch)
-			fm, ch, err := r.rewriteJSON(seal, c.Frontmatter, row+"frontmatter")
+			fm, ch, err := r.openLegacyJSON(c.Frontmatter, row+"frontmatter")
 			if err != nil {
 				return err
 			}
 			changed += b2i(ch)
-			body, ch, err := r.rewrite(seal, c.Body, row+"body")
+			body, ch, err := r.openLegacy(c.Body, row+"body")
 			if err != nil {
 				return err
 			}
 			changed += b2i(ch)
-			content, ch, err := r.rewrite(seal, c.Content, row+"content")
+			content, ch, err := r.openLegacy(c.Content, row+"content")
 			if err != nil {
 				return err
 			}
@@ -181,7 +166,7 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 			return err
 		}
 		for _, v := range versions {
-			content, ch, err := r.rewrite(seal, v.Content, versionAAD(v.ConceptID, v.Version)+"content")
+			content, ch, err := r.openLegacy(v.Content, versionAAD(v.ConceptID, v.Version)+"content")
 			if err != nil {
 				return err
 			}
@@ -195,7 +180,9 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 			n++
 		}
 
-		// chunks: heading and text; sealing drops the tsv, unsealing rebuilds it
+		// chunks: heading and text; a sealed row had no full-text vector
+		// (0.1.0 withheld it), and gets the whole of it here, in the current
+		// shape.
 		chunks, err := lockedRows[chunkRow](ctx, tx, "chunks", `SELECT concept_id, ord, heading, text FROM memory_chunks ORDER BY concept_id, ord FOR UPDATE`)
 		if err != nil {
 			return err
@@ -203,12 +190,12 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 		batch := &pgx.Batch{}
 		for _, k := range chunks {
 			row := chunkAAD(k.ConceptID, k.Ord)
-			heading, ch, err := r.rewrite(seal, k.Heading, row+"heading")
+			heading, ch, err := r.openLegacy(k.Heading, row+"heading")
 			if err != nil {
 				return err
 			}
 			changed := b2i(ch)
-			text, ch, err := r.rewrite(seal, k.Text, row+"text")
+			text, ch, err := r.openLegacy(k.Text, row+"text")
 			if err != nil {
 				return err
 			}
@@ -216,13 +203,8 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 			if changed == 0 {
 				continue
 			}
-			if seal {
-				batch.Queue(`UPDATE memory_chunks SET heading = $3, text = $4, tsv = NULL WHERE concept_id = $1 AND ord = $2`,
-					k.ConceptID, k.Ord, heading, text)
-			} else {
-				batch.Queue(`UPDATE memory_chunks SET heading = $3, text = $4, tsv = `+r.chunkTSVAt(5)+`, tsv_version = $9, tsv_config = $10 WHERE concept_id = $1 AND ord = $2`,
-					k.ConceptID, k.Ord, heading, text, false, heading, text, bigramVector(heading, text), tsvShape, r.ftsConfig)
-			}
+			batch.Queue(`UPDATE memory_chunks SET heading = $3, text = $4, tsv = `+r.chunkTSVAt(5)+`, tsv_version = $9, tsv_config = $10 WHERE concept_id = $1 AND ord = $2`,
+				k.ConceptID, k.Ord, heading, text, false, heading, text, bigramVector(heading, text), tsvShape, r.ftsConfig)
 			n += changed
 		}
 		if batch.Len() > 0 {
@@ -237,7 +219,7 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 			return err
 		}
 		for _, e := range episodes {
-			content, ch, err := r.rewrite(seal, e.Content, episodeAAD(e.BundleID))
+			content, ch, err := r.openLegacy(e.Content, episodeAAD(e.BundleID))
 			if err != nil {
 				return err
 			}
@@ -257,7 +239,7 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 		}
 		qbatch := &pgx.Batch{}
 		for _, q := range queries {
-			query, ch, err := r.rewrite(seal, q.Query, queryAAD())
+			query, ch, err := r.openLegacy(q.Query, queryAAD())
 			if err != nil {
 				return err
 			}
@@ -281,7 +263,7 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 		}
 		fbatch := &pgx.Batch{}
 		for _, f := range skillFiles {
-			content, ch, err := r.rewrite(seal, f.Content, skillFileAAD(f.ConceptID, f.Path)+"content")
+			content, ch, err := r.openLegacy(f.Content, skillFileAAD(f.ConceptID, f.Path)+"content")
 			if err != nil {
 				return err
 			}
@@ -299,10 +281,12 @@ func (r *Repo) rewriteContent(ctx context.Context, seal bool) (int, error) {
 		return nil
 	})
 	if err != nil {
+		// The transaction went back: whatever the walk had opened, nothing
+		// was changed, and the count says so.
 		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "55P03" { // lock_not_available
-			return n, fmt.Errorf("rewrite content: a connection holds content rows (an agent writing, or a transaction left open); run it again when agents are idle: %w", err)
+			return 0, fmt.Errorf("rewrite content: a connection holds content rows (an agent writing, or a transaction left open); run it again when agents are idle: %w", err)
 		}
-		return n, fmt.Errorf("rewrite content: %w", err)
+		return 0, fmt.Errorf("rewrite content: %w", err)
 	}
 	return n, nil
 }
