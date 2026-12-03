@@ -10,15 +10,22 @@ import (
 )
 
 // Audit records who did what to which concept. tokenID and bundleID may be
-// empty; detail may be nil.
+// empty; detail may be nil. In a transaction, under the audit lock — like
+// every audit row, so that ids follow commits.
 func (r *Repo) Audit(ctx context.Context, tokenID, actor, action, bundleID, path string, detail json.RawMessage) error {
 	if len(detail) == 0 {
 		detail = json.RawMessage(`{}`)
 	}
-	_, err := r.conn().Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
-		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6)`, nullIfEmpty(tokenID), actor, action, nullIfEmpty(bundleID), path, []byte(detail))
+	err := r.withTx(ctx, func(tx pgx.Tx) error {
+		if err := lockAudit(ctx, tx); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
+			VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6)`, nullIfEmpty(tokenID), actor, action, nullIfEmpty(bundleID), path, []byte(detail))
+		return mapErr(err)
+	})
 	if err != nil {
-		return fmt.Errorf("audit: %w", mapErr(err))
+		return fmt.Errorf("audit: %w", err)
 	}
 	return nil
 }

@@ -776,10 +776,13 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 		return nil, false, err
 	}
 	row := s.conceptRow("", c) // the bundle is known inside the transaction
-	// One transaction: the bundle when the write creates it, the concept and
-	// its audit row, the chunks and the edges commit together or not at all.
+	// One transaction: the bundle when the write creates it, the concept, the
+	// chunks, the edges and the audit row commit together or not at all.
 	// (A chunk write that failed used to leave the new version stored with
 	// the previous version's chunks; a refused row left an empty bundle.)
+	// The row is the write's last statement: every audit insert takes a
+	// lock that is held until commit — so that ids follow commits — and
+	// this way it is held for an insert and a commit, not for the edges.
 	var (
 		b   *store.Bundle
 		res store.UpsertConceptResult
@@ -790,27 +793,30 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 			return err
 		}
 		row.BundleID = b.ID
-		res, err = tx.UpsertConceptIf(ctx, row, tok.Name, o.storeOptions(tok))
+		so := o.storeOptions(tok)
+		audit := *so.Audit
+		so.Audit = nil
+		res, err = tx.UpsertConceptIf(ctx, row, tok.Name, so)
 		if err != nil {
 			if errors.Is(err, store.ErrVersionConflict) || errors.Is(err, store.ErrLeaseHeld) {
 				return err //nolint:wrapcheck // an answer of the write, worded already: a prefix would bury the conflict
 			}
 			return fmt.Errorf("put concept: %w", err)
 		}
-		if !res.Changed {
-			return nil
+		if res.Changed {
+			if err := tx.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
+				return fmt.Errorf("put concept: %w", err)
+			}
+			if !o.noEdges {
+				if _, err := s.rebuildEdges(ctx, tx, b.ID, nil); err != nil {
+					return err
+				}
+			}
 		}
-		if err := tx.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
-			return fmt.Errorf("put concept: %w", err)
-		}
-		if o.noEdges {
-			return nil
-		}
-		_, err = s.rebuildEdges(ctx, tx, b.ID, nil)
-		return err
+		return tx.WriteAudit(ctx, audit, row, res)
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, false, err //nolint:wrapcheck // worded inside: an answer of the write as it is, the rest with its operation
 	}
 	if res.Changed {
 		if err := s.indexConcept(ctx, res.ID); err != nil {
