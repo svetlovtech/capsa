@@ -257,7 +257,7 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 	case embedErr != nil:
 		fallback = fmt.Sprintf("the embedding provider refused %d waiting episodes", embedRefused)
 	}
-	if s.embed != nil && !anyVector(episodes) {
+	if s.embed != nil && len(episodes) > 0 && !anyVector(episodes) {
 		mode = "time" // nothing on the page has a vector: nothing to group by
 	}
 	page := &InboxPage{Bundle: b.Slug, Remaining: remaining, Mode: mode, FallbackReason: fallback,

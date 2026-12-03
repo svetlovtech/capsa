@@ -1859,6 +1859,13 @@ textarea.editor {
   min-width: 16rem;
 }
 
+/* The outcome's line of help sits under the controls, on a row of its own,
+   so the three controls share a baseline. */
+.episodes-tools .help {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 /* The cited-by paths break between segments, as paths do in the catalogue. */
 .cited-by {
   display: inline-block;
