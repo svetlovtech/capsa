@@ -73,6 +73,9 @@ services:
       CAPSA_RERANK_API_KEY: ${CAPSA_RERANK_API_KEY:-}
       CAPSA_RERANK_MODEL: ${CAPSA_RERANK_MODEL:-}
       CAPSA_RERANK_API: ${CAPSA_RERANK_API:-}
+      # Optional tuning; empty is the binary's default (info, 900 seconds).
+      CAPSA_LOG_LEVEL: ${CAPSA_LOG_LEVEL:-}
+      CAPSA_TASK_LEASE_SECONDS: ${CAPSA_TASK_LEASE_SECONDS:-}
       # Optional: a chmod 600 file holding the content key (see the header).
       # Empty = no encryption at rest.
       CAPSA_CONTENT_KEY_FILE: ${CAPSA_CONTENT_KEY_FILE:-}
