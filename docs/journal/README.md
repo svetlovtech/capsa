@@ -81,4 +81,4 @@ number that was taken and never merged stays taken.
 | 011 | — | *The landing page — the `feat/site-redesign` branch's entry; titled and linked at merge* |
 | 012 | 2026-12-03 | [A contract written before its code](012-2026-12-03-a-contract-before-its-code.md) |
 | 013 | 2026-12-03 | [What five clean branches did to each other](013-2026-12-03-what-five-clean-branches-did-to-each-other.md) |
-| 014 | — | *A skill is a folder, and its files are sealed — the `feat/skill-folders` branch's entry; titled and linked at merge* |
+| 014 | 2026-12-03 | [A skill is a folder, and its files are sealed content](014-2026-12-03-a-skill-is-a-folder.md) |
