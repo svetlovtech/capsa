@@ -606,6 +606,8 @@ func (l *linter) indexFileEntries(r ReservedFile) {
 	for _, ln := range sc.links {
 		state, p := resolveTarget(d.dir, ln.target)
 		switch state {
+		case targetSkip:
+			// an empty target, a fragment or an absolute URL: nothing to check
 		case targetEscapes:
 			l.emitf("OKF-W019", r.Path, ln.line, "the index entry %q resolves outside the bundle root: it is external, and capsa never resolves it (§6)", ln.target)
 		case targetBadEncoding:

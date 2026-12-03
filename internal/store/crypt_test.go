@@ -131,6 +131,14 @@ func TestOpenRefusesWhatItCannotOpen(t *testing.T) {
 	require.NoError(t, err)
 	sealed, err := box.Seal("secret", "memory:concept:x:content")
 	require.NoError(t, err)
+	// A tampering that changes a byte whatever the nonce: one bit of the
+	// tag. (Replacing the last base64 character with "A" changes nothing in
+	// one run out of four: RawStdEncoding keeps no low bits in it, so the
+	// character is "A" already whenever the tag's last byte allows.)
+	id, raw, err := splitSealed(sealed)
+	require.NoError(t, err)
+	raw[len(raw)-1] ^= 0x01
+	tampered := sealedPrefix + id + ":" + base64.RawStdEncoding.EncodeToString(raw)
 
 	tests := []struct {
 		name   string
@@ -146,7 +154,7 @@ func TestOpenRefusesWhatItCannotOpen(t *testing.T) {
 		{"another key", other, sealed, "memory:concept:x:content", "sealed with key " + box.KeyID()},
 		{"moved to another row", box, sealed, "memory:concept:y:content", "does not open"},
 		{"moved to another column", box, sealed, "memory:concept:x:title", "does not open"},
-		{"tampered ciphertext", box, sealed[:len(sealed)-1] + "A", "memory:concept:x:content", "does not open"},
+		{"tampered ciphertext", box, tampered, "memory:concept:x:content", "does not open"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -121,22 +121,32 @@ func TestLintFormats(t *testing.T) {
 					Name    string `json:"name"`
 					Version string `json:"version"`
 					Rules   []struct {
-						ID                   string                 `json:"id"`
-						Name                 string                 `json:"name"`
-						ShortDescription     struct{ Text string }  `json:"shortDescription"`
-						DefaultConfiguration struct{ Level string } `json:"defaultConfiguration"`
+						ID               string `json:"id"`
+						Name             string `json:"name"`
+						ShortDescription struct {
+							Text string `json:"text"`
+						} `json:"shortDescription"`
+						DefaultConfiguration struct {
+							Level string `json:"level"`
+						} `json:"defaultConfiguration"`
 					} `json:"rules"`
 				} `json:"driver"`
 			} `json:"tool"`
 			Results []struct {
-				RuleID    string                `json:"ruleId"`
-				RuleIndex int                   `json:"ruleIndex"`
-				Level     string                `json:"level"`
-				Message   struct{ Text string } `json:"message"`
+				RuleID    string `json:"ruleId"`
+				RuleIndex int    `json:"ruleIndex"`
+				Level     string `json:"level"`
+				Message   struct {
+					Text string `json:"text"`
+				} `json:"message"`
 				Locations []struct {
 					PhysicalLocation struct {
-						ArtifactLocation struct{ URI string }    `json:"artifactLocation"`
-						Region           struct{ StartLine int } `json:"region"`
+						ArtifactLocation struct {
+							URI string `json:"uri"`
+						} `json:"artifactLocation"`
+						Region struct {
+							StartLine int `json:"startLine"`
+						} `json:"region"`
 					} `json:"physicalLocation"`
 				} `json:"locations"`
 				PartialFingerprints map[string]string `json:"partialFingerprints"`
@@ -238,7 +248,9 @@ func TestLintFixDirectory(t *testing.T) {
 			Path    string   `json:"path"`
 			Applied []string `json:"applied"`
 		} `json:"fixes"`
-		Report struct{ Warnings int } `json:"report"`
+		Report struct {
+			Warnings int `json:"warnings"`
+		} `json:"report"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &plan))
 	assert.True(t, plan.DryRun)

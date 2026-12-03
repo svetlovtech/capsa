@@ -42,7 +42,7 @@ var fixers = map[string]func(content []byte, f *Finding) (after []byte, what str
 // changes nothing and is not reported. Every edit is checked before it is
 // kept: the result must parse, and the key must hold the intended value.
 func ApplyFixes(fixable []Finding, files map[string][]byte) (changed map[string][]byte, applied []string, err error) {
-	edits, err := applyFixes(fixable, files)
+	edits, err := planFixes(fixable, files)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -60,7 +60,7 @@ func ApplyFixes(fixable []Finding, files map[string][]byte) (changed map[string]
 // changes nothing: every fixer checks its own precondition first.
 func FixContent(id, dir string, content []byte, opts LintOptions) (fixed []byte, applied []string, err error) {
 	findings := LintContent(id, dir, content, opts)
-	edits, err := applyFixes(findings, map[string][]byte{id + ".md": content})
+	edits, err := planFixes(findings, map[string][]byte{id + ".md": content})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -80,7 +80,7 @@ type edit struct {
 	after      []byte
 }
 
-func applyFixes(fixable []Finding, files map[string][]byte) ([]edit, error) {
+func planFixes(fixable []Finding, files map[string][]byte) ([]edit, error) {
 	current := map[string][]byte{}
 	var out []edit
 	for _, f := range fixable {
@@ -120,7 +120,7 @@ func fixTitle(content []byte, f *Finding) (after []byte, what string, ok bool) {
 
 // fixDescriptionFromProse sets an absent description from the first prose
 // line of the body (the logic behind WrapDocument).
-func fixDescriptionFromProse(content []byte, f *Finding) (after []byte, what string, ok bool) {
+func fixDescriptionFromProse(content []byte, _ *Finding) (after []byte, what string, ok bool) {
 	d := splitDocument(content)
 	if d.close < 0 {
 		return nil, "", false
