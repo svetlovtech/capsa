@@ -47,10 +47,14 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian12:nonroot
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="capsa" \
-      org.opencontainers.image.description="Encrypted memory and knowledge base for AI agents: OKF bundles in PostgreSQL + pgvector, semantic search over MCP" \
+      org.opencontainers.image.description="Encrypted memory and knowledge base for AI agents: OKF markdown bundles in PostgreSQL with pgvector, served over MCP." \
       org.opencontainers.image.source="https://github.com/svetlovtech/capsa" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.version="${VERSION}"
+# The third-party notices (scripts/thirdparty.sh --notices), when the
+# checkout holds one: the release workflow generates it before the build. The
+# glob copies nothing when a plain `docker build` runs without it.
+COPY THIRD-PARTY.md* /usr/share/doc/capsa/
 COPY --from=build /capsa /capsa
 ENV CAPSA_HTTP_ADDR=:8116
 EXPOSE 8116

@@ -55,13 +55,13 @@
           <label class="check"><input type="checkbox" id="token-show">Show token</label>
           <button type="submit" class="btn btn-primary" id="gate-submit">Unlock</button>
         </form>
-        <p class="help" id="token-help">Create one on the host with <code>capsa token create -name admin -scopes admin</code>.</p>
+        <p class="help" id="token-help">Create one on the host with <code>capsa token create --name admin --scopes admin</code>.</p>
         <div id="gate-alert" class="alerts"></div>
       </section>
 
-      <section id="view" class="view" aria-labelledby="view-title">
-        <p class="loading" role="status"><span class="spinner" aria-hidden="true"></span>Loading</p>
-      </section>
+      <!-- Hidden until the script unlocks a token and renders a section: a
+           page without JavaScript shows the notice below and nothing else. -->
+      <section id="view" class="view" aria-labelledby="view-title" hidden></section>
     </main>
   </div>
 
