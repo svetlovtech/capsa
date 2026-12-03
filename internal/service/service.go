@@ -259,6 +259,22 @@ func mayPutType(tok *store.Token, typ string) error {
 	return mayWrite(tok)
 }
 
+// mayOverwriteType applies the scope rule of a concept type to the concept
+// a write replaces. mayPutType has judged the new file; a Skill is not
+// replaced by another type under `write` alone — that would be the scope
+// rule ("an agent must not be able to rewrite the skills it runs under")
+// defeated by deletion: the skill would be gone from skill_list while its
+// path served the Document to every search. stored is nil for a new concept.
+func mayOverwriteType(tok *store.Token, stored *store.Concept, newType string) error {
+	if stored == nil || stored.Type != okf.SkillType || newType == okf.SkillType {
+		return nil
+	}
+	if !tok.HasScope(store.ScopeSkills) {
+		return fmt.Errorf("%w: %s is a Skill; replacing it with a %s needs the %q scope too", ErrForbidden, stored.Path, newType, store.ScopeSkills)
+	}
+	return nil
+}
+
 // systemToken stands in for a caller that is the process itself: the CLI,
 // which holds the database and may write anything, Skills included.
 func systemToken(name string) *store.Token {
@@ -801,6 +817,9 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 		stored, err := tx.ConceptForUpdate(ctx, b.ID, p)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("put concept: %w", err)
+		}
+		if err := mayOverwriteType(tok, stored, c.Type); err != nil {
+			return err
 		}
 		so := o.storeOptions(tok)
 		audit := *so.Audit

@@ -359,3 +359,36 @@ func TestSkillContentSealed(t *testing.T) {
 	assert.Equal(t, marker+" body", strings.TrimSpace(parsed.Body), "sealed in the database, plaintext through the read path")
 	assert.Equal(t, "When to use "+marker, got.Description)
 }
+
+// The scope rule applies to the concept a write replaces, not only to the
+// new file: a token with `write` alone cannot put a Document over a Skill —
+// the skill would be gone from skill_list while its path served the
+// Document to every search, the rule defeated by deletion. A token with
+// `skills` may; the other way round was refused already (a Skill needs
+// `skills` whatever it replaces).
+func TestASkillIsNotReplacedByAnotherTypeUnderWrite(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	skilled := token(t, svc, store.ScopeSkills, store.ScopeWrite)
+	writer := token(t, svc, store.ScopeWrite)
+	_, _, err := svc.PutSkill(t.Context(), skilled, f.slug, "deploy", "Deploy a service", "Run it.", 0)
+	require.NoError(t, err)
+
+	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "skills/deploy", "---\ntype: Document\n---\nnot a skill any more\n")
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Contains(t, err.Error(), "skills/deploy is a Skill; replacing it with a Document needs the \"skills\" scope too")
+	got, err := svc.GetSkill(t.Context(), writer, f.slug, "deploy")
+	require.NoError(t, err, "the skill is where it was")
+	assert.Equal(t, okf.SkillType, got.Type)
+	// A deprecation of the skill by the same token: the type rule of the new file.
+	_, err = svc.DeprecateConcept(t.Context(), writer, f.slug, "skills/deploy", "")
+	assert.ErrorIs(t, err, ErrForbidden)
+	// A token with the scope may replace it — and then the path is a Document.
+	_, _, err = svc.PutConcept(t.Context(), skilled, f.slug, "skills/deploy", "---\ntype: Document\n---\nnot a skill any more\n")
+	require.NoError(t, err)
+	_, err = svc.GetSkill(t.Context(), skilled, f.slug, "deploy")
+	assert.ErrorIs(t, err, ErrNotASkill, "skill_get sees a Document where the skill was")
+	list, err := svc.ListSkills(t.Context(), skilled, f.slug)
+	require.NoError(t, err)
+	assert.Empty(t, list)
+}
