@@ -594,8 +594,7 @@ func scanBody(lines []string, first int) *bodyScan {
 			}
 			continue
 		}
-		if m := atxHeading.FindStringSubmatch(raw); m != nil && indent <= 3 {
-			level, text := len(m[1]), m[2]
+		if level, text, ok := ATXHeading(raw); ok && indent <= 3 {
 			if inComputation && level <= computationLevel {
 				inComputation = false
 			}

@@ -1,6 +1,7 @@
 package okf
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -46,9 +47,9 @@ func ChunkBody(body string, opt ChunkOptions) []Chunk {
 	if opt.Min <= 0 || opt.Max <= opt.Min {
 		opt = DefaultChunkOptions()
 	}
-	sections := splitSections(strings.ReplaceAll(body, "\r\n", "\n"))
-	pieces := make([]section, 0, len(sections))
-	for _, s := range sections {
+	sections := SplitSections(strings.ReplaceAll(body, "\r\n", "\n"))
+	pieces := make([]section, 0, len(sections.secs))
+	for _, s := range sections.secs {
 		pieces = append(pieces, splitLong(s, opt.Max)...)
 	}
 	var out []Chunk
@@ -80,43 +81,103 @@ func ChunkBody(body string, opt ChunkOptions) []Chunk {
 }
 
 // section is one heading-delimited part of the body; continuation marks the
-// pieces of a section that was cut because it exceeded Max.
+// pieces of a section that was cut because it exceeded Max. start is the
+// offset of its heading line in the body (0 for the text before the first
+// heading), headingLen the length of that line with its line break (0 for
+// the text before the first heading).
 type section struct {
 	level        int
 	title        string
 	breadcrumb   []string
 	text         string
 	continuation bool
+	start        int
+	headingLen   int
 }
 
 func (s section) headingLine() string {
 	return strings.Repeat("#", s.level) + " " + s.title
 }
 
-// splitSections cuts the body at its ATX headings. Text before the first
+// atxHeading matches an ATX heading line as CommonMark defines one: one to
+// six hashes, a space or a tab, then the content to the end of the line.
+// closingHashes is the optional closing sequence: a run of hashes that a
+// space or a tab precedes — `## C#` has none, `## Title ##` has one.
+var (
+	// atxHeading matches an ATX heading line as CommonMark defines one: one
+	// to six hashes, then a space or a tab, then the rest of the line. The
+	// rest is taken with that space: it is what the closing sequence is
+	// checked against. A line of hashes alone is not a heading here.
+	atxHeading = regexp.MustCompile(`^(#{1,6})([ \t].*)$`)
+	// closingHashes is the optional closing sequence of a heading: a run of
+	// hashes that a space or a tab precedes — `## C#` has none, `## Title ##`
+	// and `### ##` have one.
+	closingHashes = regexp.MustCompile(`[ \t]+#+$`)
+)
+
+// ATXHeading reads a heading line the way the chunker does, outside a code
+// fence: its level (1 to 6) and its text, without the hashes and without a
+// closing sequence. A line that is not a heading answers false.
+func ATXHeading(line string) (level int, title string, ok bool) {
+	m := atxHeading.FindStringSubmatch(line)
+	if m == nil {
+		return 0, "", false
+	}
+	// The closing sequence may be followed by spaces or a tab.
+	title = strings.TrimRight(m[2], " \t")
+	title = strings.TrimSpace(closingHashes.ReplaceAllString(title, ""))
+	return len(m[1]), title, true
+}
+
+// lineSpan is one line of a text as written: where it starts, how long its
+// text is, and how long its line break is (0 for a last line without one).
+// A line break is a line feed, with the carriage return before it.
+type lineSpan struct{ start, text, br int }
+
+func lineSpans(s string) []lineSpan {
+	var out []lineSpan
+	for off := 0; off < len(s); {
+		nl := strings.IndexByte(s[off:], '\n')
+		if nl < 0 {
+			return append(out, lineSpan{start: off, text: len(s) - off})
+		}
+		text := nl
+		if nl > 0 && s[off+nl-1] == '\r' {
+			text = nl - 1
+		}
+		out = append(out, lineSpan{start: off, text: text, br: nl + 1 - text})
+		off += nl + 1
+	}
+	return out
+}
+
+// SplitSections cuts a markdown body — line feeds or CRLF, a byte order
+// mark, whatever it holds — at its ATX headings. Text before the first
 // heading is a section with no breadcrumb; a code fence keeps its `#` lines.
-func splitSections(body string) []section {
+// Offsets are in bytes of the body given.
+func SplitSections(body string) *Outline {
+	o := &Outline{length: len(body)}
 	var (
-		out    []section
 		stack  []string
-		cur    *section
+		cur    = -1 // index of the section being filled
 		buf    []string
 		fence  bool
 		marker string
 	)
 	flush := func() {
-		if cur == nil && len(buf) == 0 {
+		if cur < 0 && len(buf) == 0 {
 			return
 		}
-		s := section{text: strings.TrimSpace(strings.Join(buf, "\n"))}
-		if cur != nil {
-			s = *cur
-			s.text = strings.TrimSpace(strings.Join(buf, "\n"))
+		text := strings.TrimSpace(strings.Join(buf, "\n"))
+		if cur < 0 {
+			o.secs = append(o.secs, section{text: text})
+		} else {
+			o.secs[cur].text = text
 		}
-		out = append(out, s)
-		cur, buf = nil, nil
+		cur, buf = -1, nil
 	}
-	for line := range strings.SplitSeq(body, "\n") {
+	for _, span := range lineSpans(body) {
+		line := body[span.start : span.start+span.text]
 		trimmed := strings.TrimLeft(line, " ")
 		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
 			if !fence {
@@ -125,21 +186,151 @@ func splitSections(body string) []section {
 				fence = false
 			}
 		} else if !fence {
-			if m := atxHeading.FindStringSubmatch(line); m != nil {
+			if level, title, ok := ATXHeading(line); ok {
 				flush()
-				level := len(m[1])
 				if level-1 <= len(stack) {
 					stack = stack[:level-1]
 				}
-				stack = append(stack, m[2])
-				cur = &section{level: level, title: m[2], breadcrumb: slices.Clone(stack)}
+				stack = append(stack, title)
+				o.secs = append(o.secs, section{level: level, title: title, breadcrumb: slices.Clone(stack),
+					start: span.start, headingLen: span.text + span.br})
+				cur = len(o.secs) - 1
 				continue
 			}
 		}
 		buf = append(buf, line)
 	}
 	flush()
+	return o
+}
+
+// Outline is a body cut at its headings by SplitSections: the one definition
+// of a section that the chunker and every editor of a body share. The text
+// before the first heading is a section of level 0 with no title.
+type Outline struct {
+	secs   []section
+	length int
+}
+
+// Len is the number of sections, the text before the first heading included.
+func (o *Outline) Len() int { return len(o.secs) }
+
+// Section is one section of an Outline as a caller reads it.
+type Section struct {
+	// Level is 1 to 6, and 0 for the text before the first heading.
+	Level int
+	// Title is the heading's text, without hashes.
+	Title string
+	// Breadcrumb is the chain of headings from the document's top down to
+	// this one.
+	Breadcrumb []string
+	// Start is the byte offset of the heading line in the body, 0 for the
+	// text before the first heading.
+	Start int
+	// HeadingLen is the length of the heading line with its line break; 0
+	// for the text before the first heading.
+	HeadingLen int
+}
+
+// At returns section i.
+func (o *Outline) At(i int) Section {
+	s := o.secs[i]
+	return Section{Level: s.level, Title: s.title, Breadcrumb: s.breadcrumb, Start: s.start, HeadingLen: s.headingLen}
+}
+
+// End is where the section's own text ends: at the next heading of any
+// level, or at the end of the body. This is what a replace touches.
+func (o *Outline) End(i int) int {
+	if i+1 < len(o.secs) {
+		return o.secs[i+1].start
+	}
+	return o.length
+}
+
+// SubtreeEnd is where the section ends with everything under it: at the next
+// heading of the same or a higher level, or at the end of the body. This is
+// what a delete removes.
+func (o *Outline) SubtreeEnd(i int) int {
+	for j := i + 1; j < len(o.secs); j++ {
+		if o.secs[j].level > 0 && o.secs[j].level <= o.secs[i].level {
+			return o.secs[j].start
+		}
+	}
+	return o.length
+}
+
+// Breadcrumbs lists the headings of the body top to bottom, as a caller
+// names them: "Parent > Child".
+func (o *Outline) Breadcrumbs() []string {
+	var out []string
+	for _, s := range o.secs {
+		if s.level > 0 {
+			out = append(out, strings.Join(s.breadcrumb, " > "))
+		}
+	}
 	return out
+}
+
+// Find returns the section a name addresses. A name is a heading text, or a
+// breadcrumb when the same heading text appears more than once: "Parent >
+// Child", or any end of one ("Child" under "Parent" is also written "A >
+// Parent > Child"). A breadcrumb match comes first, in document order; then
+// the first heading whose text is the name. Case and surrounding space do
+// not count. The text before the first heading has no name.
+func (o *Outline) Find(name string) (int, bool) {
+	want := strings.TrimSpace(name)
+	if want == "" {
+		return 0, false
+	}
+	for pass := range 2 {
+		for i, s := range o.secs {
+			if s.level == 0 {
+				continue
+			}
+			if pass == 1 && strings.EqualFold(s.title, want) {
+				return i, true
+			}
+			if pass == 0 && breadcrumbHasSuffix(s.breadcrumb, want) {
+				return i, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// breadcrumbHasSuffix reports whether want is the breadcrumb's chain of
+// headings, or an end of it.
+func breadcrumbHasSuffix(bc []string, want string) bool {
+	for start := range bc {
+		if strings.EqualFold(strings.Join(bc[start:], " > "), want) {
+			return true
+		}
+	}
+	return false
+}
+
+// DocumentLevel is the level a new section takes in a document: that of its
+// top-level headings — except that one lone top-level heading counts as the
+// title, and a section then goes under it. A body without headings takes
+// a level-1 heading.
+func (o *Outline) DocumentLevel() int {
+	lowest, count, first := 0, 0, -1
+	for i, s := range o.secs {
+		switch {
+		case s.level == 0:
+		case lowest == 0 || s.level < lowest:
+			lowest, count, first = s.level, 1, i
+		case s.level == lowest:
+			count++
+		}
+	}
+	if lowest == 0 {
+		return 1
+	}
+	if count == 1 && first <= 1 {
+		return min(lowest+1, 6)
+	}
+	return lowest
 }
 
 // splitLong cuts a section that exceeds max at paragraph boundaries outside

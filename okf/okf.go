@@ -94,13 +94,13 @@ type Source struct {
 }
 
 var (
-	// inlineLink matches [text](target) and [text](target "title").
-	inlineLink = regexp.MustCompile(`\[[^\]]*\]\(\s*([^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`)
+	// inlineLink matches [text](target) and [text](target "title"). An image
+	// is matched too, with its "!" in the first group, so that linksOf can
+	// leave it out: an embedded asset is not a link to a concept.
+	inlineLink = regexp.MustCompile(`(!?)\[[^\]]*\]\(\s*([^)\s]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`)
 	// refDef matches a reference-style definition, `[id]: target`. A
 	// footnote definition (`[^id]: text`) is not one.
 	refDef = regexp.MustCompile(`(?m)^ {0,3}\[[^\]^][^\]]*\]:\s*(\S+)`)
-	// atxHeading matches an ATX heading outside a code fence.
-	atxHeading = regexp.MustCompile(`^(#{1,6})\s+(.*?)\s*#*\s*$`)
 )
 
 // ParseConcept parses one concept document. id is the concept id (the
@@ -372,7 +372,7 @@ const DocumentType = "Document"
 func WrapDocument(id, dir string, raw []byte, now time.Time) *Concept {
 	text := strings.TrimPrefix(string(raw), "\ufeff")
 	title := path.Base(id)
-	for _, s := range splitSections(strings.ReplaceAll(text, "\r\n", "\n")) {
+	for _, s := range SplitSections(strings.ReplaceAll(text, "\r\n", "\n")).secs {
 		if len(s.breadcrumb) > 0 {
 			title = strings.Join(s.breadcrumb, " > ")
 			break
@@ -425,16 +425,20 @@ func firstProseLine(text string) string {
 func linksOf(body string) []string {
 	var out []string
 	seen := map[string]bool{}
-	add := func(groups [][]string) {
-		for _, m := range groups {
-			if t := m[1]; t != "" && !seen[t] {
-				seen[t] = true
-				out = append(out, t)
-			}
+	add := func(t string) {
+		if t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
 		}
 	}
-	add(inlineLink.FindAllStringSubmatch(body, -1))
-	add(refDef.FindAllStringSubmatch(body, -1))
+	for _, m := range inlineLink.FindAllStringSubmatch(body, -1) {
+		if m[1] == "" {
+			add(m[2]) // an image (m[1] == "!") embeds an asset: it is no link
+		}
+	}
+	for _, m := range refDef.FindAllStringSubmatch(body, -1) {
+		add(m[1])
+	}
 	return out
 }
 

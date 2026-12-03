@@ -694,11 +694,8 @@ func (l *linter) taskRules(c *conceptSummary) {
 }
 
 func headingOf(line string, level int) (text string, ok bool) {
-	m := atxHeading.FindStringSubmatch(line)
-	if len(m) < 2 || len(m[1]) != level {
-		return "", false
-	}
-	return m[2], true
+	got, text, ok := ATXHeading(line)
+	return text, ok && got == level
 }
 
 // hasDescription tells whether the text after an index entry says something.
