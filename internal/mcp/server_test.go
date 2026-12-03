@@ -258,10 +258,10 @@ func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
 		"reader": {"memory_search", "memory_get", "memory_list", "okf_lint", "task_list", "skill_list", "skill_get", "memory_whoami"},
-		"writer": {"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember",
+		"writer": {"memory_search", "memory_get", "memory_list", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
 			"okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "memory_whoami"},
 		"skill": {"memory_search", "memory_get", "memory_list", "okf_lint", "task_list", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
-		"admin": {"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember",
+		"admin": {"memory_search", "memory_get", "memory_list", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
 			"okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
 	} {
 		t.Run(profile, func(t *testing.T) {
@@ -377,7 +377,9 @@ func TestSchemas(t *testing.T) {
 	for key := range props {
 		keys = append(keys, key)
 	}
-	assert.ElementsMatch(t, []string{"bundle", "path", "section", "content", "append", "expected_version"}, keys)
+	// The schema mirrors the service's Edit field by field, in snake_case — delete and
+	// rename included, content no longer required (§2.2).
+	assert.ElementsMatch(t, []string{"bundle", "path", "section", "content", "append", "delete", "rename", "expected_version"}, keys)
 	assert.Equal(t, "memory_edit", editTool.Name, "the tool is defined, and registered once the service has EditConcept")
 	assert.Equal(t, editSchema, string(editTool.InputSchema.(json.RawMessage)))
 	assert.Equal(t, "memory_changes", changesTool.Name, "the feed tool too, once the service has Changes")
@@ -486,16 +488,16 @@ func TestMemoryTools(t *testing.T) {
 // memory_whoami is every server's.
 func TestToolGroups(t *testing.T) {
 	f := newFixture(t)
-	memory := []string{"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember", "memory_whoami"}
+	memory := []string{"memory_search", "memory_get", "memory_list", "memory_edit", "memory_put", "memory_deprecate", "memory_remember", "memory_whoami"}
 	for name, c := range map[string]struct {
 		env  string
 		want []string
 	}{
 		"memory only": {"memory", memory},
-		"memory+lint": {" lint,memory ", append(slices.Clone(memory[:6:6]), "okf_lint", "memory_whoami")},
-		"tasks": {"tasks", []string{"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember",
+		"memory+lint": {" lint,memory ", append(slices.Clone(memory[:7:7]), "okf_lint", "memory_whoami")},
+		"tasks": {"tasks", []string{"memory_search", "memory_get", "memory_list", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
 			"task_list", "task_claim", "task_create", "task_update", "memory_whoami"}},
-		"skills": {"skills", []string{"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember",
+		"skills": {"skills", []string{"memory_search", "memory_get", "memory_list", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
 			"skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -517,7 +519,7 @@ func TestToolGroups(t *testing.T) {
 		})
 	}
 	// Nothing given: every group.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 16)
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 17)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -1124,6 +1126,108 @@ func sha(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// memory_edit replaces, appends, deletes or renames one section by its
+// heading, as a new version, with the frontmatter untouched; an edit that
+// changes nothing says so; a stale expected_version is refused with both
+// versions and nothing moves; the combinations the schema cannot refuse are
+// answered before anything is read.
+func TestMemoryEdit(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+	file := "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n\n## Rollback\n\nRun the rollback script.\n\n### Notes\n\nSlow on large sets.\n"
+	e.must("memory_put", `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
+	edit := func(args string) map[string]any {
+		return e.must("memory_edit", `{"bundle":"ops","path":"runbooks/restore",`+args+`}`)
+	}
+	content := func() string {
+		return e.must("memory_get", `{"bundle":"ops","path":"runbooks/restore"}`)["content"].(string)
+	}
+
+	r := edit(`"section":"Rollback","content":"Run the rollback script, then verify."`)
+	assert.Equal(t, map[string]any{"bundle": "ops", "path": "runbooks/restore", "version": float64(2), "changed": true, "op": "replace"}, r)
+	assert.Contains(t, content(), "## Rollback\n\nRun the rollback script, then verify.\n\n### Notes", "a replace keeps the subsections")
+
+	r = edit(`"section":"Verify","append":true,"content":"Check the row counts."`)
+	assert.Equal(t, float64(3), r["version"])
+	assert.Equal(t, "append", r["op"])
+	assert.True(t, strings.HasSuffix(content(), "## Verify\n\nCheck the row counts.\n"), "appended at the end of the body: %q", content())
+
+	r = edit(`"section":"Notes","rename":"Caveats"`)
+	assert.Equal(t, "rename", r["op"])
+	assert.Equal(t, float64(4), r["version"])
+	assert.Contains(t, content(), "### Caveats\n\nSlow on large sets.", "a rename keeps the text")
+
+	// An edit that lands the text already there changes nothing and writes
+	// no version.
+	r = edit(`"section":"Verify","content":"Check the row counts."`)
+	assert.Equal(t, false, r["changed"])
+	assert.Equal(t, float64(4), r["version"])
+
+	r = edit(`"section":"Rollback","delete":true`)
+	assert.Equal(t, "delete", r["op"])
+	assert.Equal(t, float64(5), r["version"])
+	assert.NotContains(t, content(), "Rollback")
+	assert.NotContains(t, content(), "Caveats", "a delete takes the subsections with it")
+	assert.Contains(t, content(), "## Backup\n\nTake the backup first.", "the rest stays")
+
+	// A stale expected_version: both versions named, nothing moves.
+	before := content()
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"Verify","content":"x","expected_version":3}`), "is at version 5, not 3")
+	assert.Equal(t, before, content())
+	r = edit(`"section":"Verify","content":"Check the row counts, twice.","expected_version":5`)
+	assert.Equal(t, float64(6), r["version"])
+	assert.Equal(t, true, r["changed"])
+
+	// The combinations the schema cannot refuse.
+	for args, want := range map[string]string{
+		`"section":"Verify","content":"  "`:                            "a replace needs the section's new text in content",
+		`"section":"New","append":true,"content":""`:                   "an append needs the new section's text in content",
+		`"section":"Verify","delete":true,"content":"x"`:               "a delete or a rename takes no content",
+		`"section":"Verify","rename":"Other","content":"x"`:            "a delete or a rename takes no content",
+		`"section":"Verify","delete":true,"rename":"Other"`:            "a section is deleted or renamed, not both",
+		`"section":"New","append":true,"delete":true,"content":"x"`:    "append takes a heading and text, nothing else",
+		`"section":"New","append":true,"rename":"Other","content":"x"`: "append takes a heading and text, nothing else",
+	} {
+		t.Run(args, func(t *testing.T) {
+			assert.Equal(t, "Error: memory_edit: "+want, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore",`+args+`}`))
+		})
+	}
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"Ghost","content":"x"}`), "Error: memory_edit: capsa: section not found: \"Ghost\"")
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/missing","section":"X","content":"x"}`), "not found")
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ghost","path":"runbooks/restore","section":"X","content":"x"}`), "bundle not found")
+	// The schema refuses the rest before the handler.
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore"}`), "section")
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","expected_version":0}`), "expected_version")
+	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","bunde":"y"}`), "bunde")
+
+	// The frontmatter never moves; the reader may not; the listing has it
+	// between memory_list and memory_put.
+	get := e.must("memory_get", `{"bundle":"ops","path":"runbooks/restore"}`)
+	assert.Equal(t, "How-to", get["type"])
+	assert.Equal(t, "Restore", get["title"])
+	assert.Contains(t, f.endpoint(t, f.plain["reader"]).fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"Verify","content":"x"}`), `no "write" scope`)
+	assert.Contains(t, mustNames(t, e), "memory_edit")
+}
+
+// memory_deprecate takes expected_version: a stale one is refused with both
+// versions; the schema refuses anything below 1 — a deprecation makes no
+// sense for a concept that does not exist.
+func TestDeprecateExpectedVersion(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+	f.put(t, "ops", "hosts/old", "---\ntype: Host\n---\nOld.\n")
+	assert.Contains(t, e.fails("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":7}`), "is at version 1, not 7")
+	get := e.must("memory_get", `{"bundle":"ops","path":"hosts/old"}`)
+	assert.Equal(t, "stable", get["status"], "a refused deprecation changed nothing")
+	assert.Contains(t, e.fails("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":0}`), "expected_version")
+	dep := e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":1}`)
+	assert.Equal(t, "deprecated", dep["status"])
+	assert.Equal(t, float64(2), dep["version"])
+	// Repeated with the new version: the same content, no new version.
+	dep = e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":2}`)
+	assert.Equal(t, float64(2), dep["version"])
+}
+
 // ---------------------------------------------------------------------------
 // stdio, and the client library
 // ---------------------------------------------------------------------------
@@ -1146,7 +1250,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 14, "the writer's tools")
+			require.Len(t, tools.Tools, 15, "the writer's tools")
 			assert.Equal(t, "memory_search", tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: "memory_get", Arguments: map[string]any{"bundle": "ops", "path": "hosts/contabo-main"}})
 			require.NoError(t, err)
