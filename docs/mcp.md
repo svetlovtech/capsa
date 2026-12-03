@@ -107,7 +107,23 @@ claim, create, update), skills (list, get, put, deprecate), and
   `destructiveHint` says whether a write loses something (only `deprecate`
   does: it retires); `openWorldHint` is false everywhere — capsa's world is
   closed. `okf_lint` is **not** marked read-only: `fix: apply` writes, and a
-  host that auto-approved it would store fixes without asking.
+  host that auto-approved it would store fixes without asking. The
+  revision's definitions: `destructiveHint: false` — "the tool performs only
+  additive updates"; `idempotentHint: true` — "calling the tool repeatedly
+  with the same arguments will have no additional effect". **The house
+  definition of `destructiveHint: false`** is "a write that loses nothing:
+  every change is a new version, and the previous text stays in the
+  versions" — `memory_put`, `memory_edit` and the task and skill writes.
+  A host that reads `false` as "safe to auto-approve" should know that the
+  current text is replaced on every surface an agent reads, and that no
+  tool restores a version today: the previous text is in the store, not one
+  call away. `idempotentHint` is `false` on `memory_edit` (until the service is
+  idempotent for every operation), `task_claim`, `task_create`,
+  `task_update` and `okf_lint` (a repeated call has an effect — another
+  lease, another task, a transition, a stored fix) and on `memory_remember`
+  (it appends); it is `true` where repeated input changes nothing more:
+  `memory_put`, `memory_deprecate`, `skill_put`, `skill_deprecate` and the
+  reads.
 - **Cache hints**: `ttlMs: 60000`, `cacheScope: "private"` on
   `server/discover` and `tools/list`. The list depends on the token's scopes
   and the configuration, never on the data; the SDK's default scope is
@@ -231,11 +247,11 @@ carry `readOnlyHint`.
 | `memory_get` | read | `bundle`, `path` (required), `offset`, `limit` | The concept: `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, truncated, next_offset?, content_bytes?, neighbors_total?}`; a neighbour: `{path, kind, out}` — `out` true when the link leaves the concept, false when it enters |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor` | `{concepts[…], next_cursor?}`: a concept is `{path, type, title, description, status, version, updated_at}` (the store's JSON names). Tasks are left out: they are not current knowledge. |
 | `memory_put` | write | `bundle`, `path`, `content` (required) | `{bundle, path, version, created, status, trust_tier}`. Unchanged content is a no-op. A `type: Skill` needs the skills scope. |
-| `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by` | `{bundle, path, status, superseded_by, version}`. Nothing is deleted. |
+| `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version}`. Nothing is deleted. A stale `expected_version` is refused naming both versions, and nothing changes. |
 | `memory_remember` | write | `bundle`, `text` (required, at most 64 KiB) | `{episode_id}`. Append-only; `memory_search` does not search it. |
 | `memory_whoami` | any | — | `{name, scopes, bundles (slugs), all_bundles, version, catalog_hash}` — §6a |
 | `memory_changes` | read | `since` (the `next_cursor` of the last page; absent: the newest changes), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, bundle, path, version}], next_cursor?, has_more}`, oldest first. Identifiers and versions only, never content. §6a. *Pending* — §9. |
-| `memory_edit` | write | *pending* — see §9 | |
+| `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` | `{bundle, path, version, changed, op}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is false when the edit lands the text already there (no version is written). `section` is a heading's text (`Rollback`, or `Parent > Child` when the text appears twice). `append` adds a **new section with that heading at the end of the body** — it does not add text to an existing section; `delete` takes the subsections with it; `rename` keeps the text. Refused as arguments: a replace with no `content`, an `append` with none, a `delete` or `rename` that carries `content`, two operations at once. The frontmatter never moves (`memory_put`); a `type: Task` is refused by the service — `task_update` writes a task. Annotations: `destructiveHint: false` (the house definition, §3), `idempotentHint: false` until the service is idempotent for every operation. |
 
 ### Lint
 
@@ -249,7 +265,7 @@ carry `readOnlyHint`.
 | --- | --- | --- | --- |
 | `task_create` | write | `bundle`, `title` (required), `description`, `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body` | `{bundle, path, title, status, version}`. Does not claim. |
 | `task_list` | read | `bundle` (required), `status` (open \| in_progress \| done \| failed \| cancelled), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, depends_on[], blocked_by[], ready, lease?{holder, expires_at}}], next_cursor?}` |
-| `task_claim` | write | `bundle` (required), `path` or `next: true`, `prefix`, `holder` | `{task: {...the concept..., holder, lease_expires_at, truncated, next_offset?, content_bytes?} \| null, renewed?}`. `task: null` when the queue has nothing ready — not an error. `path` on a task this token holds renews it (`renewed: true`, no version written). |
+| `task_claim` | write | `bundle` (required), `path` or `next: true`, `prefix`, `holder` | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at} \| null, renewed?}` — `content` is the task's file (the work), windowed like a concept's; `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. |
 | `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason` (with `fail`) | `{bundle, path, status, version}`. Only the holder may. |
 
 `task_claim` always answers one shape: the task under `task`, or `null`.
@@ -259,11 +275,10 @@ carry `readOnlyHint`.
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `skill_list` | read | `bundle` (required) | `{skills[{path, name, description, version, updated_at}], truncated?, skills_total?}`. Deprecated skills are left out. |
-| `skill_get` | read | `bundle`, `name` (required), `offset`, `limit` | The skill's concept (as `memory_get`): `content` is its file, the instruction text after the frontmatter. |
-| `skill_put` | skills | `bundle`, `name` (`^[a-z0-9-]{1,64}$`), `description`, `body` (required), `expected_version` (0: no check) | `{bundle, path, name, version, created}`. Another version is a conflict and nothing changes. |
+| `skill_get` | read | `bundle`, `name` (required), `file`, `offset`, `limit` | The skill's concept (as `memory_get`): `content` is its file, the instruction text after the frontmatter, and `files: [{path, media_type, size, sha256}]` its other files (no list when it has none). With `file`: `content` is that file's text, windowed by the byte budget like a concept's, and `file: {path, media_type, size, sha256}` names it; the other fields stay the skill's (a file has no version of its own). |
+| `skill_put` | skills | `bundle`, `name` (`^[a-z0-9-]{1,64}$`), `description`, `body` (required), `files[]: {path, content}` (at most 64, each UTF-8 text of at most 64 KiB), `expected_version` | `{bundle, path, name, version, created, files}` — `files` is how many the skill holds after the write. `expected_version`: absent is no check, `0` the skill must not exist, `n` the stored version; another version is a conflict and nothing changes. `files` is the whole set of the skill's files: omitted leaves them, `[]` removes them. A refused file (not text, too large, a bad path) names its path and changes nothing of the skill. A files-only write moves no version (files are not versioned). |
 | `skill_deprecate` | skills | `bundle`, `name` (required), `superseded_by` | `{bundle, path, status, superseded_by, version}` |
 
-Skill **files** are pending (§9).
 
 ### Errors over MCP
 
@@ -447,26 +462,22 @@ token's, on the configured groups, as over HTTP.
 
 ## 9. Pending, and what it needs from the service
 
-- **`memory_edit`** and `expected_version` on `memory_put` and
-  `memory_deprecate`: the schemas are written (`internal/mcp/schemas.go`) and
-  tested; the tools are registered once the service has `EditConcept` and
-  `ExpectVersion`, mirroring the real signatures. Until then neither argument
-  is advertised: an argument a tool takes and ignores would be a promise
-  broken.
-- **`memory_changes`**: the schema and the output type are written and tested;
-  the tool is registered once the service has `Changes` (§6a), with the tests
-  the contract asks: a foreign bundle's change never in a token's feed, the
-  order and the cap, a read-only token may use it.
-- **Skill files** (`skill_put` with `files[]`, `skill_get` with `file` and a
-  `files` list): with the service's `skill_files.go`. The byte budget will
-  apply to a file as it does to a concept's content — a window from `offset`
-  with `truncated` and `next_offset`, the same shape as `content`, so a
-  model's code reads a file the way it reads a concept — never a silently
-  half file.
-- **A paged `memory_list`** in the service would save the whole-bundle read
-  the tool pages in memory today: `ListConceptsPaged(ctx, tok, slug, prefix,
-  includeNotCurrent, after string, limit int)`. The same for `skill_list`
-  and a lint report.
+Registered in phase 3: `memory_edit` (§6), `expected_version` on
+`memory_deprecate`, `memory_list` on the service's page, and the skill files
+on `skill_put` and `skill_get`. Still waiting for the service's branch:
+
+- **`memory_changes`**: the schema and the output type are written and tested
+  (§6a); the tool registers with the service's `Changes` that takes a
+  baseline (an absent `since`), a `bundle` filter and the `actor` on a row.
+- **`expected_version` on `memory_put`** with `0` meaning create-only: the
+  service's `MustNotExist`. The schema constant is written.
+- **`changed` in the answers of `memory_put` and `memory_deprecate`**: the
+  service's write knows whether anything changed; the tool answers it when
+  the service does.
+- **`memory_edit` on a `type: Task`**: the service refuses it with
+  `ErrTaskBody`; the tool's answer will say the task tools write a task.
+- A paged `skill_list` and a paged lint report: a large bundle is cut to the
+  byte budget and the cut is said, as today.
 
 ## 10. OpenCode
 
