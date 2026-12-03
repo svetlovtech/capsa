@@ -108,6 +108,10 @@ func (p *OpenAI) Name() string { return p.cfg.Model }
 // Dim returns the stored vector size.
 func (p *OpenAI) Dim() int { return p.cfg.Dim }
 
+// Timeout is how long one of this provider's requests gets, the default
+// applied.
+func (p *OpenAI) Timeout() time.Duration { return p.cfg.Timeout }
+
 // DenyDataCollection is the one value of DataCollection: OpenRouter's
 // provider.data_collection "deny", the only routing preference capsa sends.
 const DenyDataCollection = "deny"
