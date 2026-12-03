@@ -71,11 +71,14 @@ lighter than the surface, off-white text.
 ## Components beyond the stock set
 
 **Status strip.** A `dl` of nine figures in three rows of three: status,
-version, content (sealed, plaintext, mixed, empty, restricted), search
+version, content (plaintext, empty, restricted — and "sealed by capsa
+0.1.0", the state a database 0.1.0 left is in until `capsa decrypt` has
+opened it), search
 (vector or full-text only), bundles, concepts, pending chunks, episodes
 waiting, tokens — the two backlogs side by side in the last row. A state is
-a chip plus a line of explanation under it ("42 sealed, 7 plaintext: run
-capsa encrypt", "3 memory_remember notes no agent consolidated yet"); the
+a chip plus a line of explanation under it ("42 values, stored in the
+clear: as safe as this PostgreSQL", "3 memory_remember notes no agent
+consolidated yet"); the
 colour never carries the meaning alone. Episodes waiting is
 whole-installation data (`/status`), so a bundle-restricted token sees the
 same dash as for content and search; its bundle's own count is the Episodes
@@ -189,7 +192,7 @@ system Chrome, no browser download), twice:
 2. **Against a stub API** (a 60-line Node server serving the same static
    files with canned answers): the states a live instance cannot show on
    demand, namely the full-text fallback, a low-confidence answer, an
-   empty answer, a reranked mode, a mixed sealing state, a route failing
+   empty answer, a reranked mode, a database that capsa 0.1.0 sealed, a route failing
    with 500 and its retry, a refused write (403), a version conflict resolved
    by loading the stored version, every block the reader knows, a path too
    long for any pane at 390px, and the restricted token. Result: 20 checks,
