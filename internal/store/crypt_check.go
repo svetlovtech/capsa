@@ -31,6 +31,7 @@ func (r *Repo) CountContent(ctx context.Context) (ContentCounts, error) {
 			UNION ALL SELECT heading FROM memory_chunks UNION ALL SELECT text FROM memory_chunks
 			UNION ALL SELECT content FROM memory_episodes
 			UNION ALL SELECT query FROM memory_query_log
+			UNION ALL SELECT content FROM memory_skill_files
 		) values WHERE v <> ''`,
 		sealedPrefix+"%", `"`+sealedPrefix+`%`).Scan(&c.Sealed, &c.Plain)
 	if err != nil {
@@ -98,6 +99,11 @@ func (r *Repo) proveKey(ctx context.Context) error {
 	if err := probe("memory_chunks",
 		`SELECT concept_id, ord, text FROM memory_chunks WHERE text LIKE $1 LIMIT 1`,
 		[]any{&conceptID, &ord, &value}, func() string { return chunkAAD(conceptID, ord) + "text" }); err != nil {
+		return err
+	}
+	if err := probe("memory_skill_files",
+		`SELECT concept_id, path, content FROM memory_skill_files WHERE content LIKE $1 LIMIT 1`,
+		[]any{&conceptID, &path, &value}, func() string { return skillFileAAD(conceptID, path) + "content" }); err != nil {
 		return err
 	}
 	if err := probe("memory_episodes",
