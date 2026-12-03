@@ -382,6 +382,7 @@ func TestAdminStatus(t *testing.T) {
 	require.NoError(t, err)
 	r = call(t, h, "GET", "/api/admin/status", admin, "")
 	assert.Equal(t, float64(1), r.obj()["episodes_waiting"], "the queue's count is the console's figure")
+	assert.Equal(t, float64(0), r.obj()["stale_embeddings"], "no model configured: no vector is another model's")
 
 	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
 	require.NoError(t, err)
