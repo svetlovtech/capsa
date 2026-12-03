@@ -69,6 +69,7 @@ var groupSets = []struct {
 }{
 	{"all", nil},
 	{"memory", []string{GroupMemory}},
+	{"memory+consolidate", []string{GroupMemory, GroupConsolidate}},
 	{"memory+lint", []string{GroupMemory, GroupLint}},
 	{"memory+tasks", []string{GroupMemory, GroupTasks}},
 	{"memory+skills", []string{GroupMemory, GroupSkills}},
@@ -131,17 +132,19 @@ func TestCatalogTable(t *testing.T) {
 const maxDescriptionWords = 50
 
 var catalogCeilings = map[string]int{
-	"all":           22000, // 21 358 with every tool registered, 2026-12-03
-	"memory":        10950, // 10 603 (9 tools)
-	"memory+lint":   12650, // 12 255
-	"memory+tasks":  15350, // 14 849
-	"memory+skills": 15950, // 15 460
+	"all":                27000, // 26 190 with twenty tools: the queue's two, 2026-12-03
+	"memory":             11500, // 11 001 (9 tools): derived_from on the two writes, +401
+	"memory+consolidate": 16000, // 15 435 (11 tools)
+	"memory+lint":        13200, // 12 653
+	"memory+tasks":       15800, // 15 247
+	"memory+skills":      16450, // 15 858
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
 // holds for the ones that will register too.
 func everyTool() []*gomcp.Tool {
 	return []*gomcp.Tool{searchTool, getTool, listTool, putTool, deprecateTool, rememberTool, whoamiTool, editTool, changesTool,
+		inboxTool, consolidateTool,
 		lintTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, skillListTool, skillGetTool, skillPutTool, skillDeprecateTool}
 }
 
@@ -155,14 +158,17 @@ func TestCatalogRatchet(t *testing.T) {
 	// call it prevents: the docs pass fixed these as untruths, and a diet
 	// must not bring one back.
 	for tool, needs := range map[*gomcp.Tool][]string{
-		searchTool:    {"episode log", "any language", "low_confidence"},
-		getTool:       {"trimmed", "offset=next_offset"},
-		rememberTool:  {"does not search", "memory_put"},
-		putTool:       {"frontmatter", "new version", "skills scope"},
-		changesTool:   {"since a cursor", "never content"},
-		lintTool:      {"Changes nothing unless fix is apply"},
-		taskClaimTool: {"renewed", "task:null", "lease_expires_at"},
-		skillPutTool:  {"skills scope", "expected_version"},
+		searchTool:      {"episode log", "any language", "low_confidence"},
+		getTool:         {"trimmed", "offset=next_offset"},
+		rememberTool:    {"does not search", "memory_put"},
+		putTool:         {"frontmatter", "new version", "skills scope"},
+		changesTool:     {"since a cursor", "never content"},
+		lintTool:        {"Changes nothing unless fix is apply"},
+		taskClaimTool:   {"renewed", "task:null", "lease_expires_at"},
+		skillPutTool:    {"skills scope", "expected_version"},
+		editTool:        {"derived_from"},
+		inboxTool:       {"suggestions, not decisions", "does not consolidate, search or mark", "memory_consolidate marks"},
+		consolidateTool: {"Changes no concept", "deletes nothing", "derived_from"},
 	} {
 		for _, need := range needs {
 			assert.Contains(t, tool.Description, need, "%s's description keeps %q", tool.Name, need)

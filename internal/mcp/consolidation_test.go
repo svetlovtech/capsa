@@ -1,0 +1,415 @@
+// The queue over MCP — an answer, an isError, a token without the scope,
+// the listing in the house order, the byte budget, derived_from on the two
+// writes: over the service's Inbox, InboxEpisode and Consolidate.
+
+package mcp
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/testdb"
+)
+
+// id is an episode id as JSON.
+func id(n int64) string { return strconv.FormatInt(n, 10) }
+
+// remember appends an episode through the service, as memory_remember does,
+// and answers its id.
+func (f *fixture) remember(t *testing.T, slug, text string) int64 {
+	t.Helper()
+	id, err := f.svc.Remember(t.Context(), f.token(t, "writer"), slug, text)
+	require.NoError(t, err)
+	return id
+}
+
+// episodeIDs are the ids of a page's episodes, in the page's order.
+func episodeIDs(t *testing.T, page map[string]any) []int64 {
+	t.Helper()
+	rows := page["episodes"].([]any)
+	ids := make([]int64, 0, len(rows))
+	for _, e := range rows {
+		ids = append(ids, int64(e.(map[string]any)["id"].(float64)))
+	}
+	return ids
+}
+
+// memory_inbox lists the queue: oldest first, in clusters with the concepts
+// they are nearest to, a cursor that resumes after the last episode kept and
+// is bound to its listing, the episode form for one, the byte budget cutting
+// a page on whole clusters, and the service's refusals.
+func TestMemoryInbox(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	f.put(t, "ops", "runbooks/rollback", "---\ntype: How-to\ntitle: Rollback\n---\n# Rollback\n\nRun the rollback script, then verify the row counts.\n")
+	f.put(t, "ops", "z/zz", "---\ntype: Note\ntitle: Zz\n---\nZzz.\n") // a second concept, so a memory_list page has a cursor
+	rollback1 := f.remember(t, "ops", "The rollback script needs the row counts verified after it runs.")
+	rollback2 := f.remember(t, "ops", "After a rollback, verify the row counts the script reports.")
+	lamp := f.remember(t, "ops", "The lighthouse keeper oils the lamp every Tuesday morning.")
+
+	page := e.must("memory_inbox", `{"bundle":"ops"}`)
+	assert.Equal(t, "ops", page["bundle"])
+	assert.Equal(t, float64(3), page["remaining"], "what waits")
+	assert.Equal(t, "vector", page["mode"])
+	assert.NotEmpty(t, page["oldest_at"], "the oldest episode's time: the trigger's age")
+	assert.NotContains(t, page, "next_cursor", "a whole page")
+	assert.NotContains(t, page, "truncated")
+	assert.Equal(t, []int64{rollback1, rollback2, lamp}, episodeIDs(t, page), "oldest first")
+	for _, e := range page["episodes"].([]any) {
+		m := e.(map[string]any)
+		for _, key := range []string{"id", "actor", "happened_at", "bytes", "text", "related", "cited_by"} {
+			assert.Contains(t, m, key, "an episode row carries %s", key)
+		}
+		assert.Equal(t, "writer", m["actor"])
+		assert.NotContains(t, m, "truncated", "a short episode is whole")
+	}
+	// Two notes about the rollback land in one cluster; the lamp starts its
+	// own. Every episode is in exactly one cluster, a cluster's candidates
+	// are concepts of the bundle, and each concept is listed once.
+	seen := map[int64]int{}
+	paths := map[string]bool{}
+	for _, c := range page["clusters"].([]any) {
+		m := c.(map[string]any)
+		ids := m["episodes"].([]any)
+		require.NotEmpty(t, ids)
+		for _, id := range ids {
+			seen[int64(id.(float64))]++
+		}
+		assert.Contains(t, []any{"update", "new"}, m["suggest"], "a suggestion, labelled as one")
+		for _, p := range m["candidates"].([]any) {
+			paths[p.(string)] = true
+		}
+	}
+	for _, id := range []int64{rollback1, rollback2, lamp} {
+		assert.Equal(t, 1, seen[id], "episode %d is in one cluster", id)
+	}
+	assert.NotEmpty(t, paths, "the rollback notes have a candidate")
+	for path := range paths {
+		assert.Contains(t, []string{"runbooks/rollback", "z/zz"}, path, "a candidate is a concept of the bundle, never a task or a foreign concept: %s", path)
+	}
+	assert.Contains(t, paths, "runbooks/rollback", "the concept the notes are about is proposed")
+	for _, c := range page["candidates"].([]any) {
+		m := c.(map[string]any)
+		for _, key := range []string{"path", "type", "title", "status", "trust_tier", "version", "score"} {
+			assert.Contains(t, m, key, "a candidate carries %s", key)
+		}
+		assert.LessOrEqual(t, len(m["excerpt"].(string)), 300)
+	}
+
+	// Pages of one: the cursor resumes after the last episode kept, and the
+	// last page has none.
+	var got []int64
+	cursor := ""
+	for range 4 {
+		args := `{"bundle":"ops","limit":1`
+		if cursor != "" {
+			args += `,"cursor":` + js(cursor)
+		}
+		p := e.must("memory_inbox", args+`}`)
+		ids := episodeIDs(t, p)
+		if len(ids) == 0 {
+			break
+		}
+		got = append(got, ids...)
+		next, _ := p["next_cursor"].(string)
+		cursor = next
+		if next == "" {
+			break
+		}
+	}
+	assert.Equal(t, []int64{rollback1, rollback2, lamp}, got, "no episode twice, none left out")
+	// A page's cursor, for the checks below: the listing is bound to it.
+	cursor, _ = e.must("memory_inbox", `{"bundle":"ops","limit":1}`)["next_cursor"].(string)
+	require.NotEmpty(t, cursor)
+	// The cursor is bound to its listing: another bundle, or a listing of
+	// another tool, is refused rather than reinterpreted.
+	assert.Equal(t, "Error: memory_inbox: the cursor belongs to another listing (another bundle, or a memory_list or task_list page); start again without it",
+		e.fails("memory_inbox", `{"bundle":"beta","cursor":`+js(cursor)+`}`))
+	f.put(t, "beta", "x", "---\ntype: Note\n---\nX.\n")
+	assert.Equal(t, "Error: memory_inbox: the cursor belongs to another listing (another bundle, or a memory_list or task_list page); start again without it",
+		e.fails("memory_inbox", `{"bundle":"beta","cursor":`+js(cursor)+`}`))
+	list := e.must("memory_list", `{"bundle":"ops","limit":1}`)
+	listCursor, _ := list["next_cursor"].(string)
+	require.NotEmpty(t, listCursor)
+	assert.Contains(t, e.fails("memory_inbox", `{"bundle":"ops","cursor":`+js(listCursor)+`}`), "another listing")
+
+	// The episode form: one episode's text under episode, whole; then a
+	// window of it.
+	const rollbackText = "The rollback script needs the row counts verified after it runs."
+	one := e.must("memory_inbox", `{"bundle":"ops","episode":`+id(rollback1)+`}`)["episode"].(map[string]any)
+	assert.Equal(t, rollbackText, one["text"])
+	assert.Equal(t, float64(rollback1), one["id"])
+	assert.Equal(t, "ops", one["bundle"])
+	assert.NotContains(t, one, "truncated", "a short episode is whole")
+	win := e.must("memory_inbox", `{"bundle":"ops","episode":`+id(rollback1)+`,"offset":10,"limit_bytes":5}`)["episode"].(map[string]any)
+	assert.Equal(t, rollbackText[10:15], win["text"])
+	assert.Equal(t, float64(10), win["offset"])
+	assert.Equal(t, float64(15), win["next_offset"])
+	assert.Equal(t, true, win["truncated"])
+	for args, want := range map[string]string{
+		`{"bundle":"ops","offset":10}`:                                  "offset and limit_bytes go with episode",
+		`{"bundle":"ops","episode":` + id(rollback1) + `,"cursor":"x"}`: "one of the two",
+		`{"bundle":"ops","episode":0}`:                                  "episode",
+		`{"bundle":"ops","episode":999999}`:                             "Error: memory_inbox:",
+		`{"bundle":"ops","limit":101}`:                                  "limit",
+	} {
+		assert.Contains(t, e.fails("memory_inbox", args), want, args)
+	}
+	// An unknown bundle answers as everywhere.
+	assert.Contains(t, e.fails("memory_inbox", `{"bundle":"ghost"}`), "Error: memory_inbox: capsa: bundle not found: ghost")
+	// A token without read is refused, with the scope it needs.
+	plain, _, err := f.svc.CreateToken(t.Context(), "test", "wo", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	assert.Contains(t, f.endpoint(t, plain).fails("memory_inbox", `{"bundle":"ops"}`), `this token (wo) has no "read" scope`)
+
+	// The byte budget cuts a page on whole clusters and the cursor follows
+	// the last episode kept: following it, every episode comes once.
+	for i := range 5 {
+		f.remember(t, "ops", fmt.Sprintf("A further note number %d about the harbour cranes, their maintenance and the Thursday inspection.", i))
+	}
+	tight := New(f.svc, Options{Version: "test", MaxResultBytes: 1500})
+	te := &endpoint{t: t, url: served(t, tight), token: f.plain["reader"]}
+	cut := te.must("memory_inbox", `{"bundle":"ops"}`)
+	assert.LessOrEqual(t, len(compact(t, cut)), 1500)
+	assert.Equal(t, true, cut["truncated"])
+	keptIDs := episodeIDs(t, cut)
+	require.NotEmpty(t, keptIDs)
+	require.Less(t, len(keptIDs), 8, "the page was cut")
+	inCluster := map[int64]bool{}
+	for _, c := range cut["clusters"].([]any) {
+		for _, id := range c.(map[string]any)["episodes"].([]any) {
+			inCluster[int64(id.(float64))] = true
+		}
+	}
+	for _, id := range keptIDs {
+		assert.True(t, inCluster[id], "the cut page ends on whole clusters: episode %d is in one", id)
+	}
+	// Every candidate named by a kept cluster is on the page, and no other.
+	next, _ := cut["next_cursor"].(string)
+	require.NotEmpty(t, next)
+	var all []int64
+	seenIDs := map[int64]bool{}
+	for cursor := next; ; {
+		args := `{"bundle":"ops"}`
+		if cursor != "" {
+			args = `{"bundle":"ops","cursor":` + js(cursor) + `}`
+		}
+		p := te.must("memory_inbox", args)
+		for _, id := range episodeIDs(t, p) {
+			assert.False(t, seenIDs[id], "nothing twice: episode %d", id)
+			seenIDs[id] = true
+			all = append(all, id)
+		}
+		cursor, _ = p["next_cursor"].(string)
+		if cursor == "" {
+			break
+		}
+	}
+	all = append(all, keptIDs...)
+	slices.Sort(all)
+	assert.Len(t, all, 8, "none left out")
+	assert.Equal(t, append(append([]int64{}, rollback1, rollback2), lamp), all[:3], "in id order")
+}
+
+// Without an embeddings provider the queue is in time order, one cluster per
+// episode, no candidates, and the answer says why.
+func TestMemoryInboxWithoutProvider(t *testing.T) {
+	repo := store.New(testdb.New(t))
+	svc := service.New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	f := &fixture{svc: svc, plain: map[string]string{}}
+	f.srv = New(svc, Options{Version: "test"})
+	plain, tok, err := svc.CreateToken(t.Context(), "test", "writer", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), tok, "ops", "notes/a", "---\ntype: Note\n---\nA.\n")
+	require.NoError(t, err)
+	for _, text := range []string{"First note.", "Second note, about a lamp."} {
+		_, err = svc.Remember(t.Context(), tok, "ops", text)
+		require.NoError(t, err)
+	}
+	out := f.endpoint(t, plain).must("memory_inbox", `{"bundle":"ops"}`)
+	assert.Equal(t, "time", out["mode"])
+	assert.Equal(t, "no embedding provider configured", out["fallback_reason"])
+	assert.Empty(t, out["candidates"])
+	ids := episodeIDs(t, out)
+	require.Len(t, ids, 2)
+	clusters := out["clusters"].([]any)
+	require.Len(t, clusters, 2, "one cluster per episode, in id order")
+	for i, c := range clusters {
+		m := c.(map[string]any)
+		assert.Equal(t, []any{float64(ids[i])}, m["episodes"])
+		assert.NotContains(t, m, "suggest", "no suggestion without vectors")
+		assert.Empty(t, m["candidates"])
+	}
+}
+
+// memory_consolidate marks episodes so the inbox stops listing them; a
+// retried id is already; the cross-field rules the schema cannot say are
+// refused as arguments; a foreign id refuses the call and marks nothing.
+func TestMemoryConsolidate(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"]) // refused: read only
+	w := f.endpoint(t, f.plain["writer"])
+	f.put(t, "ops", "notes/a", "---\ntype: Note\n---\n# A\n\nA.\n")
+	f.put(t, "beta", "x", "---\ntype: Note\n---\nX.\n")
+	first := f.remember(t, "ops", "The first note, about the rollback script.")
+	second := f.remember(t, "ops", "The second note repeats what the first says.")
+	foreign := f.remember(t, "beta", "A note of another bundle.")
+
+	// Applied: the concept written is named; the queue falls.
+	r := w.must("memory_consolidate", `{"bundle":"ops","episodes":[`+id(first)+`],"outcome":"applied","paths":["notes/a"]}`)
+	assert.Equal(t, "ops", r["bundle"])
+	assert.Equal(t, []any{float64(first)}, r["marked"])
+	assert.Empty(t, r["already"])
+	assert.Equal(t, float64(1), r["remaining"])
+	assert.NotEmpty(t, r["oldest_at"])
+	assert.Equal(t, []int64{second}, episodeIDs(t, w.must("memory_inbox", `{"bundle":"ops"}`)), "the marked episode is out of the queue")
+	// A retried mark is safe: already, nothing marked.
+	r = w.must("memory_consolidate", `{"bundle":"ops","episodes":[`+id(first)+`],"outcome":"applied","paths":["notes/a"]}`)
+	assert.Empty(t, r["marked"])
+	assert.Equal(t, []any{float64(first)}, r["already"])
+	assert.Equal(t, float64(1), r["remaining"])
+	// Noop: nothing written.
+	r = w.must("memory_consolidate", `{"bundle":"ops","episodes":[`+id(second)+`],"outcome":"noop"}`)
+	assert.Equal(t, []any{float64(second)}, r["marked"])
+	assert.Equal(t, float64(0), r["remaining"])
+	// Review names a task of the bundle.
+	w.must("task_create", `{"bundle":"ops","title":"Check the note","body":"1. Read it.\n"}`)
+	third := f.remember(t, "ops", "The third note contradicts a verified concept.")
+	r = w.must("memory_consolidate", `{"bundle":"ops","episodes":[`+id(third)+`],"outcome":"review","task":"tasks/check-the-note"}`)
+	assert.Equal(t, []any{float64(third)}, r["marked"])
+	fourth := f.remember(t, "ops", "The fourth note.")
+	assert.Contains(t, w.fails("memory_consolidate", `{"bundle":"ops","episodes":[`+id(fourth)+`],"outcome":"review","task":"ghost"}`), "Error: memory_consolidate:")
+	assert.Equal(t, float64(1), w.must("memory_inbox", `{"bundle":"ops"}`)["remaining"], "a refused task marks nothing")
+
+	// The cross-field rules: applied names what was written, review names
+	// the task, noop names neither, one call carries one outcome.
+	for args, want := range map[string]string{
+		`"outcome":"applied"`: "applied names the concepts written: paths is required with applied (noop when nothing was written)",
+		`"outcome":"applied","paths":["notes/a"],"task":"tasks/check-the-note"`: "task goes with review, one call per outcome: the episodes a task holds go in a review call",
+		`"outcome":"review"`:                             "review names the task that holds the episodes: task is required with review (the task's path)",
+		`"outcome":"noop","paths":["notes/a"]`:           "noop records that nothing was written: paths and task go with applied and review",
+		`"outcome":"noop","task":"tasks/check-the-note"`: "noop records that nothing was written: paths and task go with applied and review",
+	} {
+		assert.Equal(t, "Error: memory_consolidate: "+want, w.fails("memory_consolidate", `{"bundle":"ops","episodes":[`+id(fourth)+`],`+args+`}`), args)
+	}
+	// The schema refuses what the rules above assume.
+	for args, want := range map[string]string{
+		`"episodes":[],"outcome":"noop"`:                                                             "episodes",
+		`"episodes":[0],"outcome":"noop"`:                                                            "episodes",
+		`"episodes":[1,1],"outcome":"noop"`:                                                          "episodes",
+		`"episodes":[` + id(fourth) + `],"outcome":"done"`:                                           "outcome",
+		`"episodes":[` + id(fourth) + `],"outcome":"applied","paths":[""]`:                           "paths",
+		`"episodes":[` + id(fourth) + `],"outcome":"applied","paths":["notes/a"],"note":"free text"`: "note",
+	} {
+		assert.Contains(t, w.fails("memory_consolidate", `{"bundle":"ops",`+args+`}`), want, args)
+	}
+	many := strings.TrimSuffix(strings.Repeat("1,", 201), ",")
+	assert.Contains(t, w.fails("memory_consolidate", `{"bundle":"ops","episodes":[`+many+`],"outcome":"noop"}`), "episodes")
+
+	// A foreign id refuses the call, and nothing is marked: not in this
+	// bundle, and the foreign episode still waits in its own.
+	assert.Contains(t, w.fails("memory_consolidate", `{"bundle":"ops","episodes":[`+id(foreign)+`],"outcome":"noop"}`), "Error: memory_consolidate:")
+	assert.Equal(t, float64(1), w.must("memory_inbox", `{"bundle":"ops"}`)["remaining"])
+	assert.Equal(t, []int64{foreign}, episodeIDs(t, w.must("memory_inbox", `{"bundle":"beta"}`)))
+	assert.Contains(t, w.fails("memory_consolidate", `{"bundle":"ghost","episodes":[`+id(fourth)+`],"outcome":"noop"}`), "bundle not found: ghost")
+	// A token without write is refused, with the scope it needs.
+	assert.Contains(t, e.fails("memory_consolidate", `{"bundle":"ops","episodes":[`+id(fourth)+`],"outcome":"noop"}`), `this token (reader) has no "write" scope`)
+	// Nothing is a concept's: a mark changes no version.
+	assert.Equal(t, float64(1), w.must("memory_get", `{"bundle":"ops","path":"notes/a"}`)["version"])
+}
+
+// The two tools are a group of their own, after memory's and before the
+// lint's: a reader sees the queue and not the mark, a writer both; without
+// the group neither is listed and a call is an unknown tool.
+func TestConsolidationGroup(t *testing.T) {
+	f := newFixture(t)
+	for profile, want := range map[string][]string{
+		"reader": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "skill_list", "skill_get", "memory_whoami"},
+		"writer": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
+			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "memory_whoami"},
+	} {
+		t.Run(profile, func(t *testing.T) {
+			e := f.endpoint(t, f.plain[profile])
+			assert.Equal(t, want, mustNames(t, e))
+			_, env := e.rpc("tools/list", "")
+			found := map[string]listedTool{}
+			for _, tool := range env.Result.Tools {
+				found[tool.Name] = tool
+			}
+			if inbox, ok := found["memory_inbox"]; ok {
+				assert.Equal(t, "object", inbox.OutputSchema["type"])
+				assert.Equal(t, true, inbox.Annotations["readOnlyHint"], "a read")
+				assert.NotContains(t, inbox.Annotations, "destructiveHint", "a read carries no write hint")
+			}
+			if mark, ok := found["memory_consolidate"]; ok {
+				assert.Equal(t, "object", mark.OutputSchema["type"])
+				assert.Equal(t, false, mark.Annotations["readOnlyHint"], "a write")
+				assert.Equal(t, false, mark.Annotations["destructiveHint"], "it loses nothing")
+				assert.Equal(t, true, mark.Annotations["idempotentHint"], "a retried mark marks nothing more")
+			}
+		})
+	}
+	// Without the group: absent, and unknown when called.
+	plain := New(f.svc, Options{Version: "test", Groups: []string{GroupMemory}})
+	pe := &endpoint{t: t, url: served(t, plain), token: f.plain["admin"]}
+	assert.Equal(t, 9, len(mustNames(t, pe)))
+	for _, tool := range []string{"memory_inbox", "memory_consolidate"} {
+		status, unknown := pe.rpc("tools/call", `{"name":"`+tool+`","arguments":{}}`)
+		assert.Equal(t, http.StatusBadRequest, status, tool)
+		assert.Equal(t, -32602, unknown.Error.Code, tool)
+	}
+	// With it alone, memory is still there.
+	only := New(f.svc, Options{Version: "test", Groups: []string{GroupConsolidate}})
+	oe := &endpoint{t: t, url: served(t, only), token: f.plain["admin"]}
+	assert.Equal(t, []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
+		"memory_inbox", "memory_consolidate", "memory_whoami"}, mustNames(t, oe))
+	// Every group: twenty, in the house order.
+	assert.Equal(t, 20, len(mustNames(t, f.endpoint(t, f.plain["admin"]))))
+}
+
+// derived_from on the two writes records provenance: the key in the file,
+// and the concept among the episode's cited_by while it waits.
+func TestDerivedFrom(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+	first := f.remember(t, "ops", "The rollback script verifies the row counts after it runs.")
+	second := f.remember(t, "ops", "A note that cites the same concept later.")
+	file := "---\ntype: How-to\ntitle: Rollback\n---\n# Rollback\n\nRun the rollback script.\n"
+	r := e.must("memory_put", `{"bundle":"ops","path":"runbooks/rollback","content":`+js(file)+`,"expected_version":0,"derived_from":[`+id(first)+`]}`)
+	assert.Equal(t, float64(1), r["version"])
+	content := e.must("memory_get", `{"bundle":"ops","path":"runbooks/rollback"}`)["content"].(string)
+	assert.Contains(t, content, "x-capsa-derived-from: ["+id(first)+"]", "the key in the file")
+	// The episode is cited while it waits; an edit adds the second id, the
+	// first kept.
+	page := e.must("memory_inbox", `{"bundle":"ops"}`)
+	for _, ep := range page["episodes"].([]any) {
+		m := ep.(map[string]any)
+		if int64(m["id"].(float64)) == first {
+			assert.Equal(t, []any{"runbooks/rollback"}, m["cited_by"])
+		}
+	}
+	r = e.must("memory_edit", `{"bundle":"ops","path":"runbooks/rollback","section":"Rollback","content":"Run the rollback script, then verify the row counts.","derived_from":[`+id(second)+`]}`)
+	assert.Equal(t, float64(2), r["version"])
+	content = e.must("memory_get", `{"bundle":"ops","path":"runbooks/rollback"}`)["content"].(string)
+	assert.Contains(t, content, "x-capsa-derived-from: ["+id(first)+", "+id(second)+"]", "merged, in order")
+	// A foreign id refuses the write and nothing is stored; the schema
+	// refuses an empty list, a zero and too many.
+	f.put(t, "beta", "x", "---\ntype: Note\n---\nX.\n")
+	other := f.remember(t, "beta", "A note of another bundle.")
+	assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"runbooks/other","content":`+js(file)+`,"derived_from":[`+id(other)+`]}`), "Error: memory_put:")
+	assert.Equal(t, "Error: memory_get: get concept: capsa: not found", e.fails("memory_get", `{"bundle":"ops","path":"runbooks/other"}`))
+	for _, ids := range []string{`[]`, `[0]`, `[` + strings.TrimSuffix(strings.Repeat("1,", 201), ",") + `]`} {
+		assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"runbooks/x","content":`+js(file)+`,"derived_from":`+ids+`}`), "derived_from", ids)
+	}
+}
