@@ -117,8 +117,9 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 			mode, fallback = "fts", "embedding provider failed: "+shortErr(e)
 			s.logger.Warn("capsa: embedding provider failed, searching full-text", "error", e)
 		} else {
-			// Only chunks this model made are ranked: a vector another model
-			// left is refused, never mixed (Filter.EmbeddingModel).
+			// Chunks this model made, and those of no recorded model, are the
+			// candidates: a vector another model left is refused, never mixed
+			// (Filter.EmbeddingModel).
 			filter.EmbeddingModel = s.embed.Name()
 			hits, err = s.repo.SearchVector(ctx, vecs[0], &filter, max(limit*4, s.cfg.RerankCandidates))
 			err = wrap("vector search", err)
@@ -500,9 +501,10 @@ type Stats struct {
 	Bundles []BundleInfo       `json:"bundles"`
 	Queries []store.QueryStats `json:"queries"`
 	Tokens  int                `json:"tokens"`
-	// StaleEmbeddings counts the chunks that carry a vector another model
-	// made than the configured one: stored, not ranked, waiting to be made
-	// again by the worker or `capsa index`. Zero without a provider.
+	// StaleEmbeddings counts the chunks whose vector the configured model
+	// did not make — another model's (not ranked), or of no recorded model
+	// (ranked as if the configured model made it) — waiting to be made again
+	// by the worker or `capsa index`. Zero without a provider.
 	StaleEmbeddings int `json:"stale_embeddings"`
 }
 

@@ -4,15 +4,16 @@
 -- title, so it stays plaintext where the chunk's text is sealed.
 --
 -- NULL: made before this column existed, or by a model nobody recorded.
--- Such a vector is not ranked — the vector search asks for the configured
--- model — and counts as pending, so the worker and `capsa index` make it
--- again. An installation re-embeds every chunk once after this migration: a
--- NULL model is an unknown model, and ranking it beside a known one is the
--- mixing this column exists to prevent (a second 1024-dimension model's
--- distances are noise against the first one's).
+-- Such a vector is ranked as if the configured model made it — in the
+-- common case it is the very model still configured, and refusing it would
+-- turn search by meaning off for the whole corpus until it was made again
+-- — and counts as pending, so the worker and `capsa index` make it again
+-- with the model recorded. The mixing this column exists to prevent is a
+-- vector of another *known* model (a second 1024-dimension model's
+-- distances are noise against the first one's); that one is not ranked.
 ALTER TABLE memory_chunks ADD COLUMN embedding_model text;
 COMMENT ON COLUMN memory_chunks.embedding_model IS
-	'The model that made the vector, as the provider names it. NULL: made before the column existed, or by an unknown model — not ranked, pending to be made again';
+	'The model that made the vector, as the provider names it. NULL: made before the column existed, or by an unknown model — ranked as if the configured model made it, pending to be made again';
 
 -- Every search and every index build reads the vectors whole; kept inline
 -- rather than out of line, as pgvector's README advises ("Use PLAIN storage
