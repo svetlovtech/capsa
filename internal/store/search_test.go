@@ -48,7 +48,7 @@ func TestSealedSearchOpensTitleAndDescription(t *testing.T) {
 	var stored string
 	require.NoError(t, r.db.QueryRow(ctx, `SELECT title FROM memory_concepts WHERE id = $1`, c.ID).Scan(&stored))
 	assert.True(t, hasPrefix(stored), "the row is sealed")
-	require.NoError(t, r.SetChunkEmbeddings(ctx, c.ID, []int{0}, [][]float32{unit(0)}))
+	storeEmbeddings(ctx, t, r, c.ID, []int{0}, [][]float32{unit(0)})
 
 	hits, err := r.SearchVector(ctx, unit(0), &Filter{}, 10)
 	require.NoError(t, err)
@@ -75,7 +75,7 @@ func TestSealedSearchRefusesATitleFromAnotherRow(t *testing.T) {
 	require.NoError(t, err)
 	c.ID = res.ID
 	require.NoError(t, r.ReplaceChunks(ctx, c.ID, []ChunkInput{{Ord: 0, Heading: "H", Text: "chunk"}}))
-	require.NoError(t, r.SetChunkEmbeddings(ctx, c.ID, []int{0}, [][]float32{unit(0)}))
+	storeEmbeddings(ctx, t, r, c.ID, []int{0}, [][]float32{unit(0)})
 	hits, err := r.SearchVector(ctx, unit(0), &Filter{}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 1)

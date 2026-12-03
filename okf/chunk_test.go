@@ -209,3 +209,20 @@ func TestOutlineFindsAndEnds(t *testing.T) {
 	_, ok := fenced.Find("not a heading")
 	assert.False(t, ok)
 }
+
+// FindAll lists every section a name addresses, so that an editor refuses
+// an ambiguous name instead of taking the first match; Find answers the
+// first of them.
+func TestOutlineFindAll(t *testing.T) {
+	o := SplitSections("# Guide\n\n## Setup\n\n### Notes\n\na\n\n## Steps\n\n### Notes\n\nb\n\n## Notes\n\nc\n")
+	assert.Equal(t, []int{2, 4, 5}, o.FindAll("Notes"), "the bare text addresses three sections, at two levels")
+	assert.Equal(t, []int{2, 4, 5}, o.FindAll("  notes "), "case and space do not count")
+	assert.Equal(t, []int{2}, o.FindAll("Setup > Notes"))
+	assert.Equal(t, []int{2}, o.FindAll("Guide > Setup > Notes"), "any end of a breadcrumb")
+	assert.Equal(t, []int{4}, o.FindAll("Steps > Notes"))
+	assert.Nil(t, o.FindAll("Nothing"))
+	assert.Nil(t, o.FindAll(""))
+	i, ok := o.Find("Notes")
+	require.True(t, ok)
+	assert.Equal(t, 2, i, "Find is the first, in document order")
+}

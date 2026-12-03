@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -136,7 +137,8 @@ func TestDeleteSkillsNotIn(t *testing.T) {
 }
 
 // The audit row of a files write commits with the files: when the row cannot
-// be written, the files are not replaced either. The detail holds a count.
+// be written, the files are not replaced either. The detail names the files
+// — their paths and content hashes, the paths that went — and no content.
 func TestSkillFilesAuditCommitsWithTheFiles(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
@@ -152,7 +154,16 @@ func TestSkillFilesAuditCommitsWithTheFiles(t *testing.T) {
 	assert.Equal(t, skillFilesAction, rows[0].Action)
 	assert.Equal(t, c.Path, rows[0].Path)
 	assert.Equal(t, "agent", rows[0].Actor)
-	assert.JSONEq(t, `{"files": 2}`, string(rows[0].Detail))
+	var detail struct {
+		Changed bool                   `json:"changed"`
+		Files   []skillFileFingerprint `json:"files"`
+		Removed []string               `json:"removed"`
+	}
+	require.NoError(t, json.Unmarshal(rows[0].Detail, &detail))
+	assert.True(t, detail.Changed)
+	assert.Equal(t, []skillFileFingerprint{{Path: "a.txt", SHA256: contentHash("content of a.txt")}, {Path: "b.txt", SHA256: contentHash("content of b.txt")}}, detail.Files)
+	assert.Empty(t, detail.Removed)
+	assert.NotContains(t, string(rows[0].Detail), "content of", "no content in the row")
 
 	// A row that cannot be written takes the files down with it.
 	audit.TokenID = "not a uuid"
@@ -173,7 +184,9 @@ func TestSkillFilesAuditCommitsWithTheFiles(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	assert.Equal(t, skillFilesAction, rows[0].Action)
-	assert.JSONEq(t, `{"files": 0}`, string(rows[0].Detail))
+	require.NoError(t, json.Unmarshal(rows[0].Detail, &detail))
+	assert.Empty(t, detail.Files)
+	assert.Equal(t, []string{"a.txt", "b.txt"}, detail.Removed, "the paths that went")
 }
 
 // Across the bundle: every Skill with its file, opened, each with the path

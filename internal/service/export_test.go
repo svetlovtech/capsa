@@ -99,7 +99,7 @@ func TestExportIndexLinksByTitle(t *testing.T) {
 	_, err = svc.ImportBundle(t.Context(), "import", src, "smoke", false, false)
 	require.NoError(t, err)
 	out := t.TempDir()
-	_, err = svc.ExportBundle(t.Context(), "smoke", out)
+	_, err = svc.ExportBundle(t.Context(), "smoke", out, false)
 	require.NoError(t, err)
 
 	source, err := os.ReadFile(filepath.Join(src, "index.md"))
@@ -118,4 +118,43 @@ func TestExportIndexLinksByTitle(t *testing.T) {
 		"- [Telemetry pipeline](concepts/telemetry-pipeline.md)",
 	}, linksOf(string(exported)), "in path order")
 	assert.Contains(t, string(exported), "- [Harbor Lighthouse](concepts/harbor-lighthouse.md)\n", "a title, not a path, is the link's text")
+}
+
+// The directory rule of an export (rule 4: a mass write does not go into a
+// directory that holds something else): a non-empty directory is refused
+// with nothing written, unless overwrite is set — and then only the files
+// of the same name are replaced. The bundle is looked up first: an unknown
+// one is "not found", whatever the directory holds.
+func TestExportBundleRefusesANonEmptyDirectory(t *testing.T) {
+	svc, _ := newService(t, nil)
+	src, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	_, err = svc.ImportBundle(t.Context(), "import", src, "smoke", false, false)
+	require.NoError(t, err)
+
+	out := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(out, "keep.txt"), []byte("not capsa's\n"), 0o600))
+	_, err = svc.ExportBundle(t.Context(), "smoke", out, false)
+	require.ErrorIs(t, err, ErrDirNotEmpty)
+	assert.Contains(t, err.Error(), "holds 1 entries and nothing was written")
+	entries, err := os.ReadDir(out)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "nothing was written")
+	assert.Equal(t, "keep.txt", entries[0].Name())
+
+	_, err = svc.ExportBundle(t.Context(), "ghost", out, true)
+	assert.ErrorIs(t, err, ErrNoBundle, "the bundle is looked up first")
+
+	n, err := svc.ExportBundle(t.Context(), "smoke", out, true)
+	require.NoError(t, err)
+	assert.Equal(t, 3, n)
+	kept, err := os.ReadFile(filepath.Join(out, "keep.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "not capsa's\n", string(kept), "nothing else in the directory is touched")
+	_, err = os.Stat(filepath.Join(out, "concepts", "deploys.md"))
+	assert.NoError(t, err)
+
+	// An empty or a new directory needs no overwrite.
+	_, err = svc.ExportBundle(t.Context(), "smoke", filepath.Join(out, "fresh"), false)
+	assert.NoError(t, err)
 }
