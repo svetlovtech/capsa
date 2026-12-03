@@ -44,8 +44,8 @@ func (r *Repo) RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 	return out, mapErr(err)
 }
 
-// QueryLog records one search: what the experiment is measured by. topScore
-// may be nil (no results).
+// QueryLog records one search — the query log is what tells whether the
+// agents use the memory. topScore may be nil (no results).
 func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32) error {
 	// The question an agent asked is content too: sealed with the rest.
 	sealed, err := r.seal(query, queryAAD())

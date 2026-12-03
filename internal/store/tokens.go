@@ -13,7 +13,7 @@ import (
 const (
 	ScopeRead  = "read"  // memory_search, memory_get, memory_list
 	ScopeWrite = "write" // memory_put, memory_remember, memory_deprecate
-	ScopeAdmin = "admin" // tokens, bundles, logs (admin JWT or an admin token)
+	ScopeAdmin = "admin" // the admin API: tokens, bundles, logs
 )
 
 // Token is an agent's bearer token. The plaintext exists only at creation.
@@ -53,9 +53,12 @@ func (r *Repo) CreateToken(ctx context.Context, name, hash, prefix string, scope
 	if len(bundleIDs) == 0 {
 		bundleIDs = nil
 	}
-	rows, _ := r.db.Query(ctx, `INSERT INTO memory_tokens (name, token_hash, prefix, scopes, bundle_ids)
+	rows, err := r.db.Query(ctx, `INSERT INTO memory_tokens (name, token_hash, prefix, scopes, bundle_ids)
 		VALUES ($1, $2, $3, $4, $5::uuid[]) RETURNING `+tokenColumns,
 		name, hash, prefix, toArray(scopes), bundleIDs)
+	if err != nil {
+		return nil, fmt.Errorf("create token: %w", mapErr(err))
+	}
 	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
 	if err != nil {
 		return nil, fmt.Errorf("create token: %w", mapErr(err))
@@ -65,7 +68,10 @@ func (r *Repo) CreateToken(ctx context.Context, name, hash, prefix string, scope
 
 // GetTokenByHash resolves a plaintext token's hash.
 func (r *Repo) GetTokenByHash(ctx context.Context, hash string) (*Token, error) {
-	rows, _ := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE token_hash = $1`, hash)
+	rows, err := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE token_hash = $1`, hash)
+	if err != nil {
+		return nil, mapErr(err)
+	}
 	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
 	if err != nil {
 		return nil, mapErr(err)
@@ -75,7 +81,10 @@ func (r *Repo) GetTokenByHash(ctx context.Context, hash string) (*Token, error) 
 
 // GetToken returns the token by id.
 func (r *Repo) GetToken(ctx context.Context, id string) (*Token, error) {
-	rows, _ := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE id = $1::uuid`, id)
+	rows, err := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE id = $1::uuid`, id)
+	if err != nil {
+		return nil, mapErr(err)
+	}
 	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
 	if err != nil {
 		return nil, mapErr(err)
@@ -117,7 +126,10 @@ func (r *Repo) TouchToken(ctx context.Context, id string) error {
 
 // GetTokenByName returns the token by its name.
 func (r *Repo) GetTokenByName(ctx context.Context, name string) (*Token, error) {
-	rows, _ := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE name = $1`, name)
+	rows, err := r.db.Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE name = $1`, name)
+	if err != nil {
+		return nil, mapErr(err)
+	}
 	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
 	if err != nil {
 		return nil, mapErr(err)

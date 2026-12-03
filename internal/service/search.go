@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -172,7 +173,7 @@ const (
 	diversityWindow = 5
 )
 
-// rerank applies the cheap, measured tweaks on top of the provider's order:
+// lexRerank applies the cheap, measured tweaks on top of the provider's order:
 // a small boost for chunks that literally contain query terms (identifiers
 // and numbers stay findable whatever the model makes of them), then at most
 // two chunks per concept among the first results, so one long document
@@ -180,7 +181,7 @@ const (
 func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
 	long := make([]string, 0, len(terms))
 	for _, t := range terms {
-		if len([]rune(t)) >= 4 {
+		if utf8.RuneCountInString(t) >= 4 {
 			long = append(long, t)
 		}
 	}
@@ -260,7 +261,7 @@ func Terms(text string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		if len([]rune(w)) >= 2 && !seen[w] {
+		if utf8.RuneCountInString(w) >= 2 && !seen[w] {
 			seen[w] = true
 			out = append(out, w)
 		}

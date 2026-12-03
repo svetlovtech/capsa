@@ -71,8 +71,8 @@ func MigrateUp(ctx context.Context, dsn string, logger *slog.Logger) error {
 	if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return fmt.Errorf("migrate up: %w", err)
 	}
-	version, dirty, verr := m.Version()
-	if verr != nil {
+	version, dirty, err := m.Version()
+	if err != nil {
 		logger.Info("capsa: schema is empty")
 		return nil
 	}
@@ -112,8 +112,7 @@ func EnsureDatabase(ctx context.Context, dsn string) error {
 		return nil
 	}
 	if _, err := conn.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{target}.Sanitize()+" ENCODING 'UTF8'"); err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "42P04" { // duplicate_database: created meanwhile
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "42P04" { // duplicate_database: created meanwhile
 			return nil
 		}
 		return fmt.Errorf("create database %s: %w", target, err)

@@ -9,8 +9,9 @@ import (
 // rewriteCmd is `capsa encrypt` or `capsa decrypt`: seal or open every stored
 // content value in place — the step after a content key is set, and before a
 // rollback or a key change. It touches every row of the database, so it says
-// what it is about to do before doing it: --dry-run only counts, and decrypt
-// — plaintext back into every row — also asks for `--yes`.
+// what it is about to do before doing it: --dry-run only counts, and without
+// --yes the command prints what it would change and exits 1 — a script that
+// forgot the flag must not believe the rows were rewritten.
 func rewriteCmd(c *cli, seal bool) *cobra.Command {
 	name, short := "encrypt", "Seal every stored content value in place (needs CAPSA_CONTENT_KEY)"
 	if !seal {
@@ -21,15 +22,15 @@ func rewriteCmd(c *cli, seal bool) *cobra.Command {
 		Use:   name,
 		Short: short,
 		Args:  cobra.NoArgs,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := c.service()
 			if err != nil {
 				return err
 			}
-			if _, err := svc.CheckContent(ctxBG()); err != nil {
+			if _, err := svc.CheckContent(cmd.Context()); err != nil {
 				return fmt.Errorf("%s refused: %w", name, err)
 			}
-			counts, err := svc.ContentCounts(ctxBG())
+			counts, err := svc.ContentCounts(cmd.Context())
 			if err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
@@ -49,7 +50,7 @@ func rewriteCmd(c *cli, seal bool) *cobra.Command {
 				// Asked for a rewrite, got a count: a script must notice.
 				return fmt.Errorf("%s changed nothing: rerun with --yes to %s", name, verb(seal))
 			}
-			n, err := svc.RewriteContent(ctxBG(), seal)
+			n, err := svc.RewriteContent(cmd.Context(), seal)
 			if err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
@@ -62,6 +63,7 @@ func rewriteCmd(c *cli, seal bool) *cobra.Command {
 	return cmd
 }
 
+// verb is what --yes would let the command do, for the message that asks for it.
 func verb(seal bool) string {
 	if seal {
 		return "seal them"

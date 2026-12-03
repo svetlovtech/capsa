@@ -1,0 +1,96 @@
+package main
+
+import (
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestReadinessCheck(t *testing.T) {
+	clearSettings(t)
+	closed := closedPort(t)
+	_, port, err := net.SplitHostPort(closed)
+	require.NoError(t, err)
+
+	// The address of the configuration is a host:port; only loopback is probed.
+	tests := []struct {
+		name string
+		addr string
+		want string
+	}{
+		{"not loopback", "db.internal:8116", "must target localhost: db.internal"},
+		{"a name that is no address", "bogus", "must target localhost: bogus"},
+		{"a port that is not one", "127.0.0.1:99999", "invalid port"},
+		{"a control character", "127.0.0.1:8116\t", "invalid readiness address"},
+		{"nothing listens", closed, "readiness probe:"},
+		{"a wildcard bind is reached on loopback", ":" + port, "readiness probe:"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := readinessCheck(tt.addr)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
+
+	// READINESS_ADDR is a URL, validated the same way before anything is probed.
+	urls := []struct {
+		name, url, want string
+	}{
+		{"another scheme", "ftp://127.0.0.1/readyz", "must use http or https scheme"},
+		{"not loopback", "http://db.internal/readyz", "must target localhost: db.internal"},
+		{"nothing listens", "http://" + closed + "/healthz", "readiness probe:"},
+	}
+	for _, tt := range urls {
+		t.Run("READINESS_ADDR: "+tt.name, func(t *testing.T) {
+			t.Setenv("READINESS_ADDR", tt.url)
+			err := readinessCheck("127.0.0.1:8116")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
+}
+
+// The healthcheck follows the server's answer: 200 is ready, anything else
+// is not.
+func TestReadyCommand(t *testing.T) {
+	clearSettings(t)
+	var status atomic.Int32
+	status.Store(http.StatusOK)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(int(status.Load()))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("READINESS_ADDR", srv.URL+"/readyz")
+	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa") // the configuration is validated before any command
+
+	code, out := runArgs(t, "ready")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, "ok\n", out.stdout)
+
+	status.Store(http.StatusServiceUnavailable)
+	code, out = runArgs(t, "ready")
+	assert.Equal(t, exitFail, code)
+	assert.Empty(t, out.stdout)
+	assert.Contains(t, out.stderr, "ready: readiness check failed: status 503")
+
+	code, _ = runArgs(t, "ready", "extra")
+	assert.Equal(t, exitUsage, code)
+}
+
+// The server's failure is the command's: an address it cannot listen on
+// ends `capsa serve` with exit 1.
+func TestServeCommandFailsOnItsAddress(t *testing.T) {
+	clearSettings(t)
+	scratch(t) // the migrations run first, against a real database
+	t.Setenv("CAPSA_HTTP_ADDR", "bogus")
+	code, out := runArgs(t, "serve")
+	assert.Equal(t, exitFail, code)
+	assert.Contains(t, out.stderr, "error: serve:")
+	assert.Empty(t, out.stdout)
+}

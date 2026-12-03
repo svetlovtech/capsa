@@ -13,6 +13,16 @@ before the first edit; it is the short list. The long explanations are in
 - **Installing capsa for a user** (not changing code): use the setup skill
   [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md). Do not improvise an
   install; the skill has the three supported paths and the troubleshooting table.
+- **MCP work** (a tool, the transport, the server): load the `mcp-builder`
+  skill, and read the protocol revision in force at
+  https://modelcontextprotocol.io/specification/ before designing — not the
+  text you remember. The revision the server speaks is in §8.
+- **UI and landing-page work** (`internal/adminui/`, `site/`): load the
+  `frontend-design-deslop` skill.
+- **Anything that changes outside the repo** — an SDK's current version, a
+  spec revision, a provider's API, a GitHub action's major — is looked up
+  (web search, the official page) and the lookup date is written next to the
+  claim. It is never recalled from memory; a year-old number is a wrong number.
 - Two facts about the model that code and docs must agree on:
   - `memory_remember` is an **append-only episode log**. `memory_search` does not
     search it and nothing consolidates it yet. `memory_put` is the tool for
@@ -49,6 +59,7 @@ env $DB go test -race ./...                 # the whole suite (CI runs it with -
 env $DB go test -race ./internal/store/ -run TestContentCoverageCanary -v   # one test
 golangci-lint run ./...                      # the CI gate (.golangci.yml; run from the repo root)
 golangci-lint fmt ./...                      # gofmt + goimports
+make cover                                   # the suite with a profile, then the coverage per package and the total
 make smoke                                   # end-to-end: build, doctor, serve, import, MCP search, encrypt/decrypt
 ```
 
@@ -88,7 +99,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `migrations/` | Embedded SQL (`//go:embed *.sql`). | New pairs only; never edit a shipped migration. |
 | `skills/capsa-setup/` | The setup skill for agents. | Keep it in step with the CLI and the settings. |
 | `testdata/smoke/` | Three fictional OKF concepts for the smoke test. | |
-| `docs/` | `design.md`, `eval/` (benchmark reports). | |
+| `docs/` | `design.md`, `eval/` (benchmark reports), `journal/` (the decisions and the cases behind them: `journal/README.md`). | An entry in `journal/` for every decision worth re-reading (rule 11); numbers are never renumbered. |
 
 Dependency direction: `cmd/capsa` → `internal/{api,mcp,adminui}` → `internal/service`
 → `internal/store`. `okf/` is imported by `service` and imports nothing internal.
@@ -135,7 +146,23 @@ you claim: `docs/eval/` is the benchmark and the protocol.
 
 **Add a CLI command.** One file in `cmd/capsa/`, `newXCmd(c *cli)`, registered in
 `newRootCmd` (`root.go`). Usage errors through `usagef` (exit 2); the database
-through `c.service()` (opened once, migrated). README "CLI reference" and the skill.
+through `c.service()` (opened once, migrated). Tests in the `*_test.go` of the
+command's file: `runArgs(t, args...)` runs it the way `main` does and returns
+the exit code and the output. README "CLI reference" and the skill.
+
+**Run parallel agents.** One worktree and one branch per agent, cut from the
+same commit of `main` (`git worktree add ../capsa-x -b feat/x main`). The
+brief of each names every file it owns and every file it must not touch; a
+file two agents must change (CHANGELOG.md, `cmd/capsa/root.go`, `config.go`,
+`internal/service/service.go`) gets one owner, or "surgical" edits confined
+to the lines the others will not touch. Each agent commits in small
+Conventional Commits on its own branch and never pushes. The orchestrator
+merges the branches with `git merge` one at a time, resolves the conflicts in
+the shared files (the `[Unreleased]` list of the CHANGELOG, the
+`root.AddCommand` list, the service's methods), and runs the full gates — fmt,
+lint, vet, the suite with the database, build — after each merge and before
+any push. A merge that breaks a gate is fixed before the next one; a commit
+that does not belong is dropped, not repaired.
 
 ## 5. Rules
 
@@ -164,6 +191,10 @@ through `c.service()` (opened once, migrated). README "CLI reference" and the sk
    `CHANGELOG.md`.
 10. **Commits**: Conventional Commits (`feat:`, `fix:`, `docs:`, `test:`); PRs need
     the CI workflow green.
+11. **A journal entry in `docs/journal/` for every decision worth re-reading**:
+    a direction taken or rejected, a rule added after an incident, a bug whose
+    root cause the fix does not show. Format and numbering: `docs/journal/README.md`.
+    A refactor that changes nothing observable is a commit, not an entry.
 
 ## 6. Pitfalls
 
@@ -198,16 +229,31 @@ and the skill updated; a CHANGELOG line; a Conventional Commit.
 
 Details and measurements behind each item: `docs/design.md` ("Phases", "Decisions").
 
-1. **Reranker evaluation arm** in `docs/eval` (the stage exists, the numbers for it
-   do not) and the default embedding model switch to the file-level winner.
-2. **`memory_edit`**: section-level edits with `expected_version` (409 on conflict),
-   and `expected_version` on `memory_put` / `memory_deprecate`.
-3. **Embedding model identity**: record the model per chunk and re-embed on change —
-   a second 1024-dimension model today mixes vectors silently; a byte budget on
-   results with a `truncated` flag.
-4. **Files and assets**: content-addressed blobs (zstd, sealed), text extraction,
-   upload through `internal/store`.
-5. **Tasks**: `type: Task` concepts with `depends_on` / `blocks` edges and an atomic
-   claim with a lease (a task must never stay `processing` because a worker died).
-6. **Skills**: `SKILL.md` as concepts with revisions and a separate write scope.
-7. **stdio transport** (`capsa mcp`) and an MCP Registry `server.json`.
+**In flight** means a branch was being written on 2026-12-02 and nothing was
+merged yet: read it as *planned*, never as done — the README and design.md
+are right until the merge lands and says so in the CHANGELOG.
+
+1. **Reranker evaluation arm** in `docs/eval` (the stage exists, the numbers
+   for it do not) and the default embedding model switch to the file-level
+   winner.
+2. **`memory_edit`** — in flight: section-level edits with `expected_version`
+   (409 on conflict), and `expected_version` on `memory_put` /
+   `memory_deprecate`.
+3. **Embedding model identity** — in flight: record the model per chunk and
+   re-embed on change — a second 1024-dimension model today mixes vectors
+   silently; a byte budget on results with a `truncated` flag.
+4. **Files and assets**: content-addressed blobs (zstd, sealed), text
+   extraction, upload through `internal/store`.
+5. **Tasks** — in flight: `type: Task` concepts with `depends_on` / `blocks`
+   edges and an atomic claim with a lease (a task must never stay
+   `processing` because a worker died).
+6. **Skills** — in flight: `SKILL.md` as concepts with revisions and a
+   separate write scope.
+7. **The OKF linter** — in flight: `capsa lint` checks a bundle directory
+   against the consumer rules of `okf/` before an import stores it.
+8. **MCP revision 2026-07-28** — in flight: the server speaks the current
+   revision of the protocol (a stateless core). Read the specification before
+   designing against it (§0): the revision in force is whatever the site says
+   that day, not the one named here.
+9. **stdio transport** — in flight: `capsa mcp`, a local MCP server that
+   talks to the service — and an MCP Registry `server.json`.
