@@ -29,6 +29,68 @@ func TestSearchVectorRefusesUnusableQueries(t *testing.T) {
 	assert.Empty(t, hits)
 }
 
+// A search on a sealed instance answers in plaintext. The hit's heading and
+// text were opened; its title and description come from the concept row and
+// went out as the ciphertext itself (`enc1:…` as the title of every result).
+func TestSealedSearchOpensTitleAndDescription(t *testing.T) {
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	r := testRepo(t)
+	r.SetBox(box)
+	ctx := t.Context()
+	b := seedBundle(t, r, "sealed")
+	c := concept(b.ID, "services/deploy", "deploy body")
+	c.Title, c.Description = "deploy-flow", "Как деплоится"
+	res, err := r.UpsertConcept(ctx, c, "test")
+	require.NoError(t, err)
+	c.ID = res.ID
+	require.NoError(t, r.ReplaceChunks(ctx, c.ID, []ChunkInput{{Ord: 0, Heading: "Deploy", Text: "deploy with ansible"}}))
+	var stored string
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT title FROM memory_concepts WHERE id = $1`, c.ID).Scan(&stored))
+	assert.True(t, hasPrefix(stored), "the row is sealed")
+	require.NoError(t, r.SetChunkEmbeddings(ctx, c.ID, []int{0}, [][]float32{unit(0)}))
+
+	hits, err := r.SearchVector(ctx, unit(0), &Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, "deploy-flow", hits[0].Title)
+	assert.Equal(t, "Как деплоится", hits[0].Description)
+	assert.Equal(t, "Deploy", hits[0].Heading)
+	assert.Equal(t, "deploy with ansible", hits[0].Text)
+}
+
+// A sealed hit whose concept columns do not open — written under another
+// key, or copied from another row — is an error, never a result with
+// ciphertext in it. The AAD is the one the row write sealed them with.
+func TestSealedSearchRefusesATitleFromAnotherRow(t *testing.T) {
+	key, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	r := testRepo(t)
+	r.SetBox(key)
+	ctx := t.Context()
+	b := seedBundle(t, r, "sealed")
+	c := concept(b.ID, "a", "body")
+	c.Title = "A title"
+	res, err := r.UpsertConcept(ctx, c, "test")
+	require.NoError(t, err)
+	c.ID = res.ID
+	require.NoError(t, r.ReplaceChunks(ctx, c.ID, []ChunkInput{{Ord: 0, Heading: "H", Text: "chunk"}}))
+	require.NoError(t, r.SetChunkEmbeddings(ctx, c.ID, []int{0}, [][]float32{unit(0)}))
+	hits, err := r.SearchVector(ctx, unit(0), &Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, "A title", hits[0].Title)
+
+	// The same title, sealed for another path of the bundle, does not open here.
+	moved, err := key.Seal("A title", conceptAAD(b.ID, "elsewhere")+"title")
+	require.NoError(t, err)
+	_, err = r.db.Exec(ctx, `UPDATE memory_concepts SET title = $2 WHERE id = $1`, c.ID, moved)
+	require.NoError(t, err)
+	hits, err = r.SearchVector(ctx, unit(0), &Filter{}, 10)
+	require.Error(t, err, "a title bound to another row does not open")
+	assert.Nil(t, hits)
+}
+
 // filterArgs is the one place the filter's parameters are laid out for the
 // two searches' shared WHERE clause: nil for "no limit", an empty array for
 // "no restriction", never a NULL array.
