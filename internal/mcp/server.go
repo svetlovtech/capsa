@@ -296,6 +296,8 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes) (order []string, s
 	add(scWrite, store.ScopeWrite, GroupMemory, putTool.Name, func() { addTool(&order, sdk, putTool, s.put) })
 	add(scWrite, store.ScopeWrite, GroupMemory, deprecateTool.Name, func() { addTool(&order, sdk, deprecateTool, s.deprecate) })
 	add(scWrite, store.ScopeWrite, GroupMemory, rememberTool.Name, func() { addTool(&order, sdk, rememberTool, s.remember) })
+	add(scRead, store.ScopeRead, GroupConsolidate, inboxTool.Name, func() { addTool(&order, sdk, inboxTool, s.inbox) })
+	add(scWrite, store.ScopeWrite, GroupConsolidate, consolidateTool.Name, func() { addTool(&order, sdk, consolidateTool, s.consolidate) })
 	add(scRead, store.ScopeRead, GroupLint, lintTool.Name, func() { addTool(&order, sdk, lintTool, s.lint) })
 	add(scRead, store.ScopeRead, GroupTasks, taskListTool.Name, func() { addTool(&order, sdk, taskListTool, s.taskList) })
 	add(scWrite, store.ScopeWrite, GroupTasks, taskClaimTool.Name, func() { addTool(&order, sdk, taskClaimTool, s.taskClaim) })

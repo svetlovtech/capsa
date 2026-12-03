@@ -1,11 +1,6 @@
-//go:build consolidation_service_pending
-
-// This file is written against the service's pinned contract — Inbox,
-// InboxEpisode, Consolidate and DerivedFrom, of feat/consolidation — and
-// compiles the day that branch lands on main: the build constraint above
-// comes off with the merge that brings it, and the two tools register then
-// (registerTools, server.go). Until then it is in the tree so the handlers
-// are read whole, beside the schemas and the docs they answer to.
+// The handlers of the consolidation queue, over the service's Inbox,
+// InboxEpisode and Consolidate (feat/consolidation): the page and its
+// cursor, the episode form, the byte budget, the mark's cross-field rules.
 
 package mcp
 
@@ -60,10 +55,25 @@ type consolidateInput struct {
 // page of memory_list or task_list.
 var errAnotherListing = errors.New("the cursor belongs to another listing (another bundle, or a memory_list or task_list page)")
 
+// inboxAfter is where a page starts after a cursor — the last episode id
+// the page before it kept — or -1 when the cursor is not this listing's:
+// another bundle, another tool's page, or not a cursor at all.
+func inboxAfter(encoded, bundle string) int64 {
+	c, err := decodeCursor(encoded)
+	if err != nil || c.Listing != listingEpisodes || c.Bundle != bundle {
+		return -1
+	}
+	after, err := strconv.ParseInt(c.After, 10, 64)
+	if err != nil || after < 0 {
+		return -1
+	}
+	return after
+}
+
 // inbox lists a bundle's unconsolidated episodes — oldest first, in groups
 // of similar episodes with the concepts they are nearest to — or, with
 // episode, one episode's text in a window.
-func (s *Server) inbox(ctx context.Context, _ *gomcp.CallToolRequest, in inboxInput) (*gomcp.CallToolResult, inboxOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+func (s *Server) inbox(ctx context.Context, _ *gomcp.CallToolRequest, in inboxInput) (*gomcp.CallToolResult, inboxOutput, error) {
 	var out inboxOutput
 	tok, res := s.require(ctx, store.ScopeRead)
 	if res != nil {
@@ -85,13 +95,7 @@ func (s *Server) inbox(ctx context.Context, _ *gomcp.CallToolRequest, in inboxIn
 	}
 	after := int64(0)
 	if in.Cursor != "" {
-		c, err := decodeCursor(in.Cursor)
-		if err == nil && c.Listing == listingEpisodes && c.Bundle == in.Bundle {
-			after, err = strconv.ParseInt(c.After, 10, 64)
-		} else {
-			err = errBadCursor
-		}
-		if err != nil || after < 0 {
+		if after = inboxAfter(in.Cursor, in.Bundle); after < 0 {
 			return invalid("memory_inbox", "%s; start again without it", errAnotherListing), out, nil
 		}
 	}
@@ -149,11 +153,11 @@ func (s *Server) fitInbox(out *inboxOutput, bundle string) {
 		p := *page // a shallow copy: the service's slices are read, never written
 		p.Episodes, p.Truncated = page.Episodes[:k:k], true
 		inPage := make(map[int64]bool, k)
-		for _, e := range p.Episodes {
-			inPage[e.ID] = true
+		for i := range p.Episodes {
+			inPage[p.Episodes[i].ID] = true
 		}
 		named := map[string]bool{}
-		clusters := make([]service.Cluster, 0, len(page.Clusters))
+		clusters := make([]service.EpisodeCluster, 0, len(page.Clusters))
 		for _, c := range page.Clusters {
 			ids := make([]int64, 0, len(c.Episodes))
 			for _, id := range c.Episodes {
@@ -171,10 +175,10 @@ func (s *Server) fitInbox(out *inboxOutput, bundle string) {
 			clusters = append(clusters, c)
 		}
 		p.Clusters = clusters
-		candidates := make([]service.Candidate, 0, len(page.Candidates))
-		for _, c := range page.Candidates {
-			if named[c.Path] {
-				candidates = append(candidates, c)
+		candidates := make([]service.InboxCandidate, 0, len(page.Candidates))
+		for i := range page.Candidates {
+			if named[page.Candidates[i].Path] {
+				candidates = append(candidates, page.Candidates[i])
 			}
 		}
 		p.Candidates = candidates
@@ -203,7 +207,7 @@ func (s *Server) fitInbox(out *inboxOutput, bundle string) {
 	p.Candidates = nil
 	first := p.Episodes[0] // a copy of the row
 	first.Text, first.Truncated, first.NextOffset = "", true, 1<<30
-	p.Episodes = []service.Episode{first}
+	p.Episodes = []service.InboxEpisodeItem{first}
 	w := s.cut(page.Episodes[0].Text, 0, 0, s.opts.MaxResultBytes-jsonBytes(&inboxOutput{InboxPage: p, NextCursor: cursorOf(1)}))
 	first.Text, first.NextOffset = w.part, w.next
 	p.Episodes[0] = first
@@ -214,26 +218,26 @@ func (s *Server) fitInbox(out *inboxOutput, bundle string) {
 // cannot say are refused here, before the service is called; the service's
 // own refusals — an id that is not an episode of the bundle, a path that is
 // not a concept of it, a task that is not a task — are its answer.
-func (s *Server) consolidate(ctx context.Context, _ *gomcp.CallToolRequest, in consolidateInput) (*gomcp.CallToolResult, *service.ConsolidateResult, error) {
-	var out *service.ConsolidateResult
+func (s *Server) consolidate(ctx context.Context, _ *gomcp.CallToolRequest, in consolidateInput) (*gomcp.CallToolResult, service.ConsolidateResult, error) { //nolint:gocritic // the SDK's handler takes the input by value
+	var out service.ConsolidateResult
 	tok, res := s.require(ctx, store.ScopeWrite)
 	if res != nil {
 		return res, out, nil
 	}
-	if msg, bad := consolidateRefusal(in); bad {
+	if msg, bad := consolidateRefusal(&in); bad {
 		return invalid("memory_consolidate", "%s", msg), out, nil
 	}
 	r, err := s.svc.Consolidate(ctx, tok, in.Bundle, in.Episodes, in.Outcome, in.Paths, in.Task)
 	if err != nil {
 		return fail("memory_consolidate", err), out, nil
 	}
-	return nil, r, nil
+	return nil, *r, nil
 }
 
 // consolidateRefusal says which cross-field rule a call breaks: applied
 // names the concepts written, review names the task, noop names neither,
 // and one call carries one outcome.
-func consolidateRefusal(in consolidateInput) (string, bool) {
+func consolidateRefusal(in *consolidateInput) (string, bool) {
 	switch in.Outcome {
 	case "applied":
 		switch {
