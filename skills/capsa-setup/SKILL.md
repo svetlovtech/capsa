@@ -45,19 +45,33 @@ choose. All three paths end in the same steps 2–8.
 ### Path A — Docker Compose (recommended for a first setup)
 
 ```bash
-mkdir -p ~/capsa && cd ~/capsa
-curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/svetlovtech/capsa/main/docker-compose.yml
-docker compose up -d
-docker compose ps            # postgres healthy, capsa running
+git clone --depth 1 https://github.com/svetlovtech/capsa.git ~/capsa && cd ~/capsa
+docker compose up -d --build     # builds the image from the clone (a Go build: a few minutes the first time)
+docker compose ps                # postgres healthy, capsa running
 ```
 
-The compose file starts `pgvector/pgvector:pg16` and capsa on
-`127.0.0.1:8116`. Settings go in `~/capsa/.env` (see step 2); the compose file
-reads `CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY` and the content
-key file from there. The rest of this skill uses `capsa ...` for the CLI: with
-compose that is `docker compose exec capsa /capsa ...`, or install the binary
-alongside (Path B) and point it at the same database — both talk to the same
-Postgres, so the CLI and the server see the same data.
+The clone is needed: the compose file builds the image from the checkout
+(`build: .`), so a directory that holds only `docker-compose.yml` fails with
+`failed to read dockerfile`. It starts `pgvector/pgvector:pg16` and capsa on
+`127.0.0.1:8116`. These settings reach the container from `~/capsa/.env`:
+`CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY`,
+`CAPSA_EMBEDDINGS_MODEL`, the four `CAPSA_RERANK_*` and
+`CAPSA_CONTENT_KEY_FILE`. An Ollama on the host is reachable from the
+container by `host.docker.internal` (on Linux too: the compose file maps
+it), so a private, local setup is two lines in that file:
+
+```dotenv
+CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
+CAPSA_EMBEDDINGS_MODEL=bge-m3
+```
+
+(`CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` does not pass through compose; `bge-m3`
+runs there with the default instruction, which works.) Without a content key
+file the container stores plaintext — encryption is optional. The rest of
+this skill uses `capsa ...` for the CLI: with compose that is
+`docker compose exec capsa /capsa ...`, or install the binary alongside
+(Path B) and point it at the same database — both talk to the same Postgres,
+so the CLI and the server see the same data.
 
 ### Path B — Binary
 
@@ -68,16 +82,22 @@ windows amd64/arm64. Take the latest from
 `checksums.txt`, unpack into a directory on `PATH`. With Go 1.27 installed,
 `go install github.com/svetlovtech/capsa/cmd/capsa@latest` works too.
 
-The shorter ways, when the user's system has them:
+The shorter ways, when the user's system has them. Check the right column
+before you promise a row: the assets of the latest release at
+`https://github.com/svetlovtech/capsa/releases/latest`.
 
-| System | Install |
-| --- | --- |
-| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` (downloads, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`; `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`) |
-| Debian, Ubuntu | `sudo apt install ./capsa_<version>_linux_amd64.deb` from the release |
-| RHEL, Fedora | `sudo dnf install ./capsa_<version>_linux_amd64.rpm` |
-| Alpine | `sudo apk add --allow-untrusted ./capsa_<version>_linux_amd64.apk` |
-| Windows | `scoop bucket add capsa https://github.com/svetlovtech/capsa` then `scoop install capsa/capsa` |
-| macOS | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` (the binary is not signed with an Apple Developer ID; the cask clears the quarantine flag) |
+| System | Install | Available |
+| --- | --- | --- |
+| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` (downloads the latest archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`; `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`) | today |
+| Debian, Ubuntu | `sudo apt install ./capsa_<version>_linux_amd64.deb` from the release | from the first release with Linux packages — 0.1.0 has archives only |
+| RHEL, Fedora | `sudo dnf install ./capsa_<version>_linux_amd64.rpm` | the same |
+| Alpine | `sudo apk add --allow-untrusted ./capsa_<version>_linux_amd64.apk` | the same |
+| Windows | `scoop bucket add capsa https://github.com/svetlovtech/capsa` then `scoop install capsa/capsa` | when `capsa.json` is at the repository root — not before the first release that writes it back |
+| macOS | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` (the binary is not signed with an Apple Developer ID; the cask clears the quarantine flag) | when `Casks/capsa.rb` is at the repository root — the same |
+
+Check before you offer a row of the right column: the release's assets at
+`https://github.com/svetlovtech/capsa/releases/latest`, or a 200 from the
+manifest URL. If they are not there yet, use the archive.
 
 ```bash
 capsa version
@@ -118,6 +138,8 @@ Windows, Linux). Pull a 1024-dimension model so it matches the stored vectors:
 ```bash
 ollama pull bge-m3               # or qwen3-embedding:0.6b — check the size first:
 ollama show bge-m3 | grep embedding   # must say "embedding length 1024"
+# without the CLI, the API says the same: bert.embedding_length
+curl -s localhost:11434/api/show -d '{"model":"bge-m3"}' | grep -o '"bert.embedding_length":[0-9]*'
 ```
 
 Then `CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1`,
@@ -165,12 +187,16 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_DATABASE_URL` | yes | `postgres://user:password@host:5432/capsa?sslmode=disable` — the database capsa owns; the binary creates and migrates the schema itself |
 | `CAPSA_HTTP_ADDR` | no | `127.0.0.1:8116` (loopback). Keep it loopback unless the user runs a reverse proxy with TLS in front |
 | `CAPSA_LOG_FORMAT` | no | `text` for a terminal, `json` for a log pipeline |
-| `CAPSA_EMBEDDINGS_BASE_URL` | no | see below; empty = vector search off, full-text only |
+| `CAPSA_EMBEDDINGS_BASE_URL` | no | see below; empty = vector search off, full-text only — and with a content key, search off entirely |
 | `CAPSA_EMBEDDINGS_API_KEY` | no | needed by a hosted provider, never by a local endpoint |
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
-| `CAPSA_TASK_LEASE_SECONDS` | no | 900 — how long a claim holds a task; a worker that goes silent loses it once the lease runs out |
+| `CAPSA_TASK_LEASE_SECONDS` | no | 900 — how long a claim holds a task; an agent that goes silent loses it once the lease runs out |
+| `CAPSA_TOOLS` | no | empty = all four tool groups — `memory`, `tasks`, `skills`, `lint`; `memory` is always on, an unknown name is refused at start, and a token sees the enabled groups its scopes allow. `CAPSA_TOOLS=memory` makes a memory server that is only a memory |
+| `CAPSA_MCP_MAX_RESULT_BYTES` | no | 32768 — no MCP answer is larger as JSON; a longer one is cut and says so (`truncated`, `next_offset`, `next_cursor`); at least 1024 |
+| `CAPSA_INSTRUCTIONS_FILE` | no | empty = the built-in instructions every client reads; a file must hold something (at most 16 KiB) |
 | `CAPSA_CONTENT_KEY` | no | the content key, 32 bytes in base64 — see below |
+| `CAPSA_CONTENT_KEY_FILE` | no | a `chmod 600` file with the key; preferred over the variable and wins when both are set |
 
 **Embeddings — any OpenAI-compatible `/embeddings` endpoint. Ask the user
 which, with these options (the stored vectors are 1024-wide; the `dimensions`
@@ -179,24 +205,23 @@ Qwen3 fit; a model with another size is refused with a clear message):**
 
 | option | `CAPSA_EMBEDDINGS_BASE_URL` | `CAPSA_EMBEDDINGS_MODEL` | key | notes |
 |---|---|---|---|---|
-| OpenRouter — one key, every model | `https://openrouter.ai/api/v1` | `qwen/qwen3-embedding-8b` (default, the benchmark winner) or `perplexity/pplx-embed-v2-context-0.6b` (the file-level winner) | `CAPSA_EMBEDDINGS_API_KEY` | fractions of a cent per thousand queries; the provider sees the text it embeds; `CAPSA_EMBEDDINGS_INPUT_TYPE=true` (default) |
+| OpenRouter — one key, every model | `https://openrouter.ai/api/v1` | `qwen/qwen3-embedding-8b` (default, the benchmark winner: strict R@5 93 %) or `perplexity/pplx-embed-v2-context-0.6b` (90 %; also embeds images) | `CAPSA_EMBEDDINGS_API_KEY` | fractions of a cent per thousand queries; the provider sees the text it embeds; `CAPSA_EMBEDDINGS_INPUT_TYPE=true` (default) |
 | OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | key | `dimensions=1024` is sent for you |
-| Mistral | `https://api.mistral.ai/v1` | `mistral-embed` (1024) | key | |
-| Voyage (embeddings) | `https://api.voyageai.com/v1` | `voyage-3` (1024) | key | |
-| Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `qwen3-embedding:0.6b` (recommended local) or `bge-m3` (weaker: −8 points of R@5 in our benchmark) | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false`; `bge-m3` takes no query instruction: `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION=` (empty) |
-| Text Embeddings Inference — private, fastest local | `http://127.0.0.1:8080/v1` | whatever TEI serves | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false` |
+| Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `bge-m3` (the measured local model: strict R@5 91 %) or `qwen3-embedding:0.6b` (1024 dims; not in the benchmark reports) | none | `bge-m3` takes no query instruction: `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION=` (empty) |
+| Text Embeddings Inference — private, fastest local | `http://127.0.0.1:8080/v1` | whatever TEI serves | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false` if the endpoint rejects the field |
 | vLLM — private | `http://127.0.0.1:8000/v1` | whatever vLLM serves | none | same |
-| none for now | *(empty)* | — | — | search is full-text (Russian and English stemming); stored chunks are embedded by the worker once a provider appears (`capsa index`) |
+| none for now | *(empty)* | — | — | search is full-text (Russian and English stemming) — and off entirely when a content key is set; stored chunks are embedded by the worker once a provider appears (`capsa index`) |
 
 Check a local model's size before committing to it: `ollama show <model> |
 grep embedding` must say 1024. After the first import with embeddings on,
 `capsa stats` must show `pending_chunks: 0`; a search through MCP answers
 with `"mode": "vector"`.
 
-**Reranker — optional, the second stage of search; recommend it when the
-user wants the best quality (in our benchmark +8 points of R@1 over vectors
-alone, at ~20 short documents per query).** Any rerank endpoint; the request
-shape is inferred from the host unless `CAPSA_RERANK_API` says otherwise:
+**Reranker — optional, the second stage of search; off by default, and only
+when the user asks for it.** The cross-encoder stage has no benchmark report
+under `docs/eval`: expect no measured gain, and the provider sees the query
+and the candidate texts in plaintext. Any rerank endpoint; the request shape
+is inferred from the host unless `CAPSA_RERANK_API` says otherwise:
 
 | provider | `CAPSA_RERANK_BASE_URL` | `CAPSA_RERANK_MODEL` | notes |
 |---|---|---|---|
@@ -209,17 +234,23 @@ shape is inferred from the host unless `CAPSA_RERANK_API` says otherwise:
 
 Ollama has no rerank endpoint, so a local reranker is TEI or vLLM. A CPU
 reranker takes seconds per query (tens of seconds with long documents): for a
-laptop, recommend the hosted one or none. `CAPSA_RERANK_CANDIDATES` (20) is
-how many of the best hits it sees; `CAPSA_RERANK_MIN_SCORE` (0 = off) drops
-reranked hits below a relevance. When the reranker fails, search still answers
-in the vector order and the result carries `"fallback_reason": "reranker
-failed: ..."`. Verify: a search answers with `"mode": "vector+rerank"` and a
-`"reranker"` name.
+laptop, recommend none. `CAPSA_RERANK_CANDIDATES` (20) is how many of the best
+hits it sees; `CAPSA_RERANK_MIN_SCORE` (0 = off) drops reranked hits below a
+relevance. When the reranker fails, search still answers in the vector order
+and the result carries `"fallback_reason": "reranker failed: ..."`. Verify: a
+search answers with `"mode": "vector+rerank"` and a `"reranker"` name.
 
-**Content key — explain in two sentences, then let the user choose:**
-with a key, everything the agents write is sealed in the database and the key
-is the only way back (a lost key is a lost database; keep it in a password
-manager before anything is stored). Without a key the content is stored as is.
+**Content key — say first that encryption is optional and off by default:**
+without a key the content is stored as plaintext, and that is a fully
+supported mode. Then the two sentences, and let the user choose: with a key,
+everything the agents write is sealed in the database and the key is the only
+way back (a lost key is a lost database; keep it in a password manager before
+anything is stored). If the user does not want encryption, leave the key out
+— and if a key is already configured, turn it off in this order: with the key
+still in the environment, `capsa decrypt --yes` (every sealed row back to
+plaintext; its answer's `next` field says the rest), **then** remove
+`CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` and restart — while a key is
+configured, a row written after the decrypt is sealed again.
 
 ```bash
 capsa keygen      # prints CAPSA_CONTENT_KEY and the warning
@@ -229,7 +260,8 @@ Prefer `CAPSA_CONTENT_KEY_FILE` pointing at a `chmod 600` file over the
 variable (an environment is inherited by every child process; a file is not).
 Set the key **before** the first import: rows written without it stay
 plaintext until `capsa encrypt --yes` rewrites them (it only counts without `--yes`), which the server logs at every
-start. Record where the key lives — the final report must say it.
+start. Record where the key lives, or that the user chose plaintext — the
+final report must say which.
 
 ## 3. Verify the database
 
@@ -255,10 +287,18 @@ capsa ready              # prints ok when /readyz answers
 curl -s http://127.0.0.1:8116/healthz
 ```
 
-Routes: MCP at `/mcp`, admin API at `/api/admin`, health at `/healthz` and
-`/readyz`. Everything but health needs a bearer token. For a long-lived
-install without Docker, use the service unit from Path C; compose has
-`restart: unless-stopped`.
+Routes: MCP at `/mcp` and over stdio (`capsa mcp`), admin API at
+`/api/admin`, the admin console at `/admin/`, health at `/healthz` and
+`/readyz`. Everything but health and the
+console's static page needs a bearer token. The console works by task — a
+status strip (health, version, sealed or plaintext, vector search, pending
+chunks), browsing and editing concepts, a search preview, tokens, the query
+log and the audit log — and takes the admin token in the browser tab; a
+bundle-restricted admin token gets Browse and Search only. The admin API
+also has the lint, task and skill routes (`docs/lint.md`,
+`docs/tasks-skills.md` §5), which the console does not show yet. For a
+long-lived install without Docker, use the service unit from Path C; compose
+has `restart: unless-stopped`.
 
 ## 5. Tokens
 
@@ -269,9 +309,14 @@ capsa token create --name admin --scopes admin                       # for /api/
 capsa token create --name <client>-<user> --scopes read,write        # for the MCP client
 ```
 
-Optional `--bundles kb,ops` limits a token to those bundles. Scopes are
-`read`, `write`, `admin`; an MCP client needs `read,write` to remember
-things. Hand each secret to the user through the channel they choose
+Optional `--bundles kb,ops` limits a token to those bundles. The slugs must
+exist already — capsa resolves them to bundle ids at creation and answers
+`capsa: bundle not found` otherwise — so a restricted token is minted after
+step 7 (the import), or after the bundle is created in the admin console.
+Scopes are `read`, `write`, `skills`, `admin`; an MCP client needs
+`read,write` to remember things, and `skills` (a separate scope — `write`
+does not imply it, and neither does `admin`) only for a client that may
+change the skills it runs under. Hand each secret to the user through the channel they choose
 (a password manager, the client's config file) — never into a repository, a
 commit, a shared chat log, or a file other users can read. Do not reuse the
 admin token in an MCP client.
@@ -304,15 +349,40 @@ or no type with `"url"`):
 }
 ```
 
-OpenCode (`~/.config/opencode/opencode.json` or the project's `opencode.json`):
+OpenCode V2 (`~/.config/opencode/opencode.json` or the project's
+`opencode.json`) keeps its servers under `mcp.servers`; V1 takes the same
+object directly under `mcp`:
 
 ```json
 {
   "mcp": {
-    "capsa": {
-      "type": "remote",
-      "url": "http://127.0.0.1:8116/mcp",
-      "headers": { "Authorization": "Bearer <token>" }
+    "servers": {
+      "capsa": {
+        "type": "remote",
+        "url": "http://127.0.0.1:8116/mcp",
+        "oauth": false,
+        "headers": { "Authorization": "Bearer {env:CAPSA_TOKEN}" }
+      }
+    }
+  }
+}
+```
+
+A client on the same host can also run the server as a process — `capsa mcp`
+over stdio, every call made as the token in `CAPSA_TOKEN` (exit 2 without
+it, exit 1 for a token that is not active). OpenCode's local form; the token
+is in the process's environment, so give a stdio server the least token
+that suffices:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "capsa": {
+        "type": "local",
+        "command": ["/usr/local/bin/capsa", "mcp"],
+        "environment": { "CAPSA_DATABASE_URL": "postgres://…", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}" }
+      }
     }
   }
 }
@@ -328,18 +398,49 @@ curl -s http://127.0.0.1:8116/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-`tools/list` answers with `memory_search`, `memory_get`, `memory_list`,
-`memory_remember`, `memory_put`, `memory_deprecate` and `memory_whoami`. The tools
-the user will see:
+`tools/list` answers with the tools the configuration enables and the
+token's scopes allow — seven on 0.1.0, seventeen on `main` and in the next
+release: with every group on, a read token sees 8, `read,write` 14, every
+scope 16; with `CAPSA_TOOLS=memory`, 4 and 7. The catalog is printed into
+the model's context on every turn in a Code Mode client: about 20.7 KB
+with every scope, 8.7 KB for a memory-only `read,write` token (measured
+2026-12-03), which is the reason to set `CAPSA_TOOLS`. The tools the user
+will see:
 
 | tool | does | scope |
 |---|---|---|
 | `memory_search` | semantic (or full-text) search over current concepts; `bundle`, `type`, `tags`, `limit`, `include_deprecated` | read |
-| `memory_get` | one concept by `bundle` + `path`, with content and frontmatter | read |
-| `memory_list` | concepts of a bundle by `prefix` | read |
-| `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember | write |
+| `memory_get` | one concept by `bundle` + `path`, with content, frontmatter and neighbours; `offset`, `limit` when the byte budget cut it | read |
+| `memory_list` | concepts of a bundle by `prefix`, pages of 100 behind a cursor | read |
 | `memory_put` | store or replace a concept from a markdown document (needs `type:` in the frontmatter) | write |
+| `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; not searched | write |
 | `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path | write |
+| `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
+| `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
+| `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?` | write |
+| `task_list` | the tasks of a bundle: status, dependencies, `ready`, the live lease | read |
+| `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one with `next: true` and `prefix?` | write |
+| `task_update` | `action: complete`, `fail` or `release`, with `reason?` | write |
+| `skill_list` | the current skills of a bundle, by name | read |
+| `skill_get` | one skill by `name` — `content` is its `SKILL.md` | read |
+| `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `expected_version?` | skills |
+| `skill_deprecate` | retire a skill, optionally `superseded_by` | skills |
+
+Written and not registered yet: `memory_edit`, `memory_changes`,
+`expected_version` on `memory_put` and `memory_deprecate`, and a skill's
+files (`docs/mcp.md` §9 names what each waits for).
+
+When several agents write to the same memory, tell the client's agent what
+holds today — nothing is pushed, it is all pull (`docs/mcp.md` §6a):
+`memory_changes` (written, waiting for its service method) will list what
+changed since a cursor, identifiers and versions only, and the agent
+refetches those paths and compares versions; `memory_whoami`'s
+`catalog_hash` changes when the server's catalog did — after an upgrade or
+an edited `CAPSA_TOOLS` — which means `tools/list` again; and for a client
+that should act on a change by itself, an OpenCode automation — a Code Mode
+script on an interval that polls and steers the session (the script is in
+`docs/mcp.md` §6a, verified end to end with `memory_list` standing in for
+the feed). Server push waits for the SDK; do not promise it.
 
 ## 7. Bring the knowledge in
 
@@ -348,18 +449,35 @@ frontmatter with a `type:` (Fact, Decision, Playbook, How-to, Reference —
 any string is allowed), an optional `status` (`draft`, `stable`,
 `deprecated`), `tags`, and links to other concepts by path. Plain markdown
 without frontmatter can be imported too with `--wrap`, which synthesizes the
-frontmatter.
+frontmatter. Two types mean more: `type: Task` (a lifecycle in `status`:
+open, in_progress, done, failed, cancelled; dependencies in
+`x-capsa-depends-on`) and `type: Skill` (`name`, `description`; the body is
+the instruction text). A skill is a folder: `<name>/SKILL.md` and the files
+it needs travel together (UTF-8 text, at most 64 KiB a file and 64 files a
+skill) and are sealed like every content column — so
+`capsa import --dir <skills-root> --slug SLUG --skills` brings a directory
+of Agent Skills in, and `capsa export --slug SLUG --dir DIR --skills` writes
+the folders back (`docs/skills.md`). Both arrive with the next release.
 
 ```bash
+capsa lint --dir ~/notes/kb                       # 46 rules against OKF v0.3; an error means not conformant
 capsa import --dir ~/notes/kb --slug kb            # --prune drops concepts deleted from the directory
 capsa stats                                       # concepts stored; pending = chunks still waiting for an embedding
 capsa index                                       # embeds pending chunks (needs an embeddings endpoint)
 ```
 
-Re-importing is cheap: unchanged concepts (same content hash) are skipped,
-changed ones get a new version. To get the knowledge back out:
-`capsa export --slug kb --dir /tmp/kb` — the same files, plus a regenerated
-`index.md`.
+`capsa lint` exits 0 without errors; `capsa lint --dir DIR --fix` is a dry
+run that says what it would change and exits 1 when something would (add
+`--yes` to write). The import reports `lint: {errors, warnings}` too and is
+never blocked by them. Mind the output of `capsa import`: when it embeds, it
+prints two JSON documents — `{"embedded": N}` first, then the statistics —
+so `jq` the last one (`tail -n 20`, or `jq -s '.[-1]'`). Re-importing is
+cheap: unchanged concepts (same content hash) are skipped, changed ones get a
+new version. To get the knowledge back out: `capsa export --slug kb --dir
+/tmp/kb` — the same files, plus a regenerated `index.md`.
+
+A token limited to the new bundles is minted now, not before: `capsa token
+create --name <client>-<user> --scopes read,write --bundles kb`.
 
 ## 8. Hand over
 
@@ -368,7 +486,9 @@ End with a short report: what was installed and where, the server address,
 embeddings option is active, what was imported, and the one command to check
 it is alive (`capsa ready`). Mention the two operations the user will need
 eventually: `pg_dump` for backups (the database is the whole state, the key is
-not in it) and `capsa encrypt --yes` if content was stored before the key was set.
+not in it) and `capsa encrypt --yes` if content was stored before the key was
+set — or, to do without encryption from then on, `capsa decrypt --yes` and
+then the key removed from the environment.
 
 ## Troubleshooting
 
@@ -377,18 +497,32 @@ not in it) and `capsa encrypt --yes` if content was stored before the key was se
 | `401` from `/mcp` | no or malformed `Authorization` header | `Authorization: Bearer <token>` exactly |
 | `403` from `/mcp` | token revoked, unknown, or lacking the scope the tool needs | `capsa token create ... --scopes read,write` |
 | `403` from `/api/admin` | the token has no `admin` scope | use the admin token |
+| `403` from `/api/admin/status`, `/stats`, `/queries`, `/audit`, `/tokens` | the admin token is restricted with `--bundles`: the routes of the whole installation need an unrestricted one | by design; mint `capsa token create --name admin --scopes admin` without `--bundles` for the whole installation |
 | doctor: `pgvector ... not installed on this PostgreSQL server` | the server lacks the extension files | the `fix` text names the package per platform; Docker users switch to `pgvector/pgvector:pg16`; then `capsa doctor --fix` |
 | doctor: `not created in this database` | extension present, not enabled here | `capsa doctor --fix`; if it fails on privilege (pgvector is not "trusted"), once as a superuser: `CREATE EXTENSION vector;` in the capsa database |
 | doctor: `needs 0.7.0 or newer` | old pgvector | upgrade the package, then `ALTER EXTENSION vector UPDATE;` |
-| server refuses to start: `sealed but no content key` | the key is missing from the environment | restore `CAPSA_CONTENT_KEY` / `CAPSA_CONTENT_KEY_FILE` — the same key, not a new one |
+| server refuses to start: `N content values are sealed but no content key is configured` | the key was removed before the rows were decrypted | restore `CAPSA_CONTENT_KEY` / `CAPSA_CONTENT_KEY_FILE` — the same key, not a new one. Then, to stay without encryption: `capsa decrypt --yes` first, remove the key second (the other order is this row) |
 | server refuses to start: `does not open the stored content` | a different key | find the original key; without it the sealed content is unrecoverable |
-| server warns `N content values are still in plaintext` | content was stored before the key was set | `capsa encrypt` (counts), then `capsa encrypt --yes` |
-| search finds nothing after an import | no embeddings endpoint → full-text only, or chunks still pending | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint and restart |
+| server warns `N content values are still in plaintext` | content was stored before the key was set | by design when no key is configured; with one, `capsa encrypt` (counts), then `capsa encrypt --yes` |
+| the user wants encryption off | a key is configured | with the key still set, `capsa decrypt --yes` (its `next` field says the rest); then remove `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` and restart — new rows are sealed again while a key is configured |
+| search finds nothing after an import | no embeddings endpoint → full-text only (and nothing at all with a key set), or chunks still pending | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint and restart |
 | `address already in use` | 8116 taken | `CAPSA_HTTP_ADDR=127.0.0.1:<other port>` |
 | server log: `embedding provider failed, searching full-text` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
+| the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
 | search answers `"mode": "vector"` though a reranker is configured, with a `fallback_reason` | the reranker failed (key, model name, endpoint down) | read the reason; `curl -X POST $CAPSA_RERANK_BASE_URL/rerank ...` by hand |
 | `embeddings API returned N dimensions, want 1024` | the model's size differs | pick a 1024-dimension model, or a migration is needed before another size can be stored |
+| `capsa lint --fix` exits 1 | a dry run found something to change; nothing was written | `capsa lint --fix --yes` to write it |
+| `capsa lint` prints `error [OKF-E…]` | the bundle is not conformant to OKF v0.3 | read `path:line`; `capsa lint --rules` says what each rule means; `docs/lint.md` has the table |
+| `memory_put` answers `writing a Skill needs the "skills" scope` | the token has `write` but not `skills` | by design; `capsa token create ... --scopes read,write,skills` for a client that may change skills |
+| `task_claim` answers `task is claimed by another holder` | another token holds a live lease | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s), or claim the next ready task |
+| `task_update` answers `task is not claimed by this token` | the lease ran out and the server returned the task to `open`, or another token holds it | claim it again, then update |
 | MCP client says the server is unreachable | the server binds loopback and the client runs elsewhere (container, VM, WSL) | expose it deliberately: a reverse proxy with TLS in front, or `CAPSA_HTTP_ADDR=0.0.0.0:8116` on a trusted network — tokens still gate every route |
+| `capsa mcp` exits 2: `CAPSA_TOKEN is required` | the stdio server has no token to act as | `capsa token create --name <client>-<user> --scopes read,write`, and set it in the server's environment; never run a stdio server with the admin token |
+| `capsa mcp` exits 1: `CAPSA_TOKEN is not an active token` | revoked, unknown, or mistyped | mint a new one; the error never echoes the value |
+| a tool call answers `this token (…) has no "write" scope` | the token's scopes leave the tool out; the client cached a list from before the token changed | mint the token with the scope it needs; the client runs `tools/list` again |
+| a tool call answers `unknown tool "task_list"` | the tool's group is off in `CAPSA_TOOLS` | add the group to `CAPSA_TOOLS` and restart, or drop the tool from the client's instructions |
+| the client keeps calling a tool the server no longer offers | a stale catalog: the server was upgraded or `CAPSA_TOOLS` edited | `memory_whoami.catalog_hash` differs from the one the client saw: run `tools/list` again (the list is cached for a minute) |
+| an answer ends with `truncated: true` | the byte budget (`CAPSA_MCP_MAX_RESULT_BYTES`) cut it | call again with `next_offset` (a file) or `next_cursor` (a page); raise the setting if the model should see more at once |
 
 ## Rules for the agent
 
@@ -401,6 +535,6 @@ not in it) and `capsa encrypt --yes` if content was stored before the key was se
   exactly where it was stored.
 - Default to loopback and to least privilege: a `read,write` token for the
   client, the `admin` token only for administration, `-bundles` when the user
-  names one knowledge base.
+  names one knowledge base, `skills` only for a client that must change them.
 - Verify each step's output before moving on; when a step fails, show the
   user the exact error and the fix, not a guess.
