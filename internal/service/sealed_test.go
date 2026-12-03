@@ -68,7 +68,7 @@ SEALED-Прямой SSH запрещён, всё деплоится ansible'ом
 func TestSealedEditAndLintFix(t *testing.T) {
 	fake := embed.NewFake(1024)
 	svc, repo, pool := sealedService(t, fake)
-	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills)
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills, store.ScopeAdmin) // the fixture stores a verified file: an admin's to store
 	const marker = "SEALED-EDIT-4b2f"
 	_, _, err := svc.PutConcept(t.Context(), writer, "sealed", "notes/bare",
 		"---\ntype: Note\ndescription: "+marker+" description\n---\n# "+marker+" heading\n\n"+marker+" body\n")

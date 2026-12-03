@@ -703,9 +703,12 @@ func TestEditConceptCRLF(t *testing.T) {
 // The generation stamp: an edit of a body stamps generated.at when the file
 // carries `verified` events, so the trust tier drops to unverified until a
 // person confirms the content again (OKF §5.3). A file without `verified`
-// keeps its frontmatter byte for byte; a whole-file put never stamps.
+// keeps its frontmatter byte for byte. A whole-file put stamps too when its
+// text changed and its stamp did not move — and an identical re-put is a
+// no-op, which is what keeps a re-publish from becoming a new version.
 func TestEditConceptStampsTheGeneration(t *testing.T) {
 	svc, writer, _, f := newEditor(t)
+	admin := token(t, svc, store.ScopeWrite, store.ScopeAdmin) // a verified file is an admin's to store
 	const reviewed = `---
 type: Playbook
 title: Reviewed
@@ -720,7 +723,7 @@ verified:
 
 Old text.
 `
-	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "reviewed", reviewed)
+	_, _, err := svc.PutConcept(t.Context(), admin, f.slug, "reviewed", reviewed)
 	require.NoError(t, err)
 	assert.Equal(t, okf.TrustHumanReviewed, mustGet(t, svc, writer, f.slug, "reviewed").TrustTier)
 
@@ -736,12 +739,21 @@ Old text.
 	assert.False(t, c.Generated.At.Before(before.Add(-time.Second)), "generated.at is the time of the write")
 	assert.Equal(t, okf.TrustUnverified, c.TrustTier())
 	assert.Contains(t, v.Content, "New text.\n")
-	// The same file put whole is stored as written: a put is the producer's.
-	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "reviewed", reviewed)
+	// The original file put whole over the edit: its text differs from what
+	// is stored and its stamp did not move — a generation capsa authors, so
+	// it is stamped and the badge is gone. (It used to be stored as written,
+	// which kept a human-reviewed badge over text nobody had read.)
+	v, _, err = svc.PutConcept(t.Context(), admin, f.slug, "reviewed", reviewed)
 	require.NoError(t, err)
-	again := mustGet(t, svc, writer, f.slug, "reviewed")
-	assert.Equal(t, reviewed, again.Content)
-	assert.Equal(t, okf.TrustHumanReviewed, again.TrustTier)
+	require.True(t, v.Changed)
+	assert.Contains(t, v.Content, "Old text.\n")
+	assert.Equal(t, okf.TrustUnverified, v.TrustTier, "the verification of 2026-02-01 is before this generation")
+	// The same file again, byte for byte: a no-op — the stamp does not
+	// make an identical re-put a new version.
+	v, _, err = svc.PutConcept(t.Context(), admin, f.slug, "reviewed", v.Content)
+	require.NoError(t, err)
+	assert.False(t, v.Changed)
+	assert.Equal(t, okf.TrustUnverified, v.TrustTier)
 
 	// A file without verified events keeps its frontmatter byte for byte.
 	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "plain", guideFile)

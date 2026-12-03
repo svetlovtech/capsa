@@ -776,8 +776,13 @@ func parse(p, content string) (*okf.Concept, error) {
 // concept is not at the version the caller read. A Task — written, or
 // overwritten — is refused with store.ErrLeaseHeld while another token holds
 // its lease: a claimed task is changed by its holder's hand only (the
-// transitions and the janitor pass their own rule). The write records its
-// audit row in its own transaction.
+// transitions and the janitor pass their own rule). The trust rule holds on
+// every put: a `verified` event that is added or changed takes `admin`
+// (mayVerify), and a put whose text differs from the stored file while
+// `generated.at` did not move is a generation capsa stamps, so the concept
+// reads as unverified until a person confirms it again (newGeneration; an
+// identical re-put is a no-op). The write records its audit row in its own
+// transaction.
 func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string, opts ...WriteOption) (*ConceptView, bool, error) {
 	o := writeOpts(opts)
 	if o.versionChecked && o.expectedVersion < 0 {
@@ -830,7 +835,6 @@ func (s *Service) writeConcept(ctx context.Context, tx *store.Repo, tok *store.T
 	if err != nil {
 		return nil, nil, res, err
 	}
-	row.BundleID = b.ID
 	// What the write meets, read under the row lock: the concept it
 	// overwrites, if there is one.
 	stored, err := tx.ConceptForUpdate(ctx, b.ID, p)
@@ -840,6 +844,24 @@ func (s *Service) writeConcept(ctx context.Context, tx *store.Repo, tok *store.T
 	if err := mayOverwriteType(tok, stored, c.Type); err != nil {
 		return nil, nil, res, err
 	}
+	if err := mayVerify(tok, stored, c); err != nil {
+		return nil, nil, res, err
+	}
+	if stored != nil {
+		content, stamp, err := s.newGeneration(tok, stored, row.Content, c)
+		if err != nil {
+			return nil, nil, res, err
+		}
+		if stamp {
+			// capsa authors this generation: the file is read again with its
+			// stamp, and stored as that.
+			if c, err = parse(p, content); err != nil {
+				return nil, nil, res, fmt.Errorf("stamp generation: %w", err)
+			}
+			row = s.conceptRow("", c)
+		}
+	}
+	row.BundleID = b.ID
 	so := o.storeOptions(tok)
 	audit := *so.Audit
 	so.Audit = nil
