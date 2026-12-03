@@ -1,0 +1,209 @@
+# A skill is a folder
+
+A skill in the Agent Skills format is a directory: `SKILL.md` — `name` and
+`description` in a YAML frontmatter, the instruction in the body — and
+whatever the instruction needs next to it: scripts, references, templates.
+Without those files the instruction is a promise the agent cannot keep, so
+capsa loads a skill whole: the `SKILL.md` as the Skill concept, the other
+files as the skill's files, sealed with it.
+
+The format is the Agent Skills specification,
+<https://agentskills.io/specification>, read on 2026-12-03. This page is what
+capsa does with it. The Task and Skill model it extends is in
+[tasks-skills.md](tasks-skills.md); the contract of the tools is in
+[mcp.md](mcp.md).
+
+## 1. The model
+
+- **The `SKILL.md` is the Skill concept** (`type: Skill`), stored under
+  `skills/<name>`. The name is the frontmatter's, else the folder's. When the
+  frontmatter declares no `type`, capsa adds one line, `type: Skill`, right
+  after the opening `---`; every other byte stays as it is. A file that
+  already declares the type is stored byte for byte.
+- **The other files of the folder are skill files** of that concept: a path
+  relative to the folder, a media type, a size, a SHA-256 and the content.
+  A directory is implied by a file's path and is stored as nothing. Files
+  are not chunked, embedded or searched: an agent finds a skill through its
+  `SKILL.md` and reads a file by its path.
+- **Files are current only and are replaced as a set** with every write of
+  the skill. The concept's versions keep each `SKILL.md`; nobody keeps an
+  old file. A write with no files removes them all; `skill_put` without the
+  `files` argument leaves them alone.
+- **`skill_put` without `files`, `memory_put` of a Skill and
+  `skill_deprecate` never touch the files.** A deprecated skill keeps them
+  and stays readable. A deleted skill takes its files with it (a foreign
+  key, `ON DELETE CASCADE`).
+
+The limits, as constants in `okf/skill_folder.go` and in the schema of
+`skill_put`:
+
+| limit | value |
+| --- | --- |
+| a file | 64 KiB (`okf.MaxSkillFileSize`, 65 536 bytes) |
+| a skill | 64 files, `SKILL.md` not counted (`okf.MaxSkillFiles`) |
+| a path | 500 bytes (`okf.MaxSkillFilePath`) |
+
+## 2. What is refused, and how
+
+A refused file refuses the whole write: nothing of the skill is stored, and
+the error names the file by path — never its content.
+
+- **Not text.** A file must be UTF-8 (a byte order mark is tolerated) with no
+  NUL byte. A binary file — an image, a PDF, an executable — is refused by
+  path. Binary assets wait for the blobs of the roadmap (design.md, §8 item
+  4): they need content-addressed storage, compression and text extraction,
+  which a skill file is not.
+- **Too long, or too many.** Over 64 KiB; the sixty-fifth file is the one
+  named.
+- **A path not in its normal form.** Paths are relative to the skill's
+  folder and slash-separated: no `..`, no absolute path, no backslash, no
+  empty or `.` segment, no drive letter, no control character.
+- **Two files that differ only by case** (`README.md` and `readme.md`): they
+  would be one file on a case-insensitive disk, and the export writes real
+  folders. A file spelled like `SKILL.md` under another case is refused too:
+  it is the skill's own file.
+- **A symbolic link** is refused by path and never followed — in a skill's
+  folder, and where a skill folder should be. Every read goes through an
+  `os.Root`, so a link swapped in under the walk cannot lead outside either.
+- **A `SKILL.md` without a frontmatter or without a description.** The
+  format requires both. A `type` that is set to something else than `Skill`
+  is refused (`ErrNotASkill`): the file claims to be another kind of
+  concept. A `type` that is set but empty is refused as well: capsa would
+  otherwise leave two `type` keys in the file.
+
+What capsa does **not** enforce of the format: that `name` matches the
+folder (capsa takes the frontmatter's name, whatever the folder is called),
+and the bounds the format puts on a field (`description` 1 024 characters,
+`compatibility` 500). Those are the linter's to say. A dot-path inside a
+skill folder (`.env.example`, `.gitignore`) is a file like any other; a
+dot-directory of a skills root is not looked into.
+
+## 3. Sealing
+
+A file's content is a content column like any other. **Encryption is
+optional and off by default**: without a content key the row holds the text
+as it is. With a key set, the column holds `enc1:<key-id>:<base64>` — the
+same form as every sealed value — with the associated data
+`memory:skill_file:<concept-id>:<path>:content`. That is a natural key, known
+before the insert, so a value is sealed for the row it will have; a
+ciphertext moved to another file, or to another skill, does not open.
+
+Because the column is one of the content columns, everything that holds for
+them holds for a file:
+
+- `capsa encrypt --yes` seals the files written before the key existed;
+  `capsa decrypt --yes` opens them again.
+- The startup check probes the table: sealed files with no key, or with the
+  wrong one, refuse to start.
+- `sha256` is a fingerprint of the content, like `content_hash`: plaintext by
+  design, it confirms a guess. So are `path`, `media_type` and `size`.
+- The embedding provider never sees a file (files are not embedded); a
+  reader's token does, as it does the concept.
+
+## 4. The write, and what "atomic" means today
+
+`PutSkillWithFiles` (and `skill_put` with `files`) goes in this order:
+
+1. **Every file is checked** — pure validation, before anything is read from
+   the database. A bad file answers here, and the concept does not change:
+   `TestPutSkillWithFilesRefusesABadFile` writes a changed body with a bad
+   file and asserts the version, the content and the files are as they were.
+2. **The scope, then the concept**, through `PutSkill`: its name and version
+   checks, its audit row.
+3. **The files, as one set**, in one transaction that takes the skill's row
+   lock first (in the mode the foreign key takes anyway, `FOR KEY SHARE`), so
+   a write cannot deadlock with the mass rewrite; the write's audit row
+   (`skill.replace_files`, with the count of files) is in that transaction
+   too. An unchanged set writes nothing: not re-sealed, not audited.
+
+Steps 2 and 3 are two commits. A database failure between them leaves the
+new `SKILL.md` with the previous files; the error says so and names the
+version the skill is at, and the same call again — with that version as
+`expected_version` — completes the write without a second version. Making
+the two one commit needs the concept's own write to be callable inside a
+transaction (`store.UpsertConcept` opens its own today); the step is
+prepared for it (`store.skillFilesInTx` takes the transaction).
+
+A directory import (`ImportSkills`) reads **every** folder and checks every
+name before the bundle is created: one bad file in the last folder refuses
+the import, and not even an empty bundle is left behind. The concepts are
+then written one by one, as `capsa import` writes a bundle's.
+
+## 5. The service API
+
+Every method takes `ctx` and the calling `*store.Token`; the bundle
+restriction holds on each path (a foreign bundle reads as `ErrNoBundle`, a
+write into one is `ErrForbidden`). Writing needs the `skills` scope, reading
+the `read` scope (the transports check `read`; the service does not).
+
+| Method | What |
+| --- | --- |
+| `PutSkillWithFiles(ctx, tok, slug, name, description, body string, files []SkillFileInput, expectedVersion int) (*ConceptView, bool, error)` | `PutSkill` with the skill's files: `files` is the whole set after the write (an empty slice removes them all). The view is the concept's; the bool is `created`. |
+| `ListSkillFiles(ctx, tok, slug, name string) ([]SkillFileInfo, error)` | The skill's files without their content, in path order; by name or by path. An empty list for a skill without files. |
+| `GetSkillFile(ctx, tok, slug, name, file string) (*SkillFile, error)` | One file with its content. A path that cannot be a file's is `ErrInvalidSkillFile`; a file the skill does not hold is `store.ErrNotFound`. |
+| `ImportSkills(ctx, actor, dir, slug string, prune bool) (*SkillImportStats, error)` | The CLI's: every subdirectory with a `SKILL.md` becomes a skill. No token — the actor is the command's. |
+| `ExportSkills(ctx, slug, dir string, overwrite bool) (skills, files int, err error)` | The CLI's: every skill of the bundle as a folder under `dir`. |
+
+**Shapes.** `SkillFileInput` is `{path, content}`. `SkillFileInfo` is
+`{path, media_type, size, sha256, created_at}`; `SkillFile` is that with
+`content`. `SkillImportStats` is `{skills, created, updated, unchanged,
+removed, files, pending_chunks}`. The media type is capsa's own table, from
+the extension (`text/markdown`, `text/x-sh`, `application/json`, …), and
+`text/plain` for an extension it does not know.
+
+**Errors and their status.** `ErrInvalidSkillFile` (a refused file, the path
+in the message), `ErrInvalidSkill`, `ErrNotASkill` → 400;
+`store.ErrNotFound`, `ErrNoBundle` → 404; `ErrForbidden` → 403;
+`ErrVersionConflict`, `ErrExists` → 409. `ErrDirNotEmpty` is an export's
+refusal: the CLI answers exit 1 and names `--yes`.
+
+**Audit.** `skill.put` for the concept (PutSkill's row), `skill.replace_files`
+for the files when they changed, `bundle.import_skills` for an import — each
+with identifiers and counts, never a file's content.
+
+## 6. The CLI
+
+```bash
+capsa import --dir ~/skills --slug kb --skills [--prune] [--index=false]
+capsa export --slug kb --dir /tmp/skills --skills [--yes]
+```
+
+- **`capsa import --skills`** (`-k`): the directory is one of Agent Skills.
+  Every subdirectory directly under it that holds a `SKILL.md` becomes a
+  skill; the folder's files come along, sealed. A README or a lock file next
+  to the folders is ignored. `--prune` keeps its meaning and nothing more: a
+  Skill concept of the bundle whose path the directory no longer holds is
+  removed, with its files — other concepts stay. `--wrap` is refused with
+  `--skills` (a usage error). A re-import is cheap: an unchanged `SKILL.md`
+  writes no version, an unchanged set of files writes nothing. An existing
+  bundle keeps its title and its description.
+- **`capsa export --skills`** (`-k`): writes each skill back as a folder,
+  `<name>/SKILL.md` exactly as stored and its files byte for byte — files
+  `0600`, plaintext: treat the directory as you treat the key. It writes into
+  a directory that does not exist yet or is empty, and **refuses a
+  non-empty one unless `--yes`** (`-y`): nothing on disk is overwritten
+  silently, and with `--yes` only the files of the skills written are
+  replaced. A skill whose name is not a skill name, or two skills of one
+  name, refuse the export before anything is written.
+- **`capsa import` prints one JSON document**, whatever it did: the stats of
+  the import with its indexing step inside (`embedded`: how many pending
+  chunks were embedded; `pending_chunks`: how many still wait). Why nothing
+  was embedded goes to stderr. A script reads stdout as one answer.
+
+**The round trip is the proof.** `testdata/skills/` holds three skills — one
+whose `SKILL.md` already has `type: Skill`, nested folders, a script, a
+reference, a dot-file — and `TestSkillsRoundTrip` imports it, exports it,
+and compares every file: byte for byte, except that a `SKILL.md` without a
+`type` comes back with one line more.
+
+## 7. Not in this release
+
+- **Binary assets** (images, PDFs, executables): refused by path. They wait
+  for the blobs of the roadmap — content-addressed, compressed, sealed, with
+  text extraction — which a skill file is not (design.md, §8 item 4).
+- **Files in search.** A file is not chunked or embedded; `memory_search`
+  finds a skill by its `SKILL.md`. An agent reads a file by its path, from
+  the listing.
+- **The folder as a unit in other OKF consumers.** A plain `capsa export`
+  writes the `SKILL.md` as a concept file (`skills/<name>.md`) and no file:
+  the folder exists only in capsa's model and comes out with `--skills`.
