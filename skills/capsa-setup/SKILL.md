@@ -184,7 +184,9 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
 | `CAPSA_TASK_LEASE_SECONDS` | no | 900 — how long a claim holds a task; an agent that goes silent loses it once the lease runs out |
-| `CAPSA_TOOLS` | no | `memory,tasks,skills,lint` — the tool groups the MCP server exposes (an allow-list); `memory` is always on, and a token sees the enabled groups its scopes allow. The next release |
+| `CAPSA_TOOLS` | no | empty = all four tool groups — `memory`, `tasks`, `skills`, `lint`; `memory` is always on, an unknown name is refused at start, and a token sees the enabled groups its scopes allow. `CAPSA_TOOLS=memory` makes a memory server that is only a memory |
+| `CAPSA_MCP_MAX_RESULT_BYTES` | no | 32768 — no MCP answer is larger as JSON; a longer one is cut and says so (`truncated`, `next_offset`, `next_cursor`); at least 1024 |
+| `CAPSA_INSTRUCTIONS_FILE` | no | empty = the built-in instructions every client reads; a file must hold something (at most 16 KiB) |
 | `CAPSA_CONTENT_KEY` | no | the content key, 32 bytes in base64 — see below |
 | `CAPSA_CONTENT_KEY_FILE` | no | a `chmod 600` file with the key; preferred over the variable and wins when both are set |
 
@@ -269,17 +271,18 @@ capsa ready              # prints ok when /readyz answers
 curl -s http://127.0.0.1:8116/healthz
 ```
 
-Routes: MCP at `/mcp`, admin API at `/api/admin`, the admin console at
-`/admin/`, health at `/healthz` and `/readyz`. Everything but health and the
+Routes: MCP at `/mcp` and over stdio (`capsa mcp`), admin API at
+`/api/admin`, the admin console at `/admin/`, health at `/healthz` and
+`/readyz`. Everything but health and the
 console's static page needs a bearer token. The console works by task — a
 status strip (health, version, sealed or plaintext, vector search, pending
 chunks), browsing and editing concepts, a search preview, tokens, the query
 log and the audit log — and takes the admin token in the browser tab; a
-bundle-restricted admin token gets Browse and Search only. The linter, the
-tasks and the skills have no admin routes yet (`docs/lint.md`,
-`docs/tasks-skills.md` name the ones planned). For a long-lived install
-without Docker, use the service unit from Path C; compose has
-`restart: unless-stopped`.
+bundle-restricted admin token gets Browse and Search only. The admin API
+also has the lint, task and skill routes (`docs/lint.md`,
+`docs/tasks-skills.md` §5), which the console does not show yet. For a
+long-lived install without Docker, use the service unit from Path C; compose
+has `restart: unless-stopped`.
 
 ## 5. Tokens
 
@@ -350,8 +353,24 @@ object directly under `mcp`:
 ```
 
 A client on the same host can also run the server as a process — `capsa mcp`
-over stdio, with `CAPSA_DATABASE_URL` and the token in `CAPSA_TOKEN`; it
-arrives with the next release, as the entry the MCP Registry publishes.
+over stdio, every call made as the token in `CAPSA_TOKEN` (exit 2 without
+it, exit 1 for a token that is not active). OpenCode's local form; the token
+is in the process's environment, so give a stdio server the least token
+that suffices:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "capsa": {
+        "type": "local",
+        "command": ["/usr/local/bin/capsa", "mcp"],
+        "environment": { "CAPSA_DATABASE_URL": "postgres://…", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}" }
+      }
+    }
+  }
+}
+```
 
 Then prove it without the client, so a later client problem is the client's:
 
@@ -364,39 +383,41 @@ curl -s http://127.0.0.1:8116/mcp \
 ```
 
 `tools/list` answers with the tools the configuration enables and the
-token's scopes allow — seven on 0.1.0 (`memory_search`, `memory_get`,
-`memory_list`, `memory_remember`, `memory_put`, `memory_deprecate`,
-`memory_whoami`), eighteen from the next release on. The tools the user
-will see:
+token's scopes allow — seven on 0.1.0, seventeen on `main` and in the next
+release: with every group on, a read token sees 8, `read,write` 14, every
+scope 16; with `CAPSA_TOOLS=memory`, 4 and 7. The tools the user will see:
 
 | tool | does | scope |
 |---|---|---|
 | `memory_search` | semantic (or full-text) search over current concepts; `bundle`, `type`, `tags`, `limit`, `include_deprecated` | read |
-| `memory_get` | one concept by `bundle` + `path`, with content, frontmatter and neighbours | read |
-| `memory_list` | concepts of a bundle by `prefix` | read |
-| `memory_put` | store or replace a concept from a markdown document (needs `type:` in the frontmatter); `expected_version?` refuses a stale write | write |
-| `memory_edit` | replace one section of a concept's body by heading, or append at the end, with `expected_version` | write |
+| `memory_get` | one concept by `bundle` + `path`, with content, frontmatter and neighbours; `offset`, `limit` when the byte budget cut it | read |
+| `memory_list` | concepts of a bundle by `prefix`, pages of 100 behind a cursor | read |
+| `memory_put` | store or replace a concept from a markdown document (needs `type:` in the frontmatter) | write |
 | `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; not searched | write |
 | `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path | write |
-| `memory_whoami` | this token: name, scopes, bundles | any valid token |
-| `memory_changes` | the change feed since a cursor: what changed, where, and the version after it — never content | read |
+| `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
 | `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?` | write |
 | `task_list` | the tasks of a bundle: status, dependencies, `ready`, the live lease | read |
-| `task_claim` | take the lease of a task by `path`, or of the next ready one with `next: true` and `prefix?` | write |
+| `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one with `next: true` and `prefix?` | write |
 | `task_update` | `action: complete`, `fail` or `release`, with `reason?` | write |
 | `skill_list` | the current skills of a bundle, by name | read |
-| `skill_get` | one skill by `name` — `content` is its `SKILL.md` — or one of its files with `file` | read |
-| `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `files?` (UTF-8 text, 64 KiB a file, 64 files a skill), `expected_version?` | skills |
+| `skill_get` | one skill by `name` — `content` is its `SKILL.md` | read |
+| `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `expected_version?` | skills |
 | `skill_deprecate` | retire a skill, optionally `superseded_by` | skills |
 
-When several agents write to the same memory, tell the client's agent three
-things: `memory_changes` since its last cursor says what changed (then
-`memory_get` those paths and compare versions); every write takes
-`expected_version`, so a stale write is refused instead of overwriting
-somebody else's; and tool lists and results are cached for minutes, so a
-change to `CAPSA_TOOLS` or to the token's scopes is seen within minutes.
-`docs/mcp.md` has the reference.
+Written and not registered yet: `memory_edit`, `memory_changes`,
+`expected_version` on `memory_put` and `memory_deprecate`, and a skill's
+files (`docs/mcp.md` §9 names what each waits for).
+
+When several agents write to the same memory, tell the client's agent what
+holds today: `skill_put` takes `expected_version`, so a stale write is
+refused instead of overwriting somebody else's; `memory_get` and
+`skill_get` return `version` to compare against; and `memory_whoami`'s
+`catalog_hash` changes when the server's catalog did — after an upgrade or
+an edited `CAPSA_TOOLS` — which means `tools/list` again. Nothing is
+pushed, and the change feed is not registered yet: an agent re-reads what
+it uses. `docs/mcp.md` §6a has the reference.
 
 ## 7. Bring the knowledge in
 
@@ -470,6 +491,12 @@ not in it) and `capsa encrypt --yes` if content was stored before the key was se
 | `task_claim` answers `task is claimed by another holder` | another token holds a live lease | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s), or claim the next ready task |
 | `task_update` answers `task is not claimed by this token` | the lease ran out and the server returned the task to `open`, or another token holds it | claim it again, then update |
 | MCP client says the server is unreachable | the server binds loopback and the client runs elsewhere (container, VM, WSL) | expose it deliberately: a reverse proxy with TLS in front, or `CAPSA_HTTP_ADDR=0.0.0.0:8116` on a trusted network — tokens still gate every route |
+| `capsa mcp` exits 2: `CAPSA_TOKEN is required` | the stdio server has no token to act as | `capsa token create --name <client>-<user> --scopes read,write`, and set it in the server's environment; never run a stdio server with the admin token |
+| `capsa mcp` exits 1: `CAPSA_TOKEN is not an active token` | revoked, unknown, or mistyped | mint a new one; the error never echoes the value |
+| a tool call answers `this token (…) has no "write" scope` | the token's scopes leave the tool out; the client cached a list from before the token changed | mint the token with the scope it needs; the client runs `tools/list` again |
+| a tool call answers `unknown tool "task_list"` | the tool's group is off in `CAPSA_TOOLS` | add the group to `CAPSA_TOOLS` and restart, or drop the tool from the client's instructions |
+| the client keeps calling a tool the server no longer offers | a stale catalog: the server was upgraded or `CAPSA_TOOLS` edited | `memory_whoami.catalog_hash` differs from the one the client saw: run `tools/list` again (the list is cached for a minute) |
+| an answer ends with `truncated: true` | the byte budget (`CAPSA_MCP_MAX_RESULT_BYTES`) cut it | call again with `next_offset` (a file) or `next_cursor` (a page); raise the setting if the model should see more at once |
 
 ## Rules for the agent
 
