@@ -682,7 +682,7 @@ func TestTaskExportRoundTrip(t *testing.T) {
 	_, err := svc.ImportBundle(t.Context(), "import", root, "rt", false, false)
 	require.NoError(t, err)
 	out := t.TempDir()
-	n, err := svc.ExportBundle(t.Context(), "rt", out)
+	n, err := svc.ExportBundle(t.Context(), "rt", out, false)
 	require.NoError(t, err)
 	assert.Equal(t, 3, n)
 	for rel, want := range map[string]string{"tasks/a.md": a, "tasks/b.md": b, "tasks/c.md": c} {
@@ -698,7 +698,7 @@ func TestTaskExportRoundTrip(t *testing.T) {
 	v, err := svc.TaskCreate(t.Context(), writer, "rt", TaskInput{Title: "created", DependsOn: []string{"/tasks/c.md"}})
 	require.NoError(t, err)
 	out2 := t.TempDir()
-	_, err = svc.ExportBundle(t.Context(), "rt", out2)
+	_, err = svc.ExportBundle(t.Context(), "rt", out2, false)
 	require.NoError(t, err)
 	raw, err := os.ReadFile(filepath.Join(out2, filepath.FromSlash(v.Path+".md")))
 	require.NoError(t, err)
