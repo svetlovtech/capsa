@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -102,10 +101,7 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 		for i, f := range fixed {
 			paths[i] = f.Path
 		}
-		detail, _ := json.Marshal(map[string]any{"fixed": len(fixed), "paths": paths})
-		if err := s.repo.Audit(ctx, tok.ID, tok.Name, "bundle.lint_fix", b.ID, "", detail); err != nil {
-			return nil, nil, fmt.Errorf("fix bundle %s: %w", slug, err)
-		}
+		s.audit(ctx, tok.ID, tok.Name, "bundle.lint_fix", b.ID, "", map[string]any{"fixed": len(fixed), "paths": paths})
 		s.logger.Info("capsa: bundle fixed", "bundle", slug, "concepts", len(fixed), "actor", tok.Name)
 	}
 	report, err := s.LintBundle(ctx, tok, slug, okf.LintOptions{})

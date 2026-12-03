@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -241,7 +243,7 @@ func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, descript
 	if err != nil {
 		return nil, err
 	}
-	_ = s.repo.Audit(ctx, "", actor, "bundle.create", b.ID, "", nil)
+	s.audit(ctx, "", actor, "bundle.create", b.ID, "", nil)
 	return b, nil
 }
 
@@ -254,10 +256,40 @@ func (s *Service) DeleteBundle(ctx context.Context, actor, slug string) error {
 	if err := s.repo.DeleteBundle(ctx, slug); err != nil {
 		return fmt.Errorf("delete bundle: %w", err)
 	}
-	if err := s.repo.Audit(ctx, "", actor, "bundle.delete", b.ID, "", nil); err != nil {
-		return fmt.Errorf("delete bundle: %w", err)
-	}
+	s.audit(ctx, "", actor, "bundle.delete", b.ID, "", nil)
 	return nil
+}
+
+// audit records a write in the audit log. This is the audit policy of the
+// whole service, and every write goes through it: a write that happened is
+// reported as done even when its audit row fails. The caller asked for the
+// write, not for the row, and an error would send an agent to repeat what
+// already landed — a deleted bundle, an imported bundle, a minted token whose
+// plaintext is gone. A failed row is logged instead: a warning with the
+// identifiers of the write (action, bundle, path) and the database's error
+// code. The row holds identifiers only, and so does the log line. The write
+// runs without the caller's cancellation: a request that is cancelled after
+// its write landed still gets its row.
+func (s *Service) audit(ctx context.Context, tokenID, actor, action, bundleID, conceptPath string, detail any) {
+	var raw json.RawMessage
+	if detail != nil {
+		raw, _ = json.Marshal(detail) //nolint:errchkjson // identifiers, counts and time values
+	}
+	err := s.repo.Audit(context.WithoutCancel(ctx), tokenID, actor, action, bundleID, conceptPath, raw)
+	if err != nil {
+		s.logger.Warn("capsa: audit row not written; the write stands", "action", action, "bundle", bundleID,
+			"path", conceptPath, "error", auditFailure(err))
+	}
+}
+
+// auditFailure says why an audit row failed without the row in it: a database
+// error is named by its code and constraint, because its message quotes the
+// row it refused.
+func auditFailure(err error) string {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return fmt.Sprintf("code=%s constraint=%s", pgErr.Code, pgErr.ConstraintName)
+	}
+	return shortErr(err)
 }
 
 func validSlug(s string) bool {
@@ -387,10 +419,7 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	st.Pending = pending
-	detail, _ := json.Marshal(st)
-	if err := s.repo.Audit(ctx, "", actor, "bundle.import", bundle.ID, dir, detail); err != nil {
-		return nil, fmt.Errorf("import bundle: %w", err)
-	}
+	s.audit(ctx, "", actor, "bundle.import", bundle.ID, dir, st)
 	s.logger.Info("capsa: bundle imported", "bundle", slug, "concepts", st.Concepts, "created", st.Created,
 		"updated", st.Updated, "pending", st.Pending, "lint_errors", st.Lint.Errors, "lint_warnings", st.Lint.Warnings)
 	return st, nil
@@ -623,8 +652,7 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 			return nil, false, err
 		}
 	}
-	detail, _ := json.Marshal(map[string]any{"created": created, "version": res.Version, "hash": row.ContentHash})
-	_ = s.repo.Audit(ctx, tok.ID, tok.Name, "concept.put", b.ID, p, detail)
+	s.audit(ctx, tok.ID, tok.Name, "concept.put", b.ID, p, map[string]any{"created": created, "version": res.Version, "hash": row.ContentHash})
 	row.ID, row.Version = res.ID, res.Version
 	v, err := s.view(ctx, b, row)
 	return v, created, err

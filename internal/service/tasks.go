@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -187,7 +186,7 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 	if err != nil {
 		return nil, err
 	}
-	s.auditWrite(ctx, tok.ID, tok.Name, "task.create", b.ID, p, map[string]any{"depends_on": deps})
+	s.audit(ctx, tok.ID, tok.Name, "task.create", b.ID, p, map[string]any{"depends_on": deps})
 	return v, nil
 }
 
@@ -354,7 +353,7 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle
 		s.undoClaim(ctx, c.ID, c.Path, tok)
 		return nil, err
 	}
-	s.auditWrite(ctx, tok.ID, tok.Name, "task.claim", b.ID, c.Path,
+	s.audit(ctx, tok.ID, tok.Name, "task.claim", b.ID, c.Path,
 		map[string]any{"holder": lease.Holder, "version": v.Version, "lease_until": lease.LeaseUntil})
 	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, LeaseExpiresAt: lease.LeaseUntil}, nil
 }
@@ -425,7 +424,7 @@ func (s *Service) closeTask(ctx context.Context, tok *store.Token, slug, concept
 		return nil, err
 	}
 	s.releaseQuietly(ctx, c, tok)
-	s.auditWrite(ctx, tok.ID, tok.Name, action, b.ID, c.Path, map[string]any{"holder": lease.Holder, "version": v.Version})
+	s.audit(ctx, tok.ID, tok.Name, action, b.ID, c.Path, map[string]any{"holder": lease.Holder, "version": v.Version})
 	return v, nil
 }
 
@@ -442,7 +441,7 @@ func (s *Service) ReleaseTask(ctx context.Context, tok *store.Token, slug, conce
 		return nil, err
 	}
 	s.releaseQuietly(ctx, c, tok)
-	s.auditWrite(ctx, tok.ID, tok.Name, "task.release", b.ID, c.Path, map[string]any{"holder": lease.Holder, "version": v.Version})
+	s.audit(ctx, tok.ID, tok.Name, "task.release", b.ID, c.Path, map[string]any{"holder": lease.Holder, "version": v.Version})
 	return v, nil
 }
 
@@ -642,18 +641,11 @@ func (s *Service) ReleaseExpiredTasks(ctx context.Context) (int, error) {
 			s.logger.Warn("capsa: stale task not written back to open; the next pass tries again", "path", c.Path, "error", err)
 			continue
 		}
-		s.auditWrite(ctx, "", JanitorActor, "task.release", st.BundleID, st.Path,
+		s.audit(ctx, "", JanitorActor, "task.release", st.BundleID, st.Path,
 			map[string]any{"reason": "lease_expired", "holder": st.Holder, "version": v.Version})
 		released++
 	}
 	return released, nil
-}
-
-// auditTask records a task transition. The detail holds identifiers and
-// versions only — never a title, a reason or a body.
-func (s *Service) auditWrite(ctx context.Context, tokenID, actor, action, bundleID, conceptPath string, detail map[string]any) {
-	raw, _ := json.Marshal(detail) //nolint:errchkjson // identifiers and time values
-	_ = s.repo.Audit(context.WithoutCancel(ctx), tokenID, actor, action, bundleID, conceptPath, raw)
 }
 
 // taskHolder is the holder of a lease: the caller's, else the token's name.
