@@ -56,7 +56,13 @@ func newEditor(t *testing.T) (*Service, *store.Token, *store.Repo, *serviceFixtu
 // editInfoOf reads what the newest concept.edit row of "guide" says.
 func editInfoOf(t *testing.T, repo *store.Repo) (op string, heading any) {
 	t.Helper()
-	e := mustAudit(t, repo, "concept.edit", "guide")
+	return editInfoOfPath(t, repo, "guide")
+}
+
+// editInfoOfPath reads what the newest concept.edit row of a concept says.
+func editInfoOfPath(t *testing.T, repo *store.Repo, conceptPath string) (op string, heading any) {
+	t.Helper()
+	e := mustAudit(t, repo, "concept.edit", conceptPath)
 	opv, _ := mustKey(t, e.Detail, "op").(string)
 	return opv, mustKey(t, e.Detail, "heading")
 }
@@ -268,6 +274,124 @@ func TestRetriedWriteIsANoOp(t *testing.T) {
 	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Notes", Content: "Third."}, ExpectVersion(1))
 	require.ErrorIs(t, err, ErrVersionConflict)
 	assert.Len(t, f.versions(t, "guide"), 2, "nothing was written for the stale version")
+}
+
+// duplicatedHeadings has "Notes" twice, under two parents, and ends under
+// one of them: the body in which a bare name is a guess and an append or a
+// rename can double a heading. Its headings, in order: Guide, Setup, Notes,
+// Top, Steps, Notes.
+const duplicatedHeadings = `---
+type: Playbook
+title: Dup
+---
+# Guide
+
+## Setup
+
+### Notes
+
+setup note
+
+## Top
+
+text
+
+## Steps
+
+### Notes
+
+steps note
+`
+
+// An edit never doubles a heading and never guesses: an append or a rename
+// whose breadcrumb is taken is refused with the heading and its parent, a
+// name that addresses several sections is refused with the count. An
+// append whose text is already under the heading is a retried append — a
+// no-op.
+func TestEditConceptRefusesDuplicatesAndAmbiguity(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "dup", duplicatedHeadings)
+	require.NoError(t, err)
+
+	// A bare name that addresses two sections is refused; the breadcrumb
+	// edits the one it names.
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: "Notes", Content: "x"})
+	require.ErrorIs(t, err, ErrInvalidSection)
+	assert.Contains(t, err.Error(), `"Notes" names 2 sections; name it as "Parent > Child"`)
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: "Setup > Notes", Content: "changed"})
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Contains(t, v.Content, "### Notes\n\nchanged")
+	assert.Contains(t, v.Content, "steps note", "the other Notes is untouched")
+
+	// An append of a heading the body has at that place is refused: at the
+	// top of the body, or under the parent the body ends with.
+	for name, e := range map[string]*Edit{
+		"top level":      {Section: "Top", Append: true, Content: "x"},
+		"under a parent": {Section: "### Notes", Append: true, Content: "x"},
+		"case blind":     {Section: "top", Append: true, Content: "x"},
+	} {
+		_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", e)
+		require.ErrorIs(t, err, ErrInvalidSection, name)
+		assert.Contains(t, err.Error(), "replace it, or name another", name)
+	}
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: "Top", Append: true, Content: "x"})
+	assert.Contains(t, err.Error(), `the heading "Top" exists under "Guide"; replace it, or name another`, "the body's lone title is the parent of its top-level sections")
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: "### Notes", Append: true, Content: "x"})
+	assert.Contains(t, err.Error(), `the heading "Notes" exists under "Guide > Steps"`)
+
+	// An append at a free place lands; the same append again with the same
+	// text is the retry of one that landed — a no-op; with another text it
+	// is refused.
+	before := mustGet(t, svc, writer, f.slug, "dup").Version
+	add := &Edit{Section: "Notes", Append: true, Content: "top note"}
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", add)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, before+1, v.Version)
+	assert.True(t, strings.HasSuffix(v.Content, "## Notes\n\ntop note\n"), "appended at the document's level: %q", v.Content)
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", add, ExpectVersion(before))
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Equal(t, before+1, v.Version, "no second version, and the stored one is the answer")
+	assert.Len(t, f.versions(t, "dup"), before+1, "nothing was written")
+	op, heading := editInfoOfPath(t, repo, "dup")
+	assert.Equal(t, "append", op)
+	assert.Equal(t, float64(7), heading, "the row of the retry names the heading the text is under")
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: "Notes", Append: true, Content: "another"})
+	require.ErrorIs(t, err, ErrInvalidSection)
+	assert.Contains(t, err.Error(), `the heading "Notes" exists under "Guide"; replace it, or name another`)
+	assert.Len(t, f.versions(t, "dup"), before+1, "the body was not doubled")
+
+	// A rename to a heading the body has under the same parent is refused.
+	// (Its subsections follow its new breadcrumb, so a subsection can only
+	// collide after the renamed heading itself does.)
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: "Top", Rename: "Setup"})
+	require.ErrorIs(t, err, ErrInvalidSection)
+	assert.Contains(t, err.Error(), `renaming it would make a second heading "Setup" under "Guide"; name another`)
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: "Setup", Rename: "Steps"})
+	require.ErrorIs(t, err, ErrInvalidSection)
+	assert.Contains(t, err.Error(), `renaming it would make a second heading "Steps" under "Guide"; name another`)
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: "Top", Rename: "Bottom"})
+	require.NoError(t, err)
+	assert.Contains(t, v.Content, "## Bottom\n\ntext")
+	assert.NotContains(t, v.Content, "## Top")
+}
+
+// A body that already shares a heading text is not refused for it: an edit
+// elsewhere lands, and the shared name is the one that is ambiguous.
+func TestEditConceptAllowsWhatTheBodyAlreadyShares(t *testing.T) {
+	svc, writer, _, f := newEditor(t)
+	shared := "---\ntype: Note\n---\n\n## Notes\n\none\n\n## Notes\n\ntwo\n\n## Other\n\ntext\n"
+	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "shared", shared)
+	require.NoError(t, err)
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "shared", &Edit{Section: "Other", Content: "edited"})
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Contains(t, v.Content, "## Other\n\nedited")
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "shared", &Edit{Section: "Notes", Delete: true})
+	require.ErrorIs(t, err, ErrInvalidSection)
+	assert.Contains(t, err.Error(), `"Notes" names 2 sections`)
 }
 
 // A malformed frontmatter is refused with a sentinel that names the path and
