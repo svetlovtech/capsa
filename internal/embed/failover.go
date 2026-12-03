@@ -45,6 +45,12 @@ func (f *Failover) Name() string { return f.primary.Name() }
 // Dim returns the vector size, the same at both endpoints.
 func (f *Failover) Dim() int { return f.primary.Dim() }
 
+// Primary is the first endpoint.
+func (f *Failover) Primary() Provider { return f.primary }
+
+// Secondary is the second endpoint, asked when the first fails.
+func (f *Failover) Secondary() Provider { return f.secondary }
+
 // Embed asks the primary and, when it fails in a way that can change, the
 // secondary once.
 func (f *Failover) Embed(ctx context.Context, texts []string, kind Kind) ([][]float32, error) {
