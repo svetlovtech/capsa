@@ -531,6 +531,13 @@ a:hover {
   gap: var(--s-4);
 }
 
+.hero-lead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-4);
+}
+
 .hero-agent .lede {
   max-width: 46ch;
 }
@@ -557,6 +564,14 @@ a:hover {
 
 .hero-agent .note {
   max-width: 44ch;
+}
+
+/* Wide screens: the lead group at the top of the left side and the "for
+  whom" list at its bottom, so the column ends with the register. */
+@media (min-width: 60.01rem) {
+  .hero-agent {
+    justify-content: space-between;
+  }
 }
 
 .who {
@@ -730,10 +745,53 @@ a:hover {
   max-width: 44ch;
 }
 
-.demo-caption {
-  padding: 0 var(--s-3) var(--s-2);
+/* The choice, under the sealed row: the same value as it is stored without
+   a key and with one, and the two commands that change the whole database. */
+.choice {
+  padding: var(--s-2) var(--s-3);
+  border-top: 1px solid var(--color-term-rule);
+  display: grid;
+  gap: var(--s-1);
+}
+
+.choice-title,
+.choice-how {
   color: var(--color-term-muted);
-  font-size: var(--text-xs);
+}
+
+.choice-how code {
+  background: var(--color-term-rule);
+  border-color: var(--color-term-rule-strong);
+  color: var(--color-term-fg);
+  font-size: 0.9em;
+}
+
+.choice-row {
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr);
+  gap: var(--s-2);
+  align-items: baseline;
+}
+
+.choice-key {
+  color: var(--color-term-muted);
+}
+
+.choice-key em {
+  font-style: normal;
+  color: var(--color-term-fg);
+}
+
+.choice-row code {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--color-term-fg);
+  overflow-wrap: anywhere;
+}
+
+.choice-row + .choice-row code {
+  color: var(--color-term-wax);
 }
 
 .register .replay {
@@ -1321,13 +1379,6 @@ html.motion #bound[data-step="3"] .bound-row[data-row="deploys"] .row-plain {
   align-items: start;
 }
 
-.lane-line {
-  justify-self: center;
-  width: 0;
-  height: 1.25rem;
-  border-left: 2px dashed var(--color-border-strong);
-}
-
 .branch-box {
   padding: var(--s-2) var(--s-3);
   border: 1px dashed var(--color-border-strong);
@@ -1862,6 +1913,7 @@ html.motion #race[data-step="3"] .lease-fill {
 }
 
 html.motion #race[data-step="0"] .ev,
+html.motion #race[data-step="1"] .ev-0,
 html.motion #race[data-step="1"] .ev-1,
 html.motion #race[data-step="1"] .ev-2,
 html.motion #race[data-step="1"] .ev-3,
@@ -2008,8 +2060,12 @@ html.motion #race[data-step="5"] .ev-4 {
 
 .feed-lines li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
   gap: var(--s-2);
+}
+
+.feed-lines .where {
+  color: var(--color-fg);
 }
 
 .feed-lines .ver,
@@ -2119,6 +2175,7 @@ html.motion #feed[data-step="2"] .ev-5,
 html.motion #feed[data-step="3"] .ev-3,
 html.motion #feed[data-step="3"] .ev-4,
 html.motion #feed[data-step="3"] .ev-5,
+html.motion #feed[data-step="4"] .ev-4,
 html.motion #feed[data-step="4"] .ev-5 {
   opacity: 0.35;
 }
@@ -2265,8 +2322,8 @@ html.motion #feed[data-step="4"] .ev-5 {
   padding: var(--s-3);
   font-size: var(--text-sm);
   line-height: 1.6;
-  white-space: pre;
-  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   tab-size: 2;
 }
 
@@ -2318,6 +2375,7 @@ html.motion #feed[data-step="4"] .ev-5 {
   border-top: 1px solid var(--color-border);
 }
 
+.faq summary,
 .clients summary {
   padding: var(--s-2) 0;
   min-height: 44px;
@@ -2433,12 +2491,17 @@ td.mono {
   margin-bottom: var(--s-2);
 }
 
+/* The hover rule is the first cell's pseudo-element: one on the row itself
+   would be wrapped in an anonymous cell and shift every column. */
 .tools tbody tr {
-  position: relative;
   transition: background-color var(--duration) var(--ease-out);
 }
 
-.tools tbody tr::before {
+.tools td:first-child {
+  position: relative;
+}
+
+.tools td:first-child::before {
   content: "";
   position: absolute;
   left: 0;
@@ -2456,8 +2519,8 @@ td.mono {
   background: var(--color-surface);
 }
 
-.tools tbody tr:hover::before,
-.tools tbody tr:focus-within::before {
+.tools tbody tr:hover td:first-child::before,
+.tools tbody tr:focus-within td:first-child::before {
   transform: scaleY(1);
 }
 
@@ -2530,6 +2593,12 @@ td.mono {
   overflow: hidden;
 }
 
+/* Each bar's length is its recall at 5 (docs/eval/models_strict.md). */
+.bars li:nth-child(1) .bar i { --v: 0.37; }
+.bars li:nth-child(2) .bar i { --v: 0.69; }
+.bars li:nth-child(3) .bar i { --v: 0.91; }
+.bars li:nth-child(4) .bar i { --v: 0.93; }
+
 .bars .bar i {
   display: block;
   height: 100%;
@@ -2585,6 +2654,114 @@ html.motion #bars[data-step="3"] li:nth-child(n + 4) .bar i {
 
 .security > p {
   margin: var(--s-1) 0 var(--s-2);
+}
+
+/* The boundary: three nodes joined by arrows, the provider hanging under capsa. */
+.flow {
+  margin: var(--s-3) 0 var(--s-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+  overflow: hidden;
+}
+
+.flow-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 8rem minmax(0, 1fr) 8rem minmax(0, 1fr);
+}
+
+.bnode {
+  padding: var(--s-3);
+  background: var(--color-raised);
+}
+
+.bnode h4 {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  margin-bottom: var(--s-1);
+}
+
+.bnode p {
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+.bnode .mono {
+  display: block;
+  margin-top: var(--s-2);
+  color: var(--color-fg);
+}
+
+.bnode code {
+  overflow-wrap: anywhere;
+}
+
+.bnode-a { grid-area: 1 / 1; }
+.bnode-c { grid-area: 1 / 3; }
+.bnode-p { grid-area: 1 / 5; }
+
+.arrow {
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0 var(--s-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.3;
+  color: var(--color-muted);
+  text-align: center;
+}
+
+.arrow::after {
+  content: "";
+  width: 100%;
+  border-top: 2px solid var(--color-accent);
+}
+
+.bnode-e {
+  grid-area: 2 / 3;
+  border-top: 2px dashed var(--color-wax);
+  background: var(--color-surface);
+}
+
+.bnode-e h4 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+.edge {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  padding: var(--s-2) var(--s-3);
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+.edge > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.edge-line {
+  flex: none;
+  width: 2rem;
+  height: 0;
+  border-top: 2px solid var(--color-accent);
+}
+
+.edge-line.dashed {
+  border-top-style: dashed;
+  border-top-color: var(--color-wax);
 }
 
 .security ol {
@@ -2795,9 +2972,6 @@ footer a:hover {
     align-items: start;
   }
 
-  .lane-line {
-    display: none;
-  }
 }
 
 @media (max-width: 60rem) {
@@ -2856,6 +3030,35 @@ footer a:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .flow-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .flow-grid > * {
+    grid-area: auto;
+  }
+
+  .bnode,
+  .bnode-e {
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .bnode-e {
+    border-top: 0;
+  }
+
+  .arrow {
+    padding: var(--s-2) var(--s-3);
+    align-items: flex-start;
+  }
+
+  .arrow::after {
+    width: 0;
+    height: 1.25rem;
+    border-top: 0;
+    border-left: 2px solid var(--color-accent);
+  }
+
   .eventlog li {
     grid-template-columns: 7rem minmax(0, 1fr);
   }
@@ -2884,9 +3087,32 @@ footer a:hover {
   }
 }
 
+/* A phone: the longest cipher and the parameter lists wait for a wider
+   screen; the title and the description still seal, the "does" stays. */
+@media (max-width: 40rem) {
+  .tools th:nth-child(3),
+  .tools td:nth-child(3) {
+    display: none;
+  }
+
+  .tools td,
+  .tools th {
+    padding-right: var(--s-2);
+  }
+}
+
 @media (max-width: 30rem) {
   .wrap {
     width: min(100% - 2 * var(--s-2), var(--wrap));
+  }
+
+  .hero .field.sealable[data-seal="3"] {
+    display: none;
+  }
+
+  .choice-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
   }
 
   .install {
