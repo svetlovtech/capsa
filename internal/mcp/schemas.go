@@ -67,7 +67,7 @@ const putSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "path": {"type": "string"},
-    "content": {"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown"}` + expectedVersion + `
+    "content": {"type": "string", "minLength": 1, "description": "The whole file: ---, frontmatter with a type, ---, markdown"}` + expectedVersion + derivedFromProperty + `
   },
   "required": ["bundle", "path", "content"],
   "additionalProperties": false
@@ -122,7 +122,7 @@ const editSchema = `{
     "append": {"type": "boolean", "description": "Add a new section with this heading at the end of the body; the heading must not exist yet"},
     "delete": {"type": "boolean", "description": "Remove the section with everything under it"},
     "rename": {"type": "string", "description": "A new heading text; the section's text stays"},
-    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the stored version; absent: no check"}
+    "expected_version": {"type": "integer", "minimum": 1, "description": "Must be the stored version; absent: no check"}` + derivedFromProperty + `
   },
   "required": ["bundle", "path", "section"],
   "additionalProperties": false
@@ -289,7 +289,6 @@ const consolidateSchema = `{
 }`
 
 // derivedFromProperty is `derived_from` on memory_put and memory_edit: the
-// episodes a write consolidates, stored in the file as x-capsa-derived-from.
-// It joins the two schemas with the service's DerivedFrom, in the same
-// change (consolidation_handlers.go).
+// episodes a write consolidates, stored in the file as x-capsa-derived-from,
+// in memory_episode_sources and in the audit row — the service's DerivedFrom.
 const derivedFromProperty = `,"derived_from": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 200, "description": "Episodes this write consolidates; stored as x-capsa-derived-from"}`

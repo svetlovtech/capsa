@@ -104,7 +104,7 @@ var (
 	// editTool is memory_edit: the section-level write, next to memory_put.
 	editTool = &gomcp.Tool{
 		Name: "memory_edit",
-		Description: "Replace, append, delete or rename one section of a concept's body — addressed by its heading — as a new version; the frontmatter stays. " +
+		Description: "Replace, append, delete or rename one section of a concept's body — addressed by its heading — as a new version; the frontmatter stays (derived_from adds x-capsa-derived-from). " +
 			"Does not edit a task (task_update) or the frontmatter (memory_put). expected_version, when given, must be the current version.",
 		Annotations: &edited,
 		InputSchema: json.RawMessage(editSchema),
@@ -318,6 +318,8 @@ type putInput struct {
 	Bundle  string `json:"bundle"`
 	Path    string `json:"path"`
 	Content string `json:"content"`
+	// DerivedFrom cites the episodes the write consolidates; empty: none.
+	DerivedFrom []int64 `json:"derived_from"`
 	// ExpectedVersion is nil when absent (no check), 0 for create-only, n for
 	// the stored version the write expects.
 	ExpectedVersion *int `json:"expected_version"`
@@ -347,6 +349,8 @@ type editInput struct {
 	Rename  string `json:"rename"`
 	// ExpectedVersion is nil when absent; the schema's minimum is 1.
 	ExpectedVersion *int `json:"expected_version"`
+	// DerivedFrom cites the episodes the edit consolidates; empty: none.
+	DerivedFrom []int64 `json:"derived_from"`
 }
 
 // editOutput is what an edit answers: where it landed, the version after
@@ -622,7 +626,7 @@ func writeOptions(expected *int) ([]service.WriteOption, error) {
 	return []service.WriteOption{service.ExpectVersion(*expected)}, nil
 }
 
-func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput) (*gomcp.CallToolResult, putOutput, error) {
+func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput) (*gomcp.CallToolResult, putOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out putOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
 	if res != nil {
@@ -632,6 +636,7 @@ func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput)
 	if err != nil {
 		return invalid("memory_put", "%v", err), out, nil
 	}
+	opts = append(opts, derivedFrom(in.DerivedFrom)...)
 	v, created, err := s.svc.PutConcept(ctx, tok, in.Bundle, in.Path, in.Content, opts...)
 	if err != nil {
 		return fail("memory_put", s.conflict(in.Path, err)), out, nil
@@ -686,6 +691,7 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 	if err != nil {
 		return invalid("memory_edit", "%v", err), out, nil
 	}
+	opts = append(opts, derivedFrom(in.DerivedFrom)...)
 	v, _, err := s.svc.EditConcept(ctx, tok, in.Bundle, in.Path, &service.Edit{
 		Section: in.Section, Content: in.Content, Append: in.Append, Delete: in.Delete, Rename: in.Rename,
 	}, opts...)

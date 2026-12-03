@@ -157,7 +157,7 @@ HTTP: as first written → after the diet:
 After phase 3 — eighteen tools (`memory_changes`, `memory_edit`; `fields` on
 the search and the list; `expected_version` and `changed` on the writes; the
 files on `skill_get` and `skill_put`), the same measurement (`TestCatalogTable`
-prints both tables):
+prints every table):
 
 | Profile | all groups | `CAPSA_TOOLS=memory` | `memory,lint` | `memory,tasks` | `memory,skills` |
 | --- | --- | --- | --- | --- | --- |
@@ -205,14 +205,37 @@ schemas 8 646 → 5 799, annotations 1 436 → 1 268, names and envelope about
   argument costs more than the bytes); `memory_put`'s 47 words (the format
   and the versioning are not guessable).
 
-**The honest minimum** is 16.7 KB for every tool and 7.0 KB for memory. What
-remains is the derived output schemas (5.8 KB: every property's type), the
-input schemas (5.4 KB) and the annotations (1.3 KB). The next byte would
+**The honest minimum** was 16.7 KB for every tool and 7.0 KB for memory
+after the diet. What remains is the derived output schemas (every
+property's type), the input schemas and the annotations. The next byte would
 cost a wrong call: an input bound dropped, an exclusion unstated, or an
 output schema hand-written and no longer derived. `CAPSA_TOOLS` is the lever
-that works: a memory server that is only a memory server pays 7 021 for a
-read + write token — with phase 3's nine memory tools, 10 600, and 6 603 for
-a read token alone.
+that works: a memory server that is only a memory server paid 7 021 for a
+read + write token after the diet, 10 600 with phase 3's nine memory tools.
+
+After the consolidation queue — twenty tools (`memory_inbox` and
+`memory_consolidate` in their own group; `derived_from` on `memory_put` and
+`memory_edit`), the same measurement:
+
+| Profile | all groups | `CAPSA_TOOLS=memory` | `memory,consolidate` | `memory,lint` | `memory,tasks` | `memory,skills` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| read | 15 011 (10 tools) | 6 603 (5) | 9 555 (6) | 8 255 (6) | 7 804 (6) | 9 206 (7) |
+| read + write | 23 936 (18) | 11 001 (9) | 15 435 (11) | 12 653 (10) | 15 247 (13) | 13 604 (11) |
+| all (with skills) | 26 190 (20) | 11 001 (9) | 15 435 (11) | 12 653 (10) | 15 247 (13) | 15 858 (13) |
+
+What the queue cost, per tool against the eighteen: the two tools 4 432 B —
+`memory_inbox` 2 951, of which 1 806 is its derived output schema (a page
+carries clusters, episodes with their own `related` list, candidates with
+ten fields each, and the `episode` form), `memory_consolidate` 1 481 — and
+`derived_from` on the two writes 401 B (the property twice, and five words
+on `memory_edit`). The design estimated 2.3–2.7 KB for all of it; the
+inbox's answer is richer than its sketch, and the schema is derived, not
+hand-written, so the catalogue says what the answer holds. Every group grew
+by exactly that: **`memory` alone grew only by `derived_from`** — the queue
+is a group of its own, so `CAPSA_TOOLS=memory,tasks,skills,lint` keeps 4.4 KB
+out of the catalog an installation pays whose agents never consolidate, and
+the ceiling of every group set moved with its measured number
+(`catalogCeilings`).
 
 ## 4. The byte budget
 
