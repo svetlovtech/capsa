@@ -149,7 +149,7 @@ func TestConceptVersions(t *testing.T) {
 	c := concept(b.ID, "services/chat", "v1 body")
 	res, err := r.UpsertConcept(ctx, c, "import")
 	require.NoError(t, err)
-	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: true, Version: 1}, res)
+	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: true, Version: 1, Created: true}, res)
 
 	same, err := r.UpsertConcept(ctx, c, "agent")
 	require.NoError(t, err)
@@ -592,7 +592,16 @@ func TestEncryptAllAndDecryptAll(t *testing.T) {
 	require.Len(t, fts, 1, "unsealed: the full-text index is rebuilt")
 }
 
+// hasPrefix tells a sealed value from a plaintext one.
 func hasPrefix(s string) bool { return len(s) > 6 && s[:5] == sealedPrefix }
+
+// detailOf reads one key of an audit row's detail.
+func detailOf(t *testing.T, raw []byte, key string) any {
+	t.Helper()
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(raw, &m))
+	return m[key]
+}
 
 // A write that lands while EncryptAll runs is not lost: the rewrite locks the
 // rows it walks, so the writer's text is what ends up sealed — not a seal of
@@ -831,6 +840,10 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		{"ListBundles", func() error { _, err := r.ListBundles(ctx); return err }},
 		{"DeleteBundle", func() error { return r.DeleteBundle(ctx, "kb") }},
 		{"UpsertConcept", func() error { _, err := r.UpsertConcept(ctx, c, "test"); return err }},
+		{"UpsertConceptIf", func() error {
+			_, err := r.UpsertConceptIf(ctx, c, "test", WriteOptions{ExpectedVersion: 2, Audit: &WriteAudit{Action: "concept.put"}})
+			return err
+		}},
 		{"GetConcept", func() error { _, err := r.GetConcept(ctx, bundleIDZero, "a"); return err }},
 		{"ListConcepts", func() error { _, err := r.ListConcepts(ctx, bundleIDZero, "", false); return err }},
 		{"DeleteConceptsNotIn", func() error { _, err := r.DeleteConceptsNotIn(ctx, bundleIDZero, nil); return err }},
@@ -993,12 +1006,161 @@ func TestReadPathsWithTheWrongKey(t *testing.T) {
 	assert.Equal(t, key.KeyID(), withKey.KeyID())
 }
 
+// The expected version of a write is checked in the write's transaction,
+// under the row lock: a concept at another version refuses the write, so
+// does one that does not exist, and unchanged content with a stale version
+// is refused as well.
+func TestUpsertConceptIfVersion(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	res, err := r.UpsertConcept(ctx, concept(b.ID, "a", "one"), "test")
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: true, Version: 1, Created: true}, res)
+
+	// The version the caller read lets the write through.
+	v2 := concept(b.ID, "a", "two")
+	got, err := r.UpsertConceptIfVersion(ctx, v2, "agent", 1)
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: true, Version: 2}, got)
+
+	// A stale version is refused, and the error names the stored one; the
+	// same content does not make a stale version pass.
+	got, err = r.UpsertConceptIfVersion(ctx, v2, "agent", 1)
+	require.ErrorIs(t, err, ErrVersionConflict)
+	var conflict *VersionConflictError
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, VersionConflictError{Path: "a", Stored: 2, Expected: 1}, *conflict)
+	assert.Zero(t, got)
+	stored, err := r.GetConcept(ctx, b.ID, "a")
+	require.NoError(t, err)
+	assert.Equal(t, 2, stored.Version)
+	assert.Equal(t, "two", stored.Body)
+	versions, err := r.ListVersions(ctx, res.ID)
+	require.NoError(t, err)
+	assert.Len(t, versions, 2, "nothing was written")
+
+	// The same content at the right version is a no-op.
+	got, err = r.UpsertConceptIfVersion(ctx, v2, "agent", 2)
+	require.NoError(t, err)
+	assert.Equal(t, UpsertConceptResult{ID: res.ID, Changed: false, Version: 2}, got)
+
+	// A concept that does not exist yet with an expected version: a conflict
+	// that is also not found. Zero creates it.
+	fresh := concept(b.ID, "new", "n")
+	_, err = r.UpsertConceptIfVersion(ctx, fresh, "agent", 3)
+	require.ErrorIs(t, err, ErrVersionConflict)
+	assert.ErrorIs(t, err, ErrNotFound, "it says the concept is missing too")
+	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, VersionConflictError{Path: "new", Expected: 3}, *conflict)
+	_, err = r.GetConcept(ctx, b.ID, "new")
+	assert.ErrorIs(t, err, ErrNotFound, "nothing was created")
+	got, err = r.UpsertConceptIfVersion(ctx, fresh, "agent", 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.Version)
+	assert.True(t, got.Created)
+}
+
+// The audit row of a concept write is written in the write's transaction: it
+// is there whenever the write is, and a row that cannot be written takes the
+// write back with it.
+func TestConceptWriteRecordsItsAuditRow(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	c := concept(b.ID, "a", "one")
+	audit := WriteAudit{Actor: "agent", Action: "concept.edit", Extra: map[string]any{"op": "replace", "heading": 3}}
+	_, err := r.UpsertConceptIf(ctx, c, "agent", WriteOptions{Audit: &audit})
+	require.NoError(t, err)
+	rows, err := r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "concept.edit", rows[0].Action)
+	assert.Equal(t, "a", rows[0].Path)
+	assert.Equal(t, "agent", rows[0].Actor)
+	for key, want := range map[string]any{"op": "replace", "heading": float64(3), "created": true, "changed": true, "version": float64(1), "hash": c.ContentHash} {
+		assert.Equal(t, want, detailOf(t, rows[0].Detail, key), key)
+	}
+
+	// An unchanged write records a row that says nothing changed.
+	audit.Extra = nil
+	_, err = r.UpsertConceptIf(ctx, c, "agent", WriteOptions{Audit: &audit})
+	require.NoError(t, err)
+	rows, err = r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, false, detailOf(t, rows[0].Detail, "changed"), "the row of a no-op says so")
+
+	// A row that cannot be written takes the write back: the token id is not a uuid.
+	bad := WriteAudit{TokenID: "not-a-uuid", Actor: "agent", Action: "concept.put"}
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "b", "two"), "agent", WriteOptions{Audit: &bad})
+	require.Error(t, err)
+	_, err = r.GetConcept(ctx, b.ID, "b")
+	assert.ErrorIs(t, err, ErrNotFound, "the write went back with its row")
+	rows, err = r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	assert.Len(t, rows, 2, "and nothing half-landed")
+
+	// Without an audit the write is the import's: no row.
+	_, err = r.UpsertConcept(ctx, concept(b.ID, "c", "three"), "import")
+	require.NoError(t, err)
+	rows, _ = r.RecentAudit(ctx, 10)
+	assert.Len(t, rows, 2)
+}
+
+// A write that changes content is refused while another token holds a lease
+// on the concept (ErrLeaseHeld): the transition's claim was taken over after
+// its holder last looked. The holder's own row lets its write through, the
+// janitor's empty token refuses on any row, and an unchanged write writes
+// nothing and is never refused.
+func TestConceptWriteUnderALease(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	row := task(b.ID, "tasks/a", okf.TaskOpen)
+	res, err := r.UpsertConcept(ctx, row, "test")
+	require.NoError(t, err)
+	_, ok, err := r.ClaimTask(ctx, res.ID, tokenID(1), "holder", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	next := task(b.ID, "tasks/a", okf.TaskDone)
+
+	for name, o := range map[string]WriteOptions{
+		"another token":  {ExceptLeaseOf: tokenID(2)},
+		"the janitor":    {AnyLeaseRefuses: true},
+		"the holder too": {ExceptLeaseOf: tokenID(1), AnyLeaseRefuses: true},
+	} {
+		_, err := r.UpsertConceptIf(ctx, next, "w", o)
+		assert.ErrorIs(t, err, ErrLeaseHeld, name)
+	}
+	stored, err := r.GetConcept(ctx, b.ID, "tasks/a")
+	require.NoError(t, err)
+	assert.Equal(t, 1, stored.Version, "nothing was written")
+
+	// The holder's own row is not in its way.
+	got, err := r.UpsertConceptIf(ctx, next, "w", WriteOptions{ExceptLeaseOf: tokenID(1)})
+	require.NoError(t, err)
+	assert.Equal(t, 2, got.Version)
+
+	// Unchanged content under a foreign lease: no write, no refusal.
+	got, err = r.UpsertConceptIf(ctx, next, "w", WriteOptions{ExceptLeaseOf: tokenID(2)})
+	require.NoError(t, err)
+	assert.False(t, got.Changed)
+
+	// An ordinary put carries no guard.
+	reopened := task(b.ID, "tasks/a", okf.TaskOpen)
+	got, err = r.UpsertConcept(ctx, reopened, "agent")
+	require.NoError(t, err)
+	assert.Equal(t, 3, got.Version)
+}
+
 // A concept of a bundle that does not exist is refused by the foreign key,
 // not stored: the repository's errors carry the statement's cause.
 func TestUpsertConceptOfAnUnknownBundle(t *testing.T) {
 	r := testRepo(t)
 	_, err := r.UpsertConcept(t.Context(), concept(bundleIDZero, "a", "body"), "test")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "upsert concept: insert concept:")
+	assert.Contains(t, err.Error(), "upsert concept:")
+	assert.NotContains(t, err.Error(), "upsert concept: insert concept:", "one operation prefix per call")
 	assert.Contains(t, err.Error(), "violates foreign key constraint")
 }
