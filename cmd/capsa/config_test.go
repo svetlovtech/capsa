@@ -50,6 +50,7 @@ func configured(t *testing.T) markers {
 		"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION": "Instruct: \"find\" \\ $HOME # à\nQuery: ",
 		"CAPSA_EMBEDDINGS_DOC_PREFIX":        "passage: 'quoted' $x \\y",
 		"CAPSA_EMBEDDINGS_INPUT_TYPE":        "false",
+		"CAPSA_EMBEDDINGS_DATA_COLLECTION":   "deny",
 		"CAPSA_INDEX_INTERVAL_SECONDS":       "30",
 		"CAPSA_TASK_LEASE_SECONDS":           "60",
 		"CAPSA_RERANK_BASE_URL":              "https://api.voyageai.com/v1",
