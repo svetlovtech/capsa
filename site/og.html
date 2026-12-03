@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<!-- The source of og.png (1200x630), rendered with headless Chrome:
+       google-chrome --headless=new --allow-file-access-from-files --hide-scrollbars \
+         --window-size=1200,630 --screenshot=og.png file:///.../site/og.html
+     Same words, ink and seal as the page; it is not linked from anywhere. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>capsa</title>
+<style>
+@font-face { font-family: "Source Serif 4"; src: url("fonts/SourceSerif4-latin.woff2") format("woff2"); font-weight: 400 700; }
+@font-face { font-family: "Source Sans 3"; src: url("fonts/SourceSans3-latin-cyrillic.woff2") format("woff2"); font-weight: 200 900; }
+:root {
+  --bg: #f6f9fa; --fg: #131c20; --muted: #535d62; --accent: #00675a; --wax: #be2323;
+  --term: #101e1b; --term-fg: #ebf4f2; --term-muted: #aabcb8; --term-wax: #f98f84; --term-accent: #9becc1; --term-rule: #253733;
+  --serif: "Source Serif 4", Georgia, serif; --sans: "Source Sans 3", sans-serif;
+  --mono: "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: var(--bg); color: var(--fg); font-family: var(--sans); }
+.sheet { display: grid; grid-template-columns: 1fr 440px; gap: 56px; padding: 44px 56px; height: 630px; box-sizing: border-box; align-items: center; }
+.wordmark { display: flex; align-items: center; gap: 12px; font-family: var(--serif); font-weight: 600; font-size: 26px; letter-spacing: -0.01em; margin-bottom: 28px; }
+.wordmark svg { width: 28px; height: 28px; fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; }
+h1 { font-family: var(--serif); font-weight: 600; font-size: 54px; line-height: 1.08; letter-spacing: -0.015em; margin: 0 0 22px; max-width: 18ch; }
+.lede { font-size: 21px; line-height: 1.45; color: var(--muted); margin: 0 0 26px; max-width: 40ch; }
+.facts { font-family: var(--mono); font-size: 15px; color: var(--muted); }
+.facts span + span::before { content: " · "; }
+.register { background: var(--term); color: var(--term-fg); border-radius: 8px; overflow: hidden; font-family: var(--mono); font-size: 15px; line-height: 1.5; }
+.register-head { display: flex; justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--term-rule); color: var(--term-muted); font-size: 13px; }
+.register dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; }
+.register dt, .register dd { margin: 0; padding: 13px 20px; border-bottom: 1px solid var(--term-rule); }
+.register dt { color: var(--term-muted); padding-right: 28px; }
+.register dd.sealed { color: var(--term-wax); }
+.register dd .open { color: var(--term-accent); }
+.seal { display: inline-block; margin-left: 10px; padding: 0 7px; background: var(--term-wax); color: var(--term); border-radius: 2px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; vertical-align: 2px; }
+.reads { padding: 14px 20px 16px; }
+.reads .label { display: block; font-family: var(--mono); font-size: 13px; color: var(--term-muted); margin-bottom: 6px; }
+.reads p { margin: 0; font-family: var(--sans); font-size: 17px; line-height: 1.45; color: var(--term-fg); }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <div>
+    <div class="wordmark"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.25"/><path d="M6.5 6.5v7M10 6.5v7M13.5 6.5v7"/></svg>capsa</div>
+    <h1>Memory your agent can search. A database that cannot read it.</h1>
+    <p class="lede">OKF markdown in PostgreSQL + pgvector, sealed at rest with AES-256-GCM, served over MCP. Nothing is hosted but the database.</p>
+    <p class="facts"><span>Apache-2.0</span><span>Go</span><span>no LLM in retrieval</span></p>
+  </div>
+  <div class="register">
+    <div class="register-head"><span>memory_concepts</span><span>row 1 of 3</span></div>
+    <dl>
+      <dt>path</dt><dd>concepts/harbor-lighthouse</dd>
+      <dt>status</dt><dd><span class="open">stable</span></dd>
+      <dt>content</dt><dd class="sealed">enc1:78279a77:ogdlDLV4pETg…<span class="seal">sealed</span></dd>
+      <dt>embedding</dt><dd>[-0.0032043457, …]</dd>
+    </dl>
+    <div class="reads"><span class="label">the agent reads, over MCP</span><p>The lighthouse is the beacon service of the Harbor monitoring stack. Every deployed instance registers…</p></div>
+  </div>
+</div>
+</body>
+</html>

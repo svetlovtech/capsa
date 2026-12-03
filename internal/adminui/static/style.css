@@ -1,7 +1,8 @@
 /* capsa admin: the "ink ledger" system.
    Words: archival, precise, calm, instrument-like. Rules instead of cards, a
    serif voice for headings, monospace for data, one green ink. Authored in
-   OKLCH; dark mode is a designed sibling, not an inversion. */
+   OKLCH; dark mode is a designed sibling, not an inversion.
+   DESIGN.md is the source of truth; this file is its projection. */
 
 :root {
   color-scheme: light dark;
@@ -39,7 +40,8 @@
   --color-fg: oklch(0.22 0.015 230);
   --color-muted: oklch(0.47 0.015 230);
   --color-border: oklch(0.86 0.01 230);
-  --color-border-strong: oklch(0.70 0.012 230);
+  /* Strong enough to be a control's edge: 3:1 against every light surface. */
+  --color-border-strong: oklch(0.60 0.012 230);
   --color-accent: oklch(0.46 0.085 180);
   --color-accent-hover: oklch(0.40 0.08 180);
   --color-accent-fg: oklch(0.99 0.003 180);
@@ -47,7 +49,8 @@
   --color-danger: oklch(0.52 0.18 27);
   --color-danger-fg: oklch(0.99 0.005 27);
   --color-danger-soft: oklch(0.95 0.03 27);
-  --color-warning: oklch(0.55 0.12 70);
+  /* On its wash the warning text keeps 4.5:1. */
+  --color-warning: oklch(0.52 0.12 70);
   --color-warning-soft: oklch(0.96 0.04 85);
   --color-focus: oklch(0.46 0.085 180);
   --shadow-dialog: 0 12px 32px oklch(0.22 0.015 230 / 0.18);
@@ -64,7 +67,7 @@
     --color-fg: oklch(0.93 0.01 220);
     --color-muted: oklch(0.73 0.012 220);
     --color-border: oklch(0.31 0.014 220);
-    --color-border-strong: oklch(0.42 0.014 220);
+    --color-border-strong: oklch(0.56 0.014 220);
     --color-accent: oklch(0.80 0.085 180);
     --color-accent-hover: oklch(0.87 0.07 180);
     --color-accent-fg: oklch(0.17 0.02 180);
@@ -955,6 +958,10 @@ textarea::placeholder {
 }
 
 .tally dd {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
   margin-top: var(--space-1);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -965,7 +972,13 @@ textarea::placeholder {
 .tally dd small {
   font-family: var(--font-body);
   font-size: var(--text-xs);
+  line-height: 1.4;
   color: var(--color-muted);
+}
+
+/* The slug is an identifier: it never breaks. */
+.bundles-table td:first-child {
+  white-space: nowrap;
 }
 
 /* ---------- bundle viewer: the finding-aid layout ---------- */
@@ -977,10 +990,13 @@ textarea::placeholder {
   align-items: start;
 }
 
+.viewer > * {
+  min-width: 0;
+}
+
 .viewer-list {
   position: sticky;
   top: var(--space-4);
-  min-width: 0;
 }
 
 .filter {
@@ -1148,11 +1164,15 @@ textarea::placeholder {
   overflow-wrap: anywhere;
 }
 
-.doc section + section {
+.doc section + section,
+.doc .doc-section + .doc-section,
+.doc-facts + .doc-section {
   margin-top: var(--space-4);
 }
 
-.doc h3 {
+/* Section titles of the reader: labels, not headings of the text itself. */
+.doc-section > h3,
+.toc h3 {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -1178,6 +1198,10 @@ textarea::placeholder {
   overflow: auto;
 }
 
+.copy-row pre.raw {
+  max-height: none;
+}
+
 .copy-row .btn {
   flex: none;
 }
@@ -1190,6 +1214,402 @@ textarea::placeholder {
 
 .neighbors .link {
   font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+/* ---------- reader: a concept as something to read ---------- */
+
+.doc-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-3);
+}
+
+/* A segmented control: the pressed segment sits on the accent wash. */
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.seg-btn {
+  min-height: 32px;
+  padding: 0 var(--space-3);
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font: 500 var(--text-sm)/1.2 var(--font-body);
+  cursor: pointer;
+}
+
+.seg-btn + .seg-btn {
+  border-left: 1px solid var(--color-border-strong);
+}
+
+.seg-btn:hover {
+  background: var(--color-surface);
+  color: var(--color-fg);
+}
+
+.seg-btn[aria-pressed="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+/* Two headings or more: the contents beside the text, sticky while reading. */
+.reader-grid {
+  display: grid;
+  grid-template-columns: minmax(140px, 190px) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.toc {
+  position: sticky;
+  top: var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.toc ol {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-left: 1px solid var(--color-border);
+}
+
+.toc li {
+  margin: 0;
+}
+
+.toc a {
+  display: block;
+  padding: 2px var(--space-3);
+  color: var(--color-muted);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.toc a:hover {
+  background: var(--color-surface);
+  color: var(--color-fg);
+}
+
+.toc-l4 {
+  padding-left: var(--space-3);
+}
+
+.toc-l5 {
+  padding-left: var(--space-5);
+}
+
+.toc-l6 {
+  padding-left: var(--space-7);
+}
+
+/* The text itself: the serif at reading size, a 72ch measure, the body's
+   own headings in the same voice as the title. */
+.reader {
+  max-width: 72ch;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  line-height: 1.65;
+}
+
+.reader p {
+  margin: 0 0 var(--space-3);
+}
+
+.reader h3,
+.reader h4,
+.reader h5,
+.reader h6 {
+  margin: var(--space-5) 0 var(--space-2);
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.005em;
+  text-transform: none;
+  color: var(--color-fg);
+}
+
+.reader h3:first-child,
+.reader h4:first-child {
+  margin-top: 0;
+}
+
+.doc .reader h3 {
+  font-size: var(--text-lg);
+}
+
+.doc .reader h4 {
+  font-size: var(--text-md);
+}
+
+.doc .reader h5,
+.doc .reader h6 {
+  font-family: var(--font-body);
+  font-size: var(--text-base);
+  letter-spacing: 0;
+}
+
+.reader ul,
+.reader ol {
+  margin: 0 0 var(--space-3);
+  padding-left: 1.4em;
+}
+
+.reader ul {
+  list-style: disc;
+}
+
+.reader ol {
+  list-style: decimal;
+}
+
+.reader li {
+  margin: 2px 0;
+}
+
+.reader li::marker {
+  color: var(--color-muted);
+}
+
+.reader blockquote {
+  margin: 0 0 var(--space-3);
+  padding: var(--space-1) var(--space-4);
+  border-left: 2px solid var(--color-border-strong);
+  color: var(--color-muted);
+}
+
+.reader hr {
+  margin: var(--space-5) 0;
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.reader code {
+  font-size: 0.86em;
+}
+
+.reader a {
+  text-underline-offset: 3px;
+}
+
+.reader .link {
+  font-family: inherit;
+  text-decoration-thickness: 1px;
+}
+
+pre.code {
+  position: relative;
+  padding-top: var(--space-5);
+}
+
+pre.code[data-lang]::before {
+  content: attr(data-lang);
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+/* The frontmatter as a list: a key, its value, then its nested lines. */
+.doc-facts.fm {
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
+.fm-value .fm-line {
+  padding-left: var(--space-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fm-line[data-depth="2"] {
+  padding-left: var(--space-5);
+}
+
+.fm-line[data-depth="3"] {
+  padding-left: var(--space-7);
+}
+
+.fm-line[data-depth="4"],
+.fm-line[data-depth="5"],
+.fm-line[data-depth="6"] {
+  padding-left: var(--space-7);
+}
+
+/* ---------- editor ---------- */
+
+textarea.editor {
+  min-height: 60vh;
+  padding: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+  tab-size: 4;
+}
+
+.editor .doc-head {
+  margin-bottom: var(--space-4);
+}
+
+.editor .form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.editor .form-actions .help {
+  margin: 0;
+}
+
+.alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.alert-actions .btn {
+  min-height: 30px;
+}
+
+/* ---------- search preview ---------- */
+
+.filter-grow {
+  flex: 1 1 240px;
+}
+
+.filter-row-end {
+  justify-content: flex-end;
+}
+
+.result-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.result-modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.alert-inline {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-sm);
+  background: var(--color-warning-soft);
+  font-size: var(--text-sm);
+}
+
+.alert-inline .icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--color-warning);
+}
+
+.hits {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A hit: its score in the margin, the chunk as the agent reads it. */
+.hit {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: var(--space-4);
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.hits .hit:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.hits .hit:last-child {
+  padding-bottom: 0;
+}
+
+.hit-score {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding-top: 2px;
+}
+
+.hit-score .num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-md);
+}
+
+.hit-score-label {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.hit-path {
+  margin-bottom: var(--space-1);
+}
+
+.hit-title {
+  margin-bottom: var(--space-1);
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.hit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+.hit-heading {
+  margin-bottom: var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+.hit-text {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hit-desc {
+  margin-top: var(--space-2);
   font-size: var(--text-sm);
 }
 
@@ -1295,9 +1715,35 @@ textarea::placeholder {
   .viewer-list {
     position: static;
   }
+
+  .reader-grid {
+    grid-template-columns: 1fr;
+    gap: var(--space-3);
+  }
+
+  .toc {
+    position: static;
+  }
+
+  .toc ol {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+    border-left: 0;
+  }
+
+  .toc li[class*="toc-l"] {
+    padding-left: 0;
+  }
+
+  .toc a {
+    padding: 2px var(--space-2);
+    background: var(--color-surface);
+    border-radius: var(--radius-sm);
+  }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 800px) {
   .shell {
     grid-template-columns: 1fr;
   }
@@ -1361,6 +1807,18 @@ textarea::placeholder {
 
   .copy-row pre {
     width: 100%;
+  }
+
+  .hit {
+    grid-template-columns: 1fr;
+    gap: var(--space-2);
+  }
+
+  .hit-score {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: flex-start;
+    gap: var(--space-2);
   }
 }
 
