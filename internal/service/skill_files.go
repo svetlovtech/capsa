@@ -278,7 +278,7 @@ func (s *Service) ImportSkills(ctx context.Context, actor, dir, slug string, pru
 	case !errors.Is(err, ErrNoBundle):
 		return nil, err
 	default:
-		if b, err = s.ensureBundle(ctx, slug, slug, "", ""); err != nil {
+		if b, err = s.ensureBundle(ctx, s.repo, slug, slug, "", ""); err != nil {
 			return nil, err
 		}
 	}
@@ -323,7 +323,7 @@ func (s *Service) ImportSkills(ctx context.Context, actor, dir, slug string, pru
 		}
 		st.Removed = int(n)
 	}
-	if _, err := s.rebuildEdges(ctx, b.ID, nil); err != nil {
+	if _, err := s.rebuildEdges(ctx, s.repo, b.ID, nil); err != nil {
 		return nil, err
 	}
 	pending, err := s.repo.CountPendingChunks(ctx, b.ID)

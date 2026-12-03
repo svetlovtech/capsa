@@ -26,19 +26,19 @@ const skillType = "Skill"
 // SkillFileInput is a skill file to store. The size and the hash are the
 // store's to compute, from the content: a caller cannot get them wrong.
 type SkillFileInput struct {
-	Path      string
-	MediaType string
-	Content   string
+	Path      string `json:"path"`
+	MediaType string `json:"media_type"`
+	Content   string `json:"content"`
 }
 
 // SkillFileInfo is one file of a skill as a listing shows it: no content.
 type SkillFileInfo struct {
-	ID        int64     `db:"id"`
-	Path      string    `db:"path"`
-	MediaType string    `db:"media_type"`
-	Size      int       `db:"size"`
-	SHA256    string    `db:"sha256"`
-	CreatedAt time.Time `db:"created_at"`
+	ID        int64     `db:"id" json:"id"`
+	Path      string    `db:"path" json:"path"`
+	MediaType string    `db:"media_type" json:"media_type"`
+	Size      int       `db:"size" json:"size"`
+	SHA256    string    `db:"sha256" json:"sha256"`
+	CreatedAt time.Time `db:"created_at" json:"created_at"`
 }
 
 // SkillFile is one file of a skill with its content, opened. ConceptID is
@@ -46,8 +46,8 @@ type SkillFileInfo struct {
 // for.
 type SkillFile struct {
 	SkillFileInfo
-	ConceptID int64  `db:"concept_id"`
-	Content   string `db:"content"`
+	ConceptID int64  `db:"concept_id" json:"concept_id"`
+	Content   string `db:"content" json:"content"`
 }
 
 const skillFileColumns = `id AS id, path AS path, media_type AS media_type, size AS size, sha256 AS sha256,
@@ -56,25 +56,25 @@ const skillFileColumns = `id AS id, path AS path, media_type AS media_type, size
 // SkillFileContent is a skill file with its content and the path of the
 // skill (the concept) it belongs to: what an export writes back as folders.
 type SkillFileContent struct {
-	ConceptPath string `db:"concept_path"`
+	ConceptPath string `db:"concept_path" json:"concept_path"`
 	SkillFile
 }
 
 // SkillConcept is a Skill concept of a bundle: its id, its path and its
 // whole file, opened — the SKILL.md of a skill, wherever it is stored.
 type SkillConcept struct {
-	ID      int64  `db:"id"`
-	Path    string `db:"path"`
-	Content string `db:"content"`
+	ID      int64  `db:"id" json:"id"`
+	Path    string `db:"path" json:"path"`
+	Content string `db:"content" json:"content"`
 }
 
 // SkillFilesAudit is the audit row a write of a skill's files records; the
 // row commits with the files or not at all.
 type SkillFilesAudit struct {
-	TokenID  string
-	Actor    string
-	BundleID string
-	Path     string
+	TokenID  string `json:"token_id"`
+	Actor    string `json:"actor"`
+	BundleID string `json:"bundle_id"`
+	Path     string `json:"path"`
 }
 
 // ReplaceSkillFiles stores files as the whole set of the concept's skill
