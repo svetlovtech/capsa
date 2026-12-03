@@ -104,8 +104,10 @@ type embeddingsResponse struct {
 }
 
 // Embed sends the texts in batches, with the kind's prefix, and returns one
-// vector per text in order. A rate limit, a server error or a network error
-// is retried; a client error (bad key, unknown model) is returned at once.
+// vector per text in order. A rate limit, a server error or an exchange that
+// did not complete is retried with backoff; anything else is final and is
+// returned at once — a client error (bad key, unknown model), or an answer
+// that is not usable (a wrong dimension, a body that does not parse).
 func (p *OpenAI) Embed(ctx context.Context, texts []string, kind Kind) ([][]float32, error) {
 	prefix, inputType := p.cfg.DocPrefix, "document"
 	if kind == Query {
@@ -159,11 +161,24 @@ func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) 
 			return vecs, nil
 		}
 		lastErr = err
-		if re, ok := errors.AsType[*statusError](err); ok && !re.retryable {
+		if !retryable(err) {
 			return nil, err
 		}
 	}
 	return nil, lastErr
+}
+
+// retryable reports whether asking again can change the outcome: a rate limit,
+// a server error, an answer with the wrong number of vectors, or an exchange
+// that did not complete. Anything else is final — a client error, a wrong
+// dimension, an index twice, a body that does not parse — and is returned at
+// once: the same answer came back after every backoff.
+func retryable(err error) bool {
+	if se, ok := errors.AsType[*statusError](err); ok {
+		return se.retryable
+	}
+	_, cut := errors.AsType[*transportError](err)
+	return cut
 }
 
 // statusError is an HTTP failure; retryable marks 429 and 5xx.
@@ -181,6 +196,15 @@ func (e *statusError) Error() string {
 	return fmt.Sprintf("embeddings API status %d: %s", e.status, e.message)
 }
 
+// transportError is an exchange that did not complete: the request never
+// reached the provider, or the answer was cut on its way back. No answer was
+// given, so the next attempt is worth making.
+type transportError struct{ err error }
+
+func (e *transportError) Error() string { return e.err.Error() }
+
+func (e *transportError) Unwrap() error { return e.err }
+
 func (p *OpenAI) post(ctx context.Context, body []byte, want int) ([][]float32, error) {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/embeddings", bytes.NewReader(body))
 	if err != nil {
@@ -192,7 +216,7 @@ func (p *OpenAI) post(ctx context.Context, body []byte, want int) ([][]float32, 
 	}
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("call embeddings API: %w", err)
+		return nil, &transportError{fmt.Errorf("call embeddings API: %w", err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	// 64 vectors of 1024 floats come to about 1 MB of JSON text: a fixed
@@ -202,7 +226,7 @@ func (p *OpenAI) post(ctx context.Context, body []byte, want int) ([][]float32, 
 	limit := int64(want)*int64(p.cfg.Dim)*32 + 1<<16
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
-		return nil, fmt.Errorf("read embeddings response: %w", err)
+		return nil, &transportError{fmt.Errorf("read embeddings response: %w", err)}
 	}
 	var out embeddingsResponse
 	if err := json.Unmarshal(raw, &out); err != nil && resp.StatusCode == http.StatusOK {

@@ -40,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `capsa import --dir .` (and a bundle root whose own name starts with a dot) scanned nothing and reported an empty bundle; with `--prune` it removed every concept of the bundle. The bundle root is scanned however it was named.
 - The reranker's request shape is inferred from the endpoint's domain, not from the end of its host name: `notvoyageai.com` was taken for Voyage and would have been sent an `x-api-key` instead of a bearer token. The host itself or a subdomain of a provider's domain matches; a look-alike is generic.
+- The embeddings client retries only what can change — a rate limit, a server error, a provider that answered too few vectors, an exchange that did not complete — and returns every other failure at once. A wrong dimension, an index twice, a body that does not parse and a client error used to cost three backoffs and give the same answer each time.
 
 ### Docs
 

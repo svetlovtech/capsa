@@ -141,7 +141,7 @@ func TestOpenAIRejectsBadAnswers(t *testing.T) {
 	t.Cleanup(srv.Close)
 	p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "m", Dim: 3})
 	require.NoError(t, err)
-	p.backoff = time.Millisecond // the client retries every failure; a short backoff keeps the test quick
+	p.backoff = time.Millisecond
 	_, err = p.Embed(context.Background(), []string{"x"}, Query)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "2 dimensions, want 3")
@@ -184,6 +184,99 @@ func TestOpenAIRejectsBadAnswers(t *testing.T) {
 	_, err = p.Embed(context.Background(), []string{"x"}, Query)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no credits")
+}
+
+// stub is an endpoint with one fixed answer, counting its calls.
+func stub(t *testing.T, answer string, status int) (*OpenAI, *atomic.Int32) {
+	t.Helper()
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		if status != 0 {
+			w.WriteHeader(status)
+		}
+		_, _ = w.Write([]byte(answer))
+	}))
+	t.Cleanup(srv.Close)
+	p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "m", Dim: 3})
+	require.NoError(t, err)
+	p.backoff = time.Millisecond
+	return p, &calls
+}
+
+// An answer that will not change by asking again fails at once, after one
+// request: a wrong dimension, an index twice, a body that does not parse, a
+// client error, a 200 that carries an error. Retrying these cost three
+// backoffs per failure and never changed the outcome.
+func TestOpenAIFinalAnswersAreNotRetried(t *testing.T) {
+	cases := map[string]struct {
+		answer string
+		status int
+		texts  int // the texts asked for (0: one)
+		want   string
+	}{
+		"wrong dimension":   {answer: `{"data":[{"index":0,"embedding":[1,2]}]}`, want: "2 dimensions, want 3"},
+		"index twice":       {answer: `{"data":[{"index":0,"embedding":[1,0,0]},{"index":0,"embedding":[0,1,0]}]}`, texts: 2, want: "returned index 0 twice"},
+		"does not parse":    {answer: `{"data":[{"index":0,"embedding":"nope"}]}`, want: "does not parse"},
+		"not JSON at all":   {answer: `<html>gateway</html>`, want: "does not parse"},
+		"client error":      {answer: `{"error":{"message":"bad key"}}`, status: 401, want: "status 401"},
+		"error in a 200":    {answer: `{"error":{"message":"no credits"}}`, want: "no credits"},
+		"forbidden":         {answer: `no`, status: 403, want: "status 403"},
+		"payload too large": {answer: `no`, status: 413, want: "status 413"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			p, calls := stub(t, tc.answer, tc.status)
+			texts := []string{"x"}
+			if tc.texts == 2 {
+				texts = append(texts, "y")
+			}
+			_, err := p.Embed(t.Context(), texts, Query)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+			assert.Equal(t, int32(1), calls.Load(), "a final answer is not asked for again")
+		})
+	}
+	// A base URL that is not one is final too.
+	p, err := NewOpenAI(&OpenAIConfig{BaseURL: "http://x y", Model: "m", Dim: 3})
+	require.NoError(t, err)
+	p.backoff = time.Millisecond
+	_, err = p.Embed(t.Context(), []string{"x"}, Query)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "build request:")
+}
+
+// What can change by asking again is asked for again: a server error, a rate
+// limit, an answer that was cut on the way.
+func TestOpenAIRetriesWhatCanChange(t *testing.T) {
+	// 503, 429, then the answer.
+	p, _, calls := api(t, map[int]int{1: 503, 2: 429})
+	vecs, err := p.Embed(t.Context(), []string{"x"}, Query)
+	require.NoError(t, err)
+	require.Len(t, vecs, 1)
+	assert.Equal(t, int32(3), calls.Load())
+
+	// A cut answer, then a whole one.
+	var cut atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if cut.Add(1) > 1 {
+			_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,0,0]}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"emb`))
+		w.(http.Flusher).Flush()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		require.NoError(t, err)
+		_ = conn.Close()
+	}))
+	t.Cleanup(srv.Close)
+	p, err = NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "m", Dim: 3})
+	require.NoError(t, err)
+	p.backoff = time.Millisecond
+	vecs, err = p.Embed(t.Context(), []string{"x"}, Query)
+	require.NoError(t, err, "the exchange failed, not the answer: the next attempt is worth making")
+	require.Len(t, vecs, 1)
+	assert.Equal(t, int32(2), cut.Load())
 }
 
 func TestNewOpenAIValidatesConfig(t *testing.T) {
@@ -237,7 +330,7 @@ func TestFakeIsDeterministicAndUnit(t *testing.T) {
 
 // A batch of 64 vectors of 1024 floats is more than 1 MiB of JSON; the
 // client used to cap the answer at 1 MiB and read the cut JSON as "0
-// vectors" (first import, issue #1508).
+// vectors" (the first import of a real bundle).
 func TestOpenAIReadsLargeAnswers(t *testing.T) {
 	var payload strings.Builder
 	payload.WriteString(`{"data":[`)
