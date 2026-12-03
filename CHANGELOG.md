@@ -51,7 +51,7 @@
 
 - The lint gate is wider: 44 linters and 21 revive rules, each clean on the whole tree when enabled. CI now runs the first gate of the definition of done too, `golangci-lint fmt` (gofmt and goimports).
 - `capsa doctor` asks pgvector's version once; the repository checks the error of every query; the mass rewrite reads each table through one typed helper; a 1024-dimension vector is rendered in 2 allocations instead of 1039. No change in behaviour, output or SQL.
-- The test suite covers 91.4 % of the statements (from 74.7 %): the CLI and the test database helper had no tests at all.
+- The test suite covers 90.9 % of the statements (from 74.7 %): the CLI and the test database helper had no tests at all.
 - `memory_put` parses the file before it resolves the bundle, so a file that is not a concept no longer leaves an empty bundle behind.
 - The worker no longer returns early when no embeddings provider is configured.
 - The MCP wire format: a POST carries `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name`, the `_meta` triple of the revision, and `Accept: application/json, text/event-stream`; answers are `application/json` with `resultType: "complete"`. `scripts/smoke.sh` speaks it and checks `server/discover` and `tools/list`.
