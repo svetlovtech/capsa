@@ -79,7 +79,7 @@ func (c *cli) service() (*service.Service, error) {
 		return c.svc, nil
 	}
 	ctx := context.Background()
-	pool, err := database.Open(ctx, c.cfg.DatabaseURL)
+	pool, err := database.OpenWithVector(ctx, c.cfg.DatabaseURL, c.cfg.VectorEFSearch)
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
 	}
