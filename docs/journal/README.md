@@ -84,3 +84,4 @@ the same day by `feat/config-export`.
 | 013 | 2026-12-03 | [What five clean branches did to each other](013-2026-12-03-what-five-clean-branches-did-to-each-other.md) |
 | 014 | 2026-12-03 | [A skill is a folder, and its files are sealed content](014-2026-12-03-a-skill-is-a-folder.md) |
 | 015 | 2026-12-03 | [The configuration travels as one file](015-2026-12-03-the-configuration-travels-as-one-file.md) |
+| 016 | 2026-12-03 | [The agent decides, capsa proposes; a consolidation never deprecates](016-2026-12-03-the-agent-decides-capsa-proposes.md) |
