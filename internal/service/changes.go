@@ -30,27 +30,54 @@ type ChangePage struct {
 	HasMore bool     `json:"has_more"`
 }
 
+// feedLimit is the page size asked for: 0 is a page of DefaultChangesLimit,
+// anything else is clamped to 1..MaxChangesLimit.
+func feedLimit(limit int) int {
+	if limit == 0 {
+		return DefaultChangesLimit
+	}
+	return min(max(limit, 1), MaxChangesLimit)
+}
+
 // Changes returns what changed after the cursor since — the audit log is the
 // feed, and every write that changes knowledge commits with its row, so a
-// change is never missing from it. since 0 starts at the beginning. limit 0
-// is a page of DefaultChangesLimit, at most MaxChangesLimit. The token's
-// bundle restriction holds as on every read: a change of a bundle it may not
-// see never appears. The actions shown: concept.put, concept.edit,
-// concept.deprecate, concept.delete, task.create, task.claim, task.complete,
-// task.fail, task.release, skill.put, bundle.import, bundle.delete. A write
-// that changed nothing is not a change. The feed opens no content: it reads
-// the same on a sealed instance with or without a key.
-func (s *Service) Changes(ctx context.Context, tok *store.Token, since int64, limit int) (*ChangePage, error) {
-	if since < 0 {
-		since = 0
+// change is never missing from it. since nil is a baseline at the head: no
+// changes, and Next is the head, so that a client that starts polling from
+// there hears of what comes next and replays nothing of the past; a client
+// that wants recent history asks for since = head − N. limit 0 is a page of
+// DefaultChangesLimit, at most MaxChangesLimit.
+//
+// bundle, when named, narrows the feed to that bundle, and must be one the
+// token may read: a bundle it may not, or one that is not there, answers
+// ErrNoBundle like an unknown one. Without a name the token's restriction
+// holds as on every read: a change of a bundle it may not see never appears.
+//
+// Each change carries the actor — a token's name, an identifier, never
+// content — so that a client can skip its own writes. The actions shown:
+// concept.put, concept.edit, concept.deprecate, concept.delete, task.create,
+// task.claim, task.complete, task.fail, task.release, skill.put,
+// bundle.import, bundle.delete. A write that changed nothing is not a
+// change. The feed opens no content: it reads the same on a sealed instance
+// with or without a key.
+func (s *Service) Changes(ctx context.Context, tok *store.Token, since *int64, bundle string, limit int) (*ChangePage, error) {
+	limit = feedLimit(limit)
+	if since == nil {
+		// The baseline is taken at the head of the whole log, whatever
+		// bundle is named: the cursor is the log's.
+		head, err := s.repo.AuditHead(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("changes: %w", err)
+		}
+		if _, err := s.feedBundle(ctx, tok, bundle); err != nil {
+			return nil, err
+		}
+		return &ChangePage{Changes: []Change{}, Next: head}, nil
 	}
-	switch limit {
-	case 0:
-		limit = DefaultChangesLimit
-	default:
-		limit = min(max(limit, 1), MaxChangesLimit)
+	bundleIDs, err := s.feedBundle(ctx, tok, bundle)
+	if err != nil {
+		return nil, err
 	}
-	rows, head, err := s.repo.Changes(ctx, since, limit+1, tok.BundleIDs)
+	rows, head, err := s.repo.Changes(ctx, max(*since, 0), limit+1, bundleIDs)
 	if err != nil {
 		return nil, fmt.Errorf("changes: %w", err)
 	}
@@ -68,4 +95,21 @@ func (s *Service) Changes(ctx context.Context, tok *store.Token, since int64, li
 		page.Next = head // an empty page ends at the head: a cursor past it comes back with the head
 	}
 	return page, nil
+}
+
+// feedBundle is the bundle filter of the feed: the named bundle, which the
+// token must be allowed to read (ErrNoBundle otherwise, as for a bundle
+// that is not there), or the token's own restriction when none is named.
+func (s *Service) feedBundle(ctx context.Context, tok *store.Token, bundle string) ([]string, error) {
+	if bundle == "" {
+		return tok.BundleIDs, nil
+	}
+	b, err := s.bundle(ctx, bundle)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	return []string{b.ID}, nil
 }

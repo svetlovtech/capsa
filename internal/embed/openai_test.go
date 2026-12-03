@@ -101,6 +101,50 @@ func TestOpenAIEmbedDocumentPrefixAndEmpty(t *testing.T) {
 	assert.Equal(t, int32(1), calls.Load())
 }
 
+// OpenRouter's provider.data_collection "deny" goes into the body of every
+// call exactly when it is configured, and nothing goes in otherwise — the
+// field is opt-in by setting, since another endpoint may refuse a key it
+// does not know. "deny" is the one value; "allow" is OpenRouter's default
+// and is not capsa's to send.
+func TestOpenAISendsDataCollectionOnlyWhenSet(t *testing.T) {
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(raw, &body))
+		bodies = append(bodies, body)
+		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1,0,0]}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	for name, dc := range map[string]string{"deny": DenyDataCollection, "empty": ""} {
+		p, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "m", Dim: 3, DataCollection: dc})
+		require.NoError(t, err, name)
+		_, err = p.Embed(t.Context(), []string{"one text"}, Document)
+		require.NoError(t, err, name)
+		require.NotEmpty(t, bodies, name)
+		body := bodies[len(bodies)-1]
+		raw, err := json.Marshal(body)
+		require.NoError(t, err, name)
+		if dc == "" {
+			assert.NotContains(t, string(raw), `"provider"`, "%s: nothing is sent", name)
+			continue
+		}
+		assert.Equal(t, map[string]any{"data_collection": "deny"}, body["provider"], name)
+		assert.JSONEq(t, `{"data_collection":"deny"}`, mustRaw(t, body["provider"]), "%s: the field exactly", name)
+	}
+	_, err := NewOpenAI(&OpenAIConfig{BaseURL: srv.URL, Model: "m", Dim: 3, DataCollection: "allow"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"deny" or empty`)
+}
+
+func mustRaw(t *testing.T, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	return string(raw)
+}
+
 func TestOpenAIRetriesAndFails(t *testing.T) {
 	// 500, 429, then 200: retried, answer returned.
 	p, _, calls := api(t, map[int]int{1: 500, 2: 429})

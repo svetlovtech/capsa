@@ -259,6 +259,22 @@ func mayPutType(tok *store.Token, typ string) error {
 	return mayWrite(tok)
 }
 
+// mayOverwriteType applies the scope rule of a concept type to the concept
+// a write replaces. mayPutType has judged the new file; a Skill is not
+// replaced by another type under `write` alone — that would be the scope
+// rule ("an agent must not be able to rewrite the skills it runs under")
+// defeated by deletion: the skill would be gone from skill_list while its
+// path served the Document to every search. stored is nil for a new concept.
+func mayOverwriteType(tok *store.Token, stored *store.Concept, newType string) error {
+	if stored == nil || stored.Type != okf.SkillType || newType == okf.SkillType {
+		return nil
+	}
+	if !tok.HasScope(store.ScopeSkills) {
+		return fmt.Errorf("%w: %s is a Skill; replacing it with a %s needs the %q scope too", ErrForbidden, stored.Path, newType, store.ScopeSkills)
+	}
+	return nil
+}
+
 // systemToken stands in for a caller that is the process itself: the CLI,
 // which holds the database and may write anything, Skills included.
 func systemToken(name string) *store.Token {
@@ -508,10 +524,19 @@ func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string
 // each exactly as stored, plus a generated root index.md. Reserved files
 // (index.md, log.md) are not stored, so the export regenerates index.md and
 // writes no log.md. Returns the number of concepts written.
-func (s *Service) ExportBundle(ctx context.Context, slug, dir string) (int, error) {
+//
+// dir is written only when it does not exist yet or is empty — a mass
+// write into a directory that holds something else is not capsa's to make
+// (rule 4) — unless overwrite is set, and then the files written replace
+// those of the same name and nothing else in dir is touched. The files are
+// plaintext: treat the directory like the key.
+func (s *Service) ExportBundle(ctx context.Context, slug, dir string, overwrite bool) (int, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return 0, err
+	}
+	if err := exportDirState(dir, overwrite); err != nil {
+		return 0, err // worded for the caller, who names the command
 	}
 	rows, err := s.repo.ListConceptContents(ctx, b.ID)
 	if err != nil {
@@ -556,7 +581,17 @@ func chunkInputs(body string) []store.ChunkInput {
 // rebuildEdges stores the bundle graph computed from the given concepts. Of
 // the task edges only depends_on is stored: blocks is its reverse, which
 // Edges computes, and a relationship is stored once.
+//
+// The bundle's row lock comes first, before a concept is read: a rebuild
+// is whole-bundle — delete everything, insert what the files say now — so
+// one that read before another's commit and wrote after it would put back
+// the links the other removed. Under the lock the second rebuild reads
+// what the first committed. For a put or a bundle's import the lock is
+// held since its first statement and this only re-takes it.
 func (s *Service) rebuildEdges(ctx context.Context, repo *store.Repo, bundleID string, concepts []*okf.Concept) (int, error) {
+	if err := repo.LockBundle(ctx, bundleID); err != nil {
+		return 0, fmt.Errorf("rebuild edges: %w", err)
+	}
 	var scan *okf.Bundle
 	if concepts == nil {
 		rows, err := repo.ListConceptContents(ctx, bundleID)
@@ -617,6 +652,12 @@ type ConceptView struct {
 	Version      int              `json:"version"`
 	Content      string           `json:"content"`
 	Neighbors    []store.Neighbor `json:"neighbors,omitempty"`
+	// Changed says whether the write that returns this view stored a new
+	// version. False for a write that changed nothing — the same content
+	// put again, a deprecation of what is deprecated, an edit that reads
+	// the same — which is a success, and an agent must see it as one. A
+	// read leaves it empty.
+	Changed bool `json:"changed,omitempty"`
 }
 
 func (s *Service) view(ctx context.Context, b *store.Bundle, c *store.Concept) (*ConceptView, error) {
@@ -747,13 +788,25 @@ func parse(p, content string) (*okf.Concept, error) {
 }
 
 // PutConcept stores a concept from its whole file content: a new concept, or
-// a new version of an existing one. Unchanged content is a no-op. The
-// concept is chunked and embedded at once when the provider answers; when it
-// does not, the chunks wait for the worker. ExpectVersion refuses the write
-// when the concept is not at the version the caller read. The write records
-// its audit row in its own transaction.
+// a new version of an existing one. Unchanged content is a no-op, and the
+// view says so (Changed false, with the stored version). The concept is
+// chunked and embedded at once when the provider answers; when it does not,
+// the chunks wait for the worker. ExpectVersion refuses the write when the
+// concept is not at the version the caller read. A Task — written, or
+// overwritten — is refused with store.ErrLeaseHeld while another token holds
+// its lease: a claimed task is changed by its holder's hand only (the
+// transitions and the janitor pass their own rule). The trust rule holds on
+// every put: a `verified` event that is added or changed takes `admin`
+// (mayVerify), and a put whose text differs from the stored file while
+// `generated.at` did not move is a generation capsa stamps, so the concept
+// reads as unverified until a person confirms it again (newGeneration; an
+// identical re-put is a no-op). The write records its audit row in its own
+// transaction.
 func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string, opts ...WriteOption) (*ConceptView, bool, error) {
 	o := writeOpts(opts)
+	if o.versionChecked && o.expectedVersion < 0 {
+		return nil, false, fmt.Errorf("%w: %d; 0 creates only, a stored version is 1 or more", ErrInvalidVersion, o.expectedVersion)
+	}
 	if err := ValidatePath(conceptPath); err != nil {
 		return nil, false, err
 	}
@@ -765,58 +818,161 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 	if err := mayPutType(tok, c.Type); err != nil {
 		return nil, false, err
 	}
-	row := s.conceptRow("", c) // the bundle is known inside the transaction
-	// One transaction: the bundle when the write creates it, the concept and
-	// its audit row, the chunks and the edges commit together or not at all.
-	// (A chunk write that failed used to leave the new version stored with
-	// the previous version's chunks; a refused row left an empty bundle.)
 	var (
 		b   *store.Bundle
+		row *store.Concept
 		res store.UpsertConceptResult
 	)
 	err = s.repo.InTx(ctx, func(tx *store.Repo) error {
-		b, err = s.bundleForWriteOn(ctx, tx, tok, slug)
-		if err != nil {
-			return err
-		}
-		row.BundleID = b.ID
-		res, err = tx.UpsertConceptIf(ctx, row, tok.Name, o.storeOptions(tok))
-		if err != nil {
-			if errors.Is(err, store.ErrVersionConflict) || errors.Is(err, store.ErrLeaseHeld) {
-				return err //nolint:wrapcheck // an answer of the write, worded already: a prefix would bury the conflict
-			}
-			return fmt.Errorf("put concept: %w", err)
-		}
-		if !res.Changed {
-			return nil
-		}
-		if err := tx.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
-			return fmt.Errorf("put concept: %w", err)
-		}
-		if o.noEdges {
-			return nil
-		}
-		_, err = s.rebuildEdges(ctx, tx, b.ID, nil)
+		var err error
+		b, row, res, err = s.writeConcept(ctx, tx, tok, slug, p, c, o, nil)
 		return err
 	})
 	if err != nil {
-		return nil, false, err
+		return nil, false, err //nolint:wrapcheck // worded inside: an answer of the write as it is, the rest with its operation
+	}
+	return s.written(ctx, b, row, res)
+}
+
+// writeConcept is the transaction of a concept write, on the repository's
+// transaction: the bundle when the write creates it, the concept, the
+// chunks, the edges — then more, what belongs to the same write and must
+// commit with the concept (a skill's files) — and the audit row, last.
+//
+// One transaction: everything here commits together or not at all. (A
+// chunk write that failed used to leave the new version stored with the
+// previous version's chunks; a refused row left an empty bundle.) The row
+// is the write's last statement: every audit insert takes a lock that is
+// held until commit — so that ids follow commits — and this way it is held
+// for an insert and a commit, not for the edges.
+func (s *Service) writeConcept(ctx context.Context, tx *store.Repo, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions,
+	more func(tx *store.Repo, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult) error,
+) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
+	var res store.UpsertConceptResult
+	row := s.conceptRow("", c) // the bundle is known inside the transaction
+	b, err := s.bundleForWriteOn(ctx, tx, tok, slug)
+	if err != nil {
+		return nil, nil, res, err
+	}
+	// The bundle's row lock, before a concept row is locked: every writer
+	// to a bundle takes its locks in this order — the bundle, then its
+	// concepts — as a bundle's deletion does (the row, then the cascade), so
+	// the two wait for each other instead of deadlocking. Held to the
+	// commit, it is what makes the rebuild's whole-bundle read and write
+	// one step: a second writer reads what the first committed.
+	if err := tx.LockBundle(ctx, b.ID); err != nil {
+		return nil, nil, res, fmt.Errorf("put concept: %w", err)
+	}
+	// What the write meets, read under the row lock: the concept it
+	// overwrites, if there is one.
+	stored, err := tx.ConceptForUpdate(ctx, b.ID, p)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, nil, res, fmt.Errorf("put concept: %w", err)
+	}
+	if err := mayOverwriteType(tok, stored, c.Type); err != nil {
+		return nil, nil, res, err
+	}
+	if err := mayVerify(tok, stored, c); err != nil {
+		return nil, nil, res, err
+	}
+	if stored != nil {
+		content, stamp, err := s.newGeneration(tok, stored, row.Content, c)
+		if err != nil {
+			return nil, nil, res, err
+		}
+		if stamp {
+			// capsa authors this generation: the file is read again with its
+			// stamp, and stored as that.
+			if c, err = parse(p, content); err != nil {
+				return nil, nil, res, fmt.Errorf("stamp generation: %w", err)
+			}
+			row = s.conceptRow("", c)
+		}
+	}
+	row.BundleID = b.ID
+	so := o.storeOptions(tok)
+	audit := *so.Audit
+	so.Audit = nil
+	// The lease invariant: a claimed task is changed by its holder's hand
+	// only. A put of a Task — or of anything over a Task — is refused while
+	// another token holds its lease, unless the caller is a transition (its
+	// own token) or the janitor (any lease refuses).
+	if c.Type == okf.TaskType || (stored != nil && stored.Type == okf.TaskType) {
+		if o.exceptLeaseOf == "" && !o.anyLeaseRefuses {
+			so.ExceptLeaseOf = tok.ID
+		}
+	}
+	res, err = tx.UpsertConceptIf(ctx, row, tok.Name, so)
+	if err != nil {
+		if errors.Is(err, store.ErrLeaseHeld) {
+			return nil, nil, res, s.leaseHeldOn(ctx, stored, tok)
+		}
+		if errors.Is(err, store.ErrVersionConflict) {
+			return nil, nil, res, err //nolint:wrapcheck // an answer of the write, worded already: a prefix would bury the conflict
+		}
+		return nil, nil, res, fmt.Errorf("put concept: %w", err)
 	}
 	if res.Changed {
+		if err := tx.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
+			return nil, nil, res, fmt.Errorf("put concept: %w", err)
+		}
+		if !o.noEdges {
+			if _, err := s.rebuildEdges(ctx, tx, b.ID, nil); err != nil {
+				return nil, nil, res, err
+			}
+		}
+	}
+	if more != nil {
+		if err := more(tx, b, row, res); err != nil {
+			return nil, nil, res, err
+		}
+	}
+	if err := tx.WriteAudit(ctx, audit, row, res); err != nil {
+		return nil, nil, res, fmt.Errorf("put concept: %w", err)
+	}
+	return b, row, res, nil
+}
+
+// written is what comes after a write committed: the concept is indexed
+// when it changed, and the view of it says whether it did.
+func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult) (*ConceptView, bool, error) {
+	if res.Changed {
 		if err := s.indexConcept(ctx, res.ID); err != nil {
-			s.logger.Warn("capsa: concept stored, embedding deferred", "path", p, "error", err)
+			s.logger.Warn("capsa: concept stored, embedding deferred", "path", row.Path, "error", err)
 		}
 	}
 	row.ID, row.Version = res.ID, res.Version
 	v, err := s.view(ctx, b, row)
+	if v != nil {
+		v.Changed = res.Changed
+	}
 	return v, res.Created, err
+}
+
+// leaseHeldOn words a put refused because another token holds the lease of
+// the task it writes: the holder and until when — identifiers — and the way
+// out. When the lease moved on between the refusal and this read, the bare
+// answer is the true one.
+func (s *Service) leaseHeldOn(ctx context.Context, c *store.Concept, tok *store.Token) error {
+	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
+	if err != nil || !has || lease.TokenID == tok.ID {
+		return store.ErrLeaseHeld
+	}
+	return fmt.Errorf("%w: %s is held by %s until %s; the task tools write a claimed task, and a put writes it once it is free",
+		store.ErrLeaseHeld, c.Path, lease.Holder, lease.LeaseUntil.UTC().Format(time.RFC3339))
 }
 
 // DeprecateConcept marks a concept deprecated in its own frontmatter, with
 // an optional replacement, and stores that as a new version. ExpectVersion
 // is checked as on PutConcept; without one, the write is conditional on the
-// version this deprecation itself read.
+// version this deprecation itself read. Deprecating a concept that is
+// deprecated already changes nothing: the view says so (Changed false).
 func (s *Service) DeprecateConcept(ctx context.Context, tok *store.Token, slug, conceptPath, supersededBy string, opts ...WriteOption) (*ConceptView, error) {
+	if o := writeOpts(opts); o.versionChecked && o.expectedVersion < 1 {
+		// "Must not exist" on a deprecation is a contradiction: the concept
+		// is what is being deprecated.
+		return nil, fmt.Errorf("%w: %d; a deprecation needs a stored version, 1 or more", ErrInvalidVersion, o.expectedVersion)
+	}
 	p := NormalizePath(conceptPath)
 	if supersededBy != "" {
 		supersededBy = "/" + strings.Trim(supersededBy, "/")
@@ -916,7 +1072,10 @@ func lineBreak(line string) string {
 	return "\n"
 }
 
-// indexConcept embeds the pending chunks of one concept.
+// indexConcept embeds the pending chunks of one concept. The vectors are
+// stored under the version the chunks were cut from: a write that moved the
+// concept on while the provider answered makes them a no-op, and that
+// write's own indexing stores its own.
 func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	if s.embed == nil {
 		return ErrNoEmbeddings
@@ -940,7 +1099,7 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
-	if err := s.repo.SetChunkEmbeddings(ctx, conceptID, ords, vecs); err != nil {
+	if _, err := s.repo.SetChunkEmbeddings(ctx, conceptID, pending[0].Version, ords, vecs); err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
 	return nil
