@@ -71,6 +71,8 @@ The URL is `http://127.0.0.1:8116/mcp`, the header `Authorization: Bearer mem_�
 claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer mem_…"
 ```
 
+`capsa token create --client opencode` prints this entry with the token in it — also `--client claude-code`, `claude-desktop`, `cursor`, `codex`, and `--transport stdio` for the local form below ([the CLI reference](#cli-reference)).
+
 Claude Desktop, Cursor, Windsurf, Cline: a JSON entry under `mcpServers`. Clients call the transport `http` or `streamable-http`; some take `url` alone.
 
 ```json
@@ -298,7 +300,7 @@ Cobra: flags take two dashes, with a one-letter shorthand where listed. Every co
 | `capsa serve` | none | Runs the server: migrations, then `/mcp`, `/api/admin`, `/admin/`, `/healthz`, `/readyz`, and the worker — at start and then every `CAPSA_INDEX_INTERVAL_SECONDS`: the lease janitor always, the pending chunks when there is an embeddings provider — until SIGINT or SIGTERM. |
 | `capsa ready` | none | Probes `/readyz` of a running server and prints `ok`; the container healthcheck. Loopback only (`READINESS_ADDR` overrides the address). |
 | `capsa doctor` | `--fix` (default false) | Examines the database the way the server will use it: URL, connection, PostgreSQL version (13+), pgvector present, new enough (0.7.0+) and created in this database, the role's privilege to create tables, and the schema. `--fix` creates the pgvector extension when the server has it and the role may; nothing else is changed. Exit 1 when the server cannot start against this database. |
-| `capsa token create` | `--name`/`-n`, `--scopes`/`-s` (default `read`; `read,write,admin,skills`), `--bundles`/`-b` (slugs; empty = all) | Creates a token. The secret is shown once. |
+| `capsa token create` | `--name`/`-n`, `--scopes`/`-s` (default `read`; `read,write,admin,skills`), `--bundles`/`-b` (slugs; empty = all), `--client`/`-c` (`opencode`, `claude-code`, `claude-desktop`, `cursor`, `codex`), `--transport`/`-t` (`http`, the default; `stdio` — for `claude-desktop` the only one), `--url`/`-u` | Creates a token. The secret is shown once. With `--client` the answer also carries `client_config`: the entry that connects that client with this token — over HTTP (`--url`, or `http://<host>:<port>/mcp` from `CAPSA_HTTP_ADDR`; a loopback address gets a line on stderr), or as a process (`capsa mcp`, pointed at the env file in use through `ENV_FILE`, so the content key never enters a client's file). Each shape is the one the vendor documents; `claude-desktop` has stdio only, and `codex` reads the bearer from `CAPSA_TOKEN` of its environment. `--url` on `stdio` is a usage error. |
 | `capsa token revoke` | `--name`/`-n` | Revokes the token with that name. |
 | `capsa import` | `--dir`/`-d` and `--slug`/`-s` (required), `--prune`/`-p` (remove concepts the directory no longer holds), `--index`/`-i` (default true: embed the chunks left pending), `--wrap`/`-w` (also import plain markdown as concepts with synthesized frontmatter), `--skills` (the directory is a root of Agent Skills: each `<name>/SKILL.md` and its files becomes a Skill concept, the files sealed like every content column) | Stores a bundle directory. Unchanged concepts (same content hash) are left alone. Reports `concepts, created, updated, unchanged, removed, edges, pending_chunks` and `lint: {errors, warnings}` — what the linter found, which never blocks the import. |
 | `capsa export` | `--slug`/`-s` and `--dir`/`-d` (required), `--skills` (write the skills back as `<name>/SKILL.md` folders with their files) | Writes a bundle back as an OKF directory, each concept exactly as stored, plus a generated `index.md`. Files `0600`: plaintext, treat the directory like the key. |
@@ -309,6 +311,9 @@ Cobra: flags take two dashes, with a one-letter shorthand where listed. Every co
 | `capsa encrypt` | `--dry-run`, `--yes`/`-y` | Seals every plaintext content value in place. `--dry-run` counts and exits 0; without `--yes` it counts and exits 1; `--yes` rewrites. Proves the key first. |
 | `capsa decrypt` | `--dry-run`, `--yes`/`-y` | Opens every sealed value: turn encryption off, or prepare a key change — plaintext back into every row. The same three modes; `--yes` is the only one that writes. The answer carries `next`: to stay without encryption, remove `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` from the environment and restart, because a row written while a key is configured is sealed again. |
 | `capsa mcp` | none; reads `CAPSA_DATABASE_URL` and `CAPSA_TOKEN` | The MCP server over stdio for a client on the same host: the same tools as `/mcp`, every call made as the token in `CAPSA_TOKEN`. Exit 2 without the token (a usage error that says how to mint one), exit 1 for a token that is not active. Only the protocol reaches stdout; diagnostics go to stderr. It ends when the client closes the stream. |
+| `capsa config show` | `--json`/`-j` (default false) | Prints every `CAPSA_*` the server reads with the value in effect: a table, or one JSON document. Secrets are `set` or `empty` (`CAPSA_CONTENT_KEY`, `CAPSA_EMBEDDINGS_API_KEY`, `CAPSA_RERANK_API_KEY`), the key file is its path, the database password is `***`. Needs a configuration that loads; opens no database. |
+| `capsa config export` | `--out`/`-o` (the file; mode `0600`), `--redact`/`-r` (default false), `--format`/`-f` (`env`, the default; `json`), `--force` | Writes the **shared** settings — what must be the same for the same database to behave the same — as one env file for another machine: the database URL, the content key (the key file's value, so the file is self-contained), the embeddings block, the reranker block, `CAPSA_TOOLS`, `CAPSA_MCP_MAX_RESULT_BYTES`, `CAPSA_TASK_LEASE_SECONDS`, `CAPSA_INDEX_INTERVAL_SECONDS`; `CAPSA_INSTRUCTIONS_FILE` commented out. Left out, and named in the header as the machine's own: `CAPSA_HTTP_ADDR`, `CAPSA_LOG_LEVEL`, `CAPSA_LOG_FORMAT`, `READINESS_ADDR`. The file holds secrets in clear, so without `--redact` `--out` is required and an existing file is refused unless `--force`; with `--redact` the placeholders (`<set>`, `<empty>`, `<password>`) may go to stdout. stdout carries one JSON document: the path, the keys written, the keys redacted, the keys left out. |
+| `capsa config check` | none | On the other machine, with `ENV_FILE` naming the export: opens the database (migrated), runs the startup content check, and answers one document — the database reached, the schema version, `content: sealed \| plaintext \| mixed \| empty`, `key: matches \| wrong \| missing \| unverified`, the embedding model this machine would use — with a warning: the database does not record which model made its vectors, so compare `CAPSA_EMBEDDINGS_MODEL` with the export. Exit 1 when the database could not be opened or the key does not open the stored content. |
 | `capsa version`, `capsa --version` | none | Print the version. |
 
 ## Configuration
@@ -343,6 +348,30 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_CONTENT_KEY_FILE` | *(empty)* | A file (`chmod 600`) holding the key. Preferred over the variable and wins when both are set. Must be readable by its owner alone and non-empty. |
 
 The MCP settings (`CAPSA_INSTRUCTIONS_FILE`, `CAPSA_MCP_MAX_RESULT_BYTES`, `CAPSA_TOOLS`) and `CAPSA_TASK_LEASE_SECONDS` are on `main` and in the next release, not in 0.1.0. Three more variables, not server settings: `ENV_FILE` (another env file than `.env`), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). The tests read `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_NAME`, `DB_SSLMODE`; see [Development](#development).
+
+### The same database from another machine
+
+The configuration travels as one file. `capsa config show` says what is in effect here (secrets masked); `capsa config export` writes the shared settings — the key, the embedding model and the policy settings — to a `0600` file; carry it to the other machine, point `ENV_FILE` at it and check it there:
+
+```bash
+capsa config show                                   # what this machine uses; secrets masked
+capsa config export --out capsa.env                 # holds the content key: 0600, never committed
+# carry capsa.env (and the binary) to the other machine; edit CAPSA_DATABASE_URL and
+# CAPSA_EMBEDDINGS_BASE_URL there if the database or the embeddings endpoint is not at the same address
+ENV_FILE=~/capsa.env capsa config check             # the database reached, the key opens what is sealed
+ENV_FILE=~/capsa.env capsa serve                    # or copy the file as .env next to the binary
+```
+
+A client connects in one of two ways, and `token create` prints the entry either way. Mint it where the client runs — a stdio entry names the env file of that machine — with `ENV_FILE` set, since minting needs the database:
+
+```bash
+# the server at a URL (the default transport): --url, or http://<host>:<port>/mcp from CAPSA_HTTP_ADDR
+ENV_FILE=~/capsa.env capsa token create --name laptop-opencode --client opencode --url https://capsa.example.com/mcp
+# the server as a process: `capsa mcp`, handed the configuration by reference (ENV_FILE)
+ENV_FILE=~/capsa.env capsa token create --name laptop-claude --client claude-desktop
+```
+
+`--client` is `opencode`, `claude-code`, `claude-desktop` (stdio only), `cursor` or `codex`; the answer's `client_config` carries the entry the vendor documents, with the token in it, and — for `opencode`, `claude-code` and `codex` — the command that adds it. The embeddings model must be the same on every machine that embeds: the database does not record which model made its vectors, and `config check` says so on every run.
 
 ### Embeddings
 

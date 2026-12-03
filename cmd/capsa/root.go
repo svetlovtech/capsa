@@ -55,7 +55,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(
 		newServeCmd(c), newReadyCmd(c), newDoctorCmd(c), newTokenCmd(c), newImportCmd(c), newExportCmd(c),
 		newIndexCmd(c), newStatsCmd(c), newKeygenCmd(), newVersionCmd(), newEncryptCmd(c), newDecryptCmd(c),
-		newLintCmd(c), newMCPCmd(c),
+		newLintCmd(c), newMCPCmd(c), newConfigCmd(c),
 	)
 	return root
 }
@@ -79,7 +79,7 @@ func (c *cli) service() (*service.Service, error) {
 		return c.svc, nil
 	}
 	ctx := context.Background()
-	pool, err := database.Open(ctx, c.cfg.DatabaseURL)
+	pool, err := database.OpenWithVector(ctx, c.cfg.DatabaseURL, c.cfg.VectorEFSearch)
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
 	}
@@ -104,7 +104,7 @@ func (c *cli) wire(ctx context.Context, pool *pgxpool.Pool) (*service.Service, e
 	if err != nil {
 		return nil, fmt.Errorf("content key configuration: %w", err)
 	}
-	return service.New(repo, provider, c.logger, service.Config{}), nil
+	return c.cfg.NewService(repo, provider, c.logger) //nolint:wrapcheck // its one error is the reranker's, worded with the setting's name already
 }
 
 // close releases the database of a lazily opened service.

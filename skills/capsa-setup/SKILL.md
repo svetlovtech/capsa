@@ -309,6 +309,15 @@ capsa token create --name admin --scopes admin                       # for /api/
 capsa token create --name <client>-<user> --scopes read,write        # for the MCP client
 ```
 
+`--client <name>` makes `token create` print the client's entry too, in the
+answer's `client_config`: `--client opencode|claude-code|claude-desktop|cursor|codex`,
+over HTTP by default (`--transport http`: `--url`, or
+`http://<host>:<port>/mcp` from `CAPSA_HTTP_ADDR`) or as a process
+(`--transport stdio`: `capsa mcp`, pointed at the env file in use by absolute
+path through `ENV_FILE` — there must be one: `capsa config export --out FILE`
+first; the content key never enters a client's file). `claude-desktop` takes
+stdio only. Prefer it to the JSON blocks of step 6.
+
 Optional `--bundles kb,ops` limits a token to those bundles. The slugs must
 exist already — capsa resolves them to bundle ids at creation and answers
 `capsa: bundle not found` otherwise — so a restricted token is minted after
@@ -324,7 +333,8 @@ admin token in an MCP client.
 ## 6. Connect the MCP client
 
 Server address `http://127.0.0.1:8116/mcp`, header
-`Authorization: Bearer <token>`. Streamable HTTP.
+`Authorization: Bearer <token>`. Streamable HTTP. `capsa token create
+--client <name>` (step 5) prints each entry with the token in it; by hand:
 
 Claude Code:
 
@@ -519,6 +529,18 @@ not in it) and `capsa encrypt --yes` if content was stored before the key was
 set — or, to do without encryption from then on, `capsa decrypt --yes` and
 then the key removed from the environment.
 
+For a second machine on the same database — the user asks for one, or the
+client will run elsewhere — the configuration travels as one file:
+`capsa config export --out FILE` here (it holds the content key: mode 0600,
+never into a repository), carry the file and the binary, then there
+`ENV_FILE=FILE capsa config check` (the database reached, the key opens what
+is sealed, `key: matches`; the embedding model to compare), `ENV_FILE=FILE
+capsa serve` if that machine serves too, and `ENV_FILE=FILE capsa token
+create --client <name>` for its client — minted where the client runs, since
+a stdio entry names that machine's env file. The embedding model must be the
+same wherever anything is embedded: the database does not record which model
+made its vectors.
+
 ## Troubleshooting
 
 | symptom | cause | fix |
@@ -548,6 +570,7 @@ then the key removed from the environment.
 | MCP client says the server is unreachable | the server binds loopback and the client runs elsewhere (container, VM, WSL) | expose it deliberately: a reverse proxy with TLS in front, or `CAPSA_HTTP_ADDR=0.0.0.0:8116` on a trusted network — tokens still gate every route |
 | `capsa mcp` exits 2: `CAPSA_TOKEN is required` | the stdio server has no token to act as | `capsa token create --name <client>-<user> --scopes read,write`, and set it in the server's environment; never run a stdio server with the admin token |
 | `capsa mcp` exits 1: `CAPSA_TOKEN is not an active token` | revoked, unknown, or mistyped | mint a new one; the error never echoes the value |
+| `capsa config check` exits 1 with `key: wrong` or `key: missing` | another machine's key is not the one that sealed the content, or none is configured | take the key from the export of the machine that sealed it; without it the sealed content is unrecoverable |
 | a tool call answers `this token (…) has no "write" scope` | the token's scopes leave the tool out; the client cached a list from before the token changed | mint the token with the scope it needs; the client runs `tools/list` again |
 | a tool call answers `unknown tool "task_list"` | the tool's group is off in `CAPSA_TOOLS` | add the group to `CAPSA_TOOLS` and restart, or drop the tool from the client's instructions |
 | the client keeps calling a tool the server no longer offers | a stale catalog: the server was upgraded or `CAPSA_TOOLS` edited | `memory_whoami.catalog_hash` differs from the one the client saw: run `tools/list` again (the list is cached for a minute) |
