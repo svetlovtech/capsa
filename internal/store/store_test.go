@@ -1164,3 +1164,42 @@ func TestUpsertConceptOfAnUnknownBundle(t *testing.T) {
 	assert.NotContains(t, err.Error(), "upsert concept: insert concept:", "one operation prefix per call")
 	assert.Contains(t, err.Error(), "violates foreign key constraint")
 }
+
+// A page of a bundle's concepts is in path order, starts after the cursor,
+// and holds at most limit rows (0: every one of them).
+func TestListConceptsPage(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	for _, p := range []string{"a/1", "a/2", "a/3", "a/4", "a/5"} {
+		seedConcept(t, r, b.ID, p, "body "+p, nil)
+	}
+	paths := func(rows []ConceptSummary) []string {
+		out := make([]string, len(rows))
+		for i, c := range rows {
+			out[i] = c.Path
+		}
+		return out
+	}
+	page, err := r.ListConceptsPage(ctx, b.ID, "", "", 2, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a/1", "a/2"}, paths(page))
+	page, err = r.ListConceptsPage(ctx, b.ID, "", "a/2", 2, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a/3", "a/4"}, paths(page))
+	page, err = r.ListConceptsPage(ctx, b.ID, "", "a/4", 2, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a/5"}, paths(page))
+	page, err = r.ListConceptsPage(ctx, b.ID, "", "a/5", 2, false)
+	require.NoError(t, err)
+	assert.Empty(t, page, "a cursor past the end is an empty page")
+	page, err = r.ListConceptsPage(ctx, b.ID, "", "", 0, false)
+	require.NoError(t, err)
+	assert.Len(t, page, 5, "a limit of zero is no limit")
+	page, err = r.ListConceptsPage(ctx, b.ID, "a/", "a/1", 10, false)
+	require.NoError(t, err)
+	assert.Len(t, page, 4, "the prefix narrows, the cursor skips")
+	all, err := r.ListConcepts(ctx, b.ID, "", false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a/1", "a/2", "a/3", "a/4", "a/5"}, paths(all), "ListConcepts is the whole bundle")
+}
