@@ -669,8 +669,24 @@ func (r *Repo) openConcept(c *Concept) error {
 
 // GetConcept returns the concept by bundle and path.
 func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept, error) {
-	rows, err := r.conn().Query(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
+	return r.readConcept(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
 		WHERE bundle_id = $1::uuid AND path = $2`, bundleID, path)
+}
+
+// ConceptForUpdate is GetConcept under the row lock, in the repository's
+// transaction: what a write reads about the concept it is about to store,
+// so that what it decides on — the type it overwrites, the lease that sits
+// on it, the verification events it keeps — is what the write meets.
+// ErrNotFound for a concept that is not there yet.
+func (r *Repo) ConceptForUpdate(ctx context.Context, bundleID, path string) (*Concept, error) {
+	return r.readConcept(ctx, `SELECT `+conceptColumns+` FROM memory_concepts
+		WHERE bundle_id = $1::uuid AND path = $2 FOR UPDATE`, bundleID, path)
+}
+
+// readConcept runs a concept listing statement and opens the row it
+// returns.
+func (r *Repo) readConcept(ctx context.Context, stmt string, args ...any) (*Concept, error) {
+	rows, err := r.conn().Query(ctx, stmt, args...)
 	if err != nil {
 		return nil, opErr("get concept", err)
 	}
