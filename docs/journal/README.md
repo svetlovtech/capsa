@@ -58,13 +58,6 @@ claimed.
 4. Mention the entry where a reader would look for it: a rule in AGENTS.md,
    a comment next to the code, a line in the CHANGELOG.
 
-The entries 010, 011 and 014 were taken on 2026-12-03 by branches written in
-parallel with this one: 010 by the core fixes, 011 by the landing page, 014
-by the skill folders. Their rows are in the index as placeholders until
-their files land; the merge replaces each with its title and its link. A
-number that was taken and never merged stays taken. The entry 015 was taken
-the same day by `feat/config-export`.
-
 ## Index
 
 | NNN | Date | Title |
@@ -78,11 +71,13 @@ the same day by `feat/config-export`.
 | 007 | 2026-12-02 | [License: why Apache-2.0 stays](007-2026-12-02-license-apache-2.0.md) |
 | 008 | 2026-12-02 | [The slop audit of 2026-12-02](008-2026-12-02-slop-audit.md) |
 | 009 | 2026-12-02 | [Every system gets a package](009-2026-12-02-distribution.md) |
-| 010 | — | *The core fixes — the `fix/core-correctness` branch's entry; titled and linked at merge* |
-| 011 | — | *The landing page — the `feat/site-redesign` branch's entry; titled and linked at merge* |
+| 010 | 2026-12-03 | [The core made correct: the write's row, the lease at write time, one section](010-2026-12-03-the-core-made-correct.md) |
+| 011 | 2026-12-03 | [A landing page that demonstrates, with values from a discarded key](011-2026-12-03-a-landing-page-that-demonstrates.md) |
 | 012 | 2026-12-03 | [A contract written before its code](012-2026-12-03-a-contract-before-its-code.md) |
 | 013 | 2026-12-03 | [What five clean branches did to each other](013-2026-12-03-what-five-clean-branches-did-to-each-other.md) |
 | 014 | 2026-12-03 | [A skill is a folder, and its files are sealed content](014-2026-12-03-a-skill-is-a-folder.md) |
 | 015 | 2026-12-03 | [The configuration travels as one file](015-2026-12-03-the-configuration-travels-as-one-file.md) |
 | 016 | 2026-12-03 | [The agent decides, capsa proposes; a consolidation never deprecates](016-2026-12-03-the-agent-decides-capsa-proposes.md) |
+| 017 | 2026-12-03 | [What the merged rounds decided: the no-op retry, the locks, the index past 100,000](017-2026-12-03-what-the-merged-rounds-decided.md) |
+| 018 | 2026-12-03 | [The plaintext mode is the main path; sealed search is not built](018-2026-12-03-the-plaintext-mode-is-the-main-path.md) |
 | 019 | 2026-12-03 | [The landing page for 0.2.0: the product first, sealing last](019-2026-12-03-the-landing-page-for-0.2.0.md) |

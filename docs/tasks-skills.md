@@ -13,14 +13,13 @@ routes as they are registered and wired (2026-12-03). The README's "MCP
 tools" table is the user-facing version of §4, one tool per line;
 [mcp.md](mcp.md) is the contract.
 
-A skill is a folder: in flight on `feat/skill-folders`, a skill is
-`<name>/SKILL.md` and the files it needs (UTF-8 text, at most 64 KiB a file
-and 64 files a skill; binary assets in a later release), stored as skill
-files of the Skill concept and **sealed like every content column** — covered
-by `capsa encrypt` and `capsa decrypt` and by the startup key check.
-`capsa import --dir <skills-root> --slug SLUG --skills` and `capsa export
---slug SLUG --dir DIR --skills` are its CLI; `skills.md` is its
-reference page.
+A skill is a folder: `<name>/SKILL.md` and the files it needs (UTF-8 text,
+at most 64 KiB a file and 64 files a skill; binary assets in a later release),
+stored as skill files of the Skill concept, **sealed like every content
+column** and written in one transaction with it — covered by `capsa encrypt`
+and `capsa decrypt` and by the startup key check. `capsa import --dir
+<skills-root> --slug SLUG --skills` and `capsa export --slug SLUG --dir DIR
+--skills` are its CLI; [skills.md](skills.md) is its reference page.
 
 ## 1. The model
 
@@ -127,8 +126,8 @@ The body is the instruction text an agent follows.
   content column, so a directory of Agent Skills comes in whole —
   `capsa import --skills` — and goes back out as the same folders
   (`capsa export --skills`). `skill_put` takes `files`, `skill_get` takes
-  `file` (in flight on `feat/skill-folders`; the limits and the flag names are
-  `skills.md`'s).
+  `file` (the limits and the flag names are [skills.md](skills.md)'s). The
+  concept and its files are one transaction: a refused file changes nothing.
 - An update keeps the keys `skill_put` does not know (§4.1: a producer keeps
   what it did not change) and rewrites the description and the body.
 
@@ -170,7 +169,8 @@ write into one is `ErrForbidden`).
 | `ReleaseExpiredTasks(ctx) (int, error)` | The janitor; no token — it is the process's. |
 | `ListSkills(ctx, tok, slug) ([]SkillSummary, error)` | The current skills, by name. |
 | `GetSkill(ctx, tok, slug, name string) (*ConceptView, error)` | By name, or by path. |
-| `PutSkill(ctx, tok, slug, name, description, body string, expectedVersion int) (*ConceptView, bool, error)` | Creates or updates under `skills/<name>`; `expectedVersion` 0 is no check, another value must match (`ErrVersionConflict`). The bool is `created`. |
+| `PutSkill(ctx, tok, slug, name, description, body string, expectedVersion int, opts ...WriteOption) (*ConceptView, bool, error)` | Creates or updates under `skills/<name>`. `expectedVersion` means what it means everywhere: absent (0) is no check, `MustNotExist()` is create-only — refused when the skill is already there — and another value must match (`ErrVersionConflict`). An update keeps the keys `PutSkill` does not know. The bool is `created`. |
+| `PutSkillWithFiles(ctx, tok, slug, name, description, body string, files []SkillFileInput, expectedVersion int, opts ...WriteOption) (*ConceptView, bool, error)` | `PutSkill` with the skill's files as the whole set (`skill_files.go`): every file checked before anything is written, and the concept, its chunks, the edges, the files and their audit rows in **one transaction**. A bad file refuses the whole write and the concept does not change. |
 | `DeprecateSkill(ctx, tok, slug, name, supersededBy string) (*ConceptView, error)` | `DeprecateConcept` on the skill; needs `skills`. |
 
 The holder of a lease is the token's name unless the caller passes one (at
@@ -207,8 +207,10 @@ arrays, `lease` only when one is live. `ClaimedTask` is the `ConceptView`
 
 **Audit.** `task.create`, `task.claim`, `task.complete`, `task.fail`,
 `task.release` (the janitor's too, actor `process:lease-janitor`, detail
-`reason: lease_expired`) and `skill.put`. A renewal is not a transition and
-writes none. The detail holds identifiers and versions, never a title, a
+`reason: lease_expired`) and `skill.put`. **One row per transition**: the status
+write's row *is* the transition's, written in the same transaction as its last
+statement, so the feed never shows a transition without its version. A renewal
+is not a transition and writes none. The detail holds identifiers and versions, never a title, a
 reason or a body.
 
 ## 4. The MCP tools
@@ -222,8 +224,8 @@ Registered on `main` since 2026-12-03 (`internal/mcp/tasks.go`, `skills.go`), ov
 | `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error |
 | `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason?` (with `fail`: stored under `## Outcome`) | `{bundle, path, status, version}` |
 | `skill_list` | `read` | `bundle` (required) | `{skills: SkillSummary[], truncated?, skills_total?}`, in name order; a deprecated skill is left out |
-| `skill_get` | `read` | `bundle`, `name` (required; a concept id works for a skill stored under another path), `offset`, `limit` | the skill as a concept (the shape of `memory_get`): `content` is its file |
-| `skill_put` | `skills` | `bundle`, `name` (`^[a-z0-9-]{1,64}$`), `description`, `body` (required), `expected_version?` (0: no check) | `{bundle, path, name, version, created}` |
+| `skill_get` | `read` | `bundle`, `name` (required; a concept id works for a skill stored under another path), `file`, `offset`, `limit` | the skill as a concept (the shape of `memory_get`): `content` is its file, and `files: [{path, media_type, size, sha256}]` its other files; with `file`, `content` is that file's text, windowed, and `file: {path, media_type, size, sha256}` names it |
+| `skill_put` | `skills` | `bundle`, `name` (`^[a-z0-9-]{1,64}$`), `description`, `body` (required), `files?[]: {path, content}` (the whole set of the skill's files: omitted leaves them, `[]` removes them), `expected_version?` (absent: no check; `0`: the skill must not exist; `n`: must match) | `{bundle, path, name, version, created, files}` — the concept and its files in one transaction |
 | `skill_deprecate` | `skills` | `bundle`, `name` (required), `superseded_by?` | `{bundle, path, status, superseded_by, version}` |
 
 **Renewal is a second `task_claim`.** `task_claim` with `path` on a task the token already holds calls `RenewTask`: the lease is extended, `renewed: true` is answered and no version is written — which is what keeps a renewal from racing a fresh claim (§1). So a task that outlives `CAPSA_TASK_LEASE_SECONDS` is kept by calling `task_claim` again before `lease_expires_at`; the tool's description tells the model so. One limit stays: a task that is claimed through the admin route (`POST …/tasks/claim`) is renewed through the admin route too, since the lease names the token that took it.
@@ -232,7 +234,8 @@ A description says what a tool does *not* do (AGENTS.md §4). For these:
 `task_create` does not claim the task; `task_claim` with `next` returns no
 error when nothing is ready; `memory_put` of a Skill needs the `skills` scope
 and is refused with `write` alone; `skill_put` is refused when
-`expected_version` is not the stored version. `task_claim` tells the agent
+`expected_version` is not the stored version, and `0` means the skill must not
+exist yet. `task_claim` tells the agent
 the lease length and that it must renew or finish before `lease_expires_at`.
 
 `memory_put` stays behind `write`; the service refuses a Skill from a token
@@ -275,5 +278,5 @@ admin token that also carries `skills`: `admin` does not imply it.
 ## 6. The CLI
 
 - On `main`: `capsa token create --scopes read,write,skills` — the `skills` scope is accepted and named in the help; `CAPSA_TASK_LEASE_SECONDS` in `.env.example`, the README and the setup skill; `capsa lint` checks a Task's status and dependencies and a Skill's name and description (`CAPSA-E001`, `CAPSA-W001`…`CAPSA-W003` of [lint.md](lint.md)).
-- In flight on `feat/skill-folders`: `capsa import --dir <skills-root> --slug SLUG --skills` wraps a directory of Agent Skills (`<name>/SKILL.md` and its files) into Skill concepts under `skills/<name>`, the files sealed; `capsa export --slug SLUG --dir DIR --skills` writes the folders back (`skills.md`). Until it lands, such a directory imported as a plain bundle already lists and reads correctly (`skill_list` shows `legacy/SKILL` as the name `legacy`).
-- One trap of the CLI's fixer, found on 2026-12-03 and not fixed: `capsa lint --slug SLUG --fix --yes` writes through `PutConcept` as a token with no scopes, so a Skill that needs a fix is refused ("writing a Skill needs the \"skills\" scope") and the concepts before it are already written when the command exits 1 (`internal/service/lint.go`, `fixBundleWith`). The MCP tool and the admin route are not touched: they write as the calling token.
+- `capsa import --dir <skills-root> --slug SLUG --skills` (`-k`) wraps a directory of Agent Skills (`<name>/SKILL.md` and its files) into Skill concepts under `skills/<name>`, the files sealed, the whole import one transaction; `capsa export --slug SLUG --dir DIR --skills` writes the folders back, byte for byte, into an empty directory — a non-empty one is refused without `--yes` ([skills.md](skills.md)). Such a directory imported as a plain bundle also lists and reads correctly (`skill_list` shows `legacy/SKILL` as the name `legacy`); the files come only with `--skills`.
+- The CLI's fixer writes as the process (`systemToken`: every scope, and a Skill is fixed again), and nothing is written until every fix is known to apply. Two things follow for a claimed task: `okf_lint` with `fix: apply` and the admin lint route write as the calling token, so a fix that touches a task another holder has claimed is refused until it is free (the lease invariant, §3); the CLI's `capsa lint --slug --fix --yes` runs as the process, whose token has no id, so the lease guard does not apply to it and the fix lands — verified on 2026-12-03, and a hole in the invariant worth knowing about rather than a feature.
