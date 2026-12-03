@@ -421,26 +421,20 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 		}
 		after = c.After
 	}
-	rows, err := s.svc.ListConcepts(ctx, tok, in.Bundle, in.Prefix, in.IncludeDeprecated)
+	limit := in.Limit
+	if limit <= 0 {
+		limit = defaultListPage
+	}
+	page, err := s.svc.ListConceptsPage(ctx, tok, in.Bundle, in.Prefix, after, limit, in.IncludeDeprecated)
 	if err != nil {
 		return fail("list", err), out, nil
 	}
+	rows := page.Concepts
 	if rows == nil {
 		rows = []store.ConceptSummary{}
 	}
-	// The service lists a whole bundle; the page is cut here, from the first
-	// path after the cursor, to the limit and to the byte budget.
-	start := 0
-	for start < len(rows) && rows[start].Path <= after {
-		start++
-	}
-	rows = rows[start:]
-	limit := max(in.Limit, defaultListPage)
-	page, more := rows, false
-	if len(rows) > limit {
-		page, more = rows[:limit], true
-	}
-	// The page as answered, cursor included: what the budget must fit.
+	// The service pages by the limit; the byte budget may cut the page
+	// shorter, and the cursor follows the last row kept.
 	pageOf := func(rows []store.ConceptSummary) *listOutput {
 		o := listOutput{Concepts: rows}
 		if len(rows) > 0 {
@@ -448,9 +442,9 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 		}
 		return &o
 	}
-	kept := fitRows(s, page, func(rows []store.ConceptSummary) any { return pageOf(rows) })
+	kept := fitRows(s, rows, func(rows []store.ConceptSummary) any { return pageOf(rows) })
 	out = *pageOf(kept)
-	if len(kept) == len(page) && !more {
+	if len(kept) == len(rows) && page.NextCursor == "" {
 		out.NextCursor = ""
 	}
 	return nil, out, nil
