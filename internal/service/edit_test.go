@@ -103,10 +103,12 @@ func TestPutConceptExpectedVersion(t *testing.T) {
 	latest := f.versions(t, "notes/a")[0].Content
 	assert.True(t, strings.HasSuffix(latest, "first\nsecond\n"), "the last write stands: %q", latest)
 
-	// The same content with a stale version is still a conflict: the caller
-	// read a version that is not there any more.
-	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "notes/a", note+"second\n", ExpectVersion(1))
-	assert.ErrorIs(t, err, ErrVersionConflict)
+	// The same content with a stale version is a no-op, not a conflict: the
+	// caller's own write landed and its answer was lost.
+	_, created, err = svc.PutConcept(t.Context(), writer, f.slug, "notes/a", note+"second\n", ExpectVersion(1))
+	require.NoError(t, err)
+	assert.False(t, created)
+	assert.Len(t, f.versions(t, "notes/a"), 2, "nothing was written")
 
 	// A deprecation takes the option; its audit row is its own action, and
 	// every row carries the version after the write.
@@ -115,9 +117,23 @@ func TestPutConceptExpectedVersion(t *testing.T) {
 	_, err = svc.DeprecateConcept(t.Context(), writer, f.slug, "notes/a", "", ExpectVersion(2))
 	require.NoError(t, err)
 	assert.Equal(t, float64(3), mustKey(t, mustAudit(t, repo, "concept.deprecate", "notes/a").Detail, "version"))
-	put := mustAudit(t, repo, "concept.put", "notes/a")
-	assert.Equal(t, float64(2), mustKey(t, put.Detail, "version"))
-	assert.Equal(t, true, mustKey(t, put.Detail, "changed"))
+	// The put rows of notes/a, newest first: the retry's no-op, the write of
+	// version 2, the no-op at the right version before it, the creation;
+	// each carries the version after it.
+	var puts []store.AuditEntry
+	for _, e := range auditEntries(t, repo) {
+		if e.Action == "concept.put" && e.Path == "notes/a" {
+			puts = append(puts, e)
+		}
+	}
+	require.Len(t, puts, 4)
+	for i, want := range []bool{false, true, false, true} {
+		assert.Equal(t, want, mustKey(t, puts[i].Detail, "changed"), "put row %d", i)
+	}
+	assert.Equal(t, float64(2), mustKey(t, puts[0].Detail, "version"), "the retry: the stored version")
+	assert.Equal(t, float64(1), mustKey(t, puts[0].Detail, "expected_version"))
+	assert.Equal(t, float64(2), mustKey(t, puts[1].Detail, "version"), "the write of version 2")
+	assert.Equal(t, true, mustKey(t, puts[3].Detail, "created"), "the creation")
 }
 
 // expected_version means one thing on every surface: absent is no check,
@@ -196,6 +212,62 @@ func TestPutSkillMustNotExist(t *testing.T) {
 	_, created, err = svc.PutSkillWithFiles(t.Context(), skilled, f.slug, "release", "Release", "Ship it.", files, 0, MustNotExist())
 	assert.ErrorIs(t, err, ErrVersionConflict)
 	assert.False(t, created)
+}
+
+// A retried write — the first landed and its answer was lost, which the
+// protocol makes a client re-issue — answers a no-op success with the stored
+// version, for a put and for an edit. A conflict only when the stored
+// content differs, or is below the version the caller read.
+func TestRetriedWriteIsANoOp(t *testing.T) {
+	svc, writer, repo, f := newEditor(t)
+	const note = "---\ntype: Note\n---\nfirst\n"
+	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/a", note)
+	require.NoError(t, err)
+
+	// The write lands as version 2; the same call comes again with the
+	// version it had read.
+	edit := note + "second\n"
+	v, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/a", edit, ExpectVersion(1))
+	require.NoError(t, err)
+	require.Equal(t, 2, v.Version)
+	v, created, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/a", edit, ExpectVersion(1))
+	require.NoError(t, err)
+	assert.False(t, created)
+	assert.Equal(t, 2, v.Version, "the stored version, not the expected one")
+	assert.Len(t, f.versions(t, "notes/a"), 2, "the retry wrote no version")
+	rows := auditEntries(t, repo)
+	require.GreaterOrEqual(t, len(rows), 3)
+	retry := rows[0] // the newest row is the retry's
+	assert.Equal(t, "concept.put", retry.Action)
+	assert.Equal(t, false, mustKey(t, retry.Detail, "changed"), "the row of the retry says nothing changed")
+	assert.Equal(t, float64(2), mustKey(t, retry.Detail, "version"))
+	assert.Equal(t, float64(1), mustKey(t, retry.Detail, "expected_version"))
+
+	// A different content at the version read is the zombie write: refused.
+	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "notes/a", note+"third\n", ExpectVersion(1))
+	require.ErrorIs(t, err, ErrVersionConflict)
+	stored, expected, ok := StoredVersion(err)
+	require.True(t, ok)
+	assert.Equal(t, 2, stored)
+	assert.Equal(t, 1, expected)
+
+	// An edit the same way: it lands, the same call comes again with the
+	// version read before — a no-op; another text at that version — refused.
+	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "guide", guideFile)
+	require.NoError(t, err)
+	change := &Edit{Section: "Notes", Content: "Keep this instead."}
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "guide", change, ExpectVersion(1))
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Equal(t, 2, v.Version)
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", change, ExpectVersion(1))
+	require.NoError(t, err)
+	assert.False(t, changed)
+	assert.Equal(t, 2, v.Version)
+	assert.Len(t, f.versions(t, "guide"), 2)
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Notes", Content: "Third."}, ExpectVersion(1))
+	require.ErrorIs(t, err, ErrVersionConflict)
+	assert.Len(t, f.versions(t, "guide"), 2, "nothing was written for the stale version")
 }
 
 // A malformed frontmatter is refused with a sentinel that names the path and

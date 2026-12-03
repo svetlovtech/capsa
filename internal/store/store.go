@@ -441,9 +441,12 @@ func (r *Repo) UpsertConceptIfVersion(ctx context.Context, c *Concept, actor str
 	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{ExpectedVersion: expectedVersion, MustNotExist: expectedVersion == 0})
 }
 
-// UpsertConceptIf is UpsertConcept under WriteOptions. The version is
-// compared under the row lock, before the content hash: a write of unchanged
-// content with a stale expected version is still a conflict.
+// UpsertConceptIf is UpsertConcept under WriteOptions. A write of unchanged
+// content at or past the version the caller read is a no-op: the content it
+// sent is what is stored — its own write, landed, whose answer was lost —
+// and it is answered as a success that changed nothing. Unchanged content
+// below the expected version is a conflict, as is changed content at any
+// other version: the version is compared under the row lock.
 func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o WriteOptions) (UpsertConceptResult, error) {
 	var res UpsertConceptResult
 	err := r.withTx(ctx, func(tx pgx.Tx) error {
@@ -487,10 +490,11 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 			return mapErr(err)
 		case o.MustNotExist:
 			return &VersionConflictError{Path: c.Path, Stored: version}
+		case hash == c.ContentHash && atOrPast(version, o.ExpectedVersion):
+			// Unchanged, at or past the version read: nothing to write,
+			// whatever the lease.
 		case o.ExpectedVersion > 0 && version != o.ExpectedVersion:
 			return &VersionConflictError{Path: c.Path, Stored: version, Expected: o.ExpectedVersion}
-		case hash == c.ContentHash:
-			// Unchanged: nothing to write, whatever the lease.
 		default:
 			s, serr := r.sealedConcept(c)
 			if serr != nil {
@@ -540,6 +544,13 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 		return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err)
 	}
 	return res, nil
+}
+
+// atOrPast says whether a stored version is at or past the one the caller
+// read — the version it expected, when it expected one: then a write of
+// unchanged content is the caller's own, landed.
+func atOrPast(stored, expected int) bool {
+	return expected <= 0 || stored >= expected
 }
 
 // leaseGuard closes the UPDATE of a guarded concept write ($18: the token

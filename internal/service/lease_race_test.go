@@ -92,13 +92,14 @@ func TestLeaseRaceJanitorWritesAfterAFreshClaim(t *testing.T) {
 }
 
 // 3. A token took the lease, and the task is not as the claim read it when
-// the status write comes: closed, or changed — the claim is undone, its
-// lease given back.
+// the status write comes: closed, or moved by a put — the claim is undone,
+// its lease given back. A put that left the status as the claim writes it
+// makes the claim's write a no-op: the claim stands.
 func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
 	worker, rival := token(t, svc, store.ScopeWrite), token(t, svc, store.ScopeWrite)
-	for _, path := range []string{"tasks/closed", "tasks/changed"} {
+	for _, path := range []string{"tasks/closed", "tasks/changed", "tasks/same"} {
 		_, err := svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: path, Title: path})
 		require.NoError(t, err)
 		_, err = svc.ClaimTask(t.Context(), worker, f.slug, path, "")
@@ -132,12 +133,15 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	}
 
 	// Changed under the claim: a put of the task lands after the lease
-	// statement; the claim's write expected the version it read.
+	// statement and moves it — back to open; the claim's write expected the
+	// version it read, and wants another status than the one stored.
 	changed, ok, err := f.repo.ClaimTask(t.Context(), f.id(t, "tasks/changed"), rival.ID, rival.Name, time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
 	before := f.get(t, "tasks/changed")
-	_, _, err = svc.PutConcept(t.Context(), worker, f.slug, "tasks/changed", before.Content+"\nmore work\n")
+	reopened, err := setFrontmatterKeys(before.Content, map[string]string{"status": okf.TaskOpen})
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), worker, f.slug, "tasks/changed", reopened)
 	require.NoError(t, err)
 	_, err = svc.claimed(t.Context(), rival, b, "tasks/changed", &changed, before.Version)
 	require.Error(t, err)
@@ -147,7 +151,28 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	assert.Equal(t, before.Version, expected)
 	_, has = f.lease(t, "tasks/changed")
 	assert.False(t, has, "the claim was undone; claim it again")
-	assert.Equal(t, before.Version+1, f.get(t, "tasks/changed").Version, "and the put stands")
+	moved := f.get(t, "tasks/changed")
+	assert.Equal(t, before.Version+1, moved.Version, "and the put stands")
+	assert.Equal(t, okf.TaskOpen, moved.Status)
+
+	// A put that keeps the status the claim writes: the claim's write is
+	// what is stored already — a no-op, not a conflict over a version. The
+	// claim stands and so does the put.
+	same, ok, err := f.repo.ClaimTask(t.Context(), f.id(t, "tasks/same"), rival.ID, rival.Name, time.Minute)
+	require.NoError(t, err)
+	require.True(t, ok)
+	before = f.get(t, "tasks/same")
+	_, _, err = svc.PutConcept(t.Context(), worker, f.slug, "tasks/same", before.Content+"\nmore work\n")
+	require.NoError(t, err)
+	_, err = svc.claimed(t.Context(), rival, b, "tasks/same", &same, before.Version)
+	require.NoError(t, err)
+	row, has := f.lease(t, "tasks/same")
+	require.True(t, has, "the claim stands")
+	assert.Equal(t, rival.ID, row.TokenID)
+	kept := f.get(t, "tasks/same")
+	assert.Equal(t, before.Version+1, kept.Version, "the put stands: the claim wrote no version")
+	assert.Equal(t, okf.TaskInProgress, kept.Status)
+	assert.Contains(t, kept.Content, "more work")
 }
 
 // 4. The whole story in its plain order: the holder renews, the lease runs
