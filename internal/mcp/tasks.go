@@ -1,0 +1,244 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// Task tools over service/tasks.go. A task is a concept of type Task whose
+// status is its lifecycle; the claim is a lease, and the answer of a claim
+// carries when it runs out — the one thing a worker must know.
+
+var (
+	taskCreateTool = &gomcp.Tool{
+		Name: "task_create",
+		Description: "Create a task (a concept of type Task, status open) from a title, an optional description and the work as the body's markdown; " +
+			"path is optional (tasks/<slug of the title> by default); depends_on names the tasks that must be done before this one can be claimed. " +
+			"Does not claim or start the task: task_claim does. Example: task_create({bundle:\"ops\", title:\"Deploy the release\", depends_on:[\"tasks/write-the-changelog\"]})",
+		Annotations: &additive,
+		InputSchema: json.RawMessage(taskCreateSchema),
+	}
+	taskListTool = &gomcp.Tool{
+		Name: "task_list",
+		Description: "List the tasks of a bundle in path order: status, version, dependencies (depends_on), the ones not done yet (blocked_by), " +
+			"whether the task is ready to claim, and the lease when one is live. status filters (open, in_progress, done, failed, cancelled); prefix narrows. " +
+			"Read-only. Pages of 50 by default: follow next_cursor. Example: task_list({bundle:\"ops\", status:\"open\"})",
+		Annotations: &readOnly,
+		InputSchema: json.RawMessage(taskListSchema),
+	}
+	taskClaimTool = &gomcp.Tool{
+		Name: "task_claim",
+		Description: "Take a task to work on. The claim is atomic: two agents racing for one task get exactly one winner. " +
+			"path claims that task — renewed when this token already holds it; next:true claims the next ready task under prefix and answers task:null when nothing is ready, which is not an error. " +
+			"The task carries the work (content), holder and lease_expires_at: renew it (call again with path) or task_update it before then, or it goes back to open. " +
+			"Does not create or complete tasks. Example: task_claim({bundle:\"ops\", next:true})",
+		Annotations: &additive,
+		InputSchema: json.RawMessage(taskClaimSchema),
+	}
+	taskUpdateTool = &gomcp.Tool{
+		Name: "task_update",
+		Description: "Close or give back a claimed task: complete (status done), fail (status failed, with the reason stored under ## Outcome) or release (back to open). " +
+			"Only the token that holds the lease may, and the lease ends with it. Does not delete the task or edit its text beyond the outcome. " +
+			"Example: task_update({bundle:\"ops\", path:\"tasks/deploy-the-release\", action:\"complete\"})",
+		Annotations: &additive,
+		InputSchema: json.RawMessage(taskUpdateSchema),
+	}
+)
+
+type taskCreateInput struct {
+	Bundle      string   `json:"bundle"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"`
+	Path        string   `json:"path"`
+	DependsOn   []string `json:"depends_on"`
+	Body        string   `json:"body"`
+}
+
+type taskCreateOutput struct {
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Title   string `json:"title"`
+	Status  string `json:"status"`
+	Version int    `json:"version"`
+}
+
+type taskListInput struct {
+	Bundle string `json:"bundle"`
+	Status string `json:"status"`
+	Prefix string `json:"prefix"`
+	Limit  int    `json:"limit"`
+	Cursor string `json:"cursor"`
+}
+
+type taskListOutput struct {
+	Tasks      []service.TaskView `json:"tasks"`
+	NextCursor string             `json:"next_cursor,omitempty"`
+}
+
+type taskClaimInput struct {
+	Bundle string `json:"bundle"`
+	Path   string `json:"path"`
+	Next   bool   `json:"next"`
+	Prefix string `json:"prefix"`
+	Holder string `json:"holder"`
+}
+
+// claimedTask is a claimed task: the concept (content is the work) with the
+// lease, in the content window of the byte budget.
+type claimedTask struct {
+	conceptOutput
+	Holder         string    `json:"holder"`
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+}
+
+// taskClaimOutput is one shape for every claim: the task, or null when the
+// queue had nothing ready.
+type taskClaimOutput struct {
+	Task *claimedTask `json:"task"`
+	// Renewed says the token already held this task and the lease was
+	// extended; no version was written.
+	Renewed bool `json:"renewed,omitempty"`
+}
+
+type taskUpdateInput struct {
+	Bundle string `json:"bundle"`
+	Path   string `json:"path"`
+	Action string `json:"action"`
+	Reason string `json:"reason"`
+}
+
+type taskUpdateOutput struct {
+	Bundle  string `json:"bundle"`
+	Path    string `json:"path"`
+	Status  string `json:"status"`
+	Version int    `json:"version"`
+}
+
+func (s *Server) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in taskCreateInput) (*gomcp.CallToolResult, taskCreateOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
+	var out taskCreateOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	v, err := s.svc.TaskCreate(ctx, tok, in.Bundle, service.TaskInput{
+		Path: in.Path, Title: in.Title, Description: in.Description, DependsOn: in.DependsOn, Body: in.Body,
+	})
+	if err != nil {
+		return fail("task_create", err), out, nil
+	}
+	out = taskCreateOutput{Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version}
+	return nil, out, nil
+}
+
+func (s *Server) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in taskListInput) (*gomcp.CallToolResult, taskListOutput, error) {
+	var out taskListOutput
+	tok, res := s.require(ctx, store.ScopeRead)
+	if res != nil {
+		return res, out, nil
+	}
+	after := ""
+	if in.Cursor != "" {
+		c, err := decodeCursor(in.Cursor)
+		same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == in.Status
+		if !same {
+			return invalid("task_list", "the cursor belongs to another listing (another bundle, status or prefix); start again without it"), out, nil
+		}
+		after = c.After
+	}
+	rows, next, err := s.svc.ListTasks(ctx, tok, in.Bundle, service.TaskFilter{
+		Status: in.Status, Prefix: in.Prefix, Limit: in.Limit, Cursor: after,
+	})
+	if err != nil {
+		return fail("task_list", err), out, nil
+	}
+	// The service pages by the limit; the byte budget may cut the page
+	// shorter, and the cursor follows the last row kept.
+	pageOf := func(rows []service.TaskView) *taskListOutput {
+		o := taskListOutput{Tasks: rows}
+		if len(rows) > 0 {
+			o.NextCursor = encodeCursor(cursor{Bundle: in.Bundle, Prefix: in.Prefix, Status: in.Status, After: rows[len(rows)-1].Path})
+		}
+		return &o
+	}
+	kept := fitRows(s, rows, func(rows []service.TaskView) any { return pageOf(rows) })
+	out = *pageOf(kept)
+	if out.Tasks == nil {
+		out.Tasks = []service.TaskView{}
+	}
+	if len(kept) == len(rows) && next == "" {
+		out.NextCursor = ""
+	}
+	return nil, out, nil
+}
+
+func (s *Server) taskClaim(ctx context.Context, _ *gomcp.CallToolRequest, in taskClaimInput) (*gomcp.CallToolResult, taskClaimOutput, error) {
+	var out taskClaimOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	var (
+		task    *service.ClaimedTask
+		renewed bool
+		err     error
+	)
+	switch {
+	case in.Path != "":
+		task, err = s.svc.ClaimTask(ctx, tok, in.Bundle, in.Path, in.Holder)
+		if errors.Is(err, service.ErrTaskClaimed) {
+			// A live lease stands on the task. This token's own is renewed
+			// (no version is written); another token's leaves the claim's
+			// error standing, which names the holder and when the lease ends.
+			if again, rerr := s.svc.RenewTask(ctx, tok, in.Bundle, in.Path, ""); rerr == nil {
+				task, err, renewed = again, nil, true
+			}
+		}
+	case in.Next:
+		task, err = s.svc.ClaimNextTask(ctx, tok, in.Bundle, in.Prefix, in.Holder)
+	default:
+		return invalid("task_claim", "give path (this task) or next:true (the next ready task)"), out, nil
+	}
+	if err != nil {
+		return fail("task_claim", err), out, nil
+	}
+	if task == nil {
+		return nil, out, nil // nothing ready: task:null
+	}
+	out.Renewed = renewed
+	out.Task = &claimedTask{conceptOutput: s.concept(task.ConceptView, 0, 0), Holder: task.Holder, LeaseExpiresAt: task.LeaseExpiresAt}
+	return nil, out, nil
+}
+
+func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in taskUpdateInput) (*gomcp.CallToolResult, taskUpdateOutput, error) {
+	var out taskUpdateOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	var (
+		v   *service.ConceptView
+		err error
+	)
+	switch in.Action {
+	case "complete":
+		v, err = s.svc.CompleteTask(ctx, tok, in.Bundle, in.Path, "")
+	case "fail":
+		v, err = s.svc.FailTask(ctx, tok, in.Bundle, in.Path, "", in.Reason)
+	case "release":
+		v, err = s.svc.ReleaseTask(ctx, tok, in.Bundle, in.Path, "")
+	default:
+		return invalid("task_update", "unknown action %q", in.Action), out, nil
+	}
+	if err != nil {
+		return fail("task_update", err), out, nil
+	}
+	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version}
+	return nil, out, nil
+}

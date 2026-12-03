@@ -125,12 +125,17 @@ func (s *Server) Handler() http.Handler {
 // until the client closes the stream or ctx ends. Every call is made as tok:
 // a local server has one token, given once in the environment.
 func (s *Server) ServeStdio(ctx context.Context, tok *store.Token) error {
+	return s.Serve(ctx, tok, &gomcp.StdioTransport{})
+}
+
+// Serve runs the tools over t as tok until the stream ends or ctx does.
+func (s *Server) Serve(ctx context.Context, tok *store.Token, t gomcp.Transport) error {
 	sdk := s.serverFor(tok)
 	s.mu.Lock()
 	s.fixed = tok
 	s.mu.Unlock()
-	if err := sdk.Run(ctx, &gomcp.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
-		return fmt.Errorf("mcp over stdio: %w", err)
+	if err := sdk.Run(ctx, t); err != nil && !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("mcp over %T: %w", t, err)
 	}
 	return nil
 }
@@ -167,8 +172,11 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 			c.TTLMs, c.CacheScope = cacheTTL, cacheScopePrivate
 		},
 	})
-	order := s.registerTools(sdk, set)
+	order, skipped := s.registerTools(sdk, set)
 	sdk.AddReceivingMiddleware(orderTools(order))
+	if len(skipped) > 0 {
+		sdk.AddReceivingMiddleware(refuseUnlisted(skipped))
+	}
 	s.servers[set] = sdk
 	return sdk
 }
@@ -193,24 +201,64 @@ func scopesOf(tok *store.Token) scopes {
 }
 
 // registerTools adds the tools the scope set allows and returns them in the
-// order tools/list answers them. memory_whoami is every valid token's.
-func (s *Server) registerTools(sdk *gomcp.Server, set scopes) []string {
-	var order []string
-	add := func(bit scopes, tool func(sdk *gomcp.Server, order *[]string)) {
-		if set&bit != 0 {
-			tool(sdk, &order)
+// order tools/list answers them — a reader's tools first, then the writes,
+// then the lint, task and skill tools, and memory_whoami last: the order a
+// model reads a catalog — with the tools the scopes leave out, and the scope
+// each needs. Only what the token's scopes allow is listed, so the catalog a
+// model sees is one it may call.
+func (s *Server) registerTools(sdk *gomcp.Server, set scopes) (order []string, skipped map[string]string) {
+	skipped = map[string]string{}
+	add := func(bit scopes, scope, name string, register func()) {
+		if set&bit == 0 {
+			skipped[name] = scope
+			return
 		}
+		register()
 	}
+	add(scRead, store.ScopeRead, searchTool.Name, func() { addTool(&order, sdk, searchTool, s.search) })
+	add(scRead, store.ScopeRead, getTool.Name, func() { addTool(&order, sdk, getTool, s.get) })
+	add(scRead, store.ScopeRead, listTool.Name, func() { addTool(&order, sdk, listTool, s.list) })
+	add(scWrite, store.ScopeWrite, putTool.Name, func() { addTool(&order, sdk, putTool, s.put) })
+	add(scWrite, store.ScopeWrite, deprecateTool.Name, func() { addTool(&order, sdk, deprecateTool, s.deprecate) })
+	add(scWrite, store.ScopeWrite, rememberTool.Name, func() { addTool(&order, sdk, rememberTool, s.remember) })
+	add(scRead, store.ScopeRead, lintTool.Name, func() { addTool(&order, sdk, lintTool, s.lint) })
+	add(scRead, store.ScopeRead, taskListTool.Name, func() { addTool(&order, sdk, taskListTool, s.taskList) })
+	add(scWrite, store.ScopeWrite, taskClaimTool.Name, func() { addTool(&order, sdk, taskClaimTool, s.taskClaim) })
+	add(scWrite, store.ScopeWrite, taskCreateTool.Name, func() { addTool(&order, sdk, taskCreateTool, s.taskCreate) })
+	add(scWrite, store.ScopeWrite, taskUpdateTool.Name, func() { addTool(&order, sdk, taskUpdateTool, s.taskUpdate) })
+	add(scRead, store.ScopeRead, skillListTool.Name, func() { addTool(&order, sdk, skillListTool, s.skillList) })
+	add(scRead, store.ScopeRead, skillGetTool.Name, func() { addTool(&order, sdk, skillGetTool, s.skillGet) })
+	add(scSkills, store.ScopeSkills, skillPutTool.Name, func() { addTool(&order, sdk, skillPutTool, s.skillPut) })
+	add(scSkills, store.ScopeSkills, skillDeprecateTool.Name, func() { addTool(&order, sdk, skillDeprecateTool, s.skillDeprecate) })
 	addTool(&order, sdk, whoamiTool, s.whoami)
-	allow := add
-	_ = allow
-	return order
+	return order, skipped
 }
 
 // addTool registers one tool under its handler and records its place.
 func addTool[In, Out any](order *[]string, sdk *gomcp.Server, t *gomcp.Tool, h gomcp.ToolHandlerFor[In, Out]) {
 	gomcp.AddTool(sdk, t, h)
 	*order = append(*order, t.Name)
+}
+
+// refuseUnlisted is the receiving middleware that answers a call to a tool
+// this server does not list — one the token's scopes leave out — with the
+// error result naming the scope it lacks, where the SDK would only say
+// "unknown tool": a model that calls a tool it was not shown learns why.
+func refuseUnlisted(skipped map[string]string) gomcp.Middleware {
+	return func(next gomcp.MethodHandler) gomcp.MethodHandler {
+		return func(ctx context.Context, method string, req gomcp.Request) (gomcp.Result, error) {
+			if call, ok := req.(*gomcp.CallToolRequest); ok && call.Params != nil {
+				if scope, is := skipped[call.Params.Name]; is {
+					tok := bearer.From(ctx)
+					if tok == nil {
+						return fail("", errNoToken), nil
+					}
+					return fail("", fmt.Errorf("this token (%s) has no %q scope", tok.Name, scope)), nil
+				}
+			}
+			return next(ctx, method, req)
+		}
+	}
 }
 
 // orderTools is the receiving middleware that restores the house order of
@@ -239,7 +287,9 @@ func orderTools(order []string) gomcp.Middleware {
 type warnOnly struct{ inner slog.Handler }
 
 func (w warnOnly) Enabled(_ context.Context, level slog.Level) bool { return level >= slog.LevelWarn }
-func (w warnOnly) Handle(ctx context.Context, r slog.Record) error  { return w.inner.Handle(ctx, r) }
+func (w warnOnly) Handle(ctx context.Context, r slog.Record) error { //nolint:gocritic // the slog.Handler signature
+	return w.inner.Handle(ctx, r) //nolint:wrapcheck // the handler's error is the caller's
+}
 func (w warnOnly) WithAttrs(attrs []slog.Attr) slog.Handler {
 	return warnOnly{w.inner.WithAttrs(attrs)}
 }
