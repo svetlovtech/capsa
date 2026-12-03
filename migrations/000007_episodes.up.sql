@@ -21,7 +21,15 @@
 -- were.
 ALTER TABLE memory_episodes
     ADD COLUMN embedding halfvec(1024),
+    ADD COLUMN embedding_model text,
     ADD COLUMN outcome text NOT NULL DEFAULT '';
+
+-- The model that made the backlog vector, as the provider names it — the
+-- identity record every chunk vector carries too (000005). A waiting episode
+-- whose vector another model made is embedded again, so a group's centroid
+-- and the concepts it is compared with are always of one model.
+COMMENT ON COLUMN memory_episodes.embedding_model IS
+    'The model that made the backlog vector, as the provider names it. NULL: no vector yet';
 
 -- The queue: one bundle's waiting episodes, in id order.
 CREATE INDEX memory_episodes_queue_idx ON memory_episodes (bundle_id, id) WHERE consolidated_at IS NULL;

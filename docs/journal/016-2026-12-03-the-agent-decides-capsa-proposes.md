@@ -64,6 +64,13 @@ their work.
    the group's backlog vectors is already in the embeddings' space: the
    inbox costs one request per 64 un-embedded episodes and nothing else (a
    counting fake pins it).
+7. **The queue keeps the embedding model, as the chunks do.** The
+   retrieval branch (000005) records the model per chunk so a vector of
+   another model is never ranked; the backlog vector gets the same column
+   and the same rule: a waiting episode whose vector another model made is
+   embedded again, two models' vectors are never compared as neighbours,
+   and the candidate lookup names the configured model. On a page larger
+   than the batch, right after a switch, an old vector groups nothing.
 
 ## Consequence
 
@@ -94,11 +101,22 @@ into an empty page. The window is now fetched with one episode more than
 the page: the extra says whether a next page exists. Evidence:
 `TestInboxCutIsAPrefixOfIds`, the budget variant.
 
+**A contract that changed under a call that compiled.** The merge of
+`feat/retrieval-identity` into this branch passed build and vet — journal
+013's first rule — and failed twelve tests: `SearchVector` now refuses a
+query vector without the model that made it, and the inbox's candidate
+lookup passed a centroid and no model. Git sees a conflict in two edits of
+one line; it sees nothing when one branch adds a condition to a function
+another branch calls with the old arguments. Build and vet are the first
+gate after a merge, not the last. Evidence: the merge `4d8bfa2`, the fix
+that follows it, `TestInboxKeepsTheEmbeddingModel`.
+
 ## Evidence
 
 Commits `e3baf3d` (the store and the migration), `cf58a0e` (`derived_from`),
 `05ca3b7` (the queue), `609ddd8` (the worker), `b21627f` (the routes),
-`47025d4` (the console), `624325b` (the skill). `TestContentCoverageCanary`
+`47025d4` (the console), `624325b` (the skill), `b7790a7` (the run by
+hand's two findings), `4d8bfa2` (the merge of `main`). `TestContentCoverageCanary`
 queues and marks an episode and finds the marker only in its sealed
 content; `TestTokenBundleRestrictionHoldsInEverySearchMode` covers the
 inbox; `TestAuditFailureTakesTheWriteBack` covers the mark; the round of

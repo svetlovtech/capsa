@@ -203,7 +203,7 @@ func TestInboxListsTheQueueInIdOrder(t *testing.T) {
 	assert.Empty(t, page.Candidates)
 	assert.Empty(t, itemsByID(page)[1].Related)
 	assert.NotNil(t, page.OldestAt)
-	unembedded, err := plainRepo.ListUnembeddedEpisodes(ctx, "", 10)
+	unembedded, err := plainRepo.ListUnembeddedEpisodes(ctx, "", "fake", 10)
 	require.NoError(t, err)
 	assert.Len(t, unembedded, 3, "a read without a provider embeds nothing")
 }
@@ -654,6 +654,82 @@ func TestEmbedEpisodes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "time", page.Mode, "nothing on the page has a vector: nothing to group by")
 	assert.Contains(t, page.FallbackReason, "embedding provider failed")
+}
+
+// namedEmbedder is the counting fake under another model name.
+type namedEmbedder struct {
+	*countingEmbedder
+	name string
+}
+
+func (n *namedEmbedder) Name() string { return n.name }
+
+// The model identity of the queue, as of the chunks (000005): the candidate
+// lookup carries the configured model, and a backlog vector another model
+// made is made again — by the worker, or by the next read — and, until then,
+// groups nothing: two models' vectors are not comparable.
+func TestInboxKeepsTheEmbeddingModel(t *testing.T) {
+	f := newInboxFixture(t, Config{})
+	writer := token(t, f.svc, store.ScopeRead, store.ScopeWrite)
+	ctx := t.Context()
+	for _, text := range []string{harborNote, harborMore, rentNote} {
+		remember(t, f.svc, writer, "kb", text)
+	}
+	_, err := f.svc.EmbedEpisodes(ctx, 256)
+	require.NoError(t, err)
+	page, err := f.svc.Inbox(ctx, writer, "kb", 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "vector", page.Mode)
+	assert.Len(t, itemsByID(page)[2].Related, 1, "two notes of the fake model are near each other")
+
+	// The model changes: the queue is pending again, whole; a read embeds
+	// what it can and groups nothing on the old model's vectors.
+	other := &namedEmbedder{countingEmbedder: &countingEmbedder{Fake: embed.NewFake(1024)}, name: "another-model"}
+	switched := New(store.New(f.pool), other, slog.New(slog.DiscardHandler), Config{})
+	unembedded, err := f.repo.ListUnembeddedEpisodes(ctx, "", "another-model", 10)
+	require.NoError(t, err)
+	assert.Len(t, unembedded, 3, "every backlog vector is another model's")
+	n, err := switched.EmbedEpisodes(ctx, 2)
+	require.NoError(t, err)
+	assert.Equal(t, 3, n, "made again, two at a time")
+	page, err = switched.Inbox(ctx, writer, "kb", 0, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "vector", page.Mode)
+	assert.Len(t, itemsByID(page)[2].Related, 1, "near again, in the new model's space")
+
+	// A read embeds a batch of 64 from the front of the un-embedded queue
+	// before it lists. A page larger than that batch, right after a switch,
+	// still shows old vectors beyond it: there an old vector is no vector —
+	// its episode stands alone, a cluster of its own, until the next read or
+	// the worker makes it again — and the candidates cost no request.
+	many := newInboxFixture(t, Config{})
+	mw := token(t, many.svc, store.ScopeRead, store.ScopeWrite)
+	for i := range 150 {
+		remember(t, many.svc, mw, "kb", fmt.Sprintf("%s %d", harborNote, i))
+	}
+	_, err = many.svc.EmbedEpisodes(ctx, 256)
+	require.NoError(t, err)
+	renamed := &namedEmbedder{countingEmbedder: &countingEmbedder{Fake: embed.NewFake(1024)}, name: "renamed"}
+	over := New(store.New(many.pool), renamed, slog.New(slog.DiscardHandler), Config{})
+	page, err = over.Inbox(ctx, mw, "kb", 0, 100)
+	require.NoError(t, err)
+	require.Len(t, page.Episodes, 100)
+	assert.Equal(t, 1, renamed.calls, "one request re-embedded the batch it could")
+	assert.Equal(t, inboxEmbedBatch, renamed.texts)
+	require.NotEmpty(t, itemsByID(page)[2].Related, "made again by this read: near the others, in the new model's space")
+	for _, item := range page.Episodes {
+		if item.ID <= inboxEmbedBatch {
+			continue
+		}
+		assert.Empty(t, item.Related, "episode %d still carries the old model's vector: no sibling named", item.ID)
+	}
+	for _, c := range page.Clusters {
+		if c.Episodes[0] > inboxEmbedBatch {
+			assert.Len(t, c.Episodes, 1, "an old vector groups nothing: a cluster of its own")
+			assert.Empty(t, c.Suggest, "and suggests nothing")
+		}
+	}
+	assert.Equal(t, 1, renamed.calls, "the candidates cost no request")
 }
 
 // The listing of the console: state, outcome, cited by, and how many wait —

@@ -243,6 +243,11 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 	}
 	more := len(episodes) > limit
 	episodes = episodes[:min(len(episodes), limit)]
+	// An episode this read could not re-embed (a page larger than the batch,
+	// right after a model switch) still carries another model's vector: not a
+	// direction to group by. It waits on as if it had none, a cluster of its
+	// own with no sibling, until the next read or the worker makes it again.
+	stale := staleEpisodes(episodes, s.embedName())
 	remaining, oldest, err := s.repo.CountEpisodeQueue(ctx, b.ID)
 	if err != nil {
 		return nil, wrap("count episode queue", err)
@@ -269,8 +274,9 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 	if len(episodes) > 0 {
 		items, err := s.inboxItems(ctx, b.ID, episodes, mode)
 		if err != nil {
-			return nil, err
+			return nil, wrap("inbox page", err)
 		}
+		withoutStaleRefs(items, stale)
 		// The groups of the window, each with the concepts it is nearest
 		// to. Their lookups cost no provider call: a group's centroid — the
 		// mean of its backlog vectors — is the query, already in the
@@ -282,12 +288,15 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 			if mode != "vector" {
 				continue // by time: a group an episode, and no suggestion
 			}
-			suggest[k] = "new"
 			centroid := centroidOf(episodes, group)
 			if centroid == nil {
-				continue
+				continue // no vector to search by: a stale episode, alone
 			}
-			hits, err := s.repo.SearchVector(ctx, centroid, &store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs}, inboxCandidatesPerCluster)
+			suggest[k] = "new"
+			// The candidates are the configured model's chunks: the centroid
+			// is made of that model's vectors, as every query vector is.
+			hits, err := s.repo.SearchVector(ctx, centroid, &store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs, EmbeddingModel: s.embedName()},
+				inboxCandidatesPerCluster)
 			if err != nil {
 				return nil, wrap("inbox candidates", err)
 			}
@@ -390,6 +399,35 @@ func (s *Service) inboxItems(ctx context.Context, bundleID string, episodes []st
 	return items, nil
 }
 
+// staleEpisodes is the set of the page's episodes whose backlog vector
+// another model made — their vectors are cleared in the slice, so nothing
+// groups by them — keyed by id.
+func staleEpisodes(episodes []store.QueueEpisode, model string) map[int64]bool {
+	var stale map[int64]bool
+	for i := range episodes {
+		if episodes[i].Vector != nil && episodes[i].Model != model {
+			if stale == nil {
+				stale = map[int64]bool{}
+			}
+			stale[episodes[i].ID] = true
+			episodes[i].Vector = nil
+		}
+	}
+	return stale
+}
+
+// withoutStaleRefs takes the siblings from the stale episodes of the page.
+// The neighbours statement names only vectors of the asked episode's model,
+// so a fresh episode never names a stale one; a stale one's own siblings
+// are the other stale episodes, and those are no siblings.
+func withoutStaleRefs(items []InboxEpisodeItem, stale map[int64]bool) {
+	for i := range items {
+		if stale[items[i].ID] {
+			items[i].Related = []store.EpisodeRef{}
+		}
+	}
+}
+
 // inboxItem is an episode of a listing: whole up to inboxEpisodeWhole bytes,
 // else its first inboxEpisodeWindow, with the offset of the rest.
 func inboxItem(e *store.QueueEpisode) InboxEpisodeItem {
@@ -442,7 +480,7 @@ func (s *Service) InboxEpisode(ctx context.Context, tok *store.Token, slug strin
 	if next < len(e.Content) {
 		out.Truncated, out.NextOffset = true, next
 	}
-	if len(e.Vector) > 0 {
+	if len(e.Vector) > 0 && e.Model == s.embedName() {
 		refs, err := s.repo.EpisodeNeighbors(ctx, b.ID, []int64{e.ID}, inboxRelated)
 		if err != nil {
 			return nil, wrap("episode neighbors", err)
@@ -587,7 +625,7 @@ func (s *Service) EmbedEpisodes(ctx context.Context, batch int) (int, error) {
 // episode text in plaintext: the boundary design.md §5 names, crossed by
 // one more kind of text.
 func (s *Service) embedEpisodeBatch(ctx context.Context, bundleID string, limit int) (stored, refused int, err error) {
-	pending, err := s.repo.ListUnembeddedEpisodes(ctx, bundleID, limit)
+	pending, err := s.repo.ListUnembeddedEpisodes(ctx, bundleID, s.embedName(), limit)
 	if err != nil || len(pending) == 0 {
 		return 0, 0, wrap("list unembedded episodes", err)
 	}
@@ -600,7 +638,7 @@ func (s *Service) embedEpisodeBatch(ctx context.Context, bundleID string, limit 
 	}
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
 	if batchErr == nil {
-		return len(pending), 0, s.repo.SetEpisodeEmbeddings(ctx, episodeIDs(pending), vecs)
+		return len(pending), 0, s.repo.SetEpisodeEmbeddings(ctx, episodeIDs(pending), s.embedName(), vecs)
 	}
 	// The batch failed. One by one: a provider that is down fails the first
 	// few too, and the pass gives up on it; one that answers stores what it
@@ -618,7 +656,7 @@ func (s *Service) embedEpisodeBatch(ctx context.Context, bundleID string, limit 
 			}
 			continue
 		}
-		if err := s.repo.SetEpisodeEmbeddings(ctx, []int64{pending[i].ID}, one); err != nil {
+		if err := s.repo.SetEpisodeEmbeddings(ctx, []int64{pending[i].ID}, s.embedName(), one); err != nil {
 			return stored, refused, fmt.Errorf("embed episodes: %w", err)
 		}
 		stored++
