@@ -191,11 +191,13 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, wrap("create task", err)
 	}
-	v, _, err := s.PutConcept(ctx, tok, slug, p, taskFile(title, in.Description, deps, in.Body))
+	// The write's own audit row is the transition's: one row, in the write's
+	// transaction (as for every task transition).
+	v, _, err := s.PutConcept(ctx, tok, slug, p, taskFile(title, in.Description, deps, in.Body),
+		auditAs("task.create", map[string]any{"depends_on": deps}))
 	if err != nil {
 		return nil, err
 	}
-	s.audit(ctx, tok.ID, tok.Name, "task.create", b.ID, p, map[string]any{"depends_on": deps})
 	return v, nil
 }
 
@@ -365,13 +367,12 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle
 		s.undoClaim(ctx, c.ID, c.Path, tok)
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
 	}
-	v, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected))
+	v, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
+		auditAs("task.claim", map[string]any{"holder": lease.Holder, "lease_until": lease.LeaseUntil}))
 	if err != nil {
 		s.undoClaim(ctx, c.ID, c.Path, tok)
 		return nil, err
 	}
-	s.audit(ctx, tok.ID, tok.Name, "task.claim", b.ID, c.Path,
-		map[string]any{"holder": lease.Holder, "version": v.Version, "lease_until": lease.LeaseUntil})
 	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, LeaseExpiresAt: lease.LeaseUntil}, nil
 }
 
@@ -446,12 +447,12 @@ func (s *Service) closeTask(ctx context.Context, tok *store.Token, slug, concept
 // is the token's. It is a step of its own so that the guard can be tested
 // against a claim that lands between the check and the write.
 func (s *Service) closeHeld(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, lease *store.TaskLease, status, outcome, action string) (*ConceptView, error) {
-	v, err := s.writeTask(ctx, tok, b.Slug, c, status, &outcome, holdingLease(tok.ID))
+	v, err := s.writeTask(ctx, tok, b.Slug, c, status, &outcome, holdingLease(tok.ID),
+		auditAs(action, map[string]any{"holder": lease.Holder}))
 	if err != nil {
 		return nil, err
 	}
 	s.releaseQuietly(ctx, c, tok)
-	s.audit(ctx, tok.ID, tok.Name, action, b.ID, c.Path, map[string]any{"holder": lease.Holder, "version": v.Version})
 	return v, nil
 }
 
@@ -459,16 +460,16 @@ func (s *Service) closeHeld(ctx context.Context, tok *store.Token, b *store.Bund
 // the lease released. A worker that gives up calls it; the janitor does the
 // same, without a holder, for a worker that died. Only the holder may.
 func (s *Service) ReleaseTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ConceptView, error) {
-	b, c, lease, err := s.held(ctx, tok, slug, conceptPath)
+	_, c, lease, err := s.held(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.writeTask(ctx, tok, slug, c, okf.TaskOpen, nil, holdingLease(tok.ID))
+	v, err := s.writeTask(ctx, tok, slug, c, okf.TaskOpen, nil, holdingLease(tok.ID),
+		auditAs("task.release", map[string]any{"holder": lease.Holder}))
 	if err != nil {
 		return nil, err
 	}
 	s.releaseQuietly(ctx, c, tok)
-	s.audit(ctx, tok.ID, tok.Name, "task.release", b.ID, c.Path, map[string]any{"holder": lease.Holder, "version": v.Version})
 	return v, nil
 }
 
@@ -704,15 +705,14 @@ func (s *Service) releaseStale(ctx context.Context, st store.StaleTask) (bool, e
 	if okf.TaskStatusOf(c.Status) != okf.TaskInProgress {
 		return false, nil // written back, or closed, by someone else since
 	}
-	v, err := s.writeTask(ctx, janitorToken, st.Slug, c, okf.TaskOpen, nil, asJanitor())
+	_, err = s.writeTask(ctx, janitorToken, st.Slug, c, okf.TaskOpen, nil, asJanitor(),
+		auditAs("task.release", map[string]any{"reason": "lease_expired", "holder": st.Holder}))
 	if err != nil {
 		if !errors.Is(err, store.ErrLeaseHeld) && !errors.Is(err, ErrVersionConflict) {
 			s.logger.Warn("capsa: stale task not written back to open; the next pass tries again", "path", c.Path, "error", err)
 		}
 		return false, nil // claimed again, or changed, since the lease was released: not the janitor's any more
 	}
-	s.audit(ctx, "", JanitorActor, "task.release", st.BundleID, st.Path,
-		map[string]any{"reason": "lease_expired", "holder": st.Holder, "version": v.Version})
 	return true, nil
 }
 

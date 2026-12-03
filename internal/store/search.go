@@ -86,7 +86,7 @@ func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, lim
 		return nil, errors.New("query vector is unusable: NaN, Inf or all zero")
 	}
 	q := vectorLiteral(query)
-	rows, err := r.db.Query(ctx, `SELECT `+hitColumns+`, 1 - (k.embedding <=> $6::halfvec) AS score FROM `+hitJoins+
+	rows, err := r.conn().Query(ctx, `SELECT `+hitColumns+`, 1 - (k.embedding <=> $6::halfvec) AS score FROM `+hitJoins+
 		` WHERE k.embedding IS NOT NULL AND `+filterSQL+
 		` ORDER BY k.embedding <=> $6::halfvec, c.id, k.ord LIMIT $7`,
 		append(filterArgs(f), q, limit)...)
@@ -136,7 +136,7 @@ func (r *Repo) SearchFTS(ctx context.Context, terms []string, f *Filter, limit i
 	if len(terms) == 0 {
 		return nil, nil
 	}
-	rows, err := r.db.Query(ctx, `WITH lex AS (
+	rows, err := r.conn().Query(ctx, `WITH lex AS (
 			SELECT DISTINCT l AS lexeme
 			FROM unnest($6::text[]) AS t(word),
 			LATERAL unnest(tsvector_to_array(to_tsvector('russian', t.word))) AS l(lexeme)

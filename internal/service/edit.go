@@ -92,7 +92,7 @@ func writeOpts(opts []WriteOption) writeOptions {
 func (o writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
 	return store.WriteOptions{
 		ExpectedVersion: o.expectedVersion, ExceptLeaseOf: o.exceptLeaseOf, AnyLeaseRefuses: o.anyLeaseRefuses,
-		Audit: &store.WriteAudit{TokenID: tok.ID, Actor: tok.Name, Action: o.action, Extra: o.detail},
+		Audit: &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: o.action, Extra: o.detail},
 	}
 }
 

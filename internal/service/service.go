@@ -148,12 +148,13 @@ func (s *Service) bundleSettings() json.RawMessage {
 	return raw
 }
 
-// ensureBundle creates the bundle on first use and returns it.
-func (s *Service) ensureBundle(ctx context.Context, slug, title, description, version string) (*store.Bundle, error) {
+// ensureBundle creates the bundle on first use — or refreshes its metadata —
+// and returns it, through the repository the caller's write runs on.
+func (s *Service) ensureBundle(ctx context.Context, repo *store.Repo, slug, title, description, version string) (*store.Bundle, error) {
 	if version == "" {
 		version = "0.3"
 	}
-	b, err := s.repo.UpsertBundle(ctx, slug, title, description, version, s.bundleSettings())
+	b, err := repo.UpsertBundle(ctx, slug, title, description, version, s.bundleSettings())
 	if err != nil {
 		return nil, fmt.Errorf("ensure bundle %s: %w", slug, err)
 	}
@@ -162,10 +163,16 @@ func (s *Service) ensureBundle(ctx context.Context, slug, title, description, ve
 
 // bundle resolves a slug; an unknown slug is ErrNoBundle.
 func (s *Service) bundle(ctx context.Context, slug string) (*store.Bundle, error) {
+	return s.bundleOn(ctx, s.repo, slug)
+}
+
+// bundleOn is bundle on a given repository: the pool's, or the transaction
+// of a write.
+func (s *Service) bundleOn(ctx context.Context, repo *store.Repo, slug string) (*store.Bundle, error) {
 	if slug == "" {
 		return nil, ErrNoBundle
 	}
-	b, err := s.repo.GetBundle(ctx, slug)
+	b, err := repo.GetBundle(ctx, slug)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
 	}
@@ -179,7 +186,14 @@ func (s *Service) bundle(ctx context.Context, slug string) (*store.Bundle, error
 // it. A bundle that does not exist yet is created — unless the token is
 // restricted to a list of bundles, which by definition holds existing ones.
 func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
-	b, err := s.bundle(ctx, slug)
+	return s.bundleForWriteOn(ctx, s.repo, tok, slug)
+}
+
+// bundleForWriteOn is bundleForWrite on a given repository — the
+// transaction of the write, so that a bundle created on first use commits
+// with the write or not at all.
+func (s *Service) bundleForWriteOn(ctx context.Context, repo *store.Repo, tok *store.Token, slug string) (*store.Bundle, error) {
+	b, err := s.bundleOn(ctx, repo, slug)
 	switch {
 	case err == nil:
 		return b, allowed(tok, b)
@@ -191,7 +205,7 @@ func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug str
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
-	return s.ensureBundle(ctx, slug, "", "", "")
+	return s.ensureBundle(ctx, repo, slug, "", "", "")
 }
 
 // allowed checks a token's bundle restriction against a bundle for a write.
@@ -264,48 +278,48 @@ func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, descript
 	} else if !errors.Is(err, ErrNoBundle) {
 		return nil, err
 	}
-	b, err := s.ensureBundle(ctx, slug, title, description, "")
-	if err != nil {
+	if _, err := s.bundle(ctx, slug); err == nil {
+		return nil, fmt.Errorf("%w: %s", ErrExists, slug)
+	} else if !errors.Is(err, ErrNoBundle) {
 		return nil, err
 	}
-	s.audit(ctx, "", actor, "bundle.create", b.ID, "", nil)
+	b, err := s.repo.CreateBundle(ctx, slug, title, description, "0.3", s.bundleSettings(),
+		&store.AuditRow{Actor: actor, Action: "bundle.create", Extra: map[string]any{"slug": slug}})
+	if err != nil {
+		return nil, fmt.Errorf("create bundle %s: %w", slug, err)
+	}
 	return b, nil
 }
 
 // DeleteBundle removes a bundle with everything in it.
 func (s *Service) DeleteBundle(ctx context.Context, actor, slug string) error {
-	b, err := s.bundle(ctx, slug)
-	if err != nil {
+	if _, err := s.bundle(ctx, slug); err != nil {
 		return err
 	}
-	if err := s.repo.DeleteBundle(ctx, slug); err != nil {
+	err := s.repo.DeleteBundle(ctx, slug, &store.AuditRow{Actor: actor, Action: "bundle.delete", Extra: map[string]any{"slug": slug}})
+	if err != nil {
 		return fmt.Errorf("delete bundle: %w", err)
 	}
-	s.audit(ctx, "", actor, "bundle.delete", b.ID, "", nil)
 	return nil
 }
 
-// audit records a write in the audit log. This is the audit policy of the
-// whole service, decided with the change feed in mind (the feed reads this
-// log): a row that is missing is a change no connected agent hears about.
+// The audit policy of the service, decided with the change feed in mind (the
+// feed reads the audit log): a write commits with its audit row or not at
+// all. Every write that changes knowledge records its row in its own
+// transaction — a concept write (store.WriteOptions.Audit), an episode, a
+// token, a bundle, an import (store.InTx), a task transition (the status
+// write's row is the transition's) — so the row is there whenever the write
+// is, and a row that cannot be written takes the write back: the caller is
+// told, and nothing half-landed.
 //
-// Where the write is a transaction the repository owns, the row is part of
-// the write and never goes through here: a concept write records its row in
-// its own transaction (store.WriteOptions.Audit), so the row is there
-// whenever the write is, and a row that cannot be written takes the write
-// back — the caller is told, and nothing half-landed.
-//
-// Everywhere else the write is a single statement or a sequence the service
-// runs, and the row follows it: a write that happened is reported as done
-// even when its row fails. The caller asked for the write, not for the row,
-// and an error would send an agent to repeat what already landed — a
-// deleted bundle, an imported bundle, a minted token whose plaintext is
-// gone. A failed row is logged instead: a warning with the identifiers of
-// the write (action, bundle, path) and the database's error code, which is
-// what tells an operator that the feed may be missing a change. The row
-// holds identifiers only, and so does the log line. The row runs without the
-// caller's cancellation: a request cancelled after its write landed still
-// gets its row.
+// audit is for the one row that is not the record of a change but a note
+// about a run whose every change already has its own row: the summary of a
+// lint fix (bundle.lint_fix; each fixed concept is a concept.put in its own
+// write). Such a row is best-effort: the run stands, and a failed row is
+// logged — a warning with the identifiers of the write (action, bundle,
+// path) and the database's error code, which is what tells an operator what
+// the log is missing. The row holds identifiers only, and so does the log
+// line. It runs without the caller's cancellation.
 func (s *Service) audit(ctx context.Context, tokenID, actor, action, bundleID, conceptPath string, detail any) {
 	var raw json.RawMessage
 	if detail != nil {
@@ -387,7 +401,26 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 	if title == "" {
 		title = slug
 	}
-	bundle, err := s.ensureBundle(ctx, slug, title, b.Description, b.Version)
+	// The whole import is one transaction, its audit row included: a bundle
+	// is stored whole or not at all — an import that fails on its last
+	// concept no longer leaves the ones before it in the database, and the
+	// change feed never misses an import whose row could not be written.
+	var st *ImportStats
+	err = s.repo.InTx(ctx, func(tx *store.Repo) error {
+		st, err = s.importInTx(ctx, tx, actor, src, b, slug, title, prune, wrap)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// importInTx is the body of an import, on the repository of its
+// transaction: every statement it makes commits with the audit row it ends
+// with.
+func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string, src *os.Root, b *okf.Bundle, slug, title string, prune, wrap bool) (*ImportStats, error) {
+	bundle, err := s.ensureBundle(ctx, repo, slug, title, b.Description, b.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -421,7 +454,7 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 		if h, ok := sourceHashes[c.ID]; ok {
 			row.ContentHash = h
 		}
-		res, err := s.repo.UpsertConcept(ctx, row, actor)
+		res, err := repo.UpsertConcept(ctx, row, actor)
 		if err != nil {
 			return nil, fmt.Errorf("import %s: %w", c.ID, err)
 		}
@@ -434,28 +467,36 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 		} else {
 			st.Updated++
 		}
-		if err := s.repo.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
+		if err := repo.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
 			return nil, fmt.Errorf("import %s: %w", c.ID, err)
 		}
 	}
 	if prune {
-		n, err := s.repo.DeleteConceptsNotIn(ctx, bundle.ID, paths)
+		n, err := repo.DeleteConceptsNotIn(ctx, bundle.ID, paths)
 		if err != nil {
 			return nil, fmt.Errorf("import bundle: %w", err)
 		}
 		st.Removed = int(n)
 	}
-	edges, err := s.rebuildEdges(ctx, bundle.ID, concepts)
+	edges, err := s.rebuildEdges(ctx, repo, bundle.ID, concepts)
 	if err != nil {
 		return nil, err
 	}
 	st.Edges = edges
-	pending, err := s.repo.CountPendingChunks(ctx, bundle.ID)
+	pending, err := repo.CountPendingChunks(ctx, bundle.ID)
 	if err != nil {
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	st.Pending = pending
-	s.audit(ctx, "", actor, "bundle.import", bundle.ID, dir, st)
+	detail, err := json.Marshal(st) //nolint:errchkjson // counts
+	if err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
+	// The row of the import is written in its transaction: it is there
+	// whenever the import is, and never without it.
+	if err := repo.Audit(ctx, "", actor, "bundle.import", bundle.ID, b.Root, detail); err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
 	s.logger.Info("capsa: bundle imported", "bundle", slug, "concepts", st.Concepts, "created", st.Created,
 		"updated", st.Updated, "pending", st.Pending, "lint_errors", st.Lint.Errors, "lint_warnings", st.Lint.Warnings)
 	return st, nil
@@ -513,10 +554,10 @@ func chunkInputs(body string) []store.ChunkInput {
 // rebuildEdges stores the bundle graph computed from the given concepts. Of
 // the task edges only depends_on is stored: blocks is its reverse, which
 // Edges computes, and a relationship is stored once.
-func (s *Service) rebuildEdges(ctx context.Context, bundleID string, concepts []*okf.Concept) (int, error) {
+func (s *Service) rebuildEdges(ctx context.Context, repo *store.Repo, bundleID string, concepts []*okf.Concept) (int, error) {
 	var scan *okf.Bundle
 	if concepts == nil {
-		rows, err := s.repo.ListConceptContents(ctx, bundleID)
+		rows, err := repo.ListConceptContents(ctx, bundleID)
 		if err != nil {
 			return 0, fmt.Errorf("rebuild edges: %w", err)
 		}
@@ -539,7 +580,7 @@ func (s *Service) rebuildEdges(ctx context.Context, bundleID string, concepts []
 		}
 		inputs = append(inputs, store.EdgeInput{Src: e.From, Dst: e.To, Kind: e.Kind})
 	}
-	if err := s.repo.ReplaceEdges(ctx, bundleID, inputs); err != nil {
+	if err := repo.ReplaceEdges(ctx, bundleID, inputs); err != nil {
 		return 0, fmt.Errorf("rebuild edges: %w", err)
 	}
 	return len(inputs), nil
@@ -722,26 +763,43 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 	if err := mayPutType(tok, c.Type); err != nil {
 		return nil, false, err
 	}
-	b, err := s.bundleForWrite(ctx, tok, slug)
+	row := s.conceptRow("", c) // the bundle is known inside the transaction
+	// One transaction: the bundle when the write creates it, the concept and
+	// its audit row, the chunks and the edges commit together or not at all.
+	// (A chunk write that failed used to leave the new version stored with
+	// the previous version's chunks; a refused row left an empty bundle.)
+	var (
+		b   *store.Bundle
+		res store.UpsertConceptResult
+	)
+	err = s.repo.InTx(ctx, func(tx *store.Repo) error {
+		b, err = s.bundleForWriteOn(ctx, tx, tok, slug)
+		if err != nil {
+			return err
+		}
+		row.BundleID = b.ID
+		res, err = tx.UpsertConceptIf(ctx, row, tok.Name, o.storeOptions(tok))
+		if err != nil {
+			return fmt.Errorf("put concept: %w", err)
+		}
+		if !res.Changed {
+			return nil
+		}
+		if err := tx.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
+			return fmt.Errorf("put concept: %w", err)
+		}
+		if o.noEdges {
+			return nil
+		}
+		_, err = s.rebuildEdges(ctx, tx, b.ID, nil)
+		return err
+	})
 	if err != nil {
 		return nil, false, err
 	}
-	row := s.conceptRow(b.ID, c)
-	res, err := s.repo.UpsertConceptIf(ctx, row, tok.Name, o.storeOptions(tok))
-	if err != nil {
-		return nil, false, fmt.Errorf("put concept: %w", err)
-	}
 	if res.Changed {
-		if err := s.repo.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
-			return nil, false, fmt.Errorf("put concept: %w", err)
-		}
 		if err := s.indexConcept(ctx, res.ID); err != nil {
 			s.logger.Warn("capsa: concept stored, embedding deferred", "path", p, "error", err)
-		}
-		if !o.noEdges {
-			if _, err := s.rebuildEdges(ctx, b.ID, nil); err != nil {
-				return nil, false, err
-			}
 		}
 	}
 	row.ID, row.Version = res.ID, res.Version

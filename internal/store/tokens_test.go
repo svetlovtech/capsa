@@ -10,7 +10,7 @@ import (
 func TestGetTokenByName(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
-	created, err := r.CreateToken(ctx, "agent-1", "hash1", "mem_abc", []string{ScopeRead}, nil)
+	created, err := r.CreateToken(ctx, "agent-1", "hash1", "mem_abc", []string{ScopeRead}, nil, nil)
 	require.NoError(t, err)
 	got, err := r.GetTokenByName(ctx, "agent-1")
 	require.NoError(t, err)
@@ -27,7 +27,7 @@ func TestGetTokenByName(t *testing.T) {
 
 	// A touch of a token that does not exist changes nothing and is not an error.
 	require.NoError(t, r.TouchToken(ctx, bundleIDZero))
-	assert.ErrorIs(t, r.RevokeToken(ctx, bundleIDZero), ErrNotFound, "revoking what never existed is")
+	assert.ErrorIs(t, r.RevokeToken(ctx, bundleIDZero, nil), ErrNotFound, "revoking what never existed is")
 }
 
 func TestScopesAreWhatTheBearerGateChecks(t *testing.T) {
