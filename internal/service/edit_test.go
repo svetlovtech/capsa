@@ -471,9 +471,7 @@ func TestEditConceptOperations(t *testing.T) {
 	require.NoError(t, err)
 	// Nothing can be replaced in a body without headings, and the error says so.
 	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "plain", &Edit{Section: "Anything", Content: "x"})
-	var notFound *SectionNotFoundError
-	require.ErrorAs(t, err, &notFound)
-	assert.Empty(t, notFound.Headings)
+	assert.EqualError(t, err, `capsa: section not found: "Anything"; memory_get returns the concept: name the heading as it is written, or as "Parent > Child"`)
 	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "plain", &Edit{Section: "Notes", Content: "Appended.", Append: true})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: Note\n---\nJust a paragraph.\n\n# Notes\n\nAppended.\n", v.Content)
@@ -513,14 +511,20 @@ func TestEditConceptOperations(t *testing.T) {
 	assert.Contains(t, res.Hits[0].Text, "## Remarks\nKeep this.", "the small sections are packed into the chunk headed Guide, under the new name")
 	assert.NotContains(t, res.Hits[0].Text, "## Notes")
 
-	// The errors: a heading that is not there lists the body's headings as
-	// breadcrumbs; an edit that makes no sense; a concept or a bundle that
-	// is not there.
+	// The errors: a heading that is not there names the heading asked for
+	// and points at memory_get — and carries nothing of the body, whose
+	// headings are content; an edit that makes no sense; a concept or a
+	// bundle that is not there.
 	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Missing", Content: "x"})
+	var notFound *SectionNotFoundError
 	require.ErrorAs(t, err, &notFound)
 	assert.ErrorIs(t, err, ErrSectionNotFound)
-	assert.Equal(t, []string{"Guide", "Guide > Setup", "Guide > Setup > Prerequisites", "Guide > Remarks",
-		"Guide > Troubleshooting", "Guide > Troubleshooting > Details"}, notFound.Headings)
+	assert.Equal(t, "Missing", notFound.Section)
+	assert.Contains(t, err.Error(), `section not found: "Missing"`)
+	assert.Contains(t, err.Error(), "memory_get")
+	for _, heading := range []string{"Guide", "Setup", "Prerequisites", "Troubleshooting"} {
+		assert.NotContains(t, err.Error(), heading, "no heading of the body in the error")
+	}
 	for name, e := range map[string]*Edit{
 		"no edit":                nil,
 		"no section":             {Content: "x"},
