@@ -345,7 +345,7 @@ func (s *Service) ImportSkills(ctx context.Context, actor, dir, slug string, pru
 		if _, err := s.rebuildEdges(ctx, tx, b.ID, nil); err != nil {
 			return err
 		}
-		pending, err := tx.CountPendingChunks(ctx, b.ID)
+		pending, err := tx.CountPendingChunks(ctx, b.ID, s.embedName())
 		if err != nil {
 			return fmt.Errorf("import skills: %w", err)
 		}

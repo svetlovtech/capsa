@@ -87,12 +87,12 @@ func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 	<-late2.entered
 	_, _, err = svc.PutConcept(ctx, writer, f.slug, "notes/b", "---\ntype: Note\n---\ndelta words here\n")
 	require.NoError(t, err)
-	pending, err := f.repo.ListPendingChunksOf(ctx, f.id(t, "notes/b"))
+	pending, err := f.repo.ListPendingChunksOf(ctx, f.id(t, "notes/b"), "fake")
 	require.NoError(t, err)
 	require.Len(t, pending, 1, "B's chunk waits: the provider failed for it")
 	freeB()
 	require.NoError(t, <-done)
-	pending, err = f.repo.ListPendingChunksOf(ctx, f.id(t, "notes/b"))
+	pending, err = f.repo.ListPendingChunksOf(ctx, f.id(t, "notes/b"), "fake")
 	require.NoError(t, err)
 	assert.Len(t, pending, 1, "A's answer did not land on it: still pending, for the worker")
 	res, err = svc.Search(ctx, writer, &Query{Text: "gamma words here", Bundle: f.slug})
@@ -142,7 +142,7 @@ func TestAnEditReEmbedsOnlyTheChangedChunk(t *testing.T) {
 	assert.NotContains(t, counting.calls[1][0], "wordone")
 
 	// Nothing waits, and the unchanged chunks still carry their vectors.
-	pending, err := f.repo.ListPendingChunksOf(t.Context(), f.id(t, "notes/long"))
+	pending, err := f.repo.ListPendingChunksOf(t.Context(), f.id(t, "notes/long"), "fake")
 	require.NoError(t, err)
 	assert.Empty(t, pending)
 	res, err := svc.Search(t.Context(), writer, &Query{Text: "One " + strings.Repeat("wordone ", 100), Bundle: f.slug})
