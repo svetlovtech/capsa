@@ -48,13 +48,19 @@ content of a result, using `structuredContent` only when there is no text.
   protection (the SDK applies none), and the transport's Host check is off:
   it refused a same-host reverse proxy that keeps the public Host, and capsa
   has no ambient credentials for a rebinding attack to ride.
-- **Push and resources: evaluated, not built.** The catalog does not change
-  while the process runs, so `notifications/tools/list_changed` — the one
-  notification OpenCode acts on — has nothing to announce; knowledge changes
-  have no notification OpenCode's client drives without a resource
-  subscription it does not make. The feed (`memory_changes`), the TTL and a
-  `catalog_hash` in `memory_whoami` carry it. Resources were rejected: a
-  second read path with less than `memory_get` gives.
+- **Push and resources: evaluated, not built; an automation is the pattern.**
+  The catalog does not change while the process runs, so
+  `notifications/tools/list_changed` — the one core notification OpenCode acts
+  on — has nothing to announce. OpenCode's events are the MCP Events
+  extension, whose automations subscribe with push (`events/stream`); the
+  official Go SDK v1.9.0 lets a server send only its six typed notifications,
+  so push waits for the SDK. What works today costs no push: an OpenCode
+  automation polls the feed (`memory_changes`) every few minutes with a Code
+  Mode script and no model, keeps its cursor in `state`, and steers the
+  session only when something changed — verified end to end in an isolated
+  OpenCode. The TTL and a `catalog_hash` in `memory_whoami` cover the catalog.
+  Resources were rejected: a second read path with less than `memory_get`
+  gives, and no subscription OpenCode's client drives.
 
 ## Consequence
 
