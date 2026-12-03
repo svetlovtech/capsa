@@ -72,6 +72,7 @@
 - The gate help text of the admin console named `capsa token create -name admin -scopes admin`, which Cobra reads as `-n ame` and `-s copes`; it says `--name` and `--scopes` now.
 - The admin console without JavaScript showed a "Loading" spinner under the notice that JavaScript is needed, and the notice sat at the foot of an empty page: the view is hidden until the script renders a section, and the notice comes first.
 - The catalogue switch of the admin console was labelled "Include deprecated" while it was also the only way to see a task in progress, done or failed; it says what it lists.
+- `memory_search`'s description, the README and design.md said search works "in Russian or English" — an agent reading it could decide not to search in another language. The vector search works in any language the embedding model covers; only the full-text fallback (no embedding provider) stems Russian and English.
 
 ## [0.1.0] - 2026-12-02
 
