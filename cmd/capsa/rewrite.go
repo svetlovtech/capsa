@@ -15,7 +15,7 @@ import (
 func rewriteCmd(c *cli, seal bool) *cobra.Command {
 	name, short := "encrypt", "Seal every stored content value in place (needs CAPSA_CONTENT_KEY)"
 	if !seal {
-		name, short = "decrypt", "Open every sealed value (rollback, or before a key change)"
+		name, short = "decrypt", "Open every sealed value: turn encryption off, or prepare a key change"
 	}
 	var dry, yes bool
 	cmd := &cobra.Command{
@@ -54,13 +54,24 @@ func rewriteCmd(c *cli, seal bool) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
-			printJSON(map[string]any{"operation": name, "values_changed": n})
+			printJSON(map[string]any{"operation": name, "values_changed": n, "next": nextStep(seal)})
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "only report how many values would change (the default without --yes)")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "confirm the rewrite")
 	return cmd
+}
+
+// nextStep says what the rewrite leaves for the operator. Encryption is
+// simply the presence of a key: with the key configured, a row written after
+// `capsa decrypt` is sealed again — so turning encryption off is the decrypt
+// and then the key gone from the environment.
+func nextStep(seal bool) string {
+	if seal {
+		return "keep the key with the database's backups: the server refuses to start on sealed content without it"
+	}
+	return "to stay without encryption, remove CAPSA_CONTENT_KEY and CAPSA_CONTENT_KEY_FILE from the environment and restart the server; while a key is configured, new rows are sealed again"
 }
 
 // verb is what --yes would let the command do, for the message that asks for it.
