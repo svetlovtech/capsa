@@ -342,7 +342,7 @@ func TestSchemas(t *testing.T) {
 		"deprecate": deprecateSchema, "whoami": whoamiSchema, "edit": editSchema, "lint": lintSchema,
 		"task_create": taskCreateSchema, "task_list": taskListSchema, "task_claim": taskClaimSchema, "task_update": taskUpdateSchema,
 		"skill_list": skillListSchema, "skill_get": skillGetSchema, "skill_put": skillPutSchema, "skill_deprecate": skillDeprecateSchema,
-		"changes": changesSchema,
+		"changes": changesSchema, "inbox": inboxSchema, "consolidate": consolidateSchema,
 	} {
 		t.Run(name, func(t *testing.T) {
 			var s map[string]any
@@ -385,17 +385,42 @@ func TestSchemas(t *testing.T) {
 		assert.Equal(t, minimum, prop["minimum"], name)
 	}
 	assert.Contains(t, putSchema, strings.TrimPrefix(expectedVersion, ","), "the put's property is the pinned one")
-	// The pending edit schema mirrors the service's Edit model, field by field.
-	var edit map[string]any
-	require.NoError(t, json.Unmarshal([]byte(editSchema), &edit))
-	props := edit["properties"].(map[string]any)
-	keys := make([]string, 0, len(props))
-	for key := range props {
-		keys = append(keys, key)
+	// The consolidation schemas: the two forms of the inbox, the mark's
+	// bounds and its enum, and the property the two writes gain.
+	var inbox map[string]any
+	require.NoError(t, json.Unmarshal([]byte(inboxSchema), &inbox))
+	assert.ElementsMatch(t, []string{"bundle", "limit", "cursor", "episode", "offset", "limit_bytes"}, keysOf(inbox["properties"].(map[string]any)))
+	assert.Equal(t, []any{"bundle"}, inbox["required"], "every other argument is optional: the page and the episode form share the schema")
+	assert.Equal(t, float64(100), inbox["properties"].(map[string]any)["limit"].(map[string]any)["maximum"])
+	var mark map[string]any
+	require.NoError(t, json.Unmarshal([]byte(consolidateSchema), &mark))
+	props := mark["properties"].(map[string]any)
+	assert.ElementsMatch(t, []string{"bundle", "episodes", "outcome", "paths", "task"}, keysOf(props))
+	assert.ElementsMatch(t, []any{"applied", "noop", "review"}, props["outcome"].(map[string]any)["enum"])
+	assert.Equal(t, float64(1), props["episodes"].(map[string]any)["minItems"], "at least one id")
+	for _, list := range []string{"episodes", "paths"} {
+		prop := props[list].(map[string]any)
+		assert.Equal(t, float64(200), prop["maxItems"], list)
+		assert.Equal(t, true, prop["uniqueItems"], list)
 	}
-	// The schema mirrors the service's Edit field by field, in snake_case — delete and
-	// rename included, content no longer required (§2.2).
-	assert.ElementsMatch(t, []string{"bundle", "path", "section", "content", "append", "delete", "rename", "expected_version"}, keys)
+	assert.Equal(t, float64(1), props["episodes"].(map[string]any)["items"].(map[string]any)["minimum"], "an id is 1 or more")
+	assert.Equal(t, float64(1), props["paths"].(map[string]any)["items"].(map[string]any)["minLength"], "a path is never empty")
+	assert.Equal(t, float64(1), props["task"].(map[string]any)["minLength"])
+	// No free text: the audit row carries identifiers, an outcome word and
+	// paths — a note would be content in the log.
+	assert.NotContains(t, props, "note")
+	assert.NotContains(t, props, "text")
+	assert.NotContains(t, props, "reason")
+	// derived_from, the property the two writes gain with the service's
+	// DerivedFrom: episode ids, 1 to 200.
+	var derived map[string]any
+	require.NoError(t, json.Unmarshal([]byte("{"+strings.TrimPrefix(derivedFromProperty, ",")+"}"), &derived))
+	prop := derived["derived_from"].(map[string]any)
+	assert.Equal(t, "array", prop["type"])
+	assert.Equal(t, float64(1), prop["items"].(map[string]any)["minimum"])
+	assert.Equal(t, float64(1), prop["minItems"])
+	assert.Equal(t, float64(200), prop["maxItems"])
+	assert.Contains(t, prop["description"], "x-capsa-derived-from")
 	assert.Equal(t, "memory_edit", editTool.Name)
 	assert.Equal(t, editSchema, string(editTool.InputSchema.(json.RawMessage)))
 	assert.Equal(t, "memory_changes", changesTool.Name)
