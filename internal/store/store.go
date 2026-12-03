@@ -92,6 +92,9 @@ func chunkAAD(conceptID int64, ord int) string       { return aad("chunk", conce
 func versionAAD(conceptID int64, version int) string { return aad("version", conceptID, version) }
 func episodeAAD(bundleID string) string              { return aad("episode", bundleID) }
 func queryAAD() string                               { return aad("query_log") }
+func skillFileAAD(conceptID int64, filePath string) string {
+	return aad("skill_file", conceptID, filePath)
+}
 
 // Bundle is a knowledge base: one OKF bundle.
 type Bundle struct {
