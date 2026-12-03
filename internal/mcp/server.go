@@ -15,9 +15,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -36,6 +38,9 @@ type Options struct {
 	Version string
 	// MaxResultBytes bounds every tool answer; 0: DefaultMaxResultBytes.
 	MaxResultBytes int
+	// Groups is the tool groups the server exposes (CAPSA_TOOLS): a subset
+	// of the memory, tasks, skills and lint groups. Empty: all of them.
+	Groups []string
 	// Logger receives what the transport has to say at warning level and
 	// above; nil discards it.
 	Logger *slog.Logger
@@ -69,6 +74,7 @@ const (
 type Server struct {
 	svc     *service.Service
 	opts    Options
+	groups  groups
 	schemas *gomcp.SchemaCache
 	// fixed is the token every call is made with (stdio); nil over HTTP,
 	// where each request carries its own.
@@ -89,10 +95,11 @@ func New(svc *service.Service, opts Options) *Server {
 	if opts.MaxResultBytes <= 0 {
 		opts.MaxResultBytes = DefaultMaxResultBytes
 	}
+	opts.Groups = normalizeGroups(opts.Groups)
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
-	return &Server{svc: svc, opts: opts, schemas: new(gomcp.SchemaCache), servers: map[scopes]*gomcp.Server{}}
+	return &Server{svc: svc, opts: opts, groups: normalizeGroups(opts.Groups), schemas: new(gomcp.SchemaCache), servers: map[scopes]*gomcp.Server{}}
 }
 
 // Handler is the authenticated /mcp endpoint: bearer.Wrap is the one gate,
@@ -181,6 +188,61 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 	return sdk
 }
 
+// The tool groups (CAPSA_TOOLS). A memory server that is only a memory
+// server must not carry the task, skill and lint tools into the catalog a
+// model reads on every turn: the configuration decides what an agent sees,
+// and a token's scopes decide what it may call.
+const (
+	GroupMemory = "memory"
+	GroupTasks  = "tasks"
+	GroupSkills = "skills"
+	GroupLint   = "lint"
+)
+
+// AllGroups is every group, in the order they are documented.
+var AllGroups = []string{GroupMemory, GroupTasks, GroupSkills, GroupLint}
+
+// groups is the enabled set; empty means all of them, and memory is always
+// one of them — it cannot be turned off.
+type groups []string
+
+// ParseGroups reads CAPSA_TOOLS: a comma-separated allow-list of the groups.
+// An unknown name is refused, the order does not matter, a duplicate is
+// dropped, memory is always on, and an empty value means every group.
+func ParseGroups(s string) ([]string, error) {
+	seen := map[string]bool{}
+	for name := range strings.SplitSeq(s, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if !slices.Contains(AllGroups, name) {
+			return nil, fmt.Errorf("unknown tool group %q (memory, tasks, skills, lint)", name)
+		}
+		seen[name] = true
+	}
+	if len(seen) == 0 {
+		return slices.Clone(AllGroups), nil
+	}
+	seen[GroupMemory] = true
+	return slices.Sorted(maps.Keys(seen)), nil
+}
+
+// normalizeGroups is what a hand-built Options may hold: nothing means all,
+// and the same trimming and memory rule as ParseGroups, without its refusal
+// (the configuration was validated before it got here).
+func normalizeGroups(list []string) groups {
+	if len(list) == 0 {
+		return AllGroups
+	}
+	set, _ := ParseGroups(strings.Join(list, ","))
+	return set
+}
+
+func (g groups) has(name string) bool {
+	return name == GroupMemory || slices.Contains(g, name)
+}
+
 // scopes is the set of a token's tool-bearing scopes, the key of the servers.
 type scopes uint8
 
@@ -200,39 +262,46 @@ func scopesOf(tok *store.Token) scopes {
 	return set
 }
 
-// registerTools adds the tools the scope set allows and returns them in the
-// order tools/list answers them — a reader's tools first, then the writes,
-// then the lint, task and skill tools, and memory_whoami last: the order a
-// model reads a catalog — with the tools the scopes leave out, and the scope
-// each needs. Only what the token's scopes allow is listed, so the catalog a
-// model sees is one it may call.
+// registerTools adds the tools the configuration's groups and the token's
+// scopes both allow, and returns them in the order tools/list answers them —
+// a reader's tools first, then the writes, then the lint, task and skill
+// tools, and memory_whoami last: the order a model reads a catalog — with
+// the tools the scopes leave out, and the scope each needs. A tool of a
+// disabled group is simply not there: on this server it is an unknown tool.
 func (s *Server) registerTools(sdk *gomcp.Server, set scopes) (order []string, skipped map[string]string) {
 	skipped = map[string]string{}
-	add := func(bit scopes, scope, name string, register func()) {
+	add := func(bit scopes, scope, group, name string, register func()) {
+		if !s.group(group) {
+			return
+		}
 		if set&bit == 0 {
 			skipped[name] = scope
 			return
 		}
 		register()
 	}
-	add(scRead, store.ScopeRead, searchTool.Name, func() { addTool(&order, sdk, searchTool, s.search) })
-	add(scRead, store.ScopeRead, getTool.Name, func() { addTool(&order, sdk, getTool, s.get) })
-	add(scRead, store.ScopeRead, listTool.Name, func() { addTool(&order, sdk, listTool, s.list) })
-	add(scWrite, store.ScopeWrite, putTool.Name, func() { addTool(&order, sdk, putTool, s.put) })
-	add(scWrite, store.ScopeWrite, deprecateTool.Name, func() { addTool(&order, sdk, deprecateTool, s.deprecate) })
-	add(scWrite, store.ScopeWrite, rememberTool.Name, func() { addTool(&order, sdk, rememberTool, s.remember) })
-	add(scRead, store.ScopeRead, lintTool.Name, func() { addTool(&order, sdk, lintTool, s.lint) })
-	add(scRead, store.ScopeRead, taskListTool.Name, func() { addTool(&order, sdk, taskListTool, s.taskList) })
-	add(scWrite, store.ScopeWrite, taskClaimTool.Name, func() { addTool(&order, sdk, taskClaimTool, s.taskClaim) })
-	add(scWrite, store.ScopeWrite, taskCreateTool.Name, func() { addTool(&order, sdk, taskCreateTool, s.taskCreate) })
-	add(scWrite, store.ScopeWrite, taskUpdateTool.Name, func() { addTool(&order, sdk, taskUpdateTool, s.taskUpdate) })
-	add(scRead, store.ScopeRead, skillListTool.Name, func() { addTool(&order, sdk, skillListTool, s.skillList) })
-	add(scRead, store.ScopeRead, skillGetTool.Name, func() { addTool(&order, sdk, skillGetTool, s.skillGet) })
-	add(scSkills, store.ScopeSkills, skillPutTool.Name, func() { addTool(&order, sdk, skillPutTool, s.skillPut) })
-	add(scSkills, store.ScopeSkills, skillDeprecateTool.Name, func() { addTool(&order, sdk, skillDeprecateTool, s.skillDeprecate) })
+	add(scRead, store.ScopeRead, GroupMemory, searchTool.Name, func() { addTool(&order, sdk, searchTool, s.search) })
+	add(scRead, store.ScopeRead, GroupMemory, getTool.Name, func() { addTool(&order, sdk, getTool, s.get) })
+	add(scRead, store.ScopeRead, GroupMemory, listTool.Name, func() { addTool(&order, sdk, listTool, s.list) })
+	add(scWrite, store.ScopeWrite, GroupMemory, putTool.Name, func() { addTool(&order, sdk, putTool, s.put) })
+	add(scWrite, store.ScopeWrite, GroupMemory, deprecateTool.Name, func() { addTool(&order, sdk, deprecateTool, s.deprecate) })
+	add(scWrite, store.ScopeWrite, GroupMemory, rememberTool.Name, func() { addTool(&order, sdk, rememberTool, s.remember) })
+	add(scRead, store.ScopeRead, GroupLint, lintTool.Name, func() { addTool(&order, sdk, lintTool, s.lint) })
+	add(scRead, store.ScopeRead, GroupTasks, taskListTool.Name, func() { addTool(&order, sdk, taskListTool, s.taskList) })
+	add(scWrite, store.ScopeWrite, GroupTasks, taskClaimTool.Name, func() { addTool(&order, sdk, taskClaimTool, s.taskClaim) })
+	add(scWrite, store.ScopeWrite, GroupTasks, taskCreateTool.Name, func() { addTool(&order, sdk, taskCreateTool, s.taskCreate) })
+	add(scWrite, store.ScopeWrite, GroupTasks, taskUpdateTool.Name, func() { addTool(&order, sdk, taskUpdateTool, s.taskUpdate) })
+	add(scRead, store.ScopeRead, GroupSkills, skillListTool.Name, func() { addTool(&order, sdk, skillListTool, s.skillList) })
+	add(scRead, store.ScopeRead, GroupSkills, skillGetTool.Name, func() { addTool(&order, sdk, skillGetTool, s.skillGet) })
+	add(scSkills, store.ScopeSkills, GroupSkills, skillPutTool.Name, func() { addTool(&order, sdk, skillPutTool, s.skillPut) })
+	add(scSkills, store.ScopeSkills, GroupSkills, skillDeprecateTool.Name, func() { addTool(&order, sdk, skillDeprecateTool, s.skillDeprecate) })
 	addTool(&order, sdk, whoamiTool, s.whoami)
 	return order, skipped
 }
+
+// group says whether the configuration exposes a tool group. memory_whoami
+// is not gated: it is every valid token's, whatever the groups.
+func (s *Server) group(name string) bool { return s.groups.has(name) }
 
 // addTool registers one tool under its handler and records its place.
 func addTool[In, Out any](order *[]string, sdk *gomcp.Server, t *gomcp.Tool, h gomcp.ToolHandlerFor[In, Out]) {
