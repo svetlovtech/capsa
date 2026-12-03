@@ -281,82 +281,112 @@ A client in Code Mode, which caches `memory_get` by path and version:
 
 ```js
 // state.cache: Map<path, {version, concept}>; state.cursor: the last change seen
-const feed = JSON.parse(await tools.capsa.memory_changes({ since: state.cursor, limit: 200 }));
+const feed = await tools.capsa.memory_changes({ since: state.cursor, limit: 200 }); // an object, already parsed
 for (const c of feed.changes) {
   if (!state.cache.has(c.bundle + "/" + c.path)) continue;        // not something this agent uses
   if (c.kind === "concept.delete") { state.cache.delete(c.bundle + "/" + c.path); continue; }
-  const fresh = JSON.parse(await tools.capsa.memory_get({ bundle: c.bundle, path: c.path }));
+  const fresh = await tools.capsa.memory_get({ bundle: c.bundle, path: c.path });
   if (fresh.version !== state.cache.get(c.bundle + "/" + c.path).version) state.cache.set(c.bundle + "/" + c.path, fresh);
 }
 state.cursor = feed.next_cursor ?? feed.changes.at(-1)?.cursor ?? state.cursor;
 if (feed.has_more) /* call again with the new cursor */;
 ```
 
-**2. Caching and revalidation.** `ttlMs` and `cacheScope` are on every
-result that carries them under the revision (`server/discover`,
-`tools/list`): a minute, private. A tool result does not carry them — the
-revision reserves the fields for its cacheable results — so a cached
-`memory_get` is revalidated through its `version` and the feed, which is what
-the version is for. `memory_whoami` carries the server's `version` and a
-`catalog_hash` (the hash of the server's version, its instructions and its
-tool groups): one cheap call tells a client that the catalog it cached — from
-before an upgrade, or from before `CAPSA_TOOLS` was edited — is not the one
-this server offers, and it runs `server/discover` and `tools/list` again. A
-token's scopes never change, so for one token the hash moves only between
-server starts.
+**1b. The pattern that works today in OpenCode: an automation.** Nothing
+has to push for this: an automation runs a Code Mode script on an interval
+with no model, keeps JSON `state` between runs, and `send.prompt` steers the
+session that created it. A run that finds nothing returns nothing — no
+message, no model call — so the cost of "nothing changed" is one `tools/list`
+-free feed request per interval. The script, against `memory_changes`' shape:
 
-**3. Push — evaluated against the revision, OpenCode's client and a live
-run; not built.** What a client can be told is defined by the revision and
-its extensions, so each channel was read before any was built:
+```js
+// tools.automation.create({ name: "capsa feed", trigger: { type: "every", every: "5 minutes" },
+//                           action: { type: "code", code: `…the function below…` } })
+// input = { state, now, runs, args }; state starts null.
+const feedOf = async (args) => { const r = await tools.capsa.memory_changes(args); return typeof r === "string" ? JSON.parse(r) : r; };
+if (state === null) {                                   // first run: a baseline, nothing to say
+  const newest = await feedOf({ limit: 1 });            // since absent: the newest changes
+  return { state: { cursor: newest.next_cursor ?? newest.changes.at(-1)?.cursor ?? 0 } };
+}
+const feed = await feedOf({ since: state.cursor, limit: 100 });
+if (!feed.changes?.length) return;                      // quiet: nothing changed
+const lines = feed.changes.map((c) => `${c.kind} ${c.bundle}/${c.path} v${c.version}`);
+return {
+  state: { cursor: feed.next_cursor ?? feed.changes.at(-1)?.cursor ?? state.cursor },
+  send: { prompt: `capsa changed — ${feed.changes.length} change(s) since cursor ${state.cursor}` +
+                   `${feed.has_more ? " (more in the feed: call memory_changes again)" : ""}:\n` +
+                   `${lines.join("\n")}\nRefetch what you use (memory_get by path) and compare the version with what you cached.` },
+};
+```
 
-- *The revision's notifications* go over `subscriptions/listen`:
-  `notifications/tools/list_changed`, `notifications/resources/list_changed`,
-  `notifications/resources/updated`. OpenCode's client (2.4.1, read from its
-  binary and seen live through a logging proxy) auto-opens a listen for the
-  list-changed kinds when the server advertises the capability and fetches
-  `tools/list` again on `notifications/tools/list_changed` — that one holds.
-  capsa has nothing to send on it: the catalog does not change while the
-  process runs, and after a restart there is no process to send it (a stdio
-  client respawns the server and fetches a fresh catalog; an HTTP client
-  probes again; a session that held its catalog across the restart sees the
-  TTL pass or an "unknown tool" error, which the revision names as the signal
-  to re-fetch). A knowledge change has no notification OpenCode's client acts
-  on: `resources/updated` needs a resource subscription it does not make, and
-  a notification invalidates a cache, it does not wake a model.
-- *OpenCode's own events* are the **MCP Events extension**
-  (`io.modelcontextprotocol/events`, Beta, SEP-3415 Final; it needs this
-  revision). OpenCode's client declares the extension in its capabilities
-  (seen in the live probe), its `list_mcp_events` tool is the extension's
-  `events/list`, and an automation with `{type: "event", server, event,
-  args}` subscribes with **push — `events/stream`** (the binary: the
-  `events/stream` request with an infinite timeout and heartbeat monitoring,
-  the error "No push event type … on MCP server …", arguments validated
-  against the event type's `inputSchema`). This is the channel that would
-  carry capsa's changes, and it is specified, not private. What it needs from
-  a server: advertise the extension in `server/discover`; `events/list` with
-  each event type's `name`, `inputSchema`, `payloadSchema` and `delivery`;
-  and for push a long-lived `events/stream` request on which the server
-  writes `notifications/events/active`, then `notifications/events/event`
-  (`{eventId, name, timestamp, data, cursor}`, tagged with the stream's
-  subscription id), heartbeats, and a final result. The official Go SDK
-  v1.9.0 — still the latest on 2026-12-03 — has no way for a server to send
-  a notification of its own (only progress, list-changed and resource-updated
-  are exposed; the session's connection is not), so push cannot be built on
-  it. The request/response half can: `events/list` and `events/poll` are
-  plain methods, and a scratch stdio server advertising the extension with
-  those two answered OpenCode 2.4.1 ("connected"; `events/poll` returning
-  occurrences with cursors). But an OpenCode automation refuses a type whose
-  `delivery` lacks `"push"` — and creating one is allowed only from a tool
-  call in a local session, which this harness does for a configured server
-  only; the shared harness was not reconfigured for a test.
+- **Creating it** is a Code Mode call from the session that should learn:
+  `tools.automation.create({ name, trigger: { type: "every", every: "5 minutes" },
+  action: { type: "code", code } })`. The tools the code calls are authorized
+  once, at creation, to run unattended — capsa's reads carry `readOnlyHint`,
+  so a host that auto-approves reads does it here too. `tools.automation.list`
+  shows `runCount`, `state` and `lastOutput` ("Prompted ses_…" on a run that
+  sent, empty on a quiet one); `pause`, `resume` and `delete` manage it. The
+  same record can be made over the API (`POST /api/experimental/automation`
+  with a `sessionID`) for interval and cron triggers.
+- **The interval**: `memory_changes` since a cursor is one indexed read of the
+  audit log with the token's bundle restriction — an empty page is about a
+  hundred bytes and no model call. Five minutes suits a session that works
+  for an hour; one minute suits a busy agent; `CAPSA_MCP_MAX_RESULT_BYTES`
+  bounds a page that fell behind, and `has_more` tells the model to read on.
+- **What the user sees**: on a run with changes, the session receives a
+  user-role message from the automation (metadata `automation: {id, name,
+  run}`) listing the changes as identifiers and versions with the instruction
+  to refetch; the model then calls `memory_get` for what it uses and compares
+  versions. On unchanged runs, nothing.
+- **Verified end to end** on 2026-12-03 in an isolated OpenCode 2.4.1 (its own
+  `XDG_*` directories and service port under `/tmp`, capsa configured as a
+  remote server with `oauth: false` and the bearer header), with
+  `memory_list` standing in for the feed — `memory_changes` registers in
+  phase 3 and its call shape is covered by the HTTP tests: the automation
+  fired on its first run, stayed silent on the unchanged runs (empty
+  `lastOutput`), and after a `memory_put` through another token the steered
+  session received the prompt naming the new concept. One detail learned
+  there: in Code Mode a tool's answer reaches the script **as an object,
+  already parsed** — a bare `JSON.parse` of it fails — hence the `typeof`
+  guard above.
 
-  What is ready for the day the SDK allows it (or for a client that polls):
-  the event type `memory.changed` — `inputSchema` `{bundle?}`, `payloadSchema`
-  the identifiers of one change and its cursor (`eventId` = the audit log's
-  id, `cursor` = the same id, so a client resumes and `memory_changes` takes
-  over), `delivery` `["poll"]` now and `"push"` when it can be sent — over
-  the same `Changes` the feed uses. Until then the feed carries it, and no
-  private notification is built.
+**3. Push — not built.** OpenCode's events are the MCP Events extension
+(`io.modelcontextprotocol/events`): its client declares it, `list_mcp_events`
+is `events/list`, and an automation subscribes with push, `events/stream`
+(the binary refuses a type without `"push"` in `delivery`). The official Go
+SDK v1.9.0 — still the latest — lets a server send only its six typed
+notifications, so `events/stream` cannot be built on it; `events/list` and
+`events/poll` can (a scratch stdio server answered OpenCode 2.4.1 live), but
+an OpenCode automation does not poll. It will be built — the event type
+`memory.changed`, `eventId` and `cursor` from the audit log, payload a
+change's identifiers — over the same `Changes` the feed uses, the day the SDK
+lets a server send a notification of its own; until then the feed and the
+automation carry it, and no private notification is built. The record of
+what was tried is kept below.
+
+<details>
+<summary>What was tried for push (2026-12-03)</summary>
+
+- The revision's own notifications over `subscriptions/listen`: OpenCode's
+  client auto-listens for `toolsListChanged`/`resourcesListChanged` and
+  fetches `tools/list` again on `notifications/tools/list_changed` — the one
+  notification that holds. capsa's catalog does not change while the process
+  runs, and after a restart there is no process to send it; a knowledge change
+  has no notification OpenCode acts on (`resources/updated` needs a resource
+  subscription it does not make).
+- The Events extension: a scratch stdio server advertising it with
+  `events/list` and `events/poll` connected ("✓ evscratch connected") and
+  answered `events/poll` with cursor-tagged occurrences; creating an
+  *event* automation is refused outside a tool call in a local session
+  ("Create an event automation from a tool call in a local session"), and the
+  shared harness was not reconfigured for a test. The binary's client code
+  opens `events/stream` with an infinite timeout and heartbeat monitoring and
+  errors "No push event type … on MCP server …".
+- The Go SDK: `ServerSession` exposes `NotifyProgress`, the three list-changed
+  notifications and `NotifyResourceUpdated`; its connection and `handleNotify`
+  are unexported, and there is no `AddSendingCustomMethod` on the server.
+
+</details>
 
 **4. Resources — not built.** The revision's resource model (list,
 templates, read, update notifications) could expose every concept as
