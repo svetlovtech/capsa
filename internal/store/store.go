@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"strconv"
 	"strings"
@@ -209,12 +210,100 @@ type UpsertConceptResult struct {
 	ID      int64 `json:"id"`
 	Changed bool  `json:"changed"`
 	Version int   `json:"version"`
+	// Created is true when the concept did not exist before the write.
+	Created bool `json:"created"`
 }
+
+// WriteOptions is what a concept write is made conditional on, and what it
+// records with itself. The zero value is an unconditional write that records
+// nothing here (the import's way): every condition is checked in the
+// transaction of the write itself, under the row lock, so two writers that
+// read the same version cannot both pass.
+type WriteOptions struct {
+	// ExpectedVersion, when positive, must be the stored version of the
+	// concept — the version the caller had read. A concept at another
+	// version is a VersionConflictError; so is one that does not exist yet.
+	ExpectedVersion int
+	// ExceptLeaseOf is the token a task transition belongs to. While a lease
+	// row of another token sits on the concept, the write is refused with
+	// ErrLeaseHeld: the transition's claim was taken over after its holder
+	// last looked. Only a write that changes content is refused: an
+	// unchanged one writes nothing.
+	ExceptLeaseOf string
+	// AnyLeaseRefuses is the janitor's rule: the write is refused while any
+	// lease row sits on the concept, whoever holds it.
+	AnyLeaseRefuses bool
+	// Audit, when set, is the row the write records with itself, in the same
+	// transaction: a change the feed shows is never without its row, and a
+	// row that cannot be written takes the write back with it.
+	Audit *WriteAudit
+}
+
+// WriteAudit is the audit row a concept write records with itself. The
+// detail holds identifiers only: the write adds created, changed, version
+// (the version after the write) and the content hash; Extra adds what the
+// caller knows — which section an edit touched, never its text.
+type WriteAudit struct {
+	// TokenID is the calling token's id, "" for none.
+	TokenID string
+	// Actor is who the row names.
+	Actor string
+	// Action is the row's action: "concept.put", "concept.edit", …
+	Action string
+	// Extra holds identifiers to add to the detail.
+	Extra map[string]any
+}
+
+// ErrVersionConflict marks a write refused because the concept is not at the
+// version the caller had read.
+var ErrVersionConflict = errors.New("capsa: version conflict")
+
+// VersionConflictError says which version the concept is at instead of the
+// one the caller expected. For a concept that does not exist, Stored is 0
+// and the error is also ErrNotFound: it says the concept is missing and
+// that the expected version was wrong, and a transport may answer either.
+type VersionConflictError struct {
+	Path     string
+	Stored   int
+	Expected int
+}
+
+func (e *VersionConflictError) Error() string {
+	if e.Stored == 0 {
+		return fmt.Sprintf("%v: %s does not exist; expected version %d", ErrVersionConflict, e.Path, e.Expected)
+	}
+	return fmt.Sprintf("%v: %s is at version %d, not %d", ErrVersionConflict, e.Path, e.Stored, e.Expected)
+}
+
+func (e *VersionConflictError) Unwrap() error { return ErrVersionConflict }
+
+// Is makes a conflict on a missing concept answer to ErrNotFound too.
+func (e *VersionConflictError) Is(target error) bool {
+	return e.Stored == 0 && target == ErrNotFound
+}
+
+// ErrLeaseHeld marks a task write refused because another token held the
+// lease when the write ran.
+var ErrLeaseHeld = errors.New("capsa: the task is held by another token")
 
 // UpsertConcept inserts the concept, or — when its content hash changed —
 // stores a new version of it; unchanged content is left alone. The actor is
-// recorded on the version row.
+// recorded on the version row. It is UpsertConceptIf with no condition.
 func (r *Repo) UpsertConcept(ctx context.Context, c *Concept, actor string) (UpsertConceptResult, error) {
+	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{})
+}
+
+// UpsertConceptIfVersion is UpsertConcept for a caller that has read the
+// concept: when expectedVersion is positive, the write is refused with a
+// VersionConflictError unless the stored version is that one.
+func (r *Repo) UpsertConceptIfVersion(ctx context.Context, c *Concept, actor string, expectedVersion int) (UpsertConceptResult, error) {
+	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{ExpectedVersion: expectedVersion})
+}
+
+// UpsertConceptIf is UpsertConcept under WriteOptions. The version is
+// compared under the row lock, before the content hash: a write of unchanged
+// content with a stale expected version is still a conflict.
+func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o WriteOptions) (UpsertConceptResult, error) {
 	var res UpsertConceptResult
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
 		var (
@@ -225,69 +314,113 @@ func (r *Repo) UpsertConcept(ctx context.Context, c *Concept, actor string) (Ups
 		err := tx.QueryRow(ctx, `SELECT id AS id, content_hash AS content_hash, version AS version
 			FROM memory_concepts WHERE bundle_id = $1::uuid AND path = $2 FOR UPDATE`, c.BundleID, c.Path).
 			Scan(&id, &hash, &version)
+		created := errors.Is(err, pgx.ErrNoRows)
 		switch {
-		case errors.Is(err, pgx.ErrNoRows):
+		case created:
+			if o.ExpectedVersion > 0 {
+				return &VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
+			}
 			s, serr := r.sealedConcept(c)
 			if serr != nil {
 				return serr
 			}
-			rows, err := tx.Query(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags,
+			rows, qerr := tx.Query(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags,
 				status, stale_after, stale_malformed, superseded_by, trust_tier, frontmatter, body, content,
 				content_hash, created_by)
 				VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 				RETURNING id AS id, version AS version`,
 				c.BundleID, c.Path, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
 				c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, actor)
-			if err != nil {
-				return fmt.Errorf("insert concept: %w", mapErr(err))
+			if qerr != nil {
+				return mapErr(qerr)
 			}
-			inserted, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[struct {
+			inserted, cerr := pgx.CollectOneRow(rows, pgx.RowToStructByName[struct {
 				ID      int64 `db:"id"`
 				Version int   `db:"version"`
 			}])
-			if err != nil {
-				return fmt.Errorf("insert concept: %w", mapErr(err))
+			if cerr != nil {
+				return mapErr(cerr)
 			}
 			id, version = inserted.ID, inserted.Version
 		case err != nil:
-			return fmt.Errorf("lock concept: %w", mapErr(err))
+			return mapErr(err)
+		case o.ExpectedVersion > 0 && version != o.ExpectedVersion:
+			return &VersionConflictError{Path: c.Path, Stored: version, Expected: o.ExpectedVersion}
 		case hash == c.ContentHash:
-			res = UpsertConceptResult{ID: id, Changed: false, Version: version}
-			return nil
+			// Unchanged: nothing to write, whatever the lease.
 		default:
-			version++
 			s, serr := r.sealedConcept(c)
 			if serr != nil {
 				return serr
 			}
-			ct, err := tx.Exec(ctx, `UPDATE memory_concepts SET type = $3, title = $4, description = $5, tags = $6,
+			stored := version
+			version++
+			// The guard's clause and its two parameters exist only under a guard.
+			stmt := `UPDATE memory_concepts SET type = $3, title = $4, description = $5, tags = $6,
 				status = $7, stale_after = $8, stale_malformed = $9, superseded_by = $10, trust_tier = $11,
 				frontmatter = $12, body = $13, content = $14, content_hash = $15, version = $16, updated_at = now()
-				WHERE id = $1 AND $2::uuid = bundle_id`,
-				id, c.BundleID, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
-				c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, version)
-			if err != nil {
-				return fmt.Errorf("update concept: %w", mapErr(err))
+				WHERE id = $1 AND $2::uuid = bundle_id AND version = $17`
+			args := []any{id, c.BundleID, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
+				c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, version, stored}
+			if o.ExceptLeaseOf != "" || o.AnyLeaseRefuses {
+				stmt += leaseGuard
+				args = append(args, nullIfEmpty(o.ExceptLeaseOf), o.AnyLeaseRefuses)
+			}
+			ct, uerr := tx.Exec(ctx, stmt, args...)
+			if uerr != nil {
+				return mapErr(uerr)
 			}
 			if ct.RowsAffected() == 0 {
-				return ErrNotFound
+				return ErrLeaseHeld // the version was compared under the lock: only the lease can refuse
 			}
 		}
-		versioned, verr := r.seal(c.Content, versionAAD(id, version)+"content")
-		if verr != nil {
-			return verr
+		res = UpsertConceptResult{ID: id, Changed: created || hash != c.ContentHash, Version: version, Created: created}
+		if res.Changed {
+			versioned, verr := r.seal(c.Content, versionAAD(id, version)+"content")
+			if verr != nil {
+				return verr
+			}
+			if _, ierr := tx.Exec(ctx, `INSERT INTO memory_concept_versions (concept_id, version, content, content_hash, actor)
+				VALUES ($1, $2, $3, $4, $5)`, id, version, versioned, c.ContentHash, actor); ierr != nil {
+				return fmt.Errorf("insert version: %w", mapErr(ierr))
+			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO memory_concept_versions (concept_id, version, content, content_hash, actor)
-			VALUES ($1, $2, $3, $4, $5)`, id, version, versioned, c.ContentHash, actor); err != nil {
-			return fmt.Errorf("insert version: %w", mapErr(err))
+		if o.Audit != nil {
+			return r.writeAudit(ctx, tx, *o.Audit, c, res)
 		}
-		res = UpsertConceptResult{ID: id, Changed: true, Version: version}
 		return nil
 	})
 	if err != nil {
 		return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err)
 	}
 	return res, nil
+}
+
+// leaseGuard closes the UPDATE of a guarded concept write ($18: the token
+// whose transition it is, $19: whether any lease refuses the write).
+const leaseGuard = ` AND NOT EXISTS (SELECT 1 FROM memory_task_leases l WHERE l.concept_id = memory_concepts.id
+	AND ($19::boolean OR l.token_id IS DISTINCT FROM $18::uuid))`
+
+// writeAudit records a concept write in the audit log, inside the write's
+// transaction. The detail is identifiers only: created, changed, the version
+// after the write and the content hash, plus what the caller adds.
+func (r *Repo) writeAudit(ctx context.Context, tx pgx.Tx, a WriteAudit, c *Concept, res UpsertConceptResult) error {
+	detail := make(map[string]any, len(a.Extra)+4)
+	maps.Copy(detail, a.Extra)
+	detail["created"] = res.Created
+	detail["changed"] = res.Changed
+	detail["version"] = res.Version
+	detail["hash"] = c.ContentHash
+	raw, err := json.Marshal(detail) //nolint:errchkjson // identifiers, a hash and two booleans
+	if err != nil {
+		return fmt.Errorf("audit detail: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
+		VALUES ($1::uuid, $2, $3, $4::uuid, $5, $6::jsonb)`,
+		nullIfEmpty(a.TokenID), a.Actor, a.Action, c.BundleID, c.Path, raw); err != nil {
+		return fmt.Errorf("audit: %w", mapErr(err))
+	}
+	return nil
 }
 
 // sealedConceptFields is a concept's text as the database holds it: sealed
