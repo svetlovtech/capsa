@@ -342,16 +342,25 @@ func TestEditConceptCRLF(t *testing.T) {
 	svc, writer, _, f := newEditor(t)
 	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "win", crlf(guideFile))
 	require.NoError(t, err)
-	for name, e := range map[string]*Edit{
-		"replace": {Section: "Setup", Content: "Install the CLI\nfirst."},
-		"append":  {Section: "Troubleshooting", Content: "Read the logs.", Append: true},
+	// The cases run in order: the second one must keep what the first wrote.
+	// (A map here iterates at random — the test failed one shuffle in two.)
+	var last *ConceptView
+	for _, c := range []struct {
+		name string
+		edit *Edit
+		want string // present after this edit, and still present after the last one
+	}{
+		{"replace", &Edit{Section: "Setup", Content: "Install the CLI\nfirst."}, "Install the CLI\nfirst."},
+		{"append", &Edit{Section: "Troubleshooting", Content: "Read the logs.", Append: true}, "Read the logs."},
 	} {
-		v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "win", e)
-		require.NoError(t, err, name)
-		assert.True(t, changed, name)
-		assert.True(t, onlyCRLF(v.Content), "%s: every line break is still CRLF: %q", name, v.Content)
-		assert.Contains(t, v.Content, crlf("Install the CLI\nfirst."), name)
+		v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "win", c.edit)
+		require.NoError(t, err, c.name)
+		assert.True(t, changed, c.name)
+		assert.True(t, onlyCRLF(v.Content), "%s: every line break is still CRLF: %q", c.name, v.Content)
+		assert.Contains(t, v.Content, crlf(c.want), c.name)
+		last = v
 	}
+	assert.Contains(t, last.Content, crlf("Install the CLI\nfirst."), "an append keeps the earlier replace")
 	v, _, err := svc.EditConcept(t.Context(), writer, f.slug, "win", &Edit{Section: "Steps", Delete: true})
 	require.NoError(t, err)
 	assert.True(t, onlyCRLF(v.Content))
