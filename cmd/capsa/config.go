@@ -85,6 +85,7 @@ var configSettings = []setting{
 	{name: "CAPSA_EMBEDDINGS_FALLBACK_URL", value: func(c *capsa.Config) string { return c.EmbeddingsFallbackURL }, scope: shared,
 		note: "the second embeddings endpoint: the same model, asked once when the first fails"},
 	{name: "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", value: func(c *capsa.Config) string { return c.EmbeddingsFallbackAPIKey }, secret: true, scope: shared},
+	{name: "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", value: func(c *capsa.Config) string { return seconds(c.EmbeddingsTimeout) }, scope: shared},
 	{name: "CAPSA_VECTOR_EF_SEARCH", value: func(c *capsa.Config) string { return strconv.Itoa(c.VectorEFSearch) }, scope: shared,
 		note: "the vector index's width: more candidates, a better recall, a slower search"},
 	{name: "CAPSA_FTS_CONFIG", value: func(c *capsa.Config) string { return c.FTSConfig }, scope: shared,

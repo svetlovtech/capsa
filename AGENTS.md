@@ -132,7 +132,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/api/` | Admin REST handlers under `/api/admin`. | Routes only; logic in `service`. |
 | `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)`. | MCP and admin API both go through it. Never authenticate elsewhere. |
 | `internal/database/` | The pool (`OpenWithVector`: the vector settings on every pooled connection — `hnsw.ef_search` from `CAPSA_VECTOR_EF_SEARCH`, and `hnsw.iterative_scan = strict_order` on pgvector 0.8 or newer), embedded migrations (`MigrateUp`, advisory lock, ledger `schema_migrations`), `ensureVectorIndex` (the HNSW index `memory_chunks_embedding_hnsw`, built `CONCURRENTLY` at start once the table holds `VectorIndexMinRows` — 100,000 — chunks; not in the ledger, idempotent), `Doctor`. | The vector settings are per connection, never per database: capsa does not own the cluster's defaults. The index is built on a primary only; below the threshold every search is an exact scan. |
-| `internal/embed/` | `Provider` interface (`Embed`, `Dim`, `Name`), the OpenAI-compatible client (batches of 64 texts, 30 s a request, three attempts on what can change), `cache.go` (`NewCached`: the query vectors, 4 096 entries, keyed by the model's name — it holds vectors, never answers), `failover.go` (the same-model mirror, asked once when the first fails in a way that can change), `NewFake(dim)` for tests. | The fallback is sent the first endpoint's model name, dimensions and prefixes, under its own key: a mirror of another model shows as vectors of the wrong identity, which the per-chunk record refuses and makes again. |
+| `internal/embed/` | `Provider` interface (`Embed`, `Dim`, `Name`), the OpenAI-compatible client (batches of 64 texts, `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` a request — 30 s by default, a batch that runs out of it split in halves down to one text — three attempts on what can change), `cache.go` (`NewCached`: the query vectors, 4 096 entries, keyed by the model's name — it holds vectors, never answers), `failover.go` (the same-model mirror, asked once when the first fails in a way that can change), `NewFake(dim)` for tests. | The fallback is sent the first endpoint's model name, dimensions and prefixes, under its own key: a mirror of another model shows as vectors of the wrong identity, which the per-chunk record refuses and makes again. |
 | `internal/httpx/` | JSON/error writers (`{"detail": ...}`), `StatusError`, query parsers. | |
 | `internal/mcp/` | The MCP server: `schemas.go` (every input schema, JSON: `additionalProperties: false`, every property described), one file per tool family — `tools.go` (memory, with `memory_edit`, `memory_changes` and the `fields` projection), `consolidation.go` and `consolidation_handlers.go` (the queue: `memory_inbox`, `memory_consolidate`), `tasks.go`, `skills.go`, `lint.go` — each with its tool, its typed input and output structs and its handler; `budget.go` (the byte budget: a window, a marker, a cut page); `cursor.go` (opaque, carrying its listing's filters); `server.go` (one SDK server per scope set, the five groups, the scope check, the house order of `tools/list`). | An output struct is the tool's output schema — the SDK derives it. [docs/mcp.md](docs/mcp.md) is the contract; §4 is the recipe. |
 | `internal/rerank/` | The optional cross-encoder stage: `generic` / `voyage` / `cohere` request shapes, `APIForHost`. | Off unless `CAPSA_RERANK_BASE_URL` is set; a failure falls back to the search order. |
@@ -195,8 +195,11 @@ the scope check before anything is written — and it **records its audit row as
 statement, in the same transaction** (`WriteOptions.Audit` / `AuditRow`, or `InTx` for a
 write that spans statements; `LockBundle` first when it touches a bundle's concepts).
 Under the audit lock the ids follow commits, so the feed never skips the change; a row
-that cannot be written takes the write back with it. A writer that is a token passes it;
-the CLI's `systemToken` is the process and is held by no lease.
+that cannot be written takes the write back with it. A writer that is a token passes
+it; a writer with no token of its own — the CLI's `systemToken` — holds no lease, so
+**any** lease on the task refuses its write (`writeConcept` sets that rule for it). The
+one exception is the janitor, and it is no door: `ExpireTaskLeases` removes the lease
+that ran out before the write, which then runs under the same rule.
 
 **Add an admin API route.** The logic as a `service` method first; then
 `internal/api/admin.go` `Register` → `route(method, path, handler)` (wrapped with the
@@ -332,9 +335,11 @@ minutes away from its first write.
   server refuses to start on.
 - `capsa import` without an embeddings endpoint is not an error: chunks stay pending
   (`capsa stats`) until `CAPSA_EMBEDDINGS_BASE_URL` is set and `capsa index` runs. A
-  local model on a CPU can be slower than the 30 s an embeddings request gets (the
-  client's `defaultTimeout`, with no setting): the import then ends with `context
-  deadline exceeded` after the bundle is stored, and the worker's passes end the same way.
+  local model on a CPU can be slower than the time an embeddings request gets
+  (`CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, 30 s by default): a batch that runs out of
+  it is split in halves down to one text, and only a chunk the model cannot embed
+  in time on its own ends the import with `context deadline exceeded` after the
+  bundle is stored — the worker's passes end the same way.
 - `capsa doctor` has a `warn` status that leaves `ready` true and names what to run:
   sealed content with no embeddings provider (search by meaning is off), and chunks with
   no recorded embedding model (the vectors made before migration `000005` — `capsa index`).

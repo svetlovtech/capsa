@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
 	"github.com/svetlovtech/capsa/okf"
 )
@@ -323,4 +326,64 @@ func TestLintStoredBundle(t *testing.T) {
 	_, err = cliRun(t, "lint", "--slug", "nope")
 	assert.Equal(t, 1, exitCode(err))
 	assert.ErrorIs(t, err, service.ErrNoBundle)
+}
+
+// The lease invariant holds for the CLI too. `capsa lint --slug --fix --yes`
+// writes as the process, with a token of no id, and a token of no id holds
+// no lease: a fix that would change a claimed task is refused with the
+// holder named — exit 1, the task at its version — where it used to land.
+// Once the task is free, the fix lands.
+func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
+	clearSettings(t)
+	pool := testdb.New(t)
+	t.Setenv("CAPSA_DATABASE_URL", pool.Config().ConnString())
+	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
+
+	root := t.TempDir()
+	for rel, content := range map[string]string{
+		"facts/bare.md": "---\ntype: Note\n---\n# Bare fact\n\nA fact with no title.\n",
+		"tasks/held.md": "---\ntype: Task\nstatus: open\n---\n# Held\n\nDo it.\n",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, filepath.FromSlash(rel))), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte(content), 0o644))
+	}
+	_, err := cliRun(t, "import", "--dir", root, "--slug", "kb", "--index=false")
+	require.NoError(t, err)
+
+	// A worker claims the task through the service the CLI runs on.
+	svc := service.New(store.New(pool), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	worker, err := svc.Authenticate(t.Context(), plain)
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/held", "")
+	require.NoError(t, err)
+
+	_, err = cliRun(t, "lint", "--slug", "kb", "--fix", "--yes")
+	assert.Equal(t, 1, exitCode(err), "the run stops at the claimed task")
+	assert.ErrorIs(t, err, store.ErrLeaseHeld)
+	assert.Contains(t, err.Error(), "lint: fix tasks/held: capsa: the task is held by another token: tasks/held is held by worker until ", "the command, the task, the holder and until when")
+	// The task is as its holder left it; the fix before it stands.
+	held, err := svc.GetConcept(t.Context(), worker, "kb", "tasks/held")
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskInProgress, held.Status)
+	assert.Equal(t, 2, held.Version, "created, claimed: the CLI wrote no version")
+	bare, err := svc.GetConcept(t.Context(), worker, "kb", "facts/bare")
+	require.NoError(t, err)
+	assert.Equal(t, 2, bare.Version, "the fix before the task was written")
+
+	// A dry run is a read: it shows what it would do, claimed or not.
+	out, err := cliRun(t, "lint", "--slug", "kb", "--fix")
+	assert.Equal(t, 1, exitCode(err), "a dry run that would change something exits 1")
+	assert.Contains(t, out, "would fix (nothing written; rerun with --yes):\n  tasks/held: add title from the first heading\n")
+
+	_, err = svc.ReleaseTask(t.Context(), worker, "kb", "tasks/held", "")
+	require.NoError(t, err)
+	out, err = cliRun(t, "lint", "--slug", "kb", "--fix", "--yes")
+	require.NoError(t, err, "the task is free: the fix lands")
+	assert.Contains(t, out, "fixed:\n  tasks/held: add title from the first heading\n  tasks/held: add description from the first prose line\n")
+	freed, err := svc.GetConcept(t.Context(), worker, "kb", "tasks/held")
+	require.NoError(t, err)
+	assert.Equal(t, 4, freed.Version, "open, in_progress, open, fixed")
+	assert.Contains(t, freed.Content, "title: Held\n")
 }

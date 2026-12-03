@@ -1,6 +1,7 @@
 package embed
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -335,8 +337,173 @@ func TestNewOpenAIValidatesConfig(t *testing.T) {
 	assert.Equal(t, "m", p.Name())
 	assert.Equal(t, 3, p.Dim())
 	assert.Equal(t, defaultBatch, p.cfg.Batch)
-	assert.Equal(t, defaultTimeout, p.cfg.Client.Timeout)
+	assert.Equal(t, DefaultTimeout, p.cfg.Client.Timeout)
+	assert.Equal(t, DefaultTimeout, p.Timeout())
 	assert.Equal(t, "http://x", p.cfg.BaseURL, "the trailing slash is trimmed")
+	p, err = NewOpenAI(&OpenAIConfig{BaseURL: "http://x", Model: "m", Dim: 3, Timeout: 45 * time.Second})
+	require.NoError(t, err)
+	assert.Equal(t, 45*time.Second, p.Timeout(), "a time given is the time a request gets")
+	assert.Equal(t, 45*time.Second, p.cfg.Client.Timeout, "and the client's")
+}
+
+// sized is an endpoint that answers at once, but only a few texts at once: a
+// request with more than max texts ends with the timeout a slow model causes.
+// It never waits — it answers the deadline error on the spot — so the
+// client's split is exercised without a clock. A vector names its text: the
+// vector of "t<N>" is [N, 0, 0]. With status set, every request is answered
+// with that status instead. asked holds the size of every request, in order.
+type sized struct {
+	max    int
+	status int
+	asked  []int
+}
+
+func (s *sized) RoundTrip(r *http.Request) (*http.Response, error) {
+	// A transport answers the request's context first, as the real one
+	// does: a caller out of time has nothing sent.
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
+	var req struct {
+		Input []string `json:"input"`
+	}
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, err
+	}
+	s.asked = append(s.asked, len(req.Input))
+	if s.status != 0 {
+		return &http.Response{StatusCode: s.status, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{"error":{"message":"boom"}}`)), Request: r}, nil
+	}
+	if len(req.Input) > s.max {
+		return nil, context.DeadlineExceeded
+	}
+	data := make([]map[string]any, 0, len(req.Input))
+	for _, text := range req.Input {
+		n, err := strconv.Atoi(strings.TrimPrefix(text, "t"))
+		if err != nil {
+			return nil, fmt.Errorf("a text is t<N>, got %q", text)
+		}
+		data = append(data, map[string]any{"index": len(data), "embedding": []float32{float32(n), 0, 0}})
+	}
+	payload, err := json.Marshal(map[string]any{"data": data})
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+		Body: io.NopCloser(bytes.NewReader(payload)), Request: r}, nil
+}
+
+// stubbed is a provider over an endpoint that answers without a network:
+// no client timeout, so a deadline comes from the endpoint alone, and the
+// short backoff of the other tests.
+func stubbed(t *testing.T, endpoint http.RoundTripper, batch int) *OpenAI {
+	t.Helper()
+	p, err := NewOpenAI(&OpenAIConfig{BaseURL: "http://stub/v1", Model: "m", Dim: 3, Batch: batch, Client: &http.Client{Transport: endpoint}})
+	require.NoError(t, err)
+	p.backoff = time.Millisecond
+	return p
+}
+
+// numbered is n texts whose vectors name them: t0 … t<n-1>.
+func numbered(n int) []string {
+	texts := make([]string, n)
+	for i := range texts {
+		texts[i] = "t" + strconv.Itoa(i)
+	}
+	return texts
+}
+
+// A request that runs out of time is not asked again as it was — the same
+// texts take the same time: its batch is split in halves and each half is
+// asked on its own, down to one text. A local model on a CPU answers a few
+// chunks where it cannot answer sixty-four. The endpoint answers at once,
+// a deadline error above a size and never a wait, so the split is exercised
+// without a clock. Every text comes back with its own vector, in order; no
+// request that failed is asked again at its size.
+func TestOpenAISplitsABatchThatRunsOutOfTime(t *testing.T) {
+	for name, tc := range map[string]struct {
+		texts, max int
+	}{
+		"sixty-four, four at a time": {64, 4},
+		"an odd count":               {7, 2},
+		"one text too many":          {5, 4},
+		"exactly the size":           {8, 8},
+		"two batches":                {70, 8},
+	} {
+		t.Run(name, func(t *testing.T) {
+			endpoint := &sized{max: tc.max}
+			vecs, err := stubbed(t, endpoint, defaultBatch).Embed(t.Context(), numbered(tc.texts), Document)
+			require.NoError(t, err)
+			require.Len(t, vecs, tc.texts, "every text, none twice")
+			for i, v := range vecs {
+				assert.Equal(t, []float32{float32(i), 0, 0}, v, "the vector of text %d, in its place", i)
+			}
+			answered := 0
+			for i, n := range endpoint.asked {
+				if n <= tc.max {
+					answered += n
+					continue
+				}
+				assert.Less(t, endpoint.asked[i+1], n, "a request that ran out of time is followed by a smaller one, never the same again")
+			}
+			assert.Equal(t, tc.texts, answered, "the requests that were answered carry every text once")
+		})
+	}
+
+	// The whole tree, depth first: sixty-four is halved to four, each half
+	// is asked on its own, and the right half comes after the left.
+	endpoint := &sized{max: 4}
+	_, err := stubbed(t, endpoint, defaultBatch).Embed(t.Context(), numbered(64), Document)
+	require.NoError(t, err)
+	assert.Equal(t, []int{64, 32, 16, 8, 4, 4, 8, 4, 4, 16, 8, 4, 4, 8, 4, 4,
+		32, 16, 8, 4, 4, 8, 4, 4, 16, 8, 4, 4, 8, 4, 4}, endpoint.asked)
+}
+
+// Down to one text, and no further. A text that still runs out of time keeps
+// the retries of any exchange that did not complete, and the call ends with
+// the timeout, naming the batch. A caller whose own time is over gets the
+// error at once — every smaller request would fail alike — and nothing is
+// sent. Only a deadline splits: a server error is retried as the whole
+// batch, as it always was.
+func TestOpenAISplitsDownToOneText(t *testing.T) {
+	endpoint := &sized{max: 0}
+	p := stubbed(t, endpoint, defaultBatch)
+	_, err := p.Embed(t.Context(), numbered(64), Document)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Contains(t, err.Error(), "embed 0..64 of 64 with m")
+	assert.Equal(t, []int{64, 32, 16, 8, 4, 2, 1, 1, 1}, endpoint.asked, "halved to one text, which is asked the three attempts; then the call fails")
+
+	endpoint.asked = nil
+	_, err = p.Embed(t.Context(), numbered(1), Document)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, []int{1, 1, 1}, endpoint.asked, "one text is retried like any exchange that did not complete")
+
+	// The caller's deadline has passed: one request, no halves, no retry.
+	endpoint.asked = nil
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err = p.Embed(expired, numbered(64), Document)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Contains(t, err.Error(), "embeddings cancelled")
+	assert.Empty(t, endpoint.asked, "nothing was sent: the caller's time is over")
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = p.Embed(cancelled, numbered(64), Document)
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, endpoint.asked)
+
+	// A server error is no timeout: the batch is asked again whole.
+	endpoint = &sized{status: http.StatusServiceUnavailable}
+	_, err = stubbed(t, endpoint, 2).Embed(t.Context(), numbered(2), Query)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, context.DeadlineExceeded, "a status is no deadline")
+	assert.Equal(t, []int{2, 2, 2}, endpoint.asked, "the same batch, three attempts")
 }
 
 func TestFakeIsDeterministicAndUnit(t *testing.T) {

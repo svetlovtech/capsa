@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -114,12 +115,16 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 	assert.Greater(t, bundle["pending_chunks"], float64(0))
 	assert.EqualValues(t, 0, got["tokens"])
 
-	// `capsa index` is where the absence of an endpoint is an error.
+	// `capsa index` is where the absence of an endpoint is an error: exit 1,
+	// the reason on stderr, and the document of what was done on stdout.
 	code, out = runArgs(t, "index")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL)")
 	assert.Contains(t, out.stderr, "chunks are pending")
-	assert.Empty(t, out.stdout)
+	got = oneJSONDocument(t, out)
+	assert.EqualValues(t, 0, got["rebuilt"])
+	assert.EqualValues(t, 0, got["embedded"])
+	assert.NotContains(t, out.stdout, "no embeddings endpoint", "the reason is the error, on stderr")
 }
 
 // flaky fails on its failAt-th call: a provider that answers one batch and
@@ -262,18 +267,76 @@ func TestEmbedPending(t *testing.T) {
 	assert.Contains(t, err.Error(), "index pending chunks: ")
 	assert.Equal(t, 128, step.Embedded, "what was embedded before the failure is in the step")
 
-	// `capsa index` is where the absence of an endpoint is an error.
+	// `capsa index` is where the absence of an endpoint is an error: the
+	// document of what was done is printed before the exit.
 	clearSettings(t)
 	t.Setenv("CAPSA_DATABASE_URL", testdb.Create(t))
 	code, out := runArgs(t, "index")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL)")
 	assert.Contains(t, out.stderr, "chunks are pending")
-	assert.Empty(t, out.stdout)
+	assert.EqualValues(t, 0, oneJSONDocument(t, out)["rebuilt"], "the document is printed before the exit")
 
 	// A closed database: nothing to count.
 	pool.Close()
 	assert.Equal(t, -1, pendingOf(t.Context(), plain, "kb"))
+}
+
+// A provider that answers the first batches and refuses the next: the
+// batches that were embedded are the answer's. `capsa index` prints its
+// document before it exits 1, and the refusal is the error, on stderr.
+func TestIndexAnswersWhatItDidBeforeItFails(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	dir := longBundle(t) // before the first runArgs: each call changes the working directory
+	var calls atomic.Int32
+	revoked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The first two batches of 64 answer; the third meets a key that
+		// was revoked — a client error, final at once, no backoff.
+		if calls.Add(1) > 2 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"key revoked"}}`))
+			return
+		}
+		var req struct {
+			Input []string `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req) //nolint:errchkjson // a test double answers whatever it is asked
+		vec := make([]float64, store.VectorDim)
+		for i := range vec {
+			vec[i] = 0.01
+		}
+		data := make([]map[string]any, 0, len(req.Input))
+		for i := range req.Input {
+			data = append(data, map[string]any{"embedding": vec, "index": i})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data}) //nolint:errchkjson // a map of numbers
+	}))
+	t.Cleanup(revoked.Close)
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", revoked.URL+"/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "bge-m3")
+	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
+
+	code, out := runArgs(t, "import", "--dir", dir, "--slug", "long", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	pending := mustJSON(t, out)["pending_chunks"].(float64)
+	require.Greater(t, pending, float64(128), "more chunks than one indexing batch")
+
+	code, out = runArgs(t, "index")
+	assert.Equal(t, exitFail, code, "the provider refused the second batch: the command fails")
+	assert.Contains(t, out.stderr, "status 401")
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, 0, got["rebuilt"])
+	assert.EqualValues(t, 128, got["embedded"], "the batch that was embedded before the failure is in the document")
+	assert.NotContains(t, out.stdout, "key revoked", "the refusal is the error, on stderr")
+
+	code, out = runArgs(t, "stats")
+	require.Equal(t, exitOK, code, out.stderr)
+	bundles, _ := mustJSON(t, out)["bundles"].([]any)
+	require.Len(t, bundles, 1)
+	assert.EqualValues(t, pending-128, bundles[0].(map[string]any)["pending_chunks"], "the rest still waits")
 }
 
 // skillsFixture is the directory of Agent Skills under testdata.

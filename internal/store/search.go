@@ -179,7 +179,11 @@ func (r *Repo) openHits(hits []Hit) error {
 // the service; ftsQuery splits them: a word goes through the configured
 // text-search configuration and is matched as a prefix, a term of an
 // unspaced script by its bigrams (fts.go). It is the fallback when no
-// embedding provider answered, and still beats grepping the files.
+// embedding provider answered, and the weaker signal of the three: measured
+// through the product on the benchmark corpus (75 questions over 5,758
+// chunks, 2026-12-03) it found 24 % R@5, where the benchmark's grep over the
+// files found 37 % and the vectors 91–93 % — docs/eval/fts_neutral.md and
+// docs/eval/models_strict.md. It does not beat grepping the files.
 func (r *Repo) SearchFTS(ctx context.Context, terms []string, f *Filter, limit int) ([]Hit, error) {
 	words, fragments := ftsQuery(terms, r.configName() == noDictionary)
 	if len(words) == 0 && len(fragments) == 0 {
