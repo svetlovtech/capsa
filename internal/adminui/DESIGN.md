@@ -32,6 +32,12 @@ eight figures that answer "is it healthy and what is in it".
 | Browse | Is it healthy, what is in it; open a bundle, read or edit a concept, create or delete a bundle | `/healthz`, `/status`, `/stats`, `/bundles`, `/bundles/{slug}/concepts…`, `/episodes` |
 | Search | Run a real search and read the answer an agent gets | `/search`, `/bundles` |
 | Tokens | Mint, read once, revoke | `/tokens` |
+
+The gate's help names the long flags (`capsa token create --name admin
+--scopes admin`): Cobra reads `-name` as `-n ame`. Without JavaScript the
+page is its notice and nothing else — the view is hidden until the script
+renders a section, so no spinner outlives the script that would stop it.
+
 | Queries | The per-tool aggregates and the newest searches | `/stats`, `/queries` |
 | Audit | Who did what | `/audit` |
 
@@ -98,6 +104,23 @@ tier and version, and a path that opens the concept in the viewer.
 **Segmented control.** Reader / Raw file as two buttons with `aria-pressed`;
 the pressed one sits on the accent wash.
 
+**Typed concepts in the catalogue and the reader.** A Task's chip is its
+lifecycle in words — `in progress`, `done`, `failed`, `open` (a task stored
+without a status reads as open) — with the colour as a second signal only
+(done is ok, failed is a danger). The catalogue lists current concepts by
+default; its switch, "Include not current: deprecated, and tasks that are
+not open", lists the rest, as the API's `include_deprecated` does. In the
+reader a task in progress carries a `Lease` fact (how it ends: the server
+returns the task to open when the lease runs out) and a skill its `Skill
+name`, the address `skill_get` and `skill_put` take. Both are read off the
+concept view and its frontmatter; the lease itself is in no admin answer
+yet, so it is not shown as data.
+
+**Tokens form.** The four scopes as checkboxes in the order `read`,
+`write`, `skills`, `admin`, with one line of help: none checked means
+read; `skills` writes Skill concepts only, `write` and `admin` do not imply
+it and it does not imply `write`.
+
 ## Rules for changes
 
 - No inline script or style: the Content-Security-Policy has no
@@ -150,6 +173,22 @@ system Chrome, no browser download), twice:
    by loading the stored version, every block the reader knows, a path too
    long for any pane at 390px, and the restricted token. Result: 20 checks,
    0 failures.
+
+3. **The consistency pass of 2026-12-03** (the console made to agree with
+   `main`: the `skills` scope, a task's lifecycle, a skill's name). A second
+   driver, four widths this time — 1440, 1024, 768, 390 — with JavaScript
+   and without: every view without the page scrolling sideways (tables may
+   scroll inside their wrapper; anything past the viewport must be inside
+   one), the four scopes in the form, the lifecycle labels in the catalogue
+   before and after the switch, the reader's facts, the gate's help text;
+   and, without JavaScript, the notice rendered first with the gate, the
+   sections and no spinner in the accessibility tree, the full-page
+   screenshot exactly as wide as the viewport. Result: 72 checks, 0
+   failures; the 36-check drive above, run again unchanged on the same
+   build: 36, 0. It found the perpetual "Loading" of a page without
+   JavaScript (the static placeholder was never removed by anything), the
+   notice at the foot of an empty page, and a switch labelled "Include
+   deprecated" that was the only way to see a task in progress.
 
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an

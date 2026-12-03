@@ -1,7 +1,8 @@
-# CI: lint, tests with a coverage gate (the profile goes to Codecov),
-# govulncheck, a cross-platform build matrix, the GoReleaser config and an
-# end-to-end smoke test. Runs on every push to main and every pull request;
-# a newer push cancels the older run.
+# CI: lint (fmt, vet, golangci-lint), tests with a coverage gate (the profile
+# goes to Codecov), govulncheck, the licences of the bundled modules, a
+# cross-platform build matrix, the GoReleaser config and an end-to-end smoke
+# test — the definition of done of AGENTS.md §7. Runs on every push to main
+# and every pull request; a newer push cancels the older run.
 name: CI
 
 on:
@@ -21,7 +22,8 @@ env:
 
 jobs:
   # -------------------------------------------------------------------------
-  # Lint: go mod tidy leaves no diff, go vet, golangci-lint (pinned).
+  # Lint: go mod tidy leaves no diff, go vet, gofmt and goimports through
+  # golangci-lint fmt, golangci-lint (pinned).
   # -------------------------------------------------------------------------
   lint:
     name: Lint
@@ -48,12 +50,21 @@ jobs:
       - name: go vet
         run: go vet ./...
 
-      - name: golangci-lint
+      - name: Install golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
           # The same version as the local gate (`golangci-lint version`).
           version: v2.15.0
-          args: --timeout 10m
+          install-only: true
+
+      # `golangci-lint fmt` without --diff rewrites; --diff prints and exits 1
+      # when a file is not gofmt/goimports-clean (the formatters of
+      # .golangci.yml) — the first gate of AGENTS.md §7.
+      - name: gofmt and goimports leave no diff
+        run: golangci-lint fmt --diff ./...
+
+      - name: golangci-lint
+        run: golangci-lint run --timeout 10m ./...
 
   # -------------------------------------------------------------------------
   # Test: the suite against a pgvector PostgreSQL, with -race, shuffled, and a
@@ -120,6 +131,29 @@ jobs:
           name: coverage
           path: coverage.out
           retention-days: 7
+
+  # -------------------------------------------------------------------------
+  # The licences of every module the binary bundles, and the NOTICE files
+  # that must travel with it (scripts/thirdparty.sh, docs/licenses/). The
+  # script exits non-zero on a licence it does not know or a NOTICE file that
+  # is not reproduced under docs/licenses/notices/.
+  # -------------------------------------------------------------------------
+  thirdparty:
+    name: Third-party licences
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Licences and NOTICE files
+        run: scripts/thirdparty.sh
 
   # -------------------------------------------------------------------------
   # Vulnerabilities in the code paths the module actually calls.
