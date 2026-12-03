@@ -174,15 +174,17 @@ var (
 	ErrSectionNotFound = errors.New("capsa: section not found")
 )
 
-// SectionNotFoundError lists the headings of the body, as breadcrumbs
-// ("Parent > Child"), for a section name that matched none.
+// SectionNotFoundError names a section the body does not have. It carries
+// the name that was asked for and nothing of the body: a heading is
+// content, and an error travels wherever a transport sends it — to a token
+// that may hold `write` without `read`. The headings of a body are a
+// successful read's to give.
 type SectionNotFoundError struct {
-	Section  string
-	Headings []string
+	Section string
 }
 
 func (e *SectionNotFoundError) Error() string {
-	return fmt.Sprintf("%v: %q", ErrSectionNotFound, e.Section)
+	return fmt.Sprintf("%v: %q; memory_get returns the concept: name the heading as it is written, or as \"Parent > Child\"", ErrSectionNotFound, e.Section)
 }
 
 func (e *SectionNotFoundError) Unwrap() error { return ErrSectionNotFound }
@@ -293,7 +295,7 @@ func applyEdit(content string, e *Edit) (string, editInfo, error) {
 		if strings.TrimSpace(e.Section) == "" {
 			return "", info, fmt.Errorf("%w: name the heading to edit, or use append", ErrInvalidSection)
 		}
-		return "", info, &SectionNotFoundError{Section: e.Section, Headings: o.Breadcrumbs()}
+		return "", info, &SectionNotFoundError{Section: e.Section}
 	case 1: // the one section the name addresses
 	default:
 		// The first match would be a guess: a name that addresses several
