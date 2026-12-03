@@ -87,6 +87,18 @@ const deprecateSchema = `{
 // tool takes and ignores would be a promise broken.
 const expectedVersion = `,"expected_version": {"type": "integer", "minimum": 0, "description": "The version the concept must be at (0: it must not exist yet); another version is a conflict and nothing changes"}`
 
+// changesSchema is memory_changes' input: the feed of what changed, oldest
+// first, from a cursor. The tool is registered once the service has Changes.
+const changesSchema = `{
+  "type": "object",
+  "properties": {
+    "since": {"type": "string", "description": "The next_cursor of the last page read; absent: the newest changes"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Max changes in one page (default 100)"},
+    "bundle": {"type": "string", "description": "Only the changes of this bundle slug"}
+  },
+  "additionalProperties": false
+}`
+
 const whoamiSchema = `{
   "type": "object",
   "properties": {},

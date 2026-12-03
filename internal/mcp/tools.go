@@ -2,15 +2,32 @@ package mcp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
+
+// changesTool is memory_changes: the feed of what changed, for a client that
+// caches and refetches exactly what moved. Registered once the service has
+// Changes.
+var changesTool = &gomcp.Tool{
+	Name: "memory_changes",
+	Description: "List what changed since a cursor — concepts put, edited, deprecated or removed, tasks that changed state, " +
+		"skills and their files, imports — oldest first, each with its cursor (monotonic), time, kind, bundle, path and version: identifiers only, never content. " +
+		"Refetch a changed concept by path and compare the version with what you cached. absent since means the newest changes; follow next_cursor while has_more. " +
+		"Does not push: call it when you need to know. Example: memory_changes({since:\"1724\"})",
+	Annotations: &readOnly,
+	InputSchema: json.RawMessage(changesSchema),
+}
 
 // Annotations. A host may auto-approve a read; it asks before a write.
 // capsa's world is closed: nothing here talks to the open web.
@@ -208,6 +225,39 @@ type whoamiOutput struct {
 	Scopes     []string `json:"scopes"`
 	Bundles    []string `json:"bundles"`
 	AllBundles bool     `json:"all_bundles"`
+	// Version is the server's: a client tells an upgrade from it.
+	Version string `json:"version"`
+	// CatalogHash covers what decides the catalog this token is shown — the
+	// server's version, its instructions and its tool groups — for telling a
+	// changed catalog (CAPSA_TOOLS edited, an upgrade) from the one a client
+	// cached, without fetching tools/list again.
+	CatalogHash string `json:"catalog_hash"`
+}
+
+// change is one line of the feed: identifiers and a version, never content.
+// A client refetches the concept by path and compares the version with what
+// it cached.
+type change struct {
+	Cursor  int64     `json:"cursor"`
+	At      time.Time `json:"at"`
+	Kind    string    `json:"kind"`
+	Bundle  string    `json:"bundle"`
+	Path    string    `json:"path"`
+	Version int       `json:"version"`
+}
+
+type changesInput struct {
+	Since  string `json:"since"`
+	Limit  int    `json:"limit"`
+	Bundle string `json:"bundle"`
+}
+
+// changesOutput is a page of the feed, oldest first. next_cursor is the
+// last change's cursor; absent with has_more false, the feed is exhausted.
+type changesOutput struct {
+	Changes    []change `json:"changes"`
+	NextCursor int64    `json:"next_cursor,omitempty"`
+	HasMore    bool     `json:"has_more"`
 }
 
 // ---------------------------------------------------------------------------
@@ -433,7 +483,8 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 		return fail("whoami", errNoToken), out, nil
 	}
 	out.Name, out.Scopes, out.AllBundles = tok.Name, tok.Scopes, tok.BundleIDs == nil
-	out.Bundles = []string{}
+	out.Bundles, out.Version = []string{}, s.opts.Version
+	out.CatalogHash = s.catalogHash()
 	// A restricted token is shown slugs, which are what the tools take; the
 	// stored restriction is a list of ids.
 	bundles, err := s.svc.ListBundles(ctx)
@@ -446,6 +497,14 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 		}
 	}
 	return nil, out, nil
+}
+
+// catalogHash is what decides the catalog a token is shown: the server's
+// version, its instructions and its tool groups. A token's scopes do not
+// change, so for one token the hash moves only between server starts.
+func (s *Server) catalogHash() string {
+	sum := sha256.Sum256([]byte(s.opts.Version + "\x00" + s.opts.Instructions + "\x00" + strings.Join(s.groups, ",")))
+	return hex.EncodeToString(sum[:8])
 }
 
 // ---------------------------------------------------------------------------
