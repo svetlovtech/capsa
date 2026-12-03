@@ -513,90 +513,9 @@ func (r *Repo) UpsertConceptIfVersion(ctx context.Context, c *Concept, actor str
 func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o WriteOptions) (UpsertConceptResult, error) {
 	var res UpsertConceptResult
 	err := r.withTx(ctx, func(tx pgx.Tx) error {
-		var (
-			id      int64
-			hash    string
-			version int
-		)
-		err := tx.QueryRow(ctx, `SELECT id AS id, content_hash AS content_hash, version AS version
-			FROM memory_concepts WHERE bundle_id = $1::uuid AND path = $2 FOR UPDATE`, c.BundleID, c.Path).
-			Scan(&id, &hash, &version)
-		created := errors.Is(err, pgx.ErrNoRows)
-		switch {
-		case created:
-			if o.ExpectedVersion > 0 {
-				return &VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
-			}
-			s, serr := r.sealedConcept(c)
-			if serr != nil {
-				return serr
-			}
-			rows, qerr := tx.Query(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags,
-				status, stale_after, stale_malformed, superseded_by, trust_tier, frontmatter, body, content,
-				content_hash, created_by)
-				VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-				RETURNING id AS id, version AS version`,
-				c.BundleID, c.Path, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
-				c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, actor)
-			if qerr != nil {
-				if isDuplicateKey(qerr) {
-					return createdMeanwhile(c, o)
-				}
-				return mapErr(qerr)
-			}
-			inserted, cerr := pgx.CollectOneRow(rows, pgx.RowToStructByName[struct {
-				ID      int64 `db:"id"`
-				Version int   `db:"version"`
-			}])
-			if cerr != nil {
-				return mapErr(cerr)
-			}
-			id, version = inserted.ID, inserted.Version
-		case err != nil:
-			return mapErr(err)
-		case o.MustNotExist:
-			return &VersionConflictError{Path: c.Path, Stored: version, MustNotExist: true}
-		case hash == c.ContentHash && atOrPast(version, o.ExpectedVersion):
-			// Unchanged, at or past the version read: nothing to write,
-			// whatever the lease.
-		case o.ExpectedVersion > 0 && version != o.ExpectedVersion:
-			return &VersionConflictError{Path: c.Path, Stored: version, Expected: o.ExpectedVersion}
-		default:
-			s, serr := r.sealedConcept(c)
-			if serr != nil {
-				return serr
-			}
-			stored := version
-			version++
-			// The guard's clause and its two parameters exist only under a guard.
-			stmt := `UPDATE memory_concepts SET type = $3, title = $4, description = $5, tags = $6,
-				status = $7, stale_after = $8, stale_malformed = $9, superseded_by = $10, trust_tier = $11,
-				frontmatter = $12, body = $13, content = $14, content_hash = $15, version = $16, updated_at = now()
-				WHERE id = $1 AND $2::uuid = bundle_id AND version = $17`
-			args := []any{id, c.BundleID, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
-				c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, version, stored}
-			if o.ExceptLeaseOf != "" || o.AnyLeaseRefuses {
-				stmt += leaseGuard
-				args = append(args, nullIfEmpty(o.ExceptLeaseOf), o.AnyLeaseRefuses)
-			}
-			ct, uerr := tx.Exec(ctx, stmt, args...)
-			if uerr != nil {
-				return mapErr(uerr)
-			}
-			if ct.RowsAffected() == 0 {
-				return ErrLeaseHeld // the version was compared under the lock: only the lease can refuse
-			}
-		}
-		res = UpsertConceptResult{ID: id, Changed: created || hash != c.ContentHash, Version: version, Created: created}
-		if res.Changed {
-			versioned, verr := r.seal(c.Content, versionAAD(id, version)+"content")
-			if verr != nil {
-				return verr
-			}
-			if _, ierr := tx.Exec(ctx, `INSERT INTO memory_concept_versions (concept_id, version, content, content_hash, actor)
-				VALUES ($1, $2, $3, $4, $5)`, id, version, versioned, c.ContentHash, actor); ierr != nil {
-				return mapErr(ierr)
-			}
+		var err error
+		if res, err = r.conceptWrite(ctx, tx, c, actor, o); err != nil {
+			return err
 		}
 		if o.Audit != nil {
 			return r.conceptAudit(ctx, tx, *o.Audit, c, res)
@@ -608,6 +527,101 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 			return UpsertConceptResult{}, err // a conflict, a lease, a missing row: worded already
 		}
 		return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err)
+	}
+	return res, nil
+}
+
+// conceptWrite is the concept write itself, in the transaction given: the
+// row read under its lock, the conditions checked, the version row stored.
+// Not the audit row — that is the write's last statement and the caller's
+// to write: UpsertConceptIf writes it right here; a write with more to
+// store after the concept (a skill's files) stores that first and the row
+// last.
+func (r *Repo) conceptWrite(ctx context.Context, tx pgx.Tx, c *Concept, actor string, o WriteOptions) (UpsertConceptResult, error) {
+	var (
+		id      int64
+		hash    string
+		version int
+	)
+	err := tx.QueryRow(ctx, `SELECT id AS id, content_hash AS content_hash, version AS version
+		FROM memory_concepts WHERE bundle_id = $1::uuid AND path = $2 FOR UPDATE`, c.BundleID, c.Path).
+		Scan(&id, &hash, &version)
+	created := errors.Is(err, pgx.ErrNoRows)
+	switch {
+	case created:
+		if o.ExpectedVersion > 0 {
+			return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
+		}
+		s, serr := r.sealedConcept(c)
+		if serr != nil {
+			return UpsertConceptResult{}, serr
+		}
+		rows, qerr := tx.Query(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags,
+			status, stale_after, stale_malformed, superseded_by, trust_tier, frontmatter, body, content,
+			content_hash, created_by)
+			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			RETURNING id AS id, version AS version`,
+			c.BundleID, c.Path, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
+			c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, actor)
+		if qerr != nil {
+			if isDuplicateKey(qerr) {
+				return UpsertConceptResult{}, createdMeanwhile(c, o)
+			}
+			return UpsertConceptResult{}, mapErr(qerr)
+		}
+		inserted, cerr := pgx.CollectOneRow(rows, pgx.RowToStructByName[struct {
+			ID      int64 `db:"id"`
+			Version int   `db:"version"`
+		}])
+		if cerr != nil {
+			return UpsertConceptResult{}, mapErr(cerr)
+		}
+		id, version = inserted.ID, inserted.Version
+	case err != nil:
+		return UpsertConceptResult{}, mapErr(err)
+	case o.MustNotExist:
+		return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: version, MustNotExist: true}
+	case hash == c.ContentHash && atOrPast(version, o.ExpectedVersion):
+		// Unchanged, at or past the version read: nothing to write,
+		// whatever the lease.
+	case o.ExpectedVersion > 0 && version != o.ExpectedVersion:
+		return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: version, Expected: o.ExpectedVersion}
+	default:
+		s, serr := r.sealedConcept(c)
+		if serr != nil {
+			return UpsertConceptResult{}, serr
+		}
+		stored := version
+		version++
+		// The guard's clause and its two parameters exist only under a guard.
+		stmt := `UPDATE memory_concepts SET type = $3, title = $4, description = $5, tags = $6,
+			status = $7, stale_after = $8, stale_malformed = $9, superseded_by = $10, trust_tier = $11,
+			frontmatter = $12, body = $13, content = $14, content_hash = $15, version = $16, updated_at = now()
+			WHERE id = $1 AND $2::uuid = bundle_id AND version = $17`
+		args := []any{id, c.BundleID, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
+			c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, version, stored}
+		if o.ExceptLeaseOf != "" || o.AnyLeaseRefuses {
+			stmt += leaseGuard
+			args = append(args, nullIfEmpty(o.ExceptLeaseOf), o.AnyLeaseRefuses)
+		}
+		ct, uerr := tx.Exec(ctx, stmt, args...)
+		if uerr != nil {
+			return UpsertConceptResult{}, mapErr(uerr)
+		}
+		if ct.RowsAffected() == 0 {
+			return UpsertConceptResult{}, ErrLeaseHeld // the version was compared under the lock: only the lease can refuse
+		}
+	}
+	res := UpsertConceptResult{ID: id, Changed: created || hash != c.ContentHash, Version: version, Created: created}
+	if res.Changed {
+		versioned, verr := r.seal(c.Content, versionAAD(id, version)+"content")
+		if verr != nil {
+			return UpsertConceptResult{}, verr
+		}
+		if _, ierr := tx.Exec(ctx, `INSERT INTO memory_concept_versions (concept_id, version, content, content_hash, actor)
+			VALUES ($1, $2, $3, $4, $5)`, id, version, versioned, c.ContentHash, actor); ierr != nil {
+			return UpsertConceptResult{}, mapErr(ierr)
+		}
 	}
 	return res, nil
 }
