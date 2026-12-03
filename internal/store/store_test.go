@@ -36,7 +36,8 @@ func TestMigrationsRoundTrip(t *testing.T) {
 		WHERE schemaname = 'public' AND tablename LIKE 'memory\_%'`).Scan(&tables)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"memory_audit_log", "memory_bundles", "memory_chunks", "memory_concept_versions",
-		"memory_concepts", "memory_edges", "memory_episodes", "memory_query_log", "memory_task_leases", "memory_tokens"}, tables)
+		"memory_concepts", "memory_edges", "memory_episodes", "memory_query_log", "memory_skill_files",
+		"memory_task_leases", "memory_tokens"}, tables)
 	var dim string
 	err = r.db.QueryRow(t.Context(), `SELECT format_type(atttypid, atttypmod) FROM pg_attribute
 		WHERE attrelid = 'memory_chunks'::regclass AND attname = 'embedding'`).Scan(&dim)
@@ -46,7 +47,7 @@ func TestMigrationsRoundTrip(t *testing.T) {
 	// Down, in the reverse order the migrator runs the pairs (a later pair
 	// may depend on an earlier table: the lease table references
 	// memory_concepts), then up again: both directions work.
-	for _, name := range []string{"000003_tasks.down.sql", "000002_chunk_tsv_plain.down.sql", "000001_init.down.sql"} {
+	for _, name := range []string{"000004_skill_files.down.sql", "000003_tasks.down.sql", "000002_chunk_tsv_plain.down.sql", "000001_init.down.sql"} {
 		down, err := migrations.FS.ReadFile(name)
 		require.NoError(t, err)
 		_, err = r.db.Exec(context.Background(), string(down))
@@ -64,12 +65,16 @@ func TestMigrationsRoundTrip(t *testing.T) {
 	tables = nil
 	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT array_agg(tablename::text ORDER BY tablename) FROM pg_tables
 		WHERE schemaname = 'public' AND tablename LIKE 'memory\_%'`).Scan(&tables))
-	assert.Len(t, tables, 10, "up again brings every table back, the lease table included")
+	assert.Len(t, tables, 11, "up again brings every table back, the lease table and the skill files included")
 	assert.Contains(t, tables, "memory_task_leases")
+	assert.Contains(t, tables, "memory_skill_files")
 	var cascades string
 	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT confdeltype FROM pg_constraint
 		WHERE conrelid = 'memory_task_leases'::regclass AND contype = 'f'`).Scan(&cascades))
 	assert.Equal(t, "c", cascades, "a deleted task takes its lease with it")
+	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT confdeltype FROM pg_constraint
+		WHERE conrelid = 'memory_skill_files'::regclass AND contype = 'f'`).Scan(&cascades))
+	assert.Equal(t, "c", cascades, "a deleted skill takes its files with it")
 }
 
 func seedBundle(t *testing.T, r *Repo, slug string) *Bundle {
@@ -707,6 +712,7 @@ func TestContentCoverageCanary(t *testing.T) {
 	_, err = r.InsertEpisode(t.Context(), b.ID, marker, "agent", nil)
 	require.NoError(t, err)
 	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", marker, b.ID, "vector", 0, 0, nil))
+	require.NoError(t, r.ReplaceSkillFiles(t.Context(), res.ID, []SkillFileInput{{Path: "scripts/run.sh", MediaType: "text/x-sh", Content: marker}}, nil))
 
 	rows, err := r.db.Query(t.Context(), `SELECT table_name, column_name FROM information_schema.columns
 		WHERE table_schema = 'public' AND table_name LIKE 'memory\_%'
@@ -733,6 +739,9 @@ func TestContentCoverageCanary(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, marker, got.Title)
 	assert.Equal(t, c.Content, got.Content, "sealed in the database, plaintext through the read path")
+	file, err := r.GetSkillFile(t.Context(), res.ID, "scripts/run.sh")
+	require.NoError(t, err)
+	assert.Equal(t, marker, file.Content, "the skill file too")
 }
 
 // A vector the provider got wrong is refused before it reaches pgvector, where
