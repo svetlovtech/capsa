@@ -72,7 +72,7 @@ golangci-lint fmt ./...                      # gofmt + goimports
 make smoke                                   # end-to-end: build, doctor, serve, import, MCP search, encrypt/decrypt
 go run ./cmd/capsa lint --dir testdata/smoke # the linter over a directory; no database, exit 0
 go run ./cmd/capsa lint --rules              # the registry: 46 ids with their severity
-scripts/thirdparty.sh                        # every direct dependency with its licence; non-zero on one it does not know
+scripts/thirdparty.sh                        # every module the binary bundles, with its licence; non-zero on one it does not know
 ```
 
 `scripts/smoke.sh` takes `CAPSA_BIN` (the binary) and optionally `SMOKE_DB_URL`
@@ -199,11 +199,13 @@ command's file: `runArgs(t, args...)` runs it the way `main` does and returns
 the exit code and the output. README "CLI reference" and the skill.
 
 **Add a dependency.** It runs in the binaries, so its licence travels with them:
-`scripts/thirdparty.sh` prints every direct dependency with its licence and exits
-non-zero on a licence it does not know or a `NOTICE`/`NOTICE.txt`/`NOTICE.md` file
-in its module. A new licence goes into the script's table with its SPDX id and
-where the text lives (`docs/licenses/` when the licence asks to be reproduced);
-a `NOTICE` file fails CI until it is reproduced in the release.
+`scripts/thirdparty.sh` lists every module the binary bundles with the licence
+read from its root, and exits non-zero on a licence it does not recognise or a
+`NOTICE` file that is not reproduced byte for byte under
+`docs/licenses/notices/<module>/` (`docs/licenses/README.md` has the inventory
+and the method). A licence the script has never seen gets a signature in the
+script; a `NOTICE` file fails CI until the copy exists — the release ships
+`docs/licenses/notices/**` and a generated `THIRD-PARTY.md`.
 
 **Run parallel agents.** One worktree and one branch per agent, cut from the
 same commit of `main` (`git worktree add ../capsa-x -b feat/x main`). The
