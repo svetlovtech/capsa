@@ -231,13 +231,16 @@ func (r *Repo) UpsertConcept(ctx context.Context, c *Concept, actor string) (Ups
 			if serr != nil {
 				return serr
 			}
-			rows, _ := tx.Query(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags,
+			rows, err := tx.Query(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags,
 				status, stale_after, stale_malformed, superseded_by, trust_tier, frontmatter, body, content,
 				content_hash, created_by)
 				VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 				RETURNING id AS id, version AS version`,
 				c.BundleID, c.Path, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
 				c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, actor)
+			if err != nil {
+				return fmt.Errorf("insert concept: %w", mapErr(err))
+			}
 			inserted, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[struct {
 				ID      int64 `db:"id"`
 				Version int   `db:"version"`
