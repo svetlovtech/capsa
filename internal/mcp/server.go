@@ -46,10 +46,11 @@ type Options struct {
 	Logger *slog.Logger
 }
 
-// Defaults. The cache hint is five minutes: the catalog changes between
-// deploys and with a token's scopes, and the endpoint is bearer-protected, so
-// the scope is private — a cached list is one token's view, never to be
-// shared with another.
+// Defaults. The cache hint is a minute: the catalog changes between deploys
+// and with CAPSA_TOOLS, and a client that cached it should see the change
+// within minutes, not days; the endpoint is bearer-protected, so the scope is
+// private — a cached list is one token's view, never to be shared with
+// another.
 const (
 	// DefaultInstructions is what a client reads about capsa when
 	// CAPSA_INSTRUCTIONS_FILE names no file.
@@ -61,7 +62,7 @@ const (
 		"Paths are concept ids (a bundle-relative path without .md). Every answer is one JSON object; an isError answer carries the reason as text."
 	DefaultMaxResultBytes = 32 << 10
 	// cacheTTL is the ttlMs of server/discover and tools/list.
-	cacheTTL = 5 * 60 * 1000
+	cacheTTL = 60 * 1000
 	// cacheScopePrivate: the result depends on the token that asked.
 	cacheScopePrivate = "private"
 	// maxRequestBytes bounds a request body, as the admin API does.
