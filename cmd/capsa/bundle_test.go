@@ -87,6 +87,16 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 		_, err := os.Stat(filepath.Join(exported, rel))
 		assert.NoError(t, err, rel)
 	}
+	// The directory is not empty any more: a second export is refused
+	// (exit 1, nothing written) unless --yes says to write into it.
+	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", exported)
+	assert.Equal(t, exitFail, code)
+	assert.Empty(t, out.stdout)
+	assert.Contains(t, out.stderr, "directory is not empty")
+	assert.Contains(t, out.stderr, "rerun with --yes")
+	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", exported, "--yes")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.EqualValues(t, 3, mustJSON(t, out)["concepts"])
 	code, _ = runArgs(t, "export")
 	assert.Equal(t, exitUsage, code)
 	code, out = runArgs(t, "export", "--slug", "ghost", "--dir", exported)
@@ -284,7 +294,6 @@ func TestImportExportSkillsCommands(t *testing.T) {
 	for name, args := range map[string][]string{
 		"skills with wrap":      {"import", "--dir", src, "--slug", "harbor", "--skills", "--wrap"},
 		"skills without a slug": {"import", "--dir", src, "--skills"},
-		"yes without skills":    {"export", "--slug", "harbor", "--dir", "out", "--yes"},
 		"skills without a dir":  {"export", "--slug", "harbor", "--skills"},
 	} {
 		t.Run(name, func(t *testing.T) {
