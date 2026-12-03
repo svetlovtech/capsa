@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -77,9 +78,15 @@ type endpoint struct {
 
 func (f *fixture) endpoint(t *testing.T, token string) *endpoint {
 	t.Helper()
-	srv := httptest.NewServer(f.srv.Handler())
-	t.Cleanup(srv.Close)
-	return &endpoint{t: t, url: srv.URL + "/mcp", token: token}
+	return &endpoint{t: t, url: served(t, f.srv), token: token}
+}
+
+// served is the /mcp URL of srv on a real server, closed with the test.
+func served(t *testing.T, srv *Server) string {
+	t.Helper()
+	server := httptest.NewServer(srv.Handler())
+	t.Cleanup(server.Close)
+	return server.URL + "/mcp"
 }
 
 // request is one JSON-RPC request, sent the way the revision asks: the
@@ -428,8 +435,62 @@ func TestMemoryTools(t *testing.T) {
 	assert.Contains(t, reader.fails("memory_put", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
 }
 
-// Arguments the schema refuses never reach the handler; the answer is an
-// isError result, not a transport failure.
+// The configuration's groups decide what every token sees on top of its
+// scopes: a disabled group's tool is absent from the catalog, and a call to
+// it is answered as a call to an unknown tool — it does not exist here.
+// memory_whoami is every server's.
+func TestToolGroups(t *testing.T) {
+	f := newFixture(t)
+	memory := []string{"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember", "memory_whoami"}
+	for name, c := range map[string]struct {
+		env  string
+		want []string
+	}{
+		"memory only": {"memory", memory},
+		"memory+lint": {" lint,memory ", append(slices.Clone(memory[:6:6]), "okf_lint", "memory_whoami")},
+		"tasks": {"tasks", []string{"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember",
+			"task_list", "task_claim", "task_create", "task_update", "memory_whoami"}},
+		"skills": {"skills", []string{"memory_search", "memory_get", "memory_list", "memory_put", "memory_deprecate", "memory_remember",
+			"skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := New(f.svc, Options{Version: "test", Groups: strings.Split(c.env, ",")})
+			e := &endpoint{t: t, url: served(t, srv), token: f.plain["admin"]}
+			assert.Equal(t, c.want, mustNames(t, e))
+			// A disabled group's tool is an unknown tool on this server.
+			for _, tool := range []string{"okf_lint", "task_list", "skill_get"} {
+				if slices.Contains(c.want, tool) {
+					continue
+				}
+				status, unknown := e.rpc("tools/call", `{"name":"`+tool+`","arguments":{}}`)
+				assert.Equal(t, http.StatusBadRequest, status, tool)
+				assert.Equal(t, -32602, unknown.Error.Code, tool)
+				assert.Contains(t, unknown.Error.Message, "unknown tool", tool)
+			}
+			// The memory tools still answer.
+			assert.Equal(t, "admin", e.must("memory_whoami", `{}`)["name"])
+		})
+	}
+	// Nothing given: every group.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 16)
+	all, err := ParseGroups("")
+	require.NoError(t, err)
+	assert.Equal(t, AllGroups, all)
+	_, err = ParseGroups("memory,notes")
+	assert.ErrorContains(t, err, `unknown tool group "notes"`)
+}
+
+// mustNames lists the tools of a token's catalog.
+func mustNames(t *testing.T, e *endpoint) []string {
+	t.Helper()
+	_, env := e.rpc("tools/list", "")
+	names := make([]string, 0, len(env.Result.Tools))
+	for _, tool := range env.Result.Tools {
+		names = append(names, tool.Name)
+	}
+	return names
+}
+
 func TestInputValidation(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain["writer"])

@@ -119,7 +119,7 @@ func (s *Server) routes() {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ready"})
 	})
 	mux.Handle("/mcp", mcp.New(s.svc, mcp.Options{
-		Version: Version, Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Logger: s.logger,
+		Version: Version, Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
 	}).Handler())
 	api.NewHandler(s.svc).Register(mux)
 	// The admin page is static and open; the data behind it is not: every
