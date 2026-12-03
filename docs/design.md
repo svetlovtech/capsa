@@ -24,6 +24,10 @@ What is built is the state of `main` on 2026-12-03: phases 0–2, content sealin
 - Files and assets (PDF, images), text extraction.
 - Typed relations in OKF (the spec defers them; `x-` keys are kept as-is).
 - Agent-issued SQL over the knowledge base.
+- Latent memory tokens. Soft tokens in a decoder's input-embedding space need
+  the serving stack of the model that consumes them — a trained module per
+  model family with access to its embedding space — and capsa hands text to
+  any model over MCP (§7, "Evidence from outside").
 - Multi-tenancy beyond the token's bundle restriction, rate limiting, TLS termination (put a reverse proxy in front), an LLM gateway.
 
 ## 2. Data model
@@ -349,6 +353,18 @@ Kept, with the reason. The comparisons of this section were measured in the expe
 - **The release carries the licences and notices of what it bundles.** `scripts/thirdparty.sh` inventories the modules of the six release targets — not the module graph, which names hundreds capsa never compiles — and fails closed on a licence it does not know or a `NOTICE` file left unreproduced; one was found, in `go.yaml.in/yaml/v3`, and is carried ([`licenses/`](licenses/README.md)).
 
 Rejected outright: typed relations (the spec defers them), MCP resources (content goes through tools), an LLM gateway, agent-issued SQL, an auto-generated key (one that is generated and then lost takes the database with it), an environment variable as the preferred key source (the file wins; §5).
+
+### Evidence from outside
+
+One paper, read on 2026-12-03, kept for what it says about decisions already taken — and for what it does not. A. Fallahpour et al., *Memorilla: Latent Semantic Memory for LLMs*, [arXiv:2610.21375v3](https://arxiv.org/abs/2610.21375) (3 November 2026). What it is: a frozen encoder (Qwen3-Embedding-4B) embeds every chunk once, and a **trainable** module (194 million parameters, trained in three stages on about three million examples plus the benchmarks' own training splits) reads the whole store for each query and emits 16 soft tokens in a frozen decoder's input-embedding space (Qwen3-8B). Against RAG-50 (its cosine-retrieval baseline), Mem0, MemoRAG, xRAG, LLMLingua-2 and full context, on eight benchmarks: personalization (PersonaMem-v2, LaMP-4, LaMP-7 and the authors' PersonalizationV4), long-document QA (NarrativeQA, TriviaQA) and knowledge QA (FactKG, PubMedQA). One paper, one model family; each line below is what its text says.
+
+- **Full context is not an upper bound.** It trails Memorilla on every benchmark but PubMedQA and on 20 of 21 metrics, and RAG-50 exceeds it on 15 — "supplying the entire collection hurts more often than it helps". This is outside evidence for retrieval over stuffing, which §7 chose because a whole corpus in context is 1.2–1.6 M tokens per query.
+- **Conceptual questions favor the learned memory; entity-recall questions favor verbatim passages.** On NarrativeQA the memory leads RAG-50 by +4.91 ROUGE-L on "why" and +7.02 on "how", and trails by +3.45 on "who" and +2.93 on "which", "where retrieval can locate the entity name verbatim" (the authors note that question type also varies with answer length and entity frequency). In their limitations: it "can lose fine-grained factual details", and combining latent memory with text retrieval "for the exact entities that retrieval recovers" is named as future work. capsa stores and returns the verbatim text — that is the half the paper says recovers exact facts.
+- **An open question, not a plan.** On FactKG, RAG-50 drops from 78.73 to 51.75 as a claim composes one to four facts, while the memory's margin grows from +4.23 p.p. at one entity to +7.59 at four or more (73.5 % of the claims have more than 50 chunks, so part of the gap is evidence RAG-50 never retrieves). capsa measured no gain from expanding hits along the link edges on its own corpus (§7, "No GraphRAG for ranking"); whether a benchmark of composed, multi-entity questions would tell another story is the question the paper leaves capsa with.
+- **Tokens.** 394× fewer than full context and 113× fewer than RAG-50 in geometric mean (the "20 to 4,212×" of the conclusion is the range). On PubMedQA, whose four abstracts total 324 tokens, the compact baselines win (LLMLingua-2 at 69.00 % against 59.00 %); "the efficiency gains show up mainly for large collections".
+- **The limits the authors state.** A Qwen encoder with a Qwen decoder; transfer across model families is future work; it "may not carry over directly to domains such as coding".
+
+What capsa is not, because of it: Memorilla's memory tokens are useful only to the model whose embedding space they were trained for and whose serving stack injects them. capsa hands text to any model over MCP, so it stays on the text side — the side the paper itself names as the one that recovers exact facts. No Memorilla-like feature is planned.
 
 ## 8. Phases
 
