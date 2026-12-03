@@ -86,7 +86,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 	create.Flags().StringVarP(&tokenScopes, "scopes", "s", "read", "comma-separated scopes: read,write,admin,skills (skills writes Skill concepts; write alone does not)")
 	create.Flags().StringVarP(&tokenBundles, "bundles", "b", "", "comma-separated bundle slugs the token may touch (empty = all)")
 	create.Flags().StringVarP(&clientName, "client", "c", "", "also print the client's configuration for this token: "+strings.Join(clientNames(), ", "))
-	create.Flags().StringVarP(&transport, "transport", "t", "", "http (the server at a URL) or stdio (`capsa mcp` as a process); with --client")
+	create.Flags().StringVarP(&transport, "transport", "t", "", "http (the server at a URL) or stdio (the capsa mcp process); with --client")
 	create.Flags().StringVarP(&mcpURL, "url", "u", "", "where a remote client reaches /mcp (default: from CAPSA_HTTP_ADDR); with --transport http")
 
 	var revokeName string
@@ -384,9 +384,9 @@ func clientNames() []string {
 // http carries the bearer token in clear.
 func mcpAddress(flag, addr string) (u string, warnings []string) {
 	if flag != "" {
-		u, _ := url.Parse(flag)
-		if u.Scheme == "http" && !isLoopback(u.Hostname()) {
-			warnings = append(warnings, fmt.Sprintf("the URL is not https: the bearer token travels to %s in clear — put TLS in front of /mcp", u.Host))
+		parsed, _ := url.Parse(flag) // checkClientFlags refused what does not parse
+		if parsed.Scheme == "http" && !isLoopback(parsed.Hostname()) {
+			warnings = append(warnings, fmt.Sprintf("the URL is not https: the bearer token travels to %s in clear — put TLS in front of /mcp", parsed.Host))
 		}
 		return flag, warnings
 	}
