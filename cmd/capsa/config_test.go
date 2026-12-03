@@ -116,6 +116,9 @@ func TestConfigShow(t *testing.T) {
 	assert.Regexp(t, `(?m)^CAPSA_HTTP_ADDR\s+10\.9\.8\.7:9000$`, out.stdout, "a local setting is shown too")
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_MIN_SCORE\s+0\.85$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_BASE_URL\s+https://api\.voyageai\.com/v1$`, out.stdout)
+	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_QUERY_INSTRUCTION\s+Instruct: "find" \\ \$HOME # à\\nQuery:$`, out.stdout,
+		"a line break inside a value is written, so the row stays a row")
+	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings), "one line per setting")
 	assertAbsent(t, m, out.stdout, out.stderr)
 
 	code, out = runArgs(t, "config", "show", "--json")
