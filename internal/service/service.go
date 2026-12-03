@@ -737,8 +737,10 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 		if err := s.indexConcept(ctx, res.ID); err != nil {
 			s.logger.Warn("capsa: concept stored, embedding deferred", "path", p, "error", err)
 		}
-		if _, err := s.rebuildEdges(ctx, b.ID, nil); err != nil {
-			return nil, false, err
+		if !o.noEdges {
+			if _, err := s.rebuildEdges(ctx, b.ID, nil); err != nil {
+				return nil, false, err
+			}
 		}
 	}
 	row.ID, row.Version = res.ID, res.Version

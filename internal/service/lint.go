@@ -83,7 +83,10 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 	if err != nil {
 		return nil, nil, err
 	}
-	fixed := []FixedConcept{}
+	// Nothing is written until every fix is known to apply: a token that may
+	// not write one concept of the bundle (a Skill without `skills`) changes
+	// nothing — rather than the concepts before it, and no row for the run.
+	fixed, planned := []FixedConcept{}, []plannedFix{}
 	for _, r := range scan.Concepts {
 		content, applied, err := okf.FixContent(r.ID, r.Dir, []byte(r.Content), okf.LintOptions{})
 		if err != nil {
@@ -92,17 +95,19 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 		if len(applied) == 0 {
 			continue
 		}
-		fc := FixedConcept{Path: r.ID, Applied: applied}
 		if apply {
-			v, _, err := s.PutConcept(ctx, tok, slug, r.ID, string(content))
-			if err != nil {
-				return nil, nil, fmt.Errorf("fix %s: %w", r.ID, err)
+			if err := mayPutType(tok, r.Type); err != nil {
+				return nil, nil, fmt.Errorf("fix %s: nothing was written, the run stops here: %w", r.ID, err)
 			}
-			fc.Version = v.Version
 		}
-		fixed = append(fixed, fc)
+		fixed = append(fixed, FixedConcept{Path: r.ID, Applied: applied})
+		planned = append(planned, plannedFix{concept: r, content: string(content)})
 	}
 	if apply {
+		wrote, err := s.applyFixes(ctx, tok, slug, b.ID, planned, fixed)
+		if err != nil {
+			return nil, fixed[:wrote], err
+		}
 		paths := make([]string, len(fixed))
 		for i, f := range fixed {
 			paths[i] = f.Path
@@ -115,6 +120,39 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 		return nil, nil, err
 	}
 	return report, fixed, nil
+}
+
+// plannedFix is one fix a run will store: the concept and its fixed file.
+type plannedFix struct {
+	concept *okf.Concept
+	content string
+}
+
+// applyFixes stores each planned fix as a new version under the token, and
+// rebuilds the edges of the bundle once at the end: a write of a concept
+// otherwise recomputes the links of the whole bundle, and a fix run cost
+// the bundle's size per fixed concept. When a write fails, the concepts
+// before it stand (each a complete version of itself) and the graph follows
+// them. It returns how many were written.
+func (s *Service) applyFixes(ctx context.Context, tok *store.Token, slug, bundleID string, planned []plannedFix, fixed []FixedConcept) (int, error) {
+	wrote := 0
+	for i, p := range planned {
+		v, _, err := s.PutConcept(ctx, tok, slug, p.concept.ID, p.content, withoutEdges())
+		if err != nil {
+			if _, e := s.rebuildEdges(context.WithoutCancel(ctx), bundleID, nil); e != nil {
+				s.logger.Warn("capsa: fixed concepts stored, their links are rebuilt by the next write", "error", e)
+			}
+			return wrote, fmt.Errorf("fix %s: %w", p.concept.ID, err)
+		}
+		fixed[i].Version = v.Version
+		wrote++
+	}
+	if wrote > 0 {
+		if _, err := s.rebuildEdges(ctx, bundleID, nil); err != nil {
+			return wrote, fmt.Errorf("fix bundle %s: %w", slug, err)
+		}
+	}
+	return wrote, nil
 }
 
 // FixConcept applies the linter's safe fixes to one stored concept: a dry
