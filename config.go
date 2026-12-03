@@ -84,6 +84,15 @@ type Config struct {
 	EmbeddingsDocPrefix        string
 	// EmbeddingsInputType sends input_type query/document (Perplexity needs it).
 	EmbeddingsInputType bool
+	// EmbeddingsFallbackURL is a second OpenAI-compatible /embeddings base
+	// that is asked when the first fails in a way that can change — a
+	// connection error, a timeout, a rate limit, a server error — once per
+	// call. It serves the same model, with its own key
+	// (CAPSA_EMBEDDINGS_FALLBACK_API_KEY). Empty: no failover.
+	EmbeddingsFallbackURL string
+	// EmbeddingsFallbackAPIKey is the second endpoint's key; empty for a
+	// local one.
+	EmbeddingsFallbackAPIKey string
 	// EmbeddingsDataCollection is "deny" to send OpenRouter's
 	// provider.data_collection "deny" with every embeddings call — the text
 	// goes only to providers that do not collect user data — or empty to
@@ -171,6 +180,8 @@ func LoadConfig(envFile string) (Config, error) {
 		EmbeddingsDocPrefix:        os.Getenv("CAPSA_EMBEDDINGS_DOC_PREFIX"),
 		EmbeddingsInputType:        defaultEmbeddingsInputType,
 		EmbeddingsDataCollection:   strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_DATA_COLLECTION")),
+		EmbeddingsFallbackURL:      strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_URL")),
+		EmbeddingsFallbackAPIKey:   os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY"),
 		VectorEFSearch:             database.DefaultVectorEFSearch,
 		IndexInterval:              defaultIndexInterval,
 		TaskLease:                  defaultTaskLease,
@@ -263,8 +274,7 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be %d (the stored vector size); %d needs a migration first", store.VectorDim, c.EmbeddingsDim)
 	}
 	if c.EmbeddingsBaseURL != "" {
-		u, err := url.Parse(c.EmbeddingsBaseURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		if err := httpURL(c.EmbeddingsBaseURL); err != nil {
 			return fmt.Errorf("CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got %q", c.EmbeddingsBaseURL)
 		}
 		if c.EmbeddingsAPIKey != "" && strings.TrimSpace(c.EmbeddingsModel) == "" {
@@ -273,6 +283,17 @@ func (c *Config) Validate() error {
 	}
 	if c.EmbeddingsDataCollection != "" && c.EmbeddingsDataCollection != embed.DenyDataCollection {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DATA_COLLECTION must be %q or empty, got %q", embed.DenyDataCollection, c.EmbeddingsDataCollection)
+	}
+	if c.EmbeddingsFallbackURL != "" || c.EmbeddingsFallbackAPIKey != "" {
+		if c.EmbeddingsBaseURL == "" {
+			return errors.New("CAPSA_EMBEDDINGS_FALLBACK_URL is set but CAPSA_EMBEDDINGS_BASE_URL is not: a fallback needs a first endpoint")
+		}
+		if c.EmbeddingsFallbackURL == "" {
+			return errors.New("CAPSA_EMBEDDINGS_FALLBACK_API_KEY is set but CAPSA_EMBEDDINGS_FALLBACK_URL is not")
+		}
+		if err := httpURL(c.EmbeddingsFallbackURL); err != nil {
+			return fmt.Errorf("CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL, got %q", c.EmbeddingsFallbackURL)
+		}
 	}
 	if c.VectorEFSearch < 0 {
 		return fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", c.VectorEFSearch)
@@ -412,6 +433,15 @@ func (c *Config) NewRepo(db *pgxpool.Pool) (*store.Repo, error) {
 	return repo, nil
 }
 
+// httpURL says whether a string is an http or https URL with a host.
+func httpURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("not an http(s) URL")
+	}
+	return nil
+}
+
 // NewProvider builds the embeddings provider: nil (no vector search) when no
 // base URL is configured. A zero dimension means the stored vector size.
 func (c *Config) NewProvider() (embed.Provider, error) {
@@ -422,7 +452,7 @@ func (c *Config) NewProvider() (embed.Provider, error) {
 	if dim == 0 {
 		dim = store.VectorDim
 	}
-	p, err := embed.NewOpenAI(&embed.OpenAIConfig{
+	cfg := &embed.OpenAIConfig{
 		BaseURL:     c.EmbeddingsBaseURL,
 		APIKey:      c.EmbeddingsAPIKey,
 		Model:       c.EmbeddingsModel,
@@ -432,9 +462,28 @@ func (c *Config) NewProvider() (embed.Provider, error) {
 		InputType:   c.EmbeddingsInputType,
 		// Set only when asked for: the field is not sent at all otherwise.
 		DataCollection: c.EmbeddingsDataCollection,
-	})
+	}
+	openai, err := embed.NewOpenAI(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("embeddings provider: %w", err)
+	}
+	var p embed.Provider = openai
+	if c.EmbeddingsFallbackURL != "" {
+		// The same model, dimensions, prefixes and flags from this one
+		// configuration — only the endpoint and its key differ — and one
+		// attempt: the fallback is the one more try, not a second client
+		// with its own retries.
+		second := *cfg
+		second.BaseURL, second.APIKey, second.Attempts = c.EmbeddingsFallbackURL, c.EmbeddingsFallbackAPIKey, 1
+		backup, err := embed.NewOpenAI(&second)
+		if err != nil {
+			return nil, fmt.Errorf("embeddings fallback: %w", err)
+		}
+		host := c.EmbeddingsFallbackURL
+		if u, err := url.Parse(c.EmbeddingsFallbackURL); err == nil {
+			host = u.Host
+		}
+		p = embed.NewFailover(p, backup, host)
 	}
 	// Queries are cached (a repeated search skips the provider's round
 	// trip); documents pass through, their vectors being reused where they

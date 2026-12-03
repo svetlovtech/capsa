@@ -34,6 +34,7 @@ var (
 var settings = []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
+	"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
 	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
@@ -149,6 +150,9 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a dimension that is not a number", map[string]string{"CAPSA_EMBEDDINGS_DIM": "x"}, "must be an integer"},
 		{"an input type that is not a boolean", map[string]string{"CAPSA_EMBEDDINGS_INPUT_TYPE": "x"}, "must be a boolean"},
 		{"a data collection that is not deny", map[string]string{"CAPSA_EMBEDDINGS_DATA_COLLECTION": "allow"}, `must be "deny" or empty`},
+		{"a fallback URL that is not http(s)", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://x/v1", "CAPSA_EMBEDDINGS_FALLBACK_URL": "tei:8080"}, "CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL"},
+		{"a fallback key without a URL", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://x/v1", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY": "k"}, "CAPSA_EMBEDDINGS_FALLBACK_URL is not"},
+		{"a fallback without a first endpoint", map[string]string{"CAPSA_EMBEDDINGS_FALLBACK_URL": "http://x/v1"}, "needs a first endpoint"},
 		{"an interval that is not a number", map[string]string{"CAPSA_INDEX_INTERVAL_SECONDS": "x"}, "must be an integer"},
 		{"an ef_search that is not a number", map[string]string{"CAPSA_VECTOR_EF_SEARCH": "x"}, "must be an integer"},
 		{"an ef_search of zero", map[string]string{"CAPSA_VECTOR_EF_SEARCH": "0"}, "1 or more"},
@@ -593,4 +597,50 @@ func TestNewProviderCachesQueries(t *testing.T) {
 	require.True(t, ok, "a *embed.Cached: %T", p)
 	assert.Equal(t, "intfloat/multilingual-e5-large", cached.Name(), "the wrapped provider's model")
 	assert.Equal(t, embed.DefaultQueryCacheEntries, 4096, "4,096 vectors in fp16: 8 MB")
+}
+
+// The fallback endpoint: read, validated, and built into the provider as
+// the one more try — the same model and flags, its own key, a single
+// attempt. Without the setting nothing changes: the provider is the plain
+// client under the query cache.
+func TestEmbeddingsFallback(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa?sslmode=disable")
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_API_KEY", "primary-key")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	p, err := cfg.NewProvider()
+	require.NoError(t, err)
+	assert.Nil(t, failoverUnder(p), "no fallback configured: today's provider")
+	assert.NotNil(t, p.(*embed.Cached), "under the query cache")
+
+	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_URL", " https://mirror.example/v1 ")
+	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "mirror-key")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "https://mirror.example/v1", cfg.EmbeddingsFallbackURL, "trimmed")
+	assert.Equal(t, "mirror-key", cfg.EmbeddingsFallbackAPIKey)
+	p, err = cfg.NewProvider()
+	require.NoError(t, err)
+	fo := failoverUnder(p)
+	require.NotNil(t, fo, "the fallback sits under the query cache")
+	assert.Equal(t, "mirror.example", fo.Host, "named by host: an identifier")
+	assert.Equal(t, "qwen/qwen3-embedding-8b", p.Name(), "the primary's model, the only one sent anywhere")
+
+	// A fallback with no first endpoint is refused.
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
+	_, err = LoadConfig("")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "needs a first endpoint")
+}
+
+// failoverUnder is the failover under a provider built by NewProvider, if
+// there is one: the provider itself, or the one its query cache wraps.
+func failoverUnder(p embed.Provider) *embed.Failover {
+	if cached, ok := p.(*embed.Cached); ok {
+		p = cached.Inner()
+	}
+	fo, _ := p.(*embed.Failover)
+	return fo
 }
