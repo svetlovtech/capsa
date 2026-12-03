@@ -209,6 +209,10 @@ type statusView struct {
 	// written before a key existed stay plaintext until `capsa encrypt`.
 	Sealed    int `json:"sealed_values"`
 	Plaintext int `json:"plaintext_values"`
+	// StaleEmbeddings counts the chunks that carry a vector another model
+	// made than the configured one: not ranked until `capsa index` has made
+	// them again.
+	StaleEmbeddings int `json:"stale_embeddings"`
 }
 
 // status reports whether vector search is available and how much stored
@@ -222,7 +226,12 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), Sealed: counts.Sealed, Plaintext: counts.Plain}, nil)
+	stale, err := h.svc.StaleEmbeddings(r.Context())
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), Sealed: counts.Sealed, Plaintext: counts.Plain, StaleEmbeddings: stale}, nil)
 }
 
 func (h *Handler) listEpisodes(w http.ResponseWriter, r *http.Request) {

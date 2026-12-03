@@ -25,9 +25,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 
+	"github.com/svetlovtech/capsa/internal/database"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
+	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
@@ -83,6 +85,15 @@ type Config struct {
 	EmbeddingsDocPrefix        string
 	// EmbeddingsInputType sends input_type query/document (Perplexity needs it).
 	EmbeddingsInputType bool
+	// EmbeddingsFallbackURL is a second OpenAI-compatible /embeddings base
+	// that is asked when the first fails in a way that can change — a
+	// connection error, a timeout, a rate limit, a server error — once per
+	// call. It serves the same model, with its own key
+	// (CAPSA_EMBEDDINGS_FALLBACK_API_KEY). Empty: no failover.
+	EmbeddingsFallbackURL string
+	// EmbeddingsFallbackAPIKey is the second endpoint's key; empty for a
+	// local one.
+	EmbeddingsFallbackAPIKey string
 	// EmbeddingsDataCollection is "deny" to send OpenRouter's
 	// provider.data_collection "deny" with every embeddings call — the text
 	// goes only to providers that do not collect user data — or empty to
@@ -90,6 +101,14 @@ type Config struct {
 	// refuse a field it does not know. A request to the providers, not a
 	// guarantee.
 	EmbeddingsDataCollection string
+	// VectorEFSearch is hnsw.ef_search on every pooled connection: how many
+	// candidates the vector index walks per search (CAPSA_VECTOR_EF_SEARCH;
+	// default 100, minimum 1). More is a better recall at a slower search.
+	// It matters once the index exists — database.VectorIndexMinRows chunks
+	// or more; below that every search is an exact scan. Zero in a Config
+	// built by hand is the default (Validate); the setting itself refuses a
+	// zero (LoadConfig).
+	VectorEFSearch int
 	// IndexInterval is how often the worker embeds chunks left pending and
 	// releases the task leases that ran out.
 	IndexInterval time.Duration
@@ -158,10 +177,13 @@ func LoadConfig(envFile string) (Config, error) {
 		EmbeddingsBaseURL:          strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_BASE_URL")),
 		EmbeddingsAPIKey:           os.Getenv("CAPSA_EMBEDDINGS_API_KEY"),
 		EmbeddingsModel:            model,
-		EmbeddingsQueryInstruction: envDefault("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", queryInstructionOf(model)),
+		EmbeddingsQueryInstruction: envInstruction("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", queryInstructionOf(model)),
 		EmbeddingsDocPrefix:        os.Getenv("CAPSA_EMBEDDINGS_DOC_PREFIX"),
 		EmbeddingsInputType:        defaultEmbeddingsInputType,
 		EmbeddingsDataCollection:   strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_DATA_COLLECTION")),
+		EmbeddingsFallbackURL:      strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_URL")),
+		EmbeddingsFallbackAPIKey:   os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY"),
+		VectorEFSearch:             database.DefaultVectorEFSearch,
 		IndexInterval:              defaultIndexInterval,
 		TaskLease:                  defaultTaskLease,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
@@ -189,6 +211,14 @@ func LoadConfig(envFile string) (Config, error) {
 		if cfg.EmbeddingsInputType, err = strconv.ParseBool(v); err != nil {
 			return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
 		}
+	}
+	// A width of zero candidates is not a default but a mistake, and is
+	// refused as such; empty is the default.
+	if cfg.VectorEFSearch, err = intEnv("CAPSA_VECTOR_EF_SEARCH", database.DefaultVectorEFSearch); err != nil {
+		return cfg, err
+	}
+	if cfg.VectorEFSearch < 1 {
+		return cfg, fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", cfg.VectorEFSearch)
 	}
 	if cfg.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
 		return cfg, err
@@ -245,8 +275,7 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be %d (the stored vector size); %d needs a migration first", store.VectorDim, c.EmbeddingsDim)
 	}
 	if c.EmbeddingsBaseURL != "" {
-		u, err := url.Parse(c.EmbeddingsBaseURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		if err := httpURL(c.EmbeddingsBaseURL); err != nil {
 			return fmt.Errorf("CAPSA_EMBEDDINGS_BASE_URL must be an http(s) URL, got %q", c.EmbeddingsBaseURL)
 		}
 		if c.EmbeddingsAPIKey != "" && strings.TrimSpace(c.EmbeddingsModel) == "" {
@@ -255,6 +284,20 @@ func (c *Config) Validate() error {
 	}
 	if c.EmbeddingsDataCollection != "" && c.EmbeddingsDataCollection != embed.DenyDataCollection {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DATA_COLLECTION must be %q or empty, got %q", embed.DenyDataCollection, c.EmbeddingsDataCollection)
+	}
+	if c.EmbeddingsFallbackURL != "" || c.EmbeddingsFallbackAPIKey != "" {
+		if c.EmbeddingsBaseURL == "" {
+			return errors.New("CAPSA_EMBEDDINGS_FALLBACK_URL is set but CAPSA_EMBEDDINGS_BASE_URL is not: a fallback needs a first endpoint")
+		}
+		if c.EmbeddingsFallbackURL == "" {
+			return errors.New("CAPSA_EMBEDDINGS_FALLBACK_API_KEY is set but CAPSA_EMBEDDINGS_FALLBACK_URL is not")
+		}
+		if err := httpURL(c.EmbeddingsFallbackURL); err != nil {
+			return fmt.Errorf("CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL, got %q", c.EmbeddingsFallbackURL)
+		}
+	}
+	if c.VectorEFSearch < 0 {
+		return fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", c.VectorEFSearch)
 	}
 	// Empty means the default: a Config built by hand needs neither.
 	switch c.LogLevel {
@@ -391,6 +434,32 @@ func (c *Config) NewRepo(db *pgxpool.Pool) (*store.Repo, error) {
 	return repo, nil
 }
 
+// httpURL says whether a string is an http or https URL with a host.
+func httpURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("not an http(s) URL")
+	}
+	return nil
+}
+
+// NewService builds the service every door shares — the server's and the
+// CLI's (`capsa mcp`, `capsa index`, `capsa lint --slug` …) — from the
+// loaded settings: the reranker with its candidates and floor, and the task
+// lease. One construction, so that a search or a claim over stdio is what
+// it is over HTTP: the CLI's service used to be built with an empty
+// service.Config, and `capsa mcp` searched without the configured reranker
+// and claimed with the default lease.
+func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *slog.Logger) (*service.Service, error) {
+	reranker, err := c.NewReranker()
+	if err != nil {
+		return nil, err
+	}
+	return service.New(repo, provider, logger, service.Config{
+		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
+	}), nil
+}
+
 // NewProvider builds the embeddings provider: nil (no vector search) when no
 // base URL is configured. A zero dimension means the stored vector size.
 func (c *Config) NewProvider() (embed.Provider, error) {
@@ -401,7 +470,7 @@ func (c *Config) NewProvider() (embed.Provider, error) {
 	if dim == 0 {
 		dim = store.VectorDim
 	}
-	p, err := embed.NewOpenAI(&embed.OpenAIConfig{
+	cfg := &embed.OpenAIConfig{
 		BaseURL:     c.EmbeddingsBaseURL,
 		APIKey:      c.EmbeddingsAPIKey,
 		Model:       c.EmbeddingsModel,
@@ -411,11 +480,34 @@ func (c *Config) NewProvider() (embed.Provider, error) {
 		InputType:   c.EmbeddingsInputType,
 		// Set only when asked for: the field is not sent at all otherwise.
 		DataCollection: c.EmbeddingsDataCollection,
-	})
+	}
+	openai, err := embed.NewOpenAI(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("embeddings provider: %w", err)
 	}
-	return p, nil
+	var p embed.Provider = openai
+	if c.EmbeddingsFallbackURL != "" {
+		// The same model, dimensions, prefixes and flags from this one
+		// configuration — only the endpoint and its key differ — and one
+		// attempt: the fallback is the one more try, not a second client
+		// with its own retries.
+		second := *cfg
+		second.BaseURL, second.APIKey, second.Attempts = c.EmbeddingsFallbackURL, c.EmbeddingsFallbackAPIKey, 1
+		backup, err := embed.NewOpenAI(&second)
+		if err != nil {
+			return nil, fmt.Errorf("embeddings fallback: %w", err)
+		}
+		host := c.EmbeddingsFallbackURL
+		if u, err := url.Parse(c.EmbeddingsFallbackURL); err == nil {
+			host = u.Host
+		}
+		p = embed.NewFailover(p, backup, host)
+	}
+	// Queries are cached (a repeated search skips the provider's round
+	// trip); documents pass through, their vectors being reused where they
+	// are stored. The cache holds vectors, never answers, and names the
+	// wrapped provider's model.
+	return embed.NewCached(p, embed.DefaultQueryCacheEntries), nil
 }
 
 func envOr(name, fallback string) string {
@@ -425,14 +517,20 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
-// envDefault is envOr that keeps an explicitly empty value: a model that
-// expects no query instruction gets none.
-func envDefault(name, fallback string) string {
+// envInstruction is envOr that keeps an explicitly empty value — a model
+// that expects no query instruction gets none — and keeps the value as
+// written, cutting only line breaks at its ends. An instruction is a prefix
+// put before every query, and its last space is part of it: Qwen3's is
+// `Query: ` and the query follows directly, as the built-in default spells
+// it. The value used to be trimmed like the others, so an instruction copied
+// from the README lost that space — `Query:` then the query, where the
+// default gives `Query: ` then the query — and no test read the value back.
+func envInstruction(name, fallback string) string {
 	v, set := os.LookupEnv(name)
 	if !set {
 		return fallback
 	}
-	return strings.TrimSpace(v)
+	return strings.Trim(v, "\r\n")
 }
 
 func intEnv(name string, fallback int) (int, error) {

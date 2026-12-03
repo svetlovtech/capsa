@@ -84,7 +84,7 @@ func TestServerWiresEverything(t *testing.T) {
 	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		n, err := repo.CountPendingChunks(context.Background(), "")
+		n, err := repo.CountPendingChunks(context.Background(), "", "")
 		require.NoError(t, err)
 		if n == 0 || time.Now().After(deadline) {
 			assert.Equal(t, 0, n, "the worker embedded the pending chunk")
@@ -226,7 +226,7 @@ func TestIndexOnce(t *testing.T) {
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), pool, logger))
 	pending := func() int {
-		n, err := store.New(pool).CountPendingChunks(t.Context(), "")
+		n, err := store.New(pool).CountPendingChunks(t.Context(), "", "")
 		require.NoError(t, err)
 		return n
 	}
