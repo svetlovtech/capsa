@@ -352,7 +352,11 @@ are right until the merge lands and says so in the CHANGELOG.
    `structuredContent` with an `outputSchema`; errors as `isError`;
    `tools/list` filtered by the token's scopes and by `CAPSA_TOOLS`; server
    instructions; a byte budget. In flight, phase 3 of the same branch: the
-   change feed `memory_changes` (§0's third fact). Read the specification before
+   change feed `memory_changes` (§0's third fact). Not built, and not to be
+   promised: push — OpenCode's events are the MCP Events extension, whose
+   push needs a server's own notification, and the official Go SDK v1.9.0
+   cannot send one ([docs/mcp.md](docs/mcp.md) §6a); no private protocol in
+   the meantime. Read the specification before
    designing against it (§0): the revision in force is whatever the site says
    that day (2026-07-28 on 2026-12-03), not the one named here.
 9. **stdio transport** — done: `capsa mcp` (`cmd/capsa/mcp.go`). The MCP
