@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -27,11 +26,6 @@ import (
 
 // MigrationsTable is the ledger of applied migrations in the database.
 const MigrationsTable = "schema_migrations"
-
-// VectorEFSearchEnv is the setting that says how many candidates the vector
-// index walks per search (hnsw.ef_search): more is a better recall at a
-// slower search. Default 100, minimum 1.
-const VectorEFSearchEnv = "CAPSA_VECTOR_EF_SEARCH"
 
 // DefaultVectorEFSearch is hnsw.ef_search when the setting is empty.
 //
@@ -57,25 +51,14 @@ const DefaultVectorEFSearch = 100
 // those two points) and the trade is worth making. Checked at every start.
 const VectorIndexMinRows = 100_000
 
-// Open connects to the database and verifies the connection answers. Every
-// pooled connection gets the vector search's settings (setVectorSettings):
-// hnsw.ef_search from CAPSA_VECTOR_EF_SEARCH, and the iterative scan on
-// pgvector 0.8 or newer. OpenWithVector is the same with the value given;
-// the server and the CLI read the setting through the environment here
-// until their callers pass the configuration's.
-func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
-	ef, err := vectorEFSearchFromEnv()
-	if err != nil {
-		return nil, err
-	}
-	return OpenWithVector(ctx, dsn, ef)
-}
-
-// OpenWithVector is Open with hnsw.ef_search set to efSearch on every
-// connection.
+// OpenWithVector connects to the database, verifies the connection answers,
+// and sets the vector search's settings on every pooled connection
+// (setVectorSettings): hnsw.ef_search to efSearch — the configuration's
+// VectorEFSearch, read once in config.go — and the iterative scan on pgvector
+// 0.8 or newer. The server and the CLI both open their pool here.
 func OpenWithVector(ctx context.Context, dsn string, efSearch int) (*pgxpool.Pool, error) {
-	if efSearch < 1 {
-		return nil, fmt.Errorf("hnsw.ef_search must be 1 or more, got %d", efSearch)
+	if efSearch <= 0 {
+		efSearch = DefaultVectorEFSearch // what a Config built by hand leaves: zero is the default
 	}
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
@@ -93,20 +76,6 @@ func OpenWithVector(ctx context.Context, dsn string, efSearch int) (*pgxpool.Poo
 		return nil, fmt.Errorf("reach database: %w", err)
 	}
 	return pool, nil
-}
-
-// vectorEFSearchFromEnv reads CAPSA_VECTOR_EF_SEARCH the way config.go
-// validates it: empty is the default, anything else an integer of 1 or more.
-func vectorEFSearchFromEnv() (int, error) {
-	raw := strings.TrimSpace(os.Getenv(VectorEFSearchEnv))
-	if raw == "" {
-		return DefaultVectorEFSearch, nil
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 {
-		return 0, fmt.Errorf("%s must be an integer of 1 or more, got %q", VectorEFSearchEnv, raw)
-	}
-	return n, nil
 }
 
 // vectorSettings is what one connection needs for the vector search: the

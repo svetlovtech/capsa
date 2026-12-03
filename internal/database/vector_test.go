@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -139,10 +138,11 @@ func TestEnsureVectorIndex(t *testing.T) {
 	assert.Equal(t, "CREATE INDEX "+VectorIndexName+" ON public.memory_chunks USING hnsw (embedding halfvec_cosine_ops)", def)
 }
 
-// Open reads the width from the environment when the caller names none: the
-// setting's row in .env.example is honoured, and a bad value is refused at
-// the door rather than on some later connection.
-func TestOpenReadsVectorEFSearchFromTheEnvironment(t *testing.T) {
+// The width comes from the argument, never from the environment: the
+// configuration is read once, in config.go, and handed down. Zero is the
+// default, as in every Config built by hand; a zero *setting* is refused
+// where the setting is read (LoadConfig), not here.
+func TestOpenWithVectorTakesTheWidthFromTheArgument(t *testing.T) {
 	dsn := scratch(t)
 	require.NoError(t, MigrateUp(t.Context(), dsn, nil))
 	// efOf loads pgvector on one pooled connection and reads the width back.
@@ -156,24 +156,19 @@ func TestOpenReadsVectorEFSearchFromTheEnvironment(t *testing.T) {
 		require.NoError(t, c.QueryRow(t.Context(), `SHOW hnsw.ef_search`).Scan(&ef))
 		return ef
 	}
-	t.Setenv(VectorEFSearchEnv, "400")
-	pool, err := Open(t.Context(), dsn)
+	t.Setenv("CAPSA_VECTOR_EF_SEARCH", "999") // nothing reads it here
+	pool, err := OpenWithVector(t.Context(), dsn, 400)
 	require.NoError(t, err)
 	assert.Equal(t, "400", efOf(pool))
 	pool.Close()
 
-	t.Setenv(VectorEFSearchEnv, " ")
-	pool, err = Open(t.Context(), dsn)
+	pool, err = OpenWithVector(t.Context(), dsn, DefaultVectorEFSearch)
 	require.NoError(t, err)
-	assert.Equal(t, "100", efOf(pool), "empty is the default")
+	assert.Equal(t, "100", efOf(pool), "the default, when that is what the configuration says")
 	pool.Close()
 
-	for _, bad := range []string{"0", "-1", "x"} {
-		t.Setenv(VectorEFSearchEnv, bad)
-		_, err = Open(t.Context(), dsn)
-		require.Error(t, err)
-		assert.True(t, strings.Contains(err.Error(), VectorEFSearchEnv) && strings.Contains(err.Error(), "1 or more"), "%q: %v", bad, err)
-	}
-	_, err = OpenWithVector(t.Context(), dsn, 0)
-	require.Error(t, err)
+	pool, err = OpenWithVector(t.Context(), dsn, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "100", efOf(pool), "zero: the default")
+	pool.Close()
 }

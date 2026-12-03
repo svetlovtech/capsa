@@ -139,7 +139,7 @@ func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
 		res, err := svc.Search(ctx, writer, &Query{Text: q, Bundle: f.slug})
 		require.NoError(t, err)
 		require.Equal(t, "vector", res.Mode)
-		var out []string
+		out := make([]string, 0, len(res.Hits))
 		for _, h := range res.Hits {
 			out = append(out, h.Path)
 		}
