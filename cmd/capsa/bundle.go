@@ -149,11 +149,14 @@ func newExportCmd(c *cli) *cobra.Command {
 func newIndexCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "index",
-		Short: "Embed chunks a write or an import left pending",
+		Short: "Embed chunks a write or an import left pending; rebuild stored full-text vectors",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := c.service()
 			if err != nil {
+				return err
+			}
+			if err := rebuildFTS(cmd.Context(), svc); err != nil {
 				return err
 			}
 			step, err := embedPending(cmd.Context(), svc, true)
@@ -245,4 +248,27 @@ func newStatsCmd(c *cli) *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// rebuildFTS brings the stored full-text vectors to the shape the store
+// writes now, before anything is embedded: the rows an upgrade left without
+// their bigram leg, and those built under another text-search configuration.
+// It needs no embeddings provider, so it runs where `capsa index` would
+// otherwise stop at the first check.
+func rebuildFTS(ctx context.Context, svc *service.Service) error {
+	total := 0
+	for {
+		n, err := svc.BackfillFTS(ctx, 256)
+		if err != nil {
+			return fmt.Errorf("rebuild full-text vectors: %w", err)
+		}
+		total += n
+		if n == 0 {
+			break
+		}
+	}
+	if total > 0 {
+		fmt.Fprintf(os.Stderr, "rebuilt the full-text vectors of %d chunks\n", total)
+	}
+	return nil
 }
