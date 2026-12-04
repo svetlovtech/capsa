@@ -1,7 +1,6 @@
 package service
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -11,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -610,61 +608,6 @@ func TestTaskBundleRestriction(t *testing.T) {
 	bundles, err := svc.ListBundles(t.Context())
 	require.NoError(t, err)
 	assert.Len(t, bundles, 2)
-}
-
-// Nothing of a task's content is readable in the database: the title, the
-// body, a failure reason — concept content, sealed like any other. What
-// stays open is identifiers: the path, the status, a holder name, the audit
-// detail.
-func TestTaskContentSealed(t *testing.T) {
-	key := sha256.Sum256([]byte("service task key"))
-	box, err := store.NewBox(key[:])
-	require.NoError(t, err)
-	pool := testdb.New(t)
-	repo := store.New(pool)
-	repo.SetBox(box)
-	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
-	const marker = "CANARY-7b31e9d0-task-content"
-	writer := token(t, svc, store.ScopeWrite)
-	v, err := svc.TaskCreate(t.Context(), writer, "sealed", TaskInput{Title: marker + " title", Description: marker + " description", Body: marker + " body"})
-	require.NoError(t, err)
-	_, err = svc.ClaimTask(t.Context(), writer, "sealed", v.Path, "")
-	require.NoError(t, err)
-	_, err = svc.FailTask(t.Context(), writer, "sealed", v.Path, "", marker+" reason")
-	require.NoError(t, err)
-	_, _, err = svc.PutConcept(t.Context(), writer, "sealed", "tasks/second", "---\ntype: Task\ntitle: "+marker+"\n---\n"+marker+"\n")
-	require.NoError(t, err)
-	assertNoPlaintext(t, pool, marker)
-	// And it reads back whole through the service.
-	got := mustGet(t, svc, writer, "sealed", v.Path)
-	assert.Contains(t, got.Content, marker+" reason")
-	assert.Equal(t, marker+" title", got.Title)
-}
-
-// assertNoPlaintext fails when any text or jsonb column of the memory tables
-// holds the marker: the canary of the content sealing, over the whole schema.
-func assertNoPlaintext(t *testing.T, pool *pgxpool.Pool, marker string) {
-	t.Helper()
-	rows, err := pool.Query(t.Context(), `SELECT table_name, column_name FROM information_schema.columns
-		WHERE table_schema = 'public' AND table_name LIKE 'memory\_%'
-		  AND data_type IN ('text', 'character varying', 'jsonb', 'json')
-		ORDER BY 1, 2`)
-	require.NoError(t, err)
-	var cols [][2]string
-	for rows.Next() {
-		var c [2]string
-		require.NoError(t, rows.Scan(&c[0], &c[1]))
-		cols = append(cols, c)
-	}
-	require.NoError(t, rows.Err())
-	require.NotEmpty(t, cols)
-	for _, col := range cols {
-		var n int
-		require.NoError(t, pool.QueryRow(t.Context(),
-			`SELECT count(*) FROM `+pgx.Identifier{col[0]}.Sanitize()+` WHERE `+pgx.Identifier{col[1]}.Sanitize()+`::text LIKE $1`,
-			"%"+marker+"%").Scan(&n))
-		assert.Zero(t, n, "%s.%s holds the marker in plaintext", col[0], col[1])
-	}
 }
 
 // Export writes a task exactly as stored, extension key included, and an

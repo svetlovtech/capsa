@@ -46,9 +46,10 @@ func validVector(v []float32) bool {
 // ErrNotFound is returned for a missing row.
 var ErrNotFound = errors.New("capsa: not found")
 
-// Repo is the PostgreSQL repository. With a content key set, every text it
-// stores is sealed on the way in and opened on the way out (crypt.go); the
-// service layer only ever sees plaintext.
+// Repo is the PostgreSQL repository. It stores plaintext. A repository may
+// hold the key that opens the sealed values of a 0.1.0 database (crypt.go) —
+// `capsa decrypt` gives it one — and opens them on the way out; the service
+// layer only ever sees plaintext.
 type Repo struct {
 	db  *pgxpool.Pool
 	tx  pgx.Tx // set inside InTx: the statements run in the caller's transaction
@@ -148,28 +149,32 @@ func lockTimeout(wait time.Duration) string {
 	return fmt.Sprintf(`SET LOCAL lock_timeout = %d`, wait.Milliseconds())
 }
 
-// rewriteDefaultWait is how long `capsa encrypt` / `capsa decrypt` wait for
-// a row another connection holds before they fail with a message: an agent
-// writing, a transaction left open. A rewrite that waits for ever is a
-// rewrite that hangs an operator's terminal.
+// rewriteDefaultWait is how long `capsa decrypt` waits for a row another
+// connection holds before it fails with a message: an agent writing, a
+// transaction left open. A rewrite that waits for ever is a rewrite that
+// hangs an operator's terminal.
 const rewriteDefaultWait = 30 * time.Second
 
-// New returns a repository over the service's pool, in plaintext mode.
+// New returns a repository over the service's pool.
 func New(db *pgxpool.Pool) *Repo {
 	return &Repo{db: db, rewriteWait: rewriteDefaultWait, ftsConfig: noDictionary}
 }
 
-// SetBox turns content sealing on. nil keeps plaintext.
+// SetBox gives the repository the key that opens the sealed values of a 0.1.0
+// database (crypt.go). nil — what every process has, the server and the CLI
+// alike — opens none: `capsa decrypt` is the one command that sets a key, and
+// it is the way out of such a database.
 func (r *Repo) SetBox(b *Box) { r.box = b }
 
-// Enabled reports whether content is sealed at rest.
-func (r *Repo) Enabled() bool { return r.box.Enabled() }
+// Enabled reports whether the repository holds such a key.
+func (r *Repo) Enabled() bool { return r.box != nil }
 
-// KeyID is the fingerprint of the content key, "" when content is plaintext.
+// KeyID is the fingerprint of that key, "" when there is none.
 func (r *Repo) KeyID() string { return r.box.KeyID() }
 
-func (r *Repo) seal(plain, aad string) (string, error) { return r.box.Seal(plain, aad) }
-
+// open reads a content column: a value 0.1.0 sealed is opened with the
+// repository's key (an error without one), anything else is returned as it
+// is — which is every value written since.
 func (r *Repo) open(sealed, aad string) (string, error) { return r.box.Open(sealed, aad) }
 
 // aad names the row and column a sealed value belongs to, so a ciphertext
@@ -184,13 +189,13 @@ func aad(parts ...any) string {
 	return b.String()
 }
 
-// The row part of the associated data (AAD) of every sealed table, in one place: the
-// write path, every read path, the rewrite and the startup key check all go
-// through these, so none of them drifts from the others (a wrong suffix opens
-// nothing, and nothing notices until a sealed row is read). The caller appends
-// the column name. Episodes and query-log rows have a single content column
-// and are bound to their bundle / table rather than to the row: the database
-// assigns their ids at insert.
+// The row part of the associated data (AAD) of every column 0.1.0 sealed, in
+// one place: every read path, the rewrite of `capsa decrypt` and its key
+// check all go through these, so none of them drifts from the form that
+// version wrote (a wrong suffix opens nothing). The caller appends the column
+// name. Episodes and query-log rows have a single content column and are
+// bound to their bundle / table rather than to the row: the database assigns
+// their ids at insert.
 func conceptAAD(bundleID, path string) string        { return aad("concept", bundleID, path) }
 func chunkAAD(conceptID int64, ord int) string       { return aad("chunk", conceptID, ord) }
 func versionAAD(conceptID int64, version int) string { return aad("version", conceptID, version) }
@@ -559,17 +564,13 @@ func (r *Repo) conceptWrite(ctx context.Context, tx pgx.Tx, c *Concept, actor st
 		if o.ExpectedVersion > 0 {
 			return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}
 		}
-		s, serr := r.sealedConcept(c)
-		if serr != nil {
-			return UpsertConceptResult{}, serr
-		}
 		rows, qerr := tx.Query(ctx, `INSERT INTO memory_concepts (bundle_id, path, type, title, description, tags,
 			status, stale_after, stale_malformed, superseded_by, trust_tier, frontmatter, body, content,
 			content_hash, created_by)
 			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 			RETURNING id AS id, version AS version`,
-			c.BundleID, c.Path, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
-			c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, actor)
+			c.BundleID, c.Path, c.Type, c.Title, c.Description, toArray(c.Tags), c.Status, c.StaleAfter,
+			c.StaleMalformed, c.SupersededBy, c.TrustTier, string(c.Frontmatter), c.Body, c.Content, c.ContentHash, actor)
 		if qerr != nil {
 			if isDuplicateKey(qerr) {
 				return UpsertConceptResult{}, createdMeanwhile(c, o)
@@ -594,10 +595,6 @@ func (r *Repo) conceptWrite(ctx context.Context, tx pgx.Tx, c *Concept, actor st
 	case o.ExpectedVersion > 0 && version != o.ExpectedVersion:
 		return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: version, Expected: o.ExpectedVersion}
 	default:
-		s, serr := r.sealedConcept(c)
-		if serr != nil {
-			return UpsertConceptResult{}, serr
-		}
 		stored := version
 		version++
 		// The guard's clause and its two parameters exist only under a guard.
@@ -605,8 +602,8 @@ func (r *Repo) conceptWrite(ctx context.Context, tx pgx.Tx, c *Concept, actor st
 			status = $7, stale_after = $8, stale_malformed = $9, superseded_by = $10, trust_tier = $11,
 			frontmatter = $12, body = $13, content = $14, content_hash = $15, version = $16, updated_at = now()
 			WHERE id = $1 AND $2::uuid = bundle_id AND version = $17`
-		args := []any{id, c.BundleID, c.Type, s.title, s.description, toArray(c.Tags), c.Status, c.StaleAfter,
-			c.StaleMalformed, c.SupersededBy, c.TrustTier, s.frontmatter, s.body, s.content, c.ContentHash, version, stored}
+		args := []any{id, c.BundleID, c.Type, c.Title, c.Description, toArray(c.Tags), c.Status, c.StaleAfter,
+			c.StaleMalformed, c.SupersededBy, c.TrustTier, string(c.Frontmatter), c.Body, c.Content, c.ContentHash, version, stored}
 		if o.ExceptLeaseOf != "" || o.AnyLeaseRefuses {
 			stmt += leaseGuard
 			args = append(args, nullIfEmpty(o.ExceptLeaseOf), o.AnyLeaseRefuses)
@@ -621,12 +618,8 @@ func (r *Repo) conceptWrite(ctx context.Context, tx pgx.Tx, c *Concept, actor st
 	}
 	res := UpsertConceptResult{ID: id, Changed: created || hash != c.ContentHash, Version: version, Created: created}
 	if res.Changed {
-		versioned, verr := r.seal(c.Content, versionAAD(id, version)+"content")
-		if verr != nil {
-			return UpsertConceptResult{}, verr
-		}
 		if _, ierr := tx.Exec(ctx, `INSERT INTO memory_concept_versions (concept_id, version, content, content_hash, actor)
-			VALUES ($1, $2, $3, $4, $5)`, id, version, versioned, c.ContentHash, actor); ierr != nil {
+			VALUES ($1, $2, $3, $4, $5)`, id, version, c.Content, c.ContentHash, actor); ierr != nil {
 			return UpsertConceptResult{}, mapErr(ierr)
 		}
 	}
@@ -677,34 +670,8 @@ func (r *Repo) WriteAudit(ctx context.Context, a AuditRow, c *Concept, res Upser
 	return r.withTx(ctx, func(tx pgx.Tx) error { return r.conceptAudit(ctx, tx, a, c, res) })
 }
 
-// sealedConceptFields is a concept's text as the database holds it: sealed
-// when a key is set, as written when not.
-type sealedConceptFields struct {
-	title, description, frontmatter, body, content string
-}
-
-// sealedConcept seals the text columns of the concept for its row.
-func (r *Repo) sealedConcept(c *Concept) (sealedConceptFields, error) {
-	var s sealedConceptFields
-	var err error
-	row := conceptAAD(c.BundleID, c.Path)
-	if s.title, err = r.seal(c.Title, row+"title"); err != nil {
-		return s, err
-	}
-	if s.description, err = r.seal(c.Description, row+"description"); err != nil {
-		return s, err
-	}
-	if s.frontmatter, err = r.box.SealJSON(c.Frontmatter, row+"frontmatter"); err != nil {
-		return s, err
-	}
-	if s.body, err = r.seal(c.Body, row+"body"); err != nil {
-		return s, err
-	}
-	s.content, err = r.seal(c.Content, row+"content")
-	return s, err
-}
-
-// openConcept opens a concept row in place.
+// openConcept reads a concept row's text columns: a value 0.1.0 sealed is
+// opened with the concept's AAD, a plaintext one is read as it is.
 func (r *Repo) openConcept(c *Concept) error {
 	row := conceptAAD(c.BundleID, c.Path)
 	var err error
@@ -807,8 +774,8 @@ func nullIfZero(n int) *int {
 	return &n
 }
 
-// openSummaries opens the concept columns of a listing in place: they were
-// sealed with the concept's AAD, as the row write sealed them.
+// openSummaries reads the concept columns of a listing: a value 0.1.0 sealed
+// is opened with the concept's AAD, a plaintext one is read as it is.
 func (r *Repo) openSummaries(out []ConceptSummary) error {
 	for i := range out {
 		row := conceptAAD(out[i].BundleID, out[i].Path)
@@ -905,8 +872,7 @@ type ChunkInput struct {
 // pending. So an edit of one section re-embeds that section's chunks and
 // not the whole concept, and an unchanged chunk is never without its
 // vector while the provider answers. The match is on content: a chunk's
-// place (ord) shifts when a section before it grows or shrinks, and a
-// sealed row is re-sealed for the place it moves to.
+// place (ord) shifts when a section before it grows or shrinks.
 func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []ChunkInput) error {
 	stored, err := r.storedChunks(ctx, conceptID)
 	if err != nil {
@@ -948,12 +914,8 @@ func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []Chun
 			if j < 0 || stored[j].Ord == c.Ord {
 				continue
 			}
-			sealedHeading, sealedText, err := r.sealedChunk(conceptID, c)
-			if err != nil {
-				return err
-			}
 			moved.Queue(`UPDATE memory_chunks SET ord = $2, heading = $3, text = $4, tsv = `+r.chunkTSVAt(5)+`, tsv_version = $9, tsv_config = $10 WHERE id = $1`,
-				stored[j].ID, -c.Ord-1, sealedHeading, sealedText, r.Enabled(), c.Heading, c.Text, bigramVector(c.Heading, c.Text), tsvShape, r.ftsConfig)
+				stored[j].ID, -c.Ord-1, c.Heading, c.Text, false, c.Heading, c.Text, bigramVector(c.Heading, c.Text), tsvShape, r.ftsConfig)
 		}
 		if err := tx.SendBatch(ctx, moved).Close(); err != nil {
 			return mapErr(err)
@@ -977,12 +939,8 @@ func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []Chun
 			if kept[i] >= 0 {
 				continue
 			}
-			sealedHeading, sealedText, err := r.sealedChunk(conceptID, c)
-			if err != nil {
-				return err
-			}
 			fresh.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text, tsv, tsv_version, tsv_config) VALUES ($1, $2, $3, $4, `+r.chunkTSVAt(5)+`, $9, $10)`,
-				conceptID, c.Ord, sealedHeading, sealedText, r.Enabled(), c.Heading, c.Text, bigramVector(c.Heading, c.Text), tsvShape, r.ftsConfig)
+				conceptID, c.Ord, c.Heading, c.Text, false, c.Heading, c.Text, bigramVector(c.Heading, c.Text), tsvShape, r.ftsConfig)
 		}
 		if err := tx.SendBatch(ctx, fresh).Close(); err != nil {
 			return mapErr(err)
@@ -1026,19 +984,6 @@ func (r *Repo) storedChunks(ctx context.Context, conceptID int64) ([]storedChunk
 		}
 	}
 	return out, nil
-}
-
-// sealedChunk is a chunk's heading and text as the row at its place holds
-// them: sealed for the chunk's associated data, or as written.
-func (r *Repo) sealedChunk(conceptID int64, c ChunkInput) (heading, text string, err error) {
-	aad := chunkAAD(conceptID, c.Ord)
-	if heading, err = r.seal(c.Heading, aad+"heading"); err != nil {
-		return "", "", err
-	}
-	if text, err = r.seal(c.Text, aad+"text"); err != nil {
-		return "", "", err
-	}
-	return heading, text, nil
 }
 
 // SetChunkEmbeddings stores the embedding of each (ord) of a concept,
@@ -1155,8 +1100,8 @@ func (r *Repo) ListPendingChunksOf(ctx context.Context, conceptID int64, model s
 	return out, nil
 }
 
-// openPending opens the chunk texts the indexer embeds: the embedding
-// provider gets plaintext, which is the accepted boundary of sealing.
+// openPending reads the chunk texts the indexer embeds: a value 0.1.0 sealed
+// is opened, and the embedding provider gets plaintext.
 func (r *Repo) openPending(out []PendingChunk) error {
 	for i := range out {
 		row := chunkAAD(out[i].ConceptID, out[i].Ord)
@@ -1244,14 +1189,10 @@ func (r *Repo) ListNeighbors(ctx context.Context, conceptID int64) ([]Neighbor, 
 // InsertEpisode stores a raw memory and, when audit is given, records its
 // row in the same transaction.
 func (r *Repo) InsertEpisode(ctx context.Context, bundleID, content, actor string, audit *AuditRow) (int64, error) {
-	sealed, err := r.seal(content, episodeAAD(bundleID))
-	if err != nil {
-		return 0, err
-	}
 	var id int64
-	err = r.withTx(ctx, func(tx pgx.Tx) error {
+	err := r.withTx(ctx, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `INSERT INTO memory_episodes (bundle_id, content, actor) VALUES ($1::uuid, $2, $3)
-			RETURNING id AS id`, bundleID, sealed, actor).Scan(&id); err != nil {
+			RETURNING id AS id`, bundleID, content, actor).Scan(&id); err != nil {
 			return fmt.Errorf("insert episode: %w", mapErr(err))
 		}
 		if audit != nil {

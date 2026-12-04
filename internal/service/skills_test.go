@@ -1,10 +1,7 @@
 package service
 
 import (
-	"crypto/sha256"
 	"errors"
-	"io"
-	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
 	"github.com/svetlovtech/capsa/okf"
 )
 
@@ -333,31 +329,6 @@ func TestSkillBundleRestriction(t *testing.T) {
 	bundles, err := svc.ListBundles(t.Context())
 	require.NoError(t, err)
 	assert.Len(t, bundles, 2)
-}
-
-// Nothing of a skill's text is readable in the database: the description
-// and the body are concept content, sealed like any other.
-func TestSkillContentSealed(t *testing.T) {
-	key := sha256.Sum256([]byte("service skill key"))
-	box, err := store.NewBox(key[:])
-	require.NoError(t, err)
-	pool := testdb.New(t)
-	repo := store.New(pool)
-	repo.SetBox(box)
-	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
-	const marker = "CANARY-9c52af1b-skill-content"
-	sk := token(t, svc, store.ScopeSkills)
-	v, _, err := svc.PutSkill(t.Context(), sk, "sealed", "deploy", "When to use "+marker, marker+" body", 0)
-	require.NoError(t, err)
-	_, _, err = svc.PutSkill(t.Context(), sk, "sealed", "deploy", "When to use "+marker, marker+" body", v.Version)
-	require.NoError(t, err)
-	assertNoPlaintext(t, pool, marker)
-	got, err := svc.GetSkill(t.Context(), sk, "sealed", "deploy")
-	require.NoError(t, err)
-	parsed, err := okf.ParseConcept(got.Path, "skills", []byte(got.Content))
-	require.NoError(t, err)
-	assert.Equal(t, marker+" body", strings.TrimSpace(parsed.Body), "sealed in the database, plaintext through the read path")
-	assert.Equal(t, "When to use "+marker, got.Description)
 }
 
 // The scope rule applies to the concept a write replaces, not only to the

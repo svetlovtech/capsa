@@ -206,8 +206,9 @@ type statusView struct {
 	// Embeddings is false when no provider is configured: search then runs
 	// full-text only.
 	Embeddings bool `json:"embeddings"`
-	// Sealed and Plaintext count the stored content values by form; rows
-	// written before a key existed stay plaintext until `capsa encrypt`.
+	// Sealed counts the values capsa 0.1.0 sealed — a state the server
+	// refuses to start on until `capsa decrypt` has opened them — and
+	// Plaintext the rest. capsa stores plaintext; nothing seals any more.
 	Sealed    int `json:"sealed_values"`
 	Plaintext int `json:"plaintext_values"`
 	// EpisodesWaiting is how many episodes wait in the consolidation queue,
@@ -219,9 +220,9 @@ type statusView struct {
 	StaleEmbeddings int `json:"stale_embeddings"`
 }
 
-// status reports whether vector search is available, how much stored
-// content is sealed, and how many episodes wait. It is whole-installation
-// data.
+// status reports whether vector search is available, whether a 0.1.0
+// database still holds sealed values, and how many episodes wait. It is
+// whole-installation data.
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
 		return

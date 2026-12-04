@@ -45,7 +45,7 @@ func NewServer(cfg *Config, provider embed.Provider) *Server {
 }
 
 // Start wires the server over the pool: the embeddings provider, the
-// repository with its content check, the service and the routes.
+// repository with its startup check, the service and the routes.
 func (s *Server) Start(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
@@ -75,19 +75,11 @@ func (s *Server) Start(ctx context.Context, pool *pgxpool.Pool, logger *slog.Log
 	if err != nil {
 		return err
 	}
-	// Refuse to start with a key that cannot open the stored content, or with
-	// sealed content and no key; report what is still in plaintext.
-	counts, err := repo.CheckContent(ctx)
-	if err != nil {
+	// Refuse to start on a sealed value — what a 0.1.0 database holds. capsa
+	// stores plaintext only, and no key is configured here: the error is the
+	// way out, `capsa decrypt` with the key that sealed it.
+	if _, err := repo.CheckContent(ctx); err != nil {
 		return fmt.Errorf("capsa: content check at startup: %w", err)
-	}
-	switch {
-	case !repo.Enabled():
-	case counts.Plain > 0:
-		logger.Warn("capsa: content values are still in plaintext (rows written before the key was set); run `capsa encrypt` to seal them",
-			"plain", counts.Plain, "sealed", counts.Sealed, "key", repo.KeyID())
-	default:
-		logger.Info("capsa: content sealed at rest (AES-256-GCM); full-text search is off", "values", counts.Sealed, "key", repo.KeyID())
 	}
 	// The same construction as the CLI's service (Config.NewService): what
 	// `capsa serve` searches and claims with is what `capsa mcp` does.

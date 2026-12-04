@@ -21,13 +21,13 @@ import (
 func TestCLILoad(t *testing.T) {
 	clearSettings(t)
 	c := &cli{}
-	err := c.load()
+	err := c.load("stats")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "configuration: CAPSA_DATABASE_URL")
 
 	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa")
 	t.Setenv("CAPSA_LOG_LEVEL", "debug")
-	require.NoError(t, c.load())
+	require.NoError(t, c.load("stats"))
 	assert.Equal(t, "debug", c.cfg.LogLevel)
 	assert.Equal(t, "127.0.0.1:8116", c.cfg.HTTPAddr, "the defaults are the configuration's")
 
@@ -36,14 +36,30 @@ func TestCLILoad(t *testing.T) {
 	require.NoError(t, os.WriteFile(env, []byte("CAPSA_LOG_LEVEL=warn\nCAPSA_DATABASE_URL=postgres://from-file@db:5432/capsa\n"), 0o600))
 	t.Setenv("ENV_FILE", env)
 	t.Setenv("CAPSA_LOG_LEVEL", "debug")
-	require.NoError(t, c.load())
+	require.NoError(t, c.load("stats"))
 	assert.Equal(t, "warn", c.cfg.LogLevel, "the file wins")
 	assert.Equal(t, "postgres://from-file@db:5432/capsa", c.cfg.DatabaseURL)
 
 	require.NoError(t, os.WriteFile(env, []byte("CAPSA_LOG_LEVEL\n"), 0o600))
-	err = c.load()
+	err = c.load("stats")
 	require.Error(t, err, "a line that is not KEY=VALUE")
 	assert.Contains(t, err.Error(), "env file")
+
+	// A content key — in the environment, or in the env file once it is
+	// read — stops every command but decrypt, with the way out.
+	require.NoError(t, os.WriteFile(env, []byte("CAPSA_DATABASE_URL=postgres://from-file@db:5432/capsa\nCAPSA_LOG_LEVEL=warn\n"), 0o600))
+	t.Setenv("CAPSA_CONTENT_KEY", contentKey("a key"))
+	err = c.load("stats")
+	require.ErrorIs(t, err, errContentKeySet)
+	assert.Contains(t, err.Error(), "`capsa decrypt --yes`")
+	assert.NotContains(t, err.Error(), contentKey("a key"), "the message names the variable, never the key")
+	require.NoError(t, c.load("decrypt"), "the one command that reads the key")
+	t.Setenv("CAPSA_CONTENT_KEY", "")
+	require.NoError(t, os.WriteFile(env, []byte("CAPSA_DATABASE_URL=postgres://from-file@db:5432/capsa\nCAPSA_LOG_LEVEL=warn\nCAPSA_CONTENT_KEY_FILE=/nowhere/content.key\n"), 0o600))
+	err = c.load("serve")
+	require.ErrorIs(t, err, errContentKeySet, "a key named in the env file is seen like an exported one")
+	require.NoError(t, c.load("decrypt"), "and the command that reads it gets as far as the key file, which is its own error to make")
+	t.Setenv("ENV_FILE", "")
 }
 
 func TestCLIService(t *testing.T) {
@@ -93,11 +109,16 @@ func TestCLIService(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "embeddings configuration: embeddings provider:")
 	})
-	t.Run("the content key configuration", func(t *testing.T) {
-		c := &cli{cfg: capsa.Config{DatabaseURL: loaded.cfg.DatabaseURL, ContentKey: "not base64"}, logger: quiet}
+	t.Run("the text-search configuration", func(t *testing.T) {
+		// What NewRepo refuses is the database's to refuse, and the error
+		// names the setting — never "the content key", which is no setting.
+		c := &cli{cfg: capsa.Config{DatabaseURL: loaded.cfg.DatabaseURL, FTSConfig: "no_such_configuration"}, logger: quiet}
 		_, err := c.service()
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "content key configuration: CAPSA_CONTENT_KEY:")
+		assert.Contains(t, err.Error(), "configuration: CAPSA_FTS_CONFIG:")
+		assert.Contains(t, err.Error(), "no_such_configuration")
+		assert.NotContains(t, err.Error(), "content key")
+		assert.Nil(t, c.pool)
 	})
 }
 

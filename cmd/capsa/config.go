@@ -102,13 +102,9 @@ var configSettings = []setting{
 	{name: "CAPSA_RERANK_MIN_SCORE", value: func(c *capsa.Config) string {
 		return strconv.FormatFloat(float64(c.RerankMinScore), 'g', -1, 32)
 	}, scope: shared},
-	{name: "CAPSA_CONTENT_KEY", value: func(c *capsa.Config) string { return c.ContentKey }, secret: true, scope: shared,
-		note: "the content key: a lost key is a lost database"},
-	// The path is not in the Config — only the key it resolved to is — so
-	// it is read from the environment LoadConfig left the env file in.
-	{name: "CAPSA_CONTENT_KEY_FILE", value: func(*capsa.Config) string {
-		return strings.TrimSpace(os.Getenv("CAPSA_CONTENT_KEY_FILE"))
-	}, scope: local},
+	// CAPSA_CONTENT_KEY is not here: it is no longer a setting (journal 020).
+	// `capsa decrypt` reads it, alone, and every other command refuses while
+	// it is set.
 	{name: "CAPSA_INSTRUCTIONS_FILE", value: func(c *capsa.Config) string { return c.InstructionsFile }, scope: byFile},
 	{name: "CAPSA_MCP_MAX_RESULT_BYTES", value: func(c *capsa.Config) string { return strconv.Itoa(c.MaxResultBytes) }, scope: shared,
 		note: "the MCP server's own settings"},
@@ -286,10 +282,10 @@ type exportSummary struct {
 
 // newConfigExportCmd is `capsa config export`: the shared settings as one
 // env file a second machine uses as it is — ENV_FILE=<file> capsa serve, or
-// copied as .env next to the binary. The file holds the content key, the
-// database password and the API keys in clear, so it goes to a file the
-// command creates with mode 0600 and never to stdout; --redact writes
-// placeholders instead and may go to stdout.
+// copied as .env next to the binary. The file holds the database password
+// and the API keys in clear, so it goes to a file the command creates with
+// mode 0600 and never to stdout; --redact writes placeholders instead and
+// may go to stdout.
 func newConfigExportCmd(c *cli) *cobra.Command {
 	var out, format string
 	var redact, force bool
@@ -297,18 +293,18 @@ func newConfigExportCmd(c *cli) *cobra.Command {
 		Use:   "export",
 		Short: "Write the shared settings as an env file for another machine",
 		Args:  cobra.NoArgs,
-		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// The flags are parsed by now: a mistake in invoking the command
 			// is answered before any configuration is read.
 			switch {
 			case format != exportEnv && format != exportJSON:
 				return usagef("--format is env or json, got %q", format)
 			case out == "" && !redact:
-				return usagef("config export needs --out FILE: the file holds the content key and the API keys in clear (mode 0600); --redact writes placeholders instead and may go to stdout")
+				return usagef("config export needs --out FILE: the file holds the database password and the API keys in clear (mode 0600); --redact writes placeholders instead and may go to stdout")
 			case out == "" && force:
 				return usagef("--force replaces the file named by --out")
 			}
-			return c.load()
+			return c.load(cmd.Name())
 		},
 		RunE: func(_ *cobra.Command, _ []string) error {
 			text, sum, err := renderExport(&c.cfg, format, redact, time.Now().UTC())
@@ -419,14 +415,13 @@ func renderEnv(values map[string]string, sum *exportSummary, madeAt time.Time) (
 		header = append(header, "Redacted: "+placeholderSet+", "+placeholderEmpty+" and "+placeholderPassword+" stand for the secrets —",
 			"put the real values back before use.")
 	} else {
-		header = append(header, "It holds the content key, the database password and the API keys in clear:",
+		header = append(header, "It holds the database password and the API keys in clear:",
 			"never commit it; keep it readable by its owner alone (0600).")
 	}
 	header = append(header,
 		"Use it: ENV_FILE=/path/to/this-file capsa serve — or copy it as .env next to the binary —",
 		"then `ENV_FILE=... capsa config check` on the other machine.",
 		"Left out, this machine's own: "+strings.Join(sum.LeftOut, ", ")+".",
-		"CAPSA_CONTENT_KEY_FILE is not written: the key itself is, as CAPSA_CONTENT_KEY.",
 	)
 	for _, h := range header {
 		b.WriteString("# " + h + "\n")
@@ -468,7 +463,7 @@ type exportAbout struct {
 func renderJSONExport(values map[string]string, sum *exportSummary, madeAt time.Time) (string, exportSummary, error) {
 	doc := jsonExport{
 		Export: exportAbout{Version: version, MadeAt: madeAt.Format(time.RFC3339), Redacted: sum.Redacted, LeftOut: sum.LeftOut,
-			Warning: "holds the content key, the database password and the API keys in clear: never commit it"},
+			Warning: "holds the database password and the API keys in clear: never commit it"},
 		Settings: map[string]string{},
 	}
 	for _, k := range configSettings {
@@ -564,16 +559,14 @@ type checkReport struct {
 	Database checkDatabase `json:"database"`
 	// SchemaVersion is the one the binary's migrations brought the database to.
 	SchemaVersion int `json:"schema_version,omitempty"`
-	// Content is sealed, plaintext, mixed or empty.
-	Content         string `json:"content,omitempty"`
-	SealedValues    *int   `json:"sealed_values,omitempty"`
-	PlaintextValues *int   `json:"plaintext_values,omitempty"`
-	// Key is matches, wrong, missing or unverified: whether the configured
-	// content key opened the sealed values. Nothing sealed proves nothing.
-	Key           string          `json:"key,omitempty"`
-	ContentKeySet bool            `json:"content_key_configured"`
-	Embeddings    checkEmbeddings `json:"embeddings"`
-	Warnings      []string        `json:"warnings"`
+	// Content is plaintext, sealed or empty. Sealed is the state a capsa
+	// 0.1.0 database is in: values it sealed, which the server refuses to
+	// start on until `capsa decrypt` has opened them.
+	Content         string          `json:"content,omitempty"`
+	SealedValues    *int            `json:"sealed_values,omitempty"`
+	PlaintextValues *int            `json:"plaintext_values,omitempty"`
+	Embeddings      checkEmbeddings `json:"embeddings"`
+	Warnings        []string        `json:"warnings"`
 	// Error is why the check failed, as the store or the pool said it.
 	Error string `json:"error,omitempty"`
 }
@@ -584,8 +577,7 @@ type checkDatabase struct {
 	Reachable bool   `json:"reachable"`
 }
 
-// checkEmbeddings is what this machine would embed with; the database does
-// not record what its vectors were made with.
+// checkEmbeddings is what this machine would embed with.
 type checkEmbeddings struct {
 	BaseURL      string `json:"base_url"`
 	Model        string `json:"model"`
@@ -594,17 +586,21 @@ type checkEmbeddings struct {
 	VectorSearch bool   `json:"vector_search"`
 }
 
-// modelWarning is said on every check: the one thing a second machine can
-// get wrong without a word from the database.
-const modelWarning = "the database does not record which embedding model made its vectors: compare CAPSA_EMBEDDINGS_MODEL, CAPSA_EMBEDDINGS_DIM, " +
-	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION and CAPSA_EMBEDDINGS_DOC_PREFIX with the export of the machine that indexed it — " +
-	"vectors of another model do not compare, and the search degrades without a word"
+// modelWarning is said on every check: what a second machine can get wrong
+// without a word from the database. The model is recorded per chunk since
+// migration 000005 — a vector another model made is not ranked, and `capsa
+// index` makes it again — but the instruction put before a query and the
+// prefix put before a document are not recorded anywhere.
+const modelWarning = "the database records which embedding model made each vector, but not the instruction or the prefix " +
+	"the texts were sent with: compare CAPSA_EMBEDDINGS_QUERY_INSTRUCTION and CAPSA_EMBEDDINGS_DOC_PREFIX with the export " +
+	"of the machine that indexed it — a query embedded under another instruction does not compare, and the search degrades without a word"
 
 // newConfigCheckCmd is `capsa config check`: on the other machine, after
 // ENV_FILE names the export — the database reached and migrated, the
-// content checked against the key (the service's own startup check), and
-// the embedding model this machine would use. Exit 1 when the database
-// could not be opened or the key does not open the stored content.
+// content checked (the service's own startup check), and the embedding
+// model this machine would use. Exit 1 when the database could not be
+// opened or holds a value capsa 0.1.0 sealed, which the server refuses to
+// start on until `capsa decrypt` has opened it.
 func newConfigCheckCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
@@ -636,8 +632,6 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 			counts, keyErr := svc.CheckContent(cmd.Context())
 			r.SealedValues, r.PlaintextValues = &counts.Sealed, &counts.Plain
 			switch {
-			case counts.Sealed > 0 && counts.Plain > 0:
-				r.Content = "mixed"
 			case counts.Sealed > 0:
 				r.Content = "sealed"
 			case counts.Plain > 0:
@@ -645,26 +639,10 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 			default:
 				r.Content = "empty"
 			}
-			switch {
-			case counts.Sealed == 0:
-				r.Key = "unverified"
-			case keyErr == nil:
-				r.Key = "matches"
-			case c.cfg.ContentKey == "":
-				r.Key = "missing"
-			default:
-				r.Key = "wrong"
-			}
-			r.ContentKeySet = c.cfg.ContentKey != ""
 			r.Warnings = []string{modelWarning}
-			switch {
-			case counts.Sealed == 0 && c.cfg.ContentKey != "":
-				r.Warnings = append(r.Warnings, "nothing here is sealed to prove the key against, and new rows will be sealed with it: "+
-					"be sure it is the key every machine shares")
-			case counts.Plain > 0 && keyErr == nil:
-				r.Warnings = append(r.Warnings, fmt.Sprintf("%d content values are still plaintext: `capsa encrypt --yes` seals them", counts.Plain))
-			}
 			if keyErr != nil {
+				// A value 0.1.0 sealed: the server would refuse to start
+				// here, and the error is the way out.
 				r.Error = keyErr.Error()
 			}
 			r.OK = keyErr == nil

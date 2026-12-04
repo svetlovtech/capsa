@@ -4,32 +4,27 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 )
 
-// Box seals content at rest: AES-256-GCM with a random nonce per value. The
-// stored form is the text "enc1:" + <key id> + ":" + base64(nonce ||
-// ciphertext), so it fits the existing text columns without a schema change.
-// The key id is 8 hex characters of the key's fingerprint: a value sealed with
-// another key then reads as exactly that, not as "wrong key or moved row", and
-// a key rotation can keep the old key alongside the new one. A nil Box stores
-// plaintext.
+// Box opens the sealed values of a 0.1.0 database. Their stored form is the
+// text "enc1:" + <key id> + ":" + base64(nonce || ciphertext), AES-256-GCM
+// with a random nonce per value; the key id is 8 hex characters of the key's
+// fingerprint, so a value sealed with another key reads as exactly that.
 //
-// Values without the prefix are read as plaintext, so rows written before a key
-// existed stay readable; the `encrypt` subcommand converts them in place.
+// Nothing seals any more (journal 020): capsa stores plaintext, and no
+// setting builds a Box. The read side stays for as long as a row can be
+// sealed — `capsa decrypt` sets a Box, opens what 0.1.0 left and rewrites it
+// to plaintext — and this package stays the only one that opens a value. A
+// nil Box opens nothing sealed: such a value is an error, never a plaintext.
 //
-// What is sealed: the text of concepts, chunks, versions, episodes and the
-// query log. What stays open: the structural columns the filters and listings
-// need (path, type, tags, status, bundle slug) and the vectors. The embedding
-// provider still sees plaintext — a vector cannot be computed over ciphertext.
+// Values without the prefix are read as they are.
 type Box struct {
 	aead  cipher.AEAD
 	keyID string
@@ -37,9 +32,8 @@ type Box struct {
 
 // sealedPrefix marks a sealed value; a second prefix would mean a key or
 // algorithm change and a migration of the stored values. The prefix is what
-// tells a sealed value from a legacy plaintext one, so it is not
-// authenticated: tampering with it makes a read fail or return garbage, never
-// plaintext.
+// tells a sealed value from a plaintext one, so it is not authenticated:
+// tampering with it makes a read fail or return garbage, never plaintext.
 const sealedPrefix = "enc1:"
 
 // keyIDLen is the length of the key fingerprint recorded after the prefix.
@@ -52,8 +46,8 @@ var ErrKeySize = errors.New("capsa: content key must be 32 bytes (base64) after 
 // that passed the size check, not a key.
 var ErrWeakKey = errors.New("capsa: content key is one repeated byte (a placeholder, not a key)")
 
-// NewBox builds a Box over a 32-byte key. A nil or empty key means plaintext:
-// the returned Box is nil.
+// NewBox builds a Box over a 32-byte key. A nil or empty key is no key: the
+// returned Box is nil.
 func NewBox(key []byte) (*Box, error) {
 	if len(key) == 0 {
 		return nil, nil
@@ -76,8 +70,8 @@ func NewBox(key []byte) (*Box, error) {
 	return &Box{aead: aead, keyID: hex.EncodeToString(sum[:4])}, nil
 }
 
-// KeyID is the key's fingerprint as recorded in every value the Box seals
-// ("" for no key). It is safe to log and to show an operator.
+// KeyID is the key's fingerprint as recorded in every value it sealed (""
+// for no key). It is safe to log and to show an operator.
 func (b *Box) KeyID() string {
 	if b == nil {
 		return ""
@@ -100,24 +94,6 @@ func ParseKey(s string) ([]byte, error) {
 	return nil, errors.New("capsa: content key is not base64")
 }
 
-// Enabled tells whether content is sealed.
-func (b *Box) Enabled() bool { return b != nil }
-
-// Seal encrypts plain with the associated data aad (the row and column the
-// value belongs to, so a ciphertext cannot be moved to another row). A nil Box
-// returns plain unchanged.
-func (b *Box) Seal(plain, aad string) (string, error) {
-	if b == nil {
-		return plain, nil
-	}
-	nonce := make([]byte, b.aead.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", fmt.Errorf("capsa: content nonce: %w", err)
-	}
-	sealed := b.aead.Seal(nonce, nonce, []byte(plain), []byte(aad))
-	return sealedPrefix + b.keyID + ":" + base64.RawStdEncoding.EncodeToString(sealed), nil
-}
-
 // splitSealed takes a sealed value apart into its key id and its bytes.
 func splitSealed(sealed string) (id string, raw []byte, err error) {
 	id, payload, found := strings.Cut(strings.TrimPrefix(sealed, sealedPrefix), ":")
@@ -131,14 +107,16 @@ func splitSealed(sealed string) (id string, raw []byte, err error) {
 	return id, raw, nil
 }
 
-// Open decrypts a sealed value; a value without the prefix is returned as is
-// (written before the key existed).
+// Open opens a sealed value; a value without the prefix is returned as it
+// is (written in plaintext, as every value is since 0.2.0). A sealed value
+// without a Box, or under another key or another row's associated data, is
+// an error.
 func (b *Box) Open(sealed, aad string) (string, error) {
 	if !strings.HasPrefix(sealed, sealedPrefix) {
 		return sealed, nil
 	}
 	if b == nil {
-		return "", errors.New("capsa: content is sealed but no content key is configured")
+		return "", errors.New("capsa: content is sealed by capsa 0.1.0 but no content key is configured: run `capsa decrypt --yes` with the key that sealed it")
 	}
 	id, raw, err := splitSealed(sealed)
 	if err != nil {
@@ -158,25 +136,9 @@ func (b *Box) Open(sealed, aad string) (string, error) {
 	return string(plain), nil
 }
 
-// SealJSON seals a value stored in a jsonb column: the sealed text is wrapped
-// as a JSON string literal, which jsonb accepts as a document.
-func (b *Box) SealJSON(raw []byte, aad string) (string, error) {
-	if b == nil {
-		return string(raw), nil
-	}
-	sealed, err := b.Seal(string(raw), aad)
-	if err != nil {
-		return "", err
-	}
-	lit, err := json.Marshal(sealed) // "enc1..." — base64 needs no escaping
-	if err != nil {
-		return "", fmt.Errorf("capsa: seal frontmatter: %w", err)
-	}
-	return string(lit), nil
-}
-
-// OpenJSON reads a jsonb column written by SealJSON: a JSON string holding a
-// sealed value is opened, anything else is returned as is.
+// OpenJSON reads a jsonb column: a JSON string holding a sealed value (how
+// 0.1.0 stored the concept frontmatter) is opened, anything else is returned
+// as it is.
 func (b *Box) OpenJSON(raw []byte, aad string) ([]byte, error) {
 	s := strings.TrimSpace(string(raw))
 	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {

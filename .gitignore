@@ -45,9 +45,6 @@ go.work.sum
 # Air hot reload
 tmp/
 
-# The content key of a docker-compose run (see docker-compose.yml): never commit
-data/
-
 # GitHub Pages (site/ is deployed from the checkout; only its cache is local)
 site/.jekyll-cache
 site/.jekyll-metadata
