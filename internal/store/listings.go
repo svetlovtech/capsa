@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"time"
 
@@ -65,10 +64,8 @@ func (r *Repo) ListConceptsPage(ctx context.Context, slug, prefix, after string,
 			}
 			return p.Asc("key").Props(summaryProps...)
 		},
-		props: summaryProps,
-		keep:  func(row *Row) bool { return includeNotCurrent || slices.Contains(currentStatuses, row.Str("status")) },
-		size:  listingPage,
-		of:    summaryOf,
+		size: listingPage,
+		of:   summaryOf,
 	}
 	out, err := l.read(ctx, r, slug, prefix, after, limit)
 	if err != nil {
@@ -93,10 +90,6 @@ func (r *Repo) ListConceptsByType(ctx context.Context, slug, typ string, q Typed
 			}
 			return p.Asc("key").Props(typedProps...)
 		},
-		props: typedProps,
-		keep: func(row *Row) bool {
-			return row.Str("type") == typ && (len(q.Statuses) == 0 || slices.Contains(q.Statuses, row.Str("status")))
-		},
 		size: listingPage,
 		of:   typedOf,
 	}
@@ -112,10 +105,9 @@ func (r *Repo) ListConceptsByType(ctx context.Context, slug, typ string, q Typed
 // service parses the links of a bundle from, and what an export writes back.
 func (r *Repo) ListConceptContents(ctx context.Context, slug string) ([]ConceptContent, error) {
 	l := bundleListing[ConceptContent]{
-		page:  func() *Page { return NewPage(helixdb.LabelConcept).Asc("key").Props(contentProps...) },
-		props: contentProps,
-		size:  contentPage,
-		of:    contentOf,
+		page: func() *Page { return NewPage(helixdb.LabelConcept).Asc("key").Props(contentProps...) },
+		size: contentPage,
+		of:   contentOf,
 	}
 	out, err := l.read(ctx, r, slug, "", "", 0)
 	if err != nil {
@@ -131,10 +123,8 @@ func (r *Repo) ListSkillConcepts(ctx context.Context, slug string) ([]SkillConce
 		page: func() *Page {
 			return NewPage(helixdb.LabelConcept).Eq("type", skillType).Asc("key").Props(contentProps...)
 		},
-		props: append(slices.Clone(contentProps), "type"),
-		keep:  func(row *Row) bool { return row.Str("type") == skillType },
-		size:  contentPage,
-		of:    skillOf,
+		size: contentPage,
+		of:   skillOf,
 	}
 	out, err := l.read(ctx, r, slug, "", "", 0)
 	if err != nil {
@@ -148,12 +138,6 @@ type bundleListing[T any] struct {
 	// page builds a page: the filters beside the bound, the order and the
 	// properties of its rows.
 	page func() *Page
-	// props is what a row carries — what page asks for, by name.
-	props []string
-	// keep, when set, is the page's filters judged in Go on the one row that
-	// is read by its key (a page's Eq names its parameter, so a second one
-	// beside the bound's is refused).
-	keep func(*Row) bool
 	// size is how many rows a request asks while the listing has no limit.
 	size int
 	// of is a row as the listing answers it.
@@ -169,7 +153,8 @@ type bundleListing[T any] struct {
 // lower bound is the cursor's — the prefix's when the cursor is before it —
 // and the first row outside `slug + "/"` ends the listing. A path prefix is a
 // raw string prefix, as LIKE was. The concept whose path is the prefix itself
-// sorts before that bound; it is read first, by its key.
+// sorts before that bound; it is read first, by its key, through the page's
+// own filters.
 func (l bundleListing[T]) read(ctx context.Context, r *Repo, slug, prefix, after string, limit int) ([]T, error) {
 	var out []T
 	prefixKey := slug + "/"
@@ -200,18 +185,16 @@ func (l bundleListing[T]) read(ctx context.Context, r *Repo, slug, prefix, after
 		return limit > 0 && len(out) >= limit, added, nil
 	}
 	if prefix != "" && prefix > after {
-		row, found, err := r.One(ctx, helixdb.LabelConcept, "key", prefixKey+prefix, l.props...)
+		// A one-member list is the key's equality: a page's Eq names its
+		// parameter without a number, so a second one beside the page's own
+		// is refused.
+		rows, err := r.Rows(ctx, l.page().In("key", []string{prefixKey + prefix}).Limit(1))
 		if err != nil {
 			return nil, err
 		}
-		if found && (l.keep == nil || l.keep(row)) {
-			v, err := l.of(row)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, v)
+		if done, _, err := take(rows); err != nil || done {
+			return out, err
 		}
-		after = prefix
 	}
 	if limit > 0 && len(out) >= limit {
 		return out, nil

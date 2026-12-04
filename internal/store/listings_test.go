@@ -117,6 +117,10 @@ func TestListConceptsShowCurrentKnowledgeInByteOrder(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"notes/dep"}, listed(rows), "a limit of one is one")
 	assert.Empty(t, mustList(t, r, "kb", "notes/deX"), "no such path")
+	assert.Empty(t, mustList(t, r, "kb", "old"), "the row read by its key goes through the page's filters: a deprecated concept is not current")
+	rows, err = r.ListConceptsPage(ctx, "kb", "old", "", 0, true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"old"}, listed(rows))
 }
 
 // A listing without a limit of its own reads page after page until the
@@ -170,6 +174,7 @@ func TestListConceptsByTypeListsEveryStatusOfAType(t *testing.T) {
 	seedFull(t, r, kb, &conceptSpec{path: "skills/x", typ: skillType, title: "deploy", description: "when deploying",
 		frontmatter: `{"type": "Skill", "name": "deploy"}`, content: "---\ntype: Skill\n---\nx\n"})
 	seedFull(t, r, kb, &conceptSpec{path: "notes/playbook", typ: "Playbook"})
+	seedFull(t, r, kb, &conceptSpec{path: "tasks", typ: "Note", status: "deprecated"}) // the prefix itself, of another type
 	seedMany(t, r, kb, 60, func(i int) string { return fmt.Sprintf("notes/n%03d", i) })
 
 	tasks, err := r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{})
@@ -192,6 +197,12 @@ func TestListConceptsByTypeListsEveryStatusOfAType(t *testing.T) {
 	tasks, err = r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{Limit: -3})
 	require.NoError(t, err)
 	assert.Len(t, tasks, 3, "a negative limit is every concept of the type")
+	tasks, err = r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{Prefix: "tasks"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasks/a", "tasks/b", "tasks/c"}, typedPaths(tasks), "the row whose path is the prefix is read through the type's filter, and left out")
+	notes, err := r.ListConceptsByType(ctx, "kb", "Note", TypedQuery{Prefix: "tasks"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasks"}, typedPaths(notes), "and kept for its own type, whatever its status")
 
 	skills, err := r.ListConceptsByType(ctx, "kb", skillType, TypedQuery{})
 	require.NoError(t, err)
@@ -199,9 +210,9 @@ func TestListConceptsByTypeListsEveryStatusOfAType(t *testing.T) {
 	assert.Equal(t, "deploy", skills[0].Title)
 	assert.Equal(t, "when deploying", skills[0].Description)
 	assert.JSONEq(t, `{"type": "Skill", "name": "deploy"}`, string(skills[0].Frontmatter))
-	notes, err := r.ListConceptsByType(ctx, "kb", "Note", TypedQuery{})
+	allNotes, err := r.ListConceptsByType(ctx, "kb", "Note", TypedQuery{})
 	require.NoError(t, err)
-	assert.Len(t, notes, 60, "no default of 50: a listing that asks for nothing gets every concept")
+	assert.Len(t, allNotes, 61, "no default of 50: a listing that asks for nothing gets every concept")
 	playbooks, err := r.ListConceptsByType(ctx, "kb", "Playbook", TypedQuery{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"notes/playbook"}, typedPaths(playbooks), "and only the type asked for")
