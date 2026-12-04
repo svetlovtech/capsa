@@ -157,14 +157,14 @@ write into one is `ErrForbidden`).
 
 | Method | What |
 |---|---|
-| `TaskCreate(ctx, tok, slug, in TaskInput) (*ConceptView, error)` | A new task: `type Task`, `status open`, dependencies in `x-capsa-depends-on`. `in.Path` empty → `tasks/<slug of the title>`. `ErrExists` when the path is taken; `store.ErrNotFound` when a dependency is not a task of the bundle. |
+| `TaskCreate(ctx, tok, slug, in TaskInput, opts ...WriteOption) (*ConceptView, error)` | A new task: `type Task`, `status open`, dependencies in `x-capsa-depends-on`. `in.Path` empty → `tasks/<slug of the title>`. `ErrExists` when the path is taken; `store.ErrNotFound` when a dependency is not a task of the bundle, or when a cited episode is not an episode of the bundle. `opts` are the write's: `DerivedFrom` cites the episodes the task came from, as on any write (2026-12-04). |
 | `ClaimTask(ctx, tok, slug, path, holder string) (*ClaimedTask, error)` | Takes the lease of an open (or lease-less `in_progress`) ready task and writes `in_progress` as a new version. |
 | `ClaimNextTask(ctx, tok, slug, prefix, holder string) (*ClaimedTask, error)` | The queue: one ready task in path order under the prefix; `nil, nil` when nothing is ready. |
 | `RenewTask(ctx, tok, slug, path, _ string) (*ClaimedTask, error)` | Extends a live lease; no version. |
 | `CompleteTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status done`, a new version, the lease released. |
 | `FailTask(ctx, tok, slug, path, _, reason string) (*ConceptView, error)` | `status failed` with the reason under `## Outcome` in the body. |
 | `ReleaseTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | An `in_progress` task goes back to `open`; the lease is released. |
-| `ListTasks(ctx, tok, slug, in TaskFilter) ([]TaskView, string, error)` | A page of tasks with `depends_on`, `blocked_by`, `ready` and the live lease; the cursor for the next page. |
+| `ListTasks(ctx, tok, slug, in TaskFilter) ([]TaskView, string, error)` | A page of tasks with `depends_on`, `blocked_by`, `ready` and the live lease; the cursor for the next page. `in.Status` empty is the open work (2026-12-04), a status is that one, `all` is every one. |
 | `ReleaseExpiredTasks(ctx) (int, error)` | The janitor; no token — it is the process's. |
 | `ListSkills(ctx, tok, slug) ([]SkillSummary, error)` | The current skills, by name. |
 | `GetSkill(ctx, tok, slug, name string) (*ConceptView, error)` | By name, or by path. |
@@ -242,8 +242,8 @@ Registered on `main` since 2026-12-03 (`internal/mcp/tasks.go`, `skills.go`), ov
 
 | tool | scope | parameters | output |
 |---|---|---|---|
-| `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]`, `body?` | `{bundle, path, title, status, version}` |
-| `task_list` | `read` | `bundle` (required), `status?` (`open`, `in_progress`, `done`, `failed`, `cancelled`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` |
+| `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]`, `body?`, `derived_from?[]` (1–200 episode ids the task comes from) | `{bundle, path, title, status, version}` |
+| `task_list` | `read` | `bundle` (required), `status?` (default `open`: the work that waits; `in_progress`, `done`, `failed`, `cancelled` or `all`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` |
 | `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error |
 | `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason?` (with `fail`: stored under `## Outcome`) | `{bundle, path, status, version}` |
 | `skill_list` | `read` | `bundle` (required) | `{skills: SkillSummary[], truncated?, skills_total?}`, in name order; a deprecated skill is left out |

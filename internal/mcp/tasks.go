@@ -18,27 +18,29 @@ import (
 
 var (
 	taskCreateTool = &gomcp.Tool{
-		Name:        "task_create",
-		Description: "Create a task (status open) from a title and the work as body; depends_on are tasks to finish first. Does not claim it: task_claim does.",
+		Name: "task_create",
+		Description: "Leave work for later or for another agent: a title and the work as body; depends_on are tasks to finish first. " +
+			"derived_from cites the episodes it comes from. Does not claim it: task_claim does.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskCreateSchema),
 	}
 	taskListTool = &gomcp.Tool{
-		Name:        "task_list",
-		Description: "List a bundle's tasks in path order: status, version, depends_on, blocked_by, ready, and the live lease. Follow next_cursor.",
+		Name: "task_list",
+		Description: "See a bundle's open tasks in path order: ready ones task_claim takes, blocked ones with blocked_by; " +
+			"other statuses with status (all for every one). Tasks are work, not knowledge: memory_search never shows them. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(taskListSchema),
 	}
 	taskClaimTool = &gomcp.Tool{
 		Name: "task_claim",
-		Description: "Claim a task to work on, atomically. path claims that task — renewed when this token holds it; next:true takes the next ready task under prefix, task:null when nothing is ready. " +
-			"Renew or task_update before lease_expires_at, or the task returns to open.",
+		Description: "Take a task to work on and read it: next:true takes the next ready task under prefix (task:null when nothing is ready), " +
+			"path that task — renewed:true when this token already holds it; atomically, under a lease. Call again before lease_expires_at; close with task_update.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
 	taskUpdateTool = &gomcp.Tool{
 		Name:        "task_update",
-		Description: "Close or give back a claimed task: complete, fail (with a reason) or release. Only the holder may.",
+		Description: "Close a task you hold — complete, or fail with a reason — or release it back to open. Only the token that claimed it can.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
 	}
@@ -51,6 +53,7 @@ type taskCreateInput struct {
 	Path        string   `json:"path"`
 	DependsOn   []string `json:"depends_on"`
 	Body        string   `json:"body"`
+	DerivedFrom []int64  `json:"derived_from"`
 }
 
 type taskCreateOutput struct {
@@ -129,9 +132,13 @@ func (s *Server) taskCreate(ctx context.Context, _ *gomcp.CallToolRequest, in ta
 	if res != nil {
 		return res, out, nil
 	}
+	var opts []service.WriteOption
+	if len(in.DerivedFrom) > 0 {
+		opts = append(opts, service.DerivedFrom(in.DerivedFrom))
+	}
 	v, err := s.svc.TaskCreate(ctx, tok, in.Bundle, service.TaskInput{
 		Path: in.Path, Title: in.Title, Description: in.Description, DependsOn: in.DependsOn, Body: in.Body,
-	})
+	}, opts...)
 	if err != nil {
 		return fail("task_create", err), out, nil
 	}
