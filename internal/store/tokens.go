@@ -1,0 +1,184 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	helix "github.com/helixdb/helix-db/sdks/go"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
+)
+
+// tokenProps are a token node's properties, as its rows are read.
+var tokenProps = []string{"id", "name", "hash", "prefix", "scopes", "bundle_ids", "created_at", "last_used_at", "revoked_at"}
+
+// tokenOf is the token of a row that carries tokenProps. A token with no
+// `bundle_ids` is restricted to nothing: every bundle (BundleIDs nil).
+func tokenOf(row *Row) (*Token, error) {
+	tok := &Token{
+		ID:         row.Str("id"),
+		Name:       row.Str("name"),
+		TokenHash:  row.Str("hash"),
+		Prefix:     row.Str("prefix"),
+		Scopes:     row.Strs("scopes"),
+		BundleIDs:  row.Strs("bundle_ids"),
+		CreatedAt:  row.Time("created_at"),
+		LastUsedAt: row.TimePtr("last_used_at"),
+		RevokedAt:  row.TimePtr("revoked_at"),
+	}
+	tok.AllBundles = tok.BundleIDs == nil
+	return tok, row.Err()
+}
+
+// token finds one token by an indexed property.
+func (r *Repo) token(ctx context.Context, prop, value, op string) (*Token, error) {
+	row, found, err := r.One(ctx, helixdb.LabelToken, prop, value, tokenProps...)
+	if err != nil {
+		return nil, opErr(op, err)
+	}
+	if !found {
+		return nil, ErrNotFound
+	}
+	tok, err := tokenOf(row)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	return tok, nil
+}
+
+// CreateToken stores a token and, when audit is given, records its row in
+// the same request — the row names the token it is about, by its id, with
+// the token's name as its path. bundleIDs nil is every bundle: no
+// `bundle_ids` is written then (an absent property is "all of them"; an
+// empty array would be "none"). Only the SHA-256 and a prefix are stored,
+// never the plaintext. A name or a hash that is taken is refused by its
+// unique index: the request fails, and the error names the index.
+func (r *Repo) CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string, audit *AuditRow) (*Token, error) {
+	tok := &Token{ID: newUUID(), Name: name, TokenHash: hash, Prefix: prefix, Scopes: scopes, BundleIDs: bundleIDs, AllBundles: len(bundleIDs) == 0}
+	if tok.BundleIDs != nil && len(tok.BundleIDs) == 0 {
+		tok.BundleIDs = nil // an empty restriction is no restriction
+	}
+	w := newWrite("create_token")
+	props := helix.Props{
+		helix.Prop("id", w.Str("_id", tok.ID)),
+		helix.Prop("name", w.Str("_name", name)),
+		helix.Prop("hash", w.Str("_hash", hash)),
+		helix.Prop("prefix", w.Str("_prefix", prefix)),
+		helix.Prop("scopes", w.Strs("_scopes", scopes)),
+		helix.Prop("created_at", helix.ExprTimestamp()),
+	}
+	if len(bundleIDs) > 0 {
+		props = append(props, helix.Prop("bundle_ids", w.Strs("_bundles", bundleIDs)))
+	}
+	w.Bind("_t", helix.G().AddN(helixdb.LabelToken, props))
+	// The server's clock set created_at: read it in the same request.
+	w.Project("_made", "_t", "created_at")
+	if audit != nil {
+		a := *audit
+		a.TokenID = tok.ID
+		w.CounterIf("_t", helixdb.AuditCounter)
+		w.AuditIf("_t", a, nil, tok.Name, a.Extra)
+	}
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return nil, fmt.Errorf("create token: %w", err)
+	}
+	made, _, err := ans.Row("_made")
+	if err != nil {
+		return nil, fmt.Errorf("create token: the token's creation time did not come back: %w", err)
+	}
+	if made == nil {
+		return nil, errors.New("create token: the token's creation time did not come back")
+	}
+	if err := made.Err(); err != nil {
+		return nil, fmt.Errorf("create token: %w", err)
+	}
+	tok.CreatedAt = made.Time("created_at")
+	return tok, nil
+}
+
+// GetTokenByHash resolves a plaintext token's hash: the bearer gate's read,
+// on every request — one lookup by a unique index.
+func (r *Repo) GetTokenByHash(ctx context.Context, hash string) (*Token, error) {
+	return r.token(ctx, "hash", hash, "get token by hash")
+}
+
+// GetToken returns the token by id.
+func (r *Repo) GetToken(ctx context.Context, id string) (*Token, error) {
+	return r.token(ctx, "id", id, "get token")
+}
+
+// GetTokenByName returns the token by its name.
+func (r *Repo) GetTokenByName(ctx context.Context, name string) (*Token, error) {
+	return r.token(ctx, "name", name, "get token by name")
+}
+
+// ListTokens returns every token, newest first — by the server's clock when
+// it was created, and by the node's own id where two were made in one
+// millisecond. Revoked tokens are included. It reads the whole label: the
+// tokens are few, and no page of them is ever asked for.
+func (r *Repo) ListTokens(ctx context.Context) ([]Token, error) {
+	q := helix.ReadQuery("list_tokens")
+	q.VarAs("rows", helix.G().NWithLabel(helixdb.LabelToken).
+		OrderByMultiple(
+			helix.Ordering{Property: "created_at", Order: helix.OrderDesc},
+			helix.Ordering{Property: "$id", Order: helix.OrderDesc},
+		).
+		ValueMap(tokenProps...))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("rows"), &out); err != nil {
+		return nil, fmt.Errorf("list tokens: %w", err)
+	}
+	rows, err := Rows(out["rows"])
+	if err != nil {
+		return nil, fmt.Errorf("list tokens: %w", err)
+	}
+	tokens := make([]Token, len(rows))
+	for i := range rows {
+		tok, err := tokenOf(&rows[i])
+		if err != nil {
+			return nil, fmt.Errorf("list tokens: %w", err)
+		}
+		tokens[i] = *tok
+	}
+	return tokens, nil
+}
+
+// RevokeToken revokes a token and, when audit is given, records its row in
+// the same request — the row names the token by its id. Revoking twice is
+// not an error and writes no second row; an unknown id is ErrNotFound.
+func (r *Repo) RevokeToken(ctx context.Context, id string, audit *AuditRow) error {
+	w := newWrite("revoke_token")
+	w.Lookup("_t", helixdb.LabelToken, "id", w.Str("_id", id))
+	// The lane: the token, while it is still active.
+	w.When("u", "_t", Of("_t", helix.PredIsNull("revoked_at")))
+	w.Set("s", "u", "u", helix.Props{helix.Prop("revoked_at", helix.ExprTimestamp())})
+	if audit != nil {
+		a := *audit
+		a.TokenID = id
+		w.CounterIf("u", helixdb.AuditCounter)
+		w.AuditIf("u", a, nil, id, a.Extra)
+	}
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return fmt.Errorf("revoke token: %w", err)
+	}
+	if !ans.Has("_t") {
+		return ErrNotFound
+	}
+	return nil // revoked here (u wrote), or revoked already: nothing more to do
+}
+
+// TouchToken records a use of the token: `last_used_at` is the server's
+// clock. A missing id is not an error.
+func (r *Repo) TouchToken(ctx context.Context, id string) error {
+	w := newWrite("touch_token")
+	w.Lookup("_t", helixdb.LabelToken, "id", w.Str("_id", id))
+	w.Set("s", "_t", "_t", helix.Props{helix.Prop("last_used_at", helix.ExprTimestamp())})
+	if _, err := r.Send(ctx, w); err != nil {
+		return fmt.Errorf("touch token: %w", err)
+	}
+	return nil
+}
