@@ -41,10 +41,9 @@ var (
 func (r *Repo) RelinkSources(ctx context.Context, slug, path string) ([]RelinkSource, error) {
 	if path == "" {
 		l := bundleListing[RelinkSource]{
-			page:  func() *Page { return NewPage(helixdb.LabelConcept).Asc("key").Props(relinkProps...) },
-			props: relinkProps,
-			size:  contentPage,
-			of:    sourceOf,
+			page: func() *Page { return NewPage(helixdb.LabelConcept).Asc("key").Props(relinkProps...) },
+			size: contentPage,
+			of:   sourceOf,
 		}
 		out, err := l.read(ctx, r, slug, "", "", 0)
 		if err != nil {
