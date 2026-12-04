@@ -114,10 +114,10 @@ sequenceDiagram
   E-->>S: the query vector
   S->>R: SearchVector with one filter
   Note over R: the WHERE clause both search modes share: bundle, type, tags,<br/>current concepts only, the token's bundle restriction,<br/>and the model that made each vector
-  R->>R: cosine scan, LIMIT limit x 4, then read the chunks' text and titles
+  R->>R: cosine scan, LIMIT limit x 4 (100 at least with a reranker), then read the chunks' text and titles
   R-->>S: the candidates
   opt a reranker is configured
-    S->>X: the query and the top CAPSA_RERANK_CANDIDATES texts
+    S->>X: the query and the best chunk of each of the first CAPSA_RERANK_CANDIDATES concepts
     X-->>S: a relevance score per candidate
   end
   S->>S: the reranker's order, or lexRerank: a key-term boost of 0.02 per term, cap 0.06,<br/>then at most 2 chunks per concept among the first 5, then cut to the limit
@@ -142,7 +142,7 @@ flowchart LR
 
 An **indexing worker** (`Server.RunWorker`, every `CAPSA_INDEX_INTERVAL_SECONDS`) embeds the waiting episodes first and then the chunks a write or an import left pending while the provider was down, 256 at a time — a batch the provider refuses is tried one chunk at a time, at most eight before the provider is taken for down, and a refused chunk stays pending behind the pass, so one text a model cannot take does not hold the queue back. Nothing is rebuilt at start: a chunk's words are in the word search index from its write. `capsa index` does the embedding from the CLI, and exits 1 without an endpoint — its one document, `{embedded, failed}`, printed first; a chunk that stays pending is counted in `failed` and makes the command exit 1.
 
-**Reranker stage (opt-in).** With `CAPSA_RERANK_BASE_URL` set, the top `CAPSA_RERANK_CANDIDATES` (default 20) vector candidates go to a cross-encoder over HTTP (`internal/rerank`: `/rerank` on the base URL, 30 s timeout) and come back in the provider's order; the result reports `mode: "vector+rerank"`. `CAPSA_RERANK_MIN_SCORE` (default 0, off) drops candidates the provider scored below it. The request shape is inferred from the host (`CAPSA_RERANK_API` overrides it): OpenRouter, Jina, vLLM and Text Embeddings Inference speak `generic` (`{model, query, documents, top_n}`, bearer); Voyage `voyage` (`top_k`, `truncation`, `x-api-key`); Cohere `cohere` (`documents: [{text}]`, bearer). A failing reranker never fails the search: the vector order answers and the result's fallback reason says the reranker did not. Off by default — vectors alone measured well, a reranker is one more network call per query, and it is a second provider that sees the query and the candidate texts in plaintext. Ollama has no rerank endpoint, so a local reranker is TEI or vLLM.
+**Reranker stage (opt-in).** With `CAPSA_RERANK_BASE_URL` set, the best chunk of each of the first `CAPSA_RERANK_CANDIDATES` (default 20) concepts of the vector order goes to a cross-encoder over HTTP (`internal/rerank`: `/rerank` on the base URL, 30 s timeout) and come back in the provider's order; the result reports `mode: "vector+rerank"`. `CAPSA_RERANK_MIN_SCORE` (default 0, off) drops candidates the provider scored below it. The request shape is inferred from the host (`CAPSA_RERANK_API` overrides it): OpenRouter, Jina, vLLM and Text Embeddings Inference speak `generic` (`{model, query, documents, top_n}`, bearer); Voyage `voyage` (`top_k`, `truncation`, `x-api-key`); Cohere `cohere` (`documents: [{text}]`, bearer). A failing reranker never fails the search: the vector order answers and the result's fallback reason says the reranker did not. Off by default — vectors alone measured well, a reranker is one more network call per query, and it is a second provider that sees the query and the candidate texts in plaintext. Ollama has no rerank endpoint, so a local reranker is TEI or vLLM.
 
 ## 4. Embedding model
 
@@ -162,8 +162,11 @@ On `agentops-okf`, the product and the first experiment's vectors on the same qu
 |---|---|---|---|---|---|---|
 | **search by words: BM25 through pg_search** | **29%** | **47%** | **56%** | **60%** | **0.390** | `memory_search`, no provider, 2026-12-04 ([`eval/fts_bm25.md`](eval/fts_bm25.md)) |
 | the word search until then: `tsvector`, the five-character cut | 9% | 16% | 24% | 29% | 0.142 | `memory_search`, no provider, 2026-12-03 ([`eval/fts_neutral.md`](eval/fts_neutral.md)) |
+| the word search + `rerank-3-lite` over 20 concepts — the product | 49% | 69% | 69% | 69% | 0.583 | `memory_search`, no provider, 2026-12-04 ([`eval/rerank.md`](eval/rerank.md)) |
+| **vectors, the default model, no rerank — the product** | 51% | 71% | **80%** | 86% | 0.634 | `memory_search`, the vectors the product made, 2026-12-04 ([`eval/rerank.md`](eval/rerank.md)) |
+| **the same + `rerank-3-lite` over 20 concepts — the product** | **63%** | **87%** | **89%** | **89%** | **0.746** | the same |
 | grep-literal (the harness's) | 13% | 27% | 36% | 51% | 0.236 | hit lists of 2026-12-02, recomputed 2026-12-04 |
-| vectors, or:qwen3-8b, no rerank | 57% | 80% | 87% | 93% | 0.698 | the experiment's loader; recomputed 2026-12-04 |
+| the experiment's vectors, or:qwen3-8b, no rerank | 57% | 80% | 87% | 93% | 0.698 | the experiment's loader over its own chunks; recomputed 2026-12-04 |
 | or:qwen3-8b + qwen3-reranker-8b | 74% | 91% | 91% | 91% | 0.826 | the same |
 
 **The repository-docs corpus.** The vector rows of the tables below are the spike's loader's; its `fts-chunk` row (69 % R@5) was the spike's own query builder, with a hand-written stop list and the five-character cut — never the product's, and on neither corpus does the product answer that well.
@@ -211,7 +214,7 @@ R@5 by category, strict — the paraphrase row is where models differ:
 | current | 5 | 60% | 100% | 80% | 40% |
 | negative (returned anything) | 5 | 100% | 100% | 100% | 100% |
 
-By category on `agentops-okf` — the word search as BM25 against the vectors with no rerank, R@5: `exact` 47 % against 87 %, `morph` 53 % against 73 %, `paraphrase` 73 % against 87 %, `xling` 20 % against 100 %, `multi` 80 % against 100 %, `current` 60 % against 80 % ([`eval/fts_bm25.md`](eval/fts_bm25.md)).
+By category on `agentops-okf` — the word search as BM25 against the product's vectors with no rerank, R@5: `exact` 47 % against 67 %, `morph` 53 % against 73 %, `paraphrase` 73 % against 87 %, `xling` 20 % against 80 %, `multi` 80 % against 100 %, `current` 60 % against 80 % ([`eval/fts_bm25.md`](eval/fts_bm25.md), [`eval/rerank.md`](eval/rerank.md)).
 
 The multimodal candidate, [`eval/models_pplx_v2.md`](eval/models_pplx_v2.md) (`pplx-embed-v2-context-0.6b`, text and image, needs `input_type`; the spike's full-text row left out as above):
 
@@ -359,7 +362,7 @@ Kept, with the reason. The comparisons of this section were measured in the expe
 - **The audit lock, and the row last.** `memory_audit_log.id` is a sequence, and two transactions that took ids 10 and 11 could commit 11 first — a reader storing `next = 11` would never see 10, the one thing the feed exists to prevent. Every audit insert takes `pg_advisory_xact_lock(hashtext('capsa:audit'))` in its transaction, right before the insert, and a write records its row as its last statement, after the chunks and the edges; ids follow commits, and the feed cannot skip a change.
 - **`halfvec(1024)`.** 1024 dimensions through MRL is the width every model of the benchmark was measured at; half precision halves the storage.
 - **Vector + key-term boost as the default ranking.** Free, +0 p.p. on the benchmark, but it protects identifiers; the per-concept cap keeps one long document from filling the answer.
-- **No LLM in the retrieval path; a cross-encoder reranker only as an opt-in second stage.** Measured: vector + LLM rerank of the top 15 (DeepSeek) reached R@5 93 %, MRR 0.76 against 91 %, 0.73 for vectors alone — +2 p.p. and +0.03 MRR for 5–30 s and LLM tokens on every query. Reading the whole corpus into context is 1.2–1.6M tokens per query: not an option for the window or the price. A hosted or local cross-encoder (`CAPSA_RERANK_BASE_URL`) is cheaper than an LLM but still a network call per query and a second provider that sees the text, so it is off by default and never the fallback.
+- **No LLM in the retrieval path; a cross-encoder reranker only as an opt-in second stage.** Measured: vector + LLM rerank of the top 15 (DeepSeek) reached R@5 93 %, MRR 0.76 against 91 %, 0.73 for vectors alone — +2 p.p. and +0.03 MRR for 5–30 s and LLM tokens on every query. Reading the whole corpus into context is 1.2–1.6M tokens per query: not an option for the window or the price. A hosted or local cross-encoder (`CAPSA_RERANK_BASE_URL`) is cheaper than an LLM but still a network call per query and a second provider that sees the text, so it is off by default and never the fallback. Measured through the product since 2026-12-04 ([`eval/rerank.md`](eval/rerank.md), [journal 024](journal/024-2026-12-04-the-reranker-judges-documents.md)): the cross-encoder is given the best chunk of each of the first twenty concepts, and `rerank-3-lite` takes the vector order from 80 % to 89 % R@5 at about $0.00014 a query; over the first twenty chunks — some thirteen documents — it gave 84 %.
 - **No hybrid RRF as a default.** Measured twice, on two corpora, the same way. On the first experiment's corpus: hybrid RRF of vector and full-text scored R@5 89 %, MRR 0.68 — *lower* than vectors alone (91 %, 0.727); with the full-text leg weighted ×0.25, 89 %, 0.72. On `agentops-okf`, with a real BM25 as the word leg (the owner's comparison of 2026-12-04): RRF 74 % at equal weight, 79 % with the words weighted 0.3, 71 % weighted 3.0 — under the vectors' 87 %. Reciprocal rank fusion drags the vector down with the words, good words or not. Word search stays the fallback.
 - **No GraphRAG for ranking.** Measured: graph expansion over the link edges scored MRR 0.61 against 0.68 — no gain on this corpus. The graph is kept for navigation: `memory_get` returns a concept's neighbours.
 - **No Qdrant (or any second vector store).** It would mean two things to operate, two backups, and a consistency problem between the rows in PostgreSQL and the vectors elsewhere: a second store would widen the boundary, not narrow it. pgvector keeps the vectors beside the rows the filter needs.
@@ -402,7 +405,7 @@ The state on 2026-12-03, at the end of the documentation pass for 0.2.0. Nothing
 | 1 | OKF: import/export with a round trip, the v0.3 consumer rules, versions, edges | done |
 | 2 | MCP over Streamable HTTP, tokens with scopes and bundle restriction, audit and query logs | done |
 | — | Content sealing (0.1.0): the Box, AAD per row and column, the startup check, the rewrite, `tsv` as a plain column — removed in 0.2.0; the read side and `capsa decrypt` stay ([journal 020](journal/020-2026-12-03-encryption-is-removed.md)) | done, then removed |
-| 3 | Reranker stage (opt-in): a cross-encoder re-orders the top vector candidates | done as a stage; its evaluation arm — the numbers under `eval/` — is not written |
+| 3 | Reranker stage (opt-in): a cross-encoder re-orders the candidates — the best chunk of each of the first 20 concepts | done, and measured through the product: 80 → 89 % R@5 with `rerank-3-lite` ([`eval/rerank.md`](eval/rerank.md), [journal 024](journal/024-2026-12-04-the-reranker-judges-documents.md)) |
 | 4 | Section-level `memory_edit` with a version check: edit one section of a concept, refuse a stale version | done, with `expected_version` and `changed` on every write, the change feed `memory_changes`, and `fields` on the search and the list |
 | 5 | Files and assets: blobs, upload, text extraction (pdf, docx, txt, md, html, csv, json) | planned; a first piece is done — a skill's own text files, stored with the skill, with `capsa import --skills` ([`skills.md`](skills.md)) |
 | 6 | Tasks: concepts of type `Task` with a lease-based claim (two agents race, exactly one wins) | done: the domain layer, the four tools and the admin routes ([§9](#9-tasks-and-skills)) |

@@ -845,6 +845,7 @@ type fakeReranker struct {
 	err   error
 	order []int
 	seen  int
+	texts []string // what it was last given
 }
 
 func (f *fakeReranker) Name() string { return "fake-reranker" }
@@ -854,6 +855,7 @@ func (f *fakeReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 		return nil, f.err
 	}
 	f.seen = len(texts)
+	f.texts = texts
 	out := make([]rerank.Score, 0, len(f.order))
 	for rank, idx := range f.order {
 		if idx < len(texts) {

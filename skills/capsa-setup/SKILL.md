@@ -273,8 +273,8 @@ is inferred from the host unless `CAPSA_RERANK_API` says otherwise:
 
 Ollama has no rerank endpoint, so a local reranker is TEI or vLLM. A CPU
 reranker takes seconds per query (tens of seconds with long documents): for a
-laptop, recommend none. `CAPSA_RERANK_CANDIDATES` (20) is how many of the best
-hits it sees; `CAPSA_RERANK_MIN_SCORE` (0 = off) drops reranked hits below a
+laptop, recommend none. `CAPSA_RERANK_CANDIDATES` (20) is how many concepts
+it sees — the best chunk of each; `CAPSA_RERANK_MIN_SCORE` (0 = off) drops reranked hits below a
 relevance. When the reranker fails, search still answers in the vector order
 and the result carries `"fallback_reason": "reranker failed: ..."`. Verify: a
 search answers with `"mode": "vector+rerank"` and a `"reranker"` name.
