@@ -25,7 +25,7 @@ before the first edit; it is the short list. The long explanations are in
   spec revision, a provider's API, a GitHub action's major — is looked up
   (web search, the official page) and the lookup date is written next to the
   claim. It is never recalled from memory; a year-old number is a wrong number.
-- Five facts about the model that code and docs must agree on:
+- Six facts about the model that code and docs must agree on:
   - `memory_remember` is an **append-only episode log**. `memory_search` does not
     search it. It is a queue: `memory_inbox` lists what waits, next to the
     concepts each group of notes is nearest to (suggestions, not decisions); an
@@ -66,6 +66,12 @@ before the first edit; it is the short list. The long explanations are in
     being ranked (in the common case it is the configured model's) and is
     pending too; `capsa doctor` warns while any remain. A model switch is
     `CAPSA_EMBEDDINGS_MODEL` changed and `capsa index` run, and nothing else.
+  - **No write seals anything** (journal 020). capsa stores plaintext and no
+    setting takes a key: `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` stop
+    every command but `capsa decrypt`, which opens a database 0.1.0 sealed — the
+    one thing left of encryption — and refuses without the key that sealed it. A
+    value 0.1.0 sealed makes the server refuse to start; a new content column is
+    known to the count and to that command's walk (`TestDecryptForgetsNoColumn`).
 
 ## 1. What capsa is (30 seconds)
 
@@ -75,15 +81,15 @@ agents reach them over MCP — Streamable HTTP at `/mcp` and stdio (`capsa mcp`)
 protocol revision 2026-07-28 — with bearer tokens that carry scopes (`read`,
 `write`, `skills`, `admin`) and an optional bundle restriction. What a token
 sees is the configured tool groups (`CAPSA_TOOLS`) intersected with its
-scopes; no answer is larger than a byte budget. The main path stores plaintext;
-the content can be sealed with AES-256-GCM per value, an option that is off by default; the binary carries
-its schema and migrates at start. Nothing is hosted but the database. `capsa
+scopes; no answer is larger than a byte budget. It stores plaintext — there is no
+encryption setting (journal 020); the binary carries its schema and migrates at
+start. Nothing is hosted but the database. `capsa
 lint` checks a bundle directory, or a stored bundle, against the OKF rules
 before an import stores it.
 
 Request flow: agent → `internal/bearer` (token → scope) → `internal/mcp` or
 `internal/api` (handlers, no logic) → `internal/service` (domain logic, no SQL)
-→ `internal/store` (the only place that opens sealed values; all SQL) → PostgreSQL.
+→ `internal/store` (the only place that reads or writes a content column, and the one that opens a value 0.1.0 sealed; all SQL) → PostgreSQL.
 
 ## 2. Commands
 
@@ -97,11 +103,11 @@ docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg16
 export DB="DB_PORT=5432 DB_USER=postgres DB_PASSWORD=postgres"
 go build ./... && go vet ./...
 env $DB go test -race ./...                 # the whole suite (CI runs it with -shuffle=on -count=1)
-env $DB go test -race ./internal/store/ -run TestContentCoverageCanary -v   # one test
+env $DB go test -race ./internal/store/ -run TestDecryptForgetsNoColumn -v   # one test
 make cover DB_PORT=5432                     # the suite with a profile, the coverage per package and the total
 golangci-lint run ./...                      # the CI gate (.golangci.yml; run from the repo root)
 golangci-lint fmt ./...                      # gofmt + goimports
-make smoke                                   # end-to-end: build, doctor, serve, import, MCP search, encrypt/decrypt
+make smoke                                   # end-to-end: build, doctor, serve, import, MCP search, export, decrypt
 go run ./cmd/capsa lint --dir testdata/smoke # the linter over a directory; no database, exit 0
 go run ./cmd/capsa lint --rules              # the registry: 46 ids with their severity
 CAPSA_TOKEN=mem_… go run ./cmd/capsa mcp      # the same tools over stdio, as that token (only the protocol on stdout)
@@ -114,7 +120,6 @@ scripts/thirdparty.sh                        # every module the binary bundles, 
 Try the server by hand:
 
 ```bash
-go run ./cmd/capsa keygen
 CAPSA_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/capsa?sslmode=disable go run ./cmd/capsa doctor --fix
 CAPSA_DATABASE_URL=... CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1 CAPSA_EMBEDDINGS_MODEL=bge-m3 CAPSA_EMBEDDINGS_QUERY_INSTRUCTION= go run ./cmd/capsa serve
 go run ./cmd/capsa import --dir testdata/smoke --slug smoke     # the tiny OKF bundle of the smoke test
@@ -126,9 +131,9 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 
 | Path | What | Rules |
 |---|---|---|
-| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `token.go` (`token create`, `revoke`; `--client` prints a client's entry, over `--transport http\|stdio` — every shape looked up on 2026-12-03), `bundle.go` (`import`, `export` with `--skills`/`-k` and `--yes` on export, `index`, `stats`), `rewrite.go` (`encrypt`, `decrypt`), `keygen.go`, `mcp.go` (`mcp`, the server over stdio as the token in `CAPSA_TOKEN`, reading the service's configuration like every command — an entry may name an env file through `ENV_FILE`). | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. Output is indented JSON on stdout (`printJSON`); diagnostics go to stderr. Commands never touch the database: `c.service()`. |
-| `cmd/capsa/lint.go` | `capsa lint`: `--dir PATH` or `--slug SLUG`, `--format text\|json\|sarif` (SARIF 2.1.0 for code scanning), `--rules`, `--strict`, `--fix` with `--yes`. | Usage errors through `usagef` before any configuration is read. A directory needs no configuration; a stored bundle goes through `c.service()` and writes as `cli:lint`. `--fix` without `--yes` is a dry run that exits 1 when something would change (the `capsa encrypt` rule). The fixes are line edits by `okf.ApplyFixes`; nothing is re-marshalled. |
-| `cmd/capsa/config.go` | `capsa config`: `show` (every setting in effect, secrets masked, no database), `export --out FILE [--redact] [--format env\|json] [--force]` (the shared settings as one `0600` env file for another machine), `check` (there: the database reached, the content checked against the key). The shared keys live once in `configSettings`; a test binds them to `.env.example` and to a round trip through `LoadConfig`. | Usage errors through `usagef` before any configuration is read. Secrets never reach stdout: without `--redact`, `--out` is required. The content key is printed into the export file and nowhere else. |
+| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `token.go` (`token create`, `revoke`; `--client` prints a client's entry, over `--transport http\|stdio` — every shape looked up on 2026-12-03), `bundle.go` (`import`, `export` with `--skills`/`-k` and `--yes` on export, `index`, `stats`), `rewrite.go` (`decrypt`: the way out of a 0.1.0 database and the last reader of the key), `mcp.go` (`mcp`, the server over stdio as the token in `CAPSA_TOKEN`, reading the service's configuration like every command — an entry may name an env file through `ENV_FILE`). | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. Output is indented JSON on stdout (`printJSON`); diagnostics go to stderr. Commands never touch the database: `c.service()`. |
+| `cmd/capsa/lint.go` | `capsa lint`: `--dir PATH` or `--slug SLUG`, `--format text\|json\|sarif` (SARIF 2.1.0 for code scanning), `--rules`, `--strict`, `--fix` with `--yes`. | Usage errors through `usagef` before any configuration is read. A directory needs no configuration; a stored bundle goes through `c.service()` and writes as `cli:lint`. `--fix` without `--yes` is a dry run that exits 1 when something would change (the `capsa decrypt` rule). The fixes are line edits by `okf.ApplyFixes`; nothing is re-marshalled. |
+| `cmd/capsa/config.go` | `capsa config`: `show` (every setting in effect, secrets masked, no database), `export --out FILE [--redact] [--format env\|json] [--force]` (the shared settings as one `0600` env file for another machine), `check` (there: the database reached, the content checked — a value 0.1.0 sealed fails it). The shared keys live once in `configSettings`; a test binds them to `.env.example` and to a round trip through `LoadConfig`. | Usage errors through `usagef` before any configuration is read. Secrets never reach stdout: without `--redact`, `--out` is required. The content key is no setting and is never printed: `capsa decrypt` reads it alone, and every other command refuses while it is set (`cli.load`). |
 | `internal/api/` | Admin REST handlers under `/api/admin`. | Routes only; logic in `service`. |
 | `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)`. | MCP and admin API both go through it. Never authenticate elsewhere. |
 | `internal/database/` | The pool (`OpenWithVector`: the vector settings on every pooled connection — `hnsw.ef_search` from `CAPSA_VECTOR_EF_SEARCH`, and `hnsw.iterative_scan = strict_order` on pgvector 0.8 or newer), embedded migrations (`MigrateUp`, advisory lock, ledger `schema_migrations`), `ensureVectorIndex` (the HNSW index `memory_chunks_embedding_hnsw`, built `CONCURRENTLY` at start once the table holds `VectorIndexMinRows` — 100,000 — chunks; not in the ledger, idempotent), `Doctor`. | The vector settings are per connection, never per database: capsa does not own the cluster's defaults. The index is built on a primary only; below the threshold every search is an exact scan. |
@@ -142,21 +147,21 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/service/consolidate.go` | The queue: `Inbox` (the waiting episodes after a cursor, grouped by the likeness of their backlog vectors, each group with its candidates; `mode: time` without a provider), `InboxEpisode`, `Consolidate` (the mark: `applied \| noop \| review`, idempotent, all-or-nothing), `EmbedEpisodes` (the worker's pass). | capsa proposes, the agent decides: no tool here writes a concept and no model is called. The audit row `episode.consolidate` carries identifiers only. |
 | `internal/service/tasks.go` | The task transitions around the lease: `TaskCreate`, `ClaimTask`, `ClaimNextTask`, `RenewTask`, `CompleteTask`, `FailTask`, `ReleaseTask`, `ListTasks`, and the janitor `ReleaseExpiredTasks`. | Every transition is a version through `PutConcept`. Only the lease's token renews, completes, fails or releases. The audit detail carries identifiers, never a title, a reason or a body. |
 | `internal/service/skills.go` | `ListSkills`, `GetSkill`, `PutSkill` (`expected_version`, `ErrVersionConflict`), `DeprecateSkill`. | A skill is stored under `skills/<name>`; an update keeps the keys `PutSkill` does not know. |
-| `internal/service/lint.go` | `LintBundle`, `LintBundleAs`, `FixBundle`, `FixBundleAs` (audit `bundle.lint_fix`), `LintContent`: the service's wrap of the `okf` linter over stored concepts. | Reads through `ListConceptContents`, writes through `PutConcept`, so the sealing rules hold. A bundle the token may not read answers `ErrNoBundle`, like an unknown one. |
-| `internal/store/` | The pgx repository: all SQL (`store.go`, `search.go`, `fts.go`, `log.go`, `tokens.go`, `tasks.go`, `episodes.go`, `skill_files.go`) and content sealing (`crypt.go`, `crypt_check.go`, `crypt_rewrite.go`). `UpsertConceptIf` is the one write under `WriteOptions` (the expected version, the lease rule, the audit row — `AuditRow` — and `InTx` for a write that spans statements). | **The only package that opens sealed values.** SQL is explicit and parameterized, output columns aliased `AS name`. A writer to a bundle takes the bundle's row lock before it locks a concept and holds it to the commit (`LockBundle`), so the whole-bundle edge rebuild never reads under another write. |
+| `internal/service/lint.go` | `LintBundle`, `LintBundleAs`, `FixBundle`, `FixBundleAs` (audit `bundle.lint_fix`), `LintContent`: the service's wrap of the `okf` linter over stored concepts. | Reads through `ListConceptContents`, writes through `PutConcept`, so the one door for content holds. A bundle the token may not read answers `ErrNoBundle`, like an unknown one. |
+| `internal/store/` | The pgx repository: all SQL (`store.go`, `search.go`, `fts.go`, `log.go`, `tokens.go`, `tasks.go`, `episodes.go`, `skill_files.go`) and the legacy read side (`crypt.go`, `crypt_check.go`, `crypt_rewrite.go`: a value 0.1.0 sealed is opened, counted, and — by `capsa decrypt` — rewritten to plaintext). `UpsertConceptIf` is the one write under `WriteOptions` (the expected version, the lease rule, the audit row — `AuditRow` — and `InTx` for a write that spans statements). | **The only package that reads a content column, and the only one that opens a sealed value.** No write seals: every value is stored as written. SQL is explicit and parameterized, output columns aliased `AS name`. A writer to a bundle takes the bundle's row lock before it locks a concept and holds it to the commit (`LockBundle`), so the whole-bundle edge rebuild never reads under another write. |
 | `internal/store/fts.go` | The full-text vector that names no language: the three legs built with one text-search configuration (`chunkTSVAt`), the bigram leg for unspaced runs, `SetFTSConfig` (the configuration is the database's), `BackfillFTS` (rows of an older shape or another configuration, rebuilt in passes), `ftsQuery` (a query's words — cut to five characters under `simple` — and its bigram fragments). | Decided by Unicode script ranges, never by a language. The one deliberate exception is the down migration of `000006`, which rebuilds the rows as the previous binary built them (journal 017). |
-| `internal/store/episodes.go` | `memory_episodes`' queue: the waiting episodes, their backlog vectors and the models that made them, the sources (`memory_episode_sources`). | The backlog vector is temporary — nulled at the mark — and no column of it is sealed, because none holds content. |
-| `internal/store/skill_files.go` | `memory_skill_files`: `skillFilesInTx` (the files written inside the concept's own transaction — `PutSkillWithFiles` wraps the concept and its files in one `InTx`), `ListSkillFiles`, `GetSkillFile`. | A file's content is a content column: sealed, never logged; every file is checked before anything is written. |
-| `internal/store/tasks.go` | `memory_task_leases`: the atomic claim (`ClaimTask`, one `INSERT … ON CONFLICT DO UPDATE … WHERE lease_until <= now()`), the queue (`ClaimNextReadyTask`, `FOR UPDATE SKIP LOCKED`), `RenewTaskLease`, `ReleaseTaskLease`, the janitor's `ExpireTaskLeases`; `ListConceptsByType` for the task and skill listings. | The lease row holds no content, so nothing in it is sealed. The database clock decides when a lease has run out. |
+| `internal/store/episodes.go` | `memory_episodes`' queue: the waiting episodes, their backlog vectors and the models that made them, the sources (`memory_episode_sources`). | The backlog vector is temporary — nulled at the mark — and no column of it is a content column. |
+| `internal/store/skill_files.go` | `memory_skill_files`: `skillFilesInTx` (the files written inside the concept's own transaction — `PutSkillWithFiles` wraps the concept and its files in one `InTx`), `ListSkillFiles`, `GetSkillFile`. | A file's content is a content column: never logged; every file is checked before anything is written. |
+| `internal/store/tasks.go` | `memory_task_leases`: the atomic claim (`ClaimTask`, one `INSERT … ON CONFLICT DO UPDATE … WHERE lease_until <= now()`), the queue (`ClaimNextReadyTask`, `FOR UPDATE SKIP LOCKED`), `RenewTaskLease`, `ReleaseTaskLease`, the janitor's `ExpireTaskLeases`; `ListConceptsByType` for the task and skill listings. | The lease row holds no content column. The database clock decides when a lease has run out. |
 | `internal/adminui/` | The admin console at `/admin/` (embedded static files; the design notes are `internal/adminui/DESIGN.md`). | No inline scripts or styles (CSP); render API strings with `textContent`. |
 | `internal/testdb/` | Scratch databases for tests: `New(t)` (migrated pool), `DSN(t)` (fresh, empty). | |
-| `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, the content key, provider constructors, and `Config.NewRepo(ctx, db)` — the door every process passes (`serve`, `mcp`, `import`, `index`…): the content box, and the check that `CAPSA_FTS_CONFIG` names a configuration of *this* database. | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. `CAPSA_FTS_CONFIG` is refused at the first connection (`NewRepo`), not by `capsa doctor`. `Config.NewService` builds the service for the server and for `capsa mcp` alike. |
-| `server.go` | `Server`: routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/admin/`), the startup content check, the worker (the lease janitor always; the pending chunks and the waiting episodes when there is an embeddings provider; the stored full-text vectors brought to the current shape once, at start). | |
+| `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, provider constructors, and `Config.NewRepo(ctx, db)` — the door every process passes (`serve`, `mcp`, `import`, `index`…): the check that `CAPSA_FTS_CONFIG` names a configuration of *this* database. | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. `CAPSA_FTS_CONFIG` is refused at the first connection (`NewRepo`), not by `capsa doctor`. `Config.NewService` builds the service for the server and for `capsa mcp` alike. |
+| `server.go` | `Server`: routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/admin/`), the startup content check (a value 0.1.0 sealed refuses the start), the worker (the lease janitor always; the pending chunks and the waiting episodes when there is an embeddings provider; the stored full-text vectors brought to the current shape once, at start). | |
 | `okf/` | **Public** package: the OKF v0.3 consumer (bundle scan, concept parsing, links, trust tier, the heading chunker), the Task and Skill vocabulary (`tasks.go`), and the linter (`lint.go`, `lint_file.go`, `fix.go`). | Importable by other projects; may import nothing from `internal/`. An exported name is a commitment. |
 | `migrations/` | Embedded SQL (`//go:embed *.sql`), `000001`–`000007` today: `000004` a skill's files, `000005` the model per chunk, `000006` the full-text vectors without a language, `000007` the episodes. | New pairs only; never edit a shipped migration. |
 | `skills/capsa-setup/` | The setup skill for agents. | Keep it in step with the CLI and the settings; every command in it must run. |
 | `testdata/smoke/` | Three fictional OKF concepts for the smoke test. | |
-| `docs/` | `design.md`, `lint.md` (the linter and its rule table), `tasks-skills.md` (the Task and Skill model, the scopes rule, what is wired), `skills.md` (a skill as a folder and its sealed files), `releases.md` (the distribution chain), `eval/` (benchmark reports), `licenses/` (the licence texts that travel with the tree), `journal/` (the decisions and the cases behind them: `journal/README.md`). | An entry in `journal/` for every decision worth re-reading (rule 11); numbers are never renumbered. A number in a document is measured, and the report or the run is named. |
+| `docs/` | `design.md`, `lint.md` (the linter and its rule table), `tasks-skills.md` (the Task and Skill model, the scopes rule, what is wired), `skills.md` (a skill as a folder and its files), `releases.md` (the distribution chain), `eval/` (benchmark reports), `licenses/` (the licence texts that travel with the tree), `journal/` (the decisions and the cases behind them: `journal/README.md`). | An entry in `journal/` for every decision worth re-reading (rule 11); numbers are never renumbered. A number in a document is measured, and the report or the run is named. |
 | `site/` | The landing page, published to svetlovtech.github.io/capsa by `.github/workflows/pages.yml`. | No inline scripts or styles. The fonts under `site/fonts/` are SIL OFL 1.1; their licence is in `docs/licenses/`. |
 | `.goreleaser.yml`, `.github/workflows/release.yml`, `server.json` | The release chain: archives, Linux packages, the Scoop manifest and the Homebrew cask (committed back by GoReleaser), the GHCR image, the MCP Registry entry. `docs/releases.md` is the narrative. | One product name, one pitch line, the same asset names everywhere (the README's install table, the skill, the release notes). |
 
@@ -223,12 +228,13 @@ know answers 500, so add it there when you add the method. Test in `admin_test.g
 number after the last pair). Both directions must work: `TestMigrationsRoundTrip`
 in `internal/store/store_test.go` goes up, down, up.
 
-**Add a column that holds content.** It must be sealed: an AAD factory next to
-the others in `store.go`; write it through `r.seal`/`r.box.SealJSON`; read it
-through `r.open`/`r.box.OpenJSON`; list it in `CountContent` (`crypt_check.go`),
-`rewriteContent` and the probes of `proveKey` (`crypt_rewrite.go`, `crypt_check.go`);
-extend `TestContentCoverageCanary`, which writes a marker through every path and
-fails if any text or jsonb column of the `memory_*` tables holds it.
+**Add a column that holds content.** It is stored in plaintext, like every
+value. Add it to `contentColumns` (`internal/store/crypt_check.go` — the count
+every check reads) and to the walk of `rewriteContent` (`crypt_rewrite.go`),
+the one `capsa decrypt` makes over a database 0.1.0 sealed; extend
+`TestDecryptForgetsNoColumn` (`crypt_rewrite_test.go`) with its write path and
+with the fixture (`sealAs010`): the test reads the columns from the database's
+catalogue and fails by name on the list that forgot one.
 
 **Change search.** The filter lives once: `store.Filter` and `filterSQL` in
 `internal/store/search.go`; both modes share it. `TestTokenBundleRestrictionHoldsInEverySearchMode`
@@ -280,21 +286,24 @@ minutes away from its first write.
 ## 5. Rules
 
 1. **Never log content, query text or secrets.** Log identifiers (slug, path, token
-   name, key id) and counts. A token plaintext, the content key, concept bodies,
+   name) and counts. A token plaintext, the content key of a 0.1.0 database, concept bodies,
    chunk texts and search queries never reach a log line, an error or an HTTP body.
-2. **Content columns are read and written only in `internal/store`.** Elsewhere you
-   get ciphertext with no error.
+2. **Content columns are read and written only in `internal/store`.** A value 0.1.0
+   sealed is opened there alone; read elsewhere, `enc1:…` passes for text with no error.
 3. **Every search mode applies the token's bundle restriction** through
    `store.Filter.BundleIDs`, never in a branch that resolves a bundle name. On reads
    a foreign bundle answers 404 like an unknown one (`visible`); writes stay 403.
 4. **Destructive mass operations need `--yes`** (or default to `--dry-run`):
-   `capsa encrypt` and `capsa decrypt` are the model — without `--yes` they print
-   what they would change and exit 1. `capsa import --prune` stays opt-in; `capsa
+   `capsa decrypt` is the model — without `--yes` it prints
+   what it would change and exits 1. `capsa import --prune` stays opt-in; `capsa
    lint --fix` is a dry run without `--yes`.
-5. **The sealed form is fixed**: `enc1:<key-id>:<base64(nonce||ciphertext)>`, AAD
-   `memory:<table>:<row…>:<column>`, built by the AAD factories only.
-6. **Sealed content has no full-text index.** `memory_chunks.tsv` is NULL when
-   sealed; anything that needs a chunk's words reads through the store.
+5. **No write seals anything, and the form 0.1.0 wrote is fixed.**
+   `enc1:<key-id>:<base64(nonce||ciphertext)>`, AAD `memory:<table>:<row…>:<column>`,
+   is read by the AAD factories only and rewritten by nothing but `capsa decrypt`.
+   No setting takes a key: `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` stop
+   every command but that one (`cli.load`).
+6. **The full-text index is never withheld.** Every chunk has its `tsv`; anything
+   that needs a chunk's words reads through the store.
 7. **No LLM in retrieval; hybrid ranking is never the default.** A failing reranker
    falls back to the search order, never to an error.
 8. **Tests**: `-race`, testify, table-driven, no network, no timing, no randomness.
@@ -322,17 +331,22 @@ minutes away from its first write.
   stays empty, and an explicit value is sent as written, its last space included.
   `.env.example` quotes the value on purpose: godotenv turns a `\n` into a newline only
   inside quotes.
-- `CAPSA_CONTENT_KEY_FILE` must be `chmod 600` and non-empty; the file wins over the
-  variable; a repeated-byte or short key is refused.
-- The server **refuses to start** when sealed content exists without a key, or the key
-  does not open it. `capsa encrypt`/`decrypt` prove the key before touching a row.
-- **The plaintext mode is the main path** and sealing is an option (journal 018): say so
-  wherever a text first mentions it, and never describe sealing as more than it is — the
-  text sealed, search on vectors only, the structure and the vectors in a dump plaintext.
-  The owner read the product as mandatory on 2026-12-03. Turning sealing off is `capsa
-  decrypt --yes` first, the key removed from the environment second: while a key is
-  configured, new rows are sealed again, and a key removed first leaves sealed rows the
-  server refuses to start on.
+- `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` are no settings: while either is
+  set, every command but `capsa decrypt` refuses (exit 1) and names the way out.
+  For that one command the file must be `chmod 600` and non-empty, it wins over
+  the variable, and a repeated-byte or short key is refused.
+- The server **refuses to start** on a sealed value — what a 0.1.0 database
+  holds — with the count and `capsa decrypt --yes` in the message, and `capsa
+  doctor` answers `ready: false` with the same. `capsa decrypt` proves the key
+  against the first sealed value of every table before it touches a row; a run
+  that fails counts zero, because its transaction goes back whole.
+- **There is no encryption** (journals 018 and 020). Say wherever a text first
+  mentions it that capsa stores plaintext, and never describe what 0.1.0 had as
+  more than it was: the text sealed, the structure and the vectors in a dump
+  plaintext, no search by words. The owner read the product as mandatory on
+  2026-12-03 and removed it the same evening. A key removed before its database
+  was decrypted leaves sealed rows: the key goes back for the one command,
+  `capsa decrypt --yes`, and is removed after it.
 - `capsa import` without an embeddings endpoint is not an error: chunks stay pending
   (`capsa stats`) until `CAPSA_EMBEDDINGS_BASE_URL` is set and `capsa index` runs. A
   local model on a CPU can be slower than the time an embeddings request gets
@@ -341,8 +355,9 @@ minutes away from its first write.
   in time on its own ends the import with `context deadline exceeded` after the
   bundle is stored — the worker's passes end the same way.
 - `capsa doctor` has a `warn` status that leaves `ready` true and names what to run:
-  sealed content with no embeddings provider (search by meaning is off), and chunks with
-  no recorded embedding model (the vectors made before migration `000005` — `capsa index`).
+  chunks with no recorded embedding model (the vectors made before migration `000005` —
+  `capsa index`). A value 0.1.0 sealed is a failure, not a warning: `ready: false`,
+  and the check names `capsa decrypt`.
 - A wrong `CAPSA_FTS_CONFIG` is refused at the **first connection** (`Config.NewRepo`:
   `serve`, `import`, `index`, `mcp`), not by `capsa doctor`, which does not check it
   (`ready: true` with a name the database lacks, 2026-12-03); a name that is not a name
@@ -372,7 +387,7 @@ minutes away from its first write.
   not active. It carries the service's configuration (the reranker, the lease, the
   tool groups) because `Config.NewService` builds it, and it reads that configuration
   like every command: an entry names an env file through `ENV_FILE` and so never holds
-  the content key. The token is in the process's environment, which every child
+  a secret of the configuration. The token is in the process's environment, which every child
   process reads — a stdio server gets the least token that suffices.
 - **The HNSW index appears past 100,000 chunks.** Below `VectorIndexMinRows` every
   search is an exact scan, 100 % recall, and `CAPSA_VECTOR_EF_SEARCH` does nothing; at
@@ -434,13 +449,13 @@ what follows the release is listed as *next*.
    HNSW index past 100,000 chunks (`CAPSA_VECTOR_EF_SEARCH`), the query-vector cache
    and the fallback endpoint. The byte budget on answers, with `truncated`, is
    `CAPSA_MCP_MAX_RESULT_BYTES`.
-4. **Files and assets**: content-addressed blobs (zstd, sealed), text
+4. **Files and assets**: content-addressed blobs (zstd), text
    extraction, upload through `internal/store`. A first piece is done: a skill as a
-   folder — `<name>/SKILL.md` and its files, sealed like every content column and
+   folder — `<name>/SKILL.md` and its files, stored like every content column and
    written in one transaction with the concept; `capsa import --skills`, `capsa export
    --skills`; `files` on `skill_put` and `file` on `skill_get`;
-   `docs/skills.md`. A new content column is sealed the way §4 says
-   (`TestContentCoverageCanary` finds one that is not).
+   `docs/skills.md`. A new content column is known to the count and to the decrypt
+   the way §4 says (`TestDecryptForgetsNoColumn` finds one that is not).
 5. **Tasks** — done: `type: Task` concepts with `depends_on` edges and an atomic
    claim with a lease (`internal/service/tasks.go`, `internal/store/tasks.go`,
    migration `000003`, the janitor in `server.go`), the tools `task_list`,
@@ -478,12 +493,15 @@ what follows the release is listed as *next*.
     second caller of the same service methods, and a write path that puts a generative
     model on the plaintext boundary: its paragraph goes into design.md §5,
     SECURITY.md and §0 **before any of its code**.
-11. **Sealed search — not built** (journal 018). The plaintext mode is the main path,
-    the database's protection is the documented one (the hardened-PostgreSQL recipe),
-    and sealing stays an option for the text as it is: search on vectors only, the
-    structure and the vectors in a dump plaintext. Do not start an in-memory index over
-    sealed vectors, a rotation of the vectors or a keyed fingerprint: each was measured
-    and rejected with the direction.
+11. **Encryption — removed in 0.2.0** ([journal 020](docs/journal/020-2026-12-03-encryption-is-removed.md)).
+    capsa stores plaintext; the database's protection is the documented one
+    (the hardened-PostgreSQL recipe); `capsa decrypt` is the migration out of a
+    0.1.0 sealed database and the last reader of the key. Sealed search is not
+    built either ([journal 018](docs/journal/018-2026-12-03-the-plaintext-mode-is-the-main-path.md)):
+    do not start an in-memory index over sealed vectors, a rotation of the
+    vectors or a keyed fingerprint without reversing those entries with a
+    measurement. If the requirement for text closed to a DBA returns, it returns
+    as a design with its own journal.
 12. **v0.3, native loading**: Skills over MCP (`io.modelcontextprotocol/skills`) with
     the thin resource layer it needs, and `capsa skill install` into `.agents/skills/`.
     design.md §7's rejection of MCP resources is reversed *for the Skills extension
