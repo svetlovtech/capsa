@@ -88,3 +88,4 @@ claimed.
 | 024 | 2026-12-04 | [The reranker judges documents, not chunks](024-2026-12-04-the-reranker-judges-documents.md) |
 | 025 | 2026-12-04 | [The pillars are quality, minimum effort and minimum cost](025-2026-12-04-the-pillars-are-quality-effort-and-cost.md) |
 | 026 | 2026-12-04 | [The storage is HelixDB, and capsa stays in Go](026-2026-12-04-the-storage-is-helixdb-and-capsa-stays-in-go.md) |
+| 027 | 2026-12-04 | [The admin console is a React application behind a login, with a Kanban board](027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md) |
