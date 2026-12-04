@@ -30,6 +30,7 @@ func TestTheLockOfAServerIsHeldAcrossProcesses(t *testing.T) {
 	}
 	path, err := Path(url)
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Remove(path) }) // a lock file is never removed while another may wait on it: here nobody does
 
 	// The helper takes the lock and says so; it lets go when told.
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestTheLockOfAServerIsHeldAcrossProcesses$")
@@ -90,7 +91,9 @@ func TestASubtestSharesTheLock(t *testing.T) {
 	const url = "http://subtest.invalid:1"
 	Hold(t, url)
 	t.Run("child", func(t *testing.T) { Hold(t, url) })
-	require.FileExists(t, lockFileOf(t, url))
+	path := lockFileOf(t, url)
+	require.FileExists(t, path)
+	t.Cleanup(func() { _ = os.Remove(path) })
 }
 
 // The lock file is named after the server, safely, in the cache directory.

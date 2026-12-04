@@ -16,7 +16,8 @@
 //     test, and a lock (internal/testlock) makes it one test's alone while
 //     `go test` runs other binaries against it in parallel: they wait, test
 //     by test. It must keep its data in memory: a server on a volume is
-//     refused, not emptied.
+//     refused, not emptied. A server the binary started itself takes no
+//     lock: nobody else is on it.
 //   - A server binary runs as a child process: HELIX_BIN names one, or it is
 //     copied out of the image once — `docker create`, `docker cp
 //     /bin/helix-server`, `docker rm` — into os.UserCacheDir()/capsa/. The
@@ -85,6 +86,9 @@ type server struct {
 	child *child
 	// container is the id of the container that runs it, "" otherwise.
 	container string
+	// shared: the server was adopted (HELIX_URL), so other test binaries may
+	// be on it — one the binary started is its own, on a port of its own.
+	shared bool
 	// dim is the width of the vector indexes as this binary left them: 0 for
 	// none, -1 before the binary touched them (an adopted server).
 	dim int
@@ -212,7 +216,9 @@ func fresh(tb testing.TB, srv *server, dim uint) *helixdb.Client {
 		tb.Fatalf("testdb: %v", err)
 	}
 	tb.Cleanup(func() { _ = c.Close() })
-	testlock.Hold(tb, srv.url)
+	if srv.shared {
+		testlock.Hold(tb, srv.url)
+	}
 	ctx := tb.Context()
 	empty(ctx, tb, c)
 	srv.indexes(ctx, tb, c, dim)
@@ -316,7 +322,7 @@ func adopt(ctx context.Context, rawURL string) (*server, error) {
 	if !inMemory(checks) {
 		return nil, errors.New("the server at HELIX_URL keeps its data on a volume: these tests empty its graph at every test, so it must be one that stores in memory (no HELIX_DATA_DIR)")
 	}
-	return &server{url: c.URL(), dim: -1}, nil
+	return &server{url: c.URL(), dim: -1, shared: true}, nil
 }
 
 // inMemory reports whether the server's diagnostics says it stores in
