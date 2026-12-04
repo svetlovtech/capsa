@@ -21,6 +21,11 @@ before the first edit; it is the short list. The long explanations are in
   budget, every tool, what is pending — is [docs/mcp.md](docs/mcp.md).
 - **UI and landing-page work** (`internal/adminui/`, `site/`): load the
   `frontend-design-deslop` skill.
+- **Store work on HelixDB** (`internal/helixdb`, `internal/store` on the
+  graph): read [docs/helixdb.md](docs/helixdb.md) first — what was read and
+  measured on the image, with dates. A page is a native read with one bound,
+  never a Cypher `ORDER BY … LIMIT` with a projection; a write is one native
+  request whose audit row is its last entry ([journals 028, 029](docs/journal/README.md)).
 - **Anything that changes outside the repo** — an SDK's current version, a
   spec revision, a provider's API, a GitHub action's major — is looked up
   (web search, the official page) and the lookup date is written next to the
