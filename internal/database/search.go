@@ -74,7 +74,7 @@ func searchCheck(ctx context.Context, q queryer, fix bool, logger *slog.Logger, 
 	case older(available, MinSearchVersion):
 		return Check{Name: SearchExtension, Status: StatusFailed,
 			Detail: "pg_search " + available + " on the server; capsa needs " + MinSearchVersion + " or newer",
-			Fix:    "install a newer pg_search on the server (the packages in the README's install rows), then ALTER EXTENSION pg_search UPDATE"}, nil
+			Fix:    "install a newer pg_search on the server (the packages the README's Get it names), then ALTER EXTENSION pg_search UPDATE"}, nil
 	}
 	// The library is loaded by the server at its start: an extension created
 	// in a database cannot work without it, and cannot be made either. The
