@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -294,4 +295,13 @@ func TestIndexPassEndsWithTheCallersContext(t *testing.T) {
 	n, err := repo.CountPendingChunks(t.Context(), b.ID, "fake")
 	require.NoError(t, err)
 	assert.Equal(t, 6, n, "what was stored stands")
+
+	// A deadline that has passed is the caller's time over too: nothing is
+	// asked for.
+	picky.calls = nil
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err = svc.IndexPass(expired, 7)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Empty(t, picky.calls, "the provider is not asked")
 }
