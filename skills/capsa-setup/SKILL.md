@@ -6,7 +6,7 @@ description: Install and configure capsa — a memory and knowledge base for AI 
 # capsa setup
 
 capsa keeps an agent's memory and knowledge base — OKF markdown bundles — in
-PostgreSQL with pgvector and serves them over MCP: search by meaning and by
+PostgreSQL with pgvector and pg_search (ParadeDB) and serves them over MCP: search by meaning and by
 words, whole-file reads, writes under a version check, a queue of remembered
 notes an agent consolidates, tasks with a lease, skills with their files. It
 stores plaintext in the database — there is no encryption setting (it was
@@ -35,10 +35,10 @@ Then decide the database, which is the only thing capsa needs from outside:
 
 | the user has... | path |
 |---|---|
-| Docker, and "just make it work" | **A. Docker Compose** — Postgres + pgvector + capsa in one command |
-| a PostgreSQL with pgvector, or a managed one (Supabase, Neon, RDS, Cloud SQL) | **B. Binary + their database** |
-| a PostgreSQL *without* pgvector | still **B**: `capsa doctor` tells exactly how to add pgvector to their server, and the superuser creates the extension |
-| no Docker at all, no database | **C. Fully native** — the binary, a locally installed PostgreSQL with pgvector, Ollama for embeddings, a service unit to keep it running |
+| Docker, and "just make it work" | **A. Docker Compose** — PostgreSQL (ParadeDB's image: pg_search and pgvector) + capsa in one command |
+| a PostgreSQL that already has pg_search 0.27+ and pgvector 0.7+ — PostgreSQL 15+ — or a managed one (Supabase, Neon, RDS, Cloud SQL) | **B. Binary + their database**. Check first that the service carries **pg_search**: capsa does not run without it, and which managed services have it was not verified on 2026-12-04 — read the service's own extension list |
+| a PostgreSQL *without* pg_search or pgvector | still **B**: `capsa doctor` tells exactly how to add each to their server — pg_search is a package for PostgreSQL 15+ and must be preloaded by the server — and the superuser creates the extensions |
+| no Docker at all, no database | **C. Fully native** — the binary, a locally installed PostgreSQL with pgvector and pg_search, Ollama for embeddings, a service unit to keep it running |
 
 Ask the user which one, in one sentence, unless the answer is obvious. Do not
 install PostgreSQL unasked: offer it, or a managed database, and let them
@@ -56,13 +56,14 @@ docker compose ps                # postgres healthy, capsa running
 
 The clone is needed: the compose file builds the image from the checkout
 (`build: .`), so a directory that holds only `docker-compose.yml` fails with
-`failed to read dockerfile`. It starts `pgvector/pgvector:pg16` and capsa on
+`failed to read dockerfile`. It starts `paradedb/paradedb:0.27.1-pg17` —
+PostgreSQL 17 with pg_search and pgvector, pg_search preloaded — and capsa on
 `127.0.0.1:8116`. These settings reach the container from `~/capsa/.env`:
 the embeddings block (`CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY`,
 `CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION`,
 `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, the fallback pair,
 `CAPSA_EMBEDDINGS_DATA_COLLECTION`), the four `CAPSA_RERANK_*`,
-`CAPSA_FTS_CONFIG`, `CAPSA_TOOLS`, `CAPSA_VECTOR_EF_SEARCH`,
+`CAPSA_TOOLS`, `CAPSA_VECTOR_EF_SEARCH`,
 `CAPSA_TASK_LEASE_SECONDS` and `CAPSA_LOG_LEVEL` — and no other does
 (`CAPSA_EMBEDDINGS_DIM`, the document prefix, `CAPSA_RERANK_CANDIDATES` /
 `CAPSA_RERANK_MIN_SCORE`, `CAPSA_INDEX_INTERVAL_SECONDS`,
@@ -115,15 +116,25 @@ capsa version
 
 ### Path C — fully native (no Docker anywhere)
 
-**PostgreSQL with pgvector, installed on the host.** Install PostgreSQL 13 or
-newer, then pgvector for that exact major version:
+**PostgreSQL 15 or newer, with pgvector and pg_search, installed on the
+host.** capsa needs **PostgreSQL 15+ with pgvector 0.7+ and pg_search 0.27+
+(ParadeDB)**, each for that exact major version. pg_search's packages are on
+ParadeDB's GitHub Releases (`github.com/paradedb/paradedb/releases`; take the
+file of the current release, 0.27.1 on 2026-12-04), and after installing one
+the server must load the library: add `pg_search` to `shared_preload_libraries`
+in `postgresql.conf` — `SHOW config_file;` names it; keep the libraries
+already listed — and restart PostgreSQL (docs.paradedb.com, read 2026-12-04).
 
-| OS | PostgreSQL | pgvector |
-|---|---|---|
-| Debian / Ubuntu | `sudo apt install postgresql-16` (PGDG repo) | `sudo apt install postgresql-16-pgvector` |
-| RHEL / Rocky / Alma | PGDG repo, `dnf install postgresql16-server` | `dnf install pgvector_16` |
-| macOS | `brew install postgresql@16`, or Postgres.app (pgvector ships inside it) | `brew install pgvector` |
-| Windows | the EDB installer, or WSL with the Debian steps | build with Visual Studio's `nmake` from github.com/pgvector/pgvector, or use WSL |
+| OS | PostgreSQL | pgvector | pg_search |
+|---|---|---|---|
+| Debian 12/13, Ubuntu 24.04/26.04 | `sudo apt install postgresql-17` (PGDG repo) | `sudo apt install postgresql-17-pgvector` | the `.deb` of the release for the major and the codename — `postgresql-17-pg-search_0.27.1-1PARADEDB-bookworm_amd64.deb` (Debian 12), `-trixie` (13), `-noble` (Ubuntu 24.04), `-resolute` (26.04) — then `sudo apt install -y /tmp/pg_search.deb` |
+| RHEL / Rocky / Alma 9 and 10 | PGDG repo, `dnf install postgresql17-server` | `dnf install pgvector_17` | `pg_search_17-0.27.1-1PARADEDB.el9.x86_64.rpm` (`el10` for RHEL 10, `aarch64` for arm64): `sudo dnf install -y /tmp/pg_search.rpm` |
+| macOS 15/26, Apple Silicon | Postgres.app (PostgreSQL 18), or a build | ships inside Postgres.app | the `.pkg` of the release for the major — `pg_search@17--0.27.1.arm64_sequoia.pkg` (`tahoe` for 26) — or the installer from Postgres.app's extensions page |
+| Windows | the EDB installer, or WSL with the Debian steps | build with Visual Studio's `nmake` from github.com/pgvector/pgvector, or use WSL | ParadeDB publishes no Windows package: WSL with the Debian steps, or a container |
+
+ParadeDB's own image is the shortcut on any of them: a container of
+`paradedb/paradedb:0.27.1-pg17` on a loopback port is a PostgreSQL with both
+extensions and nothing to install.
 
 Then create the database and its role. Make the role the **owner** of the
 database: on PostgreSQL 15+ only the owner may create tables in `public`, and
@@ -134,12 +145,13 @@ and the password is stored as SCRAM:
 -- as the superuser (sudo -u postgres psql, or psql -U postgres)
 CREATE USER capsa WITH PASSWORD 'choose-a-password';
 CREATE DATABASE capsa OWNER capsa;
--- pgvector is not a "trusted" extension: the superuser enables it once, per database
+-- neither extension is "trusted": the superuser enables them once, per database
+-- (pg_search brings pgvector with it; it needs pg_search in shared_preload_libraries and a restart first)
 \c capsa
-CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pg_search CASCADE;
 ```
 
-Without the superuser step `capsa doctor --fix` stops at the pgvector check
+Without the superuser step `capsa doctor --fix` stops at the extension checks
 and says exactly this; the rest (`GRANT`-free, since the role owns the
 database) is nothing. Keep the database on loopback or a Unix socket
 (`listen_addresses`, `pg_hba.conf`), and `scram-sha-256` for the password:
@@ -216,7 +228,6 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_EMBEDDINGS_FALLBACK_URL`, `CAPSA_EMBEDDINGS_FALLBACK_API_KEY` | no | a second endpoint serving the same model, asked once when the first fails in a way that can change; it sees every text the first one does |
 | `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | no | `30`: how long one embeddings request gets, in seconds (at least 1). A batch that runs out of it is split in halves down to one text, so a slow local model embeds a few chunks at a time; raise it for a slow model |
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | no | `deny` with OpenRouter: asks its providers not to keep the text (a request, not a guarantee); leave empty for any other endpoint |
-| `CAPSA_FTS_CONFIG` | no | `simple`: the PostgreSQL text-search configuration the fallback matches words with (`\dF` in psql lists the database's); an installation in one language can name one that stems it |
 | `CAPSA_VECTOR_EF_SEARCH` | no | 100: how many candidates the vector index walks; matters from 100,000 chunks on, when the index is built |
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
@@ -238,7 +249,7 @@ Qwen3 fit; a model with another size is refused with a clear message):**
 | Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `bge-m3` (the measured local model: strict R@5 91 %) or `qwen3-embedding:0.6b` (1024 dims; not in the benchmark reports) | none | no query instruction to set; slow on a CPU (above) |
 | Text Embeddings Inference — private, fastest local | `http://127.0.0.1:8080/v1` | whatever TEI serves | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false` if the endpoint rejects the field |
 | vLLM — private | `http://127.0.0.1:8000/v1` | whatever vLLM serves | none | same |
-| none for now | *(empty)* | — | — | search runs on the words alone, in any script — a fallback, not a peer: on the benchmark corpus it found 24 % R@5 where the vectors find 91–93 %, and below grep's 37 % (`docs/eval/fts_neutral.md`). Stored chunks are embedded by the worker once a provider appears (`capsa index`) |
+| none for now | *(empty)* | — | — | search runs on the words alone, in any script — BM25 through pg_search; a fallback, not a peer: on the benchmark corpus it finds 56 % R@5 where the vectors find 87 % (`docs/eval/agentops_okf.md`). Stored chunks are embedded by the worker once a provider appears (`capsa index`) |
 
 Check a local model's size before committing to it: `ollama show <model> |
 grep embedding` must say 1024. After the first import with embeddings on,
@@ -283,7 +294,7 @@ start on. The one way out, with that key still set:
 
 ```bash
 capsa decrypt --dry-run   # values_to_change, sealed_values, plaintext_values; exits 0
-capsa decrypt --yes       # opens every value and rebuilds the full-text vectors; its `next` says the rest
+capsa decrypt --yes       # opens every value; its `next` says the rest
 ```
 
 `values_to_change: 0` means nothing was sealed: remove both variables and go
@@ -304,15 +315,16 @@ capsa doctor --fix
 
 `doctor` checks, in order: the URL, the connection (it names the exact cause:
 wrong password, database missing, `pg_hba.conf`), PostgreSQL ≥ 13, pgvector —
-on the server, created in this database, version ≥ 0.7.0 (`halfvec`) — that
-this role may create tables, and applies the schema. `--fix` creates the
-extension when the server has it and the role may; nothing else is changed.
-Every failed check prints a `fix` with the command for the environment (Docker
-image, `apt install postgresql-16-pgvector`, Homebrew, managed clouds). A row
-with `"status": "warn"` leaves `"ready": true`: read its `fix` (the
-troubleshooting table has the two). `CAPSA_FTS_CONFIG` is not checked here —
-a name the database lacks surfaces at the first connection of the next
-command. When `"ready": true`, continue.
+on the server, created in this database, version ≥ 0.7.0 (`halfvec`) —
+pg_search — on the server, version ≥ 0.27.0, preloaded by the server
+(`shared_preload_libraries`), created in this database — that this role may
+create tables, and applies the schema. `--fix` creates an extension when the
+server has it and the role may; nothing else is changed. Every failed check
+prints a `fix` with the command for the environment: for pg_search the
+ParadeDB image, its packages on GitHub Releases, `shared_preload_libraries` and
+a restart; for pgvector the `apt`/`dnf`/Homebrew package, managed clouds. A
+row with `"status": "warn"` leaves `"ready": true`: read its `fix` (the
+troubleshooting table has them). When `"ready": true`, continue.
 
 ## 4. Run the server
 
@@ -593,21 +605,25 @@ names that machine's env file.
 | `403` from `/mcp` | token revoked, unknown, or lacking the scope the tool needs | `capsa token create ... --scopes read,write` |
 | `403` from `/api/admin` | the token has no `admin` scope | use the admin token |
 | `403` from `/api/admin/status`, `/stats`, `/queries`, `/audit`, `/tokens` | the admin token is restricted with `--bundles`: the routes of the whole installation need an unrestricted one | by design; mint `capsa token create --name admin --scopes admin` without `--bundles` for the whole installation |
-| doctor: `pgvector ... not installed on this PostgreSQL server` | the server lacks the extension files | the `fix` text names the package per platform; Docker users switch to `pgvector/pgvector:pg16`; then `capsa doctor --fix` |
-| doctor: `not created in this database` | extension present, not enabled here | `capsa doctor --fix`; if it fails on privilege (pgvector is not "trusted"), once as a superuser: `CREATE EXTENSION vector;` in the capsa database |
-| doctor: `needs 0.7.0 or newer` | old pgvector | upgrade the package, then `ALTER EXTENSION vector UPDATE;` |
+| doctor: `pgvector ... not installed on this PostgreSQL server` | the server lacks the extension files | the `fix` text names the package per platform; Docker users switch to `paradedb/paradedb:0.27.1-pg17`, which has both; then `capsa doctor --fix` |
+| doctor: `the pg_search extension (ParadeDB) is not installed on this PostgreSQL server` | the server lacks pg_search's files — or is older than PostgreSQL 15, where ParadeDB publishes no package | the `fix` text names it by platform: the `.deb` or `.rpm` for the server's major from ParadeDB's GitHub Releases (path C's table has the file names), then `shared_preload_libraries` and a restart; Docker users switch to `paradedb/paradedb:0.27.1-pg17`; then `capsa doctor --fix` |
+| doctor: `pg_search ... is on the server, but its library is not preloaded: shared_preload_libraries does not name pg_search` | the package is installed and the server was not told to load it | in `postgresql.conf` (`SHOW config_file;` names it): `shared_preload_libraries = 'pg_search'` — appended to the libraries already listed, never replacing them — then restart PostgreSQL; `capsa doctor --fix` |
+| doctor: `not created in this database` (pgvector) | extension present, not enabled here | `capsa doctor --fix`; if it fails on privilege (pgvector is not "trusted"), once as a superuser: `CREATE EXTENSION vector;` in the capsa database |
+| doctor: `pg_search ... is on the server but not created in this database` | present, not enabled here | `capsa doctor --fix`; if it fails on privilege (pg_search is not "trusted"), once as a superuser: `CREATE EXTENSION pg_search CASCADE;` in the capsa database — it brings pgvector |
+| doctor: `needs 0.7.0 or newer` (pgvector) | old pgvector | upgrade the package, then `ALTER EXTENSION vector UPDATE;` |
+| doctor: `pg_search ... capsa needs 0.27.0 or newer` | an old pg_search | install the current package, restart, then `ALTER EXTENSION pg_search UPDATE;` |
+| any command exits 1: `... the pg_search extension (ParadeDB) is missing and could not be created (... permission denied ...): install it in the database once, as a superuser — `capsa doctor` names the fix for this server` | the role capsa runs as is not a superuser, and this database has no pg_search — one made before the word search moved to it, on a server that has it | once, as a superuser, in the capsa database: `CREATE EXTENSION pg_search CASCADE;` — then the command again |
 | doctor: `"status": "warn"`, `embedding model`: `N chunks have no recorded embedding model; they are ranked as if made by <model>` | the vectors were made before the model was recorded per chunk (an upgrade from 0.1.x) | `capsa index` records it; if the model was changed before the upgrade, run `capsa index` first and search again after. `ready` stays true |
-| a command exits 1: `CAPSA_FTS_CONFIG: "<name>" is not a text-search configuration of this database (\dF lists them)` | the name is not one of the database's text-search configurations (`capsa doctor` does not check it) | `\dF` in psql lists them; set one, or empty for the default |
 | any command but `capsa decrypt` exits 1: `CAPSA_CONTENT_KEY is set: capsa stores plaintext and seals nothing …` | a content key is still in the environment or the env file — what capsa 0.1.0 ran with; it is no setting | with the key still set, `capsa decrypt --dry-run`: `values_to_change: 0` → remove `CAPSA_CONTENT_KEY` / `CAPSA_CONTENT_KEY_FILE` and go on; above zero → `capsa decrypt --yes`, then remove them |
 | server refuses to start, or `capsa doctor` answers `ready: false`: `N content values are sealed; capsa 0.2.0 and later store plaintext only; run capsa decrypt --yes with the key that sealed them …` | a capsa 0.1.0 database that ran with a content key, and the key is not in the environment | put the key that sealed it back for one command: `capsa decrypt --yes`; then remove it and start again |
 | `capsa decrypt` exits 1: `decrypt refused: the key does not open the stored content` | a different key | find the original key; without it the sealed content is unrecoverable. Nothing was changed |
-| search finds nothing after an import | no embeddings endpoint → the words alone (a fallback), or chunks still pending | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint and restart |
+| search finds nothing after an import | no embeddings endpoint → the words alone (a fallback), or chunks still pending; and the words are whole — an inflected form, a part of an identifier (`backend_runet_ip` is one token), or a translation of the answer's words is not found | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint for those and restart |
 | search answers `"mode": "fts"` though an endpoint is configured, with a `fallback_reason` | the endpoint was down, slow, or refused the model for that call | read the reason; a local model on a CPU may be too slow for the time a request gets (next row) |
 | `capsa import` exits 1 with `context deadline exceeded` — or the server logs `indexing pending chunks` with the same error every interval | the model cannot embed *any* chunk within `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` (30 by default): a batch that runs out of the time is split in halves down to one text, the first eight are then tried alone, and when none is stored the provider is taken for down — one slow chunk alone does not end the pass (next row); the bundle is stored, its chunks are pending (on a CPU-only Ollama here `bge-m3` took 4–6 s a chunk, 2026-12-03) | raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a slow model; or give the model a GPU, use a smaller one (`qwen3-embedding:0.6b`) or a hosted endpoint, then `capsa index` — the worker retries on its own at every `CAPSA_INDEX_INTERVAL_SECONDS` |
 | the server logs `chunks the provider did not embed stay pending` with `failed=N paths=[…]`, or `capsa import`'s document shows `"failed": N` | N chunks the model cannot take — alone, after the batch that carried them was split to them — while it embeds the rest; they stay pending, and every pass tries them again, once | by design: everything else is embedded. The provider's reason is in the line (`error=…`): raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a timeout, or change the chunk's text; `capsa index` exits 1 while any stays pending |
-| `capsa index` exits 1: `no embeddings endpoint configured ... N chunks are pending` | no endpoint is set; the stored full-text vectors were rebuilt first — the document on stdout says how many (`rebuilt`), and so does stderr when there were any | by design; the chunks wait for an endpoint |
+| `capsa index` exits 1: `no embeddings endpoint configured ... N chunks are pending` | no endpoint is set; the document on stdout says `"embedded": 0` | by design; the chunks wait for an endpoint |
 | `address already in use` | 8116 taken | `CAPSA_HTTP_ADDR=127.0.0.1:<other port>` |
-| server log: `embedding provider failed, searching full-text` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
+| server log: `embedding provider failed, searching by words` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
 | the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
 | search answers `"mode": "vector"` though a reranker is configured, with a `fallback_reason` | the reranker failed (key, model name, endpoint down) | read the reason; `curl -X POST $CAPSA_RERANK_BASE_URL/rerank ...` by hand |
 | `embeddings API returned N dimensions, want 1024` | the model's size differs | pick a 1024-dimension model, or a migration is needed before another size can be stored |

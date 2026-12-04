@@ -29,7 +29,7 @@
       "environmentVariables": [
         {
           "name": "CAPSA_DATABASE_URL",
-          "description": "postgres://… — the database capsa owns. It needs the pgvector extension; the binary migrates the schema itself.",
+          "description": "postgres://… — the database capsa owns. It needs the pgvector and pg_search extensions (PostgreSQL 15+ with pgvector 0.7+ and pg_search 0.27+, ParadeDB); the binary migrates the schema itself.",
           "isRequired": true,
           "isSecret": true,
           "format": "string"
@@ -43,7 +43,7 @@
         },
         {
           "name": "CAPSA_EMBEDDINGS_BASE_URL",
-          "description": "An OpenAI-compatible embeddings endpoint (Ollama, TEI, vLLM, OpenRouter, OpenAI). Without it search is by words only, through the full-text fallback.",
+          "description": "An OpenAI-compatible embeddings endpoint (Ollama, TEI, vLLM, OpenRouter, OpenAI). Without it search is by words only — BM25 through pg_search, a fallback.",
           "isRequired": false,
           "format": "string"
         },
