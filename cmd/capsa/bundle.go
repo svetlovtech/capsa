@@ -162,25 +162,19 @@ func newExportCmd(c *cli) *cobra.Command {
 	return cmd
 }
 
-// newIndexCmd is `capsa index`: rebuild the stored full-text vectors, then
-// embed every pending chunk. One document answers on stdout whatever
-// happened — what each step did — so a script can tell that the rebuild ran
-// even when the embedding step could not: without an embeddings endpoint the
-// rebuild is done, the document says so, the reason is the command's error
-// on stderr, and the exit is 1.
+// newIndexCmd is `capsa index`: embed every pending chunk — one a write left,
+// or one whose vector another model made. One document answers on stdout
+// whatever happened, printed before any failure, so a script reads one
+// answer. (Until the word search moved to pg_search the command rebuilt the
+// stored full-text vectors first, and answered `rebuilt`; a chunk's words are
+// in the index from its write now, and there is nothing to rebuild.)
 func newIndexCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "index",
-		Short: "Embed chunks a write or an import left pending; rebuild stored full-text vectors",
+		Short: "Embed chunks a write or an import left pending",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := c.service()
-			if err != nil {
-				return err
-			}
-			// The rebuild comes first: it needs no embeddings provider, so
-			// it is done by the time the embedding step stops without one.
-			rebuilt, err := rebuildFTS(cmd.Context(), svc)
 			if err != nil {
 				return err
 			}
@@ -188,7 +182,7 @@ func newIndexCmd(c *cli) *cobra.Command {
 			noteRefused(os.Stderr, step.IndexResult)
 			// What was done stands and is the answer's, even when the
 			// embedding step failed; why it failed is the error, on stderr.
-			printJSON(indexReport{Rebuilt: rebuilt, IndexResult: step.IndexResult})
+			printJSON(step.IndexResult)
 			if err != nil {
 				return err
 			}
@@ -203,16 +197,6 @@ func newIndexCmd(c *cli) *cobra.Command {
 	}
 }
 
-// indexReport is what `capsa index` prints: its two steps, as one document
-// (`embedded`, and `failed` when the provider refused chunks: they stay
-// pending, and the command exits 1, asked as it was to embed every one).
-type indexReport struct {
-	// Rebuilt is how many stored full-text vectors were brought to the
-	// current shape.
-	Rebuilt int `json:"rebuilt"`
-	service.IndexResult
-}
-
 // indexStep is what an indexing step did.
 type indexStep struct {
 	service.IndexResult
@@ -222,8 +206,8 @@ type indexStep struct {
 
 // embedPending embeds the pending chunks in one pass (service.IndexPass).
 // Without an embeddings endpoint it says so in the note and leaves the chunks
-// pending for the worker: an import is not a failure because search runs
-// full-text for now. explicit is the `capsa index` command, where the absence
+// pending for the worker: an import is not a failure because search runs on
+// the words for now. explicit is the `capsa index` command, where the absence
 // of an endpoint is the thing to report as an error. A chunk the provider
 // refused is not an error here: it is in the result, and the command that
 // called decides what it means. It prints nothing on stdout: the command
@@ -282,28 +266,4 @@ func newStatsCmd(c *cli) *cobra.Command {
 			return nil
 		},
 	}
-}
-
-// rebuildFTS brings the stored full-text vectors to the shape the store
-// writes now, before anything is embedded: the rows an upgrade left without
-// their bigram leg, and those built under another text-search configuration.
-// It needs no embeddings provider, so it runs where `capsa index` would
-// otherwise stop at the first check. It returns how many chunks it rebuilt
-// and says so on stderr when there were any.
-func rebuildFTS(ctx context.Context, svc *service.Service) (int, error) {
-	total := 0
-	for {
-		n, err := svc.BackfillFTS(ctx, 256)
-		if err != nil {
-			return total, fmt.Errorf("rebuild full-text vectors: %w", err)
-		}
-		total += n
-		if n == 0 {
-			break
-		}
-	}
-	if total > 0 {
-		fmt.Fprintf(os.Stderr, "rebuilt the full-text vectors of %d chunks\n", total)
-	}
-	return total, nil
 }

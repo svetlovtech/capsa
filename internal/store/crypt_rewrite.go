@@ -180,9 +180,9 @@ func (r *Repo) rewriteContent(ctx context.Context) (int, error) {
 			n++
 		}
 
-		// chunks: heading and text; a sealed row had no full-text vector
-		// (0.1.0 withheld it), and gets the whole of it here, in the current
-		// shape.
+		// chunks: heading and text. A sealed row's words are in the word
+		// search index as ciphertext until this rewrite puts the text back;
+		// the index follows the column, and nothing is rebuilt here.
 		chunks, err := lockedRows[chunkRow](ctx, tx, "chunks", `SELECT concept_id, ord, heading, text FROM memory_chunks ORDER BY concept_id, ord FOR UPDATE`)
 		if err != nil {
 			return err
@@ -203,8 +203,7 @@ func (r *Repo) rewriteContent(ctx context.Context) (int, error) {
 			if changed == 0 {
 				continue
 			}
-			batch.Queue(`UPDATE memory_chunks SET heading = $3, text = $4, tsv = `+r.chunkTSVAt(5)+`, tsv_version = $8, tsv_config = $9 WHERE concept_id = $1 AND ord = $2`,
-				k.ConceptID, k.Ord, heading, text, heading, text, bigramVector(heading, text), tsvShape, r.ftsConfig)
+			batch.Queue(`UPDATE memory_chunks SET heading = $3, text = $4 WHERE concept_id = $1 AND ord = $2`, k.ConceptID, k.Ord, heading, text)
 			n += changed
 		}
 		if batch.Len() > 0 {

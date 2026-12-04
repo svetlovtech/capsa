@@ -12,14 +12,19 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// advisoryLocks is how many advisory locks the connections of this database
-// hold — read from another connection, so that a transaction can be looked
-// at while it is open.
+// advisoryLocks is how many times capsa's audit lock is held in this
+// database — by its key, not "every advisory lock": pg_search keeps a
+// background worker in each database with a ParadeDB index, and that worker
+// holds an advisory lock of its own (the sweep of the index's layers), which
+// is nobody's audit row. Read from another connection, so that a transaction
+// can be looked at while it is open.
 func advisoryLocks(ctx context.Context, t *testing.T, f *serviceFixture) int {
 	t.Helper()
 	var n int
 	require.NoError(t, f.pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks
-		WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&n))
+		WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND objid::bigint = (hashtext('capsa:audit')::bigint & 4294967295)
+			AND classid::bigint = ((hashtext('capsa:audit')::bigint >> 32) & 4294967295)`).Scan(&n))
 	return n
 }
 

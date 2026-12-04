@@ -34,14 +34,20 @@ before the first edit; it is the short list. The long explanations are in
     **capsa calls no model** — not in retrieval, not in consolidation; the
     agent decides, and capsa records. `memory_put` is the tool for knowledge
     that must be found later, and its description says so.
-  - Retrieval is **vector search + re-scoring, with a full-text fallback**. The
-    cross-encoder reranker (`internal/rerank`) is an opt-in second stage behind
-    `CAPSA_RERANK_BASE_URL`. **No LLM call is in the retrieval path.** The
-    fallback names no language: its words are built with one text-search
-    configuration for every script (`CAPSA_FTS_CONFIG`, `simple` by default —
-    `internal/store/fts.go`), and it is a fallback — measured through the
-    product at 24 % R@5 on the benchmark corpus, under grep's 37 %
-    (`docs/eval/fts_neutral.md`).
+  - Retrieval is **vector search + re-scoring, with a word search as the
+    fallback**. The cross-encoder reranker (`internal/rerank`) is an opt-in
+    second stage behind `CAPSA_RERANK_BASE_URL`. **No LLM call is in the
+    retrieval path.** The word search is **BM25 through pg_search (ParadeDB),
+    a required extension beside pgvector**: the ParadeDB index
+    `memory_chunks_search` over `(id, concept_id, heading, text)` is built at
+    every start (`database.ensureSearchIndex`), and `store.SearchFTS` matches
+    the query's text with `k.text ||| $1` — any term, tokenised by the index's
+    default tokeniser (`unicode_words`: word boundaries by UAX #29,
+    lowercased, no language named) — and ranks with `pdb.score(k.id)` over the
+    one `filterSQL` both modes share. It names no language and it is a
+    fallback: measured through the product on the benchmark corpus (75
+    questions over 5,758 chunks, 2026-12-04) at 56 % R@5, where the vectors
+    find 87 % (`docs/eval/fts_bm25.md`, `docs/eval/agentops_okf.md`).
   - Two concept types carry a meaning in the domain layer: `type: Task` (a
     lifecycle in the OKF `status` field, dependencies in `x-capsa-depends-on`,
     a lease on every claim) and `type: Skill` (the instruction text an agent
@@ -76,7 +82,8 @@ before the first edit; it is the short list. The long explanations are in
 ## 1. What capsa is (30 seconds)
 
 A memory and knowledge base for AI agents. OKF v0.3 markdown bundles
-(typed concepts with YAML frontmatter and links) live in PostgreSQL + pgvector;
+(typed concepts with YAML frontmatter and links) live in PostgreSQL + pgvector
+and pg_search (ParadeDB — the word search), two required extensions;
 agents reach them over MCP — Streamable HTTP at `/mcp` and stdio (`capsa mcp`),
 protocol revision 2026-07-28 — with bearer tokens that carry scopes (`read`,
 `write`, `skills`, `admin`) and an optional bundle restriction. What a token
@@ -93,12 +100,12 @@ Request flow: agent → `internal/bearer` (token → scope) → `internal/mcp` o
 
 ## 2. Commands
 
-Run from the repo root. Database tests need a PostgreSQL with pgvector 0.7+;
-**without `DB_PORT` they skip silently — a skip is not a pass.**
+Run from the repo root. Database tests need a PostgreSQL 15+ with pgvector 0.7+ and pg_search 0.27+
+(ParadeDB); **without `DB_PORT` they skip silently — a skip is not a pass.**
 
 ```bash
-# test database (once)
-docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg16
+# test database (once): PostgreSQL with pg_search and pgvector
+docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres paradedb/paradedb:0.27.1-pg17
 
 export DB="DB_PORT=5432 DB_USER=postgres DB_PASSWORD=postgres"
 go build ./... && go vet ./...
@@ -136,29 +143,29 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `cmd/capsa/config.go` | `capsa config`: `show` (every setting in effect, secrets masked, no database), `export --out FILE [--redact] [--format env\|json] [--force]` (the shared settings as one `0600` env file for another machine), `check` (there: the database reached, the content checked — a value 0.1.0 sealed fails it). The shared keys live once in `configSettings`; a test binds them to `.env.example` and to a round trip through `LoadConfig`. | Usage errors through `usagef` before any configuration is read. Secrets never reach stdout: without `--redact`, `--out` is required. The content key is no setting and is never printed: `capsa decrypt` reads it alone, and every other command refuses while it is set (`cli.load`). |
 | `internal/api/` | Admin REST handlers under `/api/admin`. | Routes only; logic in `service`. |
 | `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)`. | MCP and admin API both go through it. Never authenticate elsewhere. |
-| `internal/database/` | The pool (`OpenWithVector`: the vector settings on every pooled connection — `hnsw.ef_search` from `CAPSA_VECTOR_EF_SEARCH`, and `hnsw.iterative_scan = strict_order` on pgvector 0.8 or newer), embedded migrations (`MigrateUp`, advisory lock, ledger `schema_migrations`), `ensureVectorIndex` (the HNSW index `memory_chunks_embedding_hnsw`, built `CONCURRENTLY` at start once the table holds `VectorIndexMinRows` — 100,000 — chunks; not in the ledger, idempotent), `Doctor`. | The vector settings are per connection, never per database: capsa does not own the cluster's defaults. The index is built on a primary only; below the threshold every search is an exact scan. |
+| `internal/database/` | The pool (`OpenWithVector`: the vector settings on every pooled connection — `hnsw.ef_search` from `CAPSA_VECTOR_EF_SEARCH`, `hnsw.iterative_scan = strict_order` on pgvector 0.8 or newer — and `searchPlanMode`, custom plans for every statement), embedded migrations (`MigrateUp`: the polled session lock `lockMigrations`, the ledger `schema_migrations`, the two extensions created when the role may, then the two indexes), `ensureVectorIndex` (the HNSW index `memory_chunks_embedding_hnsw`, built `CONCURRENTLY` at start once the table holds `VectorIndexMinRows` — 100,000 — chunks) and `ensureSearchIndex` (the ParadeDB index `memory_chunks_search`, built `CONCURRENTLY` at **every** start when no valid one is there; neither in the ledger, both idempotent), `Doctor` and `search.go` (the pg_search check: on the server, 0.27+, preloaded, created in this database — with the fixes by platform; `RequireSearchExtension` is the same check for `Config.NewRepo`). | The settings are per connection, never per database: capsa does not own the cluster's defaults. A search must never fail for want of the word search index — its operator is an error without it, never a scan — so it is built at the door every process passes, whatever the table holds; the HNSW index only on a primary and past the threshold. |
 | `internal/embed/` | `Provider` interface (`Embed`, `Dim`, `Name`), the OpenAI-compatible client (batches of 64 texts, `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` a request — 30 s by default, a batch that runs out of it split in halves down to one text — three attempts on what can change), `cache.go` (`NewCached`: the query vectors, 4 096 entries, keyed by the model's name — it holds vectors, never answers), `failover.go` (the same-model mirror, asked once when the first fails in a way that can change), `NewFake(dim)` for tests. | The fallback is sent the first endpoint's model name, dimensions and prefixes, under its own key: a mirror of another model shows as vectors of the wrong identity, which the per-chunk record refuses and makes again. |
 | `internal/httpx/` | JSON/error writers (`{"detail": ...}`), `StatusError`, query parsers. | |
 | `internal/mcp/` | The MCP server: `schemas.go` (every input schema, JSON: `additionalProperties: false`, every property described), one file per tool family — `tools.go` (memory, with `memory_edit`, `memory_changes` and the `fields` projection), `consolidation.go` and `consolidation_handlers.go` (the queue: `memory_inbox`, `memory_consolidate`), `tasks.go`, `skills.go`, `lint.go` — each with its tool, its typed input and output structs and its handler; `budget.go` (the byte budget: a window, a marker, a cut page); `cursor.go` (opaque, carrying its listing's filters); `server.go` (one SDK server per scope set, the five groups, the scope check, the house order of `tools/list`). | An output struct is the tool's output schema — the SDK derives it. [docs/mcp.md](docs/mcp.md) is the contract; §4 is the recipe. |
 | `internal/rerank/` | The optional cross-encoder stage: `generic` / `voyage` / `cohere` request shapes, `APIForHost`. | Off unless `CAPSA_RERANK_BASE_URL` is set; a failure falls back to the search order. |
-| `internal/service/` | Domain logic: import/export, put/deprecate, `Search` (vector → reranker → `lexRerank` → `diversify`, full-text fallback), tokens, indexing, logs. `mayPutType` is the scopes rule of the Skill type — judged on the concept a write replaces as well as on the new file. | No SQL here. |
+| `internal/service/` | Domain logic: import/export, put/deprecate, `Search` (vector → reranker → `lexRerank` → `diversify`; the word search as the fallback: BM25's order and `diversify`, no key-term boost), tokens, indexing, logs. `mayPutType` is the scopes rule of the Skill type — judged on the concept a write replaces as well as on the new file. | No SQL here. |
 | `internal/service/edit.go` | The expected version of a write (`ExpectVersion`, `MustNotExist`, `ErrVersionConflict`, `StoredVersion`), the section edits (`EditConcept` with `Edit{Section, Content, Append, Delete, Rename}`), `derived_from` (`DerivedFrom`, `ErrHumanReviewed`). | `expected_version` means one thing everywhere: absent is no check, `0` creates only, `n` must match. A retried write of unchanged content is a no-op success, never a conflict. A section edit refuses every Task (`ErrTaskBody`); a write that cites episodes refuses a `human-reviewed` concept. |
 | `internal/service/changes.go` | The change feed: `Changes(ctx, tok, since *int64, bundle, limit)` over the audit log — `Change{cursor, at, kind, actor, bundle, path, version}`, `ChangePage{changes, next, has_more}`. | Identifiers and versions only. An absent `since` is a baseline at the head; `0` is the beginning. The token's bundle restriction holds as on every read. |
 | `internal/service/consolidate.go` | The queue: `Inbox` (the waiting episodes after a cursor, grouped by the likeness of their backlog vectors, each group with its candidates; `mode: time` without a provider), `InboxEpisode`, `Consolidate` (the mark: `applied \| noop \| review`, idempotent, all-or-nothing), `EmbedEpisodes` (the worker's pass). | capsa proposes, the agent decides: no tool here writes a concept and no model is called. The audit row `episode.consolidate` carries identifiers only. |
 | `internal/service/tasks.go` | The task transitions around the lease: `TaskCreate`, `ClaimTask`, `ClaimNextTask`, `RenewTask`, `CompleteTask`, `FailTask`, `ReleaseTask`, `ListTasks`, and the janitor `ReleaseExpiredTasks`. | Every transition is a version through `PutConcept`. Only the lease's token renews, completes, fails or releases. The audit detail carries identifiers, never a title, a reason or a body. |
 | `internal/service/skills.go` | `ListSkills`, `GetSkill`, `PutSkill` (`expected_version`, `ErrVersionConflict`), `DeprecateSkill`. | A skill is stored under `skills/<name>`; an update keeps the keys `PutSkill` does not know. |
 | `internal/service/lint.go` | `LintBundle`, `LintBundleAs`, `FixBundle`, `FixBundleAs` (audit `bundle.lint_fix`), `LintContent`: the service's wrap of the `okf` linter over stored concepts. | Reads through `ListConceptContents`, writes through `PutConcept`, so the one door for content holds. A bundle the token may not read answers `ErrNoBundle`, like an unknown one. |
-| `internal/store/` | The pgx repository: all SQL (`store.go`, `search.go`, `fts.go`, `log.go`, `tokens.go`, `tasks.go`, `episodes.go`, `skill_files.go`) and the legacy read side (`crypt.go`, `crypt_check.go`, `crypt_rewrite.go`: a value 0.1.0 sealed is opened, counted, and — by `capsa decrypt` — rewritten to plaintext). `UpsertConceptIf` is the one write under `WriteOptions` (the expected version, the lease rule, the audit row — `AuditRow` — and `InTx` for a write that spans statements). | **The only package that reads a content column, and the only one that opens a sealed value.** No write seals: every value is stored as written. SQL is explicit and parameterized, output columns aliased `AS name`. A writer to a bundle takes the bundle's row lock before it locks a concept and holds it to the commit (`LockBundle`), so the whole-bundle edge rebuild never reads under another write. |
-| `internal/store/fts.go` | The full-text vector that names no language: the three legs built with one text-search configuration (`chunkTSVAt`), the bigram leg for unspaced runs, `SetFTSConfig` (the configuration is the database's), `BackfillFTS` (rows of an older shape or another configuration, rebuilt in passes), `ftsQuery` (a query's words — cut to five characters under `simple` — and its bigram fragments). | Decided by Unicode script ranges, never by a language. The one deliberate exception is the down migration of `000006`, which rebuilds the rows as the previous binary built them (journal 017). |
+| `internal/store/` | The pgx repository: all SQL (`store.go`, `search.go`, `log.go`, `tokens.go`, `tasks.go`, `episodes.go`, `skill_files.go`) and the legacy read side (`crypt.go`, `crypt_check.go`, `crypt_rewrite.go`: a value 0.1.0 sealed is opened, counted, and — by `capsa decrypt` — rewritten to plaintext). `UpsertConceptIf` is the one write under `WriteOptions` (the expected version, the lease rule, the audit row — `AuditRow` — and `InTx` for a write that spans statements). | **The only package that reads a content column, and the only one that opens a sealed value.** No write seals: every value is stored as written. SQL is explicit and parameterized, output columns aliased `AS name`. A writer to a bundle takes the bundle's row lock before it locks a concept and holds it to the commit (`LockBundle`), so the whole-bundle edge rebuild never reads under another write. |
+| `internal/store/search.go` | The two searches over one `filterSQL`: `SearchVector` (the distance alone, ties ordered in Go) and `SearchFTS` — the word search, `k.text ||| $7` and `ORDER BY pdb.score(k.id) DESC, c.path, c.id, k.ord`: the query's text is a parameter and the index's tokeniser splits it, so no syntax of ours reaches a query parser. | A chunk is indexed from its write: there is no vector to build and no backfill. A word is matched whole — an underscore keeps an identifier one token, text without spaces is one token a character, no prefix, no stemming. |
 | `internal/store/episodes.go` | `memory_episodes`' queue: the waiting episodes, their backlog vectors and the models that made them, the sources (`memory_episode_sources`). | The backlog vector is temporary — nulled at the mark — and no column of it is a content column. |
 | `internal/store/skill_files.go` | `memory_skill_files`: `skillFilesInTx` (the files written inside the concept's own transaction — `PutSkillWithFiles` wraps the concept and its files in one `InTx`), `ListSkillFiles`, `GetSkillFile`. | A file's content is a content column: never logged; every file is checked before anything is written. |
 | `internal/store/tasks.go` | `memory_task_leases`: the atomic claim (`ClaimTask`, one `INSERT … ON CONFLICT DO UPDATE … WHERE lease_until <= now()`), the queue (`ClaimNextReadyTask`, `FOR UPDATE SKIP LOCKED`), `RenewTaskLease`, `ReleaseTaskLease`, the janitor's `ExpireTaskLeases`; `ListHeldTasks` (the tasks a live lease sits on, with their stored file: what an import's graph takes for them); `ListConceptsByType` for the task and skill listings. | The lease row holds no content column. The database clock decides when a lease has run out. |
 | `internal/adminui/` | The admin console at `/admin/` (embedded static files; the design notes are `internal/adminui/DESIGN.md`). | No inline scripts or styles (CSP); render API strings with `textContent`. |
 | `internal/testdb/` | Scratch databases for tests: `New(t)` (migrated pool), `DSN(t)` (fresh, empty). | |
-| `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, provider constructors, and `Config.NewRepo(ctx, db)` — the door every process passes (`serve`, `mcp`, `import`, `index`…): the check that `CAPSA_FTS_CONFIG` names a configuration of *this* database. | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. `CAPSA_FTS_CONFIG` is refused at the first connection (`NewRepo`), not by `capsa doctor`. `Config.NewService` builds the service for the server and for `capsa mcp` alike. |
-| `server.go` | `Server`: routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/admin/`), the startup content check (a value 0.1.0 sealed refuses the start), the worker (the lease janitor always; the pending chunks and the waiting episodes when there is an embeddings provider; the stored full-text vectors brought to the current shape once, at start). | |
+| `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, provider constructors, and `Config.NewRepo(ctx, db)` — the door every process passes (`serve`, `mcp`, `import`, `index`…): the check that pg_search is created in *this* database, new enough (`database.RequireSearchExtension`). | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. The word search sets nothing: the tokeniser and the ranking are the index's. `Config.NewService` builds the service for the server and for `capsa mcp` alike. |
+| `server.go` | `Server`: routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/admin/`), the startup content check (a value 0.1.0 sealed refuses the start), the worker (the lease janitor always; the pending chunks and the waiting episodes when there is an embeddings provider). | |
 | `okf/` | **Public** package: the OKF v0.3 consumer (bundle scan, concept parsing, links, trust tier, the heading chunker), the Task and Skill vocabulary (`tasks.go`), and the linter (`lint.go`, `lint_file.go`, `fix.go`). | Importable by other projects; may import nothing from `internal/`. An exported name is a commitment. |
-| `migrations/` | Embedded SQL (`//go:embed *.sql`), `000001`–`000007` today: `000004` a skill's files, `000005` the model per chunk, `000006` the full-text vectors without a language, `000007` the episodes. | New pairs only; never edit a shipped migration. |
+| `migrations/` | Embedded SQL (`//go:embed *.sql`), `000001`–`000008` today: `000004` a skill's files, `000005` the model per chunk, `000006` the full-text vectors without a language, `000007` the episodes, `000008` the word search (the `tsvector` columns and their GIN index dropped; the ParadeDB index is not in the ledger). | New pairs only; never edit a shipped migration. `CREATE INDEX CONCURRENTLY` cannot be one. |
 | `skills/capsa-setup/` | The setup skill for agents. | Keep it in step with the CLI and the settings; every command in it must run. |
 | `testdata/smoke/` | Three fictional OKF concepts for the smoke test. | |
 | `docs/` | `design.md`, `lint.md` (the linter and its rule table), `tasks-skills.md` (the Task and Skill model, the scopes rule, what is wired), `skills.md` (a skill as a folder and its files), `releases.md` (the distribution chain), `eval/` (benchmark reports), `licenses/` (the licence texts that travel with the tree), `journal/` (the decisions and the cases behind them: `journal/README.md`). | An entry in `journal/` for every decision worth re-reading (rule 11); numbers are never renumbered. A number in a document is measured, and the report or the run is named. |
@@ -241,14 +248,17 @@ catalogue and fails by name on the list that forgot one.
 
 **Change search.** The filter lives once: `store.Filter` and `filterSQL` in
 `internal/store/search.go`; both modes share it. `TestTokenBundleRestrictionHoldsInEverySearchMode`
-and the default exclusion of non-current concepts are not negotiable. The full-text
-fallback names no language: its vectors and its query are built in `internal/store/fts.go`
-under one text-search configuration (`CAPSA_FTS_CONFIG`), and a change to their shape is
-a `tsv_version` bump and a `BackfillFTS` pass, never a language's rule in the code. The
-vector search orders by the distance alone (the one form the HNSW index answers) and ranks
-a chunk only when the configured model made its vector. Measure before
+and the default exclusion of non-current concepts are not negotiable. The word search
+names no language: its tokeniser and its ranking are pg_search's (the ParadeDB index
+`memory_chunks_search`, built at every start — a change to the index's columns is
+`ensureSearchIndex` and a restart, never a migration), and a language's rule never enters
+the code. A statement with `pdb.score` runs on a custom plan only (`searchPlanMode`): under
+a generic plan pg_search 0.27.1 fails. The vector search orders by the distance alone (the
+one form the HNSW index answers) and ranks a chunk only when the configured model made its
+vector. Measure before
 you claim: `docs/eval/` is the benchmark and the protocol — through the product
-(`memory_search`), as `fts_neutral.md` is, not through a spike's own loader.
+(`memory_search`), as `fts_bm25.md` is, not through a spike's own loader — and on one
+corpus: `docs/eval/agentops_okf.md` says which report measured which, and no table mixes them.
 
 **Add a CLI command.** One file in `cmd/capsa/`, `newXCmd(c *cli)`, registered in
 `newRootCmd` (`root.go`). Usage errors through `usagef` (exit 2); the database
@@ -305,8 +315,9 @@ minutes away from its first write.
    is read by the AAD factories only and rewritten by nothing but `capsa decrypt`.
    No setting takes a key: `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` stop
    every command but that one (`cli.load`).
-6. **The full-text index is never withheld.** Every chunk has its `tsv`; anything
-   that needs a chunk's words reads through the store.
+6. **The word search index is there before any search.** A chunk is in it from
+   its write, and every process finds the index built at its start (`MigrateUp`);
+   anything that needs a chunk's words reads through the store.
 7. **No LLM in retrieval; hybrid ranking is never the default.** A failing reranker
    falls back to the search order, never to an error.
 8. **Tests**: `-race`, testify, table-driven, no network, no timing, no randomness.
@@ -371,10 +382,33 @@ minutes away from its first write.
   chunks with no recorded embedding model (the vectors made before migration `000005` —
   `capsa index`). A value 0.1.0 sealed is a failure, not a warning: `ready: false`,
   and the check names `capsa decrypt`.
-- A wrong `CAPSA_FTS_CONFIG` is refused at the **first connection** (`Config.NewRepo`:
-  `serve`, `import`, `index`, `mcp`), not by `capsa doctor`, which does not check it
-  (`ready: true` with a name the database lacks, 2026-12-03); a name that is not a name
-  is refused at load.
+- **pg_search is a required extension.** PostgreSQL 15+ with pgvector 0.7+ and
+  pg_search 0.27+ (ParadeDB). A database without it is refused at the **first
+  connection** with the doctor's own words (`Config.NewRepo`: `serve`, `import`,
+  `index`, `mcp`) — and `MigrateUp` creates it before the migrations when the role
+  may, so only a role that is not a superuser sees that. `capsa doctor` checks it
+  fully: on the server, the version, `shared_preload_libraries` (a superuser's to
+  read; a role that may not is not asked), created in this database. The ParadeDB
+  image bootstraps both extensions into `template1`: every new database on it has
+  them already, and a test that needs a database *without* them takes them out
+  (`bare` in `internal/database`'s tests).
+- **A prepared statement switches to a generic plan after five executions, and
+  under a generic plan pg_search 0.27.1 fails** (`pdb.score must be evaluated by a
+  ParadeDB scan`, SQLSTATE 0A000 — paradedb/paradedb #7533, whose fix is not in
+  v0.27.1). capsa's pooled connections stay on custom plans (`searchPlanMode`);
+  a pool made around `OpenWithVector` loses that, and its sixth word search fails.
+- **A concurrent index build waits for every older snapshot**, and a session
+  blocked inside `pg_advisory_lock` holds one: the migrations' lock is polled
+  (`lockMigrations`), never waited for in a blocking call, or starters together
+  fail or never end (journal 023).
+- **A word is matched whole.** No prefix, no stemming; an underscore keeps an
+  identifier one token (`backend_runet_ip` is found whole, not by `backend`);
+  text without spaces is one token a character; a question in one language does
+  not find an answer written in another. And the index's statistics are the
+  installation's: another bundle carrying the same words weighs a bundle's hits
+  down (the restriction still holds). Neither is a bug to fix in the code.
+- pg_search keeps a background worker holding an advisory lock in every database
+  with its index: a test that counts advisory locks counts capsa's by its key.
 - `capsa export` — the plain export and `--skills` alike — refuses a non-empty directory
   (exit 1, nothing written); `--yes` writes into it. A script that expects an overwrite
   passes `--yes` on purpose.
@@ -447,10 +481,9 @@ Nothing is in flight on 2026-12-03 at the end of the documentation pass for 0.2.
 what follows the release is listed as *next*.
 
 1. **Reranker evaluation arm** in `docs/eval`: the stage exists (`internal/rerank`),
-   the numbers for it do not — no report under `docs/eval/` measures a reranker. With
-   it, the fallback's ranking lever: the terms that match most of the corpus, measured
-   at 29–31 % R@5 in a diagnostic and not yet in the product
-   (`docs/eval/fts_neutral.md`; the eval issue).
+   the numbers for it do not — no report under `docs/eval/` measures a reranker through
+   the product. With it, the benchmark on one corpus and the bge-m3 arm on
+   `agentops-okf` (`docs/eval/agentops_okf.md`; the eval issue).
 2. **`memory_edit` and `memory_changes`** — done: the section edit with
    `expected_version` and `derived_from` (`internal/service/edit.go`), the change feed
    over the audit log (`internal/service/changes.go`, §0's fourth fact),
@@ -520,3 +553,11 @@ what follows the release is listed as *next*.
     design.md §7's rejection of MCP resources is reversed *for the Skills extension
     only* when that work starts, with its journal entry. With it the embedding recipe v2
     (the title and the description in the vector), measured against the eval's arms.
+13. **Word search as BM25 through pg_search** — done, the owner's decision of
+    2026-12-04 ([journal 023](docs/journal/023-2026-12-04-word-search-is-bm25-through-pg-search.md)):
+    pg_search a required extension beside pgvector, the ParadeDB index built at every
+    start, 56 % R@5 through the product against the `tsvector` search's 24 %
+    (`docs/eval/fts_bm25.md`). Not built, and measured against: a hybrid with the
+    vectors (RRF 74–79 % against their 87 %), and matching the heading (57 % against
+    56 % — one question). A replica was not tested: ParadeDB says the Community index
+    is not physically replicated.

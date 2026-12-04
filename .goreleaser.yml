@@ -222,5 +222,6 @@ release:
     | macOS (Homebrew) | `brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb` |
     | From source (Go 1.27) | `go install github.com/svetlovtech/capsa/cmd/capsa@{{ .Version }}` |
 
-    Then `capsa doctor --fix` against a PostgreSQL with pgvector. Settings are
+    Then `capsa doctor --fix` against a PostgreSQL with pgvector and pg_search
+    (ParadeDB). Settings are
     `CAPSA_*` environment variables — see the README and `.env.example`.
