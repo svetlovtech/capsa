@@ -159,7 +159,7 @@ func edgeRows(raw json.RawMessage) ([]linkEdge, error) {
 
 // indexRows decodes two answers of nodes into maps by `$id`: read through the
 // map, never through a copy (a Row keeps its own reading error).
-func indexRows(a, b json.RawMessage) (map[int64]*Row, map[int64]*Row, error) {
+func indexRows(a, b json.RawMessage) (byIDA, byIDB map[int64]*Row, err error) {
 	first, err := Rows(a)
 	if err != nil {
 		return nil, nil, err
@@ -175,5 +175,6 @@ func indexRows(a, b json.RawMessage) (map[int64]*Row, map[int64]*Row, error) {
 		}
 		return out
 	}
-	return index(first), index(second), nil
+	byIDA, byIDB = index(first), index(second)
+	return byIDA, byIDB, nil
 }
