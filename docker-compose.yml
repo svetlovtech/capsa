@@ -66,6 +66,9 @@ services:
       #   CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
       #   CAPSA_EMBEDDINGS_MODEL=bge-m3
       - CAPSA_EMBEDDINGS_MODEL=${CAPSA_EMBEDDINGS_MODEL:-qwen/qwen3-embedding-8b}
+      # What one embeddings request gets (30 s by default); a batch that
+      # runs out of it is split in halves, down to one text.
+      - CAPSA_EMBEDDINGS_TIMEOUT_SECONDS=${CAPSA_EMBEDDINGS_TIMEOUT_SECONDS:-}
       # Not defaulted here (see the header): unset, the server sends the
       # named model the instruction it expects.
       - CAPSA_EMBEDDINGS_QUERY_INSTRUCTION

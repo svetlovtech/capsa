@@ -5,7 +5,7 @@ A skill in the Agent Skills format is a directory: `SKILL.md` — `name` and
 whatever the instruction needs next to it: scripts, references, templates.
 Without those files the instruction is a promise the agent cannot keep, so
 capsa loads a skill whole: the `SKILL.md` as the Skill concept, the other
-files as the skill's files, sealed with it.
+files as the skill's files, stored with it.
 
 The format is the Agent Skills specification,
 <https://agentskills.io/specification>, read on 2026-12-03. This page is what
@@ -78,25 +78,26 @@ and the bounds the format puts on a field (`description` 1 024 characters,
 skill folder (`.env.example`, `.gitignore`) is a file like any other; a
 dot-directory of a skills root is not looked into.
 
-## 3. Sealing
+## 3. Stored in plaintext; what a 0.1.0 row would look like
 
-A file's content is a content column like any other. **Encryption is
-optional and off by default**: without a content key the row holds the text
-as it is. With a key set, the column holds `enc1:<key-id>:<base64>` — the
-same form as every sealed value — with the associated data
-`memory:skill_file:<concept-id>:<path>:content`. That is a natural key, known
-before the insert, so a value is sealed for the row it will have; a
-ciphertext moved to another file, or to another skill, does not open.
+A file's content is a content column like any other, and it is stored in
+plaintext: capsa has no encryption ([journal 020](journal/020-2026-12-03-encryption-is-removed.md)).
+The column arrived with migration `000004`, after capsa 0.1.0, so no released
+version ever sealed a file. Should a row carry the form 0.1.0 wrote —
+`enc1:<key-id>:<base64>`, with the associated data
+`memory:skill_file:<concept-id>:<path>:content`, a natural key known before
+the insert and bound to its row — `capsa decrypt` reads it: its walk covers
+every content column, and `TestDecryptForgetsNoColumn` holds it to that.
+Nothing writes that form.
 
 Because the column is one of the content columns, everything that holds for
 them holds for a file:
 
-- `capsa encrypt --yes` seals the files written before the key existed;
-  `capsa decrypt --yes` opens them again.
-- The startup check probes the table: sealed files with no key, or with the
-  wrong one, refuse to start.
-- `sha256` is a fingerprint of the content, like `content_hash`: plaintext by
-  design, it confirms a guess. So are `path`, `media_type` and `size`.
+- `capsa decrypt --yes` opens a value of that form and rewrites nothing else.
+- The startup check counts the table with the rest: one value of that form,
+  and the server refuses to start until the decrypt has opened it.
+- `sha256` is a fingerprint of the content, like `content_hash`: it confirms
+  a guess. So are `path`, `media_type` and `size`.
 - The embedding provider never sees a file (files are not embedded); a
   reader's token does, as it does the concept.
 
@@ -119,7 +120,7 @@ them holds for a file:
    files, then the skill's `skill.put` as the write's last statement — two
    rows, the files' the lower id, so a reader of the change feed takes a page
    and never assumes an order within one write. An unchanged set writes
-   nothing: not re-sealed, not audited.
+   nothing: not rewritten, not audited.
 
 They were two commits — the concept, then the files — and a database failure
 between them left the new `SKILL.md` with the previous files, asking for the
@@ -150,7 +151,7 @@ the `read` scope (the transports check `read`; the service does not).
 **Shapes.** `SkillFileInput` is `{path, content}`. `SkillFileInfo` is
 `{path, media_type, size, sha256, created_at}`; `SkillFile` is that with
 `content`. `sha256` is a fingerprint of the file's plaintext, stored beside
-the sealed `content` — what `skill_get` answers in `files[]` and as `file`
+the stored `content` — what `skill_get` answers in `files[]` and as `file`
 with `file`: it lets a client verify a download byte for byte, and it
 confirms a guess to anyone who holds the database, like `content_hash`
 (SECURITY.md, "The fingerprints"). `SkillImportStats` is `{skills, created, updated, unchanged,
@@ -177,7 +178,7 @@ capsa export --slug kb --dir /tmp/skills --skills [--yes]
 
 - **`capsa import --skills`** (`-k`): the directory is one of Agent Skills.
   Every subdirectory directly under it that holds a `SKILL.md` becomes a
-  skill; the folder's files come along, sealed. A README or a lock file next
+  skill; the folder's files come along. A README or a lock file next
   to the folders is ignored. `--prune` keeps its meaning and nothing more: a
   Skill concept of the bundle whose path the directory no longer holds is
   removed, with its files — other concepts stay. `--wrap` is refused with
@@ -206,7 +207,7 @@ and compares every file: byte for byte, except that a `SKILL.md` without a
 ## 7. Not in this release
 
 - **Binary assets** (images, PDFs, executables): refused by path. They wait
-  for the blobs of the roadmap — content-addressed, compressed, sealed, with
+  for the blobs of the roadmap — content-addressed, compressed, with
   text extraction — which a skill file is not (design.md, §8 item 4).
 - **Files in search.** A file is not chunked or embedded; `memory_search`
   finds a skill by its `SKILL.md`. An agent reads a file by its path, from

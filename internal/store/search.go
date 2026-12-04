@@ -150,10 +150,9 @@ func orderHits(hits []Hit) {
 	})
 }
 
-// openHits opens what a search returns: the chunk texts (the reranker and
-// the agent read plaintext; only the database holds it sealed) and the
-// concept's title and description, sealed by the row write with the concept's
-// AAD — the same factories UpsertConcept seals them with (store.go).
+// openHits reads what a search returns: the chunk texts and the concept's
+// title and description. A value capsa 0.1.0 sealed is opened with the
+// concept's or the chunk's AAD; anything else is read as it is.
 func (r *Repo) openHits(hits []Hit) error {
 	for i := range hits {
 		chunk := chunkAAD(hits[i].ConceptID, hits[i].Ord)
