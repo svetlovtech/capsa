@@ -392,8 +392,10 @@ type WriteOptions struct {
 	// last looked. Only a write that changes content is refused: an
 	// unchanged one writes nothing.
 	ExceptLeaseOf string
-	// AnyLeaseRefuses is the janitor's rule: the write is refused while any
-	// lease row sits on the concept, whoever holds it.
+	// AnyLeaseRefuses refuses the write while any lease row sits on the
+	// concept, whoever holds it: the janitor's rule, and the rule the service
+	// gives a writer that carries no token of its own — such a writer holds
+	// no lease, so no lease is its own.
 	AnyLeaseRefuses bool
 	// Audit, when set, is the row the write records with itself, in the same
 	// transaction: a change the feed shows is never without its row, and a
