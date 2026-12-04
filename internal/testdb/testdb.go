@@ -3,15 +3,20 @@
 // schema built — `store.New(testdb.New(t))`.
 //
 // One server serves a whole test binary. It is started at the first New and
-// stopped by Main. Before every test the graph is emptied — every node goes,
-// and a count says so — so the tests of a binary that use this package run
-// one at a time: never t.Parallel() with it.
+// stopped by Main — every test binary that uses this package has
+// `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`; without it the
+// server dies with the binary on Linux, but its working directory stays.
+// Before every test the graph is emptied — every node goes, and a count
+// says so — so the tests of a binary that use this package run one at a
+// time: never t.Parallel() with it.
 //
 // Where the server comes from, in order:
 //
 //   - HELIX_URL names one. Nothing is started. Its graph is emptied at every
-//     test, so it must be the binary's alone, and it must keep its data in
-//     memory: a server on a volume is refused, not emptied.
+//     test, and a lock (internal/testlock) makes it one test's alone while
+//     `go test` runs other binaries against it in parallel: they wait, test
+//     by test. It must keep its data in memory: a server on a volume is
+//     refused, not emptied.
 //   - A server binary runs as a child process: HELIX_BIN names one, or it is
 //     copied out of the image once — `docker create`, `docker cp
 //     /bin/helix-server`, `docker rm` — into os.UserCacheDir()/capsa/. The
@@ -49,6 +54,7 @@ import (
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/internal/testlock"
 )
 
 // Default image the server binary is copied out of, and the container runs.
@@ -206,6 +212,7 @@ func fresh(tb testing.TB, srv *server, dim uint) *helixdb.Client {
 		tb.Fatalf("testdb: %v", err)
 	}
 	tb.Cleanup(func() { _ = c.Close() })
+	testlock.Hold(tb, srv.url)
 	ctx := tb.Context()
 	empty(ctx, tb, c)
 	srv.indexes(ctx, tb, c, dim)
@@ -424,9 +431,9 @@ func spawn(ctx context.Context, bin string, p ports, cfg settings) (*server, err
 	if err != nil || info.IsDir() {
 		return nil, fmt.Errorf("%w (the server binary %s is not a file)", errNoServer, bin)
 	}
-	dir, err := os.MkdirTemp("", "capsa-helix-*")
+	dir, err := workDir()
 	if err != nil {
-		return nil, fmt.Errorf("a working directory for the server: %w", err)
+		return nil, err
 	}
 	t := newTail(40)
 	// The server lives as long as the test binary, never as a context: the
@@ -451,6 +458,48 @@ func spawn(ctx context.Context, bin string, p ports, cfg settings) (*server, err
 		return nil, fmt.Errorf("%w — the last lines of the server's output:\n%s", err, t)
 	}
 	return srv, nil
+}
+
+// workDir is a fresh working directory for a child, under TMPDIR and named
+// after the test binary — so that a binary that died without stopping its
+// servers (a panic) leaves directories the next start sweeps away.
+func workDir() (string, error) {
+	sweepWorkDirs()
+	dir, err := os.MkdirTemp("", fmt.Sprintf(workDirPrefix+"%d-*", os.Getpid()))
+	if err != nil {
+		return "", fmt.Errorf("a working directory for the server: %w", err)
+	}
+	return dir, nil
+}
+
+// workDirPrefix starts every child's working directory's name; the test
+// binary's pid follows it.
+const workDirPrefix = "capsa-helix-"
+
+// sweepWorkDirs removes the working directories of test binaries that are
+// gone. A binary that ends normally removes its own (Main); one that is
+// killed leaves them, and nothing else would.
+func sweepWorkDirs() {
+	entries, err := os.ReadDir(os.TempDir())
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || !strings.HasPrefix(name, workDirPrefix) {
+			continue
+		}
+		rest := strings.TrimPrefix(name, workDirPrefix)
+		pidText, _, found := strings.Cut(rest, "-")
+		if !found {
+			continue // an older harness's random name: nobody's to judge
+		}
+		pid, err := strconv.Atoi(pidText)
+		if err != nil || processAlive(pid) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(os.TempDir(), name))
+	}
 }
 
 // runContainer starts one container for the binary and reads its port back.
@@ -616,10 +665,22 @@ func (s *server) indexes(ctx context.Context, tb testing.TB, c *helixdb.Client, 
 			}
 		}
 	}
-	if _, err := c.Ensure(ctx, dim); err != nil {
-		var conflict *helixdb.DefinitionConflictError
-		if errors.As(err, &conflict) && s.dim < 0 {
-			tb.Fatalf("testdb: the server at HELIX_URL holds the index %s at another width: %v — point HELIX_URL at a server with no vector index, or drop it",
+	_, err := c.Ensure(ctx, dim)
+	var conflict *helixdb.DefinitionConflictError
+	if errors.As(err, &conflict) && s.dim < 0 {
+		// An adopted server, and the vector indexes are at a width this
+		// binary did not set: another test binary's, at the default — the
+		// only width any harness leaves behind. Dropped, and built at dim's.
+		for _, ix := range helixdb.VectorIndexes(DefaultDim) {
+			if err := c.Drop(ctx, ix); err != nil {
+				tb.Fatalf("testdb: drop the index %s of the default width: %v", ix.Name, err)
+			}
+		}
+		_, err = c.Ensure(ctx, dim)
+	}
+	if err != nil {
+		if errors.As(err, &conflict) {
+			tb.Fatalf("testdb: the server at HELIX_URL holds the index %s at a width nobody set here: %v — point HELIX_URL at a server with no vector index, or drop it",
 				conflict.Index, err)
 		}
 		tb.Fatalf("testdb: the indexes: %v", err)

@@ -93,9 +93,11 @@ func (c *Client) URL() string { return c.base.String() }
 // and the embedded database when the client is over one. The client is not
 // used after it.
 func (c *Client) Close() error {
-	err := c.sdk.Close()
+	if err := c.sdk.Close(); err != nil {
+		return fmt.Errorf("helixdb: close: %w", err)
+	}
 	c.http.CloseIdleConnections()
-	return err
+	return nil
 }
 
 // Exec sends an operation-tree request: the vector and text searches, and

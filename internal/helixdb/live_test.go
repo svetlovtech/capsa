@@ -1,8 +1,11 @@
 package helixdb
 
 // Tests against a live server: HELIX_URL names it, and without it they skip
-// — a skip is not a pass. The server is theirs alone: they create nodes of
-// the label HelixProbe and an index over it, and remove both.
+// — a skip is not a pass. They create nodes of the label HelixProbe and an
+// index over it, and remove both; one empties the whole graph and drops
+// every index. A test holds the server's lock (internal/testlock) while it
+// runs, so the test binaries that share a HELIX_URL server wait for one
+// another, test by test.
 
 import (
 	"context"
@@ -14,6 +17,8 @@ import (
 
 	helix "github.com/helixdb/helix-db/sdks/go"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/testlock"
 )
 
 const probeLabel = "HelixProbe"
@@ -33,6 +38,7 @@ func live(t *testing.T) (*Client, context.Context) {
 	}
 	c, err := New(raw)
 	require.NoError(t, err)
+	testlock.Hold(t, c.URL())
 	// Two minutes: a build on an empty label takes far less, and a wait
 	// that does not end is a failure, not a hang.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -130,6 +136,14 @@ func TestLiveEnsureIsIdempotent(t *testing.T) {
 
 func TestLiveEnsureReportsAnotherDefinition(t *testing.T) {
 	c, ctx := live(t)
+
+	// The vector indexes as another test left them (testdb builds them at
+	// 1024): gone, so that this test starts from none.
+	for _, dim := range []uint{1024, 3, 4} {
+		for _, ix := range VectorIndexes(dim) {
+			require.NoError(t, c.Drop(ctx, ix))
+		}
+	}
 
 	// The vector indexes of a width no model of ours may have: 3.
 	narrow := VectorIndexes(3)

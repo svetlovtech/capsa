@@ -8,3 +8,7 @@ import "os/exec"
 // the server is stopped by Main, and a test binary killed without it leaves
 // its child running. On these systems the server runs in a container.
 func killWithParent(*exec.Cmd) {}
+
+// processAlive answers true where the system's signals are not read here:
+// no working directory is swept.
+func processAlive(int) bool { return true }
