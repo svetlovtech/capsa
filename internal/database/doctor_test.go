@@ -412,15 +412,15 @@ func TestPgvectorInstallFix(t *testing.T) {
 		host  string
 		want  []string
 	}{
-		{"a local server, by name", 16, "localhost", []string{"postgresql-16-pgvector", "pgvector/pgvector:pg16", "doctor --fix"}},
-		{"a local server, by address", 17, "127.0.0.1", []string{"postgresql-17-pgvector", "pgvector/pgvector:pg17"}},
+		{"a local server, by name", 16, "localhost", []string{"postgresql-16-pgvector", "paradedb/paradedb:0.27.1-pg16", "pg_search too", "doctor --fix"}},
+		{"a local server, by address", 17, "127.0.0.1", []string{"postgresql-17-pgvector", "paradedb/paradedb:0.27.1-pg17"}},
 		{"a local server, by IPv6 address", 16, "::1", []string{"postgresql-16-pgvector", "brew install pgvector"}},
-		{"a local server, by a .local name", 16, "db.mac.local", []string{"postgresql-16-pgvector", "doctor --fix"}},
+		{"a local server, by a .local name", 14, "db.mac.local", []string{"postgresql-14-pgvector", "paradedb/paradedb:0.27.1-pg17", "doctor --fix"}},
 		{"supabase has it built in", 16, "db.example.supabase.co", []string{"built in", "CREATE EXTENSION vector;"}},
 		{"supabase, the .com spelling", 16, "db.example.supabase.com", []string{"built in", "CREATE EXTENSION vector;"}},
 		{"supabase, the local development host", 16, "db.supabase.local", []string{"built in"}},
 		{"neon has it built in", 16, "db.example.neon.tech", []string{"Neon", "CREATE EXTENSION vector;"}},
-		{"a remote server", 15, "db.example.com", []string{"administrator", "postgresql-15-pgvector", "dnf install pgvector_15", "RDS"}},
+		{"a remote server", 15, "db.example.com", []string{"administrator", "postgresql-15-pgvector", "dnf install pgvector_15", "RDS", "pg_search", "paradedb/paradedb"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

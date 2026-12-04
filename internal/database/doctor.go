@@ -281,7 +281,6 @@ func masked(u *url.URL) string {
 // pgvectorInstallFix is how to get pgvector onto the server, by environment.
 func pgvectorInstallFix(major int, host string) string {
 	pkg := "postgresql-" + strconv.Itoa(major) + "-pgvector"
-	image := "pgvector/pgvector:pg" + strconv.Itoa(major)
 	local := localHost(host)
 	switch {
 	case strings.HasSuffix(host, "supabase.co") || strings.HasSuffix(host, "supabase.com") || host == "db.supabase.local":
@@ -290,10 +289,10 @@ func pgvectorInstallFix(major int, host string) string {
 		return "pgvector is built in on Neon: nothing to install; run CREATE EXTENSION vector; if the role cannot"
 	case !local:
 		return "ask the server's administrator to install pgvector (https://github.com/pgvector/pgvector): Debian/Ubuntu `apt install " + pkg +
-			"`, RHEL/Rocky `dnf install pgvector_" + strconv.Itoa(major) + "`; managed clouds (RDS, Cloud SQL, Azure) ship it and need only CREATE EXTENSION vector;"
+			"`, RHEL/Rocky `dnf install pgvector_" + strconv.Itoa(major) + "`; managed clouds (RDS, Cloud SQL, Azure) ship it and need only CREATE EXTENSION vector — and capsa needs pg_search beside it, which the same administrator installs (https://github.com/paradedb/paradedb);"
 	}
 	return "install pgvector on this server: Debian/Ubuntu `sudo apt install " + pkg + "`, Homebrew `brew install pgvector`, " +
-		"or use the " + image + " Docker image (docker-compose.yml in the capsa repo does); then `capsa doctor --fix`"
+		"or use the " + searchImage(major) + " Docker image, which has pg_search too (docker-compose.yml in the capsa repo does); then `capsa doctor --fix`"
 }
 
 // createExtensionFix says why CREATE EXTENSION failed and what to do.
