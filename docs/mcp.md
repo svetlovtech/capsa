@@ -344,8 +344,8 @@ an agent follows is §6b.
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
-| `task_create` | write | `bundle`, `title` (required), `description`, `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body` | `{bundle, path, title, status, version}`. Does not claim. |
-| `task_list` | read | `bundle` (required), `status` (open \| in_progress \| done \| failed \| cancelled), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, depends_on[], blocked_by[], ready, lease?{holder, expires_at}}], next_cursor?}` |
+| `task_create` | write | `bundle`, `title` (required), `description`, `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body`, `derived_from[]` (1–200 episode ids the task comes from, cited on it as on any write) | `{bundle, path, title, status, version}`. Does not claim. |
+| `task_list` | read | `bundle` (required), `status` (default `open`: the work that waits; in_progress \| done \| failed \| cancelled \| `all`), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, depends_on[], blocked_by[], ready, lease?{holder, expires_at}}], next_cursor?}` |
 | `task_claim` | write | `bundle` (required), `path` or `next: true`, `prefix`, `holder` | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at} \| null, renewed?}` — `content` is the task's file (the work), windowed like a concept's; `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. |
 | `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason` (with `fail`) | `{bundle, path, status, version}`. Only the holder may. |
 

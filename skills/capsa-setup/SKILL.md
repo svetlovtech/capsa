@@ -485,8 +485,8 @@ tools the user will see:
 | `memory_changes` | what changed since a cursor (the audit log's row id) — identifiers and versions only, no content; an absent `since` is a baseline at the head | read |
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
-| `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?` | write |
-| `task_list` | the tasks of a bundle: status, dependencies, `ready`, the live lease | read |
+| `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?`, `derived_from?[]` (episodes it comes from) | write |
+| `task_list` | a bundle's open tasks by default (`status` for another one, `all` for every): status, dependencies, `ready`, the live lease | read |
 | `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one with `next: true` and `prefix?` | write |
 | `task_update` | `action: complete`, `fail` or `release`, with `reason?` | write |
 | `skill_list` | the current skills of a bundle, by name | read |
