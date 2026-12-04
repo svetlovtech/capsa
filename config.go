@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/url"
 	"os"
 	"strconv"
@@ -48,6 +49,10 @@ const (
 	// provider: qwen/qwen3-embedding-8b, Qwen/Qwen3-Embedding-4B, and the
 	// Ollama tag qwen3-embedding:0.6b.
 	qwenFamily = "qwen3-embedding"
+	// maxTimeoutSeconds is the longest a request's time can be and still be
+	// a Duration: past it the seconds would wrap around, into a negative
+	// time the provider would read as the default.
+	maxTimeoutSeconds = math.MaxInt64 / int64(time.Second)
 )
 
 // queryInstructionOf is the instruction the queries sent to a model need
@@ -102,6 +107,14 @@ type Config struct {
 	// refuse a field it does not know. A request to the providers, not a
 	// guarantee.
 	EmbeddingsDataCollection string
+	// EmbeddingsTimeout is how long one embeddings request gets, the whole
+	// exchange from the call to the last byte of the answer
+	// (CAPSA_EMBEDDINGS_TIMEOUT_SECONDS; 0: the default of 30 s). Both
+	// endpoints get it. A request that runs out of it has its batch split in
+	// halves down to one text, so a slow model still embeds a few chunks
+	// where it cannot embed sixty-four; and a request that goes nowhere
+	// holds a write this long.
+	EmbeddingsTimeout time.Duration
 	// VectorEFSearch is hnsw.ef_search on every pooled connection: how many
 	// candidates the vector index walks per search (CAPSA_VECTOR_EF_SEARCH;
 	// default 100, minimum 1). More is a better recall at a slower search.
@@ -188,6 +201,7 @@ func LoadConfig(envFile string) (Config, error) {
 		EmbeddingsDataCollection:   strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_DATA_COLLECTION")),
 		EmbeddingsFallbackURL:      strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_URL")),
 		EmbeddingsFallbackAPIKey:   os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY"),
+		EmbeddingsTimeout:          embed.DefaultTimeout,
 		VectorEFSearch:             database.DefaultVectorEFSearch,
 		IndexInterval:              defaultIndexInterval,
 		TaskLease:                  defaultTaskLease,
@@ -209,6 +223,21 @@ func LoadConfig(envFile string) (Config, error) {
 	if cfg.EmbeddingsDim, err = intEnv("CAPSA_EMBEDDINGS_DIM", defaultEmbeddingsDim); err != nil {
 		return cfg, err
 	}
+	// A request's time is a length, like the task lease: zero or a negative
+	// one is not a default but a mistake, and is refused as such. A Config
+	// built by hand may leave it at zero (Validate); the provider takes the
+	// default then.
+	timeout, err := intEnv("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", int(embed.DefaultTimeout.Seconds()))
+	if err != nil {
+		return cfg, err
+	}
+	switch {
+	case timeout < 1:
+		return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS must be at least 1, got %d", timeout)
+	case int64(timeout) > maxTimeoutSeconds:
+		return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS must be at most %d, got %d", maxTimeoutSeconds, timeout)
+	}
+	cfg.EmbeddingsTimeout = time.Duration(timeout) * time.Second
 	if v := os.Getenv("CAPSA_EMBEDDINGS_INPUT_TYPE"); v != "" {
 		if cfg.EmbeddingsInputType, err = strconv.ParseBool(v); err != nil {
 			return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
@@ -289,6 +318,10 @@ func (c *Config) Validate() error {
 	}
 	if c.EmbeddingsDataCollection != "" && c.EmbeddingsDataCollection != embed.DenyDataCollection {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_DATA_COLLECTION must be %q or empty, got %q", embed.DenyDataCollection, c.EmbeddingsDataCollection)
+	}
+	// Zero is the default: a Config built by hand needs no timeout.
+	if c.EmbeddingsTimeout < 0 {
+		return fmt.Errorf("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS must be at least 1, got %d", int(c.EmbeddingsTimeout.Seconds()))
 	}
 	if c.EmbeddingsFallbackURL != "" || c.EmbeddingsFallbackAPIKey != "" {
 		if c.EmbeddingsBaseURL == "" {
@@ -455,6 +488,8 @@ func (c *Config) NewProvider() (embed.Provider, error) {
 		InputType:   c.EmbeddingsInputType,
 		// Set only when asked for: the field is not sent at all otherwise.
 		DataCollection: c.EmbeddingsDataCollection,
+		// Zero is the client's default (embed.DefaultTimeout).
+		Timeout: c.EmbeddingsTimeout,
 	}
 	openai, err := embed.NewOpenAI(cfg)
 	if err != nil {
