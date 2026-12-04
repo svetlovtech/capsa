@@ -76,21 +76,21 @@ func (r *Repo) SetFTSConfig(ctx context.Context, name string) error {
 	return nil
 }
 
-// chunkTSVAt is the full-text vector of a chunk as SQL: $base says whether
-// the row is sealed (NULL then — nothing sealed is indexed in any leg),
-// $base+1 is the heading, $base+2 the text and $base+3 the bigram leg, a
-// tsvector literal the store builds (bigramVector): its lexemes are the
-// bigrams as they are, whatever the parser and the locale make of their
-// characters, and each carries its place in the text, so that a phrase —
-// bigrams next to each other — ranks above the same bigrams apart.
+// chunkTSVAt is the full-text vector of a chunk as SQL: $base is the
+// heading, $base+1 the text and $base+2 the bigram leg, a tsvector literal
+// the store builds (bigramVector): its lexemes are the bigrams as they are,
+// whatever the parser and the locale make of their characters, and each
+// carries its place in the text, so that a phrase — bigrams next to each
+// other — ranks above the same bigrams apart. It is written for every chunk:
+// a vector is never withheld. (Until 0.2.0 a first parameter said whether the
+// row was sealed, and a sealed row got NULL — journal 020.)
 func (r *Repo) chunkTSVAt(base int) string {
 	cfg := `'` + r.configName() + `'::regconfig`
-	return fmt.Sprintf(`CASE WHEN $%d THEN NULL ELSE
-	setweight(to_tsvector(%s, coalesce($%d, '')), 'A') ||
+	return fmt.Sprintf(`setweight(to_tsvector(%s, coalesce($%d, '')), 'A') ||
 	setweight(to_tsvector(%s, $%d), 'B') ||
 	setweight(to_tsvector('simple', regexp_replace($%d, '[_.\-/]+', ' ', 'g')), 'C') ||
-	setweight($%d::tsvector, 'D') END`,
-		base, cfg, base+1, cfg, base+2, base+2, base+3)
+	setweight($%d::tsvector, 'D')`,
+		cfg, base, cfg, base+1, base+1, base+2)
 }
 
 // configName is the configuration in force: simple unless another was set.
@@ -117,8 +117,8 @@ type ftsRow struct {
 // due when its shape is older (written before the bigram leg) or when it was
 // built under another configuration (the setting changed). The first case
 // appends the bigram leg to three legs that are already right; the second
-// rebuilds the vector as a write would. Plaintext rows only: a sealed row
-// has no vector to bring anywhere, and gets its whole one on decrypt.
+// rebuilds the vector as a write would. A row with no vector is not due
+// here: only `capsa decrypt` writes one whole (a row capsa 0.1.0 sealed).
 func (r *Repo) BackfillFTS(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		limit = 256
@@ -161,8 +161,8 @@ func (r *Repo) BackfillFTS(ctx context.Context, limit int) (int, error) {
 					row.ID, bigrams, tsvShape)
 			}
 		} else {
-			batch.Queue(`UPDATE memory_chunks SET tsv = `+r.chunkTSVAt(2)+`, tsv_version = $6, tsv_config = $7 WHERE id = $1`,
-				row.ID, false, heading, text, bigrams, tsvShape, r.configName())
+			batch.Queue(`UPDATE memory_chunks SET tsv = `+r.chunkTSVAt(2)+`, tsv_version = $5, tsv_config = $6 WHERE id = $1`,
+				row.ID, heading, text, bigrams, tsvShape, r.configName())
 		}
 		n++
 	}

@@ -914,8 +914,8 @@ func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []Chun
 			if j < 0 || stored[j].Ord == c.Ord {
 				continue
 			}
-			moved.Queue(`UPDATE memory_chunks SET ord = $2, heading = $3, text = $4, tsv = `+r.chunkTSVAt(5)+`, tsv_version = $9, tsv_config = $10 WHERE id = $1`,
-				stored[j].ID, -c.Ord-1, c.Heading, c.Text, false, c.Heading, c.Text, bigramVector(c.Heading, c.Text), tsvShape, r.ftsConfig)
+			moved.Queue(`UPDATE memory_chunks SET ord = $2, heading = $3, text = $4, tsv = `+r.chunkTSVAt(5)+`, tsv_version = $8, tsv_config = $9 WHERE id = $1`,
+				stored[j].ID, -c.Ord-1, c.Heading, c.Text, c.Heading, c.Text, bigramVector(c.Heading, c.Text), tsvShape, r.ftsConfig)
 		}
 		if err := tx.SendBatch(ctx, moved).Close(); err != nil {
 			return mapErr(err)
@@ -939,8 +939,8 @@ func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []Chun
 			if kept[i] >= 0 {
 				continue
 			}
-			fresh.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text, tsv, tsv_version, tsv_config) VALUES ($1, $2, $3, $4, `+r.chunkTSVAt(5)+`, $9, $10)`,
-				conceptID, c.Ord, c.Heading, c.Text, false, c.Heading, c.Text, bigramVector(c.Heading, c.Text), tsvShape, r.ftsConfig)
+			fresh.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text, tsv, tsv_version, tsv_config) VALUES ($1, $2, $3, $4, `+r.chunkTSVAt(5)+`, $8, $9)`,
+				conceptID, c.Ord, c.Heading, c.Text, c.Heading, c.Text, bigramVector(c.Heading, c.Text), tsvShape, r.ftsConfig)
 		}
 		if err := tx.SendBatch(ctx, fresh).Close(); err != nil {
 			return mapErr(err)
