@@ -132,26 +132,29 @@ func conceptOf(row *Row) (*Concept, error) {
 	return c, row.Err()
 }
 
-// GetConcept returns the concept by bundle and path: one read from the
-// bundle's node along HAS_CONCEPT, filtered by the path. A bundle that is
-// not there answers ErrNotFound too — there is no concept of it.
+// GetConcept returns the concept by bundle and path: the bundle's slug by
+// its indexed id, then the concept by its key — two indexed lookups. (The
+// traversal from the bundle's node, filtered by the path, is the bundle's
+// whole size: measured 48 ms at 20,000 concepts, whatever the path.) A
+// bundle that is not there answers ErrNotFound too — there is no concept
+// of it.
 func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept, error) {
-	q := helix.ReadQuery("get_concept")
-	q.VarAs("cn", helix.G().NWithLabelWhere(helixdb.LabelBundle, helix.SourceEq("id", q.ParamString("bundle", bundleID))).
-		Out(helixdb.EdgeHasConcept).Where(helix.PredEq("path", q.ParamString("path", path))).ValueMap(conceptProps...))
-	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("cn"), &out); err != nil {
+	b, found, err := r.One(ctx, helixdb.LabelBundle, "id", bundleID, "slug")
+	if err != nil {
 		return nil, opErr("get concept", err)
 	}
-	rows, err := Rows(out["cn"])
-	if err != nil {
+	if !found {
+		return nil, ErrNotFound
+	}
+	if err := b.Err(); err != nil {
 		return nil, fmt.Errorf("get concept: %w", err)
+	}
+	rows, err := r.Lookup(ctx, helixdb.LabelConcept, "key", b.Str("slug")+"/"+path, conceptProps...)
+	if err != nil {
+		return nil, opErr("get concept", err)
 	}
 	if len(rows) == 0 {
 		return nil, ErrNotFound
-	}
-	if len(rows) > 1 {
-		return nil, fmt.Errorf("get concept: %d concepts under one path", len(rows))
 	}
 	c, err := conceptOf(&rows[0])
 	if err != nil {
