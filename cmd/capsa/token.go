@@ -37,10 +37,10 @@ func newTokenCmd(c *cli) *cobra.Command {
 		Long: "With --client the answer also carries client_config: the entry that connects that client\n" +
 			"with this token — over HTTP (--transport http, the default: --url, or\n" +
 			"http://<host>:<port>/mcp from CAPSA_HTTP_ADDR), or as a process (--transport stdio:\n" +
-			"`capsa mcp`, pointed at the env file in use through ENV_FILE, so the content key\n" +
-			"never leaves the export file).",
+			"`capsa mcp`, pointed at the env file in use through ENV_FILE, so no secret\n" +
+			"of the configuration reaches the entry).",
 		Args: cobra.NoArgs,
-		PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// The flags are parsed by now: a mistake in invoking the command
 			// is answered before any configuration is read.
 			if err := checkClientFlags(&clientName, &transport, mcpURL); err != nil {
@@ -51,7 +51,7 @@ func newTokenCmd(c *cli) *cobra.Command {
 					return usagef("%v", err)
 				}
 			}
-			return c.load()
+			return c.load(cmd.Name())
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var entry *clientEntry

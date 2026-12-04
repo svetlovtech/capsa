@@ -226,48 +226,55 @@ func TestListSkillContentsAcrossABundle(t *testing.T) {
 	assert.Equal(t, triage.ID, all[2].ConceptID)
 }
 
-// The spine: a skill file is a content column. With a key the database holds
-// the sealed form and no word of the file; every read opens it; the count
-// counts it; and a wrong key — or none — is refused at startup with the
-// table named when the file is the sealed value.
-func TestSkillFilesAreSealed(t *testing.T) {
+// The spine: a skill file is a content column. A write stores the file as it
+// is; the count counts it; and a file 0.1.0's shape sealed — sealed for its
+// own (concept, path) — opens with that key, is refused without it or with
+// another, and the proof names the one table with a sealed value.
+func TestSkillFileIsAContentColumn(t *testing.T) {
+	ctx := t.Context()
 	box, err := NewBox(testKey[:])
 	require.NoError(t, err)
 	other, err := NewBox(otherKey[:])
 	require.NoError(t, err)
 	r := testRepo(t)
-	b := seedBundle(t, r, "sealed")
-	c := seedConcept(t, r, b.ID, "skills/deploy", "body", nil) // plaintext, no key yet
+	b := seedBundle(t, r, "files")
+	c := seedConcept(t, r, b.ID, "skills/deploy", "body", nil)
 
-	r.SetBox(box)
-	before, err := r.CountContent(t.Context())
+	before, err := r.CountContent(ctx)
 	require.NoError(t, err)
-	require.NoError(t, r.ReplaceSkillFiles(t.Context(), c.ID, []SkillFileInput{{Path: "scripts/rollout.sh", MediaType: "text/x-sh", Content: "Прямой SSH запрещён"}}, nil))
-	after, err := r.CountContent(t.Context())
+	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, []SkillFileInput{{Path: "scripts/rollout.sh", MediaType: "text/x-sh", Content: "Прямой SSH запрещён"}}, nil))
+	after, err := r.CountContent(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, ContentCounts{Plain: before.Plain, Sealed: before.Sealed + 1}, after, "the file is one more content value, on the sealed side")
+	assert.Equal(t, ContentCounts{Plain: before.Plain + 1}, after, "the file is one more content value")
 
-	// the database holds ciphertext, not the file
+	// the database holds the file itself
 	var content, sha string
-	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT content, sha256 FROM memory_skill_files WHERE concept_id = $1`, c.ID).Scan(&content, &sha))
-	assert.True(t, hasPrefix(content), "content is sealed")
-	assert.NotContains(t, content, "запрещён")
-	assert.Equal(t, contentHash("Прямой SSH запрещён"), sha, "the hash is a fingerprint of the content, like content_hash: plaintext by design")
-	counts, err := r.CheckContent(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, after, counts)
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT content, sha256 FROM memory_skill_files WHERE concept_id = $1`, c.ID).Scan(&content, &sha))
+	assert.Equal(t, "Прямой SSH запрещён", content)
+	assert.Equal(t, contentHash("Прямой SSH запрещён"), sha, "the hash is a fingerprint of the content, like content_hash")
 
-	// every read returns plaintext
-	got, err := r.GetSkillFile(t.Context(), c.ID, "scripts/rollout.sh")
+	// every read returns it
+	got, err := r.GetSkillFile(ctx, c.ID, "scripts/rollout.sh")
 	require.NoError(t, err)
 	assert.Equal(t, "Прямой SSH запрещён", got.Content)
-	all, err := r.ListSkillFileContents(t.Context(), b.ID)
+	all, err := r.ListSkillFileContents(ctx, b.ID)
 	require.NoError(t, err)
 	require.Len(t, all, 1)
 	assert.Equal(t, "Прямой SSH запрещён", all[0].Content)
 
-	// Without the key, or with another, the reads refuse rather than handing
-	// out ciphertext; the startup check names the one table with a sealed value.
+	// A sealed file, as the walk finds one: sealed for its own (concept,
+	// path), and the only sealed value here. (The column arrived after
+	// 0.1.0, so no 0.1.0 database holds it sealed; the walk covers every
+	// content column all the same, and TestDecryptForgetsNoColumn holds it
+	// to that.) Without the key, or with another, the reads refuse rather
+	// than handing out ciphertext, and the proof names the one table with a
+	// sealed value.
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT content FROM memory_skill_files WHERE concept_id = $1`, c.ID).Scan(&content))
+	stored, err := box.Seal(content, skillFileAAD(c.ID, "scripts/rollout.sh")+"content")
+	require.NoError(t, err)
+	_, err = r.db.Exec(ctx, `UPDATE memory_skill_files SET content = $2 WHERE concept_id = $1`, c.ID, stored)
+	require.NoError(t, err)
+	assert.Equal(t, ContentCounts{Plain: before.Plain, Sealed: 1}, mustCount(ctx, t, r))
 	for _, tc := range []struct {
 		name string
 		box  *Box
@@ -277,43 +284,54 @@ func TestSkillFilesAreSealed(t *testing.T) {
 	} {
 		repo := New(r.db)
 		repo.SetBox(tc.box)
-		_, err = repo.GetSkillFile(t.Context(), c.ID, "scripts/rollout.sh")
+		_, err = repo.GetSkillFile(ctx, c.ID, "scripts/rollout.sh")
 		require.Error(t, err, "GetSkillFile, %s", tc.name)
 		assert.Contains(t, err.Error(), "sealed")
-		_, err = repo.ListSkillFileContents(t.Context(), b.ID)
+		_, err = repo.ListSkillFileContents(ctx, b.ID)
 		require.Error(t, err, "ListSkillFileContents, %s", tc.name)
-		_, err = repo.CheckContent(t.Context())
-		require.Error(t, err, "the startup check, %s", tc.name)
+		err = repo.ProveContentKey(ctx)
+		require.Error(t, err, "the proof, %s", tc.name)
 		if tc.box != nil {
 			assert.Contains(t, err.Error(), "memory_skill_files:", "the table is named: it is the only one with sealed content")
 		}
 	}
+	// With the key: opened through every read, and back for good.
+	withKey := New(r.db)
+	withKey.SetBox(box)
+	got, err = withKey.GetSkillFile(ctx, c.ID, "scripts/rollout.sh")
+	require.NoError(t, err)
+	assert.Equal(t, "Прямой SSH запрещён", got.Content)
+	n, err := withKey.DecryptAll(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, after, mustCount(ctx, t, r))
 }
 
-// A ciphertext moved to another file — another path of the same skill, or
+// A sealed value moved to another file — another path of the same skill, or
 // the same path of another skill — does not open: the associated data is
 // the file's own (concept, path).
 func TestSkillFileBoundToItsRow(t *testing.T) {
 	box, err := NewBox(testKey[:])
 	require.NoError(t, err)
 	r := testRepo(t)
-	r.SetBox(box)
 	ctx := t.Context()
 	b := seedBundle(t, r, "bound")
 	c := seedSkill(t, r, b.ID, "skills/deploy")
 	second := seedSkill(t, r, b.ID, "skills/triage")
 	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("scripts/rollout.sh"), nil))
+	sealAs010(ctx, t, r, box)
+	r.SetBox(box)
 	sealed := sealedColumn(t, r, `SELECT content FROM memory_skill_files WHERE concept_id = $1`, c.ID)
 
 	// Another path of the same skill: the only file row is the moved one,
-	// so the startup probe cannot miss it.
+	// so the proof cannot miss it.
 	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("references/notes.md"), nil))
 	_, err = r.db.Exec(ctx, `UPDATE memory_skill_files SET content = $2 WHERE concept_id = $1`, c.ID, sealed)
 	require.NoError(t, err)
 	_, err = r.GetSkillFile(ctx, c.ID, "references/notes.md")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not open")
-	_, err = r.CheckContent(ctx)
+	err = r.ProveContentKey(ctx)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "memory_skill_files:")
 
@@ -326,23 +344,23 @@ func TestSkillFileBoundToItsRow(t *testing.T) {
 	assert.Contains(t, err.Error(), "does not open")
 }
 
-// What one seeded Skill concept with two files puts in the database. The
-// count sees the concept's title, frontmatter, body and content, its version
-// row and the two files (an empty description is not a value yet); the
-// rewrite also seals that empty description, so it changes one more.
+// What one seeded Skill concept with two files puts in the database, as the
+// count sees it: the concept's title, frontmatter, body and content, its
+// version row and the two files (an empty description is not a value); the
+// fixture also seals that empty description, so it changes one more.
 const (
 	countedValues   = 7
 	rewrittenValues = 8
 )
 
-// Rows written before a key existed are sealed in place and opened back: the
-// mass rewrite walks the skill files like every content table, and the whole
-// count moves from one side to the other and back.
-func TestEncryptAllAndDecryptAllSkillFiles(t *testing.T) {
+// The decrypt walks the skill files like every content table: the whole
+// count moves to the sealed side and back, and a file comes out as it went
+// in.
+func TestDecryptAllWalksSkillFiles(t *testing.T) {
+	ctx := t.Context()
 	box, err := NewBox(testKey[:])
 	require.NoError(t, err)
-	r := testRepo(t) // plaintext
-	ctx := t.Context()
+	r := testRepo(t)
 	b := seedBundle(t, r, "legacy")
 	c := seedSkill(t, r, b.ID, "skills/deploy")
 	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("a.txt", "b.txt"), nil))
@@ -350,22 +368,18 @@ func TestEncryptAllAndDecryptAllSkillFiles(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ContentCounts{Plain: countedValues}, before)
 
-	r.SetBox(box)
-	n, err := r.EncryptAll(ctx)
-	require.NoError(t, err)
+	n := sealAs010(ctx, t, r, box)
 	assert.Equal(t, rewrittenValues, n, "one change per value, the two files included")
 	sealed := sealedColumn(t, r, `SELECT content FROM memory_skill_files WHERE concept_id = $1`, c.ID)
-	assert.Contains(t, sealed, box.KeyID(), "sealed with the configured key")
+	assert.Contains(t, sealed, box.KeyID(), "sealed with the key")
 	counts, err := r.CountContent(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, ContentCounts{Sealed: rewrittenValues}, counts)
+
+	r.SetBox(box)
 	got, err := r.GetSkillFile(ctx, c.ID, "a.txt")
 	require.NoError(t, err)
 	assert.Equal(t, "content of a.txt", got.Content, "sealed in the database, plaintext through the read path")
-	n, err = r.EncryptAll(ctx)
-	require.NoError(t, err)
-	assert.Zero(t, n, "re-running changes nothing")
-
 	n, err = r.DecryptAll(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, rewrittenValues, n)
@@ -377,45 +391,48 @@ func TestEncryptAllAndDecryptAllSkillFiles(t *testing.T) {
 	assert.Equal(t, before, counts)
 }
 
-// A write that lands while EncryptAll runs is not lost, for skill files as
+// A write that lands while the decrypt runs is not lost, for skill files as
 // for concepts: the rewrite locks the rows it walks, so the writer's text is
-// what ends up sealed.
-func TestEncryptAllKeepsAConcurrentSkillFileWrite(t *testing.T) {
+// what ends up in the row.
+func TestDecryptAllKeepsAConcurrentSkillFileWrite(t *testing.T) {
+	ctx := t.Context()
 	box, err := NewBox(testKey[:])
 	require.NoError(t, err)
-	r := testRepo(t) // plaintext
+	r := testRepo(t)
 	b := seedBundle(t, r, "race")
 	c := seedSkill(t, r, b.ID, "skills/deploy")
-	require.NoError(t, r.ReplaceSkillFiles(t.Context(), c.ID, fileSet("scripts/rollout.sh"), nil))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, c.ID, fileSet("scripts/rollout.sh"), nil))
+	sealAs010(ctx, t, r, box)
 	var id int64
-	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT id FROM memory_skill_files WHERE concept_id = $1`, c.ID).Scan(&id))
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT id FROM memory_skill_files WHERE concept_id = $1`, c.ID).Scan(&id))
 
-	tx, err := r.db.Begin(t.Context())
+	// The writer holds the file's row: its text replaces the sealed one,
+	// and its transaction stays open.
+	tx, err := r.db.Begin(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	_, err = tx.Exec(t.Context(), `UPDATE memory_skill_files SET content = 'новый текст' WHERE id = $1`, id)
+	_, err = tx.Exec(ctx, `UPDATE memory_skill_files SET content = 'новый текст' WHERE id = $1`, id)
 	require.NoError(t, err)
 
 	r.SetBox(box)
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.EncryptAll(t.Context())
+		_, err := r.DecryptAll(ctx)
 		done <- err
 	}()
 	// the rewrite is blocked on the writer's row: wait until it really is
 	require.Eventually(t, func() bool {
 		var waiting int
-		require.NoError(t, r.db.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting))
+		require.NoError(t, r.db.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting))
 		return waiting > 0
-	}, 10*time.Second, 20*time.Millisecond, "EncryptAll must wait for the row the writer holds")
-	require.NoError(t, tx.Commit(t.Context()))
+	}, 10*time.Second, 20*time.Millisecond, "DecryptAll must wait for the row the writer holds")
+	require.NoError(t, tx.Commit(ctx))
 	require.NoError(t, <-done)
 
-	got, err := r.GetSkillFile(t.Context(), c.ID, "scripts/rollout.sh")
+	got, err := r.GetSkillFile(ctx, c.ID, "scripts/rollout.sh")
 	require.NoError(t, err)
 	assert.Equal(t, "новый текст", got.Content)
-	sealed := sealedColumn(t, r, `SELECT content FROM memory_skill_files WHERE id = $1`, id)
-	assert.NotContains(t, sealed, "новый текст", "the writer's text is what was sealed")
+	assert.Empty(t, sealedColumns(ctx, t, r), "and everything else was opened")
 }
 
 // A repository over a closed database answers every skill-file method with

@@ -1,11 +1,12 @@
 // Package capsa wires the server together: its configuration, the HTTP
 // routes (the MCP endpoint, the admin API, health) and the indexing worker.
 //
-// capsa is an encrypted memory and knowledge base for AI agents: OKF v0.3
-// bundles in PostgreSQL + pgvector, semantic search over MCP, bearer tokens
-// with scopes, and an audit and query log. Nothing is hosted but the
+// capsa is a memory and knowledge base for AI agents: OKF v0.3 bundles in
+// PostgreSQL + pgvector, search by meaning and by words over MCP, bearer
+// tokens with scopes, and an audit and query log. Nothing is hosted but the
 // database: the binary carries its schema and talks to any PostgreSQL with
-// the pgvector extension.
+// the pgvector extension. It stores plaintext; the database's protection is
+// the operator's (SECURITY.md).
 //
 // Settings come from the environment with the CAPSA_ prefix, or from an env
 // file that wins over it. A local embeddings endpoint needs no API key.
@@ -19,7 +20,6 @@ import (
 	"math"
 	"net/url"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -154,12 +154,6 @@ type Config struct {
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
-	// ContentKey seals the stored content: 32 bytes in base64, from
-	// CAPSA_CONTENT_KEY or from the file named by CAPSA_CONTENT_KEY_FILE
-	// (which wins). Empty stores plaintext. With a key the full-text search
-	// is off: the embedding provider still sees plaintext, the database
-	// does not.
-	ContentKey string
 	// InstructionsFile names a file whose text replaces the MCP server's
 	// default instructions (CAPSA_INSTRUCTIONS_FILE): what capsa is and how
 	// to pick a tool, read by every client. Empty: the built-in text.
@@ -220,9 +214,6 @@ func LoadConfig(envFile string) (Config, error) {
 		MaxResultBytes:             mcp.DefaultMaxResultBytes,
 	}
 	var err error
-	if cfg.ContentKey, err = contentKey(); err != nil {
-		return cfg, err
-	}
 	if cfg.MaxResultBytes, err = intEnv("CAPSA_MCP_MAX_RESULT_BYTES", mcp.DefaultMaxResultBytes); err != nil {
 		return cfg, err
 	}
@@ -368,9 +359,6 @@ func (c *Config) Validate() error {
 	if c.TaskLease < 0 {
 		return fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", int(c.TaskLease.Seconds()))
 	}
-	if _, err := c.NewContentBox(); err != nil {
-		return err
-	}
 	// Empty or zero is the default: a Config built by hand needs neither.
 	if c.MaxResultBytes != 0 && c.MaxResultBytes < minMaxResultBytes {
 		return fmt.Errorf("CAPSA_MCP_MAX_RESULT_BYTES must be at least %d, got %d", minMaxResultBytes, c.MaxResultBytes)
@@ -422,32 +410,23 @@ func (c *Config) NewReranker() (rerank.Provider, error) {
 	return p, nil
 }
 
-// contentKey reads the content key from CAPSA_CONTENT_KEY, or from the file
-// named by CAPSA_CONTENT_KEY_FILE when that is set. The file wins: an
-// environment variable is spread into every child process a host launches
-// (every stdio server an agent starts), while a path is not, and a file
-// carries permissions an environment cannot. The file must be readable by its
-// owner alone and must not be empty — an empty key would silently turn
-// sealing off.
-func contentKey() (string, error) {
-	path := strings.TrimSpace(os.Getenv("CAPSA_CONTENT_KEY_FILE"))
-	if path == "" {
-		return strings.TrimSpace(os.Getenv("CAPSA_CONTENT_KEY")), nil
-	}
-	if runtime.GOOS != "windows" {
-		if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0o077 != 0 { // #nosec G703 -- the key file is the operator's choice, read-only
-			return "", fmt.Errorf("CAPSA_CONTENT_KEY_FILE: %s is readable by group or others; chmod 600 it", path)
+// NewRepo returns the repository over the pool. It holds no key: capsa
+// stores plaintext, and a repository with a key is `capsa decrypt`'s alone
+// (cmd/capsa/rewrite.go).
+func (c *Config) NewRepo(ctx context.Context, db *pgxpool.Pool) (*store.Repo, error) {
+	repo := store.New(db)
+	// The text-search configuration is the database's: a name the catalogue
+	// does not know is refused here, at the first connection every process
+	// makes — serve, mcp, import, index — rather than at the first write,
+	// where it would surface as a text-search error in a handler. The store's
+	// error names the setting; the default is in every database's pg_catalog
+	// and is not asked for; empty, in a Config built by hand, is the default.
+	if name := c.FTSConfig; name != "" && name != store.DefaultFTSConfig {
+		if err := repo.SetFTSConfig(ctx, name); err != nil {
+			return nil, err //nolint:wrapcheck // the store's error names the setting first ("CAPSA_FTS_CONFIG: …"); a prefix here hid it
 		}
 	}
-	raw, err := os.ReadFile(path) // #nosec G703 -- the key file is the operator's choice, read-only
-	if err != nil {
-		return "", fmt.Errorf("CAPSA_CONTENT_KEY_FILE: %w", err)
-	}
-	key := strings.TrimSpace(string(raw))
-	if key == "" {
-		return "", fmt.Errorf("CAPSA_CONTENT_KEY_FILE: %s is empty", path)
-	}
-	return key, nil
+	return repo, nil
 }
 
 // NewLogger builds the process logger from the configured level and format.
@@ -461,42 +440,6 @@ func (c *Config) NewLogger() *slog.Logger {
 		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
 	}
 	return slog.New(slog.NewTextHandler(os.Stderr, opts))
-}
-
-// NewContentBox builds the content-sealing box from the configured key; nil
-// (and no error) when no key is set.
-func (c *Config) NewContentBox() (*store.Box, error) {
-	key, err := store.ParseKey(c.ContentKey)
-	if err != nil {
-		return nil, fmt.Errorf("CAPSA_CONTENT_KEY: %w", err)
-	}
-	box, err := store.NewBox(key)
-	if err != nil {
-		return nil, fmt.Errorf("CAPSA_CONTENT_KEY: %w", err)
-	}
-	return box, nil
-}
-
-// NewRepo returns the repository with content sealing configured.
-func (c *Config) NewRepo(ctx context.Context, db *pgxpool.Pool) (*store.Repo, error) {
-	box, err := c.NewContentBox()
-	if err != nil {
-		return nil, err
-	}
-	repo := store.New(db)
-	repo.SetBox(box)
-	// The text-search configuration is the database's: a name the catalogue
-	// does not know is refused here, at the first connection every process
-	// makes — serve, mcp, import, index — rather than at the first write,
-	// where it would surface as a text-search error in a handler. The default
-	// is in every database's pg_catalog and is not asked for; empty, in a
-	// Config built by hand, is the default.
-	if name := c.FTSConfig; name != "" && name != store.DefaultFTSConfig {
-		if err := repo.SetFTSConfig(ctx, name); err != nil {
-			return nil, fmt.Errorf("text-search configuration: %w", err)
-		}
-	}
-	return repo, nil
 }
 
 // httpURL says whether a string is an http or https URL with a host.

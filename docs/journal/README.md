@@ -81,3 +81,4 @@ claimed.
 | 017 | 2026-12-03 | [What the merged rounds decided: the no-op retry, the locks, the index past 100,000](017-2026-12-03-what-the-merged-rounds-decided.md) |
 | 018 | 2026-12-03 | [The plaintext mode is the main path; sealed search is not built](018-2026-12-03-the-plaintext-mode-is-the-main-path.md) |
 | 019 | 2026-12-03 | [The landing page for 0.2.0: the product first, sealing last](019-2026-12-03-the-landing-page-for-0.2.0.md) |
+| 020 | 2026-12-03 | [Encryption is removed: capsa stores plaintext, and `capsa decrypt` is the way out of 0.1.0](020-2026-12-03-encryption-is-removed.md) |
