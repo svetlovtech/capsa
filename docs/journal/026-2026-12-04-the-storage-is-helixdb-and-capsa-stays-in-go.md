@@ -12,7 +12,7 @@ wants from it is "All in 1": vectors, a graph and BM25 in one engine, files
 held beside them, and one image to run.
 
 **What the engine gives, measured before the decision.** A spike on the
-image `ghcr.io/helixdb/helix-db:v0.0.21` (CLI 3.9.0), not through the
+image `ghcr.io/helixdb/helixdb:v0.0.21` (CLI 3.9.0), not through the
 product: the benchmark's 75 questions over 5,758 chunks with `qwen8-1024`
 vectors. HNSW finds **R@1 47.1 %, R@3 67.1 %, R@5 75.7 %, R@10 82.9 %, MRR
 0.594** — the exact search's own numbers to the decimal; p50 16.7 ms, p95
