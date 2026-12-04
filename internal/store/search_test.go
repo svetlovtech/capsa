@@ -103,27 +103,33 @@ func TestFilterArgs(t *testing.T) {
 	assert.Equal(t, []any{nil, nil, []string{}, false, []string{}, nil}, filterArgs(&Filter{EmbeddingModel: ""}), "no model is no restriction")
 }
 
-// A full-text hit whose text does not open — a row whose tsv was written in
-// plaintext mode and whose text was sealed with another key afterwards — is
-// an error, not a result with ciphertext in it.
+// A word search hit whose title does not open — sealed with another key
+// after the chunk was indexed — is an error, not a result with ciphertext in
+// it. The match is on the chunk's text, which is plaintext and stays so; the
+// concept's columns are opened on the way out (openHits).
 func TestSearchFTSRefusesAHitThatDoesNotOpen(t *testing.T) {
 	ctx := t.Context()
-	r := testRepo(t) // plaintext: the tsv is written
+	r := testRepo(t)
 	b := seedBundle(t, r, "kb")
-	c := seedConcept(t, r, b.ID, "a", "body", []ChunkInput{{Ord: 0, Heading: "H", Text: "deploy with ansible"}})
-	hits, err := r.SearchFTS(ctx, []string{"ansible"}, &Filter{}, 10)
+	c := concept(b.ID, "a", "deploy with ansible")
+	c.Title = "A title"
+	res, err := r.UpsertConcept(ctx, c, "test")
+	require.NoError(t, err)
+	require.NoError(t, r.ReplaceChunks(ctx, res.ID, []ChunkInput{{Ord: 0, Heading: "H", Text: "deploy with ansible"}}))
+	hits, err := r.SearchFTS(ctx, "ansible", &Filter{}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
+	assert.Equal(t, "A title", hits[0].Title)
 
 	other, err := NewBox(otherKey[:])
 	require.NoError(t, err)
-	sealed, err := other.Seal("deploy with ansible", chunkAAD(c.ID, 0)+"text")
+	sealed, err := other.Seal("A title", conceptAAD(b.ID, "a")+"title")
 	require.NoError(t, err)
-	_, err = r.db.Exec(ctx, `UPDATE memory_chunks SET text = $2 WHERE concept_id = $1 AND ord = 0`, c.ID, sealed)
+	_, err = r.db.Exec(ctx, `UPDATE memory_concepts SET title = $2 WHERE id = $1`, res.ID, sealed)
 	require.NoError(t, err)
 
-	hits, err = r.SearchFTS(ctx, []string{"ansible"}, &Filter{}, 10)
-	require.Error(t, err, "the tsv still matches; the text it points at does not open")
+	hits, err = r.SearchFTS(ctx, "ansible", &Filter{}, 10)
+	require.Error(t, err, "the text still matches; the title it points at does not open")
 	assert.Contains(t, err.Error(), "no content key is configured")
 	assert.Nil(t, hits)
 }

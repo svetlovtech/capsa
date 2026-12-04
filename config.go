@@ -2,11 +2,11 @@
 // routes (the MCP endpoint, the admin API, health) and the indexing worker.
 //
 // capsa is a memory and knowledge base for AI agents: OKF v0.3 bundles in
-// PostgreSQL + pgvector, search by meaning and by words over MCP, bearer
-// tokens with scopes, and an audit and query log. Nothing is hosted but the
-// database: the binary carries its schema and talks to any PostgreSQL with
-// the pgvector extension. It stores plaintext; the database's protection is
-// the operator's (SECURITY.md).
+// PostgreSQL + pgvector and pg_search, search by meaning and by words over
+// MCP, bearer tokens with scopes, and an audit and query log. Nothing is
+// hosted but the database: the binary carries its schema and talks to any
+// PostgreSQL with the two extensions. It stores plaintext; the database's
+// protection is the operator's (SECURITY.md).
 //
 // Settings come from the environment with the CAPSA_ prefix, or from an env
 // file that wins over it. A local embeddings endpoint needs no API key.
@@ -71,7 +71,8 @@ func queryInstructionOf(model string) string {
 // Config is every setting of the server.
 type Config struct {
 	// DatabaseURL is the PostgreSQL connection string of the capsa database
-	// (CAPSA_DATABASE_URL). The database needs the pgvector extension.
+	// (CAPSA_DATABASE_URL). The database needs the pgvector and pg_search
+	// extensions.
 	DatabaseURL string
 	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR). Loopback by
 	// default: expose it deliberately, behind TLS.
@@ -81,7 +82,7 @@ type Config struct {
 	LogFormat string
 	// EmbeddingsBaseURL is an OpenAI-compatible /embeddings base: a hosted
 	// provider or a local one (TEI, Ollama's OpenAI-compatible endpoint).
-	// Empty disables vector search: the server searches full-text only.
+	// Empty disables vector search: the server searches by words only.
 	// EmbeddingsAPIKey is empty for a local endpoint.
 	EmbeddingsBaseURL          string
 	EmbeddingsAPIKey           string
@@ -123,16 +124,6 @@ type Config struct {
 	// built by hand is the default (Validate); the setting itself refuses a
 	// zero (LoadConfig).
 	VectorEFSearch int
-	// FTSConfig is the PostgreSQL text-search configuration the full-text
-	// fallback builds its stored words with and matches a query's words
-	// against (CAPSA_FTS_CONFIG): one of the database's, `\\dF` lists them.
-	// The default, simple, is the one without a dictionary — a word is kept
-	// whole for every language alike and matched by its first five characters
-	// as a prefix — so that no language is singled out; an installation in
-	// one language can name a configuration that stems it. It is checked
-	// against the database at the first connection (NewRepo); a stored
-	// vector built under another one is rebuilt by the backfill.
-	FTSConfig string
 	// IndexInterval is how often the worker embeds chunks left pending and
 	// releases the task leases that ran out.
 	IndexInterval time.Duration
@@ -251,9 +242,6 @@ func LoadConfig(envFile string) (Config, error) {
 	if cfg.VectorEFSearch < 1 {
 		return cfg, fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", cfg.VectorEFSearch)
 	}
-	if cfg.FTSConfig = envOr("CAPSA_FTS_CONFIG", store.DefaultFTSConfig); !store.ValidFTSConfig(cfg.FTSConfig) {
-		return cfg, fmt.Errorf("CAPSA_FTS_CONFIG must be a text-search configuration's name (lowercase letters, digits, underscores), got %q", cfg.FTSConfig)
-	}
 	if cfg.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
 		return cfg, err
 	}
@@ -337,13 +325,6 @@ func (c *Config) Validate() error {
 	if c.VectorEFSearch < 0 {
 		return fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", c.VectorEFSearch)
 	}
-	// Empty is the default: a Config built by hand needs neither.
-	if c.FTSConfig == "" {
-		c.FTSConfig = store.DefaultFTSConfig
-	}
-	if !store.ValidFTSConfig(c.FTSConfig) {
-		return fmt.Errorf("CAPSA_FTS_CONFIG must be a text-search configuration's name (lowercase letters, digits, underscores), got %q", c.FTSConfig)
-	}
 	// Empty means the default: a Config built by hand needs neither.
 	switch c.LogLevel {
 	case "", "debug", "info", "warn", "error":
@@ -413,20 +394,21 @@ func (c *Config) NewReranker() (rerank.Provider, error) {
 // NewRepo returns the repository over the pool. It holds no key: capsa
 // stores plaintext, and a repository with a key is `capsa decrypt`'s alone
 // (cmd/capsa/rewrite.go).
+//
+// The word search needs pg_search created in *this* database, and the check
+// is made here, at the first connection every process makes — serve, mcp,
+// import, index — rather than at the first search, where it would surface as
+// an operator error in a handler. MigrateUp has created the extension
+// already wherever it could (the door every process passes before this
+// one); what reaches this check without it is a pool opened around it, and
+// the error says what the doctor says.
 func (c *Config) NewRepo(ctx context.Context, db *pgxpool.Pool) (*store.Repo, error) {
-	repo := store.New(db)
-	// The text-search configuration is the database's: a name the catalogue
-	// does not know is refused here, at the first connection every process
-	// makes — serve, mcp, import, index — rather than at the first write,
-	// where it would surface as a text-search error in a handler. The store's
-	// error names the setting; the default is in every database's pg_catalog
-	// and is not asked for; empty, in a Config built by hand, is the default.
-	if name := c.FTSConfig; name != "" && name != store.DefaultFTSConfig {
-		if err := repo.SetFTSConfig(ctx, name); err != nil {
-			return nil, err //nolint:wrapcheck // the store's error names the setting first ("CAPSA_FTS_CONFIG: …"); a prefix here hid it
+	if db != nil {
+		if err := database.RequireSearchExtension(ctx, db); err != nil {
+			return nil, err //nolint:wrapcheck // the error is the doctor's own message ("pg_search …": what is missing and the fix); a prefix here hid it
 		}
 	}
-	return repo, nil
+	return store.New(db), nil
 }
 
 // NewLogger builds the process logger from the configured level and format.
