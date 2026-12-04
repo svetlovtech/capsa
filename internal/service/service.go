@@ -50,7 +50,8 @@ type Config struct {
 	// Reranker scores the best vector hits with a cross-encoder before the
 	// answer is cut to the limit (nil: the vector order stands).
 	Reranker rerank.Provider
-	// RerankCandidates is how many of the best hits the reranker sees (0 = 20).
+	// RerankCandidates is how many concepts the reranker sees — the best
+	// chunk of each (0 = 20).
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
@@ -64,7 +65,8 @@ type Config struct {
 }
 
 // defaultRerankCandidates is what the benchmark settled on: the reranker
-// sees the top 20, fewer cost several points of recall.
+// sees the best chunk of each of the first 20 concepts, fewer cost several
+// points of recall.
 const defaultRerankCandidates = 20
 
 // RerankerName is the reranker's name for the answer, "" when there is none.

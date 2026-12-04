@@ -29,36 +29,53 @@ rows are the experiment's over its own chunks, the product's rows are over the
 | vectors, Qwen3-8B, no rerank | 57% | 80% | **87%** | 93% | 0.698 | the first experiment's loader and vectors, over its chunks | hit lists of 2026-12-02; recomputed 2026-12-04 |
 | the same + qwen3-reranker-8b | **74%** | **91%** | **91%** | **91%** | **0.826** | the same, a cross-encoder over the candidates | the same |
 | the same + rerank-3-lite | 76% | 91% | 91% | 91% | 0.833 | the same | the same |
+| **vectors, the default model, no rerank — the product** | 51% | 71% | **80%** | 86% | 0.634 | `memory_search`, the vectors made by the product itself, `limit: 50` | measured 2026-12-04, [rerank.md](rerank.md) |
+| **the same + `rerank-3-lite`, the best chunk of 20 concepts — the product** | **63%** | **87%** | **89%** | **89%** | **0.746** | the same, a cross-encoder over twenty documents | the same |
+| the same + `rerank-3-lite`, the first 20 chunks | 61% | 83% | 84% | 84% | 0.720 | the same, the rule before [journal 024](../journal/024-2026-12-04-the-reranker-judges-documents.md) | the same |
+| the same + Cohere `rerank-5-fast`, 20 concepts | 60% | 87% | 87% | 90% | 0.725 | the same | the same |
+| the same + `qwen3-reranker-8b`, 20 concepts | 61% | 81% | 89% | 89% | 0.716 | the same | the same |
 | **word search: BM25 through pg_search — the product** | 29% | 47% | **56%** | 60% | 0.390 | `memory_search`, no embeddings provider, `limit: 50` | measured 2026-12-04, [fts_bm25.md](fts_bm25.md) |
+| the same + `rerank-3-lite`, 20 concepts, no embeddings endpoint | 49% | 69% | 69% | 69% | 0.583 | the same, a cross-encoder over the word search's twenty documents | measured 2026-12-04, [rerank.md](rerank.md) |
 | word search: the `tsvector` build, the default — the product | 9% | 16% | 24% | 29% | 0.142 | `memory_search`, no embeddings provider, `limit: 50` | measured 2026-12-03, [fts_neutral.md](fts_neutral.md) |
 | grep-literal (the experiment's harness) | 13% | 27% | 36% | 51% | 0.236 | the files, whole | hit lists of 2026-12-02; recomputed 2026-12-04 |
 | grep-focused (the harness's) | 16% | 34% | 41% | 41% | 0.256 | the files, whole | the same |
 | grep-stem (the harness's) | 3% | 13% | 23% | 36% | 0.113 | the files, whole | the same |
 
-The three vector rows and the three grep rows are recomputed from the hit
-lists the experiment left (`xr_agentops_qwen8.raw.json`,
+The first experiment's three vector rows and the three grep rows are
+recomputed from the hit lists it left (`xr_agentops_qwen8.raw.json`,
 `grep_agentops.raw.json`, not in the tree) with
 [recompute_agentops.py](recompute_agentops.py) — the arithmetic of the
-published harness in one file. The product's two rows are from the runs their
-reports describe. Every row answers "returned anything" on the five
+published harness in one file. The product's rows — its word search, and its
+vectors with and without a reranker — are from the runs their reports
+describe: over the product's own 5,758 chunks, with the vectors it made. Every row answers "returned anything" on the five
 unanswerable questions (5 of 5, each arm).
 
 ## What the table says
 
-- **Vectors, and it is not close.** 87 % R@5 against the best word search's
-  56 % and grep's 36 %. With a cross-encoder on the candidates, 91 % and a
-  first result that is right three times in four.
+- **Vectors, and it is not close.** Through the product: 80 % R@5 with no
+  reranker and 89 % with `rerank-3-lite` judging twenty documents, against the
+  best word search's 56 % (69 % with the same reranker) and grep's 36 %. The
+  first experiment's 87 % and 91 % are over its own chunks: on the product's
+  5,758 the same model gives 75.7 % before the service's lexical pass and the
+  diversity rule, 80 % after them ([rerank.md](rerank.md)).
 - **The product's word search is where a real BM25 is**, whichever engine
   makes it — and no longer under grep. Per category (R@5, n = 15, 15, 15, 10,
-  10, 5), the vectors with no rerank against BM25: `exact` 87 % against 47 %,
-  `morph` 73 % against 53 %, `paraphrase` 87 % against 73 %, `xling` 100 %
-  against 20 %, `multi` 100 % against 80 %, `current` 80 % against 60 %.
+  10, 5), the product's vectors with no rerank against BM25: `exact` 67 %
+  against 47 %, `morph` 73 % against 53 %, `paraphrase` 87 % against 73 %,
+  `xling` 80 % against 20 %, `multi` 100 % against 80 %, `current` 80 % against
+  60 %.
 - **A hybrid was measured and is not the default**: reciprocal-rank fusion of
   the Qwen3-8B hit lists with an offline BM25 over the same texts gave R@5
   74 % at equal weight, 79 % with BM25 weighted 0.3 and 71 % weighted 3.0 —
   under the vectors' 87 % (the owner's comparison of 2026-12-04, the research
   report behind [journal 023](../journal/023-2026-12-04-word-search-is-bm25-through-pg-search.md);
-  its scripts are not in the tree). Word search stays the fallback.
+  its scripts are not in the tree). Measured again on 2026-12-04 on the
+  product's chunks, with the product's own BM25 over a copy of its index
+  ([rerank.md](rerank.md)): a chunk-level fusion gives 80 % R@5 against the
+  vector order's 75.7 % on `qwen3-embedding-8b`, with the first place lower
+  and MRR unchanged, and the same shape on three other embedding models — the
+  third and the tenth places up, the first down. Word search stays the
+  fallback.
 
 ## Word search in other engines, the same texts and questions
 
@@ -77,13 +94,17 @@ through the product:
 
 ## What has no number here
 
-- **bge-m3 on this corpus**: not run (about 1.5 hours on this machine's CPU).
-  Its 91 % in [models_strict.md](models_strict.md) is the other corpus's.
+- **bge-m3, `pplx-embed-v2` and `voyage-4-lite` on this corpus through the
+  product**: not run. Through OpenRouter by the harness, not through the
+  product: 71.4, 77.1 and 70.0 % R@5 with no reranker, 84.3, 88.6 and 82.9 %
+  with `rerank-3-lite` over twenty concepts ([rerank.md](rerank.md)). The 91 %
+  of bge-m3 in [models_strict.md](models_strict.md) is the other corpus's.
 - **The lenient gold set** exists for the vector and grep arms; it was not
   recomputed.
 - **The multimodal candidate** of [models_pplx_v2.md](models_pplx_v2.md): the
   other corpus's.
-- A reranker over the product's BM25 candidates: not measured.
+- Local embedding models on this corpus (Ollama on the box): measured after
+  this page's date; the rows go to [rerank.md](rerank.md) when they are in.
 
 ## Reproducing
 

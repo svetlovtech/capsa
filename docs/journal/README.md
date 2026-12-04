@@ -85,3 +85,4 @@ claimed.
 | 021 | 2026-12-04 | [The lease invariant's doors: one home for the guard, and the writers that carry no token](021-2026-12-04-the-lease-invariants-doors.md) |
 | 022 | 2026-12-03 | [A batch splits on a timeout, down to one text; the request's time is a setting](022-2026-12-03-a-batch-splits-on-a-timeout.md) |
 | 023 | 2026-12-04 | [The word search is BM25 through pg_search, an extension beside pgvector](023-2026-12-04-word-search-is-bm25-through-pg-search.md) |
+| 024 | 2026-12-04 | [The reranker judges documents, not chunks](024-2026-12-04-the-reranker-judges-documents.md) |
