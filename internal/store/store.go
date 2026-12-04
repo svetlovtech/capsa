@@ -392,10 +392,12 @@ type WriteOptions struct {
 	// last looked. Only a write that changes content is refused: an
 	// unchanged one writes nothing.
 	ExceptLeaseOf string
-	// AnyLeaseRefuses refuses the write while any lease row sits on the
+	// AnyLeaseRefuses refuses the write while a live lease sits on the
 	// concept, whoever holds it: the janitor's rule, and the rule the service
 	// gives a writer that carries no token of its own — such a writer holds
-	// no lease, so no lease is its own.
+	// no lease, so no lease is its own. A lease that ran out does not refuse
+	// it: the task is free, as it is to a claim. ExceptLeaseOf counts rows
+	// instead (leaseGuard).
 	AnyLeaseRefuses bool
 	// Audit, when set, is the row the write records with itself, in the same
 	// transaction: a change the feed shows is never without its row, and a
@@ -644,9 +646,18 @@ func atOrPast(stored, expected int) bool {
 }
 
 // leaseGuard closes the UPDATE of a guarded concept write ($18: the token
-// whose transition it is, $19: whether any lease refuses the write).
+// whose transition it is, $19: the rule without a token, any live lease).
+// The two rules count different things on purpose. A token's rule counts
+// lease rows: one that ran out still names its holder until someone takes
+// the task over or the janitor releases it, and another token's put waits
+// for that rather than stepping over the holder's late work — a token that
+// wants the task claims it. The rule without a token counts live leases:
+// the janitor writes only after it removed the rows that ran out, and a
+// writer that cannot claim — the import, the CLI's lint fix — writes a task
+// whose lease ran out as the free task it is. The database's clock decides
+// when a lease has run out, as it does for a claim.
 const leaseGuard = ` AND NOT EXISTS (SELECT 1 FROM memory_task_leases l WHERE l.concept_id = memory_concepts.id
-	AND ($19::boolean OR l.token_id IS DISTINCT FROM $18::uuid))`
+	AND (CASE WHEN $19::boolean THEN l.lease_until > now() ELSE l.token_id IS DISTINCT FROM $18::uuid END))`
 
 // conceptAudit records a concept write in the audit log, inside the write's
 // transaction. The detail is identifiers only: created, changed, the version
@@ -791,42 +802,71 @@ func (r *Repo) openSummaries(out []ConceptSummary) error {
 }
 
 // DeleteConceptsNotIn removes the concepts of the bundle whose path is not
-// in paths (an import of a bundle that lost files); returns how many went.
-// With an audit row, each deleted concept gets one (action, bundle, path
-// and the version it had) in the same statement: a client of the change
-// feed can drop what it cached, and a deleted concept is never without its
-// row. Only the named bundle's concepts are touched, whatever their path.
-func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string, audit *AuditRow) (int64, error) {
-	stmt := `DELETE FROM memory_concepts WHERE bundle_id = $1::uuid AND NOT (path = ANY($2::text[]))`
+// in paths (an import of a bundle that lost files), except a task a live
+// lease sits on: a claimed task is its holder's, and an import does not
+// delete it (docs/tasks-skills.md §3). Returns how many went and how many
+// were kept for a lease. With an audit row, each deleted concept gets one
+// (action, bundle, path and the version it had) in the same statement: a
+// client of the change feed can drop what it cached, and a deleted concept
+// is never without its row. Only the named bundle's concepts are touched,
+// whatever their path. The lease is looked at in the statement that
+// deletes, on its own snapshot: a claim the import read before is seen, and
+// a claim that lands while the statement holds the row finds the row gone.
+func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths []string, audit *AuditRow) (gone, kept int64, err error) {
+	// candidates: the concepts the directory no longer names. gone: those of
+	// them no live lease holds, deleted. kept: those a live lease holds — the
+	// set the delete left behind, read on the statement's one snapshot (the
+	// delete's own rows stay visible to it, so the survivors are not counted
+	// from the table).
+	const candidates = `candidates AS (
+		SELECT c.id AS id FROM memory_concepts c
+		WHERE c.bundle_id = $1::uuid AND NOT (c.path = ANY($2::text[]))
+	)`
+	const goneCTE = `gone AS (
+		DELETE FROM memory_concepts WHERE id IN (SELECT id FROM candidates)
+			AND NOT EXISTS (SELECT 1 FROM memory_task_leases l WHERE l.concept_id = memory_concepts.id AND l.lease_until > now())
+		RETURNING path, version
+	)`
+	const counts = `SELECT (SELECT count(*) FROM gone) AS gone,
+		(SELECT count(*) FROM candidates c WHERE EXISTS (
+			SELECT 1 FROM memory_task_leases l WHERE l.concept_id = c.id AND l.lease_until > now())) AS kept`
+	stmt := `WITH ` + candidates + `, ` + goneCTE + counts
 	args := []any{bundleID, toArray(paths)}
 	if audit != nil {
-		stmt = `WITH gone AS (` + stmt + ` RETURNING path, version)
+		stmt = `WITH ` + candidates + `, ` + goneCTE + `, logged AS (
 			INSERT INTO memory_audit_log (token_id, actor, action, bundle_id, path, detail)
 			SELECT $3::uuid, $4, $5, $1::uuid, gone.path,
 				json_build_object('deleted', true, 'version', gone.version, 'changed', true)
-			FROM gone`
+			FROM gone RETURNING 1
+		) ` + counts
 		args = append(args, nullIfEmpty(audit.TokenID), audit.Actor, audit.Action)
 	}
 	// In a transaction, so that the lock the audit insert takes is held
 	// until commit: the delete and its rows are one statement.
-	var n int64
-	err := r.withTx(ctx, func(tx pgx.Tx) error {
+	err = r.withTx(ctx, func(tx pgx.Tx) error {
 		if audit != nil {
 			if err := lockAudit(ctx, tx); err != nil {
 				return err
 			}
 		}
-		ct, err := tx.Exec(ctx, stmt, args...)
+		rows, err := tx.Query(ctx, stmt, args...)
 		if err != nil {
 			return mapErr(err)
 		}
-		n = ct.RowsAffected()
+		n, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[struct {
+			Gone int64 `db:"gone"`
+			Kept int64 `db:"kept"`
+		}])
+		if err != nil {
+			return mapErr(err)
+		}
+		gone, kept = n.Gone, n.Kept
 		return nil
 	})
 	if err != nil {
-		return 0, fmt.Errorf("delete missing concepts: %w", err)
+		return 0, 0, fmt.Errorf("delete missing concepts: %w", err)
 	}
-	return n, nil
+	return gone, kept, nil
 }
 
 // Version is one stored version of a concept.
