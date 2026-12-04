@@ -1523,7 +1523,7 @@ func TestMemoryChanges(t *testing.T) {
 	assert.GreaterOrEqual(t, ahead["next_cursor"].(float64), last)
 	assert.Less(t, ahead["next_cursor"].(float64), last+1000)
 
-	// The feed says what the write was: the fourteen kinds are the service's;
+	// The feed says what the write was: the fifteen kinds are the service's;
 	// a skill with files is two rows, the files' the lower id.
 	se := f.endpoint(t, f.plain["skill"])
 	se.must("skill_put", `{"bundle":"ops","name":"feed","description":"d","body":"b","files":[{"path":"a.md","content":"A"}]}`)

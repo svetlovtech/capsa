@@ -29,7 +29,7 @@ import (
 var settings = []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
-	"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
+	"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS",
 	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_FTS_CONFIG", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
@@ -87,6 +87,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, 20, cfg.RerankCandidates)
 	assert.Zero(t, cfg.RerankMinScore)
 	assert.Equal(t, 15*time.Minute, cfg.TaskLease)
+	assert.Equal(t, embed.DefaultTimeout, cfg.EmbeddingsTimeout, "the default: 30 s a request")
 	p, err := cfg.NewProvider()
 	require.NoError(t, err)
 	assert.Nil(t, p, "no base URL: no provider, full-text only")
@@ -148,6 +149,10 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a fallback URL that is not http(s)", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://x/v1", "CAPSA_EMBEDDINGS_FALLBACK_URL": "tei:8080"}, "CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL"},
 		{"a fallback key without a URL", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://x/v1", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY": "k"}, "CAPSA_EMBEDDINGS_FALLBACK_URL is not"},
 		{"a fallback without a first endpoint", map[string]string{"CAPSA_EMBEDDINGS_FALLBACK_URL": "http://x/v1"}, "needs a first endpoint"},
+		{"a timeout that is not a number", map[string]string{"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS": "x"}, "must be an integer"},
+		{"a timeout of zero", map[string]string{"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS": "0"}, "at least 1"},
+		{"a timeout that is negative", map[string]string{"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS": "-30"}, "at least 1"},
+		{"a timeout that cannot be a duration", map[string]string{"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS": "9223372037"}, "at most"},
 		{"an interval that is not a number", map[string]string{"CAPSA_INDEX_INTERVAL_SECONDS": "x"}, "must be an integer"},
 		{"an ef_search that is not a number", map[string]string{"CAPSA_VECTOR_EF_SEARCH": "x"}, "must be an integer"},
 		{"an ef_search of zero", map[string]string{"CAPSA_VECTOR_EF_SEARCH": "0"}, "1 or more"},
@@ -193,6 +198,67 @@ func TestTaskLeaseConfig(t *testing.T) {
 	// A Config built by hand: zero is the default, a negative one is refused.
 	assert.NoError(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}).Validate())
 	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", TaskLease: -time.Second}).Validate(), "greater than 0")
+}
+
+// An embeddings request's time is a length too: the default is 30 seconds,
+// any positive number of seconds is taken, and zero or a negative one is
+// refused. The provider the configuration builds gets the value — the
+// fallback endpoint too — and a request that runs out of it has its batch
+// split (internal/embed).
+func TestEmbeddingsTimeoutConfig(t *testing.T) {
+	withDatabase(t)
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, 30*time.Second, cfg.EmbeddingsTimeout, "the default")
+	primary, _ := clientsOf(t, mustProvider(t, &cfg))
+	assert.Equal(t, 30*time.Second, primary.Timeout(), "the client's request timeout follows the setting")
+
+	// Both endpoints get it: the second is built from the first's configuration.
+	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_URL", "https://mirror.example/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", " 120 ")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, 2*time.Minute, cfg.EmbeddingsTimeout, "trimmed")
+	primary, secondary := clientsOf(t, mustProvider(t, &cfg))
+	assert.Equal(t, 2*time.Minute, primary.Timeout())
+	assert.Equal(t, 2*time.Minute, secondary.Timeout(), "the fallback endpoint gets the same time")
+
+	// A Config built by hand: zero is the default, a negative one is refused.
+	assert.NoError(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}).Validate())
+	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", EmbeddingsTimeout: -time.Second}).Validate(), "at least 1")
+	handBuilt := &Config{DatabaseURL: "postgres://u:p@db:5432/capsa", EmbeddingsBaseURL: "http://127.0.0.1:8080/v1", EmbeddingsModel: "m"}
+	primary, secondary = clientsOf(t, mustProvider(t, handBuilt))
+	assert.Equal(t, embed.DefaultTimeout, primary.Timeout(), "a zero is the client's default")
+	assert.Nil(t, secondary)
+}
+
+func mustProvider(t *testing.T, cfg *Config) embed.Provider {
+	t.Helper()
+	p, err := cfg.NewProvider()
+	require.NoError(t, err)
+	return p
+}
+
+// clientsOf is the embeddings client under a provider built by NewProvider —
+// the one the query cache wraps — and, under a failover, the second
+// endpoint's (nil without one).
+func clientsOf(t *testing.T, p embed.Provider) (primary, secondary *embed.OpenAI) {
+	t.Helper()
+	if cached, ok := p.(*embed.Cached); ok {
+		p = cached.Inner()
+	}
+	if fo, ok := p.(*embed.Failover); ok {
+		p, secondary = fo.Primary(), openAIOf(t, fo.Secondary())
+	}
+	return openAIOf(t, p), secondary
+}
+
+func openAIOf(t *testing.T, p embed.Provider) *embed.OpenAI {
+	t.Helper()
+	client, ok := p.(*embed.OpenAI)
+	require.True(t, ok, "an *embed.OpenAI: %T", p)
+	return client
 }
 
 // The MCP settings: the instructions come from a file that must hold

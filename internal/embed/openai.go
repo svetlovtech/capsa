@@ -41,7 +41,9 @@ type OpenAIConfig struct {
 	DataCollection string
 	// Batch is the number of texts per request (0 = 64).
 	Batch int
-	// Timeout is per request (0 = 30s).
+	// Timeout is how long one request gets, the whole exchange from the
+	// call to the last byte of the answer (0 = DefaultTimeout). A request
+	// that runs out of it has its batch split in halves (embedBatch).
 	Timeout time.Duration
 	// Client overrides the HTTP client (nil = Timeout applied).
 	Client *http.Client
@@ -62,10 +64,13 @@ type OpenAI struct {
 }
 
 const (
-	defaultBatch   = 64
-	defaultTimeout = 30 * time.Second
-	maxAttempts    = 3
+	defaultBatch = 64
+	maxAttempts  = 3
 )
+
+// DefaultTimeout is how long one embeddings request gets when no setting
+// names it: `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, 30 by default.
+const DefaultTimeout = 30 * time.Second
 
 // NewOpenAI validates the configuration and returns the provider.
 func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
@@ -85,7 +90,7 @@ func NewOpenAI(cfg *OpenAIConfig) (*OpenAI, error) {
 		cfg.Batch = defaultBatch
 	}
 	if cfg.Timeout <= 0 {
-		cfg.Timeout = defaultTimeout
+		cfg.Timeout = DefaultTimeout
 	}
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: cfg.Timeout}
@@ -102,6 +107,10 @@ func (p *OpenAI) Name() string { return p.cfg.Model }
 
 // Dim returns the stored vector size.
 func (p *OpenAI) Dim() int { return p.cfg.Dim }
+
+// Timeout is how long one of this provider's requests gets, the default
+// applied.
+func (p *OpenAI) Timeout() time.Duration { return p.cfg.Timeout }
 
 // DenyDataCollection is the one value of DataCollection: OpenRouter's
 // provider.data_collection "deny", the only routing preference capsa sends.
@@ -138,7 +147,9 @@ type embeddingsResponse struct {
 // vector per text in order. A rate limit, a server error or an exchange that
 // did not complete is retried with backoff; anything else is final and is
 // returned at once — a client error (bad key, unknown model), or an answer
-// that is not usable (a wrong dimension, a body that does not parse).
+// that is not usable (a wrong dimension, a body that does not parse). A
+// request that runs out of time has its batch split and is asked again in
+// halves, down to one text (embedBatch).
 func (p *OpenAI) Embed(ctx context.Context, texts []string, kind Kind) ([][]float32, error) {
 	prefix, inputType := p.cfg.DocPrefix, "document"
 	if kind == Query {
@@ -151,7 +162,7 @@ func (p *OpenAI) Embed(ctx context.Context, texts []string, kind Kind) ([][]floa
 		for _, t := range texts[start:end] {
 			batch = append(batch, prefix+t)
 		}
-		vecs, err := p.request(ctx, batch, inputType)
+		vecs, err := p.embedBatch(ctx, batch, inputType)
 		if err != nil {
 			return nil, fmt.Errorf("embed %d..%d of %d with %s: %w", start, end, len(texts), p.cfg.Model, err)
 		}
@@ -160,7 +171,44 @@ func (p *OpenAI) Embed(ctx context.Context, texts []string, kind Kind) ([][]floa
 	return out, nil
 }
 
-// request posts one batch and retries the failures worth retrying.
+// embedBatch embeds one batch within the time a request gets. A request that
+// runs out of time is not asked again as it was — the same texts take the
+// same time: the batch is split in halves and each half is asked on its own,
+// down to one text. A local model on a CPU can answer a few chunks where it
+// cannot answer sixty-four, and the smaller request fits the time. One text
+// that still runs out of time keeps the retries of any exchange that did not
+// complete; a caller whose own deadline has passed gets the error at once,
+// since every smaller request would fail alike.
+func (p *OpenAI) embedBatch(ctx context.Context, batch []string, inputType string) ([][]float32, error) {
+	vecs, err := p.request(ctx, batch, inputType)
+	if err == nil || !ranOutOfTime(ctx, err, len(batch)) {
+		return vecs, err
+	}
+	half := len(batch) / 2
+	first, err := p.embedBatch(ctx, batch[:half], inputType)
+	if err != nil {
+		return nil, err
+	}
+	second, err := p.embedBatch(ctx, batch[half:], inputType)
+	if err != nil {
+		return nil, err
+	}
+	return append(first, second...), nil
+}
+
+// ranOutOfTime says whether a failed request has its batch split: it ended
+// with a timeout, the caller's context still lives, and there is more than
+// one text to halve. Only a deadline counts — the client's own timeout, or
+// a request's — not a dial or a handshake that timed out: an endpoint that
+// cannot be reached is not answered faster by a smaller request, and it
+// keeps the retries of an exchange that did not complete.
+func ranOutOfTime(ctx context.Context, err error, size int) bool {
+	return size > 1 && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded)
+}
+
+// request posts one batch and retries the failures worth retrying. A timeout
+// the caller can split by halving the batch is returned at once: asking for
+// the same texts again would run out of the same time.
 func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) ([][]float32, error) {
 	req := embeddingsRequest{Model: p.cfg.Model, Input: batch, Dimensions: p.cfg.Dim}
 	if p.cfg.InputType {
@@ -195,7 +243,7 @@ func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) 
 			return vecs, nil
 		}
 		lastErr = err
-		if !Retryable(err) {
+		if !Retryable(err) || ranOutOfTime(ctx, err, len(batch)) {
 			return nil, err
 		}
 	}

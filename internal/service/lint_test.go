@@ -165,6 +165,84 @@ func TestFixStoredBundle(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
 
+// The lease invariant has no door left open to the CLI. `FixBundleAs` writes
+// as the process, with a token of no id — and a token of no id holds no
+// lease, so its write is refused while any lease sits on the task: a fix
+// that would change a claimed task is refused with the holder named, the
+// fixes before it stand, and the run stops there. Any other write through
+// such a token is refused alike. The janitor writes without a token too,
+// and it is not refused — and no door: the lease that ran out is deleted
+// before its write, which finds none.
+func TestFixBundleAsLeavesAClaimedTaskAlone(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	owner := token(t, svc, store.ScopeWrite)
+	for path, content := range map[string]string{
+		"facts/bare": "---\ntype: Note\n---\n# Bare fact\n\nA fact with no title.\n",
+		"tasks/held": "---\ntype: Task\nstatus: open\n---\n# Held\n\nDo it.\n",
+	} {
+		_, _, err := svc.PutConcept(t.Context(), owner, f.slug, path, content)
+		require.NoError(t, err)
+	}
+	_, err := svc.ClaimTask(t.Context(), owner, f.slug, "tasks/held", "worker-a")
+	require.NoError(t, err)
+	before := f.get(t, "tasks/held")
+	require.Equal(t, okf.TaskInProgress, before.Status)
+
+	_, fixed, err := svc.FixBundleAs(t.Context(), "cli:lint", f.slug, true)
+	require.ErrorIs(t, err, store.ErrLeaseHeld)
+	assert.Contains(t, err.Error(), "tasks/held is held by worker-a until ", "the task, the holder and until when")
+	assert.Equal(t, []string{"facts/bare"}, pathsOf(fixed), "the fix before the task stands; the run stops at the task")
+	assert.Equal(t, 2, f.get(t, "facts/bare").Version)
+	assert.Equal(t, before.Version, f.get(t, "tasks/held").Version, "the claimed task is not written")
+	assert.Nil(t, auditOf(auditEntries(t, f.repo), "bundle.lint_fix", ""), "and no row for the run")
+
+	// Any write of the task through a token of no id is refused alike.
+	cli := systemToken("cli")
+	for name, write := range map[string]func() error{
+		"a put": func() error {
+			_, _, err := svc.PutConcept(t.Context(), cli, f.slug, "tasks/held", "---\ntype: Task\ntitle: Held\nstatus: done\n---\nDone, by someone else.\n")
+			return err
+		},
+		"a deprecation": func() error {
+			_, err := svc.DeprecateConcept(t.Context(), cli, f.slug, "tasks/held", "")
+			return err
+		},
+		"a put over it": func() error {
+			_, _, err := svc.PutConcept(t.Context(), cli, f.slug, "tasks/held", "---\ntype: Document\n---\nnot a task any more\n")
+			return err
+		},
+	} {
+		assert.ErrorIs(t, write(), store.ErrLeaseHeld, name)
+	}
+	// A concept that is nobody's task is still the CLI's to write.
+	_, _, err = svc.PutConcept(t.Context(), cli, f.slug, "facts/other", "---\ntype: Note\ntitle: Other\ndescription: A note.\n---\nA note.\n")
+	require.NoError(t, err)
+
+	// Once the task is free, the CLI fixes it.
+	_, err = svc.ReleaseTask(t.Context(), owner, f.slug, "tasks/held", "")
+	require.NoError(t, err)
+	_, fixed, err = svc.FixBundleAs(t.Context(), "cli:lint", f.slug, true)
+	require.NoError(t, err)
+	assert.Len(t, fixed, 1)
+	assert.Equal(t, "tasks/held", fixed[0].Path)
+	assert.Equal(t, "cli:lint", f.versions(t, "tasks/held")[0].Actor, "the process writes it once it is free")
+	assert.Contains(t, f.get(t, "tasks/held").Content, "title: Held\n")
+
+	// The janitor: a lease that ran out is deleted before its write, and
+	// the write lands as the process's — the one id-less writer that may
+	// change a task somebody held.
+	_, err = svc.ClaimTask(t.Context(), owner, f.slug, "tasks/held", "worker-b")
+	require.NoError(t, err)
+	f.expire(t, "tasks/held")
+	n, err := svc.ReleaseExpiredTasks(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	got := f.get(t, "tasks/held")
+	assert.Equal(t, okf.TaskOpen, got.Status)
+	assert.Equal(t, JanitorActor, f.versions(t, "tasks/held")[0].Actor)
+}
+
 // assertActor checks who stored one version of a concept.
 func assertActor(t *testing.T, repo *store.Repo, slug, p string, version int, actor, msg string) {
 	t.Helper()
