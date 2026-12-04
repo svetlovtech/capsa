@@ -30,7 +30,7 @@ type conceptSpec struct {
 // seedFull stores a concept under the bundle's edge — its key, its bundle by
 // slug and uuid, the properties a listing or a search filters by, its file —
 // and gives the node's id. A missing status is stable, a missing version 1.
-func seedFull(t *testing.T, r *Repo, b *Bundle, s conceptSpec) int64 {
+func seedFull(t *testing.T, r *Repo, b *Bundle, s *conceptSpec) int64 {
 	t.Helper()
 	if s.version == 0 {
 		s.version = 1
@@ -88,40 +88,6 @@ func seedMany(t *testing.T, r *Repo, b *Bundle, n int, pathOf func(i int) string
 	}
 }
 
-// chunkSpec is a chunk as the tests store it. model is "" for a vector made
-// before the model was recorded; `m` is the configured model in these tests.
-type chunkSpec struct {
-	ord           int
-	heading, text string
-	vec           []float32
-	model         string
-}
-
-// seedChunk stores a chunk under the concept's edge. A chunk with no vector,
-// or with one another model made, is pending — the indexer's work.
-func seedChunk(t *testing.T, r *Repo, concept int64, s chunkSpec) int64 {
-	t.Helper()
-	pending := s.vec == nil || (s.model != "" && s.model != "m")
-	props := helix.Props{
-		helix.Prop("ord", helix.ExprVal(int64(s.ord))), helix.Prop("heading", helix.ExprVal(s.heading)),
-		helix.Prop("text", helix.ExprVal(s.text)), helix.Prop("pending", helix.ExprVal(pending)),
-	}
-	if s.vec != nil {
-		props = append(props, helix.Prop("embedding", helix.F32Array(s.vec...)))
-	}
-	if s.model != "" {
-		props = append(props, helix.Prop("embedding_model", helix.ExprVal(s.model)))
-	}
-	w := newWrite("seed_chunk")
-	w.Bind("c", ByID(w.I64s("_ids", []int64{concept})))
-	w.Bind("k", helix.G().N(helix.NodeVar("c")).AddN(helixdb.LabelChunk, props))
-	w.Bind("e", helix.G().N(helix.NodeVar("c")).AddE(helixdb.EdgeHasChunk, helix.NodeVar("k"), nil))
-	ans := mustSend(t, r, w)
-	id, ok := ans.ID("k")
-	require.True(t, ok)
-	return id
-}
-
 // linkConcepts makes a link of the kind from one concept to another.
 func linkConcepts(t *testing.T, r *Repo, from, to int64, kind string) {
 	t.Helper()
@@ -130,26 +96,4 @@ func linkConcepts(t *testing.T, r *Repo, from, to int64, kind string) {
 	w.Bind("b", ByID(w.I64s("_b", []int64{to})))
 	w.Bind("e", helix.G().N(helix.NodeVar("a")).AddE(helixdb.EdgeLinks, helix.NodeVar("b"), helix.Props{helix.Prop("kind", helix.ExprVal(kind))}))
 	mustSend(t, r, w)
-}
-
-// tagConcept gives the concept a tag: the Tag node is made if no concept
-// carried it yet, and the edge is written to the node as it stands then.
-func tagConcept(t *testing.T, r *Repo, concept int64, name string) {
-	t.Helper()
-	w := newWrite("seed_tag")
-	tag := w.Str("_name", name)
-	w.Lookup("t", helixdb.LabelTag, "name", tag)
-	w.Unless("n", "t", helix.G().AddN(helixdb.LabelTag, helix.Props{helix.Prop("name", tag)}))
-	w.Bind("c", ByID(w.I64s("_ids", []int64{concept})))
-	w.Bind("t2", helix.G().NWithLabelWhere(helixdb.LabelTag, helix.SourceEq("name", tag)))
-	w.Bind("e", helix.G().N(helix.NodeVar("c")).AddE(helixdb.EdgeHasTag, helix.NodeVar("t2"), nil))
-	mustSend(t, r, w)
-}
-
-// unit is a one-hot vector of the stored width: two of them are orthogonal,
-// one is identical to itself, so a cosine is exactly 0 or 1.
-func unit(i int) []float32 {
-	v := make([]float32, VectorDim)
-	v[i] = 1
-	return v
 }
