@@ -1,5 +1,14 @@
 # Retrieval eval: 75 questions, 4 methods
 
+> **Which corpus, which questions (2026-12-04).** Every row of this report is
+> on the first experiment's corpus — the repository's own markdown
+> (`knowledge-base/…`, `backend/…`, `infra/…`) — and on its 75 questions as
+> that experiment defined them, before they were merged into the
+> `agentops-okf` set. It is not the corpus of [fts_neutral.md](fts_neutral.md),
+> [fts_bm25.md](fts_bm25.md) or of the vector rows of
+> [agentops_okf.md](agentops_okf.md), and no row here belongs beside those in
+> one table. Every arm on `agentops-okf` is in [agentops_okf.md](agentops_okf.md).
+
 File-level recall (a hit = a gold file in the top-k). Cost = bytes an agent reads up to the first hit (files for grep/fts-file, chunks for chunked methods).
 
 | method | R@1 | R@3 | R@5 | R@10 | MRR@10 | all-gold@10 | avg KB to answer | no-result |

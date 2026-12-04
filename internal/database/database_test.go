@@ -51,14 +51,38 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
-// scratch is the DSN of a fresh, empty scratch database, dropped when the test
-// ends.
+// scratch is the DSN of a fresh, empty scratch database — neither extension
+// created in it — dropped when the test ends.
 func scratch(t *testing.T) string {
 	t.Helper()
 	u := instance(t)
 	require.NoError(t, EnsureDatabase(t.Context(), u.String()))
 	t.Cleanup(func() { dropDatabase(t, u) })
+	bare(t, u.String())
 	return u.String()
+}
+
+// bare takes both extensions out of the database of dsn: the state of a new
+// database on a server that has the packages and nothing created in it. (The
+// ParadeDB image creates both in template1, so every new database has them;
+// other servers start with neither.)
+func bare(t *testing.T, dsn string) {
+	t.Helper()
+	conn := connect(t, dsn)
+	_, err := conn.Exec(t.Context(), `DROP EXTENSION IF EXISTS pg_search CASCADE`)
+	require.NoError(t, err)
+	_, err = conn.Exec(t.Context(), `DROP EXTENSION IF EXISTS vector CASCADE`)
+	require.NoError(t, err)
+	_ = conn.Close(t.Context())
+}
+
+// searchExtensionExists reports whether pg_search is created in the database
+// of conn.
+func searchExtensionExists(t *testing.T, conn *pgx.Conn) bool {
+	t.Helper()
+	var found bool
+	require.NoError(t, conn.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_search')`).Scan(&found))
+	return found
 }
 
 // connect opens one connection to the database of dsn, closed when the test
@@ -279,6 +303,7 @@ func TestMigrateUpIdempotent(t *testing.T) {
 	assert.True(t, relationExists(t, conn, "memory_bundles"), "the first run applies the schema")
 	assert.True(t, relationExists(t, conn, MigrationsTable), "the ledger is the table the package names")
 	assert.True(t, extensionExists(t, conn), "the first run creates pgvector")
+	assert.True(t, searchExtensionExists(t, conn), "and pg_search, the word search's")
 	assert.Equal(t, migrated, ledger(t, conn), "the first run takes the ledger to the last version, clean")
 	assert.Contains(t, logs.String(), "schema is up to date")
 
@@ -325,6 +350,7 @@ func TestMigrateUpConcurrent(t *testing.T) {
 	conn := connect(t, dsn)
 	assert.True(t, relationExists(t, conn, "memory_bundles"))
 	assert.Equal(t, ledgerRow{Version: currentVersion(t)}, ledger(t, conn), "one ledger, at the last version, however many starters")
+	assert.Equal(t, "v", indexValidity(t, conn, SearchIndexName), "and one valid word search index: built under the lock, once")
 }
 
 func TestEnsureDatabase(t *testing.T) {

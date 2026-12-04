@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -109,16 +112,60 @@ func TestCLIService(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "embeddings configuration: embeddings provider:")
 	})
-	t.Run("the text-search configuration", func(t *testing.T) {
-		// What NewRepo refuses is the database's to refuse, and the error
-		// names the setting — never "the content key", which is no setting.
-		c := &cli{cfg: capsa.Config{DatabaseURL: loaded.cfg.DatabaseURL, FTSConfig: "no_such_configuration"}, logger: quiet}
-		_, err := c.service()
+	t.Run("the word search's extension", func(t *testing.T) {
+		// A process needs pg_search in the database, and is told on the way
+		// in what is missing and who installs it — before any migration runs.
+		// The role here may not create it (it is not a superuser's to make),
+		// and a superuser would have had it made by the same step.
+		quiet := slog.New(slog.DiscardHandler)
+		mu, err := url.Parse(testdb.DSN(t))
+		require.NoError(t, err)
+		mu.Path = "/postgres" // the instance's maintenance database
+		maintenance := mu.String()
+		admin, err := pgx.Connect(t.Context(), maintenance)
+		require.NoError(t, err)
+		var super bool
+		require.NoError(t, admin.QueryRow(t.Context(), `SELECT rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&super))
+		if !super {
+			_ = admin.Close(t.Context())
+			t.Skip("the test user is not a superuser: roles cannot be made here")
+		}
+		role := fmt.Sprintf("capsa_nosearch_%d", time.Now().UnixNano())
+		password := "nosearch-password-not-shown"
+		_, err = admin.Exec(t.Context(), "CREATE ROLE "+pgx.Identifier{role}.Sanitize()+" LOGIN PASSWORD '"+password+"'")
+		require.NoError(t, err)
+		// Registered before the scratch database's own cleanup, so it runs
+		// after it: the role holds a privilege on that database.
+		t.Cleanup(func() {
+			c, err := pgx.Connect(context.Background(), maintenance)
+			if err != nil {
+				return
+			}
+			defer func() { _ = c.Close(context.Background()) }()
+			_, _ = c.Exec(context.Background(), "DROP ROLE IF EXISTS "+pgx.Identifier{role}.Sanitize())
+		})
+		dsn := scratch(t)
+		u, err := url.Parse(dsn)
+		require.NoError(t, err)
+		_, err = admin.Exec(t.Context(), "GRANT CONNECT ON DATABASE "+pgx.Identifier{strings.TrimPrefix(u.Path, "/")}.Sanitize()+" TO "+pgx.Identifier{role}.Sanitize())
+		require.NoError(t, err)
+		_ = admin.Close(t.Context())
+		// In the scratch database — vector stays: this role's step is
+		// pg_search's.
+		inScratch, err := pgx.Connect(t.Context(), dsn)
+		require.NoError(t, err)
+		_, err = inScratch.Exec(t.Context(), `DROP EXTENSION pg_search`)
+		require.NoError(t, err)
+		_ = inScratch.Close(t.Context())
+		u.User = url.UserPassword(role, password)
+
+		c := &cli{cfg: capsa.Config{DatabaseURL: u.String()}, logger: quiet}
+		_, err = c.service()
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "configuration: CAPSA_FTS_CONFIG:")
-		assert.Contains(t, err.Error(), "no_such_configuration")
-		assert.NotContains(t, err.Error(), "content key")
-		assert.Nil(t, c.pool)
+		assert.Contains(t, err.Error(), "migrate the database: the pg_search extension (ParadeDB) is missing and could not be created")
+		assert.Contains(t, err.Error(), "superuser")
+		assert.Contains(t, err.Error(), "capsa doctor")
+		assert.Nil(t, c.pool, "a service that could not be wired releases its pool")
 	})
 }
 

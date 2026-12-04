@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -55,8 +56,8 @@ type Hit struct {
 	Heading        string     `db:"heading"`
 	Text           string     `db:"text"`
 	Version        int        `db:"version"`
-	// Score is the cosine similarity for a vector search and ts_rank_cd for
-	// a full-text one; the two are not comparable.
+	// Score is the cosine similarity for a vector search and the BM25 score
+	// for a word search (SearchFTS); the two are not comparable.
 	Score float32 `db:"score"`
 }
 
@@ -174,40 +175,48 @@ func (r *Repo) openHits(hits []Hit) error {
 	return nil
 }
 
-// SearchFTS ranks the chunks by full-text relevance. The terms come from
-// the service; ftsQuery splits them: a word goes through the configured
-// text-search configuration and is matched as a prefix, a term of an
-// unspaced script by its bigrams (fts.go). It is the fallback when no
-// embedding provider answered, and the weaker signal of the three: measured
-// through the product on the benchmark corpus (75 questions over 5,758
-// chunks, 2026-12-03) it found 24 % R@5, where the benchmark's grep over the
-// files found 37 % and the vectors 91–93 % — docs/eval/fts_neutral.md and
-// docs/eval/models_strict.md. It does not beat grepping the files.
-func (r *Repo) SearchFTS(ctx context.Context, terms []string, f *Filter, limit int) ([]Hit, error) {
-	words, fragments := ftsQuery(terms, r.configName() == noDictionary)
-	if len(words) == 0 && len(fragments) == 0 {
+// ftsQueryArgs is the search by words after the filter's six parameters: $7
+// is the query's text and $8 the limit.
+const ftsQuerySQL = `SELECT ` + hitColumns + `, pdb.score(k.id) AS score FROM ` + hitJoins +
+	` WHERE k.text ||| $7 AND ` + filterSQL +
+	` ORDER BY pdb.score(k.id) DESC, c.path, c.id, k.ord LIMIT $8`
+
+// SearchFTS ranks the chunks by the words of the query with BM25, through
+// pg_search (ParadeDB): `k.text ||| $7` tokenises the query with the indexed
+// column's tokeniser — unicode_words, the default: word boundaries by UAX
+// #29, lowercased — and matches a chunk carrying any of its terms;
+// pdb.score(k.id) is the row's BM25 score over the installation's index. It
+// is the fallback when no embedding provider answers, and the only search of
+// an installation without one. Measured through the product on the benchmark
+// corpus (75 questions over 5,758 chunks, 2026-12-04): docs/eval/fts_bm25.md
+// and docs/eval/agentops_okf.md, beside the tsvector search it replaced (24 %
+// R@5, docs/eval/fts_neutral.md).
+//
+// The text is a parameter and never interpolated: `|||` takes it as words to
+// tokenise, so no syntax of ours reaches a query parser — unlike `@@@`,
+// which parses. The match needs the ParadeDB index (database.SearchIndexName);
+// without it the statement is an error ("does not contain a USING paradedb
+// index"), never a scan — which is why the binary builds the index at every
+// start (database.ensureSearchIndex), before any process searches. A query of
+// no term (blank, or only punctuation) is asked of nothing: an empty answer.
+//
+// The order among equal scores is the statement's — the path, the concept,
+// the chunk's place — so the answer does not depend on the plan: the scan
+// hands back every match and a top-N sort cuts it, with or without the
+// tie-breakers (EXPLAIN ANALYZE on a 3,000-row table of the query's shape:
+// Limit → Sort (top-N heapsort) → Hash Join → Custom Scan (ParadeDB Base
+// Scan) both ways, 2026-12-04).
+func (r *Repo) SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error) {
+	if strings.TrimSpace(text) == "" {
 		return nil, nil
 	}
-	rows, err := r.conn().Query(ctx, `WITH lex AS (
-		SELECT DISTINCT l AS lexeme
-		FROM unnest($7::text[]) AS t(word),
-		LATERAL unnest(tsvector_to_array(to_tsvector('`+r.configName()+`', t.word))) AS l(lexeme)
-	), q AS (
-		SELECT to_tsquery('simple', NULLIF(array_to_string(ARRAY[
-			(SELECT string_agg(quote_literal(lexeme) || ':*', ' | ') FROM lex),
-			(SELECT string_agg(fragment, ' | ') FROM unnest($9::text[]) AS b(fragment))
-		], ' | '), '')) AS tsq
-	)
-	SELECT `+hitColumns+`, ts_rank_cd(k.tsv, q.tsq, 1) AS score FROM q, `+hitJoins+
-		` WHERE q.tsq IS NOT NULL AND k.tsv @@ q.tsq AND `+filterSQL+
-		` ORDER BY score DESC, c.path, k.ord LIMIT $8`,
-		append(filterArgs(f), toArray(words), limit, toArray(fragments))...)
+	rows, err := r.conn().Query(ctx, ftsQuerySQL, append(filterArgs(f), text, limit)...)
 	if err != nil {
-		return nil, fmt.Errorf("full-text search: %w", err)
+		return nil, fmt.Errorf("word search: %w", err)
 	}
 	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Hit])
 	if err != nil {
-		return nil, opErr("full-text search", err)
+		return nil, opErr("word search", err)
 	}
 	if err := r.openHits(out); err != nil {
 		return nil, err

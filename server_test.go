@@ -142,7 +142,8 @@ func TestServerStartRefusals(t *testing.T) {
 	closed.Close() // the test's own cleanup closes it again, which is a no-op
 	err := NewServer(&Config{DatabaseURL: "postgres://u:p@db/capsa"}, nil).Start(t.Context(), closed, nil)
 	require.Error(t, err, "a nil logger is the default one")
-	assert.Contains(t, err.Error(), "content check at startup")
+	assert.Contains(t, err.Error(), "capsa: configuration:", "the first question the server asks the database is the word search's extension")
+	assert.Contains(t, err.Error(), "closed pool")
 
 	fresh := NewServer(&Config{}, nil)
 	assert.Nil(t, fresh.Handler(), "no routes before Start")

@@ -67,7 +67,8 @@ jobs:
         run: golangci-lint run --timeout 10m ./...
 
   # -------------------------------------------------------------------------
-  # Test: the suite against a pgvector PostgreSQL, with -race, shuffled, and a
+  # Test: the suite against a PostgreSQL with pgvector and pg_search (the
+  # ParadeDB image, the one tag everywhere), with -race, shuffled, and a
   # coverage gate on the total.
   # -------------------------------------------------------------------------
   test:
@@ -78,13 +79,17 @@ jobs:
       contents: read
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        # The same pinned tag as docker-compose.yml and scripts/smoke.sh.
+        image: paradedb/paradedb:0.27.1-pg17
         env:
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
+        # Over TCP, not the unix socket: the image's bootstrap creates the
+        # extensions before the final server starts, and the temporary server
+        # of the initialisation answers on the socket alone.
         options: >-
-          --health-cmd "pg_isready -U postgres"
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -230,8 +235,9 @@ jobs:
         run: go build ./...
 
   # -------------------------------------------------------------------------
-  # Smoke: build the binary and run the end-to-end test against pgvector
-  # (doctor, serve, tokens, import, MCP search, export, decrypt).
+  # Smoke: build the binary and run the end-to-end test against a PostgreSQL
+  # with pgvector and pg_search (doctor, serve, tokens, import, MCP search,
+  # export, decrypt).
   # -------------------------------------------------------------------------
   smoke:
     name: Smoke
@@ -241,13 +247,17 @@ jobs:
       contents: read
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        # The same pinned tag as docker-compose.yml and scripts/smoke.sh.
+        image: paradedb/paradedb:0.27.1-pg17
         env:
           POSTGRES_PASSWORD: postgres
         ports:
           - 5432:5432
+        # Over TCP, not the unix socket: the image's bootstrap creates the
+        # extensions before the final server starts, and the temporary server
+        # of the initialisation answers on the socket alone.
         options: >-
-          --health-cmd "pg_isready -U postgres"
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10

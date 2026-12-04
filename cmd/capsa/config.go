@@ -88,8 +88,6 @@ var configSettings = []setting{
 	{name: "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", value: func(c *capsa.Config) string { return seconds(c.EmbeddingsTimeout) }, scope: shared},
 	{name: "CAPSA_VECTOR_EF_SEARCH", value: func(c *capsa.Config) string { return strconv.Itoa(c.VectorEFSearch) }, scope: shared,
 		note: "the vector index's width: more candidates, a better recall, a slower search"},
-	{name: "CAPSA_FTS_CONFIG", value: func(c *capsa.Config) string { return c.FTSConfig }, scope: shared,
-		note: "how the full-text fallback matches words: one of the database's text-search configurations"},
 	{name: "CAPSA_INDEX_INTERVAL_SECONDS", value: func(c *capsa.Config) string { return seconds(c.IndexInterval) }, scope: shared},
 	{name: "CAPSA_TASK_LEASE_SECONDS", value: func(c *capsa.Config) string { return seconds(c.TaskLease) }, scope: shared,
 		note: "how long a claim holds a task"},

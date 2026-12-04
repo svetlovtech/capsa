@@ -40,10 +40,12 @@ func TestVectorSettingsOnEveryPooledConnection(t *testing.T) {
 		c, err := pool.Acquire(t.Context())
 		require.NoError(t, err)
 		load(c.Conn())
-		var ef, scan string
+		var ef, scan, plans string
 		require.NoError(t, c.QueryRow(t.Context(), `SHOW hnsw.ef_search`).Scan(&ef))
 		require.NoError(t, c.QueryRow(t.Context(), `SHOW hnsw.iterative_scan`).Scan(&scan))
+		require.NoError(t, c.QueryRow(t.Context(), `SHOW plan_cache_mode`).Scan(&plans))
 		assert.Equal(t, "77", ef, "the configured width, on every connection")
+		assert.Equal(t, searchPlanMode, plans, "the plan mode the word search needs, on every connection")
 		if older75 {
 			assert.Equal(t, "off", scan, "the server predates the setting: its default stands")
 		} else {
@@ -58,9 +60,11 @@ func TestVectorSettingsOnEveryPooledConnection(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = fresh.Close(context.Background()) }()
 	load(fresh)
-	var ef string
+	var ef, plans string
 	require.NoError(t, fresh.QueryRow(t.Context(), `SHOW hnsw.ef_search`).Scan(&ef))
 	assert.Equal(t, "40", ef, "pgvector's own default stands outside the pool: per connection, never per database")
+	require.NoError(t, fresh.QueryRow(t.Context(), `SHOW plan_cache_mode`).Scan(&plans))
+	assert.Equal(t, "auto", plans, "and the plan mode is capsa's connections', not the database's")
 }
 
 // The iterative scan is set on pgvector 0.8.0 and newer and left alone
@@ -81,11 +85,11 @@ func TestVectorSettingsAreVersionGuarded(t *testing.T) {
 
 // indexValidity is pg_index's word on the vector index: "v" valid, "i"
 // invalid, "" absent.
-func indexValidity(t *testing.T, conn *pgx.Conn) string {
+func indexValidity(t *testing.T, conn *pgx.Conn, name string) string {
 	t.Helper()
 	var validity *string
 	err := conn.QueryRow(t.Context(), `SELECT i.indisvalid::text FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-		WHERE c.relname = $1`, VectorIndexName).Scan(&validity)
+		WHERE c.relname = $1`, name).Scan(&validity)
 	if err != nil {
 		require.ErrorIs(t, err, pgx.ErrNoRows)
 		return ""
@@ -104,13 +108,13 @@ func TestEnsureVectorIndex(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
 	require.NoError(t, MigrateUp(t.Context(), dsn, logger))
 	conn := connect(t, dsn)
-	assert.Equal(t, "", indexValidity(t, conn), "an empty table gets no index: exact is the right search there")
+	assert.Equal(t, "", indexValidity(t, conn, VectorIndexName), "an empty table gets no index: exact is the right search there")
 	assert.Contains(t, logs.String(), "schema is up to date")
 	assert.NotContains(t, logs.String(), "building the vector index")
 
 	// Past the threshold: built, valid, and announced.
 	require.NoError(t, ensureVectorIndex(t.Context(), dsn, 0, logger))
-	assert.Equal(t, "v", indexValidity(t, conn))
+	assert.Equal(t, "v", indexValidity(t, conn, VectorIndexName))
 	assert.Contains(t, logs.String(), "building the vector index")
 	assert.Contains(t, logs.String(), "vector index ready")
 	logs.Reset()
@@ -120,15 +124,15 @@ func TestEnsureVectorIndex(t *testing.T) {
 	// The threshold counts rows: a table below it is left as it is, even
 	// with the threshold asked for after the index exists.
 	require.NoError(t, ensureVectorIndex(t.Context(), dsn, 5, logger))
-	assert.Equal(t, "v", indexValidity(t, conn), "an index that exists is never dropped")
+	assert.Equal(t, "v", indexValidity(t, conn, VectorIndexName), "an index that exists is never dropped")
 
 	// An invalid index is a build that did not finish: made again.
 	_, err := conn.Exec(t.Context(), `UPDATE pg_index SET indisvalid = false WHERE indexrelid = $1::regclass`, VectorIndexName)
 	require.NoError(t, err)
-	assert.Equal(t, "i", indexValidity(t, conn))
+	assert.Equal(t, "i", indexValidity(t, conn, VectorIndexName))
 	logs.Reset()
 	require.NoError(t, ensureVectorIndex(t.Context(), dsn, 0, logger))
-	assert.Equal(t, "v", indexValidity(t, conn))
+	assert.Equal(t, "v", indexValidity(t, conn, VectorIndexName))
 	assert.Contains(t, logs.String(), "vector index ready")
 
 	// The statement is the concurrent one, over the cosine operator on the
@@ -171,4 +175,51 @@ func TestOpenWithVectorTakesTheWidthFromTheArgument(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "100", efOf(pool), "zero: the default")
 	pool.Close()
+}
+
+// The word search index is built at every start, whatever the table holds —
+// unlike the vector index, it has no threshold, because the word search's
+// operator is an error without it; concurrently, once; a valid index is left
+// alone, an invalid one — a build that did not finish — is dropped and made
+// again. An empty table is indexed in milliseconds.
+func TestEnsureSearchIndex(t *testing.T) {
+	dsn := scratch(t)
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	require.NoError(t, MigrateUp(t.Context(), dsn, logger))
+	conn := connect(t, dsn)
+	assert.Equal(t, "v", indexValidity(t, conn, SearchIndexName), "built by the first start, over an empty table")
+	assert.Contains(t, logs.String(), "building the word search index")
+	assert.Contains(t, logs.String(), "word search index ready")
+
+	logs.Reset()
+	require.NoError(t, ensureSearchIndex(t.Context(), dsn, logger), "a valid index is left alone")
+	assert.NotContains(t, logs.String(), "building the word search index")
+	require.NoError(t, MigrateUp(t.Context(), dsn, logger), "at the next start too")
+	assert.NotContains(t, logs.String(), "building the word search index")
+
+	// An invalid index is a build that did not finish: made again.
+	_, err := conn.Exec(t.Context(), `UPDATE pg_index SET indisvalid = false WHERE indexrelid = $1::regclass`, SearchIndexName)
+	require.NoError(t, err)
+	assert.Equal(t, "i", indexValidity(t, conn, SearchIndexName))
+	logs.Reset()
+	require.NoError(t, ensureSearchIndex(t.Context(), dsn, logger))
+	assert.Equal(t, "v", indexValidity(t, conn, SearchIndexName))
+	assert.Contains(t, logs.String(), "word search index ready")
+
+	// Dropped by hand: the next start builds it again, before any search.
+	_, err = conn.Exec(t.Context(), `DROP INDEX `+SearchIndexName)
+	require.NoError(t, err)
+	assert.Equal(t, "", indexValidity(t, conn, SearchIndexName))
+	require.NoError(t, ensureSearchIndex(t.Context(), dsn, logger))
+	assert.Equal(t, "v", indexValidity(t, conn, SearchIndexName))
+
+	// The statement is the concurrent one, over the columns the word search
+	// reads: id for pdb.score, the join, the heading, the text it matches.
+	var def string
+	require.NoError(t, conn.QueryRow(t.Context(), `SELECT indexdef FROM pg_indexes WHERE indexname = $1`, SearchIndexName).Scan(&def))
+	assert.Equal(t, "CREATE INDEX "+SearchIndexName+" ON public.memory_chunks USING paradedb (id, concept_id, heading, text)", def)
+	var concurrent bool
+	require.NoError(t, conn.QueryRow(t.Context(), `SELECT indisvalid AND NOT indisready FROM pg_index WHERE indexrelid = $1::regclass`, SearchIndexName).Scan(&concurrent))
+	assert.False(t, concurrent, "valid and ready: a finished build")
 }

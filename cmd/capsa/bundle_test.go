@@ -122,7 +122,6 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 	assert.Contains(t, out.stderr, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL)")
 	assert.Contains(t, out.stderr, "chunks are pending")
 	got = oneJSONDocument(t, out)
-	assert.EqualValues(t, 0, got["rebuilt"])
 	assert.EqualValues(t, 0, got["embedded"])
 	assert.NotContains(t, out.stdout, "no embeddings endpoint", "the reason is the error, on stderr")
 }
@@ -286,7 +285,7 @@ func TestEmbedPending(t *testing.T) {
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL)")
 	assert.Contains(t, out.stderr, "chunks are pending")
-	assert.EqualValues(t, 0, oneJSONDocument(t, out)["rebuilt"], "the document is printed before the exit")
+	assert.EqualValues(t, 0, oneJSONDocument(t, out)["embedded"], "the document is printed before the exit")
 
 	// A closed database: nothing to count.
 	pool.Close()
@@ -339,7 +338,6 @@ func TestIndexAnswersWhatItDidBeforeItFails(t *testing.T) {
 	assert.Equal(t, exitFail, code, "the provider refused the second batch: the command fails")
 	assert.Contains(t, out.stderr, "status 401")
 	got := oneJSONDocument(t, out)
-	assert.EqualValues(t, 0, got["rebuilt"])
 	assert.EqualValues(t, 128, got["embedded"], "the batch that was embedded before the failure is in the document")
 	assert.NotContains(t, out.stdout, "key revoked", "the refusal is the error, on stderr")
 
@@ -573,7 +571,6 @@ func TestIndexLeavesAChunkTheProviderRefuses(t *testing.T) {
 	assert.Contains(t, out.stderr, "status 400")
 	assert.Contains(t, out.stderr, "in b", "the concept is named")
 	got = oneJSONDocument(t, out)
-	assert.EqualValues(t, 0, got["rebuilt"])
 	assert.EqualValues(t, 0, got["embedded"])
 	assert.EqualValues(t, 1, got["failed"])
 	assert.NotContains(t, out.stdout, marker)

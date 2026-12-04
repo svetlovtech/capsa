@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -12,8 +11,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
@@ -28,7 +25,7 @@ var settings = []string{
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION", "CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
 	"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS",
-	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_FTS_CONFIG", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
+	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE",
 	"CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS", "CAPSA_TOKEN",
@@ -135,45 +132,25 @@ func mustJSON(t *testing.T, out captured) map[string]any {
 	return m
 }
 
-// capsa index rebuilds the stored full-text vectors before it looks for an
-// embeddings endpoint — the backfill needs none — and then answers about the
-// pending chunks as before: with no endpoint that is an error, exit 1. The
-// document on stdout says what was done — the rebuild's count among it —
-// before the command fails, so a script can tell the rebuild happened; the
-// reason is the error, on stderr.
-func TestIndexRebuildsFullTextVectorsWithoutAProvider(t *testing.T) {
+// capsa index without an embeddings endpoint says so and exits 1, and still
+// answers with one document on stdout — what it embedded, nothing — printed
+// before the failure, so a script reads one answer; the reason is the error,
+// on stderr. (Until the word search moved to pg_search the command rebuilt
+// the stored full-text vectors first and answered `rebuilt`; a chunk's words
+// are in the index from its write now, and there is nothing to rebuild.)
+func TestIndexWithoutAProviderSaysSoAndAnswers(t *testing.T) {
 	clearSettings(t)
 	smoke, err := filepath.Abs("../../testdata/smoke")
 	require.NoError(t, err)
-	dsn := scratch(t)
+	scratch(t)
 	code, out := runArgs(t, "import", "--dir", smoke, "--slug", "smoke")
 	require.Equal(t, 0, code, out.stderr)
-	pool, err := pgxpool.New(t.Context(), dsn)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-	// What an upgrade leaves: the vectors without their record of a shape.
-	ct, err := pool.Exec(t.Context(), `UPDATE memory_chunks SET tsv_version = 0`)
-	require.NoError(t, err)
-	n := int(ct.RowsAffected())
-	require.Positive(t, n)
 
 	code, out = runArgs(t, "index")
 	assert.Equal(t, 1, code, "no embeddings endpoint: index says so and exits 1")
-	assert.Contains(t, out.stderr, fmt.Sprintf("rebuilt the full-text vectors of %d chunks", n))
 	assert.Contains(t, out.stderr, "no embeddings endpoint configured")
 	got := oneJSONDocument(t, out)
-	assert.EqualValues(t, n, got["rebuilt"], "the document says the rebuild happened, and how many")
-	assert.EqualValues(t, 0, got["embedded"], "and that nothing was embedded")
+	assert.EqualValues(t, 0, got["embedded"], "nothing was embedded, and the document says so")
+	assert.NotContains(t, got, "rebuilt", "nothing is rebuilt since the word search moved to pg_search")
 	assert.NotContains(t, out.stdout, "no embeddings endpoint", "the reason is the error, on stderr")
-	var due int
-	require.NoError(t, pool.QueryRow(t.Context(), `SELECT count(*) FROM memory_chunks WHERE tsv_version <> 1 OR tsv_config IS DISTINCT FROM 'simple'`).Scan(&due))
-	assert.Zero(t, due, "nothing is left to rebuild")
-
-	// Nothing due: the same document, with a rebuild of zero.
-	code, out = runArgs(t, "index")
-	assert.Equal(t, 1, code)
-	assert.NotContains(t, out.stderr, "rebuilt", "nothing due, nothing said")
-	got = oneJSONDocument(t, out)
-	assert.EqualValues(t, 0, got["rebuilt"])
-	assert.EqualValues(t, 0, got["embedded"])
 }
