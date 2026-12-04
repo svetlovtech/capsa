@@ -651,8 +651,14 @@ does not echo it. The server never runs with more rights than a token grants.
 ```json
 {"mcp": {"servers": {"capsa": {"type": "local",
   "command": ["/usr/local/bin/capsa", "mcp"],
-  "environment": {"CAPSA_DATABASE_URL": "postgres://…", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}"}}}}}
+  "environment": {"ENV_FILE": "/etc/capsa/capsa.env", "CAPSA_TOKEN": "{env:CAPSA_TOKEN}"}}}}}
 ```
+
+The entry carries the configuration by reference: `ENV_FILE` names the env
+file `capsa config export` writes, so no secret of it — the database
+password, an API key — enters a client's file. That is the entry `capsa token
+create --client <name> --transport stdio` prints; a stdio entry without an
+env file in use is a usage error (exit 2).
 
 Only the protocol reaches stdout; diagnostics go to stderr. It ends when the
 client closes the stream, and a signal ends it cleanly. The catalog is the
@@ -685,10 +691,14 @@ and `memory_list`, and the consolidation queue — `memory_inbox`,
   the store. It is also the consolidation's natural undo, with reopening an
   episode (its mark cleared, back to the queue) — v0.3.
 - **What the consolidation waits for, v0.3**: permanent episode vectors and
-  `memory_search(episodes: true)` over the whole log — they wait for the
-  per-bundle key rotation that the embedding-inversion research asks for
-  first, because the shortest, most personal texts are the ones inversion
-  recovers best; today the vector exists only while an episode waits (§6b).
+  `memory_search(episodes: true)` over the whole log — they wait for a design
+  of their own, not a rotation: the shortest, most personal texts are the ones
+  embedding inversion recovers best, and a permanent vector of them would be
+  in every dump; the rotation of the vectors that was to answer it was dropped
+  with [journal 018](journal/018-2026-12-03-the-plaintext-mode-is-the-main-path.md),
+  and the vectors stay plaintext
+  ([journal 020](journal/020-2026-12-03-encryption-is-removed.md)). Today the
+  vector exists only while an episode waits (§6b).
   The
   built-in worker behind an opt-in `CAPSA_LLM_BASE_URL` — a second caller
   of the same service methods, for a host with no scheduler — is a write
