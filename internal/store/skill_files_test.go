@@ -189,6 +189,18 @@ func TestSkillFileReplaced(t *testing.T) {
 	detail := auditDetail(t, &rows[1])
 	assert.Equal(t, []any{"d.txt"}, detail["removed"])
 	assert.Equal(t, true, detail["changed"])
+
+	// An empty set removes every file, and its row says so with `files: []`
+	// — an empty list, never null — and the paths that went.
+	res, err = r.PutSkillWithFiles(ctx, sk, "agent", nil, WriteOptions{Audit: &audit})
+	require.NoError(t, err)
+	assert.Equal(t, &SkillsAudit{Removed: []string{"a.md", "b.md"}}, res.Files)
+	assert.Empty(t, mustList(t, r, res.ID))
+	rows, err = r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 6)
+	assert.Equal(t, []string{"skill.put", skillFilesAction}, actions(rows[:2]), "the files' row, then the skill's own")
+	assert.JSONEq(t, `{"changed":true,"files":[],"removed":["a.md","b.md"]}`, string(rows[1].Detail))
 }
 
 // The same SKILL.md and the same set, by sha256: no file is written again —
@@ -287,17 +299,13 @@ func TestAFailedSkillWriteLeavesNothing(t *testing.T) {
 	}
 }
 
-// THE HOLE this step cannot close on its own: a checked write whose
-// expected version is stale, on a skill that is there, with the same
-// SKILL.md and other files. The concept write's files lane (concepts.go,
-// uf) sits under the version the READ saw, with no expected version: it
-// takes the lane, the files are replaced, and the write then answers the
-// conflict. The acceptance suite pins the opposite — "a refused write
-// leaves the files alone". The lane's guard is the fix, and it is five
-// lines in a file this step does not own (run/reports/S1.md). Un-skip when
-// it lands.
+// A checked write whose expected version is STALE, on a skill that is
+// there, with the same SKILL.md and other files: the files lane takes the
+// expected version, so it does not take under a version that is not the
+// stored one — the write answers the conflict, and the files are as they
+// were. Before the lane's guard it took the lane: the files were replaced
+// under a refused write.
 func TestARefusedWriteLeavesAnExistingSkillsFiles(t *testing.T) {
-	t.Skip("concepts.go: the uf lane takes a stale expected version — the guard named in run/reports/S1.md")
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -312,6 +320,86 @@ func TestARefusedWriteLeavesAnExistingSkillsFiles(t *testing.T) {
 	after, err := r.ListSkillFiles(ctx, res.ID)
 	require.NoError(t, err)
 	assert.Equal(t, before, after, "a refused write leaves the files alone")
+	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelSkillFile), "no file node was written")
+	_, err = r.GetSkillFile(ctx, res.ID, "b.md")
+	assert.ErrorIs(t, err, ErrNotFound, "the refused write's file is not there")
+}
+
+// The files lane takes the lease rule of a CHANGED write, never of an
+// unchanged one. In the product a lease sits on a task's node; here it sits
+// on a skill's, to pin the lane's guard at the store. Under a live lease of
+// another token: the same SKILL.md with other files is written — the lane's
+// content_hash arm lets it through, under either rule, and no version
+// moves; a changed SKILL.md with other files is refused — ErrLeaseHeld —
+// and the files are as they were. A stale expected version is refused
+// through the holder's own lease too: the version and the rule are one
+// guard, not two alternatives.
+func TestALeaseGuardsAChangedSkillsFilesNeverAnUnchangedOnes(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	sk := skill(b.ID, "skills/triage", "the triage skill")
+	res, err := r.PutSkillWithFiles(ctx, sk, "agent", fileSet("a.md"), WriteOptions{})
+	require.NoError(t, err)
+	lease(t, r, res.ID, "holder-token", 60_000)
+	rules := []struct {
+		name string
+		o    WriteOptions
+	}{
+		{"another token", WriteOptions{ExceptLeaseOf: "other-token"}},
+		{"the janitor", WriteOptions{AnyLeaseRefuses: true}},
+	}
+	version := func() int {
+		stored, err := r.GetConcept(ctx, b.ID, "skills/triage")
+		require.NoError(t, err)
+		return stored.Version
+	}
+	// Unchanged: the same SKILL.md, other files — written under both rules.
+	prev := "a.md"
+	for i, rule := range rules {
+		o := rule.o
+		o.ExpectedVersion = 1
+		next := fmt.Sprintf("%d.md", i+2)
+		got, err := r.PutSkillWithFiles(ctx, sk, "agent", fileSet(next), o)
+		require.NoError(t, err, rule.name)
+		assert.False(t, got.Changed, rule.name)
+		assert.Equal(t, &SkillsAudit{Written: 1, Removed: []string{prev}}, got.Files, rule.name)
+		assert.Equal(t, 1, version(), rule.name)
+		prev = next
+	}
+
+	// Changed: another SKILL.md, other files — refused under both rules.
+	before, err := r.ListSkillFiles(ctx, res.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"3.md"}, pathsOf(before))
+	changed := skill(b.ID, "skills/triage", "the triage skill, rewritten")
+	for _, rule := range rules {
+		o := rule.o
+		o.ExpectedVersion = 1
+		_, err := r.PutSkillWithFiles(ctx, changed, "agent", fileSet("z.md"), o)
+		assert.ErrorIs(t, err, ErrLeaseHeld, rule.name)
+	}
+	after, err := r.ListSkillFiles(ctx, res.ID)
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "a refused write leaves the files alone")
+	assert.Equal(t, 1, version())
+
+	// A stale expected version through a rule that passes — the holder's
+	// own: refused as well, and the files with it.
+	_, err = r.PutSkillWithFiles(ctx, changed, "agent", fileSet("z.md"), WriteOptions{ExceptLeaseOf: "holder-token", ExpectedVersion: 5})
+	assert.ErrorIs(t, err, ErrVersionConflict)
+	after, err = r.ListSkillFiles(ctx, res.ID)
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "the version and the rule are one guard")
+	assert.Equal(t, 1, version())
+
+	// The holder itself, at the stored version: a changed SKILL.md takes
+	// its files with it.
+	got, err := r.PutSkillWithFiles(ctx, changed, "agent", fileSet("z.md"), WriteOptions{ExceptLeaseOf: "holder-token", ExpectedVersion: 1})
+	require.NoError(t, err)
+	assert.True(t, got.Changed)
+	assert.Equal(t, 2, version())
+	assert.Equal(t, &SkillsAudit{Written: 1, Removed: []string{"3.md"}}, got.Files)
 }
 
 // A set of files too large for one request is refused before anything is

@@ -28,6 +28,10 @@ import (
 // concept's own. Nothing of them is versioned: a files-only change bumps no
 // version. PutSkillWithFiles is that write's door for a skill;
 // ReplaceSkillFiles is the same replacement for a skill known by its id.
+// The lane takes the write's expected version and the lease rule of a
+// CHANGED write, as the concept's own answer does: a refused write leaves
+// the files alone, and an unchanged skill's files are never refused by a
+// lease.
 //
 // The vocabulary is spelled here for the statements below; okf is where it
 // is defined, and TestSkillFileVocabulary keeps the two in step.
