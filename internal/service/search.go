@@ -54,15 +54,15 @@ type Hit struct {
 	Version     int     `json:"version"`
 }
 
-// Result is a search's answer. Mode is "vector", "fts" when the embedding
-// provider was unavailable and the full-text index answered instead, with
-// "+rerank" appended when a reranker ordered the candidates. The scores of
-// the modes are not comparable.
+// Result is a search's answer. Mode is "vector", or "fts" when no embedding
+// provider answered and the word search (BM25, through pg_search) answered
+// instead, with "+rerank" appended when a reranker ordered the candidates.
+// The scores of the modes are not comparable.
 type Result struct {
 	Mode          string `json:"mode"`
 	Hits          []Hit  `json:"hits"`
 	LowConfidence bool   `json:"low_confidence"`
-	// Fallback says why the full-text index answered or the reranker was
+	// Fallback says why the word search answered or the reranker was
 	// skipped.
 	Fallback string `json:"fallback_reason,omitempty"`
 	Reranker string `json:"reranker,omitempty"`
@@ -100,16 +100,17 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	)
 	switch s.embed {
 	case nil:
-		// The words alone answer: every chunk has its full-text vector, and
-		// the reason names what is off. (Until 0.2.0 a second case was
-		// flagged here — a repository holding a key, whose sealed rows had
-		// no vector to find; no process but `capsa decrypt` holds one now.)
+		// The words alone answer: the word search index has every chunk
+		// (database.ensureSearchIndex, at every start), and the reason names
+		// what is off. (Until 0.2.0 a second case was flagged here — a
+		// repository holding a key, whose sealed rows had no vector to find;
+		// no process but `capsa decrypt` holds one now.)
 		mode, fallback = "fts", "no embedding provider configured"
 	default:
 		vecs, e := s.embed.Embed(ctx, []string{text}, embed.Query)
 		if e != nil {
 			mode, fallback = "fts", "embedding provider failed: "+shortErr(e)
-			s.logger.Warn("capsa: embedding provider failed, searching full-text", "error", e)
+			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", e)
 		} else {
 			// Chunks this model made, and those of no recorded model, are the
 			// candidates: a vector another model left is refused, never mixed
@@ -120,11 +121,12 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		}
 	}
 	if mode == "fts" {
-		// The full-text search ranks no vector: a chunk waiting for one, or
-		// made by another model, is still found by its words.
+		// The word search ranks no vector: a chunk waiting for one, or made
+		// by another model, is still found by its words. The query goes as
+		// it is: the index's tokeniser splits it (store.SearchFTS).
 		filter.EmbeddingModel = ""
-		hits, err = s.repo.SearchFTS(ctx, Terms(text), &filter, max(limit*4, s.cfg.RerankCandidates))
-		err = wrap("full-text search", err)
+		hits, err = s.repo.SearchFTS(ctx, text, &filter, max(limit*4, s.cfg.RerankCandidates))
+		err = wrap("word search", err)
 	}
 	if err != nil {
 		return nil, err
@@ -142,7 +144,17 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		}
 	}
 	if !strings.HasSuffix(mode, "+rerank") {
-		hits = lexRerank(hits, Terms(text), limit)
+		if mode == "vector" {
+			// The provider's order, with the lexical tweaks on top of it.
+			hits = lexRerank(hits, Terms(text), limit)
+		} else {
+			// BM25 is a ranking by the words themselves: the key-term boost
+			// is a vector-mode correction on a cosine's scale (+0.02 a
+			// term), and on a BM25 score it would reorder by hand what the
+			// score already weighs. The diversity rule is all that is
+			// applied here.
+			hits = diversify(hits, limit)
+		}
 	}
 	res := &Result{Mode: mode, Hits: make([]Hit, 0, len(hits)), Fallback: fallback, Reranker: s.cfg.RerankerName()}
 	for i := range hits {
@@ -196,11 +208,11 @@ const (
 	diversityWindow = 5
 )
 
-// lexRerank applies the cheap, measured tweaks on top of the provider's order:
-// a small boost for chunks that literally contain query terms (identifiers
-// and numbers stay findable whatever the model makes of them), then at most
-// two chunks per concept among the first results, so one long document
-// cannot fill the whole answer.
+// lexRerank applies the cheap, measured tweaks on top of the provider's order
+// (the vector search): a small boost for chunks that literally contain query
+// terms (identifiers and numbers stay findable whatever the model makes of
+// them), then at most two chunks per concept among the first results, so one
+// long document cannot fill the whole answer.
 func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
 	long := make([]string, 0, len(terms))
 	for _, t := range terms {
@@ -278,11 +290,13 @@ func diversify(hits []store.Hit, limit int) []store.Hit {
 	return out
 }
 
-// Terms splits a text into the words the full-text search and the key boost
-// use: lowercase runs of letters, digits and combining marks of at least two
-// characters. A mark belongs to its word: in the scripts written with vowel
-// signs and tone marks the mark is a character of the word, and a split
-// there would cut the word in pieces.
+// Terms splits a text into the words the key boost of the vector search
+// uses (lexRerank): lowercase runs of letters, digits and combining marks of
+// at least two characters, at most 32. A mark belongs to its word: in the
+// scripts written with vowel signs and tone marks the mark is a character of
+// the word, and a split there would cut the word in pieces. It is not what
+// the word search matches: that takes the query's text whole, and the index's
+// tokeniser splits it (store.SearchFTS).
 func Terms(text string) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -719,18 +733,4 @@ func (s *Service) ContentCounts(ctx context.Context) (store.ContentCounts, error
 func (s *Service) RecentAudit(ctx context.Context, limit int) ([]store.AuditEntry, error) {
 	audit, err := s.repo.RecentAudit(ctx, min(max(limit, 1), 1000))
 	return audit, wrap("recent audit", err)
-}
-
-// BackfillFTS brings up to batch stored full-text vectors to the shape the
-// store writes now and returns how many it changed: the rows written before
-// the bigram leg existed, and those built under another text-search
-// configuration. It needs no embeddings provider — the fallback is what an
-// installation without one searches with — and is run by the worker at the
-// server's start and by `capsa index`, in passes until nothing is due.
-func (s *Service) BackfillFTS(ctx context.Context, batch int) (int, error) {
-	n, err := s.repo.BackfillFTS(ctx, batch)
-	if err != nil {
-		return n, wrap("backfill full-text vectors", err)
-	}
-	return n, nil
 }

@@ -65,9 +65,10 @@ var sqlstateRe = regexp.MustCompile(`SQLSTATE ([0-9A-Z]{5})`)
 const MinVectorVersion = "0.7.0"
 
 // Doctor examines the database the way the server will use it: reachable,
-// PostgreSQL 13 or newer, the pgvector extension present on the server, new
-// enough, created in this database, and this role allowed to create tables.
-// With fix it creates the extension when the server has it and the role may.
+// PostgreSQL 13 or newer, the pgvector and pg_search extensions present on
+// the server, new enough, created in this database (pg_search preloaded by
+// the server too), and this role allowed to create tables. With fix it
+// creates an extension when the server has it and the role may.
 // model is the configured embedding model's name — "" when no provider is
 // configured. content is the check for values a capsa 0.1.0 database holds
 // sealed (ContentCheck; nil skips it): found, the report is not ready, with
@@ -155,6 +156,14 @@ func Doctor(ctx context.Context, dsn string, fix bool, logger *slog.Logger, mode
 	default:
 		r.add(Check{Name: "pgvector", Status: StatusOK, Detail: "pgvector " + *installed + " in this database"})
 	}
+
+	// The word search's extension, beside pgvector: the same questions, and
+	// one more — the server must preload its library.
+	search, err := searchCheck(ctx, conn, fix, logger, major, u.Hostname())
+	if err != nil {
+		return r, err
+	}
+	r.add(search)
 
 	var mayCreate bool
 	if err := conn.QueryRow(ctx, `SELECT has_database_privilege(current_user, current_database(), 'CREATE')`).Scan(&mayCreate); err != nil {
@@ -273,7 +282,7 @@ func masked(u *url.URL) string {
 func pgvectorInstallFix(major int, host string) string {
 	pkg := "postgresql-" + strconv.Itoa(major) + "-pgvector"
 	image := "pgvector/pgvector:pg" + strconv.Itoa(major)
-	local := host == "localhost" || host == "127.0.0.1" || host == "::1" || strings.HasSuffix(host, ".local")
+	local := localHost(host)
 	switch {
 	case strings.HasSuffix(host, "supabase.co") || strings.HasSuffix(host, "supabase.com") || host == "db.supabase.local":
 		return "pgvector is built in: nothing to install, but run CREATE EXTENSION vector; as a superuser if the role cannot"

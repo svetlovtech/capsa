@@ -43,6 +43,17 @@ func TestMigrationsRoundTrip(t *testing.T) {
 
 	assertModelColumn(t, r, true)
 	assertEmbeddingStorage(t, r, "p", "the vectors are kept inline (000005)")
+	assertTsvColumns(t, r, false, false)
+	assertSearchIndex(t, r, "built by MigrateUp, whatever an empty table holds")
+
+	// 000008 alone, down: the tsvector of the previous binary is back, with
+	// its record and its index — and up again takes it away.
+	down, err := migrations.FS.ReadFile("000008_pg_search_words.down.sql")
+	require.NoError(t, err)
+	_, err = r.db.Exec(context.Background(), string(down))
+	require.NoError(t, err)
+	assertTsvColumns(t, r, true, true)
+	assertSearchIndex(t, r, "the word search index is not the ledger's")
 
 	// Down, in the reverse order the migrator runs the pairs (a later pair
 	// may depend on an earlier table: the lease table references
@@ -86,6 +97,8 @@ func TestMigrationsRoundTrip(t *testing.T) {
 	assert.Equal(t, "c", cascades, "a deleted skill takes its files with it")
 	assertModelColumn(t, r, true)
 	assertEmbeddingStorage(t, r, "p", "up again brings the model identity and the inline storage back")
+	assertTsvColumns(t, r, false, false) // the tsvector is gone again
+	assertSearchIndex(t, r, "and the word search index is built again with the table")
 }
 
 // assertModelColumn says whether memory_chunks has embedding_model.
@@ -414,7 +427,12 @@ func TestSearchVector(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestSearchFiltersAndFTS(t *testing.T) {
+// The filters apply to the word search as to the vector search: one
+// filterSQL, both modes. Deprecated concepts are not current knowledge and
+// are left out unless asked for; the type and the tags narrow; the bundle
+// restriction of a token holds whether or not the request names a bundle
+// (TestTokenBundleRestrictionHoldsInEverySearchMode).
+func TestSearchFiltersAndWords(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
@@ -426,36 +444,46 @@ func TestSearchFiltersAndFTS(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, r.ReplaceChunks(ctx, res.ID, []ChunkInput{{Ord: 0, Heading: "old", Text: "сервисом"}}))
 
-	// Words whole and as prefixes; an identifier by its parts.
-	hits, err := r.SearchFTS(ctx, []string{"сервисом"}, &Filter{}, 10)
-	require.NoError(t, err)
-	require.Len(t, hits, 1, "deprecated concepts are not current knowledge")
-	assert.Equal(t, port.Path, hits[0].Path)
-	hits, err = r.SearchFTS(ctx, []string{"сервисом"}, &Filter{IncludeNotCurrent: true}, 10)
-	require.NoError(t, err)
-	assert.Len(t, hits, 2)
-	hits, err = r.SearchFTS(ctx, []string{"backend_runet_ip"}, &Filter{}, 10)
+	// A word whole: deprecated concepts are not current knowledge.
+	hits, err := r.SearchFTS(ctx, "сервисом", &Filter{}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
+	assert.Equal(t, port.Path, hits[0].Path)
+	hits, err = r.SearchFTS(ctx, "сервисом", &Filter{IncludeNotCurrent: true}, 10)
+	require.NoError(t, err)
+	assert.Len(t, hits, 2, "asked for, the deprecated one is back")
+	// An identifier, whole; a word of the query, any of them.
+	hits, err = r.SearchFTS(ctx, "backend_runet_ip", &Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, port.Path, hits[0].Path)
 	assert.Greater(t, hits[0].Score, float32(0))
-	hits, err = r.SearchFTS(ctx, []string{"запрещён", "ansible"}, &Filter{}, 10)
+	hits, err = r.SearchFTS(ctx, "запрещён ansible", &Filter{}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
-	assert.Equal(t, ssh.Path, hits[0].Path)
-	// simple has no stop list and no stemmer: a two-letter word is a prefix
-	// like any other, and finds the word that starts with it (a stemmer's
-	// stop list used to drop it).
-	hits, err = r.SearchFTS(ctx, []string{"по"}, &Filter{}, 10)
+	assert.Equal(t, ssh.Path, hits[0].Path, "запрещён is in the ssh chunk; ansible alone is in neither: ansible'ом is one word")
+	// No prefix: "по" was a prefix of "Порт" under the tsvector search. The
+	// word itself is found, in any case.
+	hits, err = r.SearchFTS(ctx, "по", &Filter{}, 10)
+	require.NoError(t, err)
+	assert.Empty(t, hits, "a prefix is not a word")
+	hits, err = r.SearchFTS(ctx, "ПОРТ", &Filter{}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	assert.Equal(t, port.Path, hits[0].Path)
-	// A single character of an unspaced script has no bigram and is not a
-	// word to find: nothing is asked of the database.
-	hits, err = r.SearchFTS(ctx, []string{"的"}, &Filter{}, 10)
-	assert.NoError(t, err)
-	assert.Empty(t, hits, "a lone unspaced character matches nothing")
-	hits, err = r.SearchFTS(ctx, nil, &Filter{}, 10)
-	assert.NoError(t, err)
+	// A single character of an unspaced script is a term like any other: it
+	// finds the chunk that carries it, and nothing when none does.
+	seedConcept(t, r, b.ID, "notes/han", "han", []ChunkInput{{Ord: 0, Heading: "升级", Text: "创建备份之前先停止服务"}})
+	hits, err = r.SearchFTS(ctx, "的", &Filter{}, 10)
+	require.NoError(t, err)
+	assert.Empty(t, hits)
+	hits, err = r.SearchFTS(ctx, "份", &Filter{}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, "notes/han", hits[0].Path)
+	// A query of nothing is asked of nothing.
+	hits, err = r.SearchFTS(ctx, "", &Filter{}, 10)
+	require.NoError(t, err)
 	assert.Empty(t, hits)
 
 	// Type and tag filters apply to both searches.
@@ -465,18 +493,27 @@ func TestSearchFiltersAndFTS(t *testing.T) {
 	port.ContentHash = standInHash(port.Content)
 	_, err = r.UpsertConcept(ctx, &port, "test")
 	require.NoError(t, err)
-	hits, err = r.SearchFTS(ctx, []string{"сервисом"}, &Filter{Type: "Host"}, 10)
+	hits, err = r.SearchFTS(ctx, "сервисом", &Filter{Type: "Host"}, 10)
 	require.NoError(t, err)
-	assert.Len(t, hits, 1)
-	hits, err = r.SearchFTS(ctx, []string{"сервисом"}, &Filter{Type: "Playbook", IncludeNotCurrent: true}, 10)
+	require.Len(t, hits, 1)
+	assert.Equal(t, port.Path, hits[0].Path)
+	hits, err = r.SearchFTS(ctx, "сервисом", &Filter{Type: "Playbook", IncludeNotCurrent: true}, 10)
 	require.NoError(t, err)
-	assert.Len(t, hits, 1, "only the deprecated one is a Playbook")
-	hits, err = r.SearchFTS(ctx, []string{"сервисом"}, &Filter{Tags: []string{"prod"}}, 10)
+	require.Len(t, hits, 1, "only the deprecated one is a Playbook")
+	assert.Equal(t, "conventions/old", hits[0].Path)
+	hits, err = r.SearchFTS(ctx, "сервисом", &Filter{Type: "Playbook"}, 10)
 	require.NoError(t, err)
-	assert.Len(t, hits, 1)
-	hits, err = r.SearchFTS(ctx, []string{"сервисом"}, &Filter{Tags: []string{"none"}}, 10)
+	assert.Empty(t, hits, "the only Playbook is deprecated")
+	hits, err = r.SearchFTS(ctx, "сервисом", &Filter{Tags: []string{"prod"}}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, port.Path, hits[0].Path)
+	hits, err = r.SearchFTS(ctx, "сервисом", &Filter{Tags: []string{"none"}}, 10)
 	require.NoError(t, err)
 	assert.Empty(t, hits)
+	hits, err = r.SearchFTS(ctx, "сервисом", &Filter{BundleID: "00000000-0000-0000-0000-000000000000"}, 10)
+	require.NoError(t, err)
+	assert.Empty(t, hits, "another bundle holds nothing of it")
 }
 
 func TestEdgesAndNeighbors(t *testing.T) {
@@ -625,8 +662,7 @@ func TestLogs(t *testing.T) {
 }
 
 // No write seals anything: what a write stores is in the database as
-// written, column for column, and the full-text vector is built — the
-// invariant since 0.2.0 (journal 020). Its other half, that a value 0.1.0
+// written, column for column — the invariant since 0.2.0 (journal 020). Its other half, that a value 0.1.0
 // sealed comes back whole through the decrypt, is TestDecryptForgetsNoColumn
 // (crypt_rewrite_test.go).
 func TestWritesStorePlaintext(t *testing.T) {
@@ -662,11 +698,8 @@ func TestWritesStorePlaintext(t *testing.T) {
 	assert.Equal(t, "записал заметку", episode)
 	assert.Equal(t, "как деплоить", query)
 	assert.Empty(t, sealedColumns(ctx, t, r), "and no text or jsonb column of memory_* holds a sealed value")
-	var tsvNull bool
-	require.NoError(t, r.db.QueryRow(ctx, `SELECT tsv IS NULL FROM memory_chunks WHERE concept_id = $1`, res.ID).Scan(&tsvNull))
-	assert.False(t, tsvNull, "the full-text vector is built: it is never withheld")
 
-	// every read returns it, and the full-text search finds it
+	// every read returns it, and the word search finds it
 	got, err := r.GetConcept(ctx, b.ID, "ops/deploy")
 	require.NoError(t, err)
 	assert.Equal(t, c.Content, got.Content)
@@ -688,7 +721,7 @@ func TestWritesStorePlaintext(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	assert.Equal(t, c.Body, pending[0].Text)
-	fts, err := r.SearchFTS(ctx, []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
+	fts, err := r.SearchFTS(ctx, "ansible", &Filter{BundleID: b.ID}, 10)
 	require.NoError(t, err)
 	require.Len(t, fts, 1)
 	assert.Equal(t, "deploy-flow", fts[0].Title)
@@ -713,8 +746,9 @@ func TestWritesStorePlaintext(t *testing.T) {
 }
 
 // A database 0.1.0 left is opened whole: sealed, nothing of it is findable
-// by its words and a process without the key refuses it; decrypted, the
-// full-text index is rebuilt and the text is back.
+// by its words — a chunk's text is ciphertext, and the word search index
+// holds that — and a process without the key refuses it; decrypted, the
+// index follows the text back and the words are findable again.
 func TestDecryptAllOpensWhat010Left(t *testing.T) {
 	ctx := t.Context()
 	box, err := NewBox(testKey[:])
@@ -726,17 +760,17 @@ func TestDecryptAllOpensWhat010Left(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, r.ReplaceChunks(ctx, res.ID, []ChunkInput{{Ord: 0, Heading: "Deploy", Text: c.Body}}))
 	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "как деплоить", b.ID, "vector", 0, 0, nil))
-	fts, err := r.SearchFTS(ctx, []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
+	fts, err := r.SearchFTS(ctx, "ansible", &Filter{BundleID: b.ID}, 10)
 	require.NoError(t, err)
-	require.Len(t, fts, 1, "plaintext rows are findable through the full-text index")
+	require.Len(t, fts, 1, "plaintext rows are findable by their words")
 
 	sealed := sealAs010(ctx, t, r, box)
 	var content string
 	require.NoError(t, r.db.QueryRow(ctx, `SELECT content FROM memory_concepts WHERE id = $1`, res.ID).Scan(&content))
 	assert.True(t, hasPrefix(content), "the row is sealed, as 0.1.0 left it")
-	fts, err = r.SearchFTS(ctx, []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
+	fts, err = r.SearchFTS(ctx, "ansible", &Filter{BundleID: b.ID}, 10)
 	require.NoError(t, err)
-	assert.Empty(t, fts, "a sealed row has no lexemes to match")
+	assert.Empty(t, fts, "a sealed row's text is ciphertext: no word of the plaintext is in the index")
 	_, err = r.GetConcept(ctx, b.ID, "ops/ssh")
 	require.Error(t, err, "without the key the read refuses rather than handing out ciphertext")
 
@@ -746,9 +780,9 @@ func TestDecryptAllOpensWhat010Left(t *testing.T) {
 	assert.Equal(t, sealed, n)
 	require.NoError(t, r.db.QueryRow(ctx, `SELECT content FROM memory_concepts WHERE id = $1`, res.ID).Scan(&content))
 	assert.Equal(t, c.Content, content)
-	fts, err = r.SearchFTS(ctx, []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
+	fts, err = r.SearchFTS(ctx, "ansible", &Filter{BundleID: b.ID}, 10)
 	require.NoError(t, err)
-	require.Len(t, fts, 1, "the full-text index is rebuilt")
+	require.Len(t, fts, 1, "the index follows the text the rewrite put back")
 	queries, err := r.RecentQueries(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, queries, 1)
@@ -1108,7 +1142,7 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		{"TouchToken", func() error { return r.TouchToken(ctx, bundleIDZero) }},
 		{"GetTokenByName", func() error { _, err := r.GetTokenByName(ctx, "n"); return err }},
 		{"SearchVector", func() error { _, err := r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m"}, 10); return err }},
-		{"SearchFTS", func() error { _, err := r.SearchFTS(ctx, []string{"word"}, &Filter{}, 10); return err }},
+		{"SearchFTS", func() error { _, err := r.SearchFTS(ctx, "word", &Filter{}, 10); return err }},
 		{"CountContent", func() error { _, err := r.CountContent(ctx); return err }},
 		{"CheckContent", func() error { _, err := r.CheckContent(ctx); return err }},
 		{"ProveContentKey", func() error { return r.ProveContentKey(ctx) }},

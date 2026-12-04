@@ -67,13 +67,15 @@ func (s *Server) Start(ctx context.Context, pool *pgxpool.Pool, logger *slog.Log
 		return fmt.Errorf("embeddings provider %s has %d dimensions; the stored vectors have %d", provider.Name(), provider.Dim(), store.VectorDim)
 	}
 	if provider == nil {
-		logger.Warn("capsa: CAPSA_EMBEDDINGS_BASE_URL is empty; searching full-text only")
+		logger.Warn("capsa: CAPSA_EMBEDDINGS_BASE_URL is empty; searching by words only")
 	}
 	s.embed = provider
 
 	repo, err := s.cfg.NewRepo(ctx, pool)
 	if err != nil {
-		return err
+		// The word search's extension is the database's to have: the error is
+		// the doctor's own message, as the CLI's is (cli.wire).
+		return fmt.Errorf("capsa: configuration: %w", err)
 	}
 	// Refuse to start on a sealed value — what a 0.1.0 database holds. capsa
 	// stores plaintext only, and no key is configured here: the error is the
@@ -134,10 +136,9 @@ func (s *Server) Service() *service.Service { return s.svc }
 // is done: the task leases that ran out are released, always, and the chunks
 // a write or an import left pending are embedded when there is a provider.
 // The first pass runs at start, so a restart releases what ran out while the
-// server was down without waiting an interval. The stored full-text vectors
-// are brought to the store's shape at start too, once (backfillFTS).
+// server was down without waiting an interval. Nothing is rebuilt here: a
+// chunk's words are in the word search index from its write.
 func (s *Server) RunWorker(ctx context.Context) error {
-	s.backfillFTS(ctx)
 	// A hand-built Config may leave the interval at zero: then the start pass
 	// is the only one, and the worker still ends with ctx.
 	var ticks <-chan time.Time
@@ -203,32 +204,5 @@ func (s *Server) indexOnce(ctx context.Context) {
 		// the first refusal. The chunks stay pending; the next pass tries again.
 		s.logger.Warn("capsa: chunks the provider did not embed stay pending; the next pass tries them again",
 			"failed", pass.Failed, "paths", pass.FailedPaths, "error", pass.First)
-	}
-}
-
-// backfillFTS brings the stored full-text vectors to the shape the store
-// writes now — after an upgrade, or after CAPSA_FTS_CONFIG changed — in
-// passes until none is due or a batch fails; a failure is logged and left to
-// the next start or to `capsa index`. It runs once, at the server's start,
-// and needs no embeddings provider: a vector becomes due only by an upgrade
-// or by a restart under another configuration, never by a write. A pass on
-// a large table is a scan a tick would not want.
-func (s *Server) backfillFTS(ctx context.Context) {
-	total := 0
-	for {
-		n, err := s.svc.BackfillFTS(ctx, 256)
-		if err != nil {
-			if !errors.Is(err, context.Canceled) {
-				s.logger.Warn("capsa: backfilling full-text vectors", "error", err)
-			}
-			return
-		}
-		total += n
-		if n == 0 {
-			if total > 0 {
-				s.logger.Info("capsa: full-text vectors brought to the current shape", "count", total)
-			}
-			return
-		}
 	}
 }
