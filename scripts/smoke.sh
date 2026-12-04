@@ -349,7 +349,7 @@ step 8 "a content key set: every command refuses; decrypt opens nothing"
 # out — the decrypt that opens a 0.1.0 database, then the key removed.
 export CAPSA_CONTENT_KEY="$(printf '%s' 'capsa-smoke-key-0123456789abcdef' | base64)"
 refused=0
-while IFS= read -r -a args; do
+while read -r -a args; do
   [ ${#args[@]} -gt 0 ] || continue
   out="$("$CAPSA_BIN" "${args[@]}" 2>"$SMOKE_TMP/refused.err")" && die "\`capsa ${args[*]}\` must refuse while a content key is set"
   [ -z "$out" ] || { printf '%s\n' "$out" >&2; die "\`capsa ${args[*]}\` wrote to stdout before it refused"; }
@@ -380,6 +380,11 @@ log "decrypt on a plaintext database: nothing to open, and the key named to go"
 unset CAPSA_CONTENT_KEY
 # The key gone, the commands run again.
 "$CAPSA_BIN" stats >/dev/null || die "stats must run once the key is removed"
+# The search answers again with the key gone: the same query, the same hit.
+search_query "$AGENT_TOKEN"
+jq -e --arg p "$EXPECT_PATH" '(.mode == "fts") and (.hits | map(.path) | index($p) != null)' <<<"$RESULT" >/dev/null \
+  || { printf '%s\n' "$RESULT" >&2; die "memory_search did not return $EXPECT_PATH once the key was removed"; }
+log "search with the key gone: $(jq -c '{mode, hits: (.hits | map(.path))}' <<<"$RESULT")"
 
 # ---------------------------------------------------------------------------
 # 9. Revoke and stats
