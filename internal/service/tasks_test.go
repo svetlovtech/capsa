@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -343,7 +344,7 @@ func TestTaskLifecycle(t *testing.T) {
 			assert.ErrorIs(t, call(rival), ErrForbidden, "another token, even in the same bundle")
 		})
 	}
-	tasks, _, err := svc.ListTasks(t.Context(), worker, "kb", TaskFilter{Prefix: "tasks/a"})
+	tasks, _, err := svc.ListTasks(t.Context(), worker, "kb", TaskFilter{Status: okf.TaskInProgress, Prefix: "tasks/a"})
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 	require.NotNil(t, tasks[0].Lease, "a listing shows the live lease")
@@ -792,4 +793,54 @@ func TestTaskClaimIsUndoneWhenTheWriteFails(t *testing.T) {
 	svc.undoClaim(t.Context(), f.id(t, plain.Path), plain.Path, writer)
 	_, has = f.lease(t, plain.Path)
 	assert.False(t, has, "released by the token that holds it")
+}
+
+// The listing's default is the open work — a closed task is history, read
+// when it is asked for — and a task cites the episodes it came from as any
+// write does.
+func TestTaskListDefaultsToTheOpenWork(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+
+	first, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "First"})
+	require.NoError(t, err)
+	second, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "Second"})
+	require.NoError(t, err)
+	tasks, _, err := svc.ListTasks(t.Context(), writer, "kb", TaskFilter{})
+	require.NoError(t, err)
+	require.Len(t, tasks, 2)
+
+	_, err = svc.ClaimTask(t.Context(), writer, "kb", first.Path, "")
+	require.NoError(t, err)
+	_, err = svc.CompleteTask(t.Context(), writer, "kb", first.Path, "")
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		filter TaskFilter
+		paths  []string
+	}{
+		"default": {TaskFilter{}, []string{second.Path}},
+		"open":    {TaskFilter{Status: okf.TaskOpen}, []string{second.Path}},
+		"all":     {TaskFilter{Status: taskFilterAll}, []string{first.Path, second.Path}},
+		"done":    {TaskFilter{Status: okf.TaskDone}, []string{first.Path}},
+	} {
+		tasks, _, err := svc.ListTasks(t.Context(), writer, "kb", tc.filter)
+		require.NoError(t, err, name)
+		got := []string{}
+		for _, tv := range tasks {
+			got = append(got, tv.Path)
+		}
+		assert.Equal(t, tc.paths, got, name)
+	}
+
+	// derived_from: the episodes a task came from are cited on it, and a
+	// foreign episode refuses the task.
+	ep, err := svc.Remember(t.Context(), writer, "kb", "The deploy script lost its lock again.")
+	require.NoError(t, err)
+	v, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "Fix the lock"}, DerivedFrom([]int64{ep}))
+	require.NoError(t, err)
+	assert.Contains(t, mustGet(t, svc, writer, "kb", v.Path).Content, DerivedFromKey+": ["+strconv.FormatInt(ep, 10)+"]")
+	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "Foreign"}, DerivedFrom([]int64{999}))
+	assert.ErrorIs(t, err, store.ErrNotFound)
 }
