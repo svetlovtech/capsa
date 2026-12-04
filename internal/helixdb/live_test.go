@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -684,4 +685,85 @@ func mustInt(t *testing.T, v any) int64 {
 	i, err := n.Int64()
 	require.NoError(t, err)
 	return i
+}
+
+// TestLiveQueryLogPageByMode: the statistics read the query log split by
+// mode, and the engine's diagnostics name a filter without an index on
+// every call (`queries.missing_indexes`, measured 2026-12-04: "QueryLog.mode
+// (node equality): 1 query, last seen …"). The control drops the schema's
+// index and the read is named; built again, the same page runs and the
+// diagnostics keep quiet about the query log's mode.
+func TestLiveQueryLogPageByMode(t *testing.T) {
+	c, ctx := live(t)
+	// The schema, whatever another test left behind — and back again at the
+	// end, so the control's drop is no one's to trip over.
+	_, err := c.Ensure(ctx, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.Ensure(ctx, 0) })
+
+	_, err = c.Cypher(ctx, "wipe_query_log", "MATCH (n:"+LabelQueryLog+") DETACH DELETE n", nil)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = c.Cypher(ctx, "wipe_query_log_late", "MATCH (n:"+LabelQueryLog+") DETACH DELETE n", nil)
+	})
+
+	// A few logged queries, two modes: the page has something to filter.
+	w := helix.WriteQuery("log_queries")
+	w.ParamArray("rows", []map[string]any{
+		{"tool": "memory_search", "mode": "vector"},
+		{"tool": "memory_search", "mode": "fts"},
+		{"tool": "memory_list", "mode": "vector"},
+	}, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{
+		"tool": helix.ParamTypeString(),
+		"mode": helix.ParamTypeString(),
+	}))
+	body := (&helix.WriteBatch{}).VarAs("n", helix.G().AddN(LabelQueryLog, helix.Props{
+		helix.Prop("tool", helix.ExprParam("tool")),
+		helix.Prop("mode", helix.ExprParam("mode")),
+		helix.Prop("at", helix.ExprTimestamp()),
+		helix.Prop("latency_ms", helix.ExprVal(int64(3))),
+		helix.Prop("results", helix.ExprVal(int64(2))),
+	}))
+	body.VarAsIf("s", helix.VarNotEmpty("n"), helix.G().N(helix.NodeVar("n")).SetProperty("nid", helix.ExprID()))
+	w.ForEachParam("rows", body)
+	require.NoError(t, c.Exec(ctx, w.Returning(), &map[string]json.RawMessage{}))
+
+	// The page filtered by mode: the statistics' shape.
+	page := func() {
+		q := helix.ReadQuery("page_by_mode")
+		m := q.ParamString("mode", "vector")
+		q.VarAs("rows", helix.G().NWithLabelWhere(LabelQueryLog, helix.SourceEq("mode", m)).Limit(10).ValueMap("tool"))
+		var out map[string]json.RawMessage
+		require.NoError(t, c.Exec(ctx, q.Returning("rows"), &out))
+		var rows []map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(out["rows"], &rows), string(out["rows"]))
+		require.Len(t, rows, 2, "two logged searches ran vector")
+	}
+
+	// The control: without the index the same read is named.
+	mode, ok := IndexOf(LabelQueryLog, "mode")
+	require.True(t, ok)
+	require.NoError(t, c.Drop(ctx, mode))
+	page()
+	require.True(t, modeNamed(ctx, t, c), "without the index the diagnostics name the filter")
+
+	_, err = c.Ensure(ctx, 0)
+	require.NoError(t, err)
+	page()
+	require.False(t, modeNamed(ctx, t, c), "with the index the read runs quiet")
+}
+
+// modeNamed says whether the server's diagnostics name a missing index on
+// the query log's mode. The other checks are no business of this test: an
+// in-memory test server always warns about its storage.
+func modeNamed(ctx context.Context, t *testing.T, c *Client) bool {
+	t.Helper()
+	checks, err := c.Diagnostics(ctx)
+	require.NoError(t, err)
+	for _, ch := range checks {
+		if ch.ID == "queries.missing_indexes" && strings.Contains(ch.Summary+" "+ch.Detail, "QueryLog.mode") {
+			return true
+		}
+	}
+	return false
 }

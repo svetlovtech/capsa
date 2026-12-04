@@ -41,7 +41,7 @@ import (
 //	`Episode`   | `$id`; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `content`, `actor`, `happened_at` (i64 ms), `seq` (f64 from the episode counter: the episode's id and the queue's order), `pending` (bool: not consolidated), `consolidated_at`? (i64 ms), `outcome`, `embedded` (bool), `embedding`?, `embedding_model`? | `bundle_id` eq; `pending` eq; `embedded` eq; `seq` range asc AND eq; `embedding_model` eq; `embedding` vector cosine
 //	`Token`     | `id` (uuid), `name`, `hash` (SHA-256 hex), `prefix`, `scopes`[], `bundle_ids`[] (uuids; absent = all), `created_at`, `last_used_at`?, `revoked_at`? (i64 ms) | `name` unique; `hash` unique; `id` eq
 //	`Audit`     | `seq` (f64 from the audit counter), `at` (i64 ms), `token_id`?, `actor`, `action`, `bundle`? (slug), `bundle_id`?, `path`?, `detail` (JSON string), `changed`? | `seq` range asc; `bundle_id` eq; `action` eq; `changed` eq
-//	`QueryLog`  | `$id`; `token_id`?, `tool`, `query`, `bundle`?, `mode`, `latency_ms`, `results`, `top_score`?, `at` (i64 ms), `nid` (the node's own id, set by the entry after the create — a unique, monotonic sort key, because `at` ties at a millisecond) | `at` range; `nid` range asc; `tool` eq
+//	`QueryLog`  | `$id`; `token_id`?, `tool`, `query`, `bundle`?, `mode`, `latency_ms`, `results`, `top_score`?, `at` (i64 ms), `nid` (the node's own id, set by the entry after the create — a unique, monotonic sort key, because `at` ties at a millisecond) | `at` range; `nid` range asc; `tool` eq; `mode` eq
 //	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed, `episode` numbers the episodes from 1 | `name` unique
 //	`Meta`      | `name`, `value` (strings) — `embedding_model`: the model the store was last indexed with | `name` unique
 //	`Tag`       | `name` | `name` unique — a concept's tags are `HAS_TAG` edges to these nodes (a search filters by tag through them: the engine has no membership predicate over an array); `Concept.tags` stays for the export
@@ -141,6 +141,7 @@ const (
 	IdxCounterName           = "counter.name"  // unique: the counters
 	IdxQueryLogAt            = "query_log.at"
 	IdxQueryLogTool          = "query_log.tool" // the statistics by tool
+	IdxQueryLogMode          = "query_log.mode" // the statistics' split by mode (the reads family)
 	IdxQueryLogNid           = "query_log.nid"  // the newest queries, in a unique order
 	IdxChunkVector           = "chunk.embedding"
 	IdxEpisodeVec            = "episode.embedding"
@@ -221,6 +222,7 @@ func Indexes(dim uint) []Index {
 		uniqueIndex(IdxCounterName, LabelCounter, "name"),
 		rangeIndex(IdxQueryLogAt, LabelQueryLog, "at"),
 		eqIndex(IdxQueryLogTool, LabelQueryLog, "tool"),
+		eqIndex(IdxQueryLogMode, LabelQueryLog, "mode"),
 		rangeIndex(IdxQueryLogNid, LabelQueryLog, "nid"),
 	}
 	if dim > 0 {
