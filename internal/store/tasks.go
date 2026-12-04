@@ -1,0 +1,445 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	helix "github.com/helixdb/helix-db/sdks/go"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// Tasks: the lease on the task's own node, and what the store does around
+// it — the claim, the renewal, the release, the queue and the janitor. A
+// task is a concept of type Task (okf); its status and its dependencies are
+// in the concept and in the bundle's links. This file writes a lease and
+// nothing else: a task's content is written by the concept write, under the
+// lease rule of lease.go. Every write here is one request (doc.go, rule 3):
+// the task is looked up with the lease rule in the lane's predicate, the
+// properties are set on the lane's node, and the answer says whether the
+// lane wrote. A claim that lost a race has one of two answers: the lane
+// empty (the winner's lease is there), or a transaction conflict — which
+// committed nothing, is sent again whole, and then sees the winner's lease.
+// Nobody is told "claimed" unless its own request set the four properties.
+
+// leaseProps are what a read of a task's lease asks of its node: the four
+// properties, and what identifies the task.
+var leaseProps = []string{"$id", "path", "version", leaseToken, leaseHolder, leaseClaimedAt, leaseUntil}
+
+// until is `lease_until` after a lease's length from the request's clock:
+// an i64 parameter, added by the server (it makes an f64; a comparison or a
+// read takes it as the number it is).
+func until(w *writeBatch, lease time.Duration) helix.Expr {
+	return now().Add(w.I64("ms", lease.Milliseconds()).Expr())
+}
+
+// claimable is the lane of a claim: a Task in a status a claim makes sense
+// for, and free. "stable" is the parser's value for an absent status — such
+// a task is open too — and an in_progress task with no live lease is one
+// whose holder died or ran out of time (lease.go: leaseFree).
+func claimable() helix.Predicate {
+	return helix.PredAnd(
+		helix.PredEq("type", okf.TaskType),
+		helix.PredIsIn("status", []string{okf.TaskOpen, okf.StatusStable, okf.TaskInProgress}),
+		leaseFree(),
+	)
+}
+
+// taskNode is the task's own node, by its id — a point read. A negative id
+// is no node: an empty id list, so every lane over it stays empty.
+func taskNode(conceptID int64) *helix.Traversal {
+	if conceptID < 0 {
+		return helix.G().N(helix.NodeIDs())
+	}
+	return helix.G().N(helix.NodeID(uint64(conceptID)))
+}
+
+// leaseOf is the lease a row of leaseProps carries. live is the caller's to
+// say: it read the row under a predicate that decided it (leaseLive).
+func leaseOf(row *Row, live bool) (ClaimedTaskRow, error) {
+	got := ClaimedTaskRow{
+		ConceptID:  row.ID(),
+		TokenID:    row.Str(leaseToken),
+		Holder:     row.Str(leaseHolder),
+		ClaimedAt:  row.Time(leaseClaimedAt),
+		LeaseUntil: row.Time(leaseUntil),
+		Live:       live,
+		Path:       row.Str("path"),
+		Version:    row.Int("version"),
+	}
+	return got, row.Err()
+}
+
+// leaseAnswer reads the answer of a lease write: the request read the lease
+// back in its own transaction (`got`), so found says the lane wrote. A lane
+// that was refused answers nothing, and nothing was written.
+func leaseAnswer(ans *Answer, op string) (ClaimedTaskRow, bool, error) {
+	row, found, err := ans.Row("got")
+	if err != nil {
+		return ClaimedTaskRow{}, false, fmt.Errorf("%s: the lease did not come back: %w", op, err)
+	}
+	if !found {
+		return ClaimedTaskRow{}, false, nil
+	}
+	got, err := leaseOf(row, true)
+	if err != nil {
+		return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
+	}
+	return got, true, nil
+}
+
+// ClaimTask gives the lease of the task to the token for lease when nobody
+// holds it: no lease, or one that has run out — on the server's clock. One
+// request decides it: the lane takes the task only if it is a Task in an
+// open status (open, stable, in_progress) and free, sets the four properties
+// together, and reads them back. Concurrent callers have exactly one winner;
+// the others answer claimed=false, and nothing was written for them. An
+// unknown id, or a concept that is not a task, is claimed=false too. The
+// dependencies are not checked here: that is the caller's read before.
+func (r *Repo) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration) (TaskLease, bool, error) {
+	got, ok, err := r.claim(ctx, conceptID, tokenID, holder, lease)
+	if err != nil || !ok {
+		return TaskLease{}, false, err
+	}
+	return got.TaskLease, true, nil
+}
+
+// claim is ClaimTask with what the queue needs beside the lease: the task's
+// path and version, as the claim's own request read them.
+func (r *Repo) claim(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
+	w := newWrite("claim_task")
+	w.Bind("t", taskNode(conceptID))
+	w.When("free", "t", Of("t", claimable()))
+	w.Set("s", "free", "free", helix.Props{
+		helix.Prop(leaseToken, w.Str("token", tokenID)),
+		helix.Prop(leaseHolder, w.Str("holder", holder)),
+		helix.Prop(leaseClaimedAt, now()),
+		helix.Prop(leaseUntil, until(w, lease)),
+	})
+	w.When("got", "free", helix.G().N(helix.NodeVar("free")).ValueMap(leaseProps...))
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return ClaimedTaskRow{}, false, fmt.Errorf("claim task: %w", err)
+	}
+	return leaseAnswer(ans, "claim task")
+}
+
+// RenewTaskLease extends a live lease held by the token to now + lease. A
+// lease that ran out is not extended — its holder claims again like anyone
+// else, which is what keeps a renewal from racing a fresh claim — and
+// another token's lease is never touched. Returns false when nothing was
+// renewed. No version is written: a renewal is not a transition.
+func (r *Repo) RenewTaskLease(ctx context.Context, conceptID int64, tokenID string, lease time.Duration) (TaskLease, bool, error) {
+	w := newWrite("renew_task_lease")
+	w.Bind("t", taskNode(conceptID))
+	w.When("mine", "t", Of("t", leaseHeldBy(w.Str("token", tokenID))))
+	w.Set("s", "mine", "mine", helix.Props{helix.Prop(leaseUntil, until(w, lease))})
+	w.When("got", "mine", helix.G().N(helix.NodeVar("mine")).ValueMap(leaseProps...))
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return TaskLease{}, false, fmt.Errorf("renew task lease: %w", err)
+	}
+	got, ok, err := leaseAnswer(ans, "renew task lease")
+	if err != nil || !ok {
+		return TaskLease{}, false, err
+	}
+	return got.TaskLease, true, nil
+}
+
+// ReleaseTaskLease removes the lease of the task when it is the token's —
+// a ran-out one too, since it still names its holder. Returns false when the
+// task had no lease of that token: released already, or taken by another.
+func (r *Repo) ReleaseTaskLease(ctx context.Context, conceptID int64, tokenID string) (bool, error) {
+	w := newWrite("release_task_lease")
+	w.Bind("t", taskNode(conceptID))
+	w.When("mine", "t", Of("t", helix.PredEq(leaseToken, w.Str("token", tokenID))))
+	// An absent property is a removed one, never a null (doc.go).
+	w.Set("s", "mine", "mine", nil, leaseToken, leaseHolder, leaseClaimedAt, leaseUntil)
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return false, fmt.Errorf("release task lease: %w", err)
+	}
+	return ans.Has("mine"), nil
+}
+
+// leaseRead is what one request read of leases answers: the rows that carry
+// one, and the rows of those live — both on the server's clock, in one
+// snapshot, so a lease is never "all" in one read and gone in the other.
+type leaseRead struct {
+	all  []Row
+	live []Row
+}
+
+// readLeases sends a read of two entries: `all` is the nodes of the
+// traversal that hold a lease, `live` those whose lease has not run out —
+// the same properties asked of each. nodes is given the predicate.
+func (r *Repo) readLeases(ctx context.Context, nodes func(pred helix.Predicate) *helix.Traversal, op string) (leaseRead, error) {
+	q := helix.ReadQuery("task_leases")
+	q.VarAs("all", nodes(hasLease()).ValueMap(leaseProps...))
+	q.VarAs("live", nodes(leaseLive()).ValueMap(leaseProps...))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("all", "live"), &out); err != nil {
+		return leaseRead{}, opErr(op, err)
+	}
+	all, err := Rows(out["all"])
+	if err != nil {
+		return leaseRead{}, fmt.Errorf("%s: %w", op, err)
+	}
+	live, err := Rows(out["live"])
+	if err != nil {
+		return leaseRead{}, fmt.Errorf("%s: the live leases: %w", op, err)
+	}
+	return leaseRead{all: all, live: live}, nil
+}
+
+// leases assembles the leases of a read: each row of all, with Live from the
+// live rows — in the order of all.
+func (l leaseRead) leases() ([]TaskLease, error) {
+	isLive := map[int64]bool{}
+	for i := range l.live {
+		if err := l.live[i].Err(); err != nil {
+			return nil, err
+		}
+		isLive[l.live[i].ID()] = true
+	}
+	out := make([]TaskLease, len(l.all))
+	for i := range l.all {
+		got, err := leaseOf(&l.all[i], isLive[l.all[i].ID()])
+		if err != nil {
+			return nil, err
+		}
+		out[i] = got.TaskLease
+	}
+	return out, nil
+}
+
+// GetTaskLease returns the lease of the task, false when it has none. A
+// lease that ran out is returned too, with Live false: it names its holder
+// until a takeover or the janitor clears it. Live is the server's judgement,
+// read in the same request as the lease.
+func (r *Repo) GetTaskLease(ctx context.Context, conceptID int64) (TaskLease, bool, error) {
+	read, err := r.readLeases(ctx, func(pred helix.Predicate) *helix.Traversal {
+		return taskNode(conceptID).Where(pred)
+	}, "get task lease")
+	if err != nil || len(read.all) == 0 {
+		return TaskLease{}, false, err
+	}
+	leases, err := read.leases()
+	if err != nil || len(leases) == 0 {
+		return TaskLease{}, false, fmt.Errorf("get task lease: %w", err)
+	}
+	return leases[0], true, nil
+}
+
+// ListTaskLeases returns every lease of a bundle's tasks, live or not, in
+// the order of the tasks' ids — with Live on the server's clock.
+func (r *Repo) ListTaskLeases(ctx context.Context, bundleID string) ([]TaskLease, error) {
+	read, err := r.readLeases(ctx, func(pred helix.Predicate) *helix.Traversal {
+		return All(helixdb.LabelConcept, helix.SourceAnd(
+			helix.SourceEq("bundle_id", bundleID), helix.SourceEq("type", okf.TaskType), pred,
+		)).OrderBy("$id", helix.OrderAsc)
+	}, "list task leases")
+	if err != nil {
+		return nil, err
+	}
+	leases, err := read.leases()
+	if err != nil {
+		return nil, fmt.Errorf("list task leases: %w", err)
+	}
+	return leases, nil
+}
+
+// heldPage is how many held tasks one page of the listing reads.
+const heldPage = 100
+
+// ListHeldTasks returns the tasks of the bundle a live lease sits on, in
+// path order, with their stored file: what an import reads to leave the
+// task alone — its graph is rebuilt from the stored file, not from the
+// directory's. A lease that ran out is not listed: the task is free. This
+// is a read for the caller's next steps; whether a write lands is decided
+// in the write's own request. An unknown bundle is an empty list.
+func (r *Repo) ListHeldTasks(ctx context.Context, bundleID string) ([]HeldTask, error) {
+	const op = "list held tasks"
+	slug, err := r.bundleSlug(ctx, bundleID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	// The listing of a bundle is a keyset on its prefixed key: one bound, the
+	// page cut where the bundle's keys end (doc.go).
+	prefix := slug + "/"
+	after := prefix
+	var out []HeldTask
+	for {
+		// The equalities are literals here: Page.Eq names every parameter the
+		// same, and two of them in one page are refused (page.go, to fix).
+		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After("key", after).
+			Where(helix.SourceAnd(helix.SourceEq("bundle_id", bundleID), helix.SourceEq("type", okf.TaskType), leaseLive())).
+			Asc("key").Limit(heldPage).Props("$id", "key", "path", "content"))
+		if err != nil {
+			return nil, opErr(op, err)
+		}
+		for i := range rows {
+			if !strings.HasPrefix(rows[i].Str("key"), prefix) {
+				return out, rows[i].Err()
+			}
+			out = append(out, HeldTask{ID: rows[i].ID(), Path: rows[i].Str("path"), Content: rows[i].Str("content")})
+			if err := rows[i].Err(); err != nil {
+				return nil, fmt.Errorf("%s: %w", op, err)
+			}
+			after = rows[i].Str("key")
+		}
+		if len(rows) < heldPage {
+			return out, nil
+		}
+	}
+}
+
+// staleCandidate is one task the janitor read: in_progress with a lease that
+// ran out (token named — the one to clear) or with none at all; and, for
+// the hygiene, a task of another status with a lease that ran out.
+type staleCandidate struct {
+	id       int64
+	path     string
+	bundleID string
+	slug     string
+	holder   string
+	token    string // the lease that is on it, "" for a task without one
+}
+
+// staleRead is the janitor's read, one snapshot: ran and none are the
+// in_progress tasks — with a lease that ran out, and with none — up to
+// limit each, lowest id first; hygiene the ran-out leases on tasks of
+// another status.
+type staleRead struct {
+	ran, none, hygiene []staleCandidate
+}
+
+// staleTasks reads the janitor's candidates: through the equality indexes
+// of `type` and `status`, the lease rule as a filter after them.
+func (r *Repo) staleTasks(ctx context.Context, limit int) (staleRead, error) {
+	const op = "expire task leases"
+	q := helix.ReadQuery("stale_tasks")
+	lim := q.ParamI64("limit", int64(max(limit, 0)))
+	task := helix.SourceEq("type", okf.TaskType)
+	live := helix.SourceEq("status", okf.TaskInProgress)
+	q.VarAs("ran", All(helixdb.LabelConcept, helix.SourceAnd(task, live, leaseRanOut())).
+		OrderBy("$id", helix.OrderAsc).Limit(lim).
+		ValueMap("$id", "path", "bundle_id", "bundle", leaseHolder, leaseToken))
+	q.VarAs("none", All(helixdb.LabelConcept, helix.SourceAnd(task, live, helix.SourceNot(helix.PredHasKey(leaseToken)))).
+		OrderBy("$id", helix.OrderAsc).Limit(lim).
+		ValueMap("$id", "path", "bundle_id", "bundle"))
+	q.VarAs("hygiene", All(helixdb.LabelConcept, helix.SourceAnd(task,
+		helix.SourceNeq("status", okf.TaskInProgress), leaseRanOut())).
+		OrderBy("$id", helix.OrderAsc).Limit(lim).
+		ValueMap("$id", leaseToken))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("ran", "none", "hygiene"), &out); err != nil {
+		return staleRead{}, opErr(op, err)
+	}
+	var read staleRead
+	var err error
+	if read.ran, err = candidatesOf(out["ran"], true); err != nil {
+		return staleRead{}, fmt.Errorf("%s: the ran-out leases: %w", op, err)
+	}
+	if read.none, err = candidatesOf(out["none"], false); err != nil {
+		return staleRead{}, fmt.Errorf("%s: the tasks without a lease: %w", op, err)
+	}
+	if read.hygiene, err = candidatesOf(out["hygiene"], true); err != nil {
+		return staleRead{}, fmt.Errorf("%s: the hygiene: %w", op, err)
+	}
+	return read, nil
+}
+
+// candidatesOf is one entry's rows as candidates; withLease says whether the
+// row names a lease (holder and token).
+func candidatesOf(raw json.RawMessage, withLease bool) ([]staleCandidate, error) {
+	rows, err := Rows(raw)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]staleCandidate, len(rows))
+	for i := range rows {
+		out[i] = staleCandidate{id: rows[i].ID(), path: rows[i].Str("path"),
+			bundleID: rows[i].Str("bundle_id"), slug: rows[i].Str("bundle")}
+		if withLease {
+			out[i].holder, out[i].token = rows[i].Str(leaseHolder), rows[i].Str(leaseToken)
+		}
+		if err := rows[i].Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// ExpireTaskLeases is the janitor's step: up to limit in_progress tasks of
+// the installation whose lease ran out — their worker died — or that have no
+// lease at all lose the lease and are returned for the status write, lowest
+// id first. A lease that became live again between the read and the clear
+// (another token claimed the task) is neither cleared nor returned: the
+// clear is its own guarded request, and a task with a lease is returned only
+// when that request wrote. A task without a lease has nothing to clear and
+// is returned by every replica that reads it — the service's expected-version
+// write lets one of them land. Ran-out leases on tasks that are not
+// in_progress are cleared without being returned (up to limit a call).
+func (r *Repo) ExpireTaskLeases(ctx context.Context, limit int) ([]StaleTask, error) {
+	read, err := r.staleTasks(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	// The lowest ids of the union: each list is cut to limit already.
+	stale := append(slices.Clone(read.ran), read.none...)
+	slices.SortFunc(stale, func(a, b staleCandidate) int { return cmp.Compare(a.id, b.id) })
+	stale = stale[:min(len(stale), max(limit, 0))]
+	out := make([]StaleTask, 0, len(stale))
+	for _, c := range stale {
+		if c.token != "" {
+			cleared, err := r.clearLease(ctx, &c, okf.TaskInProgress)
+			if err != nil {
+				return nil, err
+			}
+			if !cleared {
+				continue // claimed again, or written back, since the read
+			}
+		}
+		out = append(out, StaleTask{ConceptID: c.id, BundleID: c.bundleID, Slug: c.slug, Path: c.path, Holder: c.holder})
+	}
+	for _, c := range read.hygiene {
+		if _, err := r.clearLease(ctx, &c, ""); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// clearLease is the janitor's guarded write for one candidate: the task
+// still holds the lease that was read, it has run out, and its status is
+// the one named — in_progress for a stale task, any other for the hygiene
+// (status "" says: not in_progress). The four properties go on the lane;
+// cleared says the lane wrote.
+func (r *Repo) clearLease(ctx context.Context, c *staleCandidate, status string) (cleared bool, err error) {
+	w := newWrite("clear_task_lease")
+	w.Bind("t", taskNode(c.id))
+	preds := []helix.Predicate{leaseRanOut(), helix.PredEq(leaseToken, w.Str("token", c.token))}
+	if status == okf.TaskInProgress {
+		preds = append(preds, helix.PredEq("status", status))
+	} else {
+		preds = append(preds, helix.PredNeq("status", okf.TaskInProgress))
+	}
+	w.When("stale", "t", Of("t", preds...))
+	w.Set("s", "stale", "stale", nil, leaseToken, leaseHolder, leaseClaimedAt, leaseUntil)
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return false, fmt.Errorf("expire task leases: %w", err)
+	}
+	return ans.Has("stale"), nil
+}
