@@ -1,10 +1,7 @@
 package store
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"math"
 	"strings"
@@ -626,124 +623,135 @@ func TestLogs(t *testing.T) {
 	assert.NotNil(t, stats[0].LastUsedAt)
 }
 
-// Content sealing at the repository boundary: what goes in as plaintext comes
-// out as plaintext, while the database holds it sealed; the full-text index is
-// off (its lexemes are words), and the rows written before the key existed are
-// converted in place and converted back.
-func TestEncryptedContent(t *testing.T) {
-	box, err := NewBox(testKey[:])
-	require.NoError(t, err)
+// No write seals anything: what a write stores is in the database as
+// written, column for column, and the full-text vector is built — the
+// invariant since 0.2.0 (journal 020). Its other half, that a value 0.1.0
+// sealed comes back whole through the decrypt, is TestDecryptForgetsNoColumn
+// (crypt_rewrite_test.go).
+func TestWritesStorePlaintext(t *testing.T) {
 	r := testRepo(t)
-	r.SetBox(box)
-
-	b := seedBundle(t, r, "sealed")
+	ctx := t.Context()
+	b := seedBundle(t, r, "plain")
 	c := concept(b.ID, "ops/deploy", "Прямой доступ запрещён, всё через ansible")
 	c.Title, c.Description = "deploy-flow", "Как деплоится"
-	res, err := r.UpsertConcept(t.Context(), c, "test")
+	res, err := r.UpsertConcept(ctx, c, "test")
 	require.NoError(t, err)
-	require.NoError(t, r.ReplaceChunks(t.Context(), res.ID, []ChunkInput{{Ord: 0, Heading: "Deploy", Text: c.Body}}))
+	require.NoError(t, r.ReplaceChunks(ctx, res.ID, []ChunkInput{{Ord: 0, Heading: "Deploy", Text: c.Body}}))
+	_, err = r.InsertEpisode(ctx, b.ID, "записал заметку", "agent", nil)
+	require.NoError(t, err)
+	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "как деплоить", b.ID, "vector", 0, 0, nil))
 
-	// the database holds ciphertext, not content
-	var title, description, body, content, heading, text string
+	// the database holds the text itself, in every content column
+	var title, description, body, content, heading, text, version, episode, query string
 	var frontmatter []byte
-	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT title, description, frontmatter, body, content
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT title, description, frontmatter, body, content
 		FROM memory_concepts WHERE id = $1`, res.ID).Scan(&title, &description, &frontmatter, &body, &content))
-	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT heading, text FROM memory_chunks WHERE concept_id = $1`, res.ID).Scan(&heading, &text))
-	for name, v := range map[string]string{"title": title, "description": description, "body": body,
-		"content": content, "heading": heading, "text": text} {
-		assert.True(t, len(v) > 6 && v[:5] == sealedPrefix, "%s is sealed", name)
-	}
-	assert.True(t, bytes.HasPrefix(frontmatter, []byte(`"`)), "the jsonb frontmatter is a JSON string holding the sealed value")
-	assert.NotContains(t, content, "ansible")
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT heading, text FROM memory_chunks WHERE concept_id = $1`, res.ID).Scan(&heading, &text))
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT content FROM memory_concept_versions WHERE concept_id = $1`, res.ID).Scan(&version))
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT content FROM memory_episodes WHERE bundle_id = $1::uuid`, b.ID).Scan(&episode))
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT query FROM memory_query_log WHERE bundle_id = $1::uuid`, b.ID).Scan(&query))
+	assert.Equal(t, c.Title, title)
+	assert.Equal(t, c.Description, description)
+	assert.JSONEq(t, string(c.Frontmatter), string(frontmatter))
+	assert.Equal(t, c.Body, body)
+	assert.Equal(t, c.Content, content)
+	assert.Equal(t, c.Content, version)
+	assert.Equal(t, "Deploy", heading)
+	assert.Equal(t, c.Body, text)
+	assert.Equal(t, "записал заметку", episode)
+	assert.Equal(t, "как деплоить", query)
+	assert.Empty(t, sealedColumns(ctx, t, r), "and no text or jsonb column of memory_* holds a sealed value")
 	var tsvNull bool
-	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT tsv IS NULL FROM memory_chunks WHERE concept_id = $1`, res.ID).Scan(&tsvNull))
-	assert.True(t, tsvNull, "no lexemes of sealed content: the full-text index is off")
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT tsv IS NULL FROM memory_chunks WHERE concept_id = $1`, res.ID).Scan(&tsvNull))
+	assert.False(t, tsvNull, "the full-text vector is built: it is never withheld")
 
-	// every read returns plaintext
-	got, err := r.GetConcept(t.Context(), b.ID, "ops/deploy")
+	// every read returns it, and the full-text search finds it
+	got, err := r.GetConcept(ctx, b.ID, "ops/deploy")
 	require.NoError(t, err)
 	assert.Equal(t, c.Content, got.Content)
 	assert.Equal(t, c.Title, got.Title)
 	assert.JSONEq(t, string(c.Frontmatter), string(got.Frontmatter))
-	list, err := r.ListConcepts(t.Context(), b.ID, "", false)
+	list, err := r.ListConcepts(ctx, b.ID, "", false)
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	assert.Equal(t, "deploy-flow", list[0].Title)
-	versions, err := r.ListVersions(t.Context(), res.ID)
+	versions, err := r.ListVersions(ctx, res.ID)
 	require.NoError(t, err)
 	require.Len(t, versions, 1)
 	assert.Equal(t, c.Content, versions[0].Content)
-	contents, err := r.ListConceptContents(t.Context(), b.ID)
+	contents, err := r.ListConceptContents(ctx, b.ID)
 	require.NoError(t, err)
 	require.Len(t, contents, 1)
 	assert.Equal(t, c.Content, contents[0].Content)
-	pending, err := r.ListPendingChunks(t.Context(), 10, "m")
+	pending, err := r.ListPendingChunks(ctx, 10, "m")
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
-	assert.Equal(t, c.Body, pending[0].Text, "the indexer embeds plaintext")
-
-	// the full-text search has nothing to match
-	_, err = r.InsertEpisode(t.Context(), b.ID, "записал заметку", "agent", nil)
+	assert.Equal(t, c.Body, pending[0].Text)
+	fts, err := r.SearchFTS(ctx, []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
 	require.NoError(t, err)
-	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", "как деплоить", b.ID, "vector", 0, 0, nil))
-	fts, err := r.SearchFTS(t.Context(), []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
-	require.NoError(t, err)
-	assert.Empty(t, fts)
-	episodes, err := r.ListEpisodes(t.Context(), b.ID, 10)
+	require.Len(t, fts, 1)
+	assert.Equal(t, "deploy-flow", fts[0].Title)
+	episodes, err := r.ListEpisodes(ctx, b.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, episodes, 1)
 	assert.Equal(t, "записал заметку", episodes[0].Content)
-	queries, err := r.RecentQueries(t.Context(), 10)
+	queries, err := r.RecentQueries(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, queries, 1)
 	assert.Equal(t, "как деплоить", queries[0].Query)
 
-	// without the key the service refuses rather than handing out ciphertext
-	bare := New(r.db)
-	_, err = bare.GetConcept(t.Context(), b.ID, "ops/deploy")
-	require.Error(t, err)
-}
-
-// Rows written before a key existed are sealed in place and opened back.
-func TestEncryptAllAndDecryptAll(t *testing.T) {
+	// A repository given a key reads the same: a key opens legacy values and
+	// changes nothing else.
 	box, err := NewBox(testKey[:])
 	require.NoError(t, err)
-	r := testRepo(t) // plaintext mode
+	r.SetBox(box)
+	got, err = r.GetConcept(ctx, b.ID, "ops/deploy")
+	require.NoError(t, err)
+	assert.Equal(t, c.Content, got.Content)
+	assert.Equal(t, ContentCounts{Plain: 10}, mustCount(ctx, t, r))
+}
+
+// A database 0.1.0 left is opened whole: sealed, nothing of it is findable
+// by its words and a process without the key refuses it; decrypted, the
+// full-text index is rebuilt and the text is back.
+func TestDecryptAllOpensWhat010Left(t *testing.T) {
+	ctx := t.Context()
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	r := testRepo(t)
 	b := seedBundle(t, r, "legacy")
 	c := concept(b.ID, "ops/ssh", "Прямой доступ запрещён, всё через ansible")
-	res, err := r.UpsertConcept(t.Context(), c, "test")
+	res, err := r.UpsertConcept(ctx, c, "test")
 	require.NoError(t, err)
-	require.NoError(t, r.ReplaceChunks(t.Context(), res.ID, []ChunkInput{{Ord: 0, Heading: "Deploy", Text: c.Body}}))
-	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", "как деплоить", b.ID, "vector", 0, 0, nil))
-	fts, err := r.SearchFTS(t.Context(), []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
+	require.NoError(t, r.ReplaceChunks(ctx, res.ID, []ChunkInput{{Ord: 0, Heading: "Deploy", Text: c.Body}}))
+	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "как деплоить", b.ID, "vector", 0, 0, nil))
+	fts, err := r.SearchFTS(ctx, []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
 	require.NoError(t, err)
 	require.Len(t, fts, 1, "plaintext rows are findable through the full-text index")
 
-	r.SetBox(box)
-	n, err := r.EncryptAll(t.Context())
-	require.NoError(t, err)
-	assert.Positive(t, n)
+	sealed := sealAs010(ctx, t, r, box)
 	var content string
-	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT content FROM memory_concepts WHERE id = $1`, res.ID).Scan(&content))
-	assert.True(t, hasPrefix(content), "the legacy row is sealed in place")
-	got, err := r.GetConcept(t.Context(), b.ID, "ops/ssh")
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT content FROM memory_concepts WHERE id = $1`, res.ID).Scan(&content))
+	assert.True(t, hasPrefix(content), "the row is sealed, as 0.1.0 left it")
+	fts, err = r.SearchFTS(ctx, []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
 	require.NoError(t, err)
-	assert.Equal(t, c.Content, got.Content)
-	fts, err = r.SearchFTS(t.Context(), []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
-	require.NoError(t, err)
-	assert.Empty(t, fts, "sealed: no lexemes to match")
-	n, err = r.EncryptAll(t.Context())
-	require.NoError(t, err)
-	assert.Zero(t, n, "re-running changes nothing")
+	assert.Empty(t, fts, "a sealed row has no lexemes to match")
+	_, err = r.GetConcept(ctx, b.ID, "ops/ssh")
+	require.Error(t, err, "without the key the read refuses rather than handing out ciphertext")
 
-	n, err = r.DecryptAll(t.Context())
+	r.SetBox(box)
+	n, err := r.DecryptAll(ctx)
 	require.NoError(t, err)
-	assert.Positive(t, n)
-	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT content FROM memory_concepts WHERE id = $1`, res.ID).Scan(&content))
+	assert.Equal(t, sealed, n)
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT content FROM memory_concepts WHERE id = $1`, res.ID).Scan(&content))
 	assert.Equal(t, c.Content, content)
-	fts, err = r.SearchFTS(t.Context(), []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
+	fts, err = r.SearchFTS(ctx, []string{"ansible"}, &Filter{BundleID: b.ID}, 10)
 	require.NoError(t, err)
-	require.Len(t, fts, 1, "unsealed: the full-text index is rebuilt")
+	require.Len(t, fts, 1, "the full-text index is rebuilt")
+	queries, err := r.RecentQueries(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, queries, 1)
+	assert.Equal(t, "как деплоить", queries[0].Query)
 }
 
 // hasPrefix tells a sealed value from a plaintext one.
@@ -757,157 +765,47 @@ func detailOf(t *testing.T, raw []byte, key string) any {
 	return m[key]
 }
 
-// A write that lands while EncryptAll runs is not lost: the rewrite locks the
-// rows it walks, so the writer's text is what ends up sealed — not a seal of
-// the text the writer had just replaced.
-func TestEncryptAllKeepsAConcurrentWrite(t *testing.T) {
+// A write that lands while the decrypt runs is not lost: the rewrite locks
+// the rows it walks, so the writer's text is what ends up in the row — not
+// the opened text of what the writer had just replaced.
+func TestDecryptAllKeepsAConcurrentWrite(t *testing.T) {
+	ctx := t.Context()
 	box, err := NewBox(testKey[:])
 	require.NoError(t, err)
-	r := testRepo(t) // plaintext
+	r := testRepo(t)
 	b := seedBundle(t, r, "race")
-	res, err := r.UpsertConcept(t.Context(), concept(b.ID, "ops/deploy", "старый текст"), "test")
+	res, err := r.UpsertConcept(ctx, concept(b.ID, "ops/deploy", "старый текст"), "test")
 	require.NoError(t, err)
+	sealed := sealAs010(ctx, t, r, box)
+	require.Positive(t, sealed)
 
-	tx, err := r.db.Begin(t.Context())
+	// The writer holds the row: its text replaces the sealed one, and its
+	// transaction stays open.
+	tx, err := r.db.Begin(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	_, err = tx.Exec(t.Context(), `UPDATE memory_concepts SET content = 'новый текст' WHERE id = $1`, res.ID)
+	_, err = tx.Exec(ctx, `UPDATE memory_concepts SET content = 'новый текст' WHERE id = $1`, res.ID)
 	require.NoError(t, err)
 
 	r.SetBox(box)
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.EncryptAll(t.Context())
+		_, err := r.DecryptAll(ctx)
 		done <- err
 	}()
 	// the rewrite is blocked on the writer's row: wait until it really is
 	require.Eventually(t, func() bool {
 		var waiting int
-		require.NoError(t, r.db.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting))
+		require.NoError(t, r.db.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting))
 		return waiting > 0
-	}, 10*time.Second, 20*time.Millisecond, "EncryptAll must wait for the row the writer holds")
-	require.NoError(t, tx.Commit(t.Context()))
+	}, 10*time.Second, 20*time.Millisecond, "DecryptAll must wait for the row the writer holds")
+	require.NoError(t, tx.Commit(ctx))
 	require.NoError(t, <-done)
 
-	got, err := r.GetConcept(t.Context(), b.ID, "ops/deploy")
+	got, err := r.GetConcept(ctx, b.ID, "ops/deploy")
 	require.NoError(t, err)
 	assert.Equal(t, "новый текст", got.Content)
-}
-
-// The startup check: plaintext alone is fine, sealed rows need the key that
-// sealed them, and the counts tell what `capsa encrypt` still has to do.
-func TestCheckContent(t *testing.T) {
-	r := testRepo(t) // plaintext
-	b := seedBundle(t, r, "check")
-	_, err := r.UpsertConcept(t.Context(), concept(b.ID, "ops/deploy", "текст"), "test")
-	require.NoError(t, err)
-	c, err := r.CheckContent(t.Context())
-	require.NoError(t, err)
-	assert.Zero(t, c.Sealed)
-	assert.Positive(t, c.Plain)
-
-	box, err := NewBox(testKey[:])
-	require.NoError(t, err)
-	r.SetBox(box)
-	c, err = r.CheckContent(t.Context()) // legacy rows, key set, no rewrite yet
-	require.NoError(t, err)
-	assert.Zero(t, c.Sealed, "nothing is sealed yet: the caller is told to run the rewrite")
-	assert.Positive(t, c.Plain)
-
-	_, err = r.EncryptAll(t.Context())
-	require.NoError(t, err)
-	c, err = r.CheckContent(t.Context())
-	require.NoError(t, err)
-	assert.Positive(t, c.Sealed)
-	assert.Zero(t, c.Plain)
-
-	other, err := NewBox(otherKey[:])
-	require.NoError(t, err)
-	r.SetBox(other)
-	_, err = r.CheckContent(t.Context())
-	require.Error(t, err, "a different key does not open what was sealed")
-	assert.Contains(t, err.Error(), "does not open")
-
-	r.SetBox(nil)
-	_, err = r.CheckContent(t.Context())
-	require.Error(t, err, "sealed content with no key")
-	assert.Contains(t, err.Error(), "no content key")
-	// The message names both ways out: the key back, or the decrypt that
-	// lets an operator stay without encryption. Identifiers only.
-	assert.Contains(t, err.Error(), "restore it", "the key")
-	assert.Contains(t, err.Error(), "`capsa decrypt --yes`", "the way to stay without encryption")
-	assert.Equal(t, 1, strings.Count(err.Error(), "content values are sealed"), "one sentence after the count")
-}
-
-// Every column that holds content is sealed: a marker written through each
-// write path is found in no text or jsonb column of the database afterwards. A
-// new content column (assets, tasks) that forgets to seal fails here.
-func TestContentCoverageCanary(t *testing.T) {
-	const marker = "CANARY-9d17c4a5-sealed-content"
-	box, err := NewBox(testKey[:])
-	require.NoError(t, err)
-	r := testRepo(t)
-	r.SetBox(box)
-	b := seedBundle(t, r, "canary")
-	c := concept(b.ID, "ops/canary", marker)
-	c.Title, c.Description = marker, marker
-	c.Frontmatter = []byte(`{"type": "Playbook", "title": "` + marker + `"}`)
-	sum := sha256.Sum256([]byte(c.Content)) // the real fingerprint, as the service computes it
-	c.ContentHash = hex.EncodeToString(sum[:])
-	res, err := r.UpsertConcept(t.Context(), c, "test")
-	require.NoError(t, err)
-	require.NoError(t, r.ReplaceChunks(t.Context(), res.ID, []ChunkInput{{Ord: 0, Heading: marker, Text: marker}}))
-	episode, err := r.InsertEpisode(t.Context(), b.ID, marker, "agent", nil)
-	require.NoError(t, err)
-	require.NoError(t, r.QueryLog(t.Context(), "", "memory_search", marker, b.ID, "vector", 0, 0, nil))
-	require.NoError(t, r.ReplaceSkillFiles(t.Context(), res.ID, []SkillFileInput{{Path: "scripts/run.sh", MediaType: "text/x-sh", Content: marker}}, nil))
-
-	rows, err := r.db.Query(t.Context(), `SELECT table_name, column_name FROM information_schema.columns
-		WHERE table_schema = 'public' AND table_name LIKE 'memory\_%'
-		  AND data_type IN ('text', 'character varying', 'jsonb', 'json')
-		ORDER BY 1, 2`)
-	require.NoError(t, err)
-	var cols [][2]string
-	for rows.Next() {
-		var c [2]string
-		require.NoError(t, rows.Scan(&c[0], &c[1]))
-		cols = append(cols, c)
-	}
-	require.NoError(t, rows.Err())
-	require.NotEmpty(t, cols)
-	for _, col := range cols {
-		var n int
-		require.NoError(t, r.db.QueryRow(t.Context(),
-			`SELECT count(*) FROM `+pgx.Identifier{col[0]}.Sanitize()+` WHERE `+pgx.Identifier{col[1]}.Sanitize()+`::text LIKE $1`,
-			"%"+marker+"%").Scan(&n))
-		assert.Zero(t, n, "%s.%s holds the marker in plaintext", col[0], col[1])
-	}
-	// A queued episode leaves the marker only in its sealed content: the
-	// backlog vector is a function of the text and the outcome is an enum
-	// word, and neither is a content column. The queue and the mark are two
-	// more write paths, and the loop above found the marker in neither.
-	queue, err := r.ListEpisodeQueue(t.Context(), b.ID, 0, 10)
-	require.NoError(t, err)
-	require.Len(t, queue, 1)
-	assert.Equal(t, marker, queue[0].Content, "the queue opens the episode; the loop above found its text nowhere else")
-	require.NoError(t, r.SetEpisodeEmbeddings(t.Context(), []int64{episode}, "test-model", [][]float32{unit(0)}))
-	marked, _, err := r.MarkEpisodesConsolidated(t.Context(), b.ID, []int64{episode}, "applied",
-		&AuditRow{Actor: "agent", Action: "episode.consolidate"})
-	require.NoError(t, err)
-	assert.Equal(t, []int64{episode}, marked)
-	// and the marker is still readable through the read paths
-	got, err := r.GetConcept(t.Context(), b.ID, "ops/canary")
-	require.NoError(t, err)
-	assert.Equal(t, marker, got.Title)
-	assert.Equal(t, c.Content, got.Content, "sealed in the database, plaintext through the read path")
-	file, err := r.GetSkillFile(t.Context(), res.ID, "scripts/run.sh")
-	require.NoError(t, err)
-	assert.Equal(t, marker, file.Content, "the skill file too")
-	states, err := r.ListEpisodeStates(t.Context(), b.ID, 10)
-	require.NoError(t, err)
-	require.Len(t, states, 1)
-	assert.Equal(t, marker, states[0].Content, "the marked episode too")
-	assert.Equal(t, "applied", states[0].Outcome)
+	assert.Empty(t, sealedColumns(ctx, t, r), "and everything else was opened")
 }
 
 // A vector the provider got wrong is refused before it reaches pgvector, where
@@ -1000,8 +898,6 @@ func rowID(t *testing.T, r *Repo, conceptID int64, ord int) int64 {
 // ReplaceChunks is a diff: a chunk whose (heading, text) is unchanged keeps
 // its row and its vector — at a new place when a section before it moved
 // the chunk on — and only what changed is deleted and inserted pending.
-// Under sealing the moved row is re-sealed for its new place, so the next
-// diff still reads it.
 func TestReplaceChunksKeepsUnchangedVectors(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
@@ -1159,10 +1055,7 @@ func TestEscapeLike(t *testing.T) {
 func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 	pool := testdb.New(t)
 	pool.Close() // the test's own cleanup closes it again, which is a no-op
-	box, err := NewBox(testKey[:])
-	require.NoError(t, err)
 	r := New(pool)
-	r.SetBox(box) // so EncryptAll fails on the database, not on the missing key
 	ctx := t.Context()
 	c := concept(bundleIDZero, "a", "body")
 	tests := []struct {
@@ -1213,7 +1106,7 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		{"SearchFTS", func() error { _, err := r.SearchFTS(ctx, []string{"word"}, &Filter{}, 10); return err }},
 		{"CountContent", func() error { _, err := r.CountContent(ctx); return err }},
 		{"CheckContent", func() error { _, err := r.CheckContent(ctx); return err }},
-		{"EncryptAll", func() error { _, err := r.EncryptAll(ctx); return err }},
+		{"ProveContentKey", func() error { return r.ProveContentKey(ctx) }},
 		{"DecryptAll", func() error { _, err := r.DecryptAll(ctx); return err }},
 		{"ClaimTask", func() error { _, _, err := r.ClaimTask(ctx, 1, bundleIDZero, "holder", time.Minute); return err }},
 		{"ClaimNextReadyTask", func() error {
@@ -1263,6 +1156,7 @@ func TestStructuralReadsCarryNoContent(t *testing.T) {
 	_, ok, err := withKey.ClaimTask(ctx, row.ID, tokenID(1), "holder", testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
+	sealAs010(ctx, t, withKey, box) // a database 0.1.0 left, claimed task and all
 
 	bare := New(withKey.db) // no key: an open would fail
 	neighbors, err := bare.ListNeighbors(ctx, row.ID)
@@ -1291,25 +1185,26 @@ func TestStructuralReadsCarryNoContent(t *testing.T) {
 // bundleIDZero is a well-formed bundle id for the queries that need one.
 const bundleIDZero = "00000000-0000-0000-0000-000000000000"
 
-// A repository with another key than the one that sealed the content, or
-// with none, refuses every read of it: it never hands out ciphertext.
+// A repository with another key than the one that sealed a 0.1.0 database,
+// or with none, refuses every read of it: it never hands out ciphertext.
 func TestReadPathsWithTheWrongKey(t *testing.T) {
 	pool := testdb.New(t)
-	withKey := New(pool)
+	plain := New(pool)
+	ctx := t.Context()
+	b := seedBundle(t, plain, "sealed")
+	c := seedConcept(t, plain, b.ID, "a", "body", []ChunkInput{{Ord: 0, Heading: "H", Text: "chunk"}, {Ord: 1, Heading: "H", Text: "still pending"}})
+	c.Title, c.Description = "A title", "A description"
+	_, err := plain.UpsertConcept(ctx, &c, "test")
+	require.NoError(t, err)
+	storeEmbeddings(ctx, t, plain, c.ID, []int{0}, [][]float32{unit(0)})
+	_, err = plain.InsertEpisode(ctx, b.ID, "note", "agent", nil)
+	require.NoError(t, err)
+	require.NoError(t, plain.QueryLog(ctx, "", "memory_search", "query", "", "vector", 0, 0, nil))
+
 	key, err := NewBox(testKey[:])
 	require.NoError(t, err)
-	withKey.SetBox(key)
-	ctx := t.Context()
-	b := seedBundle(t, withKey, "sealed")
-	c := seedConcept(t, withKey, b.ID, "a", "body", []ChunkInput{{Ord: 0, Heading: "H", Text: "chunk"}, {Ord: 1, Heading: "H", Text: "still pending"}})
-	c.Title, c.Description = "A title", "A description"
-	_, err = withKey.UpsertConcept(ctx, &c, "test")
-	require.NoError(t, err)
-	storeEmbeddings(ctx, t, withKey, c.ID, []int{0}, [][]float32{unit(0)})
-	_, err = withKey.InsertEpisode(ctx, b.ID, "note", "agent", nil)
-	require.NoError(t, err)
-	require.NoError(t, withKey.QueryLog(ctx, "", "memory_search", "query", "", "vector", 0, 0, nil))
-
+	sealed := sealAs010(ctx, t, plain, key)
+	require.Positive(t, sealed)
 	other, err := NewBox(otherKey[:])
 	require.NoError(t, err)
 	for _, repo := range []*Repo{New(pool), func() *Repo { r := New(pool); r.SetBox(other); return r }()} {
@@ -1343,10 +1238,18 @@ func TestReadPathsWithTheWrongKey(t *testing.T) {
 		_, err = repo.CheckContent(ctx)
 		require.Error(t, err)
 	}
+	// With the key that sealed it, every one of those reads opens.
+	withKey := New(pool)
+	withKey.SetBox(key)
+	hits, err := withKey.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: "m"}, 10)
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	assert.Equal(t, "chunk", hits[0].Text)
+	assert.Equal(t, key.KeyID(), withKey.KeyID())
+	assert.True(t, withKey.Enabled())
 	assert.False(t, New(pool).Enabled())
 	assert.Empty(t, New(pool).KeyID())
-	assert.True(t, withKey.Enabled())
-	assert.Equal(t, key.KeyID(), withKey.KeyID())
+	assert.Equal(t, ContentCounts{Sealed: sealed}, mustCount(ctx, t, withKey))
 }
 
 // The expected version of a write is checked in the write's transaction,

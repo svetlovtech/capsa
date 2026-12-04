@@ -37,7 +37,7 @@
     section: 'gate', // gate | a section id | bundle
     restricted: false, // the admin token is limited to some bundles
     health: null,
-    status: null, // /status: embeddings on, content sealed or plaintext
+    status: null, // /status: embeddings on, and whether a 0.1.0 database still holds sealed values
     stats: null,
     bundles: [],
     bundle: '', // the open bundle's slug
@@ -891,8 +891,9 @@
     version.textContent = 'capsa ' + (state.health ? pick(state.health, 'version') || 'version unknown' : 'unreachable');
   }
 
-  // loadStatus reads the configuration state (vector search, sealing). A 403
-  // is the answer to a bundle-restricted token, which then sees less.
+  // loadStatus reads the configuration state (vector search, sealed values a
+  // capsa 0.1.0 database holds). A 403 is the answer to a bundle-restricted
+  // token, which then sees less.
   async function loadStatus() {
     try {
       state.status = await api('/status');
@@ -947,8 +948,11 @@
     return chip(status || 'unknown', status === 'ok' ? 'ok' : 'warn');
   }
 
-  // contentNode says how the stored content sits: sealed, plaintext, or a
-  // mix of rows written before the key existed.
+  // contentNode says how the stored content sits. capsa stores plaintext. A
+  // sealed value is what a capsa 0.1.0 database holds: the server refuses to
+  // start on it until `capsa decrypt` has opened it, so the count is here
+  // for the state a `capsa config check` or `capsa doctor` reports, and
+  // nothing offers sealing any more.
   function contentNode(status) {
     if (!status) {
       return el('span', null, chip(state.restricted ? 'restricted' : 'unknown', 'warn'),
@@ -956,9 +960,8 @@
     }
     const sealed = Number(pick(status, 'sealed_values')) || 0;
     const plain = Number(pick(status, 'plaintext_values')) || 0;
-    if (sealed > 0 && plain === 0) return el('span', null, chip('sealed', 'ok'), el('small', null, int.format(sealed) + ' values, AES-256-GCM'));
-    if (sealed > 0) return el('span', null, chip('mixed', 'warn'), el('small', null, int.format(sealed) + ' sealed, ' + int.format(plain) + ' plaintext: run capsa encrypt'));
-    if (plain > 0) return el('span', null, chip('plaintext'), el('small', null, int.format(plain) + ' values: no key, or nothing sealed yet'));
+    if (sealed > 0) return el('span', null, chip('sealed by capsa 0.1.0', 'danger'), el('small', null, int.format(sealed) + ' values: run capsa decrypt --yes with the key that sealed them, then remove the key'));
+    if (plain > 0) return el('span', null, chip('plaintext'), el('small', null, int.format(plain) + ' values, stored in the clear: as safe as this PostgreSQL'));
     return el('span', null, chip('empty'), el('small', null, 'no content yet'));
   }
 
@@ -1696,7 +1699,7 @@
     container.append(resultHead(result));
     if (!hits.length) {
       container.append(emptyNode('Nothing matched.',
-        'With content sealed, search needs an embeddings endpoint; chunks still pending are not searchable yet.'));
+        'Without an embeddings endpoint search runs by words only, a fallback; a chunk still pending a vector is not found by meaning yet.'));
       return;
     }
     container.append(el('div', { class: 'hits' }, ...hits.map(hitNode)));

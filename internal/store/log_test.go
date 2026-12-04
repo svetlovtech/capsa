@@ -8,27 +8,40 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The question an agent asked is content: with a key the column holds a
-// sealed value, and the log view opens it.
-func TestQueryLogSealsTheQuery(t *testing.T) {
+// The question an agent asked is content: the column holds it as written,
+// and the log view reads it back — and a query 0.1.0 sealed opens with the
+// key, and is refused without it.
+func TestQueryLogStoresTheQuery(t *testing.T) {
+	ctx := t.Context()
 	box, err := NewBox(testKey[:])
 	require.NoError(t, err)
 	r := testRepo(t)
-	r.SetBox(box)
-	require.NoError(t, r.QueryLog(t.Context(), bundleIDZero, "memory_search", "как задеплоить", "", "vector", 12*time.Millisecond, 1, nil))
+	require.NoError(t, r.QueryLog(ctx, bundleIDZero, "memory_search", "как задеплоить", "", "vector", 12*time.Millisecond, 1, nil))
 
 	var stored string
-	require.NoError(t, r.db.QueryRow(t.Context(), `SELECT query FROM memory_query_log`).Scan(&stored))
-	assert.True(t, hasPrefix(stored), "sealed in the database")
-	assert.NotContains(t, stored, "депло")
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT query FROM memory_query_log`).Scan(&stored))
+	assert.Equal(t, "как задеплоить", stored, "as written: no write seals")
 
-	queries, err := r.RecentQueries(t.Context(), 10)
+	queries, err := r.RecentQueries(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, queries, 1)
 	assert.Equal(t, "как задеплоить", queries[0].Query)
 	assert.Equal(t, 12, queries[0].LatencyMs)
 	assert.Equal(t, QueryLogEntry{ID: queries[0].ID, Tool: "memory_search", Query: "как задеплоить", Mode: "vector", LatencyMs: 12, Results: 1, CreatedAt: queries[0].CreatedAt}, queries[0])
 	assert.NotNil(t, queries[0].CreatedAt)
+
+	// As 0.1.0 left the row.
+	sealAs010(ctx, t, r, box)
+	require.NoError(t, r.db.QueryRow(ctx, `SELECT query FROM memory_query_log`).Scan(&stored))
+	assert.True(t, hasPrefix(stored), "sealed, bound to the table and not to the row")
+	_, err = r.RecentQueries(ctx, 10)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no content key is configured")
+	r.SetBox(box)
+	queries, err = r.RecentQueries(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, queries, 1)
+	assert.Equal(t, "как задеплоить", queries[0].Query)
 }
 
 // An audit row without detail gets an empty object: the column is not null.

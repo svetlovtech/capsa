@@ -18,11 +18,12 @@
 #   7b. a directory of Agent Skills: `import --skills` stores three skills
 #      and their six files as the bundle "harbor", `export --skills` writes
 #      them back byte for byte
-#   8. `encrypt --dry-run` counts, a bare `encrypt` changes nothing, `encrypt
-#      --yes` seals the stored content (the enc1: prefix in the database), a
-#      different key is refused, `decrypt --yes` opens it again and the
-#      full-text search works once more — the skill files are sealed and
-#      opened with the rest
+#   8. a content key in the environment — what a 0.1.0 env file left — makes
+#      every command refuse and name the way out, and `capsa decrypt`, the
+#      one command that reads it, opens nothing on a plaintext database and
+#      says the key must go. (A sealed database itself cannot be made here
+#      any more: nothing seals. `capsa decrypt` is proven on one by the Go
+#      tests of cmd/capsa, against a fixture sealed independently.)
 #   9. a revoked token is refused (403) and `stats` reflects the run
 #  10. the server, the container and the scratch database are removed on exit
 #
@@ -38,7 +39,8 @@
 # database of the URL is used as it is.
 #
 # Needs: bash, curl, jq, and docker unless SMOKE_DB_URL is set. psql is
-# optional: without it the enc1: check is covered by the CLI's own counts.
+# optional: with it a scratch database is created and dropped; without it
+# the database of SMOKE_DB_URL is used as it is.
 
 set -euo pipefail
 
@@ -156,28 +158,6 @@ search_query() { # search_query <token|"">
   [ "$status" = 200 ] || { cat "$SMOKE_TMP/mcp.body" >&2; die "memory_search answered HTTP $status, want 200"; }
   RESULT="$(rpc_result | jq -r 'if .error then error(.error | tostring) else .result.content[0].text end')" \
     || die "memory_search returned no tool result: $(head -c 400 "$SMOKE_TMP/mcp.body")"
-}
-
-# db_count runs one count query and prints it, or nothing when no SQL client
-# is available (the CLI counts cover it then).
-db_count() { # db_count <sql>
-  if [ -n "$SMOKE_CONTAINER" ]; then
-    docker exec "$SMOKE_CONTAINER" psql -U postgres -d postgres -tAc "$1"
-  elif command -v psql >/dev/null 2>&1; then
-    psql "$CAPSA_DATABASE_URL" -tAc "$1"
-  else
-    log "psql is not available: the enc1: prefix is checked through the CLI counts only"
-  fi
-}
-
-# sealed_concepts prints how many stored concepts carry the sealed prefix.
-sealed_concepts() {
-  db_count "select count(*) from memory_concepts where content like 'enc1:%'"
-}
-
-# sealed_skill_files is the same count over the files of the skills.
-sealed_skill_files() {
-  db_count "select count(*) from memory_skill_files where content like 'enc1:%'"
 }
 
 # ---------------------------------------------------------------------------
@@ -345,7 +325,7 @@ fi
 "$CAPSA_BIN" export --slug smoke --dir "$SMOKE_TMP/export" --yes >/dev/null || die "export --yes failed"
 
 # ---------------------------------------------------------------------------
-# 7b. Skills: a folder per skill, its files sealed like every content column
+# 7b. Skills: a folder per skill, stored with its files
 # ---------------------------------------------------------------------------
 step 7b "import --skills, export --skills"
 SKILLS="$ROOT/testdata/skills"
@@ -361,70 +341,50 @@ diff -r --exclude=README.md --exclude=SKILL.md "$SKILLS" "$SMOKE_TMP/skills" || 
 log "skills: 3 skills and 6 files; the files are identical to testdata/skills"
 
 # ---------------------------------------------------------------------------
-# 8. Encrypt / decrypt
+# 8. A content key set: refused; decrypt on a plaintext database
 # ---------------------------------------------------------------------------
-step 8 "encrypt --dry-run, encrypt --yes, decrypt --yes"
-out="$("$CAPSA_BIN" encrypt --dry-run)" || die "encrypt --dry-run failed"
-jq -e '.dry_run == true and .plaintext_values > 0 and .sealed_values == 0' <<<"$out" >/dev/null \
-  || { printf '%s\n' "$out" >&2; die "encrypt --dry-run should count plaintext values only"; }
+step 8 "a content key set: every command refuses; decrypt opens nothing"
+# What a 0.1.0 env file left in the environment. capsa stores plaintext and
+# the key is no setting: every command but decrypt refuses, and names the way
+# out — the decrypt that opens a 0.1.0 database, then the key removed.
+export CAPSA_CONTENT_KEY="$(printf '%s' 'capsa-smoke-key-0123456789abcdef' | base64)"
+refused=0
+while read -r -a args; do
+  [ ${#args[@]} -gt 0 ] || continue
+  out="$("$CAPSA_BIN" "${args[@]}" 2>"$SMOKE_TMP/refused.err")" && die "\`capsa ${args[*]}\` must refuse while a content key is set"
+  [ -z "$out" ] || { printf '%s\n' "$out" >&2; die "\`capsa ${args[*]}\` wrote to stdout before it refused"; }
+  grep -q 'CAPSA_CONTENT_KEY is set' "$SMOKE_TMP/refused.err" || { cat "$SMOKE_TMP/refused.err" >&2; die "the refusal of \`capsa ${args[*]}\` does not name the key"; }
+  grep -q 'capsa decrypt --yes' "$SMOKE_TMP/refused.err" || { cat "$SMOKE_TMP/refused.err" >&2; die "the refusal of \`capsa ${args[*]}\` does not name the way out"; }
+  refused=$((refused + 1))
+done <<'COMMANDS'
+stats
+doctor
+config show
+lint --slug smoke
+COMMANDS
+[ "$refused" -eq 4 ] || die "expected four commands to refuse, got $refused"
+log "a content key set: $refused commands refuse, each naming the way out"
 
-# One key for the rest of the run: every later command must use the same one.
-export CAPSA_CONTENT_KEY="$("$CAPSA_BIN" keygen | jq -r .CAPSA_CONTENT_KEY)"
-[ "${#CAPSA_CONTENT_KEY}" -ge 40 ] || die "keygen did not return a content key"
-
-# Without --yes, encrypt only counts: the safety default seals nothing.
-# Without --yes it only counts — and exits 1, so a script notices that nothing was sealed.
-if out="$("$CAPSA_BIN" encrypt)"; then die "encrypt without --yes must exit 1 after counting"; fi
-jq -e '.dry_run == true and .plaintext_values > 0 and .sealed_values == 0' <<<"$out" >/dev/null \
-  || { printf '%s\n' "$out" >&2; die "encrypt without --yes must only count, not seal"; }
-
-out="$("$CAPSA_BIN" encrypt --yes)" || die "encrypt --yes failed"
-jq -e '.values_changed > 0' <<<"$out" >/dev/null || { printf '%s\n' "$out" >&2; die "encrypt --yes changed nothing"; }
-out="$("$CAPSA_BIN" encrypt --dry-run)" || die "encrypt --dry-run failed"
-jq -e '.plaintext_values == 0 and .sealed_values > 0' <<<"$out" >/dev/null \
-  || { printf '%s\n' "$out" >&2; die "plaintext values remain after encrypt --yes"; }
-sealed="$(sealed_concepts)"
-if [ -n "$sealed" ]; then
-  [ "$sealed" -gt 0 ] || die "no memory_concepts.content carries the enc1: prefix after encrypt --yes (count $sealed)"
-  log "sealed concepts in the database: $sealed"
-fi
-sealed="$(sealed_skill_files)"
-if [ -n "$sealed" ]; then
-  [ "$sealed" -eq 6 ] || die "skill files carrying the enc1: prefix after encrypt --yes: $sealed, want 6"
-  log "sealed skill files in the database: $sealed"
-fi
-
-# A different key is refused before anything is rewritten (both commands prove
-# the key against what is sealed); the key of the run stays the same.
-other_key="$("$CAPSA_BIN" keygen | jq -r .CAPSA_CONTENT_KEY)"
-if CAPSA_CONTENT_KEY="$other_key" "$CAPSA_BIN" decrypt --yes >"$SMOKE_TMP/wrong-key.out" 2>"$SMOKE_TMP/wrong-key.err"; then
-  cat "$SMOKE_TMP/wrong-key.out" >&2
-  die "decrypt --yes with a different key was not refused"
-fi
-sealed="$(sealed_concepts)"
-if [ -n "$sealed" ]; then
-  [ "$sealed" -gt 0 ] || die "the refused decrypt with a different key changed the database"
-fi
-log "a different key: refused, nothing changed"
-
+# decrypt is the one command that reads the key. On a plaintext database it
+# has nothing to open: without --yes it only counts and exits 1, and --yes
+# changes nothing and says the key must go.
+if out="$("$CAPSA_BIN" decrypt 2>"$SMOKE_TMP/decrypt.err")"; then die "decrypt without --yes must exit 1 after counting"; fi
+jq -e '.dry_run == true and .values_to_change == 0 and .sealed_values == 0 and .plaintext_values > 0' <<<"$out" >/dev/null \
+  || { printf '%s\n' "$out" >&2; die "decrypt without --yes must only count, and count nothing to open"; }
 out="$("$CAPSA_BIN" decrypt --yes)" || die "decrypt --yes failed"
-jq -e '.values_changed > 0' <<<"$out" >/dev/null || { printf '%s\n' "$out" >&2; die "decrypt --yes changed nothing"; }
-out="$("$CAPSA_BIN" encrypt --dry-run)" || die "encrypt --dry-run failed"
-jq -e '.sealed_values == 0 and .plaintext_values > 0' <<<"$out" >/dev/null \
-  || { printf '%s\n' "$out" >&2; die "sealed values remain after decrypt --yes"; }
-sealed="$(sealed_concepts)"
-if [ -n "$sealed" ]; then
-  [ "$sealed" -eq 0 ] || die "$sealed memory_concepts.content values still carry the enc1: prefix after decrypt --yes"
-fi
-sealed="$(sealed_skill_files)"
-if [ -n "$sealed" ]; then
-  [ "$sealed" -eq 0 ] || die "$sealed skill files still carry the enc1: prefix after decrypt --yes"
-fi
-# Unsealing rebuilds the full-text index: the search must answer again.
+jq -e '.operation == "decrypt" and .values_changed == 0' <<<"$out" >/dev/null \
+  || { printf '%s\n' "$out" >&2; die "decrypt --yes on a plaintext database must open nothing"; }
+jq -e '.next | contains("remove CAPSA_CONTENT_KEY")' <<<"$out" >/dev/null \
+  || { printf '%s\n' "$out" >&2; die "decrypt does not say that the key must go"; }
+log "decrypt on a plaintext database: nothing to open, and the key named to go"
+unset CAPSA_CONTENT_KEY
+# The key gone, the commands run again.
+"$CAPSA_BIN" stats >/dev/null || die "stats must run once the key is removed"
+# The search answers again with the key gone: the same query, the same hit.
 search_query "$AGENT_TOKEN"
 jq -e --arg p "$EXPECT_PATH" '(.mode == "fts") and (.hits | map(.path) | index($p) != null)' <<<"$RESULT" >/dev/null \
-  || { printf '%s\n' "$RESULT" >&2; die "full-text search did not find $EXPECT_PATH after decrypt"; }
-log "search after decrypt: ok"
+  || { printf '%s\n' "$RESULT" >&2; die "memory_search did not return $EXPECT_PATH once the key was removed"; }
+log "search with the key gone: $(jq -c '{mode, hits: (.hits | map(.path))}' <<<"$RESULT")"
 
 # ---------------------------------------------------------------------------
 # 9. Revoke and stats

@@ -390,10 +390,7 @@ func TestExpireTaskLeases(t *testing.T) {
 }
 
 func TestListConceptsByType(t *testing.T) {
-	box, err := NewBox(testKey[:])
-	require.NoError(t, err)
 	r := testRepo(t)
-	r.SetBox(box)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	seedTask(t, r, b.ID, "tasks/b", okf.TaskOpen)
@@ -419,8 +416,8 @@ func TestListConceptsByType(t *testing.T) {
 	assert.Equal(t, 1, tasks[0].Version)
 	assert.Equal(t, a.ID, tasks[0].ID)
 	assert.Equal(t, okf.TaskType, tasks[0].Type)
-	assert.Equal(t, "tasks/a", tasks[0].Title, "opened")
-	assert.JSONEq(t, `{"type": "Task", "status": "in_progress"}`, string(tasks[0].Frontmatter), "opened")
+	assert.Equal(t, "tasks/a", tasks[0].Title)
+	assert.JSONEq(t, `{"type": "Task", "status": "in_progress"}`, string(tasks[0].Frontmatter))
 
 	// Status filter, prefix, and the keyset cursor.
 	tasks, err = r.ListConceptsByType(ctx, b.ID, okf.TaskType, TypedQuery{Statuses: []string{okf.TaskOpen, okf.StatusStable}})
@@ -440,7 +437,7 @@ func TestListConceptsByType(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, skills, 1)
 	assert.Equal(t, "deploy", skills[0].Title)
-	assert.Equal(t, "when deploying", skills[0].Description, "opened")
+	assert.Equal(t, "when deploying", skills[0].Description)
 	assert.JSONEq(t, `{"type": "Skill", "name": "deploy", "description": "when deploying"}`, string(skills[0].Frontmatter))
 	playbooks, err := r.ListConceptsByType(ctx, b.ID, "Playbook", TypedQuery{})
 	require.NoError(t, err)
@@ -456,4 +453,21 @@ func TestListConceptsByType(t *testing.T) {
 	deps, err = r.ListDependsOn(ctx, b.ID, nil)
 	require.NoError(t, err)
 	assert.Empty(t, deps)
+
+	// The same listing over a database 0.1.0 left: the title, the
+	// description and the frontmatter open with the key — the task and the
+	// skill listings read content, unlike the lease and the edges.
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	sealAs010(ctx, t, r, box)
+	_, err = r.ListConceptsByType(ctx, b.ID, okf.TaskType, TypedQuery{})
+	require.Error(t, err, "without the key")
+	r.SetBox(box)
+	tasks, err = r.ListConceptsByType(ctx, b.ID, okf.TaskType, TypedQuery{})
+	require.NoError(t, err)
+	assert.Equal(t, "tasks/a", tasks[0].Title)
+	assert.JSONEq(t, `{"type": "Task", "status": "in_progress"}`, string(tasks[0].Frontmatter))
+	skills, err = r.ListConceptsByType(ctx, b.ID, okf.SkillType, TypedQuery{})
+	require.NoError(t, err)
+	assert.Equal(t, "when deploying", skills[0].Description)
 }

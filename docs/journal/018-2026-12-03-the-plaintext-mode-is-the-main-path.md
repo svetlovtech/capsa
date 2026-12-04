@@ -112,3 +112,6 @@ the two tools' latest releases through the GitHub API. The texts:
 [README](../../README.md) "Encryption" and "Security model",
 [SECURITY.md](../../SECURITY.md), [design.md](../design.md) §1, §5, §7
 ("Sealed search is not built"), [AGENTS.md](../../AGENTS.md) §0 and §8.
+
+The option did not outlive the evening: the owner removed encryption in
+principle, and [020](020-2026-12-03-encryption-is-removed.md) records it.

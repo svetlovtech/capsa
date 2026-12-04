@@ -258,7 +258,7 @@ func printText(p *printer, report *service.LintReport) {
 
 // printFixRun is printReport for a --fix run, with what was — or would be —
 // changed. A dry run that would change something exits 1, so a script
-// notices that nothing was written (the `capsa encrypt` rule).
+// notices that nothing was written (the `capsa decrypt` rule).
 func printFixRun(w io.Writer, format string, report *service.LintReport, fixed []service.FixedConcept, dryRun, strict bool) error {
 	switch format {
 	case formatJSON:

@@ -1,7 +1,9 @@
-// Command capsa is an encrypted memory and knowledge base for AI agents: OKF
-// v0.3 bundles in PostgreSQL + pgvector, semantic search over MCP (/mcp), an
-// admin API (/api/admin), bearer tokens with scopes, audit and query logs.
-// Nothing is hosted but the database: the binary carries its schema.
+// Command capsa is a memory and knowledge base for AI agents: OKF v0.3
+// bundles in PostgreSQL + pgvector, search by meaning and by words over MCP
+// (/mcp), an admin API (/api/admin), bearer tokens with scopes, audit and
+// query logs. Nothing is hosted but the database: the binary carries its
+// schema. It stores plaintext; a database that capsa 0.1.0 sealed is opened
+// by `capsa decrypt`.
 //
 // Settings come from the environment or an env file (CAPSA_*); see
 // .env.example. CAPSA_DATABASE_URL points at the database.
