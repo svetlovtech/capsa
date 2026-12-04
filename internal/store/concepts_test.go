@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -281,4 +283,139 @@ func TestTheWriteLinksAndTags(t *testing.T) {
 	assert.Equal(t, int64(2), countNodes(ctx, t, r, helixdb.LabelTag))
 	assert.Equal(t, int64(2), countNodes(ctx, t, r, helixdb.LabelConcept), "the neighbours stay")
 	_ = res
+}
+
+// Races: four creates of one key make one concept, at version 1, with one
+// version node — the others are no-ops or re-sends that find it; and of
+// four writers at one expected version, one lands and the rest conflict.
+func TestConcurrentWritesOfOneKey(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+
+	results, errs := make([]UpsertConceptResult, 4), make([]error, 4)
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Go(func() {
+			results[i], errs[i] = r.UpsertConcept(ctx, concept(b.ID, "a", "one"), "creator")
+		})
+	}
+	wg.Wait()
+	created := 0
+	for i := range 4 {
+		require.NoError(t, errs[i])
+		if results[i].Created {
+			created++
+		} else {
+			assert.False(t, results[i].Changed, "nothing is written twice: %+v", results[i])
+		}
+		assert.Equal(t, 1, results[i].Version)
+		assert.Equal(t, results[0].ID, results[i].ID)
+	}
+	assert.Equal(t, 1, created)
+	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelConcept))
+	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelVersion))
+	assert.Equal(t, int64(1), nodeVersion(ctx, r, "kb/a"))
+
+	errs = make([]error, 4)
+	for i := range 4 {
+		wg.Go(func() {
+			_, errs[i] = r.UpsertConceptIf(ctx, concept(b.ID, "a", fmt.Sprintf("body %d", i)), "editor", WriteOptions{ExpectedVersion: 1})
+		})
+	}
+	wg.Wait()
+	landed := 0
+	for i := range 4 {
+		if errs[i] == nil {
+			landed++
+			continue
+		}
+		require.ErrorIs(t, errs[i], ErrVersionConflict, "writer %d: %v", i, errs[i])
+	}
+	assert.Equal(t, 1, landed)
+	assert.Equal(t, int64(2), nodeVersion(ctx, r, "kb/a"), "exactly one write moved it to version 2")
+	assert.Equal(t, int64(2), countNodes(ctx, t, r, helixdb.LabelVersion))
+}
+
+// seedEpisode stores a bare Episode node — what a CITES edge starts from —
+// and gives its `$id`.
+func seedEpisode(t *testing.T, r *Repo) int64 {
+	t.Helper()
+	w := newWrite("seed_episode")
+	w.Bind("e", helix.G().AddN(helixdb.LabelEpisode, helix.Props{helix.Prop("bundle_id", helix.ExprVal("x"))}))
+	id, ok := mustSend(t, r, w).ID("e")
+	require.True(t, ok)
+	return id
+}
+
+// A skill's files travel with the write: the same set writes nothing, a
+// different set is the files alone (no version), its row before the skill's
+// own; the citations are replaced with the write; an Extra that does not
+// marshal refuses the write before anything is sent.
+func TestTheFilesLaneAndTheCitations(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	skill := concept(b.ID, "skills/x", "the skill")
+	skill.Type = "Skill"
+	files := func(paths ...string) *SkillFileSet {
+		set := &SkillFileSet{}
+		for _, path := range paths {
+			set.Files = append(set.Files, SkillFileInput{Path: path, MediaType: "text/plain", Content: path + " content"})
+		}
+		return set
+	}
+	audit := AuditRow{Actor: "agent", Action: "skill.put"}
+	res, err := r.UpsertConceptIf(ctx, skill, "agent", WriteOptions{Files: files("SKILL.md", "run.sh"), Audit: &audit})
+	require.NoError(t, err)
+	assert.True(t, res.Created)
+	assert.Equal(t, &SkillsAudit{Written: 2}, res.Files)
+	assert.Equal(t, int64(2), countNodes(ctx, t, r, helixdb.LabelSkillFile))
+
+	// The same set again: no file is written; the skill's row says no change.
+	res, err = r.UpsertConceptIf(ctx, skill, "agent", WriteOptions{Files: files("SKILL.md", "run.sh"), Audit: &audit})
+	require.NoError(t, err)
+	assert.Equal(t, &SkillsAudit{Written: 0}, res.Files)
+	assert.Equal(t, int64(2), countNodes(ctx, t, r, helixdb.LabelSkillFile))
+	rows, err := r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 3, "the files' row, then the skill's; then the no-op's")
+	assert.Equal(t, "skill.put", rows[0].Action)
+	assert.Equal(t, false, auditDetail(t, &rows[0])["changed"])
+
+	// Another set: the files alone — no version — and the row of the files
+	// is written before the skill's own.
+	res, err = r.UpsertConceptIf(ctx, skill, "agent", WriteOptions{Files: files("SKILL.md", "notes.md", "extra.md"), Audit: &audit})
+	require.NoError(t, err)
+	assert.False(t, res.Changed)
+	assert.Equal(t, 1, res.Version, "no version for the files alone")
+	assert.Equal(t, &SkillsAudit{Written: 3, Removed: []string{"run.sh"}}, res.Files)
+	assert.Equal(t, int64(3), countNodes(ctx, t, r, helixdb.LabelSkillFile))
+	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelVersion))
+	rows, err = r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 5)
+	actions := make([]string, len(rows))
+	for i := range rows {
+		actions[i] = rows[i].Action
+	}
+	assert.Equal(t, []string{"skill.put", "skill.replace_files", "skill.put", "skill.put", "skill.replace_files"}, actions,
+		"newest first: the skill's row after the files', each time")
+	assert.Equal(t, true, auditDetail(t, &rows[1])["changed"], "the files changed")
+	assert.Equal(t, false, auditDetail(t, &rows[0])["changed"], "the skill's text did not")
+
+	// The citations: the episodes a write cites, replaced by the next write.
+	one, two := seedEpisode(t, r), seedEpisode(t, r)
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites one"), "agent", WriteOptions{DerivedFrom: []int64{one, 9999}})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeCites), "an episode that is not there is no edge, and no dangling one")
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites two"), "agent", WriteOptions{DerivedFrom: []int64{two}})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeCites), "replaced, not added to")
+
+	// An Extra that does not marshal: refused before anything is sent.
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "z", "z"), "agent",
+		WriteOptions{Audit: &AuditRow{Actor: "agent", Action: "concept.put", Extra: map[string]any{"bad": make(chan int)}}})
+	require.ErrorContains(t, err, "the audit detail")
+	assert.Equal(t, int64(0), nodeVersion(ctx, r, "kb/z"), "nothing was written")
 }
