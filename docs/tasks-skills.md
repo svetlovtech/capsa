@@ -4,7 +4,7 @@ Two concept types the domain layer gives a meaning to: a **task** is a unit of
 work an agent claims with a lease, does and closes; a **skill** is the
 instruction text an agent follows, written only by a token that holds a
 separate scope. Both are ordinary OKF v0.3 concepts — stored verbatim,
-versioned, sealed like everything else — so a bundle that holds them still
+versioned, in plaintext like everything else — so a bundle that holds them still
 exports 1:1 and reads the same in any other OKF consumer.
 
 This document is the model, the scopes rule, the service API on `main`
@@ -15,9 +15,8 @@ tools" table is the user-facing version of §4, one tool per line;
 
 A skill is a folder: `<name>/SKILL.md` and the files it needs (UTF-8 text,
 at most 64 KiB a file and 64 files a skill; binary assets in a later release),
-stored as skill files of the Skill concept, **sealed like every content
-column** and written in one transaction with it — covered by `capsa encrypt`
-and `capsa decrypt` and by the startup key check. `capsa import --dir
+stored as skill files of the Skill concept — a content column like every
+other, in plaintext — and written in one transaction with it. `capsa import --dir
 <skills-root> --slug SLUG --skills` and `capsa export --slug SLUG --dir DIR
 --skills` are its CLI; [skills.md](skills.md) is its reference page.
 
@@ -67,7 +66,7 @@ Two agents race for a task; exactly one wins. A task never stays
 
 - `memory_task_leases` holds one row per claimed task: the claiming token's
   id, a holder name, when it was claimed, and `lease_until`. It holds no
-  content, so nothing in it is sealed.
+  content column.
 - **The claim is one statement**: `INSERT … ON CONFLICT (concept_id) DO UPDATE
   SET … WHERE lease_until <= now()`. Concurrent callers serialize on the
   conflict; the first inserts, every other one re-evaluates the `WHERE`
@@ -122,7 +121,7 @@ The body is the instruction text an agent follows.
   it through `memory_search`, and `memory_list` shows it. A deprecated skill
   leaves `skill_list` and stays readable.
 - **A skill is a folder.** `<name>/SKILL.md` and the files it needs travel
-  together: the files are stored with the skill concept and sealed like every
+  together: the files are stored with the skill concept like every
   content column, so a directory of Agent Skills comes in whole —
   `capsa import --skills` — and goes back out as the same folders
   (`capsa export --skills`). `skill_put` takes `files`, `skill_get` takes
@@ -174,7 +173,7 @@ write into one is `ErrForbidden`).
 | `DeprecateSkill(ctx, tok, slug, name, supersededBy string) (*ConceptView, error)` | `DeprecateConcept` on the skill; needs `skills`. |
 
 The holder of a lease is the token's name unless the caller passes one (at
-most 100 characters: it is an identifier, stored unsealed and shown in
+most 100 characters: it is an identifier, stored like every structural column and shown in
 listings). `RenewTask`, `CompleteTask`, `FailTask` and `ReleaseTask` accept a
 holder argument for symmetry with the claim and ignore it — the token is the
 authority.
@@ -285,5 +284,5 @@ admin token that also carries `skills`: `admin` does not imply it.
 ## 6. The CLI
 
 - On `main`: `capsa token create --scopes read,write,skills` — the `skills` scope is accepted and named in the help; `CAPSA_TASK_LEASE_SECONDS` in `.env.example`, the README and the setup skill; `capsa lint` checks a Task's status and dependencies and a Skill's name and description (`CAPSA-E001`, `CAPSA-W001`…`CAPSA-W003` of [lint.md](lint.md)).
-- `capsa import --dir <skills-root> --slug SLUG --skills` (`-k`) wraps a directory of Agent Skills (`<name>/SKILL.md` and its files) into Skill concepts under `skills/<name>`, the files sealed, the whole import one transaction; `capsa export --slug SLUG --dir DIR --skills` writes the folders back, byte for byte, into an empty directory — a non-empty one is refused without `--yes` ([skills.md](skills.md)). Such a directory imported as a plain bundle also lists and reads correctly (`skill_list` shows `legacy/SKILL` as the name `legacy`); the files come only with `--skills`.
+- `capsa import --dir <skills-root> --slug SLUG --skills` (`-k`) wraps a directory of Agent Skills (`<name>/SKILL.md` and its files) into Skill concepts under `skills/<name>`, the files with them, the whole import one transaction; `capsa export --slug SLUG --dir DIR --skills` writes the folders back, byte for byte, into an empty directory — a non-empty one is refused without `--yes` ([skills.md](skills.md)). Such a directory imported as a plain bundle also lists and reads correctly (`skill_list` shows `legacy/SKILL` as the name `legacy`); the files come only with `--skills`.
 - The CLI's fixer writes as the process (`systemToken`: every scope, and a Skill is fixed again), and nothing is written until every fix is known to apply. For a claimed task it is under the same rule as `okf_lint` with `fix: apply` and the admin lint route: a fix that would change it is refused with the holder named, the fixes before it stand, and the run stops there (exit 1), until the task is free. Until 2026-12-03 the CLI was a hole in the invariant — its token has no id, and the guard was skipped for it — closed in `writeConcept`: a writer with no token holds no lease, so any lease refuses its write.
