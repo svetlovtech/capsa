@@ -228,8 +228,8 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 30)
-	require.Len(t, withVectors, 32)
+	require.Len(t, plain, 31)
+	require.Len(t, withVectors, 33)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
@@ -246,7 +246,7 @@ func TestIndexes(t *testing.T) {
 		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel,
 		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
 		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxCounterName,
-		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogNid,
+		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogMode, IdxQueryLogNid,
 	} {
 		require.True(t, contains(plain, name), "%s is in the schema", name)
 	}
@@ -265,7 +265,7 @@ func TestIndexes(t *testing.T) {
 		{LabelTag, "name", IdxTagName}, {LabelMeta, "name", IdxMetaName}, {LabelAudit, "bundle_id", IdxAuditBundleID},
 		{LabelConcept, "bundle_id", IdxConceptBundleID}, {LabelEpisode, "bundle_id", IdxEpisodeBundleID},
 		{LabelChunk, "embedding_model", IdxChunkEmbeddingModel}, {LabelEpisode, "embedding_model", IdxEpisodeEmbeddingModel},
-		{LabelEpisode, "seq", IdxEpisodeSeq}, {LabelQueryLog, "nid", IdxQueryLogNid},
+		{LabelEpisode, "seq", IdxEpisodeSeq}, {LabelQueryLog, "nid", IdxQueryLogNid}, {LabelQueryLog, "mode", IdxQueryLogMode},
 	} {
 		ix, ok := IndexOf(tc.label, tc.property)
 		require.True(t, ok, "%s.%s", tc.label, tc.property)
