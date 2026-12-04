@@ -8,9 +8,10 @@ description: Install and configure capsa — a memory and knowledge base for AI 
 capsa keeps an agent's memory and knowledge base — OKF markdown bundles — in
 PostgreSQL with pgvector and serves them over MCP: search by meaning and by
 words, whole-file reads, writes under a version check, a queue of remembered
-notes an agent consolidates, tasks with a lease, skills with their files. The
-main path stores plaintext in the database; the text can be sealed at rest
-(AES-256-GCM, optional and off by default). Nothing is hosted but the
+notes an agent consolidates, tasks with a lease, skills with their files. It
+stores plaintext in the database — there is no encryption setting (it was
+removed in 0.2.0; a database that 0.1.0 sealed is opened by `capsa
+decrypt`, step 2). Nothing is hosted but the
 database: one binary, or one `docker compose up`. When this skill ends the
 user has: a running server on loopback, a token in their MCP client, and
 (optionally) their knowledge imported and searchable.
@@ -57,12 +58,17 @@ The clone is needed: the compose file builds the image from the checkout
 (`build: .`), so a directory that holds only `docker-compose.yml` fails with
 `failed to read dockerfile`. It starts `pgvector/pgvector:pg16` and capsa on
 `127.0.0.1:8116`. These settings reach the container from `~/capsa/.env`:
-`CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY`,
-`CAPSA_EMBEDDINGS_MODEL`, the four `CAPSA_RERANK_*`,
-`CAPSA_TASK_LEASE_SECONDS`, `CAPSA_LOG_LEVEL` and `CAPSA_CONTENT_KEY_FILE` —
-no other does (`CAPSA_FTS_CONFIG`, `CAPSA_TOOLS` and the fallback endpoint
-included: one of those needs its own `environment:` line in the compose
-file, or the binary of Path B). An Ollama on the host is reachable from the
+the embeddings block (`CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY`,
+`CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION`,
+`CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, the fallback pair,
+`CAPSA_EMBEDDINGS_DATA_COLLECTION`), the four `CAPSA_RERANK_*`,
+`CAPSA_FTS_CONFIG`, `CAPSA_TOOLS`, `CAPSA_VECTOR_EF_SEARCH`,
+`CAPSA_TASK_LEASE_SECONDS` and `CAPSA_LOG_LEVEL` — and no other does
+(`CAPSA_EMBEDDINGS_DIM`, the document prefix, `CAPSA_RERANK_CANDIDATES` /
+`CAPSA_RERANK_MIN_SCORE`, `CAPSA_INDEX_INTERVAL_SECONDS`,
+`CAPSA_INSTRUCTIONS_FILE` and `CAPSA_MCP_MAX_RESULT_BYTES` keep the binary's
+defaults: one of those needs its own line in the compose file, or the binary
+of Path B). An Ollama on the host is reachable from the
 container by `host.docker.internal` (on Linux too: the compose file maps
 it), so a private, local setup is two lines in that file:
 
@@ -71,7 +77,7 @@ CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
 CAPSA_EMBEDDINGS_MODEL=bge-m3
 ```
 
-Without a content key file the container stores plaintext — the main path.
+The container stores plaintext; nothing in that file can change it.
 The rest of this skill uses `capsa ...` for the CLI: with compose that is
 `docker compose exec capsa /capsa ...`, or install the binary alongside
 (Path B) and point it at the same database — both talk to the same Postgres,
@@ -137,8 +143,8 @@ Without the superuser step `capsa doctor --fix` stops at the pgvector check
 and says exactly this; the rest (`GRANT`-free, since the role owns the
 database) is nothing. Keep the database on loopback or a Unix socket
 (`listen_addresses`, `pg_hba.conf`), and `scram-sha-256` for the password:
-in the plaintext mode capsa is as safe as its PostgreSQL, and the README's
-"Encryption" section has the whole recipe, encrypted backups included —
+capsa is as safe as its PostgreSQL, and the README's "The database's
+protection" section has the whole recipe, encrypted backups included —
 pgBackRest and WAL-G encrypt nothing unless their cipher setting is on.
 
 **Embeddings without Docker: Ollama as a native app** (ollama.com — macOS,
@@ -203,7 +209,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_DATABASE_URL` | yes | `postgres://user:password@host:5432/capsa?sslmode=disable` — the database capsa owns; the binary creates and migrates the schema itself |
 | `CAPSA_HTTP_ADDR` | no | `127.0.0.1:8116` (loopback). Keep it loopback unless the user runs a reverse proxy with TLS in front |
 | `CAPSA_LOG_FORMAT` | no | `text` for a terminal, `json` for a log pipeline |
-| `CAPSA_EMBEDDINGS_BASE_URL` | no | see below; empty = search on the words alone (the fallback) — and with a content key, search off entirely |
+| `CAPSA_EMBEDDINGS_BASE_URL` | no | see below; empty = search on the words alone (the fallback) |
 | `CAPSA_EMBEDDINGS_API_KEY` | no | needed by a hosted provider, never by a local endpoint |
 | `CAPSA_EMBEDDINGS_MODEL` | no | `qwen/qwen3-embedding-8b` by default; recorded with every vector, so switching it is this changed and `capsa index` run |
 | `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` | no | unset: what the named model needs (`bge-m3` gets none, a Qwen3 embedding model gets Qwen's); an explicit value is sent as written |
@@ -219,8 +225,6 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_TOOLS` | no | empty = all five tool groups — `memory`, `consolidate`, `tasks`, `skills`, `lint`; `memory` is always on, an unknown name is refused at start, and a token sees the enabled groups its scopes allow. `CAPSA_TOOLS=memory` makes a memory server that is only a memory |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | no | 32768 — no MCP answer is larger as JSON; a longer one is cut and says so (`truncated`, `next_offset`, `next_cursor`); at least 1024 |
 | `CAPSA_INSTRUCTIONS_FILE` | no | empty = the built-in instructions every client reads; a file must hold something (at most 16 KiB) |
-| `CAPSA_CONTENT_KEY` | no | the content key, 32 bytes in base64 — see below |
-| `CAPSA_CONTENT_KEY_FILE` | no | a `chmod 600` file with the key; preferred over the variable and wins when both are set |
 
 **Embeddings — any OpenAI-compatible `/embeddings` endpoint. Ask the user
 which, with these options (the stored vectors are 1024-wide; the `dimensions`
@@ -234,7 +238,7 @@ Qwen3 fit; a model with another size is refused with a clear message):**
 | Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `bge-m3` (the measured local model: strict R@5 91 %) or `qwen3-embedding:0.6b` (1024 dims; not in the benchmark reports) | none | no query instruction to set; slow on a CPU (above) |
 | Text Embeddings Inference — private, fastest local | `http://127.0.0.1:8080/v1` | whatever TEI serves | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false` if the endpoint rejects the field |
 | vLLM — private | `http://127.0.0.1:8000/v1` | whatever vLLM serves | none | same |
-| none for now | *(empty)* | — | — | search runs on the words alone, in any script — a fallback, not a peer: on the benchmark corpus it found 24 % R@5 where the vectors find 91–93 %, and below grep's 37 % (`docs/eval/fts_neutral.md`); off entirely when a content key is set. Stored chunks are embedded by the worker once a provider appears (`capsa index`) |
+| none for now | *(empty)* | — | — | search runs on the words alone, in any script — a fallback, not a peer: on the benchmark corpus it found 24 % R@5 where the vectors find 91–93 %, and below grep's 37 % (`docs/eval/fts_neutral.md`). Stored chunks are embedded by the worker once a provider appears (`capsa index`) |
 
 Check a local model's size before committing to it: `ollama show <model> |
 grep embedding` must say 1024. After the first import with embeddings on,
@@ -264,31 +268,32 @@ relevance. When the reranker fails, search still answers in the vector order
 and the result carries `"fallback_reason": "reranker failed: ..."`. Verify: a
 search answers with `"mode": "vector+rerank"` and a `"reranker"` name.
 
-**Plaintext or sealed — say first that the plaintext mode is the main path**
-and a fully supported one: without a key the content is stored as plaintext,
-and capsa is then as safe as its PostgreSQL — loopback or a Unix socket,
-SCRAM, a dedicated role, an encrypted volume, and backups encrypted by the
-operator. Then the two sentences, and let the user choose: with a key,
-everything the agents write is sealed in the database — search then runs on
-vectors only, the full-text fallback is off — and the key is the only way
-back (a lost key is a lost database; keep it in a password manager before
-anything is stored). If the user does not want sealing, leave the key out
-— and if a key is already configured, turn it off in this order: with the key
-still in the environment, `capsa decrypt --yes` (every sealed row back to
-plaintext; its answer's `next` field says the rest), **then** remove
-`CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` and restart — while a key is
-configured, a row written after the decrypt is sealed again.
+**Plaintext — and a 0.1.0 key is the one thing to look for.** capsa has no
+encryption: say first that the content is stored as plaintext and is as safe
+as its PostgreSQL — loopback or a Unix socket, SCRAM, a dedicated role, an
+encrypted volume, and backups encrypted by the operator. Then look for what
+capsa 0.1.0 ran with: if the environment or the env file still names
+`CAPSA_CONTENT_KEY` or `CAPSA_CONTENT_KEY_FILE`, **every command but one
+refuses** — `CAPSA_CONTENT_KEY is set: capsa stores plaintext and seals
+nothing, and the key is no longer a setting. To leave a database that capsa
+0.1.0 sealed, run capsa decrypt --yes with the key that sealed it … then
+remove CAPSA_CONTENT_KEY and CAPSA_CONTENT_KEY_FILE … and run this command
+again` — and the database may hold sealed rows, which the server refuses to
+start on. The one way out, with that key still set:
 
 ```bash
-capsa keygen      # prints CAPSA_CONTENT_KEY and the warning
+capsa decrypt --dry-run   # values_to_change, sealed_values, plaintext_values; exits 0
+capsa decrypt --yes       # opens every value and rebuilds the full-text vectors; its `next` says the rest
 ```
 
-Prefer `CAPSA_CONTENT_KEY_FILE` pointing at a `chmod 600` file over the
-variable (an environment is inherited by every child process; a file is not).
-Set the key **before** the first import: rows written without it stay
-plaintext until `capsa encrypt --yes` rewrites them (it only counts without `--yes`), which the server logs at every
-start. Record where the key lives, or that the user chose plaintext — the
-final report must say which.
+`values_to_change: 0` means nothing was sealed: remove both variables and go
+on. Above zero, `capsa decrypt --yes` rewrites in one transaction — it proves
+the key against the first sealed value of every table first, and a key that
+does not open what is stored changes nothing — so run it when agents are
+idle. **Then remove both variables** from the environment and the env file:
+while one is set, no other command runs. Without the key the rows stay
+sealed: say so, do not improvise. Record in the final report that the
+installation stores plaintext and is protected by its database's settings.
 
 ## 3. Verify the database
 
@@ -321,7 +326,7 @@ Routes: MCP at `/mcp` and over stdio (`capsa mcp`), admin API at
 `/api/admin`, the admin console at `/admin/`, health at `/healthz` and
 `/readyz`. Everything but health and the
 console's static page needs a bearer token. The console works by task — a
-status strip (health, version, sealed or plaintext, vector search, pending
+status strip (health, version, how the stored content sits, vector search, pending
 chunks, the episodes waiting), browsing and editing concepts, a search
 preview, the episode queue with its mark, tokens, the query
 log and the audit log — and takes the admin token in the browser tab; a
@@ -347,7 +352,7 @@ over HTTP by default (`--transport http`: `--url`, or
 (`--transport stdio`: `capsa mcp`, handed the configuration by reference —
 the entry carries `ENV_FILE`, the env file in use as an absolute path, and
 the token; there must be one: `capsa config export --out FILE` first, a
-usage error otherwise — so the content key never enters a client's file).
+usage error otherwise — so no secret of the configuration enters a client's file).
 `claude-desktop` takes stdio only. Prefer it to the JSON blocks of step 6.
 
 Optional `--bundles kb,ops` limits a token to those bundles. The slugs must
@@ -555,22 +560,19 @@ The token for the pass is `read,write`, never `skills`.
 ## 8. Hand over
 
 End with a short report: what was installed and where, the server address,
-**where the content key and the tokens are stored** (not their values — or
-that the user chose plaintext), which embeddings option is active, what was
-imported, and the one command to check it is alive (`capsa ready`). Mention
-the two operations the user will need eventually: backups — in the plaintext
-mode an unencrypted backup is the whole knowledge base in the clear, so the
-backup tool's cipher must be on (pgBackRest and WAL-G encrypt nothing by
-default); the key is never in a dump — and `capsa encrypt --yes` if content
-was stored before the key was set, or, to do without sealing from then on,
-`capsa decrypt --yes` and then the key removed from the environment.
+**where the tokens are stored** (not their values), that the content is
+stored as plaintext, which embeddings option is active, what was imported,
+and the one command to check it is alive (`capsa ready`). Mention the
+operation the user will need eventually: backups — an unencrypted backup is
+the whole knowledge base in the clear, so the backup tool's cipher must be on
+(pgBackRest and WAL-G encrypt nothing by default).
 
 For a second machine on the same database — the user asks for one, or the
 client will run elsewhere — the configuration travels as one file:
-`capsa config export --out FILE` here (it holds the content key and the API
-keys: mode 0600, never into a repository), carry the file and the binary,
-then there `ENV_FILE=FILE capsa config check` (the database reached, the key
-opens what is sealed, `key: matches`; a warning asks to compare the
+`capsa config export --out FILE` here (it holds the database password and
+the API keys: mode 0600, never into a repository), carry the file and the
+binary, then there `ENV_FILE=FILE capsa config check` (the database reached,
+nothing sealed left, `"ok": true`; a warning asks to compare the
 embeddings block — the model is recorded per chunk, so another model's
 vectors are not ranked there and `capsa index` makes them again, but the
 instruction and the prefix are not recorded), `ENV_FILE=FILE capsa serve` if
@@ -590,13 +592,11 @@ names that machine's env file.
 | doctor: `not created in this database` | extension present, not enabled here | `capsa doctor --fix`; if it fails on privilege (pgvector is not "trusted"), once as a superuser: `CREATE EXTENSION vector;` in the capsa database |
 | doctor: `needs 0.7.0 or newer` | old pgvector | upgrade the package, then `ALTER EXTENSION vector UPDATE;` |
 | doctor: `"status": "warn"`, `embedding model`: `N chunks have no recorded embedding model; they are ranked as if made by <model>` | the vectors were made before the model was recorded per chunk (an upgrade from 0.1.x) | `capsa index` records it; if the model was changed before the upgrade, run `capsa index` first and search again after. `ready` stays true |
-| doctor: `"status": "warn"`, `search`: `sealed content is stored and no embedding provider is configured` | a content key is set and no endpoint is: sealed chunks have no full-text index, so search by meaning is off | set `CAPSA_EMBEDDINGS_BASE_URL` (and `CAPSA_EMBEDDINGS_MODEL`) and restart, then `capsa index`; or `capsa decrypt --yes` to go back to the plaintext mode. `ready` stays true |
 | a command exits 1: `CAPSA_FTS_CONFIG: "<name>" is not a text-search configuration of this database (\dF lists them)` | the name is not one of the database's text-search configurations (`capsa doctor` does not check it) | `\dF` in psql lists them; set one, or empty for the default |
-| server refuses to start: `N content values are sealed but no content key is configured` | the key was removed before the rows were decrypted | restore `CAPSA_CONTENT_KEY` / `CAPSA_CONTENT_KEY_FILE` — the same key, not a new one. Then, to stay without encryption: `capsa decrypt --yes` first, remove the key second (the other order is this row) |
-| server refuses to start: `does not open the stored content` | a different key | find the original key; without it the sealed content is unrecoverable |
-| server warns `N content values are still in plaintext` | content was stored before the key was set | by design when no key is configured; with one, `capsa encrypt` (counts), then `capsa encrypt --yes` |
-| the user wants sealing off | a key is configured | with the key still set, `capsa decrypt --yes` (its `next` field says the rest); then remove `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` and restart — new rows are sealed again while a key is configured |
-| search finds nothing after an import | no embeddings endpoint → the words alone (and nothing at all with a key set), or chunks still pending | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint and restart |
+| any command but `capsa decrypt` exits 1: `CAPSA_CONTENT_KEY is set: capsa stores plaintext and seals nothing …` | a content key is still in the environment or the env file — what capsa 0.1.0 ran with; it is no setting | with the key still set, `capsa decrypt --dry-run`: `values_to_change: 0` → remove `CAPSA_CONTENT_KEY` / `CAPSA_CONTENT_KEY_FILE` and go on; above zero → `capsa decrypt --yes`, then remove them |
+| server refuses to start, or `capsa doctor` answers `ready: false`: `N content values are sealed; capsa 0.2.0 and later store plaintext only; run capsa decrypt --yes with the key that sealed them …` | a capsa 0.1.0 database that ran with a content key, and the key is not in the environment | put the key that sealed it back for one command: `capsa decrypt --yes`; then remove it and start again |
+| `capsa decrypt` exits 1: `decrypt refused: the key does not open the stored content` | a different key | find the original key; without it the sealed content is unrecoverable. Nothing was changed |
+| search finds nothing after an import | no embeddings endpoint → the words alone (a fallback), or chunks still pending | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint and restart |
 | search answers `"mode": "fts"` though an endpoint is configured, with a `fallback_reason` | the endpoint was down, slow, or refused the model for that call | read the reason; a local model on a CPU may be too slow for the time a request gets (next row) |
 | `capsa import` exits 1 with `context deadline exceeded` — or the server logs `indexing pending chunks` with the same error every interval | a chunk the model cannot embed within `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` (30 by default) even on its own: a batch that runs out of the time is split in halves first, down to one text (on a CPU-only Ollama here `bge-m3` took 4–6 s a chunk, 2026-12-03, and a request of four — where the halving of 64 lands — takes 16–24 s); the bundle is stored, its chunks are pending | raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a slow model; or give the model a GPU, use a smaller one (`qwen3-embedding:0.6b`) or a hosted endpoint, then `capsa index` — the worker retries on its own at every `CAPSA_INDEX_INTERVAL_SECONDS` |
 | `capsa index` exits 1: `no embeddings endpoint configured ... N chunks are pending` | no endpoint is set; the stored full-text vectors were rebuilt first — the document on stdout says how many (`rebuilt`), and so does stderr when there were any | by design; the chunks wait for an endpoint |
@@ -625,7 +625,7 @@ names that machine's env file.
 | `capsa mcp` exits 1: `CAPSA_TOKEN is not an active token` | revoked, unknown, or mistyped | mint a new one; the error never echoes the value |
 | a stdio client answers `method "tools/list" is invalid during session initialization` | a request was sent before `initialize` (over stdio the session is initialized first) | the client's own order does it; a hand-made probe sends `initialize` first |
 | `capsa token create --transport stdio` exits 2: `a stdio entry points the server at the env file in use, and there is none (ENV_FILE, or .env here)` | a stdio entry names an env file by reference and none is in use | `capsa config export --out FILE`, then run again with `ENV_FILE=FILE` |
-| `capsa config check` exits 1 with `key: wrong` or `key: missing` | another machine's key is not the one that sealed the content, or none is configured | take the key from the export of the machine that sealed it; without it the sealed content is unrecoverable |
+| `capsa config check` exits 1 with `content: "sealed"` | the database holds values capsa 0.1.0 sealed: the server refuses to start on them | `capsa decrypt --yes` with the key that sealed them, on a machine that has it (the export does not carry it: it is no setting); then remove the key |
 | a tool call answers `this token (…) has no "write" scope` | the token's scopes leave the tool out; the client cached a list from before the token changed | mint the token with the scope it needs; the client runs `tools/list` again |
 | a tool call answers `unknown tool "task_list"` | the tool's group is off in `CAPSA_TOOLS` | add the group to `CAPSA_TOOLS` and restart, or drop the tool from the client's instructions |
 | the client keeps calling a tool the server no longer offers | a stale catalog: the server was upgraded or `CAPSA_TOOLS` edited | `memory_whoami.catalog_hash` differs from the one the client saw: run `tools/list` again (the list is cached for a minute) |
@@ -633,18 +633,19 @@ names that machine's env file.
 
 ## Rules for the agent
 
-- Never write a token, the content key, or the database password into a
-  repository, a commit message, a log you share, or any file with wider
+- Never write a token, the content key of a 0.1.0 database, or the database
+  password into a repository, a commit message, a log you share, or any file with wider
   permissions than the user's own.
 - Never run `capsa decrypt` without the user's explicit yes — it rewrites
   every sealed row back to plaintext (the command itself asks for `--yes`).
-- Never generate a content key without telling the user, in the final report,
-  exactly where it was stored.
+- Never set a content key: capsa has none to set. The only key you meet is
+  the one a 0.1.0 database was sealed with, and it is used once — for
+  `capsa decrypt --yes` — and removed.
 - Default to loopback and to least privilege: a `read,write` token for the
   client, the `admin` token only for administration, `-bundles` when the user
   names one knowledge base, `skills` only for a client that must change them.
-- Say whether the backups are encrypted: in the plaintext mode an unencrypted
-  backup is the whole knowledge base in the clear, and pgBackRest and WAL-G
+- Say whether the backups are encrypted: an unencrypted backup is the whole
+  knowledge base in the clear, and pgBackRest and WAL-G
   encrypt nothing until their cipher setting is on.
 - Verify each step's output before moving on; when a step fails, show the
   user the exact error and the fix, not a guess.
