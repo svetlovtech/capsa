@@ -464,8 +464,14 @@ type ImportStats struct {
 	Updated   int `json:"updated"`
 	Unchanged int `json:"unchanged"`
 	Removed   int `json:"removed"`
-	Edges     int `json:"edges"`
-	Pending   int `json:"pending_chunks"`
+	// ClaimedLeft counts the tasks the import left alone because a live
+	// lease sat on them: files that differ from what is stored and were not
+	// written, and — under prune — tasks the directory no longer holds and
+	// were not deleted. Their paths are named on stderr. A file that does
+	// not change a claimed task is unchanged, not left.
+	ClaimedLeft int `json:"claimed_left"`
+	Edges       int `json:"edges"`
+	Pending     int `json:"pending_chunks"`
 	// Lint counts what the linter found in the directory. It never blocks
 	// the import: the spec is permissive, and the concepts are stored.
 	Lint LintCounts `json:"lint"`
@@ -483,6 +489,13 @@ type LintCounts struct {
 // the directory's plain markdown files (no `type`) into concepts. Chunks are
 // stored without embeddings; IndexPending (the worker, or the CLI's import)
 // embeds them.
+//
+// A claimed task is left alone (docs/tasks-skills.md §3): the import writes
+// with no token, so it holds no lease. A file that differs from a task a
+// live lease sits on is not written, prune does not delete such a task, and
+// the graph takes the stored file for it. The import counts what it left
+// (ClaimedLeft) and names the paths in a warning; the rest of the directory
+// is imported, and the import succeeds.
 func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, prune, wrap bool) (*ImportStats, error) {
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
@@ -546,6 +559,13 @@ func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string
 	if rep, lerr := okf.LintBundle(b, okf.LintOptions{}); lerr == nil {
 		st.Lint = LintCounts{Errors: rep.Errors, Warnings: rep.Warnings}
 	}
+	// The lease invariant: the import writes with no token, so it holds no
+	// lease, and a task a live lease sits on is not its file to change. The
+	// decision is the write's own (store.WriteOptions.AnyLeaseRefuses, in
+	// the statement, under the row lock), so a claim the import could not
+	// have read is met. A file that does not change the claimed task is the
+	// no-op it always was: nothing to write is never refused.
+	var left []string
 	paths := make([]string, 0, len(concepts))
 	for _, c := range concepts {
 		paths = append(paths, c.ID)
@@ -553,8 +573,12 @@ func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string
 		if h, ok := sourceHashes[c.ID]; ok {
 			row.ContentHash = h
 		}
-		res, err := repo.UpsertConcept(ctx, row, actor)
-		if err != nil {
+		res, err := repo.UpsertConceptIf(ctx, row, actor, store.WriteOptions{AnyLeaseRefuses: true})
+		switch {
+		case errors.Is(err, store.ErrLeaseHeld):
+			left = append(left, c.ID) // its holder's: no version, no chunks, no row
+			continue
+		case err != nil:
 			return nil, fmt.Errorf("import %s: %w", c.ID, err)
 		}
 		if !res.Changed {
@@ -576,16 +600,30 @@ func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string
 			return nil, fmt.Errorf("import %s: %w", c.ID, err)
 		}
 	}
+	st.ClaimedLeft = len(left)
 	if prune {
 		// Each pruned concept gets its concept.delete row in the delete's
 		// own statement: a client of the change feed drops what it cached.
-		n, err := repo.DeleteConceptsNotIn(ctx, bundle.ID, paths, &store.AuditRow{Actor: actor, Action: "concept.delete"})
+		// A task a live lease sits on is kept by the delete itself — the
+		// same statement decides, so a claim that landed meanwhile is seen —
+		// and is counted with the files left alone.
+		gone, kept, err := repo.DeleteConceptsNotIn(ctx, bundle.ID, paths, &store.AuditRow{Actor: actor, Action: "concept.delete"})
 		if err != nil {
 			return nil, fmt.Errorf("import bundle: %w", err)
 		}
-		st.Removed = int(n)
+		st.Removed, st.ClaimedLeft = int(gone), len(left)+int(kept)
 	}
-	edges, err := s.rebuildEdges(ctx, repo, bundle.ID, concepts)
+	// The graph is rebuilt from the directory's files — except for a task a
+	// live lease sits on: the file that is stored is the bundle's, so its
+	// links and its dependencies are that file's and not the directory's,
+	// which was refused; and a held task the directory lost keeps its edges
+	// as prune keeps its row.
+	held, err := repo.ListHeldTasks(ctx, bundle.ID)
+	if err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
+	}
+	graph, lost := storedGraph(concepts, held)
+	edges, err := s.rebuildEdges(ctx, repo, bundle.ID, graph)
 	if err != nil {
 		return nil, err
 	}
@@ -605,8 +643,59 @@ func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string
 		return nil, fmt.Errorf("import bundle: %w", err)
 	}
 	s.logger.Info("capsa: bundle imported", "bundle", slug, "concepts", st.Concepts, "created", st.Created,
-		"updated", st.Updated, "pending", st.Pending, "lint_errors", st.Lint.Errors, "lint_warnings", st.Lint.Warnings)
+		"updated", st.Updated, "pending", st.Pending, "claimed_left", st.ClaimedLeft, "lint_errors", st.Lint.Errors, "lint_warnings", st.Lint.Warnings)
+	if st.ClaimedLeft > 0 {
+		// Identifiers only (rule 1): which tasks the import did not touch,
+		// so an operator knows where the directory and the bundle disagree.
+		// The names come from reads beside the writes; a lease that ran out
+		// in the instant between is counted and not named.
+		named := slices.Clone(left)
+		if prune {
+			named = append(named, lost...)
+		}
+		s.logger.Warn("capsa: import left claimed tasks alone; import again once they are free",
+			"bundle", slug, "count", st.ClaimedLeft, "paths", slices.Sorted(slices.Values(named)))
+	}
 	return st, nil
+}
+
+// storedGraph is what an import rebuilds a bundle's graph from: the
+// directory's concepts, and in place of a task's its stored file whenever a
+// live lease sits on that task — what the bundle holds is that file, and
+// the directory's was refused. A held task the directory no longer holds
+// keeps its place in the graph, as prune keeps its row; lost names those.
+// Without a held task the graph is the directory's, and nothing is lost.
+func storedGraph(concepts []*okf.Concept, held []store.HeldTask) (graph []*okf.Concept, lost []string) {
+	graph = concepts
+	if len(held) == 0 {
+		return graph, nil
+	}
+	stored := make(map[string]*okf.Concept, len(held))
+	for _, h := range held {
+		c, err := okf.ParseConcept(h.Path, path.Dir(h.Path), []byte(h.Content))
+		if err != nil {
+			continue // a stored non-concept (should not happen) has no links
+		}
+		stored[h.Path] = c
+	}
+	inDirectory := make(map[string]bool, len(concepts))
+	for _, c := range concepts {
+		inDirectory[c.ID] = true
+	}
+	graph = make([]*okf.Concept, 0, len(concepts)+len(held))
+	for _, c := range concepts {
+		if inStore, ok := stored[c.ID]; ok {
+			c = inStore
+		}
+		graph = append(graph, c)
+	}
+	for _, h := range held {
+		if c, ok := stored[h.Path]; ok && !inDirectory[h.Path] {
+			graph = append(graph, c)
+			lost = append(lost, h.Path)
+		}
+	}
+	return graph, lost
 }
 
 // ExportBundle writes the concepts of the bundle as OKF files under dir,

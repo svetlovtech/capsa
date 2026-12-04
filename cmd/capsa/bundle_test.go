@@ -439,3 +439,56 @@ func TestImportExportSkillsCommands(t *testing.T) {
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "export:")
 }
+
+// `capsa import` leaves a claimed task alone and says so: the document on
+// stdout counts it (`claimed_left`) and stderr names it. The import did what
+// it could, so it exits 0. A claim rewrites the task's status, so the
+// directory the task came from already differs from the store.
+func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
+	clearSettings(t)
+	pool := testdb.New(t)
+	t.Setenv("CAPSA_DATABASE_URL", pool.Config().ConnString())
+	root := t.TempDir()
+	task := "---\ntype: Task\ntitle: Held\nstatus: open\n---\n# Held\n\nDo it.\n"
+	write := func(rel, content string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, filepath.FromSlash(rel))), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte(content), 0o644))
+	}
+	write("tasks/held.md", task)
+	write("notes/fact.md", "---\ntype: Note\ntitle: Fact\n---\n# Fact\n\nA fact.\n")
+	code, out := runArgs(t, "import", "--dir", root, "--slug", "kb", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.EqualValues(t, 0, oneJSONDocument(t, out)["claimed_left"], "nothing is claimed yet")
+
+	// A worker claims the task through the service the CLI runs on.
+	svc := service.New(store.New(pool), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	worker, err := svc.Authenticate(t.Context(), plain)
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/held", "")
+	require.NoError(t, err)
+
+	code, out = runArgs(t, "import", "--dir", root, "--slug", "kb", "--index=false")
+	assert.Equal(t, exitOK, code, "the import did what it could, and said what it left")
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, 1, got["claimed_left"])
+	assert.EqualValues(t, 1, got["unchanged"], "the note")
+	assert.Contains(t, out.stderr, "import left claimed tasks alone")
+	assert.Contains(t, out.stderr, "paths=[tasks/held]")
+	assert.NotContains(t, out.stdout, "tasks/held", "the paths are a diagnostic: stderr, never the document")
+	assert.NotContains(t, out.stderr, "Do it.", "identifiers only: not a byte of the file")
+
+	// --prune with the directory losing the claimed task: kept, and counted.
+	require.NoError(t, os.Remove(filepath.Join(root, "tasks", "held.md")))
+	code, out = runArgs(t, "import", "--dir", root, "--slug", "kb", "--prune", "--index=false")
+	assert.Equal(t, exitOK, code, out.stderr)
+	got = oneJSONDocument(t, out)
+	assert.EqualValues(t, 1, got["claimed_left"], "kept though the directory lost it")
+	assert.EqualValues(t, 0, got["removed"], "and nothing else was there to remove")
+	code, out = runArgs(t, "stats")
+	require.Equal(t, exitOK, code, out.stderr)
+	bundles, _ := mustJSON(t, out)["bundles"].([]any)
+	require.Len(t, bundles, 1)
+	assert.EqualValues(t, 2, bundles[0].(map[string]any)["concepts"], "the note and the task that was kept")
+}
