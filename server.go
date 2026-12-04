@@ -174,10 +174,11 @@ func (s *Server) releaseExpiredTasks(ctx context.Context) {
 	}
 }
 
-// indexOnce embeds the pending chunks until none are left or a batch fails.
-// The waiting episodes get their backlog vectors first, so the consolidation
-// queue is right soon after a burst, before an inbox read. A failure is
-// logged and left for the next tick: the worker outlives a provider outage.
+// indexOnce embeds the pending chunks: one pass over them, the ones the
+// provider refuses left for the next. The waiting episodes get their backlog
+// vectors first, so the consolidation queue is right soon after a burst,
+// before an inbox read. A failure is logged and left for the next tick: the
+// worker outlives a provider outage.
 func (s *Server) indexOnce(ctx context.Context) {
 	if n, err := s.svc.EmbedEpisodes(ctx, 256); err != nil {
 		if !errors.Is(err, context.Canceled) {
@@ -186,18 +187,22 @@ func (s *Server) indexOnce(ctx context.Context) {
 	} else if n > 0 {
 		s.logger.Info("capsa: embedded waiting episodes", "count", n)
 	}
-	for {
-		n, err := s.svc.IndexPending(ctx, 256)
-		if err != nil {
-			if !errors.Is(err, context.Canceled) {
-				s.logger.Warn("capsa: indexing pending chunks", "error", err)
-			}
-			return
+	pass, err := s.svc.IndexPass(ctx, 256)
+	switch {
+	case errors.Is(err, context.Canceled):
+	case err != nil:
+		// The chunks the pass had tried alone before it gave up are named
+		// with the error — identifiers, as everywhere in this log.
+		attrs := []any{"error", err, "embedded", pass.Embedded, "failed", pass.Failed}
+		if len(pass.FailedPaths) > 0 {
+			attrs = append(attrs, "paths", pass.FailedPaths)
 		}
-		if n == 0 {
-			return
-		}
-		s.logger.Info("capsa: embedded pending chunks", "count", n)
+		s.logger.Warn("capsa: indexing pending chunks", attrs...)
+	case pass.Failed > 0:
+		// Identifiers only: the concepts, and the provider's own reason for
+		// the first refusal. The chunks stay pending; the next pass tries again.
+		s.logger.Warn("capsa: chunks the provider did not embed stay pending; the next pass tries them again",
+			"failed", pass.Failed, "paths", pass.FailedPaths, "error", pass.First)
 	}
 }
 

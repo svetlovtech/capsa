@@ -555,13 +555,13 @@ func TestIndexPendingAndStats(t *testing.T) {
 	fake.Err = nil
 	n, err := svc.IndexPending(t.Context(), 1)
 	require.NoError(t, err)
-	assert.Equal(t, 1, n)
+	assert.Equal(t, 1, n.Embedded)
 	n, err = svc.IndexPending(t.Context(), 100)
 	require.NoError(t, err)
-	assert.Equal(t, 3, n)
+	assert.Equal(t, 3, n.Embedded)
 	n, err = svc.IndexPending(t.Context(), 100)
 	require.NoError(t, err)
-	assert.Equal(t, 0, n)
+	assert.Equal(t, 0, n.Embedded)
 
 	b, _ := svc.bundle(t.Context(), "kb")
 	pending, err := repo.CountPendingChunks(t.Context(), b.ID, "fake")

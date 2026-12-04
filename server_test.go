@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -252,4 +253,54 @@ func TestIndexOnce(t *testing.T) {
 	srv.indexOnce(t.Context())
 	assert.Zero(t, pending())
 	assert.Contains(t, logs.String(), "capsa: embedded pending chunks", "count=1")
+
+	// A chunk the provider cannot take does not hold the others back: the
+	// pass embeds the rest, leaves it pending, and names its concept.
+	logs.Reset()
+	picky := &picky{Fake: embed.NewFake(1024)}
+	srv = NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, picky)
+	require.NoError(t, srv.Start(t.Context(), pool, logger))
+	root = t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.md"), []byte("---\ntype: x\n---\nalpha beta\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "b.md"), []byte("---\ntype: y\n---\n"+pickyChunk+" is a chunk the model cannot take.\n"), 0o644))
+	_, err = srv.svc.ImportBundle(t.Context(), "test", root, "picky", false, false)
+	require.NoError(t, err)
+	srv.indexOnce(t.Context())
+	assert.Equal(t, 1, pending(), "the chunk the provider refuses alone still waits")
+	assert.Contains(t, logs.String(), "capsa: embedded pending chunks", "count=1")
+	assert.Contains(t, logs.String(), "capsa: chunks the provider did not embed stay pending")
+	assert.Contains(t, logs.String(), "failed=1")
+	assert.Contains(t, logs.String(), "paths=[b]")
+	assert.NotContains(t, logs.String(), pickyChunk, "not a byte of the chunk in the log")
+
+	// The steady state: the chunk is the whole batch, tried once and refused
+	// once; nothing was stored, so the pass gives up on the provider for this
+	// pass — and still names the chunk and the provider's reason.
+	logs.Reset()
+	srv.indexOnce(t.Context())
+	assert.Equal(t, 1, pending())
+	assert.Contains(t, logs.String(), "capsa: indexing pending chunks")
+	assert.Contains(t, logs.String(), "failed=1")
+	assert.Contains(t, logs.String(), "paths=[b]")
+	assert.Contains(t, logs.String(), "provider refused the text")
+	assert.NotContains(t, logs.String(), pickyChunk)
+}
+
+// pickyChunk marks a chunk the picky provider cannot take.
+const pickyChunk = "PICKY-CHUNK-5e1"
+
+// picky is a provider that refuses every text carrying the marker and
+// answers the others, at once: a model that cannot take one chunk. Its
+// error carries no word of the text.
+type picky struct {
+	*embed.Fake
+}
+
+func (p *picky) Embed(ctx context.Context, texts []string, kind embed.Kind) ([][]float32, error) {
+	for _, text := range texts {
+		if strings.Contains(text, pickyChunk) {
+			return nil, errors.New("provider refused the text")
+		}
+	}
+	return p.Fake.Embed(ctx, texts, kind)
 }

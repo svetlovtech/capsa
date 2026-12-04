@@ -353,9 +353,14 @@ minutes away from its first write.
   (`capsa stats`) until `CAPSA_EMBEDDINGS_BASE_URL` is set and `capsa index` runs. A
   local model on a CPU can be slower than the time an embeddings request gets
   (`CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, 30 s by default): a batch that runs out of
-  it is split in halves down to one text, and only a chunk the model cannot embed
-  in time on its own ends the import with `context deadline exceeded` after the
-  bundle is stored — the worker's passes end the same way.
+  it is split in halves down to one text. A chunk the model cannot take even then
+  does not end the pass — `IndexPass` tries the failed batch one chunk at a time
+  (at most `indexProbe`, 8, before the provider is taken for down), stores the
+  rest and leaves that chunk pending, counted as `failed` and named in the
+  worker's log line; the pass walks the pending chunks behind a cursor, so the
+  next pass tries it again and this one does not. Only a provider that stores
+  nothing after eight texts alone ends the import with an error after the bundle
+  is stored — the worker's passes end the same way.
 - `capsa import` leaves a claimed task alone: a file that differs from a task a live
   lease sits on is not written, `--prune` does not delete it, and the count is
   `claimed_left` in the document, the paths on stderr, exit 0. An unchanged directory
