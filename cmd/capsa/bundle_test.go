@@ -127,8 +127,9 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 	assert.NotContains(t, out.stdout, "no embeddings endpoint", "the reason is the error, on stderr")
 }
 
-// flaky fails on its failAt-th call: a provider that answers one batch and
-// is down for the next.
+// flaky fails from its failAt-th call on: a provider that answers one batch
+// and is down for the next, and stays down — unlike one text a model cannot
+// take, which the indexer leaves pending and does not fail for.
 type flaky struct {
 	embed.Provider
 	calls  int
@@ -137,11 +138,17 @@ type flaky struct {
 
 func (f *flaky) Embed(ctx context.Context, texts []string, kind embed.Kind) ([][]float32, error) {
 	f.calls++
-	if f.calls == f.failAt {
+	if f.calls >= f.failAt {
 		return nil, errors.New("provider down")
 	}
 	return f.Provider.Embed(ctx, texts, kind)
 }
+
+// stderr is os.Stderr as it is when written to: a logger built before
+// capsys swapped the pipe in still reaches the test's capture.
+type stderr struct{}
+
+func (stderr) Write(p []byte) (int, error) { return os.Stderr.Write(p) }
 
 // longBundle is a directory of one concept whose body is more chunks than
 // one indexing batch of 128: one paragraph of about a kilobyte each, every
@@ -238,9 +245,10 @@ func TestEmbedPending(t *testing.T) {
 	assert.Empty(t, read().stdout, "the error is the answer, not JSON")
 
 	// A provider that was down at import time leaves the chunks pending;
-	// embedPending embeds them, batch by batch.
+	// embedPending embeds them, batch by batch, and says so on stderr as it
+	// goes: the service's own log line, one a batch.
 	fake := embed.NewFake(1024)
-	svc := service.New(store.New(pool), fake, logger, service.Config{})
+	svc := service.New(store.New(pool), fake, slog.New(slog.NewTextHandler(stderr{}, nil)), service.Config{})
 	dir := longBundle(t)
 	st, err := svc.ImportBundle(t.Context(), "test", dir, "kb", false, false)
 	require.NoError(t, err)
@@ -253,12 +261,15 @@ func TestEmbedPending(t *testing.T) {
 	require.NoError(t, err)
 	out := read()
 	assert.Equal(t, st.Pending, step.Embedded)
-	assert.Contains(t, out.stderr, "embedded 128 chunks\n", "the progress goes to stderr")
+	assert.Contains(t, out.stderr, "capsa: embedded pending chunks", "the progress goes to stderr")
+	assert.Contains(t, out.stderr, "count=128", "a batch at a time")
 	assert.Empty(t, out.stdout, "nothing goes to stdout: the command that called decides the document")
 	assert.Zero(t, pendingOf(t.Context(), svc, "kb"))
 
-	// A provider that fails after the first batch: the batches that were
-	// embedded are reported, and the error stands.
+	// A provider that goes down after the first batch and stays down: the
+	// batches that were embedded are reported, and the error stands — the two
+	// chunks of the second batch are tried alone, refused, and the provider
+	// is taken for down.
 	_, err = svc.ImportBundle(t.Context(), "test", dir, "again", false, false)
 	require.NoError(t, err)
 	down := service.New(store.New(pool), &flaky{Provider: fake, failAt: 2}, logger, service.Config{})
@@ -438,4 +449,132 @@ func TestImportExportSkillsCommands(t *testing.T) {
 	code, out = runArgs(t, "export", "--slug", "ghost", "--dir", t.TempDir(), "--skills")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "export:")
+}
+
+// `capsa import` leaves a claimed task alone and says so: the document on
+// stdout counts it (`claimed_left`) and stderr names it. The import did what
+// it could, so it exits 0. A claim rewrites the task's status, so the
+// directory the task came from already differs from the store.
+func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
+	clearSettings(t)
+	pool := testdb.New(t)
+	t.Setenv("CAPSA_DATABASE_URL", pool.Config().ConnString())
+	root := t.TempDir()
+	task := "---\ntype: Task\ntitle: Held\nstatus: open\n---\n# Held\n\nDo it.\n"
+	write := func(rel, content string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, filepath.FromSlash(rel))), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte(content), 0o644))
+	}
+	write("tasks/held.md", task)
+	write("notes/fact.md", "---\ntype: Note\ntitle: Fact\n---\n# Fact\n\nA fact.\n")
+	code, out := runArgs(t, "import", "--dir", root, "--slug", "kb", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.EqualValues(t, 0, oneJSONDocument(t, out)["claimed_left"], "nothing is claimed yet")
+
+	// A worker claims the task through the service the CLI runs on.
+	svc := service.New(store.New(pool), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	worker, err := svc.Authenticate(t.Context(), plain)
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/held", "")
+	require.NoError(t, err)
+
+	code, out = runArgs(t, "import", "--dir", root, "--slug", "kb", "--index=false")
+	assert.Equal(t, exitOK, code, "the import did what it could, and said what it left")
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, 1, got["claimed_left"])
+	assert.EqualValues(t, 1, got["unchanged"], "the note")
+	assert.Contains(t, out.stderr, "import left claimed tasks alone")
+	assert.Contains(t, out.stderr, "paths=[tasks/held]")
+	assert.NotContains(t, out.stdout, "tasks/held", "the paths are a diagnostic: stderr, never the document")
+	assert.NotContains(t, out.stderr, "Do it.", "identifiers only: not a byte of the file")
+
+	// --prune with the directory losing the claimed task: kept, and counted.
+	require.NoError(t, os.Remove(filepath.Join(root, "tasks", "held.md")))
+	code, out = runArgs(t, "import", "--dir", root, "--slug", "kb", "--prune", "--index=false")
+	assert.Equal(t, exitOK, code, out.stderr)
+	got = oneJSONDocument(t, out)
+	assert.EqualValues(t, 1, got["claimed_left"], "kept though the directory lost it")
+	assert.EqualValues(t, 0, got["removed"], "and nothing else was there to remove")
+	code, out = runArgs(t, "stats")
+	require.Equal(t, exitOK, code, out.stderr)
+	bundles, _ := mustJSON(t, out)["bundles"].([]any)
+	require.Len(t, bundles, 1)
+	assert.EqualValues(t, 2, bundles[0].(map[string]any)["concepts"], "the note and the task that was kept")
+}
+
+// refusingEndpoint is an endpoint that answers every text but one carrying
+// a marker: a 400 for a request that holds it — a client error, final, so
+// no retry and no wait — and a vector per text otherwise.
+func refusingEndpoint(t *testing.T, marker string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req) //nolint:errchkjson // a test double answers whatever it is asked
+		w.Header().Set("Content-Type", "application/json")
+		for _, text := range req.Input {
+			if strings.Contains(text, marker) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"input refused"}}`))
+				return
+			}
+		}
+		vec := make([]float64, store.VectorDim)
+		for i := range vec {
+			vec[i] = 0.01
+		}
+		data := make([]map[string]any, 0, len(req.Input))
+		for i := range req.Input {
+			data = append(data, map[string]any{"embedding": vec, "index": i})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data}) //nolint:errchkjson // a map of numbers
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A chunk the provider cannot take no longer ends the indexing step with
+// nothing stored. The pass embeds the rest, leaves that chunk pending and
+// reports it: `capsa import` carries `failed`, names the concept on stderr
+// and exits 0 — the bundle is stored, and the chunk waits for the worker;
+// `capsa index` was asked to embed every pending chunk, so it exits 1 with
+// the count in its document.
+func TestIndexLeavesAChunkTheProviderRefuses(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	const marker = "PICKY-CHUNK-5e1"
+	endpoint := refusingEndpoint(t, marker)
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", endpoint.URL+"/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "bge-m3")
+	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
+	dir := t.TempDir()
+	for rel, body := range map[string]string{"a.md": "alpha beta\n", "b.md": marker + " is a chunk the model cannot take.\n"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, rel), []byte("---\ntype: Note\n---\n"+body), 0o600))
+	}
+
+	code, out := runArgs(t, "import", "--dir", dir, "--slug", "kb")
+	require.Equal(t, exitOK, code, "the bundle is stored, and the chunk waits for the worker: not a failure")
+	got := oneJSONDocument(t, out)
+	assert.EqualValues(t, 2, got["created"])
+	assert.EqualValues(t, 1, got["embedded"], "a")
+	assert.EqualValues(t, 1, got["failed"], "b's chunk, tried alone and refused")
+	assert.EqualValues(t, 1, got["pending_chunks"], "and it still waits")
+	assert.Contains(t, out.stderr, "1 chunk(s) the provider refused, each tried alone, stay pending, in b")
+	assert.NotContains(t, out.stdout, marker, "not a byte of the chunk in the document")
+
+	// `capsa index` finds that one chunk pending, alone: tried once, refused
+	// once. Nothing was stored, so the pass gives up on the provider for
+	// this pass, and still counts and names the chunk.
+	code, out = runArgs(t, "index")
+	assert.Equal(t, exitFail, code, "asked to embed every pending chunk, and one could not be")
+	assert.Contains(t, out.stderr, "status 400")
+	assert.Contains(t, out.stderr, "in b", "the concept is named")
+	got = oneJSONDocument(t, out)
+	assert.EqualValues(t, 0, got["rebuilt"])
+	assert.EqualValues(t, 0, got["embedded"])
+	assert.EqualValues(t, 1, got["failed"])
+	assert.NotContains(t, out.stdout, marker)
 }

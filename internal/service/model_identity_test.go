@@ -82,7 +82,7 @@ func TestAModelSwitchIsRefusedThenHealed(t *testing.T) {
 	// The worker — or `capsa index` — heals the rest, in one pass.
 	n, err := svc.IndexPending(ctx, 100)
 	require.NoError(t, err)
-	assert.Positive(t, n)
+	assert.Positive(t, n.Embedded)
 	stale, err = svc.StaleEmbeddings(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, stale)
@@ -92,7 +92,7 @@ func TestAModelSwitchIsRefusedThenHealed(t *testing.T) {
 	assert.Zero(t, st.Bundles[0].Pending)
 	n, err = svc.IndexPending(ctx, 100)
 	require.NoError(t, err)
-	assert.Zero(t, n, "idempotent: nothing is left to make again")
+	assert.Zero(t, n.Embedded, "idempotent: nothing is left to make again")
 	res, err = svc.Search(ctx, writer, &Query{Text: "triage the triage thing", Bundle: "kb"})
 	require.NoError(t, err)
 	require.NotEmpty(t, res.Hits, "every concept is ranked under the new model")

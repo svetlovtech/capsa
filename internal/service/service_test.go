@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -168,6 +169,178 @@ func TestImportExportRoundTrip(t *testing.T) {
 	c, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "wrapped", "README")
 	require.NoError(t, err)
 	assert.Equal(t, 1, c.Version)
+}
+
+// `capsa import` is a write path, and the lease invariant holds on it
+// (docs/tasks-skills.md §3). The import writes with no token, so it holds no
+// lease, and a task a live lease sits on is left alone: a file that differs
+// from it is not written — no version, no row — the bundle's graph takes
+// the stored file for it and not the directory's, and prune does not delete
+// it when the directory loses it. The import counts what it left and names
+// the paths in a warning. A claim rewrites the status, so the directory the
+// task came from already differs: re-imported unchanged, it used to reset
+// every claimed task to open under its holder. A file that does not change
+// the claimed task is the no-op it always was, and a lease that ran out is
+// free: that file is written.
+func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
+	pool := testdb.New(t)
+	repo := store.New(pool)
+	var logs bytes.Buffer
+	svc := New(repo, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
+	f := serviceFixture{svc: svc, repo: repo, pool: pool, slug: "kb"}
+	holder := token(t, svc, store.ScopeWrite)
+	const (
+		factFile = "---\ntype: Note\ntitle: Fact\ndescription: A fact.\n---\n# Fact\n\nA fact that [held](../tasks/held.md) relies on.\n"
+		goneFile = "---\ntype: Note\ntitle: Gone\n---\n# Gone\n\nRemoved from the directory later.\n"
+		sameFile = "---\ntype: Task\ntitle: Same\nstatus: in_progress\n---\n# Same\n\nStored in progress, as the directory has it.\n"
+		heldFile = "---\ntype: Task\ntitle: Held\nstatus: open\n---\n# Held\n\nDo it, and see [fact](../notes/fact.md).\n"
+		freeFile = "---\ntype: Task\ntitle: Free\nstatus: open\n---\n# Free\n\nReady to take.\n"
+	)
+	root := writeFiles(t, map[string]string{
+		"notes/fact.md": factFile, "notes/gone.md": goneFile,
+		"tasks/same.md": sameFile, "tasks/held.md": heldFile, "tasks/free.md": freeFile,
+	})
+	st, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 5, st.Created)
+	assert.Equal(t, 2, st.Edges, "held → fact and fact → held")
+	assert.Zero(t, st.ClaimedLeft)
+
+	// A worker holds two tasks; a third's lease ran out. The claim of
+	// `same` writes nothing — it is in progress already.
+	_, err = svc.ClaimTask(t.Context(), holder, "kb", "tasks/held", "worker-a")
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), holder, "kb", "tasks/same", "worker-a")
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), holder, "kb", "tasks/free", "worker-b")
+	require.NoError(t, err)
+	f.expire(t, "tasks/free")
+	assert.Equal(t, 2, f.get(t, "tasks/held").Version, "created, claimed")
+	bundle, err := svc.bundle(t.Context(), "kb")
+	require.NoError(t, err)
+	held, err := repo.GetConcept(t.Context(), bundle.ID, "tasks/held")
+	require.NoError(t, err)
+	since, err := svc.Changes(t.Context(), holder, new(int64(0)), "", 0)
+	require.NoError(t, err)
+
+	// The directory goes on without the holder: held gains a dependency and
+	// another body. The import leaves it as its holder has it.
+	changed := strings.Replace(heldFile, "status: open\n", "status: open\nx-capsa-depends-on: [tasks/free]\n", 1)
+	changed = strings.Replace(changed, "Do it, and see [fact](../notes/fact.md).", "Changed by the operator: do it differently.", 1)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "tasks", "held.md"), []byte(changed), 0o600))
+	logs.Reset()
+	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
+	require.NoError(t, err, "the import did what it could: it succeeds")
+	assert.Equal(t, ImportStats{Concepts: 5, Unchanged: 3, Updated: 1, ClaimedLeft: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint}, *st,
+		"fact, gone and same unchanged, free written, held left alone; the graph is the stored file's")
+	got := f.get(t, "tasks/held")
+	assert.Equal(t, held.Version, got.Version, "no version over the claimed task")
+	assert.Equal(t, held.Content, got.Content, "and not a byte of the directory's file")
+	lease, has := f.lease(t, "tasks/held")
+	require.True(t, has)
+	assert.True(t, lease.Live, "the holder's lease is intact")
+	assert.Equal(t, "worker-a", lease.Holder)
+	free := f.get(t, "tasks/free")
+	assert.Equal(t, 3, free.Version, "a lease that ran out is free: written, as the directory has it")
+	assert.Equal(t, okf.TaskOpen, free.Status)
+	same := f.get(t, "tasks/same")
+	assert.Equal(t, 1, same.Version, "a file that does not change the claimed task is the no-op it always was")
+	_, has = f.lease(t, "tasks/same")
+	assert.True(t, has, "and its lease too")
+
+	// The graph is the stored file's: held still links to fact both ways,
+	// and the dependency the directory gave it is not there.
+	deps, err := repo.ListDependsOn(t.Context(), bundle.ID, []int64{held.ID})
+	require.NoError(t, err)
+	assert.Empty(t, deps, "x-capsa-depends-on from the directory's file is not stored")
+	nb, err := repo.ListNeighbors(t.Context(), held.ID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []store.Neighbor{{Path: "notes/fact", Kind: okf.EdgeLink, Out: true}, {Path: "notes/fact", Kind: okf.EdgeLink, Out: false}}, nb,
+		"the stored file's links, both ways")
+
+	// The rows: the import's own, carrying the count; none for the task,
+	// since nothing of it changed.
+	audit := mustAudit(t, repo, "bundle.import", root)
+	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "claimed_left"))
+	page, err := svc.Changes(t.Context(), holder, new(since.Next), "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"bundle.import"}, kinds(page), "a left task is no change: no row, in the feed or the log")
+	assert.Contains(t, logs.String(), "import left claimed tasks alone")
+	assert.Contains(t, logs.String(), "count=1")
+	assert.Contains(t, logs.String(), "paths=[tasks/held]")
+	assert.NotContains(t, logs.String(), "Changed by the operator", "identifiers only: not a byte of the file")
+
+	// --prune with the directory losing the claimed task, and a note: the
+	// note goes, the task stays — with its row, its lease and its edges.
+	require.NoError(t, os.Remove(filepath.Join(root, "tasks", "held.md")))
+	require.NoError(t, os.Remove(filepath.Join(root, "notes", "gone.md")))
+	logs.Reset()
+	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, st.Removed, "the note")
+	assert.Equal(t, 1, st.ClaimedLeft, "the held task, kept though the directory lost it")
+	assert.Equal(t, 2, st.Edges, "its edges stay, as its row does")
+	_, err = svc.GetConcept(t.Context(), holder, "kb", "notes/gone")
+	assert.ErrorIs(t, err, store.ErrNotFound)
+	got = f.get(t, "tasks/held")
+	assert.Equal(t, held.Version, got.Version)
+	assert.Equal(t, held.Content, got.Content)
+	nb, err = repo.ListNeighbors(t.Context(), held.ID)
+	require.NoError(t, err)
+	assert.Len(t, nb, 2, "fact ↔ held still")
+	audit = mustAudit(t, repo, "bundle.import", root)
+	assert.EqualValues(t, 1, mustKey(t, audit.Detail, "claimed_left"))
+	assert.NotNil(t, auditOf(auditEntries(t, repo), "concept.delete", "notes/gone"))
+	assert.Nil(t, auditOf(auditEntries(t, repo), "concept.delete", "tasks/held"), "no delete row for a task that was not deleted")
+	assert.Contains(t, logs.String(), "paths=[tasks/held]")
+
+	// Once the task is free, the directory's file lands: the body and the
+	// dependency the operator wrote.
+	_, err = svc.ReleaseTask(t.Context(), holder, "kb", "tasks/held", "")
+	require.NoError(t, err)
+	released := f.get(t, "tasks/held")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "tasks", "held.md"), []byte(changed), 0o600))
+	logs.Reset()
+	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
+	require.NoError(t, err)
+	assert.Equal(t, ImportStats{Concepts: 4, Unchanged: 3, Updated: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint}, *st, "nothing left: fact → held, held → free")
+	got = f.get(t, "tasks/held")
+	assert.Equal(t, released.Version+1, got.Version)
+	assert.Contains(t, got.Content, "Changed by the operator: do it differently.")
+	deps, err = repo.ListDependsOn(t.Context(), bundle.ID, []int64{held.ID})
+	require.NoError(t, err)
+	assert.Equal(t, []store.DependencyEdge{{SrcPath: "tasks/held", DstPath: "tasks/free", DstStatus: okf.TaskOpen}}, deps)
+	assert.NotContains(t, logs.String(), "left claimed tasks")
+}
+
+// The commonest way the import's door opened: a task imported open, claimed
+// — the claim rewrites the status — and the same directory imported again,
+// unchanged. The file now differs from what is stored, and the old import
+// wrote it back: version 3, open, under the holder. It is left alone.
+func TestImportLeavesATaskTheDirectoryStillCallsOpen(t *testing.T) {
+	f := newServiceFixture(t)
+	holder := token(t, f.svc, store.ScopeWrite)
+	root := writeFiles(t, map[string]string{
+		"notes/fact.md": "---\ntype: Note\ntitle: Fact\n---\n# Fact\n\nA fact.\n",
+		"tasks/held.md": "---\ntype: Task\ntitle: Held\nstatus: open\n---\n# Held\n\nDo it.\n",
+	})
+	_, err := f.svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
+	require.NoError(t, err)
+	_, err = f.svc.ClaimTask(t.Context(), holder, "kb", "tasks/held", "worker-a")
+	require.NoError(t, err)
+	require.Equal(t, 2, f.get(t, "tasks/held").Version, "created, claimed")
+
+	st, err := f.svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 1, ClaimedLeft: 1, Edges: st.Edges, Pending: st.Pending, Lint: st.Lint}, *st,
+		"the note unchanged; the task, whose stored status the claim moved, left alone")
+	got := f.get(t, "tasks/held")
+	assert.Equal(t, 2, got.Version, "not written back to open under the holder")
+	assert.Equal(t, okf.TaskInProgress, got.Status)
+	lease, has := f.lease(t, "tasks/held")
+	require.True(t, has)
+	assert.True(t, lease.Live)
+	assert.Equal(t, "worker-a", lease.Holder)
 }
 
 func TestPutAndIndex(t *testing.T) {
@@ -412,13 +585,13 @@ func TestIndexPendingAndStats(t *testing.T) {
 	fake.Err = nil
 	n, err := svc.IndexPending(t.Context(), 1)
 	require.NoError(t, err)
-	assert.Equal(t, 1, n)
+	assert.Equal(t, 1, n.Embedded)
 	n, err = svc.IndexPending(t.Context(), 100)
 	require.NoError(t, err)
-	assert.Equal(t, 3, n)
+	assert.Equal(t, 3, n.Embedded)
 	n, err = svc.IndexPending(t.Context(), 100)
 	require.NoError(t, err)
-	assert.Equal(t, 0, n)
+	assert.Equal(t, 0, n.Embedded)
 
 	b, _ := svc.bundle(t.Context(), "kb")
 	pending, err := repo.CountPendingChunks(t.Context(), b.ID, "fake")
