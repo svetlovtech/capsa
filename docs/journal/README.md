@@ -86,3 +86,5 @@ claimed.
 | 022 | 2026-12-03 | [A batch splits on a timeout, down to one text; the request's time is a setting](022-2026-12-03-a-batch-splits-on-a-timeout.md) |
 | 023 | 2026-12-04 | [The word search is BM25 through pg_search, an extension beside pgvector](023-2026-12-04-word-search-is-bm25-through-pg-search.md) |
 | 024 | 2026-12-04 | [The reranker judges documents, not chunks](024-2026-12-04-the-reranker-judges-documents.md) |
+| 025 | 2026-12-04 | [The pillars are quality, minimum effort and minimum cost](025-2026-12-04-the-pillars-are-quality-effort-and-cost.md) |
+| 026 | 2026-12-04 | [The storage is HelixDB, and capsa stays in Go](026-2026-12-04-the-storage-is-helixdb-and-capsa-stays-in-go.md) |
