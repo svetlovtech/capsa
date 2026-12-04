@@ -510,7 +510,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		if o.Audit == nil {
 			return
 		}
-		d := map[string]any{"changed": true, "files": p.files.prints}
+		d := map[string]any{"changed": true, "files": orEmpty(p.files.prints)} // an emptied set is [], never null
 		if len(removed) > 0 {
 			d["removed"] = removed
 		}
@@ -590,9 +590,19 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		same = append(same, helix.PredEq("version", *expected))
 	}
 	// The skill's files: a lane of their own, for a skill whose text did not
-	// change. The row is the files', before the concept's own.
+	// change. The row is the files', before the concept's own. The lane is
+	// guarded as the write's answer is: a stale expected version must not
+	// replace the files, and a CHANGED write's files go by its lease rule —
+	// an unchanged write's files are never refused by a lease (the hash's arm).
 	if p.files != nil && p.files.differ {
-		w.When("uf", "u", Of("u"))
+		filesGuard := []helix.Predicate{}
+		if expected != nil {
+			filesGuard = append(filesGuard, helix.PredEq("version", *expected))
+		}
+		if rule, ok := leaseGuard(o); ok {
+			filesGuard = append(filesGuard, helix.PredOr(helix.PredEq("content_hash", hash), rule))
+		}
+		w.When("uf", "u", Of("u", filesGuard...))
 		// The paths of the files that are there, read before they go: the
 		// row's `removed` is taken from them.
 		w.Bind("old_files", helix.G().N(helix.NodeVar("uf")).Out(helixdb.EdgeHasFile).ValueMap("path"))
