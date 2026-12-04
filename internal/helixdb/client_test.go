@@ -228,8 +228,8 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 14)
-	require.Len(t, withVectors, 16)
+	require.Len(t, plain, 30)
+	require.Len(t, withVectors, 32)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
@@ -240,8 +240,42 @@ func TestIndexes(t *testing.T) {
 		require.False(t, contains(plain, name), "%s is built only once the width is known", name)
 		require.True(t, contains(withVectors, name))
 	}
-	for _, name := range []string{IdxUserLogin, IdxTokenHash, IdxTokenName, IdxConceptKey, IdxAuditSeq, IdxChunkText} {
+	for _, name := range []string{
+		IdxBundleSlug, IdxBundleID, IdxConceptKey, IdxConceptKeyRange, IdxConceptID, IdxConceptBundleID, IdxConceptType, IdxConceptStatus,
+		IdxChunkText, IdxChunkPending, IdxChunkEmbeddingModel,
+		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel,
+		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
+		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxCounterName,
+		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogNid,
+	} {
+		require.True(t, contains(plain, name), "%s is in the schema", name)
+	}
+	for _, name := range []string{IdxTokenHash, IdxTokenName, IdxConceptKey, IdxAuditSeq, IdxChunkText, IdxTagName} {
 		require.True(t, contains(plain, name))
+	}
+	// A label without a user or a session until the console track, and no
+	// index of theirs left behind.
+	for _, label := range Labels {
+		require.NotEqual(t, "User", label)
+		require.NotEqual(t, "Session", label)
+	}
+	// A lookup has its index: by a name, by an id, by the model that made
+	// a vector; and the bundle's slug has none — the restriction speaks in ids.
+	for _, tc := range []struct{ label, property, name string }{
+		{LabelTag, "name", IdxTagName}, {LabelMeta, "name", IdxMetaName}, {LabelAudit, "bundle_id", IdxAuditBundleID},
+		{LabelConcept, "bundle_id", IdxConceptBundleID}, {LabelEpisode, "bundle_id", IdxEpisodeBundleID},
+		{LabelChunk, "embedding_model", IdxChunkEmbeddingModel}, {LabelEpisode, "embedding_model", IdxEpisodeEmbeddingModel},
+		{LabelEpisode, "seq", IdxEpisodeSeq}, {LabelQueryLog, "nid", IdxQueryLogNid},
+	} {
+		ix, ok := IndexOf(tc.label, tc.property)
+		require.True(t, ok, "%s.%s", tc.label, tc.property)
+		require.Equal(t, tc.name, ix.Name)
+	}
+	for _, tc := range []struct{ label, property string }{
+		{"User", "login"}, {LabelConcept, "bundle"}, {LabelEpisode, "bundle"}, {LabelAudit, "bundle"}, {LabelConcept, "path"},
+	} {
+		_, ok := IndexOf(tc.label, tc.property)
+		require.False(t, ok, "%s.%s has no index", tc.label, tc.property)
 	}
 }
 
