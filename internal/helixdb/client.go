@@ -1,0 +1,281 @@
+// Package helixdb is capsa's door to one HelixDB server: the client, the
+// retry a conflicting write gets, and the graph's indexes — what a migration
+// was when the store was PostgreSQL. The package speaks to the server and
+// nothing else: the shape of the graph and every query in it live in
+// internal/store.
+//
+// A self-hosted HelixDB has no authentication and no TLS (its documentation,
+// read 2026-12-04): any client that reaches the port reads and writes
+// everything. capsa is the door that has a token; the server stays on
+// loopback, on a private network, or behind an authenticating proxy
+// (WithAPIKey).
+package helixdb
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	helix "github.com/helixdb/helix-db/sdks/go"
+)
+
+// Client is one process's connection to the server. A command holds one and
+// the server holds one; it is safe for use from several goroutines, and it
+// holds no state of its own: every request is a whole transaction.
+type Client struct {
+	sdk    *helix.Client
+	http   *http.Client
+	base   *url.URL
+	apiKey string
+}
+
+// Option configures a Client.
+type Option func(*config)
+
+type config struct {
+	http   *http.Client
+	apiKey string
+}
+
+// WithHTTPClient replaces the transport. The default client sets no timeout
+// of its own: each request's context decides.
+func WithHTTPClient(hc *http.Client) Option {
+	return func(c *config) {
+		if hc != nil {
+			c.http = hc
+		}
+	}
+}
+
+// WithAPIKey sends `Authorization: Bearer <key>` on every request: for a
+// server behind an authenticating proxy. The server itself ignores it.
+func WithAPIKey(key string) Option {
+	return func(c *config) { c.apiKey = key }
+}
+
+// New makes the client of the server at rawURL. Nothing is sent: Reach and
+// Ensure are the first calls. rawURL is `http://host:port` or `https://…`,
+// with or without a trailing slash.
+func New(rawURL string, opts ...Option) (*Client, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("%w: %q is not an http or https URL with a host", ErrInvalidURL, rawURL)
+	}
+	u.Path = strings.TrimSuffix(u.Path, "/")
+	u.RawQuery, u.Fragment = "", ""
+	cfg := config{http: &http.Client{}}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	sdkOpts := []helix.ClientOption{helix.WithHTTPClient(cfg.http)}
+	if cfg.apiKey != "" {
+		sdkOpts = append(sdkOpts, helix.WithAPIKey(cfg.apiKey))
+	}
+	sdk, err := helix.NewClient(u.String(), sdkOpts...)
+	if err != nil {
+		return nil, fmt.Errorf("helixdb: %s: %w", rawURL, err)
+	}
+	return &Client{sdk: sdk, http: cfg.http, base: u, apiKey: cfg.apiKey}, nil
+}
+
+// URL is the server's address, as it was given and normalised.
+func (c *Client) URL() string { return c.base.String() }
+
+// Exec sends an operation-tree request: the vector and text searches, and
+// the index operations, which Cypher has no syntax for. A write batch is one
+// transaction — if any entry fails, nothing commits. out is decoded when it
+// is not nil.
+func (c *Client) Exec(ctx context.Context, req helix.Request, out any, opts ...helix.ExecOption) error {
+	err := c.sdk.Exec(ctx, req, out, opts...)
+	if err != nil {
+		slog.Debug("capsa: helix request failed", "code", CodeOf(err))
+		return fmt.Errorf("helixdb: %w", err)
+	}
+	return nil
+}
+
+// Cypher sends one statement with its parameters. Values go in parameters,
+// never in the statement's text: labels, relationship types and variable
+// names are part of the text. A statement that writes is one transaction.
+func (c *Client) Cypher(ctx context.Context, name, stmt string, params map[string]any) (*helix.CypherResponse, error) {
+	res, err := c.sdk.Cypher(ctx, helix.CypherRequest{Query: stmt, Parameters: params, QueryName: name})
+	if err != nil {
+		slog.Debug("capsa: helix statement failed", "statement", name, "code", CodeOf(err))
+		return nil, fmt.Errorf("helixdb: %s: %w", name, err)
+	}
+	return res, nil
+}
+
+// ErrInvalidURL: the server's address is not an http or https URL.
+var ErrInvalidURL = errors.New("helixdb: invalid server URL")
+
+// CodeOf returns the server's error code, or "" when the error is not the
+// server's answer: a network failure, a cancelled context, a client bug.
+func CodeOf(err error) string {
+	if he, ok := errors.AsType[*helix.HelixError](err); ok {
+		return string(he.Code)
+	}
+	return ""
+}
+
+// IsConflict reports whether the request committed nothing because another
+// request wrote what it had read. Sent again unchanged, it may succeed.
+func IsConflict(err error) bool { return CodeOf(err) == "transaction_conflict" }
+
+// IsUniqueViolation reports whether a unique index refused a value. Sent
+// again unchanged, it fails again.
+func IsUniqueViolation(err error) bool { return CodeOf(err) == "unique_constraint_violation" }
+
+// RetryPolicy is how many times a conflicting write is sent again, and how
+// long the sends wait for each other.
+type RetryPolicy struct {
+	// Attempts is the number of sends in all, the first included: 1 sends
+	// once.
+	Attempts int
+	// Base is the pause after the first conflict. It doubles with each
+	// further one.
+	Base time.Duration
+	// Max is the longest pause.
+	Max time.Duration
+}
+
+// DefaultRetry sends at most eight times and pauses 2 ms doubling to 50 ms:
+// about 160 ms in all, beside the 100 ms a durable write takes.
+var DefaultRetry = RetryPolicy{Attempts: 8, Base: 2 * time.Millisecond, Max: 50 * time.Millisecond}
+
+// Retry sends fn again while the server answers with a transaction conflict
+// — which committed nothing — and returns the first other answer, success or
+// failure. Nothing else is sent again: a network failure or an outcome the
+// server calls uncertain may have committed, and only the caller knows
+// whether that is safe to repeat. fn must be one whole request; what it sent
+// is sent again unchanged.
+func (c *Client) Retry(ctx context.Context, p RetryPolicy, fn func() error) error {
+	if p.Attempts < 1 {
+		p.Attempts = 1
+	}
+	pause := p.Base
+	var err error
+	for attempt := 1; attempt <= p.Attempts; attempt++ {
+		if err = fn(); err == nil {
+			return nil
+		}
+		if !IsConflict(err) || attempt == p.Attempts {
+			return err
+		}
+		if err := sleep(ctx, pause); err != nil {
+			return err
+		}
+		pause = min(2*pause, p.Max)
+	}
+	return err
+}
+
+// sleep waits a little longer than d, less for a context that ends first.
+// The quarter is jitter: two writers that conflicted do not meet again at
+// the same instant.
+func sleep(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("wait between sends: %w", err)
+	}
+	if d <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(d + rand.N(d/4+1))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return fmt.Errorf("wait between sends: %w", ctx.Err())
+	case <-timer.C:
+		return nil
+	}
+}
+
+// Health is what the server's `/healthz` answers.
+type Health struct {
+	// Ready is true once the server holds its storage and may take requests.
+	Ready bool `json:"ready"`
+	// Mode is "writer", or a reader's mode: writes need the writer.
+	Mode string `json:"mode"`
+	// Storage is "open" once the store is mounted.
+	Storage string `json:"storage"`
+	// IndexRuntime is "ready" once the search indexes may be queried.
+	IndexRuntime string `json:"index_runtime"`
+	// BlockedIndexEntityCount counts entities that wait on a blocked index.
+	BlockedIndexEntityCount int `json:"blocked_index_entity_count"`
+}
+
+// Reach answers the server's health, or the error that kept it from
+// answering. No graph is touched.
+func (c *Client) Reach(ctx context.Context) (*Health, error) {
+	res, err := c.get(ctx, "/healthz")
+	if err != nil {
+		return nil, err
+	}
+	var h Health
+	if err := json.Unmarshal(res, &h); err != nil {
+		return nil, fmt.Errorf("helixdb: /healthz: %w", err)
+	}
+	return &h, nil
+}
+
+// Check is one line of the server's `/v2/diagnostics`: a read-only look at
+// its storage, memory, indexes and recent queries.
+type Check struct {
+	ID       string `json:"id"`
+	Category string `json:"category"`
+	Status   string `json:"status"` // pass, warn or fail
+	Summary  string `json:"summary"`
+	Detail   string `json:"detail"`
+	Fix      string `json:"fix"`
+}
+
+// Diagnostics returns the server's own checks, newest state. The audit of
+// stored data is not asked for: it reads every row once.
+func (c *Client) Diagnostics(ctx context.Context) ([]Check, error) {
+	res, err := c.get(ctx, "/v2/diagnostics")
+	if err != nil {
+		return nil, err
+	}
+	var d struct {
+		UptimeSeconds float64 `json:"uptime_secs"`
+		Check         []Check `json:"checks"`
+	}
+	if err := json.Unmarshal(res, &d); err != nil {
+		return nil, fmt.Errorf("helixdb: /v2/diagnostics: %w", err)
+	}
+	return d.Check, nil
+}
+
+func (c *Client) get(ctx context.Context, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base.String()+path, http.NoBody)
+	if err != nil {
+		return nil, fmt.Errorf("helixdb: GET %s: %w", path, err)
+	}
+	if c.apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("helixdb: GET %s: %w", path, err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("helixdb: GET %s: %w", path, err)
+	}
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%w: GET %s answered %d", ErrUnreachable, path, res.StatusCode)
+	}
+	return body, nil
+}
+
+// ErrUnreachable: the server did not answer a request as a healthy server does.
+var ErrUnreachable = errors.New("helixdb: server unreachable")
