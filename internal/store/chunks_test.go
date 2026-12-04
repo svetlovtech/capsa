@@ -2,11 +2,15 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	helix "github.com/helixdb/helix-db/sdks/go"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
@@ -92,9 +96,9 @@ func TestSetChunkEmbeddingsStoresOnlyPendingChunks(t *testing.T) {
 }
 
 // mustPendingOf is the concept's pending chunks, or the test fails.
-func (r *Repo) mustPendingOf(t *testing.T, conceptID int64) []PendingChunk {
+func (r *Repo) mustPendingOf(t *testing.T, conceptID int64, model string) []PendingChunk {
 	t.Helper()
-	list, err := r.ListPendingChunksOf(t.Context(), conceptID, "new")
+	list, err := r.ListPendingChunksOf(t.Context(), conceptID, model)
 	require.NoError(t, err)
 	return list
 }
@@ -210,8 +214,97 @@ func TestAModelSwitchFlagsTheOldVectors(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	assert.Equal(t, "b", pending[0].Path)
-	assert.Empty(t, r.mustPendingOf(t, res.ID))
+	assert.Empty(t, r.mustPendingOf(t, res.ID, "new"))
 	n, err = r.CountStaleEmbeddings(ctx, "", "new")
 	require.NoError(t, err)
 	assert.Equal(t, 0, n)
+}
+
+// An edit carries what did not change: a chunk whose text is stored takes
+// that chunk's vector, its model and its flag; a new one is pending, with
+// no vector.
+func TestAnEditCarriesTheStoredVectors(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	res := putConcept(t, r, b, "a", "same", "gone")
+	n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0, 1}, [][]float32{unit(1), unit(2)})
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+
+	edited, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "a-edited"), "agent", WriteOptions{
+		ExpectedVersion: 1, Chunks: []ChunkInput{{Ord: 0, Heading: "a", Text: "same"}, {Ord: 1, Heading: "a", Text: "new"}}})
+	require.NoError(t, err)
+	assert.Equal(t, 2, edited.Version)
+	rd, err := r.readConcept(ctx, "kb/a")
+	require.NoError(t, err)
+	require.Len(t, rd.chunks, 2)
+	byText := map[string]storedChunk{}
+	for _, c := range rd.chunks {
+		byText[c.text] = c
+	}
+	assert.Equal(t, unit(1), byText["same"].vector)
+	assert.Equal(t, "m", byText["same"].model)
+	assert.False(t, byText["same"].pending)
+	assert.Nil(t, byText["new"].vector)
+	assert.True(t, byText["new"].pending)
+	pending := r.mustPendingOf(t, res.ID, "m")
+	require.Len(t, pending, 1)
+	assert.Equal(t, 1, pending[0].Ord)
+	assert.Equal(t, 2, pending[0].Version, "the chunk was cut from version 2")
+}
+
+// A write of 1,000 chunk rows against the planner's budget: one request.
+func TestAWriteCarriesAThousandChunks(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	in := make([]ChunkInput, 1000)
+	for i := range in {
+		in[i] = ChunkInput{Ord: i, Heading: "big", Text: fmt.Sprintf("big-%d", i)}
+	}
+	started := time.Now()
+	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "big", "big"), "writer", WriteOptions{Chunks: in})
+	require.NoError(t, err)
+	t.Logf("1,000 chunk rows in one request: %v", time.Since(started))
+	assert.Equal(t, int64(1000), countNodes(ctx, t, r, helixdb.LabelChunk))
+	n, err := r.SetChunkEmbeddings(ctx, mustID(ctx, t, r, "kb/big"), 1, "m", ordsOf(1000), unitsOf(1000))
+	require.NoError(t, err)
+	assert.Equal(t, 1000, n, "five requests of 200")
+}
+
+func mustID(ctx context.Context, t *testing.T, r *Repo, key string) int64 {
+	t.Helper()
+	return nodeRow(ctx, r, key).ID()
+}
+
+func ordsOf(n int) []int {
+	out := make([]int, n)
+	for i := range out {
+		out[i] = i
+	}
+	return out
+}
+
+func unitsOf(n int) [][]float32 {
+	out := make([][]float32, n)
+	for i := range out {
+		out[i] = unit(i % VectorDim)
+	}
+	return out
+}
+
+// The wire shape of a native Count, pinned.
+func TestCountAnswersANumber(t *testing.T) {
+	r := newRepo(t)
+	seedBundle(t, r, "kb")
+	seedBundle(t, r, "other")
+	q := helix.ReadQuery("count")
+	q.VarAs("n", helix.G().NWithLabel(helixdb.LabelBundle).Count())
+	var out map[string]json.RawMessage
+	require.NoError(t, r.read(t.Context(), q.Returning("n"), &out))
+	assert.Regexp(t, `^-?[0-9]+(\.[0-9]+)?$|^\[-?[0-9]+(\.[0-9]+)?\]$`, string(out["n"]), "a count is a number on the wire, bare or alone in a list")
+	n, err := countOf(out["n"])
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), n)
 }

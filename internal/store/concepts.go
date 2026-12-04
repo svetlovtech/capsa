@@ -590,7 +590,9 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	// change. The row is the files', before the concept's own.
 	if p.files != nil && p.files.differ {
 		w.When("uf", "u", Of("u"))
-		w.Project("old_files", "uf", "path")
+		// The paths of the files that are there, read before they go: the
+		// row's `removed` is taken from them.
+		w.Bind("old_files", helix.G().N(helix.NodeVar("uf")).Out(helixdb.EdgeHasFile).ValueMap("path"))
 		w.DropChildren("old_file_nodes", "uf", "uf", helixdb.EdgeHasFile)
 		filesUnder("uf")
 		filesRow("uf", p.files.removed())
@@ -712,6 +714,9 @@ func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res Ups
 			return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: stored, Expected: o.ExpectedVersion}, false
 		}
 		return UpsertConceptResult{}, ErrLeaseHeld, false // everything else passed: the lease rule refused
+	}
+	if o.Files != nil {
+		res.Files = &SkillsAudit{} // the lanes above answer without it
 	}
 	if ans.Has("uf") || (ans.Has("n") && p.files != nil && p.files.differ) {
 		if o.Files != nil {
