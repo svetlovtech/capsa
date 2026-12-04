@@ -309,6 +309,48 @@ func TestClaimNextReadyTaskConcurrently(t *testing.T) {
 	assert.Len(t, leases, 3)
 }
 
+// The tasks a live lease sits on, with the file that is stored: what an
+// import reads to leave them alone. A lease that ran out is not listed —
+// the task is free — nor an open task with no lease, nor another bundle's.
+func TestListHeldTasks(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	held := seedTask(t, r, b.ID, "tasks/held", okf.TaskInProgress)
+	_, ok, err := r.ClaimTask(ctx, held.ID, tokenID(1), "worker", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ranOut := seedTask(t, r, b.ID, "tasks/ran-out", okf.TaskInProgress)
+	_, ok, err = r.ClaimTask(ctx, ranOut.ID, tokenID(1), "worker", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	expire(t, r, ranOut.ID)
+	seedTask(t, r, b.ID, "tasks/open", okf.TaskOpen)
+	seedConcept(t, r, b.ID, "notes/plain", "text", nil)
+
+	tasks, err := r.ListHeldTasks(ctx, b.ID)
+	require.NoError(t, err)
+	stored, err := r.GetConcept(ctx, b.ID, "tasks/held")
+	require.NoError(t, err)
+	assert.Equal(t, []HeldTask{{ID: held.ID, Path: "tasks/held", Content: stored.Content}}, tasks)
+	other := seedBundle(t, r, "other")
+	tasks, err = r.ListHeldTasks(ctx, other.ID)
+	require.NoError(t, err)
+	assert.Empty(t, tasks, "another bundle's held task is not this bundle's")
+
+	// The same read over a database 0.1.0 left: the file opens with the key.
+	box, err := NewBox(testKey[:])
+	require.NoError(t, err)
+	sealAs010(ctx, t, r, box)
+	_, err = r.ListHeldTasks(ctx, b.ID)
+	require.Error(t, err, "without the key")
+	r.SetBox(box)
+	tasks, err = r.ListHeldTasks(ctx, b.ID)
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, stored.Content, tasks[0].Content, "the stored file, opened")
+}
+
 func TestExpireTaskLeases(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
