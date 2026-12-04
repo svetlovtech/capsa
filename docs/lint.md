@@ -31,7 +31,7 @@ capsa lint --rules                    # id, severity, spec section, description
 
 Exit status: **0** without errors; **1** with errors, with warnings under
 `--strict`, or when a `--fix` dry run would change something (the
-`capsa encrypt` rule: a script notices that nothing was written); **2** for a
+`capsa decrypt` rule: a script notices that nothing was written); **2** for a
 usage error (no target, both targets, an unknown format, `--yes` without
 `--fix`, `--fix` with `--format sarif`).
 
@@ -193,7 +193,7 @@ type FixedConcept struct {
 ```
 
 The content is read through the store (`ListConceptContents`) and written
-through `PutConcept`, so the sealing rules hold — and the lease rule with
+through `PutConcept`, so the one door for content holds — and the lease rule with
 them: a fix that touches a task another holder has claimed is refused until
 the task is free — `okf_lint` with `fix: apply`, the admin route and the CLI's
 `FixBundleAs` alike ("the task is held by another token") — because a claimed

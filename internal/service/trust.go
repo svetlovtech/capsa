@@ -35,7 +35,7 @@ func mayVerify(tok *store.Token, stored *store.Concept, c *okf.Concept) error {
 	}
 	for _, e := range c.Verified {
 		if !slices.ContainsFunc(known, func(k okf.Event) bool { return sameEvent(k, e) }) {
-			return fmt.Errorf("%w: a verified event is added or changed, and only an %q token writes one", ErrForbidden, store.ScopeAdmin)
+			return forbiddenByScope("a verified event is added or changed, and only an %q token writes one", store.ScopeAdmin)
 		}
 	}
 	return nil

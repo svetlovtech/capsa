@@ -45,7 +45,8 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 	// reach before 0.2.0: the full-text configuration, the tool groups, the
 	// fallback endpoint, the data-collection request and the index's width.
 	for _, k := range []string{"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_RERANK_BASE_URL", "CAPSA_FTS_CONFIG", "CAPSA_TOOLS",
-		"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_DATA_COLLECTION", "CAPSA_VECTOR_EF_SEARCH"} {
+		"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_DATA_COLLECTION", "CAPSA_VECTOR_EF_SEARCH",
+		"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS"} {
 		assert.Equal(t, "${"+k+":-}", env[k], "%s passes through, and an unset value is off, not a default written here", k)
 	}
 	// The content key is no setting: `capsa decrypt` reads it alone, and
