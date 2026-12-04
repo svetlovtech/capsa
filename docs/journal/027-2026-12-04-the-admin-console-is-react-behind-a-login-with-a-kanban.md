@@ -21,7 +21,7 @@ specification 2026-07-28 — authorization is optional, an HTTP server *should*
 conform to its OAuth 2.1 flow, and a stdio server *should not*, taking its
 credentials from the environment instead; the HelixDB documentation — a
 self-hosted server has no authentication and no TLS. Probed on the image
-`ghcr.io/helixdb/helix-db:v0.0.21`: six clients creating one key under a
+`ghcr.io/helixdb/helixdb:v0.0.21`: six clients creating one key under a
 unique index leave one node (five `unique_constraint_violation`); two writers
 of one node conflict (38 of 100 sends) and four writers of a counter node too
 (58 of 160); OWASP's Password Storage Cheat Sheet gives PBKDF2-HMAC-SHA256 a
