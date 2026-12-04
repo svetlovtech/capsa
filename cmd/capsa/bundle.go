@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -41,7 +43,7 @@ func newImportCmd(c *cli) *cobra.Command {
 				}
 				report := skillsImportReport{SkillImportStats: *st}
 				if index {
-					if report.Embedded, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
+					if report.IndexResult, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
 						return fmt.Errorf("import: %w", err)
 					}
 				}
@@ -54,7 +56,7 @@ func newImportCmd(c *cli) *cobra.Command {
 			}
 			report := importReport{ImportStats: *st}
 			if index {
-				if report.Embedded, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
+				if report.IndexResult, report.Pending, err = embedAfterImport(cmd, svc, slug); err != nil {
 					return fmt.Errorf("import: %w", err)
 				}
 			}
@@ -72,31 +74,46 @@ func newImportCmd(c *cli) *cobra.Command {
 }
 
 // importReport is what `capsa import` prints: the stats of the import and
-// its indexing step, as one document.
+// its indexing step, as one document (`embedded`, and `failed` when the
+// provider refused chunks: they stay pending).
 type importReport struct {
 	service.ImportStats
-	Embedded int `json:"embedded"`
+	service.IndexResult
 }
 
 // skillsImportReport is importReport for `capsa import --skills`.
 type skillsImportReport struct {
 	service.SkillImportStats
-	Embedded int `json:"embedded"`
+	service.IndexResult
 }
 
-// embedAfterImport is the indexing step of `capsa import`: it embeds every
-// pending chunk, says on stderr when it could not, and returns how many it
-// embedded and how many chunks of the bundle still wait.
-func embedAfterImport(cmd *cobra.Command, svc *service.Service, slug string) (embedded, pending int, err error) {
+// embedAfterImport is the indexing step of `capsa import`: it embeds the
+// pending chunks in one pass, says on stderr what it could not, and returns
+// the pass and how many chunks of the bundle still wait. A chunk the
+// provider refused is no failure of the import — the bundle is stored, and
+// the chunk waits for the worker — so it is said, and counted in `failed`.
+func embedAfterImport(cmd *cobra.Command, svc *service.Service, slug string) (service.IndexResult, int, error) {
 	step, err := embedPending(cmd.Context(), svc, false)
 	if step.Note != "" {
 		fmt.Fprintln(os.Stderr, step.Note)
 	}
+	noteRefused(os.Stderr, step.IndexResult)
 	if err != nil {
-		return step.Embedded, -1, err
+		return step.IndexResult, -1, err
 	}
-	// What the import reported as pending is embedded by now.
-	return step.Embedded, pendingOf(cmd.Context(), svc, slug), nil
+	// What the import reported as pending is embedded by now, but for what
+	// the provider refused: it still waits.
+	return step.IndexResult, pendingOf(cmd.Context(), svc, slug), nil
+}
+
+// noteRefused names, for stderr, the chunks the provider refused alone: how
+// many, and their concepts — identifiers, never a text. It is a fact, not a
+// verdict on the provider: when the pass gave up, these are the ones it had
+// tried alone before it did.
+func noteRefused(w io.Writer, r service.IndexResult) {
+	if r.Failed > 0 {
+		_, _ = fmt.Fprintf(w, "%d chunk(s) the provider refused, each tried alone, stay pending, in %s\n", r.Failed, strings.Join(r.FailedPaths, ", "))
+	}
 }
 
 // newExportCmd is `capsa export`: write a bundle back as an OKF directory,
@@ -168,37 +185,49 @@ func newIndexCmd(c *cli) *cobra.Command {
 				return err
 			}
 			step, err := embedPending(cmd.Context(), svc, true)
+			noteRefused(os.Stderr, step.IndexResult)
 			// What was done stands and is the answer's, even when the
 			// embedding step failed; why it failed is the error, on stderr.
-			printJSON(indexReport{Rebuilt: rebuilt, Embedded: step.Embedded})
-			return err
+			printJSON(indexReport{Rebuilt: rebuilt, IndexResult: step.IndexResult})
+			if err != nil {
+				return err
+			}
+			if step.Failed > 0 {
+				// The pass went through the pending chunks and the provider
+				// refused some: the command was asked to embed every one, so it
+				// exits 1, with the count in the document and the concepts on stderr.
+				return fmt.Errorf("%d chunk(s) stay pending: the provider did not embed them, alone or in a batch; the worker tries them again at every interval", step.Failed)
+			}
+			return nil
 		},
 	}
 }
 
-// indexReport is what `capsa index` prints: its two steps, as one document.
+// indexReport is what `capsa index` prints: its two steps, as one document
+// (`embedded`, and `failed` when the provider refused chunks: they stay
+// pending, and the command exits 1, asked as it was to embed every one).
 type indexReport struct {
 	// Rebuilt is how many stored full-text vectors were brought to the
 	// current shape.
 	Rebuilt int `json:"rebuilt"`
-	// Embedded is how many chunks were embedded.
-	Embedded int `json:"embedded"`
+	service.IndexResult
 }
 
 // indexStep is what an indexing step did.
 type indexStep struct {
-	// Embedded is how many chunks were embedded.
-	Embedded int
+	service.IndexResult
 	// Note says why nothing was embedded: no embeddings endpoint.
 	Note string
 }
 
-// embedPending embeds every pending chunk, batch by batch. Without an
-// embeddings endpoint it says so in the note and leaves the chunks pending
-// for the worker: an import is not a failure because search runs full-text
-// for now. explicit is the `capsa index` command, where the absence of an
-// endpoint is the thing to report as an error. It prints nothing on stdout:
-// the command that called it decides what one document answers.
+// embedPending embeds the pending chunks in one pass (service.IndexPass).
+// Without an embeddings endpoint it says so in the note and leaves the chunks
+// pending for the worker: an import is not a failure because search runs
+// full-text for now. explicit is the `capsa index` command, where the absence
+// of an endpoint is the thing to report as an error. A chunk the provider
+// refused is not an error here: it is in the result, and the command that
+// called decides what it means. It prints nothing on stdout: the command
+// that called it decides what one document answers.
 func embedPending(ctx context.Context, svc *service.Service, explicit bool) (indexStep, error) {
 	if !svc.HasEmbeddings() {
 		pending := 0
@@ -212,19 +241,11 @@ func embedPending(ctx context.Context, svc *service.Service, explicit bool) (ind
 		}
 		return indexStep{Note: fmt.Sprintf("no embeddings endpoint configured; %d chunks stay pending until one is set (then `capsa index`)", pending)}, nil
 	}
-	total := 0
-	for {
-		n, err := svc.IndexPending(ctx, 128)
-		if err != nil {
-			return indexStep{Embedded: total}, fmt.Errorf("index pending chunks: %w", err)
-		}
-		total += n
-		if n == 0 {
-			break
-		}
-		fmt.Fprintf(os.Stderr, "embedded %d chunks\n", total)
+	pass, err := svc.IndexPass(ctx, 128)
+	if err != nil {
+		return indexStep{IndexResult: pass}, fmt.Errorf("index pending chunks: %w", err)
 	}
-	return indexStep{Embedded: total}, nil
+	return indexStep{IndexResult: pass}, nil
 }
 
 // pendingOf is how many chunks of the bundle still wait for an embedding:

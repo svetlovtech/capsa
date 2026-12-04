@@ -198,7 +198,7 @@ them: a fix that touches a task another holder has claimed is refused until
 the task is free — `okf_lint` with `fix: apply`, the admin route and the CLI's
 `FixBundleAs` alike ("the task is held by another token") — because a claimed
 task is its holder's to write: a writer with no token of its own holds no lease,
-so any lease refuses it (2026-12-03; the CLI used to land).
+so any live lease refuses it (2026-12-03; the CLI used to land).
 `ImportStats.Lint` carries `LintCounts{Errors, Warnings}`: the lint never blocks an import.
 
 ## The MCP tool and the admin routes

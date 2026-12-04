@@ -520,9 +520,14 @@ capsa index                                       # embeds pending chunks (needs
 `capsa lint` exits 0 without errors; `capsa lint --dir DIR --fix` is a dry
 run that says what it would change and exits 1 when something would (add
 `--yes` to write). The import reports `lint: {errors, warnings}` too and is
-never blocked by them. `capsa import` prints one JSON document: the
-statistics of the import with its indexing step inside (`embedded`: how
-many pending chunks were embedded; `pending_chunks`: how many still wait).
+never blocked by them. A claimed task is left alone: a file that differs
+from a task a live lease sits on is not written and `--prune` does not
+delete it — the document counts them (`claimed_left`) and stderr names the
+paths; import again once they are free. `capsa import` prints one JSON
+document: the statistics of the import with its indexing step inside
+(`embedded`: how many pending chunks were embedded; `failed`: how many the
+provider refused, each tried alone — they stay pending; `pending_chunks`:
+how many still wait).
 A large bundle on a slow local model: `--index=false` stores it at once and
 leaves every chunk pending. Re-importing is cheap: unchanged concepts (same
 content hash) are skipped, changed ones get a new version. To get the
@@ -598,7 +603,8 @@ names that machine's env file.
 | `capsa decrypt` exits 1: `decrypt refused: the key does not open the stored content` | a different key | find the original key; without it the sealed content is unrecoverable. Nothing was changed |
 | search finds nothing after an import | no embeddings endpoint → the words alone (a fallback), or chunks still pending | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint and restart |
 | search answers `"mode": "fts"` though an endpoint is configured, with a `fallback_reason` | the endpoint was down, slow, or refused the model for that call | read the reason; a local model on a CPU may be too slow for the time a request gets (next row) |
-| `capsa import` exits 1 with `context deadline exceeded` — or the server logs `indexing pending chunks` with the same error every interval | a chunk the model cannot embed within `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` (30 by default) even on its own: a batch that runs out of the time is split in halves first, down to one text (on a CPU-only Ollama here `bge-m3` took 4–6 s a chunk, 2026-12-03, and a request of four — where the halving of 64 lands — takes 16–24 s); the bundle is stored, its chunks are pending | raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a slow model; or give the model a GPU, use a smaller one (`qwen3-embedding:0.6b`) or a hosted endpoint, then `capsa index` — the worker retries on its own at every `CAPSA_INDEX_INTERVAL_SECONDS` |
+| `capsa import` exits 1 with `context deadline exceeded` — or the server logs `indexing pending chunks` with the same error every interval | the model cannot embed *any* chunk within `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` (30 by default): a batch that runs out of the time is split in halves down to one text, the first eight are then tried alone, and when none is stored the provider is taken for down — one slow chunk alone does not end the pass (next row); the bundle is stored, its chunks are pending (on a CPU-only Ollama here `bge-m3` took 4–6 s a chunk, 2026-12-03) | raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a slow model; or give the model a GPU, use a smaller one (`qwen3-embedding:0.6b`) or a hosted endpoint, then `capsa index` — the worker retries on its own at every `CAPSA_INDEX_INTERVAL_SECONDS` |
+| the server logs `chunks the provider did not embed stay pending` with `failed=N paths=[…]`, or `capsa import`'s document shows `"failed": N` | N chunks the model cannot take — alone, after the batch that carried them was split to them — while it embeds the rest; they stay pending, and every pass tries them again, once | by design: everything else is embedded. The provider's reason is in the line (`error=…`): raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a timeout, or change the chunk's text; `capsa index` exits 1 while any stays pending |
 | `capsa index` exits 1: `no embeddings endpoint configured ... N chunks are pending` | no endpoint is set; the stored full-text vectors were rebuilt first — the document on stdout says how many (`rebuilt`), and so does stderr when there were any | by design; the chunks wait for an endpoint |
 | `address already in use` | 8116 taken | `CAPSA_HTTP_ADDR=127.0.0.1:<other port>` |
 | server log: `embedding provider failed, searching full-text` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
@@ -608,6 +614,7 @@ names that machine's env file.
 | `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export and `--skills` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
 | `capsa lint --fix` exits 1 | a dry run found something to change; nothing was written | `capsa lint --fix --yes` to write it |
 | `capsa lint --fix --yes`, `okf_lint` with `fix: apply` or the admin lint route stop with `fix <path>: the task is held by another token: <path> is held by <holder> until …` | a task of the bundle is claimed: a claimed task is its holder's to write, and the fix writes as a token — or, from the CLI, with none, which holds no lease | by design; the fixes before it stand. The fix lands when the lease ends or is released, or run it as the holder |
+| `capsa import` logs `import left claimed tasks alone` and its document shows `"claimed_left": N` | N tasks of the bundle are claimed and the directory's files for them differ — a claim rewrites the status, so an unchanged directory counts too | by design; everything else was imported and the exit is 0. Import again once the tasks are free |
 | `capsa lint` prints `error [OKF-E…]` | the bundle is not conformant to OKF v0.3 | read `path:line`; `capsa lint --rules` says what each rule means; `docs/lint.md` has the table |
 | `memory_put` answers `writing a Skill needs the "skills" scope` | the token has `write` but not `skills` | by design; `capsa token create ... --scopes read,write,skills` for a client that may change skills |
 | `memory_put` answers `... exists, at version N; memory_get it, then put with expected_version N — or another path` | `expected_version: 0` (create only) on a path that is taken | `memory_get` it and put with its version, or choose another path |

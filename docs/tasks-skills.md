@@ -179,24 +179,41 @@ holder argument for symmetry with the claim and ignore it — the token is the
 authority.
 
 **The lease invariant.** *No write path changes a claimed task but its
-holder's.* The guard is the repository's (`WriteOptions.ExceptLeaseOf`, checked
-in the write's transaction, under the row lock), and every writer passes its
-own rule: a transition passes its token, the janitor passes "any lease
-refuses", and `PutConcept` — `memory_put`, `memory_deprecate`, the admin
-editor — passes the calling token whenever the file is a Task or overwrites
-one. A writer that carries no token of its own holds no lease, so any lease
-refuses its write: the CLI's `capsa lint --slug --fix` leaves a claimed task
-alone, as `okf_lint` and the admin route do (2026-12-03 — it used to land,
-the guard being skipped for a token of no id). While a lease is live,
-another token's put is refused with `store.ErrLeaseHeld`, naming the holder
-and until when; the holder's own put lands; a put of the same content
-changes nothing and is never refused. A section edit refuses every Task
-(`ErrTaskBody`): the body is the work and the outcome, not shared knowledge.
-An open task has no lease row, so `memory_put` with another status still
-works on it. The janitor is the one writer without a token that changes a
-task somebody held, and it is no door: `ExpireTaskLeases` deletes the lease
-that ran out — on the database's clock — before the write, which is refused
-while any lease sits on the task.
+holder's* ([journal 021](journal/021-2026-12-04-the-lease-invariants-doors.md)).
+The guard is the repository's (`leaseGuard`, checked in the write's own
+statement, under the row lock), and every writer passes one of two rules —
+which count different things once a lease runs out:
+
+- **A token's rule** (`WriteOptions.ExceptLeaseOf`) counts lease *rows*.
+  A transition passes its token, and `PutConcept` — `memory_put`,
+  `memory_deprecate`, the admin editor — passes the calling token whenever
+  the file is a Task or overwrites one. While a lease row of another token
+  sits on the task, the write is refused with `store.ErrLeaseHeld`, naming
+  the holder and until when; the holder's own put lands; a put of the same
+  content changes nothing and is never refused. A row that ran out still
+  refuses another token's put until the janitor releases the task: a token
+  that wants the task claims it, and a late holder never finds its work
+  written over by an unclaimed put.
+- **The rule without a token** (`WriteOptions.AnyLeaseRefuses`) counts
+  *live* leases. A writer that carries no token of its own holds no lease,
+  and cannot claim: the CLI's `capsa lint --slug --fix` leaves a claimed
+  task alone, as `okf_lint` and the admin route do (2026-12-03 — it used
+  to land, the guard being skipped for a token of no id), and so does
+  `capsa import`: a file that differs from a task a live lease sits on is
+  not written, `--prune` does not delete such a task, and the bundle's
+  graph takes the stored file for it. The import counts what it left
+  (`claimed_left`), names the paths on stderr, and exits 0. A lease that
+  ran out does not refuse these writers: the task is free, as it is to a
+  claim. (2026-12-04 — the import used to overwrite a claimed task with
+  the directory's file and to prune it.)
+
+A section edit refuses every Task (`ErrTaskBody`): the body is the work and
+the outcome, not shared knowledge. An open task has no lease row, so
+`memory_put` with another status still works on it. The janitor is the one
+writer without a token that changes a task somebody held, and it is no
+door: `ExpireTaskLeases` deletes the lease that ran out — on the database's
+clock — before the write, which is refused while a live lease sits on the
+task.
 
 **Errors and their status.** `ErrNoBundle`, `store.ErrNotFound` → 404;
 `ErrForbidden` → 403; `ErrInvalidTask`, `ErrNotATask`, `ErrTaskNotReady`,
@@ -285,4 +302,5 @@ admin token that also carries `skills`: `admin` does not imply it.
 
 - On `main`: `capsa token create --scopes read,write,skills` — the `skills` scope is accepted and named in the help; `CAPSA_TASK_LEASE_SECONDS` in `.env.example`, the README and the setup skill; `capsa lint` checks a Task's status and dependencies and a Skill's name and description (`CAPSA-E001`, `CAPSA-W001`…`CAPSA-W003` of [lint.md](lint.md)).
 - `capsa import --dir <skills-root> --slug SLUG --skills` (`-k`) wraps a directory of Agent Skills (`<name>/SKILL.md` and its files) into Skill concepts under `skills/<name>`, the files with them, the whole import one transaction; `capsa export --slug SLUG --dir DIR --skills` writes the folders back, byte for byte, into an empty directory — a non-empty one is refused without `--yes` ([skills.md](skills.md)). Such a directory imported as a plain bundle also lists and reads correctly (`skill_list` shows `legacy/SKILL` as the name `legacy`); the files come only with `--skills`.
-- The CLI's fixer writes as the process (`systemToken`: every scope, and a Skill is fixed again), and nothing is written until every fix is known to apply. For a claimed task it is under the same rule as `okf_lint` with `fix: apply` and the admin lint route: a fix that would change it is refused with the holder named, the fixes before it stand, and the run stops there (exit 1), until the task is free. Until 2026-12-03 the CLI was a hole in the invariant — its token has no id, and the guard was skipped for it — closed in `writeConcept`: a writer with no token holds no lease, so any lease refuses its write.
+- The CLI's fixer writes as the process (`systemToken`: every scope, and a Skill is fixed again), and nothing is written until every fix is known to apply. For a claimed task it is under the same rule as `okf_lint` with `fix: apply` and the admin lint route: a fix that would change it is refused with the holder named, the fixes before it stand, and the run stops there (exit 1), until the task is free. Until 2026-12-03 the CLI was a hole in the invariant — its token has no id, and the guard was skipped for it — closed in `writeConcept`: a writer with no token holds no lease, so a live lease refuses its write.
+- `capsa import` is under the same rule. It used to write through `UpsertConcept` with no guard, so a changed task file overwrote a claimed task and `--prune` deleted one. Now a file that differs from a task a live lease sits on is not written (the guard is the write's own, `AnyLeaseRefuses`, on every file), `--prune` keeps the task (`DeleteConceptsNotIn` looks at the lease in its own statement and says how many it kept), and the graph takes the stored file for it (`ListHeldTasks`, `storedGraph`). The stats carry `claimed_left`, stderr names the paths, and the import exits 0. An expired lease is written; an unchanged file is the no-op it always was (2026-12-04).

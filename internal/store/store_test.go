@@ -335,9 +335,10 @@ func TestConceptVersions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, list, 2)
 
-	n, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"services/chat"}, nil)
+	n, kept, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"services/chat"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), n)
+	assert.Zero(t, kept, "no task is held: nothing is kept for a lease")
 	list, _ = r.ListConcepts(ctx, b.ID, "", true)
 	assert.Len(t, list, 1)
 }
@@ -351,7 +352,7 @@ func TestChunksAndEmbeddings(t *testing.T) {
 	pending, err := r.ListPendingChunks(ctx, 10, "m")
 	require.NoError(t, err)
 	require.Len(t, pending, 2)
-	assert.Equal(t, PendingChunk{ConceptID: c.ID, Ord: 0, Heading: "A", Text: "first", Version: 1}, pending[0])
+	assert.Equal(t, PendingChunk{ConceptID: c.ID, Ord: 0, Path: "a", Heading: "A", Text: "first", Version: 1}, pending[0])
 
 	storeEmbeddings(ctx, t, r, c.ID, []int{0, 1}, [][]float32{unit(3), unit(5)})
 	pending, err = r.ListPendingChunks(ctx, 10, "m")
@@ -857,7 +858,7 @@ func TestListPendingChunksOf(t *testing.T) {
 
 	mine, err := r.ListPendingChunksOf(ctx, a.ID, "m")
 	require.NoError(t, err)
-	assert.Equal(t, []PendingChunk{{ConceptID: a.ID, Ord: 1, Heading: "A", Text: "second", Version: 1}}, mine, "b's chunk is not read, and a's embedded one is done")
+	assert.Equal(t, []PendingChunk{{ConceptID: a.ID, Ord: 1, Path: "a", Heading: "A", Text: "second", Version: 1}}, mine, "b's chunk is not read, and a's embedded one is done")
 	all, err := r.ListPendingChunks(ctx, 10, "m")
 	require.NoError(t, err)
 	assert.Len(t, all, 2, "the indexer's listing is the whole installation's")
@@ -925,7 +926,7 @@ func TestReplaceChunksKeepsUnchangedVectors(t *testing.T) {
 	assert.Equal(t, 7, axisOf(t, r, c.ID, 3), "ccc kept unit(7)")
 	pending, err = r.ListPendingChunksOf(ctx, c.ID, "m")
 	require.NoError(t, err)
-	assert.Equal(t, []PendingChunk{{ConceptID: c.ID, Ord: 0, Heading: "H", Text: "xxx", Version: 1}}, pending, "only the new chunk waits")
+	assert.Equal(t, []PendingChunk{{ConceptID: c.ID, Ord: 0, Path: "a", Heading: "H", Text: "xxx", Version: 1}}, pending, "only the new chunk waits")
 
 	// The vector follows the text, not the place: a chunk that keeps its
 	// place with another text is a new row.
@@ -1073,7 +1074,7 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		}},
 		{"GetConcept", func() error { _, err := r.GetConcept(ctx, bundleIDZero, "a"); return err }},
 		{"ListConcepts", func() error { _, err := r.ListConcepts(ctx, bundleIDZero, "", false); return err }},
-		{"DeleteConceptsNotIn", func() error { _, err := r.DeleteConceptsNotIn(ctx, bundleIDZero, nil, nil); return err }},
+		{"DeleteConceptsNotIn", func() error { _, _, err := r.DeleteConceptsNotIn(ctx, bundleIDZero, nil, nil); return err }},
 		{"ListVersions", func() error { _, err := r.ListVersions(ctx, 1); return err }},
 		{"ReplaceChunks", func() error { return r.ReplaceChunks(ctx, 1, []ChunkInput{{Ord: 0, Text: "x"}}) }},
 		{"SetChunkEmbeddings", func() error {
@@ -1081,6 +1082,10 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 			return err
 		}},
 		{"ListPendingChunks", func() error { _, err := r.ListPendingChunks(ctx, 10, "m"); return err }},
+		{"ListPendingChunksAfter", func() error {
+			_, err := r.ListPendingChunksAfter(ctx, 10, "m", ChunkKey{ConceptID: 1, Ord: 1})
+			return err
+		}},
 		{"ListPendingChunksOf", func() error { _, err := r.ListPendingChunksOf(ctx, 1, "m"); return err }},
 		{"ReplaceEdges", func() error {
 			return r.ReplaceEdges(ctx, bundleIDZero, []EdgeInput{{Src: "a", Dst: "b", Kind: "link"}})
@@ -1116,13 +1121,14 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 		{"RenewTaskLease", func() error { _, _, err := r.RenewTaskLease(ctx, 1, bundleIDZero, time.Minute); return err }},
 		{"GetTaskLease", func() error { _, _, err := r.GetTaskLease(ctx, 1); return err }},
 		{"ListTaskLeases", func() error { _, err := r.ListTaskLeases(ctx, bundleIDZero); return err }},
+		{"ListHeldTasks", func() error { _, err := r.ListHeldTasks(ctx, bundleIDZero); return err }},
 		{"ReleaseTaskLease", func() error { _, err := r.ReleaseTaskLease(ctx, 1, bundleIDZero); return err }},
 		{"ExpireTaskLeases", func() error { _, err := r.ExpireTaskLeases(ctx, 10); return err }},
 		{"ListConceptsByType", func() error { _, err := r.ListConceptsByType(ctx, bundleIDZero, "Task", TypedQuery{}); return err }},
 		{"ListDependsOn", func() error { _, err := r.ListDependsOn(ctx, bundleIDZero, []int64{1}); return err }},
 		{"Changes", func() error { _, _, err := r.Changes(ctx, 0, 10, nil); return err }},
 		{"DeleteConceptsNotIn audited", func() error {
-			_, err := r.DeleteConceptsNotIn(ctx, bundleIDZero, nil, &AuditRow{Actor: "a", Action: "concept.delete"})
+			_, _, err := r.DeleteConceptsNotIn(ctx, bundleIDZero, nil, &AuditRow{Actor: "a", Action: "concept.delete"})
 			return err
 		}},
 	}
@@ -1388,8 +1394,8 @@ func TestConceptWriteRecordsItsAuditRow(t *testing.T) {
 // A write that changes content is refused while another token holds a lease
 // on the concept (ErrLeaseHeld): the transition's claim was taken over after
 // its holder last looked. The holder's own row lets its write through, the
-// janitor's empty token refuses on any row, and an unchanged write writes
-// nothing and is never refused.
+// rule without a token refuses on any live lease, and an unchanged write
+// writes nothing and is never refused.
 func TestConceptWriteUnderALease(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
@@ -1429,6 +1435,85 @@ func TestConceptWriteUnderALease(t *testing.T) {
 	got, err = r.UpsertConcept(ctx, reopened, "agent")
 	require.NoError(t, err)
 	assert.Equal(t, 3, got.Version)
+}
+
+// The two rules count different things once a lease runs out and its row
+// is still there (the janitor sweeps it at its next pass). A token's rule
+// counts rows: another token's put waits, and the token that wants the
+// task claims it. The rule without a token counts live leases: a writer
+// that cannot claim — the import, the CLI's lint fix — writes the task as
+// the free task it is.
+func TestLeaseGuardCountsRowsForATokenAndLiveLeasesWithoutOne(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	for _, p := range []string{"tasks/token", "tasks/tokenless"} {
+		c := seedTask(t, r, b.ID, p, okf.TaskInProgress)
+		_, ok, err := r.ClaimTask(ctx, c.ID, tokenID(1), "worker", testLease)
+		require.NoError(t, err)
+		require.True(t, ok)
+		expire(t, r, c.ID)
+	}
+	next := func(p string) *Concept { return task(b.ID, p, okf.TaskDone) }
+
+	_, err := r.UpsertConceptIf(ctx, next("tasks/token"), "w", WriteOptions{ExceptLeaseOf: tokenID(2)})
+	assert.ErrorIs(t, err, ErrLeaseHeld, "another token waits for the janitor")
+	_, err = r.UpsertConceptIf(ctx, next("tasks/tokenless"), "w", WriteOptions{AnyLeaseRefuses: true})
+	require.NoError(t, err, "a lease that ran out does not refuse a writer that cannot claim")
+	stored, err := r.GetConcept(ctx, b.ID, "tasks/tokenless")
+	require.NoError(t, err)
+	assert.Equal(t, 2, stored.Version, "written as the free task it is")
+	stored, err = r.GetConcept(ctx, b.ID, "tasks/token")
+	require.NoError(t, err)
+	assert.Equal(t, 1, stored.Version, "nothing was written over the token's task")
+}
+
+// --prune does not delete a task a live lease sits on, and says how many it
+// kept; a task whose lease ran out is deleted like any other, and every
+// deleted concept still gets its row.
+func TestDeleteConceptsNotInKeepsAHeldTask(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	held := seedTask(t, r, b.ID, "tasks/held", okf.TaskInProgress)
+	_, ok, err := r.ClaimTask(ctx, held.ID, tokenID(1), "worker", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ranOut := seedTask(t, r, b.ID, "tasks/ran-out", okf.TaskInProgress)
+	_, ok, err = r.ClaimTask(ctx, ranOut.ID, tokenID(1), "worker", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	expire(t, r, ranOut.ID)
+	seedConcept(t, r, b.ID, "notes/gone", "text", nil)
+	seedConcept(t, r, b.ID, "notes/stays", "text", nil)
+
+	// The directory no longer names the two tasks and the note; the held
+	// task is kept, the other two go.
+	gone, kept, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"notes/stays"},
+		&AuditRow{Actor: "cli", Action: "concept.delete"})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), gone, "the note and the task whose lease ran out")
+	assert.Equal(t, int64(1), kept, "the held task, though the directory lost it")
+	for _, p := range []string{"notes/stays", "tasks/held"} {
+		_, err := r.GetConcept(ctx, b.ID, p)
+		assert.NoError(t, err, p)
+	}
+	for _, p := range []string{"notes/gone", "tasks/ran-out"} {
+		_, err := r.GetConcept(ctx, b.ID, p)
+		assert.ErrorIs(t, err, ErrNotFound, p)
+	}
+	rows, err := r.RecentAudit(ctx, 10)
+	require.NoError(t, err)
+	var deleted []string
+	for _, row := range rows {
+		if row.Action == "concept.delete" {
+			deleted = append(deleted, row.Path)
+		}
+	}
+	assert.ElementsMatch(t, []string{"notes/gone", "tasks/ran-out"}, deleted, "a row per deleted concept, none for the kept one")
+	lease, has, err := r.GetTaskLease(ctx, held.ID)
+	require.NoError(t, err)
+	assert.True(t, has && lease.Live, "the holder's lease is intact")
 }
 
 // A write's own answer is never prefixed with the transaction's: called on
@@ -1500,6 +1585,44 @@ func TestUpsertConceptOfAnUnknownBundle(t *testing.T) {
 
 // A page of a bundle's concepts is in path order, starts after the cursor,
 // and holds at most limit rows (0: every one of them).
+// A listing of pending chunks resumes after a key, in its own order: what a
+// pass uses to walk the chunks and leave a refused one behind it.
+func TestListPendingChunksAfter(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	a := seedConcept(t, r, b.ID, "a", "body", []ChunkInput{{Ord: 0, Text: "a0"}, {Ord: 1, Text: "a1"}})
+	mid := seedConcept(t, r, b.ID, "b", "body", []ChunkInput{{Ord: 0, Text: "b0"}})
+	c := seedConcept(t, r, b.ID, "c", "body", []ChunkInput{{Ord: 0, Text: "c0"}, {Ord: 1, Text: "c1"}})
+
+	keys := func(rows []PendingChunk) []ChunkKey {
+		out := make([]ChunkKey, len(rows))
+		for i, row := range rows {
+			out[i] = ChunkKey{ConceptID: row.ConceptID, Ord: row.Ord}
+		}
+		return out
+	}
+	all, err := r.ListPendingChunks(ctx, 10, "m")
+	require.NoError(t, err)
+	assert.Equal(t, []ChunkKey{{a.ID, 0}, {a.ID, 1}, {mid.ID, 0}, {c.ID, 0}, {c.ID, 1}}, keys(all), "oldest concept first")
+
+	page, err := r.ListPendingChunksAfter(ctx, 2, "m", ChunkKey{})
+	require.NoError(t, err)
+	assert.Equal(t, keys(all[:2]), keys(page))
+	page, err = r.ListPendingChunksAfter(ctx, 2, "m", keys(all)[1])
+	require.NoError(t, err)
+	assert.Equal(t, keys(all[2:4]), keys(page), "from after the second chunk on")
+	page, err = r.ListPendingChunksAfter(ctx, 2, "m", keys(all)[4])
+	require.NoError(t, err)
+	assert.Empty(t, page, "the end of the pending chunks")
+
+	// A chunk embedded meanwhile is not pending any more, wherever it sits.
+	storeEmbeddings(ctx, t, r, c.ID, []int{0}, [][]float32{unit(3)})
+	page, err = r.ListPendingChunksAfter(ctx, 10, "m", keys(all)[1])
+	require.NoError(t, err)
+	assert.Equal(t, []ChunkKey{{mid.ID, 0}, {c.ID, 1}}, keys(page), "b's chunk, then c's second: c's first has its vector")
+}
+
 func TestListConceptsPage(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()
