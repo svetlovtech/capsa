@@ -264,7 +264,7 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 	if err := claimable(c, held); err != nil {
 		return nil, err
 	}
-	if err := s.checkReady(ctx, b.ID, c); err != nil {
+	if err := s.checkReady(ctx, c); err != nil {
 		return nil, err
 	}
 	holder, err = taskHolder(holder, tok.Name)
@@ -330,8 +330,8 @@ func claimable(c *store.Concept, lease *store.TaskLease) error {
 }
 
 // checkReady refuses a task whose dependencies are not all done.
-func (s *Service) checkReady(ctx context.Context, bundleID string, c *store.Concept) error {
-	deps, err := s.repo.ListDependsOn(ctx, bundleID, []int64{c.ID})
+func (s *Service) checkReady(ctx context.Context, c *store.Concept) error {
+	deps, err := s.repo.ListDependsOn(ctx, []int64{c.ID})
 	if err != nil {
 		return wrap("check dependencies", err)
 	}
@@ -589,7 +589,7 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 		limit = defaultTaskPage
 	}
 	limit = min(limit, maxTaskPage)
-	rows, err := s.repo.ListConceptsByType(ctx, b.ID, okf.TaskType, store.TypedQuery{
+	rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{
 		Prefix: NormalizePath(in.Prefix), Statuses: taskStatuses(in.Status), After: in.Cursor, Limit: limit + 1,
 	})
 	if err != nil {
@@ -604,7 +604,7 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 	for i := range rows {
 		ids = append(ids, rows[i].ID)
 	}
-	deps, err := s.repo.ListDependsOn(ctx, b.ID, ids)
+	deps, err := s.repo.ListDependsOn(ctx, ids)
 	if err != nil {
 		return nil, "", wrap("list dependencies", err)
 	}
