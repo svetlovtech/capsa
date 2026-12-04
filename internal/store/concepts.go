@@ -1,0 +1,725 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+
+	helix "github.com/helixdb/helix-db/sdks/go"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
+)
+
+// The concept write: read–decide–write in one request (doc.go, rule 5).
+//
+// The READ sees the concept, its chunks and its skill's files, in one
+// snapshot. The client decides on it: the version the lanes are guarded by,
+// which new chunks take a stored vector, whether the files differ. The WRITE
+// is one request whose lanes are judged inside it, on what stands when it
+// runs — the key, the version the read saw, the lease rule of journal 021 —
+// so a write that changed nothing under it writes nothing, and a write whose
+// lane went stale is read again and sent again, a bounded number of times.
+//
+//	n    the create lane: nothing under the key, and a bundle to hang it in
+//	u    the rows at the version the read saw — for a checked write and an
+//	     unchecked one alike (the guard the row lock was: two writers that read
+//	     one version cannot both write v+1)
+//	uch  the rows of u with another content hash, at the expected version when
+//	     one was expected, that the lease rule lets through: the write
+//	usame the rows of u with the sent hash at the expected version: no-op
+//	upast the rows of u with the sent hash past the expected version: the
+//	     retried write whose answer was lost — a no-op with the stored version
+//	uf   the rows of u whose skill's files differ: the files alone, no version
+//
+// What hangs under the concept is dropped through the relationship streams of
+// the lane's node, never by ids from the read: a re-send converges. An edge
+// is removed alone (DropEdges), a child node with its relationships
+// (DropChildren). The audit rows are the last entries, under their lanes.
+
+// storedChunk is a chunk as the write's read saw it: what a new chunk with
+// the same text takes over — its vector, its model, its flag.
+type storedChunk struct {
+	heading, text string
+	vector        []float32
+	model         string
+	pending       bool
+}
+
+// storedFile is a skill's file as the read saw it: its fingerprint.
+type storedFile struct {
+	path, sha256 string
+}
+
+// conceptRead is what one read answered for a concept.
+type conceptRead struct {
+	found   bool
+	version int
+	hash    string
+	chunks  []storedChunk
+	files   []storedFile
+}
+
+var conceptProps = []string{"$id", "bundle_id", "type", "title", "description", "tags", "status", "stale_after",
+	"stale_malformed", "superseded_by", "trust_tier", "frontmatter", "body", "content", "content_hash",
+	"version", "created_by", "created_at", "updated_at"}
+
+// readConcept is the read of a write: the concept under the key, its chunks
+// and its files, in one snapshot. A concept that is not there is a zero read,
+// not an error.
+func (r *Repo) readConcept(ctx context.Context, key string) (rd conceptRead, err error) {
+	at := func() *helix.Traversal {
+		return helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq("key", helix.ExprVal(key)))
+	}
+	q := helix.ReadQuery("concept_read")
+	q.VarAs("cn", at().ValueMap("$id", "version", "content_hash"))
+	q.VarAs("k", at().Out(helixdb.EdgeHasChunk).ValueMap("heading", "text", "embedding", "embedding_model", "pending"))
+	q.VarAs("sf", at().Out(helixdb.EdgeHasFile).ValueMap("path", "sha256"))
+	var out map[string]json.RawMessage
+	if err = r.read(ctx, q.Returning("cn", "k", "sf"), &out); err != nil {
+		return rd, opErr("get concept", err)
+	}
+	rows, err := Rows(out["cn"])
+	if err != nil {
+		return rd, fmt.Errorf("get concept: %w", err)
+	}
+	if len(rows) > 1 {
+		return rd, fmt.Errorf("get concept: %d concepts under one key", len(rows))
+	}
+	if len(rows) == 1 {
+		rd.found, rd.version, rd.hash = true, rows[0].Int("version"), rows[0].Str("content_hash")
+		if err := rows[0].Err(); err != nil {
+			return rd, fmt.Errorf("get concept: %w", err)
+		}
+	}
+	chunks, err := Rows(out["k"])
+	if err != nil {
+		return rd, fmt.Errorf("get concept: %w", err)
+	}
+	for i := range chunks {
+		rd.chunks = append(rd.chunks, storedChunk{
+			heading: chunks[i].Str("heading"), text: chunks[i].Str("text"),
+			vector: chunks[i].Vec("embedding"), model: chunks[i].Str("embedding_model"), pending: chunks[i].Bool("pending"),
+		})
+	}
+	files, err := Rows(out["sf"])
+	if err != nil {
+		return rd, fmt.Errorf("get concept: %w", err)
+	}
+	for i := range files {
+		rd.files = append(rd.files, storedFile{path: files[i].Str("path"), sha256: files[i].Str("sha256")})
+	}
+	return rd, nil
+}
+
+// conceptOf decodes a Concept node's properties. BundleID is read from the
+// node: the bundle's uuid, as the service names it.
+func conceptOf(row *Row) (*Concept, error) {
+	c := &Concept{
+		ID: row.ID(), BundleID: row.Str("bundle_id"), Path: row.Str("path"), Type: row.Str("type"),
+		Title: row.Str("title"), Description: row.Str("description"), Tags: row.Strs("tags"), Status: row.Str("status"),
+		StaleAfter: row.TimePtr("stale_after"), StaleMalformed: row.Bool("stale_malformed"), SupersededBy: row.Str("superseded_by"),
+		TrustTier: row.Str("trust_tier"), Frontmatter: []byte(row.Str("frontmatter")), Body: row.Str("body"), Content: row.Str("content"),
+		ContentHash: row.Str("content_hash"), Version: row.Int("version"), CreatedBy: row.Str("created_by"),
+		CreatedAt: row.Time("created_at"), UpdatedAt: row.Time("updated_at"),
+	}
+	return c, row.Err()
+}
+
+// GetConcept returns the concept by bundle and path: one read from the
+// bundle's node along HAS_CONCEPT, filtered by the path. A bundle that is
+// not there answers ErrNotFound too — there is no concept of it.
+func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept, error) {
+	q := helix.ReadQuery("get_concept")
+	q.VarAs("cn", helix.G().NWithLabelWhere(helixdb.LabelBundle, helix.SourceEq("id", q.ParamString("bundle", bundleID))).
+		Out(helixdb.EdgeHasConcept).Where(helix.PredEq("path", q.ParamString("path", path))).ValueMap(conceptProps...))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("cn"), &out); err != nil {
+		return nil, opErr("get concept", err)
+	}
+	rows, err := Rows(out["cn"])
+	if err != nil {
+		return nil, fmt.Errorf("get concept: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, ErrNotFound
+	}
+	if len(rows) > 1 {
+		return nil, fmt.Errorf("get concept: %d concepts under one path", len(rows))
+	}
+	c, err := conceptOf(&rows[0])
+	if err != nil {
+		return nil, fmt.Errorf("get concept: %w", err)
+	}
+	return c, nil
+}
+
+// conceptPlan is what the client decides on the read: the rows the request
+// carries and the lanes it has.
+type conceptPlan struct {
+	read      int // the version the read saw, 0 when the concept is missing
+	chunks    []map[string]any
+	vchunks   []map[string]any
+	links     []map[string]any
+	tags      []map[string]any
+	cites     []map[string]any
+	linkPaths []string // the distinct targets of its links, sorted
+	files     *filePlan
+}
+
+// filePlan is a write's skill files: the rows the request writes and whether
+// they differ from what the read saw. olds are the stored paths the read
+// saw — the row's `removed` is taken from them.
+type filePlan struct {
+	rows   []map[string]any
+	prints []map[string]string // path and sha256, for the row
+	olds   []string
+	differ bool
+}
+
+// plan decides, for a write of c under o, what the request carries. It is
+// refused here — before anything is sent — for a set of files that is not
+// one path per file.
+//
+//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
+func plan(c *Concept, o WriteOptions, rd conceptRead, slug string) (*conceptPlan, error) {
+	p := &conceptPlan{read: 0}
+	if rd.found {
+		p.read = rd.version
+	}
+	// A chunk whose text is stored keeps what that chunk had: a vector is a
+	// function of its text, so every new chunk with the text takes it.
+	byText := map[string]storedChunk{}
+	for _, s := range rd.chunks {
+		if s.vector == nil {
+			continue
+		}
+		if _, seen := byText[s.heading+"\x00"+s.text]; !seen {
+			byText[s.heading+"\x00"+s.text] = s
+		}
+	}
+	for _, ch := range o.Chunks {
+		if s, ok := byText[ch.Heading+"\x00"+ch.Text]; ok {
+			p.vchunks = append(p.vchunks, map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, "text": ch.Text,
+				"embedding": s.vector, "model": s.model, "pending": s.pending})
+			continue
+		}
+		p.chunks = append(p.chunks, map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, "text": ch.Text})
+	}
+	// Links: one per (kind, target), each with the key its target is looked
+	// up by; a target of another bundle is never found, so never an edge.
+	seenLink := map[string]bool{}
+	for _, l := range o.Links {
+		k := l.Kind + "\x00" + l.Path
+		if seenLink[k] {
+			continue
+		}
+		seenLink[k] = true
+		p.links = append(p.links, map[string]any{"key": slug + "/" + l.Path, "kind": l.Kind})
+		if !slices.Contains(p.linkPaths, l.Path) {
+			p.linkPaths = append(p.linkPaths, l.Path)
+		}
+	}
+	slices.Sort(p.linkPaths)
+	for _, tag := range slices.Compact(slices.Sorted(slices.Values(c.Tags))) {
+		p.tags = append(p.tags, map[string]any{"name": tag})
+	}
+	for _, id := range o.DerivedFrom {
+		p.cites = append(p.cites, map[string]any{"ids": []int64{id}})
+	}
+	fp, err := planFiles(o, rd)
+	if err != nil {
+		return nil, err
+	}
+	p.files = fp
+	return p, nil
+}
+
+// UpsertConcept inserts the concept, or — when its content hash changed —
+// stores a new version of it; unchanged content is left alone. The actor is
+// recorded on the version node. It is UpsertConceptIf with no condition.
+func (r *Repo) UpsertConcept(ctx context.Context, c *Concept, actor string) (UpsertConceptResult, error) {
+	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{})
+}
+
+// UpsertConceptIfVersion is UpsertConcept for a caller that has read the
+// concept: a positive expectedVersion must be the stored one, and zero
+// means the concept must not exist yet — each is a VersionConflictError
+// otherwise.
+func (r *Repo) UpsertConceptIfVersion(ctx context.Context, c *Concept, actor string, expectedVersion int) (UpsertConceptResult, error) {
+	return r.UpsertConceptIf(ctx, c, actor, WriteOptions{ExpectedVersion: expectedVersion, MustNotExist: expectedVersion == 0})
+}
+
+// UpsertConceptIf is UpsertConcept under WriteOptions: one request from one
+// read. A write of unchanged content at or past the version the caller read
+// is a no-op that answers the stored version; unchanged content below that
+// version is a conflict, as is changed content at any other version. The
+// bundle must be stored: a bundle nobody wrote into yet is UpsertConceptIn.
+//
+//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
+func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o WriteOptions) (UpsertConceptResult, error) {
+	slug, err := r.bundleSlug(ctx, c.BundleID)
+	if err != nil {
+		return UpsertConceptResult{}, err // ErrNotFound: an answer, never prefixed
+	}
+	return r.writeConcept(ctx, c, &Bundle{ID: c.BundleID, Slug: slug}, false, actor, o)
+}
+
+// UpsertConceptIn is UpsertConceptIf into the bundle b — stored or not: when
+// nothing stands under b's slug, the request creates the bundle itself, with
+// b's id and metadata, and hangs the concept in it. A refused write leaves
+// no empty bundle behind. A bundle that another request made meanwhile under
+// the same slug is the one written into.
+//
+//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
+func (r *Repo) UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions) (UpsertConceptResult, error) {
+	return r.writeConcept(ctx, c, b, true, actor, o)
+}
+
+// writeRounds bounds the read–decide–write: a lane that went stale because
+// another writer moved the concept is read again and sent again this many
+// times; then the write answers the conflict it is.
+const writeRounds = 4
+
+//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
+func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bool, actor string, o WriteOptions) (UpsertConceptResult, error) {
+	var last int
+	for range writeRounds {
+		if draft {
+			// The bundle may stand by now: another request's, under the slug.
+			row, found, err := r.One(ctx, helixdb.LabelBundle, "slug", b.Slug, "id")
+			if err != nil {
+				return UpsertConceptResult{}, opErr("upsert concept", err)
+			}
+			if found {
+				b, draft = &Bundle{ID: row.Str("id"), Slug: b.Slug}, false
+			}
+		}
+		rd, err := r.readConcept(ctx, b.Slug+"/"+c.Path)
+		if err != nil {
+			return UpsertConceptResult{}, opErr("upsert concept", err)
+		}
+		p, err := plan(c, o, rd, b.Slug)
+		if err != nil {
+			return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err)
+		}
+		last = p.read
+		ans, err := r.Send(ctx, conceptWrite(c, b, draft, actor, o, p))
+		if err != nil && isRace(err) {
+			continue // a create that lost the unique index: read again
+		}
+		if err != nil {
+			return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err)
+		}
+		res, answer, again := interpret(ans, c, o, p)
+		if !again {
+			return res, answer
+		}
+	}
+	return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: last, meanwhile: true}
+}
+
+// isRace reports whether err is a create that lost a unique index to another
+// request: nothing committed, and the next read sees what that request made.
+func isRace(err error) bool {
+	taken, ok := errors.AsType[*UniqueViolationError](mapErr(err))
+	return ok && (taken.Index == helixdb.IdxConceptKey || taken.Index == helixdb.IdxBundleSlug || taken.Index == helixdb.IdxTagName)
+}
+
+// fileRows is what a for_each writes a skill's files from — the size and the
+// sha256 are the store's, from the content — and the fingerprints the files'
+// audit row carries, in path order. Two files of one path are refused here,
+// before anything is sent.
+func fileRows(files []SkillFileInput) (rows []map[string]any, prints []map[string]string, err error) {
+	seen := map[string]bool{}
+	for _, f := range files {
+		if seen[f.Path] {
+			return nil, nil, fmt.Errorf("the files of %s name %s twice", "the skill", f.Path)
+		}
+		seen[f.Path] = true
+		sum := sha256.Sum256([]byte(f.Content))
+		digest := hex.EncodeToString(sum[:])
+		prints = append(prints, map[string]string{"path": f.Path, "sha256": digest})
+		rows = append(rows, map[string]any{"path": f.Path, "media_type": f.MediaType, "size": int64(len(f.Content)), "sha256": digest, "content": f.Content})
+	}
+	slices.SortFunc(prints, func(a, b map[string]string) int { return strings.Compare(a["path"], b["path"]) })
+	return rows, prints, nil
+}
+
+// planFiles decides whether the write's files differ from what the read saw:
+// nothing to write when the set is the same, by sha256.
+//
+//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
+func planFiles(o WriteOptions, rd conceptRead) (*filePlan, error) {
+	if o.Files == nil {
+		return nil, nil
+	}
+	rows, prints, err := fileRows(o.Files.Files)
+	if err != nil {
+		return nil, err
+	}
+	fp := &filePlan{rows: rows, prints: prints}
+	stored := map[string]string{}
+	for _, f := range rd.files {
+		stored[f.path] = f.sha256
+		fp.olds = append(fp.olds, f.path)
+	}
+	slices.Sort(fp.olds)
+	fp.differ = len(stored) != len(prints)
+	for _, pr := range prints {
+		if stored[pr["path"]] != pr["sha256"] {
+			fp.differ = true
+		}
+	}
+	return fp, nil
+}
+
+// removed is the paths the read saw and the new set does not name.
+func (fp *filePlan) removed() []string {
+	var out []string
+	kept := map[string]bool{}
+	for _, pr := range fp.prints {
+		kept[pr["path"]] = true
+	}
+	for _, path := range fp.olds {
+		if !kept[path] {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
+// conceptWrite is the one request of a content write: the bundle, the
+// concept by its key, and the lanes — each under the one before it.
+//
+//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
+func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOptions, p *conceptPlan) *writeBatch {
+	w := newWrite("upsert_concept")
+	f := w.bundleParams(b.ID, b.Slug, b.Title, b.Description, b.OKFVersion, b.Settings)
+	path := w.Str("path", c.Path)
+	key := w.Str("key", b.Slug+"/"+c.Path)
+	w.Lookup("b", helixdb.LabelBundle, "slug", f.slug)
+	if draft && o.ExpectedVersion <= 0 {
+		// Only a request that can create the concept makes the bundle.
+		w.Create("bn", "b", helixdb.LabelBundle, f.props())
+	}
+	// The concept, by its key: the arbiter of every lane.
+	w.Lookup("cn", helixdb.LabelConcept, "key", key)
+	w.Project("cr", "cn", "$id", "version", "content_hash")
+
+	content := w.Str("content", c.Content)
+	hash := w.Str("content_hash", c.ContentHash)
+	common := helix.Props{
+		helix.Prop("type", w.Str("type", c.Type)), helix.Prop("title", w.Str("title", c.Title)),
+		helix.Prop("description", w.Str("description", c.Description)), helix.Prop("status", w.Str("status", c.Status)),
+		helix.Prop("stale_malformed", w.Bool("stale_malformed", c.StaleMalformed)),
+		helix.Prop("superseded_by", w.Str("superseded_by", c.SupersededBy)), helix.Prop("trust_tier", w.Str("trust_tier", c.TrustTier)),
+		helix.Prop("frontmatter", w.Str("frontmatter", string(c.Frontmatter))), helix.Prop("body", w.Str("body", c.Body)),
+		helix.Prop("content", content), helix.Prop("content_hash", hash),
+	}
+	next := w.I64("new_version", int64(p.read+1))
+	read := w.I64("read_version", int64(p.read))
+	who := w.Str("actor", actor)
+	var tags, linkPaths, staleAfter, expected *helix.ParamRef
+	if len(c.Tags) > 0 {
+		tags = new(w.Strs("tags", c.Tags))
+	}
+	if len(p.linkPaths) > 0 {
+		linkPaths = new(w.Strs("link_paths", p.linkPaths))
+	}
+	if c.StaleAfter != nil {
+		staleAfter = new(w.I64("stale_after", Millis(*c.StaleAfter)))
+	}
+	if o.ExpectedVersion > 0 {
+		expected = new(w.I64("expected_version", int64(o.ExpectedVersion)))
+	}
+
+	// What hangs under the concept, written from the lane's node.
+	under := func(lane string) {
+		w.When("version_"+lane, lane, helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelVersion, helix.Props{
+			helix.Prop("version", next), helix.Prop("content", content), helix.Prop("content_hash", hash),
+			helix.Prop("actor", who), helix.Prop("created_at", helix.ExprTimestamp()),
+		}))
+		w.Edge("version_edge_"+lane, "version_"+lane, lane, helixdb.EdgeHasVersion, "version_"+lane, nil)
+		w.Children("chunk_rows", lane, helixdb.LabelChunk, helixdb.EdgeHasChunk, helix.Props{
+			helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")),
+			helix.Prop("text", helix.ExprParam("text")), helix.Prop("pending", helix.ExprVal(true)),
+		})
+		w.Each("vchunk_rows", func(bd *writeBody) {
+			bd.Bind("_child", helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelChunk, helix.Props{
+				helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")),
+				helix.Prop("text", helix.ExprParam("text")), helix.Prop("embedding", helix.ExprParam("embedding")),
+				helix.Prop("embedding_model", helix.ExprParam("model")), helix.Prop("pending", helix.ExprParam("pending")),
+			}))
+			bd.Bind("_edge", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasChunk, helix.NodeVar("_child"), nil))
+		})
+		//
+		// A lookup inside a body is under the lane, and the edge under the
+		// lookup: a refused lane binds no target, and an edge whose source is
+		// an empty stream and whose target is bound would be a dangling one
+		// (measured: one per found target). The bodies run for both lanes;
+		// the refused one writes nothing.
+		w.Each("link_rows", func(bd *writeBody) {
+			bd.When("t", lane, helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq("key", helix.ExprParam("key"))))
+			bd.When("e", "t", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeLinks, helix.NodeVar("t"),
+				helix.Props{helix.Prop("kind", helix.ExprParam("kind"))}))
+		})
+		if len(p.tags) > 0 {
+			w.Each("tag_rows", func(bd *writeBody) {
+				bd.When("t", lane, helix.G().NWithLabelWhere(helixdb.LabelTag, helix.SourceEq("name", helix.ExprParam("name"))))
+				bd.When("e", "t", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasTag, helix.NodeVar("t"), nil))
+			})
+		}
+		if len(p.cites) > 0 {
+			// The old citations hang under the episodes: the edges alone go.
+			w.When("old_cites_"+lane, lane, helix.G().N(helix.NodeVar(lane)).InE(helixdb.EdgeCites).Drop())
+			w.Each("cite_rows", func(bd *writeBody) {
+				bd.When("ep", lane, helix.G().N(helix.NodeParam("ids")))
+				bd.When("ce", "ep", helix.G().N(helix.NodeVar("ep")).AddE(helixdb.EdgeCites, helix.NodeVar(lane), nil))
+			})
+		}
+	}
+	filesUnder := func(lane string) {
+		w.Each("file_rows", func(bd *writeBody) {
+			bd.Bind("_child", helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelSkillFile, helix.Props{
+				helix.Prop("path", helix.ExprParam("path")), helix.Prop("media_type", helix.ExprParam("media_type")),
+				helix.Prop("size", helix.ExprParam("size")), helix.Prop("sha256", helix.ExprParam("sha256")),
+				helix.Prop("content", helix.ExprParam("content")), helix.Prop("created_at", helix.ExprTimestamp()),
+			}))
+			bd.Bind("_edge", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasFile, helix.NodeVar("_child"), nil))
+		})
+	}
+	detail := func(created, changed bool, version int) map[string]any {
+		d := make(map[string]any, 5)
+		if o.Audit != nil {
+			maps.Copy(d, o.Audit.Extra)
+		}
+		d["created"], d["changed"], d["version"], d["hash"] = created, changed, version, c.ContentHash
+		return d
+	}
+	filesRow := func(lane string, removed []string) {
+		if o.Audit == nil {
+			return
+		}
+		d := map[string]any{"changed": true, "files": p.files.prints}
+		if len(removed) > 0 {
+			d["removed"] = removed
+		}
+		w.CounterIf(lane, helixdb.AuditCounter)
+		w.AuditIf(lane, AuditRow{TokenID: o.Audit.TokenID, Actor: o.Audit.Actor, Action: "skill.replace_files"}, b, c.Path, d)
+	}
+
+	// The arrays the for_each bodies walk, each declared once.
+	obj := func(fields map[string]helix.QueryParamType) helix.QueryParamType {
+		return helix.ParamTypeObjectFields(fields)
+	}
+	w.Rows("chunk_rows", p.chunks, obj(map[string]helix.QueryParamType{
+		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString()}))
+	w.Rows("vchunk_rows", p.vchunks, obj(map[string]helix.QueryParamType{
+		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString(),
+		"embedding": helix.ParamTypeArray(helix.ParamTypeF32()), "model": helix.ParamTypeString(), "pending": helix.ParamTypeBool()}))
+	w.Rows("link_rows", p.links, obj(map[string]helix.QueryParamType{"key": helix.ParamTypeString(), "kind": helix.ParamTypeString()}))
+	w.Rows("tag_rows", p.tags, obj(map[string]helix.QueryParamType{"name": helix.ParamTypeString()}))
+	w.Rows("cite_rows", p.cites, obj(map[string]helix.QueryParamType{"ids": helix.ParamTypeArray(helix.ParamTypeI64())}))
+	if p.files != nil {
+		w.Rows("file_rows", p.files.rows, obj(map[string]helix.QueryParamType{
+			"path": helix.ParamTypeString(), "media_type": helix.ParamTypeString(), "size": helix.ParamTypeI64(),
+			"sha256": helix.ParamTypeString(), "content": helix.ParamTypeString()}))
+	}
+
+	// The tag nodes, one per tag, before anything hangs from them: a tag
+	// that stands is looked up, a new one is created by its lane. Two first
+	// writers of one tag are decided by the unique index, and the loser is
+	// read again (isRace).
+	for i := range p.tags {
+		name := w.Str("tag_name_"+strconv.Itoa(i), p.tags[i]["name"].(string))
+		w.Lookup("tag_"+strconv.Itoa(i), helixdb.LabelTag, "name", name)
+		w.Unless("new_tag_"+strconv.Itoa(i), "tag_"+strconv.Itoa(i), helix.G().AddN(helixdb.LabelTag, helix.Props{helix.Prop("name", name)}))
+	}
+
+	// The create lane: nothing under the key, and a bundle that stands.
+	if o.ExpectedVersion <= 0 {
+		if draft {
+			w.Unless("cx", "cn", Of("bn"))
+		} else {
+			w.Unless("cx", "cn", Of("b", helix.PredEq("id", f.id)))
+		}
+		props := append(helix.Props{
+			helix.Prop("key", key), helix.Prop("bundle", f.slug), helix.Prop("bundle_id", f.id), helix.Prop("path", path),
+		}, common...)
+		props = append(props, helix.Prop("version", next), helix.Prop("created_by", who),
+			helix.Prop("created_at", helix.ExprTimestamp()), helix.Prop("updated_at", helix.ExprTimestamp()))
+		if tags != nil {
+			props = append(props, helix.Prop("tags", *tags))
+		}
+		if staleAfter != nil {
+			props = append(props, helix.Prop("stale_after", *staleAfter))
+		}
+		if linkPaths != nil {
+			props = append(props, helix.Prop("link_paths", *linkPaths))
+		}
+		w.When("n", "cx", helix.G().AddN(helixdb.LabelConcept, props))
+		w.Edge("ce", "n", "cx", helixdb.EdgeHasConcept, "n", nil)
+		if p.files != nil && p.files.differ {
+			filesUnder("n")
+			filesRow("n", nil)
+		}
+		under("n")
+		if o.Audit != nil {
+			w.CounterIf("n", helixdb.AuditCounter)
+			w.AuditIf("n", *o.Audit, b, c.Path, detail(true, true, p.read+1))
+		}
+	}
+
+	if o.MustNotExist {
+		return w // a creation only: nothing else may write
+	}
+	// The rows at the version the read saw.
+	w.When("u", "cn", Of("cn", helix.PredEq("version", read)))
+	same := []helix.Predicate{helix.PredEq("content_hash", hash)}
+	if expected != nil {
+		same = append(same, helix.PredEq("version", *expected))
+	}
+	// The skill's files: a lane of their own, for a skill whose text did not
+	// change. The row is the files', before the concept's own.
+	if p.files != nil && p.files.differ {
+		w.When("uf", "u", Of("u"))
+		w.Project("old_files", "uf", "path")
+		w.DropChildren("old_file_nodes", "uf", "uf", helixdb.EdgeHasFile)
+		filesUnder("uf")
+		filesRow("uf", p.files.removed())
+	}
+	// Unchanged at the expected version: nothing but the row.
+	w.When("usame", "u", Of("u", same...))
+	if o.Audit != nil {
+		w.CounterIf("usame", helixdb.AuditCounter)
+		w.AuditIf("usame", *o.Audit, b, c.Path, detail(false, false, p.read))
+	}
+	// Unchanged, past the expected version: the write whose answer was lost.
+	if expected != nil {
+		w.When("upast", "u", Of("u", helix.PredEq("content_hash", hash), helix.PredGt("version", *expected)))
+		if o.Audit != nil {
+			w.CounterIf("upast", helixdb.AuditCounter)
+			w.AuditIf("upast", *o.Audit, b, c.Path, detail(false, false, p.read))
+		}
+	}
+	// The changed write, and its lease rule (journal 021).
+	w.When("uch", "u", Of("u", laneGuard(o, append([]helix.Predicate{helix.PredNeq("content_hash", hash)}, same[1:]...)...)...))
+	w.DropChildren("old_chunks", "uch", "uch", helixdb.EdgeHasChunk)
+	w.DropEdges("old_links", "uch", "uch", helixdb.EdgeLinks)
+	w.DropEdges("old_tags", "uch", "uch", helixdb.EdgeHasTag)
+	sets := append(helix.Props{
+		helix.Prop("version", next), helix.Prop("updated_at", helix.ExprTimestamp()),
+	}, common...)
+	if tags != nil {
+		sets = append(sets, helix.Prop("tags", *tags))
+	}
+	if staleAfter != nil {
+		sets = append(sets, helix.Prop("stale_after", *staleAfter))
+	}
+	if linkPaths != nil {
+		sets = append(sets, helix.Prop("link_paths", *linkPaths))
+	}
+	var removes []string
+	if tags == nil {
+		removes = append(removes, "tags")
+	}
+	if staleAfter == nil {
+		removes = append(removes, "stale_after")
+	}
+	if linkPaths == nil {
+		removes = append(removes, "link_paths")
+	}
+	w.Set("set", "uch", "uch", sets, removes...)
+	under("uch")
+	if o.Audit != nil {
+		w.CounterIf("uch", helixdb.AuditCounter)
+		w.AuditIf("uch", *o.Audit, b, c.Path, detail(false, true, p.read+1))
+	}
+	if draft && o.ExpectedVersion <= 0 {
+		// The bundle this request made goes when the concept was not written:
+		// a refused write leaves no empty bundle behind.
+		w.Unless("undo_bundle", "n", helix.G().N(helix.NodeVar("bn")).Drop())
+	}
+	return w
+}
+
+// interpret reads the answer of a content write: which lane wrote, and —
+// when none did — which answer that is. again says the lane went stale: read
+// again and send again.
+//
+//nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
+func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res UpsertConceptResult, err error, again bool) {
+	if o.Files != nil {
+		res.Files = &SkillsAudit{}
+	}
+	id := func(lane string) int64 {
+		v, _ := ans.ID(lane)
+		return v
+	}
+	filesOf := func() {
+		if old, err := ans.Rows("old_files"); err == nil {
+			kept := map[string]bool{}
+			for _, pr := range p.files.prints {
+				kept[pr["path"]] = true
+			}
+			for i := range old {
+				if path := old[i].Str("path"); !kept[path] {
+					res.Files.Removed = append(res.Files.Removed, path)
+				}
+			}
+		}
+	}
+	switch {
+	case ans.Has("n"):
+		res = UpsertConceptResult{ID: id("n"), Changed: true, Version: 1, Created: true}
+	case ans.Has("uch"):
+		res = UpsertConceptResult{ID: id("uch"), Changed: true, Version: p.read + 1}
+	case ans.Has("usame"), ans.Has("upast"):
+		res = UpsertConceptResult{ID: id("usame"), Changed: false, Version: p.read}
+		if ans.Has("upast") {
+			res.ID = id("upast")
+		}
+	default:
+		var stored int
+		if row, found, err := ans.Row("cr"); err != nil {
+			return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err), false
+		} else if found {
+			stored = row.Int("version")
+		}
+		if !ans.Has("cn") {
+			if o.ExpectedVersion > 0 {
+				return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Expected: o.ExpectedVersion}, false
+			}
+			if !ans.Has("b") && !ans.Has("bn") {
+				return UpsertConceptResult{}, ErrNotFound, false // the bundle is gone
+			}
+			return UpsertConceptResult{}, nil, true // made meanwhile: read again
+		}
+		if o.MustNotExist {
+			return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: stored, MustNotExist: true}, false
+		}
+		if stored != p.read {
+			return UpsertConceptResult{}, nil, true // moved on since the read
+		}
+		if o.ExpectedVersion > 0 && stored != o.ExpectedVersion {
+			return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: stored, Expected: o.ExpectedVersion}, false
+		}
+		return UpsertConceptResult{}, ErrLeaseHeld, false // everything else passed: the lease rule refused
+	}
+	if ans.Has("uf") || (ans.Has("n") && p.files != nil && p.files.differ) {
+		if o.Files != nil {
+			res.Files.Written = len(p.files.rows)
+			if ans.Has("uf") {
+				filesOf()
+			}
+		}
+	}
+	return res, nil, false
+}
