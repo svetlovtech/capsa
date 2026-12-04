@@ -303,10 +303,29 @@ func mayWrite(tok *store.Token) error {
 	case tok.HasScope(store.ScopeWrite), tok.HasScope(store.ScopeAdmin):
 		return nil
 	case tok.HasScope(store.ScopeSkills):
-		return fmt.Errorf("%w: the %q scope alone writes Skills only", ErrForbidden, store.ScopeSkills)
+		return forbiddenByScope("the %q scope alone writes Skills only", store.ScopeSkills)
 	}
-	return fmt.Errorf("%w: this token (%s) has no %q scope", ErrForbidden, tok.Name, store.ScopeWrite)
+	return forbiddenByScope("this token (%s) has no %q scope", tok.Name, store.ScopeWrite)
 }
+
+// forbiddenByScope is a refusal by scope: ErrForbidden to the layers that map
+// an error to a response — 403 on the admin API, the bearer gate — and its own
+// words to the caller. ErrForbidden's text names the bundle, which is one
+// refusal among several: wrapped with it, a token without a scope was
+// answered "token may not access this bundle: this token (x) has no "write"
+// scope", and a write token that added a `verified` event likewise
+// (2026-12-03). The scope refusals say the scope and nothing else.
+func forbiddenByScope(format string, args ...any) error {
+	return &scopeError{reason: fmt.Sprintf(format, args...)}
+}
+
+// scopeError is what forbiddenByScope returns.
+type scopeError struct{ reason string }
+
+func (e *scopeError) Error() string { return "capsa: " + e.reason }
+
+// Unwrap makes the refusal ErrForbidden to errors.Is.
+func (e *scopeError) Unwrap() error { return ErrForbidden }
 
 // mayPutType applies the scope rule of a concept type to a write. A Skill is
 // the text an agent runs under, so an agent must not be able to rewrite the
@@ -316,7 +335,7 @@ func mayWrite(tok *store.Token) error {
 func mayPutType(tok *store.Token, typ string) error {
 	if typ == okf.SkillType {
 		if !tok.HasScope(store.ScopeSkills) {
-			return fmt.Errorf("%w: writing a Skill needs the %q scope", ErrForbidden, store.ScopeSkills)
+			return forbiddenByScope("writing a Skill needs the %q scope", store.ScopeSkills)
 		}
 		return nil
 	}
@@ -334,7 +353,7 @@ func mayOverwriteType(tok *store.Token, stored *store.Concept, newType string) e
 		return nil
 	}
 	if !tok.HasScope(store.ScopeSkills) {
-		return fmt.Errorf("%w: %s is a Skill; replacing it with a %s needs the %q scope too", ErrForbidden, stored.Path, newType, store.ScopeSkills)
+		return forbiddenByScope("%s is a Skill; replacing it with a %s needs the %q scope too", stored.Path, newType, store.ScopeSkills)
 	}
 	return nil
 }

@@ -363,3 +363,31 @@ func TestASkillIsNotReplacedByAnotherTypeUnderWrite(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, list)
 }
+
+// A refusal by scope names the scope and never the bundle: it is ErrForbidden
+// to the layers that map an error (403, the bearer gate), and its words are
+// its own. Wrapped with ErrForbidden's text, each of them used to begin "token
+// may not access this bundle" (2026-12-03).
+func TestScopeRefusalsNameTheScope(t *testing.T) {
+	svc, _ := newService(t, nil)
+	reader := token(t, svc, store.ScopeRead)
+	skills := token(t, svc, store.ScopeSkills)
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"a reader cannot write", mayWrite(reader), `capsa: this token (` + reader.Name + `) has no "write" scope`},
+		{"skills alone writes no other type", mayWrite(skills), `capsa: the "skills" scope alone writes Skills only`},
+		{"a Skill takes the skills scope", mayPutType(reader, okf.SkillType), `capsa: writing a Skill needs the "skills" scope`},
+		{"a Skill is not replaced under write alone", mayOverwriteType(reader, &store.Concept{Path: "skills/x", Type: okf.SkillType}, "Document"),
+			`capsa: skills/x is a Skill; replacing it with a Document needs the "skills" scope too`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.ErrorIs(t, tt.err, ErrForbidden)
+			assert.Equal(t, tt.want, tt.err.Error())
+			assert.NotContains(t, tt.err.Error(), "bundle")
+		})
+	}
+}
