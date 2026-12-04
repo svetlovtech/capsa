@@ -101,6 +101,32 @@ func TestPageByKeyInByteOrder(t *testing.T) {
 	require.ErrorContains(t, err, "one bound")
 }
 
+// Two equalities fit one page: Eq names its parameter through p.name("eq"),
+// numbered as it comes, as In does — the fixed bug made every Eq "eq", and
+// the page's request was refused: "eq: duplicate parameter".
+func TestPageTwoEqualities(t *testing.T) {
+	r := newRepo(t)
+	alpha := seedBundle(t, r, "alpha")
+	seedConcept(t, r, alpha, "notes/a", "Note", "draft", 1)
+	seedConcept(t, r, alpha, "notes/b", "Note", "stable", 1)
+	seedConcept(t, r, alpha, "tasks/t", "Task", "draft", 1)
+	seedConcept(t, r, alpha, "skills/s", "Skill", "stable", 1)
+
+	assert.Equal(t, []string{"alpha/notes/a"},
+		keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Eq("type", "Note").Eq("status", "draft").Props("key")))
+	assert.Equal(t, []string{"alpha/notes/b"},
+		keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Eq("type", "Note").Eq("status", "stable").Props("key")))
+	assert.Empty(t, keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Eq("type", "Note").Eq("status", "open").Props("key")))
+
+	// Two Eqs alone, no bound, and numbered as they come beside a list:
+	// eq1, in2, eq3.
+	assert.Equal(t, []string{"alpha/tasks/t"},
+		keys(t, r, NewPage(helixdb.LabelConcept).Eq("type", "Task").Eq("status", "draft").Props("key")))
+	assert.Equal(t, []string{"alpha/tasks/t"},
+		keys(t, r, NewPage(helixdb.LabelConcept).After("key", "alpha/").Eq("type", "Task").In("status", []string{"draft", "open"}).Eq("bundle_id", alpha.ID).Props("key")))
+	assert.Empty(t, keys(t, r, NewPage(helixdb.LabelConcept).Eq("type", "Task").Eq("bundle_id", alpha.ID).In("status", nil).Props("key")))
+}
+
 // The ascending index is read backwards natively: one bound from the low end
 // and order_by desc is a newest-first page; an upper bound works too.
 func TestPageReadsBackwards(t *testing.T) {

@@ -83,7 +83,7 @@ func (p *Page) by(prop string, desc bool) *Page {
 // equality index). The value is typed as After's bound is; a time is epoch
 // milliseconds.
 func (p *Page) Eq(prop string, value any) *Page {
-	p.preds = append(p.preds, helix.SourceEq(prop, p.param("eq", value)))
+	p.preds = append(p.preds, helix.SourceEq(prop, p.param(p.name("eq"), value)))
 	return p
 }
 
