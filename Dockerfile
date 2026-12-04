@@ -6,8 +6,9 @@
 #   docker build -t capsa:local .
 #   docker build --build-arg VERSION=v1.2.3 -t ghcr.io/svetlovtech/capsa:1.2.3 .
 #
-# Run (CAPSA_DATABASE_URL is the only required setting; the database needs the
-# pgvector extension, which a superuser role gets created at start):
+# Run (CAPSA_DATABASE_URL is the only required setting; the database needs
+# the pgvector and pg_search extensions, PostgreSQL 15+ with pgvector 0.7+
+# and pg_search 0.27+ — a superuser role gets them created at start):
 #   docker run --rm -p 127.0.0.1:8116:8116 \
 #     -e CAPSA_DATABASE_URL=postgres://user:password@host:5432/capsa?sslmode=disable \
 #     capsa:local

@@ -46,8 +46,7 @@ func seal010(t *testing.T, key []byte, plain, aad string) string {
 
 // sealDatabaseAs010 seals every content value of the database the way
 // `capsa encrypt --yes` left a 0.1.0 database: every column, the empty
-// values included, the full-text vector dropped from a sealed chunk. It
-// returns how many values it sealed — what `capsa decrypt` must open back.
+// values included. It returns how many values it sealed — what `capsa decrypt` must open back.
 func sealDatabaseAs010(t *testing.T, pool *pgxpool.Pool, key []byte) int {
 	t.Helper()
 	ctx := t.Context()
@@ -105,7 +104,7 @@ func sealDatabaseAs010(t *testing.T, pool *pgxpool.Pool, key []byte) int {
 	for _, k := range chunks {
 		heading := seal(k.Heading, fmt.Sprintf("memory:chunk:%d:%d:heading", k.ConceptID, k.Ord))
 		text := seal(k.Text, fmt.Sprintf("memory:chunk:%d:%d:text", k.ConceptID, k.Ord))
-		_, err = pool.Exec(ctx, `UPDATE memory_chunks SET heading = $3, text = $4, tsv = NULL, tsv_version = 0, tsv_config = NULL
+		_, err = pool.Exec(ctx, `UPDATE memory_chunks SET heading = $3, text = $4
 			WHERE concept_id = $1 AND ord = $2`, k.ConceptID, k.Ord, heading, text)
 		require.NoError(t, err)
 	}
@@ -176,7 +175,8 @@ func sealedLeft(t *testing.T, pool *pgxpool.Pool) int64 {
 // A database that capsa 0.1.0 sealed comes back through `capsa decrypt`:
 // nothing is touched without the key, a wrong key is refused before a row,
 // without --yes the command only counts and exits 1, and --yes opens every
-// value and rebuilds the full-text vector. Then the key has to go: every
+// value — the words findable again, the index following the text. Then the
+// key has to go: every
 // other command refuses while it is set.
 func TestDecryptCommand(t *testing.T) {
 	clearSettings(t)
@@ -211,9 +211,6 @@ func TestDecryptCommand(t *testing.T) {
 	sealed := sealDatabaseAs010(t, pool, raw)
 	require.Positive(t, sealed)
 	assert.EqualValues(t, sealed, sealedLeft(t, pool))
-	var tsvNull bool
-	require.NoError(t, pool.QueryRow(t.Context(), `SELECT tsv IS NULL FROM memory_chunks LIMIT 1`).Scan(&tsvNull))
-	require.True(t, tsvNull, "a sealed chunk had no full-text vector")
 
 	// Without the key: refused with the way out, and nothing is touched.
 	code, out = runArgs(t, "decrypt", "--yes")
@@ -260,7 +257,7 @@ func TestDecryptCommand(t *testing.T) {
 	assert.Contains(t, out.stderr, "decrypt changed nothing: rerun with --yes to "+decryptVerb)
 	assert.EqualValues(t, sealed, sealedLeft(t, pool), "nothing was written")
 
-	// --yes: every value opened, the full-text vector rebuilt, and the
+	// --yes: every value opened — a chunk's words findable again — and the
 	// answer says what is left to do.
 	code, out = runArgs(t, "decrypt", "--yes")
 	require.Equal(t, exitOK, code, out.stderr)
@@ -274,10 +271,9 @@ func TestDecryptCommand(t *testing.T) {
 	var opened string
 	require.NoError(t, pool.QueryRow(t.Context(), `SELECT content FROM memory_concepts WHERE path = $1`, "concepts/harbor-lighthouse").Scan(&opened))
 	assert.Equal(t, body, opened, "byte for byte what was sealed")
-	var withoutVector int
-	require.NoError(t, pool.QueryRow(t.Context(), `SELECT count(*) FROM memory_chunks WHERE tsv IS NULL`).Scan(&withoutVector))
-	assert.Zero(t, withoutVector, "every chunk has its full-text vector again")
-	assertShape(t, pool)
+	var ciphertext int
+	require.NoError(t, pool.QueryRow(t.Context(), `SELECT count(*) FROM memory_chunks WHERE left(text, 5) = 'enc1:'`).Scan(&ciphertext))
+	assert.Zero(t, ciphertext, "no chunk's text is ciphertext any more: the index holds its words again")
 	code, out = runArgs(t, "decrypt", "--dry-run")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, 0, mustJSON(t, out)["values_to_change"], "re-running finds nothing left")
@@ -333,15 +329,6 @@ func TestDecryptCommand(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, sealed, mustJSON(t, out)["values_changed"])
 	assert.Zero(t, sealedLeft(t, pool))
-}
-
-// assertShape says every stored full-text vector is in the current shape:
-// what `capsa decrypt` rebuilt is what a write would have stored.
-func assertShape(t *testing.T, pool *pgxpool.Pool) {
-	t.Helper()
-	var due int
-	require.NoError(t, pool.QueryRow(t.Context(), `SELECT count(*) FROM memory_chunks WHERE tsv_version <> 1 OR tsv_config IS DISTINCT FROM 'simple'`).Scan(&due))
-	assert.Zero(t, due, "no chunk is due for a rebuild")
 }
 
 // The key comes from the variable, or from the file when

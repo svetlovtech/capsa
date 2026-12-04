@@ -52,10 +52,11 @@ const DefaultVectorEFSearch = 100
 const VectorIndexMinRows = 100_000
 
 // OpenWithVector connects to the database, verifies the connection answers,
-// and sets the vector search's settings on every pooled connection
-// (setVectorSettings): hnsw.ef_search to efSearch — the configuration's
-// VectorEFSearch, read once in config.go — and the iterative scan on pgvector
-// 0.8 or newer. The server and the CLI both open their pool here.
+// and sets on every pooled connection (setConnectionSettings) what capsa's
+// searches need: hnsw.ef_search to efSearch — the configuration's
+// VectorEFSearch, read once in config.go — the iterative scan on pgvector 0.8
+// or newer, and the plan mode the word search needs (searchPlanMode). The
+// server, the CLI and the tests' scratch databases open their pool here.
 func OpenWithVector(ctx context.Context, dsn string, efSearch int) (*pgxpool.Pool, error) {
 	if efSearch <= 0 {
 		efSearch = DefaultVectorEFSearch // what a Config built by hand leaves: zero is the default
@@ -65,7 +66,7 @@ func OpenWithVector(ctx context.Context, dsn string, efSearch int) (*pgxpool.Poo
 		return nil, fmt.Errorf("open database: %w", err)
 	}
 	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
-		return setVectorSettings(ctx, conn, efSearch)
+		return setConnectionSettings(ctx, conn, efSearch)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -101,8 +102,23 @@ func vectorSettings(pgvectorVersion string, efSearch int) []string {
 	return statements
 }
 
-// setVectorSettings applies vectorSettings on one pooled connection.
-func setVectorSettings(ctx context.Context, conn *pgx.Conn, efSearch int) error {
+// searchPlanMode keeps every statement of capsa's connections on a custom
+// plan: planned with the parameter values of each execution, never the
+// generic plan PostgreSQL otherwise switches a prepared statement to, after
+// five executions, when that is not costlier. pg_search's word search needs
+// it — its scan builds the query from the values — and under a generic plan
+// `pdb.score` is evaluated by no ParadeDB scan: the sixth execution of a
+// search on one connection fails with SQLSTATE 0A000, "`pdb.score` must be
+// evaluated by a ParadeDB scan" (pg_search 0.27.1, measured 2026-12-04). It
+// is paradedb/paradedb #7533, whose fix merged to main on 2026-11-20 and is
+// not in v0.27.1; a custom plan is right on every version. What a custom plan
+// costs is the planning a generic plan saves, on statements simple enough
+// for that to be microseconds. Per connection, never per database.
+const searchPlanMode = "force_custom_plan"
+
+// setConnectionSettings applies vectorSettings and the plan mode on one
+// pooled connection.
+func setConnectionSettings(ctx context.Context, conn *pgx.Conn, efSearch int) error {
 	var version *string
 	if err := conn.QueryRow(ctx, `SELECT extversion FROM pg_extension WHERE extname = 'vector'`).Scan(&version); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("pgvector version: %w", err)
@@ -116,28 +132,41 @@ func setVectorSettings(ctx context.Context, conn *pgx.Conn, efSearch int) error 
 			return fmt.Errorf("vector search settings: %w", err)
 		}
 	}
+	if _, err := conn.Exec(ctx, `SELECT set_config('plan_cache_mode', '`+searchPlanMode+`', false)`); err != nil {
+		return fmt.Errorf("word search plan mode: %w", err)
+	}
 	return nil
 }
 
-// MigrateUp applies the embedded migrations and makes sure the pgvector
-// extension is in place. A dirty ledger (a migration interrupted halfway) is
-// reported, never forced: someone has to look at the database first.
+// MigrateUp applies the embedded migrations and makes sure the two
+// extensions are in place: pgvector and pg_search, the word search's. A
+// dirty ledger (a migration interrupted halfway) is reported, never forced:
+// someone has to look at the database first. After the migrations the two
+// indexes that are not in the ledger are ensured — the HNSW one past
+// VectorIndexMinRows, the word search one always (ensureSearchIndex).
 func MigrateUp(ctx context.Context, dsn string, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	// One migration run at a time, however many replicas start together: a
-	// session advisory lock, held until this connection closes.
+	// One migration run at a time, however many processes start together: a
+	// session advisory lock, held until this connection closes. The wait for
+	// it is a poll (lockMigrations), not pg_advisory_lock.
 	lock, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		return fmt.Errorf("connect for migrations: %w", err)
 	}
 	defer func() { _ = lock.Close(context.WithoutCancel(ctx)) }()
-	if _, err := lock.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended('capsa:migrations', 0))`); err != nil {
+	if err := lockMigrations(ctx, lock); err != nil {
 		return fmt.Errorf("lock migrations: %w", err)
 	}
 	if _, err := lock.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
 		return fmt.Errorf("the pgvector extension is missing and could not be created (%w): install it in the database once, as a superuser", err)
+	}
+	// CASCADE creates pgvector too (pg_search requires it). This is asked
+	// before the migrations, not after: a database that cannot get the
+	// extension is left exactly as it was, for the binary that ran on it.
+	if _, err := lock.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS pg_search CASCADE`); err != nil {
+		return fmt.Errorf("the pg_search extension (ParadeDB) is missing and could not be created (%w): install it in the database once, as a superuser — `capsa doctor` names the fix for this server", err)
 	}
 
 	src, err := iofs.New(migrations.FS, ".")
@@ -158,13 +187,16 @@ func MigrateUp(ctx context.Context, dsn string, logger *slog.Logger) error {
 		return nil
 	}
 	logger.Info("capsa: schema is up to date", "version", uint64(version), "dirty", dirty)
-	// The vector index is not in the ledger: CREATE INDEX CONCURRENTLY
-	// cannot run inside the transaction a migration file is, and a build
-	// that is interrupted must not leave the ledger dirty with the column
-	// already committed. It is idempotent instead: at every start it is
-	// built when the table is large enough and is not there, and left
-	// alone otherwise.
-	return ensureVectorIndex(ctx, dsn, VectorIndexMinRows, logger)
+	// Neither index is in the ledger: CREATE INDEX CONCURRENTLY cannot run
+	// inside the transaction a migration file is, and a build that is
+	// interrupted must not leave the ledger dirty with the column already
+	// committed. Both are idempotent instead: at every start each is built
+	// when it is not there — the vector one once the table is large enough,
+	// the word search one always.
+	if err := ensureVectorIndex(ctx, dsn, VectorIndexMinRows, logger); err != nil {
+		return err
+	}
+	return ensureSearchIndex(ctx, dsn, logger)
 }
 
 // VectorIndexName is the HNSW index over the chunk vectors, built once the
@@ -193,7 +225,7 @@ func ensureVectorIndex(ctx context.Context, dsn string, minRows int, logger *slo
 	if inRecovery {
 		return nil
 	}
-	state, err := vectorIndexState(ctx, conn)
+	state, err := indexStateOf(ctx, conn, VectorIndexName)
 	if err != nil {
 		return err
 	}
@@ -224,7 +256,7 @@ func ensureVectorIndex(ctx context.Context, dsn string, minRows int, logger *slo
 	return nil
 }
 
-// indexState is what pg_index says of the vector index.
+// indexState is what pg_index says of an index.
 type indexState int
 
 const (
@@ -233,19 +265,111 @@ const (
 	indexInvalid            // left by a build that did not finish
 )
 
-func vectorIndexState(ctx context.Context, conn *pgx.Conn) (indexState, error) {
+// indexStateOf reads pg_index's word on the index of that name.
+func indexStateOf(ctx context.Context, conn *pgx.Conn, name string) (indexState, error) {
 	var valid *bool
 	err := conn.QueryRow(ctx, `SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
-		WHERE c.relname = $1`, VectorIndexName).Scan(&valid)
+		WHERE c.relname = $1`, name).Scan(&valid)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return indexAbsent, nil
 	case err != nil:
-		return indexAbsent, fmt.Errorf("vector index state: %w", err)
+		return indexAbsent, fmt.Errorf("index state of %s: %w", name, err)
 	case *valid:
 		return indexValid, nil
 	}
 	return indexInvalid, nil
+}
+
+// migrationLockPause is how long a starter waits between its attempts on the
+// migrations lock.
+const migrationLockPause = 50 * time.Millisecond
+
+// lockMigrations takes the migrations lock for the session as soon as it is
+// free, asking again after a short pause. The wait is a poll on purpose. A
+// session blocked inside pg_advisory_lock holds the snapshot it took when its
+// statement began, and the run ends with CREATE INDEX CONCURRENTLY, which
+// waits for every snapshot older than its own: the lock's holder would wait
+// for the starters waiting on it. PostgreSQL finds that cycle and breaks it
+// by failing a starter ("deadlock detected", measured 2026-12-04), and with
+// four starters a run was seen that never ended; a poller holds no snapshot
+// between its attempts, and the holder's build takes its milliseconds
+// (41 ms over 2,000 rows with a poller waiting, the same day).
+func lockMigrations(ctx context.Context, conn *pgx.Conn) error {
+	for {
+		var got bool
+		if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended('capsa:migrations', 0))`).Scan(&got); err != nil {
+			return fmt.Errorf("ask for the migrations lock: %w", err)
+		}
+		if got {
+			return nil
+		}
+		timer := time.NewTimer(migrationLockPause)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("wait for the migrations lock: %w", ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
+// SearchIndexName is the ParadeDB index the word search matches against
+// (store.SearchFTS): a covering index, every column it reads fixed at
+// creation.
+const SearchIndexName = "memory_chunks_search"
+
+// ensureSearchIndex builds the ParadeDB index over memory_chunks when no
+// valid one is there — at every start, whatever the table holds. It has no
+// threshold, unlike the vector index: below 100,000 chunks a vector search
+// is an exact scan, while the word search's operator is an error without its
+// index ("does not contain a USING paradedb index", never a scan), so a
+// search must never fail for want of it, and an empty table takes
+// milliseconds to index. The build is CONCURRENTLY, so no write waits for
+// it; it is not in the ledger (a migration runs in a transaction); and it is
+// idempotent: a valid index is left alone, an invalid one — a build that was
+// cancelled — is dropped and built again. It runs inside MigrateUp, under the
+// migrations' session lock, so processes starting together build it once:
+// the next one waits and finds it valid. Nothing is built on a replica.
+//
+// The columns are the ones the query reads besides the text it matches:
+// id, which pdb.score takes, and concept_id for the join; and the heading,
+// which the query does not match today (docs/eval/fts_bm25.md) — indexed all
+// the same, so that matching it would be a change to the statement and not
+// to the index.
+func ensureSearchIndex(ctx context.Context, dsn string, logger *slog.Logger) error {
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return fmt.Errorf("connect for the word search index: %w", err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	var inRecovery bool
+	if err := conn.QueryRow(ctx, `SELECT pg_is_in_recovery()`).Scan(&inRecovery); err != nil {
+		return fmt.Errorf("word search index: %w", err)
+	}
+	if inRecovery {
+		return nil
+	}
+	state, err := indexStateOf(ctx, conn, SearchIndexName)
+	if err != nil {
+		return err
+	}
+	if state == indexValid {
+		return nil
+	}
+	if state == indexInvalid {
+		if _, err := conn.Exec(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+SearchIndexName); err != nil {
+			return fmt.Errorf("drop the invalid word search index: %w", err)
+		}
+	}
+	started := time.Now()
+	logger.Info("capsa: building the word search index; the word search answers once it is there", "index", SearchIndexName)
+	if _, err := conn.Exec(ctx, `CREATE INDEX CONCURRENTLY IF NOT EXISTS `+SearchIndexName+`
+		ON memory_chunks USING paradedb (id, concept_id, heading, text)`); err != nil {
+		return fmt.Errorf("build the word search index: %w", err)
+	}
+	logger.Info("capsa: word search index ready", "index", SearchIndexName, "elapsed", time.Since(started).Round(time.Millisecond))
+	return nil
 }
 
 // tableRows is how many rows a table holds by the planner's estimate, counted

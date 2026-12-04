@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 	"github.com/svetlovtech/capsa/internal/database"
 	"github.com/svetlovtech/capsa/internal/embed"
@@ -30,7 +32,7 @@ var settings = []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVE
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
 	"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS",
-	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_FTS_CONFIG", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
+	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
 
@@ -90,7 +92,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, embed.DefaultTimeout, cfg.EmbeddingsTimeout, "the default: 30 s a request")
 	p, err := cfg.NewProvider()
 	require.NoError(t, err)
-	assert.Nil(t, p, "no base URL: no provider, full-text only")
+	assert.Nil(t, p, "no base URL: no provider, by words only")
 
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1") // a local endpoint: no key needed
 	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "intfloat/multilingual-e5-large")
@@ -657,44 +659,46 @@ func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
 	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction, "with the default model, the instruction the template spells")
 }
 
-// CAPSA_FTS_CONFIG: the default; a name that is not a name, refused at load;
-// a name the database has not, refused at the first connection; one it has,
-// taken. The default is not asked for: every database has it.
-func TestFTSConfig(t *testing.T) {
-	withDatabase(t)
-	cfg, err := LoadConfig("")
-	require.NoError(t, err)
-	assert.Equal(t, "simple", cfg.FTSConfig, "the default")
-	t.Setenv("CAPSA_FTS_CONFIG", "another_configuration")
-	cfg, err = LoadConfig("")
-	require.NoError(t, err, "a name is the database's to judge, not the load's")
-	assert.Equal(t, "another_configuration", cfg.FTSConfig)
-	t.Setenv("CAPSA_FTS_CONFIG", "Not A Name")
-	_, err = LoadConfig("")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "CAPSA_FTS_CONFIG")
-
-	handBuilt := &Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}
-	require.NoError(t, handBuilt.Validate())
-	assert.Equal(t, "simple", handBuilt.FTSConfig, "empty in a Config built by hand is the default")
-	handBuilt.FTSConfig = "pg_catalog.simple"
-	assert.ErrorContains(t, handBuilt.Validate(), "CAPSA_FTS_CONFIG", "a schema-qualified name is not a name")
-
+// NewRepo needs the word search's extension in this database and says so
+// with the doctor's own words: a database without pg_search is refused at
+// the first connection, naming what is missing and the fix; one with it
+// gives the repository. (Until the word search moved to pg_search this
+// check was CAPSA_FTS_CONFIG's: a text-search configuration's name.)
+func TestNewRepoRequiresSearchExtension(t *testing.T) {
 	pool := testdb.New(t)
-	unknown := &Config{FTSConfig: "no_such_configuration"}
-	_, err = unknown.NewRepo(t.Context(), pool)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "CAPSA_FTS_CONFIG")
-	assert.Contains(t, err.Error(), "no_such_configuration")
-
-	known := &Config{FTSConfig: "another_configuration"}
-	var name string
-	require.NoError(t, pool.QueryRow(t.Context(), `SELECT cfgname FROM pg_ts_config WHERE cfgname <> 'simple' ORDER BY 1 LIMIT 1`).Scan(&name))
-	known.FTSConfig = name
-	repo, err := known.NewRepo(t.Context(), pool)
+	repo, err := (&Config{}).NewRepo(t.Context(), pool)
 	require.NoError(t, err)
 	assert.NotNil(t, repo)
 
-	_, err = (&Config{}).NewRepo(t.Context(), pool)
-	require.NoError(t, err, "the default is not asked for")
+	// A database the server serves but where the extension is not created —
+	// what testdb.Create makes, with pg_search taken out again.
+	bare := testdb.Create(t)
+	admin, err := pgx.Connect(t.Context(), bare)
+	require.NoError(t, err)
+	_, err = admin.Exec(t.Context(), `DROP EXTENSION pg_search CASCADE`)
+	require.NoError(t, err)
+	_ = admin.Close(t.Context())
+	without, err := pgxpool.New(t.Context(), bare)
+	require.NoError(t, err)
+	t.Cleanup(without.Close)
+	_, err = (&Config{}).NewRepo(t.Context(), without)
+	refused := err
+	require.Error(t, refused)
+	assert.Contains(t, refused.Error(), "pg_search")
+	assert.Contains(t, refused.Error(), "not created in this database")
+	assert.Contains(t, refused.Error(), "capsa doctor --fix")
+	assert.Contains(t, refused.Error(), "CREATE EXTENSION pg_search CASCADE")
+
+	// The doctor says the same of that database: the check's words are one.
+	report, err := database.Doctor(t.Context(), bare, false, nil, "", nil)
+	require.NoError(t, err)
+	var check *database.Check
+	for i := range report.Checks {
+		if report.Checks[i].Name == "pg_search" {
+			check = &report.Checks[i]
+		}
+	}
+	require.NotNil(t, check, "the doctor examines pg_search: %v", report.Checks)
+	assert.Equal(t, database.StatusFailed, check.Status)
+	assert.Equal(t, check.Detail+". "+check.Fix, refused.Error(), "NewRepo says what the doctor says")
 }

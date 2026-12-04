@@ -45,12 +45,13 @@ func TestDoctorCommand(t *testing.T) {
 	require.Len(t, checks, 1, "nothing else is examined on a bad URL")
 	assert.Contains(t, check(t, got, "database url")["fix"], "postgres://")
 
-	// A database without pgvector is not ready; --fix creates it.
+	// A database with neither extension is not ready: both are named, and
+	// --fix creates them — pg_search with the pgvector it requires.
 	dsn := scratch(t)
 	conn, err := pgx.Connect(t.Context(), dsn)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close(t.Context()) })
-	_, err = conn.Exec(t.Context(), `DROP EXTENSION vector`)
+	_, err = conn.Exec(t.Context(), `DROP EXTENSION vector CASCADE`) // takes pg_search with it
 	require.NoError(t, err)
 
 	code, out = runArgs(t, "doctor")
@@ -60,14 +61,20 @@ func TestDoctorCommand(t *testing.T) {
 	pgvector := check(t, got, "pgvector")
 	assert.Equal(t, "failed", pgvector["status"])
 	assert.Contains(t, pgvector["fix"], "capsa doctor --fix")
+	pgsearch := check(t, got, "pg_search")
+	assert.Equal(t, "failed", pgsearch["status"])
+	assert.Contains(t, pgsearch["detail"], "not created in this database")
+	assert.Contains(t, pgsearch["fix"], "CREATE EXTENSION pg_search CASCADE")
 
 	code, out = runArgs(t, "doctor", "--fix")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, true, got["ready"])
 	checks, _ = got["checks"].([]any)
-	require.Len(t, checks, 5, "with the extension in place the schema is examined too: %v", checks)
+	require.Len(t, checks, 6, "with both extensions in place the schema is examined too: %v", checks)
+	assert.Equal(t, "ok", check(t, got, "pg_search")["status"])
 	assert.Contains(t, out.stderr, "doctor created the pgvector extension")
+	assert.Contains(t, out.stderr, "doctor created the pg_search extension")
 
 	code, out = runArgs(t, "doctor")
 	require.Equal(t, exitOK, code, out.stderr)

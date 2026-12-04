@@ -34,8 +34,8 @@ func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "capsa",
 		Short: "A memory and knowledge base for AI agents over PostgreSQL",
-		Long: "capsa keeps OKF knowledge bundles in PostgreSQL with pgvector and serves them to\n" +
-			"agents over MCP, searched by meaning and by words and consolidated by the agent.\n" +
+		Long: "capsa keeps OKF knowledge bundles in PostgreSQL with pgvector and pg_search, and serves\n" +
+			"them to agents over MCP, searched by meaning and by words and consolidated by the agent.\n" +
 			"Nothing is hosted but the database: the binary creates and migrates its own schema.\n" +
 			"It stores plaintext. A database that capsa 0.1.0 sealed is opened by `capsa decrypt`.",
 		Version:       version,
@@ -125,8 +125,8 @@ func (c *cli) wire(ctx context.Context, pool *pgxpool.Pool, box *store.Box) (*se
 	}
 	repo, err := c.cfg.NewRepo(ctx, pool)
 	if err != nil {
-		// What NewRepo refuses is a setting of the database's — today the
-		// text-search configuration — and the store's error names it.
+		// What NewRepo refuses is the database's to refuse — the pg_search
+		// extension, the word search's — and the error is the doctor's own.
 		return nil, fmt.Errorf("configuration: %w", err)
 	}
 	repo.SetBox(box)

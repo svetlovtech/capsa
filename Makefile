@@ -1,8 +1,9 @@
 # capsa — build, test and run. `make help` lists the targets.
 #
 # Everything runs with GOWORK=off: the module builds on its own, as in CI.
-# Tests need a PostgreSQL with pgvector: DB_PORT (plus DB_USER, DB_PASSWORD,
-# DB_HOST, DB_NAME) — without DB_PORT the database tests skip themselves.
+# Tests need a PostgreSQL with pgvector and pg_search (the ParadeDB image,
+# paradedb/paradedb:0.27.1-pg17): DB_PORT (plus DB_USER, DB_PASSWORD, DB_HOST,
+# DB_NAME) — without DB_PORT the database tests skip themselves.
 #   make test DB_PORT=5440 DB_PASSWORD=eval
 
 BINARY     := bin/capsa

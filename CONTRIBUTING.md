@@ -5,11 +5,13 @@ Thanks for your interest. This guide gets you from a clone to a passing PR in un
 ## Prerequisites
 
 - **Go 1.27** (the module pins `go 1.27.0`, toolchain `go1.27.4`; a newer toolchain downloads itself).
-- **PostgreSQL with pgvector 0.7.0 or newer.** The schema uses `halfvec(1024)`, which arrived in 0.7.0. The easiest way is Docker:
+- **PostgreSQL 15 or newer with pgvector 0.7.0 or newer and pg_search 0.27 or newer (ParadeDB).** pgvector stores the `halfvec(1024)` the schema keeps (it arrived in 0.7.0); pg_search is what search by words runs on. The easiest way is Docker — ParadeDB's image carries both and preloads pg_search:
 
   ```bash
-  docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres pgvector/pgvector:pg16
+  docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres paradedb/paradedb:0.27.1-pg17
   ```
+
+  On a cluster you already run, ParadeDB's packages for PostgreSQL 15+ are on its GitHub Releases (Debian 12/13, Ubuntu 24.04/26.04, RHEL 9/10, macOS 15/26), and pg_search must be in `shared_preload_libraries` before the server restarts — the same list the README's install rows and the setup skill carry (docs.paradedb.com, read 2026-12-04).
 
 - **golangci-lint v2** — the lint gate. The configuration is `.golangci.yml` at the repo root.
 
@@ -33,7 +35,7 @@ make cover DB_PORT=5432 DB_PASSWORD=postgres   # the same, with a profile: the c
 
 CI runs the suite with `-race -shuffle=on`, gates the total coverage at 70 % and uploads the profile to Codecov; `make coverage-gate` is that gate in one command. The tree covers 90.9 % of the statements (measured 2026-12-03); the gate is a floor, not a target.
 
-`DB_HOST` (default `127.0.0.1`), `DB_NAME` (default `postgres`) and `DB_SSLMODE` (default `disable`) can be overridden the same way. Every database test gets a fresh scratch database (`capsa_<timestamp>`), migrates it the way the binary does, and drops it at the end — you need a role that may `CREATE DATABASE` and `CREATE EXTENSION vector`, which `postgres` is on the Docker image. The scratch databases come from `internal/testdb`: `testdb.New(t)` (migrated, with a pool) or `testdb.Create(t)` (empty, a DSN — for a test that applies the migrations itself).
+The word search needs the server to stay on custom plans for its statements; capsa sets that on every connection it opens (`internal/database`, `searchPlanMode`), and the tests' pools come from the same door — a pool made by hand around it may plan generically, and under a generic plan pg_search 0.27.1 fails (`pdb.score` is evaluated by no ParadeDB scan). `DB_HOST` (default `127.0.0.1`), `DB_NAME` (default `postgres`) and `DB_SSLMODE` (default `disable`) can be overridden the same way. Every database test gets a fresh scratch database (`capsa_<timestamp>`), migrates it the way the binary does, and drops it at the end — you need a role that may `CREATE DATABASE` and create both extensions — `CREATE EXTENSION vector` and `CREATE EXTENSION pg_search CASCADE` — which `postgres` is on the ParadeDB image. The scratch databases come from `internal/testdb`: `testdb.New(t)` (migrated, with a pool) or `testdb.Create(t)` (empty, a DSN — for a test that applies the migrations itself).
 
 Lint and format:
 
@@ -98,7 +100,7 @@ Reference an issue with a closing keyword (`closes #12`, `fixes #34`) so the iss
 
 1. Fork, branch from `main` (`feat/short-name`), commit, push.
 2. Open the PR against `svetlovtech/capsa:main`. Describe what changes for the user, not what the diff contains.
-3. CI (`.github/workflows/ci.yml`) must be green: fmt, lint, vet, the licences of the bundled modules, `go test -race -shuffle=on` against `pgvector/pgvector:pg16` with the coverage gate, govulncheck, the GoReleaser config, a build of every release target, and the smoke test. A red test step is the failing test itself; read its output.
+3. CI (`.github/workflows/ci.yml`) must be green: fmt, lint, vet, the licences of the bundled modules, `go test -race -shuffle=on` against `paradedb/paradedb:0.27.1-pg17` with the coverage gate, govulncheck, the GoReleaser config, a build of every release target, and the smoke test. A red test step is the failing test itself; read its output.
 4. Keep the PR to one change. A refactor and a feature in one PR are two PRs.
 5. Update `CHANGELOG.md` under `[Unreleased]` for anything a user would notice, and the README when a flag, a variable or a tool changes.
 

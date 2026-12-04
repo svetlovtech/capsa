@@ -13,15 +13,16 @@ import (
 )
 
 // newDoctorCmd is `capsa doctor`: examine the database the way the server
-// will use it and say what to fix. With --fix it creates the pgvector
-// extension when the server has it and the role may; nothing else is changed.
-// A database that capsa 0.1.0 sealed makes the report not ready, with the
-// way out. Exit status 1 when the server cannot start against this database.
+// will use it and say what to fix. With --fix it creates the pgvector and
+// pg_search extensions when the server has them and the role may; nothing
+// else is changed. A database that capsa 0.1.0 sealed makes the report not
+// ready, with the way out. Exit status 1 when the server cannot start
+// against this database.
 func newDoctorCmd(c *cli) *cobra.Command {
 	var fix bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "Check the database: PostgreSQL, pgvector, privileges, schema",
+		Short: "Check the database: PostgreSQL, pgvector, pg_search, privileges, schema",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			model := ""
@@ -44,7 +45,7 @@ func newDoctorCmd(c *cli) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&fix, "fix", false, "create the pgvector extension when the server has it and the role may")
+	cmd.Flags().BoolVar(&fix, "fix", false, "create the pgvector and pg_search extensions when the server has them and the role may")
 	return cmd
 }
 
