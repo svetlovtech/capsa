@@ -1,5 +1,21 @@
 # Full-text fallback without a language: four arms on the 75 questions
 
+> **Which corpus, which questions (2026-12-04).** This report is on
+> `agentops-okf` — the 899 files, 5,758 chunks — and its 75 merged questions.
+> So are [fts_bm25.md](fts_bm25.md) and the vector rows of
+> [agentops_okf.md](agentops_okf.md); the vector and grep rows of
+> [models_strict.md](models_strict.md) are another corpus's, where the vectors
+> find 91–93 %. The sentence below that sets this row against "the vector
+> stage's 91 %" mixes the two: on this corpus the vectors find 87 % (Qwen3-8B,
+> no rerank) and 91 % with a reranker, and grep-literal 36 % —
+> [agentops_okf.md](agentops_okf.md). Every arm on one corpus is there.
+>
+> **And the word search this report measures is gone.** Since 2026-12-04 it is
+> BM25 through pg_search: 56 % R@5 on the same questions, 29 % R@1, MRR 0.390
+> ([fts_bm25.md](fts_bm25.md)); the `tsvector` build, `CAPSA_FTS_CONFIG` and
+> the backfill passes are no more, so the arms below cannot be re-run. The
+> report stays as the record of what the product answered until then.
+
 Measured 2026-12-03 on capsa `feat/fts-neutral` at `183b4f4` (the arm without the cut: the same
 tree with the cut removed, a scratch build). PostgreSQL 16 with pgvector 0.8.7, `en_US.utf8`
 (libc), on the box. No embeddings provider: every answer of every arm is the fallback
