@@ -304,6 +304,142 @@ func (r *Repo) ListHeldTasks(ctx context.Context, bundleID string) ([]HeldTask, 
 	}
 }
 
+// candidatePage is how many open tasks one page of the queue reads.
+const candidatePage = 50
+
+// queueStatuses are the statuses the queue hands out: open, and "stable" —
+// a task without a status, which the parser reads as stable, is open.
+var queueStatuses = []string{okf.TaskOpen, okf.StatusStable}
+
+// ClaimNextReadyTask claims the first ready task of the bundle in path
+// order: open, every dependency done, no live lease. prefix limits the
+// candidates to a path prefix ("" is the whole bundle); an unknown bundle
+// is nothing ready.
+//
+// There is no skip-locked here: the queue is a page of candidates and then
+// the guarded claims (journal 029). The candidates are the bundle's open
+// tasks in key order — a native page, cut at the prefix — and "ready" is
+// judged in Go from the depends_on edges; each candidate in order goes
+// through the claim's own request. A claim that lost a race (the lane
+// empty) moves to the next candidate; a lost page to the next page. Two
+// workers pulling at once get two different tasks, never the same one; and
+// no two ever hold one task, whoever lost the race. What this is not is one
+// statement: a dependency reopened between the page and the claim is not
+// seen, and a caller that must be exact checks again after the claim.
+func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
+	const op = "claim next task"
+	slug, err := r.bundleSlug(ctx, bundleID)
+	if errors.Is(err, ErrNotFound) {
+		return ClaimedTaskRow{}, false, nil
+	}
+	if err != nil {
+		return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
+	}
+	// The listing of a bundle is a keyset on its prefixed key: one bound,
+	// the page cut where the prefix ends (doc.go).
+	lower := slug + "/" + prefix
+	after := lower
+	for {
+		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After("key", after).
+			Where(helix.SourceAnd(
+				helix.SourceEq("bundle_id", bundleID),
+				helix.SourceEq("type", okf.TaskType),
+				helix.SourceIsIn("status", queueStatuses),
+			)).
+			Asc("key").Limit(candidatePage).Props("$id", "key"))
+		if err != nil {
+			return ClaimedTaskRow{}, false, opErr(op, err)
+		}
+		type candidate struct {
+			id  int64
+			key string
+		}
+		var candidates []candidate
+		for i := range rows {
+			// The first key outside the prefix ends the listing.
+			if !strings.HasPrefix(rows[i].Str("key"), lower) {
+				rows = rows[:i]
+				break
+			}
+			if err := rows[i].Err(); err != nil {
+				return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
+			}
+			candidates = append(candidates, candidate{id: rows[i].ID(), key: rows[i].Str("key")})
+		}
+		if len(candidates) > 0 {
+			ids := make([]int64, len(candidates))
+			for i, c := range candidates {
+				ids[i] = c.id
+			}
+			deps, err := r.ListDependsOn(ctx, bundleID, ids)
+			if err != nil {
+				return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
+			}
+			blocked := map[string]bool{}
+			for _, d := range deps {
+				if d.DstStatus != okf.TaskDone {
+					blocked[d.SrcPath] = true
+				}
+			}
+			for _, c := range candidates {
+				if blocked[strings.TrimPrefix(c.key, slug+"/")] {
+					continue // it waits for a dependency that is not done
+				}
+				got, ok, err := r.claim(ctx, c.id, tokenID, holder, lease)
+				if err != nil || ok {
+					return got, ok, err // taken — or a conflict that outlived the retry, an error and never "nothing ready"
+				}
+			}
+			after = candidates[len(candidates)-1].key
+		}
+		// A short page, or one the prefix cut: the listing is done.
+		if len(rows) < candidatePage {
+			return ClaimedTaskRow{}, false, nil
+		}
+	}
+}
+
+// ListDependsOn returns the depends_on edges that leave the concepts, with
+// the path and the status of each dependency, ordered by source path and
+// then by target path. One read: the ids as a list, the edges by their kind,
+// each with what its two ends carry. The bundle is not a filter: a link
+// never leaves the bundle of its source.
+func (r *Repo) ListDependsOn(ctx context.Context, _ string, conceptIDs []int64) ([]DependencyEdge, error) {
+	const op = "list dependencies"
+	if len(conceptIDs) == 0 {
+		return nil, nil
+	}
+	q := helix.ReadQuery("list_depends_on")
+	ids := q.ParamArray("ids", conceptIDs, helix.ParamTypeI64())
+	kind := q.ParamString("kind", okf.EdgeDependsOn)
+	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).OutE(helixdb.EdgeLinks).
+		Where(helix.PredEq("kind", kind)).
+		Project(
+			helix.ProjectFromEndpoint("path", "src"),
+			helix.ProjectToEndpoint("path", "dst"),
+			helix.ProjectToEndpoint("status", "dst_status"),
+		))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("edges"), &out); err != nil {
+		return nil, opErr(op, err)
+	}
+	rows, err := Rows(out["edges"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	deps := make([]DependencyEdge, len(rows))
+	for i := range rows {
+		deps[i] = DependencyEdge{SrcPath: rows[i].Str("src"), DstPath: rows[i].Str("dst"), DstStatus: rows[i].Str("dst_status")}
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+	}
+	slices.SortFunc(deps, func(a, b DependencyEdge) int {
+		return cmp.Or(cmp.Compare(a.SrcPath, b.SrcPath), cmp.Compare(a.DstPath, b.DstPath))
+	})
+	return deps, nil
+}
+
 // staleCandidate is one task the janitor read: in_progress with a lease that
 // ran out (token named — the one to clear) or with none at all; and, for
 // the hygiene, a task of another status with a lease that ran out.
