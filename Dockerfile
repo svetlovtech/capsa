@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # capsa — a self-contained image: the binary and nothing else. The schema is
 # embedded in the binary (go:embed in migrations/), so there is no migration
-# files to copy; the content key, when used, is mounted by the operator.
+# files to copy. capsa stores plaintext: the image mounts nothing and holds no key.
 #
 #   docker build -t capsa:local .
 #   docker build --build-arg VERSION=v1.2.3 -t ghcr.io/svetlovtech/capsa:1.2.3 .
