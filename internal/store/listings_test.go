@@ -42,7 +42,7 @@ func TestListConceptsPageIsAKeysetOnTheKey(t *testing.T) {
 	kb := seedBundle(t, r, "kb")
 	seedBundle(t, r, "zz") // its rows are what a page past kb's end walks into
 	for _, p := range []string{"a/1", "a/2", "a/3", "a/4", "a/5"} {
-		seedFull(t, r, kb, conceptSpec{path: p, typ: "Note", title: p, description: "note " + p, content: "body " + p, version: 3})
+		seedFull(t, r, kb, &conceptSpec{path: p, typ: "Note", title: p, description: "note " + p, content: "body " + p, version: 3})
 	}
 
 	page, err := r.ListConceptsPage(ctx, "kb", "", "", 2, false)
@@ -97,7 +97,7 @@ func TestListConceptsShowCurrentKnowledgeInByteOrder(t *testing.T) {
 		{path: "notes/dep", status: "stable"}, {path: "notes/deploy/x", status: "draft"}, {path: "notes/dep/y", status: "stable"},
 		{path: "old", status: "deprecated"},
 	} {
-		seedFull(t, r, kb, c)
+		seedFull(t, r, kb, &c)
 	}
 	rows, err := r.ListConcepts(ctx, "kb", "", false)
 	require.NoError(t, err)
@@ -162,14 +162,14 @@ func TestListConceptsByTypeListsEveryStatusOfAType(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
-	seedFull(t, r, kb, conceptSpec{path: "tasks/b", typ: "Task", status: "open", title: "tasks/b", version: 2,
+	seedFull(t, r, kb, &conceptSpec{path: "tasks/b", typ: "Task", status: "open", title: "tasks/b", version: 2,
 		frontmatter: `{"type": "Task", "status": "open"}`, content: "---\ntype: Task\n---\nb\n"})
-	a := seedFull(t, r, kb, conceptSpec{path: "tasks/a", typ: "Task", status: "in_progress", title: "tasks/a", version: 4,
+	a := seedFull(t, r, kb, &conceptSpec{path: "tasks/a", typ: "Task", status: "in_progress", title: "tasks/a", version: 4,
 		frontmatter: `{"type": "Task", "status": "in_progress"}`, content: "---\ntype: Task\n---\na\n"})
-	seedFull(t, r, kb, conceptSpec{path: "tasks/c", typ: "Task", status: "done"})
-	seedFull(t, r, kb, conceptSpec{path: "skills/x", typ: skillType, title: "deploy", description: "when deploying",
+	seedFull(t, r, kb, &conceptSpec{path: "tasks/c", typ: "Task", status: "done"})
+	seedFull(t, r, kb, &conceptSpec{path: "skills/x", typ: skillType, title: "deploy", description: "when deploying",
 		frontmatter: `{"type": "Skill", "name": "deploy"}`, content: "---\ntype: Skill\n---\nx\n"})
-	seedFull(t, r, kb, conceptSpec{path: "notes/playbook", typ: "Playbook"})
+	seedFull(t, r, kb, &conceptSpec{path: "notes/playbook", typ: "Playbook"})
 	seedMany(t, r, kb, 60, func(i int) string { return fmt.Sprintf("notes/n%03d", i) })
 
 	tasks, err := r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{})
@@ -218,10 +218,10 @@ func TestListConceptContentsAndSkills(t *testing.T) {
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
 	seedBundle(t, r, "zz")
-	seedFull(t, r, kb, conceptSpec{path: "skills/x", typ: skillType, status: "deprecated", content: "---\ntype: Skill\n---\nx\n"})
-	a := seedFull(t, r, kb, conceptSpec{path: "a", typ: "Note", content: "---\ntype: Note\n---\na\n"})
-	seedFull(t, r, kb, conceptSpec{path: "tasks/t", typ: "Task", status: "done", content: "---\ntype: Task\n---\nt\n"})
-	seedFull(t, r, kb, conceptSpec{path: "skills/y", typ: skillType, content: "---\ntype: Skill\n---\ny\n"})
+	x := seedFull(t, r, kb, &conceptSpec{path: "skills/x", typ: skillType, status: "deprecated", content: "---\ntype: Skill\n---\nx\n"})
+	a := seedFull(t, r, kb, &conceptSpec{path: "a", typ: "Note", content: "---\ntype: Note\n---\na\n"})
+	seedFull(t, r, kb, &conceptSpec{path: "tasks/t", typ: "Task", status: "done", content: "---\ntype: Task\n---\nt\n"})
+	seedFull(t, r, kb, &conceptSpec{path: "skills/y", typ: skillType, content: "---\ntype: Skill\n---\ny\n"})
 
 	files, err := r.ListConceptContents(ctx, "kb")
 	require.NoError(t, err)
@@ -239,7 +239,7 @@ func TestListConceptContentsAndSkills(t *testing.T) {
 	skills, err := r.ListSkillConcepts(ctx, "kb")
 	require.NoError(t, err)
 	require.Len(t, skills, 2)
-	assert.Equal(t, SkillConcept{Path: "skills/x", Content: "---\ntype: Skill\n---\nx\n"}, skills[0], "any status: a deprecated skill is stored still")
+	assert.Equal(t, SkillConcept{ID: x, Path: "skills/x", Content: "---\ntype: Skill\n---\nx\n"}, skills[0], "any status: a deprecated skill is stored still")
 	assert.Equal(t, "skills/y", skills[1].Path)
 	none, err := r.ListSkillConcepts(ctx, "nowhere")
 	require.NoError(t, err)

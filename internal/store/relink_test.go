@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -22,10 +23,10 @@ func TestRelinkClosesTheLinksOfACreatedPath(t *testing.T) {
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
 	seedBundle(t, r, "zz")
-	y := seedFull(t, r, kb, conceptSpec{path: "notes/y", linkPaths: []string{"notes/x", "notes/gone"},
+	y := seedFull(t, r, kb, &conceptSpec{path: "notes/y", linkPaths: []string{"notes/x", "notes/gone"},
 		content: "---\ntype: Note\n---\n[x](x.md) [gone](gone.md)\n", version: 3})
-	seedFull(t, r, kb, conceptSpec{path: "notes/z"})
-	x := seedFull(t, r, kb, conceptSpec{path: "notes/x", version: 2})
+	seedFull(t, r, kb, &conceptSpec{path: "notes/z"})
+	x := seedFull(t, r, kb, &conceptSpec{path: "notes/x", version: 2})
 
 	sources, err := r.RelinkSources(ctx, "kb", "notes/x")
 	require.NoError(t, err)
@@ -104,9 +105,9 @@ func TestRelinkBundleIsAPassOverTheBundle(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
-	a := seedFull(t, r, kb, conceptSpec{path: "a", linkPaths: []string{"b", "nowhere"}, content: "---\ntype: Note\n---\nlinks: b nowhere\n"})
-	b := seedFull(t, r, kb, conceptSpec{path: "b", linkPaths: []string{"c"}, content: "---\ntype: Note\n---\nlinks: c\n"})
-	c := seedFull(t, r, kb, conceptSpec{path: "c", content: "---\ntype: Note\n---\nno links here\n"})
+	a := seedFull(t, r, kb, &conceptSpec{path: "a", linkPaths: []string{"b", "nowhere"}, content: "---\ntype: Note\n---\nlinks: b nowhere\n"})
+	b := seedFull(t, r, kb, &conceptSpec{path: "b", linkPaths: []string{"c"}, content: "---\ntype: Note\n---\nlinks: c\n"})
+	c := seedFull(t, r, kb, &conceptSpec{path: "c", content: "---\ntype: Note\n---\nno links here\n"})
 	linkConcepts(t, r, a, c, "link") // stale: the file of a no longer links to c
 
 	edges, err := r.RelinkBundle(ctx, "kb", "", linksOfLine)
@@ -122,7 +123,7 @@ func TestRelinkBundleIsAPassOverTheBundle(t *testing.T) {
 	edges, err = r.RelinkBundle(ctx, "kb", "c", linksOfLine)
 	require.NoError(t, err)
 	assert.Equal(t, 1, edges, "only b names c")
-	_, err = r.RelinkBundle(ctx, "kb", "", func(RelinkSource) ([]LinkInput, error) { return nil, fmt.Errorf("a parser that fails") })
+	_, err = r.RelinkBundle(ctx, "kb", "", func(RelinkSource) ([]LinkInput, error) { return nil, errors.New("a parser that fails") })
 	require.ErrorContains(t, err, "relink a: a parser that fails", "the pass stops at the first source that does not parse")
 }
 
@@ -134,23 +135,21 @@ func TestRelinkWritersConflictInsteadOfDuplicating(t *testing.T) {
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
 	src := RelinkSource{Key: "kb/s", Path: "s", Version: 1}
-	src.ID = seedFull(t, r, kb, conceptSpec{path: "s"})
-	seedFull(t, r, kb, conceptSpec{path: "t1"})
-	seedFull(t, r, kb, conceptSpec{path: "t2"})
+	src.ID = seedFull(t, r, kb, &conceptSpec{path: "s"})
+	seedFull(t, r, kb, &conceptSpec{path: "t1"})
+	seedFull(t, r, kb, &conceptSpec{path: "t2"})
 	links := []LinkInput{{Kind: "link", Path: "t1"}, {Kind: "source", Path: "t2"}}
 
 	var wg sync.WaitGroup
 	errs := make([]error, 4)
 	for i := range errs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			edges, relinked, err := r.RelinkTo(ctx, src, links)
 			if err == nil && (!relinked || edges != 2) {
 				err = fmt.Errorf("edges %d, relinked %v", edges, relinked)
 			}
 			errs[i] = err
-		}()
+		})
 	}
 	wg.Wait()
 	for _, err := range errs {
