@@ -440,6 +440,69 @@ func (r *Repo) ListDependsOn(ctx context.Context, _ string, conceptIDs []int64) 
 	return deps, nil
 }
 
+// typedPage is how many concepts a listing reads when no limit is given —
+// the page the service's listings walk.
+const typedPage = 50
+
+// ListConceptsByType lists the concepts of a bundle with the type, in path
+// order, a page at a time: q.Prefix is a path prefix, q.Statuses the raw
+// status values (none: every status), q.After the path the page starts
+// after, q.Limit the page (50 when zero or less). Not-current concepts are
+// included on purpose: a task's status is its lifecycle, not its currency.
+// It is the listing of one bundle — a keyset on its prefixed key, cut
+// where the prefix ends (doc.go) — beside the equality indexes of `type`
+// and `status`. An unknown bundle is an empty page.
+func (r *Repo) ListConceptsByType(ctx context.Context, bundleID, typ string, q TypedQuery) ([]TypedConcept, error) {
+	const op = "list concepts by type"
+	limit := q.Limit
+	if limit <= 0 {
+		limit = typedPage
+	}
+	slug, err := r.bundleSlug(ctx, bundleID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	preds := []helix.SourcePredicate{
+		helix.SourceEq("bundle_id", bundleID),
+		helix.SourceEq("type", typ),
+	}
+	if len(q.Statuses) > 0 {
+		preds = append(preds, helix.SourceIsIn("status", q.Statuses))
+	}
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After("key", slug+"/"+q.After).
+		Where(helix.SourceAnd(preds...)).Asc("key").Limit(limit).
+		Props("$id", "key", "path", "type", "title", "description", "status", "version", "updated_at", "frontmatter"))
+	if err != nil {
+		return nil, opErr(op, err)
+	}
+	prefix := slug + "/" + q.Prefix
+	out := make([]TypedConcept, 0, len(rows))
+	for i := range rows {
+		// The first key outside the prefix ends the listing.
+		if !strings.HasPrefix(rows[i].Str("key"), prefix) {
+			break
+		}
+		out = append(out, TypedConcept{
+			ID:          rows[i].ID(),
+			Path:        rows[i].Str("path"),
+			Type:        rows[i].Str("type"),
+			Title:       rows[i].Str("title"),
+			Description: rows[i].Str("description"),
+			Status:      rows[i].Str("status"),
+			Version:     rows[i].Int("version"),
+			UpdatedAt:   rows[i].Time("updated_at"),
+			Frontmatter: []byte(rows[i].Str("frontmatter")),
+		})
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+	}
+	return out, nil
+}
+
 // staleCandidate is one task the janitor read: in_progress with a lease that
 // ran out (token named — the one to clear) or with none at all; and, for
 // the hygiene, a task of another status with a lease that ran out.
