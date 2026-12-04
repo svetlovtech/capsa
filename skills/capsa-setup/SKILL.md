@@ -520,7 +520,10 @@ capsa index                                       # embeds pending chunks (needs
 `capsa lint` exits 0 without errors; `capsa lint --dir DIR --fix` is a dry
 run that says what it would change and exits 1 when something would (add
 `--yes` to write). The import reports `lint: {errors, warnings}` too and is
-never blocked by them. `capsa import` prints one JSON document: the
+never blocked by them. A claimed task is left alone: a file that differs
+from a task a live lease sits on is not written and `--prune` does not
+delete it — the document counts them (`claimed_left`) and stderr names the
+paths; import again once they are free. `capsa import` prints one JSON document: the
 statistics of the import with its indexing step inside (`embedded`: how
 many pending chunks were embedded; `pending_chunks`: how many still wait).
 A large bundle on a slow local model: `--index=false` stores it at once and
@@ -608,6 +611,7 @@ names that machine's env file.
 | `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export and `--skills` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
 | `capsa lint --fix` exits 1 | a dry run found something to change; nothing was written | `capsa lint --fix --yes` to write it |
 | `capsa lint --fix --yes`, `okf_lint` with `fix: apply` or the admin lint route stop with `fix <path>: the task is held by another token: <path> is held by <holder> until …` | a task of the bundle is claimed: a claimed task is its holder's to write, and the fix writes as a token — or, from the CLI, with none, which holds no lease | by design; the fixes before it stand. The fix lands when the lease ends or is released, or run it as the holder |
+| `capsa import` logs `import left claimed tasks alone` and its document shows `"claimed_left": N` | N tasks of the bundle are claimed and the directory's files for them differ — a claim rewrites the status, so an unchanged directory counts too | by design; everything else was imported and the exit is 0. Import again once the tasks are free |
 | `capsa lint` prints `error [OKF-E…]` | the bundle is not conformant to OKF v0.3 | read `path:line`; `capsa lint --rules` says what each rule means; `docs/lint.md` has the table |
 | `memory_put` answers `writing a Skill needs the "skills" scope` | the token has `write` but not `skills` | by design; `capsa token create ... --scopes read,write,skills` for a client that may change skills |
 | `memory_put` answers `... exists, at version N; memory_get it, then put with expected_version N — or another path` | `expected_version: 0` (create only) on a path that is taken | `memory_get` it and put with its version, or choose another path |

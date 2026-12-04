@@ -152,7 +152,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/store/fts.go` | The full-text vector that names no language: the three legs built with one text-search configuration (`chunkTSVAt`), the bigram leg for unspaced runs, `SetFTSConfig` (the configuration is the database's), `BackfillFTS` (rows of an older shape or another configuration, rebuilt in passes), `ftsQuery` (a query's words — cut to five characters under `simple` — and its bigram fragments). | Decided by Unicode script ranges, never by a language. The one deliberate exception is the down migration of `000006`, which rebuilds the rows as the previous binary built them (journal 017). |
 | `internal/store/episodes.go` | `memory_episodes`' queue: the waiting episodes, their backlog vectors and the models that made them, the sources (`memory_episode_sources`). | The backlog vector is temporary — nulled at the mark — and no column of it is a content column. |
 | `internal/store/skill_files.go` | `memory_skill_files`: `skillFilesInTx` (the files written inside the concept's own transaction — `PutSkillWithFiles` wraps the concept and its files in one `InTx`), `ListSkillFiles`, `GetSkillFile`. | A file's content is a content column: never logged; every file is checked before anything is written. |
-| `internal/store/tasks.go` | `memory_task_leases`: the atomic claim (`ClaimTask`, one `INSERT … ON CONFLICT DO UPDATE … WHERE lease_until <= now()`), the queue (`ClaimNextReadyTask`, `FOR UPDATE SKIP LOCKED`), `RenewTaskLease`, `ReleaseTaskLease`, the janitor's `ExpireTaskLeases`; `ListConceptsByType` for the task and skill listings. | The lease row holds no content column. The database clock decides when a lease has run out. |
+| `internal/store/tasks.go` | `memory_task_leases`: the atomic claim (`ClaimTask`, one `INSERT … ON CONFLICT DO UPDATE … WHERE lease_until <= now()`), the queue (`ClaimNextReadyTask`, `FOR UPDATE SKIP LOCKED`), `RenewTaskLease`, `ReleaseTaskLease`, the janitor's `ExpireTaskLeases`; `ListHeldTasks` (the tasks a live lease sits on, with their stored file: what an import's graph takes for them); `ListConceptsByType` for the task and skill listings. | The lease row holds no content column. The database clock decides when a lease has run out. |
 | `internal/adminui/` | The admin console at `/admin/` (embedded static files; the design notes are `internal/adminui/DESIGN.md`). | No inline scripts or styles (CSP); render API strings with `textContent`. |
 | `internal/testdb/` | Scratch databases for tests: `New(t)` (migrated pool), `DSN(t)` (fresh, empty). | |
 | `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, provider constructors, and `Config.NewRepo(ctx, db)` — the door every process passes (`serve`, `mcp`, `import`, `index`…): the check that `CAPSA_FTS_CONFIG` names a configuration of *this* database. | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. `CAPSA_FTS_CONFIG` is refused at the first connection (`NewRepo`), not by `capsa doctor`. `Config.NewService` builds the service for the server and for `capsa mcp` alike. |
@@ -201,9 +201,11 @@ statement, in the same transaction** (`WriteOptions.Audit` / `AuditRow`, or `InT
 write that spans statements; `LockBundle` first when it touches a bundle's concepts).
 Under the audit lock the ids follow commits, so the feed never skips the change; a row
 that cannot be written takes the write back with it. A writer that is a token passes
-it; a writer with no token of its own — the CLI's `systemToken` — holds no lease, so
-**any** lease on the task refuses its write (`writeConcept` sets that rule for it). The
-one exception is the janitor, and it is no door: `ExpireTaskLeases` removes the lease
+it; a writer with no token of its own — the CLI's `systemToken`, an import — holds no
+lease, so **any live lease** on the task refuses its write (`writeConcept` sets that
+rule for it; an import passes it on every file, counts what it leaves as `claimed_left`
+and exits 0). A token's rule counts lease rows instead (`leaseGuard`). The one
+exception is the janitor, and it is no door: `ExpireTaskLeases` removes the lease
 that ran out before the write, which then runs under the same rule.
 
 **Add an admin API route.** The logic as a `service` method first; then
@@ -354,6 +356,10 @@ minutes away from its first write.
   it is split in halves down to one text, and only a chunk the model cannot embed
   in time on its own ends the import with `context deadline exceeded` after the
   bundle is stored — the worker's passes end the same way.
+- `capsa import` leaves a claimed task alone: a file that differs from a task a live
+  lease sits on is not written, `--prune` does not delete it, and the count is
+  `claimed_left` in the document, the paths on stderr, exit 0. An unchanged directory
+  already differs from a claimed task — the claim rewrites the status.
 - `capsa doctor` has a `warn` status that leaves `ready` true and names what to run:
   chunks with no recorded embedding model (the vectors made before migration `000005` —
   `capsa index`). A value 0.1.0 sealed is a failure, not a warning: `ready: false`,

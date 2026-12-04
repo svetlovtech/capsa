@@ -184,6 +184,39 @@ func (r *Repo) ListTaskLeases(ctx context.Context, bundleID string) ([]TaskLease
 	return out, opErr("list task leases", err)
 }
 
+// HeldTask is a task a live lease sits on, with the file that is stored:
+// what an import reads to leave the task alone — its graph is rebuilt from
+// the stored file, not from the directory's — and to name it.
+type HeldTask struct {
+	ID      int64  `db:"id"`
+	Path    string `db:"path"`
+	Content string `db:"content"`
+}
+
+// ListHeldTasks returns the tasks of the bundle a live lease sits on, in
+// path order, with their stored file. A lease that ran out is not listed:
+// the task is free. This is a read for the caller's next steps; whether a
+// write lands is decided in the write's own statement (leaseGuard,
+// DeleteConceptsNotIn), where a claim that lands meanwhile is met.
+func (r *Repo) ListHeldTasks(ctx context.Context, bundleID string) ([]HeldTask, error) {
+	rows, err := r.conn().Query(ctx, `SELECT c.id AS id, c.path AS path, c.content AS content
+		FROM memory_concepts c JOIN memory_task_leases l ON l.concept_id = c.id
+		WHERE c.bundle_id = $1::uuid AND l.lease_until > now() ORDER BY c.path`, bundleID)
+	if err != nil {
+		return nil, fmt.Errorf("list held tasks: %w", mapErr(err))
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[HeldTask])
+	if err != nil {
+		return nil, opErr("list held tasks", err)
+	}
+	for i := range out {
+		if out[i].Content, err = r.open(out[i].Content, conceptAAD(bundleID, out[i].Path)+"content"); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // ReleaseTaskLease deletes the lease of the task when it is the token's.
 // Returns false when the task had no lease of that token: released already,
 // or run out and taken by another token.
