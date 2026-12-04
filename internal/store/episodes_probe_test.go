@@ -65,14 +65,14 @@ func probeEpisodes(t *testing.T, r *Repo, b *Bundle, n, embedded int) {
 
 // probeCount is the engine's count() over a source: what CountEpisodeQueue
 // and CountWaitingEpisodes send. It answers the number and the raw answer.
-func probeCount(ctx context.Context, r *Repo, source helix.SourcePredicate) (int64, json.RawMessage, error) {
+func probeCount(ctx context.Context, r *Repo, source helix.SourcePredicate) (n int64, raw json.RawMessage, err error) {
 	q := helix.ReadQuery("probe_count")
 	q.VarAs("n", helix.G().NWithLabelWhere(helixdb.LabelEpisode, source).Count())
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("n"), &out); err != nil {
 		return 0, nil, err
 	}
-	raw := out["n"]
+	raw = out["n"]
 	var one int64
 	if err := json.Unmarshal(raw, &one); err == nil {
 		return one, raw, nil
@@ -141,31 +141,6 @@ func TestProbeEpisodeCountAndPages(t *testing.T) {
 	assert.Empty(t, rows, "an empty parameter list answers no rows")
 }
 
-// episodeCounter grows the episode counter under the lane: the five entries
-// of CounterIf, with names of this family's own. It answers the variable of
-// the counter (the node, once bumped) and of the fresh counter (the first
-// write makes it at 1): a node created from either reads the counter's value.
-func episodeCounter(w *writeBatch, lane string) (counter, fresh string) {
-	name := w.Str("_ec", helixdb.EpisodeCounter)
-	w.Bind("ec", helix.G().NWithLabelWhere(helixdb.LabelCounter, helix.SourceEq("name", name)))
-	w.When("ecl", lane, helix.G().N(helix.NodeVar("ec")).Limit(1))
-	w.When("ecb", "ecl", helix.G().N(helix.NodeVar("ec")).SetProperty("value", helix.ExprProp("value").Add(helix.ExprVal(int64(1)))))
-	w.Unless("ecn", "ec", helix.G().N(helix.NodeVar(lane)).Limit(1))
-	w.When("ecf", "ecn", helix.G().AddN(helixdb.LabelCounter, helix.Props{helix.Prop("name", name), helix.Prop("value", helix.F64(1))}))
-	return "ec", "ecf"
-}
-
-// probeSeq is the seq of the created episode, from the entry that ran.
-func probeSeq(ans *Answer) (seq int64, ok bool) {
-	for _, name := range []string{"s1", "s2"} {
-		rows, err := ans.Rows(name)
-		if err == nil && len(rows) > 0 {
-			return rows[0].Int64("seq"), true
-		}
-	}
-	return 0, false
-}
-
 // TestProbeEpisodeInsert is the shape of InsertEpisode: the bundle's lookup
 // as the lane, the episode counter grown inside the request, the node
 // created from the counter's — the one bumped or the one just made — and
@@ -193,7 +168,7 @@ func TestProbeEpisodeInsert(t *testing.T) {
 		w.Project("s2", "e2", "seq")
 		ans, err := r.Send(ctx, w)
 		require.NoError(t, err)
-		seq, ok := probeSeq(ans)
+		seq, ok := episodeSeqOf(ans)
 		require.True(t, ok, "the episode was created (bumped: %v, fresh: %v)", ans.Has("ecb"), ans.Has("ecf"))
 		assert.Equal(t, want, seq)
 		assert.Equal(t, 1, ans.Len("x1")+ans.Len("x2"), "one edge from the bundle")
@@ -211,7 +186,7 @@ func TestProbeEpisodeInsert(t *testing.T) {
 	ans, err := r.Send(ctx, w)
 	require.NoError(t, err)
 	assert.False(t, ans.Has("b"))
-	_, ok := probeSeq(ans)
+	_, ok := episodeSeqOf(ans)
 	assert.False(t, ok, "no episode")
 	row, found, err := r.One(ctx, helixdb.LabelCounter, "name", helixdb.EpisodeCounter, "value")
 	require.NoError(t, err)
@@ -406,7 +381,7 @@ func TestProbeEpisodeCites(t *testing.T) {
 	w = newWrite("unlink")
 	w.Bind("ca", ByID(w.I64s("_ia", []int64{ids["ca"]})))
 	w.Bind("d", helix.G().N(helix.NodeVar("ca")).In(helixdb.EdgeCites).DropEdgeLabeled(helix.NodeVar("ca"), helixdb.EdgeCites))
-	ans, err = r.Send(ctx, w)
+	_, err = r.Send(ctx, w)
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), countNodes(ctx, t, r, helixdb.LabelEpisode))
 	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeCites))
