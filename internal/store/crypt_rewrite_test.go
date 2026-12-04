@@ -82,8 +82,9 @@ func sealAs010(ctx context.Context, t *testing.T, r *Repo, box *Box) int {
 			n++
 		}
 
-		// A sealed row has no full-text vector, and the record of a shape is
-		// what the migrations leave it (fts_test.go): none.
+		// A sealed row's words are ciphertext in the word search index, as
+		// 0.1.0 left them: nothing is rebuilt here, and the index follows the
+		// column.
 		chunks, err := lockedRows[chunkRow](ctx, tx, "chunks", `SELECT concept_id, ord, heading, text FROM memory_chunks ORDER BY concept_id, ord`)
 		if err != nil {
 			return err
@@ -95,7 +96,7 @@ func sealAs010(ctx context.Context, t *testing.T, r *Repo, box *Box) int {
 			if !a && !b {
 				continue
 			}
-			if _, err := tx.Exec(ctx, `UPDATE memory_chunks SET heading = $3, text = $4, tsv = NULL, tsv_version = 0, tsv_config = NULL
+			if _, err := tx.Exec(ctx, `UPDATE memory_chunks SET heading = $3, text = $4
 				WHERE concept_id = $1 AND ord = $2`, k.ConceptID, k.Ord, heading, text); err != nil {
 				return err
 			}
@@ -317,19 +318,18 @@ func TestDecryptForgetsNoColumn(t *testing.T) {
 	require.NoError(t, err, "the database starts again")
 	require.NoError(t, legacy.ProveContentKey(ctx), "nothing sealed proves nothing")
 
-	// Every read works with no key at all, and the full-text vector is back:
-	// 0.1.0 withheld it from a sealed row, and the decrypt rebuilds it whole.
+	// Every read works with no key at all, and the words are findable
+	// again: the index follows the text the decrypt put back.
 	got, err = r.GetConcept(ctx, b.ID, "ops/canary")
 	require.NoError(t, err)
 	assert.Equal(t, marker, got.Title)
 	file, err = r.GetSkillFile(ctx, res.ID, "scripts/run.sh")
 	require.NoError(t, err)
 	assert.Equal(t, marker, file.Content)
-	fts, err := r.SearchFTS(ctx, []string{marker}, &Filter{BundleID: b.ID}, 10)
+	fts, err := r.SearchFTS(ctx, marker, &Filter{BundleID: b.ID}, 10)
 	require.NoError(t, err)
 	require.Len(t, fts, 1)
 	assert.Equal(t, marker, fts[0].Text)
-	assertShape(t, r, res.ID, 1, "simple")
 
 	// Again: nothing left to do.
 	n, err = legacy.DecryptAll(ctx)

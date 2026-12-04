@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -85,8 +86,9 @@ func assertMasked(t *testing.T, c Check, u *url.URL) {
 // long enough that its absence from a report means something.
 const rolePassword = "nocreate-password-not-shown"
 
-// A fresh database has no pgvector in it. The doctor names the fix, --fix
-// makes it, and the database is ready from then on with no fixing.
+// A fresh database has neither pgvector nor pg_search in it. The doctor
+// names the fix for each, --fix makes them, and the database is ready from
+// then on with no fixing.
 func TestDoctorFreshDatabaseFixCreatesExtension(t *testing.T) {
 	ctx := t.Context()
 	dsn := scratch(t)
@@ -96,19 +98,26 @@ func TestDoctorFreshDatabaseFixCreatesExtension(t *testing.T) {
 	before, err := Doctor(ctx, dsn, false, nil, "m", nil)
 	require.NoError(t, err)
 	assert.False(t, before.Ready)
-	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role"}, checkNames(before),
+	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "pg_search", "role"}, checkNames(before),
 		"the schema is not examined while an earlier check fails")
 	pgvector := checkOf(t, before, "pgvector")
 	assert.Equal(t, StatusFailed, pgvector.Status)
 	assert.Contains(t, pgvector.Detail, "not created")
 	assert.Contains(t, pgvector.Fix, "doctor --fix")
+	pgsearch := checkOf(t, before, "pg_search")
+	assert.Equal(t, StatusFailed, pgsearch.Status)
+	assert.Contains(t, pgsearch.Detail, "on the server but not created in this database")
+	assert.Contains(t, pgsearch.Fix, "CREATE EXTENSION pg_search CASCADE")
+	assert.Contains(t, pgsearch.Fix, searchRequirement)
 
 	fixed, err := Doctor(ctx, dsn, true, logger, "m", nil)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role", "schema"}, checkNames(fixed))
+	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "pg_search", "role", "schema"}, checkNames(fixed))
 	assertAllOK(t, fixed)
 	assert.Contains(t, checkOf(t, fixed, "pgvector").Detail, "created in this database")
+	assert.Contains(t, checkOf(t, fixed, "pg_search").Detail, "created in this database")
 	assert.Contains(t, logs.String(), "doctor created the pgvector extension")
+	assert.Contains(t, logs.String(), "doctor created the pg_search extension")
 	u, err := url.Parse(dsn)
 	require.NoError(t, err)
 	assertMasked(t, checkOf(t, fixed, "connect"), u)
@@ -119,6 +128,31 @@ func TestDoctorFreshDatabaseFixCreatesExtension(t *testing.T) {
 	assert.Equal(t, checkNames(fixed), checkNames(after))
 	assertAllOK(t, after)
 	assert.Contains(t, checkOf(t, after, "pgvector").Detail, "in this database", "created once, the extension stays")
+	assert.Contains(t, checkOf(t, after, "pg_search").Detail, "in this database")
+}
+
+// RequireSearchExtension is the doctor's check for a process that opens the
+// database without the doctor: the same words, as one error — and nothing
+// once the extension is there.
+func TestRequireSearchExtension(t *testing.T) {
+	dsn := scratch(t)
+	pool, err := pgxpool.New(t.Context(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	err = RequireSearchExtension(t.Context(), pool)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "pg_search "+searchVersionOn(t, pool)+" is on the server but not created in this database")
+	assert.Contains(t, err.Error(), "capsa doctor --fix")
+	require.NoError(t, MigrateUp(t.Context(), dsn, nil))
+	assert.NoError(t, RequireSearchExtension(t.Context(), pool), "made by the step every process passes")
+}
+
+// searchVersionOn is the pg_search the server could create.
+func searchVersionOn(t *testing.T, q queryer) string {
+	t.Helper()
+	var version string
+	require.NoError(t, q.QueryRow(t.Context(), `SELECT default_version FROM pg_available_extensions WHERE name = $1`, SearchExtension).Scan(&version))
+	return version
 }
 
 // A database that capsa 0.1.0 sealed is not ready: the server refuses to
@@ -330,9 +364,11 @@ func TestDoctorRoleWithoutCreate(t *testing.T) {
 	require.NoError(t, err)
 	asRole := *u
 	asRole.User = url.UserPassword(role, rolePassword)
+	bare(t, dsn)
 
 	// Without pgvector in the database, the role can create neither it nor
-	// the tables: both say so, and name a superuser as the way out.
+	// the tables: both extensions say so, and name a superuser as the way
+	// out.
 	err = MigrateUp(ctx, asRole.String(), slog.New(slog.DiscardHandler))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "superuser")
@@ -340,25 +376,32 @@ func TestDoctorRoleWithoutCreate(t *testing.T) {
 	report, err := Doctor(ctx, asRole.String(), true, nil, "m", nil)
 	require.NoError(t, err)
 	assert.False(t, report.Ready)
-	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role"}, checkNames(report),
+	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "pg_search", "role"}, checkNames(report),
 		"the schema is not applied while the role cannot create tables")
 	pgvector := checkOf(t, report, "pgvector")
 	assert.Equal(t, StatusFailed, pgvector.Status)
 	assert.Contains(t, pgvector.Detail, "creating it failed", "--fix tried and could not")
 	assert.Contains(t, pgvector.Fix, "may not create the extension")
+	pgsearch := checkOf(t, report, "pg_search")
+	assert.Equal(t, StatusFailed, pgsearch.Status)
+	assert.Contains(t, pgsearch.Detail, "creating it failed")
+	assert.Contains(t, pgsearch.Fix, "may not create the extension")
 	assertRoleRefused(t, report, &asRole)
 
-	// With pgvector in place, the role is the one thing in the way.
-	_, err = admin.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`)
+	// With both extensions in place (CASCADE brings pgvector), the role is
+	// the one thing in the way: pg_search is a superuser's to create — it is
+	// not a trusted extension — but not to use.
+	_, err = admin.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS pg_search CASCADE`)
 	require.NoError(t, err)
 
 	report, err = Doctor(ctx, asRole.String(), false, nil, "m", nil)
 	require.NoError(t, err)
 	assert.False(t, report.Ready)
-	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "role"}, checkNames(report),
+	assert.Equal(t, []string{"connect", "postgresql", "pgvector", "pg_search", "role"}, checkNames(report),
 		"the schema is not applied while the role cannot create tables")
 	assert.Equal(t, StatusOK, checkOf(t, report, "pgvector").Status)
-	assertRoleRefused(t, report, &asRole)
+	assert.Equal(t, StatusOK, checkOf(t, report, "pg_search").Status)
+	assert.Contains(t, checkOf(t, report, "pg_search").Detail, "may not read shared_preload_libraries", "the setting is a superuser's; the role is not asked")
 	assert.False(t, relationExists(t, admin, "memory_bundles"), "nothing was applied")
 }
 
@@ -478,4 +521,75 @@ func TestPgMessage(t *testing.T) {
 	assert.Equal(t, "relation does not exist", pgMessage(pgErr))
 	assert.Equal(t, "relation does not exist", pgMessage(fmt.Errorf("migrate up: %w", pgErr)), "found through the chain")
 	assert.Equal(t, "boom", pgMessage(errors.New("boom")))
+}
+
+func TestPgsearchInstallFix(t *testing.T) {
+	tests := []struct {
+		name  string
+		major int
+		host  string
+		want  []string
+	}{
+		{"a local server, by name", 17, "localhost", []string{"install pg_search (ParadeDB) on this server", "github.com/paradedb/paradedb/releases", "shared_preload_libraries", "paradedb/paradedb:0.27.1-pg17", "doctor --fix"}},
+		{"a local server, by address", 16, "127.0.0.1", []string{"on this server", "paradedb/paradedb:0.27.1-pg16"}},
+		{"a local server, by IPv6 address", 15, "::1", []string{"on this server", "paradedb/paradedb:0.27.1-pg15", "restart"}},
+		{"a local server, by a .local name", 18, "db.mac.local", []string{"on this server", "paradedb/paradedb:0.27.1-pg18"}},
+		{"a server ParadeDB has no package for", 14, "localhost", []string{"PostgreSQL 15 and newer only", "build pg_search from source"}},
+		{"a remote server", 17, "db.example.com", []string{"ask the server's administrator", "shared_preload_libraries"}},
+		{"a managed host: nothing is claimed", 17, "db.example.supabase.co", []string{"ask the server's administrator"}},
+		{"a managed host: nothing is claimed, Neon", 17, "db.example.neon.tech", []string{"ask the server's administrator"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := pgsearchInstallFix(tt.major, tt.host)
+			for _, want := range tt.want {
+				assert.Contains(t, got, want)
+			}
+			if tt.major >= 15 && localHost(tt.host) {
+				assert.Contains(t, got, "or use the "+searchImage(tt.major)+" Docker image")
+			}
+		})
+	}
+}
+
+func TestPreloadFix(t *testing.T) {
+	got := preloadFix(17)
+	assert.Contains(t, got, "shared_preload_libraries = 'pg_search'")
+	assert.Contains(t, got, "restart PostgreSQL")
+	assert.Contains(t, got, "paradedb/paradedb:0.27.1-pg17")
+	assert.Contains(t, got, "doctor --fix")
+}
+
+func TestPreloads(t *testing.T) {
+	assert.True(t, preloads("pg_search"))
+	assert.True(t, preloads("pg_search,pg_cron,pg_stat_statements"), "the ParadeDB image's value")
+	assert.True(t, preloads("pg_cron, pg_search , pg_stat_statements"), "spaces are nothing")
+	assert.False(t, preloads("pg_cron,pg_stat_statements"))
+	assert.False(t, preloads(""))
+	assert.False(t, preloads("pg_search_extra"), "a longer name is another library")
+}
+
+func TestSearchImage(t *testing.T) {
+	assert.Equal(t, "paradedb/paradedb:0.27.1-pg17", searchImage(17))
+	assert.Equal(t, "paradedb/paradedb:0.27.1-pg15", searchImage(15))
+	assert.Equal(t, "paradedb/paradedb:0.27.1-pg18", searchImage(18))
+	assert.Equal(t, searchImageTag, searchImage(14), "no package for it: the pinned tag as the example")
+}
+
+func TestCreateSearchExtensionFix(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"the role may not", &pgconn.PgError{Code: "42501"}, "may not create the extension"},
+		{"the files are missing", &pgconn.PgError{Code: "58P01"}, "files are missing"},
+		{"any other database error", &pgconn.PgError{Code: "53300"}, "superuser: CREATE EXTENSION pg_search CASCADE;"},
+		{"not a database error", errors.New("boom"), "superuser: CREATE EXTENSION pg_search CASCADE;"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Contains(t, createSearchExtensionFix(tt.err), tt.want)
+		})
+	}
 }

@@ -1,5 +1,5 @@
 // Package store is capsa's PostgreSQL repository: OKF bundles
-// and concepts with their chunks and edges, search (vector and full-text),
+// and concepts with their chunks and edges, search (vector and by words),
 // agent tokens, and the audit and query logs.
 //
 // Every statement is explicit parameterized SQL; output columns carry the
@@ -58,9 +58,6 @@ type Repo struct {
 	// connection holds (rewriteContent); zero is rewriteDefaultWait. A test
 	// shortens it to reach the branch where the wait runs out.
 	rewriteWait time.Duration
-	// ftsConfig is the text-search configuration the three legs of a
-	// full-text vector are built with (SetFTSConfig; fts.go); empty is simple.
-	ftsConfig string
 }
 
 // conn is what the statements run on: the pool, or the transaction of the
@@ -97,7 +94,7 @@ func (r *Repo) InTx(ctx context.Context, fn func(tx *Repo) error) error {
 	// A committed transaction's rollback is a no-op: this only undoes an
 	// abandoned one.
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := fn(&Repo{db: r.db, tx: tx, box: r.box, rewriteWait: r.rewriteWait, ftsConfig: r.ftsConfig}); err != nil {
+	if err := fn(&Repo{db: r.db, tx: tx, box: r.box, rewriteWait: r.rewriteWait}); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -157,7 +154,7 @@ const rewriteDefaultWait = 30 * time.Second
 
 // New returns a repository over the service's pool.
 func New(db *pgxpool.Pool) *Repo {
-	return &Repo{db: db, rewriteWait: rewriteDefaultWait, ftsConfig: noDictionary}
+	return &Repo{db: db, rewriteWait: rewriteDefaultWait}
 }
 
 // SetBox gives the repository the key that opens the sealed values of a 0.1.0
@@ -954,8 +951,8 @@ func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []Chun
 			if j < 0 || stored[j].Ord == c.Ord {
 				continue
 			}
-			moved.Queue(`UPDATE memory_chunks SET ord = $2, heading = $3, text = $4, tsv = `+r.chunkTSVAt(5)+`, tsv_version = $8, tsv_config = $9 WHERE id = $1`,
-				stored[j].ID, -c.Ord-1, c.Heading, c.Text, c.Heading, c.Text, bigramVector(c.Heading, c.Text), tsvShape, r.ftsConfig)
+			moved.Queue(`UPDATE memory_chunks SET ord = $2, heading = $3, text = $4 WHERE id = $1`,
+				stored[j].ID, -c.Ord-1, c.Heading, c.Text)
 		}
 		if err := tx.SendBatch(ctx, moved).Close(); err != nil {
 			return mapErr(err)
@@ -979,8 +976,8 @@ func (r *Repo) ReplaceChunks(ctx context.Context, conceptID int64, chunks []Chun
 			if kept[i] >= 0 {
 				continue
 			}
-			fresh.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text, tsv, tsv_version, tsv_config) VALUES ($1, $2, $3, $4, `+r.chunkTSVAt(5)+`, $8, $9)`,
-				conceptID, c.Ord, c.Heading, c.Text, c.Heading, c.Text, bigramVector(c.Heading, c.Text), tsvShape, r.ftsConfig)
+			fresh.Queue(`INSERT INTO memory_chunks (concept_id, ord, heading, text) VALUES ($1, $2, $3, $4)`,
+				conceptID, c.Ord, c.Heading, c.Text)
 		}
 		if err := tx.SendBatch(ctx, fresh).Close(); err != nil {
 			return mapErr(err)

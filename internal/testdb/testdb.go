@@ -1,6 +1,6 @@
-// Package testdb gives the tests a scratch database with the pgvector
-// extension and the migrations applied — the way the binary applies them at
-// start.
+// Package testdb gives the tests a scratch database with the two extensions
+// capsa requires — pgvector and pg_search — and the migrations applied, the
+// way the binary applies them at start.
 package testdb
 
 import (
@@ -18,15 +18,18 @@ import (
 
 // New creates a scratch database for the test or the benchmark, migrates it
 // and returns a pool. Without DB_PORT the test is skipped; CI provides the
-// instance (pgvector/pgvector image), and with DB_PORT set and PostgreSQL
-// not answering the test fails.
+// instance (the paradedb/paradedb image), and with DB_PORT set and PostgreSQL
+// not answering the test fails. The word search index is built by the same
+// MigrateUp the binary runs: a test that searches finds it there.
 func New(tb testing.TB) *pgxpool.Pool {
 	tb.Helper()
 	dsn := Create(tb)
 	if err := database.MigrateUp(tb.Context(), dsn, nil); err != nil {
 		tb.Fatalf("migrate: %v", err)
 	}
-	pool, err := pgxpool.New(tb.Context(), dsn)
+	// The pool is the binary's: the connection settings come with it, the
+	// word search's plan mode included, as they do for the server.
+	pool, err := database.OpenWithVector(tb.Context(), dsn, database.DefaultVectorEFSearch)
 	if err != nil {
 		tb.Fatalf("pool: %v", err)
 	}
@@ -34,10 +37,12 @@ func New(tb testing.TB) *pgxpool.Pool {
 	return pool
 }
 
-// Create makes a fresh, empty scratch database with the pgvector extension
-// for the test and returns its connection string: for a test that applies
-// the migrations itself, the way the binary does. The database is dropped
-// when the test ends.
+// Create makes a fresh, empty scratch database with the pgvector and pg_search
+// extensions for the test and returns its connection string: for a test that
+// applies the migrations itself, the way the binary does. The database is
+// dropped when the test ends. (On the ParadeDB image both are created in
+// template1, so this finds them there already; on a server whose template has
+// neither it is what puts them in, as the binary's MigrateUp would.)
 func Create(tb testing.TB) string {
 	tb.Helper()
 	dsn := DSN(tb)
@@ -54,6 +59,10 @@ func Create(tb testing.TB) string {
 	}
 	if _, err := admin.Exec(tb.Context(), `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
 		tb.Fatalf("the scratch database needs pgvector: %v", err)
+	}
+	// CASCADE brings pgvector where it is not yet; pg_search requires it.
+	if _, err := admin.Exec(tb.Context(), `CREATE EXTENSION IF NOT EXISTS pg_search CASCADE`); err != nil {
+		tb.Fatalf("the scratch database needs pg_search: %v", err)
 	}
 	_ = admin.Close(tb.Context())
 	return dsn
