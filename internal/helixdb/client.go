@@ -89,6 +89,15 @@ func New(rawURL string, opts ...Option) (*Client, error) {
 // URL is the server's address, as it was given and normalised.
 func (c *Client) URL() string { return c.base.String() }
 
+// Close releases what the client holds: its idle connections to the server,
+// and the embedded database when the client is over one. The client is not
+// used after it.
+func (c *Client) Close() error {
+	err := c.sdk.Close()
+	c.http.CloseIdleConnections()
+	return err
+}
+
 // Exec sends an operation-tree request: the vector and text searches, and
 // the index operations, which Cypher has no syntax for. A write batch is one
 // transaction — if any entry fails, nothing commits. out is decoded when it
