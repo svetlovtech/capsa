@@ -3,93 +3,275 @@ package helixdb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
 )
 
-// The labels of capsa's graph. A node carries exactly one label and an edge
-// exactly one type. The edges are HAS_CONCEPT (a bundle's concepts),
-// HAS_CHUNK (a concept's chunks), HAS_VERSION (a concept's earlier content),
-// HAS_FILE (a skill's files), CITES (an episode's sources) and LINKS (an OKF
-// link between two concepts, its kind a property of the edge).
+// The graph of capsa: the contract's one home in the repository. Nothing
+// else in the store defines a label, an edge type or an index — a change
+// here is a change to every file of internal/store.
+//
+// One label per node, one type per edge. A property that is absent is not
+// there (not null): a pending chunk has no `embedding`; a free task has no
+// `lease_until`. A null is never written: under a range index it fails the
+// write (`invalid_secondary_index_value: unsupported range value type Null`),
+// and an absent property is accepted. Booleans only under equality indexes (a
+// bool on a range-indexed property fails the write with the same code). Every
+// instant is an i64 of milliseconds since the epoch, set with
+// `helix.ExprTimestamp()` or sent as an i64 parameter: a native request cannot
+// add a duration to a datetime. Every number an index orders is written one
+// way only — the server's `add` makes an f64 (`2.0`), a parameter and a bare
+// timestamp are an i64. A node that belongs to a bundle carries the bundle
+// twice: `bundle`, its slug, for the key's prefix and for people, and
+// `bundle_id`, its uuid, for the service and the tokens' restrictions; the
+// equality index is on `bundle_id`.
+//
+//	Label       | Properties | Indexes
+//	------------|------------|--------
+//	`Bundle`    | `id` (uuid), `slug`, `title`, `description`, `okf_version`, `settings` (JSON string), `created_at`, `updated_at` (i64 ms) | `slug` unique; `id` eq
+//	`Concept`   | `$id` = the concept id; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `path`, `key` = `slug + "/" + path`, `type`, `title`, `description`, `tags`[] (the export's), `status`, `stale_after`? (i64 ms), `stale_malformed`, `superseded_by`, `trust_tier`, `frontmatter` (JSON string), `body`, `content`, `content_hash`, `version` (i64), `created_by`, `created_at`, `updated_at` (i64 ms), `link_paths`[] (the bundle-relative paths its links name); for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` (i64 ms) — absent when nobody holds it | `key` unique AND range asc (the listing: one bound, cut to the bundle's prefix); `bundle_id` eq; `type` eq; `status` eq; `id` eq
+//	`Chunk`     | `$id`; an edge from its concept; `ord` (i64), `heading`, `text`, `embedding`? (f32[]), `embedding_model`?, `pending` (bool: no vector yet, or one another known model made — it keeps that vector until it is made again) | `text` BM25; `embedding` vector cosine (dim = the model's); `pending` eq; `embedding_model` eq
+//	`Version`   | `$id`; an edge from its concept; `version` (i64), `content`, `content_hash`, `actor`, `created_at` (i64 ms) | —
+//	`SkillFile` | `$id`; an edge from its skill; `path`, `media_type`, `size`, `sha256`, `content`, `created_at` (i64 ms) | —
+//	`Episode`   | `$id`; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `content`, `actor`, `happened_at` (i64 ms), `seq` (f64 from the episode counter: the episode's id and the queue's order), `pending` (bool: not consolidated), `consolidated_at`? (i64 ms), `outcome`, `embedded` (bool), `embedding`?, `embedding_model`? | `bundle_id` eq; `pending` eq; `embedded` eq; `seq` range asc AND eq; `embedding_model` eq; `embedding` vector cosine
+//	`Token`     | `id` (uuid), `name`, `hash` (SHA-256 hex), `prefix`, `scopes`[], `bundle_ids`[] (uuids; absent = all), `created_at`, `last_used_at`?, `revoked_at`? (i64 ms) | `name` unique; `hash` unique; `id` eq
+//	`Audit`     | `seq` (f64 from the audit counter), `at` (i64 ms), `token_id`?, `actor`, `action`, `bundle`? (slug), `bundle_id`?, `path`?, `detail` (JSON string), `changed`? | `seq` range asc; `bundle_id` eq; `action` eq; `changed` eq
+//	`QueryLog`  | `$id`; `token_id`?, `tool`, `query`, `bundle`?, `mode`, `latency_ms`, `results`, `top_score`?, `at` (i64 ms), `nid` (the node's own id, set by the entry after the create — a unique, monotonic sort key, because `at` ties at a millisecond) | `at` range; `nid` range asc; `tool` eq
+//	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed, `episode` numbers the episodes from 1 | `name` unique
+//	`Meta`      | `name`, `value` (strings) — `embedding_model`: the model the store was last indexed with | `name` unique
+//	`Tag`       | `name` | `name` unique — a concept's tags are `HAS_TAG` edges to these nodes (a search filters by tag through them: the engine has no membership predicate over an array); `Concept.tags` stays for the export
+//
+// Two indexes of the table are not in the list the plan made for Audit:
+// `action` and `changed`. The change feed filters on both beside its range,
+// and a filter without an index is named by `/v2/diagnostics`
+// (`queries.missing_indexes`) on every read: measured 2026-12-04 on 6,000
+// rows — 1.9 ms → 1.4 ms for the membership on `action`, the same time for
+// `changed`, and a quiet diagnostics.
+//
+// Edges: `HAS_CONCEPT` (Bundle → Concept), `HAS_CHUNK` (Concept → Chunk),
+// `HAS_VERSION` (Concept → Version), `HAS_FILE` (Concept → SkillFile),
+// `HAS_EPISODE` (Bundle → Episode), `CITES` (Episode → Concept), `LINKS`
+// (Concept → Concept, `kind` a property of the edge) and `HAS_TAG`
+// (Concept → Tag).
+//
+// Not in the graph until the console track decides it: the nodes of a user
+// and of a session (journal 027), and a task's notes.
 const (
 	LabelBundle    = "Bundle"
 	LabelConcept   = "Concept"
 	LabelChunk     = "Chunk"
+	LabelVersion   = "Version"
 	LabelSkillFile = "SkillFile"
 	LabelEpisode   = "Episode"
+	LabelTag       = "Tag"
 	LabelToken     = "Token"
-	LabelUser      = "User"
 	LabelAudit     = "Audit"
 	LabelQueryLog  = "QueryLog"
 	LabelCounter   = "Counter"
+	LabelMeta      = "Meta"
 )
 
 // Labels lists every label, for a store that is emptied or counted.
 var Labels = []string{
-	LabelBundle, LabelConcept, LabelChunk, LabelSkillFile, LabelEpisode,
-	LabelToken, LabelUser, LabelAudit, LabelQueryLog, LabelCounter,
+	LabelBundle, LabelConcept, LabelChunk, LabelVersion, LabelSkillFile, LabelEpisode,
+	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelMeta,
 }
 
-// The indexes of the graph, by name.
+// The edge types of the graph: what hangs under a node hangs behind an edge.
+// A child (chunk, version, file) is replaced inside its parent's own write.
+// An edge is removed alone with `OutE(label).Drop()`; `Drop()` over
+// `Out(label)` deletes the nodes at the other end (TestLiveDropEdgeRemovesTheEdgeAlone).
 const (
-	IdxBundleSlug   = "bundle.slug"   // unique: a bundle is named by it
-	IdxBundleID     = "bundle.id"     // a token's bundle restriction names ids
-	IdxConceptKey   = "concept.key"   // unique: the bundle's id and the path
-	IdxConceptID    = "concept.id"    // chunks, leases, episodes and tools name it
-	IdxChunkText    = "chunk.text"    // BM25: the word search
-	IdxChunkPending = "chunk.pending" // the indexer's pass reads only these
-	IdxTokenName    = "token.name"    // unique
-	IdxTokenHash    = "token.hash"    // unique: the SHA-256 of the plaintext
-	IdxTokenID      = "token.id"      // revocation, the audit log
-	IdxUserLogin    = "user.login"    // unique
-	IdxUserID       = "user.id"       // a session's user
-	IdxAuditSeq     = "audit.seq"     // the change feed walks it in order
-	IdxCounterName  = "counter.name"  // unique: the audit sequence
-	IdxQueryLogAt   = "query_log.at"  // the recent queries and their statistics
-	IdxChunkVector  = "chunk.embedding"
-	IdxEpisodeVec   = "episode.embedding"
+	EdgeHasConcept = "HAS_CONCEPT"
+	EdgeHasChunk   = "HAS_CHUNK"
+	EdgeHasVersion = "HAS_VERSION"
+	EdgeHasFile    = "HAS_FILE"
+	EdgeHasEpisode = "HAS_EPISODE"
+	EdgeCites      = "CITES"
+	EdgeLinks      = "LINKS"
+	EdgeHasTag     = "HAS_TAG"
 )
 
+// The names of the graph's counters. A counter is one node of the label
+// Counter, read and grown inside the write that takes a number from it, so
+// its numbers follow commits and have no gap. The first write that needs one
+// makes it, at 1 — as an f64, because the server's add makes one.
+const (
+	// AuditCounter orders the change feed: every audit row's `seq`.
+	AuditCounter = "audit"
+	// EpisodeCounter numbers the episodes, from 1: an episode's id.
+	EpisodeCounter = "episode"
+)
+
+// The indexes of the graph, by name: what capsa calls an index in an error,
+// in the doctor, and in the answer of Ensure. The name is the label and the
+// property, lower-cased; a second index of one property says what it is for.
+const (
+	IdxBundleSlug            = "bundle.slug"       // unique: a bundle is named by it
+	IdxBundleID              = "bundle.id"         // a token's bundle restriction names ids
+	IdxConceptKey            = "concept.key"       // unique: the bundle's slug and the path
+	IdxConceptKeyRange       = "concept.key.range" // the listing: one bound, cut to the bundle's prefix
+	IdxConceptID             = "concept.id"        // chunks, leases, episodes and tools name it
+	IdxConceptBundleID       = "concept.bundle_id"
+	IdxConceptType           = "concept.type"
+	IdxConceptStatus         = "concept.status"
+	IdxChunkText             = "chunk.text" // BM25: the word search
+	IdxChunkPending          = "chunk.pending"
+	IdxChunkEmbeddingModel   = "chunk.embedding_model" // the model-switch pass finds the old model's chunks
+	IdxEpisodeBundleID       = "episode.bundle_id"
+	IdxEpisodePending        = "episode.pending"
+	IdxEpisodeEmbedded       = "episode.embedded"
+	IdxEpisodeSeq            = "episode.seq"    // the queue's order
+	IdxEpisodeSeqEq          = "episode.seq.eq" // episodes are looked up by lists of ids
+	IdxEpisodeEmbeddingModel = "episode.embedding_model"
+	IdxMetaName              = "meta.name"  // unique
+	IdxTagName               = "tag.name"   // unique
+	IdxTokenName             = "token.name" // unique
+	IdxTokenHash             = "token.hash" // unique: the SHA-256 of the plaintext
+	IdxTokenID               = "token.id"   // revocation, the audit log
+	IdxAuditSeq              = "audit.seq"  // the change feed walks it in order
+	IdxAuditBundleID         = "audit.bundle_id"
+	IdxAuditAction           = "audit.action"  // the feed's fifteen kinds
+	IdxAuditChanged          = "audit.changed" // the feed hides a write that changed nothing
+	IdxCounterName           = "counter.name"  // unique: the counters
+	IdxQueryLogAt            = "query_log.at"
+	IdxQueryLogTool          = "query_log.tool" // the statistics by tool
+	IdxQueryLogNid           = "query_log.nid"  // the newest queries, in a unique order
+	IdxChunkVector           = "chunk.embedding"
+	IdxEpisodeVec            = "episode.embedding"
+)
+
+// vectorDim is a width Indexes is asked for when every index is wanted: the
+// vector ones exist only once a width is known, and any width lists them.
+const vectorDim = 1
+
 // Index is one index of the graph: the name capsa knows it by — in an error,
-// in the doctor — and its definition on the server.
+// in the doctor — and its definition on the server. What it is built over
+// is known to the ones Indexes makes; an Index built elsewhere carries no
+// description, and Label, Property and Unique answer nothing.
 type Index struct {
 	Name string
 	Spec helix.IndexSpec
+	// desc says what the index is built over, and whether it refuses a
+	// value that is already there.
+	desc *indexDesc
 }
+
+type indexDesc struct {
+	label, property string
+	unique          bool
+}
+
+// Label is the node label the index is built over, "" when unknown.
+func (i Index) Label() string {
+	if i.desc == nil {
+		return ""
+	}
+	return i.desc.label
+}
+
+// Property is the property the index orders, "" when unknown.
+func (i Index) Property() string {
+	if i.desc == nil {
+		return ""
+	}
+	return i.desc.property
+}
+
+// Unique reports whether the index refuses a value that is already there.
+func (i Index) Unique() bool { return i.desc != nil && i.desc.unique }
 
 // Indexes is every index of the graph. dim is the width of the embedding
 // vectors, 0 when no embeddings provider is configured: an index has one
 // dimension (the server's documentation, read 2026-12-04), so the two vector
 // indexes exist only once that width is known. Both rank by cosine distance.
 func Indexes(dim uint) []Index {
-	unique, plain := helix.NodeUniqueEqualityIndex, helix.NodeEqualityIndex
 	indexes := []Index{
-		{IdxBundleSlug, unique(LabelBundle, "slug")},
-		{IdxBundleID, plain(LabelBundle, "id")},
-		{IdxConceptKey, unique(LabelConcept, "key")},
-		{IdxConceptID, plain(LabelConcept, "id")},
-		{IdxChunkText, helix.NodeTextIndex(LabelChunk, "text")},
-		{IdxChunkPending, plain(LabelChunk, "pending")},
-		{IdxTokenName, unique(LabelToken, "name")},
-		{IdxTokenHash, unique(LabelToken, "hash")},
-		{IdxTokenID, plain(LabelToken, "id")},
-		{IdxUserLogin, unique(LabelUser, "login")},
-		{IdxUserID, plain(LabelUser, "id")},
-		{IdxAuditSeq, helix.NodeRangeIndex(LabelAudit, "seq")},
-		{IdxCounterName, unique(LabelCounter, "name")},
-		{IdxQueryLogAt, helix.NodeRangeIndex(LabelQueryLog, "at")},
+		uniqueIndex(IdxBundleSlug, LabelBundle, "slug"),
+		eqIndex(IdxBundleID, LabelBundle, "id"),
+		uniqueIndex(IdxConceptKey, LabelConcept, "key"),
+		rangeIndex(IdxConceptKeyRange, LabelConcept, "key"),
+		eqIndex(IdxConceptID, LabelConcept, "id"),
+		eqIndex(IdxConceptBundleID, LabelConcept, "bundle_id"),
+		eqIndex(IdxConceptType, LabelConcept, "type"),
+		eqIndex(IdxConceptStatus, LabelConcept, "status"),
+		newIndex(IdxChunkText, LabelChunk, "text", helix.NodeTextIndex(LabelChunk, "text"), false),
+		eqIndex(IdxChunkPending, LabelChunk, "pending"),
+		eqIndex(IdxChunkEmbeddingModel, LabelChunk, "embedding_model"),
+		eqIndex(IdxEpisodeBundleID, LabelEpisode, "bundle_id"),
+		eqIndex(IdxEpisodePending, LabelEpisode, "pending"),
+		eqIndex(IdxEpisodeEmbedded, LabelEpisode, "embedded"),
+		rangeIndex(IdxEpisodeSeq, LabelEpisode, "seq"),
+		eqIndex(IdxEpisodeSeqEq, LabelEpisode, "seq"),
+		eqIndex(IdxEpisodeEmbeddingModel, LabelEpisode, "embedding_model"),
+		uniqueIndex(IdxMetaName, LabelMeta, "name"),
+		uniqueIndex(IdxTagName, LabelTag, "name"),
+		uniqueIndex(IdxTokenName, LabelToken, "name"),
+		uniqueIndex(IdxTokenHash, LabelToken, "hash"),
+		eqIndex(IdxTokenID, LabelToken, "id"),
+		rangeIndex(IdxAuditSeq, LabelAudit, "seq"),
+		eqIndex(IdxAuditBundleID, LabelAudit, "bundle_id"),
+		eqIndex(IdxAuditAction, LabelAudit, "action"),
+		eqIndex(IdxAuditChanged, LabelAudit, "changed"),
+		uniqueIndex(IdxCounterName, LabelCounter, "name"),
+		rangeIndex(IdxQueryLogAt, LabelQueryLog, "at"),
+		eqIndex(IdxQueryLogTool, LabelQueryLog, "tool"),
+		rangeIndex(IdxQueryLogNid, LabelQueryLog, "nid"),
 	}
 	if dim > 0 {
-		indexes = append(indexes,
-			Index{IdxChunkVector, helix.NodeVectorIndex(LabelChunk, "embedding", dim, helix.VectorDistanceCosine)},
-			Index{IdxEpisodeVec, helix.NodeVectorIndex(LabelEpisode, "embedding", dim, helix.VectorDistanceCosine)},
-		)
+		indexes = append(indexes, VectorIndexes(dim)...)
 	}
 	return indexes
+}
+
+func newIndex(name, label, property string, spec helix.IndexSpec, unique bool) Index {
+	return Index{Name: name, Spec: spec, desc: &indexDesc{label: label, property: property, unique: unique}}
+}
+
+func uniqueIndex(name, label, property string) Index {
+	return newIndex(name, label, property, helix.NodeUniqueEqualityIndex(label, property), true)
+}
+
+func eqIndex(name, label, property string) Index {
+	return newIndex(name, label, property, helix.NodeEqualityIndex(label, property), false)
+}
+
+func rangeIndex(name, label, property string) Index {
+	return newIndex(name, label, property, helix.NodeRangeIndex(label, property), false)
+}
+
+// IndexOf names the index built over a label's property: the one that can
+// refuse a value when there are several, and the unique ones first. ok is
+// false for a property the graph has no index on.
+func IndexOf(label, property string) (Index, bool) {
+	var found Index
+	ok := false
+	for _, ix := range Indexes(vectorDim) {
+		if ix.desc == nil || ix.Label() != label || ix.Property() != property {
+			continue
+		}
+		switch {
+		case !ok, ix.Unique() && !found.Unique():
+			found, ok = ix, true
+		}
+	}
+	return found, ok
+}
+
+// VectorIndexes are the two indexes whose width is the embedding model's, at
+// that width: what a test harness drops at one width and builds at another.
+// A store that finds another width there does not drop them — every vector
+// must be made again first.
+func VectorIndexes(dim uint) []Index {
+	return []Index{
+		newIndex(IdxChunkVector, LabelChunk, "embedding", helix.NodeVectorIndex(LabelChunk, "embedding", dim, helix.VectorDistanceCosine), false),
+		newIndex(IdxEpisodeVec, LabelEpisode, "embedding", helix.NodeVectorIndex(LabelEpisode, "embedding", dim, helix.VectorDistanceCosine), false),
+	}
 }
 
 // pollInterval is how often Ensure looks at an index build.
@@ -254,4 +436,28 @@ func (e *IndexBuildError) Error() string {
 	default:
 		return fmt.Sprintf("helixdb: the build of the index %s was aborted at %s", e.Index, e.Stage)
 	}
+}
+
+// violated is what the server writes for a unique violation (v0.0.21,
+// measured 2026-12-04): `Unique constraint violated for <Label>.<property>
+// on value <hashed secondary value>: existing node 6018, attempted node
+// 6019`. The value is hashed in the text, so nothing of it reaches a log.
+var violated = regexp.MustCompile(`Unique constraint violated for ([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*) on value`)
+
+// ConstraintOf names the label and the property whose unique index refused a
+// write: ok is false for any other error. IsUniqueViolation says whether it
+// is one; this says which index.
+func ConstraintOf(err error) (label, property string, ok bool) {
+	if !IsUniqueViolation(err) {
+		return "", "", false
+	}
+	var he *helix.HelixError
+	if !errors.As(err, &he) {
+		return "", "", false
+	}
+	m := violated.FindStringSubmatch(he.Details)
+	if m == nil {
+		return "", "", false
+	}
+	return m[1], m[2], true
 }
