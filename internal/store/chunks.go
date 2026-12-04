@@ -216,9 +216,9 @@ func pendingOf(out map[string]json.RawMessage, chunks, concepts string, one bool
 	}
 	list := make([]PendingChunk, len(k))
 	for i := range k {
-		c := cn[i]
-		if one {
-			c = cn[0]
+		c := cn[0]
+		if !one {
+			c = cn[i]
 		}
 		list[i] = PendingChunk{
 			ConceptID: c.ID(), Ord: k[i].Int("ord"), Path: c.Str("path"),
