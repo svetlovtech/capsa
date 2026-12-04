@@ -313,6 +313,36 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	assert.NotContains(t, logs.String(), "left claimed tasks")
 }
 
+// The commonest way the import's door opened: a task imported open, claimed
+// — the claim rewrites the status — and the same directory imported again,
+// unchanged. The file now differs from what is stored, and the old import
+// wrote it back: version 3, open, under the holder. It is left alone.
+func TestImportLeavesATaskTheDirectoryStillCallsOpen(t *testing.T) {
+	f := newServiceFixture(t)
+	holder := token(t, f.svc, store.ScopeWrite)
+	root := writeFiles(t, map[string]string{
+		"notes/fact.md": "---\ntype: Note\ntitle: Fact\n---\n# Fact\n\nA fact.\n",
+		"tasks/held.md": "---\ntype: Task\ntitle: Held\nstatus: open\n---\n# Held\n\nDo it.\n",
+	})
+	_, err := f.svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
+	require.NoError(t, err)
+	_, err = f.svc.ClaimTask(t.Context(), holder, "kb", "tasks/held", "worker-a")
+	require.NoError(t, err)
+	require.Equal(t, 2, f.get(t, "tasks/held").Version, "created, claimed")
+
+	st, err := f.svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 1, ClaimedLeft: 1, Edges: st.Edges, Pending: st.Pending, Lint: st.Lint}, *st,
+		"the note unchanged; the task, whose stored status the claim moved, left alone")
+	got := f.get(t, "tasks/held")
+	assert.Equal(t, 2, got.Version, "not written back to open under the holder")
+	assert.Equal(t, okf.TaskInProgress, got.Status)
+	lease, has := f.lease(t, "tasks/held")
+	require.True(t, has)
+	assert.True(t, lease.Live)
+	assert.Equal(t, "worker-a", lease.Holder)
+}
+
 func TestPutAndIndex(t *testing.T) {
 	fake := embed.NewFake(1024)
 	svc, repo := newService(t, fake)
