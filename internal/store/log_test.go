@@ -54,3 +54,19 @@ func TestAuditDetailDefaultsToAnObject(t *testing.T) {
 	assert.JSONEq(t, `{}`, string(entries[0].Detail))
 	assert.Equal(t, AuditEntry{ID: entries[0].ID, Actor: "import", Action: "bundle.import", Path: "a.md", Detail: []byte(`{}`), CreatedAt: entries[0].CreatedAt}, entries[0])
 }
+
+// The change feed shows fifteen kinds of change, and two documents state
+// that number in words: docs/mcp.md §6 (the row of `memory_changes`) and
+// §6a (how a client learns about changes). A kind added to changeActions
+// fails this test, and moves the number in both; one removed, the same. The
+// last time it moved unmarked, the documents said fourteen for a day.
+func TestChangeActionsCount(t *testing.T) {
+	require.Len(t, changeActions, 15,
+		"a kind of change was added or removed: docs/mcp.md §6 and §6a state this number in words")
+	seen := make(map[string]bool, len(changeActions))
+	for _, action := range changeActions {
+		assert.False(t, seen[action], "%s is listed once", action)
+		seen[action] = true
+	}
+	assert.Contains(t, seen, "episode.consolidate", "the mark of the consolidation queue is a change (journal 016)")
+}
