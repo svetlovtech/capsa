@@ -206,7 +206,8 @@ lease, so **any live lease** on the task refuses its write (`writeConcept` sets 
 rule for it; an import passes it on every file, counts what it leaves as `claimed_left`
 and exits 0). A token's rule counts lease rows instead (`leaseGuard`). The one
 exception is the janitor, and it is no door: `ExpireTaskLeases` removes the lease
-that ran out before the write, which then runs under the same rule.
+that ran out before the write, which then runs under the same rule
+([journal 021](docs/journal/021-2026-12-04-the-lease-invariants-doors.md)).
 
 **Add an admin API route.** The logic as a `service` method first; then
 `internal/api/admin.go` `Register` → `route(method, path, handler)` (wrapped with the
@@ -360,7 +361,8 @@ minutes away from its first write.
   worker's log line; the pass walks the pending chunks behind a cursor, so the
   next pass tries it again and this one does not. Only a provider that stores
   nothing after eight texts alone ends the import with an error after the bundle
-  is stored — the worker's passes end the same way.
+  is stored — the worker's passes end the same way. The split's record is
+  [journal 022](docs/journal/022-2026-12-03-a-batch-splits-on-a-timeout.md).
 - `capsa import` leaves a claimed task alone: a file that differs from a task a live
   lease sits on is not written, `--prune` does not delete it, and the count is
   `claimed_left` in the document, the paths on stderr, exit 0. An unchanged directory

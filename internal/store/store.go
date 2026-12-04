@@ -655,7 +655,7 @@ func atOrPast(stored, expected int) bool {
 // the janitor writes only after it removed the rows that ran out, and a
 // writer that cannot claim — the import, the CLI's lint fix — writes a task
 // whose lease ran out as the free task it is. The database's clock decides
-// when a lease has run out, as it does for a claim.
+// when a lease has run out, as it does for a claim. Journal 021 is the record.
 const leaseGuard = ` AND NOT EXISTS (SELECT 1 FROM memory_task_leases l WHERE l.concept_id = memory_concepts.id
 	AND (CASE WHEN $19::boolean THEN l.lease_until > now() ELSE l.token_id IS DISTINCT FROM $18::uuid END))`
 
