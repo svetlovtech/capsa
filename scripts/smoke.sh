@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
 # scripts/smoke.sh — end-to-end smoke test of the capsa binary against a real
-# PostgreSQL with pgvector. It works locally and in CI (the CI smoke job calls
+# PostgreSQL with pgvector and pg_search (ParadeDB). It works locally and in CI (the CI smoke job calls
 # it with CAPSA_BIN pointing at the binary it just built). The first failure
 # ends the run with a non-zero status; everything it prints goes to stderr.
 #
 # What it proves, in order:
 #   1. a database is available (a throwaway container, or SMOKE_DB_URL)
 #   2. `doctor --fix` prepares a fresh database, and `doctor` agrees
-#   3. `serve` starts and `capsa ready` answers (full-text only: no embeddings)
+#   3. `serve` starts and `capsa ready` answers (words only: no embeddings)
 #   4. tokens are minted (admin, agent)
 #   5. testdata/smoke is imported as the bundle "smoke"; its chunks stay pending
 #   6. memory_search finds a fixture concept through /mcp, and a request
@@ -32,9 +32,11 @@
 #   SMOKE_DB_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable \
 #     CAPSA_BIN=/tmp/capsa scripts/smoke.sh
 #
-# Database: without SMOKE_DB_URL a throwaway pgvector/pgvector:pg16 container
-# is started on a random loopback port (docker must be available) and removed
-# on exit. With SMOKE_DB_URL that instance is used instead: a scratch database
+# Database: without SMOKE_DB_URL a throwaway paradedb/paradedb:0.27.1-pg17
+# container — PostgreSQL with pg_search and pgvector — is started on a random
+# loopback port (docker must be available) and removed on exit. With
+# SMOKE_DB_URL the instance must carry both extensions: `capsa doctor` says
+# so and names the fix when it does not. With SMOKE_DB_URL that instance is used instead: a scratch database
 # is created on it (and dropped on exit) when psql is available, otherwise the
 # database of the URL is used as it is.
 #
@@ -51,7 +53,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CAPSA_BIN="${CAPSA_BIN:-$ROOT/bin/capsa}"
 case "$CAPSA_BIN" in /*) ;; *) CAPSA_BIN="$PWD/$CAPSA_BIN" ;; esac
 FIXTURE="$ROOT/testdata/smoke"
-PG_IMAGE="${SMOKE_PG_IMAGE:-pgvector/pgvector:pg16}"
+PG_IMAGE="${SMOKE_PG_IMAGE:-paradedb/paradedb:0.27.1-pg17}"
 QUERY="${SMOKE_QUERY:-beacon}"
 EXPECT_PATH="${SMOKE_EXPECT_PATH:-concepts/harbor-lighthouse}"
 READY_TIMEOUT="${READY_TIMEOUT:-20}"   # seconds the server gets to answer `capsa ready`
@@ -208,9 +210,12 @@ else
   docker run -d --rm --name "$SMOKE_CONTAINER" -e POSTGRES_PASSWORD=postgres -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null
   port="$(docker port "$SMOKE_CONTAINER" 5432/tcp | head -1)"
   port="${port##*:}"
+  # Asked over TCP, inside the container: while the image initialises — the
+  # ParadeDB bootstrap included — a temporary server answers on the unix
+  # socket alone, and the one capsa reaches over TCP is not up yet.
   up=""
   for _ in $(seq 1 60); do
-    if docker exec "$SMOKE_CONTAINER" psql -U postgres -d postgres -tAc 'select 1' >/dev/null 2>&1; then
+    if docker exec "$SMOKE_CONTAINER" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then
       up=1
       break
     fi
@@ -301,7 +306,7 @@ jq -e --arg p "$EXPECT_PATH" --arg q "$QUERY" '
   and (.hits | map(.path) | index($p) != null)
   and (any(.hits[]; .path == $p and (.text | ascii_downcase | contains($q))))
   and (.hits | map(.bundle) | all(. == "smoke"))' <<<"$RESULT" >/dev/null \
-  || { printf '%s\n' "$RESULT" >&2; die "memory_search did not return $EXPECT_PATH for \"$QUERY\" through full-text search"; }
+  || { printf '%s\n' "$RESULT" >&2; die "memory_search did not return $EXPECT_PATH for \"$QUERY\" through the word search"; }
 log "search: $(jq -c '{mode, hits: (.hits | map(.path))}' <<<"$RESULT")"
 
 status="$(mcp "" tools/call '{"name":"memory_search","arguments":{"query":"x","bundle":"smoke"}}')" \
