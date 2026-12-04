@@ -352,7 +352,7 @@ func TestChunksAndEmbeddings(t *testing.T) {
 	pending, err := r.ListPendingChunks(ctx, 10, "m")
 	require.NoError(t, err)
 	require.Len(t, pending, 2)
-	assert.Equal(t, PendingChunk{ConceptID: c.ID, Ord: 0, Heading: "A", Text: "first", Version: 1}, pending[0])
+	assert.Equal(t, PendingChunk{ConceptID: c.ID, Ord: 0, Path: "a", Heading: "A", Text: "first", Version: 1}, pending[0])
 
 	storeEmbeddings(ctx, t, r, c.ID, []int{0, 1}, [][]float32{unit(3), unit(5)})
 	pending, err = r.ListPendingChunks(ctx, 10, "m")
@@ -858,7 +858,7 @@ func TestListPendingChunksOf(t *testing.T) {
 
 	mine, err := r.ListPendingChunksOf(ctx, a.ID, "m")
 	require.NoError(t, err)
-	assert.Equal(t, []PendingChunk{{ConceptID: a.ID, Ord: 1, Heading: "A", Text: "second", Version: 1}}, mine, "b's chunk is not read, and a's embedded one is done")
+	assert.Equal(t, []PendingChunk{{ConceptID: a.ID, Ord: 1, Path: "a", Heading: "A", Text: "second", Version: 1}}, mine, "b's chunk is not read, and a's embedded one is done")
 	all, err := r.ListPendingChunks(ctx, 10, "m")
 	require.NoError(t, err)
 	assert.Len(t, all, 2, "the indexer's listing is the whole installation's")
@@ -926,7 +926,7 @@ func TestReplaceChunksKeepsUnchangedVectors(t *testing.T) {
 	assert.Equal(t, 7, axisOf(t, r, c.ID, 3), "ccc kept unit(7)")
 	pending, err = r.ListPendingChunksOf(ctx, c.ID, "m")
 	require.NoError(t, err)
-	assert.Equal(t, []PendingChunk{{ConceptID: c.ID, Ord: 0, Heading: "H", Text: "xxx", Version: 1}}, pending, "only the new chunk waits")
+	assert.Equal(t, []PendingChunk{{ConceptID: c.ID, Ord: 0, Path: "a", Heading: "H", Text: "xxx", Version: 1}}, pending, "only the new chunk waits")
 
 	// The vector follows the text, not the place: a chunk that keeps its
 	// place with another text is a new row.
@@ -1082,6 +1082,10 @@ func TestRepositoryAgainstAClosedDatabase(t *testing.T) {
 			return err
 		}},
 		{"ListPendingChunks", func() error { _, err := r.ListPendingChunks(ctx, 10, "m"); return err }},
+		{"ListPendingChunksAfter", func() error {
+			_, err := r.ListPendingChunksAfter(ctx, 10, "m", ChunkKey{ConceptID: 1, Ord: 1})
+			return err
+		}},
 		{"ListPendingChunksOf", func() error { _, err := r.ListPendingChunksOf(ctx, 1, "m"); return err }},
 		{"ReplaceEdges", func() error {
 			return r.ReplaceEdges(ctx, bundleIDZero, []EdgeInput{{Src: "a", Dst: "b", Kind: "link"}})
@@ -1581,6 +1585,44 @@ func TestUpsertConceptOfAnUnknownBundle(t *testing.T) {
 
 // A page of a bundle's concepts is in path order, starts after the cursor,
 // and holds at most limit rows (0: every one of them).
+// A listing of pending chunks resumes after a key, in its own order: what a
+// pass uses to walk the chunks and leave a refused one behind it.
+func TestListPendingChunksAfter(t *testing.T) {
+	r := testRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	a := seedConcept(t, r, b.ID, "a", "body", []ChunkInput{{Ord: 0, Text: "a0"}, {Ord: 1, Text: "a1"}})
+	mid := seedConcept(t, r, b.ID, "b", "body", []ChunkInput{{Ord: 0, Text: "b0"}})
+	c := seedConcept(t, r, b.ID, "c", "body", []ChunkInput{{Ord: 0, Text: "c0"}, {Ord: 1, Text: "c1"}})
+
+	keys := func(rows []PendingChunk) []ChunkKey {
+		out := make([]ChunkKey, len(rows))
+		for i, row := range rows {
+			out[i] = ChunkKey{ConceptID: row.ConceptID, Ord: row.Ord}
+		}
+		return out
+	}
+	all, err := r.ListPendingChunks(ctx, 10, "m")
+	require.NoError(t, err)
+	assert.Equal(t, []ChunkKey{{a.ID, 0}, {a.ID, 1}, {mid.ID, 0}, {c.ID, 0}, {c.ID, 1}}, keys(all), "oldest concept first")
+
+	page, err := r.ListPendingChunksAfter(ctx, 2, "m", ChunkKey{})
+	require.NoError(t, err)
+	assert.Equal(t, keys(all[:2]), keys(page))
+	page, err = r.ListPendingChunksAfter(ctx, 2, "m", keys(all)[1])
+	require.NoError(t, err)
+	assert.Equal(t, keys(all[2:4]), keys(page), "from after the second chunk on")
+	page, err = r.ListPendingChunksAfter(ctx, 2, "m", keys(all)[4])
+	require.NoError(t, err)
+	assert.Empty(t, page, "the end of the pending chunks")
+
+	// A chunk embedded meanwhile is not pending any more, wherever it sits.
+	storeEmbeddings(ctx, t, r, c.ID, []int{0}, [][]float32{unit(3)})
+	page, err = r.ListPendingChunksAfter(ctx, 10, "m", keys(all)[1])
+	require.NoError(t, err)
+	assert.Equal(t, []ChunkKey{{mid.ID, 0}, {c.ID, 1}}, keys(page), "b's chunk, then c's second: c's first has its vector")
+}
+
 func TestListConceptsPage(t *testing.T) {
 	r := testRepo(t)
 	ctx := t.Context()

@@ -1071,10 +1071,13 @@ func (r *Repo) SetChunkEmbeddings(ctx context.Context, conceptID int64, version 
 
 // PendingChunk is a stored chunk without an embedding.
 type PendingChunk struct {
-	ConceptID int64  `db:"concept_id"`
-	Ord       int    `db:"ord"`
-	Heading   string `db:"heading"`
-	Text      string `db:"text"`
+	ConceptID int64 `db:"concept_id"`
+	Ord       int   `db:"ord"`
+	// Path is the concept's: what a log line may name when a chunk stays
+	// pending — the chunk's text never reaches one.
+	Path    string `db:"path"`
+	Heading string `db:"heading"`
+	Text    string `db:"text"`
 	// Version is the concept's version the chunk was cut from: the vector
 	// is stored under it (SetChunkEmbeddings), and only while it is still
 	// the concept's.
@@ -1083,7 +1086,8 @@ type PendingChunk struct {
 
 // pendingChunkColumns is the listing of the pending chunks, with the
 // version of the concept each belongs to.
-const pendingChunkColumns = `k.concept_id AS concept_id, k.ord AS ord, k.heading AS heading, k.text AS text, c.version AS version`
+const pendingChunkColumns = `k.concept_id AS concept_id, k.ord AS ord, c.path AS path, k.heading AS heading, k.text AS text,
+	c.version AS version`
 
 // pendingOfSQL is pendingSQL with the model in $6 (the parameter the
 // embedding write has free).
@@ -1102,9 +1106,26 @@ const pendingSQL = `(k.embedding IS NULL OR ($1::text <> '' AND k.embedding_mode
 // worker's and `capsa index`'s work, which after a model switch is the
 // whole corpus again.
 func (r *Repo) ListPendingChunks(ctx context.Context, limit int, model string) ([]PendingChunk, error) {
+	return r.ListPendingChunksAfter(ctx, limit, model, ChunkKey{})
+}
+
+// ChunkKey is a chunk's place in the listing of pending chunks: its
+// concept and its ordinal there.
+type ChunkKey struct {
+	ConceptID int64
+	Ord       int
+}
+
+// ListPendingChunksAfter is ListPendingChunks from after key on, in the
+// listing's order. A pass over the chunks resumes after the last one it
+// took, so a chunk the provider refused — still pending — is left behind
+// the pass and tried again by the next, not all through this one. The zero
+// key is the beginning.
+func (r *Repo) ListPendingChunksAfter(ctx context.Context, limit int, model string, after ChunkKey) ([]PendingChunk, error) {
 	rows, err := r.conn().Query(ctx, `SELECT `+pendingChunkColumns+`
 		FROM memory_chunks k JOIN memory_concepts c ON c.id = k.concept_id
-		WHERE `+pendingSQL+` ORDER BY k.concept_id, k.ord LIMIT $2`, model, limit)
+		WHERE `+pendingSQL+` AND (k.concept_id, k.ord) > ($3::bigint, $4::int)
+		ORDER BY k.concept_id, k.ord LIMIT $2`, model, limit, after.ConceptID, after.Ord)
 	if err != nil {
 		return nil, fmt.Errorf("list pending chunks: %w", err)
 	}
