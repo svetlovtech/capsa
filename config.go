@@ -141,7 +141,8 @@ type Config struct {
 	RerankAPIKey  string
 	RerankModel   string
 	RerankAPI     string
-	// RerankCandidates is how many of the best hits the reranker sees.
+	// RerankCandidates is how many concepts the reranker sees — the best
+	// chunk of each (0 = 20).
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
@@ -378,7 +379,7 @@ func (c *Config) InstructionsText() (string, error) {
 }
 
 // defaultRerankCandidates is what the benchmark settled on: the reranker
-// sees the top 20.
+// sees the best chunk of each of the first 20 concepts.
 const defaultRerankCandidates = 20
 
 // NewReranker builds the reranker of the configuration; nil (and no error)

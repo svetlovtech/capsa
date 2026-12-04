@@ -36,9 +36,11 @@ before the first edit; it is the short list. The long explanations are in
     that must be found later, and its description says so.
   - Retrieval is **vector search + re-scoring, with a word search as the
     fallback**. The cross-encoder reranker (`internal/rerank`) is an opt-in
-    second stage behind `CAPSA_RERANK_BASE_URL`. **No LLM call is in the
-    retrieval path.** The word search is **BM25 through pg_search (ParadeDB),
-    a required extension beside pgvector**: the ParadeDB index
+    second stage behind `CAPSA_RERANK_BASE_URL`, and it judges the best chunk
+    of each of the first twenty concepts — never the first twenty chunks
+    ([journal 024](docs/journal/024-2026-12-04-the-reranker-judges-documents.md)).
+    **No LLM call is in the retrieval path.** The word search is **BM25 through
+    pg_search (ParadeDB), a required extension beside pgvector**: the ParadeDB index
     `memory_chunks_search` over `(id, concept_id, heading, text)` is built at
     every start (`database.ensureSearchIndex`), and `store.SearchFTS` matches
     the query's text with `k.text ||| $1` — any term, tokenised by the index's
@@ -148,7 +150,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/httpx/` | JSON/error writers (`{"detail": ...}`), `StatusError`, query parsers. | |
 | `internal/mcp/` | The MCP server: `schemas.go` (every input schema, JSON: `additionalProperties: false`, every property described), one file per tool family — `tools.go` (memory, with `memory_edit`, `memory_changes` and the `fields` projection), `consolidation.go` and `consolidation_handlers.go` (the queue: `memory_inbox`, `memory_consolidate`), `tasks.go`, `skills.go`, `lint.go` — each with its tool, its typed input and output structs and its handler; `budget.go` (the byte budget: a window, a marker, a cut page); `cursor.go` (opaque, carrying its listing's filters); `server.go` (one SDK server per scope set, the five groups, the scope check, the house order of `tools/list`). | An output struct is the tool's output schema — the SDK derives it. [docs/mcp.md](docs/mcp.md) is the contract; §4 is the recipe. |
 | `internal/rerank/` | The optional cross-encoder stage: `generic` / `voyage` / `cohere` request shapes, `APIForHost`. | Off unless `CAPSA_RERANK_BASE_URL` is set; a failure falls back to the search order. |
-| `internal/service/` | Domain logic: import/export, put/deprecate, `Search` (vector → reranker → `lexRerank` → `diversify`; the word search as the fallback: BM25's order and `diversify`, no key-term boost), tokens, indexing, logs. `mayPutType` is the scopes rule of the Skill type — judged on the concept a write replaces as well as on the new file. | No SQL here. |
+| `internal/service/` | Domain logic: import/export, put/deprecate, `Search` (vector → reranker → `lexRerank` → `diversify`; the word search as the fallback: BM25's order and `diversify`, no key-term boost), tokens, indexing, logs. `mayPutType` is the scopes rule of the Skill type — judged on the concept a write replaces as well as on the new file. | No SQL here. The reranker is given the best chunk of each of the first `RerankCandidates` concepts (`onePerConcept`), never the first chunks: the answer is of files ([journal 024](docs/journal/024-2026-12-04-the-reranker-judges-documents.md)). |
 | `internal/service/edit.go` | The expected version of a write (`ExpectVersion`, `MustNotExist`, `ErrVersionConflict`, `StoredVersion`), the section edits (`EditConcept` with `Edit{Section, Content, Append, Delete, Rename}`), `derived_from` (`DerivedFrom`, `ErrHumanReviewed`). | `expected_version` means one thing everywhere: absent is no check, `0` creates only, `n` must match. A retried write of unchanged content is a no-op success, never a conflict. A section edit refuses every Task (`ErrTaskBody`); a write that cites episodes refuses a `human-reviewed` concept. |
 | `internal/service/changes.go` | The change feed: `Changes(ctx, tok, since *int64, bundle, limit)` over the audit log — `Change{cursor, at, kind, actor, bundle, path, version}`, `ChangePage{changes, next, has_more}`. | Identifiers and versions only. An absent `since` is a baseline at the head; `0` is the beginning. The token's bundle restriction holds as on every read. |
 | `internal/service/consolidate.go` | The queue: `Inbox` (the waiting episodes after a cursor, grouped by the likeness of their backlog vectors, each group with its candidates; `mode: time` without a provider), `InboxEpisode`, `Consolidate` (the mark: `applied \| noop \| review`, idempotent, all-or-nothing), `EmbedEpisodes` (the worker's pass). | capsa proposes, the agent decides: no tool here writes a concept and no model is called. The audit row `episode.consolidate` carries identifiers only. |
@@ -480,10 +482,15 @@ Details and measurements behind each item: `docs/design.md` ("Phases", "Decision
 Nothing is in flight on 2026-12-03 at the end of the documentation pass for 0.2.0 —
 what follows the release is listed as *next*.
 
-1. **Reranker evaluation arm** in `docs/eval`: the stage exists (`internal/rerank`),
-   the numbers for it do not — no report under `docs/eval/` measures a reranker through
-   the product. With it, the benchmark on one corpus and the bge-m3 arm on
-   `agentops-okf` (`docs/eval/agentops_okf.md`; the eval issue).
+1. **The reranker's candidates** — done: the cross-encoder judges the best chunk of
+   each of the first 20 concepts, not the first 20 chunks
+   ([journal 024](docs/journal/024-2026-12-04-the-reranker-judges-documents.md)); measured
+   through the product, 80 → 89 % R@5 with `rerank-3-lite`, and the bge-m3, pplx and
+   Voyage arms on the harness (`docs/eval/rerank.md`; the eval issue). **Next: the
+   embedding recipe v2**, the concept's title before the chunk's text — 3 to 9
+   points of R@5 with no reranker, on four models (`docs/eval/rerank.md`) — and not
+   built: it re-embeds every stored chunk, so it comes with an identity of the
+   recipe beside the model's (item 12).
 2. **`memory_edit` and `memory_changes`** — done: the section edit with
    `expected_version` and `derived_from` (`internal/service/edit.go`), the change feed
    over the audit log (`internal/service/changes.go`, §0's fourth fact),
@@ -558,6 +565,9 @@ what follows the release is listed as *next*.
     pg_search a required extension beside pgvector, the ParadeDB index built at every
     start, 56 % R@5 through the product against the `tsvector` search's 24 %
     (`docs/eval/fts_bm25.md`). Not built, and measured against: a hybrid with the
-    vectors (RRF 74–79 % against their 87 %), and matching the heading (57 % against
-    56 % — one question). A replica was not tested: ParadeDB says the Community index
-    is not physically replicated.
+    vectors (on the first experiment's vectors RRF 74–79 % against 87 %; on the
+    product's chunks, a chunk-level RRF with the product's own BM25: 80 % against the
+    vector order's 75.7 % on the default model, the first place lower and MRR
+    unchanged, the same shape on three other models — `docs/eval/rerank.md`), and
+    matching the heading (57 % against 56 % — one question). A replica was not
+    tested: ParadeDB says the Community index is not physically replicated.

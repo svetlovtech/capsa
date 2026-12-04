@@ -131,7 +131,7 @@ flowchart LR
   V --> K["key-term boost: +0.02 per term, cap +0.06"]
   K --> D["at most 2 chunks per concept in the top 5"]
   D --> R{"reranker configured?"}
-  R -- yes --> X["cross-encoder re-orders the top 20"]
+  R -- yes --> X["cross-encoder re-orders 20 concepts, one chunk each"]
   R -- no --> A
   X --> A["answer: JSON"]
   E -. "no provider, or it failed" .-> F["word search fallback, mode fts<br/>BM25 through pg_search: the query's words, any of them"]
@@ -360,7 +360,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_RERANK_API_KEY` | *(empty)* | Key for a hosted reranker; empty for a local one. |
 | `CAPSA_RERANK_MODEL` | *(empty)* | The reranker's model name, as the provider spells it. |
 | `CAPSA_RERANK_API` | *inferred from the host* | Request shape: `generic`, `voyage` or `cohere`. Inferred: OpenRouter, Jina, vLLM, TEI become `generic`; `api.voyageai.com` `voyage`; `api.cohere.com` `cohere`. |
-| `CAPSA_RERANK_CANDIDATES` | `20` | How many top vector candidates the reranker sees. |
+| `CAPSA_RERANK_CANDIDATES` | `20` | How many concepts the reranker sees: the best chunk of each. |
 | `CAPSA_RERANK_MIN_SCORE` | `0` (off) | Drop reranked candidates below this relevance; `0` keeps everything the provider scored. |
 
 Three more variables, not server settings: `ENV_FILE` (another env file than `.env`), `READINESS_ADDR` (what `capsa ready` probes) and `CAPSA_TOKEN` (the token `capsa mcp` acts as). Two more are read by `capsa decrypt` alone — `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE`, the key that sealed a 0.1.0 database ([Upgrade from 0.1.0](#upgrade-from-010)); while either is set, every other command refuses. The tests read `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_NAME`, `DB_SSLMODE`; see [Development](#development).
@@ -416,9 +416,9 @@ A local endpoint keeps every chunk text, every waiting episode and every query o
 
 ### Reranking (optional)
 
-With `CAPSA_RERANK_BASE_URL` set, `memory_search` sends its top `CAPSA_RERANK_CANDIDATES` (default 20) vector candidates to the rerank provider, a cross-encoder that scores each chunk against the query, and returns them in the provider's order; the result reports `"mode": "vector+rerank"` and the reranker's name. `CAPSA_RERANK_MIN_SCORE` (default `0`, off) drops candidates the provider scored below it. A failing reranker never fails the search: it falls back to the vector order and the result's `fallback_reason` says so.
+With `CAPSA_RERANK_BASE_URL` set, `memory_search` sends the best chunk of each of its first `CAPSA_RERANK_CANDIDATES` (default 20) concepts to the rerank provider, a cross-encoder that scores each chunk against the query, and returns them in the provider's order; the result reports `"mode": "vector+rerank"` and the reranker's name. `CAPSA_RERANK_MIN_SCORE` (default `0`, off) drops candidates the provider scored below it. A failing reranker never fails the search: it falls back to the vector order and the result's `fallback_reason` says so.
 
-The request shape is inferred from the host (`CAPSA_RERANK_API` overrides it). Off by default: vectors alone measured well, a reranker is one more network call per query, and it is a second provider that sees the query and the candidate texts in plaintext. **Ollama has no rerank endpoint**, so a local reranker is TEI or vLLM. The cross-encoder stage has no benchmark report under `docs/eval` yet — expect no measured gain. The measurement on record is an LLM reranker at +2 p.p. R@5 for 5–30 s per query, which is why nothing in the retrieval path calls a model by default.
+The request shape is inferred from the host (`CAPSA_RERANK_API` overrides it). Off by default: vectors alone measured well, a reranker is one more network call per query, and it is a second provider that sees the query and the candidate texts in plaintext. **Ollama has no rerank endpoint**, so a local reranker is TEI or vLLM. **Measured through the product on the benchmark corpus (2026-12-04, [docs/eval/rerank.md](docs/eval/rerank.md))**: `rerank-3-lite` takes the vector order from 80 % to 89 % R@5 and MRR from 0.634 to 0.746, at about $0.00014 a query; the reranker is given the best chunk of each of its first twenty concepts, because the first twenty chunks are some thirteen documents. An installation with no embeddings endpoint gets from 56 % to 69 % with the same reranker over the word search's candidates. An LLM as the reranker was measured once at +2 p.p. R@5 for 5–30 s per query, which is why nothing in the retrieval path calls a generative model.
 
 ## Upgrade from 0.1.0
 
@@ -472,7 +472,7 @@ The short form; [SECURITY.md](SECURITY.md) has the threat model, the exact colum
 2. The structure is in the clear — paths, types, tags, statuses, bundle titles and the link graph — and `incidents/2026-04-churn` says a lot on its own. It was in capsa 0.1.0 too, whatever that version sealed.
 3. The vectors are plaintext: a function of the text, stored so a similarity test against them always works, and embedding inversion reconstructs part of a chunk's text. Measured on other models and languages — 47.4 % of health-related instructions and 24.5 % of general ones of 60–80 characters were recovered exactly from OpenAI's `text-embedding-3-small` (arXiv 2611.05716, BlackboxNLP 2026; English only). **Nothing has been measured on `bge-m3`, Qwen3-Embedding or Russian**, and capsa's short chunks are the easy case for the attack. Treat a stored vector as the text it came from, with the formatting lost.
 4. The capsa process works with plaintext in memory; anyone who can run code as that user reads the knowledge and reaches the database as capsa.
-5. The embeddings provider sees every chunk, every episode while it waits and every query in plaintext — the first endpoint and the fallback alike; the reranker, when on, sees the query and the top candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host.
+5. The embeddings provider sees every chunk, every episode while it waits and every query in plaintext — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host.
 6. capsa calls no model — not in retrieval, not in consolidation. An agent decides what a remembered note becomes, and a consolidation never deprecates and never edits a `human-reviewed` concept: a write that cites episodes onto one is refused, and its path is a new draft and a review task. A `verified` event is an admin's to write, and a text that changes under the badge reads as unverified.
 7. Anyone with a valid token reads plaintext: tokens are the access control. A token is `mem_` plus 32 random base64url characters, shown once, stored as a SHA-256 with the first 12 characters for display; no default token exists, the first is minted with the CLI.
 8. Scopes are `read`, `write`, `skills` and `admin`, with an optional bundle restriction that holds in every search mode and on every read and write; a foreign bundle answers 404 on reads, 403 on writes. A bundle-restricted admin token sees its bundles only — the routes of the whole installation answer 403.
@@ -481,23 +481,28 @@ The short form; [SECURITY.md](SECURITY.md) has the threat model, the exact colum
 
 ## Retrieval quality
 
-75 blind questions over one real OKF bundle (`agentops-okf`: 899 files, 5,758 chunks): 70 answerable with a gold file each, 5 unanswerable. The questions were written by a separate agent that knew nothing of the retrieval methods; **the question set is not published because it references private documents.** The metric is file-level recall (a hit is a gold file in the top-k) and MRR over ranks 1 to 10. Strict gold set. **Every row below is on this one corpus**; [docs/eval/agentops_okf.md](docs/eval/agentops_okf.md) has the methods and the dates — the vector rows recomputed on 2026-12-04 from the first experiment's own hit lists, the two word-search rows through `memory_search` with no embeddings provider:
+75 blind questions over one real OKF bundle (`agentops-okf`: 899 files, 5,758 chunks): 70 answerable with a gold file each, 5 unanswerable. The questions were written by a separate agent that knew nothing of the retrieval methods; **the question set is not published because it references private documents.** The metric is file-level recall (a hit is a gold file in the top-k) and MRR over ranks 1 to 10. Strict gold set. **Every row below is on this one corpus**; [docs/eval/agentops_okf.md](docs/eval/agentops_okf.md) has the methods and the dates. The product's rows — the word search, its own vectors, the rerankers — are through `memory_search` on 2026-12-04, with vectors the product made over its own 5,758 chunks ([docs/eval/rerank.md](docs/eval/rerank.md)); the first experiment's two vector rows are recomputed from its own hit lists, over its own chunks:
 
 | Method | R@1 | R@3 | R@5 | R@10 | MRR@10 |
 | --- | --- | --- | --- | --- | --- |
 | grep, literal | 13 % | 27 % | 36 % | 51 % | 0.236 |
 | the word search until 0.2.x: `tsvector`, the five-character cut (2026-12-03) | 9 % | 16 % | 24 % | 29 % | 0.142 |
 | **search by words: BM25 through pg_search** (2026-12-04) | **29 %** | **47 %** | **56 %** | **60 %** | **0.390** |
-| vectors, `qwen3-embedding-8b` (the default), no rerank | 57 % | 80 % | 87 % | 93 % | 0.698 |
-| **the same vectors with a cross-encoder reranker** (`qwen3-reranker-8b`) | **74 %** | **91 %** | **91 %** | **91 %** | **0.826** |
+| the same with a cross-encoder, `rerank-3-lite` (optional) | 49 % | 69 % | 69 % | 69 % | 0.583 |
+| **vectors, `qwen3-embedding-8b` (the default), no rerank — the product** | 51 % | 71 % | **80 %** | 86 % | 0.634 |
+| **the same with a cross-encoder, `rerank-3-lite` — the product** | **63 %** | **87 %** | **89 %** | **89 %** | **0.746** |
+| the first experiment's vectors over its own chunks, no rerank | 57 % | 80 % | 87 % | 93 % | 0.698 |
+| the same with a cross-encoder (`qwen3-reranker-8b`) | 74 % | 91 % | 91 % | 91 % | 0.826 |
 
 Until 2026-12-04 a table here mixed two corpora: vectors at 91–93 % and grep at 37 % from the first experiment's repository-docs corpus ([docs/eval/models_strict.md](docs/eval/models_strict.md)), beside a word-search row from this one. [docs/eval/agentops_okf.md](docs/eval/agentops_okf.md) says which is which, and holds every other arm measured on this corpus.
 
 What it means:
 
-- **Dense vectors find what the words cannot.** R@5 by category, the vectors with no rerank against the word search: exact identifiers 87 % against 47 %, another inflection of the same word 73 % against 53 %, paraphrases 87 % against 73 %, an answer spread over several documents 100 % against 80 % — and a question in one language whose answer is written in another, 100 % against 20 %. A word search does not cross a language; that is why an installation gets an embeddings endpoint.
+- **Dense vectors find what the words cannot.** R@5 by category, the product's vectors with no rerank against the word search: exact identifiers 67 % against 47 %, another inflection of the same word 73 % against 53 %, paraphrases 87 % against 73 %, an answer spread over several documents 100 % against 80 % — and a question in one language whose answer is written in another, 80 % against 20 %. A word search does not cross a language; that is why an installation gets an embeddings endpoint.
+- **The reranker judges documents, and it is worth its call.** Given the best chunk of each of the first twenty concepts, `rerank-3-lite` takes the product's vector order from 80 % to 89 % R@5; under the first-twenty-chunks rule — thirteen distinct documents — it gave 84 %. It receives twenty texts either way, so the bill is the same: about $0.00014 a query ([docs/eval/rerank.md](docs/eval/rerank.md), [journal 024](docs/journal/024-2026-12-04-the-reranker-judges-documents.md)).
+- **The first experiment's 87 % was never the product's.** Its vectors were made over its own chunking; over the product's 5,758 chunks the same model gives 75.7 % before the service's lexical pass and 80 % through the product. What was tried on those chunks and did not move R@5 — the provider, the width, four chunk sizes, the embedding input, a hybrid — is in [docs/eval/rerank.md](docs/eval/rerank.md); one thing did, the concept's title before the chunk's text, on every model, and it re-embeds every stored chunk: the roadmap's next item.
 - **The word search is a fallback, and a real one.** BM25 through pg_search finds 56 % R@5 on this corpus where the `tsvector` build found 24 % — paired question by question, 26 won and 4 lost — and grep finds 36 %. The product's answer is its SQL's: the same ranking was measured in Qdrant (57 %), HelixDB (59 %) and an offline BM25 over the same texts (59 %) on 2026-12-04 ([docs/eval/fts_bm25.md](docs/eval/fts_bm25.md), [journal 023](docs/journal/023-2026-12-04-word-search-is-bm25-through-pg-search.md)).
-- **A hybrid of vectors and words measured lower than the vectors alone** (reciprocal-rank fusion 74–79 % against 87 %; the owner's comparison of 2026-12-04), so nothing merges the two.
+- **A hybrid of vectors and words is not better, only different.** On the product's chunks, with its own BM25, a chunk-level fusion gives 80 % R@5 against the vector order's 75.7 % on the default model, with the first place lower and MRR unchanged — the same shape on three other embedding models; with the first experiment's vectors it measured lower altogether (74–79 % against 87 %). Nothing merges the two.
 - **The earlier reports under `docs/eval/` carry an `fts-chunk` row at 69 % R@5.** That was the first experiment's spike on its own corpus and loader — never the product's door; through the product the `tsvector` search answered 24 % here ([docs/eval/fts_neutral.md](docs/eval/fts_neutral.md)).
 - **Nothing abstains on a score.** The top-1 similarity of an unanswerable question overlaps that of an answerable one (0.679 against 0.676 in the first experiment's notes), and the word search always answers: each of the five unanswerable questions got an answer from every arm. `low_confidence` is advisory, and the tool tells the agent to read the chunks.
 
@@ -590,7 +595,7 @@ sequenceDiagram
   R->>R: cosine scan, LIMIT limit x 4, then read the chunks' text and titles
   R-->>S: the candidates
   opt a reranker is configured
-    S->>X: the query and the top CAPSA_RERANK_CANDIDATES texts
+    S->>X: the query and the best chunk of each of the first CAPSA_RERANK_CANDIDATES concepts
     X-->>S: a relevance score per candidate
   end
   S->>S: the reranker's order, or lexRerank: a key-term boost of 0.02 per term, cap 0.06,<br/>then at most 2 chunks per concept among the first 5, then cut to the limit
@@ -682,7 +687,7 @@ A tag `vX.Y.Z` on `main` runs `.github/workflows/release.yml`: GoReleaser builds
 
 **Next, in this order:**
 
-1. The reranker evaluation arm in `docs/eval`: the stage exists, its numbers do not. With it, the fallback's ranking lever — the terms that match most of the corpus, measured at 29–31 % R@5 in a diagnostic and not yet in the product.
+1. The embedding recipe v2: the concept's title before the chunk's text. Measured on 2026-12-04 on four embedding models — 3 to 9 points of R@5 with no reranker ([docs/eval/rerank.md](docs/eval/rerank.md)) — and not built: it re-embeds every stored chunk, so it comes with an identity of the recipe beside the model's. With it, the fallback's ranking lever — the terms that match most of the corpus, measured at 29–31 % R@5 in a diagnostic and not yet in the product.
 2. Files and assets: content-addressed blobs (zstd), text extraction, upload. A skill's binary files wait for it.
 3. Consolidation's second slice: `memory_restore` (no tool restores a version today) and reopening an episode; the built-in worker behind an opt-in `CAPSA_LLM_BASE_URL` — a second caller of the same service methods, whose paragraph goes into [docs/design.md](docs/design.md) §5 and SECURITY.md before any of its code.
 4. Native loading: Skills over MCP (`io.modelcontextprotocol/skills`) with a thin resource layer, and `capsa skill install` into `.agents/skills/`; the embedding recipe v2, with the title and the description in the vector.

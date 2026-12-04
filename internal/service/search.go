@@ -116,7 +116,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 			// candidates: a vector another model left is refused, never mixed
 			// (Filter.EmbeddingModel).
 			filter.EmbeddingModel = s.embed.Name()
-			hits, err = s.repo.SearchVector(ctx, vecs[0], &filter, max(limit*4, s.cfg.RerankCandidates))
+			hits, err = s.repo.SearchVector(ctx, vecs[0], &filter, s.candidateWidth(limit))
 			err = wrap("vector search", err)
 		}
 	}
@@ -125,7 +125,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		// by another model, is still found by its words. The query goes as
 		// it is: the index's tokeniser splits it (store.SearchFTS).
 		filter.EmbeddingModel = ""
-		hits, err = s.repo.SearchFTS(ctx, text, &filter, max(limit*4, s.cfg.RerankCandidates))
+		hits, err = s.repo.SearchFTS(ctx, text, &filter, s.candidateWidth(limit))
 		err = wrap("word search", err)
 	}
 	if err != nil {
@@ -186,6 +186,18 @@ func (s *Service) answerLimit(n int) int {
 	return min(max(n, 1), s.cfg.MaxLimit)
 }
 
+// candidateWidth is how many chunks a search fetches: the pool the reranker
+// and the lexical pass work on, before the answer is cut to the limit. With a
+// reranker the pool is five candidates wide: the reranker judges the best
+// chunk of each concept (onePerConcept), and the first twenty concepts of a
+// vector order sit within its first hundred chunks (docs/eval/rerank.md).
+func (s *Service) candidateWidth(limit int) int {
+	if s.cfg.Reranker == nil {
+		return max(limit*4, s.cfg.RerankCandidates)
+	}
+	return max(limit*4, 5*s.cfg.RerankCandidates)
+}
+
 // lowConfidence flags a vector answer that may have nothing behind it: no
 // hit, a weak best score, or two candidates that are equally close. It is an
 // advisory signal — the cosine of an unanswerable question overlaps that of
@@ -238,18 +250,20 @@ func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
 	return diversify(hits, limit)
 }
 
-// rerank lets the configured reranker order the candidates: the best
-// RerankCandidates hits go to it with their heading, its scores replace the
-// search's, hits under RerankMinScore are dropped, and the per-concept
-// diversity rule still applies to the final order.
+// rerank lets the configured reranker order the candidates: the best chunk of
+// each of the first RerankCandidates concepts goes to it with its heading
+// (onePerConcept), its scores replace the search's, hits under RerankMinScore
+// are dropped, and the per-concept diversity rule still applies to the final
+// order.
 func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, limit int) ([]store.Hit, error) {
-	n := min(len(hits), s.cfg.RerankCandidates)
+	cand := onePerConcept(hits, s.cfg.RerankCandidates)
+	n := len(cand)
 	texts := make([]string, n)
 	for i := range n {
-		if hits[i].Heading != "" {
-			texts[i] = hits[i].Heading + "\n" + hits[i].Text
+		if cand[i].Heading != "" {
+			texts[i] = cand[i].Heading + "\n" + cand[i].Text
 		} else {
-			texts[i] = hits[i].Text
+			texts[i] = cand[i].Text
 		}
 	}
 	scores, err := s.cfg.Reranker.Rerank(ctx, query, texts)
@@ -261,12 +275,33 @@ func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, li
 		if sc.Index < 0 || sc.Index >= n || sc.Value < s.cfg.RerankMinScore || math.IsNaN(float64(sc.Value)) {
 			continue
 		}
-		h := hits[sc.Index]
+		h := cand[sc.Index]
 		h.Score = sc.Value
 		out = append(out, h)
 	}
 	slices.SortStableFunc(out, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
 	return diversify(out, limit), nil
+}
+
+// onePerConcept keeps, of a search's chunks in their order, the best chunk of
+// each concept — the first n concepts. The reranker is shown documents, not
+// chunks: the first twenty chunks of a vector order are some thirteen
+// concepts, and a file outside them could not be judged at all (measured
+// through the product on the benchmark corpus, 2026-12-04: docs/eval/rerank.md).
+func onePerConcept(hits []store.Hit, n int) []store.Hit {
+	out := make([]store.Hit, 0, min(n, len(hits)))
+	seen := make(map[int64]struct{}, min(n, len(hits)))
+	for i := range hits {
+		if _, ok := seen[hits[i].ConceptID]; ok {
+			continue
+		}
+		seen[hits[i].ConceptID] = struct{}{}
+		out = append(out, hits[i])
+		if len(out) == n {
+			break
+		}
+	}
+	return out
 }
 
 // diversify keeps at most maxPerConcept chunks of one concept among the
