@@ -651,3 +651,74 @@ func TestListDependsOn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, deps, "an unknown id is no row")
 }
+
+// describe stores on a concept node what a listing reads: the title, the
+// description and the frontmatter, as a concept write does.
+func describe(t *testing.T, r *Repo, id int64, title, description, frontmatter string) {
+	t.Helper()
+	w := newWrite("seed_concept_describe")
+	w.Bind("t", taskNode(id))
+	w.Set("s", "t", "t", helix.Props{
+		helix.Prop("title", w.Str("_title", title)),
+		helix.Prop("description", w.Str("_description", description)),
+		helix.Prop("frontmatter", w.Str("_frontmatter", frontmatter)),
+		helix.Prop("updated_at", helix.ExprTimestamp()),
+	})
+	mustSend(t, r, w)
+}
+
+// The listing of one type: every status of it in path order, with the
+// status filter, the prefix and the cursor; nothing of other types.
+func TestListConceptsByType(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	seedTaskStatus(t, r, b, "tasks/b", okf.TaskOpen)
+	a := seedTaskStatus(t, r, b, "tasks/a", okf.TaskInProgress)
+	seedTaskStatus(t, r, b, "tasks/c", okf.TaskDone)
+	describe(t, r, a, "tasks/a", "", `{"type": "Task", "status": "in_progress"}`)
+	skill := seedTyped(t, r, b, "skills/x", okf.SkillType, okf.StatusStable)
+	describe(t, r, skill, "deploy", "when deploying", `{"type": "Skill", "name": "deploy"}`)
+	seedTyped(t, r, b, "notes/playbook", "Playbook", okf.StatusStable)
+
+	tasks, err := r.ListConceptsByType(ctx, b.ID, okf.TaskType, TypedQuery{})
+	require.NoError(t, err)
+	require.Len(t, tasks, 3)
+	assert.Equal(t, "tasks/a", tasks[0].Path)
+	assert.Equal(t, okf.TaskInProgress, tasks[0].Status)
+	assert.Equal(t, 1, tasks[0].Version)
+	assert.Equal(t, a, tasks[0].ID)
+	assert.Equal(t, okf.TaskType, tasks[0].Type)
+	assert.Equal(t, "tasks/a", tasks[0].Title)
+	assert.JSONEq(t, `{"type": "Task", "status": "in_progress"}`, string(tasks[0].Frontmatter))
+	assert.False(t, tasks[0].UpdatedAt.IsZero(), "the server's clock, read back")
+
+	tasks, err = r.ListConceptsByType(ctx, b.ID, okf.TaskType, TypedQuery{Statuses: []string{okf.TaskOpen, okf.StatusStable}})
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, "tasks/b", tasks[0].Path)
+	tasks, err = r.ListConceptsByType(ctx, b.ID, okf.TaskType, TypedQuery{Prefix: "tasks", Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, tasks, 2)
+	tasks, err = r.ListConceptsByType(ctx, b.ID, okf.TaskType, TypedQuery{Prefix: "tasks", Limit: 2, After: "tasks/b"})
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, "tasks/c", tasks[0].Path, "the page after the cursor")
+	tasks, err = r.ListConceptsByType(ctx, b.ID, okf.TaskType, TypedQuery{Prefix: "tasks/a"})
+	require.NoError(t, err)
+	require.Len(t, tasks, 1, "the path prefix is literal: tasks/a, not tasks/anything")
+
+	skills, err := r.ListConceptsByType(ctx, b.ID, okf.SkillType, TypedQuery{})
+	require.NoError(t, err)
+	require.Len(t, skills, 1)
+	assert.Equal(t, "deploy", skills[0].Title)
+	assert.Equal(t, "when deploying", skills[0].Description)
+	assert.JSONEq(t, `{"type": "Skill", "name": "deploy"}`, string(skills[0].Frontmatter))
+	playbooks, err := r.ListConceptsByType(ctx, b.ID, "Playbook", TypedQuery{})
+	require.NoError(t, err)
+	require.Len(t, playbooks, 1)
+	assert.Equal(t, "notes/playbook", playbooks[0].Path, "and only the type asked for")
+	tasks, err = r.ListConceptsByType(ctx, "00000000-0000-0000-0000-000000000000", okf.TaskType, TypedQuery{})
+	require.NoError(t, err)
+	assert.Empty(t, tasks, "an unknown bundle is an empty page")
+}
