@@ -179,9 +179,10 @@ holder argument for symmetry with the claim and ignore it — the token is the
 authority.
 
 **The lease invariant.** *No write path changes a claimed task but its
-holder's.* The guard is the repository's (`leaseGuard`, checked in the
-write's own statement, under the row lock), and every writer passes one of
-two rules — which count different things once a lease runs out:
+holder's* ([journal 021](journal/021-2026-12-04-the-lease-invariants-doors.md)).
+The guard is the repository's (`leaseGuard`, checked in the write's own
+statement, under the row lock), and every writer passes one of two rules —
+which count different things once a lease runs out:
 
 - **A token's rule** (`WriteOptions.ExceptLeaseOf`) counts lease *rows*.
   A transition passes its token, and `PutConcept` — `memory_put`,

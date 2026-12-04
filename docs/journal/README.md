@@ -82,3 +82,5 @@ claimed.
 | 018 | 2026-12-03 | [The plaintext mode is the main path; sealed search is not built](018-2026-12-03-the-plaintext-mode-is-the-main-path.md) |
 | 019 | 2026-12-03 | [The landing page for 0.2.0: the product first, sealing last](019-2026-12-03-the-landing-page-for-0.2.0.md) |
 | 020 | 2026-12-03 | [Encryption is removed: capsa stores plaintext, and `capsa decrypt` is the way out of 0.1.0](020-2026-12-03-encryption-is-removed.md) |
+| 021 | 2026-12-04 | [The lease invariant's doors: one home for the guard, and the writers that carry no token](021-2026-12-04-the-lease-invariants-doors.md) |
+| 022 | 2026-12-03 | [A batch splits on a timeout, down to one text; the request's time is a setting](022-2026-12-03-a-batch-splits-on-a-timeout.md) |

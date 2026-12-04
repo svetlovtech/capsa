@@ -113,7 +113,7 @@ type Config struct {
 	// endpoints get it. A request that runs out of it has its batch split in
 	// halves down to one text, so a slow model still embeds a few chunks
 	// where it cannot embed sixty-four; and a request that goes nowhere
-	// holds a write this long.
+	// holds a write this long. Journal 022 is the record.
 	EmbeddingsTimeout time.Duration
 	// VectorEFSearch is hnsw.ef_search on every pooled connection: how many
 	// candidates the vector index walks per search (CAPSA_VECTOR_EF_SEARCH;
