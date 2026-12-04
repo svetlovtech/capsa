@@ -1,0 +1,247 @@
+package store
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func listed(rows []ConceptSummary) []string {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]string, len(rows))
+	for i := range rows {
+		out[i] = rows[i].Path
+	}
+	return out
+}
+
+func typedPaths(rows []TypedConcept) []string {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]string, len(rows))
+	for i := range rows {
+		out[i] = rows[i].Path
+	}
+	return out
+}
+
+// A listing is a keyset on the key, `slug + "/" + path`: a page of limit rows
+// after the cursor, a limit of zero everything, the cursor past the end an
+// empty page — although the server's walk then goes on into the next bundle's
+// rows, which the cut at the bundle's prefix drops.
+func TestListConceptsPageIsAKeysetOnTheKey(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	seedBundle(t, r, "zz") // its rows are what a page past kb's end walks into
+	for _, p := range []string{"a/1", "a/2", "a/3", "a/4", "a/5"} {
+		seedFull(t, r, kb, conceptSpec{path: p, typ: "Note", title: p, description: "note " + p, content: "body " + p, version: 3})
+	}
+
+	page, err := r.ListConceptsPage(ctx, "kb", "", "", 2, false)
+	require.NoError(t, err)
+	require.Len(t, page, 2)
+	assert.Equal(t, []string{"a/1", "a/2"}, listed(page))
+	assert.Equal(t, ConceptSummary{BundleID: kb.ID, Path: "a/1", Type: "Note", Title: "a/1", Description: "note a/1",
+		Status: "stable", Version: 3, UpdatedAt: page[0].UpdatedAt}, page[0], "the bundle's uuid is the concept's own property")
+	assert.False(t, page[0].UpdatedAt.IsZero(), "the write's time")
+
+	for _, tc := range []struct {
+		prefix, after string
+		limit         int
+		want          []string
+	}{
+		{"", "a/2", 2, []string{"a/3", "a/4"}},
+		{"", "a/4", 2, []string{"a/5"}},
+		{"", "a/5", 2, nil},                                     // a cursor past the end is an empty page
+		{"a/", "a/1", 10, []string{"a/2", "a/3", "a/4", "a/5"}}, // the prefix narrows, the cursor skips
+	} {
+		page, err = r.ListConceptsPage(ctx, "kb", tc.prefix, tc.after, tc.limit, false)
+		require.NoError(t, err, tc.after)
+		assert.Equal(t, tc.want, listed(page), "after %q, prefix %q", tc.after, tc.prefix)
+	}
+
+	all, err := r.ListConcepts(ctx, "kb", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a/1", "a/2", "a/3", "a/4", "a/5"}, listed(all), "ListConcepts is the whole bundle")
+	page, err = r.ListConceptsPage(ctx, "kb", "", "", 0, false)
+	require.NoError(t, err)
+	assert.Len(t, page, 5, "a limit of zero is no limit")
+	assert.Empty(t, mustList(t, r, "nowhere", ""), "an unknown bundle lists nothing")
+}
+
+func mustList(t *testing.T, r *Repo, slug, prefix string) []ConceptSummary {
+	t.Helper()
+	rows, err := r.ListConcepts(t.Context(), slug, prefix, false)
+	require.NoError(t, err)
+	return rows
+}
+
+// A listing shows current knowledge only — draft and stable — unless it is
+// asked for the rest; the order is the engine's byte order, case-sensitive;
+// and a path prefix is a raw string prefix that keeps the concept whose path
+// is the prefix itself, which sorts before the exclusive bound.
+func TestListConceptsShowCurrentKnowledgeInByteOrder(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	for _, c := range []conceptSpec{
+		{path: "Zeta", status: "draft"}, {path: "adam", status: "draft"},
+		{path: "notes/dep", status: "stable"}, {path: "notes/deploy/x", status: "draft"}, {path: "notes/dep/y", status: "stable"},
+		{path: "old", status: "deprecated"},
+	} {
+		seedFull(t, r, kb, c)
+	}
+	rows, err := r.ListConcepts(ctx, "kb", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Zeta", "adam", "notes/dep", "notes/dep/y", "notes/deploy/x"}, listed(rows), "byte order: no collation, and a deprecated concept is left out")
+	rows, err = r.ListConcepts(ctx, "kb", "", true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Zeta", "adam", "notes/dep", "notes/dep/y", "notes/deploy/x", "old"}, listed(rows), "asked for, the deprecated one is back")
+
+	assert.Equal(t, []string{"notes/dep", "notes/dep/y", "notes/deploy/x"}, listed(mustList(t, r, "kb", "notes/dep")), "a raw string prefix, as LIKE was — and the prefix itself first")
+	rows, err = r.ListConceptsPage(ctx, "kb", "notes/dep", "notes/dep", 0, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/dep/y", "notes/deploy/x"}, listed(rows))
+	rows, err = r.ListConceptsPage(ctx, "kb", "notes/dep", "notes/dep/y", 0, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/deploy/x"}, listed(rows))
+	rows, err = r.ListConceptsPage(ctx, "kb", "notes/dep", "", 1, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/dep"}, listed(rows), "a limit of one is one")
+	assert.Empty(t, mustList(t, r, "kb", "notes/deX"), "no such path")
+}
+
+// A listing without a limit of its own reads page after page until the
+// bundle ends; with a limit and rows to skip, its pages widen until the
+// bundle ends too.
+func TestListConceptsReadPastOnePage(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	seedBundle(t, r, "zz")
+	seedMany(t, r, kb, 2*listingPage+7, func(i int) string { return fmt.Sprintf("p/%04d", i) })
+	seedMany(t, r, kb, 2*listingPage+3, func(i int) string { return fmt.Sprintf("q/%04d", i) })
+
+	all, err := r.ListConcepts(ctx, "kb", "", false)
+	require.NoError(t, err)
+	require.Len(t, all, 4*listingPage+10)
+	assert.Equal(t, "p/0000", all[0].Path)
+	assert.Equal(t, "q/1002", all[len(all)-1].Path)
+	for prefix, n := range map[string]int{"p/": 2*listingPage + 7, "q/": 2*listingPage + 3} {
+		rows, err := r.ListConcepts(ctx, "kb", prefix, false)
+		require.NoError(t, err)
+		require.Len(t, rows, n, prefix)
+		assert.False(t, slices.ContainsFunc(rows, func(c ConceptSummary) bool { return !strings.HasPrefix(c.Path, prefix) }), "%s: every row is under the prefix", prefix)
+	}
+	page, err := r.ListConceptsPage(ctx, "kb", "", "", listingPage, false)
+	require.NoError(t, err)
+	require.Len(t, page, listingPage)
+	assert.Equal(t, "p/0000", page[0].Path)
+	assert.Equal(t, "p/0499", page[listingPage-1].Path)
+
+	// One row under the prefix, then a thousand outside it: the pages widen
+	// until the bundle ends, and the one row is the answer.
+	page, err = r.ListConceptsPage(ctx, "kb", "p/", "p/1005", 5, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"p/1006"}, listed(page))
+}
+
+// The listing of one type keeps the task and skill listings' contract: path
+// order, every status unless some are named, the prefix and the keyset
+// cursor — and a limit of zero or less is every concept of the type, where
+// the old store's default of 50 capped the skill listing.
+func TestListConceptsByTypeListsEveryStatusOfAType(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	seedFull(t, r, kb, conceptSpec{path: "tasks/b", typ: "Task", status: "open", title: "tasks/b", version: 2,
+		frontmatter: `{"type": "Task", "status": "open"}`, content: "---\ntype: Task\n---\nb\n"})
+	a := seedFull(t, r, kb, conceptSpec{path: "tasks/a", typ: "Task", status: "in_progress", title: "tasks/a", version: 4,
+		frontmatter: `{"type": "Task", "status": "in_progress"}`, content: "---\ntype: Task\n---\na\n"})
+	seedFull(t, r, kb, conceptSpec{path: "tasks/c", typ: "Task", status: "done"})
+	seedFull(t, r, kb, conceptSpec{path: "skills/x", typ: skillType, title: "deploy", description: "when deploying",
+		frontmatter: `{"type": "Skill", "name": "deploy"}`, content: "---\ntype: Skill\n---\nx\n"})
+	seedFull(t, r, kb, conceptSpec{path: "notes/playbook", typ: "Playbook"})
+	seedMany(t, r, kb, 60, func(i int) string { return fmt.Sprintf("notes/n%03d", i) })
+
+	tasks, err := r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{})
+	require.NoError(t, err)
+	require.Len(t, tasks, 3)
+	assert.Equal(t, TypedConcept{ID: a, Path: "tasks/a", Type: "Task", Title: "tasks/a", Status: "in_progress", Version: 4,
+		UpdatedAt: tasks[0].UpdatedAt, Frontmatter: []byte(`{"type": "Task", "status": "in_progress"}`)}, tasks[0])
+	assert.Equal(t, "open", tasks[1].Status, "tasks/b: every status is listed, not-current ones too")
+	assert.Nil(t, tasks[2].Frontmatter, "an absent frontmatter is nil, not empty bytes")
+
+	tasks, err = r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{Statuses: []string{"open", "stable"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasks/b"}, typedPaths(tasks))
+	tasks, err = r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{Prefix: "tasks", Limit: 2})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasks/a", "tasks/b"}, typedPaths(tasks))
+	tasks, err = r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{Prefix: "tasks", Limit: 2, After: "tasks/b"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tasks/c"}, typedPaths(tasks), "the page after the cursor")
+	tasks, err = r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{Limit: -3})
+	require.NoError(t, err)
+	assert.Len(t, tasks, 3, "a negative limit is every concept of the type")
+
+	skills, err := r.ListConceptsByType(ctx, "kb", skillType, TypedQuery{})
+	require.NoError(t, err)
+	require.Len(t, skills, 1)
+	assert.Equal(t, "deploy", skills[0].Title)
+	assert.Equal(t, "when deploying", skills[0].Description)
+	assert.JSONEq(t, `{"type": "Skill", "name": "deploy"}`, string(skills[0].Frontmatter))
+	notes, err := r.ListConceptsByType(ctx, "kb", "Note", TypedQuery{})
+	require.NoError(t, err)
+	assert.Len(t, notes, 60, "no default of 50: a listing that asks for nothing gets every concept")
+	playbooks, err := r.ListConceptsByType(ctx, "kb", "Playbook", TypedQuery{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/playbook"}, typedPaths(playbooks), "and only the type asked for")
+	ghosts, err := r.ListConceptsByType(ctx, "kb", "Ghost", TypedQuery{})
+	require.NoError(t, err)
+	assert.Empty(t, ghosts)
+}
+
+// The whole files of a bundle — every type, every status, in path order —
+// are what the service parses the links from; the Skill ones alone are what
+// an export of skills writes back.
+func TestListConceptContentsAndSkills(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	seedBundle(t, r, "zz")
+	seedFull(t, r, kb, conceptSpec{path: "skills/x", typ: skillType, status: "deprecated", content: "---\ntype: Skill\n---\nx\n"})
+	a := seedFull(t, r, kb, conceptSpec{path: "a", typ: "Note", content: "---\ntype: Note\n---\na\n"})
+	seedFull(t, r, kb, conceptSpec{path: "tasks/t", typ: "Task", status: "done", content: "---\ntype: Task\n---\nt\n"})
+	seedFull(t, r, kb, conceptSpec{path: "skills/y", typ: skillType, content: "---\ntype: Skill\n---\ny\n"})
+
+	files, err := r.ListConceptContents(ctx, "kb")
+	require.NoError(t, err)
+	require.Len(t, files, 4)
+	assert.Equal(t, []string{"a", "skills/x", "skills/y", "tasks/t"}, func() []string {
+		out := make([]string, len(files))
+		for i := range files {
+			out[i] = files[i].Path
+		}
+		return out
+	}(), "every type and every status, in path order")
+	assert.Equal(t, ConceptContent{ID: a, Path: "a", Content: "---\ntype: Note\n---\na\n"}, files[0], "the whole file, as stored")
+	assert.Equal(t, "---\ntype: Task\n---\nt\n", files[3].Content)
+
+	skills, err := r.ListSkillConcepts(ctx, "kb")
+	require.NoError(t, err)
+	require.Len(t, skills, 2)
+	assert.Equal(t, SkillConcept{Path: "skills/x", Content: "---\ntype: Skill\n---\nx\n"}, skills[0], "any status: a deprecated skill is stored still")
+	assert.Equal(t, "skills/y", skills[1].Path)
+	none, err := r.ListSkillConcepts(ctx, "nowhere")
+	require.NoError(t, err)
+	assert.Empty(t, none)
+}
