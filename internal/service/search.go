@@ -747,23 +747,6 @@ func (s *Service) RecentQueries(ctx context.Context, limit int) ([]store.QueryLo
 	return queries, wrap("recent queries", err)
 }
 
-// CheckContent is the startup self-check, through the service: a sealed
-// value — what a 0.1.0 database holds — is refused with the way out, and
-// nothing else is. (DecryptAll and ProveContentKey, the command's own, are
-// in legacy.go.)
-func (s *Service) CheckContent(ctx context.Context) (store.ContentCounts, error) {
-	c, err := s.repo.CheckContent(ctx)
-	return c, wrap("content check", err)
-}
-
-// ContentCounts reports how many stored content values are sealed — by 0.1.0
-// — and how many are plaintext: what `capsa decrypt` would open, and what
-// the console's status shows.
-func (s *Service) ContentCounts(ctx context.Context) (store.ContentCounts, error) {
-	c, err := s.repo.CountContent(ctx)
-	return c, wrap("count content", err)
-}
-
 // RecentAudit returns the newest audit rows.
 func (s *Service) RecentAudit(ctx context.Context, limit int) ([]store.AuditEntry, error) {
 	audit, err := s.repo.RecentAudit(ctx, min(max(limit, 1), 1000))
