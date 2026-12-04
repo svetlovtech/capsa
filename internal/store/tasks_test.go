@@ -24,15 +24,33 @@ func tokenID(i int) string { return fmt.Sprintf("00000000-0000-0000-0000-%012d",
 // stores one, and gives its id.
 func seedTaskStatus(t *testing.T, r *Repo, b *Bundle, path, status string) int64 {
 	t.Helper()
+	return seedTyped(t, r, b, path, okf.TaskType, status)
+}
+
+// seedTyped stores a concept of any type with the status — a Playbook
+// where the tasks are, a task with no status ("stable") — and gives its id.
+func seedTyped(t *testing.T, r *Repo, b *Bundle, path, typ, status string) int64 {
+	t.Helper()
 	id, key := seedTask(t, r, b, path)
-	if status == okf.TaskOpen {
+	if typ == okf.TaskType && status == okf.TaskOpen {
 		return id
 	}
-	w := newWrite("seed_task_status")
+	w := newWrite("seed_concept_as")
 	w.Lookup("c", helixdb.LabelConcept, "key", w.Str("_key", key))
-	w.Set("s", "c", "c", helix.Props{helix.Prop("status", w.Str("_status", status))})
+	w.Set("s", "c", "c", helix.Props{helix.Prop("type", w.Str("_type", typ)), helix.Prop("status", w.Str("_status", status))})
 	mustSend(t, r, w)
 	return id
+}
+
+// link makes a LINKS edge of the kind from one concept to another, as a
+// concept write resolves a link to a stored target.
+func link(t *testing.T, r *Repo, from, to int64, kind string) {
+	t.Helper()
+	w := newWrite("seed_link")
+	w.Bind("a", taskNode(from))
+	w.Bind("b", taskNode(to))
+	w.Edge("e", "a", "a", helixdb.EdgeLinks, "b", helix.Props{helix.Prop("kind", w.Str("_kind", kind))})
+	mustSend(t, r, w)
 }
 
 // setStatus rewrites a task's status, as a transition's status write would.
@@ -404,4 +422,232 @@ func TestExpireTaskLeasesSeesATakeover(t *testing.T) {
 	stale, err := r.ExpireTaskLeases(ctx, 100)
 	require.NoError(t, err)
 	assert.Empty(t, stale)
+}
+
+// The queue: path order; blocked, busy, in_progress, another type and
+// another bundle skipped; the prefix narrows it; a task with no status is
+// open; a dependency done makes the next one ready; a lease that ran out
+// makes its task ready again.
+func TestClaimNextReadyTask(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "queue")
+	other := seedBundle(t, r, "elsewhere")
+	seedTyped(t, r, b, "tasks/not-a-task", "Playbook", "") // a Playbook in the tasks directory
+	dep := seedTaskStatus(t, r, b, "tasks/00-dependency", okf.TaskInProgress)
+	blockedTask := seedTaskStatus(t, r, b, "tasks/01-blocked", okf.TaskOpen)
+	readyA := seedTaskStatus(t, r, b, "tasks/02-ready", okf.TaskOpen)
+	seedTaskStatus(t, r, b, "work/03-ready", okf.TaskOpen)
+	busy := seedTaskStatus(t, r, b, "tasks/04-busy", okf.TaskOpen)
+	seedTaskStatus(t, r, b, "tasks/05-in-progress", okf.TaskInProgress)
+	seedTaskStatus(t, r, other, "tasks/06-other-bundle", okf.TaskOpen)
+	seedTyped(t, r, b, "tasks/07-no-status", okf.TaskType, okf.StatusStable) // no status at all: open
+	link(t, r, blockedTask, dep, okf.EdgeDependsOn)
+	_, ok, err := r.ClaimTask(ctx, busy, tokenID(9), "busy", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	got, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tasks/02-ready", got.Path, "the first ready task in path order")
+	assert.Equal(t, readyA, got.ConceptID, "with the lease that was just created")
+	assert.Equal(t, tokenID(1), got.TokenID)
+	assert.Equal(t, "w1", got.Holder)
+	assert.True(t, got.Live)
+	assert.Equal(t, 1, got.Version, "the version the claim's request read")
+	assert.WithinDuration(t, time.Now().Add(testLease), got.LeaseUntil, time.Minute)
+
+	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "work", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "work/03-ready", got.Path, "the prefix narrows the queue to work/")
+	_, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "work", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	assert.False(t, ok, "nothing left under the prefix")
+	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tasks/07-no-status", got.Path, "the task that has no status at all is open")
+
+	setStatus(t, r, dep, okf.TaskDone) // the dependency is done: the blocked task becomes ready
+	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tasks/01-blocked", got.Path)
+
+	expireLease(t, r, busy) // a lease that ran out makes its task ready again
+	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(2), "w2", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tasks/04-busy", got.Path, "an open task whose lease ran out is claimable")
+	lease, _, err := r.GetTaskLease(ctx, busy)
+	require.NoError(t, err)
+	assert.Equal(t, tokenID(2), lease.TokenID, "and the new claimer holds it")
+
+	_, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	assert.False(t, ok, "the in_progress task is not the queue's to hand out, and the other bundle is not this one")
+	_, ok, err = r.ClaimNextReadyTask(ctx, other.ID, "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	assert.True(t, ok, "each bundle is its own queue")
+	_, ok, err = r.ClaimNextReadyTask(ctx, "00000000-0000-0000-0000-000000000000", "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	assert.False(t, ok, "an unknown bundle: nothing ready, no error")
+}
+
+// Three workers pull from the queue at once and get three different tasks:
+// each claim is the guarded request, so a worker that lost a race moves to
+// the next candidate — what SKIP LOCKED gave, without a lock.
+func TestClaimNextReadyTaskConcurrently(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "queue")
+	for _, p := range []string{"tasks/a", "tasks/b", "tasks/c"} {
+		seedTaskStatus(t, r, b, p, okf.TaskOpen)
+	}
+	const workers = 3
+	start := make(chan struct{})
+	paths := make(chan string, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Go(func() {
+			<-start
+			got, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(i), fmt.Sprintf("w%d", i), testLease)
+			assert.NoError(t, err)
+			if ok {
+				paths <- got.Path
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	close(paths)
+	var got []string
+	for p := range paths {
+		got = append(got, p)
+	}
+	assert.ElementsMatch(t, []string{"tasks/a", "tasks/b", "tasks/c"}, got, "every worker got a task, no two the same")
+	leases, err := r.ListTaskLeases(ctx, b.ID)
+	require.NoError(t, err)
+	assert.Len(t, leases, 3)
+}
+
+// A queue of N tasks and M workers pulling until nothing is ready: none
+// left, none taken twice.
+func TestClaimNextReadyTaskDrainsTheQueue(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "drain")
+	want := make([]string, 0, 12)
+	for i := range 12 {
+		p := fmt.Sprintf("tasks/t-%02d", i)
+		want = append(want, p)
+		seedTaskStatus(t, r, b, p, okf.TaskOpen)
+	}
+	const workers = 4
+	var mu sync.Mutex
+	taken := map[string]int{}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range workers {
+		wg.Go(func() {
+			<-start
+			for {
+				got, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(i), "", testLease)
+				assert.NoError(t, err)
+				if !ok {
+					return
+				}
+				mu.Lock()
+				taken[got.Path]++
+				mu.Unlock()
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	assert.Len(t, taken, 12, "every task was taken")
+	for _, p := range want {
+		assert.Equal(t, 1, taken[p], "%s was taken once", p)
+	}
+	leases, err := r.ListTaskLeases(ctx, b.ID)
+	require.NoError(t, err)
+	assert.Len(t, leases, 12)
+}
+
+// More candidates than one page, the first page all blocked: the queue
+// walks its pages in key order and takes the first ready one. A claimed
+// task is written in_progress as the service writes it, so it leaves the
+// candidates for good.
+func TestClaimNextReadyTaskAcrossPages(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "pages")
+	gate := seedTaskStatus(t, r, b, "tasks/gate", okf.TaskInProgress) // not the queue's while it blocks
+	for i := range candidatePage + 10 {
+		id := seedTaskStatus(t, r, b, fmt.Sprintf("tasks/a-%03d", i), okf.TaskOpen)
+		link(t, r, id, gate, okf.EdgeDependsOn) // blocked: every one waits for the gate
+	}
+	want := make([]string, 0, 70)
+	for i := range 70 {
+		p := fmt.Sprintf("tasks/b-%03d", i)
+		want = append(want, p)
+		seedTaskStatus(t, r, b, p, okf.TaskOpen)
+	}
+	var got []string
+	for {
+		next, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "", testLease)
+		require.NoError(t, err)
+		if !ok {
+			break
+		}
+		got = append(got, next.Path)
+		setStatus(t, r, next.ConceptID, okf.TaskInProgress)
+	}
+	assert.Equal(t, want, got, "the ready ones behind two pages of blocked ones, in key order")
+	setStatus(t, r, gate, okf.TaskDone) // the gate is done: the blocked ones are ready, behind the rest
+	for range 3 {
+		next, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "tasks/a-00", tokenID(2), "", testLease)
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, fmt.Sprintf("tasks/a-%03d", len(got)-70), next.Path, "under a prefix, in order")
+		got = append(got, next.Path)
+		setStatus(t, r, next.ConceptID, okf.TaskInProgress)
+	}
+}
+
+// Only the depends_on edges that leave the concepts, with each target's
+// status, in (source, target) order; nothing for no ids.
+func TestListDependsOn(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	a := seedTaskStatus(t, r, b, "tasks/a", okf.TaskInProgress)
+	taskB := seedTaskStatus(t, r, b, "tasks/b", okf.TaskOpen)
+	c := seedTaskStatus(t, r, b, "tasks/c", okf.TaskDone)
+	d := seedTaskStatus(t, r, b, "tasks/d", okf.TaskOpen)
+	other := seedBundle(t, r, "elsewhere")
+	foreign := seedTaskStatus(t, r, other, "tasks/foreign", okf.TaskOpen)
+	link(t, r, a, taskB, okf.EdgeDependsOn)
+	link(t, r, a, c, okf.EdgeDependsOn)
+	link(t, r, taskB, a, "blocks") // another kind: not a dependency
+	link(t, r, d, foreign, okf.EdgeDependsOn)
+
+	deps, err := r.ListDependsOn(ctx, b.ID, []int64{a, taskB})
+	require.NoError(t, err)
+	assert.Equal(t, []DependencyEdge{
+		{SrcPath: "tasks/a", DstPath: "tasks/b", DstStatus: okf.TaskOpen},
+		{SrcPath: "tasks/a", DstPath: "tasks/c", DstStatus: okf.TaskDone},
+	}, deps, "only the depends_on edges, with the status of each dependency")
+	deps, err = r.ListDependsOn(ctx, b.ID, []int64{a, taskB, d})
+	require.NoError(t, err)
+	require.Len(t, deps, 3)
+	assert.Equal(t, DependencyEdge{SrcPath: "tasks/d", DstPath: "tasks/foreign", DstStatus: okf.TaskOpen}, deps[2], "an edge is read whatever bundle its target is of")
+	deps, err = r.ListDependsOn(ctx, b.ID, nil)
+	require.NoError(t, err)
+	assert.Empty(t, deps)
+	deps, err = r.ListDependsOn(ctx, b.ID, []int64{9999})
+	require.NoError(t, err)
+	assert.Empty(t, deps, "an unknown id is no row")
 }
