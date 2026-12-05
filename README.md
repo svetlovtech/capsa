@@ -30,7 +30,7 @@ Ask the cover question from the example. To save a new decision, ask your assist
 
 | To explore | Start here |
 | --- | --- |
-| What an agent can find | [How search works](#how-a-search-answers) · [Measured retrieval quality](docs/eval/helixdb.md) |
+| What an agent can find | [How search works](#how-a-search-answers) · [Public retrieval benchmarks](docs/eval/public_benchmark.md) · [Project knowledge test](docs/eval/helixdb.md) |
 | What an agent can change | [MCP tool reference](docs/mcp.md) · [Tasks and skills](docs/tasks-skills.md) |
 | What you run | [Install options](#get-it) · [Configuration](#configuration) · [Security model](SECURITY.md) |
 
