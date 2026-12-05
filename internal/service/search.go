@@ -55,8 +55,9 @@ type Hit struct {
 
 // Result is a search's answer. Mode is "vector", or "fts" when no embedding
 // provider answered and the word search (BM25, over the chunks' words) answered
-// instead, with "+rerank" appended when a reranker ordered the candidates.
-// The scores of the modes are not comparable.
+// instead, or "hybrid" when the two searches were fused by reciprocal rank
+// (CAPSA_SEARCH_HYBRID on), with "+rerank" appended when a reranker ordered
+// the candidates. The scores of the modes are not comparable.
 type Result struct {
 	Mode          string `json:"mode"`
 	Hits          []Hit  `json:"hits"`
@@ -92,10 +93,11 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	}
 
 	var (
-		hits     []store.Hit
-		err      error
-		mode     = "vector"
-		fallback string
+		hits      []store.Hit
+		vectorLeg []store.Hit // the hybrid's vector leg: the confidence signal's list
+		err       error
+		mode      = "vector"
+		fallback  string
 	)
 	switch s.embed {
 	case nil:
@@ -117,6 +119,12 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 			filter.EmbeddingModel = s.chunkIdentity()
 			hits, err = s.repo.SearchVector(ctx, vecs[0], &filter, s.candidateWidth(limit))
 			err = wrap("vector search", err)
+			if err == nil && s.cfg.SearchHybrid {
+				// The same filter and the same width to the word search, and
+				// the two orders fused (hybrid.go).
+				hits, vectorLeg, err = s.searchHybrid(ctx, text, &filter, hits, s.candidateWidth(limit))
+				mode = "hybrid"
+			}
 		}
 	}
 	if mode == "fts" {
@@ -143,10 +151,16 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		}
 	}
 	if !strings.HasSuffix(mode, "+rerank") {
-		if mode == "vector" {
+		switch mode {
+		case "vector":
 			// The provider's order, with the lexical tweaks on top of it.
 			hits = lexRerank(hits, Terms(text), limit)
-		} else {
+		case "hybrid":
+			// The fused order stands — its key-term boost is the vector
+			// leg's, made before the fusion (searchHybrid) — under the
+			// diversity rule and the cut.
+			hits = diversify(hits, limit)
+		default:
 			// BM25 is a ranking by the words themselves: the key-term boost
 			// is a vector-mode correction on a cosine's scale (+0.02 a
 			// term), and on a BM25 score it would reorder by hand what the
@@ -163,7 +177,15 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 			Stale:   h.StaleMalformed || (h.StaleAfter != nil && !start.Before(*h.StaleAfter)),
 			Heading: h.Heading, Text: h.Text, Score: h.Score, Version: h.Version})
 	}
-	res.LowConfidence = mode == "vector" && lowConfidence(hits)
+	// The confidence is a vector-mode signal, read on the list whose scores
+	// are cosines: the answer in vector mode, the vector leg in hybrid mode
+	// (the word search has none, and a reranked order carries other scores).
+	switch mode {
+	case "vector":
+		res.LowConfidence = lowConfidence(hits)
+	case "hybrid":
+		res.LowConfidence = lowConfidence(vectorLeg)
+	}
 
 	var top *float32
 	if len(hits) > 0 {
@@ -228,6 +250,15 @@ const (
 // them), then at most two chunks per concept among the first results, so one
 // long document cannot fill the whole answer.
 func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
+	return diversify(keyBoost(hits, terms), limit)
+}
+
+// keyBoost is the lexical pass's first half: a clone of the hits in the
+// provider's order, each with the key-term boost on its cosine score, sorted
+// by the boosted score (equal scores keep the provider's order). The vector
+// search's leg of the hybrid takes it before the fusion; the vector search
+// itself goes on to diversify.
+func keyBoost(hits []store.Hit, terms []string) []store.Hit {
 	long := make([]string, 0, len(terms))
 	for _, t := range terms {
 		if utf8.RuneCountInString(t) >= 4 {
@@ -247,9 +278,9 @@ func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
 			boosted[i].Score += float32(min(boost, keyBoostMax))
 		}
 		slices.SortStableFunc(boosted, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
-		hits = boosted
+		return boosted
 	}
-	return diversify(hits, limit)
+	return slices.Clone(hits)
 }
 
 // rerank lets the configured reranker order the candidates: the best chunk of

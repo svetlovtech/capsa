@@ -92,6 +92,8 @@ var configSettings = []setting{
 		note: "what text a chunk is embedded as: the model and the recipe are a vector's identity"},
 	{name: "CAPSA_FTS_NORM", value: func(c *capsa.Config) string { return strconv.FormatBool(c.FTSNorm) }, scope: shared,
 		note: "the word search's opt-in normalisation: a chunk's normalised words under an index of their own"},
+	{name: "CAPSA_SEARCH_HYBRID", value: func(c *capsa.Config) string { return strconv.FormatBool(c.SearchHybrid) }, scope: shared,
+		note: "the hybrid search: the vector order and the word order fused by reciprocal rank"},
 	{name: "CAPSA_INDEX_INTERVAL_SECONDS", value: func(c *capsa.Config) string { return seconds(c.IndexInterval) }, scope: shared},
 	{name: "CAPSA_TASK_LEASE_SECONDS", value: func(c *capsa.Config) string { return seconds(c.TaskLease) }, scope: shared,
 		note: "how long a claim holds a task"},
