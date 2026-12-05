@@ -522,6 +522,7 @@ tools the user will see:
 | `task_list` | a bundle's open tasks by default (`status` for another one, `all` for every): status, dependencies, `ready`, the live lease | read |
 | `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one with `next: true` and `prefix?` | write |
 | `task_update` | `action: complete`, `fail` or `release`, with `reason?` | write |
+| `task_note` | a note in the task's journal — where a worker says where it stopped; a node behind the task — the owner's choice was open; this is the default taken; `bundle`, `path`, `text` (1–2 000 characters after trimming); the lease rule holds: the holder notes freely, another token's lease refuses, a task with no lease takes a note from any token; `capsa export` writes none and `capsa import` prunes nothing for them | write |
 | `skill_list` | the current skills of a bundle, by name | read |
 | `skill_get` | one skill by `name` — `content` is its `SKILL.md` and `files` its other files; with `file`, that file's text, windowed | read |
 | `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `files` (the whole set of its files — omitted leaves them, `[]` removes them), `expected_version?`; one transaction | skills |

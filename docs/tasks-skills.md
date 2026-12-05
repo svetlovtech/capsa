@@ -101,6 +101,25 @@ Two agents race for a task; exactly one wins. A task never stays
   is neither cleared nor returned, and a task without a lease is returned
   by every replica — the expected-version write lets one of them land.
 
+### The journal
+
+A note is where a worker says where it stopped. A note is a separate node
+behind the task's node — label `TaskNote`, the edge `HAS_NOTE` from the
+task's `Concept` — not a property of the task and not a part of its body.
+**The owner's choice was open**: PLAN §3 recommended «a node behind the
+task», nobody chose, so this is the default taken (2026-12-05) and the
+owner may overturn it with one word.
+
+- **A note is never OKF content**: `capsa export` writes none, `capsa
+  import` prunes nothing for them, and a task's delete drops its notes in
+  the same request.
+- **The order of the journal is the note's own id** — monotonic, newest
+  last. There is no counter and no version; time is the server's (`at`,
+  epoch ms).
+- **A note follows the lease** (§3): the holder of the task's lease notes
+  freely; a lease of another token refuses the note; a task with no lease
+  takes a note from any token.
+
 ### A skill is a concept with `type: Skill`
 
 ```markdown
@@ -170,7 +189,7 @@ write into one is `ErrForbidden`).
 | `CompleteTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status done`, a new version, the lease released. |
 | `FailTask(ctx, tok, slug, path, _, reason string) (*ConceptView, error)` | `status failed` with the reason under `## Outcome` in the body. |
 | `ReleaseTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | An `in_progress` task goes back to `open`; the lease is released. |
-| `ListTasks(ctx, tok, slug, in TaskFilter) ([]TaskView, string, error)` | A page of tasks with `depends_on`, `blocked_by`, `ready` and the live lease; the cursor for the next page. `in.Status` empty is the open work (2026-12-04), a status is that one, `all` is every one. |
+| `ListTasks(ctx, tok, slug, in TaskFilter) ([]TaskView, string, error)` | A page of tasks with `depends_on`, `blocked_by`, `ready`, `notes` (the count of the journal) and the live lease; the cursor for the next page. `in.Status` empty is the open work (2026-12-04), a status is that one, `all` is every one. |
 | `ReleaseExpiredTasks(ctx) (int, error)` | The janitor; no token — it is the process's. |
 | `ListSkills(ctx, tok, slug) ([]SkillSummary, error)` | The current skills, by name. |
 | `GetSkill(ctx, tok, slug, name string) (*ConceptView, error)` | By name, or by path. |
@@ -223,6 +242,15 @@ door: `ExpireTaskLeases` deletes the lease that ran out — on the server's
 clock — before the write, which is refused while a live lease sits on the
 task.
 
+**A note follows the same invariant**
+([journal 021](journal/021-2026-12-04-the-lease-invariants-doors.md)): the
+holder of the task's lease notes freely; while a lease of another token
+sits on the task — ran out or not — the note is refused naming the holder
+and the end of the lease; a token that holds no lease notes an open task.
+A note writes no version. The audit action is `task.note` with identifiers
+only — the bundle, the path, the task's id, never the text — so the board
+learns of a note from the change feed (`memory_changes`).
+
 **Errors and their status.** `ErrNoBundle`, `store.ErrNotFound` → 404;
 `ErrForbidden` → 403; `ErrInvalidTask`, `ErrNotATask`, `ErrTaskNotReady`,
 `ErrInvalidSkill`, `ErrNotASkill`, `ErrInvalidPath` → 400;
@@ -231,8 +259,8 @@ task.
 every service error is.
 
 **Views.** `TaskView` is `{path, title, status, version, depends_on[],
-blocked_by[], ready, lease?{holder, expires_at}}` — the two lists are always
-arrays, `lease` only when one is live. `ClaimedTask` is the `ConceptView`
+blocked_by[], ready, notes, lease?{holder, expires_at}}` — the two lists are always
+arrays, `notes` the count of the task's journal, `lease` only when one is live. `ClaimedTask` is the `ConceptView`
 (content included: that is the work) plus `holder` and `lease_expires_at`.
 `SkillSummary` is `{path, name, description, version, updated_at}`.
 
@@ -251,9 +279,10 @@ Registered on `main` since 2026-12-03 (`internal/mcp/tasks.go`, `skills.go`), ov
 | tool | scope | parameters | output |
 |---|---|---|---|
 | `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]`, `body?`, `derived_from?[]` (1–200 episode ids the task comes from) | `{bundle, path, title, status, version}` |
-| `task_list` | `read` | `bundle` (required), `status?` (default `open`: the work that waits; `in_progress`, `done`, `failed`, `cancelled` or `all`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` |
-| `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error |
+| `task_list` | `read` | `bundle` (required), `status?` (default `open`: the work that waits; `in_progress`, `done`, `failed`, `cancelled` or `all`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` — `notes` on a task is the count of its journal (§1), one read for the page's tasks |
+| `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at, notes?[]} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error. `notes` is the newest notes of the journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal. A claim sends no request more for it: the head of the journal is read back inside the claim's own request. |
 | `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason?` (with `fail`: stored under `## Outcome`) | `{bundle, path, status, version}` |
+| `task_note` | `write` | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal (§1); the lease rule of §3 applies; the audit row is `task.note`, identifiers only |
 | `skill_list` | `read` | `bundle` (required) | `{skills: SkillSummary[], truncated?, skills_total?}`, in name order; a deprecated skill is left out |
 | `skill_get` | `read` | `bundle`, `name` (required; a concept id works for a skill stored under another path), `file`, `offset`, `limit` | the skill as a concept (the shape of `memory_get`): `content` is its file, and `files: [{path, media_type, size, sha256}]` its other files; with `file`, `content` is that file's text, windowed, and `file: {path, media_type, size, sha256}` names it |
 | `skill_put` | `skills` | `bundle`, `name` (`^[a-z0-9-]{1,64}$`), `description`, `body` (required), `files?[]: {path, content}` (the whole set of the skill's files: omitted leaves them, `[]` removes them), `expected_version?` (absent: no check; `0`: the skill must not exist; `n`: must match) | `{bundle, path, name, version, created, files}` — the concept and its files in one request |
@@ -292,6 +321,8 @@ POST /api/admin/bundles/{slug}/tasks/renew          {"path"}                  �
 POST /api/admin/bundles/{slug}/tasks/complete       {"path"}                  → the task
 POST /api/admin/bundles/{slug}/tasks/fail           {"path", "reason?"}      → the task
 POST /api/admin/bundles/{slug}/tasks/release        {"path"}                  → the task
+GET  /api/admin/bundles/{slug}/tasks/notes   ?path&limit&before         → {notes[{id, at, actor, text}], next_before?}: newest first, a keyset page on id, 50 a page
+POST /api/admin/bundles/{slug}/tasks/notes   {"path", "text"}           → 201 {bundle, path, note{id, at}}; another token's lease is 409
 GET  /api/admin/bundles/{slug}/skills                          → {skills}
 GET  /api/admin/bundles/{slug}/skills/{name...}                → the skill
 PUT  /api/admin/bundles/{slug}/skills/{name...}     {"description", "body", "expected_version?"} → the skill
@@ -305,6 +336,13 @@ invalid ones and `ErrNotATask`, `ErrNotASkill`, `ErrTaskNotReady` to 400;
 `ErrExists`, `ErrTaskClaimed`, `ErrTaskNotClaimed`, `ErrLeaseExpired` and
 `ErrVersionConflict` to 409. `skill_put` through the admin API needs an
 admin token that also carries `skills`: `admin` does not imply it.
+
+The notes routes are the task's journal (§1) as the admin sees it: `path`
+is required (400), an unknown bundle or task answers 404, and the GET page
+runs newest first on the note's `id` with `next_before` absent on the last
+page. A note refused by another token's lease answers 409. Notes are never
+OKF content: `capsa export` writes none and `capsa import` prunes nothing
+for them; a task's delete drops its notes in the same request.
 
 ## 6. The CLI
 

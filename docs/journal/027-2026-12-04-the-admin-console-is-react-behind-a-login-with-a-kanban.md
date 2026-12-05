@@ -94,5 +94,13 @@ through a tunnel.
 The owner's words, in Context. The store it all stands on: `internal/helixdb`
 (commit 59d78e4). The task tools' first step — the sentence in the
 instructions, the open work by default, `derived_from` on a task — in the
-commit after this entry. The console, the login and the board: in the commits
+commit after this entry. The task journal (P3b, 2026-12-05): a note is a
+`TaskNote` node behind the task's `HAS_NOTE` edge — **the owner's choice was
+open**, PLAN §3's recommendation taken as the default, and the owner may
+overturn it with one word — with no counter and no version (the order is the
+node's own id); its head rides a claim's own request, so a claim sends no
+request more, and a renewal carries none; the count on `task_list` is one
+read of the edges that leave the page's tasks, counted in the store
+(`internal/store/task_notes.go`, `internal/service/tasks.go`,
+`internal/mcp/tasks.go`, `internal/api/admin.go`). The console, the login and the board: in the commits
 that carry them, until this line is replaced by their names.
