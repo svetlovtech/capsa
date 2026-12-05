@@ -236,7 +236,7 @@ func TestTaskCreateAndList(t *testing.T) {
 	assert.Equal(t, []string{"tasks/deploy-the-thing"}, byPath["work/b"].DependsOn)
 	assert.Equal(t, []string{"tasks/deploy-the-thing"}, byPath["work/b"].BlockedBy)
 	assert.False(t, byPath["work/b"].Ready)
-	assert.JSONEq(t, `{"path":"tasks/c","title":"c","status":"open","version":1,"depends_on":["work/b"],"blocked_by":["work/b"],"ready":false}`,
+	assert.JSONEq(t, `{"path":"tasks/c","title":"c","status":"open","version":1,"depends_on":["work/b"],"blocked_by":["work/b"],"ready":false,"notes":0}`,
 		mustJSON(t, byPath["tasks/c"]), "depends_on and blocked_by are arrays; the lease is absent when there is none")
 
 	// Filters and the cursor.

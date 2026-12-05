@@ -210,3 +210,36 @@ func (r *Repo) ListTaskNotes(ctx context.Context, conceptID, before int64, limit
 	}
 	return page, nil
 }
+
+// CountTaskNotes is how many notes each of the tasks conceptIDs carries, by
+// the task's id: one native read of the HAS_NOTE edges that leave them, each
+// with its `$from` (the shape ListDependsOn reads links in), counted here —
+// a counter would be a conflict under parallel writers (H1j). A task with
+// no note is absent from the answer. No ids, no request. The read is
+// bounded by the tasks it starts from; the journal itself is paged by
+// ListTaskNotes.
+func (r *Repo) CountTaskNotes(ctx context.Context, conceptIDs []int64) (map[int64]int, error) {
+	const op = "count task notes"
+	if len(conceptIDs) == 0 {
+		return nil, nil
+	}
+	q := helix.ReadQuery("task_note_counts")
+	ids := q.ParamArray("ids", conceptIDs, helix.ParamTypeI64())
+	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).OutE(helixdb.EdgeHasNote).ValueMap("$from", "$to"))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("edges"), &out); err != nil {
+		return nil, opErr(op, err)
+	}
+	rows, err := Rows(out["edges"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	counts := make(map[int64]int, len(rows))
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		counts[rows[i].Int64("$from")]++
+	}
+	return counts, nil
+}

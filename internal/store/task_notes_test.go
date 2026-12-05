@@ -235,6 +235,19 @@ func TestListTaskNotes(t *testing.T) {
 	empty, err := r.ListTaskNotes(ctx, task+1_000, 0, 2)
 	require.NoError(t, err)
 	assert.Empty(t, empty, "an unknown task has no journal")
+
+	// The count is one read for the tasks it is asked about: by the task's
+	// id, absent when the task has no note; no ids, no request.
+	bare, _ := seedTask(t, r, b, "tasks/bare")
+	counts, err := r.CountTaskNotes(ctx, []int64{task, bare, task + 1_000})
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]int{task: 5}, counts)
+	none, err := r.CountTaskNotes(ctx, []int64{bare})
+	require.NoError(t, err)
+	assert.Empty(t, none)
+	noRequest, err := r.CountTaskNotes(ctx, nil)
+	require.NoError(t, err)
+	assert.Nil(t, noRequest)
 }
 
 // A task's delete drops its notes in the same request: the import's prune
