@@ -42,7 +42,7 @@ import (
 //	`Token`     | `id` (uuid), `name`, `hash` (SHA-256 hex), `prefix`, `scopes`[], `bundle_ids`[] (uuids; absent = all), `created_at`, `last_used_at`?, `revoked_at`? (i64 ms) | `name` unique; `hash` unique; `id` eq
 //	`Audit`     | `seq` (f64 from the audit counter), `at` (i64 ms), `token_id`?, `actor`, `action`, `bundle`? (slug), `bundle_id`?, `path`?, `detail` (JSON string), `changed`? | `seq` range asc; `bundle_id` eq; `action` eq; `changed` eq
 //	`QueryLog`  | `$id`; `token_id`?, `tool`, `query`, `bundle`?, `mode`, `latency_ms`, `results`, `top_score`?, `at` (i64 ms), `nid` (the node's own id, set by the entry after the create — a unique, monotonic sort key, because `at` ties at a millisecond) | `at` range; `nid` range asc; `tool` eq; `mode` eq
-//	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed, `episode` numbers the episodes from 1 | `name` unique
+//	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed, `episode` numbers the episodes from 1; `query_log:` is the query log's watermark (`value`: the `at` of the last row folded, an i64) and `query_log:<tool>` a tool's sums (`calls`, `vector_calls`, `latency_sum`, `results_sum`: f64; `last_at`: i64 ms) | `name` unique; `name` range (the statistics read the query log's counters by one bound) |
 //	`Meta`      | `name`, `value` (strings) — `embedding_model`: the model the store was last indexed with | `name` unique
 //	`Tag`       | `name` | `name` unique — a concept's tags are `HAS_TAG` edges to these nodes (a search filters by tag through them: the engine has no membership predicate over an array); `Concept.tags` stays for the export
 //
@@ -106,6 +106,12 @@ const (
 	AuditCounter = "audit"
 	// EpisodeCounter numbers the episodes, from 1: an episode's id.
 	EpisodeCounter = "episode"
+	// QueryLogCounter is the name of the query log's watermark in the label
+	// Counter: its `value` is the `at` of the last row folded into the
+	// tools' counters, whose names are QueryLogCounter and the tool's after
+	// it. A page of the label after "query_log" reads them, the watermark
+	// first.
+	QueryLogCounter = "query_log:"
 )
 
 // The indexes of the graph, by name: what capsa calls an index in an error,
@@ -137,9 +143,10 @@ const (
 	IdxTokenID               = "token.id"   // revocation, the audit log
 	IdxAuditSeq              = "audit.seq"  // the change feed walks it in order
 	IdxAuditBundleID         = "audit.bundle_id"
-	IdxAuditAction           = "audit.action"  // the feed's fifteen kinds
-	IdxAuditChanged          = "audit.changed" // the feed hides a write that changed nothing
-	IdxCounterName           = "counter.name"  // unique: the counters
+	IdxAuditAction           = "audit.action"       // the feed's fifteen kinds
+	IdxAuditChanged          = "audit.changed"      // the feed hides a write that changed nothing
+	IdxCounterName           = "counter.name"       // unique: the counters
+	IdxCounterNameRange      = "counter.name.range" // the query log's statistics read their counters: one bound after the watermark
 	IdxQueryLogAt            = "query_log.at"
 	IdxQueryLogTool          = "query_log.tool" // the statistics by tool
 	IdxQueryLogMode          = "query_log.mode" // the statistics' split by mode (the reads family)
@@ -221,6 +228,7 @@ func Indexes(dim uint) []Index {
 		eqIndex(IdxAuditAction, LabelAudit, "action"),
 		eqIndex(IdxAuditChanged, LabelAudit, "changed"),
 		uniqueIndex(IdxCounterName, LabelCounter, "name"),
+		rangeIndex(IdxCounterNameRange, LabelCounter, "name"),
 		rangeIndex(IdxQueryLogAt, LabelQueryLog, "at"),
 		eqIndex(IdxQueryLogTool, LabelQueryLog, "tool"),
 		eqIndex(IdxQueryLogMode, LabelQueryLog, "mode"),
