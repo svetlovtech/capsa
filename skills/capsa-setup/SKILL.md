@@ -288,7 +288,7 @@ again):**
 | Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `bge-m3` (the measured local model: strict R@5 91 %) or `qwen3-embedding:0.6b` (1024 dims; not in the benchmark reports) | none | no query instruction to set; slow on a CPU (above) |
 | Text Embeddings Inference — private, fastest local | `http://127.0.0.1:8080/v1` | whatever TEI serves | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false` if the endpoint rejects the field |
 | vLLM — private | `http://127.0.0.1:8000/v1` | whatever vLLM serves | none | same |
-| none for now | *(empty)* | — | — | search runs on the words alone, in any script — BM25 on the engine's own index; a fallback, not a peer: before the move to HelixDB, on the benchmark corpus, the word search found 56 % R@5 where the vectors found 87 % (`docs/eval/agentops_okf.md`); on the graph neither is measured yet. Stored chunks are embedded by the worker once a provider appears (`capsa index`) |
+| none for now | *(empty)* | — | — | search runs on the words alone, in any script — BM25 on the engine's own index; a fallback, not a peer: on the benchmark corpus, through the product, the word search finds 59 % R@5 on the graph (56 % before the move to HelixDB) where the product's vectors find 80 % and 90 % with `rerank-3-lite` (`docs/eval/helixdb.md`). Stored chunks are embedded by the worker once a provider appears (`capsa index`) |
 
 Check a local model's size before committing to it: `ollama show <model> |
 grep embedding` must say 1024. After the first import with embeddings on,
