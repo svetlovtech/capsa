@@ -39,6 +39,9 @@ services:
     # queries. The server listens on 8080 inside the network and is
     # published on loopback only: it has no authentication of its own.
     image: ghcr.io/helixdb/helixdb:v0.0.21
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
     environment:
       - HELIX_DATA_DIR=/var/lib/helix
       - HELIX_TELEMETRY_LEVEL=off
@@ -55,6 +58,13 @@ services:
   capsa:
     build: .
     image: ghcr.io/svetlovtech/capsa:local
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    read_only: true
+    # A disposable staging area for CLI imports and exports.
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777,size=256m
     # Runs as the distroless nonroot user (65532).
     depends_on:
       # Start order only: the image has no shell, so it carries no

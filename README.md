@@ -446,6 +446,8 @@ Nothing here reads that form: a 0.1.0 database reaches the graph through files o
 
 ## The database's protection
 
+[Run the hardening recipes](docs/hardening.md) to configure an authenticating TLS proxy, check a versioned and encrypted S3 bucket, and restore an encrypted backup into a fresh server.
+
 **capsa is as safe as the one HelixDB server that holds it.** The concepts, their chunks and vectors, the episodes, the tokens' hashes and the two logs are that server's data, in plaintext: anyone who can reach the server reads everything. The encryption in play is the disk's and the backups', and it stops at a mounted file system and a valid password. That is a real position only if the server is hardened, and each of these is a setting of the server's or of its host's:
 
 - **Loopback or a private network** for the server: reachable from the host capsa runs on and nowhere else. It has no authentication of its own — never expose it. capsa's own `CAPSA_HTTP_ADDR` is loopback by default.
