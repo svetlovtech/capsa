@@ -108,15 +108,15 @@ type SkillsAudit struct {
 // superseded_by, depends_on — named by the target's bundle-relative path; a
 // target that is not stored is not an edge.
 type LinkInput struct {
-	Kind string
-	Path string
+	Kind string `json:"kind"`
+	Path string `json:"path"`
 }
 
 // SkillFileSet is a skill's files as a write carries them: they replace the
 // skill's files in the same request as the skill. An empty set removes every
 // file.
 type SkillFileSet struct {
-	Files []SkillFileInput
+	Files []SkillFileInput `json:"files"`
 }
 
 // WriteOptions is what a concept write is made conditional on, and what it

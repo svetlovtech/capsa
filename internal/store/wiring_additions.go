@@ -3,7 +3,20 @@ package store
 // The wiring's additions to the store (step W1a): what the service needs and
 // no family built.
 
-import "context"
+import (
+	"context"
+
+	helix "github.com/helixdb/helix-db/sdks/go"
+)
+
+// From keeps the nodes whose sort property is at least bound — After's
+// inclusive twin, the first page of a prefix keyset whose boundary key is a
+// row of its own: the task queue's prefix may name one task whole
+// (ClaimNextReadyTask), and the old LIKE 'prefix%' matched it. The resumes
+// keep After: the last candidate's key must not come back. (wiring)
+func (p *Page) From(prop string, bound any) *Page {
+	return p.rangeOf(helix.SourceGte, prop, bound)
+}
 
 // UpsertConceptInSeq is UpsertConceptIn sent the way a sequence sends its
 // requests — Unawaited, like every request of a sequence but its last

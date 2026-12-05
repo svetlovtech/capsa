@@ -360,7 +360,7 @@ func TestSkillsRoundTrip(t *testing.T) {
 
 	st, err := svc.ImportSkills(ctx, "cli", src, "harbor", false)
 	require.NoError(t, err)
-	assert.Equal(t, SkillImportStats{Skills: 3, Created: 3, Files: 6, Pending: 3}, *st, "three SKILL.md bodies chunked, each one piece")
+	assert.Equal(t, SkillImportStats{Skills: 3, Created: 3, Files: 6, Pending: 3, Complete: true}, *st, "three SKILL.md bodies chunked, each one piece")
 	assert.Contains(t, mustJSON(t, st), `"skills":3,"created":3,"updated":0,"unchanged":0,"removed":0,"files":6,`)
 
 	// Every file of every folder is stored, byte for byte, under its skill.
@@ -417,7 +417,7 @@ func TestSkillsRoundTrip(t *testing.T) {
 	// A re-import changes nothing: no version, no file written.
 	st, err = svc.ImportSkills(ctx, "cli", src, "harbor", true)
 	require.NoError(t, err)
-	assert.Equal(t, SkillImportStats{Skills: 3, Unchanged: 3, Files: 6, Pending: 3}, *st)
+	assert.Equal(t, SkillImportStats{Skills: 3, Unchanged: 3, Files: 6, Pending: 3, Complete: true}, *st)
 	assert.Equal(t, 1, mustGet(t, svc, reader, "harbor", "skills/deploy").Version)
 
 	// A changed file is stored under an unchanged SKILL.md (no version); a
@@ -429,7 +429,7 @@ func TestSkillsRoundTrip(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Join(work, "release-notes")))
 	st, err = svc.ImportSkills(ctx, "cli", work, "harbor", false)
 	require.NoError(t, err)
-	assert.Equal(t, SkillImportStats{Skills: 2, Updated: 1, Unchanged: 1, Files: 6, Pending: 3}, *st,
+	assert.Equal(t, SkillImportStats{Skills: 2, Updated: 1, Unchanged: 1, Files: 6, Pending: 3, Complete: true}, *st,
 		"deploy's new body is one new pending chunk in place of its old one")
 	got, err := svc.GetSkillFile(ctx, reader, "harbor", "triage", "assets/template.md")
 	require.NoError(t, err)
