@@ -14,35 +14,39 @@ import (
 )
 
 // The identity of a vector carries its width beside the model and the
-// recipe, and one function decides it. At the shipped 1024 the identity is
-// what it always was — the bare model's name, or `<model>@v2` — so every
-// graph already stored stays valid; at another width it is another identity,
-// and a vector of another width is never ranked with the configured one.
+// recipe, and one function decides it. At the shipped width and at the
+// first one (1024: what every graph had before the width was a setting) the
+// identity is the bare model's name, or `<model>@v2` — so every graph
+// already stored stays valid whatever the shipped width becomes; at another
+// width it is another identity, and a vector of another width is never ranked
+// with the configured one.
 func TestVectorIdentityCarriesTheWidth(t *testing.T) {
-	assert.Equal(t, "", VectorIdentity("", false, 512), "no model: no identity")
+	assert.Equal(t, "", VectorIdentity("", false, 768), "no model: no identity")
 	assert.Equal(t, "m", VectorIdentity("m", false, store.VectorDim), "the shipped width keeps the bare name")
 	assert.Equal(t, "m@v2", VectorIdentity("m", true, store.VectorDim), "and the recipe's form")
-	assert.Equal(t, "m@512", VectorIdentity("m", false, 512))
-	assert.Equal(t, "m@v2@512", VectorIdentity("m", true, 512), "the recipe, then the width")
+	assert.Equal(t, "m", VectorIdentity("m", false, store.FirstVectorDim), "the first width keeps the bare name too: a graph stored at it stays valid")
+	assert.Equal(t, "m@v2", VectorIdentity("m", true, store.FirstVectorDim))
+	assert.Equal(t, "m@768", VectorIdentity("m", false, 768))
+	assert.Equal(t, "m@v2@768", VectorIdentity("m", true, 768), "the recipe, then the width")
 	assert.Equal(t, "m@64", VectorIdentity("m", false, 64))
-	assert.NotEqual(t, VectorIdentity("m", false, 512), VectorIdentity("m", false, 768), "two widths are two identities")
+	assert.NotEqual(t, VectorIdentity("m", false, 768), VectorIdentity("m", false, 640), "two widths are two identities")
 }
 
-// A corpus of a 512-wide model is stored, searched and found at 512: the
+// A corpus of a 768-wide model is stored, searched and found at 768: the
 // service records every vector with the identity of that width, on the
 // store's and the server's width. A change of model at the same width is
 // what it always was — refused, counted, made again.
 func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
-	client := testdb.NewDim(t, 512)
-	svc := New(store.NewDim(client, 512), embed.NewFake(512), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	client := testdb.NewDim(t, 768)
+	svc := New(store.NewDim(client, 768), embed.NewFake(768), slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
 	for _, p := range []string{"deploy", "restore"} {
 		_, _, err := svc.PutConcept(ctx, writer, "kb", p, "---\ntype: Playbook\n---\n# "+p+"\n\n"+p+" the "+p+" thing\n")
 		require.NoError(t, err)
 	}
-	assert.Equal(t, "fake@512", svc.chunkIdentity())
-	assert.Equal(t, "fake@512", svc.episodeIdentity())
+	assert.Equal(t, "fake@768", svc.chunkIdentity())
+	assert.Equal(t, "fake@768", svc.episodeIdentity())
 	res, err := svc.Search(ctx, writer, &Query{Text: "deploy the deploy thing", Bundle: "kb"})
 	require.NoError(t, err)
 	require.Equal(t, "vector", res.Mode)
@@ -52,8 +56,8 @@ func TestACorpusIsSearchedAtTheConfiguredWidth(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, stale)
 
-	svc.embed = &renamedProvider{Provider: embed.NewFake(512), name: "other-model"}
-	assert.Equal(t, "other-model@512", svc.chunkIdentity())
+	svc.embed = &renamedProvider{Provider: embed.NewFake(768), name: "other-model"}
+	assert.Equal(t, "other-model@768", svc.chunkIdentity())
 	res, err = svc.Search(ctx, writer, &Query{Text: "deploy the deploy thing", Bundle: "kb"})
 	require.NoError(t, err)
 	assert.Equal(t, "vector", res.Mode)

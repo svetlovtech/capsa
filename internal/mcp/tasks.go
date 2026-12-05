@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -27,8 +28,9 @@ var (
 	}
 	taskListTool = &gomcp.Tool{
 		Name: "task_list",
-		Description: "See a bundle's open tasks in path order: ready ones task_claim takes, blocked ones with blocked_by; " +
-			"other statuses with status (all for every one). Tasks are work, not knowledge: memory_search never shows them. Follow next_cursor.",
+		Description: "See a bundle's open tasks in path order, each with rank — the board's order task_claim next follows, lowest first: " +
+			"ready ones task_claim takes, blocked ones with blocked_by; other statuses with status (all for every one). " +
+			"Tasks are work, not knowledge: memory_search never shows them. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(taskListSchema),
 	}
@@ -40,12 +42,42 @@ var (
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
 	taskUpdateTool = &gomcp.Tool{
-		Name:        "task_update",
-		Description: "Close a task you hold — complete, or fail with a reason — or release it back to open. Only the token that claimed it can.",
+		Name: "task_update",
+		Description: "Close a task: complete, fail with a reason, cancel, or release it back to open; " +
+			"reopen a done, failed or cancelled task. A claimed task is its holder's alone; an open one is cancelled and a closed one reopened by any writer.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
 	}
+	taskNoteTool = &gomcp.Tool{
+		Name: "task_note",
+		Description: "Leave a note on a task — where you stopped, for the next holder; task_claim's answer carries the newest notes. " +
+			"Refused while another token holds the task. Changes no status, writes no version.",
+		Annotations: &additive,
+		InputSchema: json.RawMessage(taskNoteSchema),
+	}
 )
+
+// taskNoteInput is a note on a task: the journal is where a worker says
+// where it stopped (a node behind the task — the owner's choice was open,
+// and that is the default taken; never a part of the body, never exported).
+type taskNoteInput struct {
+	Bundle string `json:"bundle"`
+	Path   string `json:"path"`
+	Text   string `json:"text"`
+}
+
+// noteRef is a stored note as task_note's answer names it: where it is in
+// the journal. The text is the caller's own; the answer does not echo it.
+type noteRef struct {
+	ID int64     `json:"id"`
+	At time.Time `json:"at"`
+}
+
+type taskNoteOutput struct {
+	Bundle string  `json:"bundle"`
+	Path   string  `json:"path"`
+	Note   noteRef `json:"note"`
+}
 
 type taskCreateInput struct {
 	Bundle      string   `json:"bundle"`
@@ -84,12 +116,20 @@ type taskClaimInput struct {
 	Next   bool   `json:"next"`
 	Prefix string `json:"prefix"`
 	Holder string `json:"holder"`
+	// Session, Harness and Machine name who takes the lease when the
+	// transport could not (P3c): they fill what it left empty, and a value
+	// outside the lease's grammar is invalid.
+	Session string `json:"session"`
+	Harness string `json:"harness"`
+	Machine string `json:"machine"`
 }
 
 // claimedTask is a claimed task: the work (content, in a window of the byte
-// budget), where it is, its status and version, and the lease. It is what a
-// worker needs and nothing else — the concept's neighbours and metadata are
-// a memory_get away.
+// budget), where it is, its status and version, and the lease — who holds
+// it (the holder, and the session, the harness and the machine when a source
+// named them: the word unknown otherwise) and from when until when. It is
+// what a worker needs and nothing else — the concept's neighbours and
+// metadata are a memory_get away.
 type claimedTask struct {
 	Bundle         string    `json:"bundle"`
 	Path           string    `json:"path"`
@@ -101,7 +141,72 @@ type claimedTask struct {
 	NextOffset     int       `json:"next_offset,omitempty"`
 	ContentBytes   int       `json:"content_bytes,omitempty"`
 	Holder         string    `json:"holder"`
+	Session        string    `json:"session"`
+	Harness        string    `json:"harness"`
+	Machine        string    `json:"machine"`
+	ClaimedAt      time.Time `json:"claimed_at"`
 	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+	// Notes is the head of the task's journal — where the holders before
+	// stopped — newest first, as many as fit in claimNotesBytes. Absent
+	// when the task has none, and on a renewal (no claim read it).
+	Notes []taskNoteView `json:"notes,omitempty"`
+}
+
+// taskNoteView is a note of a claim's answer. truncated says the text was
+// cut to fit the budget of notes: nothing older follows it.
+type taskNoteView struct {
+	ID        int64     `json:"id"`
+	At        time.Time `json:"at"`
+	Actor     string    `json:"actor"`
+	Text      string    `json:"text"`
+	Truncated bool      `json:"truncated,omitempty"`
+}
+
+// claimNotesBytes is how much of the byte budget a claim's answer spends on
+// the journal's notes (P3b's bound): the newest that fit in it, the last one
+// cut with truncated.
+const claimNotesBytes = 1500
+
+// noted is the journal's head for a claim's answer: the notes newest first,
+// as many whole as fit in claimNotesBytes; the one that does not is cut to
+// the longest prefix of its text that fits — never splitting a character —
+// with truncated, and nothing older follows it. nil when there are none.
+func noted(notes []store.TaskNote) []taskNoteView {
+	if len(notes) == 0 {
+		return nil
+	}
+	out := []taskNoteView{}
+	for i := range notes {
+		v := taskNoteView{ID: notes[i].ID, At: notes[i].At, Actor: notes[i].Actor, Text: notes[i].Text}
+		next := append(append([]taskNoteView{}, out...), v)
+		if jsonBytes(next) <= claimNotesBytes {
+			out = next
+			continue
+		}
+		// The longest prefix that fits (the encoded length only grows with
+		// it), found by bisection as Server.cut finds its window. truncated
+		// is part of what the answer carries, so it is measured too.
+		v.Truncated = true
+		next[len(next)-1] = v
+		lo, hi := 0, len(v.Text)
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			t := v
+			t.Text = v.Text[:mid]
+			next[len(next)-1] = t
+			if jsonBytes(next) <= claimNotesBytes {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		v.Text = v.Text[:lo]
+		for v.Text != "" && !utf8.ValidString(v.Text) {
+			v.Text = v.Text[:len(v.Text)-1]
+		}
+		return append(out, v)
+	}
+	return out
 }
 
 // taskClaimOutput is one shape for every claim: the task, or null when the
@@ -188,16 +293,21 @@ func (s *Server) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in task
 	return nil, out, nil
 }
 
-func (s *Server) taskClaim(ctx context.Context, _ *gomcp.CallToolRequest, in taskClaimInput) (*gomcp.CallToolResult, taskClaimOutput, error) {
+func (s *Server) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in taskClaimInput) (*gomcp.CallToolResult, taskClaimOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out taskClaimOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
 	if res != nil {
 		return res, out, nil
 	}
+	// The lease names who is calling: the transport first, the call's own
+	// parameters for what it left empty.
+	ctx, err := s.caller(ctx, req, &in)
+	if err != nil {
+		return invalid("task_claim", "%s", err), out, nil
+	}
 	var (
 		task    *service.ClaimedTask
 		renewed bool
-		err     error
 	)
 	switch {
 	case in.Path != "":
@@ -228,16 +338,35 @@ func (s *Server) taskClaim(ctx context.Context, _ *gomcp.CallToolRequest, in tas
 
 // claimed is the answer's view of a claimed task, its content in a window.
 func (s *Server) claimed(task *service.ClaimedTask) *claimedTask {
+	// The journal's head came back in the claim's own request; its bytes are
+	// part of the answer, so the content's window leaves room for them.
+	notes := noted(task.Notes)
 	out := &claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
-		Holder: task.Holder, LeaseExpiresAt: task.LeaseExpiresAt}
+		Holder: task.Holder, Session: task.Session, Harness: task.Harness, Machine: task.Machine, ClaimedAt: task.ClaimedAt,
+		LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes}
 	overhead := jsonBytes(claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
-		Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31, Holder: task.Holder, LeaseExpiresAt: task.LeaseExpiresAt})
+		Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31, Holder: task.Holder, Session: task.Session, Harness: task.Harness,
+		Machine: task.Machine, ClaimedAt: task.ClaimedAt, LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes})
 	w := s.cut(task.Content, 0, 0, s.opts.MaxResultBytes-overhead)
 	out.Content, out.Truncated = w.part, w.more
 	if w.more {
 		out.NextOffset, out.ContentBytes = w.next, w.size
 	}
 	return out
+}
+
+func (s *Server) taskNote(ctx context.Context, _ *gomcp.CallToolRequest, in taskNoteInput) (*gomcp.CallToolResult, taskNoteOutput, error) {
+	var out taskNoteOutput
+	tok, res := s.require(ctx, store.ScopeWrite)
+	if res != nil {
+		return res, out, nil
+	}
+	note, err := s.svc.NoteTask(ctx, tok, in.Bundle, in.Path, in.Text)
+	if err != nil {
+		return fail("task_note", err), out, nil
+	}
+	out = taskNoteOutput{Bundle: in.Bundle, Path: in.Path, Note: noteRef{ID: note.ID, At: note.At}}
+	return nil, out, nil
 }
 
 func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in taskUpdateInput) (*gomcp.CallToolResult, taskUpdateOutput, error) {
@@ -255,8 +384,12 @@ func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in ta
 		v, err = s.svc.CompleteTask(ctx, tok, in.Bundle, in.Path, "")
 	case "fail":
 		v, err = s.svc.FailTask(ctx, tok, in.Bundle, in.Path, "", in.Reason)
+	case "cancel":
+		v, err = s.svc.CancelTask(ctx, tok, in.Bundle, in.Path, "")
 	case "release":
 		v, err = s.svc.ReleaseTask(ctx, tok, in.Bundle, in.Path, "")
+	case "reopen":
+		v, err = s.svc.ReopenTask(ctx, tok, in.Bundle, in.Path, "")
 	default:
 		return invalid("task_update", "unknown action %q", in.Action), out, nil
 	}

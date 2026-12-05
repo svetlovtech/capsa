@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/store"
@@ -34,10 +35,19 @@ func writeBundle(dir string, b *store.Bundle, rows []store.ConceptContent) error
 	defer func() { _ = root.Close() }()
 	for _, r := range rows {
 		rel := r.Path + ".md"
+		content := r.Content
+		if r.Rank != nil {
+			// A task's rank travels as x-capsa-rank — on every task, also one
+			// whose rank is the default: else a round trip moves it behind
+			// its explicitly ranked neighbours (P3g).
+			if content, err = setFrontmatterKeys(content, map[string]string{okf.RankKey: strconv.FormatInt(*r.Rank, 10)}); err != nil {
+				return fmt.Errorf("export %s: %w", r.Path, err)
+			}
+		}
 		if err := root.MkdirAll(path.Dir(rel), 0o750); err != nil {
 			return fmt.Errorf("create concept directory: %w", err)
 		}
-		if err := root.WriteFile(rel, []byte(r.Content), 0o600); err != nil {
+		if err := root.WriteFile(rel, []byte(content), 0o600); err != nil {
 			return fmt.Errorf("write %s: %w", r.Path, err)
 		}
 	}

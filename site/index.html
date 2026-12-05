@@ -749,7 +749,7 @@ docker exec capsa /capsa doctor</code></pre><button type="button" class="btn btn
         </details>
         <details>
           <summary>Which embedding providers work?</summary>
-          <p>Any OpenAI-compatible <code>/embeddings</code> endpoint whose model produces vectors of the configured width (<code>CAPSA_EMBEDDINGS_DIM</code>, 1024 by default): OpenRouter (the default model, <code>qwen/qwen3-embedding-8b</code>), Ollama (<code>bge-m3</code>, <code>qwen3-embedding:0.6b</code>), Text Embeddings Inference, OpenAI (<code>text-embedding-3-small</code> or <code>-large</code>). A second endpoint with the same model can be named as a fallback.</p>
+          <p>Any OpenAI-compatible <code>/embeddings</code> endpoint whose model produces vectors of the configured width (<code>CAPSA_EMBEDDINGS_DIM</code>, 512 by default): OpenRouter (the default model, <code>qwen/qwen3-embedding-8b</code>), Ollama (<code>bge-m3</code>, <code>qwen3-embedding:0.6b</code>), Text Embeddings Inference, OpenAI (<code>text-embedding-3-small</code> or <code>-large</code>). A second endpoint with the same model can be named as a fallback.</p>
         </details>
         <details>
           <summary>Which MCP clients work?</summary>

@@ -163,7 +163,7 @@ func TestLintFormats(t *testing.T) {
 	driver := log.Runs[0].Tool.Driver
 	assert.Equal(t, "capsa", driver.Name)
 	assert.Equal(t, version, driver.Version)
-	require.Len(t, driver.Rules, 46)
+	require.Len(t, driver.Rules, 47)
 	assert.Equal(t, "OKF-E001", driver.Rules[0].ID)
 	assert.Equal(t, "error", driver.Rules[0].DefaultConfiguration.Level)
 	require.Len(t, log.Runs[0].Results, 19)
@@ -221,13 +221,13 @@ func TestLintRulesFlag(t *testing.T) {
 	require.NoError(t, err)
 	assert.Regexp(t, `(?m)^OKF-E001 +error +§4, §11\.1 +The frontmatter block has no closing`, out)
 	assert.Contains(t, out, "CAPSA-W003 ")
-	assert.Equal(t, 46, strings.Count(out, "\n"))
+	assert.Equal(t, 47, strings.Count(out, "\n"))
 
 	out, err = cliRun(t, "lint", "--rules", "--format", "json")
 	require.NoError(t, err)
 	var rules []map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &rules))
-	require.Len(t, rules, 46)
+	require.Len(t, rules, 47)
 	assert.Equal(t, "OKF-W006", rules[10]["ID"])
 }
 

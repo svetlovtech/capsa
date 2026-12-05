@@ -59,7 +59,7 @@ func serviceOf(t *testing.T, withVectors bool) *service.Service {
 	t.Helper()
 	var provider embed.Provider
 	if withVectors {
-		provider = embed.NewFake(1024)
+		provider = embed.NewFake(store.VectorDim)
 	}
 	return service.New(store.New(testdb.New(t)), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 }

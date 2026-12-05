@@ -81,16 +81,16 @@ type searchMode struct {
 // made by the configured model, or one of no recorded model — made before
 // the model was kept, the very model still configured in the common case,
 // which the worker makes again with its model recorded. An unrecorded vector
-// is ranked only at the shipped width (VectorDim): no identity was recorded
-// while it was the only width there was, so an unrecorded vector is that
-// wide — at another width it is another width's vector, and is never ranked
-// beside the configured one (it is pending, and made again).
+// is ranked only at the first width (FirstVectorDim): no identity was
+// recorded while it was the only width there was, so an unrecorded vector is
+// that wide — at another width it is another width's vector, and is never
+// ranked beside the configured one (it is pending, and made again).
 func (r *Repo) vectorMode(model string, query []float32) searchMode {
 	return searchMode{
 		score: "$distance",
 		keep: func(q *helix.ReadQueryBuilder) helix.Predicate {
 			fresh := helix.PredEq("embedding_model", q.ParamString("model", model))
-			if r.dim == VectorDim {
+			if r.dim == FirstVectorDim {
 				fresh = helix.PredOr(helix.PredIsNull("embedding_model"), fresh)
 			}
 			return helix.PredAnd(helix.PredIsNotNull("embedding"), fresh)

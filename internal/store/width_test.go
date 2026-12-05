@@ -18,15 +18,16 @@ func unitAt(dim, i int) []float32 {
 }
 
 // The width of the vectors is the store's (NewDim), never a constant. On an
-// index of 512 a corpus of 512-wide vectors is searched by meaning, and
+// index of 256 a corpus of 256-wide vectors is searched by meaning, and
 // nothing of another identity is ranked beside it: a chunk whose vector was
-// 1024 wide is pending there, and a vector of another width is refused
-// before anything is sent — by the store, and by the engine.
+// 1024 wide (the first width, whose record carries no width) is pending
+// there, and a vector of another width is refused before anything is sent
+// — by the store, and by the engine.
 func TestAVectorOfAnotherWidthIsPendingOnANarrowIndex(t *testing.T) {
 	ctx := t.Context()
-	c := testdb.NewDim(t, 512)
-	r := NewDim(c, 512)
-	const narrow = "m@512" // the identity of the model m at 512
+	c := testdb.NewDim(t, 256)
+	r := NewDim(c, 256)
+	const narrow = "m@256" // the identity of the model m at 256
 	kb := seedBundle(t, r, "kb")
 	a := seedFull(t, r, kb, &conceptSpec{path: "a"})
 	wide := seedFull(t, r, kb, &conceptSpec{path: "wide"})
@@ -36,26 +37,26 @@ func TestAVectorOfAnotherWidthIsPendingOnANarrowIndex(t *testing.T) {
 	seedChunk(t, r, a, &chunkSpec{text: "a narrow"})                                 // waits for its vector
 	seedChunk(t, r, a, &chunkSpec{ord: 1, text: "wide once", model: "m"})            // its 1024-wide vector is gone: the record of another width stays
 	seedChunk(t, r, wide, &chunkSpec{text: "wide once too", model: "m"})             // the same, on a concept of its own
-	seedChunk(t, r, unrecorded, &chunkSpec{text: "unrecorded", vec: unitAt(512, 0)}) // of no recorded identity: ranked at 1024 alone
-	n, err := r.SetChunkEmbeddings(ctx, res.ID, res.Version, narrow, []int{0}, [][]float32{unitAt(512, 0)})
+	seedChunk(t, r, unrecorded, &chunkSpec{text: "unrecorded", vec: unitAt(256, 0)}) // of no recorded identity: ranked at 1024 alone
+	n, err := r.SetChunkEmbeddings(ctx, res.ID, res.Version, narrow, []int{0}, [][]float32{unitAt(256, 0)})
 	require.NoError(t, err)
 	assert.Equal(t, 1, n, "a vector of the store's width is stored")
-	n, err = r.SetChunkEmbeddings(ctx, a, 1, narrow, []int{0}, [][]float32{unitAt(512, 1)})
+	n, err = r.SetChunkEmbeddings(ctx, a, 1, narrow, []int{0}, [][]float32{unitAt(256, 1)})
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 
-	// The 512-wide corpus is searched on the 512-wide index, and nothing of
+	// The 256-wide corpus is searched on the 256-wide index, and nothing of
 	// another identity is ranked beside it.
-	hits, err := r.SearchVector(ctx, unitAt(512, 0), &Filter{EmbeddingModel: narrow}, 10)
+	hits, err := r.SearchVector(ctx, unitAt(256, 0), &Filter{EmbeddingModel: narrow}, 10)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"narrow chunk", "a narrow"}, texts(hits), "the identity's two, nearest first; the unrecorded vector is never ranked beside them at another width than 1024")
 	assert.Equal(t, "narrow", hits[0].Path)
-	assert.InDelta(t, float32(1), hits[0].Score, 1e-6, "the cosine on a 512-wide index")
-	hits, err = r.SearchVector(ctx, unitAt(512, 1), &Filter{EmbeddingModel: narrow}, 10)
+	assert.InDelta(t, float32(1), hits[0].Score, 1e-6, "the cosine on a 256-wide index")
+	hits, err = r.SearchVector(ctx, unitAt(256, 1), &Filter{EmbeddingModel: narrow}, 10)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a", "narrow"}, hitPaths(hits), "the nearest first")
 
-	// Pending for the identity of 512: the chunks of another width's record
+	// Pending for the identity of 256: the chunks of another width's record
 	// and the unrecorded one alike — `capsa index` makes them again.
 	pending, err := r.ListPendingChunksAfter(ctx, 10, narrow, ChunkKey{})
 	require.NoError(t, err)
@@ -70,22 +71,22 @@ func TestAVectorOfAnotherWidthIsPendingOnANarrowIndex(t *testing.T) {
 
 	// A vector of another width is refused before anything is sent, a query
 	// of another width asks nothing, and the engine refuses the vector too.
-	_, err = r.SetChunkEmbeddings(ctx, wide, 1, narrow, []int{0}, [][]float32{unit(0)})
+	_, err = r.SetChunkEmbeddings(ctx, wide, 1, narrow, []int{0}, [][]float32{unitAt(FirstVectorDim, 0)})
 	require.ErrorContains(t, err, "unusable vector")
-	assert.ErrorContains(t, err, "the width is 512")
-	_, err = r.SearchVector(ctx, unit(0), &Filter{EmbeddingModel: narrow}, 10)
-	require.ErrorContains(t, err, "dimensions, want 512")
-	_, err = c.Cypher(ctx, "wide_through_narrow", "MATCH (k:Chunk {text: $text}) SET k.embedding = $vec", map[string]any{"text": "wide once", "vec": unit(0)})
-	require.ErrorContains(t, err, "Invalid vector dimension", "measured on the engine, 2026-12-05: a graph with a 512-wide index holds no 1024-wide vector")
-	_, err = r.SetChunkEmbeddings(ctx, wide, 1, narrow, []int{0}, [][]float32{unitAt(512, 2)})
+	assert.ErrorContains(t, err, "the width is 256")
+	_, err = r.SearchVector(ctx, unitAt(FirstVectorDim, 0), &Filter{EmbeddingModel: narrow}, 10)
+	require.ErrorContains(t, err, "dimensions, want 256")
+	_, err = c.Cypher(ctx, "wide_through_narrow", "MATCH (k:Chunk {text: $text}) SET k.embedding = $vec", map[string]any{"text": "wide once", "vec": unitAt(FirstVectorDim, 0)})
+	require.ErrorContains(t, err, "Invalid vector dimension", "measured on the engine, 2026-12-05: a graph with a 256-wide index holds no 1024-wide vector")
+	_, err = r.SetChunkEmbeddings(ctx, wide, 1, narrow, []int{0}, [][]float32{unitAt(256, 2)})
 	require.NoError(t, err, "made again by capsa index, at the store's width")
 
 	// A store without a width — no provider — takes no vector and searches
 	// none.
 	none := NewDim(c, 0)
-	_, err = none.SearchVector(ctx, unitAt(512, 0), &Filter{EmbeddingModel: narrow}, 10)
+	_, err = none.SearchVector(ctx, unitAt(256, 0), &Filter{EmbeddingModel: narrow}, 10)
 	require.ErrorContains(t, err, "needs the width")
-	_, err = none.SetChunkEmbeddings(ctx, wide, 1, narrow, []int{0}, [][]float32{unitAt(512, 0)})
+	_, err = none.SetChunkEmbeddings(ctx, wide, 1, narrow, []int{0}, [][]float32{unitAt(256, 0)})
 	require.ErrorContains(t, err, "unusable vector")
 }
 
@@ -95,17 +96,19 @@ func TestAVectorOfAnotherWidthIsPendingOnANarrowIndex(t *testing.T) {
 // them does not unblock it, and the index cannot be dropped. So the vectors of
 // the old width must be gone BEFORE the index of the new width is built; no
 // path of capsa clears them yet. The server is the test's own (Another): its
-// blocked index ends with it.
+// blocked index ends with it. The vectors are the first width's (1024) and
+// the index 512's: what a stored graph meets when the shipped width is
+// narrower than the one it was made at.
 func TestAnIndexIsNotBuiltOverVectorsOfAnotherWidth(t *testing.T) {
 	ctx := t.Context()
 	c := testdb.Another(t)
-	wide := New(c)
-	kb := seedBundle(t, wide, "kb")
-	a := seedFull(t, wide, kb, &conceptSpec{path: "a"})
-	seedChunk(t, wide, a, &chunkSpec{text: "wide", vec: unit(0), model: "m"})
-	for _, ix := range helixdb.VectorIndexes(VectorDim) {
+	for _, ix := range helixdb.VectorIndexes(testdb.DefaultDim) {
 		require.NoError(t, c.Drop(ctx, ix))
 	}
+	wide := NewDim(c, FirstVectorDim)
+	kb := seedBundle(t, wide, "kb")
+	a := seedFull(t, wide, kb, &conceptSpec{path: "a"})
+	seedChunk(t, wide, a, &chunkSpec{text: "wide", vec: unitAt(FirstVectorDim, 0), model: "m"})
 	_, err := c.Ensure(ctx, 512)
 	var build *helixdb.IndexBuildError
 	require.ErrorAs(t, err, &build)
@@ -124,16 +127,34 @@ func TestAnIndexIsNotBuiltOverVectorsOfAnotherWidth(t *testing.T) {
 	assert.Contains(t, err.Error(), "aborted")
 }
 
-// At the shipped width nothing changes: an unrecorded vector is ranked there
-// and only there — no identity was recorded while 1024 was the only width
-// there was, so an unrecorded vector is that wide.
-func TestAnUnrecordedVectorIsRankedAtTheShippedWidthAlone(t *testing.T) {
-	r := newRepo(t)
-	kb := seedBundle(t, r, "kb")
-	a := seedFull(t, r, kb, &conceptSpec{path: "a"})
-	seedChunk(t, r, a, &chunkSpec{text: "the model's", vec: unit(0), model: "m"})
-	seedChunk(t, r, a, &chunkSpec{ord: 1, text: "unrecorded", vec: unit(0)})
-	hits, err := r.SearchVector(t.Context(), unit(0), &Filter{EmbeddingModel: "m"}, 10)
+// An unrecorded vector is ranked at the first width alone (1024) and only
+// there — no identity was recorded while it was the only width there was, so
+// an unrecorded vector is that wide; at any other, the shipped one included,
+// it is never ranked beside the configured one.
+func TestAnUnrecordedVectorIsRankedAtTheFirstWidthAlone(t *testing.T) {
+	seed := func(r *Repo, dim int) {
+		kb := seedBundle(t, r, "kb")
+		a := seedFull(t, r, kb, &conceptSpec{path: "a"})
+		seedChunk(t, r, a, &chunkSpec{text: "the model's", vec: unitAt(dim, 0), model: "m"})
+		seedChunk(t, r, a, &chunkSpec{ord: 1, text: "unrecorded", vec: unitAt(dim, 0)})
+	}
+	first := NewDim(testdb.NewDim(t, FirstVectorDim), FirstVectorDim)
+	seed(first, FirstVectorDim)
+	hits, err := first.SearchVector(t.Context(), unitAt(FirstVectorDim, 0), &Filter{EmbeddingModel: "m"}, 10)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"the model's", "unrecorded"}, texts(hits), "ranked as before, at the shipped width")
+	assert.Equal(t, []string{"the model's", "unrecorded"}, texts(hits), "ranked as before, at the first width")
+
+	shipped := NewDim(testdb.NewDim(t, 512), 512)
+	seed(shipped, 512)
+	hits, err = shipped.SearchVector(t.Context(), unitAt(512, 0), &Filter{EmbeddingModel: "m"}, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"the model's"}, texts(hits), "never ranked at 512 — another width, or the shipped one: not the first")
+}
+
+// The test server is built at the shipped width: every fixture's provider is
+// asked for it, and a repository over New finds the indexes at its own.
+func TestTheTestServerIsBuiltAtTheShippedWidth(t *testing.T) {
+	assert.Equal(t, VectorDim, int(testdb.DefaultDim))
+	r := newRepo(t)
+	assert.Equal(t, VectorDim, r.dim)
 }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 
@@ -84,10 +85,99 @@ type TaskFilter struct {
 	Cursor string `json:"cursor"`
 }
 
-// LeaseView is the live lease of a task.
+// Unknown is what a view says of an identifier no source named: never
+// guessed, and never an empty cell on the board (P3c).
+const Unknown = "unknown"
+
+// Caller is what the transport knows of who is calling, for the lease a
+// claim takes (P3c): a session, a harness and a machine. The transport puts
+// it in the context with WithCaller — the three headers of a remote client,
+// the environment a stdio server was given, the entry's own name
+// (admin-api, cli) or what the call's parameter passed; the first that is
+// not empty wins. An empty one is unknown on the node and in every view.
+// It rides a context and is never JSON: every field opts out of the shape
+// rule.
+type Caller struct {
+	Session string `json:"-"`
+	Harness string `json:"-"`
+	Machine string `json:"-"`
+}
+
+type callerKey struct{}
+
+// WithCaller returns ctx carrying c: what the transport knows of its caller.
+func WithCaller(ctx context.Context, c Caller) context.Context {
+	return context.WithValue(ctx, callerKey{}, c)
+}
+
+// CallerOf is the caller the transport named; the zero value when none did.
+func CallerOf(ctx context.Context) Caller {
+	c, _ := ctx.Value(callerKey{}).(Caller)
+	return c
+}
+
+// claimant is who takes a lease: the holder, and the three identifiers the
+// transport named. A value outside the grammar is dropped here — unknown,
+// never a refused claim — because the caller did not choose it: a
+// parameter's own value is refused by the transport that read it (P3c's
+// report, default 4).
+func claimant(ctx context.Context, holder string) store.Claimant {
+	c := CallerOf(ctx)
+	who := store.Claimant{Holder: holder}
+	for _, id := range []struct {
+		dst   *string
+		value string
+	}{{&who.Session, c.Session}, {&who.Harness, c.Harness}, {&who.Machine, c.Machine}} {
+		if store.ValidLeaseIdent(id.value) {
+			*id.dst = id.value
+		}
+	}
+	return who
+}
+
+// known is an identifier for a view: the word when no source named it.
+func known(s string) string {
+	if s == "" {
+		return Unknown
+	}
+	return s
+}
+
+// LeaseView is the live lease of a task: who holds it — the holder's name,
+// and the session, the harness and the machine when a source named them —
+// and from when until when.
 type LeaseView struct {
 	Holder    string    `json:"holder"`
+	Session   string    `json:"session"`
+	Harness   string    `json:"harness"`
+	Machine   string    `json:"machine"`
+	ClaimedAt time.Time `json:"claimed_at"`
 	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// leaseView is the lease's view.
+func leaseView(l *store.TaskLease) LeaseView {
+	return LeaseView{Holder: l.Holder, Session: known(l.Session), Harness: known(l.Harness), Machine: known(l.Machine),
+		ClaimedAt: l.ClaimedAt, ExpiresAt: l.LeaseUntil}
+}
+
+// withLease is d with one entry more: what an audit row says of a lease beside
+// its identifiers — when it runs out, why it went.
+func withLease(d map[string]any, key string, value any) map[string]any {
+	d[key] = value
+	return d
+}
+
+// leaseDetail is what the audit rows of a claim and a release carry of a
+// lease: identifiers only (rule 1), the three when a source named them.
+func leaseDetail(l *store.TaskLease) map[string]any {
+	d := map[string]any{"holder": l.Holder}
+	for _, id := range []struct{ name, value string }{{"session", l.Session}, {"harness", l.Harness}, {"machine", l.Machine}} {
+		if id.value != "" {
+			d[id.name] = id.value
+		}
+	}
+	return d
 }
 
 // TaskView is one task of the listing.
@@ -103,6 +193,130 @@ type TaskView struct {
 	// lease: what ClaimNextTask hands out.
 	Ready bool       `json:"ready"`
 	Lease *LeaseView `json:"lease,omitempty"`
+	// Notes is how many notes the task's journal carries — where the
+	// workers before stopped. A count, never the notes: task_claim's answer
+	// carries the newest, the admin API a page.
+	Notes int `json:"notes"`
+	// Rank is the task's place in the board's order — its `x-capsa-rank`:
+	// the lowest ready one is task_claim next's. 0 before a rank was given.
+	Rank int64 `json:"rank"`
+}
+
+// ReorderInput is a reorder of one task (P3g): the rank it takes, or the
+// task of its column it goes before — exactly one of the two.
+type ReorderInput struct {
+	Rank   *int64
+	Before *string
+}
+
+// ReorderResult is a reorder's answer: the rank the task has now, and how
+// many tasks of its column were renumbered to make room — bookkeeping.
+type ReorderResult struct {
+	Rank       int64 `json:"rank"`
+	Renumbered int   `json:"renumbered"`
+}
+
+// rankStep is the step of a renumbered column: 10 000 between neighbours.
+const rankStep = 10_000
+
+// ReorderTask moves a task in the board's order (P3g; journal 027): the
+// board is the only hand that arranges the queue — agents honour it. A rank
+// given is taken as it is. A task named in Before stands for a place: the
+// moved task takes a rank between it and the task before it in the column —
+// the tasks of the moved task's status in its bundle, in the board's order,
+// ties in path order. When no integer is between the neighbours, or a task
+// of the column has no rank, the column is renumbered by rankStep in its
+// own order first, in the same call: bookkeeping — no row of the feed for a
+// renumbered task, and the reorder's own row carries the count (ruling of
+// 2026-12-05). The reorder is one guarded set of the property under journal
+// 021's rule: the holder's token passes, another token's lease refuses it
+// with ErrLeaseHeld. No version, no content.
+func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conceptPath string, in ReorderInput) (*ReorderResult, error) {
+	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.task(ctx, b, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	if (in.Rank == nil) == (in.Before == nil) {
+		return nil, fmt.Errorf("%w: a reorder names a rank or a task to go before, exactly one of the two", ErrInvalidTask)
+	}
+	var (
+		target     int64
+		renumbered int
+	)
+	extra := map[string]any{}
+	if in.Rank != nil {
+		target = *in.Rank
+	} else {
+		before := NormalizePath(*in.Before)
+		rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{Statuses: []string{c.Status}})
+		if err != nil {
+			return nil, wrap("list the column", err)
+		}
+		col := taskColumn(rows)
+		i := slices.IndexFunc(col, func(t store.TypedConcept) bool { return t.Path == before })
+		if i < 0 {
+			return nil, fmt.Errorf("%w: %s is not a task of the column %s belongs to", ErrInvalidTask, before, c.Path)
+		}
+		var prev *int64
+		if i > 0 {
+			prev = col[i-1].Rank
+		}
+		next := col[i].Rank
+		extra["before"] = before
+		switch {
+		case prev == nil && next != nil:
+			target = *next - rankStep
+		case prev != nil && next != nil && *next-*prev > 1:
+			target = *prev + (*next-*prev)/2
+		default:
+			// Neighbours with no integer between them, or a task without a
+			// rank: the column is spread by rankStep in the order it has.
+			moves := make([]store.TaskRank, len(col))
+			for j := range col {
+				moves[j] = store.TaskRank{ID: col[j].ID, Path: col[j].Path, Was: col[j].Rank, Becomes: int64(j+1) * rankStep}
+			}
+			if renumbered, err = s.repo.RenumberTaskRanks(ctx, moves); err != nil {
+				return nil, wrap("renumber the column", err)
+			}
+			extra["renumbered"] = renumbered
+			target = int64(i)*rankStep + rankStep/2
+		}
+	}
+	err = s.repo.SetTaskRank(ctx, c.ID, target, tok.ID, store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Extra: extra}, b, c.Path)
+	if err != nil {
+		if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
+			return nil, fmt.Errorf("%w: %s is held by %s until %s; the holder reorders freely, and the task is free once the lease runs out",
+				store.ErrLeaseHeld, c.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))
+		}
+		return nil, wrap("set task rank", err)
+	}
+	return &ReorderResult{Rank: target, Renumbered: renumbered}, nil
+}
+
+// taskColumn is a column of the board in its order: the tasks by rank, a
+// tie in path order, and a task without a rank — a defect the next reorder
+// or the fill at the start mends — last, in path order.
+func taskColumn(rows []store.TypedConcept) []store.TypedConcept {
+	col := slices.Clone(rows)
+	slices.SortFunc(col, func(a, b store.TypedConcept) int {
+		switch {
+		case a.Rank == nil && b.Rank != nil:
+			return 1
+		case a.Rank != nil && b.Rank == nil:
+			return -1
+		case a.Rank != nil && b.Rank != nil && *a.Rank != *b.Rank:
+			if *a.Rank < *b.Rank {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	return col
 }
 
 // ClaimedTask is a task together with the lease that holds it. The view is
@@ -110,8 +324,18 @@ type TaskView struct {
 // runs out; close or release it after.
 type ClaimedTask struct {
 	*ConceptView
-	Holder         string    `json:"holder"`
+	Holder  string `json:"holder"`
+	Session string `json:"session"`
+	Harness string `json:"harness"`
+	Machine string `json:"machine"`
+	// ClaimedAt is when the lease was taken; LeaseExpiresAt when it runs out.
+	ClaimedAt      time.Time `json:"claimed_at"`
 	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+	// Notes is the head of the task's journal as the claim's own request
+	// read it back: the newest notes, newest first — where the holders
+	// before stopped. Absent when the task has none or when no claim read
+	// it (a renewal): an answer with no notes is the answer of before.
+	Notes []store.TaskNote `json:"notes,omitempty"`
 }
 
 func (s *Service) lease() time.Duration {
@@ -278,15 +502,17 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 	// The lease is the first request of a sequence whose awaited write is the
 	// status in_progress (claimed), or the release of a claim undone: sent
 	// Unawaited, the lease is durable with that write, and the claim waits
-	// one flush of the write-ahead log where it waited two.
-	got, ok, err := s.repo.ClaimTask(ctx, c.ID, tok.ID, holder, s.lease(), store.Unawaited())
+	// one flush of the write-ahead log where it waited two. The row — the
+	// journal's head — rides the claim's own request (P3b), as the claimant's
+	// three do (P3c).
+	got, ok, err := s.repo.ClaimTaskRowBy(ctx, c.ID, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
 	if err != nil {
 		return nil, wrap("claim task", err)
 	}
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrTaskClaimed, c.Path)
 	}
-	return s.claimed(ctx, tok, b, c.Path, &got, c.Version)
+	return s.claimed(ctx, tok, b, &got, c.Version)
 }
 
 // ClaimNextTask is the work queue: it claims one ready task of the bundle,
@@ -309,14 +535,14 @@ func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, pre
 	if err != nil {
 		return nil, err
 	}
-	got, ok, err := s.repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.ID, holder, s.lease(), store.Unawaited())
+	got, ok, err := s.repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.ID, claimant(ctx, holder), s.lease(), store.Unawaited())
 	if err != nil {
 		return nil, wrap("claim next task", err)
 	}
 	if !ok {
 		return nil, nil
 	}
-	return s.claimed(ctx, tok, b, got.Path, &got.TaskLease, got.Version)
+	return s.claimed(ctx, tok, b, &got, got.Version)
 }
 
 // claimable reports whether the task can be claimed: open, or in_progress
@@ -369,10 +595,11 @@ func blockedBy(deps []store.DependencyEdge) []string {
 // lease: a change that landed in between refuses it, and the claim is undone
 // too. When the read or the write fails the lease is given back, so a claim
 // that did not complete leaves nothing behind.
-func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle, conceptPath string, lease *store.TaskLease, expected int) (*ClaimedTask, error) {
-	c, err := s.task(ctx, b, conceptPath)
+func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle, got *store.ClaimedTaskRow, expected int) (*ClaimedTask, error) {
+	lease := &got.TaskLease
+	c, err := s.task(ctx, b, got.Path)
 	if err != nil {
-		s.undoClaim(ctx, lease.ConceptID, conceptPath, tok)
+		s.undoClaim(ctx, lease.ConceptID, got.Path, tok)
 		return nil, err
 	}
 	if st := okf.TaskStatusOf(c.Status); st != okf.TaskOpen && st != okf.TaskInProgress {
@@ -380,12 +607,15 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
 	}
 	v, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
-		inBundle(b), justRead(c), auditAs("task.claim", map[string]any{"holder": lease.Holder, "lease_until": lease.LeaseUntil}))
+		inBundle(b), justRead(c), auditAs("task.claim", withLease(leaseDetail(lease), "lease_until", lease.LeaseUntil)))
 	if err != nil {
 		s.undoClaim(ctx, c.ID, c.Path, tok)
 		return nil, err
 	}
-	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, LeaseExpiresAt: lease.LeaseUntil}, nil
+	// The journal's head came back in the claim's own request: the view
+	// carries it and no request more is sent for it.
+	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, Session: known(lease.Session), Harness: known(lease.Harness),
+		Machine: known(lease.Machine), ClaimedAt: lease.ClaimedAt, LeaseExpiresAt: lease.LeaseUntil, Notes: got.Notes}, nil
 }
 
 // undoClaim gives a lease back when its claim could not be written, and
@@ -424,7 +654,100 @@ func (s *Service) RenewTask(ctx context.Context, tok *store.Token, slug, concept
 	if err != nil {
 		return nil, err
 	}
-	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, LeaseExpiresAt: lease.LeaseUntil}, nil
+	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, Session: known(lease.Session), Harness: known(lease.Harness),
+		Machine: known(lease.Machine), ClaimedAt: lease.ClaimedAt, LeaseExpiresAt: lease.LeaseUntil}, nil
+}
+
+// NoteTask appends a note to the journal of a task: where a worker stopped,
+// for the next holder. A note is a node behind the task — the owner's choice
+// was open, and "a node behind the task" is the default taken (the store's,
+// task_notes.go) — never a part of the body, so an export writes none of it.
+// The lane is journal 021's lease rule of a put: the holder notes freely,
+// and while a lease of ANOTHER token sits on the task — ran out or not — the
+// note is refused with store.ErrLeaseHeld, naming the holder and the end. A
+// token that holds no lease notes an open task; one whose own lease ran out
+// notes still: the note is the record of where it stopped. The text is 1 to
+// store.MaxTaskNoteText characters after trimming; the audit row is
+// store.ActionTaskNote, with identifiers only — never the text.
+func (s *Service) NoteTask(ctx context.Context, tok *store.Token, slug, conceptPath, text string) (store.TaskNote, error) {
+	text = strings.TrimSpace(text)
+	if text == "" || utf8.RuneCountInString(text) > store.MaxTaskNoteText {
+		return store.TaskNote{}, fmt.Errorf("%w: a note is 1 to %d characters, after trimming", ErrInvalidTask, store.MaxTaskNoteText)
+	}
+	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	if err != nil {
+		return store.TaskNote{}, err
+	}
+	c, err := s.task(ctx, b, conceptPath)
+	if err != nil {
+		return store.TaskNote{}, err
+	}
+	note, err := s.repo.AddTaskNote(ctx, c.ID, tok.ID, text, store.AuditRow{TokenID: tok.ID, Actor: tok.Name}, b, c.Path)
+	if err != nil {
+		if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
+			return store.TaskNote{}, fmt.Errorf("%w: %s is held by %s until %s; the holder notes freely, and the task is free to claim once the lease runs out",
+				store.ErrLeaseHeld, c.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))
+		}
+		return store.TaskNote{}, wrap("add task note", err)
+	}
+	return note, nil
+}
+
+// TaskNotesInput asks for a page of a task's journal.
+type TaskNotesInput struct {
+	// Before is the id of the last note the previous page ended at; 0 (or
+	// absent) is the head of the journal.
+	Before int64 `json:"before"`
+	// Limit is the page size (0: store.TaskNotePage).
+	Limit int `json:"limit"`
+}
+
+// ListTaskNotes reads a page of the task's journal, newest first: where the
+// holders before stopped. One native read with one bound, through the
+// traversal from the task; the next page starts at the last note's id
+// (Before). The token's bundle restriction holds, as on every read.
+func (s *Service) ListTaskNotes(ctx context.Context, tok *store.Token, slug, conceptPath string, in TaskNotesInput) ([]store.TaskNote, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	c, err := s.task(ctx, b, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	notes, err := s.repo.ListTaskNotes(ctx, c.ID, in.Before, in.Limit)
+	if err != nil {
+		return nil, wrap("list task notes", err)
+	}
+	return notes, nil
+}
+
+// maxTaskNotePage is the largest page of a journal a caller may ask for.
+const maxTaskNotePage = 200
+
+// TaskNotesPage reads a page of the task's journal the way a listing
+// answers it: the notes newest first, and the cursor of the page that
+// follows — the id of this page's last note — or 0 when the journal is read
+// to its first note. The page asks the store for one row more than its
+// bound to know which it is: an extra row is dropped, and its presence names
+// the cursor.
+func (s *Service) TaskNotesPage(ctx context.Context, tok *store.Token, slug, conceptPath string, in TaskNotesInput) ([]store.TaskNote, int64, error) {
+	limit := in.Limit
+	if limit <= 0 {
+		limit = store.TaskNotePage
+	}
+	limit = min(limit, maxTaskNotePage)
+	notes, err := s.ListTaskNotes(ctx, tok, slug, conceptPath, TaskNotesInput{Before: in.Before, Limit: limit + 1})
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(notes) > limit {
+		return notes[:limit], notes[limit-1].ID, nil
+	}
+	return notes, 0, nil
 }
 
 // CompleteTask writes status done as a new version and releases the lease.
@@ -460,7 +783,7 @@ func (s *Service) closeTask(ctx context.Context, tok *store.Token, slug, concept
 // against a claim that lands between the check and the write.
 func (s *Service) closeHeld(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, lease *store.TaskLease, status, outcome, action string) (*ConceptView, error) {
 	v, err := s.writeTask(ctx, tok, b.Slug, c, status, &outcome, holdingLease(tok.ID),
-		auditAs(action, map[string]any{"holder": lease.Holder}))
+		auditAs(action, leaseDetail(lease)))
 	if err != nil {
 		return nil, err
 	}
@@ -477,12 +800,75 @@ func (s *Service) ReleaseTask(ctx context.Context, tok *store.Token, slug, conce
 		return nil, err
 	}
 	v, err := s.writeTask(ctx, tok, slug, c, okf.TaskOpen, nil, holdingLease(tok.ID),
-		auditAs("task.release", map[string]any{"holder": lease.Holder}))
+		auditAs("task.release", leaseDetail(&lease)))
 	if err != nil {
 		return nil, err
 	}
 	s.releaseQuietly(ctx, c, tok)
 	return v, nil
+}
+
+// CancelTask writes status cancelled as a new version (journal 027). An open
+// task is cancelled by any token with the write scope — no lease is
+// involved, and a lease another token left on it refuses the write as every
+// put's does. A claimed one (in_progress) is the holder's alone, as complete
+// and fail are: cancelled without an outcome, the lease released after the
+// write. A task with no lease in_progress — its holder is gone — is free, as
+// it is to a claim. The holder argument is ignored, as in RenewTask.
+func (s *Service) CancelTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ConceptView, error) {
+	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.task(ctx, b, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	st := okf.TaskStatusOf(c.Status)
+	if st != okf.TaskOpen && st != okf.TaskInProgress {
+		return nil, fmt.Errorf("%w: %s is %s, not open or in progress", ErrInvalidTask, c.Path, st)
+	}
+	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
+	if err != nil {
+		return nil, wrap("get task lease", err)
+	}
+	var detail map[string]any
+	switch {
+	case !has:
+	case lease.TokenID != tok.ID && st == okf.TaskInProgress:
+		return nil, fmt.Errorf("%w: %s is held by another token (%s)", ErrForbidden, c.Path, lease.Holder)
+	case lease.TokenID == tok.ID:
+		detail = leaseDetail(&lease)
+	}
+	v, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskCancelled, nil, holdingLease(tok.ID), auditAs("task.cancel", detail))
+	if err != nil {
+		return nil, err
+	}
+	if has && lease.TokenID == tok.ID {
+		s.releaseQuietly(ctx, c, tok)
+	}
+	return v, nil
+}
+
+// ReopenTask writes status open as a new version (journal 027): a done,
+// failed or cancelled task is work again, by any token with the write scope.
+// A lease left on a closed task is not touched — it is the janitor's
+// hygiene, and until the janitor clears it another token's write is refused
+// as every put's is (journal 021). The holder argument is ignored.
+func (s *Service) ReopenTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ConceptView, error) {
+	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.task(ctx, b, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	st := okf.TaskStatusOf(c.Status)
+	if st != okf.TaskDone && st != okf.TaskFailed && st != okf.TaskCancelled {
+		return nil, fmt.Errorf("%w: %s is %s, not a closed task", ErrInvalidTask, c.Path, st)
+	}
+	return s.writeTask(ctx, tok, b.Slug, c, okf.TaskOpen, nil, auditAs("task.reopen", map[string]any{"from": st}))
 }
 
 // held resolves the bundle, the task and the lease the token holds on it:
@@ -608,17 +994,27 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 		next = rows[limit-1].Path
 		rows = rows[:limit]
 	}
+	views, err := s.taskViews(ctx, b, rows)
+	return views, next, err
+}
+
+// taskViews is the second half of a task listing and of the board: the
+// dependencies of the rows (the ones not done yet), whether each is ready,
+// the lease when one is live — the holder and the three identifiers a
+// source named (P3c) — and how many notes the journal carries (P3b). Three
+// reads, whatever the rows: the rows' ids in one bound each.
+func (s *Service) taskViews(ctx context.Context, b *store.Bundle, rows []store.TypedConcept) ([]TaskView, error) {
 	ids := make([]int64, 0, len(rows))
 	for i := range rows {
 		ids = append(ids, rows[i].ID)
 	}
 	deps, err := s.repo.ListDependsOn(ctx, ids)
 	if err != nil {
-		return nil, "", wrap("list dependencies", err)
+		return nil, wrap("list dependencies", err)
 	}
 	leases, err := s.repo.ListTaskLeases(ctx, b.ID)
 	if err != nil {
-		return nil, "", wrap("list task leases", err)
+		return nil, wrap("list task leases", err)
 	}
 	live := map[int64]store.TaskLease{}
 	for _, l := range leases {
@@ -626,10 +1022,17 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 			live[l.ConceptID] = l
 		}
 	}
+	counts, err := s.repo.CountTaskNotes(ctx, ids)
+	if err != nil {
+		return nil, wrap("count task notes", err)
+	}
 	views := make([]TaskView, 0, len(rows))
 	for i := range rows {
 		r := &rows[i]
-		v := TaskView{Path: r.Path, Title: r.Title, Status: okf.TaskStatusOf(r.Status), Version: r.Version, DependsOn: []string{}}
+		v := TaskView{Path: r.Path, Title: r.Title, Status: okf.TaskStatusOf(r.Status), Version: r.Version, DependsOn: []string{}, Notes: counts[r.ID]}
+		if r.Rank != nil {
+			v.Rank = *r.Rank
+		}
 		for _, d := range deps {
 			if d.SrcPath != r.Path {
 				continue
@@ -642,11 +1045,12 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 		_, held := live[r.ID]
 		v.Ready = v.Status == okf.TaskOpen && len(v.BlockedBy) == 0 && !held
 		if l, ok := live[r.ID]; ok {
-			v.Lease = &LeaseView{Holder: l.Holder, ExpiresAt: l.LeaseUntil}
+			lv := leaseView(&l)
+			v.Lease = &lv
 		}
 		views = append(views, v)
 	}
-	return views, next, nil
+	return views, nil
 }
 
 // validateTaskFilter refuses a status outside the vocabulary and a prefix or
@@ -731,6 +1135,16 @@ func (s *Service) releaseStale(ctx context.Context, st store.StaleTask) (bool, e
 		return false, nil // claimed again, or changed, since the lease was released: not the janitor's any more
 	}
 	return true, nil
+}
+
+// FillTaskRanks is the pass at the server's start that gives every task
+// written before the rank existed its rank (P3g): `created_at`, so the
+// board is in creation order where nobody arranged it — the queue hands out
+// the lowest rank first. Idempotent: a second start finds nothing. It
+// writes no content and no transition, so — as the relink pass — no row.
+func (s *Service) FillTaskRanks(ctx context.Context) (int, error) {
+	n, err := s.repo.FillTaskRanks(ctx)
+	return n, wrap("fill task ranks", err)
 }
 
 // taskHolder is the holder of a lease: the caller's, else the token's name.

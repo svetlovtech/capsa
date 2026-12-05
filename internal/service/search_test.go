@@ -40,7 +40,7 @@ func seedMany(t *testing.T, svc *Service, n int) {
 // clamped to 1..MaxLimit (the tool schema promises 1–50). A limit below the
 // default used to be raised to it, so `limit: 1` answered eight hits.
 func TestSearchHonoursTheLimitAskedFor(t *testing.T) {
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	svc := quietService(t, fake, Config{})
 	seedMany(t, svc, 60)
 	reader := token(t, svc, store.ScopeRead)
@@ -71,7 +71,7 @@ func TestSearchHonoursTheLimitAskedFor(t *testing.T) {
 func TestSearchLimitCutsOnlyTheAnswer(t *testing.T) {
 	// The reranker sees the candidate pool, never the limit.
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}}
-	svc := quietService(t, embed.NewFake(1024), Config{Reranker: rr, RerankCandidates: 20})
+	svc := quietService(t, embed.NewFake(store.VectorDim), Config{Reranker: rr, RerankCandidates: 20})
 	seedMany(t, svc, 60)
 	reader := token(t, svc, store.ScopeRead)
 	for _, limit := range []int{1, 5} {
@@ -85,7 +85,7 @@ func TestSearchLimitCutsOnlyTheAnswer(t *testing.T) {
 	// The diversifier keeps its window: three concepts of four equal chunks
 	// each answer five hits, and no more than two of them come from one
 	// concept among the first five.
-	plain := quietService(t, embed.NewFake(1024), Config{})
+	plain := quietService(t, embed.NewFake(store.VectorDim), Config{})
 	writer := token(t, plain, store.ScopeWrite)
 	body := strings.Repeat("Деплой идёт через ansible. ", 200)
 	require.Greater(t, len(chunkInputs(body)), 2, "a long body is several chunks")
@@ -149,7 +149,7 @@ func TestOnePerConcept(t *testing.T) {
 // judged at all (docs/eval/rerank.md).
 func TestSearchRerankerSeesOneChunkPerConcept(t *testing.T) {
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}}
-	svc := quietService(t, embed.NewFake(1024), Config{Reranker: rr, RerankCandidates: 20})
+	svc := quietService(t, embed.NewFake(store.VectorDim), Config{Reranker: rr, RerankCandidates: 20})
 	writer := token(t, svc, store.ScopeWrite)
 	// One long concept whose every chunk carries the query's rare word, so its
 	// chunks rank ahead of the short concepts' — more than twenty of them.
@@ -251,7 +251,7 @@ func poisonBundle(t *testing.T, svc *Service) *store.Bundle {
 // concept. Before, the failed call stored nothing, and every chunk behind it
 // waited for a model that never came.
 func TestIndexPassLeavesAPoisonChunkPending(t *testing.T) {
-	picky := &picky{Fake: embed.NewFake(1024)}
+	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
 	svc, repo := newService(t, picky)
 	b := poisonBundle(t, svc)
 
@@ -297,7 +297,7 @@ func TestIndexPassLeavesAPoisonChunkPending(t *testing.T) {
 // text alone would cost three timeouts. The chunks stay pending, and the
 // worker tries again at its next interval, as it always did.
 func TestIndexPassGivesUpOnAProviderThatIsDown(t *testing.T) {
-	picky := &picky{Fake: embed.NewFake(1024)}
+	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
 	svc, repo := newService(t, picky)
 	root := writeFiles(t, map[string]string{
 		"a.md": "---\ntype: Note\ntitle: A\n---\n" + paragraph(t, "") + "\n" + paragraph(t, ""),
@@ -340,7 +340,7 @@ func TestIndexPassGivesUpOnAProviderThatIsDown(t *testing.T) {
 // The caller's own time ends the pass at once: with the batch, or with a
 // chunk tried alone, nothing more is asked for, and what was stored stands.
 func TestIndexPassEndsWithTheCallersContext(t *testing.T) {
-	picky := &picky{Fake: embed.NewFake(1024)}
+	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
 	svc, repo := newService(t, picky)
 	b := poisonBundle(t, svc)
 
