@@ -577,6 +577,10 @@ func TestAdminTaskNotes(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, r.status, r.raw)
 	assert.Contains(t, r.obj()["detail"], "held by worker until")
 	assert.Equal(t, http.StatusOK, call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/second", admin, "").status)
+	// A put through the admin API meets the same lease: 409, not 500.
+	r = call(t, h, "PUT", "/api/admin/bundles/ops/concepts/tasks/second", admin, `{"content":"---\ntype: Task\ntitle: Second\n---\n1. Do it\n"}`)
+	assert.Equal(t, http.StatusConflict, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "held by worker until")
 
 	// The restriction: a foreign bundle reads as not found and writes 403;
 	// its own bundle it may note.
