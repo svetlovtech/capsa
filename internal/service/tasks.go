@@ -95,10 +95,12 @@ const Unknown = "unknown"
 // the environment a stdio server was given, the entry's own name
 // (admin-api, cli) or what the call's parameter passed; the first that is
 // not empty wins. An empty one is unknown on the node and in every view.
+// It rides a context and is never JSON: every field opts out of the shape
+// rule.
 type Caller struct {
-	Session string
-	Harness string
-	Machine string
+	Session string `json:"-"`
+	Harness string `json:"-"`
+	Machine string `json:"-"`
 }
 
 type callerKey struct{}
@@ -154,7 +156,7 @@ type LeaseView struct {
 }
 
 // leaseView is the lease's view.
-func leaseView(l store.TaskLease) LeaseView {
+func leaseView(l *store.TaskLease) LeaseView {
 	return LeaseView{Holder: l.Holder, Session: known(l.Session), Harness: known(l.Harness), Machine: known(l.Machine),
 		ClaimedAt: l.ClaimedAt, ExpiresAt: l.LeaseUntil}
 }
@@ -168,7 +170,7 @@ func withLease(d map[string]any, key string, value any) map[string]any {
 
 // leaseDetail is what the audit rows of a claim and a release carry of a
 // lease: identifiers only (rule 1), the three when a source named them.
-func leaseDetail(l store.TaskLease) map[string]any {
+func leaseDetail(l *store.TaskLease) map[string]any {
 	d := map[string]any{"holder": l.Holder}
 	for _, id := range []struct{ name, value string }{{"session", l.Session}, {"harness", l.Harness}, {"machine", l.Machine}} {
 		if id.value != "" {
@@ -475,7 +477,7 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
 	}
 	v, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
-		auditAs("task.claim", withLease(leaseDetail(*lease), "lease_until", lease.LeaseUntil)))
+		auditAs("task.claim", withLease(leaseDetail(lease), "lease_until", lease.LeaseUntil)))
 	if err != nil {
 		s.undoClaim(ctx, c.ID, c.Path, tok)
 		return nil, err
@@ -651,7 +653,7 @@ func (s *Service) closeTask(ctx context.Context, tok *store.Token, slug, concept
 // against a claim that lands between the check and the write.
 func (s *Service) closeHeld(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, lease *store.TaskLease, status, outcome, action string) (*ConceptView, error) {
 	v, err := s.writeTask(ctx, tok, b.Slug, c, status, &outcome, holdingLease(tok.ID),
-		auditAs(action, leaseDetail(*lease)))
+		auditAs(action, leaseDetail(lease)))
 	if err != nil {
 		return nil, err
 	}
@@ -668,7 +670,7 @@ func (s *Service) ReleaseTask(ctx context.Context, tok *store.Token, slug, conce
 		return nil, err
 	}
 	v, err := s.writeTask(ctx, tok, slug, c, okf.TaskOpen, nil, holdingLease(tok.ID),
-		auditAs("task.release", leaseDetail(lease)))
+		auditAs("task.release", leaseDetail(&lease)))
 	if err != nil {
 		return nil, err
 	}
@@ -837,7 +839,7 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 		_, held := live[r.ID]
 		v.Ready = v.Status == okf.TaskOpen && len(v.BlockedBy) == 0 && !held
 		if l, ok := live[r.ID]; ok {
-			lv := leaseView(l)
+			lv := leaseView(&l)
 			v.Lease = &lv
 		}
 		views = append(views, v)
