@@ -189,26 +189,66 @@ func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
 	return b, nil
 }
 
-// ListBundles returns every bundle with its concept count, by slug. The count
-// lists the ids of the bundle's concepts (an equality page on `bundle_id`):
-// its cost is the concepts', not the bundles'.
-func (r *Repo) ListBundles(ctx context.Context) ([]BundleWithCount, error) {
-	rows, err := r.Rows(ctx, NewPage(helixdb.LabelBundle).Asc("slug").
-		Props("id", "slug", "title", "description", "okf_version", "settings", "created_at", "updated_at"))
-	if err != nil {
-		return nil, opErr("list bundles", err)
+// ListBundles returns every bundle with its counts — the concepts under it,
+// and among their chunks the ones pending for model — by slug, in ONE
+// request. The counts are the engine's: a groupCount over the traversal
+// bundle → concept, and over bundle → concept → chunk → the chunk's concept
+// for the pending ones, by the concept's `bundle_id` — an object a bundle,
+// never a concept's id over the wire. A bundle nothing hangs under has no
+// object: zero. model is the configured embedding model's name, "" without
+// a provider — then only a missing vector is pending, as in CountPendingChunks,
+// which the status of one bundle still asks alone.
+func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount, error) {
+	const op = "list bundles"
+	q := helix.ReadQuery("list_bundles")
+	q.VarAs("bundles", helix.G().NWithLabel(helixdb.LabelBundle).OrderBy("slug", helix.OrderAsc).
+		ValueMap("id", "slug", "title", "description", "okf_version", "settings", "created_at", "updated_at"))
+	under := func() *helix.Traversal {
+		return helix.G().NWithLabel(helixdb.LabelBundle).Out(helixdb.EdgeHasConcept)
 	}
-	out := make([]BundleWithCount, 0, len(rows))
+	q.VarAs("concepts", under().GroupCount("bundle_id"))
+	q.VarAs("pending", under().Out(helixdb.EdgeHasChunk).Where(pendingFor(model, q.ParamString("model", model))).
+		In(helixdb.EdgeHasChunk).GroupCount("bundle_id"))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("bundles", "concepts", "pending"), &out); err != nil {
+		return nil, opErr(op, err)
+	}
+	rows, err := Rows(out["bundles"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	concepts, err := grouped(out["concepts"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: the concepts' counts: %w", op, err)
+	}
+	pending, err := grouped(out["pending"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: the pending counts: %w", op, err)
+	}
+	list := make([]BundleWithCount, 0, len(rows))
 	for i := range rows {
 		b, err := bundleRow(&rows[i])
 		if err != nil {
-			return nil, fmt.Errorf("list bundles: %w", err)
+			return nil, fmt.Errorf("%s: %w", op, err)
 		}
-		ids, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("bundle_id", b.ID).Props("$id"))
-		if err != nil {
-			return nil, fmt.Errorf("list bundles: %w", err)
+		list = append(list, BundleWithCount{Bundle: *b, Concepts: concepts[b.ID], Pending: pending[b.ID]})
+	}
+	return list, nil
+}
+
+// grouped decodes a groupCount's answer: one object a value of the grouped
+// property, with its count — the count of each value.
+func grouped(raw json.RawMessage) (map[string]int64, error) {
+	rows, err := Rows(raw)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]int64, len(rows))
+	for i := range rows {
+		out[rows[i].Str("bundle_id")] = rows[i].Int64("count")
+		if err := rows[i].Err(); err != nil {
+			return nil, err
 		}
-		out = append(out, BundleWithCount{Bundle: *b, Concepts: int64(len(ids))})
 	}
 	return out, nil
 }
