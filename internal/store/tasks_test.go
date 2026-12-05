@@ -465,7 +465,7 @@ func TestClaimNextReadyTask(t *testing.T) {
 	_, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "work", tokenID(1), "w1", testLease)
 	require.NoError(t, err)
 	assert.False(t, ok, "nothing left under the prefix")
-	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "tasks/02-ready", tokenID(1), "w1", testLease)
+	_, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "tasks/02-ready", tokenID(1), "w1", testLease)
 	require.NoError(t, err)
 	assert.False(t, ok, "a key the queue already claimed is held, prefix whole or not")
 	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
