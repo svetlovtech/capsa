@@ -244,9 +244,13 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if len(hits) > 0 {
 		top = &hits[0].Score
 	}
-	// Two writes end a search: the row of the query log goes unawaited, and
-	// the token's touch — awaited — makes it durable with it. A request sent
-	// alone is never unawaited; these two always go together.
+	// Two writes end a search, and both record use — a row of the query
+	// log and the token's `last_used_at` — so neither is awaited: a flush
+	// of the write-ahead log on every search cost 78.5 ms p50 against 12.9
+	// (2026-12-05, a durable server at the engine's default interval). The
+	// answer is final; the record is in the log's buffer when the call
+	// returns (store/doc.go, "A sequence of requests"). Nothing reads
+	// either back to decide anything.
 	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top, store.Unawaited())
 	_ = s.repo.TouchToken(ctx, tok.ID)
 	return res, nil
@@ -701,9 +705,9 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 
 // NormalisedWordsPass is one pass over the chunks that have no `text_norm`
 // — written while the word search's normalisation was off (CAPSA_FTS_NORM=1
-// turns it on), and so invisible to the normalised search — page by page
-// in `$id` order until the end of them: `capsa index`'s, before the vectors.
-// It answers how many it made. With the setting off it does nothing: no
+// turns it on), and so invisible to the normalised search — page by page,
+// the concepts in key order (page of them at a time), until the end of them:
+// `capsa index`'s, before the vectors. It answers how many it made. With the setting off it does nothing: no
 // property is written. The error is nil unless the pass ended before the
 // end — the caller's context over, or a store failure — and then the count
 // is what it had made. Every page's write is awaited, as any request: the
@@ -715,14 +719,14 @@ func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error
 	if page <= 0 {
 		page = 256
 	}
-	total, after := 0, int64(0)
+	total, after := 0, ""
 	for {
-		made, last, err := s.repo.FillTextNorm(ctx, after, page)
+		made, last, more, err := s.repo.FillTextNorm(ctx, after, page)
 		total += made
 		if err != nil {
 			return total, fmt.Errorf("fill the chunks' normalised words: %w", err)
 		}
-		if made < page {
+		if !more {
 			return total, nil
 		}
 		after = last
@@ -838,14 +842,22 @@ type Stats struct {
 	// (ranked as if the configured model made it) — waiting to be made again
 	// by the worker or `capsa index`. Zero without a provider.
 	StaleEmbeddings int `json:"stale_embeddings"`
+	// Resends is what this process's write sender counted: the requests it
+	// took, the sends that followed a transaction conflict (another writer
+	// grew the audit counter first), and the writes that ended in ErrConflict.
+	// A counter of the process — the server's own through the admin API, a
+	// command's own through `capsa stats` — never of the graph.
+	Resends store.ResendStats `json:"resends"`
 }
 
-// Stats returns the aggregates.
+// Stats returns the aggregates. It folds a small page of the query log
+// first (foldQueryLogAt), so the statistics are read off the counters.
 func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	bundles, err := s.ListBundles(ctx)
 	if err != nil {
 		return nil, err
 	}
+	s.foldQueryLogAt(ctx, time.Now())
 	queries, err := s.repo.QueryStats(ctx)
 	if err != nil {
 		return nil, wrap("query stats", err)
@@ -858,7 +870,73 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale}, nil
+	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale, Resends: s.repo.Resends()}, nil
+}
+
+// Stats' fold of the query log: a page of statsFoldRows rows while a page
+// comes back full, at most statsFoldPages. The janitor's pass folds the
+// log's bulk (store.QueryLogFoldPage a pass); this one keeps the fold
+// moving between two passes. It does not make a backlog cheap: the
+// statistics walk every unfolded row — Stats is 5.3 s over 100,000 of them
+// and 4.8 ms once they are folded (2026-12-05,
+// BenchmarkH1StatsAfterFold) — so the janitor's pass is what clears one. A
+// page of this size is 12.6 / 16.6 ms p50 / p95 behind 10,000 rows
+// (BenchmarkH1FoldSmall): its requests more than its rows.
+const (
+	statsFoldRows  = 100
+	statsFoldPages = 5
+)
+
+// FoldQueryLog folds at most limit rows of the query log into its counters
+// and returns how many it took — the janitor's pass. Rows younger than the
+// store's grace stay for the next page, and a page that landed already is
+// 0 rows and no error.
+func (s *Service) FoldQueryLog(ctx context.Context, limit int) (int, error) {
+	n, err := s.repo.FoldQueryLog(ctx, limit, time.Now())
+	if err != nil {
+		return 0, wrap("the query log's fold", err)
+	}
+	return n, nil
+}
+
+// prunePages bounds a pass of the retention: pages of
+// store.QueryLogPrunePage rows while one comes back full, at most this
+// many — ten thousand rows a pass.
+const prunePages = 10
+
+// PruneQueryLog deletes the query log's rows older than before — folded
+// rows only, the store's rule — and returns how many it deleted: the
+// janitor's retention. A pass takes at most prunePages pages; the rest is
+// the next pass's.
+func (s *Service) PruneQueryLog(ctx context.Context, before time.Time) (int, error) {
+	deleted := 0
+	for range prunePages {
+		n, err := s.repo.PruneQueryLog(ctx, before, store.QueryLogPrunePage)
+		if err != nil {
+			return deleted, wrap("the query log's prune", err)
+		}
+		deleted += n
+		if n < store.QueryLogPrunePage {
+			break
+		}
+	}
+	return deleted, nil
+}
+
+// foldQueryLogAt is Stats' fold, on the clock it is given. It never fails
+// Stats: with nothing folded the statistics are read off the unfolded tail,
+// and a fold that fails is logged — by the error, which carries a code.
+func (s *Service) foldQueryLogAt(ctx context.Context, now time.Time) {
+	for page := range statsFoldPages {
+		n, err := s.repo.FoldQueryLog(ctx, statsFoldRows, now)
+		if err != nil {
+			s.logger.Warn("capsa: the query log's fold failed", "page", page, "error", err)
+			return
+		}
+		if n < statsFoldRows {
+			return
+		}
+	}
 }
 
 // RecentQueries returns the newest logged searches (the admin log view).

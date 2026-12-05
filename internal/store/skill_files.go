@@ -473,7 +473,7 @@ func (r *Repo) DeleteSkillsNotIn(ctx context.Context, bundleID string, paths []s
 			if (row != nil && row.Int("version") == c.version) || tries == 1 {
 				break // kept: held by a live lease, or moving under the prune
 			}
-			fresh, found, err := r.One(ctx, helixdb.LabelConcept, "$id", c.id, "path", "version")
+			fresh, found, err := r.OneByID(ctx, c.id, "path", "version")
 			if err != nil {
 				return gone, opErr(op, err)
 			}

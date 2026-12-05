@@ -73,7 +73,7 @@ func TestBundlesAreCreatedRefreshedListedAndDeleted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "0.3", ops.OKFVersion, "an empty version is the one the service wrote")
 	seedConceptIn(t, r, kb, "notes/a")
-	list, err := r.ListBundles(ctx)
+	list, err := r.ListBundles(ctx, "m")
 	require.NoError(t, err)
 	require.Len(t, list, 2)
 	assert.Equal(t, "kb", list[0].Slug, "by slug")

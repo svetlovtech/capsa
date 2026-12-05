@@ -73,12 +73,14 @@ func expireLease(t *testing.T, r *Repo, id int64) {
 }
 
 // leaseUntilOf reads the raw `lease_until` of the task — what a move into
-// the past left.
+// the past left — through the id parameter: a lookup with `$id` is a page on
+// a property no index covers, which the engine's diagnostics name.
 func leaseUntilOf(t *testing.T, r *Repo, id int64) time.Time {
 	t.Helper()
-	row, found, err := r.One(t.Context(), helixdb.LabelConcept, "$id", id, leaseUntil)
+	row, found, err := r.OneByID(t.Context(), id, leaseUntil)
 	require.NoError(t, err)
 	require.True(t, found)
+	assert.Empty(t, engineNames(t.Context(), t, r.client, "Concept.$id"), "the task is read back through the id parameter, not by a page on $id")
 	return row.Time(leaseUntil)
 }
 

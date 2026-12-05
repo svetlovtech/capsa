@@ -102,9 +102,13 @@ func leaseAnswer(ans *Answer, op string) (ClaimedTaskRow, bool, error) {
 // together, and reads them back. Concurrent callers have exactly one winner;
 // the others answer claimed=false, and nothing was written for them. An
 // unknown id, or a concept that is not a task, is claimed=false too. The
-// dependencies are not checked here: that is the caller's read before.
-func (r *Repo) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration) (TaskLease, bool, error) {
-	got, ok, err := r.claim(ctx, conceptID, tokenID, holder, lease)
+// dependencies are not checked here: that is the caller's read before. The
+// claim is awaited like any request unless an option says otherwise: a caller
+// that follows it with an awaited write — the status in_progress of a claim,
+// or the release of one undone — sends it Unawaited, and that write makes the
+// lease durable with it (repo.go, Unawaited).
+func (r *Repo) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration, opts ...SendOption) (TaskLease, bool, error) {
+	got, ok, err := r.claim(ctx, conceptID, tokenID, holder, lease, opts...)
 	if err != nil || !ok {
 		return TaskLease{}, false, err
 	}
@@ -113,7 +117,7 @@ func (r *Repo) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder s
 
 // claim is ClaimTask with what the queue needs beside the lease: the task's
 // path and version, as the claim's own request read them.
-func (r *Repo) claim(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
+func (r *Repo) claim(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error) {
 	w := newWrite("claim_task")
 	w.Bind("t", taskNode(conceptID))
 	w.When("free", "t", Of("t", claimable()))
@@ -124,7 +128,7 @@ func (r *Repo) claim(ctx context.Context, conceptID int64, tokenID, holder strin
 		helix.Prop(leaseUntil, until(w, lease)),
 	})
 	w.When("got", "free", helix.G().N(helix.NodeVar("free")).ValueMap(leaseProps...))
-	ans, err := r.Send(ctx, w)
+	ans, err := r.Send(ctx, w, opts...)
 	if err != nil {
 		return ClaimedTaskRow{}, false, fmt.Errorf("claim task: %w", err)
 	}
@@ -325,16 +329,32 @@ var queueStatuses = []string{okf.TaskOpen, okf.StatusStable}
 // workers pulling at once get two different tasks, never the same one; and
 // no two ever hold one task, whoever lost the race. What this is not is one
 // statement: a dependency reopened between the page and the claim is not
-// seen, and a caller that must be exact checks again after the claim.
+// seen, and a caller that must be exact checks again after the claim. The
+// bundle's slug is looked up for the id: a caller that has the bundle calls
+// ClaimNextReadyTaskIn.
 func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
-	const op = "claim next task"
-	slug, err := r.bundleSlug(ctx, bundleID)
-	if errors.Is(err, ErrNotFound) {
+	b, found, err := r.One(ctx, helixdb.LabelBundle, "id", bundleID, "slug")
+	switch {
+	case err != nil:
+		return ClaimedTaskRow{}, false, opErr("claim next task", err)
+	case !found:
 		return ClaimedTaskRow{}, false, nil
 	}
-	if err != nil {
-		return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
+	if err := b.Err(); err != nil {
+		return ClaimedTaskRow{}, false, fmt.Errorf("claim next task: %w", err)
 	}
+	return r.ClaimNextReadyTaskIn(ctx, &Bundle{ID: bundleID, Slug: b.Str("slug")}, prefix, tokenID, holder, lease)
+}
+
+// ClaimNextReadyTaskIn is ClaimNextReadyTask for a caller that has the
+// bundle — its id and its slug — so no request looks the one up for the
+// other. The claim of the task it takes is sent with opts: the service's
+// claim is a sequence (doc.go) whose awaited write is the status in_progress
+// that follows, so it hands Unawaited; without an option the claim is
+// awaited like any request.
+func (r *Repo) ClaimNextReadyTaskIn(ctx context.Context, b *Bundle, prefix, tokenID, holder string, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error) {
+	const op = "claim next task"
+	bundleID, slug := b.ID, b.Slug
 	// The listing of a bundle is a keyset on its prefixed key: one bound,
 	// the page cut where the prefix ends (doc.go). The first bound includes
 	// the boundary — the prefix may name one task whole — and every resume
@@ -395,7 +415,7 @@ func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID
 				if blocked[strings.TrimPrefix(c.key, slug+"/")] {
 					continue // it waits for a dependency that is not done
 				}
-				got, ok, err := r.claim(ctx, c.id, tokenID, holder, lease)
+				got, ok, err := r.claim(ctx, c.id, tokenID, holder, lease, opts...)
 				if err != nil || ok {
 					return got, ok, err // taken — or a conflict that outlived the retry, an error and never "nothing ready"
 				}
