@@ -140,8 +140,9 @@ func (s *Server) Service() *service.Service { return s.svc }
 // is done: the task leases that ran out are released, always, and the chunks
 // a write or an import left pending are embedded when there is a provider.
 // The first pass runs at start, so a restart releases what ran out while the
-// server was down without waiting an interval, and relinks every bundle
-// once (relinkOnce). Nothing is rebuilt here: a chunk's words are in the
+// server was down without waiting an interval, relinks every bundle
+// once (relinkOnce) and gives the tasks written before the rank existed
+// theirs (fillRanksOnce). Nothing is rebuilt here: a chunk's words are in the
 // word search index from its write.
 func (s *Server) RunWorker(ctx context.Context) error {
 	// A hand-built Config may leave the interval at zero: then the start pass
@@ -156,6 +157,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 		s.releaseExpiredTasks(ctx)
 		if first {
 			s.relinkOnce(ctx)
+			s.fillRanksOnce(ctx)
 		}
 		if s.embed != nil {
 			s.indexOnce(ctx)
@@ -180,6 +182,22 @@ func (s *Server) relinkOnce(ctx context.Context) {
 		s.logger.Warn("capsa: relinking at start; the next start tries again", "error", err, "bundles", bundles, "edges", edges)
 	case edges > 0:
 		s.logger.Info("capsa: relinked at start", "bundles", bundles, "edges", edges)
+	}
+}
+
+// fillRanksOnce is the rank pass at start (P3g): every task written
+// before the rank existed gets `created_at` as its rank, so the queue — the
+// board's order — sees it; a task never slips past «next» for want of a
+// rank. Once a run, and idempotent: a second start finds nothing. A failure
+// is logged and left for the next start.
+func (s *Server) fillRanksOnce(ctx context.Context) {
+	filled, err := s.svc.FillTaskRanks(ctx)
+	switch {
+	case errors.Is(err, context.Canceled):
+	case err != nil:
+		s.logger.Warn("capsa: giving tasks their rank at start; the next start tries again", "error", err, "tasks", filled)
+	case filled > 0:
+		s.logger.Info("capsa: tasks ranked at start", "tasks", filled)
 	}
 }
 

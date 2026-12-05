@@ -994,6 +994,16 @@ func (s *Service) releaseStale(ctx context.Context, st store.StaleTask) (bool, e
 	return true, nil
 }
 
+// FillTaskRanks is the pass at the server's start that gives every task
+// written before the rank existed its rank (P3g): `created_at`, so the
+// board is in creation order where nobody arranged it — the queue hands out
+// the lowest rank first. Idempotent: a second start finds nothing. It
+// writes no content and no transition, so — as the relink pass — no row.
+func (s *Service) FillTaskRanks(ctx context.Context) (int, error) {
+	n, err := s.repo.FillTaskRanks(ctx)
+	return n, wrap("fill task ranks", err)
+}
+
 // taskHolder is the holder of a lease: the caller's, else the token's name.
 // It is an identifier, shown in listings and the audit log, never sealed —
 // so it is bounded.

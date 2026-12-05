@@ -859,6 +859,7 @@ func (s *Service) conceptRow(bundleID string, c *okf.Concept) *store.Concept {
 		BundleID: bundleID, Path: c.ID, Type: c.Type, Title: title, Description: c.Description, Tags: c.Tags,
 		Status: c.Status, StaleAfter: c.StaleAfter, StaleMalformed: c.StaleMalformed, SupersededBy: c.SupersededBy,
 		TrustTier: c.TrustTier(), Frontmatter: fm, Body: c.Body, Content: c.Content, ContentHash: hash(c.Content),
+		Rank: c.TaskRank(),
 	}
 }
 

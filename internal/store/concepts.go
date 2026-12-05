@@ -604,6 +604,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		if linkPaths != nil {
 			props = append(props, helix.Prop("link_paths", *linkPaths))
 		}
+		props = append(props, taskRankProps(c, w, true)...) // a Task's rank (tasks.go, P3g)
 		w.When("n", "cx", helix.G().AddN(helixdb.LabelConcept, props))
 		w.Edge("ce", "n", "cx", helixdb.EdgeHasConcept, "n", nil)
 		if p.files != nil && p.files.differ {
@@ -688,6 +689,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	if linkPaths == nil {
 		removes = append(removes, "link_paths")
 	}
+	sets = append(sets, taskRankProps(c, w, false)...) // only a rank the file names
 	w.Set("set", "uch", "uch", sets, removes...)
 	under("uch")
 	if o.Audit != nil {

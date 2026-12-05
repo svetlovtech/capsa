@@ -83,6 +83,13 @@ type Concept struct {
 	CreatedBy      string     `db:"created_by"`
 	CreatedAt      time.Time  `db:"created_at"`
 	UpdatedAt      time.Time  `db:"updated_at"`
+	// Rank is a Task's place in the board's order — the file's
+	// `x-capsa-rank` when it carries an integer (okf.RankKey), and nil when
+	// it carries none: the write then gives a new task its `created_at` and
+	// leaves a stored one as it is (tasks.go, taskRankProps). The queue
+	// hands out the lowest rank first (P3g). A concept of another type
+	// carries none.
+	Rank *int64 `db:"rank"`
 }
 
 // UpsertConceptResult tells what a concept write did.
