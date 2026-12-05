@@ -66,7 +66,7 @@ type conceptRead struct {
 	files   []storedFile
 }
 
-var conceptProps = []string{"$id", "bundle_id", "type", "title", "description", "tags", "status", "stale_after",
+var conceptProps = []string{"$id", "bundle_id", "path", "type", "title", "description", "tags", "status", "stale_after",
 	"stale_malformed", "superseded_by", "trust_tier", "frontmatter", "body", "content", "content_hash",
 	"version", "created_by", "created_at", "updated_at"}
 
@@ -479,11 +479,20 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 				bd.When("e", "t", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasTag, helix.NodeVar("t"), nil))
 			})
 		}
-		if len(p.cites) > 0 {
+		if o.DerivedFrom != nil {
 			// The old citations hang under the episodes: the edges alone go.
+			// A set that is empty empties them — the file no longer names an
+			// episode — and a nil one leaves them: the caller that says
+			// nothing about episodes says nothing about the edges.
 			w.When("old_cites_"+lane, lane, helix.G().N(helix.NodeVar(lane)).InE(helixdb.EdgeCites).Drop())
 			w.Each("cite_rows", func(bd *writeBody) {
-				bd.When("ep", lane, helix.G().N(helix.NodeParam("ids")))
+				// An id is an episode's seq, not the engine's node id: the
+				// episodes are bound by it, inside the bundle, the way the
+				// links are bound by their key. A seq that is not one of the
+				// bundle's binds nothing, and the edge lane under it writes
+				// nothing.
+				bd.When("ep", lane, helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(
+					helix.SourceEq("bundle_id", f.id), helix.SourceIsIn("seq", helix.ExprParam("ids")))))
 				bd.When("ce", "ep", helix.G().N(helix.NodeVar("ep")).AddE(helixdb.EdgeCites, helix.NodeVar(lane), nil))
 			})
 		}

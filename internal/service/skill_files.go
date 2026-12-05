@@ -251,11 +251,17 @@ func (s *Service) ImportSkills(ctx context.Context, actor, dir, slug string, pru
 		seen[f.Skill.Name] = f.Dir
 		paths = append(paths, p)
 	}
-	// An existing bundle keeps its title and its description; a bundle that
-	// is not there is a draft the first skill stored creates.
-	b, err := s.importTarget(ctx, slug, slug, "", "")
-	if err != nil {
+	// An existing bundle keeps its title and its description — the files
+	// carry no bundle metadata, and the skills import has none to write: no
+	// refresh, as it always was. A bundle that is not there is a draft the
+	// first skill stored creates.
+	b, err := s.bundle(ctx, slug)
+	switch {
+	case err == nil:
+	case !errors.Is(err, ErrNoBundle):
 		return nil, err
+	default:
+		b = store.DraftBundle(slug, slug, "", "", s.bundleSettings())
 	}
 	st := &SkillImportStats{Skills: len(folders)}
 	if !fresh(b) {

@@ -100,7 +100,7 @@ func TestImportExportRoundTrip(t *testing.T) {
 
 	st, err := svc.ImportBundle(t.Context(), "import", root, "ops", false, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 2, Created: 2, Pending: 2, Edges: 1}, *st, "two concepts with one chunk each, one edge chat -> joy")
+	assert.Equal(t, ImportStats{Concepts: 2, Created: 2, Pending: 2, Edges: 1, Complete: true}, *st, "two concepts with one chunk each, one edge chat -> joy")
 
 	b, err := svc.bundle(t.Context(), "ops")
 	require.NoError(t, err)
@@ -122,14 +122,15 @@ func TestImportExportRoundTrip(t *testing.T) {
 	// Re-import: nothing changes.
 	st, err = svc.ImportBundle(t.Context(), "import", root, "ops", true, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 2, Edges: 1, Pending: 2}, *st, "nothing changes; the chunks still wait for a provider")
+	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 2, Edges: 1, Pending: 2, Complete: true}, *st, "nothing changes; the chunks still wait for a provider")
 
 	// A changed file becomes version 2; a removed file is pruned only on request.
 	require.NoError(t, os.WriteFile(filepath.Join(root, "services", "joy.md"), []byte(strings.Replace(joyFile, "8110", "8111", 1)), 0o600))
 	require.NoError(t, os.Remove(filepath.Join(root, "services", "chat.md")))
 	st, err = svc.ImportBundle(t.Context(), "import", root, "ops", false, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 1, Updated: 1, Edges: 0, Pending: 2}, *st, "the new chunk waits, and so does chat's (no provider)")
+	assert.Equal(t, ImportStats{Concepts: 1, Updated: 1, Edges: 1, Pending: 2, Complete: true}, *st,
+		"the new chunk waits, and so does chat's (no provider); the relink is the stored bundle's, so chat's link to joy stays until the prune takes chat")
 	_, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "ops", "services/chat")
 	require.NoError(t, err, "still there without prune")
 	st, err = svc.ImportBundle(t.Context(), "import", root, "ops", true, false)
@@ -168,7 +169,7 @@ func TestImportExportRoundTrip(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "README.md"), []byte("# Ops readme\n\nHow to run things.\n"), 0o600))
 	st, err = svc.ImportBundle(t.Context(), "import", root, "wrapped", false, true)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 2, Created: 2, Pending: 2}, *st, "joy.md (a concept) and the wrapped README")
+	assert.Equal(t, ImportStats{Concepts: 2, Created: 2, Pending: 2, Complete: true}, *st, "joy.md (a concept) and the wrapped README")
 	c, err = svc.GetConcept(t.Context(), token(t, svc, store.ScopeRead), "wrapped", "README")
 	require.NoError(t, err)
 	assert.Equal(t, "Ops readme", c.Title)
@@ -243,7 +244,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err, "the import did what it could: it succeeds")
-	assert.Equal(t, ImportStats{Concepts: 5, Unchanged: 3, Updated: 1, ClaimedLeft: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint}, *st,
+	assert.Equal(t, ImportStats{Concepts: 5, Unchanged: 3, Updated: 1, ClaimedLeft: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
 		"fact, gone and same unchanged, free written, held left alone; the graph is the stored file's")
 	got := f.get(t, "tasks/held")
 	assert.Equal(t, held.Version, got.Version, "no version over the claimed task")
@@ -315,7 +316,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	logs.Reset()
 	st, err = svc.ImportBundle(t.Context(), "import", root, "kb", true, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 4, Unchanged: 3, Updated: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint}, *st, "nothing left: fact → held, held → free")
+	assert.Equal(t, ImportStats{Concepts: 4, Unchanged: 3, Updated: 1, Edges: 2, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st, "nothing left: fact → held, held → free")
 	got = f.get(t, "tasks/held")
 	assert.Equal(t, released.Version+1, got.Version)
 	assert.Contains(t, got.Content, "Changed by the operator: do it differently.")
@@ -344,7 +345,7 @@ func TestImportLeavesATaskTheDirectoryStillCallsOpen(t *testing.T) {
 
 	st, err := f.svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
-	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 1, ClaimedLeft: 1, Edges: st.Edges, Pending: st.Pending, Lint: st.Lint}, *st,
+	assert.Equal(t, ImportStats{Concepts: 2, Unchanged: 1, ClaimedLeft: 1, Edges: st.Edges, Pending: st.Pending, Lint: st.Lint, Complete: true}, *st,
 		"the note unchanged; the task, whose stored status the claim moved, left alone")
 	got := f.get(t, "tasks/held")
 	assert.Equal(t, 2, got.Version, "not written back to open under the holder")

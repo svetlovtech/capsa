@@ -131,7 +131,7 @@ func (s *Service) findSkill(ctx context.Context, b *store.Bundle, name string) (
 // skillByName finds a skill by its frontmatter name when it is not under
 // skills/<name>: a bundle imported from files that were written elsewhere.
 func (s *Service) skillByName(ctx context.Context, b *store.Bundle, name string) (*store.Concept, error) {
-	rows, err := s.repo.ListConceptsByType(ctx, b.ID, okf.SkillType, store.TypedQuery{Limit: allSkillsLimit})
+	rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.SkillType, store.TypedQuery{Limit: allSkillsLimit})
 	if err != nil {
 		return nil, wrap("list skills", err)
 	}

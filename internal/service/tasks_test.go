@@ -78,12 +78,13 @@ func (f serviceFixture) versions(t *testing.T, conceptPath string) []store.Versi
 // expire moves a task's lease into the past: one statement on the graph, of
 // the kind the store has no way of its own to make — the server's clock
 // decides a lease's end (run/tasks T1), so a test borrows its clock by
-// writing an instant an hour back. The datetime type is kept: a lease is
-// judged against the server's `timestamp()`.
+// writing an instant an hour back. The type is the store's own: a claim
+// writes `lease_until` as epoch milliseconds (a number), so the fixture
+// writes a number too — a datetime there would never compare Lte a number.
 func (f serviceFixture) expire(t *testing.T, conceptPath string) {
 	t.Helper()
 	_, err := f.client.Cypher(t.Context(), "expire_lease",
-		"MATCH (c:Concept {key: $key}) SET c.lease_until = datetime({epochMillis: timestamp() - 3600000})",
+		"MATCH (c:Concept {key: $key}) SET c.lease_until = timestamp() - 3600000",
 		map[string]any{"key": f.slug + "/" + conceptPath})
 	require.NoError(t, err)
 }
