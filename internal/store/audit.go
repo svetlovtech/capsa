@@ -27,6 +27,7 @@ var bundleActions = []string{"bundle.import", "bundle.import_skills", "bundle.de
 var changeActions = []string{
 	"concept.put", "concept.edit", "concept.deprecate", "concept.delete",
 	"task.create", "task.claim", "task.complete", "task.fail", "task.release",
+	"task.cancel", "task.reopen",
 	"skill.put", "skill.replace_files",
 	"bundle.import", "bundle.import_skills", "bundle.delete",
 	"episode.consolidate",

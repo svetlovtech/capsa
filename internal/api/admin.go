@@ -61,6 +61,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("POST", "/bundles/{slug}/tasks/complete", h.completeTask)
 	route("POST", "/bundles/{slug}/tasks/fail", h.failTask)
 	route("POST", "/bundles/{slug}/tasks/release", h.releaseTask)
+	route("POST", "/bundles/{slug}/tasks/cancel", h.cancelTask)
+	route("POST", "/bundles/{slug}/tasks/reopen", h.reopenTask)
 	// The journal of a task: the task's path is in the query and in the
 	// body, as the transitions' — a task's path cannot be followed by a
 	// literal.
@@ -604,6 +606,21 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) releaseTask(w http.ResponseWriter, r *http.Request) {
 	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
 		return h.svc.ReleaseTask(ctx, tok, slug, path, "")
+	})
+}
+
+// cancelTask and reopenTask are the board's two transitions (journal 027):
+// an open task is cancelled and a closed one reopened by any admin token; a
+// claimed one is cancelled by the token that holds it.
+func (h *Handler) cancelTask(w http.ResponseWriter, r *http.Request) {
+	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
+		return h.svc.CancelTask(ctx, tok, slug, path, "")
+	})
+}
+
+func (h *Handler) reopenTask(w http.ResponseWriter, r *http.Request) {
+	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
+		return h.svc.ReopenTask(ctx, tok, slug, path, "")
 	})
 }
 

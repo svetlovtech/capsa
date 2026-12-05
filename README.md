@@ -249,7 +249,11 @@ stateDiagram-v2
   in_progress --> failed: task_update fail, with a reason
   in_progress --> open: task_update release
   in_progress --> open: the lease ran out, the janitor writes open
-  open --> cancelled: memory_put with status cancelled
+  open --> cancelled: task_update cancel
+  in_progress --> cancelled: task_update cancel, by the holder
+  cancelled --> open: task_update reopen
+  done --> open: task_update reopen
+  failed --> open: task_update reopen
   done --> [*]
   failed --> [*]
   cancelled --> [*]
@@ -291,7 +295,7 @@ No answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (32 KiB by default) as JSO
 | `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]` (ids of tasks of the bundle), `body?`, `derived_from?[]` (1–200 episode ids the task comes from) | `{bundle, path, title, status, version}`. Creates the task, `open`; it does not claim it. |
 | `task_list` | `read` | `bundle` (required), `status?` (default `open`: the work that waits; `in_progress`, `done`, `failed`, `cancelled`, or `all`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: [{path, title, status, version, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}}], next_cursor?}` — `notes` on a task is the count of its journal |
 | `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters), `session?`, `harness?`, `machine?` (identifiers of at most 100 characters: who holds the lease, for what the transport left empty) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?}, renewed?}` — what a worker needs, the work in a window of the byte budget; `notes` is the newest notes of the task's journal, newest first, within 1 500 bytes of the budget (cut with `truncated: true`), absent when the task has none and on a renewal; `task: null` when nothing is ready, which is not an error. Called again with `path` while the token holds the task, it renews the lease: `renewed: true`, no version. |
-| `task_update` | `write` | `bundle`, `path`, `action` (required): `complete`, `fail`, `release`; `reason?` (with `fail`: stored under `## Outcome` in the body) | `{bundle, path, status, version}`. Only the token that holds the lease may; the lease ends with it. |
+| `task_update` | `write` | `bundle`, `path`, `action` (required): `complete`, `fail`, `cancel`, `release`, `reopen`; `reason?` (with `fail`: stored under `## Outcome` in the body) | `{bundle, path, status, version}`. A claimed task is its holder's alone to close or release, and the lease ends with it; an open task is cancelled and a closed one (`done`, `failed`, `cancelled`) reopened by any writer. |
 | `task_note` | `write` | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}`. A note in the task's journal — where a worker says where it stopped; never OKF content (`capsa export` writes none, `capsa import` prunes nothing for it, and a task's delete drops its notes in the same request). The lease rule: the holder notes freely; a lease of another token refuses the note, naming the holder and the end of the lease; a token that holds no lease notes an open task. The audit row is `task.note`, identifiers only — the board hears of a note from `memory_changes`. |
 | `skill_list` | `read` | `bundle` (required) | `{skills: [{path, name, description, version, updated_at}]}` in name order; a deprecated skill is left out; `truncated`, `skills_total` when cut. |
 | `skill_get` | `read` | `bundle`, `name` (required; a concept id works for a skill stored under another path), `file`, `offset`, `limit` | The skill as a concept — `content` is its `SKILL.md`, windowed by the byte budget like a concept's — and `files: [{path, media_type, size, sha256}]`, its other files. With `file`: `content` is that file's text, and `file: {path, media_type, size, sha256}` names it. |

@@ -323,11 +323,11 @@ func kinds(changes []Change) []string {
 	return out
 }
 
-// The fifteen kinds the feed shows are one list, and two documents state
+// The seventeen kinds the feed shows are one list, and two documents state
 // the number in words (docs/mcp.md §6 and §6a): a kind added or removed
 // fails this test, and moves the number in both.
 func TestChangeActionsCount(t *testing.T) {
-	require.Len(t, changeActions, 15)
+	require.Len(t, changeActions, 17)
 	seen := make(map[string]bool, len(changeActions))
 	for _, action := range changeActions {
 		assert.False(t, seen[action], "%s is listed once", action)

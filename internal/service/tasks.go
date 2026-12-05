@@ -678,6 +678,69 @@ func (s *Service) ReleaseTask(ctx context.Context, tok *store.Token, slug, conce
 	return v, nil
 }
 
+// CancelTask writes status cancelled as a new version (journal 027). An open
+// task is cancelled by any token with the write scope — no lease is
+// involved, and a lease another token left on it refuses the write as every
+// put's does. A claimed one (in_progress) is the holder's alone, as complete
+// and fail are: cancelled without an outcome, the lease released after the
+// write. A task with no lease in_progress — its holder is gone — is free, as
+// it is to a claim. The holder argument is ignored, as in RenewTask.
+func (s *Service) CancelTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ConceptView, error) {
+	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.task(ctx, b, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	st := okf.TaskStatusOf(c.Status)
+	if st != okf.TaskOpen && st != okf.TaskInProgress {
+		return nil, fmt.Errorf("%w: %s is %s, not open or in progress", ErrInvalidTask, c.Path, st)
+	}
+	lease, has, err := s.repo.GetTaskLease(ctx, c.ID)
+	if err != nil {
+		return nil, wrap("get task lease", err)
+	}
+	var detail map[string]any
+	switch {
+	case !has:
+	case lease.TokenID != tok.ID && st == okf.TaskInProgress:
+		return nil, fmt.Errorf("%w: %s is held by another token (%s)", ErrForbidden, c.Path, lease.Holder)
+	case lease.TokenID == tok.ID:
+		detail = leaseDetail(&lease)
+	}
+	v, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskCancelled, nil, holdingLease(tok.ID), auditAs("task.cancel", detail))
+	if err != nil {
+		return nil, err
+	}
+	if has && lease.TokenID == tok.ID {
+		s.releaseQuietly(ctx, c, tok)
+	}
+	return v, nil
+}
+
+// ReopenTask writes status open as a new version (journal 027): a done,
+// failed or cancelled task is work again, by any token with the write scope.
+// A lease left on a closed task is not touched — it is the janitor's
+// hygiene, and until the janitor clears it another token's write is refused
+// as every put's is (journal 021). The holder argument is ignored.
+func (s *Service) ReopenTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ConceptView, error) {
+	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.task(ctx, b, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	st := okf.TaskStatusOf(c.Status)
+	if st != okf.TaskDone && st != okf.TaskFailed && st != okf.TaskCancelled {
+		return nil, fmt.Errorf("%w: %s is %s, not a closed task", ErrInvalidTask, c.Path, st)
+	}
+	return s.writeTask(ctx, tok, b.Slug, c, okf.TaskOpen, nil, auditAs("task.reopen", map[string]any{"from": st}))
+}
+
 // held resolves the bundle, the task and the lease the token holds on it:
 // complete, fail and release are the holder's alone. A lease that ran out
 // still names its holder until another token takes the task or the janitor

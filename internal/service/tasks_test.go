@@ -853,3 +853,191 @@ func TestTaskListDefaultsToTheOpenWork(t *testing.T) {
 	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "Foreign"}, DerivedFrom([]int64{999}))
 	assert.ErrorIs(t, err, store.ErrNotFound)
 }
+
+// setStatusNative puts a task in a status with nothing else around it — the
+// way a crash between a status write and its lease's release would leave it:
+// a closed task still leased, an open one somebody holds.
+func (f serviceFixture) setStatusNative(t *testing.T, conceptPath, status string) {
+	t.Helper()
+	_, err := f.client.Cypher(t.Context(), "set_status",
+		"MATCH (c:Concept {key: $key}) SET c.status = $status",
+		map[string]any{"key": f.slug + "/" + conceptPath, "status": status})
+	require.NoError(t, err)
+}
+
+// Cancel and reopen (journal 027): both transitions from each status, by
+// whom, and what the lease rule says of them — table-driven over the state a
+// task is in before. An open task is cancelled by any writer; a claimed one
+// by its holder alone, ran out or not, and its lease goes with the write; a
+// closed task is reopened by any writer, unless a lease another token left
+// on it stands — then the janitor's hygiene clears the way.
+func TestTaskCancelAndReopen(t *testing.T) {
+	f := newServiceFixtureIn(t, "kb", Config{TaskLease: 10 * time.Minute})
+	svc := f.svc
+	worker := token(t, svc, store.ScopeWrite)
+	rival := token(t, svc, store.ScopeWrite)
+	reader := token(t, svc, store.ScopeRead)
+	cancel := func(tok *store.Token, p string) (*ConceptView, error) {
+		return svc.CancelTask(t.Context(), tok, "kb", p, "")
+	}
+	reopen := func(tok *store.Token, p string) (*ConceptView, error) {
+		return svc.ReopenTask(t.Context(), tok, "kb", p, "")
+	}
+
+	for i, c := range []struct {
+		name, status string
+		by           *store.Token // who holds the lease before the call
+		expire       bool         // the holder's lease ran out
+		noLease      bool         // in_progress with no lease at all: its holder is gone
+		want         string       // "", or the error it must be refused with
+		called       *store.Token // defaults to worker
+	}{
+		{name: "open, no lease", status: okf.TaskOpen},
+		{name: "open, another token's lease", status: okf.TaskOpen, by: rival, want: "forbidden"},
+		{name: "open, this token's own lease", status: okf.TaskOpen, by: worker},
+		{name: "in_progress, by the holder", status: okf.TaskInProgress, by: worker},
+		{name: "in_progress, by the holder whose lease ran out", status: okf.TaskInProgress, by: worker, expire: true},
+		{name: "in_progress, by another token", status: okf.TaskInProgress, by: rival, want: "forbidden"},
+		{name: "in_progress, by another token whose lease ran out", status: okf.TaskInProgress, by: rival, expire: true, want: "forbidden"},
+		{name: "in_progress, no lease", status: okf.TaskInProgress, by: worker, noLease: true},
+		{name: "done", status: okf.TaskDone, want: "invalid"},
+		{name: "failed", status: okf.TaskFailed, want: "invalid"},
+		{name: "cancelled", status: okf.TaskCancelled, want: "invalid"},
+		{name: "open, by a read token", status: okf.TaskOpen, called: reader, want: "forbidden"},
+	} {
+		t.Run("cancel "+c.name, func(t *testing.T) {
+			p := "tasks/cancel-" + strconv.Itoa(i)
+			_, err := svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: p, Title: p})
+			require.NoError(t, err)
+			if c.by != nil {
+				_, err = svc.ClaimTask(t.Context(), c.by, "kb", p, "")
+				require.NoError(t, err)
+				if c.noLease {
+					_, err = f.repo.ReleaseTaskLease(t.Context(), f.id(t, p), c.by.ID)
+					require.NoError(t, err)
+				}
+				if c.expire {
+					f.expire(t, p)
+				}
+			}
+			f.setStatusNative(t, p, c.status)
+			before := f.get(t, p)
+			caller := worker
+			if c.called != nil {
+				caller = c.called
+			}
+			v, err := cancel(caller, p)
+			switch c.want {
+			case "forbidden":
+				require.ErrorIs(t, err, ErrForbidden)
+				assert.Equal(t, c.status, f.get(t, p).Status, "nothing was written over the lease")
+			case "invalid":
+				require.ErrorIs(t, err, ErrInvalidTask)
+			default:
+				require.NoError(t, err)
+				assert.Equal(t, okf.TaskCancelled, v.Status)
+				assert.Equal(t, before.Version+1, v.Version, "one version per transition")
+				assert.Equal(t, v.Version, f.versions(t, p)[0].Version)
+				row := mustAudit(t, f.repo, "task.cancel", p)
+				assert.Equal(t, caller.Name, row.Actor)
+				_, has := f.lease(t, p)
+				assert.False(t, has, "the lease is gone once the task is closed")
+			}
+		})
+	}
+
+	// An open task cancelled by its own holder: the audit row names the
+	// holder, as a close's does, and a closed task is out of every queue.
+	_, err := svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: "tasks/cancel-mine", Title: "mine"})
+	require.NoError(t, err)
+	claimed, err := svc.ClaimTask(t.Context(), worker, "kb", "tasks/cancel-mine", "")
+	require.NoError(t, err)
+	assert.Equal(t, claimed.Path, "tasks/cancel-mine")
+	v, err := cancel(worker, "tasks/cancel-mine")
+	require.NoError(t, err)
+	row := mustAudit(t, f.repo, "task.cancel", "tasks/cancel-mine")
+	assert.Equal(t, worker.Name, mustKey(t, row.Detail, "holder"))
+	_, err = svc.ClaimTask(t.Context(), rival, "kb", "tasks/cancel-mine", "")
+	assert.ErrorIs(t, err, ErrTaskNotReady, "a cancelled task is not claimed")
+	assert.Equal(t, okf.TaskCancelled, v.Status)
+
+	// Closed the way the service closes a task — the status is in the
+	// content — then reopened by another writer: any token with the scope.
+	for _, c := range []struct {
+		from  string
+		close func(tok *store.Token, p string) (*ConceptView, error)
+	}{
+		{okf.TaskDone, func(tok *store.Token, p string) (*ConceptView, error) {
+			return svc.CompleteTask(t.Context(), tok, "kb", p, "")
+		}},
+		{okf.TaskFailed, func(tok *store.Token, p string) (*ConceptView, error) {
+			return svc.FailTask(t.Context(), tok, "kb", p, "", "why")
+		}},
+		{okf.TaskCancelled, func(tok *store.Token, p string) (*ConceptView, error) {
+			return svc.CancelTask(t.Context(), tok, "kb", p, "")
+		}},
+	} {
+		t.Run("reopen from "+c.from, func(t *testing.T) {
+			p := "tasks/reopen-" + c.from
+			_, err := svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: p, Title: p})
+			require.NoError(t, err)
+			_, err = svc.ClaimTask(t.Context(), worker, "kb", p, "")
+			require.NoError(t, err)
+			closed, err := c.close(worker, p)
+			require.NoError(t, err)
+			assert.Equal(t, c.from, closed.Status)
+			v, err := reopen(rival, p)
+			require.NoError(t, err)
+			assert.Equal(t, okf.TaskOpen, v.Status)
+			assert.Equal(t, closed.Version+1, v.Version, "one version per transition")
+			assert.Equal(t, v.Version, f.versions(t, p)[0].Version)
+			assert.Contains(t, v.Content, "status: open\n", "the file says what the board shows")
+			row := mustAudit(t, f.repo, "task.reopen", p)
+			assert.Equal(t, rival.Name, row.Actor)
+			assert.Equal(t, c.from, mustKey(t, row.Detail, "from"), "the row says where it came from; identifiers only")
+			next, err := svc.ClaimNextTask(t.Context(), worker, "kb", p, "")
+			require.NoError(t, err)
+			require.NotNil(t, next, "a reopened task is work again: the queue hands it out")
+			assert.Equal(t, p, next.Path)
+		})
+	}
+	// An open task and a claimed one are not reopened: they are not closed.
+	for _, c := range []struct {
+		from string
+		put  func(p string)
+	}{
+		{okf.TaskOpen, func(p string) {
+			_, err := reopen(worker, p)
+			require.NoError(t, err, "cancelled → open: the service's own transition")
+		}},
+		{okf.TaskInProgress, func(p string) { f.setStatusNative(t, p, okf.TaskInProgress) }},
+	} {
+		c.put("tasks/cancel-mine")
+		before := f.get(t, "tasks/cancel-mine")
+		_, err = reopen(worker, "tasks/cancel-mine")
+		assert.ErrorIs(t, err, ErrInvalidTask, "%s is not a closed task", c.from)
+		assert.Equal(t, before.Version, f.get(t, "tasks/cancel-mine").Version, "nothing was written")
+	}
+
+	// A lease another token left on a closed task refuses the reopen until
+	// the janitor's hygiene clears it: the rule of every put (journal 021).
+	_, err = svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: "tasks/reopen-leased", Title: "leased"})
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), rival, "kb", "tasks/reopen-leased", "")
+	require.NoError(t, err)
+	f.setStatusNative(t, "tasks/reopen-leased", okf.TaskDone)
+	_, err = reopen(worker, "tasks/reopen-leased")
+	assert.ErrorIs(t, err, ErrForbidden)
+	f.expire(t, "tasks/reopen-leased")
+	_, err = svc.ReleaseExpiredTasks(t.Context())
+	require.NoError(t, err)
+	v, err = reopen(worker, "tasks/reopen-leased")
+	require.NoError(t, err)
+	assert.Equal(t, okf.TaskOpen, v.Status)
+	_, has := f.lease(t, "tasks/reopen-leased")
+	assert.False(t, has, "the janitor's hygiene took the lease that ran out")
+	f.setStatusNative(t, "tasks/reopen-leased", okf.TaskDone)
+	_, err = reopen(reader, "tasks/reopen-leased")
+	assert.ErrorIs(t, err, ErrForbidden, "a read token reopens nothing")
+	assert.Equal(t, okf.TaskDone, f.get(t, "tasks/reopen-leased").Status)
+}
