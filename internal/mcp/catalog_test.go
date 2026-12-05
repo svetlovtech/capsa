@@ -160,6 +160,31 @@ func TestCatalogTable(t *testing.T) {
 		}
 		fmt.Printf("  %-20s %s\n", set.name, strings.Join(cells, " | "))
 	}
+
+	// The core profile — search, get, put, edit and whoami: what one agent
+	// needs to read and write memory — is no group today (a group set is the
+	// installation's, CAPSA_TOOLS). It is measured as the listing of every
+	// group with the other tools left out, per scope profile: the number a
+	// per-token group set would be worth (docs/mcp.md §3).
+	core := []string{searchTool.Name, getTool.Name, putTool.Name, editTool.Name, whoamiTool.Name}
+	fmt.Printf("\ncatalog: the core profile (%s) — read | read+write | all\n", strings.Join(core, ", "))
+	coreCells := make([]string, 0, 3)
+	for i, tok := range []*store.Token{reader, writer, allScopes} {
+		all, _ := listedTools(t, tok, nil)
+		only := &gomcp.ListToolsResult{}
+		for _, tool := range all.Tools {
+			if slices.Contains(core, tool.Name) {
+				only.Tools = append(only.Tools, tool)
+			}
+		}
+		raw, err := json.Marshal(only)
+		require.NoError(t, err)
+		if dump != "" {
+			require.NoError(t, os.WriteFile(filepath.Join(dump, fmt.Sprintf("core.%s.json", []string{"read", "write", "all"}[i])), raw, 0o644))
+		}
+		coreCells = append(coreCells, fmt.Sprintf("%6d, ~%5d (%2d)", len(raw), estTokens(len(raw)), len(only.Tools)))
+	}
+	fmt.Printf("  %-20s %s\n", "core", strings.Join(coreCells, " | "))
 }
 
 // The ratchet: a description is within 50 words, and a group set's catalog
