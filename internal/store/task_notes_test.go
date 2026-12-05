@@ -288,3 +288,42 @@ func TestTaskNoteIsNotOKFContent(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, typed, 1)
 }
+
+// A claim reads the head of the journal back in its own request: the newest
+// notes of the task it took, at most ten; a task with none answers the
+// lease it answered before (Notes nil), and a claim that lost answers
+// nothing of the journal.
+func TestClaimReadsTheJournalBack(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "back")
+	task, _ := seedTask(t, r, b, "tasks/one")
+	bare, _ := seedTask(t, r, b, "tasks/bare")
+	me := tokenID(1)
+
+	got, ok, err := r.ClaimTaskRow(ctx, bare, me, "worker", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Nil(t, got.Notes, "a task with no journal answers as before")
+
+	for i := range 12 {
+		_, err := noted(t, r, b, task, "tasks/one", me, "note "+string(rune('1'+i)))
+		require.NoError(t, err)
+	}
+	got, ok, err = r.ClaimTaskRow(ctx, task, me, "worker", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, got.Notes, 10)
+	journal := notesOf(t, r, task)
+	require.Len(t, journal, 12)
+	for i := range 10 {
+		assert.Equal(t, journal[i], got.Notes[i], "the newest, newest first")
+	}
+	assert.Equal(t, "note "+string(rune('1'+2+9)), got.Notes[0].Text)
+
+	// A claim that lost the race answers no notes.
+	lost, ok, err := r.ClaimTaskRow(ctx, task, tokenID(2), "another", testLease)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.Nil(t, lost.Notes)
+}

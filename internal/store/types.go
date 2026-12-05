@@ -433,6 +433,10 @@ type ClaimedTaskRow struct {
 	Path string `db:"path"`
 	// Version is the task's version when the lease was taken.
 	Version int `db:"version"`
+	// Notes is the head of the task's journal as the claim's own request
+	// read it back: the newest notes, at most ClaimNotes, newest first —
+	// nil when the task has none (the task journal, task_notes.go).
+	Notes []TaskNote `db:"-"`
 }
 
 // HeldTask is a task a live lease sits on, with the file that is stored:
