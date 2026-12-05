@@ -492,6 +492,8 @@ The short form; [SECURITY.md](SECURITY.md) has the threat model, the exact prope
 
 On the graph the first three rows cost, at the store, p50 / p95: a page 3.0 / 3.8 ms, the vector search 293 / 324 ms, the word search 55 / 65 ms, a write awaited 101 / 102 ms and unawaited 1.1 / 1.5 ms — and through the product the vector arm is slower than it was on the store before it (829 ms at p50 against 312–458 ms), a difference that is measured and not explained ([docs/eval/helixdb.md](docs/eval/helixdb.md)).
 
+For the memory, CPU and disk footprint of both servers and per-tool latency under 1, 8 and 32 concurrent clients, see the [resource benchmark](docs/eval/resources.md).
+
 Until 2026-12-04 a table here mixed two corpora: vectors at 91–93 % and grep at 37 % from the first experiment's repository-docs corpus ([docs/eval/models_strict.md](docs/eval/models_strict.md)), beside a word-search row from this one. [docs/eval/agentops_okf.md](docs/eval/agentops_okf.md) says which is which, and holds every other arm measured on this corpus.
 
 What it means:
