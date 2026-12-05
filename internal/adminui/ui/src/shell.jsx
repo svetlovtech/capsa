@@ -4,6 +4,7 @@ import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Dialog, Failure, Panes, View } from './ui.jsx'
 import SearchScreen from './search.jsx'
+import BrowseScreen from './browse.jsx'
 
 // The navigation is by the three users' tasks, not by the API: seven
 // sections, each with a route of its own. A section whose screen is not
@@ -21,7 +22,13 @@ export const SECTIONS = [
 
 // SCREENS maps a section's path to its screen; a section without an entry is
 // pending. The screens arrive one step at a time.
-const SCREENS = { '/search': SearchScreen }
+const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen }
+
+// sectionOf is the section a route belongs to: the section's own path, or a
+// screen's route under it (/browse/<slug>/<path…>). The nav marks the same.
+export function sectionOf(route) {
+  return SECTIONS.find((s) => s.path === route || route.startsWith(s.path + '/'))
+}
 
 function Home() {
   return (
@@ -77,7 +84,7 @@ function NotFound({ route }) {
 export function Shell({ login, onSignOut, route }) {
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState(null)
-  const section = SECTIONS.find((s) => s.path === route)
+  const section = sectionOf(route)
   const Screen = section && SCREENS[section.path]
 
   async function signOut() {
@@ -97,7 +104,7 @@ export function Shell({ login, onSignOut, route }) {
 
   let content
   if (route === '/') content = <Home />
-  else if (Screen) content = <Screen />
+  else if (Screen) content = <Screen route={route} />
   else if (section) content = <Pending key={section.path} section={section} />
   else content = <NotFound key="not-found" route={route} />
 
@@ -112,7 +119,7 @@ export function Shell({ login, onSignOut, route }) {
           <ul className="nav">
             {SECTIONS.map((s) => (
               <li key={s.path}>
-                <Link to={s.path} aria-current={s.path === route ? 'page' : undefined}>
+                <Link to={s.path} aria-current={s.path === (sectionOf(route) || {}).path ? 'page' : undefined}>
                   {s.label}
                 </Link>
               </li>
