@@ -6,13 +6,13 @@
 #
 # actionlint is the gate. zizmor is report-only on its first day (the rule of
 # a CI change: a linter that is noisy on its first day is never a red gate):
-# on 2026-12-05 it reports 42 unpinned-uses, one per `uses:` pinned to a major
-# (37 in the three workflows that existed, 5 in the two this day added) — the
-# repository's own convention (an action is pinned to the major current on the
-# day it is written, AGENTS.md §0) — and 4 cache-poisoning (setup-go's cache
-# under pull_request). Whether an action is pinned to a commit instead is an
-# owner's decision; a template-injection or a pull_request_target finding is a
-# real one from the first day, and zizmor becomes a gate when the pinning is
+# on 2026-12-05 it reports 46 unpinned-uses, one per `uses:` pinned to a major
+# (37 in the three workflows that existed, 9 in the steps this day added) —
+# the repository's own convention (an action is pinned to the major current on
+# the day it is written, AGENTS.md §0) — and 4 cache-poisoning (setup-go's
+# cache under pull_request). Whether an action is pinned to a commit instead is
+# an owner's decision; a template-injection or a pull_request_target finding is
+# a real one from the first day, and zizmor becomes a gate when the pinning is
 # settled.
 name: Workflows
 
