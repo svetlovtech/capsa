@@ -269,6 +269,26 @@ system Chrome, no browser download), twice:
    the outcome had a line of help under it): the help moved to a row of its
    own, and the three controls share a top edge (68, 68, 68).
 
+5. **The React shell (2026-12-05).** Headless Chrome over the **built**
+   bundle, served as capsa serves it — the same Content-Security-Policy —
+   twice. Against a stub of the login's three routes: 42 checks, 0 failures.
+   Without JavaScript one notice; the form first; a wrong password (one
+   answer, the focus back on the password); the keyboard order; the shell and
+   its seven sections; the route is the URL, `aria-current`, the focus on the
+   view's heading, one primary button, the link to the old page; a reload
+   keeps the route; an unknown route has a way home; 1440 / 1024 / 768 / 390
+   without the page scrolling sideways (the shell and the form); no skipped
+   heading, one `h1`, every button named; dark mode and reduced motion; the
+   sign-out asks once in the dialog; a 401 on a route returns to the form; no
+   console errors beyond the provoked 401s. Against a live instance of the
+   login's routes — the login, the password's hash, the cookie and the session
+   the product's — the same checks and three more: **45 checks, 0 failures**
+   (the cookie is HttpOnly with `Path=/`, the only one, and the script cannot
+   read it; a session ended from outside the page makes the page's next
+   request return to the form). The drive found the heading taking focus from
+   the form's first field (a passive effect after `autoFocus`): fixed in
+   `View`.
+
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
 empty state ran together without a space; the concept zone widened a 390px
