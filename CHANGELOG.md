@@ -2,12 +2,12 @@
 
 ### Added
 
-- A reproducible [public retrieval benchmark](docs/eval/public_benchmark.md) imports BEIR NFCorpus and SciFact, runs the product's word and vector search, and compares document rankings with the published BM25 baseline.
-
+- A weekly [HelixDB image watch](.github/workflows/helix-watch.yml) tracks newer stable server images in one upgrade issue with the pin locations and verification checklist.
 - CodeRabbit reviews draft pull requests too (`reviews.auto_review.drafts` in `.coderabbit.yaml`): a draft was left without a review.
 - **`CAPSA_EMBEDDINGS_RECIPE=v2`, opt-in (the default stays `v1`)** — a chunk is embedded as the concept's title before its text, in EmbeddingGemma's titled form. A vector's identity is the model **and** the recipe (`<model>@v2` under v2; `v1` keeps the bare model's name, so every graph already stored stays valid): switching the recipe makes every vector again at the next index pass, and the old ones are not ranked meanwhile.
 - **`CAPSA_FTS_NORM=1`, opt-in (the default stays `0`)** — the word search's Russian normalisation: a chunk's heading and text are stored normalised (lower case, `ё` → `е`, a Russian word reduced to its stem by a stemmer of the product's own in `internal/store`, an identifier as it is) as `text_norm` under a BM25 index of its own, built at the start only with the setting on, and `mode: fts` reads that property with the query made the same way. Chunks stored before it was turned on get their `text_norm` from `capsa index`.
 - **`capsa eval run`** — one command that measures: a corpus directory is imported under `--slug` (default `eval-<the directory's name>`; `--no-import` asks the questions of what is stored), a question set (a JSON list; private material, never in the tree) is asked of the service's search — the call `memory_search` makes, in process: no server, no token — and the answers are scored by the definitions of [docs/eval/recompute_agentops.py](docs/eval/recompute_agentops.py), now in Go (`internal/eval`): R@1/3/5/10, MRR@10, R@5 by category and the negatives, with the rank of the gold file per question id, written as `<UTC time>-<mode>.json` and `last.json` under `--out` — aggregates and ids only; the answers themselves only with `--raw`, `0600`. `--mode vector|fts` asks the configured embeddings model or the words; `--rerank MODEL` names the reranker of the run (`none`: none); every other knob is the server's own setting, and the JSON records the configuration it ran under with its secrets masked. On X1's three kept answers the scorer gives X1's three rows, to the digit ([docs/eval/helixdb.md](docs/eval/helixdb.md)).
+- A reproducible [public retrieval benchmark](docs/eval/public_benchmark.md) imports BEIR NFCorpus and SciFact, runs the product's word and vector search, and compares document rankings with the published BM25 baseline.
 - **`capsa eval score` and `capsa eval compare`** — a kept answer in the runner's shape (`evalrun.py`'s, `capsa eval run --raw`'s) is scored over a question set into the document a comparison reads, and one scored document is set against another — a run's JSON or a scored hit list, after against before: every metric with its difference, R@5 by category, the paired counts at R@1, R@5 and R@10 (both · only before · only after) from the two files' ranks, and a gate: exit 1 when R@5 or MRR@10 dropped by more than `--max-drop-r5` questions (1 by default, the noise of a second import; 0 for a gate on one import). `AFTER` defaults to `last.json` under `BEFORE`'s directory; `--json` prints the comparison as one document. Both read files alone — no server, no configuration.
 
 **Search by words**
@@ -121,6 +121,8 @@
 
 ### Changed
 
+- Every GitHub Action of the workflows is pinned to its commit, with its release beside it; a checkout keeps no credential on the runner and a job of a release's shape reads no cache. The `Workflows` workflow's zizmor is a gate now: it counted 65 unpinned actions, 24 checkouts that kept their token and 4 such caches before.
+- Dependabot's pull requests carry one label, `dependencies`, a major update comes alone — fourteen days after its release for a Go module, seven for the rest; the first version of the file named four labels that did not exist, which Dependabot ignores.
 - **Tests come in four kinds — unit, with the test server, live, and over private material — and each says its kind by what it calls** (AGENTS.md §5 rule 8, README, CONTRIBUTING). The twelve `TestLive*` of `internal/helixdb` need a running server (`HELIX_URL`) and skipped on every runner; CI runs them in a `Live tests` job of their own and fails on a skip.
 - **`CAPSA_EMBEDDINGS_DIM` is the width of the configured model's vectors, from 64 to 4096** (the default stays `1024`, what the provider is asked for when it is unset): the two vector indexes and every stored vector take it — never a constant — and a vector's identity is the model, the recipe **and** the width (`<model>@512`; at 1024 the bare name, so a graph already stored stays valid), so a vector of another width is never ranked with the configured one and `capsa index` makes it again. `capsa doctor` counts the vectors another model, recipe or width made and names `capsa index`. **Not supported yet: a change of width on a graph that holds vectors** — on HelixDB v0.0.21 the index is not built over vectors of another width and the blocked build cannot be dropped, and no path of capsa clears the old vectors first.
 **The storage is HelixDB**
@@ -179,6 +181,7 @@
 
 ### Fixed
 
+- CodeRabbit's configuration failed its own schema: a tone longer than 250 characters took the whole file down, and every review ran on defaults. The tone is 241 characters now, and the repository's rules reach the review.
 - Two sentences of the setup skill were stale: `capsa import` prints one JSON document (not two, so `jq` reads it whole), and `memory_edit` and `memory_changes` are registered tools with rows of their own.
 - `capsa import --dir .` (and a bundle root whose own name starts with a dot) scanned nothing and reported an empty bundle; with `--prune` it removed every concept of the bundle. The bundle root is scanned however it was named.
 - The gate help text of the admin console named `capsa token create -name admin -scopes admin`, which Cobra reads as `-n ame` and `-s copes`; it says `--name` and `--scopes` now.
