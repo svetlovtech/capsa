@@ -83,7 +83,7 @@ var conceptProps = []string{"$id", "bundle_id", "path", "type", "title", "descri
 // readConcept is the concept under the key with its chunks and its files, in
 // one snapshot: the read a writer that checks the chunks sends after its
 // write. A concept that is not there is a zero read, not an error.
-func (r *Repo) readConcept(ctx context.Context, key string) (conceptRead, error) {
+func (r *Repo) readConcept(ctx context.Context, key string) (conceptRead, error) { //nolint:unparam // read by the tests alone, each of one concept
 	return r.readConceptAs(ctx, key, "ord", "heading", "text", "embedding", "embedding_model", "pending")
 }
 
@@ -129,7 +129,7 @@ func (r *Repo) readConceptAs(ctx context.Context, key string, chunkProps ...stri
 	}
 	for i := range chunks {
 		rd.chunks = append(rd.chunks, storedChunk{
-			ord: int(chunks[i].Int("ord")), heading: chunks[i].Str("heading"), text: chunks[i].Str("text"),
+			ord: chunks[i].Int("ord"), heading: chunks[i].Str("heading"), text: chunks[i].Str("text"),
 			vector: chunks[i].Vec("embedding"), model: chunks[i].Str("embedding_model"), pending: chunks[i].Bool("pending"),
 		})
 	}
