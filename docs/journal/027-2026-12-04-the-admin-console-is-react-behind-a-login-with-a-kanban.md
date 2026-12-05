@@ -92,7 +92,7 @@ through a tunnel.
 ## Evidence
 
 The owner's words, in Context. The store it all stands on: `internal/helixdb`
-(commit 59d78e4). The task tools' first step — the sentence in the
+(commit e7d5a6f). The task tools' first step — the sentence in the
 instructions, the open work by default, `derived_from` on a task — in the
 commit after this entry. The console, the login and the board: in the commits
 that carry them, until this line is replaced by their names.

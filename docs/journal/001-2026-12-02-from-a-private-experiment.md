@@ -94,11 +94,11 @@ success, so a script that forgot the flag believed the rows sealed. Fix:
 without `--yes` the command returns an error after the count — exit 1, for
 `encrypt` and `decrypt` alike; `--dry-run` stays 0. Evidence: the smoke test
 (`scripts/smoke.sh`, step 8) caught it and pins it; `TestEncryptDecryptCommands`
-pins every exit; commits `62e30b3`, `c53077d`.
+pins every exit; commits `f456439`, `a3cfb18`.
 
 ## Evidence
 
-- Commits `5ae587a` (the public import), `62e30b3` and `c53077d` (the `--yes`
+- Commits `a550521` (the public import), `f456439` and `a3cfb18` (the `--yes`
   exit), `d846ad7` (AGENTS.md as the working manual).
 - The filter: `internal/store/search.go`; `visible` and `allowed`:
   `internal/service/service.go`; `os.Root`: `okf/bundle.go`,

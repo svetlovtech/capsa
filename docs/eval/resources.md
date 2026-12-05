@@ -108,7 +108,7 @@ python3 scripts/resources.py measure --url http://127.0.0.1:8116 \
 ## 1,000 concepts · fts
 
 Started 2026-12-05T15:14:17+00:00. Host: GitHub Actions ubuntu-24.04 (single x86_64 VM). CPU: AMD EPYC 7763 64-Core Processor, 4 available logical CPUs; 15.61 GiB RAM. Ubuntu 24.04.5 LTS, kernel 7.0.0-1020-azure, x86_64.
-Docker Engine: 28.0.4. Checkout: `a6cb119037f53b784852601faac0fc01bed8003b`. capsa image: `sha256:290aee34917fa5a077031e0f68fc6e1f9de2a9300c585e70994468057d64a0bb`. HelixDB image: `ghcr.io/helixdb/helixdb@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3`.
+Docker Engine: 28.0.4. Checkout: `fa8a0ad0fdc51e6985d045e7dbd93937667ddfc8`. capsa image: `sha256:290aee34917fa5a077031e0f68fc6e1f9de2a9300c585e70994468057d64a0bb`. HelixDB image: `ghcr.io/helixdb/helixdb@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3`.
 Corpus SHA-256: `b8d17a0cfa93942b6d5d7a12a6d1f9ec12f47b62cdd524d7ccde0f944d8354d1`. Imported 1,000 concepts; searchable concepts at load start: 1,000. Embeddings disabled.
 Idle and recovery: 60 s each. Load admission: 300 s per client count.
 
@@ -145,7 +145,7 @@ Idle and recovery: 60 s each. Load admission: 300 s per client count.
 ## 10,000 concepts · fts
 
 Started 2026-12-05T15:31:36+00:00. Host: GitHub Actions ubuntu-24.04 (single x86_64 VM). CPU: AMD EPYC 7763 64-Core Processor, 4 available logical CPUs; 15.61 GiB RAM. Ubuntu 24.04.5 LTS, kernel 7.0.0-1020-azure, x86_64.
-Docker Engine: 28.0.4. Checkout: `a6cb119037f53b784852601faac0fc01bed8003b`. capsa image: `sha256:290aee34917fa5a077031e0f68fc6e1f9de2a9300c585e70994468057d64a0bb`. HelixDB image: `ghcr.io/helixdb/helixdb@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3`.
+Docker Engine: 28.0.4. Checkout: `fa8a0ad0fdc51e6985d045e7dbd93937667ddfc8`. capsa image: `sha256:290aee34917fa5a077031e0f68fc6e1f9de2a9300c585e70994468057d64a0bb`. HelixDB image: `ghcr.io/helixdb/helixdb@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3`.
 Corpus SHA-256: `06ffb86f17482fed321fb5ab990b2fde20dddfc746f8fd1a21c9df0477f6119e`. Imported 10,000 concepts; searchable concepts at load start: 10,000. Embeddings disabled.
 Idle and recovery: 60 s each. Load admission: 300 s per client count.
 
@@ -182,7 +182,7 @@ Idle and recovery: 60 s each. Load admission: 300 s per client count.
 ## 1,000 concepts · vector
 
 Started 2026-12-05T15:50:31+00:00. Host: GitHub Actions ubuntu-24.04 (single x86_64 VM). CPU: AMD EPYC 7763 64-Core Processor, 4 available logical CPUs; 15.61 GiB RAM. Ubuntu 24.04.5 LTS, kernel 7.0.0-1020-azure, x86_64.
-Docker Engine: 28.0.4. Checkout: `a6cb119037f53b784852601faac0fc01bed8003b`. capsa image: `sha256:290aee34917fa5a077031e0f68fc6e1f9de2a9300c585e70994468057d64a0bb`. HelixDB image: `ghcr.io/helixdb/helixdb@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3`.
+Docker Engine: 28.0.4. Checkout: `fa8a0ad0fdc51e6985d045e7dbd93937667ddfc8`. capsa image: `sha256:290aee34917fa5a077031e0f68fc6e1f9de2a9300c585e70994468057d64a0bb`. HelixDB image: `ghcr.io/helixdb/helixdb@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3`.
 Corpus SHA-256: `b8d17a0cfa93942b6d5d7a12a6d1f9ec12f47b62cdd524d7ccde0f944d8354d1`. Imported 1,000 concepts; searchable concepts at load start: 1,000. Embedding model: `all-minilm:22m`.
 Idle and recovery: 60 s each. Load admission: 300 s per client count.
 
@@ -219,7 +219,7 @@ Idle and recovery: 60 s each. Load admission: 300 s per client count.
 ## 10,000 concepts · vector
 
 Started 2026-12-05T16:09:33+00:00. Host: GitHub Actions ubuntu-24.04 (single x86_64 VM). CPU: AMD EPYC 7763 64-Core Processor, 4 available logical CPUs; 15.61 GiB RAM. Ubuntu 24.04.5 LTS, kernel 7.0.0-1020-azure, x86_64.
-Docker Engine: 28.0.4. Checkout: `a6cb119037f53b784852601faac0fc01bed8003b`. capsa image: `sha256:290aee34917fa5a077031e0f68fc6e1f9de2a9300c585e70994468057d64a0bb`. HelixDB image: `ghcr.io/helixdb/helixdb@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3`.
+Docker Engine: 28.0.4. Checkout: `fa8a0ad0fdc51e6985d045e7dbd93937667ddfc8`. capsa image: `sha256:290aee34917fa5a077031e0f68fc6e1f9de2a9300c585e70994468057d64a0bb`. HelixDB image: `ghcr.io/helixdb/helixdb@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3`.
 Corpus SHA-256: `06ffb86f17482fed321fb5ab990b2fde20dddfc746f8fd1a21c9df0477f6119e`. Imported 10,000 concepts; searchable concepts at load start: 10,000. Embedding model: `all-minilm:22m`.
 Idle and recovery: 60 s each. Load admission: 300 s per client count.
 

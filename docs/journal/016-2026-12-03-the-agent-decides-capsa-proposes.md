@@ -108,15 +108,15 @@ query vector without the model that made it, and the inbox's candidate
 lookup passed a centroid and no model. Git sees a conflict in two edits of
 one line; it sees nothing when one branch adds a condition to a function
 another branch calls with the old arguments. Build and vet are the first
-gate after a merge, not the last. Evidence: the merge `4d8bfa2`, the fix
+gate after a merge, not the last. Evidence: the merge `5c1e2da`, the fix
 that follows it, `TestInboxKeepsTheEmbeddingModel`.
 
 ## Evidence
 
-Commits `e3baf3d` (the store and the migration), `cf58a0e` (`derived_from`),
-`05ca3b7` (the queue), `609ddd8` (the worker), `b21627f` (the routes),
-`47025d4` (the console), `624325b` (the skill), `b7790a7` (the run by
-hand's two findings), `4d8bfa2` (the merge of `main`). `TestContentCoverageCanary`
+Commits `f6b8f12` (the store and the migration), `c0ce7d9` (`derived_from`),
+`64a01d6` (the queue), `9e56c1f` (the worker), `8e3d745` (the routes),
+`dbd34cf` (the console), `850da03` (the skill), `1fde4df` (the run by
+hand's two findings), `5c1e2da` (the merge of `main`). `TestContentCoverageCanary`
 queues and marks an episode and finds the marker only in its sealed
 content; `TestTokenBundleRestrictionHoldsInEverySearchMode` covers the
 inbox; `TestAuditFailureTakesTheWriteBack` covers the mark; the round of
