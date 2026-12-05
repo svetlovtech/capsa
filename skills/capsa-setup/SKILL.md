@@ -108,7 +108,7 @@ before you promise a row: the assets of the latest release at
 
 | System | Install | Available |
 | --- | --- | --- |
-| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` (downloads the latest archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`; `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`) | from the release that pushes it — the script is in the tree, and its URL answered 404 on 2026-12-03 (0.1.0 was the latest release) |
+| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` (downloads the latest archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`; `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`) | its URL answered 200 on 2026-12-05, but by default it installs `releases/latest` — `v0.1.0`, the build before HelixDB: offer it with `--version` only once the next release is out |
 | Debian, Ubuntu | `sudo apt install ./capsa_<version>_linux_amd64.deb` from the release | from the first release with Linux packages — 0.1.0 has archives only |
 | RHEL, Fedora | `sudo dnf install ./capsa_<version>_linux_amd64.rpm` | the same |
 | Alpine | `sudo apk add --allow-untrusted ./capsa_<version>_linux_amd64.apk` | the same |
