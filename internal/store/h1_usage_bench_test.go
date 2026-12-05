@@ -198,13 +198,16 @@ func BenchmarkH1UsageBundles(b *testing.B) {
 // the pre-read and the write — on 3, 100, 300, 1,000, 2,000, 4,000 and 8,000
 // chunks, in three shapes of the new chunking against the stored one:
 //
-//   - stored: the body changes and the chunking is the stored one. No node is
-//     marked or dropped. The rows still travel — for the create lane, which
-//     stands while no version is expected — under the refused lane. Before the
-//     step the pre-read answered every chunk's vector and the write sent it
-//     back.
-//   - expected: the stored chunking under an expected version. No create lane,
-//     no row at all: what a write costs once nothing walks the rows.
+//   - stored: the body changes and the chunking is the stored one, no
+//     version expected. No node is marked or dropped and no row is sent:
+//     the request carries no create lane, since its read found the concept.
+//     It carried one — with every row of the stored chunking, which the
+//     engine walked under the refused lane — until the lane was left out.
+//     Before the step the pre-read answered every chunk's vector and the
+//     write sent it back.
+//   - expected: the stored chunking under an expected version — the same
+//     request, its version guarded: what a write costs once nothing walks
+//     the rows.
 //   - edit: the common edit — a text in the middle changes and a section
 //     comes at the end. Two rows; the rest stays.
 //   - moved: every chunk one ordinal on and a new one at the top. A row
@@ -223,8 +226,7 @@ func BenchmarkH1UsagePreread(b *testing.B) {
 	}
 	type shape struct {
 		name string
-		// expected: the write names the version it stands on, so no create
-		// lane stands and no row is sent.
+		// expected: the write names the version it stands on.
 		expected bool
 		of       func(take int) []ChunkInput
 	}
