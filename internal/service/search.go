@@ -644,8 +644,11 @@ func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error
 	for {
 		made, last, err := s.repo.FillTextNorm(ctx, after, page)
 		total += made
-		if err != nil || made < page {
-			return total, err
+		if err != nil {
+			return total, fmt.Errorf("fill the chunks' normalised words: %w", err)
+		}
+		if made < page {
+			return total, nil
 		}
 		after = last
 	}
