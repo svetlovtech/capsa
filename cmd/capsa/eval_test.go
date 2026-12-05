@@ -4,9 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -395,6 +398,53 @@ var quoted = []struct{ readme, report, says string }{
 	{"| 64 % | 89 % | 90 % | 90 % | 0.761 |", "helixdb.md", "| 64% | 89% | **90%** | 90% | 0.761 |"},
 	{"61.6 % and 72.7 % by words", "public_benchmark.md", "word search reached 61.6% and 72.7%"},
 	{"64.4 % and 75.3 % by vectors", "public_benchmark.md", "64.4% of NFCorpus questions and 75.3% of SciFact claims"},
+	{"898 concepts", "helixdb.md", "898 concepts"},
+	{"5,758 chunks", "helixdb.md", "5,758 chunks"},
+	{"70 answerable", "helixdb.md", "70 answerable"},
+	{"55 ms", "helixdb.md", "the word search's 55 ms"},
+	{"293 ms", "helixdb.md", "The vector search is 293 ms"},
+	{"3.0 ms", "helixdb.md", "**3.0 ms**"},
+	{"101 ms", "helixdb.md", "the store's 101 ms"},
+	{"1.1 ms", "helixdb.md", "unawaited row 1.1 ms"},
+	{"829 ms", "helixdb.md", "the vector arm's 829 ms"},
+	{"46 s", "helixdb.md", "the slowest call took 46 s"},
+	{"116 ms", "helixdb.md", "the same search is 116 ms"},
+	{"80 %", "rerank.md", "is 80 % R@5"},
+	{"89 %", "rerank.md", "(89 %)"},
+	{"56 %", "fts_bm25.md", "56 % R@5"},
+	{"1 434 ms", "presets.md", "1 434 ms / 9.5 s"},
+	{"88.6 % / 0.749 at 1024 wide", "presets.md", "88.6 % / 0.749 at 1024 wide"},
+	{"90.0 % / 0.761", "presets.md", "90.0 % / 0.761"},
+	{"11.8 MB", "presets.md", "A 512-wide vector is 11.8 MB"},
+	{"23.6 MB", "presets.md", "against 23.6 MB"},
+	{"28 %", "presets.md", "(−28 %)"},
+	// The reports give these to more decimals than the README prints.
+	{"nDCG@10 0.297", "public_benchmark.md", "0.29745"},
+	{"on SciFact 0.642", "public_benchmark.md", "0.64156"},
+	{"reaches 0.325 and", "public_benchmark.md", "0.32486"},
+	{"0.671", "public_benchmark.md", "0.67097"},
+}
+
+// decimalFigure is a number written with a decimal point.
+var decimalFigure = regexp.MustCompile(`\d+(?:[ ,]\d{3})*\.\d+`)
+
+// decimalsAgree holds that every decimal of the README's form is its report's
+// in order, rounded to the decimals the README prints — the report may carry
+// decimals the README does not quote.
+func decimalsAgree(t *testing.T, q struct{ readme, report, says string }) {
+	t.Helper()
+	a, b := decimalFigure.FindAllString(q.readme, -1), decimalFigure.FindAllString(q.says, -1)
+	require.GreaterOrEqual(t, len(b), len(a), "%s, which README.md's «Quality and cost» quotes", q.report)
+	for i := range a {
+		d := len(a[i]) - strings.IndexByte(a[i], '.') - 1
+		scale := math.Pow(10, float64(d))
+		want, err := strconv.ParseFloat(a[i], 64)
+		require.NoError(t, err)
+		got, err := strconv.ParseFloat(b[i], 64)
+		require.NoError(t, err)
+		assert.Equal(t, want, math.Round(got*scale)/scale,
+			"%s: the README prints %s, the report %s", q.report, a[i], b[i])
+	}
 }
 
 // The README's numbers are held by the reports they quote: each figure is
@@ -407,6 +457,7 @@ func TestReadmeQuotesTheEvalReports(t *testing.T) {
 		report := squashed(readmeBytes(t, filepath.Join("..", "..", "docs", "eval", q.report)))
 		assert.Contains(t, readme, squashed(q.readme), "README.md, «Quality and cost», against %s", q.report)
 		assert.Contains(t, report, squashed(q.says), "%s, which README.md's «Quality and cost» quotes", q.report)
+		decimalsAgree(t, q)
 	}
 }
 
