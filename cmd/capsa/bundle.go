@@ -195,7 +195,12 @@ func newIndexCmd(c *cli) *cobra.Command {
 			noteRefused(os.Stderr, step.IndexResult)
 			// What was done stands and is the answer's, even when the
 			// embedding step failed; why it failed is the error, on stderr.
-			printJSON(step.IndexResult)
+			// The normalised count is in the document when the setting made
+			// any (CAPSA_FTS_NORM=1); off, the document is what it was.
+			printJSON(struct {
+				service.IndexResult
+				Normalised int `json:"normalised_words,omitempty"`
+			}{step.IndexResult, step.Normalised})
 			if err != nil {
 				return err
 			}
@@ -215,6 +220,10 @@ type indexStep struct {
 	service.IndexResult
 	// Note says why nothing was embedded: no embeddings endpoint.
 	Note string
+	// Normalised is how many chunks got their `text_norm` in this step —
+	// the word search's opt-in normalisation (CAPSA_FTS_NORM=1); with the
+	// setting off it is 0 and the answer does not carry it.
+	Normalised int `json:"normalised_words,omitempty"`
 }
 
 // embedPending embeds the pending chunks in one pass (service.IndexPass).
@@ -225,7 +234,18 @@ type indexStep struct {
 // refused is not an error here: it is in the result, and the command that
 // called decides what it means. It prints nothing on stdout: the command
 // that called it decides what one document answers.
+//
+// The word search's normalisation comes first (CAPSA_FTS_NORM=1): a chunk
+// written while it was off gets its `text_norm` here, with or without an
+// embeddings endpoint — it is what the normalised search reads.
 func embedPending(ctx context.Context, svc *service.Service, explicit bool) (indexStep, error) {
+	step := indexStep{}
+	n, err := svc.NormalisedWordsPass(ctx, 256)
+	step.Normalised = n
+	if err != nil {
+		// What the pass made stands and is the answer's, as below.
+		return step, fmt.Errorf("make the chunks' normalised words: %w", err)
+	}
 	if !svc.HasEmbeddings() {
 		pending := 0
 		if bundles, err := svc.ListBundles(ctx); err == nil {

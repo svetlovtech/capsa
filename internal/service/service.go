@@ -67,6 +67,11 @@ type Config struct {
 	// text (CAPSA_EMBEDDINGS_RECIPE names it in the configuration). It is part of a vector's identity (Service.chunkIdentity): a
 	// recipe switch makes every chunk again.
 	EmbeddingsTitleFirst bool
+	// NormalisedWords is the word search's opt-in normalisation
+	// (CAPSA_FTS_NORM=1): `capsa index` makes the `text_norm` of the chunks
+	// a write left without it (NormalisedWordsPass). Off, nothing of the
+	// normalisation is on any path.
+	NormalisedWords bool
 }
 
 // The embedding recipes — what text a chunk is embedded as. RecipeV1 is the
