@@ -58,7 +58,8 @@ type setting struct {
 	// included — or "" when there is none.
 	value func(c *capsa.Config) string
 	// secret is never shown as its value (set or empty) and is a placeholder
-	// in a redacted export. dsn is a URL whose password is treated like one.
+	// in a redacted export. dsn is an address (the server's URL) whose
+	// password is treated like one.
 	secret bool
 	dsn    bool
 	scope  scope
@@ -191,16 +192,16 @@ func shownValue(k setting, c *capsa.Config) string {
 	return v
 }
 
-// isURL says whether a DSN is a URL with a host — the only form that is
-// ever echoed. Anything else may hold a password in a form nothing here
-// parses (the keyword form does), so it is not echoed at all.
+// isURL says whether an address is a URL with a host — the only form that
+// is ever echoed. Anything else may hold a password in a form nothing here
+// parses, so it is not echoed at all.
 func isURL(dsn string) bool {
 	u, err := url.Parse(dsn)
 	return err == nil && u.Host != ""
 }
 
-// maskDSN is a database URL with its password under *** — the way `capsa
-// doctor` shows one — or a word, when it is not a URL.
+// maskDSN is the server's address with its password under *** — the way
+// `capsa doctor` shows one — or a word, when it is not a URL.
 func maskDSN(dsn string) string {
 	if !isURL(dsn) {
 		return "(not a URL)"
@@ -218,7 +219,7 @@ func redactDSN(dsn string) (string, bool) {
 	return dsnWithPassword(dsn, placeholderPassword)
 }
 
-// dsnWithPassword is a database URL with its password replaced by mark,
+// dsnWithPassword is an address with its password replaced by mark,
 // written as it is (not percent-encoded); changed says whether there was
 // one. A URL without a password comes back as it is.
 func dsnWithPassword(dsn, mark string) (out string, changed bool) {

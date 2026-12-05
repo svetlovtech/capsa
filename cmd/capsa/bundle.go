@@ -179,9 +179,8 @@ func newExportCmd(c *cli) *cobra.Command {
 // newIndexCmd is `capsa index`: embed every pending chunk — one a write left,
 // or one whose vector another model made. One document answers on stdout
 // whatever happened, printed before any failure, so a script reads one
-// answer. (Until the word search moved to pg_search the command rebuilt the
-// stored full-text vectors first, and answered `rebuilt`; a chunk's words are
-// in the index from its write now, and there is nothing to rebuild.)
+// answer. A chunk's words are in the word search index from its write:
+// there is nothing to rebuild here.
 func newIndexCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "index",

@@ -267,7 +267,7 @@ type clientEntry struct {
 }
 
 // stdioNote says what a stdio entry depends on.
-const stdioNote = "the entry hands the server its configuration by reference (ENV_FILE) so the client's file never holds the content key: " +
+const stdioNote = "the entry hands the server its configuration by reference (ENV_FILE) so the client's file never holds a secret — the server's address, an API key: " +
 	"that path, and the paths the file names, must exist on the machine where the client runs — mint the entry there"
 
 // forToken is the client configuration with the token drawn into it.
@@ -423,9 +423,9 @@ func httpURL(s string) bool {
 // stdioEnvFile is the env file a stdio entry hands the server: the one this
 // process loaded its configuration from, by absolute path — the client
 // starts the server from its own working directory. The settings travel by
-// reference so that the content key is printed into the export file only,
-// and so that the entry never lists "what a stdio server needs" — a list
-// that rots (journal 015).
+// reference so that no secret is printed into the client's file, and so
+// that the entry never lists "what a stdio server needs" — a list that
+// rots (journal 015).
 func stdioEnvFile() (string, error) {
 	path := strings.TrimSpace(os.Getenv("ENV_FILE"))
 	if path == "" {
