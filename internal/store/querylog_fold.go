@@ -33,9 +33,10 @@ const QueryLogFoldPage = 1000
 // head would pass it by for good.
 const queryLogFoldGrace = time.Minute
 
-// queryLogTailRows is what QueryStats reads of the unfolded tail. The tail
-// is the rows younger than the grace once the fold is caught up; a page
-// that comes back full is a backlog — the janitor's, and Stats' next fold.
+// queryLogTailRows is a page of the unfolded tail, what QueryStats reads
+// and walks to its end. The tail is the rows younger than the grace once the
+// fold is caught up; longer, it is a backlog — true in the statistics, a
+// page of it a read — and the janitor's, and Stats' next fold.
 const queryLogTailRows = 1000
 
 // queryLogCounterRows bounds the page of the counters: the watermark and a
@@ -78,30 +79,17 @@ func (r *Repo) FoldQueryLog(ctx context.Context, limit int, now time.Time) (int,
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	sums := make(map[string]*queryLogSum)
 	for i := range rows {
 		if err := rows[i].Err(); err != nil {
 			return 0, fmt.Errorf("the fold's page: %w", err)
-		}
-		s := sums[rows[i].Str("tool")]
-		if s == nil {
-			s = &queryLogSum{}
-			sums[rows[i].Str("tool")] = s
-		}
-		s.calls++
-		if rows[i].Str("mode") == "vector" {
-			s.vector++
-		}
-		s.latency += int64(rows[i].Int("latency_ms"))
-		s.results += int64(rows[i].Int("results"))
-		if at := rows[i].Time("at"); at.After(s.last) {
-			s.last = at
 		}
 	}
 	// The page is in the order of `at`: its last row is the newest.
 	last := rows[len(rows)-1].Time("at")
 	// The nodes the page writes are made before the guarded write — an
 	// idempotent request, sent as often as it pleases: what is there stays.
+	sums := make(map[string]*queryLogSum)
+	addQueryLogRows(sums, rows)
 	tools := make([]string, 0, len(sums))
 	for tool := range sums {
 		tools = append(tools, tool)
@@ -212,6 +200,19 @@ func cutQueryLogPage(rows []Row, full bool, cutoff time.Time) []Row {
 	if n < len(rows) {
 		next = rows[n].Time("at")
 	}
+	return cutQueryLogBefore(rows[:n], next)
+}
+
+// cutQueryLogBefore keeps what one step — a fold's page, the statistics'
+// walk — may take of rows in the order of `at` when the row after them
+// (next) is not read and may share their last millisecond: up to the last
+// millisecond that is whole, so a page bound after the last row kept reads
+// that millisecond from its start and loses none of it. A page of one
+// millisecond is taken as it is: a thousand searches in a millisecond are
+// not cut again, and what follows them in that millisecond is the one loss
+// the fold has.
+func cutQueryLogBefore(rows []Row, next time.Time) []Row {
+	n := len(rows)
 	for n > 0 && rows[n-1].Time("at").Equal(next) {
 		n--
 	}
@@ -219,6 +220,27 @@ func cutQueryLogPage(rows []Row, full bool, cutoff time.Time) []Row {
 		return rows
 	}
 	return rows[:n]
+}
+
+// addQueryLogRows adds rows up per tool, as the fold and the statistics
+// both count them.
+func addQueryLogRows(sums map[string]*queryLogSum, rows []Row) {
+	for i := range rows {
+		s := sums[rows[i].Str("tool")]
+		if s == nil {
+			s = &queryLogSum{}
+			sums[rows[i].Str("tool")] = s
+		}
+		s.calls++
+		if rows[i].Str("mode") == "vector" {
+			s.vector++
+		}
+		s.latency += int64(rows[i].Int("latency_ms"))
+		s.results += int64(rows[i].Int("results"))
+		if at := rows[i].Time("at"); at.After(s.last) {
+			s.last = at
+		}
+	}
 }
 
 // queryLogWatermark reads the watermark: the `at` of the last folded row,

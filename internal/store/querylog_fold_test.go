@@ -16,11 +16,17 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// logged is the truth the statistics are held against: the whole log,
-// listed by nid and added up as QueryStats does it.
+// logged is the truth the statistics are held against: the whole log —
+// its newest thousand rows — listed by nid and added up as QueryStats does.
 func logged(ctx context.Context, t *testing.T, r *Repo) []QueryStats {
 	t.Helper()
-	entries, err := r.RecentQueries(ctx, 1000)
+	return loggedN(ctx, t, r, 1000)
+}
+
+// loggedN is logged over the newest n rows.
+func loggedN(ctx context.Context, t *testing.T, r *Repo, n int) []QueryStats {
+	t.Helper()
+	entries, err := r.RecentQueries(ctx, n)
 	require.NoError(t, err)
 	byTool := map[string]*QueryStats{}
 	for _, e := range entries {
@@ -234,6 +240,69 @@ func TestCutQueryLogPageKeepsTheGraceAndAWholeMillisecond(t *testing.T) {
 	assert.Equal(t, []int64{900, 999, 999}, kept(cutQueryLogPage([]Row{at(900), at(999), at(999), at(1_000)}, true, TimeAt(999))))
 	// A full page of one millisecond is taken as it is.
 	assert.Equal(t, []int64{1_000, 1_000, 1_000}, kept(cutQueryLogPage([]Row{at(1_000), at(1_000), at(1_000)}, true, cutoff)))
+}
+
+// cutQueryLogBefore is the statistics' cut of a full page: the rows that
+// share its last millisecond stay for the next page — bound after the last
+// row kept, it reads that millisecond from its start — and a page of one
+// millisecond is taken as it is.
+func TestCutQueryLogBeforeLeavesAMillisecondWhole(t *testing.T) {
+	at := func(ms int64) Row {
+		return Row{props: map[string]json.RawMessage{"at": json.RawMessage(strconv.FormatInt(ms, 10))}}
+	}
+	kept := func(rows []Row) []int64 {
+		out := make([]int64, len(rows))
+		for i := range rows {
+			out[i] = rows[i].Int64("at")
+		}
+		return out
+	}
+	next := TimeAt(1_002)
+	assert.Empty(t, cutQueryLogBefore(nil, next))
+	// No tie: the page stands.
+	assert.Equal(t, []int64{1_000, 1_001}, kept(cutQueryLogBefore([]Row{at(1_000), at(1_001)}, next)))
+	// The row after the page may share the last millisecond: it stays whole.
+	assert.Equal(t, []int64{1_000, 1_001, 1_001}, kept(cutQueryLogBefore([]Row{at(1_000), at(1_001), at(1_001), at(1_002), at(1_002)}, next)))
+	// A page of one millisecond is taken as it is.
+	assert.Equal(t, []int64{1_002, 1_002}, kept(cutQueryLogBefore([]Row{at(1_002), at(1_002)}, next)))
+}
+
+// A backlog over a page — every log written before the fold existed — is
+// walked to its end: with nothing folded, two thousand rows are two full
+// pages and the statistics equal the whole log; after one page is folded,
+// the tail is over a page again and they still do.
+func TestQueryStatsWalksAnUnfoldedTailToEnd(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	const rows = 2 * queryLogTailRows
+	for i := range rows {
+		tool, mode := "memory_search", "fts"
+		if i%5 == 0 {
+			tool = "admin_search"
+		}
+		if i%3 == 0 {
+			mode = "vector"
+		}
+		require.NoError(t, r.QueryLog(ctx, "", tool, "q", "", mode, time.Duration(i%7)*time.Millisecond, i%4, nil, Unawaited()))
+	}
+	_, folded, err := r.queryLogWatermark(ctx)
+	require.NoError(t, err)
+	require.False(t, folded, "nothing is folded")
+	listed, err := r.RecentQueries(ctx, rows)
+	require.NoError(t, err)
+	require.Len(t, listed, rows, "every row is in the log: the truth is the whole of it")
+	got, err := r.QueryStats(ctx)
+	require.NoError(t, err)
+	require.Equal(t, loggedN(ctx, t, r, rows), got, "nothing folded: the tail is two pages, walked to its end")
+
+	n, err := r.FoldQueryLog(ctx, queryLogTailRows, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	assert.Positive(t, n)
+	assert.LessOrEqual(t, n, queryLogTailRows, "one page at most")
+	assert.Greater(t, rows-n, queryLogTailRows, "the tail is over a page still")
+	got, err = r.QueryStats(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, loggedN(ctx, t, r, rows), got, "one page folded: the counters and the tail are the log")
 }
 
 // The engine's diagnostics name no shape of the query log after its
