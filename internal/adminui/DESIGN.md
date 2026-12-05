@@ -17,7 +17,9 @@ directory is committed and embedded, with the hash of `ui/` beside it;
 `ui_test.go` recomputes the hash and reads the built files, so `go build` and
 CI need no Node, a forgotten build cannot pass, and the policy is checked on
 what the browser is served — never on a development server, which injects
-styles.
+styles. The licences of the packages in the bundle (react, react-dom,
+scheduler — MIT) travel at the top of the script: `scripts/finish.mjs` writes
+them after the build, the minifier dropping a package's `@license` comment.
 
 **The policy is what it was.** No inline script and no inline style: the
 stylesheet is a file the page links, and React's styles go through the

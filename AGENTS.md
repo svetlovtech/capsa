@@ -20,7 +20,9 @@ before the first edit; it is the short list. The long explanations are in
   the shape of an answer, the catalog per scope and per group, the byte
   budget, every tool, what is pending — is [docs/mcp.md](docs/mcp.md).
 - **UI and landing-page work** (`internal/adminui/`, `site/`): load the
-  `frontend-design-deslop` skill.
+  `frontend-design-deslop` skill. The console is a React application: a
+  change to `internal/adminui/ui/` is followed by `npm run build` there and a
+  commit of `internal/adminui/static/` (§3, the row of `internal/adminui/`).
 - **Store work on HelixDB** (`internal/helixdb`, `internal/store` on the
   graph): read [docs/helixdb.md](docs/helixdb.md) first — what was read and
   measured on the image, with dates. A page is a native read with one bound,
@@ -173,7 +175,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/store/episodes.go` | The `Episode` nodes' queue: the waiting episodes, their backlog vectors and the models that made them. The `CITES` edges are written by the concept write (`WriteOptions.DerivedFrom`) and only read here. | The backlog vector is temporary — removed at the mark — and none of it is content. |
 | `internal/store/skill_files.go` | A skill's files (`SkillFile` nodes behind a `HAS_FILE` edge): written in the skill's own request (`WriteOptions.Files`), `ListSkillFiles`, `GetSkillFile`. | A file's content is content: never logged; the request body is measured before it is sent (15 MiB at most — a skill never splits across requests). |
 | `internal/store/tasks.go` | The lease is four properties of a `Task` concept: the atomic claim (`ClaimTask`, one guarded request — the lane: an open task with no live lease, or one that ran out, on the server's clock), the queue (`ClaimNextReadyTask`), `RenewTaskLease`, `ReleaseTaskLease`, the janitor's `ExpireTaskLeases` (bounded by `limit` a call); `ListHeldTasks`; `ListConceptsByType` for the task and skill listings. | The server's clock decides when a lease has run out. A zombie task (in progress, no lease) is returned to every replica that reads it, and only the service's expected-version write lets one land. |
-| `internal/adminui/` | The admin console at `/admin/` (embedded static files; the design notes are `internal/adminui/DESIGN.md`). | No inline scripts or styles (CSP); render API strings with `textContent`. |
+| `internal/adminui/` | The admin console at `/admin/`: a React application — the sources in `ui/`, the committed bundle in `static/` (what the binary embeds), the old page in `legacy/` at `/admin/legacy/` until each of its sections has a screen; the design notes are `internal/adminui/DESIGN.md`. | The page is built with `npm run build` in `ui/` (Vite; Node v22): it writes `static/` and the hash of `ui/` beside it, and a test fails on a bundle that does not match its sources — so `go build` and CI need no Node, only a change to the page does. The CSP is what it was: no inline script, no inline style (React's styles go through the CSSOM, never a `style` attribute), no CDN, no source map; API strings are text nodes. |
 | `internal/testdb/` | The tests' HelixDB: `New(t)` (a client of an empty graph with every index built), `Another(t, …)` (a second server), `Main(m)` — every package that uses it carries `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. | One server per test binary, its graph emptied before every test: never `t.Parallel()` with it. Without `HELIX_URL`, `HELIX_BIN` or Docker a test skips — a skip is not a pass. |
 | `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, provider constructors, and `Config.NewClient()` with `Config.NewRepo(ctx, client)` — the door every process passes (`serve`, `mcp`, `import`, `index`…): the graph's indexes, built when missing, refused when one exists with another definition. | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. The word search sets nothing: the tokeniser and the ranking are the engine's. `Config.NewService` builds the service for the server and for `capsa mcp` alike. |
 | `server.go` | `Server`: routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/admin/`), the relink pass at start (every bundle's links are made again once — a path created while the server was down gets its edges), the worker (the lease janitor always; the pending chunks and the waiting episodes when there is an embeddings provider). | |
@@ -248,7 +250,8 @@ to 409, and a 413 or 422 through `httpx.StatusCodeOf` — a service error it doe
 know answers 500, so add it there when you add the method. Test in `admin_test.go`
 (`adminAPI`, `call`), the restricted token included
 (`TestAdminTokenBundleRestriction`); README "Admin page and admin API";
-`internal/adminui/static/app.js` if the page should show it.
+`internal/adminui/ui/src/` — then `npm run build` in `internal/adminui/ui` and a
+commit of `internal/adminui/static/` — if the page should show it.
 
 **Change the schema.** The graph has no migration ledger: a label, a property or an
 index is added to the contract in the package comment of `internal/helixdb/schema.go`
