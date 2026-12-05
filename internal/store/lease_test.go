@@ -119,6 +119,24 @@ func TestLeaseGuardChoosesTheRule(t *testing.T) {
 	assert.Len(t, laneGuard(WriteOptions{ExceptLeaseOf: "tok"}, version), 2)
 }
 
+// touchedPaths is the paths, in key order, of the tasks the last write
+// marked: the tasks are read through the index on `type`, and `touched` is
+// judged here. An equality with `touched` laid over the label is a filter
+// without an index, which the engine's diagnostics name; the suite leaves
+// none behind.
+func touchedPaths(t *testing.T, r *Repo) []string {
+	t.Helper()
+	rows, err := r.Rows(t.Context(), NewPage(helixdb.LabelConcept).Eq("type", "Task").Asc("key").Limit(0).Props("path", "touched"))
+	require.NoError(t, err)
+	var out []string
+	for i := range rows {
+		if rows[i].Bool("touched") {
+			out = append(out, rows[i].Str("path"))
+		}
+	}
+	return out
+}
+
 // The rule sits on the lane, and the lane decides what is written: a set
 // under `u` lands on the tasks the rule lets through and on no other. The
 // token may be a parameter: a write names the calling token's id.
@@ -133,7 +151,7 @@ func TestALaneCarriesTheLeaseRule(t *testing.T) {
 		w.When("u", "tasks", Of("tasks", rule))
 		w.Set("s", "u", "u", helix.Props{helix.Prop("touched", helix.ExprVal(true))})
 		mustSend(t, r, w)
-		return matching(t, r, helix.PredEq("touched", true))
+		return touchedPaths(t, r)
 	}
 	untouch := func() {
 		w := newWrite("clear")
@@ -154,6 +172,6 @@ func TestALaneCarriesTheLeaseRule(t *testing.T) {
 	w.When("u", "tasks", Of("tasks", append(rule, exceptLeaseOf(tok))...))
 	w.Set("s", "u", "u", helix.Props{helix.Prop("touched", helix.ExprVal(true))})
 	mustSend(t, r, w)
-	assert.Equal(t, []string{"free", "mine", "mine-old"}, matching(t, r, helix.PredEq("touched", true)), "a literal and a parameter are one rule")
-	_ = ctx
+	assert.Equal(t, []string{"free", "mine", "mine-old"}, touchedPaths(t, r), "a literal and a parameter are one rule")
+	assert.Empty(t, engineNames(ctx, t, r.client, "Concept.touched"), "the marked tasks are read through the index on type, not by a filter on touched")
 }
