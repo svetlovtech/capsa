@@ -53,6 +53,6 @@ write can be refused four times. Measured through the product on 2026-12-05
 `writeAttempts`), `runImport`, `importFailed`, `relinkBundle`;
 `server.go` — `relinkOnce`; `internal/store/wiring_additions.go` —
 `UpsertConceptInSeq` (the unawaited write, `TestUpsertConceptInSeqUnawaitedIsReadByTheNextRequest`).
-Commits on `feat/helix-wiring`, merged at `0074edf`: `4f18506`, `51415bb`,
-`a276813`, `bc77ad8`. The import's row is pinned by `TestImportExportRoundTrip`
+Commits on `feat/helix-wiring`, merged at `a559318`: `3fe8aff`, `348c7e9`,
+`fc36a4a`, `03260e6`. The import's row is pinned by `TestImportExportRoundTrip`
 (`Complete: true` on every stored run).

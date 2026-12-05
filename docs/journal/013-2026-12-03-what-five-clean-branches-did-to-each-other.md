@@ -47,7 +47,7 @@ against the old tree, added its own `listOf` (a different function: the
 mappings of a list field), its own copy of the task statuses, and calls to
 `ctxBG()`. Neither name existed at the base commit. Fix: the owner of the
 domain keeps the name — `listOf` and `IsTaskStatus` — and the linter takes
-`mappingsOf` and the exported vocabulary. Evidence: commit `cea2977`; the
+`mappingsOf` and the exported vocabulary. Evidence: commit `2623faf`; the
 third error appeared only after the first two were fixed, one compiler pass
 at a time.
 
@@ -61,7 +61,7 @@ bits of the last byte and four zeros; for one tag in four the last byte ends
 in `00`, the character is `A` already, and the "tampered" string is the
 original. The test was a coin flip with a 3-in-4 chance of passing, and the
 author's runs came up heads. Fix: decode, flip one bit of the tag, encode.
-Evidence: commit `1d05c58`; the new test passed 300 consecutive runs, the
+Evidence: commit `b3554eb`; the new test passed 300 consecutive runs, the
 old one failed in both runs made on the merged tree. The rule is general: a
 random nonce is not a randomness in the test (AGENTS.md §5, rule 8) until
 an assertion depends on its bits — and this one did, silently.
@@ -84,7 +84,7 @@ file).
 
 ## Evidence
 
-The merges `b8a4e7e`, `5fa623b`, `1c22187`, `c1211fd`, `a7c4507`; the fixes
-`cea2977` and `1d05c58`; on `1d05c58` the gates read: `golangci-lint run`
+The merges `ee5204b`, `f0e216b`, `d6bcdba`, `d123883`, `be86798`; the fixes
+`2623faf` and `b3554eb`; on `b3554eb` the gates read: `golangci-lint run`
 0 issues, the suite `ok` for every package with no skip, `make smoke`
 passed.

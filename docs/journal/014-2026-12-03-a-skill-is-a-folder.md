@@ -91,9 +91,9 @@ and nothing is stored before all of them pass. Evidence:
 
 ## Evidence
 
-Commits `633f332` (the store and the sealing), `f2e322b` (the parser),
-`26ef459` (the audit row), `af5107c` (the service), `deec6b0` (the CLI),
-`5fb50e7` (the export's index). The spine: `TestContentCoverageCanary` writes
+Commits `1419474` (the store and the sealing), `779b01c` (the parser),
+`2a84162` (the audit row), `96da68c` (the service), `ef2b323` (the CLI),
+`94f7c61` (the export's index). The spine: `TestContentCoverageCanary` writes
 a marker through the new path and finds it in no text or jsonb column;
 `TestSkillFilesAreSealed`, `TestSkillFileBoundToItsRow`,
 `TestEncryptAllAndDecryptAllSkillFiles`, `TestEncryptAllKeepsAConcurrentSkillFileWrite`.

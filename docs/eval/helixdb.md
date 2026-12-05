@@ -1,6 +1,6 @@
 # Measured on the graph: the product on the 75 questions, HelixDB against PostgreSQL
 
-Measured 2026-12-05 on the branch `feat/helix-store` at `1b00bea` (the binary
+Measured 2026-12-05 on the branch `feat/helix-store` at `ddb8d7b` (the binary
 `bin/capsa` built at 03:11 UTC, by the wiring step's smoke test), through
 `memory_search` over `/mcp` against **HelixDB v0.0.21** — the image's binary,
 the one `internal/testdb` copies out, with its graph in memory (no data
