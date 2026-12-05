@@ -78,12 +78,12 @@ func notesOfRows(rows []Row) ([]TaskNote, error) {
 // TaskNote is one note of a task's journal.
 type TaskNote struct {
 	// ID is the node's own id: the journal's order, newest last.
-	ID int64
+	ID int64 `json:"id"`
 	// At is when the server wrote it.
-	At time.Time
+	At time.Time `json:"at"`
 	// Actor is the id of the token that noted.
-	Actor string
-	Text  string
+	Actor string `json:"actor"`
+	Text  string `json:"text"`
 }
 
 // ErrInvalidTaskNote marks a note the store refuses before anything is
