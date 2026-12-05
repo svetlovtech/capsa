@@ -170,6 +170,21 @@ budget. Every state has a way forward: a leg before its first search says to
 type a query and press Search; an empty answer says to try the other leg or
 other words, and the word leg adds that a word is matched whole.
 
+**The queue's groups (the React screen at `/admin/queue`).** A bundle's queue
+is the agent's inbox as `memory_inbox` answers it: the waiting episodes in
+groups by likeness, a group between rules — never a card. Its title is the
+group's number, its count and its suggestion as a chip with the word
+«heuristic» beside it (the suggestion is never a decision: the agent
+decides); its episodes are buttons (the number, who remembered it, when, how
+long) that open the episode whole in a dialog; its candidates follow best
+first, each with its score in the margin and a link into the content browser
+carrying the best chunk's heading and an excerpt. Without an embeddings
+endpoint the page is mode `time` — the episodes in the order they came, one
+list, no candidates — and an alert says so. The head of the screen carries
+how many wait and since when (the oldest); one line says the console
+consolidates nothing. The episode log and the mark bar follow below it, as
+they are.
+
 **Episode log and the mark bar.** The Episodes zone lists the newest notes
 with their place — `waiting` in the consolidation queue, or the outcome
 that took them out (`applied`, `noop`, `review`) — and `Cited by`, the
