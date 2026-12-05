@@ -71,7 +71,8 @@ var (
 	}
 	listTool = &gomcp.Tool{
 		Name: "memory_list",
-		Description: "List a bundle's concepts under a path prefix: path, type, title, description, status, version; fields keeps only the named keys of each row. " +
+		Description: "List a bundle's concepts under a path prefix: path, type, title, description, status, version; fields keeps only the named keys. " +
+			"Over 50 rows without limit or fields: path, type, title, status, version (slim: true). " +
 			"Deprecated only with include_deprecated; tasks have task_list. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(listSchema),
@@ -282,14 +283,32 @@ type listInput struct {
 	IncludeDeprecated bool   `json:"include_deprecated"`
 	Limit             int    `json:"limit"`
 	Cursor            string `json:"cursor"`
-	// Fields projects each row to the named keys; empty is every key.
+	// Fields projects each row to the named keys; empty is every key, or
+	// the slim five on a long default page (slimAbove).
 	Fields []string `json:"fields"`
 }
 
 type listOutput struct {
 	Concepts   []rowView `json:"concepts"`
 	NextCursor string    `json:"next_cursor,omitempty"`
+	// Slim says each row carries path, type, title, status and version
+	// alone: the default page's projection when it holds more than
+	// slimAbove rows. The rest of a row — description, updated_at,
+	// bundle_id — is `fields` away, the whole row `limit` away.
+	Slim bool `json:"slim,omitempty"`
 }
+
+// The default page's projection. A whole row was the dearest default answer
+// of the catalog — 19.3 KB for 100 rows on 120 short notes, `bundle_id` one
+// value on every row — and the agents it was measured with read the first
+// page whole and then narrowed. So the page keeps its 100 rows and, called
+// with neither limit nor fields, a page of more than slimAbove rows carries
+// slimKeys a row and says so: slim. A short page, and every page asked for
+// by limit or fields, is what it was (journal 034).
+const slimAbove = 50
+
+// slimKeys are a slim row's keys.
+var slimKeys = []string{"path", "type", "title", "status", "version"}
 
 // rowView is a concept of a listing, whole or projected to the keys
 // `fields` named — the same view as a search hit.
@@ -584,6 +603,12 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 		return fail("memory_list", err), out, nil
 	}
 	keep := projection(in.Fields)
+	// Neither limit nor fields, and a long page: slim. Decided on the
+	// service's page, so the answer says it even when the budget cuts rows.
+	slim := in.Limit <= 0 && len(in.Fields) == 0 && len(page.Concepts) > slimAbove
+	if slim {
+		keep = projection(slimKeys)
+	}
 	rows := make([]rowView, 0, len(page.Concepts))
 	for i := range page.Concepts {
 		rows = append(rows, rowView{ConceptSummary: page.Concepts[i], keep: keep})
@@ -591,7 +616,7 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 	// The service pages by the limit; the byte budget may cut the page
 	// shorter, and the cursor follows the last row kept.
 	pageOf := func(rows []rowView) *listOutput {
-		o := listOutput{Concepts: rows}
+		o := listOutput{Concepts: rows, Slim: slim}
 		if len(rows) > 0 {
 			o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, All: in.IncludeDeprecated, After: rows[len(rows)-1].Path})
 		}

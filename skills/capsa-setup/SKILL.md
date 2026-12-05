@@ -508,7 +508,7 @@ tools the user will see:
 |---|---|---|
 | `memory_search` | find concepts by meaning — or by words, when no embeddings provider answers (`mode: fts`); `bundle`, `type`, `tags`, `limit`, `include_deprecated`, `fields` (the keys each hit carries: `path`, `score` is the search-then-get pattern) | read |
 | `memory_get` | one concept by `bundle` + `path`, with content, frontmatter and neighbours; `offset`, `limit` when the byte budget cut it | read |
-| `memory_list` | concepts of a bundle by `prefix`, pages of 100 behind a cursor; `fields` as on the search | read |
+| `memory_list` | concepts of a bundle by `prefix`, pages of 100 behind a cursor — a page of over 50 rows carries five keys a row (`slim: true`; the whole row by `fields` or `limit`); `fields` as on the search | read |
 | `memory_put` | store or replace a concept from a markdown document (needs `type:` in the frontmatter); `expected_version` (absent: no check, `0`: create only, `n`: must match); `derived_from` names the episodes it consolidates | write |
 | `memory_edit` | replace, append, delete or rename one section of a concept by its heading, with `expected_version`; the frontmatter is left as it is; a task is refused | write |
 | `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path; `expected_version` | write |

@@ -601,6 +601,8 @@ func TestListPagesThroughTheService(t *testing.T) {
 			args += `,"cursor":` + js(cursor)
 		}
 		page := e.must("memory_list", args+`}`)
+		slim, _ := page["slim"].(bool)
+		assert.Equal(t, len(page["concepts"].([]any)) > 50, slim, "a page of more than 50 rows, neither limit nor fields, is slim")
 		for _, c := range summaries(t, page["concepts"]) {
 			assert.False(t, seen[c.Path], "%s twice", c.Path)
 			seen[c.Path] = true
@@ -777,35 +779,87 @@ func TestSearchFields(t *testing.T) {
 
 // memory_list takes the same fields: a page of described rows is 31 KB, as
 // much as the byte budget; path and title is a sixth of it. The cursor does
-// not depend on the projection.
+// not depend on the projection. The default page — neither limit nor fields
+// — of more than 50 rows is slim: five keys a row, and the answer says so;
+// limit or fields gives the whole row.
 func TestListFields(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain["reader"])
 	for i := range 100 {
 		f.put(t, "ops", "services/svc"+pad(i), "---\ntype: Service\ntitle: Service "+pad(i)+"\ndescription: The service "+pad(i)+" keeps the registry of every deployed instance of its shard and reconciles it once a minute.\n---\n# Service\n\nBody.\n")
 	}
-	full := e.must("memory_list", `{"bundle":"ops"}`)
+	full := e.must("memory_list", `{"bundle":"ops","limit":100}`)
 	require.Len(t, full["concepts"].([]any), 100)
-	assert.Contains(t, compact(t, full["concepts"].([]any)[0]), `"bundle_id":"`, "every key by default")
+	assert.NotContains(t, full, "slim", "a page asked for by limit carries the whole row")
+	assert.Contains(t, compact(t, full["concepts"].([]any)[0]), `"bundle_id":"`, "every key with a limit")
+	slim := e.must("memory_list", `{"bundle":"ops"}`)
+	require.Len(t, slim["concepts"].([]any), 100)
+	assert.Equal(t, true, slim["slim"], "the default page names its projection")
+	for _, row := range slim["concepts"].([]any) {
+		assert.Len(t, row.(map[string]any), 5, "path, type, title, status and version only: %v", row)
+		assert.Contains(t, row.(map[string]any), "path")
+		assert.NotContains(t, row.(map[string]any), "description")
+	}
+	// The keys the slim page leaves out come back by fields, named.
+	late := e.must("memory_list", `{"bundle":"ops","fields":["path","description","updated_at","bundle_id"]}`)
+	require.Len(t, late["concepts"].([]any), 100)
+	assert.NotContains(t, late, "slim", "fields is a projection of the caller's, never slim")
+	for _, key := range []string{"description", "updated_at", "bundle_id"} {
+		assert.Contains(t, late["concepts"].([]any)[0].(map[string]any), key)
+	}
 	thin := e.must("memory_list", `{"bundle":"ops","fields":["path","title"]}`)
 	require.Len(t, thin["concepts"].([]any), 100)
 	for _, row := range thin["concepts"].([]any) {
 		assert.Len(t, row, 2, "path and title only: %v", row)
 	}
 	ratio := float64(len(compact(t, thin))) / float64(len(compact(t, full)))
-	t.Logf("memory_list, 100 rows: every key %d bytes; path+title %d bytes (%.1f%%)", len(compact(t, full)), len(compact(t, thin)), 100*ratio)
+	t.Logf("memory_list, 100 rows: every key %d bytes; slim %d bytes; path+title %d bytes (%.1f%%)", len(compact(t, full)), len(compact(t, slim)), len(compact(t, thin)), 100*ratio)
 	assert.Less(t, ratio, 0.2, "a sixth of the full page")
+	assert.Less(t, len(compact(t, slim)), len(compact(t, full))/2, "the slim default page is under half of the whole one")
 	assert.NotContains(t, thin, "next_cursor", "a whole page, either way")
 	assert.Contains(t, e.fails("memory_list", `{"bundle":"ops","fields":["colour"]}`), "fields")
 	assert.Contains(t, e.fails("memory_list", `{"bundle":"ops","fields":[]}`), "fields")
-	// With a budget the full rows do not fit and the page is cut; projected,
-	// the same rows do.
+	// With a budget the whole rows do not fit and the page is cut; the
+	// default page, slim, fits — and a projection does.
 	tight := New(f.svc, Options{Version: "test", MaxResultBytes: 20000})
 	te := &endpoint{t: t, url: served(t, tight), token: f.plain["reader"]}
-	cut := te.must("memory_list", `{"bundle":"ops"}`)
+	cut := te.must("memory_list", `{"bundle":"ops","limit":100}`)
 	assert.Contains(t, cut, "next_cursor", "cut by the budget: a cursor follows")
 	assert.Less(t, len(cut["concepts"].([]any)), 100)
+	fits := te.must("memory_list", `{"bundle":"ops"}`)
+	assert.Len(t, fits["concepts"].([]any), 100, "slim, the page fits the budget")
+	assert.Equal(t, true, fits["slim"])
+	assert.NotContains(t, fits, "next_cursor", "a whole page, slim")
 	assert.NotContains(t, te.must("memory_list", `{"bundle":"ops","fields":["path","title"]}`), "next_cursor", "projected, the page fits")
+}
+
+// A page says slim exactly when it has more than 50 rows and was asked for
+// by neither limit nor fields: the last page of a listing carries the whole
+// row, and so does a listing of exactly 50.
+func TestListSlimFollowsTheRowCount(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	for i := range 120 {
+		f.put(t, "ops", "notes/n"+pad(i), "---\ntype: Note\ntitle: n\n---\nNote.\n")
+	}
+	for i := range 50 {
+		f.put(t, "ops", "half/h"+pad(i), "---\ntype: Note\ntitle: h\n---\nNote.\n")
+	}
+	first := e.must("memory_list", `{"bundle":"ops","prefix":"notes/"}`)
+	assert.Len(t, first["concepts"].([]any), 100)
+	assert.Equal(t, true, first["slim"], "100 rows, neither limit nor fields")
+	last := e.must("memory_list", `{"bundle":"ops","prefix":"notes/","cursor":`+js(first["next_cursor"].(string))+`}`)
+	assert.Len(t, last["concepts"].([]any), 20)
+	assert.NotContains(t, last, "slim", "20 rows: the whole row")
+	assert.Contains(t, compact(t, last["concepts"].([]any)[0]), `"bundle_id":"`, "every key on a short page")
+	exact := e.must("memory_list", `{"bundle":"ops","prefix":"half/"}`)
+	assert.Len(t, exact["concepts"].([]any), 50)
+	assert.NotContains(t, exact, "slim", "50 rows: more than 50 is slim, 50 is not")
+	assert.Len(t, exact["concepts"].([]any)[0].(map[string]any), 8, "the whole row")
+	// A limit names the page: whole rows, however many.
+	many := e.must("memory_list", `{"bundle":"ops","limit":51}`)
+	assert.Len(t, many["concepts"].([]any), 51)
+	assert.NotContains(t, many, "slim", "limit: the whole row")
 }
 
 // The byte budget
