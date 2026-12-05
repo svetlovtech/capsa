@@ -24,6 +24,10 @@ import (
 type vectorWire struct {
 	base http.RoundTripper
 
+	// afterRead, when set, runs once the write's read is answered — the
+	// moment between the read and the write — and is unset by that.
+	afterRead func()
+
 	mu   sync.Mutex
 	reqs int
 	vecs int
@@ -48,12 +52,23 @@ func (v *vectorWire) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	res.Body = io.NopCloser(bytes.NewReader(back))
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.reqs++
-	v.rows += rowsInBody(body)
-	if bytes.Contains(body, []byte(`"embedding"`)) || bytes.Contains(back, []byte(`"embedding"`)) {
-		v.vecs++
+	hook := func() func() {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		v.reqs++
+		v.rows += rowsInBody(body)
+		if bytes.Contains(body, []byte(`"embedding"`)) || bytes.Contains(back, []byte(`"embedding"`)) {
+			v.vecs++
+		}
+		if shapeOf(body).name != "concept_read" {
+			return nil
+		}
+		one := v.afterRead
+		v.afterRead = nil
+		return one
+	}()
+	if hook != nil {
+		hook()
 	}
 	return res, nil
 }
@@ -351,4 +366,79 @@ func TestARowTakesOneStoredChunkOnce(t *testing.T) {
 	pending := r.mustPendingOf(t, res.ID, "m")
 	require.Len(t, pending, 1)
 	assert.Equal(t, 2, pending[0].Ord)
+}
+
+// A write whose read found the concept carries no create lane when no version
+// is expected: the lane would stand beside the update one and be refused, and
+// the engine walked its rows — every row of the stored chunking — for
+// nothing. So the stored chunking sends no row with or without an expected
+// version, and a write on a bundle the caller holds is two requests. A
+// concept removed between the read and the write is read again and made by
+// the create lane then: one round more, every chunk a new pending node.
+func TestNoCreateLaneOnceTheReadFoundTheConcept(t *testing.T) {
+	base := testdb.New(t)
+	wire := &vectorWire{base: http.DefaultTransport}
+	client, err := helixdb.New(base.URL(), helixdb.WithHTTPClient(&http.Client{Transport: wire}))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	r := New(client)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	res := putConcept(t, r, kb, "a", "one", "two", "three")
+	n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0, 1, 2}, [][]float32{unit(1), unit(2), unit(3)})
+	require.NoError(t, err)
+	require.Equal(t, 3, n)
+	before := chunkNodes(t, r)
+	require.Len(t, before, 3)
+	stored := []ChunkInput{
+		{Ord: 0, Heading: "a", Text: "one"}, {Ord: 1, Heading: "a", Text: "two"}, {Ord: 2, Heading: "a", Text: "three"}}
+
+	// No version expected: the read and the write, no row, no vector.
+	wire.reset()
+	out, err := r.UpsertConceptIn(ctx, concept(kb.ID, "a", "a, edited"), kb, "agent", WriteOptions{Chunks: stored})
+	require.NoError(t, err)
+	assert.False(t, out.Created)
+	assert.True(t, out.Changed)
+	assert.Equal(t, 2, out.Version)
+	reqs, vecs := wire.counts()
+	assert.Equal(t, 2, reqs, "the read and the write: no bundle's page for a bundle the caller holds")
+	assert.Zero(t, vecs, "no vector crossed the wire, either way")
+	assert.Zero(t, wire.rows, "and no chunk row: the request carries no create lane")
+	after := chunkNodes(t, r)
+	require.Len(t, after, 3)
+	assert.Equal(t, nodeIdsOf(before), nodeIdsOf(after), "every node stays")
+	for i := range after {
+		assert.False(t, after[i].Bool("pending"))
+		assert.Equal(t, unit(i+1), after[i].Vec("embedding"))
+		assert.Equal(t, i, after[i].Int("ord"))
+	}
+
+	// Removed between the read and the write: the write binds no lane, the
+	// concept is read again — nothing there — and made by the create lane.
+	plain, err := helixdb.New(base.URL())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = plain.Close() })
+	other := New(plain)
+	wire.reset()
+	wire.afterRead = func() {
+		gone, kept, err := other.DeleteConceptsNotIn(ctx, kb.ID, nil, nil)
+		assert.NoError(t, err)
+		assert.EqualValues(t, 1, gone)
+		assert.Zero(t, kept)
+	}
+	made, err := r.UpsertConceptIn(ctx, concept(kb.ID, "a", "a, edited anew"), kb, "agent", WriteOptions{Chunks: stored})
+	require.NoError(t, err)
+	assert.True(t, made.Created, "made by the create lane, on the second read")
+	assert.Equal(t, 1, made.Version)
+	reqs, vecs = wire.counts()
+	assert.Equal(t, 4, reqs, "a read and a write, twice")
+	assert.Zero(t, vecs)
+	assert.Equal(t, 3, wire.rows, "the three rows of the create lane alone")
+	fresh := chunkNodes(t, r)
+	require.Len(t, fresh, 3)
+	for i := range fresh {
+		assert.Equal(t, i, fresh[i].Int("ord"))
+		assert.True(t, fresh[i].Bool("pending"), "a new node: nothing of the old ones stays")
+		assert.Nil(t, fresh[i].Vec("embedding"))
+	}
 }

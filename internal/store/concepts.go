@@ -31,7 +31,8 @@ import (
 // that changed nothing under it writes nothing, and a write whose lane went
 // stale is read again and sent again, a bounded number of times.
 //
-//	n    the create lane: nothing under the key, and a bundle to hang it in
+//	n    the create lane: nothing under the key, and a bundle to hang it in —
+//	     carried by a request whose read found nothing under the key alone
 //	u    the rows at the version the read saw — for a checked write and an
 //	     unchecked one alike (the guard the row lock was: two writers that read
 //	     one version cannot both write v+1)
@@ -191,20 +192,21 @@ func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept,
 // conceptPlan is what the client decides on the read: the rows the request
 // carries and the lanes it has.
 type conceptPlan struct {
-	read  int  // the version the read saw, 0 when the concept is missing
-	alike bool // the new chunking is the stored one: the changed lane leaves every chunk node as it stands
+	read   int  // the version the read saw, 0 when the concept is missing
+	alike  bool // the new chunking is the stored one: the changed lane leaves every chunk node as it stands
+	create bool // the request carries the create lane: no version is expected and the read found nothing under the key
 	// chunks are the rows no stored chunk answers: a new pending node each.
 	// take are the rows that take a stored chunk — by its heading and text,
 	// in the request — and kept the stored ordinals that stay as they stand,
-	// marked by nobody. same is every row of the stored chunking, carried for
-	// the create lane alone.
-	chunks, take, same []map[string]any
-	kept               []int64
-	links              []map[string]any
-	tags               []map[string]any
-	cites              []map[string]any
-	linkPaths          []string // the distinct targets of its links, sorted
-	files              *filePlan
+	// marked by nobody. The create lane stands only when the read found
+	// nothing, so no row of it has a stored twin: it carries chunks alone.
+	chunks, take []map[string]any
+	kept         []int64
+	links        []map[string]any
+	tags         []map[string]any
+	cites        []map[string]any
+	linkPaths    []string // the distinct targets of its links, sorted
+	files        *filePlan
 	// normalise is the repository's own (Repo.SetNormalisedWords): with the
 	// word search's opt-in normalisation on, every chunk row carries its
 	// `text_norm` (fts_norm.go).
@@ -280,19 +282,15 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise boo
 	// Every row stays and nothing is stored besides: the chunking is the
 	// stored one, and the changed lane sends no row and marks no node.
 	p.alike = rd.found && len(stays) == len(stored) && len(stored) == len(o.Chunks)
-	// The create lane may stand only when no expected version is given.
-	create := o.ExpectedVersion <= 0
+	// The create lane is carried only when no expected version is given —
+	// and only when the read found nothing under the key. A concept the read
+	// found is written by the update lane alone: the create lane would stand
+	// beside it and be refused, its rows walked for nothing. A concept
+	// removed between the read and the write is read again, and made by the
+	// lane then (interpret's again) — one round more.
+	p.create = o.ExpectedVersion <= 0 && !rd.found
 	for _, ord := range slices.Sorted(maps.Keys(stays)) {
 		p.kept = append(p.kept, int64(ord))
-		if !create {
-			continue
-		}
-		s := stored[ord]
-		row := map[string]any{"ord": int64(ord), "heading": s.heading, "text": s.text, "queued": queuedOf(key, ord)}
-		if p.normalise {
-			row[PropTextNorm] = normChunkText(s.heading, s.text)
-		}
-		p.same = append(p.same, row)
 	}
 	// Links: one per (kind, target), each with the key its target is looked
 	// up by; a target of another bundle is never found, so never an edge.
@@ -566,9 +564,9 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 			chunkProps = append(chunkProps, normProp(p.normalise)...)
 		}
 		if !replaced {
-			for _, list := range []string{"same_rows", "take_rows", "chunk_rows"} {
-				w.Children(list, lane, helixdb.LabelChunk, helixdb.EdgeHasChunk, chunkProps)
-			}
+			// The create lane stands only on a read that found nothing: no
+			// row has a stored twin, so every row is a new node.
+			w.Children("chunk_rows", lane, helixdb.LabelChunk, helixdb.EdgeHasChunk, chunkProps)
 		} else if !p.alike {
 			// The stored chunks are marked untaken first — the ordinal taken
 			// away — and the rows take theirs back: the first chunk of the
@@ -684,7 +682,6 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	}
 	w.Rows("chunk_rows", p.chunks, obj(chunkFields))
 	w.Rows("take_rows", p.take, obj(chunkFields))
-	w.Rows("same_rows", p.same, obj(chunkFields))
 	w.Rows("link_rows", p.links, obj(map[string]helix.QueryParamType{"key": helix.ParamTypeString(), "kind": helix.ParamTypeString()}))
 	w.Rows("tag_rows", p.tags, obj(map[string]helix.QueryParamType{"name": helix.ParamTypeString()}))
 	w.Rows("cite_rows", p.cites, obj(map[string]helix.QueryParamType{"ids": helix.ParamTypeArray(helix.ParamTypeI64())}))
@@ -704,8 +701,9 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		w.Unless("new_tag_"+strconv.Itoa(i), "tag_"+strconv.Itoa(i), helix.G().AddN(helixdb.LabelTag, helix.Props{helix.Prop("name", name)}))
 	}
 
-	// The create lane: nothing under the key, and a bundle that stands.
-	if o.ExpectedVersion <= 0 {
+	// The create lane: nothing under the key, and a bundle that stands — in
+	// a request whose read found nothing there (plan's create).
+	if p.create {
 		if draft {
 			w.Unless("cx", "cn", Of("bn"))
 		} else {
@@ -872,7 +870,7 @@ func interpret(ans *Answer, c *Concept, o WriteOptions, p *conceptPlan) (res Ups
 			if !ans.Has("b") && !ans.Has("bn") {
 				return UpsertConceptResult{}, ErrNotFound, false // the bundle is gone
 			}
-			return UpsertConceptResult{}, nil, true // made meanwhile: read again
+			return UpsertConceptResult{}, nil, true // nothing under the key now: made or removed meanwhile — read again
 		}
 		if o.MustNotExist {
 			return UpsertConceptResult{}, &VersionConflictError{Path: c.Path, Stored: stored, MustNotExist: true}, false
