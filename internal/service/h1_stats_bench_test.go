@@ -24,7 +24,7 @@ func h1hSizes() []int {
 		return []int{1000, 10_000, 100_000}
 	}
 	var out []int
-	for _, field := range strings.Split(raw, ",") {
+	for field := range strings.SplitSeq(raw, ",") {
 		n, err := strconv.Atoi(strings.TrimSpace(field))
 		if err != nil || n <= 0 {
 			continue
