@@ -285,7 +285,7 @@ func (s *Service) ImportSkills(ctx context.Context, actor, dir, slug string, pru
 		// by each file's hash — and no row, as ever: the import has one.
 		// Unawaited: the sequence's last request, that row, makes them durable.
 		res, err := s.repo.UpsertConceptInSeq(ctx, s.conceptRow(b.ID, c), b, actor, store.WriteOptions{
-			Chunks: chunkInputs(c.Body), Links: linkInputs(c), DerivedFrom: derivedFromOf(c.Frontmatter),
+			Chunks: chunkInputs(c.Body), Links: linkInputs(c), DerivedFrom: citedEpisodes(c),
 			Files: &store.SkillFileSet{Files: inputs},
 		}, store.Unawaited())
 		if errors.Is(err, store.ErrRequestTooLarge) {
