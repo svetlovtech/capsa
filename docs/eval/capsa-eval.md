@@ -96,3 +96,55 @@ with `--wrap` (898 concepts, 5,758 chunks, 534 edges), `Qwen/Qwen3-Embedding-8B`
 dimensions through OpenRouter, 75 questions (70 answerable, 5 negative) —
 `capsa eval run --corpus <the files> --questions <the set> --slug agentops-okf-eval --mode vector`,
 then `--no-import` for the other arms.
+
+## The first real run (2026-12-05) — the example
+
+That configuration, once: a fresh import into an in-memory server, the arms in sequence on the same
+server, the binary built of `e4123dc`. The vector arm's `last.json`, its aggregates — `rank`, the
+configuration and the answers are left out here; the file carries the first two:
+
+```json
+{"schema":1,"at":"2026-12-05T11:47:57.08506572Z",
+ "arm":{"mode":"vector","reranker":null,"limit":50,"modes":{"vector":75},"configuration":{"…":"as capsa config show prints it"}},
+ "binary":{"version":"dev","commit":"e4123dc612b51e7810de6d285221fe130f1f9717"},
+ "corpus":{"slug":"agentops-okf-eval","files":898,"concepts":898,"pending_chunks":0},
+ "import":{"ran":true,"wall_s":440.8,"concepts":898,"created":898,"updated":0,"unchanged":0,"pending_chunks":5758,"embedded":5758,"failed":0},
+ "answerable":70,"negative":5,
+ "metrics":{"R@1":51.4,"R@3":72.9,"R@5":80,"R@10":85.7,"MRR@10":0.637,"negative_returned":5},
+ "by_category":[{"category":"exact","R@5":66.7,"n":15},{"category":"morph","R@5":73.3,"n":15},
+                {"category":"paraphrase","R@5":86.7,"n":15},{"category":"xling","R@5":80,"n":10},
+                {"category":"multi","R@5":100,"n":10},{"category":"current","R@5":80,"n":5}],
+ "rank":{"<question id>":"the rank of its gold — 70 entries"},
+ "search_p50_ms":1521.7,"search_p95_ms":8168.4,"search_n":75}
+```
+
+The four arms of that chain — `fts` and the reranked arm with `--no-import` — and X1's rows beside
+them: **another day, measured over `/mcp` by a runner that is gone**, so nothing is paired with them.
+
+| arm — one run, one server | R@1 | R@3 | R@5 | R@10 | MRR@10 | the 75 questions | X1 ([helixdb.md](helixdb.md)) |
+|---|---|---|---|---|---|---|---|
+| vectors — `--mode vector`, with the import | 51.4 | 72.9 | **80.0** | 85.7 | 0.637 | 176 s | 51.4 / 74.3 / **80.0** / 85.7, 0.641 |
+| `--mode fts` | 30.0 | 50.0 | **58.6** | 67.1 | 0.419 | 17 s | 30.0 / 50.0 / **58.6** / 67.1, 0.419 |
+| `--rerank mongodb/rerank-3-lite` | 62.9 | 87.1 | **88.6** | 88.6 | 0.746 | 161 s | 64.3 / 88.6 / **90.0** / 90.0, 0.761 |
+| the vectors again, `--no-import` | 51.4 | 72.9 | **80.0** | 85.7 | 0.636 | 100 s | — |
+
+R@5 by category (n = 15, 15, 15, 10, 10, 5): the vectors 10 / 11 / 13 / 8 / 10 / 4 and the words
+7 / 9 / 12 / 2 / 8 / 3 are X1's hits; `rerank-3-lite` finds 11 / 14 / 14 / **9** / 10 / 4 against
+X1's 11 / 14 / 14 / 10 / 10 / 4. The negatives returned something in every arm, 5 of 5.
+
+**The decision the run was made for:** the vector arm finds 56 of 70 within the first five, as X1's
+did, and its MRR@10 is 0.637 against 0.641 — within one question and within 0.02. The command's
+search path is the tool's own; from here a number is measured with `capsa eval`.
+
+`compare` on what the chain wrote, the vectors as the before: the paired counts at R@1, R@5 and
+R@10 (both · only before · only after), the ranks changed and the gate's verdict.
+
+| after | R@1 | R@5 | R@10 | ranks changed | the gate |
+|---|---|---|---|---|---|
+| `rerank-3-lite` | 28 · 8 · 16 | 56 · 0 · 6 | 59 · 1 · 3 | 32 of 70 | no regression — R@5 −6 questions, MRR@10 −7.635: a gain |
+| `--mode fts` | 12 · 24 · 9 | 39 · 17 · 2 | 45 · 15 · 2 | 51 of 70 | **exit 1**: R@5 dropped 15 questions, MRR@10 15.277 |
+| the vectors again, `--max-drop-r5 0` | 36 · 0 · 0 | 56 · 0 · 0 | 60 · 0 · 0 | 4 of 70 | **exit 1**: R@5 0 questions, MRR@10 0.086 — the noise of a second pass, which the default 1 lets pass |
+
+`score` on the vector arm's `--raw` answers gives the document its `last.json` holds: at 0 allowed
+the two compare equal, 0 ranks changed. The walls above are a shared host's — other steps were
+building on it during the chain — and are not a latency measurement.
