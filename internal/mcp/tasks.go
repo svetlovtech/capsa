@@ -42,9 +42,8 @@ var (
 	}
 	taskUpdateTool = &gomcp.Tool{
 		Name: "task_update",
-		Description: "Close a task you hold: complete, fail with a reason, or release it back to open; " +
-			"cancel an open or held task; reopen a done, failed or cancelled task. " +
-			"A claimed task is its holder's alone; an open one is cancelled and a closed one reopened by any writer.",
+		Description: "Close a task: complete, fail with a reason, cancel, or release it back to open; " +
+			"reopen a done, failed or cancelled task. A claimed task is its holder's alone; an open one is cancelled and a closed one reopened by any writer.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
 	}
