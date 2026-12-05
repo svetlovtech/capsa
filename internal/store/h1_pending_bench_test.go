@@ -45,16 +45,19 @@ func h1WriteChunks(ctx context.Context, r *Repo, bundleID, path string, n, take 
 	return r.UpsertConceptIf(ctx, concept(bundleID, path, fmt.Sprintf("the body of %s, take %d", path, take)), "bench", WriteOptions{Chunks: in})
 }
 
-// h1Time makes call until enough samples of it are taken — prepare runs
-// before every sample, outside the time — and answers the call's p50 and
-// p95 in milliseconds, and prepare's p50.
+// h1Time makes call until enough samples of it are taken — prepare (nil:
+// none) runs before every sample, outside the time — and answers the call's
+// p50 and p95 in milliseconds, and prepare's p50 (zero without one).
 func h1Time(b *testing.B, prepare, call func() error) (p50, p95, prepared float64) {
 	b.Helper()
 	took := make([]time.Duration, 0, h1Samples)
 	before := make([]time.Duration, 0, h1Samples)
 	for len(took) < h1Samples {
 		t0 := time.Now()
-		err := prepare()
+		var err error
+		if prepare != nil {
+			err = prepare()
+		}
 		before = append(before, time.Since(t0))
 		t0 = time.Now()
 		err = errors.Join(err, call())
