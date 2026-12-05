@@ -14,7 +14,7 @@
 - A reproducible [public retrieval benchmark](docs/eval/public_benchmark.md) imports BEIR NFCorpus and SciFact, runs the product's word and vector search, and compares document rankings with the published BM25 baseline.
 - **`capsa eval score` and `capsa eval compare`** — a kept answer in the runner's shape (`evalrun.py`'s, `capsa eval run --raw`'s) is scored over a question set into the document a comparison reads, and one scored document is set against another — a run's JSON or a scored hit list, after against before: every metric with its difference, R@5 by category, the paired counts at R@1, R@5 and R@10 (both · only before · only after) from the two files' ranks, and a gate: exit 1 when R@5 or MRR@10 dropped by more than `--max-drop-r5` questions (1 by default, the noise of a second import; 0 for a gate on one import). `AFTER` defaults to `last.json` under `BEFORE`'s directory; `--json` prints the comparison as one document. Both read files alone — no server, no configuration.
 
-- Redesigned the GitHub Pages site, logo and README. Try a fresh-chat recall example, follow a flight through 17 linked project notes and install the sample guide.
+- Redesigned the GitHub Pages site, logo and README. Try a fresh-chat recall example or launch the optional knowledge galaxy, then expand it to explore the full guide. Closing the playground releases its renderer.
 
 **Search by words**
 
