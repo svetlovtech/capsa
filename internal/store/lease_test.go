@@ -18,7 +18,7 @@ import (
 func seededTasks(t *testing.T, r *Repo) []seededTask {
 	t.Helper()
 	b := seedBundle(t, r, "kb")
-	var tasks []seededTask
+	tasks := make([]seededTask, 0, 5)
 	byPath := map[string]int64{}
 	for _, path := range []string{"free", "live", "mine", "mine-old", "ranout"} {
 		byPath[path], _ = seedTask(t, r, b, path)
