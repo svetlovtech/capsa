@@ -357,9 +357,9 @@ func BenchmarkH1Fold(b *testing.B) {
 			})
 		}
 	}
-	late, low, polls, seen := h1LateLandings(b, r, written)
-	b.Logf("at %d rows, eight writers of 1,000: %d polls of the newest 1,000 rows saw %d rows; %d landed after a row executed later than they were, %d of them with a lower nid than a row seen before",
-		written, polls, seen, late, low)
+	late, low, polls, seen, latest := h1LateLandings(b, r, written)
+	b.Logf("at %d rows, eight writers of 1,000: %d polls of the newest 1,000 rows saw %d rows; %d landed after a row executed later than they were, %d of them with a lower nid than a row seen before, the latest of them %.1f ms behind the newest row seen before it",
+		written, polls, seen, late, low, float64(latest.Microseconds())/1000)
 	if err := h1LogLanded(ctx, r, written); err != nil {
 		b.Fatal(err)
 	}
@@ -486,8 +486,10 @@ func h1FoldPageAt(ctx context.Context, r *Repo, from time.Time) ([]Row, error) {
 // search writes them, and polls the newest 1,000 rows meanwhile: a row seen
 // for the first time whose `at` is older than that of a row seen before it
 // landed after one executed later. Of those, low counts the ones with a nid
-// lower than any seen before — a fold by nid would have passed them by.
-func h1LateLandings(b *testing.B, r *Repo, base int) (late, low, polls, rows int) {
+// lower than any seen before — a fold by nid would have passed them by — and
+// latest is how long after the newest row seen before it the latest of them
+// was stamped: what the fold's grace must cover.
+func h1LateLandings(b *testing.B, r *Repo, base int) (late, low, polls, rows int, latest time.Duration) {
 	b.Helper()
 	ctx := context.Background()
 	const writers, per = 8, 1000
@@ -527,6 +529,9 @@ func h1LateLandings(b *testing.B, r *Repo, base int) (late, low, polls, rows int
 				if e.ID < maxNid {
 					low++
 				}
+				if behind := maxAt.Sub(e.CreatedAt); behind > latest {
+					latest = behind
+				}
 			}
 			if e.CreatedAt.After(now) {
 				now = e.CreatedAt
@@ -548,7 +553,7 @@ func h1LateLandings(b *testing.B, r *Repo, base int) (late, low, polls, rows int
 					b.Fatal(err)
 				}
 			}
-			return late, low, polls, len(seen)
+			return late, low, polls, len(seen), latest
 		default:
 		}
 	}
@@ -660,4 +665,46 @@ func h1RSS(pid int) (rss, peak float64) {
 		}
 	}
 	return rss, peak
+}
+
+// BenchmarkH1FoldSmall is the fold's small page and its grace (queue step
+// H1h): a page of 100 rows — Stats' own — and one of 1,000 — the janitor's —
+// each timed behind 10,000 rows, on a clock past the grace; and eight
+// writers' late rows — how long after the newest row seen before them the
+// latest of them was stamped, which the grace must cover. Run by `-bench`
+// alone: nothing here asserts a time.
+//
+//	go test ./internal/store/ -run '^$' -bench H1FoldSmall -benchtime 1x -v
+func BenchmarkH1FoldSmall(b *testing.B) {
+	ctx := context.Background()
+	r := New(testdb.New(b))
+	const behind = 10_000
+	written := behind
+	for i := range behind {
+		if err := h1LogRow(ctx, r, i); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := h1LogLanded(ctx, r, written); err != nil {
+		b.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	for _, size := range []int{100, 1000} {
+		p50, p95, _ := h1Time(b, func() error {
+			for i := range size {
+				if err := h1LogRow(ctx, r, written+i); err != nil {
+					return err
+				}
+			}
+			written += size
+			return h1LogLanded(ctx, r, written)
+		}, func() error {
+			_, err := r.FoldQueryLog(ctx, size, later)
+			return err
+		})
+		b.Logf("a page of %d rows behind 10,000, on a clock past the grace: the fold — p50 / p95 %.2f / %.2f ms", size, p50, p95)
+	}
+	late, low, polls, seen, latest := h1LateLandings(b, r, written)
+	b.Logf("eight writers of 1,000: %d polls of the newest 1,000 rows saw %d rows; %d landed after a row executed later than they were, %d of them with a lower nid than a row seen before, the latest of them %.1f ms behind the newest row seen before it",
+		polls, seen, late, low, float64(latest.Microseconds())/1000)
 }
