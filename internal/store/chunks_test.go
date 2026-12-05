@@ -103,10 +103,11 @@ func (r *Repo) mustPendingOf(t *testing.T, conceptID int64, model string) []Pend
 	return list
 }
 
-// The indexer's page: a keyset on the chunk nodes' own `$id`, its cursor
-// translated from (concept, ord) by one lookup — and the concept behind each
-// listed chunk is that chunk's.
-func TestPendingChunksWalkTheInstallationByID(t *testing.T) {
+// The indexer's page: a keyset on `queued` — the concept's key and the
+// ordinal — its cursor translated from (concept, ord) by one lookup, and the
+// concepts in the order of their keys; the concept behind each listed chunk
+// is that chunk's.
+func TestPendingChunksWalkTheInstallationInKeyOrder(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
@@ -138,6 +139,11 @@ func TestPendingChunksWalkTheInstallationByID(t *testing.T) {
 		}
 	}
 	assert.Len(t, all, 5, "three chunks of a, two of b, across two bundles")
+	for i, c := range all {
+		t.Logf("listed %d: %s ord %d (concept %d)", i, c.Path, c.Ord, c.ConceptID)
+	}
+	// The order is the keys': kb/a's three chunks, then other/b's two.
+	assert.Equal(t, []string{"a", "a", "a", "b", "b"}, pendingPaths(all))
 
 	// A cursor whose concept is gone — its chunks were replaced — is the
 	// beginning of the listing.
@@ -307,4 +313,13 @@ func TestCountAnswersANumber(t *testing.T) {
 	n, err := countOf(out["n"])
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), n)
+}
+
+// pendingPaths is the concept's path of each listed chunk, in the listing's order.
+func pendingPaths(list []PendingChunk) []string {
+	out := make([]string, len(list))
+	for i := range list {
+		out[i] = list[i].Path
+	}
+	return out
 }

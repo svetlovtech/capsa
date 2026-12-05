@@ -242,7 +242,7 @@ func TestIndexes(t *testing.T) {
 	}
 	for _, name := range []string{
 		IdxBundleSlug, IdxBundleID, IdxConceptKey, IdxConceptKeyRange, IdxConceptID, IdxConceptBundleID, IdxConceptType, IdxConceptStatus,
-		IdxChunkText, IdxChunkPending, IdxChunkEmbeddingModel,
+		IdxChunkText, IdxChunkPending, IdxChunkQueued, IdxChunkEmbeddingModel,
 		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel,
 		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
 		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxCounterName,
