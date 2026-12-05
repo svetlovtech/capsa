@@ -80,7 +80,7 @@
           <a class="btn btn-primary" href="https://github.com/svetlovtech/capsa">Get capsa on GitHub</a>
           <a class="btn btn-secondary" href="#quickstart">The five-minute path</a>
         </div>
-        <p class="note">Apache-2.0 · Go 1.27 · HelixDB v0.0.21 · Linux, macOS, Windows · Docker Compose, the <code>edge</code> image, <code>go install</code><br>Status on 2026-12-05: <code>main</code> is the build on HelixDB. The latest release, v0.1.0, predates it and ran on a store that is gone.</p>
+        <p class="note">Apache-2.0 · Go 1.27 · HelixDB v0.0.21 · Linux, macOS, Windows · Docker Compose, the <code>edge</code> image, <code>go install</code><br>Status on 2026-12-05: <code>main</code> is the build on HelixDB, and it has no release yet: the one release there was, v0.1.0, ran on a store that is gone and was removed.</p>
         </div>
         <ul class="who">
           <li><span class="who-for">for a coding agent</span>that should find what it was told last week, by meaning, in any language the embedding model covers</li>
@@ -487,7 +487,7 @@ docker compose exec capsa /capsa token create --name admin --scopes admin --clie
 docker run -d --name helix --network capsa -v helixdata:/var/lib/helix -e HELIX_DATA_DIR=/var/lib/helix -e HELIX_TELEMETRY_LEVEL=off ghcr.io/helixdb/helixdb:v0.0.21
 docker run -d --name capsa --network capsa -p 127.0.0.1:8116:8116 -e CAPSA_HELIX_URL=http://helix:8080 ghcr.io/svetlovtech/capsa:edge
 docker exec capsa /capsa doctor</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the container commands">Copy</button></div>
-            <p>The distroless image the Release workflow publishes from every push to <code>main</code>. Its CLI runs inside it as <code>docker exec capsa /capsa …</code>, where the first token is minted. The server and capsa share one Docker network — a server on the host's loopback is not reachable from a container — and the embeddings settings go in as <code>-e</code>. Run as written on 2026-12-05: <code>doctor</code> answered ready and <code>tools/list</code> answered from the host. The <code>latest</code> tag is still the last release, <code>v0.1.0</code>, which predates the build on HelixDB.</p>
+            <p>The distroless image the Release workflow publishes from every push to <code>main</code>. Its CLI runs inside it as <code>docker exec capsa /capsa …</code>, where the first token is minted. The server and capsa share one Docker network — a server on the host's loopback is not reachable from a container — and the embeddings settings go in as <code>-e</code>. Run as written on 2026-12-05: <code>doctor</code> answered ready and <code>tools/list</code> answered from the host. The <code>latest</code> tag on GHCR gives nothing until the next release.</p>
           </div>
           <div class="tabpanel" role="tabpanel" id="panel-go" aria-labelledby="tab-go">
             <p class="panel-title">From source, with Go 1.27</p>
@@ -496,7 +496,7 @@ docker exec capsa /capsa doctor</code></pre><button type="button" class="btn btn
           </div>
         </div>
 
-        <p class="note">Linux packages (<code>.deb</code>, <code>.rpm</code>, <code>.apk</code>), a Scoop manifest and a Homebrew cask come with the next release. The install script (<code>scripts/install.sh</code>) installs <code>releases/latest</code> by default, which is still <code>v0.1.0</code>: that release predates the build on HelixDB and ran on a store that is gone.</p>
+        <p class="note">Linux packages (<code>.deb</code>, <code>.rpm</code>, <code>.apk</code>), a Scoop manifest and a Homebrew cask come with the next release. The install script (<code>scripts/install.sh</code>) installs <code>releases/latest</code> and finds none today.</p>
         <div class="terminal" id="terminal">
           <div class="term-bar"><span>the five-minute path · capsa stores plaintext</span><button type="button" class="btn btn-quiet term-skip" data-skip="terminal" hidden>Skip typing</button></div>
           <pre class="term" id="term-path"><code><span class="ln c"># 1. a HelixDB server (docker compose up -d helix runs one on 127.0.0.1:6969).

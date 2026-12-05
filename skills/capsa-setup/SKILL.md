@@ -93,9 +93,10 @@ container first.
 
 Release assets are named `capsa_<version>_<os>_<arch>.tar.gz` (`.zip` on
 Windows): linux amd64/arm64, darwin amd64/arm64 (Apple silicon is arm64),
-windows amd64/arm64. **The latest release today is `v0.1.0` (2026-12-02), and
-it predates the build on HelixDB** — the one the README describes: do not
-install it for that product. That build is `main`: with Go 1.27 installed,
+windows amd64/arm64. **There is no release of the build on HelixDB today** —
+the one the README describes: the one release there was, `v0.1.0` of
+2026-12-02, ran on a store that is gone and was removed on 2026-12-05 with its
+tag. That build is `main`: with Go 1.27 installed,
 `go install github.com/svetlovtech/capsa/cmd/capsa@main` (it reports its
 version as `dev`), the image `ghcr.io/svetlovtech/capsa:edge`, or a clone and
 `docker compose up -d` (path A). The archive of the next release will be at
@@ -108,8 +109,8 @@ before you promise a row: the assets of the latest release at
 
 | System | Install | Available |
 | --- | --- | --- |
-| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` (downloads the latest archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`; `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`) | its URL answered 200 on 2026-12-05, but by default it installs `releases/latest` — `v0.1.0`, the build before HelixDB: offer it with `--version` only once the next release is out |
-| Debian, Ubuntu | `sudo apt install ./capsa_<version>_linux_amd64.deb` from the release | from the first release with Linux packages — 0.1.0 has archives only |
+| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` (downloads the latest archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`; `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`) | its URL answered 200 on 2026-12-05, but it installs `releases/latest`, and there is no release today: offer it once the next release is out |
+| Debian, Ubuntu | `sudo apt install ./capsa_<version>_linux_amd64.deb` from the release | from the next release — none is published yet |
 | RHEL, Fedora | `sudo dnf install ./capsa_<version>_linux_amd64.rpm` | the same |
 | Alpine | `sudo apk add --allow-untrusted ./capsa_<version>_linux_amd64.apk` | the same |
 | Windows | `scoop bucket add capsa https://github.com/svetlovtech/capsa` then `scoop install capsa/capsa` | when `capsa.json` is at the repository root — not before the first release that writes it back |
@@ -117,7 +118,7 @@ before you promise a row: the assets of the latest release at
 
 Check before you offer a row of the right column: the release's assets at
 `https://github.com/svetlovtech/capsa/releases/latest`, or a 200 from the
-manifest URL. If they are not there yet, use the archive.
+manifest URL. If they are not there yet — today there is no release — use `main`, as above.
 
 ```bash
 capsa version
