@@ -994,17 +994,27 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 		next = rows[limit-1].Path
 		rows = rows[:limit]
 	}
+	views, err := s.taskViews(ctx, b, rows)
+	return views, next, err
+}
+
+// taskViews is the second half of a task listing and of the board: the
+// dependencies of the rows (the ones not done yet), whether each is ready,
+// the lease when one is live — the holder and the three identifiers a
+// source named (P3c) — and how many notes the journal carries (P3b). Three
+// reads, whatever the rows: the rows' ids in one bound each.
+func (s *Service) taskViews(ctx context.Context, b *store.Bundle, rows []store.TypedConcept) ([]TaskView, error) {
 	ids := make([]int64, 0, len(rows))
 	for i := range rows {
 		ids = append(ids, rows[i].ID)
 	}
 	deps, err := s.repo.ListDependsOn(ctx, ids)
 	if err != nil {
-		return nil, "", wrap("list dependencies", err)
+		return nil, wrap("list dependencies", err)
 	}
 	leases, err := s.repo.ListTaskLeases(ctx, b.ID)
 	if err != nil {
-		return nil, "", wrap("list task leases", err)
+		return nil, wrap("list task leases", err)
 	}
 	live := map[int64]store.TaskLease{}
 	for _, l := range leases {
@@ -1014,7 +1024,7 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 	}
 	counts, err := s.repo.CountTaskNotes(ctx, ids)
 	if err != nil {
-		return nil, "", wrap("count task notes", err)
+		return nil, wrap("count task notes", err)
 	}
 	views := make([]TaskView, 0, len(rows))
 	for i := range rows {
@@ -1040,7 +1050,7 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 		}
 		views = append(views, v)
 	}
-	return views, next, nil
+	return views, nil
 }
 
 // validateTaskFilter refuses a status outside the vocabulary and a prefix or
