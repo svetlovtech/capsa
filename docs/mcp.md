@@ -250,6 +250,16 @@ for every scope: the tool, `task_claim`'s grown output schema and
 `task_list`'s `notes` count. The tables above are that catalog, measured
 2026-12-03.
 
+After a lease named who holds it — `session`, `harness` and `machine` on
+`task_list`'s `lease`, on `task_claim`'s answer, and as the three parameters
+of `task_claim` (§6, "Who holds a lease") — the same measurement, taken on
+2026-12-05: every group 15 295 B for `read` (10 tools; was 15 180), 26 172 B
+for `read,write` (19; was 25 430) and 28 426 B for every scope (21; was
+27 684); `memory,tasks` 8 088 B (6; was 7 973) and 17 483 B (14; was
+16 741); the other group sets as above. +742 B for every scope and +115 B
+for `read`: `task_claim` is 2 209 B (its input 1 008, its output 754) and
+`task_list` 1 484 B (its output 653).
+
 ## 4. The byte budget
 
 No tool answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (default 32 KiB;
@@ -359,7 +369,7 @@ an agent follows is §6b.
 | --- | --- | --- | --- |
 | `task_create` | write | `bundle`, `title` (required), `description`, `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body`, `derived_from[]` (1–200 episode ids the task comes from, cited on it as on any write) | `{bundle, path, title, status, version}`. Does not claim. |
 | `task_list` | read | `bundle` (required), `status` (default `open`: the work that waits; in_progress \| done \| failed \| cancelled \| `all`), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}}], next_cursor?}` — `notes` on a task is the count of its journal |
-| `task_claim` | write | `bundle` (required), `path` or `next: true`, `prefix`, `holder` | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at, notes?[]} \| null, renewed?}` — `content` is the task's file (the work), windowed like a concept's; `notes` is the newest notes of the task's journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal (the head of the journal is read back inside the claim's own request); `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. |
+| `task_claim` | write | `bundle` (required), `path` or `next: true`, `prefix`, `holder`, `session`, `harness`, `machine` | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?[]} \| null, renewed?}` — `content` is the task's file (the work), windowed like a concept's; `notes` is the newest notes of the task's journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal (the head of the journal is read back inside the claim's own request); `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. |
 | `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason` (with `fail`) | `{bundle, path, status, version}`. Only the holder may. |
 | `task_note` | write | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal: where a worker says where it stopped. The lease rule: the holder of the task's lease notes freely; a lease of another token refuses the note, naming the holder and the end of the lease; a token that holds no lease notes an open task. The audit row is `task.note`, identifiers only — never the text. |
 
@@ -376,6 +386,25 @@ request. The order of the journal is the note's own id — monotonic, newest
 last; no counter, no version; time is the server's (`at`, epoch ms).
 `task_list` answers `notes` on every task — the count of its journal, one
 read for the page's tasks.
+
+**Who holds a lease** (2026-12-05). The lease of a task names a session, a
+harness and a machine beside the holder, and `task_list`'s `lease` and
+`task_claim`'s task answer them as `{holder, session, harness, machine,
+claimed_at, expires_at}` — `unknown` where no source named one; nothing is
+guessed. The sources, the first that is not empty winning for each: the
+headers `X-Capsa-Session`, `X-Capsa-Harness` and `X-Capsa-Machine` of the
+request — what a remote client configures once, so a static value is the
+same for every session of that client; then the client's own name for the
+harness, `clientInfo` as `name@version`, which under this revision rides in
+the `_meta` of every request (SEP-2575) — `unknown` for a client that sends
+none; then the parameters `session`, `harness`, `machine` of `task_claim`,
+each an identifier — 1 to 100 characters of letters, digits and `. _ @ : -`,
+`invalid` otherwise, the schema and the handler both. A parameter fills what
+the transport left empty and never what it named. A value a transport or an
+entry gives outside the grammar is dropped — `unknown`, never a refused
+claim. Over stdio the environment stands in for the headers (§7). They are
+identifiers, never content: they reach no log line, and the audit rows
+`task.claim` and `task.release` carry them.
 
 ### Skills
 
@@ -689,6 +718,17 @@ env file in use is a usage error (exit 2).
 Only the protocol reaches stdout; diagnostics go to stderr. It ends when the
 client closes the stream, and a signal ends it cleanly. The catalog is the
 token's, on the configured groups, as over HTTP.
+
+A stdio server is a process of the harness's, so it reads who is calling
+from **its environment**: `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE`
+(§6, "Who holds a lease") — each an identifier of at most 100 characters,
+unset meaning unknown. They are not settings of the server: `capsa serve`
+never reads them, `capsa config` does not list them, and what a harness
+puts there is the harness's own — a client that expands a variable per
+session in a server's environment can name the session truly; neither
+OpenCode 2.4.1 nor Claude Code 2.0.76 put a session id there by itself
+(measured 2026-12-05). The harness is the handshake's `clientInfo` when the
+environment names none.
 
 ## 8. Settings
 

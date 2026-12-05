@@ -441,6 +441,15 @@ or no type with `"url"`):
 }
 ```
 
+A remote client can also say **who is calling** when it claims a task — a
+lease names a session, a harness and a machine beside its holder. Three
+headers do it, each an identifier of at most 100 characters, all optional:
+`X-Capsa-Session`, `X-Capsa-Harness`, `X-Capsa-Machine`. A header is static
+in a client's configuration, so it suits a machine or a harness that the
+client's own name (`clientInfo`, which capsa reads by itself) does not say;
+a value per session is the harness's own variable expansion to send, or the
+agent passes `session` to `task_claim` when its shell showed the id.
+
 OpenCode V2 (`~/.config/opencode/opencode.json` or the project's
 `opencode.json`) keeps its servers under `mcp.servers`; V1 takes the same
 object directly under `mcp`:
@@ -479,6 +488,13 @@ opencode --transport stdio` prints, with `ENV_FILE` set, is this shape:
   }
 }
 ```
+
+Over stdio the same three come from the server's **environment**, and they
+are not settings of capsa: `CAPSA_SESSION`, `CAPSA_HARNESS` and
+`CAPSA_MACHINE` in the entry's `environment` name who holds a claimed task
+(each an identifier of at most 100 characters; unset is unknown). Set what
+the harness truly knows — `"CAPSA_MACHINE": "{env:HOSTNAME}"` where the
+client expands variables — and nothing it does not: capsa never guesses.
 
 The token is in the process's environment, so give a stdio server the least
 token that suffices. Over stdio a client initializes the session before its
