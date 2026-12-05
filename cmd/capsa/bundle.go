@@ -253,16 +253,20 @@ func embedPending(ctx context.Context, svc *service.Service, explicit bool) (ind
 				pending += b.Pending
 			}
 		}
+		step.Note = fmt.Sprintf("no embeddings endpoint configured; %d chunks stay pending until one is set (then `capsa index`)", pending)
 		if explicit {
-			return indexStep{}, fmt.Errorf("no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL): %d chunks are pending", pending)
+			// The step keeps what the normalisation made: the command
+			// prints it before this error.
+			return step, fmt.Errorf("no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL): %d chunks are pending", pending)
 		}
-		return indexStep{Note: fmt.Sprintf("no embeddings endpoint configured; %d chunks stay pending until one is set (then `capsa index`)", pending)}, nil
+		return step, nil
 	}
 	pass, err := svc.IndexPass(ctx, 128)
+	step.IndexResult = pass
 	if err != nil {
-		return indexStep{IndexResult: pass}, fmt.Errorf("index pending chunks: %w", err)
+		return step, fmt.Errorf("index pending chunks: %w", err)
 	}
-	return indexStep{IndexResult: pass}, nil
+	return step, nil
 }
 
 // pendingOf is how many chunks of the bundle still wait for an embedding:
