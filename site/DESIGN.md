@@ -17,8 +17,8 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
 - Adjectives and their visual moves:
   - plain (new, the direction of 2026-12-03 evening): the plaintext mode is
     the main path, and the page's first screen says what the product does for
-    an agent; nothing on it is sealed unless the reader reaches the last
-    plate.
+    an agent, and capsa stores plaintext (the only path since journal 020);
+    the last plate shows a concept as the graph holds it and what protects it.
   - consolidating (new): the queue as a ledger that fills, a station at a
     time; every number a real pass produced.
   - precise: hairline rules, tabular monospace figures, a 2px radius, a strict
@@ -29,16 +29,17 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
   - measured: the benchmark as bars and as a table with its caveat, the
     fallback priced as it is, numbers from a run where others put adjectives.
   - self-hosted: a three-node boundary drawn with rules, nothing cloud-shaped.
-  - sealed (a choice, the last plate): a sealing-wax red that marks sealed
-    things only, and nothing else; the sealed form `enc1:<key-id>:<base64>`
-    beside the plaintext row, and the `sealed` stamp that lands on a value.
+  - unsealed (the last plate): the register with every property open — the
+    title, the description, the whole file, the vector — and two notes under
+    it: the server's boundary, and the absence of a key.
 - Aesthetic essence: ledger, ink, queue.
 - Single-minded proposition: the agent remembers, capsa proposes, the agent
   decides, and the knowledge is found again, on your own HelixDB.
 - The direction (journal 018 and 019): the owner's words of 2026-12-03,
   "let's maybe not encrypt, then full-text search over the content is
-  available too". Sealing is a secondary feature, a choice, off by default,
-  one plate. His standing rule: no language is named as the product's scope
+  available too". Until the evening of 2026-12-03 sealing was a secondary
+  feature, a choice, off by default, one plate; then the option itself was
+  removed (journal 020): no sealing, no choice, no key. His standing rule: no language is named as the product's scope
   anywhere.
 - Archetype: Sage.
 - References: admire the console's own "ink ledger" (same words, same ink);
@@ -56,10 +57,10 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
   to 320); Open Graph, Twitter card and JSON-LD; an OG image rendered from
   `og.html` with its `og.css`.
 - A correction from the owner on 2026-12-03: he read the product as if
-  encryption were mandatory. It is a choice, off by default. Wherever the
-  page first shows sealing, it says so in one visible sentence, with the two
-  commands and the order that turns it off (decrypt first, remove the key
-  second).
+  encryption were mandatory; that evening he removed the option (journal
+  020). Wherever the page first mentions storage it says, in one visible
+  sentence, that capsa stores plaintext and that there is no key and no
+  setting for one.
 - Candidates of the first pass (2026-12-03 morning): (1) the seam: the first
   screen split by a wax rule between the agent's plaintext and the database's
   ciphertext; (2) a headline that seals itself and opens on hover: rejected,
@@ -85,9 +86,8 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
   consolidation pass of 2026-12-03 as five stations on a line, each with the
   number the run produced, and it plays once on load: remember, inbox, the
   agent decides, consolidate, search; the last number is zero model calls by
-  capsa. The queue plate is the same pass in detail. The seam of the first
-  pass survives only in the last plate, where the plaintext row sits beside
-  the sealed one.
+  capsa. The queue plate is the same pass in detail. The last plate holds
+  the register of the first pass again, every property open.
 
 ## Typography
 
@@ -111,7 +111,7 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
 ## Color
 
 - Strategy: paper and ink for 60 percent, one pine ink for 30 (links, rules,
-  the primary button, focus), sealing wax for 10 (sealed things only). The
+  the primary button, focus), sealing wax for 10 (the caution marks: the rail's dot, a chip on what sees plaintext, an error's verdict — never a seal). The
   hues are the console's: a cool paper tinted toward 220, an ink toward 230,
   pine at 180, wax at 27. Far from the indigo default; the wax is the one warm
   note and it means something. New in this pass: an amber for the linter's
