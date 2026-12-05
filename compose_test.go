@@ -96,3 +96,28 @@ func TestOneHelixImageEverywhere(t *testing.T) {
 		"the smoke script's default server image is the pinned one")
 	assert.NotContains(t, string(smoke), "parade"+"db/"+"parade"+"db", "no old database image anywhere in scripts/smoke.sh")
 }
+
+// A fresh named volume is root's, and the image runs as its own user (65532):
+// with the volume mounted at /data the server could not create db/manifest in
+// it (Permission denied) and retried forever — `docker compose up -d helix`
+// never became ready (image v0.0.21, 2026-12-05). The volume is mounted where
+// the image holds its own directory, and the server is told that path.
+func TestComposeMountsTheVolumeWhereTheImageOwnsIt(t *testing.T) {
+	raw, err := os.ReadFile("docker-compose.yml")
+	require.NoError(t, err)
+	var doc struct {
+		Services map[string]struct {
+			Environment []string `yaml:"environment"`
+			Volumes     []string `yaml:"volumes"`
+		} `yaml:"services"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	helix := doc.Services["helix"]
+	require.Contains(t, helix.Environment, "HELIX_DATA_DIR=/var/lib/helix")
+	require.NotEmpty(t, helix.Volumes)
+	for _, mount := range helix.Volumes {
+		_, target, found := strings.Cut(mount, ":")
+		require.True(t, found, "a mount is source:target")
+		assert.Equal(t, "/var/lib/helix", target, "the directory the image owns")
+	}
+}
