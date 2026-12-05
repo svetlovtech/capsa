@@ -100,7 +100,7 @@ type skillPutOutput struct {
 	Created bool   `json:"created"`
 	// Files is how many files the skill holds after the write.
 	Files int `json:"files"`
-	// Lint is as on memory_put: what the linter found in the skill as
+	// Lint is as on memory_store: what the linter found in the skill as
 	// stored, absent when nothing.
 	Lint *service.LintCounts `json:"lint,omitempty"`
 }

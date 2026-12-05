@@ -230,7 +230,7 @@ func TestCatalogRatchet(t *testing.T) {
 	for tool, needs := range map[*gomcp.Tool][]string{
 		searchTool:      {"episode log", "any language", "low_confidence"},
 		getTool:         {"trimmed", "offset=next_offset"},
-		rememberTool:    {"does not search", "memory_put"},
+		rememberTool:    {"does not search", "memory_store"},
 		putTool:         {"frontmatter", "new version", "skills scope"},
 		changesTool:     {"since a cursor", "never content"},
 		lintTool:        {"Changes nothing unless fix is apply"},
@@ -326,7 +326,7 @@ func TestParameterRatchet(t *testing.T) {
 		"memory_changes":     {"", ""},
 		"memory_whoami":      {"", ""},
 		"memory_edit":        {"bundle path", "bundle path section"},
-		"memory_put":         {"bundle path", "bundle path content"},
+		"memory_store":       {"bundle path", "bundle path content"},
 		"memory_deprecate":   {"bundle path", "bundle path"},
 		"memory_remember":    {"bundle", "bundle text"},
 		"memory_inbox":       {"bundle", "bundle"},

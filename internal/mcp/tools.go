@@ -79,12 +79,12 @@ var (
 	}
 	rememberTool = &gomcp.Tool{
 		Name:        "memory_remember",
-		Description: "Append a raw note to the bundle's episode log — a session event, a preference. Append-only, and memory_search does not search it: knowledge to find later goes through memory_put.",
+		Description: "Append a raw note to the bundle's episode log — a session event, a preference. Append-only, and memory_search does not search it: knowledge to find later goes through memory_store.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(rememberSchema),
 	}
 	putTool = &gomcp.Tool{
-		Name: "memory_put",
+		Name: "memory_store",
 		Description: "Store a concept as an OKF file: YAML frontmatter with at least a type, then markdown. A new path creates it, changed content is a new version. " +
 			"For knowledge that must be found later; does not edit one section (memory_edit). A type: Skill needs the skills scope.",
 		Annotations: &versionedAdditive,
@@ -103,11 +103,11 @@ var (
 		InputSchema: json.RawMessage(whoamiSchema),
 	}
 
-	// editTool is memory_edit: the section-level write, next to memory_put.
+	// editTool is memory_edit: the section-level write, next to memory_store.
 	editTool = &gomcp.Tool{
 		Name: "memory_edit",
 		Description: "Replace, append, delete or rename one section of a concept's body — addressed by its heading — as a new version; the frontmatter stays (derived_from adds x-capsa-derived-from). " +
-			"Does not edit a task (task_update) or the frontmatter (memory_put). expected_version, when given, must be the current version.",
+			"Does not edit a task (task_update) or the frontmatter (memory_store). expected_version, when given, must be the current version.",
 		Annotations: &edited,
 		InputSchema: json.RawMessage(editSchema),
 	}
@@ -388,7 +388,7 @@ type editOutput struct {
 	Changed bool   `json:"changed"`
 	// Op is what was done: replace, append, delete or rename.
 	Op string `json:"op"`
-	// Lint is as on memory_put: what the linter found in the file as the
+	// Lint is as on memory_store: what the linter found in the file as the
 	// edit left it, absent when nothing.
 	Lint *service.LintCounts `json:"lint,omitempty"`
 }
@@ -668,12 +668,12 @@ func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput)
 	}
 	opts, err := writeOptions(in.ExpectedVersion)
 	if err != nil {
-		return invalid("memory_put", "%v", err), out, nil
+		return invalid("memory_store", "%v", err), out, nil
 	}
 	opts = append(opts, derivedFrom(in.DerivedFrom)...)
 	v, created, err := s.svc.PutConcept(ctx, tok, in.Bundle, in.Path, in.Content, opts...)
 	if err != nil {
-		return fail("memory_put", s.conflict(in.Path, err)), out, nil
+		return fail("memory_store", s.conflict(in.Path, err)), out, nil
 	}
 	out = putOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Created: created, Status: v.Status, TrustTier: v.TrustTier, Changed: v.Changed}
 	out.Lint = s.lintCounts(v)

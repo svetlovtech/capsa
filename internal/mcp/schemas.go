@@ -85,7 +85,7 @@ const deprecateSchema = `{
   "additionalProperties": false
 }`
 
-// expectedVersion is memory_put's `expected_version` property: the three
+// expectedVersion is memory_store's `expected_version` property: the three
 // states are the admin API's — absent is no check, 0 is create-only, n must
 // be the stored version. A deprecation or an edit makes no sense for a
 // concept that does not exist, so their properties have a minimum of 1.
@@ -289,7 +289,7 @@ const consolidateSchema = `{
   "additionalProperties": false
 }`
 
-// derivedFromProperty is `derived_from` on memory_put and memory_edit: the
+// derivedFromProperty is `derived_from` on memory_store and memory_edit: the
 // episodes a write consolidates, stored in the file as x-capsa-derived-from,
 // in memory_episode_sources and in the audit row — the service's DerivedFrom.
 const derivedFromProperty = `,"derived_from": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 200, "description": "Episodes this write consolidates; stored as x-capsa-derived-from"}`
