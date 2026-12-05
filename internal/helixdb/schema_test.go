@@ -256,7 +256,7 @@ func TestIndexesKnowTheirProperty(t *testing.T) {
 			"%s is not named after %s.%s", ix.Name, ix.Label(), ix.Property())
 	}
 	require.Equal(t, IdxConceptKey, indexNamed(IdxConceptKey).Name)
-	for name, unique := range map[string]bool{IdxConceptKey: true, IdxConceptKeyRange: false, IdxTokenHash: true, IdxAuditSeq: false, IdxCounterName: true, IdxChunkText: false} {
+	for name, unique := range map[string]bool{IdxConceptKey: true, IdxConceptKeyRange: false, IdxTokenHash: true, IdxAuditSeq: false, IdxCounterName: true, IdxCounterNameRange: false, IdxChunkText: false} {
 		require.Equal(t, unique, indexNamed(name).Unique(), name)
 	}
 	require.Len(t, VectorIndexes(8), 2)
