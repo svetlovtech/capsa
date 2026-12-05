@@ -26,7 +26,8 @@ that a person can see and undo.
 
 1. **Read the queue.** Call `memory_inbox` with the bundle. `remaining: 0`
    — stop; nothing waits. Note `remaining` and `oldest_at`: they are the
-   numbers a schedule watches.
+   numbers a schedule watches. Enter the queue at five episodes waiting or
+   five minutes since `oldest_at` — a hint, not a rule: you decide.
 2. **Read each group.** For every cluster, read its episodes and its
    candidates. A long note comes whole through `memory_inbox` with `episode`
    and its id, paging with `offset`. An episode that already shows
@@ -35,9 +36,12 @@ that a person can see and undo.
    `trust_tier` decides what you may do with it: `human-reviewed` is never
    edited.
 4. **Write** — an edit, a new concept, a task, or nothing — with
-   `derived_from` naming every episode the write used.
-5. **Mark** everything you handled on the page: one `memory_consolidate`
-   call per outcome, `episodes` holding every id handled that way.
+   `derived_from` naming the episodes behind its facts, never the whole
+   group.
+5. **Mark the group as you finish it, before the next page** — one
+   `memory_consolidate` call per outcome, `episodes` holding every id
+   handled that way (a write's episodes `applied`, the rest `noop`); a mark
+   saved for the end is a mark a stopped pass never makes.
 6. **Repeat** while `remaining` is above zero and your budget holds. On a
    version conflict (`ErrVersionConflict`), `memory_get` the concept again,
    re-apply your change, at most three times; then leave the episode
@@ -50,7 +54,7 @@ that a person can see and undo.
 | adds to a concept that is `unverified` or `machine-confirmed` | `memory_edit`: the fact into the section that holds the topic, or a section appended; `derived_from` | a new version in the change feed; the edit's audit row names the episodes |
 | contradicts such a concept | `memory_edit`: the section rewritten to the new claim, one line kept — "Earlier: … (until <date>)"; `derived_from` | the new version; the previous one stays in the history |
 | adds to **or** contradicts a `human-reviewed` concept, or the conflict is a whole concept | **no edit.** A new concept with the new claim, `status: draft`, `x-capsa-conflicts-with: [/old/path]`, linked to the old one; and a review task | an open task "Contradiction: …"; the draft linked to the verified concept |
-| is new knowledge | `memory_store` with `expected_version: 0`, `status: draft`, a `type` the bundle already uses, `generated: { by, at }`, `derived_from` | a draft in the concepts list; its episodes in the reader |
+| is new knowledge | `memory_store` with `expected_version: 0`, `status: draft`, a `type` the bundle already uses — or one of the starting three when it has none — `generated: { by, at }`, `derived_from` | a draft in the concepts list; its episodes in the reader |
 | says what a concept already says, or is noise (a session event) | nothing; mark it `noop` | the episode listed as `noop` in the console |
 | repeats an episode already consolidated | usually `noop`; if the earlier pass missed it, an edit, then `applied` | — |
 
@@ -68,12 +72,32 @@ that a person can see and undo.
   draft-and-task path.
 - **One section per fact.** Append a section when none fits; a heading
   already there with the same text is a retried write — a no-op.
+- **A bundle with no type yet starts from three** — `Fact` for what is
+  true, `Decision` for what was chosen, `Rule` for what must hold — and
+  keeps to the types it has from then on.
+- **A dated fact carries its date in its text**, as the episode gives it or
+  as the day of the write — never «today» or «recently»: the text is read
+  long after the day it was written.
+- **Summarise a folder once its episodes are handled**: one concept,
+  `type: Summary`, under a name that is neither `index.md` nor `log.md`
+  (the import stores no file of either name), citing episodes alone — a
+  summary never cites another summary.
+- **When a bundle is about one subject, keep one profile card of it**: a
+  concept of at most 40 short lines, the stable facts first and the recent
+  ones each with its date, rewritten rather than grown.
+- **A link's text carries its verb** — «replaces», «contradicts»,
+  «narrows» — never a bare path: a person, and an agent that has not opened
+  the other concept, read it.
+- **Nothing written is a fine outcome** — do not invent a memory to justify
+  the pass.
 - **A new concept is a `draft`**, under the prefix of its candidates, with
   `expected_version: 0` so two consolidators never create one concept
   twice. Drafts are current knowledge: they are found from the moment they
   are written, and every hit says `status: draft`. Promotion is a person's.
-- **Cite every episode a write used** in `derived_from` — the only way the
-  inbox, the console and the audit log can show where a fact came from.
+- **`derived_from` names the episodes behind the facts of a write, never
+  the whole group** — a citation of every episode says where no fact came
+  from, and it is the only way the inbox, the console and the audit log can
+  show where one did.
 - **Never write a `type: Skill`.** Not this one, not any.
 
 ## Marking
