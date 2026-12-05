@@ -113,12 +113,20 @@ type taskClaimInput struct {
 	Next   bool   `json:"next"`
 	Prefix string `json:"prefix"`
 	Holder string `json:"holder"`
+	// Session, Harness and Machine name who takes the lease when the
+	// transport could not (P3c): they fill what it left empty, and a value
+	// outside the lease's grammar is invalid.
+	Session string `json:"session"`
+	Harness string `json:"harness"`
+	Machine string `json:"machine"`
 }
 
 // claimedTask is a claimed task: the work (content, in a window of the byte
-// budget), where it is, its status and version, and the lease. It is what a
-// worker needs and nothing else — the concept's neighbours and metadata are
-// a memory_get away.
+// budget), where it is, its status and version, and the lease — who holds
+// it (the holder, and the session, the harness and the machine when a source
+// named them: the word unknown otherwise) and from when until when. It is
+// what a worker needs and nothing else — the concept's neighbours and
+// metadata are a memory_get away.
 type claimedTask struct {
 	Bundle         string    `json:"bundle"`
 	Path           string    `json:"path"`
@@ -130,6 +138,10 @@ type claimedTask struct {
 	NextOffset     int       `json:"next_offset,omitempty"`
 	ContentBytes   int       `json:"content_bytes,omitempty"`
 	Holder         string    `json:"holder"`
+	Session        string    `json:"session"`
+	Harness        string    `json:"harness"`
+	Machine        string    `json:"machine"`
+	ClaimedAt      time.Time `json:"claimed_at"`
 	LeaseExpiresAt time.Time `json:"lease_expires_at"`
 	// Notes is the head of the task's journal — where the holders before
 	// stopped — newest first, as many as fit in claimNotesBytes. Absent
@@ -278,16 +290,21 @@ func (s *Server) taskList(ctx context.Context, _ *gomcp.CallToolRequest, in task
 	return nil, out, nil
 }
 
-func (s *Server) taskClaim(ctx context.Context, _ *gomcp.CallToolRequest, in taskClaimInput) (*gomcp.CallToolResult, taskClaimOutput, error) {
+func (s *Server) taskClaim(ctx context.Context, req *gomcp.CallToolRequest, in taskClaimInput) (*gomcp.CallToolResult, taskClaimOutput, error) { //nolint:gocritic // the SDK's handler takes the input by value
 	var out taskClaimOutput
 	tok, res := s.require(ctx, store.ScopeWrite)
 	if res != nil {
 		return res, out, nil
 	}
+	// The lease names who is calling: the transport first, the call's own
+	// parameters for what it left empty.
+	ctx, err := s.caller(ctx, req, &in)
+	if err != nil {
+		return invalid("task_claim", "%s", err), out, nil
+	}
 	var (
 		task    *service.ClaimedTask
 		renewed bool
-		err     error
 	)
 	switch {
 	case in.Path != "":
@@ -322,9 +339,11 @@ func (s *Server) claimed(task *service.ClaimedTask) *claimedTask {
 	// part of the answer, so the content's window leaves room for them.
 	notes := noted(task.Notes)
 	out := &claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
-		Holder: task.Holder, LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes}
+		Holder: task.Holder, Session: task.Session, Harness: task.Harness, Machine: task.Machine, ClaimedAt: task.ClaimedAt,
+		LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes}
 	overhead := jsonBytes(claimedTask{Bundle: task.Bundle, Path: task.Path, Title: task.Title, Status: task.Status, Version: task.Version,
-		Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31, Holder: task.Holder, LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes})
+		Truncated: true, NextOffset: 1 << 30, ContentBytes: 1 << 31, Holder: task.Holder, Session: task.Session, Harness: task.Harness,
+		Machine: task.Machine, ClaimedAt: task.ClaimedAt, LeaseExpiresAt: task.LeaseExpiresAt, Notes: notes})
 	w := s.cut(task.Content, 0, 0, s.opts.MaxResultBytes-overhead)
 	out.Content, out.Truncated = w.part, w.more
 	if w.more {
