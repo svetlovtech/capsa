@@ -248,22 +248,37 @@ v0.0.13–v0.0.21.
 - **`GET /v2/diagnostics`** names a filter that scans without an index and a
   dropped generation that waits for compaction; `helix doctor --url <URL>`
   is the same report from the CLI, exit 1 on a failure.
-- **The query log grows, and no retention is built** (measured 2026-12-05,
-  `BenchmarkH1QueryLog` and `BenchmarkH1SearchRows` in the tree). Every
+- **The query log: counters for the statistics, a retention for the rows**
+  (measured 2026-12-05, `BenchmarkH1QueryLog`, `BenchmarkH1SearchRows`,
+  `BenchmarkH1StatsAfterFold` and `BenchmarkH1Prune` in the tree). Every
   search writes one `QueryLog` row — a thousand searches of the product, a
   thousand rows — at about 1 ms unawaited and about 3.3 MiB of the server's
-  memory a thousand rows, never given back: 1,000 searches a day are 1.2 GiB
-  a year. An aggregate over the label is linear, 16.4 µs a row (1.6 s at
-  100,000), so the statistics are counters: a fold takes a page of rows
-  after a watermark into a counter a tool, off the search's path
-  (`Service.FoldQueryLog`, the janitor's door; `Stats` folds a small page
-  before it reads), and `QueryStats` reads the counters and the unfolded
-  tail, walked to its end in pages — a backlog before the fold is true in
-  the statistics, and costs a page a thousand rows of it: `Stats` is
-  4.8 / 7.1 ms p50 / p95 at 100,000 folded rows and 5.3 s with none folded
-  (`BenchmarkH1StatsAfterFold`); the fold clears 100,000 in 90 pages, 74 ms
-  a page. Until a janitor's pass deletes old rows, the log's size is the
-  installation's to watch.
+  memory a thousand rows: 1,000 searches a day are 1.2 GiB a year, and
+  nothing gave a row back before the retention. An aggregate over the label
+  is linear, 16.4 µs a row (1.6 s at 100,000), so the statistics are
+  counters: a fold takes a page of rows after a watermark into a counter a
+  tool, off the search's path (`Service.FoldQueryLog`, the janitor's door;
+  `Stats` folds a small page before it reads), and `QueryStats` reads the
+  counters and the unfolded tail, walked to its end in pages — a backlog
+  before the fold is true in the statistics, and costs a page a thousand
+  rows of it: `Stats` is 4.8 / 7.1 ms p50 / p95 at 100,000 folded rows and
+  5.3 s with none folded (`BenchmarkH1StatsAfterFold`); the fold clears
+  100,000 in 90 pages, 74 ms a page. The rows are the retention's:
+  `Repo.PruneQueryLog` deletes the folded rows older than a bound — one
+  bound on `at`, a page of 1,000 in one request — and
+  `Service.PruneQueryLog` is the janitor's pass, ten pages at most; a row
+  no fold counted is never deleted, and the statistics do not move when the
+  rows go (the counters hold them). A delete's page costs more than a
+  read's, and more as the label is large (`BenchmarkH1Prune`, a server of
+  the run's own): 56 ms behind 1,000 rows, 64.5 / 78.7 ms p50 / p95 behind
+  10,000 (9 pages in 0.6 s), 204.8 / 319.7 ms behind 100,000 (90 pages in
+  18.5 s) — ten pages a pass are about 2 s there. **A delete gives no
+  memory back at once**: the server's resident set was 160 MiB before a
+  prune of 9,000 rows and 207 after, 327 before 90,000 and 436 after — what
+  compaction gives back, and when, is not measured, so a retention bounds
+  the log's growth and is no cure for a server already large. The
+  janitor's ticker and the setting of the retention's days (30 proposed)
+  are not built yet: until they are, nothing folds or prunes but `Stats`.
 
 ## 7. Known issues that touch capsa (GitHub, read 2026-12-03)
 

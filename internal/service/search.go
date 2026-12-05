@@ -845,6 +845,30 @@ func (s *Service) FoldQueryLog(ctx context.Context, limit int) (int, error) {
 	return n, nil
 }
 
+// prunePages bounds a pass of the retention: pages of
+// store.QueryLogPrunePage rows while one comes back full, at most this
+// many — ten thousand rows a pass.
+const prunePages = 10
+
+// PruneQueryLog deletes the query log's rows older than before — folded
+// rows only, the store's rule — and returns how many it deleted: the
+// janitor's retention. A pass takes at most prunePages pages; the rest is
+// the next pass's.
+func (s *Service) PruneQueryLog(ctx context.Context, before time.Time) (int, error) {
+	deleted := 0
+	for range prunePages {
+		n, err := s.repo.PruneQueryLog(ctx, before, store.QueryLogPrunePage)
+		if err != nil {
+			return deleted, wrap("the query log's prune", err)
+		}
+		deleted += n
+		if n < store.QueryLogPrunePage {
+			break
+		}
+	}
+	return deleted, nil
+}
+
 // foldQueryLogAt is Stats' fold, on the clock it is given. It never fails
 // Stats: with nothing folded the statistics are read off the unfolded tail,
 // and a fold that fails is logged — by the error, which carries a code.
