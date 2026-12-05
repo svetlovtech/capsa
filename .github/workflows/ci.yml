@@ -1,9 +1,10 @@
 # CI: lint (fmt, vet, golangci-lint), tests with a coverage gate (the profile
 # goes to Codecov), govulncheck, the licences of the bundled modules, a
 # cross-platform build matrix, the GoReleaser config and an end-to-end smoke
-# test — the definition of done of AGENTS.md §7 — and shellcheck over the
-# shell scripts. Runs on every push to main and every pull request; a newer
-# push cancels the older run.
+# test — the definition of done of AGENTS.md §7 — shellcheck over the shell
+# scripts, the hygiene of a pull request and the links of the documentation.
+# Runs on every push to main and every pull request; a newer push cancels the
+# older run.
 name: CI
 
 on:
@@ -342,3 +343,42 @@ jobs:
           fi
           echo "::error::a .go file or go.mod changed and CHANGELOG.md did not (AGENTS.md rule 9): a line under [Unreleased], or the label no-changelog"
           exit 1
+
+  # -------------------------------------------------------------------------
+  # Docs in step — the links. A relative link in README.md, CONTRIBUTING.md,
+  # SECURITY.md, skills/capsa-setup/SKILL.md and docs/**/*.md is a file that
+  # must exist: scripts/doc-links.py, no network, a red gate. The external
+  # links are lychee's, report-only: a foreign site's outage is not our red
+  # gate.
+  # -------------------------------------------------------------------------
+  links:
+    name: Doc links
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      # The self-test first: one link of each kind in a throwaway tree, and
+      # the answer about it must be exact.
+      - name: Relative links
+        run: |
+          python3 scripts/doc-links.py --self-test
+          python3 scripts/doc-links.py
+
+      # v2: looked up at https://github.com/lycheeverse/lychee-action/releases
+      # on 2026-12-05 (v2.9.0); lychee v0.24.2, looked up at its releases the
+      # same day. Warned, never failed: the report is the job summary, and a
+      # link that stays broken is an issue, not a red build.
+      - name: External links (report-only)
+        continue-on-error: true
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --no-progress --max-retries 2 README.md CONTRIBUTING.md SECURITY.md skills/capsa-setup/SKILL.md 'docs/**/*.md'
+          lycheeVersion: v0.24.2
+          fail: false
+          jobSummary: true
+        env:
+          # Read-only: github.com answers the API's limit, not a stranger's.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
