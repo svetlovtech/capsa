@@ -6,7 +6,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>capsa: a memory your agent searches by meaning and by words, and consolidates into knowledge</title>
-  <meta name="description" content="capsa keeps an AI agent's memory as OKF markdown in its own PostgreSQL with pgvector and serves it over MCP: search by meaning and by words, an episode queue the agent consolidates into knowledge, no model called by capsa. Self-hosted: one binary, one database. Sealing at rest is optional and off by default.">
+  <meta name="description" content="capsa keeps an AI agent's memory as OKF markdown in its own HelixDB and serves it over MCP: search by meaning and by words, an episode queue the agent consolidates into knowledge, no model called by capsa. Self-hosted: one binary, one database. Sealing at rest is optional and off by default.">
   <meta name="author" content="Aleksei Svetlov">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f6f9fa" media="(prefers-color-scheme: light)">
@@ -21,7 +21,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="capsa">
   <meta property="og:title" content="capsa: a memory your agent searches by meaning and by words, and consolidates into knowledge">
-  <meta property="og:description" content="OKF markdown in your own PostgreSQL with pgvector, served over MCP. Search by meaning and by words; the agent consolidates what it remembers; capsa calls no model. Nothing is hosted but the database.">
+  <meta property="og:description" content="OKF markdown in your own HelixDB, served over MCP. Search by meaning and by words; the agent consolidates what it remembers; capsa calls no model. Nothing is hosted but the database.">
   <meta property="og:url" content="https://svetlovtech.github.io/capsa/">
   <meta property="og:image" content="https://svetlovtech.github.io/capsa/og.png">
   <meta property="og:image:width" content="1200">
@@ -30,7 +30,7 @@
   <meta property="og:locale" content="en_US">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="capsa: a memory your agent searches by meaning and by words, and consolidates into knowledge">
-  <meta name="twitter:description" content="OKF markdown in your own PostgreSQL with pgvector, served over MCP. Search by meaning and by words; the agent consolidates what it remembers; capsa calls no model.">
+  <meta name="twitter:description" content="OKF markdown in your own HelixDB, served over MCP. Search by meaning and by words; the agent consolidates what it remembers; capsa calls no model.">
   <meta name="twitter:image" content="https://svetlovtech.github.io/capsa/og.png">
   <meta name="twitter:image:alt" content="One consolidation pass as a ledger, from twenty remembered episodes to the knowledge an agent wrote and the search that finds it.">
 <script type="application/ld+json">
@@ -41,7 +41,7 @@
     "url": "https://svetlovtech.github.io/capsa/",
     "downloadUrl": "https://github.com/svetlovtech/capsa/releases/latest",
     "codeRepository": "https://github.com/svetlovtech/capsa",
-    "description": "A memory and knowledge base for AI agents: OKF v0.3 markdown bundles in PostgreSQL with pgvector, search by meaning and by words, an episode queue the agent consolidates into knowledge, over MCP (Streamable HTTP and stdio). Sealing at rest is optional and off by default; capsa calls no model.",
+    "description": "A memory and knowledge base for AI agents: OKF v0.3 markdown bundles in HelixDB, search by meaning and by words, an episode queue the agent consolidates into knowledge, over MCP (Streamable HTTP and stdio). Sealing at rest is optional and off by default; capsa calls no model.",
     "operatingSystem": "Linux, macOS, Windows",
     "applicationCategory": "DeveloperApplication",
     "inLanguage": "en",
@@ -74,7 +74,7 @@
 
       <div class="hero-side hero-agent">
         <div class="hero-lead">
-        <p class="lede">capsa keeps an agent's knowledge as OKF markdown in one PostgreSQL with pgvector and serves it over MCP. What the agent remembers is appended as episodes; what it consolidates becomes knowledge, found again by meaning and by words. Nothing to host but the database.</p>
+        <p class="lede">capsa keeps an agent's knowledge as OKF markdown in one HelixDB and serves it over MCP. What the agent remembers is appended as episodes; what it consolidates becomes knowledge, found again by meaning and by words. Nothing to host but the database.</p>
         <div class="install">
           <pre><code id="install-cmd">go install github.com/svetlovtech/capsa/cmd/capsa@latest</code></pre>
           <button type="button" class="btn btn-quiet copy-btn" data-copy="install-cmd" aria-label="Copy the install command">Copy</button>
@@ -83,7 +83,7 @@
           <a class="btn btn-primary" href="https://github.com/svetlovtech/capsa">Get capsa on GitHub</a>
           <a class="btn btn-secondary" href="#quickstart">The five-minute path</a>
         </div>
-        <p class="note">Apache-2.0 · Go 1.27 · PostgreSQL 13+ with pgvector 0.7 · Linux, macOS, Windows · Docker Compose, install script, .deb .rpm .apk, Homebrew cask, Scoop, go install</p>
+        <p class="note">Apache-2.0 · Go 1.27 · HelixDB · Linux, macOS, Windows · Docker Compose, install script, .deb .rpm .apk, Homebrew cask, Scoop, go install</p>
         </div>
         <ul class="who">
           <li><span class="who-for">for a coding agent</span>that should find what it was told last week, by meaning, in any language the embedding model covers</li>
