@@ -148,7 +148,8 @@ const taskCreateSchema = `{
     "description": {"type": "string", "description": "One sentence"},
     "path": {"type": "string", "description": "Omit: tasks/<slug of the title>"},
     "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Tasks to finish first, by id"},
-    "body": {"type": "string", "description": "The work, as markdown"}
+    "body": {"type": "string", "description": "The work, as markdown"},
+    "derived_from": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 200, "description": "Episodes this task comes from; cited on it as x-capsa-derived-from"}
   },
   "required": ["bundle", "title"],
   "additionalProperties": false
@@ -158,7 +159,7 @@ const taskListSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string"},
-    "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled"]},
+    "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled", "all"], "description": "Default: open"},
     "prefix": {"type": "string", "description": "A path prefix"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Per page, default 50"},
     "cursor": {"type": "string", "description": "The previous page's next_cursor"}

@@ -19,7 +19,7 @@ import (
 // Skill files: a skill is a folder. The SKILL.md is the Skill concept
 // (skills.go: PutSkill stores it under skills/<name>); every other file of
 // the folder is a skill file of that concept, stored with it as one set and
-// sealed like every content column (internal/store/skill_files.go). This
+// in the same request (internal/store/concepts.go, the files lane). This
 // file writes them with a skill, lists and reads them, and imports and
 // exports a directory of Agent Skills. A file's content is content: it never
 // reaches a log line or an error — a file's path does, it is an identifier.
@@ -75,6 +75,20 @@ type SkillImportStats struct {
 	// Pending is how many chunks of the bundle wait for an embedding (the
 	// SKILL.md bodies; files are not chunked and not searched).
 	Pending int `json:"pending_chunks"`
+	// Complete is false on a run that failed after it changed something
+	// (ImportStats.Complete).
+	Complete bool `json:"complete"`
+}
+
+// changed is how many skills a run created, updated or removed.
+func (st *SkillImportStats) changed() int { return st.Created + st.Updated + st.Removed }
+
+// row is the import's audit document: the counts, saying whether the run is
+// complete.
+func (st *SkillImportStats) row(complete bool) (json.RawMessage, error) {
+	st.Complete = complete
+	raw, err := json.Marshal(st) //nolint:errchkjson // the error is checked below; counts and a bool
+	return raw, err              //nolint:wrapcheck // worded by every caller with its action
 }
 
 // skillFileSet checks a set of files as the files of one skill and maps it
@@ -91,47 +105,6 @@ func skillFileSet(files []okf.SkillFile) ([]store.SkillFileInput, error) {
 	return out, nil
 }
 
-// sameSkillFiles reports whether the stored listing is already the set of
-// inputs: the same paths, each with the hash of its content.
-func sameSkillFiles(stored []store.SkillFileInfo, inputs []store.SkillFileInput) bool {
-	if len(stored) != len(inputs) {
-		return false
-	}
-	want := make(map[string]string, len(inputs))
-	for _, f := range inputs {
-		want[f.Path] = hash(f.Content)
-	}
-	for _, f := range stored {
-		if want[f.Path] != f.SHA256 {
-			return false
-		}
-	}
-	return true
-}
-
-// replaceSkillFilesOn makes inputs the whole set of the skill's files, unless
-// it is that already (then nothing is written, not re-sealed), on the given
-// repository — the transaction of the skill's write, so that a SKILL.md and
-// its files are one commit. With a token the write records its audit row in
-// the same transaction (nil: the import, which records one row of its own).
-func (s *Service) replaceSkillFilesOn(ctx context.Context, repo *store.Repo, tok *store.Token, bundleID string, conceptID int64, conceptPath string, inputs []store.SkillFileInput) error {
-	stored, err := repo.ListSkillFiles(ctx, conceptID)
-	if err != nil {
-		return fmt.Errorf("list the files of %s: %w", conceptPath, err)
-	}
-	if sameSkillFiles(stored, inputs) {
-		return nil
-	}
-	var audit *store.SkillFilesAudit
-	if tok != nil {
-		audit = &store.SkillFilesAudit{TokenID: tok.ID, Actor: tok.Name, BundleID: bundleID, Path: conceptPath}
-	}
-	if err := repo.ReplaceSkillFiles(ctx, conceptID, inputs, audit); err != nil {
-		return fmt.Errorf("the files of %s: %w", conceptPath, err)
-	}
-	return nil
-}
-
 // PutSkillWithFiles is PutSkill with the skill's files: the SKILL.md (name,
 // description, body) and files as the whole set of the skill's files — a
 // later call with files replaces them, an empty set removes them, and
@@ -141,10 +114,15 @@ func (s *Service) replaceSkillFilesOn(ctx context.Context, repo *store.Repo, tok
 // not change. expectedVersion is PutSkill's, and so are the options
 // (MustNotExist). The token needs the `skills` scope.
 //
-// One transaction: the SKILL.md, its chunks, the bundle's edges, the files
-// and their audit rows commit together or not at all. (They were two
-// commits, in that order: a failure between them left the new SKILL.md with
-// the previous files, and the error asked for the same call again.)
+// One request: the SKILL.md, its chunks, its links, the files and their
+// audit rows land together or not at all. (They were two commits, in that
+// order: a failure between them left the new SKILL.md with the previous
+// files, and the error asked for the same call again.) The store decides
+// whether the files differ from what is stored — by each file's hash — so a
+// skill whose SKILL.md did not change but whose files did is no concept
+// change: no new version, and the row skill.replace_files before the
+// concept's own. The files lane takes the write's expected version and its
+// lease rule, so a refused write leaves them as they were.
 func (s *Service) PutSkillWithFiles(ctx context.Context, tok *store.Token, slug, name, description, body string, files []SkillFileInput, expectedVersion int, opts ...WriteOption) (*ConceptView, bool, error) {
 	// The scope, before anything is validated at length or written.
 	if err := mayPutType(tok, okf.SkillType); err != nil {
@@ -166,20 +144,9 @@ func (s *Service) PutSkillWithFiles(ctx context.Context, tok *store.Token, slug,
 	if err != nil {
 		return nil, false, err
 	}
-	var (
-		b   *store.Bundle
-		row *store.Concept
-		res store.UpsertConceptResult
-	)
-	err = s.repo.InTx(ctx, func(tx *store.Repo) error {
-		var err error
-		b, row, res, err = s.writeConcept(ctx, tx, tok, slug, prepared.path, c, writeOpts(prepared.opts), func(tx *store.Repo, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult) error {
-			return s.replaceSkillFilesOn(ctx, tx, tok, b.ID, res.ID, row.Path, inputs)
-		})
-		return err
-	})
+	b, row, res, err := s.writeConcept(ctx, tok, slug, prepared.path, c, writeOpts(prepared.opts), &store.SkillFileSet{Files: inputs})
 	if err != nil {
-		return nil, false, err //nolint:wrapcheck // worded inside: an answer of the write as it is, the rest with its operation
+		return nil, false, err
 	}
 	v, _, err := s.written(ctx, b, row, res)
 	return v, prepared.created, err
@@ -245,14 +212,21 @@ type skillFolderOnDisk struct {
 // subdirectory that holds a SKILL.md — in the bundle: the SKILL.md as a
 // Skill concept under skills/<name> (its frontmatter's name, else the
 // folder's; one line `type: Skill` added when the file declares none), and
-// the folder's other files as the concept's files, sealed like every
-// content column. Nothing is stored before every folder is read and has
-// passed: one bad file anywhere refuses the whole import by path, and not
-// even the bundle is created. A re-import is cheap: an unchanged SKILL.md
-// writes no version, an unchanged set of files writes nothing. prune
-// removes the Skill concepts of the bundle whose path the directory no
-// longer holds, with their files — opt-in, as for a bundle. The actor is
-// the CLI's; the command has no token.
+// the folder's other files as the concept's files, stored in the same
+// request as the skill. Nothing is stored before every folder is read and
+// has passed: one bad file anywhere refuses the whole import by path. A
+// re-import is cheap: an unchanged SKILL.md writes no version, an unchanged
+// set of files writes nothing. prune removes the Skill concepts of the
+// bundle whose path the directory no longer holds, with their files —
+// opt-in, as for a bundle. The actor is the CLI's; the command has no token.
+//
+// Not atomic, as a bundle's import is not (journal 028): one request a
+// skill, unawaited — its SKILL.md, chunks, links and files inside it — and
+// one awaited write at the end, the import's row. A run that fails leaves what it
+// stored; when it changed anything the row carries complete:false with the
+// counts, the error says how many skills are stored, and the same command
+// finishes the work. The prune runs only after every write succeeded. An
+// import that stores nothing creates nothing — the bundle included.
 func (s *Service) ImportSkills(ctx context.Context, actor, dir, slug string, prune bool) (*SkillImportStats, error) {
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
@@ -277,88 +251,99 @@ func (s *Service) ImportSkills(ctx context.Context, actor, dir, slug string, pru
 		seen[f.Skill.Name] = f.Dir
 		paths = append(paths, p)
 	}
+	// An existing bundle keeps its title and its description — the files
+	// carry no bundle metadata, and the skills import has none to write: no
+	// refresh, as it always was. A bundle that is not there is a draft the
+	// first skill stored creates.
 	b, err := s.bundle(ctx, slug)
 	switch {
-	case err == nil: // an existing bundle keeps its title and its description
-		for i, f := range folders {
-			if err := s.nameTaken(ctx, s.repo, b.ID, f.Skill.Name, paths[i]); err != nil {
-				return nil, fmt.Errorf("skill folder %s: %w", f.Dir, err)
-			}
-		}
+	case err == nil:
 	case !errors.Is(err, ErrNoBundle):
 		return nil, err
 	default:
-		if b, err = s.ensureBundle(ctx, s.repo, slug, slug, "", ""); err != nil {
+		b = store.DraftBundle(slug, slug, "", "", s.bundleSettings())
+	}
+	st := &SkillImportStats{Skills: len(folders)}
+	if !fresh(b) {
+		for i, f := range folders {
+			if err := s.nameTaken(ctx, s.repo, b.Slug, f.Skill.Name, paths[i]); err != nil {
+				return st, fmt.Errorf("skill folder %s: %w", f.Dir, err)
+			}
+		}
+	}
+	// A run that fails after it changed something ends here: what it wrote
+	// stands, and its row — the awaited write of the sequence — says so.
+	fail := func(err error) (*SkillImportStats, error) {
+		return importFailed(ctx, s, actor, "bundle.import_skills", slug, b, dir, st, err)
+	}
+	for i, f := range folders {
+		p := paths[i]
+		c, err := okf.ParseConcept(p, skillsDir, f.Skill.Doc.Content)
+		if err != nil {
+			return st, fmt.Errorf("import %s: %w", p, err) // ParseSkillDoc promised a concept; a file that is not one is a bug worth an error
+		}
+		inputs, err := skillFileSet(f.Skill.Files)
+		if err != nil {
+			return st, fmt.Errorf("skill folder %s: %w", f.Dir, err) // LoadSkillFolder passed them already
+		}
+		// One request a skill: the SKILL.md, its chunks and links, and its
+		// files — replaced only when the set differs, which the store reads
+		// by each file's hash — and no row, as ever: the import has one.
+		// Unawaited: the sequence's last request, that row, makes them durable.
+		res, err := s.repo.UpsertConceptInSeq(ctx, s.conceptRow(b.ID, c), b, actor, store.WriteOptions{
+			Chunks: chunkInputs(c.Body), Links: linkInputs(c), DerivedFrom: citedEpisodes(c),
+			Files: &store.SkillFileSet{Files: inputs},
+		}, store.Unawaited())
+		if errors.Is(err, store.ErrRequestTooLarge) {
+			return fail(fmt.Errorf("%w: skill folder %s: its files are too large for one request", ErrInvalidSkillFile, f.Dir))
+		}
+		if err != nil {
+			return fail(fmt.Errorf("import %s: %w; %d of %d skills are stored — import again to finish",
+				p, err, st.Created+st.Updated, len(folders)))
+		}
+		switch {
+		case !res.Changed:
+			st.Unchanged++
+		case res.Version == 1:
+			st.Created++
+		default:
+			st.Updated++
+		}
+		st.Files += len(inputs)
+	}
+	if fresh(b) {
+		// A bundle this run's first stored skill created — or nobody: an
+		// import that stores nothing creates nothing, and writes no row.
+		if b, err = s.storedDraft(ctx, slug, b); errors.Is(err, ErrNoBundle) {
+			return st, nil
+		} else if err != nil {
 			return nil, err
 		}
 	}
-
-	st := &SkillImportStats{Skills: len(folders)}
-	// One transaction, like a bundle's import: every SKILL.md, its chunks
-	// and its files, the pruned skills, the edges and the import's own row
-	// commit together or not at all. (It wrote statement by statement: a
-	// failure halfway left some folders in and others out.)
-	err = s.repo.InTx(ctx, func(tx *store.Repo) error {
-		// The bundle's lock first, before a concept row — the writers' order.
-		if err := tx.LockBundle(ctx, b.ID); err != nil {
-			return fmt.Errorf("import skills: %w", err)
-		}
-		for i, f := range folders {
-			p := paths[i]
-			c, err := okf.ParseConcept(p, skillsDir, f.Skill.Doc.Content)
-			if err != nil {
-				return fmt.Errorf("import %s: %w", p, err) // ParseSkillDoc promised a concept; a file that is not one is a bug worth an error
-			}
-			res, err := tx.UpsertConcept(ctx, s.conceptRow(b.ID, c), actor)
-			if err != nil {
-				return fmt.Errorf("import %s: %w", p, err)
-			}
-			switch {
-			case !res.Changed:
-				st.Unchanged++
-			case res.Version == 1:
-				st.Created++
-			default:
-				st.Updated++
-			}
-			if res.Changed {
-				if err := tx.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
-					return fmt.Errorf("import %s: %w", p, err)
-				}
-			}
-			inputs, err := skillFileSet(f.Skill.Files)
-			if err != nil {
-				return fmt.Errorf("skill folder %s: %w", f.Dir, err) // LoadSkillFolder passed them already
-			}
-			if err := s.replaceSkillFilesOn(ctx, tx, nil, b.ID, res.ID, p, inputs); err != nil {
-				return err
-			}
-			st.Files += len(inputs)
-		}
-		if prune {
-			n, err := tx.DeleteSkillsNotIn(ctx, b.ID, paths)
-			if err != nil {
-				return fmt.Errorf("import skills: %w", err)
-			}
-			st.Removed = int(n)
-		}
-		if _, err := s.rebuildEdges(ctx, tx, b.ID, nil); err != nil {
-			return err
-		}
-		pending, err := tx.CountPendingChunks(ctx, b.ID, s.embedName())
+	if prune {
+		gone, err := s.repo.DeleteSkillsNotIn(ctx, b.ID, paths, nil)
+		// gone comes with an error midway: what it deleted stands, and the
+		// failed run's row must speak for it.
+		st.Removed = int(gone)
 		if err != nil {
-			return fmt.Errorf("import skills: %w", err)
+			return fail(fmt.Errorf("import skills: %w", err))
 		}
-		st.Pending = pending
-		detail, err := json.Marshal(st) //nolint:errchkjson // counts
-		if err != nil {
-			return fmt.Errorf("import skills: %w", err)
-		}
-		// The import's row is its last statement, in its transaction.
-		return tx.Audit(ctx, "", actor, "bundle.import_skills", b.ID, dir, detail)
-	})
+	}
+	if _, err := s.relinkBundle(ctx, slug); err != nil {
+		return fail(err)
+	}
+	pending, err := s.repo.CountPendingChunks(ctx, b.ID, s.chunkIdentity())
 	if err != nil {
-		return nil, err //nolint:wrapcheck // worded inside, each step with its path
+		return fail(fmt.Errorf("import skills: %w", err))
+	}
+	st.Pending = pending
+	detail, err := st.row(true)
+	if err != nil {
+		return nil, fmt.Errorf("import skills: %w", err)
+	}
+	// The import's row is the sequence's one awaited write.
+	if err := s.repo.Audit(ctx, "", actor, "bundle.import_skills", b.ID, dir, detail); err != nil {
+		return st, fmt.Errorf("import skills: %w", err)
 	}
 	s.logger.Info("capsa: skills imported", "bundle", slug, "skills", st.Skills, "created", st.Created, "updated", st.Updated,
 		"removed", st.Removed, "files", st.Files, "pending", st.Pending)
@@ -417,7 +402,7 @@ func (s *Service) ExportSkills(ctx context.Context, slug, dir string, overwrite 
 		}
 		return 0, 0, fmt.Errorf("export skills: %w", err)
 	}
-	docs, err := s.repo.ListSkillConcepts(ctx, b.ID)
+	docs, err := s.repo.ListSkillConcepts(ctx, b.Slug)
 	if err != nil {
 		return 0, 0, fmt.Errorf("export skills: %w", err)
 	}

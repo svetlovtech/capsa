@@ -74,7 +74,7 @@ the version and the image tag into it before publishing, so the committed copy
 carries the version of the release it was written for. It describes the
 package as the stdio server (`capsa mcp`, [`docs/mcp.md`](mcp.md) §7): the
 image's entry is `serve`, the registry entry runs `mcp` with
-`CAPSA_DATABASE_URL` and `CAPSA_TOKEN` in the environment.
+`CAPSA_HELIX_URL` and `CAPSA_TOKEN` in the environment.
 
 The release notes GoReleaser writes are its `changelog` settings in
 `.goreleaser.yml`: the commits since the last tag, grouped — Features, Bug

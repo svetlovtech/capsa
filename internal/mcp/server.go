@@ -62,7 +62,9 @@ const (
 		"memory_put stores what must be found later — memory_remember only appends a raw note that search does not find. " +
 		"A cut answer says so: truncated with next_offset or next_cursor, a text ending in …(+N bytes). " +
 		"No model is called; low_confidence is advisory. Paths are concept ids (bundle-relative, without .md); every answer is one JSON object. " +
-		"To learn what changed, memory_changes since a cursor."
+		"To learn what changed, memory_changes since a cursor. " +
+		"Tasks are work, not knowledge: task_list shows a bundle's open ones, task_claim next takes one, task_update closes it; " +
+		"leave what you cannot finish, or what another agent can do, as a task_create."
 	DefaultMaxResultBytes = 32 << 10
 	// cacheTTL is the ttlMs of server/discover and tools/list.
 	cacheTTL = 60 * 1000

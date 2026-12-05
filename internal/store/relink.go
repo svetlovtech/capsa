@@ -1,0 +1,201 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	helix "github.com/helixdb/helix-db/sdks/go"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
+)
+
+// RelinkSource is a concept whose links are to be made again: what names it,
+// the version its file was read at, and the file — the caller parses the
+// links from it.
+type RelinkSource struct {
+	ID      int64  `json:"id"`
+	Key     string `json:"key"`
+	Path    string `json:"path"`
+	Version int    `json:"version"`
+	Content string `json:"content"`
+}
+
+// The properties of a relink's rows: a candidate's link paths, and a
+// source's file.
+var (
+	linkPathProps = []string{"$id", "key", "path", "version", "link_paths"}
+	relinkProps   = []string{"$id", "key", "path", "version", "content"}
+)
+
+// RelinkSources lists the concepts of the bundle that are to be linked
+// again, in path order, each with its file. path "" is every concept of the
+// bundle — the pass after a lint fix, and a maintenance pass; otherwise the
+// concepts whose link_paths name path: the ones that linked to it while it
+// was missing, to be linked now that it is stored. The membership is Go's:
+// the engine has no predicate over an array property, so the bundle's link
+// paths are paged and read here.
+func (r *Repo) RelinkSources(ctx context.Context, slug, path string) ([]RelinkSource, error) {
+	if path == "" {
+		l := bundleListing[RelinkSource]{
+			page: func() *Page { return NewPage(helixdb.LabelConcept).Asc("key").Props(relinkProps...) },
+			size: contentPage,
+			of:   sourceOf,
+		}
+		out, err := l.read(ctx, r, slug, "", "", 0)
+		if err != nil {
+			return nil, opErr("relink sources", err)
+		}
+		return out, nil
+	}
+	prefix := slug + "/"
+	var sources []RelinkSource
+	after := ""
+	for ended := false; !ended; {
+		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).
+			After("key", prefix+after).Asc("key").Limit(listingPage).Props(linkPathProps...))
+		if err != nil {
+			return nil, opErr("relink sources", err)
+		}
+		for i := range rows {
+			if !strings.HasPrefix(rows[i].Str("key"), prefix) {
+				ended = true // the walk left the bundle
+				break
+			}
+			after = rows[i].Str("path")
+			if err := rows[i].Err(); err != nil {
+				return nil, opErr("relink sources", err)
+			}
+			if slices.Contains(rows[i].Strs("link_paths"), path) {
+				sources = append(sources, RelinkSource{ID: rows[i].ID(), Key: rows[i].Str("key"), Path: after, Version: rows[i].Int("version")})
+			}
+		}
+		if len(rows) < listingPage {
+			ended = true
+		}
+	}
+	if len(sources) == 0 {
+		return nil, nil
+	}
+	// The files of the candidates, in one request.
+	ids := make([]int64, len(sources))
+	for i := range sources {
+		ids[i] = sources[i].ID
+	}
+	q := helix.ReadQuery("relink_files")
+	found := q.ParamArray("ids", ids, helix.ParamTypeI64())
+	q.VarAs("files", helix.G().N(helix.NodeParam(found.Name)).ValueMap("$id", "content"))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("files"), &out); err != nil {
+		return nil, opErr("relink sources", err)
+	}
+	files, err := Rows(out["files"])
+	if err != nil {
+		return nil, opErr("relink sources", err)
+	}
+	content := make(map[int64]string, len(files))
+	for i := range files {
+		content[files[i].ID()] = files[i].Str("content")
+		if err := files[i].Err(); err != nil {
+			return nil, opErr("relink sources", err)
+		}
+	}
+	for i := range sources {
+		sources[i].Content = content[sources[i].ID]
+	}
+	return sources, nil
+}
+
+// sourceOf is a relink's row as the pass answers it.
+func sourceOf(row *Row) (RelinkSource, error) {
+	s := RelinkSource{ID: row.ID(), Key: row.Str("key"), Path: row.Str("path"), Version: row.Int("version"), Content: row.Str("content")}
+	return s, row.Err()
+}
+
+// RelinkTo makes a concept's links again from links: its LINKS edges are
+// dropped, and every link whose target is stored — looked up by its key,
+// `bundle + "/" + path` — becomes an edge of its kind; a target that is not
+// there is not an edge. The request is the concept's lane at the version the
+// file was read at: a concept rewritten meanwhile made its own links, and
+// nothing is written (relinked false). The node is touched too — its
+// link_paths are set again — so two link writers conflict and one is sent
+// again, instead of duplicating an edge. No audit row: the old rebuild wrote
+// none. edges is how many links became edges.
+//
+// A pass over many sources is a sequence of requests (doc.go): every request
+// but the last Unawaited, the last awaited. RelinkBundle sends one so.
+func (r *Repo) RelinkTo(ctx context.Context, src RelinkSource, links []LinkInput, opts ...SendOption) (edges int, relinked bool, err error) {
+	// A link twice is one edge; link_paths is what they name, each path once.
+	seen := make(map[LinkInput]bool, len(links))
+	named := make(map[string]bool, len(links))
+	rows := make([]map[string]any, 0, len(links))
+	for _, l := range links {
+		if !seen[l] {
+			seen[l] = true
+			rows = append(rows, map[string]any{"kind": l.Kind, "key": src.bundleKey(l.Path)})
+		}
+		named[l.Path] = true
+	}
+	paths := slices.Sorted(maps.Keys(named))
+	w := newWrite("relink")
+	w.Lookup("c", helixdb.LabelConcept, "key", w.Str("_source_key", src.Key))
+	w.When("u", "c", Of("c", helix.PredEq("version", w.I64("_expected", int64(src.Version)))))
+	w.DropEdges("old", "u", "u", helixdb.EdgeLinks)
+	w.Set("t", "u", "u", helix.Props{helix.Prop("link_paths", w.Strs("_link_paths", paths))})
+	w.Rows("links", rows, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{
+		"kind": helix.ParamTypeString(), "key": helix.ParamTypeString(),
+	}))
+	w.Each("links", func(b *writeBody) {
+		b.Bind("t", helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq("key", helix.ExprParam("key"))))
+		b.When("e", "t", helix.G().N(helix.NodeVar("u")).AddE(helixdb.EdgeLinks, helix.NodeVar("t"),
+			helix.Props{helix.Prop("kind", helix.ExprParam("kind"))}))
+	})
+	// The links the concept has now: as many rows as there are edges.
+	w.Bind("made", helix.G().N(helix.NodeVar("u")).Out(helixdb.EdgeLinks).ValueMap("$id"))
+	ans, err := r.Send(ctx, w, opts...)
+	if err != nil {
+		return 0, false, fmt.Errorf("relink %s: %w", src.Path, err)
+	}
+	if !ans.Has("u") {
+		return 0, false, nil // a source rewritten meanwhile: its own write made its links
+	}
+	return ans.Len("made"), true, nil
+}
+
+// bundleKey is the key of a link's target: the same bundle as the source's.
+func (s RelinkSource) bundleKey(path string) string {
+	slug, _, _ := strings.Cut(s.Key, "/")
+	return slug + "/" + path
+}
+
+// RelinkBundle is the relink pass of a bundle: every source RelinkSources
+// lists is linked again from the links that linksOf reads in its file — the
+// caller's parser, for the store reads no OKF. Every request is Unawaited but
+// the last, which is awaited and makes them all durable; a pass that stops
+// on an error leaves what came before it to the next awaited write of the
+// process. edges is how many links became edges.
+func (r *Repo) RelinkBundle(ctx context.Context, slug, path string, linksOf func(RelinkSource) ([]LinkInput, error)) (edges int, err error) {
+	sources, err := r.RelinkSources(ctx, slug, path)
+	if err != nil {
+		return 0, err
+	}
+	for i, src := range sources {
+		links, err := linksOf(src)
+		if err != nil {
+			return edges, fmt.Errorf("relink %s: %w", src.Path, err)
+		}
+		var opts []SendOption
+		if i < len(sources)-1 {
+			opts = append(opts, Unawaited())
+		}
+		n, _, err := r.RelinkTo(ctx, src, links, opts...)
+		if err != nil {
+			return edges, err
+		}
+		edges += n
+	}
+	return edges, nil
+}
