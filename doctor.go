@@ -63,7 +63,9 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 	}
 	r := &Report{Checks: []Check{}, IndexesBuilt: []string{}}
 	if client != nil {
-		r.URL = client.URL()
+		// Masked: the address may carry a password, and the report is
+		// printed and logged.
+		r.URL = maskURL(client.URL())
 	}
 	if fix {
 		logger.Debug("capsa: doctor --fix: nothing to fix by hand — a missing index is built as at every start")
@@ -93,12 +95,14 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 	}
 	// indexes: built as every process builds them at its start.
 	built, err := client.Ensure(ctx, dim)
-	r.IndexesBuilt = built
+	if built != nil {
+		r.IndexesBuilt = built
+	}
 	var conflict *helixdb.DefinitionConflictError
 	var build *helixdb.IndexBuildError
 	switch {
 	case err == nil:
-		r.add("indexes", StatusOK, fmt.Sprintf("%d built this run, the rest already there", len(built)), "")
+		r.add("indexes", StatusOK, fmt.Sprintf("%d of the graph's %d indexes built this run, the rest already there", len(built), len(helixdb.Indexes(dim))), "")
 	case errors.As(err, &conflict):
 		r.add("indexes", StatusFailed, err.Error(), "drop the index on the server and run again: what it indexed is made again")
 	case errors.As(err, &build):

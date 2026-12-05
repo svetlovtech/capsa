@@ -615,7 +615,9 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 				return r.finish()
 			}
 			r.Database.Reachable = true
-			r.IndexesBuilt = report.IndexesBuilt
+			if report.IndexesBuilt != nil {
+				r.IndexesBuilt = report.IndexesBuilt
+			}
 			for _, check := range report.Checks {
 				switch check.Status {
 				case capsa.StatusFailed:
