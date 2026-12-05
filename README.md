@@ -309,7 +309,7 @@ A restore is the same stop, the volume emptied with the archive unpacked into it
 ```bash
 docker compose stop helix
 docker run --rm -v <project>_helixdata:/data -v "$PWD":/backup alpine sh -c 'cd /data && find . -mindepth 1 -delete && tar -xzf /backup/helixdata.tgz'
-docker compose start helix && capsa stats    # the bundles are back; then search for something you know is in there
+docker compose start helix       # then `capsa stats`: the bundles are back; and search for something you know is in there
 ```
 
 **A copy does not hold the configuration.** The embeddings endpoint, the model, the reranker and the tokens' secrets are capsa's settings, not the server's data. And **a restored copy answers by meaning only under the model its vectors were made with**: a chunk records that model, a vector of another known model is never ranked, and it waits as pending until `capsa index` makes it again — the word search needs no model and answers at once. [The hardened recipe](docs/hardening.md) does the same with an encrypted archive and a fresh volume.
