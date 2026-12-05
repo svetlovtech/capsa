@@ -73,14 +73,14 @@ func TestBoundLimitSaysDefaultAndRange(t *testing.T) {
 	for _, tool := range env.Result.Tools {
 		properties[tool.Name] = tool.InputSchema["properties"].(map[string]any)
 	}
-	for tool, max := range map[string]string{
+	for tool, top := range map[string]string{
 		"memory_search": "50", "memory_list": "500", "memory_changes": "500", "task_list": "200", "memory_inbox": "100",
 	} {
 		limit, ok := properties[tool]["limit"].(map[string]any)
 		require.True(t, ok, "%s takes a limit", tool)
 		description, _ := limit["description"].(string)
 		assert.Equal(t, float64(1), limit["minimum"], tool)
-		assert.Contains(t, description, "1 to "+max, "%s's limit says its range", tool)
+		assert.Contains(t, description, "1 to "+top, "%s's limit says its range", tool)
 		assert.Contains(t, description, "default", "%s's limit says its default", tool)
 	}
 	// The validation runs before any handler: the SDK's text, no tool name.
