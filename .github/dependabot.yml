@@ -1,34 +1,67 @@
-# Dependabot: one PR a week per ecosystem, minor and patch updates grouped.
-# Major updates open on their own: they may break things.
+# Dependabot: version updates, once a week per ecosystem.
+#
+# - The minor and the patch updates come grouped: one pull request an
+#   ecosystem.
+# - A major update comes alone: it may break something, and it is read on
+#   its own.
+# - An update waits seven days after its release, and a major one of a Go
+#   module fourteen (seven is zizmor's floor for its cooldown audit): a
+#   release that is taken back inside that time is never taken here. Security
+#   updates are never delayed by it: the cooldown is for version updates only.
+# - One label, `dependencies`. A label that is not defined in the repository
+#   is ignored by Dependabot (its options reference, read 2026-12-05), which
+#   is what happened to the four the first version of this file named.
+#
+# The HelixDB image (`ghcr.io/helixdb/helixdb`) is watched here too: the
+# `docker` ecosystem reads `docker-compose.yml`, and the image has its own
+# version line (v0.0.N). A pull request that moves it is finished by hand:
+# the pin is written in five places, and `TestOneHelixImageEverywhere` fails
+# until they agree.
+#
+# Dependabot's pull requests skip the PR hygiene job: their titles are
+# Dependabot's, and a dependency bump is not a line of this CHANGELOG.
 version: 2
 updates:
-  # Go modules
+  # Go modules: go.mod and go.sum.
   - package-ecosystem: gomod
     directory: /
     schedule:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
-    labels: ["dependencies", "go"]
+    labels: ["dependencies"]
+    cooldown:
+      default-days: 7
+      # A major of a module may break the build: two weeks, and alone.
+      semver-major-days: 14
     groups:
       go-minor-patch:
         update-types: [minor, patch]
 
-  # GitHub Actions (the workflows and the actions they pin)
+  # GitHub Actions: the workflows and any composite action they pin.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
       day: monday
-    labels: ["dependencies", "ci"]
+    open-pull-requests-limit: 5
+    labels: ["dependencies"]
+    cooldown:
+      default-days: 7
     groups:
-      actions:
-        patterns: ["*"]
+      actions-minor-patch:
+        update-types: [minor, patch]
 
-  # Docker: the Dockerfile base images and docker-compose.yml images
+  # Docker: the base images of the Dockerfile and the images of the compose
+  # file.
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
       day: monday
-    labels: ["dependencies", "docker"]
+    labels: ["dependencies"]
+    cooldown:
+      default-days: 7
+    groups:
+      docker-minor-patch:
+        update-types: [minor, patch]

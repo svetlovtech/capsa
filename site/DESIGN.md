@@ -24,7 +24,7 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
   - precise: hairline rules, tabular monospace figures, a 2px radius, a strict
     two-column register grid.
   - demonstrated: every claim runs as a sequence the eye can follow: a pass
-    walks its stations, a query travels, a lease drains, a value seals. Motion
+    walks its stations, a query travels, a lease drains. Motion
     is a diagram that moves, never decoration.
   - measured: the benchmark as bars and as a table with its caveat, the
     fallback priced as it is, numbers from a run where others put adjectives.
@@ -133,7 +133,7 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
 | wax (seal) | `oklch(0.52 0.19 27)` | `#be2323` |
 | wax-soft | `oklch(0.95 0.035 27)` | `#ffe6e2` |
 | warn | `oklch(0.50 0.11 75)` | `#8a5a00` |
-| term (the sealed block) | `oklch(0.22 0.02 180)` | `#101e1b` |
+| term (the dark register) | `oklch(0.22 0.02 180)` | `#101e1b` |
 
 - Semantic states: the chip for the default model reuses accent-soft (a label
   carries the meaning); the refused verdict reuses wax with its word; the
@@ -143,7 +143,7 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
 - Dark overrides: bg `oklch(0.19 0.014 220)`, surface 0.23, raised 0.27,
   fg `oklch(0.93 0.01 220)`, muted 0.73, border 0.31, border-strong 0.56,
   accent `oklch(0.80 0.085 180)` with a dark accent-fg, wax `oklch(0.72 0.14 27)`,
-  warn `oklch(0.80 0.11 80)`, the sealed block at `oklch(0.16 0.018 180)`.
+  warn `oklch(0.80 0.11 80)`, the dark register at `oklch(0.16 0.018 180)`.
 
 ## Spacing, radius, shadow
 
@@ -164,7 +164,10 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
   voices (the claim in 600, the second sentence in 400 and the muted ink);
   the left side is the lede, the install line, the actions and "for whom",
   its two groups at the top and bottom on wide screens; the right side is
-  the pass.
+  the pass. Since 2026-12-05 the h1 and the lede are the README's words, the
+  install line is `go install …@main`, and the note under it says the status
+  of the latest release; the pass is the service agent's of 2026-12-03, on the
+  store before HelixDB, and its foot says so.
 - The plates, beside the sticky rail, in this order: search by meaning and
   by words; the queue; work an agent can run (the race, the feed); plain
   markdown; plaintext, and what protects it. The last plate holds the register of
@@ -207,8 +210,8 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
   skills 4.
 - A cell's text comes from the contract, not from memory: `task_claim`
   renews a task the token holds; `task_update` takes an `action`;
-  `expected_version` is on `skill_put` and `memory_edit`, not yet on
-  `memory_put` and `memory_deprecate`.
+  `expected_version` is on `skill_put`, `memory_edit`, `memory_put` and
+  `memory_deprecate`; a word is matched whole, with no prefix.
 
 ## Components and states
 
@@ -232,7 +235,7 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
 - Badges: shields-shaped links drawn in HTML (key on the surface, value on
   the accent), each to the URL the README's image badge points at. No
   external image.
-- Disclosures: native `details` for the six questions, the client entries
+- Disclosures: native `details` for the seven questions, the client entries
   and every figure's "in words"; 44px summaries, a pine plus that becomes a
   minus.
 - Focus ring: a 2px pine ring with a 2px gap, as in the console.
@@ -271,11 +274,9 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
      2, the feed's line prints, the second agent's read crosses back, the
      third agent's stale edit crosses, is struck through and refused, then
      it reads the feed and catches up.
-  7. The bars (0 to 4): each bar grows from the left (`scaleX`).
-  8. The seal (0 to 4), in the last plate: a cover holding the plaintext
-     slides right (`translateX(101%)`) off the ciphertext beneath, its edge a
-     2px wax head, and the stamp fades in; three values in turn.
-  9. The terminal: a blank copy of the text is laid over the invisible full
+  7. The bars (0 to 3): each of the three arms grows from the left
+     (`scaleX`).
+  8. The terminal: a blank copy of the text is laid over the invisible full
      text (which keeps the height, so nothing shifts); commands type at
      7 ms a character, prompts first, comments and outputs print at once.
      Skip completes it at once and removes the copy.
@@ -296,8 +297,9 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
 - Mode: product visuals, no photography and no illustration. Everything that
   looks like a picture on the page is made of the product's own data: a
   consolidation pass, a search's intermediate scores, a lint report, an
-  event log, a database row.
-- Three runs, named where their values appear:
+  event log, a node of the graph.
+- Three runs on the store before HelixDB, named where their values appear
+  (the page writes the date and the store beside each):
   1. The service agent's consolidation pass by hand (2026-12-03; bge-m3 on a
      local Ollama; a sealed scratch database; the smoke bundle as `harbor`;
      `a scratch directory`, its `tally.tsv`, `episodes.txt`,
@@ -307,17 +309,24 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
      v3), one task, thirteen applied, two review, five noop, no model call by
      capsa. The page quotes these and re-ran nothing.
   2. The scratch run of the morning (2026-12-03; a throwaway key, discarded;
-     bge-m3; `testdata/smoke`): the sealed values of the last plate, the
-     cosines and key-term boosts of the search plate, the query log's sealed
-     query. Key id `38c2a197`.
-  3. The scratch run of the evening (2026-12-03; main@1335b73; no key; bge-m3;
-     `testdata/smoke`; database dropped, token deleted): the terminal's
-     outputs (`doctor --fix`, `token create --client opencode`, `import`,
-     `config export --out`, `config check`), the search answer with its
-     titles (2,351 bytes; 288 with `fields`), the fallback's `mode: fts`.
-- The benchmark: vectors and grep from `docs/eval/models_strict.md`; the
-  fallback from `docs/eval/fts_neutral.md` (2026-12-03), 24 % R@5 through
-  the product, against the 69 % of a spike the page names as never shipped.
+     bge-m3; `testdata/smoke`): the cosines and key-term boosts of the search
+     plate, whose caption says when and on what store. The last plate shows
+     a node in the clear today; nothing sealed is quoted.
+  3. The scratch run of the evening (2026-12-03; main@9faf096; no key; bge-m3;
+     `testdata/smoke`; database dropped, token deleted): the search answer
+     with its titles (2,351 bytes; 288 with `fields`). The terminal's outputs
+     are of 2026-12-05: every command ran against a scratch server of
+     HelixDB v0.0.21, built from `main`, on a host with no embeddings
+     endpoint; the keys and their order are the tool's, and the import's
+     `pending_chunks` and `embedded` are what an endpoint gives (the run
+     printed 3 and 0).
+- The benchmark: the product's three arms on the graph, from
+  `docs/eval/helixdb.md` (2026-12-05), as three bars and a table with R@1,
+  R@3, R@5, R@10, MRR@10 and the p50 through the product: the word search
+  59 %, the vectors 80 %, with `rerank-3-lite` 90 % at R@5. The bars and the
+  rows of the store before HelixDB (`models_strict.md`, `fts_neutral.md`,
+  2026-12-03) left the page; one sentence keeps their R@5, dated. Under the
+  table, what a search costs, in three lines from the README.
 - Avoid: stock people, gradient blobs, isometric servers, hand-drawn mascots,
   decorative grid backgrounds. The page has no texture beyond its rules.
 
@@ -326,7 +335,7 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
 - Base `oklch(0.19 0.014 220)`, off-white `oklch(0.93 0.01 220)` text,
   elevation by lightness (surface 0.23, raised 0.27), borders lighter than
   the surface, the accent a lighter and less saturated pine with a dark
-  foreground, the wax lighter too. The sealed block stays the darkest surface
+  foreground, the wax lighter too. The dark register stays the darkest surface
   in both themes (it is a different surface, not an inversion of the page).
   No transition on the scheme change.
 
@@ -372,11 +381,11 @@ while the hero plays; every demonstration observed through `data-step` from
 0 while playing to its final step at rest, and its final frame by computed
 style; Replay from 0 to the end; the group filter and the house order of the
 twenty tools; the truth of every `enc1:` string against the morning run's
-values, of the lint verdict, of the benchmark table (the fallback row from
-`fts_neutral.md`, the spike's number once, in its footnote), of the rule
+values, of the lint verdict, of the benchmark table (its three rows from
+  `helixdb.md`), of the rule
 that no two languages are named, and of four sentences the page must carry
-(capsa calls no model; human-reviewed; encrypted backups; words and word
-prefixes); one h1, headings in order, landmarks, names, no duplicate ids,
+(capsa calls no model; human-reviewed; encrypted backups; whole words);
+one h1, headings in order, landmarks, names, no duplicate ids,
 targets; the tabs; Skip on the terminal and the copy of the whole path;
 every link (anchors, relative files on disk, external links answered); the
 meta tags and `og.png` at 1200×630; no horizontal overflow at six widths in
@@ -402,6 +411,18 @@ contrast (3.0:1 and 2.2:1), and Lighthouse audits the first screen while the
 sequence runs. The pass now moves between two states that each pass (the
 muted ink with a hollow dot, the light ink with a filled dot and a green
 number); nothing on the page is dimmed below 4.5:1 at any step.
+
+**The pass of 2026-12-05, the page on HelixDB.** `drive-site.mjs`,
+`contrast.mjs` and `nest.py` are not in the tree, so this pass was checked
+otherwise, in the light scheme: a stack check of the nesting with Python's
+parser (no open element, no misplaced end tag, no duplicate id, one h1, no
+skipped level); no inline script and no inline style (`grep -c -E
+'<script>|style=' site/index.html` is 0); `scripts/doc-links.py` green; and
+in headless Chrome, the page in an iframe of each width, the document's
+`scrollWidth` equal to it at 320, 360, 390, 768, 1024 and 1440 px, nothing
+unclipped past the edge. One render was read by eye, the hero at 1440. No
+colour and no type changed, so the contrast figures above stand; the new
+text reuses the ink of the notes.
 
 The screenshots for the owner are viewport slices stitched afterwards: a
 whole-page capture of a page this tall renders circles where the page has
@@ -456,6 +477,18 @@ an outcome chip stretched to its row's height.
   to reach GitHub.
 
 ## Changelog
+
+- 2026-12-05 (the product on HelixDB): the hero in the README's words, with
+  `go install …@main` and the status of the latest release; the proof rebuilt
+  on the graph's three arms (`docs/eval/helixdb.md`): three bars, a table
+  with R@1 to R@10 and MRR@10, and what a search costs in three lines; the
+  quick start's three ways give the build today (Docker Compose, the `edge`
+  image, `go install`), and the terminal's outputs were captured on HelixDB
+  v0.0.21; every plate says when and on what store; the security model has
+  its ten lines; the sealing-era rules of `style.css` and their colour are
+  gone; a second doctype and the half of a tag before the terminal, both
+  on the page since the port, are removed. The card (`og.html`, `og.png`)
+  was rendered again: its h1 is the page's, and its pass names the store.
 
 - 2026-12-03 (0.2.0): the plaintext mode is the main path. The hero is the
   pitch and one consolidation pass as a ledger; the queue plate shows the

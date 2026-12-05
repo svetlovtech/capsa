@@ -93,6 +93,8 @@ The word search's index stores every chunk's text as terms, which is content, wi
 
 ## Operational guidance
 
+The [HelixDB hardening recipes](docs/hardening.md) exercise TLS and bearer authentication, encrypted object storage, and a stopped-writer backup and restore.
+
 - **Harden the server.** capsa stores plaintext, and its safety is the HelixDB server's and its host's: the server on loopback or a private network, never exposed — it has no authentication of its own; an authenticating proxy in front of it where it must leave the host, its key to capsa as `CAPSA_HELIX_API_KEY`; its data directory on an encrypted volume; TLS between capsa and the server when they are not on one host; telemetry off; and backups whose cipher is on. [`docker-compose.yml`](docker-compose.yml) is the smallest example.
 - **A server without a data directory loses everything at its stop.** `capsa doctor` warns while it sees one (`storage`): give the server `HELIX_DATA_DIR`, a volume.
 - **Backups:** a copy of the server's data directory is the knowledge base itself, in the clear: a backup without a cipher is the whole knowledge base to whoever holds it. `capsa export --slug X --dir D` writes a bundle as plaintext markdown (files `0600`, directories `0750`), and `capsa export --skills` a skill's files the same way: treat the directory as you treat the server's data. `capsa config export` writes an env file with the API keys in clear: mode `0600`, never committed, and handed to a stdio client by reference (`ENV_FILE`), never copied into its configuration.
