@@ -291,7 +291,7 @@ func (r *Repo) UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor
 const writeRounds = 4
 
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bool, actor string, o WriteOptions) (UpsertConceptResult, error) {
+func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bool, actor string, o WriteOptions, opts ...SendOption) (UpsertConceptResult, error) {
 	var last int
 	for range writeRounds {
 		if draft {
@@ -313,7 +313,7 @@ func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bo
 			return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err)
 		}
 		last = p.read
-		ans, err := r.Send(ctx, conceptWrite(c, b, draft, actor, o, p))
+		ans, err := r.Send(ctx, conceptWrite(c, b, draft, actor, o, p), opts...)
 		if err != nil && isRace(err) {
 			continue // a create that lost the unique index: read again
 		}

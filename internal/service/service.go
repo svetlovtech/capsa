@@ -519,8 +519,8 @@ type LintCounts struct {
 // is imported, and the import succeeds.
 //
 // Not atomic (journal 028): a sequence of requests, each its own commit — a
-// concept a request, its chunks, links and cited episodes inside it — ended
-// by one awaited write, the import's row. A run that fails leaves what it
+// concept a request, unawaited, its chunks, links and cited episodes inside
+// it — ended by one awaited write, the import's row. A run that fails leaves what it
 // wrote: the concepts before the failure stand, and when it changed anything
 // the row carries complete:false with the counts; the error names the path
 // and says how many of the directory are stored, and the same command
@@ -599,10 +599,11 @@ func (s *Service) importBundle(ctx context.Context, actor string, src *os.Root, 
 		// One request a concept: the row, its chunks, its links, the
 		// episodes its x-capsa-derived-from cites (for ids that are episodes
 		// of this bundle — a directory exported from another installation
-		// carries none that are) and no row of its own, as ever.
-		res, err := s.repo.UpsertConceptIn(ctx, row, bundle, actor, store.WriteOptions{
+		// carries none that are) and no row of its own, as ever. Unawaited:
+		// the sequence's last request, the import's row, makes them durable.
+		res, err := s.repo.UpsertConceptInSeq(ctx, row, bundle, actor, store.WriteOptions{
 			AnyLeaseRefuses: true, Chunks: chunkInputs(c.Body), Links: linkInputs(c), DerivedFrom: derivedFromOf(c.Frontmatter),
-		})
+		}, store.Unawaited())
 		switch {
 		case errors.Is(err, store.ErrLeaseHeld):
 			left = append(left, c.ID) // its holder's: no version, no chunks, no row
@@ -639,10 +640,12 @@ func (s *Service) importBundle(ctx context.Context, actor string, src *os.Root, 
 		// that landed meanwhile is seen — and is counted with the files left
 		// alone.
 		gone, kept, err := s.repo.DeleteConceptsNotIn(ctx, bundle.ID, paths, &store.AuditRow{Actor: actor, Action: "concept.delete"})
+		// gone comes with an error midway: what it deleted stands, and the
+		// failed run's row must speak for it.
+		st.Removed, st.ClaimedLeft = int(gone), len(left)+int(kept)
 		if err != nil {
 			return fail(fmt.Errorf("import bundle: %w", err))
 		}
-		st.Removed, st.ClaimedLeft = int(gone), len(left)+int(kept)
 	}
 	// The graph follows the stored files: a task a live lease sits on keeps
 	// the file that is stored, so its links are that file's and not the
