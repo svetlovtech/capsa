@@ -11,8 +11,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
@@ -95,13 +93,6 @@ func (g *faultGun) refuse(groups ...[]string) {
 // allow disarms it: everything passes.
 func (g *faultGun) allow() { g.refuse() }
 
-// refused is how many requests the fault has taken so far.
-func (g *faultGun) refused() int {
-	g.tr.mu.Lock()
-	defer g.tr.mu.Unlock()
-	return g.tr.hits
-}
-
 // newFaultClient is a client of the harness's own server whose requests
 // pass one transport: the refuser, unarmed. Everything a test does through
 // it is its own; the groups it arms are the fault.
@@ -120,10 +111,10 @@ func newFaultClient(t *testing.T) (*helixdb.Client, *faultGun) {
 // so a marker on a read's body — a path a lookup names — is refused alike,
 // and every marker a test arms must be one no honest request of the test
 // carries.
-func faultService(t *testing.T, provider embed.Provider) (*Service, *store.Repo, *faultGun) {
+func faultService(t *testing.T) (*Service, *store.Repo, *faultGun) {
 	t.Helper()
 	client, gun := newFaultClient(t)
 	repo := store.New(client)
-	svc := New(repo, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	svc := New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	return svc, repo, gun
 }

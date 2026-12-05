@@ -58,9 +58,9 @@ func newInboxFixture(t *testing.T, cfg Config) *inboxFixture {
 	return &inboxFixture{svc: New(repo, counting, slog.New(slog.DiscardHandler), cfg), repo: repo, client: client, embeds: counting}
 }
 
-func mustBundleID(t *testing.T, svc *Service, slug string) string {
+func mustBundleID(ctx context.Context, t *testing.T, svc *Service, slug string) string {
 	t.Helper()
-	b, err := svc.bundle(t.Context(), slug)
+	b, err := svc.bundle(ctx, slug)
 	require.NoError(t, err)
 	return b.ID
 }
@@ -71,7 +71,7 @@ func mustBundleID(t *testing.T, svc *Service, slug string) string {
 // the mark's to null.
 func episodeRow(ctx context.Context, t *testing.T, f *inboxFixture, id int64) (outcome string, consolidated, vector bool) {
 	t.Helper()
-	bundle := mustBundleID(t, f.svc, "kb")
+	bundle := mustBundleID(ctx, t, f.svc, "kb")
 	states, err := f.repo.ListEpisodeStates(ctx, bundle, 1000)
 	require.NoError(t, err)
 	queue, err := f.repo.ListEpisodeQueue(ctx, bundle, 0, 1000)
@@ -93,7 +93,7 @@ func episodeRow(ctx context.Context, t *testing.T, f *inboxFixture, id int64) (o
 // whether it has its backlog vector.
 func queueVectors(t *testing.T, svc *Service, slug string) []bool {
 	t.Helper()
-	queue, err := svc.repo.ListEpisodeQueue(t.Context(), mustBundleID(t, svc, slug), 0, 1000)
+	queue, err := svc.repo.ListEpisodeQueue(t.Context(), mustBundleID(t.Context(), t, svc, slug), 0, 1000)
 	require.NoError(t, err)
 	out := make([]bool, 0, len(queue))
 	for i := range queue {

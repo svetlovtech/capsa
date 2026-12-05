@@ -88,7 +88,7 @@ func (st *SkillImportStats) changed() int { return st.Created + st.Updated + st.
 func (st *SkillImportStats) row(complete bool) (json.RawMessage, error) {
 	st.Complete = complete
 	raw, err := json.Marshal(st) //nolint:errchkjson // the error is checked below; counts and a bool
-	return raw, err
+	return raw, err              //nolint:wrapcheck // worded by every caller with its action
 }
 
 // skillFileSet checks a set of files as the files of one skill and maps it
@@ -146,7 +146,7 @@ func (s *Service) PutSkillWithFiles(ctx context.Context, tok *store.Token, slug,
 	}
 	b, row, res, err := s.writeConcept(ctx, tok, slug, prepared.path, c, writeOpts(prepared.opts), &store.SkillFileSet{Files: inputs})
 	if err != nil {
-		return nil, false, err //nolint:wrapcheck // worded inside: an answer of the write as it is, the rest with its operation
+		return nil, false, err
 	}
 	v, _, err := s.written(ctx, b, row, res)
 	return v, prepared.created, err

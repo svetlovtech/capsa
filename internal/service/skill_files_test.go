@@ -651,7 +651,7 @@ func TestExportSkillsRefuses(t *testing.T) {
 // skill and its files two requests again, the skill's would land and the
 // first call would leave a version behind.
 func TestPutSkillWithFilesIsOneRequest(t *testing.T) {
-	svc, _, gun := faultService(t, nil)
+	svc, _, gun := faultService(t)
 	_, plain, err := svc.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeSkills}, nil)
 	require.NoError(t, err)
 	gun.refuse([]string{"skill.replace_files"})
@@ -738,7 +738,7 @@ func TestSkillFilesAreInTheFeed(t *testing.T) {
 // the door's: the request of the one skill whose body carries the marker
 // word is refused before it leaves.
 func TestImportSkillsStopsAndIsFinishedByTheNext(t *testing.T) {
-	svc, repo, gun := faultService(t, nil)
+	svc, repo, gun := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := t.Context()
 	const stop = "STOPSKILL-9d21"
