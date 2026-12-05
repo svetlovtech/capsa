@@ -64,13 +64,34 @@ The body is the work: what to do, in which order, what "done" means.
 Two agents race for a task; exactly one wins. A task never stays
 `in_progress` because a worker died.
 
-- The lease is four properties of the task's own node: the claiming token's
+- The lease is seven properties of the task's own node: the claiming token's
   id (`lease_token`), a holder name (`lease_holder`), when it was claimed
-  (`lease_claimed_at`) and `lease_until` — absent when nobody holds it.
-  None of them is content.
+  (`lease_claimed_at`), `lease_until`, and — who holds it (2026-12-05) —
+  `lease_session`, `lease_harness` and `lease_machine`. All of them are
+  absent when nobody holds it. None of them is content.
+- **The three name who is working**, and each comes from the first source
+  that names it: a remote client's headers `X-Capsa-Session`,
+  `X-Capsa-Harness`, `X-Capsa-Machine` ([docs/mcp.md](mcp.md) §6); the
+  environment `CAPSA_SESSION`, `CAPSA_HARNESS`, `CAPSA_MACHINE` of a stdio
+  server (`capsa mcp`); the client's own name for the harness —
+  `clientInfo`, as `name@version`; the entry — the admin API names
+  `admin-api` (the CLI claims no task); and last the parameters `session`,
+  `harness`, `machine` of `task_claim`, which fill what the transport left
+  empty and never what it named. Each is an identifier — 1 to 100 characters
+  of letters, digits and `. _ @ : -` — or absent on the node; a view says
+  `unknown` where no source named it, and nothing is guessed. Only a
+  parameter's own value is refused as invalid: a value another source gave
+  outside the grammar is dropped, for the caller did not choose it. They are
+  set in the claim's own request (no request more), kept by a renewal,
+  removed by a takeover, and cleared with the lease by the release and the
+  janitor. Measured on this host (2026-12-05): OpenCode 2.4.1 and Claude
+  Code 2.0.76 send `clientInfo` and nothing of a session or a machine;
+  OpenCode's model stated its session id in 6 of 6 runs, Claude Code's in
+  0 of 3 — the parameter is there for the first, and its description asks
+  for a value the shell showed and nothing else.
 - **The claim is one request**: its lane takes the task only if it is a Task
   in an open status and free — no lease, or one whose `lease_until` has run
-  out — sets the four properties together, and reads them back. Concurrent
+  out — sets the seven properties together, and reads them back. Concurrent
   callers have exactly one winner; the others answer claimed=false and
   nothing was written for them. A lease that ran out is free.
 - **The queue** (`ClaimNextTask`) reads a page of open tasks in path order,
@@ -183,7 +204,7 @@ write into one is `ErrForbidden`).
 | Method | What |
 |---|---|
 | `TaskCreate(ctx, tok, slug, in TaskInput, opts ...WriteOption) (*ConceptView, error)` | A new task: `type Task`, `status open`, dependencies in `x-capsa-depends-on`. `in.Path` empty → `tasks/<slug of the title>`. `ErrExists` when the path is taken; `store.ErrNotFound` when a dependency is not a task of the bundle, or when a cited episode is not an episode of the bundle. `opts` are the write's: `DerivedFrom` cites the episodes the task came from, as on any write (2026-12-04). |
-| `ClaimTask(ctx, tok, slug, path, holder string) (*ClaimedTask, error)` | Takes the lease of an open (or lease-less `in_progress`) ready task and writes `in_progress` as a new version. |
+| `ClaimTask(ctx, tok, slug, path, holder string) (*ClaimedTask, error)` | Takes the lease of an open (or lease-less `in_progress`) ready task and writes `in_progress` as a new version. The lease names who is calling from the context: `WithCaller(ctx, Caller{Session, Harness, Machine})` — the transport's, the entry's — and `ClaimedTask` and `LeaseView` (`task_list`'s `lease`) answer `{holder, session, harness, machine, claimed_at, expires_at}`, `unknown` where no source named one. |
 | `ClaimNextTask(ctx, tok, slug, prefix, holder string) (*ClaimedTask, error)` | The queue: one ready task in path order under the prefix; `nil, nil` when nothing is ready. |
 | `RenewTask(ctx, tok, slug, path, _ string) (*ClaimedTask, error)` | Extends a live lease; no version. |
 | `CompleteTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status done`, a new version, the lease released. |
@@ -280,7 +301,7 @@ Registered on `main` since 2026-12-03 (`internal/mcp/tasks.go`, `skills.go`), ov
 |---|---|---|---|
 | `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]`, `body?`, `derived_from?[]` (1–200 episode ids the task comes from) | `{bundle, path, title, status, version}` |
 | `task_list` | `read` | `bundle` (required), `status?` (default `open`: the work that waits; `in_progress`, `done`, `failed`, `cancelled` or `all`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` — `notes` on a task is the count of its journal (§1), one read for the page's tasks |
-| `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at, notes?[]} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error. `notes` is the newest notes of the journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal. A claim sends no request more for it: the head of the journal is read back inside the claim's own request. |
+| `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters), `session?`, `harness?`, `machine?` (identifiers of at most 100 characters: they fill what the transport left empty — §1) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at, notes?[]} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error. `notes` is the newest notes of the journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal. A claim sends no request more for it: the head of the journal is read back inside the claim's own request. |
 | `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason?` (with `fail`: stored under `## Outcome`) | `{bundle, path, status, version}` |
 | `task_note` | `write` | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal (§1); the lease rule of §3 applies; the audit row is `task.note`, identifiers only |
 | `skill_list` | `read` | `bundle` (required) | `{skills: SkillSummary[], truncated?, skills_total?}`, in name order; a deprecated skill is left out |
