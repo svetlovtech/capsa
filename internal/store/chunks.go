@@ -19,13 +19,22 @@ import (
 // it walks, and the counts a status page shows. A chunk is pending for a
 // model by an exact rule on its own properties (pendingFor) — never by the
 // `pending` flag alone — on every read that starts from a concept. The one
-// label-wide read, the indexer's page, is served by the index on the flag
-// (IdxChunkPending), so it adopts the model first: when the marker of the
-// installation names another model, the stale chunks are flagged, page by
-// page, and the marker is written last.
+// label-wide read, the indexer's page, walks a cursor of the store's own:
+// `queued`, a range-indexed string that stands on a chunk only while it is
+// pending (queuedOf) — beside the flag `pending`. The chunk nodes' `$id` is
+// no cursor: it has no index, and one built on it lists nothing (the queue's
+// step H1e). So the page adopts the model first: when the marker of the
+// installation names another model, the stale chunks are flagged — the
+// concepts walked on their `key`, `queued` set with the flag — and the marker
+// is written last. The two label-wide walks page the concepts, never the
+// chunks: nothing here ranges over `Chunk.$id`.
 
 // embeddingModelMarker is the Meta node whose `model` is the one the
-// installation's chunks were last adopted to.
+// installation's chunks were last adopted to, and whose `replaced` is the
+// one that adoption replaced — the model the store was last indexed with.
+// The episodes' queue reads the same row: after a switch its stale page is
+// asked through the equality index on `embedding_model` by that model
+// (lastIndexedModel).
 const embeddingModelMarker = "embedding-model"
 
 // adoptFlags is how many stale chunks one request flags, and embedBatch how
@@ -33,8 +42,20 @@ const embeddingModelMarker = "embedding-model"
 // well under the planner's budget (doc.go, "The size of one request").
 const (
 	adoptFlags = 500
-	embedBatch = 200
+	// adoptConcepts is how many concepts one page of the adopt pass reads.
+	adoptConcepts = 64
+	embedBatch    = 200
 )
+
+// queuedOf is a pending chunk's place in the indexer's page: the concept's
+// key, a space, and the ordinal in six digits — fixed on both sides of the
+// last space, so the range orders a concept's chunks by their ordinal and
+// the concepts by their key. Two concepts written in one millisecond do not
+// tie, as a write time would make them. (An ordinal of a million or more
+// would break the width: no concept has so many chunks.)
+func queuedOf(key string, ord int) string {
+	return fmt.Sprintf("%s %06d", key, ord)
+}
 
 // pendingFor is what makes a chunk pending for a model: no vector; or — when
 // a model is named (m is its parameter) — a vector another model made, or
@@ -108,11 +129,14 @@ func (r *Repo) setEmbeddings(ctx context.Context, conceptID int64, version int, 
 		lane, set := "c"+n, "s"+n
 		w.When(lane, "cn", helix.G().N(helix.NodeVar("cn")).Out(helixdb.EdgeHasChunk).
 			Where(helix.PredAnd(helix.PredEq("ord", w.I64("ord"+n, int64(ord))), pendingFor(model, m))))
+		// The chunk's place in the indexer's page goes with the flag: `queued`
+		// stands on a chunk only while it is pending (RemoveProperty works
+		// under its range index — measured on v0.0.21).
 		w.Set(set, lane, lane, helix.Props{
 			helix.Prop("embedding", w.F32s("vec"+n, vecs[i])),
 			helix.Prop("embedding_model", m),
 			helix.Prop("pending", helix.ExprVal(false)),
-		})
+		}, "queued")
 	}
 	var opts []SendOption
 	if !awaited {
@@ -139,31 +163,33 @@ func (r *Repo) ListPendingChunks(ctx context.Context, limit int, model string) (
 }
 
 // ListPendingChunksAfter is ListPendingChunks from after key on, in the
-// listing's order — the chunk nodes' own `$id`, which a write gives in the
-// order it made them. Every chunk comes with its concept's path, version and
-// title. A pass over the chunks resumes after the last one it
-// took, so a chunk the provider refused — still pending — is left behind
-// the pass and tried again by the next. The key names a chunk by its concept
-// and ordinal; one lookup translates it, and a concept that is gone (its
-// chunks were replaced) puts the cursor back at the beginning.
+// order of `queued` — the concept's key, then the ordinal: every chunk comes
+// with its concept's path, version and title. A pass over the chunks resumes
+// after the last one it took, so a chunk the provider refused — still
+// pending — is left behind the pass and tried again by the next. The key
+// names a chunk by its concept and ordinal; one lookup translates it (the
+// concept's key), and a concept that is gone (its chunks were replaced) puts
+// the cursor back at the beginning.
 //
-// The page is the label-wide read of the flag `pending`, on its index, and
-// adopts the model first (adoptModel). With no model named nothing is
-// adopted, and a flagged chunk counts as pending: with nobody to embed for,
-// the flag is what the installation marked.
+// The page is the label-wide read of the flagged chunks on the range of
+// `queued` — one bound, a seek at every depth — and adopts the model first
+// (adoptModel). With no model named nothing is adopted, and a flagged chunk
+// counts as pending: with nobody to embed for, the flag is what the
+// installation marked. A chunk written before `queued` was kept is not
+// listed: its concept's next write gives it one.
 func (r *Repo) ListPendingChunksAfter(ctx context.Context, limit int, model string, after ChunkKey) ([]PendingChunk, error) {
 	if err := r.adoptModel(ctx, model); err != nil {
 		return nil, err
 	}
-	afterID, err := r.chunkIDAt(ctx, after)
+	from, err := r.queuedAt(ctx, after)
 	if err != nil {
 		return nil, err
 	}
 	q := helix.ReadQuery("pending_chunks")
 	q.VarAs("k", helix.G().NWithLabelWhere(helixdb.LabelChunk, helix.SourceAnd(
 		helix.SourceEq("pending", q.ParamBool("flagged", true)),
-		helix.SourceGt("$id", q.ParamI64("after_id", afterID)))).
-		OrderBy("$id", helix.OrderAsc).Limit(limit))
+		helix.SourceGt("queued", q.ParamString("after", from)))).
+		OrderBy("queued", helix.OrderAsc).Limit(limit))
 	// Two projections of the page's nodes: the chunks, and — behind each, in
 	// the chunk's order — the one concept a chunk has. (A value_map'd
 	// variable is a scalar stream: the nodes are bound once, on their own.)
@@ -238,37 +264,43 @@ func pendingOf(out map[string]json.RawMessage, chunks, concepts string, one bool
 	return list, nil
 }
 
-// chunkIDAt is the `$id` of the chunk at the cursor's place: zero for the
-// zero key, and for a concept that is gone or has no chunk at that ordinal.
-func (r *Repo) chunkIDAt(ctx context.Context, after ChunkKey) (int64, error) {
+// queuedAt is the cursor's place in the order of `queued`: "" for the zero
+// key and for a concept that is gone; otherwise the concept's key and the
+// ordinal — whether or not a chunk stands there, the place is the same one
+// the chunk was written with.
+func (r *Repo) queuedAt(ctx context.Context, after ChunkKey) (string, error) {
 	if after.ConceptID == 0 {
-		return 0, nil
+		return "", nil
 	}
-	q := helix.ReadQuery("chunk_at")
+	q := helix.ReadQuery("queued_at")
 	ids := q.ParamArray("ids", []int64{after.ConceptID}, helix.ParamTypeI64())
-	q.VarAs("k", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeHasChunk).
-		Where(helix.PredEq("ord", q.ParamI64("ord", after.Ord))).Limit(1).ValueMap("$id"))
+	q.VarAs("cn", helix.G().N(helix.NodeParam(ids.Name)).ValueMap("key"))
 	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("k"), &out); err != nil {
-		return 0, opErr("list pending chunks", err)
+	if err := r.read(ctx, q.Returning("cn"), &out); err != nil {
+		return "", opErr("list pending chunks", err)
 	}
-	rows, err := Rows(out["k"])
+	rows, err := Rows(out["cn"])
 	if err != nil {
-		return 0, fmt.Errorf("list pending chunks: %w", err)
+		return "", fmt.Errorf("list pending chunks: %w", err)
 	}
 	if len(rows) == 0 {
-		return 0, nil
+		return "", nil
 	}
-	return rows[0].ID(), rows[0].Err()
+	return queuedOf(rows[0].Str("key"), after.Ord), rows[0].Err()
 }
 
 // adoptModel makes the flag `pending` true for every chunk whose stored
 // vector the model did not make, when the installation was last adopted to
-// another model — and writes the marker last, awaited. The vector is kept
-// (never ranked for the model, overwritten when made again). Page-wise, so
-// a corpus of any size is a sequence of bounded requests. With no model
-// named nothing is adopted; a marker that already names the model is one
-// read.
+// another model — and writes the marker last, awaited: the model, and beside
+// it the one this adoption replaced (`replaced`), which the episodes' queue
+// is asked by after a switch (lastIndexedModel). The vector is kept
+// (never ranked for the model, overwritten when made again), and the chunk
+// takes its place in the indexer's page: `queued`, set beside the flag. The
+// walk is over the concepts, a page of them on the `key` range at a time,
+// each page's stale chunks read under them and flagged adoptFlags at a
+// time, unawaited — a corpus of any size is a sequence of bounded requests.
+// With no model named nothing is adopted; a marker that already names the
+// model is one read.
 func (r *Repo) adoptModel(ctx context.Context, model string) error {
 	if model == "" {
 		return nil
@@ -281,39 +313,119 @@ func (r *Repo) adoptModel(ctx context.Context, model string) error {
 	if found && row.Str("model") == model {
 		return row.Err()
 	}
-	var after int64
+	var after string
+	var batch []staleChunk
 	for {
-		page := NewPage(helixdb.LabelChunk).After("$id", after).Asc("$id").Limit(adoptFlags).Props("$id")
-		page.Where(staleFor(page.q.ParamString("stale_model", model)))
-		rows, err := r.Rows(ctx, page)
+		page, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After("key", after).Asc("key").Limit(adoptConcepts).Props("$id", "key"))
 		if err != nil {
 			return opErr(op, err)
 		}
-		if len(rows) == 0 {
-			break
-		}
-		ids := make([]int64, len(rows))
-		for i := range rows {
-			ids[i] = rows[i].ID()
-		}
-		after = ids[len(ids)-1]
-		w := newWrite("flag_stale_chunks")
-		w.Bind("c", ByID(w.I64s("ids", ids)))
-		w.Set("s", "c", "c", helix.Props{helix.Prop("pending", helix.ExprVal(true))})
-		if _, err := r.Send(ctx, w, Unawaited()); err != nil {
+		if err := rowErr(page); err != nil {
 			return opErr(op, err)
 		}
+		if len(page) == 0 {
+			break
+		}
+		ids := make([]int64, len(page))
+		for i := range page {
+			ids[i] = page[i].ID()
+		}
+		stale, err := r.staleChunksOf(ctx, ids, model)
+		if err != nil {
+			return opErr(op, err)
+		}
+		batch = append(batch, stale...)
+		if len(batch) >= adoptFlags {
+			if err := r.flagStale(ctx, batch[:adoptFlags], model); err != nil {
+				return opErr(op, err)
+			}
+			batch = batch[adoptFlags:]
+		}
+		after = page[len(page)-1].Str("key")
+	}
+	if len(batch) > 0 {
+		if err := r.flagStale(ctx, batch, model); err != nil {
+			return opErr(op, err)
+		}
+	}
+	prev := ""
+	if found {
+		prev = row.Str("model")
 	}
 	w := newWrite("adopt_embedding_model")
 	name := w.Str("name", embeddingModelMarker)
 	m := w.Str("model", model)
+	// Beside the model, the one this adoption replaced ("" when none was
+	// adopted before): the episodes' queue is asked by it after a switch.
+	was := w.Str("replaced", prev)
 	w.Lookup("mk", helixdb.LabelMeta, "name", embeddingModelMarker)
-	w.Unless("new_marker", "mk", helix.G().AddN(helixdb.LabelMeta, helix.Props{helix.Prop("name", name), helix.Prop("model", m)}))
-	w.Set("set_marker", "mk", "mk", helix.Props{helix.Prop("model", m)})
+	w.Unless("new_marker", "mk", helix.G().AddN(helixdb.LabelMeta, helix.Props{
+		helix.Prop("name", name), helix.Prop("model", m), helix.Prop("replaced", was),
+	}))
+	w.Set("set_marker", "mk", "mk", helix.Props{helix.Prop("model", m), helix.Prop("replaced", was)})
 	if _, err := r.Send(ctx, w); err != nil {
 		return opErr(op, err)
 	}
 	return nil
+}
+
+// staleChunk is a chunk to flag in the adopt pass: the chunk by its id, and
+// the place it takes in the indexer's page.
+type staleChunk struct {
+	id     int64
+	queued string
+}
+
+// staleChunksOf reads, under the concepts ids, the chunks whose stored
+// vector the model did not make (staleFor), each with its concept's key —
+// one request: the concepts by id, their chunks with the rule, and the
+// concept behind each of them, in the chunk's order.
+func (r *Repo) staleChunksOf(ctx context.Context, ids []int64, model string) ([]staleChunk, error) {
+	q := helix.ReadQuery("stale_chunks_of")
+	cn := q.ParamArray("ids", ids, helix.ParamTypeI64())
+	m := q.ParamString("stale_model", model)
+	q.VarAs("k", helix.G().N(helix.NodeParam(cn.Name)).Out(helixdb.EdgeHasChunk).Where(staleFor(m)))
+	q.VarAs("kr", helix.G().N(helix.NodeVar("k")).ValueMap("$id", "ord"))
+	q.VarAs("ck", helix.G().N(helix.NodeVar("k")).In(helixdb.EdgeHasChunk).ValueMap("key"))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("kr", "ck"), &out); err != nil {
+		return nil, err
+	}
+	k, err := Rows(out["kr"])
+	if err != nil {
+		return nil, fmt.Errorf("stale chunks: %w", err)
+	}
+	ck, err := Rows(out["ck"])
+	if err != nil {
+		return nil, fmt.Errorf("stale chunks: %w", err)
+	}
+	if len(k) != len(ck) {
+		return nil, fmt.Errorf("stale chunks: %d chunks and %d concepts behind them", len(k), len(ck))
+	}
+	stale := make([]staleChunk, 0, len(k))
+	for i := range k {
+		stale = append(stale, staleChunk{id: k[i].ID(), queued: queuedOf(ck[i].Str("key"), k[i].Int("ord"))})
+	}
+	return stale, errors.Join(rowErr(k), rowErr(ck))
+}
+
+// flagStale flags the chunks in one request, unawaited: each by its id and
+// still stale for the model — judged inside the request, on what stands
+// when it runs — with `pending` true and its `queued`. The marker of the
+// adoption is written after every batch, awaited (adoptModel): one awaited
+// write makes the earlier ones durable (doc.go, "A sequence of requests").
+func (r *Repo) flagStale(ctx context.Context, batch []staleChunk, model string) error {
+	w := newWrite("flag_stale_chunks")
+	m := w.Str("stale_model", model)
+	for i := range batch {
+		n := strconv.Itoa(i)
+		w.Bind("c"+n, ByID(w.I64s("ids"+n, []int64{batch[i].id}), staleFor(m)))
+		w.Set("s"+n, "c"+n, "c"+n, helix.Props{
+			helix.Prop("pending", helix.ExprVal(true)), helix.Prop("queued", w.Str("queued"+n, batch[i].queued)),
+		})
+	}
+	_, err := r.Send(ctx, w, Unawaited())
+	return err
 }
 
 // CountPendingChunks returns how many chunks of the bundle (of every bundle

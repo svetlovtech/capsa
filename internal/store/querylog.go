@@ -2,8 +2,9 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
@@ -21,9 +22,9 @@ var queryLogProps = []string{"nid", "tool", "query", "mode", "latency_ms", "resu
 // every content value. The row is a node of its own, with no counter and no
 // audit row: a search must not contend with the audit sequence.
 //
-// The request is awaited unless an option says otherwise (Unawaited): the
-// row is written after every search, and one flush interval of the
-// write-ahead log on each is the caller's to choose.
+// The row records use, not knowledge: the service sends it unawaited after
+// every search (Unawaited; doc.go, "A sequence of requests" — the
+// exception), and nothing waits for a flush of the write-ahead log on it.
 func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, opts ...SendOption) error {
 	w := newWrite("query_log")
 	props := helix.Props{
@@ -91,120 +92,53 @@ func (r *Repo) RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, e
 // QueryStats aggregates the query log per tool: the calls, how many of them
 // in the vector mode (`vector` exactly: `vector+rerank` is another mode), the
 // mean latency and result count, and when the tool was last used. Ordered by
-// tool. The aggregates are the engine's — groupCount over the label in the
-// server, and per tool the means and the newest row through the `tool`
-// index — never every row over the wire.
+// tool. It reads the counters the fold keeps and the unfolded tail after the
+// watermark — pages by `at`, walked to their end and added up here — and
+// never the label: no answer grows with the folded log. The tail is the rows
+// of the last grace once the fold is caught up. A backlog left for the
+// janitor — every log written before the fold existed — costs a page of it,
+// here as in the fold, and the statistics are true all the same; a full
+// page is cut at a whole millisecond, so the next one, bound after the last
+// row kept, reads that millisecond from its start.
 func (r *Repo) QueryStats(ctx context.Context) ([]QueryStats, error) {
-	q := helix.ReadQuery("query_stats")
-	q.VarAs("calls", helix.G().NWithLabel(helixdb.LabelQueryLog).GroupCount("tool"))
-	q.VarAs("vector", helix.G().NWithLabel(helixdb.LabelQueryLog).Where(helix.PredEq("mode", "vector")).GroupCount("tool"))
-	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("calls", "vector"), &out); err != nil {
-		return nil, opErr("query stats", err)
-	}
-	calls, err := counted(out["calls"])
-	if err != nil {
-		return nil, fmt.Errorf("query stats: %w", err)
-	}
-	vector, err := counted(out["vector"])
-	if err != nil {
-		return nil, fmt.Errorf("query stats: the vector calls: %w", err)
-	}
-	if len(calls) == 0 {
-		return nil, nil
-	}
-	// Per tool, in one request: the two means and the newest row's time —
-	// aggregateBy reads numbers, so `at` of the newest row is a page's.
-	q = helix.ReadQuery("query_stats_by_tool")
-	names := make([]string, 0, 3*len(calls))
-	vectorCalls := make(map[string]int64, len(vector))
-	for _, c := range vector {
-		vectorCalls[c.tool] = c.n
-	}
-	for i, c := range calls {
-		lat, res, last := fmt.Sprintf("lat%d", i), fmt.Sprintf("res%d", i), fmt.Sprintf("last%d", i)
-		source := helix.SourceEq("tool", q.ParamString(fmt.Sprintf("tool%d", i), c.tool))
-		q.VarAs(lat, helix.G().NWithLabelWhere(helixdb.LabelQueryLog, source).AggregateBy(helix.AggregateMean, "latency_ms"))
-		q.VarAs(res, helix.G().NWithLabelWhere(helixdb.LabelQueryLog, source).AggregateBy(helix.AggregateMean, "results"))
-		// The newest row: one bound from below the lowest id, read backwards.
-		q.VarAs(last, helix.G().
-			NWithLabelWhere(helixdb.LabelQueryLog, helix.SourceAnd(source, helix.SourceGt("nid", q.ParamI64(fmt.Sprintf("low%d", i), -1)))).
-			OrderBy("nid", helix.OrderDesc).Limit(1).ValueMap("at"))
-		names = append(names, lat, res, last)
-	}
-	out = nil
-	if err := r.read(ctx, q.Returning(names...), &out); err != nil {
-		return nil, opErr("query stats", err)
-	}
-	stats := make([]QueryStats, len(calls))
-	for i, c := range calls {
-		s := QueryStats{Tool: c.tool, Calls: c.n, VectorCalls: vectorCalls[c.tool]}
-		if s.AvgLatencyMs, err = meanOf(out[fmt.Sprintf("lat%d", i)], "latency_ms"); err != nil {
-			return nil, fmt.Errorf("query stats: %w", err)
-		}
-		if s.AvgResults, err = meanOf(out[fmt.Sprintf("res%d", i)], "results"); err != nil {
-			return nil, fmt.Errorf("query stats: %w", err)
-		}
-		last, err := Rows(out[fmt.Sprintf("last%d", i)])
-		if err != nil {
-			return nil, fmt.Errorf("query stats: %w", err)
-		}
-		if len(last) > 1 {
-			return nil, fmt.Errorf("query stats: the newest row of %s answered %d rows where one was asked", c.tool, len(last))
-		}
-		if len(last) == 1 {
-			s.LastUsedAt = last[0].TimePtr("at")
-			if err := last[0].Err(); err != nil {
-				return nil, fmt.Errorf("query stats: %w", err)
-			}
-		}
-		stats[i] = s
-	}
-	return stats, nil
-}
-
-// toolCount is one group of a groupCount: the value and how many rows carry it.
-type toolCount struct {
-	tool string
-	n    int64
-}
-
-// counted decodes a groupCount answer by tool: one object per value with its
-// count, in the order the engine gives — by value.
-func counted(raw json.RawMessage) ([]toolCount, error) {
-	rows, err := Rows(raw)
+	counters, err := r.queryLogCounters(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]toolCount, len(rows))
-	for i := range rows {
-		out[i] = toolCount{tool: rows[i].Str("tool"), n: rows[i].Int64("count")}
-		if err := rows[i].Err(); err != nil {
-			return nil, err
+	bound := queryLogBound(counters.watermark)
+	for {
+		rows, err := r.Rows(ctx, NewPage(helixdb.LabelQueryLog).After("at", bound).Asc("at").
+			Limit(queryLogTailRows).Props("tool", "mode", "latency_ms", "results", "at"))
+		if err != nil {
+			return nil, opErr("query stats", err)
 		}
+		for i := range rows {
+			if err := rows[i].Err(); err != nil {
+				return nil, fmt.Errorf("query stats: %w", err)
+			}
+		}
+		full := len(rows) == queryLogTailRows
+		if full {
+			rows = cutQueryLogBefore(rows, rows[len(rows)-1].Time("at"))
+		}
+		addQueryLogRows(counters.tools, rows)
+		if !full {
+			break
+		}
+		bound = Millis(rows[len(rows)-1].Time("at"))
 	}
+	out := make([]QueryStats, 0, len(counters.tools))
+	for tool, s := range counters.tools {
+		stat := QueryStats{Tool: tool, Calls: s.calls, VectorCalls: s.vector}
+		if s.calls > 0 {
+			stat.AvgLatencyMs = float64(s.latency) / float64(s.calls)
+			stat.AvgResults = float64(s.results) / float64(s.calls)
+		}
+		if !s.last.IsZero() {
+			stat.LastUsedAt = &s.last
+		}
+		out = append(out, stat)
+	}
+	slices.SortFunc(out, func(a, b QueryStats) int { return strings.Compare(a.Tool, b.Tool) })
 	return out, nil
-}
-
-// meanOf decodes an aggregateBy(mean) answer over a property: one object
-// keyed by the property and the function — or a scalar for an empty stream,
-// which is a mean of nothing.
-func meanOf(raw json.RawMessage, prop string) (float64, error) {
-	rows, err := Rows(raw)
-	if err != nil {
-		var scalar float64
-		if json.Unmarshal(raw, &scalar) == nil {
-			return 0, nil
-		}
-		return 0, err
-	}
-	switch len(rows) {
-	case 0:
-		return 0, nil
-	case 1:
-		mean := rows[0].Float64(prop + "_Mean")
-		return mean, rows[0].Err()
-	default:
-		return 0, fmt.Errorf("an aggregate of %s answered %d rows where one was asked", prop, len(rows))
-	}
 }

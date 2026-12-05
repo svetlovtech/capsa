@@ -173,25 +173,37 @@ func (s RelinkSource) bundleKey(path string) string {
 
 // RelinkBundle is the relink pass of a bundle: every source RelinkSources
 // lists is linked again from the links that linksOf reads in its file — the
-// caller's parser, for the store reads no OKF. Every request is Unawaited but
-// the last, which is awaited and makes them all durable; a pass that stops
-// on an error leaves what came before it to the next awaited write of the
-// process. edges is how many links became edges.
-func (r *Repo) RelinkBundle(ctx context.Context, slug, path string, linksOf func(RelinkSource) ([]LinkInput, error)) (edges int, err error) {
+// caller's parser, for the store reads no OKF. edges is how many links
+// became edges.
+//
+// A pass of its own is a sequence (doc.go): every request Unawaited but the
+// last, which is awaited and makes them all durable; a pass that stops on an
+// error leaves what came before it to the next awaited write of the process.
+// A caller whose own sequence goes on — an import, whose last request is its
+// audit row — hands Unawaited, and every request of the pass goes unawaited
+// under that row.
+func (r *Repo) RelinkBundle(ctx context.Context, slug, path string, linksOf func(RelinkSource) ([]LinkInput, error), opts ...SendOption) (edges int, err error) {
 	sources, err := r.RelinkSources(ctx, slug, path)
 	if err != nil {
 		return 0, err
+	}
+	cfg := sendConfig{await: true}
+	for _, opt := range opts {
+		opt(&cfg)
 	}
 	for i, src := range sources {
 		links, err := linksOf(src)
 		if err != nil {
 			return edges, fmt.Errorf("relink %s: %w", src.Path, err)
 		}
-		var opts []SendOption
-		if i < len(sources)-1 {
-			opts = append(opts, Unawaited())
+		var mode []SendOption
+		switch {
+		case !cfg.await:
+			mode = opts // the caller's: Unawaited, on every request
+		case i < len(sources)-1:
+			mode = []SendOption{Unawaited()}
 		}
-		n, _, err := r.RelinkTo(ctx, src, links, opts...)
+		n, _, err := r.RelinkTo(ctx, src, links, mode...)
 		if err != nil {
 			return edges, err
 		}

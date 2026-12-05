@@ -190,12 +190,16 @@ func TestPageOfAndLookups(t *testing.T) {
 	assert.False(t, found)
 	assert.Nil(t, row)
 
-	row, found, err = r.One(ctx, helixdb.LabelConcept, "$id", id, "key", "version")
+	// By the node's own id — through the id parameter (OneByID): a lookup
+	// with `$id` is a page on a property no index covers, and the engine's
+	// diagnostics name it.
+	row, found, err = r.OneByID(ctx, id, "key", "version")
 	require.NoError(t, err)
 	require.True(t, found, "a lookup by the node's own id")
 	assert.Equal(t, "kb/notes/a", row.Str("key"))
 	assert.Equal(t, int64(3), row.Int64("version"))
 	require.NoError(t, row.Err())
+	assert.Empty(t, engineNames(ctx, t, r.client, "Concept.$id"), "a node is read back through the id parameter, not by a page on $id")
 
 	slug, err := r.bundleSlug(ctx, b.ID)
 	require.NoError(t, err)
@@ -205,23 +209,30 @@ func TestPageOfAndLookups(t *testing.T) {
 }
 
 // A bound and an equality typed as a time are sent as the graph keeps an
-// instant: an i64 of epoch milliseconds, exclusive as every bound is.
+// instant: an i64 of epoch milliseconds, exclusive as every bound is. The
+// property is under an index (QueryLog.at): a page bound on one that is not
+// is a scan the engine's diagnostics name, and the suite leaves none behind.
 func TestPageBoundAsATime(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
-	b := seedBundle(t, r, "kb")
-	at := b.CreatedAt
+	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "", "", "fts", time.Millisecond, 1, nil))
+	logged, err := r.Rows(ctx, NewPage(helixdb.LabelQueryLog).Eq("mode", "fts").Limit(1).Props("at"))
+	require.NoError(t, err)
+	require.Len(t, logged, 1, "the row the search's log writes")
+	at := logged[0].Time("at")
 	names := func(p *Page) []string {
 		rows, err := r.Rows(ctx, p)
 		require.NoError(t, err)
 		out := make([]string, len(rows))
 		for i := range rows {
-			out[i] = rows[i].Str("slug")
+			out[i] = rows[i].Str("tool")
 		}
 		return out
 	}
-	assert.Equal(t, []string{"kb"}, names(NewPage(helixdb.LabelBundle).After("created_at", at.Add(-time.Millisecond)).Props("slug")))
-	assert.Empty(t, names(NewPage(helixdb.LabelBundle).After("created_at", at).Props("slug")), "the bound is exclusive, to the millisecond")
-	assert.Equal(t, []string{"kb"}, names(NewPage(helixdb.LabelBundle).Before("created_at", at.Add(time.Millisecond)).Props("slug")))
-	assert.Equal(t, []string{"kb"}, names(NewPage(helixdb.LabelBundle).Eq("created_at", at).Props("slug")))
+	assert.Equal(t, []string{"memory_search"}, names(NewPage(helixdb.LabelQueryLog).After("at", at.Add(-time.Millisecond)).Props("tool")))
+	assert.Empty(t, names(NewPage(helixdb.LabelQueryLog).After("at", at).Props("tool")), "the bound is exclusive, to the millisecond")
+	assert.Equal(t, []string{"memory_search"}, names(NewPage(helixdb.LabelQueryLog).Before("at", at.Add(time.Millisecond)).Props("tool")))
+	assert.Equal(t, []string{"memory_search"}, names(NewPage(helixdb.LabelQueryLog).Eq("at", at).Props("tool")))
+	assert.Empty(t, engineNames(ctx, t, r.client, "QueryLog.at", "every QueryLog node"),
+		"the page's bounds and its equality are on an indexed property, read through the index on mode")
 }

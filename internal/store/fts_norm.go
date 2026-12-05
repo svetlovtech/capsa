@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
@@ -220,29 +222,76 @@ func isRUVowel(r rune) bool {
 	return false
 }
 
+// fillBatch is how many chunks one request of a fill sets — two steps a
+// chunk, well under the planner's budget (doc.go, "The size of one request").
+const fillBatch = 200
+
 // FillTextNorm makes the `text_norm` of the chunks that have none — written
-// before the normalisation was turned on — up to limit of them in `$id`
-// order after the id. One page: a read of the chunks' heading and text, and
-// one write that sets each its normalised property; nothing else of a chunk
-// changes and no audit row is written (the content is what it was, as in
-// the indexer's pass). It answers how many it made and the last id of the
-// page, the cursor of the next call; a page shorter than limit was the
-// last. A page's write is awaited like any request unless Unawaited is
-// given: a pass over many pages sends every page but its last that way.
-func (r *Repo) FillTextNorm(ctx context.Context, after int64, limit int, opts ...SendOption) (made int, last int64, err error) {
+// before the normalisation was turned on — concept by concept: the concepts
+// in key order after the key, up to limit of them in a page, and the chunks
+// under them that lack the property. One page: a read of the concepts and
+// of those chunks' heading and text, then one write per fillBatch of them
+// that sets each its normalised property; nothing else of a chunk changes
+// and no audit row is written (the content is what it was, as in the
+// indexer's pass). It answers how many it made, the key of the last concept
+// of the page — the cursor of the next call — and whether the page was
+// full: more concepts may stand after it. The walk is over the concepts on
+// their `key` range: no page of it ranges over the chunk nodes' `$id`,
+// which no index orders. A page's writes are awaited like any request
+// unless Unawaited is given: a pass over many pages sends every page but its
+// last that way. A page of nothing (limit zero) is nothing.
+func (r *Repo) FillTextNorm(ctx context.Context, after string, limit int, opts ...SendOption) (made int, last string, more bool, err error) {
 	if limit <= 0 {
-		return 0, after, nil
+		return 0, after, false, nil
 	}
-	page := NewPage(helixdb.LabelChunk).After("$id", after).Asc("$id").Limit(limit).Props("$id", "heading", "text")
-	page.Where(helix.SourceIsNull(PropTextNorm))
-	rows, err := r.Rows(ctx, page)
+	cs, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After("key", after).Asc("key").Limit(limit).Props("$id", "key"))
 	if err != nil {
-		return 0, after, opErr("fill normalised words", err)
+		return 0, after, false, opErr("fill normalised words", err)
 	}
-	if len(rows) == 0 {
+	if err := rowErr(cs); err != nil {
+		return 0, after, false, fmt.Errorf("fill normalised words: %w", err)
+	}
+	if len(cs) == 0 {
 		// Nothing is left: an empty request is not one to the engine — its
 		// planner refuses a batch with no entry in it.
-		return 0, after, nil
+		return 0, after, false, nil
+	}
+	ids := make([]int64, len(cs))
+	for i := range cs {
+		ids[i] = cs[i].ID()
+	}
+	q := helix.ReadQuery("chunks_without_text_norm")
+	cn := q.ParamArray("ids", ids, helix.ParamTypeI64())
+	q.VarAs("k", helix.G().N(helix.NodeParam(cn.Name)).Out(helixdb.EdgeHasChunk).
+		Where(helix.PredNot(helix.PredHasKey(PropTextNorm))).ValueMap("$id", "heading", "text"))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("k"), &out); err != nil {
+		return 0, after, false, opErr("fill normalised words", err)
+	}
+	rows, err := Rows(out["k"])
+	if err != nil {
+		return 0, after, false, fmt.Errorf("fill normalised words: %w", err)
+	}
+	if err := rowErr(rows); err != nil {
+		return 0, after, false, fmt.Errorf("fill normalised words: %w", err)
+	}
+	// What a page made stands if a later batch fails: the cursor stays where
+	// the page began, and the chunks done are skipped next time.
+	for start := 0; start < len(rows); start += fillBatch {
+		n, err := r.setTextNorm(ctx, rows[start:min(start+fillBatch, len(rows))], opts...)
+		made += n
+		if err != nil {
+			return made, after, false, opErr("fill normalised words", err)
+		}
+	}
+	return made, cs[len(cs)-1].Str("key"), len(cs) == limit, nil
+}
+
+// setTextNorm is one request of a fill: the chunks by their ids, each its
+// normalised heading and text. The count is the chunks the request set.
+func (r *Repo) setTextNorm(ctx context.Context, rows []Row, opts ...SendOption) (int, error) {
+	if len(rows) == 0 {
+		return 0, nil
 	}
 	w := newWrite("fill_chunk_text_norm")
 	for i := range rows {
@@ -252,17 +301,15 @@ func (r *Repo) FillTextNorm(ctx context.Context, after int64, limit int, opts ..
 	}
 	ans, err := r.Send(ctx, w, opts...)
 	if err != nil {
-		return 0, after, opErr("fill normalised words", err)
+		return 0, err
 	}
+	made := 0
 	for i := range rows {
 		if ans.Has("s" + strconv.Itoa(i)) {
 			made++
 		}
 	}
-	if len(rows) > 0 {
-		last = rows[len(rows)-1].ID()
-	}
-	return made, last, rowErr(rows)
+	return made, nil
 }
 
 // rowErr is the first decode error of a page of rows, or nil.
