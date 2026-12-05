@@ -212,6 +212,9 @@ type PendingChunk struct {
 	// Version is the concept's version the chunk was cut from: the vector
 	// is stored under it, and only while it is still the concept's.
 	Version int `db:"version"`
+	// Title is the concept's: the embedding recipe v2 puts it before the
+	// chunk's text (Service.chunkInput), so the listing carries it.
+	Title string `db:"title"`
 }
 
 // ChunkKey is a chunk's place in the listing of pending chunks: its

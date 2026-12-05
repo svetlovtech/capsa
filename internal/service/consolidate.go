@@ -295,7 +295,7 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 			suggest[k] = "new"
 			// The candidates are the configured model's chunks: the centroid
 			// is made of that model's vectors, as every query vector is.
-			hits, err := s.repo.SearchVector(ctx, centroid, &store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs, EmbeddingModel: s.embedName()},
+			hits, err := s.repo.SearchVector(ctx, centroid, &store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs, EmbeddingModel: s.chunkIdentity()},
 				inboxCandidatesPerCluster)
 			if err != nil {
 				return nil, wrap("inbox candidates", err)

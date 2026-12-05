@@ -88,6 +88,8 @@ var configSettings = []setting{
 		note: "the second embeddings endpoint: the same model, asked once when the first fails"},
 	{name: "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", value: func(c *capsa.Config) string { return c.EmbeddingsFallbackAPIKey }, secret: true, scope: shared},
 	{name: "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", value: func(c *capsa.Config) string { return seconds(c.EmbeddingsTimeout) }, scope: shared},
+	{name: "CAPSA_EMBEDDINGS_RECIPE", value: func(c *capsa.Config) string { return c.EmbeddingsRecipe }, scope: shared,
+		note: "what text a chunk is embedded as: the model and the recipe are a vector's identity"},
 	{name: "CAPSA_INDEX_INTERVAL_SECONDS", value: func(c *capsa.Config) string { return seconds(c.IndexInterval) }, scope: shared},
 	{name: "CAPSA_TASK_LEASE_SECONDS", value: func(c *capsa.Config) string { return seconds(c.TaskLease) }, scope: shared,
 		note: "how long a claim holds a task"},

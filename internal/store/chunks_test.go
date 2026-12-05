@@ -83,7 +83,7 @@ func TestSetChunkEmbeddingsStoresOnlyPendingChunks(t *testing.T) {
 	pending, err := r.ListPendingChunksOf(ctx, res.ID, "m")
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
-	assert.Equal(t, PendingChunk{ConceptID: res.ID, Ord: 2, Path: "a", Heading: "a", Text: "third", Version: 1}, pending[0])
+	assert.Equal(t, PendingChunk{ConceptID: res.ID, Ord: 2, Path: "a", Heading: "a", Text: "third", Version: 1, Title: "a"}, pending[0])
 	n, err = r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{2}, [][]float32{unit(3)})
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)

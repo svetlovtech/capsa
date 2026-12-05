@@ -27,6 +27,7 @@ var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_AD
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
 	"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS",
+	"CAPSA_EMBEDDINGS_RECIPE",
 	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
@@ -155,6 +156,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a lease that is not a number", map[string]string{"CAPSA_TASK_LEASE_SECONDS": "x"}, "must be an integer"},
 		{"a lease of zero", map[string]string{"CAPSA_TASK_LEASE_SECONDS": "0"}, "greater than 0"},
 		{"a lease that is negative", map[string]string{"CAPSA_TASK_LEASE_SECONDS": "-60"}, "greater than 0"},
+		{"a recipe that is neither v1 nor v2", map[string]string{"CAPSA_EMBEDDINGS_RECIPE": "v3"}, `CAPSA_EMBEDDINGS_RECIPE must be "v1" or "v2"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
