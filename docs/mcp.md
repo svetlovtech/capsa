@@ -432,9 +432,9 @@ SDK's in-memory transport, re-encoded by the test with `<`, `>` and `&`
 escaped (six bytes for one) and the core profile's entries in an empty
 envelope. So a write token's number there is 5 bytes above its line here for
 each of the five tools whose text carries such a character (`memory_edit`,
-two task tools and two skill tools): at the most 15 (`all` and
-`memory,tasks` for `write`); a read token's is the same; and the core
-profile's is 139 above — 3 950 and 7 078 against 4 089 and 7 212.
+two task tools and two skill tools): at the most 15 for `write` and 25 with
+every scope (`all`); a read token's is the same; and the core profile's is
+139 above — 3 950 and 7 078 against 4 089 and 7 212.
 
 ## 4. The byte budget
 
