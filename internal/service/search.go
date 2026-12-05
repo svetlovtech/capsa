@@ -55,7 +55,7 @@ type Hit struct {
 }
 
 // Result is a search's answer. Mode is "vector", or "fts" when no embedding
-// provider answered and the word search (BM25, through pg_search) answered
+// provider answered and the word search (BM25, over the chunks' words) answered
 // instead, with "+rerank" appended when a reranker ordered the candidates.
 // The scores of the modes are not comparable.
 type Result struct {

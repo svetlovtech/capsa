@@ -360,7 +360,7 @@ func TestPutAndIndex(t *testing.T) {
 	fake := embed.NewFake(1024)
 	svc, repo := newService(t, fake)
 	tok := token(t, svc, store.ScopeRead, store.ScopeWrite)
-	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "howto/pgvector", "---\ntitle: no type\n---\nbody")
+	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "howto/vectors", "---\ntitle: no type\n---\nbody")
 	assert.ErrorIs(t, err, ErrInvalidConcept)
 	for _, bad := range []string{"", "/abs", "../x", "a/../../b", "index", "sub/log"} {
 		_, _, err := svc.PutConcept(t.Context(), tok, "kb", bad, "---\ntype: x\n---\n")

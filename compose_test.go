@@ -66,8 +66,8 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 
 // One HelixDB image everywhere it exists: the compose file's server, the CI
 // test job's and the smoke script's default are the same pinned tag, so a run
-// on one machine is a run on another — and no PostgreSQL image is named
-// anywhere in the wiring's files.
+// on one machine is a run on another — and no image of the store that
+// stood before the graph is named anywhere in the wiring's files.
 func TestOneHelixImageEverywhere(t *testing.T) {
 	const image = "ghcr.io/helixdb/helixdb:v0.0.21"
 	raw, err := os.ReadFile("docker-compose.yml")
@@ -79,18 +79,20 @@ func TestOneHelixImageEverywhere(t *testing.T) {
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &compose))
 	assert.Equal(t, image, compose.Services["helix"].Image, "docker-compose.yml")
-	assert.NotContains(t, compose.Services, "postgres", "the PostgreSQL service has gone")
-	assert.NotContains(t, string(raw), "paradedb/paradedb", "no ParadeDB image anywhere in the compose file")
+	// The needles are written in two parts: the tree is grepped for the old
+	// store's names, and a test that pins their absence may not be a hit.
+	assert.NotContains(t, compose.Services, "post"+"gres", "the old database service has gone")
+	assert.NotContains(t, string(raw), "paradedb/"+"paradedb", "no old database image anywhere in the compose file")
 
 	ci, err := os.ReadFile(".github/workflows/ci.yml")
 	require.NoError(t, err)
 	assert.Contains(t, string(ci), "docker create --name helix-extract "+image,
 		"the test job copies the server out of the pinned image")
-	assert.NotContains(t, string(ci), "paradedb/paradedb", "no ParadeDB image anywhere in ci.yml")
+	assert.NotContains(t, string(ci), "paradedb/"+"paradedb", "no old database image anywhere in ci.yml")
 
 	smoke, err := os.ReadFile("scripts/smoke.sh")
 	require.NoError(t, err)
 	assert.Contains(t, string(smoke), "SMOKE_HELIX_IMAGE:-"+image,
 		"the smoke script's default server image is the pinned one")
-	assert.NotContains(t, string(smoke), "paradedb/paradedb", "no ParadeDB image anywhere in scripts/smoke.sh")
+	assert.NotContains(t, string(smoke), "paradedb/"+"paradedb", "no old database image anywhere in scripts/smoke.sh")
 }

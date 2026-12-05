@@ -655,8 +655,7 @@ func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
 // NewRepo ensures the graph's indexes as every process does at its start:
 // one dropped through the public Drop is built again, and one that exists
 // with another definition is refused with the doctor's own words — the
-// index named, the way out said. (Until the graph moved to HelixDB this
-// check was PostgreSQL's: pg_search's extension, asked of the database.)
+// index named, the way out said.
 func TestNewRepoEnsuresTheIndexes(t *testing.T) {
 	client := testdb.New(t)
 	cfg := &Config{HelixURL: client.URL()}
