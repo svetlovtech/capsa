@@ -366,7 +366,10 @@ a missing one built here as at every start; `storage` — a server that keeps
 every write in memory only gets a `warn` (the server's own device check may
 surface beside it as `storage.data_device`: a data directory on a rotating
 device — a warn, never a failure); then the server's own diagnostics,
-each a row of its own. `--fix` is accepted and adds nothing. An index that
+each a row of its own. `--fix` is accepted and adds nothing. `users` is a `warn` while no user of the
+console exists (nobody can sign in; its `fix` names `capsa user add --login
+NAME`) and `ok` with the count — a warn, never a failure: agents reach `/mcp`
+without a user. An index that
 exists with another definition is a failure and is never dropped: that is a
 person's decision, and the row's `fix` says so. A row with `"status": "warn"`
 leaves `"ready": true`: read its `fix` (the troubleshooting table has them).
@@ -393,6 +396,19 @@ also has the lint, task and skill routes (`docs/lint.md`,
 `docs/tasks-skills.md` §5), which the console does not show yet. For a
 long-lived install without Docker, use the service unit from Path C; compose
 has `restart: unless-stopped`.
+
+**The console behind a login.** `capsa user add --login NAME` makes a user of
+the console (the password is asked twice; `--password-stdin` reads the first
+line of the standard input); `capsa user list | passwd | disable | enable`
+manage them, and a disabled user's sessions are deleted in the same call.
+`POST /api/admin/login` answers a session in an `HttpOnly` cookie that the
+admin API alone reads — `/mcp` never reads a cookie — and the console, its
+files and the login answer a loopback peer alone. From another machine the
+user reaches the console through their own tunnel or a proxy on the same host
+(it must pass `Host` unchanged; `X-Forwarded-Proto: https` makes the cookie
+`Secure`); behind a proxy every browser is one peer to the login's throttle.
+The page at `/admin/` keeps its token gate until the new console is built, so
+the admin token in the browser tab is still how it opens.
 
 ## 5. Tokens
 
@@ -454,6 +470,17 @@ or no type with `"url"`):
 }
 ```
 
+A remote client can also say **who is calling** when it claims a task — a
+lease names a session, a harness and a machine beside its holder. Three
+headers do it, each an identifier of at most 100 characters, all optional:
+`X-Capsa-Session`, `X-Capsa-Harness`, `X-Capsa-Machine`. A header is static
+in a client's configuration, so it suits a machine or a harness that the
+client's own name (`clientInfo`, which capsa reads by itself over stdio and
+on an HTTP request that carries it — OpenCode 2.4.1 carries none on a
+`tools/call`, so name the harness in the header there) does not say;
+a value per session is the harness's own variable expansion to send, or the
+agent passes `session` to `task_claim` when its shell showed the id.
+
 OpenCode V2 (`~/.config/opencode/opencode.json` or the project's
 `opencode.json`) keeps its servers under `mcp.servers`; V1 takes the same
 object directly under `mcp`:
@@ -492,6 +519,13 @@ opencode --transport stdio` prints, with `ENV_FILE` set, is this shape:
   }
 }
 ```
+
+Over stdio the same three come from the server's **environment**, and they
+are not settings of capsa: `CAPSA_SESSION`, `CAPSA_HARNESS` and
+`CAPSA_MACHINE` in the entry's `environment` name who holds a claimed task
+(each an identifier of at most 100 characters; unset is unknown). Set what
+the harness truly knows — `"CAPSA_MACHINE": "{env:HOSTNAME}"` where the
+client expands variables — and nothing it does not: capsa never guesses.
 
 The token is in the process's environment, so give a stdio server the least
 token that suffices. Over stdio a client initializes the session before its
@@ -536,9 +570,10 @@ tools the user will see:
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
 | `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?`, `derived_from?[]` (episodes it comes from) | write |
-| `task_list` | a bundle's open tasks by default (`status` for another one, `all` for every): status, dependencies, `ready`, the live lease | read |
-| `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one with `next: true` and `prefix?` | write |
-| `task_update` | `action: complete`, `fail` or `release`, with `reason?` | write |
+| `task_list` | a bundle's open tasks by default (`status` for another one, `all` for every): status, `rank` (the board's order, the lowest first), dependencies, `ready`, the live lease | read |
+| `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one — the board's order, the lowest `rank` first — with `next: true` and `prefix?` | write |
+| `task_update` | `action: complete`, `fail`, `cancel` or `release` on a task the token holds (`reason?` with `fail`); `cancel` on an open task and `reopen` on a closed one (`done`, `failed`, `cancelled`) by any writer | write |
+| `task_note` | a note in the task's journal — where a worker says where it stopped; a node behind the task — the owner's choice was open; this is the default taken; `bundle`, `path`, `text` (1–2 000 characters after trimming); the lease rule holds: the holder notes freely, another token's lease refuses, a task with no lease takes a note from any token; `capsa export` writes none and `capsa import` prunes nothing for them | write |
 | `skill_list` | the current skills of a bundle, by name | read |
 | `skill_get` | one skill by `name` — `content` is its `SKILL.md` and `files` its other files; with `file`, that file's text, windowed | read |
 | `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `files` (the whole set of its files — omitted leaves them, `[]` removes them), `expected_version?`; one transaction | skills |
@@ -575,7 +610,10 @@ directories, and `docker compose exec capsa /capsa import --dir ~/notes/kb`
 fails with `open bundle root: ... no such file or directory`. Two types mean
 more: `type: Task` (a lifecycle in `status`:
 open, in_progress, done, failed, cancelled; dependencies in
-`x-capsa-depends-on`) and `type: Skill` (`name`, `description`; the body is
+`x-capsa-depends-on`; `x-capsa-rank` — an integer — is its place in the
+board's order, the order `task_claim next` follows; a task without one takes
+its creation time, and only the admin route `POST …/tasks/reorder` moves a
+task (`rank`, or `before` another task's path)) and `type: Skill` (`name`, `description`; the body is
 the instruction text). A skill is a folder: `<name>/SKILL.md` and the files
 it needs travel together (UTF-8 text, at most 64 KiB a file and 64 files a
 skill) — so `capsa import --dir <skills-root> --slug SLUG --skills` brings a
@@ -583,7 +621,7 @@ directory of Agent Skills in, and `capsa export --slug SLUG --dir DIR
 --skills` writes the folders back (`docs/skills.md`).
 
 ```bash
-capsa lint --dir ~/notes/kb                       # 46 rules against OKF v0.3; an error means not conformant
+capsa lint --dir ~/notes/kb                       # 47 rules against OKF v0.3; an error means not conformant
 capsa import --dir ~/notes/kb --slug kb            # --prune drops concepts deleted from the directory
 capsa stats                                       # concepts stored; pending = chunks still waiting for an embedding
 capsa index                                       # embeds pending chunks (needs an embeddings endpoint)
@@ -671,6 +709,9 @@ names that machine's env file.
 | `403` from `/api/admin` | the token has no `admin` scope | use the admin token |
 | `403` from `/api/admin/status`, `/stats`, `/queries`, `/audit`, `/tokens` | the admin token is restricted with `--bundles`: the routes of the whole installation need an unrestricted one | by design; mint `capsa token create --name admin --scopes admin` without `--bundles` for the whole installation |
 | any command exits 1: `... CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)` | no server is named | set `CAPSA_HELIX_URL` in the environment or the env file, then the command again |
+| doctor: `users`, `"status": "warn"`, `no user: nobody can sign in to the console` | no user was made yet — agents reach `/mcp` without one; a person cannot open a session | `capsa user add --login NAME`; `ready` stays true |
+| `404` from `/admin/` or `/api/admin/login` | the request's peer is not loopback: capsa bound wider than loopback, or a proxy on another host | by design — the console, its files and the login answer a loopback peer alone. Reach them through a tunnel to the loopback port, or a proxy on the same host |
+| `429` from `/api/admin/login` | the login or its peer has four failures inside the minute | wait a minute (`Retry-After: 60`); behind a proxy every browser is one peer |
 | doctor: `server`, `"status": "failed"`, `the server did not answer: ...` | the address or the port is wrong, the server is down, or a proxy in front of it refuses the request | read the reason after the colon — a connection refused is a server not listening on that port, an authentication error a proxy that wants `CAPSA_HELIX_API_KEY`; the row's `fix` says: check `CAPSA_HELIX_URL` and that the HelixDB server runs |
 | doctor: `server`, `"status": "failed"`, `the server answers but is not ready: ready=false, storage=...` | the server is up and still loading, or its storage is not what it reports | wait and run again; a storage that stays not ready is the server's own problem — its log says why |
 | doctor: `mode`, `"status": "failed"`, `the server is a "...": capsa writes, and needs the writer` | the address points at a server that is not the writer — its mode says which | `point CAPSA_HELIX_URL at the writer`, as the row's `fix` says |
@@ -705,6 +746,8 @@ names that machine's env file.
 | `memory_store` answers `a verified event is added or changed, and only an "admin" token writes one` | the file carries a `verified` event that is new or changed, and the token is not an admin | by design: a person's badge is an admin's to write; drop the event from the file |
 | `task_claim` answers `task is claimed by another holder` | another token holds a live lease | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s), or claim the next ready task |
 | `task_update` answers `task is not claimed by this token` | the lease ran out and the server returned the task to `open`, or another token holds it | claim it again, then update |
+| `task_update` answers `... is done, not open or in progress` or `... is open, not a closed task` | `cancel` on a task that is not open or claimed, or `reopen` on one that is not closed | nothing to do: `reopen` a closed task first, or leave an open one |
+| `task_update` answers `... is held by another token (<holder>)` | `cancel` on a task another token has claimed, or `reopen` on a closed task whose lease another token left and the janitor has not cleared yet | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s); an *open* task is cancelled by any writer |
 | `memory_changes` answers `{"changes": [], "next_cursor": N}` on the first call | `since` was absent: a baseline at the head, nothing replayed — not an error | store `next_cursor` and ask again with `since: N`; `since: 0` for the whole history |
 | `memory_inbox` answers `"mode": "time"` with a `fallback_reason` | no embeddings provider (or it failed): episodes in time order, one cluster each, no candidates | set an endpoint for clusters and candidates; the agent can still read and consolidate the notes |
 | MCP client says the server is unreachable | the server binds loopback and the client runs elsewhere (container, VM, WSL) | expose it deliberately: a reverse proxy with TLS in front, or `CAPSA_HTTP_ADDR=0.0.0.0:8116` on a trusted network — tokens still gate every route |

@@ -202,11 +202,11 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	"all":                {28060, 4580, 10470, 9460, 1630}, // 27 235 B (20 tools), 2026-12-05: descriptions 4 441, input 10 160, output 9 184, annotations 1 579 — the parameters' pass moved every input ceiling by what three corrected descriptions added (docs/mcp.md §6)
+	"all":                {30160, 4970, 11320, 10140, 1730}, // 29 272 B (21 tools), 2026-12-05, the merge of the task tools: descriptions 4 818, input 10 987, output 9 842, annotations 1 670 — task_note joined and the task tools carry the holder, the rank and cancel/reopen (P3b, P3c, P3g); every ceiling, the total too, moved by what it measured, as the parts' rule says
 	"memory":             {11500, 2090, 4650, 3360, 710},   // 11 423 (9 tools): descriptions 2 024, input 4 512, output 3 255, annotations 686
 	"memory+consolidate": {16000, 2750, 6100, 5480, 870},   // 15 867 (11 tools): descriptions 2 667, input 5 922, output 5 315, annotations 841
 	"memory+lint":        {13200, 2340, 5210, 4100, 810},   // 13 104 (10 tools): descriptions 2 268, input 5 054, output 3 978, annotations 777
-	"memory+tasks":       {16200, 2940, 6680, 4650, 1060},  // 16 146 (13 tools): descriptions 2 852, input 6 484, output 4 507, annotations 1 024
+	"memory+tasks":       {18730, 3330, 7540, 5320, 1150}, // 18 181 (14 tools), 2026-12-05, the merge of the task tools: descriptions 3 227, input 7 311, output 5 165, annotations 1 115 — task_note joined and task_list carries the holder and the rank, task_update cancel and reopen (P3b, P3c, P3g); the total moved with them, by the parts' rule
 	"memory+skills":      {16450, 2810, 6430, 5310, 1030},  // 16 387 (13 tools): descriptions 2 726, input 6 236, output 5 149, annotations 995
 }
 
@@ -215,7 +215,7 @@ var catalogCeilings = map[string]catalogCeiling{
 func everyTool() []*gomcp.Tool {
 	return []*gomcp.Tool{searchTool, getTool, listTool, putTool, deprecateTool, rememberTool, whoamiTool, editTool, changesTool,
 		inboxTool, consolidateTool,
-		lintTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, skillListTool, skillGetTool, skillPutTool, skillDeprecateTool}
+		lintTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, taskNoteTool, skillListTool, skillGetTool, skillPutTool, skillDeprecateTool}
 }
 
 func TestCatalogRatchet(t *testing.T) {

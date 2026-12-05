@@ -300,6 +300,15 @@ func (f *fileLint) frontmatter() {
 	} else if c.Status != StatusStable && c.Status != StatusDraft && c.Status != StatusDeprecated {
 		l.emitf("OKF-W006", p, d.keyLine("status"), "status %s is not draft, stable or deprecated; capsa excludes the concept from current knowledge (§5.4)", quoteValue(c.Status))
 	}
+
+	// Rank (x-capsa-rank). A Task's rank is an integer, the lowest first;
+	// any other value warns here, and the write leaves the stored rank alone.
+	if isTask {
+		if _, v := d.key(RankKey); v != nil && c.TaskRank() == nil {
+			l.emitf("CAPSA-W004", p, d.keyLine(RankKey), "task rank %s is not an integer", RankKey)
+		}
+	}
+
 	if c.Status == StatusDeprecated && c.SupersededBy == "" {
 		l.emit("OKF-I006", p, d.keyLine("status"), "deprecated without superseded_by: a consumer cannot offer a replacement (§5.4)", "")
 	}

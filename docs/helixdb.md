@@ -89,6 +89,19 @@ listing is a Cypher `ORDER BY … LIMIT` with a projection.
 
 **A page takes one bound.** Two bounds walk the whole range between them.
 
+**A node without the indexed property is not in a range index**: a page on
+that index never returns it, bound or unbound — so an unbound page is never
+read as "all" ([journal 036](journal/036-2026-12-05-a-node-without-the-property-is-on-no-page-of-that-index.md)).
+Read on v0.0.21, 2026-12-05: a page `ORDER BY rank` with no bound, over
+tasks without `rank` beside ranked ones, handed the rank-less nodes back
+first in one run and left them out in another of the same setup; which of
+the two happens depends on what ran before on that server, and nothing
+asserts it (`internal/store/tasks_test.go`, the comment above
+`TestFillTaskRanks`). So a sort property is never left to be absent — a
+Task's `rank` is given by the write that makes the Task, on every lane — and
+what must find the nodes that lack a property pages on `key` and filters
+with `not has`.
+
 **A filter beside the range needs an equality index** on the filtered
 property: 4.7–6.3 ms with one; without it the walk goes on until `n` rows
 pass — 23 ms at one row in seven, 535–900 ms when the matches are far. `not`

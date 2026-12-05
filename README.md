@@ -172,7 +172,7 @@ See [the telemetry pipeline](telemetry-pipeline.md) for who reads the registry.
 ```
 
 ```bash
-capsa lint --dir ~/notes/kb                      # 46 rules against OKF v0.3; an error means not conformant
+capsa lint --dir ~/notes/kb                      # 47 rules against OKF v0.3; an error means not conformant
 capsa import --dir ~/notes/kb --slug kb          # every .md with a type under the directory
 capsa import --dir ~/skills --slug kb --skills   # a directory of Agent Skills, each <name>/SKILL.md with its files
 capsa export --slug kb --dir /tmp/kb             # the same files back, plus a generated index.md
@@ -197,7 +197,7 @@ Keep the Basic Memory export for attachments. capsa preserves links in the Markd
 
 Three things carry a meaning beyond a document ([docs/tasks-skills.md](docs/tasks-skills.md) has the model).
 
-A **task** is `type: Task` with its lifecycle in the OKF `status` field and its dependencies in the extension key `x-capsa-depends-on`. Two agents that claim the same task get exactly one winner; a task never stays `in_progress` because a worker died — the lease lasts `CAPSA_TASK_LEASE_SECONDS` (900 by default), is renewed by calling `task_claim` again, and the server returns a task whose lease ran out to `open`; and while a lease is live, no write path changes the task but its holder's. Tasks are not current knowledge: `memory_search` and the default `memory_list` leave them out, `task_list` shows them.
+A **task** is `type: Task` with its lifecycle in the OKF `status` field and its dependencies in the extension key `x-capsa-depends-on`. Two agents that claim the same task get exactly one winner; a task never stays `in_progress` because a worker died — the lease lasts `CAPSA_TASK_LEASE_SECONDS` (900 by default), is renewed by calling `task_claim` again, and the server returns a task whose lease ran out to `open`; `task_update` closes a task as `done` or `failed`, and it also `cancel`s an open task — a claimed one by its holder alone — and `reopen`s a closed one. The board has an order: a task's `rank` is the `x-capsa-rank` of its file, or its creation's instant, and `task_claim next` takes the lowest first. A worker says where it stopped in `task_note`; the journal's head rides the claim's answer and its count is on `task_list`. A lease names who holds it — a session, a harness and a machine, from the transport where they are sent; and while a lease is live, no write path changes the task but its holder's. Tasks are not current knowledge: `memory_search` and the default `memory_list` leave them out, `task_list` shows them.
 
 A **skill** is `type: Skill` — the instruction text an agent follows, written only under the `skills` scope, so an agent cannot rewrite the skills it runs under. A skill is a folder: `<name>/SKILL.md` and its files (UTF-8 text, at most 64 KiB a file and 64 files a skill) are stored with the concept and written in the concept's own request ([docs/skills.md](docs/skills.md)).
 
@@ -205,14 +205,14 @@ The **episode queue** is what an agent remembers. `memory_remember` appends a ra
 
 ## MCP tools
 
-Twenty tools in five groups, over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/): a stateless core with no sessions, every answer one JSON object in `structuredContent` and as the text, with an output schema; a tool's error is an `isError` answer naming the tool and the cause. [docs/mcp.md](docs/mcp.md) is the contract.
+Twenty-one tools in five groups, over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), protocol revision [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/): a stateless core with no sessions, every answer one JSON object in `structuredContent` and as the text, with an output schema; a tool's error is an `isError` answer naming the tool and the cause. [docs/mcp.md](docs/mcp.md) is the contract.
 
 | Group (`CAPSA_TOOLS`) | Tools | Scope |
 | --- | --- | --- |
 | `memory` — always on | `memory_search`, `memory_get`, `memory_list`, `memory_changes` | `read` |
 | | `memory_store`, `memory_edit`, `memory_deprecate`, `memory_remember` | `write` |
 | `consolidate` | `memory_inbox` · `memory_consolidate` | `read` · `write` |
-| `tasks` | `task_list` · `task_create`, `task_claim`, `task_update` | `read` · `write` |
+| `tasks` | `task_list` · `task_create`, `task_claim`, `task_update`, `task_note` | `read` · `write` |
 | `skills` | `skill_list`, `skill_get` · `skill_put`, `skill_deprecate` | `read` · `skills` |
 | `lint` | `okf_lint` — `write` for `fix: "apply"` | `read` |
 | in no group | `memory_whoami` | any valid token |
@@ -277,8 +277,8 @@ That is the whole of it: no key, nothing to rotate — and every backup is the k
 5. The embeddings provider sees every chunk, every episode while it waits and every query in plaintext — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host.
 6. capsa calls no model — not in retrieval, not in consolidation. A consolidation never deprecates and never edits a `human-reviewed` concept: a write that cites episodes onto one is refused. A `verified` event is an admin's to write.
 7. Anyone with a valid token reads plaintext: tokens are the access control. A token is `mem_` plus 32 random base64url characters, shown once and stored as a hash; no default token exists — the first is minted with the CLI.
-8. Scopes are `read`, `write`, `skills` and `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers 404 on reads, 403 on writes. A bundle-restricted admin token sees its bundles only — the routes of the whole installation answer 403.
-9. The server speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; there is no rate limiting.
+8. Scopes are `read`, `write`, `skills` and `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers 404 on reads, 403 on writes. A bundle-restricted admin token sees its bundles only — the routes of the whole installation answer 403. The console's session cookie is a token's equal on the admin API alone — the `admin` scope, no bundle restriction, a loopback peer — and `/mcp` reads no cookie.
+9. The server speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; nothing is rate limited but the console's login (four failures of one login or one peer in a minute: 429 for the rest of it).
 10. Nothing here reads a value capsa 0.1.0 sealed, and no setting takes a key: there is none to give ([from 0.1.0](#from-010)).
 
 ### Where encryption went
@@ -287,7 +287,7 @@ capsa 0.1.0 could seal each value with a content key; the option was removed on 
 
 ## From 0.1.0
 
-**Files only.** Nothing here reads a database of 0.1.0 — or of the 0.2.x line, which was never released. A store comes over through its files: `capsa export` with the old binary — its content key in the environment, if it had one — then `capsa import` here. Episodes, tokens, the audit log and the query log have no export: they start empty, and the first token is minted again. There are no migrations on the graph: a missing index is built at every start, and an index that exists with another definition is refused, never dropped — `capsa doctor` names it.
+**Files only.** Nothing here reads a database of 0.1.0 — or of the 0.2.x line, which was never released. A store comes over through its files: `capsa export` with the old binary — its content key in the environment, if it had one — then `capsa import` here. A task's rank travels in its file as `x-capsa-rank`, so the board's order survives the round trip; a task's notes do not — a note is a node behind the task, not a part of its file ([docs/tasks-skills.md](docs/tasks-skills.md)). Episodes, tokens, the audit log and the query log have no export: they start empty, and the first token is minted again. There are no migrations on the graph: a missing index is built at every start, and an index that exists with another definition is refused, never dropped — `capsa doctor` names it.
 
 ## Configuration
 
@@ -356,6 +356,11 @@ Cobra: flags take two dashes, with a one-letter shorthand where listed. Every co
 | `capsa doctor` | `--fix` (accepted; adds nothing — a missing index is built with or without it) | The HelixDB server as every process of capsa will use it: reached and ready, its mode, its storage, the graph's indexes and what its own diagnostics report. A `warn` status leaves `ready` true and names what to run — a server that keeps every write in memory only, a query without its index. A server that does not answer, or an index with another definition (refused, never dropped), makes `ready` false and exits 1. |
 | `capsa token create` | `--name`/`-n`, `--scopes`/`-s` (default `read`), `--bundles`/`-b` (slugs; empty = all), `--client`/`-c`, `--transport`/`-t` (`http`, the default; `stdio`), `--url`/`-u` | Creates a token; the secret is shown once. With `--client` the answer also carries the client's entry for this token ([connect an MCP client](#connect-an-mcp-client)); a stdio entry needs an env file in use (`ENV_FILE`). |
 | `capsa token revoke` | `--name`/`-n` | Revokes the token with that name. |
+| `capsa user add` | `--login`/`-l` (required; 1 to 64 bytes of letters, digits, `.`, `_`, `@` and `-`, stored in lowercase), `--password-stdin`/`-p` | Makes a user of the console. The password (8 to 1024 bytes) is asked twice from the terminal with no echo, or read from the first line of the standard input with `-p`; it rides no flag and reaches no output. A standard input that is not a terminal is refused with the way out. The server is reached before the password is asked. The answer carries the login and, for the first user, a `note` with the console's address. Audited as `cli:user`. |
+| `capsa user list` | none | The logins and their dates, never a hash. With no user one line on stderr says how the first is made. |
+| `capsa user passwd` | `LOGIN`, `--password-stdin`/`-p` | Replaces the password; the user's sessions live on. |
+| `capsa user disable` | `LOGIN` | Closes the door to the user; the answer counts the sessions deleted in the same call. |
+| `capsa user enable` | `LOGIN` | Opens it again. |
 | `capsa import` | `--dir`/`-d` and `--slug`/`-s` (required), `--index`/`-i` (default true: embed the chunks left pending), `--prune`/`-p` (remove the concepts the directory no longer holds; with `--skills`, the skills it no longer holds), `--wrap`/`-w` (plain markdown becomes concepts with synthesized frontmatter), `--skills`/`-k` (a directory of Agent Skills) | Stores a bundle directory, or a directory of skills. Unchanged concepts are left alone, and **a claimed task is left alone** (`claimed_left` in the document, exit 0). One JSON document: the counts and the linter's, which never block the import; a chunk the model cannot take stays pending and is counted `failed`. |
 | `capsa export` | `--slug`/`-s` and `--dir`/`-d` (required), `--skills`/`-k` (the skills as `<name>/SKILL.md` folders, byte for byte), `--yes`/`-y` | Writes a bundle back as the files it imported, plus a generated `index.md`. A non-empty directory is refused — exit 1, nothing written — unless `--yes`. The files are plaintext. |
 | `capsa lint` | `--dir`/`-d` or `--slug`/`-s` (one of them), `--format`/`-f` (`text`, the default; `json`; `sarif`), `--rules`/`-r`, `--strict`, `--fix`, `--yes`/`-y` | Checks an OKF bundle — a directory, no server needed, or a stored bundle — against OKF v0.3 and the Task and Skill model: 46 rules, an error being non-conformance only. `--fix` without `--yes` is a dry run that exits 1 when something would change; with `--yes` it writes. [docs/lint.md](docs/lint.md). |
@@ -384,14 +389,14 @@ The admin page at `/admin/` is a React application served by the binary. Its sou
 
 The screens arrive one section at a time. Until each section of the old page has a screen, that page is served unchanged at `/admin/legacy/` and linked from the shell. It opens with a status strip (health, version, the content stored in the clear, vector search or not, the episodes waiting, stale vectors), and works by task: browse bundles and read or edit concepts, preview a search exactly as an agent gets it, see the episode queue and mark junk handled — the console's queue screen (`/admin/queue`) shows it as the agent's inbox, with each group's candidates, and consolidates nothing itself — mint and revoke tokens (the form offers the four scopes), read the query log and the audit log. It keeps the admin token in the browser tab's session storage and sends it only as a bearer header. A bundle-restricted admin token gets the sections it may use: Browse and Search.
 
-All routes are under `/api/admin` and need a bearer token with the `admin` scope; a write is audited as `admin:<token name>`.
+All routes are under `/api/admin` and need a bearer token with the `admin` scope — or, on the admin API alone, the session cookie of a login, admitted as a token with that scope ([below](#the-console-behind-a-login)); a write is audited as `admin:<token name>`.
 
 | Resource | Routes |
 | --- | --- |
 | bundles | `GET` and `POST /bundles` — the listing answers a bundle's `concepts`, `chunks`, `indexed` (with a vector of the configured identity) and `pending_chunks` in one request; `DELETE /bundles/{slug}` |
 | concepts | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=`), `GET` and `PUT /bundles/{slug}/concepts/{path...}` — the whole file as `memory_store` would; 409 at another version. `GET /bundles/{slug}/versions/{path...}` (`?limit=`, `?before=`) lists a concept's versions newest first — `version`, `actor`, `created_at`, `size`, `content_hash`, never the content; `GET …/version/{n}/{path...}` answers one as it was written; `GET …/chunks/{path...}` (`?limit=`, `?after=`) a chunk's `ord`, `heading`, `size`, `hash`, `embedding_model` and `pending` — never its text; `GET …/lease/{path...}` the lease on a task as data (`holder`, `claimed_at`, `expires_at`, `live`; never the token's id) |
 | episodes | `GET /bundles/{slug}/episodes` (`?limit=`) — the log; `GET /bundles/{slug}/episodes/inbox` (`?after=`, `?limit=`) — the consolidation queue as the agent's `memory_inbox` sees it: the waiting episodes in groups, a group's suggestion (a heuristic) and its candidate concepts best first, or in the order they came without an embeddings endpoint; `GET /bundles/{slug}/episodes/{id}` — one waiting episode, 4 KiB at a time; `POST /bundles/{slug}/episodes/consolidate` |
-| tasks | `GET` and `POST /bundles/{slug}/tasks`, `POST /bundles/{slug}/tasks/claim`, `…/claim-next`, `…/renew`, `…/complete`, `…/fail`, `…/release` |
+| tasks | `GET` and `POST /bundles/{slug}/tasks`, `POST /bundles/{slug}/tasks/claim`, `…/claim-next`, `…/renew`, `…/complete`, `…/fail`, `…/release`, `…/cancel`, `…/reopen`; `POST …/tasks/reorder` (`{"path", "rank"}` or `{"path", "before"}` — the board's order, the one `task_claim next` follows; no version, 409 under another token's lease); `GET` and `POST …/tasks/notes` — a task's journal, newest first, a page on `?before=` |
 | skills | `GET /bundles/{slug}/skills`, `GET` and `PUT /bundles/{slug}/skills/{name...}`, `POST /bundles/{slug}/skills/deprecate` |
 | lint | `GET /bundles/{slug}/lint`, `POST /bundles/{slug}/lint/fix` |
 | search | `GET /search` (`?q=`, `?bundle=`, `?limit=`, `?mode=vector\|word` — empty is the server's choice —, `?rerank=on\|off`) — the `memory_search` answer with `latency_ms`, a hit's `source`, `ord` and `embedding_model`, and `agent_answer` with `agent_bytes`: the same answer as `memory_search` shapes it, before the tool's byte budget; logged like any search |
@@ -399,6 +404,28 @@ All routes are under `/api/admin` and need a bearer token with the `admin` scope
 | tokens | `GET` and `POST /tokens`, `DELETE /tokens/{id}` — the plaintext shown once, never the hash |
 
 Errors are JSON `{"detail": "…"}`: 401 no header; 403 an invalid or revoked token, a missing scope, or a bundle-restricted token on a route of the whole installation; 404 an unknown bundle or concept (a bundle outside a restricted token's list reads the same way); 400 an invalid concept, path, scope or query; 409 a taken slug, a claimed task or a version conflict; 413 a body over 4 MiB; 422 a malformed body. The first token cannot come from the API: mint it with `capsa token create --name admin --scopes admin`.
+
+### The console behind a login
+
+A person signs in with a login and a password, and the admin API answers with a session in a cookie. Nothing of capsa's is reached from outside: `/admin/`, its files and the three routes of the login answer 404 to a peer that is not loopback (`127.0.0.0/8`, `::1`). The server binds `127.0.0.1:8116` by default; from another machine the console is reached through the operator's own tunnel or proxy on that machine, never through a port of capsa's.
+
+```bash
+capsa user add --login NAME   # the password is asked twice, with no echo; --password-stdin reads the first line of stdin instead
+capsa user list               # the logins and their dates, never a hash
+capsa user passwd NAME        # replaces the password; the user's sessions live on
+capsa user disable NAME       # closes the door: the user's sessions are deleted in the same call
+capsa user enable NAME        # opens it again
+```
+
+The first user cannot come from the API either: `capsa user add --login NAME` makes it, and `capsa doctor` warns while no user exists. The page at `/admin/` keeps its token gate until the new console is built ([journal 027](docs/journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md)): today the login's door is the API's three routes above, and the console in the browser tab takes the admin token as before.
+
+**The tunnel or the proxy.** A tunnel to the loopback port needs nothing more: the browser's requests arrive from loopback. A reverse proxy on the same host must pass `Host` unchanged — the origin check compares the `Origin` the browser sends with the `Host` capsa receives — and should set `X-Forwarded-Proto: https` when the browser reaches it over TLS, which is what makes the cookie `Secure`. Behind a proxy every browser is **one peer** for the throttle: four failures inside a minute from anyone who reaches it close the login for everybody through it for the rest of the minute.
+
+**The cookie.** `capsa_session` is `HttpOnly`, `SameSite=Strict`, `Path=/`, twelve hours absolute, not renewed by use. It is read by the admin API alone, and only on a request from the console's own origin (`Sec-Fetch-Site: same-origin` or `none`, or an `Origin` whose host is `Host`) — `/mcp` never reads a cookie, and a test pins it. The store holds the SHA-256 of a 32-byte random token, so nothing stored opens a session.
+
+**The wait.** A login is one PBKDF2-HMAC-SHA256 at 600,000 iterations: 342 ms on the 4-vCPU virtual machine that measured it (`BenchmarkPasswordHash`, one run without `-race`, 2026-12-05). An unknown login costs the same work and answers the same 401 as a wrong password — the audit log alone tells them apart (`session.login` with `reason: password`, `disabled` or `throttled`; identifiers only, never a password). After four failed logins of one login, or from one peer, inside a minute, the fifth is refused with 429 until the minute has passed, its password not hashed at all.
+
+**The requests.** Counted by the engine's own diagnostics (2026-12-05): a login that opens is two requests (the user, the session with its audit row) and a refused one two (the read, the audit row); under a session the gate costs one read before any route — `/me` is three in all, one page of the admin API two — and the logout four.
 
 ## Development
 
@@ -425,7 +452,7 @@ The fourth kind runs over private material and skips without it, on purpose. Bef
 **Done, on `main`** — by pillar:
 
 - **Quality:** vectors with the model recorded per chunk; search by words as BM25 on the engine's own index; the opt-in cross-encoder reranker; the opt-in recipe v2 and Russian normalisation; `capsa eval run | score | compare`, the measurement through the product.
-- **Effort:** one binary over one server; `docker compose up`; `capsa mcp` over stdio and `token create --client` for five clients; `capsa config show | export | check`; the MCP server on the official SDK as revision 2026-07-28, with twenty tools in five groups; the admin console.
+- **Effort:** one binary over one server; `docker compose up`; `capsa mcp` over stdio and `token create --client` for five clients; `capsa config show | export | check`; the MCP server on the official SDK as revision 2026-07-28, with twenty-one tools in five groups; the admin console, behind a login (`capsa user`).
 - **Cost:** no generation model per query — one embeddings call, local or hosted; a same-model fallback; the query-vector cache; `CAPSA_TOOLS` to keep the catalog small.
 
 **Next** — none of it dated:

@@ -11,10 +11,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The concept write: read–decide–write in one request (doc.go, rule 5).
@@ -75,11 +77,14 @@ type conceptRead struct {
 	hash    string
 	chunks  []storedChunk
 	files   []storedFile
+	// createdAt is the node's when it carries one: a concept rewritten
+	// into a Task takes it as its default rank (tasks.go, P3g).
+	createdAt *time.Time
 }
 
 var conceptProps = []string{"$id", "bundle_id", "path", "type", "title", "description", "tags", "status", "stale_after",
 	"stale_malformed", "superseded_by", "trust_tier", "frontmatter", "body", "content", "content_hash",
-	"version", "created_by", "created_at", "updated_at"}
+	"version", "created_by", "created_at", "updated_at", taskRank}
 
 // readConcept is the concept under the key with its chunks and its files, in
 // one snapshot: the read a writer that checks the chunks sends after its
@@ -104,7 +109,7 @@ func (r *Repo) readConceptAs(ctx context.Context, key string, chunkProps ...stri
 		return helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq("key", helix.ExprVal(key)))
 	}
 	q := helix.ReadQuery("concept_read")
-	q.VarAs("cn", at().ValueMap("$id", "version", "content_hash"))
+	q.VarAs("cn", at().ValueMap("$id", "version", "content_hash", "created_at"))
 	q.VarAs("k", at().Out(helixdb.EdgeHasChunk).ValueMap(chunkProps...))
 	q.VarAs("sf", at().Out(helixdb.EdgeHasFile).ValueMap("path", "sha256"))
 	var out map[string]json.RawMessage
@@ -120,6 +125,10 @@ func (r *Repo) readConceptAs(ctx context.Context, key string, chunkProps ...stri
 	}
 	if len(rows) == 1 {
 		rd.found, rd.version, rd.hash = true, rows[0].Int("version"), rows[0].Str("content_hash")
+		if rows[0].Has("created_at") {
+			at := rows[0].Time("created_at")
+			rd.createdAt = &at
+		}
 		if err := rows[0].Err(); err != nil {
 			return rd, fmt.Errorf("get concept: %w", err)
 		}
@@ -154,6 +163,10 @@ func conceptOf(row *Row) (*Concept, error) {
 		TrustTier: row.Str("trust_tier"), Frontmatter: []byte(row.Str("frontmatter")), Body: row.Str("body"), Content: row.Str("content"),
 		ContentHash: row.Str("content_hash"), Version: row.Int("version"), CreatedBy: row.Str("created_by"),
 		CreatedAt: row.Time("created_at"), UpdatedAt: row.Time("updated_at"),
+	}
+	if row.Has(taskRank) {
+		rank := row.Int64(taskRank)
+		c.Rank = &rank
 	}
 	return c, row.Err()
 }
@@ -211,6 +224,9 @@ type conceptPlan struct {
 	// word search's opt-in normalisation on, every chunk row carries its
 	// `text_norm` (fts_norm.go).
 	normalise bool
+	// createdAt is the stored node's when it carries one: a concept
+	// rewritten into a Task takes it as its default rank (P3g).
+	createdAt *time.Time
 }
 
 // filePlan is a write's skill files: the rows the request writes and whether
@@ -233,7 +249,7 @@ type filePlan struct {
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise bool) (*conceptPlan, error) {
-	p := &conceptPlan{normalise: normalise}
+	p := &conceptPlan{normalise: normalise, createdAt: rd.createdAt}
 	if rd.found {
 		p.read = rd.version
 	}
@@ -723,6 +739,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		if linkPaths != nil {
 			props = append(props, helix.Prop("link_paths", *linkPaths))
 		}
+		props = append(props, taskRankProps(c, w, true)...) // a Task's rank (tasks.go, P3g)
 		w.When("n", "cx", helix.G().AddN(helixdb.LabelConcept, props))
 		w.Edge("ce", "n", "cx", helixdb.EdgeHasConcept, "n", nil)
 		if p.files != nil && p.files.differ {
@@ -806,7 +823,16 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	if linkPaths == nil {
 		removes = append(removes, "link_paths")
 	}
+	sets = append(sets, taskRankProps(c, w, false)...) // only a rank the file names
 	w.Set("set", "uch", "uch", sets, removes...)
+	if c.Type == okf.TaskType && c.Rank == nil && p.createdAt != nil {
+		// A concept rewritten into a Task gets its default rank in the same
+		// write — the creation's instant, as the create lane gives it
+		// (tasks.go, P3g): a task without a rank is on no page of the queue.
+		// Guarded by "no rank yet": one set meanwhile — a reorder's — stays.
+		w.When("ur", "set", Of("set", helix.PredNot(helix.PredHasKey(taskRank))))
+		w.Set("rk", "ur", "ur", helix.Props{helix.Prop(taskRank, w.I64("rank_r", Millis(*p.createdAt)))})
+	}
 	under("uch", true)
 	if o.Audit != nil {
 		w.CounterIf("uch", helixdb.AuditCounter)
@@ -997,6 +1023,8 @@ func deleteConceptWrite(b *Bundle, id int64, version int, path string, audit *Au
 	w.DropChildren("chunks", "k", "k", helixdb.EdgeHasChunk)
 	w.DropChildren("versions", "k", "k", helixdb.EdgeHasVersion)
 	w.DropChildren("files", "k", "k", helixdb.EdgeHasFile)
+	// A task's journal goes with it: its notes hang behind HAS_NOTE.
+	w.DropChildren("notes", "k", "k", helixdb.EdgeHasNote)
 	if audit != nil {
 		// Before the node's own drop: a lane is EMPTY once its nodes are
 		// dropped (measured on v0.0.21), so a row after it would never be
