@@ -29,7 +29,7 @@ import (
 // the run says so. import_tx_test.go holds the whole story.
 func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	var logs bytes.Buffer
-	svc, repo, gun := faultService(t, nil)
+	svc, repo, gun := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills) // minted while the door is open
 	_, err := svc.TaskCreate(t.Context(), writer, "tasks", TaskInput{Path: "tasks/a", Title: "a"})
@@ -126,7 +126,7 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 // identifiers only.
 func TestAuditFailureOfALintRunSummaryIsLogged(t *testing.T) {
 	var logs bytes.Buffer
-	svc, repo, gun := faultService(t, nil)
+	svc, repo, gun := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	const marker = "AUDIT-6f0c2b1e-content-never-in-a-log-line"
 	writer := token(t, svc, store.ScopeWrite)
