@@ -111,12 +111,6 @@ func TestSearchVectorRanksTheConfiguredModelsChunks(t *testing.T) {
 	assert.ErrorContains(t, err, "needs the model", "a vector search without the model is refused: another model's chunks would be ranked beside it")
 }
 
-func nan() []float32 {
-	v := make([]float32, VectorDim)
-	v[0] = float32(math.NaN())
-	return v
-}
-
 // Every filter of Filter holds in both modes as a prefilter — the token's
 // bundle restriction with and without a bundle named, the type, the tags,
 // the current statuses — so an excluded concept never consumes the limit.
