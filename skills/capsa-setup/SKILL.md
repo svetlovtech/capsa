@@ -272,6 +272,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | no | `deny` with OpenRouter: asks its providers not to keep the text (a request, not a guarantee); leave empty for any other endpoint |
 | `CAPSA_EMBEDDINGS_RECIPE` | no | `v1` by default (the breadcrumb and the chunk's text); `v2` embeds the concept's title before each chunk's text. A vector's identity is the model and the recipe, so switching it is this changed and `capsa index` run, like a model switch |
 | `CAPSA_FTS_NORM` | no | `0` by default: the word search is the engine's own (a word matched whole). `1` stores each chunk's normalised words — a Russian word as its stem — under an index of their own, and the word search reads it; chunks stored before it was turned on need `capsa index` once. |
+| `CAPSA_SEARCH_HYBRID` | no | `0` by default: the vector order answers, the word search is the fallback. `1` fuses the two by reciprocal rank (`mode: hybrid`) when an embeddings endpoint is configured — two store calls a search; without an endpoint the word search answers as before. |
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
 | `CAPSA_INDEX_INTERVAL_SECONDS` | no | 120 — how often the worker embeds what a write left pending and returns expired task leases |
