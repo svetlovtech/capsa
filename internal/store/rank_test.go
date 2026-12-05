@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -33,7 +34,10 @@ func TestSetTaskRank(t *testing.T) {
 	assert.Contains(t, string(entry.Detail), `"rank":5000`)
 	assert.Contains(t, string(entry.Detail), `"renumbered":3`)
 	assert.Contains(t, string(entry.Detail), `"task":`+fmt.Sprint(id))
-	assert.NotContains(t, string(entry.Detail), c.Title, "identifiers only")
+	var detail map[string]any
+	require.NoError(t, json.Unmarshal(entry.Detail, &detail))
+	assert.ElementsMatch(t, []string{"task", "rank", "renumbered", "changed", "before"},
+		mapKeys(detail), "identifiers and the rank alone: no title, no body, no holder")
 
 	// A lease of another token refuses it, naming the holder; the holder's
 	// own passes.
@@ -81,6 +85,9 @@ func TestRenumberTaskRanks(t *testing.T) {
 	first := seedOldTask(t, r, b, "tasks/a", 1_700_000_000_000, true)
 	second := seedOldTask(t, r, b, "tasks/b", 1_700_000_000_001, true)
 	third := seedOldTask(t, r, b, "tasks/c", 1_700_000_000_002, true)
+	// The second and the third carry a rank already — the first does not.
+	require.NoError(t, r.SetTaskRank(ctx, second, 1_700_000_000_001, tokenID(1), AuditRow{}, b, "tasks/b"))
+	require.NoError(t, r.SetTaskRank(ctx, third, 1_700_000_000_002, tokenID(1), AuditRow{}, b, "tasks/c"))
 	rows := len(mustAuditRows(t, r))
 
 	moves := []TaskRank{{ID: first, Path: "tasks/a", Becomes: 10_000},
@@ -148,4 +155,41 @@ func TestUpdateIntoTaskGetsTheDefaultRank(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, stored.Rank)
 	assert.Equal(t, int64(42), *stored.Rank, "an update that names no rank keeps the stored one")
+}
+
+// A Task whose file names a rank is written whole when both lanes are built
+// — no expected version, no must-not-exist: a parameter is declared once a
+// lane, and one request that declared `rank` twice was refused whole
+// ("the request: rank: helix: duplicate parameter").
+func TestTaskWithARankIsWrittenThroughBothLanes(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "lanes")
+	c := concept(b.ID, "tasks/ranked", "a ranked task")
+	c.Type, c.Status, c.Rank = okf.TaskType, okf.TaskOpen, ptr(int64(77))
+	_, err := r.UpsertConceptIf(ctx, c, "agent", WriteOptions{})
+	require.NoError(t, err)
+	stored, err := r.GetConcept(ctx, b.ID, "tasks/ranked")
+	require.NoError(t, err)
+	require.NotNil(t, stored.Rank)
+	assert.Equal(t, int64(77), *stored.Rank, "the file's rank, through the create lane")
+
+	c.Body, c.Content = "a ranked task, edited", c.Content+" again"
+	c.ContentHash = standInHash(c.Body)
+	c.Rank = ptr(int64(88))
+	_, err = r.UpsertConceptIf(ctx, c, "agent", WriteOptions{})
+	require.NoError(t, err)
+	stored, err = r.GetConcept(ctx, b.ID, "tasks/ranked")
+	require.NoError(t, err)
+	require.NotNil(t, stored.Rank)
+	assert.Equal(t, int64(88), *stored.Rank, "through the changed lane, both lanes built again")
+}
+
+// mapKeys are a map's keys, for a key-set assertion.
+func mapKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return keys
 }

@@ -1,7 +1,6 @@
 package service
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,8 +13,8 @@ import (
 
 func ptr64(v int64) *int64 { return &v }
 
-// stored is a concept read straight from the store of the bundle slug.
-func stored(t *testing.T, f serviceFixture, slug, conceptPath string) *store.Concept {
+// storedConcept is a concept read straight from the store of the bundle slug.
+func storedConcept(t *testing.T, f serviceFixture, slug, conceptPath string) *store.Concept {
 	t.Helper()
 	b, err := f.svc.bundle(t.Context(), slug)
 	require.NoError(t, err)
@@ -39,17 +38,26 @@ func TestTaskRankGivenOnEveryPath(t *testing.T) {
 
 	created, err := f.svc.TaskCreate(ctx, writer, f.slug, TaskInput{Title: "Deploy the thing"})
 	require.NoError(t, err)
-	creationInstant(stored(t, f, f.slug, created.Path))
+	creationInstant(storedConcept(t, f, f.slug, created.Path))
 
 	put, _, err := f.svc.PutConcept(ctx, writer, f.slug, "tasks/put.md", "---\ntype: Task\ntitle: Put\n---\nDo it.\n")
 	require.NoError(t, err)
-	creationInstant(stored(t, f, f.slug, put.Path))
+	creationInstant(storedConcept(t, f, f.slug, put.Path))
+
+	// A file that names its rank, written with no expected version: both
+	// lanes are built, and the rank is the file's.
+	ranked, _, err := f.svc.PutConcept(ctx, writer, f.slug, "tasks/ranked.md", "---\ntype: Task\ntitle: Ranked\nx-capsa-rank: 77\n---\nDo it first.\n")
+	require.NoError(t, err)
+	got := storedConcept(t, f, f.slug, ranked.Path)
+	require.NotNil(t, got.Rank)
+	assert.Equal(t, int64(77), *got.Rank)
+	assert.Equal(t, 1, got.Version)
 
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "imported.md"), []byte("---\ntype: Task\ntitle: Imported\n---\nDo it too.\n"), 0o600))
 	_, err = f.svc.ImportBundle(ctx, "import", root, f.slug+"-import", false, false)
 	require.NoError(t, err)
-	creationInstant(stored(t, f, f.slug+"-import", "imported.md"))
+	creationInstant(storedConcept(t, f, f.slug+"-import", "imported.md"))
 }
 
 func diff64(a, b int64) int64 {
@@ -73,8 +81,8 @@ func TestReorderTask(t *testing.T) {
 		require.NoError(t, err)
 		p[i] = v.Path
 	}
-	rank := func(path string) int64 { return *stored(t, f, f.slug, path).Rank }
-	version := func(path string) int { return stored(t, f, f.slug, path).Version }
+	rank := func(path string) int64 { return *storedConcept(t, f, f.slug, path).Rank }
+	version := func(path string) int { return storedConcept(t, f, f.slug, path).Version }
 	take := func() string {
 		got, err := f.svc.ClaimNextTask(ctx, writer, f.slug, "", "w")
 		require.NoError(t, err)
@@ -161,7 +169,7 @@ func TestExportImportKeepsTheRank(t *testing.T) {
 	require.NoError(t, err)
 
 	dir := filepath.Join(t.TempDir(), "out")
-	_, err = f.svc.ExportBundle(ctx, f.slug, dir)
+	_, err = f.svc.ExportBundle(ctx, f.slug, dir, false)
 	require.NoError(t, err)
 	for _, path := range []string{ranked.Path, defaulted.Path} {
 		b, err := os.ReadFile(filepath.Join(dir, path+".md"))
@@ -175,8 +183,7 @@ func TestExportImportKeepsTheRank(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, ranked.Path, got.Path, "the board's order survives the round trip")
-	back := stored(t, f, f.slug+"-back", defaulted.Path)
+	back := storedConcept(t, f, f.slug+"-back", defaulted.Path)
 	require.NotNil(t, back.Rank)
-	assert.Equal(t, *stored(t, f, f.slug, defaulted.Path).Rank, *back.Rank, "a default rank is carried as it was")
-	_ = errors.Is
+	assert.Equal(t, *storedConcept(t, f, f.slug, defaulted.Path).Rank, *back.Rank, "a default rank is carried as it was")
 }

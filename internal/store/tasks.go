@@ -422,8 +422,13 @@ func taskRankProps(c *Concept, w *writeBatch, creating bool) helix.Props {
 	switch {
 	case c.Type != okf.TaskType:
 		return nil
-	case c.Rank != nil:
+	case creating && c.Rank != nil:
+		// A name a lane: both lanes are built in one request when no
+		// expected version is given, and a parameter declared twice is
+		// refused whole ("rank: helix: duplicate parameter").
 		return helix.Props{helix.Prop(taskRank, w.I64("rank", *c.Rank))}
+	case c.Rank != nil:
+		return helix.Props{helix.Prop(taskRank, w.I64("rank_u", *c.Rank))}
 	case creating:
 		return helix.Props{helix.Prop(taskRank, now())}
 	}

@@ -713,7 +713,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		// (tasks.go, P3g): a task without a rank is on no page of the queue.
 		// Guarded by "no rank yet": one set meanwhile — a reorder's — stays.
 		w.When("ur", "set", Of("set", helix.PredNot(helix.PredHasKey(taskRank))))
-		w.Set("rk", "ur", "ur", helix.Props{helix.Prop(taskRank, w.I64("rank", Millis(*p.createdAt)))})
+		w.Set("rk", "ur", "ur", helix.Props{helix.Prop(taskRank, w.I64("rank_r", Millis(*p.createdAt)))})
 	}
 	under("uch")
 	if o.Audit != nil {
