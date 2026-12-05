@@ -268,7 +268,7 @@ log "discover: $(rpc_result | jq -c '{versions: .result.supportedVersions, ttlMs
 status="$(mcp "$AGENT_TOKEN" tools/list '{}')" || die "the request to $BASE/mcp failed"
 [ "$status" = 200 ] || { cat "$SMOKE_TMP/mcp.body" >&2; die "tools/list answered HTTP $status, want 200"; }
 rpc_result | jq -e '(.result.tools | map(.name) | index("memory_search") != null)
-  and (.result.tools | map(.name) | index("memory_put") != null)
+  and (.result.tools | map(.name) | index("memory_store") != null)
   and (.result.tools | all(.outputSchema.type == "object" and .annotations.openWorldHint == false))' >/dev/null \
   || { cat "$SMOKE_TMP/mcp.body" >&2; die "tools/list did not list the agent's tools with output schemas"; }
 log "tools: $(rpc_result | jq -c '[.result.tools[].name]')"
