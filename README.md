@@ -180,6 +180,19 @@ capsa export --slug kb --dir /tmp/kb             # the same files back, plus a g
 
 `status` absent means `stable`; `draft` and `stable` are current knowledge and searchable, `deprecated` is kept for links and history. The trust tier comes from `verified` events (`human:` verifiers make `human-reviewed`, anything else `machine-confirmed`); a `verified` event that is added or changed takes the `admin` scope. Links between concepts become a graph that `memory_get` returns as neighbours. Unknown keys and types are kept as written. Plain markdown without frontmatter comes in with `--wrap`. A bundle goes in as files and comes back out as the same files: what the graph keeps is a projection — parsed properties to filter on, chunks to search, the edges between concepts, and the file verbatim to export.
 
+### From Basic Memory
+
+Export a local Basic Memory project into a new directory outside the project, then import that directory directly into capsa. With both CLIs installed and capsa connected to HelixDB, these commands bring in the project named `workshop`:
+
+```sh
+bm okf export ./workshop-okf --project workshop
+capsa import --dir ./workshop-okf --slug workshop
+```
+
+The [handwritten OKF v0.2 example](testdata/okf-v0.2/) follows the [exporter's format](https://docs.basicmemory.com/reference/cli-reference#okf-export-commands). Searching for `sidelight` finds the footbridge reading. Its link opens the canvas hood note in another folder. All five concept files round-trip byte for byte, including the original relation types under `bm.okf_export`. capsa rebuilds the root index from the stored concepts and omits the folder indexes and the source journal. The v0.3 linter reports the older version and absent optional metadata as informational findings. A [run on 2026-12-05](https://github.com/svetlovtech/capsa/actions/runs/47546677668/job/145756751562) also imported an unmodified directory produced by Basic Memory 1.0.0. The two programs exchange Markdown files and keep their own licences, [AGPL-3.0-or-later for Basic Memory](https://pypi.org/project/basic-memory/) and [Apache-2.0 for capsa](LICENSE).
+
+Keep the Basic Memory export for attachments. capsa preserves links in the Markdown and skips non-Markdown files such as images and PDFs. Run `capsa lint --dir ./workshop-okf` to check custom note statuses. A note flagged by `OKF-W006` is stored and omitted from default search. Open it by path with `memory_get`, or give it a current status (`draft` or `stable`) and import again to make it searchable by default.
+
 ## Tasks, skills and the episode queue
 
 Three things carry a meaning beyond a document ([docs/tasks-skills.md](docs/tasks-skills.md) has the model).
@@ -242,6 +255,8 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 - **An encrypted volume** for that directory — LUKS, or a provider's disk encryption. It protects the drives when they are stolen; it does nothing while the file system is mounted.
 - **Encrypted backups.** A copy of the data directory is the knowledge base itself, in the clear. `capsa export` writes a bundle as plaintext markdown — treat the directory as you treat the server's data.
 - **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
+
+[Run the hardening recipes](docs/hardening.md) to configure an authenticating TLS proxy, check a versioned and encrypted S3 bucket, and restore an encrypted backup into a fresh server — each one run as written on 2026-12-05, with what it printed.
 
 That is the whole of it: no key, nothing to rotate — and every backup is the knowledge base in the clear unless its cipher is on.
 
