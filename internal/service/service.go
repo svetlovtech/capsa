@@ -110,6 +110,8 @@ type Service struct {
 	embed  embed.Provider // nil: full-text search only
 	logger *slog.Logger
 	cfg    Config
+	// throttle counts the failed logins (users.go).
+	throttle *loginThrottle
 }
 
 // New creates the service. provider may be nil: the service then searches
@@ -137,7 +139,7 @@ func New(repo *store.Repo, provider embed.Provider, logger *slog.Logger, cfg Con
 			logger.Debug("capsa: embeddings answered by the fallback endpoint", "host", host)
 		}
 	}
-	return &Service{repo: repo, embed: provider, logger: logger, cfg: cfg}
+	return &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, throttle: newLoginThrottle()}
 }
 
 // failoverOf is the failover under a provider, if there is one: the
