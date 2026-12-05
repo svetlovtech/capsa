@@ -31,7 +31,7 @@ func writeFile(root, rel, content string) error {
 // a request whose body carries one concept's marker word is refused before
 // it leaves — where a refused row used to take the whole transaction back.
 func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
-	svc, repo, gun := faultService(t, nil)
+	svc, repo, gun := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	reader := token(t, svc, store.ScopeRead)
 	const stop = "STOP-IMPORT-7c1"
@@ -103,7 +103,7 @@ func TestImportStopsAndIsFinishedByTheNext(t *testing.T) {
 // request never landed. No bundle, no row, and the stats say nothing was
 // stored.
 func TestImportThatStoresNothingCreatesNothing(t *testing.T) {
-	svc, repo, gun := faultService(t, nil)
+	svc, repo, gun := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	const stop = "STOP-IMPORT-7c1"
 	root := writeFiles(t, map[string]string{

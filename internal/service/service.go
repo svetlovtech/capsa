@@ -495,7 +495,7 @@ func (st *ImportStats) changed() int { return st.Created + st.Updated + st.Remov
 func (st *ImportStats) row(complete bool) (json.RawMessage, error) {
 	st.Complete = complete
 	raw, err := json.Marshal(st) //nolint:errchkjson // the error is checked below; counts and a bool
-	return raw, err
+	return raw, err              //nolint:wrapcheck // worded by every caller with its action
 }
 
 // LintCounts is the errors and warnings of a lint run.
@@ -545,11 +545,11 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 	if title == "" {
 		title = slug
 	}
-	return s.importBundle(ctx, actor, src, b, slug, title, prune, wrap)
+	return s.runImport(ctx, actor, src, b, slug, title, prune, wrap)
 }
 
-// importBundle is the body of an import: the sequence of its requests.
-func (s *Service) importBundle(ctx context.Context, actor string, src *os.Root, b *okf.Bundle, slug, title string, prune, wrap bool) (*ImportStats, error) {
+// runImport is the body of an import: the sequence of its requests.
+func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *okf.Bundle, slug, title string, prune, wrap bool) (*ImportStats, error) {
 	bundle, err := s.importTarget(ctx, slug, title, b.Description, b.Version)
 	if err != nil {
 		return nil, err
@@ -886,7 +886,7 @@ func linksOfStored(src store.RelinkSource) ([]store.LinkInput, error) {
 // links became edges.
 func (s *Service) relinkBundle(ctx context.Context, slug string) (int, error) {
 	edges, err := s.repo.RelinkBundle(ctx, slug, "", linksOfStored)
-	return edges, wrap("relink bundle", err) //nolint:wrapcheck // wrap is the service's wording of a repository error
+	return edges, wrap("relink bundle", err)
 }
 
 // RelinkAll is the relink pass: every bundle is linked again from its stored
@@ -1115,7 +1115,7 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 	}
 	b, row, res, err := s.writeConcept(ctx, tok, slug, p, c, o, nil)
 	if err != nil {
-		return nil, false, err //nolint:wrapcheck // worded inside: an answer of the write as it is, the rest with its operation
+		return nil, false, err
 	}
 	return s.written(ctx, b, row, res)
 }
@@ -1187,12 +1187,12 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 // rule, the episodes it cites. It answers the concept to store (the
 // generation rule may have restamped the file), the row to write and what
 // the write met.
-func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, o writeOptions) (*okf.Concept, *store.Concept, *store.Concept, error) {
-	stored, err := s.repo.GetConcept(ctx, b.ID, p)
+func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, o writeOptions) (next *okf.Concept, row, stored *store.Concept, err error) {
+	stored, err = s.repo.GetConcept(ctx, b.ID, p)
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNotFound):
-		stored, err = nil, nil // a new path
+		stored = nil // a new path
 	default:
 		return nil, nil, nil, fmt.Errorf("put concept: %w", err)
 	}
@@ -1221,7 +1221,7 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.
 			return nil, nil, nil, fmt.Errorf("%w: an episode cited in derived_from is not an episode of bundle %s", store.ErrNotFound, b.Slug)
 		}
 	}
-	row := s.conceptRow(b.ID, c)
+	row = s.conceptRow(b.ID, c)
 	if stored != nil {
 		content, stamp, err := s.newGeneration(tok, stored, row.Content, c)
 		if err != nil {
