@@ -117,6 +117,8 @@
 
 ### Changed
 
+- **`memory_list`'s default page is slim** — called with neither `limit` nor `fields`, a page of more than 50 rows carries `path`, `type`, `title`, `status` and `version` a row and says so (`slim: true`). The page stays at 100 rows (at most 500): the whole row is `limit` away, a key the page leaves out is `fields` away, and a page of 50 rows or fewer is what it was. Measured through `/mcp` on 120 short notes (2026-12-05): 8.3 KB and 2 374 tokens (`o200k_base`) against 19.3 KB and 6 715 — the dearest default answer of the catalog, read whole by the agents of the usability test before they narrowed ([journal 034](docs/journal/034-2026-12-05-a-long-default-page-is-slim.md)).
+
 - **`CAPSA_EMBEDDINGS_DIM` is the width of the configured model's vectors, from 64 to 4096** (the default stays `1024`, what the provider is asked for when it is unset): the two vector indexes and every stored vector take it — never a constant — and a vector's identity is the model, the recipe **and** the width (`<model>@512`; at 1024 the bare name, so a graph already stored stays valid), so a vector of another width is never ranked with the configured one and `capsa index` makes it again. `capsa doctor` counts the vectors another model, recipe or width made and names `capsa index`. **Not supported yet: a change of width on a graph that holds vectors** — on HelixDB v0.0.21 the index is not built over vectors of another width and the blocked build cannot be dropped, and no path of capsa clears the old vectors first.
 **The storage is HelixDB**
 
