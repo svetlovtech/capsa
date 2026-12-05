@@ -18,7 +18,7 @@ that a person can see and undo.
 - The bundle's slug, and a token with `read` and `write`. Never `skills`
   for this work: a consolidation never writes a Skill.
 - A budget for the pass. Three pages are plenty; stop before you rush.
-- The tools: `memory_inbox`, `memory_get`, `memory_put`, `memory_edit`,
+- The tools: `memory_inbox`, `memory_get`, `memory_store`, `memory_edit`,
   `task_create`, `memory_consolidate`, and `memory_list` to see the types a
   bundle already uses. Their parameters are in `docs/mcp.md`.
 
@@ -50,7 +50,7 @@ that a person can see and undo.
 | adds to a concept that is `unverified` or `machine-confirmed` | `memory_edit`: the fact into the section that holds the topic, or a section appended; `derived_from` | a new version in the change feed; the edit's audit row names the episodes |
 | contradicts such a concept | `memory_edit`: the section rewritten to the new claim, one line kept — "Earlier: … (until <date>)"; `derived_from` | the new version; the previous one stays in the history |
 | adds to **or** contradicts a `human-reviewed` concept, or the conflict is a whole concept | **no edit.** A new concept with the new claim, `status: draft`, `x-capsa-conflicts-with: [/old/path]`, linked to the old one; and a review task | an open task "Contradiction: …"; the draft linked to the verified concept |
-| is new knowledge | `memory_put` with `expected_version: 0`, `status: draft`, a `type` the bundle already uses, `generated: { by, at }`, `derived_from` | a draft in the concepts list; its episodes in the reader |
+| is new knowledge | `memory_store` with `expected_version: 0`, `status: draft`, a `type` the bundle already uses, `generated: { by, at }`, `derived_from` | a draft in the concepts list; its episodes in the reader |
 | says what a concept already says, or is noise (a session event) | nothing; mark it `noop` | the episode listed as `noop` in the console |
 | repeats an episode already consolidated | usually `noop`; if the earlier pass missed it, an edit, then `applied` | — |
 
