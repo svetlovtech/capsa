@@ -18,7 +18,7 @@ db=$(docker run -d -p 127.0.0.1::8080 -e HELIX_TELEMETRY_LEVEL=off "$image")
 trap 'docker rm -f "$db" >/dev/null' EXIT
 CAPSA_HELIX_URL="http://$(docker port "$db" 8080/tcp)"
 export CAPSA_HELIX_URL
-for i in {1..60}; do
+for _ in {1..60}; do
   if curl --max-time 2 -fsS "$CAPSA_HELIX_URL/readyz" >/dev/null; then break; fi
   sleep 1
 done
