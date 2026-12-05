@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -487,6 +488,122 @@ func TestAdminTasks(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 3, creates)
+}
+
+// The journal of a task through the admin API: a note is appended under the
+// admin actor (201), the page reads newest first with next_before while more
+// follow, a lease of another token refuses a note (409), the token's bundle
+// restriction holds as on every route, and the audit row names no text.
+func TestAdminTaskNotes(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"beta"}`).status)
+	for _, title := range []string{"First", "Second"} {
+		require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, fmt.Sprintf(`{"title":%q}`, title)).status)
+	}
+	long := strings.Repeat("x", store.MaxTaskNoteText+1)
+
+	// Three notes, the newest with the largest id.
+	ids := make([]float64, 0, 3)
+	for _, text := range []string{"stopped at the first file", "stopped at the second", "stopped at the third file"} {
+		r := call(t, h, "POST", "/api/admin/bundles/ops/tasks/notes", admin, fmt.Sprintf(`{"path":"tasks/first","text":%q}`, text))
+		require.Equal(t, http.StatusCreated, r.status, r.raw)
+		assert.Equal(t, "ops", r.obj()["bundle"])
+		assert.Equal(t, "tasks/first", r.obj()["path"])
+		note := r.obj()["note"].(map[string]any)
+		assert.Greater(t, note["id"].(float64), float64(0))
+		assert.Contains(t, note["at"], "T")
+		ids = append(ids, note["id"].(float64))
+	}
+	assert.Greater(t, ids[1], ids[0])
+	assert.Greater(t, ids[2], ids[1])
+
+	// The whole journal: newest first, no cursor.
+	r := call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	notes := r.obj()["notes"].([]any)
+	require.Len(t, notes, 3)
+	assert.Equal(t, "stopped at the third file", notes[0].(map[string]any)["text"])
+	assert.Equal(t, ids[2], notes[0].(map[string]any)["id"])
+	assert.NotContains(t, r.obj(), "next_before", "the journal is read to its first note")
+
+	// A page of two names the page that follows; that page is the last one.
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first&limit=2", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	page := r.obj()["notes"].([]any)
+	require.Len(t, page, 2)
+	assert.Equal(t, ids[2], page[0].(map[string]any)["id"])
+	assert.Equal(t, ids[1], page[1].(map[string]any)["id"])
+	assert.Equal(t, ids[1], r.obj()["next_before"])
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first&limit=2&before="+strconv.FormatInt(int64(ids[1]), 10), admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	require.Len(t, r.obj()["notes"].([]any), 1)
+	assert.Equal(t, ids[0], r.obj()["notes"].([]any)[0].(map[string]any)["id"])
+	assert.NotContains(t, r.obj(), "next_before")
+
+	// A bare task's journal is an empty list; a bad request is 400, a
+	// missing task or bundle 404.
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/second", admin, "")
+	assert.JSONEq(t, `{"notes":[]}`, r.raw)
+	require.Equal(t, http.StatusCreated, call(t, h, "PUT", "/api/admin/bundles/ops/concepts/notes/plain", admin, `{"content":"---\ntype: Note\n---\nPlain.\n"}`).status)
+	for name, c := range map[string]struct {
+		method, path, body, detail string
+		status                     int
+	}{
+		"no path in the query": {"GET", "/api/admin/bundles/ops/tasks/notes", "", "the task's path", http.StatusBadRequest},
+		"before is not an id":  {"GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first&before=oldest", "", "a whole number", http.StatusBadRequest},
+		"unknown task":         {"GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/ghost", "", "not found", http.StatusNotFound},
+		"no path in the body":  {"POST", "/api/admin/bundles/ops/tasks/notes", `{"text":"x"}`, "the task's path", http.StatusBadRequest},
+		"empty text":           {"POST", "/api/admin/bundles/ops/tasks/notes", `{"path":"tasks/second","text":"   "}`, "1 to 2000 characters", http.StatusBadRequest},
+		"too long a text":      {"POST", "/api/admin/bundles/ops/tasks/notes", `{"path":"tasks/second","text":"` + long + `"}`, "1 to 2000 characters", http.StatusBadRequest},
+		"not a task":           {"POST", "/api/admin/bundles/ops/tasks/notes", `{"path":"notes/plain","text":"x"}`, "not a task: notes/plain", http.StatusBadRequest},
+		"unknown task, write":  {"POST", "/api/admin/bundles/ops/tasks/notes", `{"path":"tasks/ghost","text":"x"}`, "not found", http.StatusNotFound},
+		"unknown bundle":       {"POST", "/api/admin/bundles/ghost/tasks/notes", `{"path":"tasks/x","text":"x"}`, "not found", http.StatusNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := call(t, h, c.method, c.path, admin, c.body)
+			assert.Equal(t, c.status, r.status, r.raw)
+			assert.Contains(t, r.obj()["detail"], c.detail)
+		})
+	}
+
+	// A worker holds tasks/second: the admin's note is refused, the holder
+	// and the end named; the journal is still read.
+	_, worker, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), worker, "ops", "tasks/second", "")
+	require.NoError(t, err)
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/notes", admin, `{"path":"tasks/second","text":"the admin notes too"}`)
+	assert.Equal(t, http.StatusConflict, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "held by worker until")
+	assert.Equal(t, http.StatusOK, call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/second", admin, "").status)
+
+	// The restriction: a foreign bundle reads as not found and writes 403;
+	// its own bundle it may note.
+	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/beta/tasks/notes?path=tasks/first", restricted, "").status)
+	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/beta/tasks/notes", restricted, `{"path":"tasks/x","text":"x"}`).status)
+	assert.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks/notes", restricted, `{"path":"tasks/first","text":"  kept for later  "}`).status)
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first", restricted, "")
+	notes = r.obj()["notes"].([]any)
+	require.Len(t, notes, 4)
+	assert.Equal(t, "kept for later", notes[0].(map[string]any)["text"], "trimmed")
+
+	// Every note is audited under the admin actor, with identifiers only:
+	// no note's text is in the feed.
+	r = call(t, h, "GET", "/api/admin/audit?limit=100", admin, "")
+	var noted int
+	for _, e := range r.obj()["audit"].([]any) {
+		if m := e.(map[string]any); m["action"] == store.ActionTaskNote {
+			noted++
+			assert.True(t, strings.HasPrefix(m["actor"].(string), "admin:"), "under the admin actor: %v", m["actor"])
+		}
+	}
+	assert.Equal(t, 4, noted, "the refused note wrote no row")
+	assert.NotContains(t, r.raw, "third file")
+	assert.NotContains(t, r.raw, "kept for later")
+	assert.NotContains(t, r.raw, "the admin notes too")
 }
 
 // The skill routes: writing a skill through the admin API takes the skills
