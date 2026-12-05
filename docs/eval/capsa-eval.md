@@ -104,6 +104,19 @@ is in — 20 % dev, the rest holdout, stratified over the category and, on LoCoM
   seed goes under `--out` — never over a committed one. [`scripts/test_eval_split.py`](../../scripts/test_eval_split.py)
   holds the maker's rules and the committed files (each set's size and dev count).
 
+**The columns.** `run` and `score` take `--split FILE`: the document then carries `split` — `dev`,
+`holdout` and `all`, each `answerable` with R@1, R@3, R@5, R@10 and MRR@10, and the split's set and seed.
+The columns are read from the ranks alone, so a kept document is split without its answers; the whole
+set's figures stay the document's own, as its `metrics` record them — they are what the published tables
+show. A negative has no rank and is counted in no column: `negative` and `negative_returned` stay figures
+of the whole set, and so does R@5 by category — a rank says no category. A question in neither column of the
+split (another set, or the set as another maker made it) and a document split as another set are refused.
+
+**The gate is on the holdout.** `compare BEFORE.json AFTER.json --split FILE` gates on the holdout's
+questions: the paired counts, the ranks changed and the drop are the holdout's, and the exit code is their
+verdict; the whole set's comparison is printed above them without one. A question that left the first
+five is the gate's when it is a holdout question, and nothing to it when it is a dev one.
+
 ## What a number is worth
 
 - An arm is compared with the arm measured beside it, in one run. The paired counts need both
