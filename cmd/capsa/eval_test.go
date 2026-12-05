@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -95,4 +96,113 @@ func TestEvalRunRefusesWhatTheConfigurationCannot(t *testing.T) {
 	code, out = runArgs(t, "eval", "run", "--corpus", smoke, "--questions", set, "--mode", "fts", "--rerank", "made/model")
 	assert.Equal(t, 1, code, out.stderr)
 	assert.Contains(t, out.stderr, "CAPSA_RERANK_BASE_URL")
+}
+
+// evalKept writes, to a directory of the test's own, a made-up question set
+// of five answerable questions and one negative, and two hit lists in the
+// runner's shape: the second has one gold moved out of its first five (the
+// fourth file becomes the sixth). It answers the three paths.
+func evalKept(t *testing.T) (set, before, after string) {
+	t.Helper()
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+	set = write("questions.json", `[
+		{"id":"q1","question":"WHERE DOES THE LIGHTHOUSE KEEP ITS OARS","category":"exact","gold":["made/a.md"]},
+		{"id":"q2","question":"which oar is the longest one","category":"morph","gold":["made/b.md"]},
+		{"id":"q3","question":"what the ledger lists","category":"morph","gold":["made/d.md"]},
+		{"id":"q4","question":"WHO RINGS THE FERRY BELL","category":"xling","gold":["made/e.md"]},
+		{"id":"q5","question":"a plain question","category":"multi","gold":["made/f.md"]},
+		{"id":"n1","question":"a question about nothing","category":"negative"}]`)
+	const common = `"q1":{"paths":["x","a"],"mode":"vector"},"q2":{"paths":["b"]},` +
+		`"q4":{"paths":["e"]},"q5":{"paths":["f"]},"n1":{"paths":[]}`
+	before = write("before-hits.json", `{"raw":{`+common+`,"q3":{"paths":["x","y","z","d"],"mode":"vector"}}}`)
+	after = write("after-hits.json", `{"raw":{`+common+`,"q3":{"paths":["x","y","z","v","w","d"],"mode":"vector"}}}`)
+	return set, before, after
+}
+
+// `capsa eval score` makes a document of a kept answer — on stdout and under
+// --out, one and the same — with no question in it; `capsa eval compare`
+// sets one against the other: the gate exits 1 at --max-drop-r5 0 and 0 at 1
+// for one question dropped; AFTER defaults to last.json; --json is one
+// document; a mistake in the invocation is a usage error and a file that is
+// no document a failure.
+func TestEvalScoreAndCompare(t *testing.T) {
+	clearSettings(t)
+	set, before, after := evalKept(t)
+	scored := filepath.Join(t.TempDir(), "scored")
+	b, a := filepath.Join(scored, "before.json"), filepath.Join(scored, "after.json")
+
+	code, out := runArgs(t, "eval", "score", "--questions", set, before, "--out", b)
+	require.Equal(t, 0, code, out.stderr)
+	doc := mustJSON(t, out)
+	assert.EqualValues(t, 1, doc["schema"])
+	assert.Equal(t, "before-hits.json", doc["source"])
+	assert.EqualValues(t, 5, doc["answerable"])
+	assert.Equal(t, 100.0, doc["metrics"].(map[string]any)["R@5"])
+	assert.Equal(t, map[string]any{"vector": float64(2)}, doc["modes"], "the answers that name their mode")
+	assert.NotContains(t, out.stdout, "LIGHTHOUSE", "no question in the document")
+	written, err := os.ReadFile(b)
+	require.NoError(t, err)
+	assert.JSONEq(t, out.stdout, string(written))
+
+	code, out = runArgs(t, "eval", "score", "--questions", set, after, "--out", a)
+	require.Equal(t, 0, code, out.stderr)
+
+	code, out = runArgs(t, "eval", "compare", b, a, "--max-drop-r5", "0")
+	assert.Equal(t, 1, code, out.stdout)
+	assert.Contains(t, out.stdout, "REGRESSION: R@5 dropped 1 questions and MRR@10 0.083; at most 0 allowed")
+	assert.Contains(t, out.stderr, "eval compare: REGRESSION", "the reason is on stderr")
+	for _, args := range [][]string{{"compare", b, a, "--max-drop-r5", "1"}, {"compare", b, a}} {
+		code, out = runArgs(t, append([]string{"eval"}, args...)...)
+		assert.Equal(t, 0, code, out.stdout)
+		assert.Contains(t, out.stdout, "no regression")
+		assert.Contains(t, out.stdout, "before before.json, after after.json: 5 answerable questions")
+	}
+
+	// AFTER defaults to the last run under BEFORE's directory.
+	require.NoError(t, os.WriteFile(filepath.Join(scored, "last.json"), written, 0o644))
+	code, out = runArgs(t, "eval", "compare", b, "--json")
+	require.Equal(t, 0, code, out.stderr)
+	cmp := mustJSON(t, out)
+	assert.Equal(t, "last.json", cmp["after"])
+	assert.Equal(t, false, cmp["regression"], "a document against itself")
+	assert.EqualValues(t, 1, cmp["max_drop_questions"])
+	paired, ok := cmp["paired"].([]any)
+	require.True(t, ok)
+	at5, ok := paired[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"cut": float64(5), "both": float64(5), "only_before": float64(0), "only_after": float64(0)}, at5)
+
+	for _, args := range [][]string{
+		{"score", "kept.json"},
+		{"score", "--questions", "q.json"},
+		{"compare", b, "--max-drop-r5", "-1"},
+		{"compare", b, a, "c.json"},
+		{"compare"},
+	} {
+		code, out := runArgs(t, append([]string{"eval"}, args...)...)
+		assert.Equal(t, 2, code, "eval %s: %s", strings.Join(args, " "), out.stderr)
+	}
+	code, out = runArgs(t, "eval", "compare", set, a)
+	assert.Equal(t, 1, code, out.stdout)
+	assert.Contains(t, out.stderr, "not a document of capsa eval")
+	assert.NotContains(t, out.stderr, "LIGHTHOUSE", "a private file is not quoted")
+}
+
+// `capsa eval --help` and the help of its three commands are each under 60
+// lines, and so is the four together.
+func TestEvalHelpIsShort(t *testing.T) {
+	total := 0
+	for _, args := range [][]string{{"eval"}, {"eval", "run"}, {"eval", "score"}, {"eval", "compare"}} {
+		code, out := runArgs(t, append(slices.Clone(args), "--help")...)
+		require.Equal(t, 0, code, out.stderr)
+		n := len(strings.Split(strings.TrimRight(out.stdout, "\n"), "\n"))
+		assert.Less(t, n, 60, "eval %s:\n%s", strings.Join(args, " "), out.stdout)
+		total += n
+	}
+	assert.Less(t, total, 60, "the four helps together")
 }
