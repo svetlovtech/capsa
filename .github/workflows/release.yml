@@ -3,7 +3,10 @@
 # cask it commits back into this repository — and the multi-platform image on
 # GHCR (ghcr.io/svetlovtech/capsa); then server.json is published to the MCP
 # Registry. On a push to main the same image job publishes the :edge tag; on a
-# pull request it only builds (push: false) to prove the Dockerfile.
+# pull request it only builds (push: false) to prove the Dockerfile. Before
+# it, on every event, the image's gates: hadolint over the Dockerfile and
+# Trivy over the image built for one platform and never pushed — a job with
+# no right to push.
 name: Release
 
 on:
@@ -160,6 +163,101 @@ jobs:
           sbom: true
           cache-from: type=gha,scope=capsa
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=capsa' || '' }}
+
+  # -------------------------------------------------------------------------
+  # The image's gates, and none of them able to push: hadolint over the
+  # Dockerfile, then Trivy over the image built for linux/amd64 (the arm64
+  # image is the same base and the same binary), loaded into the runner's
+  # docker and never pushed. A CRITICAL or HIGH vulnerability of an OS
+  # package that has a fix fails the job; the unfixed ones do not, and both
+  # go to the Security tab (code scanning, a category a tool). The binary's
+  # own modules are govulncheck's (ci.yml): it tells whether the vulnerable
+  # function is called, and Trivy does not — trivy.dev, "Golang", read on
+  # 2026-12-05: "It possibly produces false positives."
+  # -------------------------------------------------------------------------
+  scan:
+    name: Image (hadolint, Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # What the Security-tab upload asks for. There is no `packages: write`
+      # here: the image job alone pushes.
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # v3: looked up at https://github.com/hadolint/hadolint-action/releases
+      # on 2026-12-05 (the newest tag v3.5.0; its hadolint 2.15.1 found
+      # nothing on the Dockerfile that day). The default threshold: any
+      # finding fails, and the SARIF still goes to the Security tab.
+      - name: hadolint (the Dockerfile)
+        uses: hadolint/hadolint-action@v3
+        with:
+          dockerfile: Dockerfile
+          format: sarif
+          output-file: hadolint-results.sarif
+
+      # v4: looked up at https://github.com/github/codeql-action/releases
+      # on 2026-12-05 (the newest tag v4.39.5).
+      - name: hadolint to the Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: hadolint-results.sarif
+          category: hadolint-dockerfile
+
+      # The Dockerfile of the release's image job, one platform, loaded and
+      # never pushed; the provenance and the SBOM are that job's.
+      - name: Build the image (linux/amd64, never pushed)
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: capsa:scan
+          provenance: false
+          sbom: false
+          cache-from: type=gha,scope=capsa
+
+      # v0: looked up at https://github.com/aquasecurity/trivy-action/releases
+      # on 2026-12-05 (the newest tag v0.36.0; it installs its own pinned
+      # Trivy, v0.70.0).
+      - name: "Trivy (the gate: a fix exists)"
+        uses: aquasecurity/trivy-action@v0
+        with:
+          image-ref: capsa:scan
+          scanners: os
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: 1
+
+      # The same scan with the unfixed ones in it, to the Security tab.
+      - name: "Trivy (the report: the unfixed ones too)"
+        if: always() && steps.build.outcome == 'success'
+        uses: aquasecurity/trivy-action@v0
+        with:
+          image-ref: capsa:scan
+          scanners: os
+          severity: CRITICAL,HIGH
+          limit-severities-for-sarif: true
+          ignore-unfixed: false
+          format: sarif
+          output: trivy-results.sarif
+          exit-code: 0
+
+      - name: Trivy to the Security tab
+        if: always() && steps.build.outcome == 'success'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy-image
 
   # -------------------------------------------------------------------------
   # The MCP Registry (registry.modelcontextprotocol.io): server.json at the
