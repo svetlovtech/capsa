@@ -15,6 +15,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // changesTool is memory_changes: the feed of what changed, for a client that
@@ -70,19 +71,20 @@ var (
 	}
 	listTool = &gomcp.Tool{
 		Name: "memory_list",
-		Description: "List a bundle's concepts under a path prefix: path, type, title, description, status, version; fields keeps only the named keys of each row. " +
+		Description: "List a bundle's concepts under a path prefix: path, type, title, description, status, version; fields keeps only the named keys. " +
+			"Over 50 rows without limit or fields: path, type, title, status, version (slim: true). " +
 			"Deprecated only with include_deprecated; tasks have task_list. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(listSchema),
 	}
 	rememberTool = &gomcp.Tool{
 		Name:        "memory_remember",
-		Description: "Append a raw note to the bundle's episode log — a session event, a preference. Append-only, and memory_search does not search it: knowledge to find later goes through memory_put.",
+		Description: "Append a raw note to the bundle's episode log — a session event, a preference. Append-only, and memory_search does not search it: knowledge to find later goes through memory_store.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(rememberSchema),
 	}
 	putTool = &gomcp.Tool{
-		Name: "memory_put",
+		Name: "memory_store",
 		Description: "Store a concept as an OKF file: YAML frontmatter with at least a type, then markdown. A new path creates it, changed content is a new version. " +
 			"For knowledge that must be found later; does not edit one section (memory_edit). A type: Skill needs the skills scope.",
 		Annotations: &versionedAdditive,
@@ -101,11 +103,11 @@ var (
 		InputSchema: json.RawMessage(whoamiSchema),
 	}
 
-	// editTool is memory_edit: the section-level write, next to memory_put.
+	// editTool is memory_edit: the section-level write, next to memory_store.
 	editTool = &gomcp.Tool{
 		Name: "memory_edit",
 		Description: "Replace, append, delete or rename one section of a concept's body — addressed by its heading — as a new version; the frontmatter stays (derived_from adds x-capsa-derived-from). " +
-			"Does not edit a task (task_update) or the frontmatter (memory_put). expected_version, when given, must be the current version.",
+			"Does not edit a task (task_update) or the frontmatter (memory_store). expected_version, when given, must be the current version.",
 		Annotations: &edited,
 		InputSchema: json.RawMessage(editSchema),
 	}
@@ -281,14 +283,32 @@ type listInput struct {
 	IncludeDeprecated bool   `json:"include_deprecated"`
 	Limit             int    `json:"limit"`
 	Cursor            string `json:"cursor"`
-	// Fields projects each row to the named keys; empty is every key.
+	// Fields projects each row to the named keys; empty is every key, or
+	// the slim five on a long default page (slimAbove).
 	Fields []string `json:"fields"`
 }
 
 type listOutput struct {
 	Concepts   []rowView `json:"concepts"`
 	NextCursor string    `json:"next_cursor,omitempty"`
+	// Slim says each row carries path, type, title, status and version
+	// alone: the default page's projection when it holds more than
+	// slimAbove rows. The rest of a row — description, updated_at,
+	// bundle_id — is `fields` away, the whole row `limit` away.
+	Slim bool `json:"slim,omitempty"`
 }
+
+// The default page's projection. A whole row was the dearest default answer
+// of the catalog — 19.3 KB for 100 rows on 120 short notes, `bundle_id` one
+// value on every row — and the agents it was measured with read the first
+// page whole and then narrowed. So the page keeps its 100 rows and, called
+// with neither limit nor fields, a page of more than slimAbove rows carries
+// slimKeys a row and says so: slim. A short page, and every page asked for
+// by limit or fields, is what it was (journal 034).
+const slimAbove = 50
+
+// slimKeys are a slim row's keys.
+var slimKeys = []string{"path", "type", "title", "status", "version"}
 
 // rowView is a concept of a listing, whole or projected to the keys
 // `fields` named — the same view as a search hit.
@@ -336,6 +356,11 @@ type putOutput struct {
 	// again, a retried write whose answer was lost: a success, not a
 	// conflict.
 	Changed bool `json:"changed"`
+	// Lint counts what the linter found in what was stored — errors and
+	// warnings, as an import counts them — and is absent when it found
+	// neither: a clean write answers as it always did. A warning costs
+	// the write nothing; okf_lint shows the findings.
+	Lint *service.LintCounts `json:"lint,omitempty"`
 }
 
 // editInput mirrors the service's Edit field by field, in snake_case.
@@ -363,6 +388,9 @@ type editOutput struct {
 	Changed bool   `json:"changed"`
 	// Op is what was done: replace, append, delete or rename.
 	Op string `json:"op"`
+	// Lint is as on memory_store: what the linter found in the file as the
+	// edit left it, absent when nothing.
+	Lint *service.LintCounts `json:"lint,omitempty"`
 }
 
 type deprecateInput struct {
@@ -506,7 +534,7 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	}
 	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
 	if err != nil {
-		return fail("memory_get", err), out, nil
+		return orFail(notFound("memory_get", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), "memory_get", err), out, nil
 	}
 	if in.Offset > len(v.Content) {
 		return invalid("memory_get", "offset %d is past the end of the file (%d bytes)", in.Offset, len(v.Content)), out, nil
@@ -575,6 +603,12 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 		return fail("memory_list", err), out, nil
 	}
 	keep := projection(in.Fields)
+	// Neither limit nor fields, and a long page: slim. Decided on the
+	// service's page, so the answer says it even when the budget cuts rows.
+	slim := in.Limit <= 0 && len(in.Fields) == 0 && len(page.Concepts) > slimAbove
+	if slim {
+		keep = projection(slimKeys)
+	}
 	rows := make([]rowView, 0, len(page.Concepts))
 	for i := range page.Concepts {
 		rows = append(rows, rowView{ConceptSummary: page.Concepts[i], keep: keep})
@@ -582,7 +616,7 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 	// The service pages by the limit; the byte budget may cut the page
 	// shorter, and the cursor follows the last row kept.
 	pageOf := func(rows []rowView) *listOutput {
-		o := listOutput{Concepts: rows}
+		o := listOutput{Concepts: rows, Slim: slim}
 		if len(rows) > 0 {
 			o.NextCursor = encodeCursor(&cursor{Bundle: in.Bundle, Prefix: in.Prefix, All: in.IncludeDeprecated, After: rows[len(rows)-1].Path})
 		}
@@ -634,14 +668,15 @@ func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput)
 	}
 	opts, err := writeOptions(in.ExpectedVersion)
 	if err != nil {
-		return invalid("memory_put", "%v", err), out, nil
+		return invalid("memory_store", "%v", err), out, nil
 	}
 	opts = append(opts, derivedFrom(in.DerivedFrom)...)
 	v, created, err := s.svc.PutConcept(ctx, tok, in.Bundle, in.Path, in.Content, opts...)
 	if err != nil {
-		return fail("memory_put", s.conflict(in.Path, err)), out, nil
+		return fail("memory_store", s.conflict(in.Path, err)), out, nil
 	}
 	out = putOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Created: created, Status: v.Status, TrustTier: v.TrustTier, Changed: v.Changed}
+	out.Lint = s.lintCounts(v)
 	return nil, out, nil
 }
 
@@ -657,7 +692,7 @@ func (s *Server) deprecate(ctx context.Context, _ *gomcp.CallToolRequest, in dep
 	}
 	v, err := s.svc.DeprecateConcept(ctx, tok, in.Bundle, in.Path, in.SupersededBy, opts...)
 	if err != nil {
-		return fail("memory_deprecate", s.conflict(in.Path, err)), out, nil
+		return orFail(notFound("memory_deprecate", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), "memory_deprecate", s.conflict(in.Path, err)), out, nil
 	}
 	out = deprecateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, SupersededBy: v.SupersededBy, Version: v.Version, Changed: v.Changed}
 	return nil, out, nil
@@ -698,10 +733,13 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 	switch {
 	case errors.Is(err, service.ErrTaskBody):
 		return invalid("memory_edit", "%s is a task: its body is written by the task tools (task_update; task_create), not memory_edit", in.Path), out, nil
+	case errors.Is(err, store.ErrNotFound):
+		return notFound("memory_edit", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), out, nil
 	case err != nil:
 		return fail("memory_edit", s.conflict(in.Path, err)), out, nil
 	}
 	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed}
+	out.Lint = s.lintCounts(v)
 	switch {
 	case in.Append:
 		out.Op = "append"
@@ -822,8 +860,14 @@ func (s *Server) require(ctx context.Context, scope string) (*store.Token, *gomc
 }
 
 // fail is the isError answer for a service error: its text names the tool and
-// the cause, and nothing else — no transport failure, no partial result.
+// the cause, and nothing else — no transport failure, no partial result. A
+// bundle that is unknown, or one the token may not read (the two answer
+// alike, rule 3), ends with where a slug comes from: the one reading that
+// lists them.
 func fail(tool string, err error) *gomcp.CallToolResult {
+	if errors.Is(err, service.ErrNoBundle) {
+		err = fmt.Errorf("%w; memory_whoami lists the bundles this token may read", err)
+	}
 	res := &gomcp.CallToolResult{}
 	res.SetError(err)
 	text := "Error: " + err.Error()
@@ -832,6 +876,48 @@ func fail(tool string, err error) *gomcp.CallToolResult {
 	}
 	res.Content = []gomcp.Content{&gomcp.TextContent{Text: text}}
 	return res
+}
+
+// notFound words a not-found error the way a wrong call needs (MCP1a: it said
+// neither what was looked for nor the next step): the bundle and the path
+// asked — the path as it was looked up, without .md — and where a path comes
+// from, in hint. A slug and a path only: never content. Any other error is
+// nil, and orFail answers it as it is.
+func notFound(tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
+	if !errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	return fail(tool, fmt.Errorf("not found: %s/%s; %s", slug, service.NormalizePath(rawPath), hint))
+}
+
+// orFail is the not-found answer when there is one, else the error's own.
+func orFail(res *gomcp.CallToolResult, tool string, err error) *gomcp.CallToolResult {
+	if res != nil {
+		return res
+	}
+	return fail(tool, err)
+}
+
+// lintCounts is what the linter found in what a write stored, as an import
+// counts it: the rules of the one file, without the bundle; errors and
+// warnings, never the infos. Nil when there are neither, so the answer of a
+// clean write carries nothing.
+func (s *Server) lintCounts(v *service.ConceptView) *service.LintCounts {
+	var c service.LintCounts
+	for _, f := range s.svc.LintContent(v.Path, v.Content, okf.LintOptions{}) {
+		switch f.Severity {
+		case okf.SeverityError:
+			c.Errors++
+		case okf.SeverityWarning:
+			c.Warnings++
+		case okf.SeverityInfo:
+			// Worth knowing, not worth a write's answer saying so.
+		}
+	}
+	if c.Errors == 0 && c.Warnings == 0 {
+		return nil
+	}
+	return &c
 }
 
 // invalid is the isError answer for arguments the schema could not refuse:

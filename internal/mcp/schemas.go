@@ -16,9 +16,9 @@ const searchSchema = `{
   "properties": {
     "query": {"type": "string", "minLength": 1, "description": "Any language the embedding model covers"},
     "bundle": {"type": "string", "description": "Omit: every bundle this token may read"},
-    "type": {"type": "string", "description": "An OKF type, e.g. Service"},
+    "type": {"type": "string", "description": "An OKF type, e.g. Service; case-sensitive"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, default 8"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, 1 to 50; default 8"},
     "include_deprecated": {"type": "boolean"},
     "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each hit; absent: every key. path and score is the search-then-get pattern"}
   },
@@ -44,9 +44,9 @@ const listSchema = `{
     "bundle": {"type": "string"},
     "prefix": {"type": "string", "description": "A path prefix, e.g. services/"},
     "include_deprecated": {"type": "boolean"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Per page, default 100"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Rows per page, 1 to 500; default 100"},
     "cursor": {"type": "string", "description": "The previous page's next_cursor"},
-    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle_id", "path", "type", "title", "description", "status", "version", "updated_at"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each row; absent: every key"}
+    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle_id", "path", "type", "title", "description", "status", "version", "updated_at"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each row; absent: every key, the slim five on a default page of over 50 rows"}
   },
   "required": ["bundle"],
   "additionalProperties": false
@@ -85,7 +85,7 @@ const deprecateSchema = `{
   "additionalProperties": false
 }`
 
-// expectedVersion is memory_put's `expected_version` property: the three
+// expectedVersion is memory_store's `expected_version` property: the three
 // states are the admin API's — absent is no check, 0 is create-only, n must
 // be the stored version. A deprecation or an edit makes no sense for a
 // concept that does not exist, so their properties have a minimum of 1.
@@ -98,7 +98,7 @@ const changesSchema = `{
   "type": "object",
   "properties": {
     "since": {"type": "integer", "minimum": 0, "description": "The last page's next_cursor; 0 is the beginning; absent: a baseline at the head (no changes, next_cursor = the head)"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Per page, default 100"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Changes per page, 1 to 500; default 100"},
     "bundle": {"type": "string", "description": "Only the changes of this bundle slug"}
   },
   "additionalProperties": false
@@ -131,7 +131,7 @@ const editSchema = `{
 const lintSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "A stored bundle"},
+    "bundle": {"type": "string", "description": "A stored bundle; never together with content"},
     "path": {"type": "string", "description": "With bundle: that concept only; with content: the draft's id"},
     "content": {"type": "string", "description": "A draft file; one file's rules only"},
     "fix": {"type": "string", "enum": ["none", "dry_run", "apply"], "description": "dry_run shows the safe fixes; apply stores them (write scope, a whole bundle)"}
@@ -145,7 +145,7 @@ const taskCreateSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "title": {"type": "string", "minLength": 1, "description": "One line"},
-    "description": {"type": "string", "description": "One sentence"},
+    "description": {"type": "string", "description": "One sentence: what it is; the work goes in body"},
     "path": {"type": "string", "description": "Omit: tasks/<slug of the title>"},
     "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Tasks to finish first, by id"},
     "body": {"type": "string", "description": "The work, as markdown"},
@@ -161,7 +161,7 @@ const taskListSchema = `{
     "bundle": {"type": "string"},
     "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled", "all"], "description": "Default: open"},
     "prefix": {"type": "string", "description": "A path prefix"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Per page, default 50"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Tasks per page, 1 to 200; default 50"},
     "cursor": {"type": "string", "description": "The previous page's next_cursor"}
   },
   "required": ["bundle"],
@@ -263,7 +263,7 @@ const inboxSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Episodes per page, default 50"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Episodes per page, 1 to 100; default 50"},
     "cursor": {"type": "string", "description": "The previous page's next_cursor"},
     "episode": {"type": "integer", "minimum": 1, "description": "One episode by its id instead of a page: the rest of a truncated one"},
     "offset": {"type": "integer", "minimum": 0, "description": "With episode: where the text starts (a truncated episode's next_offset)"},
@@ -289,7 +289,7 @@ const consolidateSchema = `{
   "additionalProperties": false
 }`
 
-// derivedFromProperty is `derived_from` on memory_put and memory_edit: the
+// derivedFromProperty is `derived_from` on memory_store and memory_edit: the
 // episodes a write consolidates, stored in the file as x-capsa-derived-from,
 // in memory_episode_sources and in the audit row — the service's DerivedFrom.
 const derivedFromProperty = `,"derived_from": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 200, "description": "Episodes this write consolidates; stored as x-capsa-derived-from"}`
