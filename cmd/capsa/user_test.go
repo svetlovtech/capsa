@@ -77,9 +77,10 @@ func TestUserCommands(t *testing.T) {
 	assert.Empty(t, out.stdout)
 	assert.Contains(t, out.stderr, "--password-stdin")
 
-	// The first user: read from the standard input, stored in lowercase,
+	// The first user: read from the standard input with --password-stdin,
+	// stored in lowercase,
 	// with one line on how to sign in — and the password in no output.
-	code, out = runArgsStdin(t, password+"\n", "user", "add", "--login", "Alice")
+	code, out = runArgsStdin(t, password+"\n", "user", "add", "--login", "Alice", "--password-stdin")
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.Equal(t, "alice", got["login"])
@@ -93,9 +94,9 @@ func TestUserCommands(t *testing.T) {
 		in   string
 		want string
 	}{
-		{[]string{"user", "add", "--login", "bob"}, "short\n", "8 to 1024 bytes"},
-		{[]string{"user", "add", "--login", "bad login!"}, password + "\n", "a login is 1 to 64 bytes"},
-		{[]string{"user", "add", "--login", "ALICE"}, password + "\r\n", "taken"},
+		{[]string{"user", "add", "--login", "bob", "--password-stdin"}, "short\n", "8 to 1024 bytes"},
+		{[]string{"user", "add", "--login", "bad login!", "--password-stdin"}, password + "\n", "a login is 1 to 64 bytes"},
+		{[]string{"user", "add", "--login", "ALICE", "--password-stdin"}, password + "\r\n", "taken"},
 	} {
 		code, out = runArgsStdin(t, c.in, c.args...)
 		assert.Equal(t, exitFail, code, "%v", c.args)
@@ -104,7 +105,7 @@ func TestUserCommands(t *testing.T) {
 	}
 
 	// A second user: no note — the line is the first's alone.
-	code, out = runArgsStdin(t, other, "user", "add", "--login", "bob")
+	code, out = runArgsStdin(t, other, "user", "add", "--login", "bob", "--password-stdin")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, "bob", got["login"])
@@ -123,13 +124,13 @@ func TestUserCommands(t *testing.T) {
 	// passwd: an unknown login is an error; a new password signs in where the
 	// service checks it — the command line has no login of its own.
 	svc := serviceOn(t, url)
-	code, out = runArgsStdin(t, other, "user", "passwd", "nobody")
+	code, out = runArgsStdin(t, other, "user", "passwd", "--password-stdin", "nobody")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "not found")
-	code, out = runArgsStdin(t, "short\n", "user", "passwd", "alice")
+	code, out = runArgsStdin(t, "short\n", "user", "passwd", "--password-stdin", "alice")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "8 to 1024 bytes")
-	code, out = runArgsStdin(t, other+"\n", "user", "passwd", "Alice")
+	code, out = runArgsStdin(t, other+"\n", "user", "passwd", "--password-stdin", "Alice")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, "alice", got["login"])
@@ -154,12 +155,14 @@ func TestUserCommands(t *testing.T) {
 	_, _, err = svc.Login(t.Context(), "alice", other, "127.0.0.1")
 	require.ErrorIs(t, err, service.ErrBadLogin, "a disabled user is refused like a wrong password")
 
-	// enable: the door back — the same password signs in again.
+	// enable: the door back — the same password signs in again; its answer
+	// says `enabled`, and carries no `disabled`.
 	code, out = runArgs(t, "user", "enable", "alice")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, "alice", got["login"])
-	assert.Equal(t, false, got["disabled"])
+	assert.Equal(t, true, got["enabled"])
+	assert.NotContains(t, got, "disabled")
 	_, _, err = svc.Login(t.Context(), "alice", other, "127.0.0.1")
 	require.NoError(t, err)
 	code, out = runArgs(t, "user", "list")
