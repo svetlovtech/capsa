@@ -14,20 +14,23 @@ import (
 	"time"
 )
 
-// VectorDim is the shipped width of an embedding vector — 1024, what the
-// provider is asked for when CAPSA_EMBEDDINGS_DIM is unset, and what New
-// gives a repository. The width of a graph is the configured model's
+// VectorDim is the shipped width of an embedding vector — 512 since
+// 2026-12-05 (1024, FirstVectorDim, before it) — what the provider is asked
+// for when CAPSA_EMBEDDINGS_DIM is unset, and what New gives a repository.
+// The width of a graph is the configured model's
 // (NewDim): the two vector indexes, chunk.embedding and episode.embedding,
 // are built at it, and a vector of another width is never stored, searched
 // or ranked there.
-const VectorDim = 1024
+const VectorDim = 512
 
 // FirstVectorDim is the width every graph had before the width was a
 // setting — 1024, the only width there was: the identities recorded there
 // carry none (`<model>`, `<model>@v2`), and a vector of no recorded model
 // is that wide. The bare identities are kept at it whatever the shipped
-// width becomes, so a graph stored at it stays valid; the unrecorded vector
-// is ranked there, and only there.
+// width becomes (VectorDim), so a graph stored at it stays valid — a graph
+// that holds its vectors cannot take a narrower index, and keeps
+// CAPSA_EMBEDDINGS_DIM=1024; the unrecorded vector is ranked there, and
+// only there.
 const FirstVectorDim = 1024
 
 // validVector reports whether v can be stored and compared at the width dim:

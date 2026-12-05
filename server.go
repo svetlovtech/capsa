@@ -65,7 +65,7 @@ func (s *Server) Start(ctx context.Context, client *helixdb.Client, logger *slog
 		}
 	}
 	// The provider's vectors are the configured width (CAPSA_EMBEDDINGS_DIM,
-	// the shipped 1024 when unset): the store takes it from the provider —
+	// the shipped 512 when unset): the store takes it from the provider —
 	// the one a test injected too — and the indexes are built at it.
 	width := s.cfg.VectorWidth()
 	if provider != nil && provider.Dim() != s.cfg.width() {

@@ -847,5 +847,5 @@ func TestTheShippedRecipeIsV2(t *testing.T) {
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, "v1", cfg.EmbeddingsRecipe)
-	assert.Equal(t, defaultEmbeddingsModel, cfg.VectorIdentity(), "v1 at 1024 keeps the bare name: a stored graph stays valid")
+	assert.Equal(t, defaultEmbeddingsModel, cfg.VectorIdentity(), "v1 at the shipped width keeps the bare name: a stored graph stays valid")
 }

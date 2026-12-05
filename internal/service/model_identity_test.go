@@ -11,6 +11,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // renamedProvider is a provider under another model's name: what a model
@@ -121,9 +122,11 @@ func TestNoProviderMeansNoStaleVectors(t *testing.T) {
 // *known* model, and an unrecorded one is, in the common case, the very
 // model still configured. It is counted stale, and `capsa index` stamps it.
 func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
-	fake := embed.NewFake(store.VectorDim)
-	f := newServiceFixture(t)
-	svc := New(f.repo, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	// A graph made before the model was recorded is 1024 wide — the first
+	// width, where an unrecorded vector is ranked, and only there.
+	fake := embed.NewFake(store.FirstVectorDim)
+	client := testdb.NewDim(t, store.FirstVectorDim)
+	svc := New(store.NewDim(client, store.FirstVectorDim), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
 	for _, p := range []string{"legacy", "recorded"} {
@@ -133,12 +136,12 @@ func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
 	svc.embed = &renamedProvider{Provider: fake, name: "other-model"}
 	// The chunk of "legacy" loses its record — made before the model was
 	// kept: the property goes, the vector stays.
-	_, err := f.client.Cypher(ctx, "unrecord_model",
+	_, err := client.Cypher(ctx, "unrecord_model",
 		"MATCH (c:Concept {key: $key})-[:HAS_CHUNK]->(k:Chunk) REMOVE k.embedding_model",
-		map[string]any{"key": f.slug + "/legacy"})
+		map[string]any{"key": "kb/legacy"})
 	require.NoError(t, err)
 	paths := func(q string) []string {
-		res, err := svc.Search(ctx, writer, &Query{Text: q, Bundle: f.slug})
+		res, err := svc.Search(ctx, writer, &Query{Text: q, Bundle: "kb"})
 		require.NoError(t, err)
 		require.Equal(t, "vector", res.Mode)
 		out := make([]string, 0, len(res.Hits))
