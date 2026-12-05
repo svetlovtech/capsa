@@ -3,6 +3,8 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -400,4 +402,70 @@ func countOf(raw json.RawMessage) (int64, error) {
 			return 0, fmt.Errorf("a count's answer is a %T, not a number", v)
 		}
 	}
+}
+
+// ChunkSummary is one chunk of a concept as a listing shows it: its place,
+// its heading, how large its text is and a fingerprint of what it says —
+// the heading and the text hashed — and the state of its vector: the model
+// that made it, or pending. Never the text, never the vector.
+type ChunkSummary struct {
+	Ord            int    `json:"ord"`
+	Heading        string `json:"heading"`
+	Size           int    `json:"size"`
+	Hash           string `json:"hash"`
+	EmbeddingModel string `json:"embedding_model,omitempty"`
+	Pending        bool   `json:"pending"`
+}
+
+// ListChunksOf lists the chunks of one concept in ordinal order, after the
+// ordinal after (−1: from the first) — at most limit, every one when limit
+// is 0. One native read with one bound, read twice in the request: the page
+// with what it shows, and the ordinals that are pending for model — by the
+// exact rule (pendingFor), whatever the `pending` flag says. The texts cross
+// to capsa to be measured and hashed; only the size and the hash return.
+func (r *Repo) ListChunksOf(ctx context.Context, conceptID int64, after, limit int, model string) ([]ChunkSummary, error) {
+	q := helix.ReadQuery("chunks_of")
+	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
+	bound := helix.PredGt("ord", q.ParamI64("after", int64(after)))
+	walk := helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeHasChunk).Where(bound).
+		OrderBy("ord", helix.OrderAsc)
+	if limit > 0 {
+		walk = walk.Limit(limit)
+	}
+	q.VarAs("k", walk.ValueMap("ord", "heading", "text", "embedding_model"))
+	m := q.ParamString("model", model)
+	q.VarAs("p", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeHasChunk).
+		Where(helix.PredAnd(bound, pendingFor(model, m))).ValueMap("ord"))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("k", "p"), &out); err != nil {
+		return nil, opErr("list chunks", err)
+	}
+	rows, err := Rows(out["k"])
+	if err != nil {
+		return nil, fmt.Errorf("list chunks: %w", err)
+	}
+	pendingRows, err := Rows(out["p"])
+	var errs []error
+	if err != nil {
+		return nil, fmt.Errorf("list chunks: %w", err)
+	}
+	pending := make(map[int]bool, len(pendingRows))
+	for i := range pendingRows {
+		pending[pendingRows[i].Int("ord")] = true
+		errs = append(errs, pendingRows[i].Err())
+	}
+	chunks := make([]ChunkSummary, len(rows))
+	for i := range rows {
+		heading, text := rows[i].Str("heading"), rows[i].Str("text")
+		sum := sha256.Sum256([]byte(heading + "\x00" + text))
+		chunks[i] = ChunkSummary{
+			Ord: rows[i].Int("ord"), Heading: heading, Size: len(text), Hash: hex.EncodeToString(sum[:]),
+			EmbeddingModel: rows[i].Str("embedding_model"), Pending: pending[rows[i].Int("ord")],
+		}
+		errs = append(errs, rows[i].Err())
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, fmt.Errorf("list chunks: %w", err)
+	}
+	return chunks, nil
 }
