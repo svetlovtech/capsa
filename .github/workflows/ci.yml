@@ -2,9 +2,9 @@
 # goes to Codecov), govulncheck, the licences of the bundled modules, a
 # cross-platform build matrix, the GoReleaser config and an end-to-end smoke
 # test — the definition of done of AGENTS.md §7 — shellcheck over the shell
-# scripts, the hygiene of a pull request and the links of the documentation.
-# Runs on every push to main and every pull request; a newer push cancels the
-# older run.
+# scripts, the hygiene of a pull request, the links of the documentation and
+# the registry entry against its schema. Runs on every push to main and every
+# pull request; a newer push cancels the older run.
 name: CI
 
 on:
@@ -382,3 +382,29 @@ jobs:
         env:
           # Read-only: github.com answers the API's limit, not a stranger's.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # -------------------------------------------------------------------------
+  # The registry entry: server.json validated against the official MCP
+  # Registry schema — the schema in force, at the URL looked up on
+  # 2026-12-05 at the registry's repository (schema/2025-12-11) — so a broken
+  # entry fails here and not when a release publishes it. scripts/server-json.py
+  # also proves the gate can fail (an entry without its name is refused) and
+  # that the version is one: the server's, the package's, the image's tag.
+  # -------------------------------------------------------------------------
+  registry-entry:
+    name: MCP Registry entry (server.json)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      # jsonschema 4.26.0: the newest on PyPI on 2026-12-05.
+      - name: Validate server.json
+        run: |
+          python3 -m venv /tmp/server-json-venv
+          /tmp/server-json-venv/bin/pip install --quiet --disable-pip-version-check 'jsonschema==4.26.0'
+          /tmp/server-json-venv/bin/python scripts/server-json.py \
+            --file server.json \
+            --schema https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
