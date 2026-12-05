@@ -84,7 +84,7 @@ func body(content string) string {
 	return rest
 }
 
-// put stores a concept through the service, as an agent's memory_put would.
+// put stores a concept through the service, as an agent's memory_store would.
 func (f *fixture) put(t *testing.T, slug, path, content string) {
 	t.Helper()
 	_, _, err := f.svc.PutConcept(t.Context(), f.token(t, "writer"), slug, path, content)
@@ -238,6 +238,31 @@ func (e *endpoint) fails(name, args string) string {
 	return text
 }
 
+// A tool's former name answers for one release: the call is the tool's —
+// the same scope, arguments and answer — with the hint beside it. The former
+// name is in no tools/list, so it costs the catalog nothing.
+func TestFormerNameAnswersWithTheHint(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+	reader := f.endpoint(t, f.plain["reader"])
+	_, list := e.rpc("tools/list", "{}")
+	for _, tool := range list.Result.Tools {
+		assert.NotContains(t, legacyNames, tool.Name, "a former name is not listed")
+	}
+	file := "---\ntype: Note\n---\n# Beacon\n\nChecked on Tuesdays.\n"
+	_, env := e.rpc("tools/call", `{"name":"memory_put","arguments":{"bundle":"ops","path":"notes/beacon","content":`+js(file)+`}}`)
+	require.False(t, env.Result.IsError)
+	require.Len(t, env.Result.Content, 2, "the answer and the hint")
+	stored := mustJSON(t, env.Result.Content[0]["text"].(string))
+	assert.Equal(t, "notes/beacon", stored["path"])
+	assert.Equal(t, float64(1), stored["version"])
+	assert.Equal(t, "memory_put is now memory_store and is removed in the next release: call memory_store.", env.Result.Content[1]["text"])
+	// The write is the tool's own: a write under its name finds the version.
+	assert.Equal(t, float64(2), e.must("memory_store", `{"bundle":"ops","path":"notes/beacon","content":`+js(file+"More.\n")+`}`)["version"])
+	// And the scope rule is the tool's: a reader is refused as by the name.
+	assert.Contains(t, reader.fails("memory_put", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
+}
+
 // ---------------------------------------------------------------------------
 // The catalog
 // ---------------------------------------------------------------------------
@@ -261,10 +286,10 @@ func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
 		"reader": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "skill_list", "skill_get", "memory_whoami"},
-		"writer": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
+		"writer": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
 			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "memory_whoami"},
 		"skill": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
-		"admin": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
+		"admin": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
 			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
 	} {
 		t.Run(profile, func(t *testing.T) {
@@ -314,7 +339,7 @@ func TestToolsListPerScope(t *testing.T) {
 func TestUnlistedToolIsRefused(t *testing.T) {
 	f := newFixture(t)
 	reader := f.endpoint(t, f.plain["reader"])
-	assert.Contains(t, reader.fails("memory_put", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
+	assert.Contains(t, reader.fails("memory_store", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
 	assert.Contains(t, reader.fails("skill_put", `{"bundle":"ops","name":"x","description":"d","body":"b"}`), `no "skills" scope`)
 	// A tool that does not exist is the SDK's protocol error, as everywhere.
 	status, unknown := reader.rpc("tools/call", `{"name":"no_such_tool","arguments":{}}`)
@@ -369,7 +394,7 @@ func TestSchemas(t *testing.T) {
 			}
 		})
 	}
-	// expected_version means one thing on every write: memory_put takes the
+	// expected_version means one thing on every write: memory_store takes the
 	// three states (0 creates only); a deprecation or an edit of what does
 	// not exist makes no sense, so theirs starts at 1.
 	for name, schema := range map[string]string{"put": putSchema, "deprecate": deprecateSchema, "edit": editSchema} {
@@ -450,13 +475,13 @@ func TestMemoryTools(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain["writer"])
 
-	put := e.must("memory_put", `{"bundle":"ops","path":"hosts/contabo-main","content":`+js(conceptFile)+`}`)
+	put := e.must("memory_store", `{"bundle":"ops","path":"hosts/contabo-main","content":`+js(conceptFile)+`}`)
 	assert.Equal(t, true, put["created"])
 	assert.Equal(t, "hosts/contabo-main", put["path"])
 	assert.Equal(t, float64(1), put["version"])
 	assert.Equal(t, "stable", put["status"])
 	// Unchanged content is a no-op: the same answer, created false.
-	again := e.must("memory_put", `{"bundle":"ops","path":"hosts/contabo-main","content":`+js(conceptFile)+`}`)
+	again := e.must("memory_store", `{"bundle":"ops","path":"hosts/contabo-main","content":`+js(conceptFile)+`}`)
 	assert.Equal(t, false, again["created"])
 	assert.Equal(t, put["version"], again["version"])
 
@@ -513,14 +538,14 @@ func TestMemoryTools(t *testing.T) {
 	// Service errors are isError answers: the text names the tool and the
 	// cause, and never a transport failure.
 	assert.Equal(t, "Error: memory_get: not found: ops/ghost; memory_search or memory_list shows the paths of ops", f.endpoint(t, f.plain["reader"]).fails("memory_get", `{"bundle":"ops","path":"ghost"}`))
-	assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"bad","content":"---\ntitle: no type\n---\n"}`), "Error: memory_put: capsa: not a concept")
+	assert.Contains(t, e.fails("memory_store", `{"bundle":"ops","path":"bad","content":"---\ntitle: no type\n---\n"}`), "Error: memory_store: capsa: not a concept")
 	assert.Contains(t, e.fails("memory_search", `{"query":"x","bundle":"ghost"}`), "Error: memory_search: capsa: bundle not found: ghost")
 	// A foreign bundle reads as unknown: no difference between the two.
 	assert.Contains(t, f.endpoint(t, restricted).fails("memory_get", `{"bundle":"beta","path":"a"}`), "bundle not found: beta")
 
 	// The reader may not write; the writer may.
 	reader := f.endpoint(t, f.plain["reader"])
-	assert.Contains(t, reader.fails("memory_put", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
+	assert.Contains(t, reader.fails("memory_store", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
 }
 
 // The configuration's groups decide what every token sees on top of its
@@ -529,16 +554,16 @@ func TestMemoryTools(t *testing.T) {
 // memory_whoami is every server's.
 func TestToolGroups(t *testing.T) {
 	f := newFixture(t)
-	memory := []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember", "memory_whoami"}
+	memory := []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember", "memory_whoami"}
 	for name, c := range map[string]struct {
 		env  string
 		want []string
 	}{
 		"memory only": {"memory", memory},
 		"memory+lint": {" lint,memory ", append(slices.Clone(memory[:8:8]), "okf_lint", "memory_whoami")},
-		"tasks": {"tasks", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
+		"tasks": {"tasks", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
 			"task_list", "task_claim", "task_create", "task_update", "memory_whoami"}},
-		"skills": {"skills", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
+		"skills": {"skills", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
 			"skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -664,7 +689,7 @@ func TestInputValidation(t *testing.T) {
 		`{"bundle":"ops","path":"x"}`: "content",
 		`{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n","limit":"ten"}`: "",
 	} {
-		text := e.fails("memory_put", args)
+		text := e.fails("memory_store", args)
 		if want != "" {
 			assert.Contains(t, text, want, args)
 		}
@@ -1198,10 +1223,10 @@ func TestSkillTools(t *testing.T) {
 	assert.Equal(t, "/release.md", skill.must("skill_get", `{"bundle":"ops","name":"deploy"}`)["superseded_by"], "and stays readable")
 
 	// The write scope alone neither lists nor writes the skill tools; the
-	// service refuses a Skill through memory_put all the same.
+	// service refuses a Skill through memory_store all the same.
 	assert.Contains(t, writer.fails("skill_put", `{"bundle":"ops","name":"x","description":"d","body":"b"}`), `no "skills" scope`)
-	assert.Contains(t, writer.fails("memory_put", `{"bundle":"ops","path":"skills/x","content":"---\ntype: Skill\nname: x\n---\nb\n"}`), `writing a Skill needs the "skills" scope`)
-	// A write creates its bundle on first use, as memory_put does.
+	assert.Contains(t, writer.fails("memory_store", `{"bundle":"ops","path":"skills/x","content":"---\ntype: Skill\nname: x\n---\nb\n"}`), `writing a Skill needs the "skills" scope`)
+	// A write creates its bundle on first use, as memory_store does.
 	assert.Equal(t, true, skill.must("skill_put", `{"bundle":"fresh","name":"x","description":"d","body":"b"}`)["created"])
 	assert.Contains(t, skill.fails("skill_get", `{"bundle":"ghost","name":"x"}`), "bundle not found: ghost")
 	assert.Contains(t, skill.fails("skill_get", `{"bundle":"ops","name":"ghost"}`), "Error: skill_get: not found: ops/ghost")
@@ -1373,7 +1398,7 @@ func TestMemoryEdit(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain["writer"])
 	file := "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n\n## Rollback\n\nRun the rollback script.\n\n### Notes\n\nSlow on large sets.\n"
-	e.must("memory_put", `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
+	e.must("memory_store", `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
 	edit := func(args string) map[string]any {
 		return e.must("memory_edit", `{"bundle":"ops","path":"runbooks/restore",`+args+`}`)
 	}
@@ -1439,7 +1464,7 @@ func TestMemoryEdit(t *testing.T) {
 	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","bunde":"y"}`), "bunde")
 
 	// The frontmatter never moves; the reader may not; the listing has it
-	// between memory_list and memory_put.
+	// between memory_list and memory_store.
 	get := e.must("memory_get", `{"bundle":"ops","path":"runbooks/restore"}`)
 	assert.Equal(t, "How-to", get["type"])
 	assert.Equal(t, "Restore", get["title"])
@@ -1489,7 +1514,7 @@ func TestMemoryChanges(t *testing.T) {
 	assert.Equal(t, head, nothing["next_cursor"])
 
 	// Writes through other tools: a put, an edit, a deprecation, a task.
-	e.must("memory_put", `{"bundle":"ops","path":"hosts/b","content":"---\ntype: Host\n---\n# B\n\nB.\n"}`)
+	e.must("memory_store", `{"bundle":"ops","path":"hosts/b","content":"---\ntype: Host\n---\n# B\n\nB.\n"}`)
 	e.must("memory_edit", `{"bundle":"ops","path":"hosts/b","section":"B","content":"B, edited."}`)
 	e.must("task_create", `{"bundle":"ops","title":"Check","body":"Check it."}`)
 	e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/b","superseded_by":"hosts/a"}`)
@@ -1612,7 +1637,7 @@ func jsonNumber(v any) string {
 	return fmt.Sprint(v)
 }
 
-// memory_put takes expected_version in three states: absent is no check, 0
+// memory_store takes expected_version in three states: absent is no check, 0
 // creates only, n must be the stored version. A conflict names both versions
 // and what to do; a create-only refusal says the concept exists; a retried
 // write whose content is stored is a no-op success; changed is always said.
@@ -1622,12 +1647,12 @@ func TestPutExpectedVersion(t *testing.T) {
 	file := "---\ntype: Note\ntitle: N\n---\n# N\n\nOne.\n"
 
 	// Create-only: it lands, then refuses naming the stored version.
-	r := e.must("memory_put", `{"bundle":"ops","path":"notes/n","content":`+js(file)+`,"expected_version":0}`)
+	r := e.must("memory_store", `{"bundle":"ops","path":"notes/n","content":`+js(file)+`,"expected_version":0}`)
 	assert.Equal(t, true, r["created"])
 	assert.Equal(t, true, r["changed"], "always said")
 	assert.Equal(t, float64(1), r["version"])
-	assert.Equal(t, "Error: memory_put: notes/n exists, at version 1; memory_get it, then put with expected_version 1 — or another path",
-		e.fails("memory_put", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nOther.\n","expected_version":0}`))
+	assert.Equal(t, "Error: memory_store: notes/n exists, at version 1; memory_get it, then put with expected_version 1 — or another path",
+		e.fails("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nOther.\n","expected_version":0}`))
 	// An existing path is left as it was.
 	get := e.must("memory_get", `{"bundle":"ops","path":"notes/n"}`)
 	assert.Equal(t, float64(1), get["version"])
@@ -1635,28 +1660,28 @@ func TestPutExpectedVersion(t *testing.T) {
 	// A retry of the same content is a no-op success, not a conflict — the
 	// write the caller meant is stored, at or past the version it read.
 	for _, ev := range []string{`,"expected_version":1`, ``} {
-		r = e.must("memory_put", `{"bundle":"ops","path":"notes/n","content":`+js(file)+ev+`}`)
+		r = e.must("memory_store", `{"bundle":"ops","path":"notes/n","content":`+js(file)+ev+`}`)
 		assert.Equal(t, false, r["changed"], ev)
 		assert.Equal(t, float64(1), r["version"], ev)
 	}
 	// Create-only is the one refusal a retry does not soften: the concept
 	// exists, identical or not.
-	assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"notes/n","content":`+js(file)+`,"expected_version":0}`), "notes/n exists, at version 1")
+	assert.Contains(t, e.fails("memory_store", `{"bundle":"ops","path":"notes/n","content":`+js(file)+`,"expected_version":0}`), "notes/n exists, at version 1")
 	// A stale version with other content is a conflict, both versions named.
-	assert.Equal(t, "Error: memory_put: notes/n is at version 1, not 3; memory_get it, then write with expected_version 1",
-		e.fails("memory_put", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nOther.\n","expected_version":3}`))
+	assert.Equal(t, "Error: memory_store: notes/n is at version 1, not 3; memory_get it, then write with expected_version 1",
+		e.fails("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nOther.\n","expected_version":3}`))
 	// n that matches lands as a new version.
-	r = e.must("memory_put", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nTwo.\n","expected_version":1}`)
+	r = e.must("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nTwo.\n","expected_version":1}`)
 	assert.Equal(t, true, r["changed"])
 	assert.Equal(t, float64(2), r["version"])
 	// A missing concept with n: refused, and told how to create.
-	assert.Equal(t, "Error: memory_put: notes/missing does not exist; expected version 2 — put without expected_version, or 0, to create it",
-		e.fails("memory_put", `{"bundle":"ops","path":"notes/missing","content":"---\ntype: Note\n---\nX.\n","expected_version":2}`))
+	assert.Equal(t, "Error: memory_store: notes/missing does not exist; expected version 2 — put without expected_version, or 0, to create it",
+		e.fails("memory_store", `{"bundle":"ops","path":"notes/missing","content":"---\ntype: Note\n---\nX.\n","expected_version":2}`))
 	// Absent is no check: a plain put over a changed concept lands.
-	r = e.must("memory_put", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nThree.\n"}`)
+	r = e.must("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nThree.\n"}`)
 	assert.Equal(t, float64(3), r["version"])
 	// The schema refuses a negative; the mapping refuses it too.
-	assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nX.\n","expected_version":-1}`), "expected_version")
+	assert.Contains(t, e.fails("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nX.\n","expected_version":-1}`), "expected_version")
 	negative := -1
 	_, err := writeOptions(&negative)
 	assert.ErrorIs(t, err, service.ErrInvalidVersion)
@@ -1665,8 +1690,8 @@ func TestPutExpectedVersion(t *testing.T) {
 	other := f.endpoint(t, f.plain["admin"])
 	other.must("task_create", `{"bundle":"ops","title":"Guarded","body":"Work."}`)
 	other.must("task_claim", `{"bundle":"ops","path":"tasks/guarded"}`)
-	text := e.fails("memory_put", `{"bundle":"ops","path":"tasks/guarded","content":"---\ntype: Task\ntitle: Guarded\nstatus: done\n---\nDone, by someone else.\n"}`)
-	assert.Contains(t, text, "Error: memory_put: capsa: the task is held by another token: tasks/guarded is held by admin until ", "the lease refused the write, the holder named: %s", text)
+	text := e.fails("memory_store", `{"bundle":"ops","path":"tasks/guarded","content":"---\ntype: Task\ntitle: Guarded\nstatus: done\n---\nDone, by someone else.\n"}`)
+	assert.Contains(t, text, "Error: memory_store: capsa: the task is held by another token: tasks/guarded is held by admin until ", "the lease refused the write, the holder named: %s", text)
 	assert.Contains(t, text, "the task tools write a claimed task", text)
 	// memory_edit refuses every Task, saying who writes one.
 	assert.Equal(t, "Error: memory_edit: tasks/guarded is a task: its body is written by the task tools (task_update; task_create), not memory_edit",

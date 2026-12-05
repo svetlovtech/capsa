@@ -51,7 +51,8 @@ them to 850 bytes and to the sentences an agent needed.
 
 **Rewritten on 2026-12-05** on the usability test (55 runs, two agents, a
 stand without an embeddings provider): 803 → 841 bytes, 178 → 185 tokens
-(`o200k_base`). `catalog_hash` moved with them, as it does with any change
+(`o200k_base`; 843 after `memory_put` was renamed `memory_store`, §3: two
+bytes, no token). `catalog_hash` moved with them, as it does with any change
 of the instructions. What an agent needed and was not told came in:
 
 - **The queue.** `memory_remember`'s note is «a queue no model clears:
@@ -162,7 +163,7 @@ host can cache the list and a prompt cache hits.
   with the same arguments will have no additional effect". **The house
   definition of `destructiveHint: false`** is "a write that loses nothing:
   every change is a new version, and the previous text stays in the
-  versions" — `memory_put`, `memory_edit` and the task and skill writes, and
+  versions" — `memory_store`, `memory_edit` and the task and skill writes, and
   `memory_consolidate`: a mark loses nothing either, the episode's row stays.
   A host that reads `false` as "safe to auto-approve" should know that the
   current text is replaced on every surface an agent reads, and that no
@@ -173,7 +174,7 @@ host can cache the list and a prompt cache hits.
   `task_update` and `okf_lint` (a repeated call has an effect — another
   lease, another task, a transition, a stored fix) and on `memory_remember`
   (it appends); it is `true` where repeated input changes nothing more:
-  `memory_put`, `memory_deprecate`, `skill_put`, `skill_deprecate`,
+  `memory_store`, `memory_deprecate`, `skill_put`, `skill_deprecate`,
   `memory_consolidate` (a retried mark reports the ids under `already` and
   marks nothing more) and the reads.
 - **Cache hints**: `ttlMs: 60000`, `cacheScope: "private"` on
@@ -244,7 +245,7 @@ schemas 8 646 → 5 799, annotations 1 436 → 1 268, names and envelope about
   and a write does. The four hints stay on the writes.
 - **Kept on purpose**: `["null", "array"]` where a list may be `null`
   (accurate); the enums, ranges and defaults in the input schemas (a wrong
-  argument costs more than the bytes); `memory_put`'s 47 words (the format
+  argument costs more than the bytes); `memory_store`'s 47 words (the format
   and the versioning are not guessable).
 
 **The honest minimum** was 16.7 KB for every tool and 7.0 KB for memory
@@ -256,7 +257,7 @@ that works: a memory server that is only a memory server paid 7 021 for a
 read + write token after the diet, 10 600 with phase 3's nine memory tools.
 
 After the consolidation queue — twenty tools (`memory_inbox` and
-`memory_consolidate` in their own group; `derived_from` on `memory_put` and
+`memory_consolidate` in their own group; `derived_from` on `memory_store` and
 `memory_edit`), the same measurement:
 
 | Profile | all groups | `CAPSA_TOOLS=memory` | `memory,consolidate` | `memory,lint` | `memory,tasks` | `memory,skills` |
@@ -289,12 +290,12 @@ this catalog):
 | Profile | all groups | `CAPSA_TOOLS=memory` | `memory,consolidate` | `memory,lint` | `memory,tasks` | `memory,skills` |
 | --- | --- | --- | --- | --- | --- | --- |
 | read | 15 416 / 3 747 (10 tools) | 6 811 / 1 656 (5) | 9 773 / 2 379 (6) | 8 492 / 2 067 (6) | 8 170 / 1 982 (6) | 9 414 / 2 287 (7) |
-| read + write | 24 874 / 5 982 (18) | 11 423 / 2 739 (9) | 15 867 / 3 809 (11) | 13 104 / 3 150 (10) | 16 146 / 3 870 (13) | 14 026 / 3 370 (11) |
-| all (with skills) | 27 235 / 6 554 (20) | the same (9) | the same (11) | the same (10) | the same (13) | 16 387 / 3 942 (13) |
+| read + write | 24 882 / 5 982 (18) | 11 429 / 2 739 (9) | 15 875 / 3 809 (11) | 13 110 / 3 150 (10) | 16 152 / 3 870 (13) | 14 032 / 3 370 (11) |
+| all (with skills) | 27 243 / 6 554 (20) | the same (9) | the same (11) | the same (10) | the same (13) | 16 393 / 3 942 (13) |
 
-By part, every tool (all groups, all scopes): descriptions 4 441 B / 986 t,
+By part, every tool (all groups, all scopes): descriptions 4 447 B / 986 t,
 input schemas 10 160 / 2 437, output schemas 9 184 / 2 338, annotations
-1 579 / 466, names 235 / 52; the rest, about 1 640 B, is the keys, braces
+1 579 / 466, names 237 / 52; the rest, about 1 640 B, is the keys, braces
 and commas of the entries and of the list.
 
 **The ratchet holds every part**: beside a group set's total,
@@ -348,28 +349,37 @@ are there to be saved, and no tool earned its way out.
 | `skill_deprecate` → `memory_deprecate` of `skills/<name>` | called right in 2 of 2 runs, never confused with `memory_deprecate` | 172 t, 2.6 % of every group's 6 554 | kept: fails both |
 | `memory_deprecate`, `memory_remember` | no scenario was written for either: 0 and 1 call in 55 runs | — | kept: a tool with no scenario stays |
 
-The new sets are MCP1a's: the table above stands as it was.
+The new sets are MCP1a's: the table above stands as it was, plus the rename's
+bytes — no token moved.
 
-**One confusion outlives the descriptions, and it is not solved by the
-composition.** «Store, so that it is found later» is answered with
+**One confusion outlived the descriptions; a rename answered it in 3 runs of
+4.** «Store, so that it is found later» was answered with
 `memory_edit {append: true}` on the nearest concept — by Claude Code in 6 of
-6 runs (three before §1's sentence «memory_put stores what must be found
-later», three after it) and by glm-5.3-flash in 3 of 3; glm-5.4 in OpenCode
-used `memory_put` in 1 of 3 runs (the others ran out of the run's limit, one
-before any write). Both descriptions already say what each is for
-(`memory_put`: «For knowledge that must be found later; does not edit
-one section (memory_edit)»; `memory_edit`: «Replace, append, delete or rename
-one section of a concept's body»), and the pass did not move: the next lever
-is a rename, measured with the passes after it — not made as of this text.
+6 runs (three before §1's sentence on the tool, three after it), by
+glm-5.3-flash in 3 of 3 and by glm-5.4 in OpenCode in 1 of 4 runs (the other
+three ran out of the run's limit, two before any write) — although both
+descriptions said what each is for, and *Store* already opened
+`memory_put`'s. What the name did not carry was the verb:
+**`memory_put` is renamed `memory_store`** (2026-12-05; the arguments and the
+answer are unchanged). On the same stand after it 3 of 4 runs pass: Claude
+Code 2 of 3 (a `memory_store` on a path of the agent's own,
+`expected_version: 0`, found by the search at rank 1; the third run appended
+as before) and glm-5.4 in OpenCode 1 of 1 (the same shape, 11 calls). The
+path held no run back: every one that stored invented one. The former name
+answers for one release (§6) and is in no `tools/list`; the catalog grew by
+8 B, four names in it. One run of three still appends, and that is not a
+name's to fix: `memory_edit`'s description offers `append` to a request that
+says *store* — its next sentence is earned by a measured run, not written
+ahead of one.
 
-**A `core` profile** — `memory_search`, `memory_get`, `memory_put`,
+**A `core` profile** — `memory_search`, `memory_get`, `memory_store`,
 `memory_edit` and `memory_whoami`, what one agent needs to read and write
 memory — is no group: a group set is the installation's (`CAPSA_TOOLS`), and
 a token narrows it by its scopes alone. `TestCatalogTable` measures it as
 every group's listing with the other tools left out: **3 950 B / 961 t** for a
-read token (three tools) and **7 074 B / 1 699 t** for a read + write token
-(five), against 15 416 / 3 747 and 24 874 / 5 982 for every group — 72 % fewer
-tokens for that token, 38 % fewer than `memory` alone (11 423 / 2 739). A
+read token (three tools) and **7 078 B / 1 699 t** for a read + write token
+(five), against 15 416 / 3 747 and 24 882 / 5 982 for every group — 72 % fewer
+tokens for that token, 38 % fewer than `memory` alone (11 429 / 2 739). A
 group set per token needs the store to carry it on the Token; it is not built.
 
 ## 4. The byte budget
@@ -471,12 +481,19 @@ and `path` were never misgiven. Three that had one were corrected:
 | `memory_search` | read | `query` (required), `bundle`, `type`, `tags[]`, `limit` (1–50, default 8), `include_deprecated`, `fields[]` (the hit's keys; `uniqueItems`, at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`. Does not search the episode log. **`mode`** is `vector`, or `fts` when no embeddings provider answered and the word search did — BM25 over the stored chunks: the query's terms — lowercased runs of letters and digits, `_`, `-` and an apostrophe separating terms, a run of Han or kana characters one term — any of them, ranked by the installation's index (`fallback_reason` says why it answered) — and carries `+rerank` when a reranker ordered the candidates. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts` mode; the two are not comparable. With `CAPSA_SEARCH_HYBRID=1` (opt-in) and an embeddings provider, the two searches are fused by reciprocal rank and `mode` is `hybrid` (`hybrid+rerank`), its score of that mode alone. **`fields` is a projection**: each hit carries only the named keys, in the hit's order — `path` and `score` is the search-then-get pattern. Absent, the answer is byte for byte what it was. The output schema stays the full hit (a partial object validates: the catalog's schemas carry no `required`). The projection is applied before the byte budget, so more hits fit, and a hit the budget cut keeps the keys it was asked for. Measured (2026-12-03, the fake embedder): 8 hits of 700-byte chunks with every key 7 232 B, with `path`+`score` 376 B — 5 %. An unknown key is refused by the schema. |
 | `memory_get` | read | `bundle`, `path` (required), `offset`, `limit` | The concept: `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, truncated, next_offset?, content_bytes?, neighbors_total?}`; a neighbour: `{path, kind, out}` — `out` true when the link leaves the concept, false when it enters |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `fields[]` (the row's keys) | `{concepts[…], next_cursor?, slim?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}` (the store's JSON names) — on a default page of more than 50 rows (neither `limit` nor `fields`) `{path, type, title, status, version}` alone, with `slim: true`; the other keys by `fields`, the whole row by `limit`. Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search` — a page of 100 described rows is 31 KB, as much as the byte budget; the slim default page is 8.3 KB on 120 short notes (measured 2026-12-05 through `/mcp`: 2 374 tokens by `o200k_base` against 6 715 with every key; the agents of the usability test read the first page whole and then narrowed, [journal 034](journal/034-2026-12-05-a-long-default-page-is-slim.md)); `path`+`title` is 4.9 KB. The cursor does not depend on the projection. |
-| `memory_put` | write | `bundle`, `path`, `content` (required), `expected_version`, `derived_from[]` (1–200 episode ids) | `{bundle, path, version, created, status, trust_tier, changed, lint?}`. **`lint` is what the linter found in the file as stored** — `{errors, warnings}`, the rules of the one file, counted as `capsa import` counts a bundle; absent when it found neither, so a clean write answers as it always did. The write is never refused for it (`status: nonsense` is stored, with `lint: {errors: 0, warnings: 1}`): `okf_lint` with the bundle and the path shows the findings. **`derived_from` records provenance**: the episodes this write consolidates, written in the write's request into the file's `x-capsa-derived-from` (merged into the list that is there, in order, none repeated — a line edit, the file's other bytes stay), into the link table `memory_episode_sources` and into the audit row (`episodes: [ids]`). Every id must be an episode of the write's bundle, whatever its state — citing an old, consolidated episode is legitimate; a foreign id refuses the write and nothing is stored. A write with `derived_from` on a `human-reviewed` concept is **refused**: a verified concept is not changed by a consolidation (the new draft and the review task are its path, §6b); an edit without `derived_from` drops the tier to `unverified` as every edit does. **`expected_version` has three states**: absent is no check; `0` creates only (the write is refused when the path exists: "… exists, at version N; memory_get it, then put with expected_version N — or another path"); `n` must be the stored version (another version is a conflict naming both: "… is at version 4, not 3; memory_get it, then write with expected_version 4", and nothing changes). A retried write whose content is already stored is a **no-op success** — `changed: false` with the stored version — never a conflict; create-only is the one refusal a retry does not soften. `changed` is always said. A `type: Skill` needs the skills scope; a claimed task is its holder's to write (another token's put is refused: the task is held). |
+| `memory_store` | write | `bundle`, `path`, `content` (required), `expected_version`, `derived_from[]` (1–200 episode ids) | `{bundle, path, version, created, status, trust_tier, changed, lint?}`. **`lint` is what the linter found in the file as stored** — `{errors, warnings}`, the rules of the one file, counted as `capsa import` counts a bundle; absent when it found neither, so a clean write answers as it always did. The write is never refused for it (`status: nonsense` is stored, with `lint: {errors: 0, warnings: 1}`): `okf_lint` with the bundle and the path shows the findings. **`derived_from` records provenance**: the episodes this write consolidates, written in the write's request into the file's `x-capsa-derived-from` (merged into the list that is there, in order, none repeated — a line edit, the file's other bytes stay), into the link table `memory_episode_sources` and into the audit row (`episodes: [ids]`). Every id must be an episode of the write's bundle, whatever its state — citing an old, consolidated episode is legitimate; a foreign id refuses the write and nothing is stored. A write with `derived_from` on a `human-reviewed` concept is **refused**: a verified concept is not changed by a consolidation (the new draft and the review task are its path, §6b); an edit without `derived_from` drops the tier to `unverified` as every edit does. **`expected_version` has three states**: absent is no check; `0` creates only (the write is refused when the path exists: "… exists, at version N; memory_get it, then put with expected_version N — or another path"); `n` must be the stored version (another version is a conflict naming both: "… is at version 4, not 3; memory_get it, then write with expected_version 4", and nothing changes). A retried write whose content is already stored is a **no-op success** — `changed: false` with the stored version — never a conflict; create-only is the one refusal a retry does not soften. `changed` is always said. A `type: Skill` needs the skills scope; a claimed task is its holder's to write (another token's put is refused: the task is held). |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. A stale `expected_version` is refused naming both versions, and nothing changes; deprecating what is deprecated already changes nothing (`changed: false`). |
 | `memory_remember` | write | `bundle`, `text` (required, at most 64 KiB) | `{episode_id}`. Append-only; `memory_search` does not search it. |
+
+**A former name.** `memory_put` was renamed `memory_store` on 2026-12-05 (§3).
+For one release the former name answers: the call is made as `memory_store`
+— the same scope, arguments and answer — with «memory_put is now
+memory_store and is removed in the next release: call memory_store.» as a
+second text beside the answer. It is in no `tools/list`, and a token without
+the `write` scope is refused as by the new name.
 | `memory_whoami` | any | — | `{name, scopes, bundles (slugs), all_bundles, version, catalog_hash}` — §6a |
 | `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; **absent: a baseline at the head** — no changes, `next_cursor` = the head, so a client that starts there hears only what comes next and replays nothing of the past), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, actor?, bundle, path?, version?}], next_cursor, has_more}`, oldest first; `next_cursor` is always there (a number), `has_more` whether another page follows; the last page ends at the head of the log, so a client that polls moves past the rows the feed does not show (a write that changed nothing, a token's); a cursor past the head comes back with the head. `actor` is the token's name, so a client can skip its own writes. The fifteen kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `skill.put`, `skill.replace_files`, `bundle.import`, `bundle.import_skills`, `bundle.delete`, `episode.consolidate`. A skill written with its files is two rows, the files' the lower id (the skill's row is the write's last statement): take a page, never assume an order within one write. `bundle` narrows to one the token may read; a foreign or unknown bundle answers as unknown. The byte budget cuts a page and the cursor follows the last row kept. Identifiers and versions only, never content; nothing is pushed. §6a. |
-| `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1), `derived_from[]` (1–200 episode ids) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is always said, false when the edit lands the text already there (no version is written). `section` is a heading's text (`Rollback`, or `Parent > Child` when the text appears twice; a bare name that matches more than one section is refused as ambiguous). `append` adds a **new section with that heading at the end of the body** — it does not add text to an existing section, and a heading that exists is refused; `delete` takes the subsections with it; `rename` keeps the text and refuses a heading that would duplicate one. Refused as arguments: a replace with no `content`, an `append` with none, a `delete` or `rename` that carries `content`, two operations at once. The frontmatter never moves (`memory_put`) — but for one key: with `derived_from` the edit writes `x-capsa-derived-from`, merged as on `memory_put`, with the same refusals. **A `type: Task` is refused**: "… is a task: its body is written by the task tools (task_update; task_create), not memory_edit". A stale `expected_version` is a conflict naming both versions. Annotations: `destructiveHint: false` (the house definition, §3), `idempotentHint: false` (§3). |
+| `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1), `derived_from[]` (1–200 episode ids) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is always said, false when the edit lands the text already there (no version is written). `section` is a heading's text (`Rollback`, or `Parent > Child` when the text appears twice; a bare name that matches more than one section is refused as ambiguous). `append` adds a **new section with that heading at the end of the body** — it does not add text to an existing section, and a heading that exists is refused; `delete` takes the subsections with it; `rename` keeps the text and refuses a heading that would duplicate one. Refused as arguments: a replace with no `content`, an `append` with none, a `delete` or `rename` that carries `content`, two operations at once. The frontmatter never moves (`memory_store`) — but for one key: with `derived_from` the edit writes `x-capsa-derived-from`, merged as on `memory_store`, with the same refusals. **A `type: Task` is refused**: "… is a task: its body is written by the task tools (task_update; task_create), not memory_edit". A stale `expected_version` is a conflict naming both versions. Annotations: `destructiveHint: false` (the house definition, §3), `idempotentHint: false` (§3). |
 
 ### Consolidation
 
@@ -487,7 +504,7 @@ an agent follows is §6b.
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `memory_inbox` | read | `bundle` (required), `limit` (1–100, default 50), `cursor`; **or** `episode` (its id), `offset`, `limit_bytes` (1–65536) | `{bundle, remaining, oldest_at?, next_cursor?, truncated?, mode: vector \| time, fallback_reason?, clusters[{episodes[int], suggest: update \| new, candidates[path]}], episodes[{id, actor, happened_at, bytes, text, truncated?, next_offset?, related[{id, score}], cited_by[path]}], candidates[{path, type, title, description, status, trust_tier, version, score, heading, excerpt}]}`; with `episode`, `{episode: {id, actor, happened_at, bytes, text, truncated?, next_offset?}}` — one shape, as `task_claim` nests its task. Oldest first. The clusters are a greedy pass in id order — an episode joins the first cluster whose centroid is near it, else starts one — so the page is deterministic; `suggest` is a heuristic and is labelled as one: **the candidates are suggestions, not decisions.** They are current concepts of the bundle the token may read (never a task, never a foreign bundle's concept), each once, with its best chunk's heading and a 300-byte `excerpt`. `related` is the episode's nearest other waiting episodes; `cited_by` the concepts whose `x-capsa-derived-from` names it — the next pass marks such an episode without writing. `remaining` and `oldest_at` are the trigger's numbers; `limit: 1` is a cheap poll. An episode is returned whole up to 4 096 bytes, beyond that its first 2 048 with `truncated` and `next_offset` — the rest through the `episode` form (`offset` = `next_offset`), as `memory_get` pages a file. The byte budget cuts the page on **whole clusters** and `next_cursor` follows the last episode kept (§5); an episode that alone does not fit keeps its place with its text cut and no candidates. Without an embeddings provider, `mode: time`: episodes in id order, one cluster each, no candidates, and `fallback_reason` says why — the agent searches for itself. Refused as arguments: `cursor` with `episode` (one reads one episode, the other continues a listing), `offset` or `limit_bytes` without `episode`. Reads only: it consolidates nothing, searches nothing, marks nothing. |
-| `memory_consolidate` | write | `bundle`, `episodes` (required, 1–200 ids, no two alike), `outcome` (required: `applied` \| `noop` \| `review`), `paths` (required with `applied`; at most 200), `task` (required with `review`) | `{bundle, marked[id], already[id], remaining, oldest_at}`. **One call carries one outcome**: `applied` names the concepts written (`paths`), `review` names the task that holds the episodes (`task`; `paths` may come too — a draft beside its task), `noop` names neither. An id already consolidated is reported under `already` and nothing is marked twice — a retried mark is safe. An id that is not an episode of the bundle refuses the call and nothing is marked (a foreign one as not found); with `applied` every path must be a concept of the bundle, with `review` the task a task of it. The audit row `episode.consolidate` is written in the same request and carries identifiers only — the ids, the outcome, the paths; there is no free-text field, and a `note` would be content in the log. Changes no concept, deletes nothing: the writes are `memory_put` and `memory_edit` with `derived_from`. Refused as arguments: `applied` without `paths` ("applied names the concepts written: paths is required with applied (noop when nothing was written)"), `applied` with `task` ("task goes with review, one call per outcome: the episodes a task holds go in a review call"), `review` without `task` ("review names the task that holds the episodes: task is required with review (the task's path)"), `noop` with either ("noop records that nothing was written: paths and task go with applied and review"). Annotations: `destructiveHint: false`, `idempotentHint: true` (§3). |
+| `memory_consolidate` | write | `bundle`, `episodes` (required, 1–200 ids, no two alike), `outcome` (required: `applied` \| `noop` \| `review`), `paths` (required with `applied`; at most 200), `task` (required with `review`) | `{bundle, marked[id], already[id], remaining, oldest_at}`. **One call carries one outcome**: `applied` names the concepts written (`paths`), `review` names the task that holds the episodes (`task`; `paths` may come too — a draft beside its task), `noop` names neither. An id already consolidated is reported under `already` and nothing is marked twice — a retried mark is safe. An id that is not an episode of the bundle refuses the call and nothing is marked (a foreign one as not found); with `applied` every path must be a concept of the bundle, with `review` the task a task of it. The audit row `episode.consolidate` is written in the same request and carries identifiers only — the ids, the outcome, the paths; there is no free-text field, and a `note` would be content in the log. Changes no concept, deletes nothing: the writes are `memory_store` and `memory_edit` with `derived_from`. Refused as arguments: `applied` without `paths` ("applied names the concepts written: paths is required with applied (noop when nothing was written)"), `applied` with `task` ("task goes with review, one call per outcome: the episodes a task holds go in a review call"), `review` without `task` ("review names the task that holds the episodes: task is required with review (the task's path)"), `noop` with either ("noop records that nothing was written: paths and task go with applied and review"). Annotations: `destructiveHint: false`, `idempotentHint: true` (§3). |
 
 ### Lint
 
@@ -512,7 +529,7 @@ an agent follows is §6b.
 | --- | --- | --- | --- |
 | `skill_list` | read | `bundle` (required) | `{skills[{path, name, description, version, updated_at}], truncated?, skills_total?}`. Deprecated skills are left out. |
 | `skill_get` | read | `bundle`, `name` (required), `file`, `offset`, `limit` | The skill's concept (as `memory_get`): `content` is its file, the instruction text after the frontmatter, and `files: [{path, media_type, size, sha256}]` its other files (no list when it has none). With `file`: `content` is that file's text, windowed by the byte budget like a concept's, and `file: {path, media_type, size, sha256}` names it; the other fields stay the skill's (a file has no version of its own). |
-| `skill_put` | skills | `bundle`, `name` (`^[a-z0-9-]{1,64}$`), `description`, `body` (required), `files[]: {path, content}` (at most 64, each UTF-8 text of at most 64 KiB), `expected_version` | `{bundle, path, name, version, created, files, lint?}` — `lint` is as on `memory_put` (the skill's file as stored); `files` is how many the skill holds after the write. `expected_version`: absent is no check, `0` the skill must not exist, `n` the stored version; another version is a conflict and nothing changes. `files` is the whole set of the skill's files: omitted leaves them, `[]` removes them. A refused file (not text, too large, a bad path) names its path and changes nothing of the skill. A files-only write moves no version (files are not versioned). |
+| `skill_put` | skills | `bundle`, `name` (`^[a-z0-9-]{1,64}$`), `description`, `body` (required), `files[]: {path, content}` (at most 64, each UTF-8 text of at most 64 KiB), `expected_version` | `{bundle, path, name, version, created, files, lint?}` — `lint` is as on `memory_store` (the skill's file as stored); `files` is how many the skill holds after the write. `expected_version`: absent is no check, `0` the skill must not exist, `n` the stored version; another version is a conflict and nothing changes. `files` is the whole set of the skill's files: omitted leaves them, `[]` removes them. A refused file (not text, too large, a bad path) names its path and changes nothing of the skill. A files-only write moves no version (files are not versioned). |
 | `skill_deprecate` | skills | `bundle`, `name` (required), `superseded_by` | `{bundle, path, status, superseded_by, version}` |
 
 
@@ -532,7 +549,7 @@ beyond what the scope error says.
 | `task_update` on a task this token does not hold | `Error: task_update: <bundle>/<path> is not claimed by this token; task_claim it first` |
 | `task_update` on a task that is not there | `Error: task_update: not found: <bundle>/<path>; task_list shows the tasks of <bundle>` |
 | any tool, an unknown bundle — or one the token may not read, which answers the same way (rule 3) | `Error: <tool>: capsa: bundle not found: <bundle>; memory_whoami lists the bundles this token may read` |
-| a version conflict | `Error: memory_put: <path> is at version 4, not 3; memory_get it, then write with expected_version 4` |
+| a version conflict | `Error: memory_store: <path> is at version 4, not 3; memory_get it, then write with expected_version 4` |
 | a token without the scope | `Error: this token (<name>) has no "<scope>" scope` |
 
 An argument outside its schema (`limit: 0`) is refused by the SDK before
@@ -541,7 +558,7 @@ any handler, in its own words and without the tool's name
 wraps nothing there — a second validation is a second place to be wrong —
 and the description of every bounded `limit` says its default and its
 range (`1 to 50; default 8`). A warning from the linter is no error: the
-write is stored and its answer carries `lint` (§6, `memory_put`).
+write is stored and its answer carries `lint` (§6, `memory_store`).
 
 ## 6a. How a client learns about changes
 
@@ -648,7 +665,7 @@ return {
   baseline, as a baseline promises. An earlier run of the same recipe, with
   `memory_list` standing in for the feed, fired on its first run, stayed
   silent on the unchanged runs (empty `lastOutput`), and after a
-  `memory_put` through another token the steered session received the prompt
+  `memory_store` through another token the steered session received the prompt
   naming the new concept. One detail learned there: in Code Mode a tool's
   answer reaches the script **as an object, already parsed** — a bare
   `JSON.parse` of it fails — hence the `typeof` guard above. And a Code Mode
@@ -712,7 +729,7 @@ would change this: a client that subscribes to URIs and acts on the update.
 become knowledge when an agent consolidates them. **The agent decides, capsa
 proposes and records** (design.md §8, phase 10): `memory_inbox` lists what waits
 next to the concepts it is nearest to, as suggestions; the writes are the
-agent's — `memory_edit` or `memory_put` with `derived_from`, every one a
+agent's — `memory_edit` or `memory_store` with `derived_from`, every one a
 version with its audit row; `memory_consolidate` marks the page handled. No
 model is called by capsa. The token is the session's, `read` + `write`, and
 never `skills` for this work.
@@ -726,7 +743,7 @@ never `skills` for this work.
 3. Decide per episode. A candidate with `trust_tier: human-reviewed` —
    never edit it.
 4. To change a concept: `memory_get` it, then `memory_edit` the one section
-   with `expected_version` and `derived_from`. To add one: `memory_put` with
+   with `expected_version` and `derived_from`. To add one: `memory_store` with
    `status: draft`, `expected_version: 0`, `generated: {by, at}` and
    `derived_from`; a `type` the bundle already uses (`memory_list` shows
    them). A contradiction with a verified concept is a new draft linked to
@@ -855,7 +872,7 @@ everywhere), `changed` in the answers of the writes, the skill files on
 `skill_put` and `skill_get` (one request), `fields` on `memory_search`
 and `memory_list`, and the consolidation queue — `memory_inbox`,
 `memory_consolidate` in the `consolidate` group, `derived_from` on
-`memory_put` and `memory_edit` (§6b). Not built, and why:
+`memory_store` and `memory_edit` (§6b). Not built, and why:
 
 - **Push**: §6a, 3 — the SDK cannot send a server's own notification.
 - **A paged `skill_list` and a paged lint report**: a large bundle is cut to

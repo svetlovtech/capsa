@@ -49,9 +49,9 @@ func TestErrorsSayWhatToDoNext(t *testing.T) {
 			"Error: memory_search: capsa: bundle not found: ghost; memory_whoami lists the bundles this token may read", reader},
 		{"a bundle the token may not read: as unknown", "memory_get", `{"bundle":"beta","path":"a"}`,
 			"Error: memory_get: capsa: bundle not found: beta; memory_whoami lists the bundles this token may read", f.endpoint(t, one)},
-		{"stays: a version conflict", "memory_put", `{"bundle":"ops","path":"notes/beacon","content":"---\ntype: Note\n---\nB.\n","expected_version":0}`,
-			"Error: memory_put: notes/beacon exists, at version 1; memory_get it, then put with expected_version 1 — or another path", writer},
-		{"stays: a token without the scope", "memory_put", `{"bundle":"ops","path":"notes/x","content":"---\ntype: Note\n---\nX.\n"}`,
+		{"stays: a version conflict", "memory_store", `{"bundle":"ops","path":"notes/beacon","content":"---\ntype: Note\n---\nB.\n","expected_version":0}`,
+			"Error: memory_store: notes/beacon exists, at version 1; memory_get it, then put with expected_version 1 — or another path", writer},
+		{"stays: a token without the scope", "memory_store", `{"bundle":"ops","path":"notes/x","content":"---\ntype: Note\n---\nX.\n"}`,
 			`Error: this token (reader) has no "write" scope`, reader},
 	} {
 		t.Run(row.name, func(t *testing.T) {
@@ -98,12 +98,12 @@ func TestWriteAnswerCarriesLintCounts(t *testing.T) {
 	const ugly = "---\ntype: Note\ntitle: S\ndescription: S\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\nstatus: nonsense\n---\n# S\n"
 	warned := map[string]any{"errors": float64(0), "warnings": float64(1)}
 
-	put := e.must("memory_put", `{"bundle":"ops","path":"notes/ugly","content":`+js(ugly)+`}`)
+	put := e.must("memory_store", `{"bundle":"ops","path":"notes/ugly","content":`+js(ugly)+`}`)
 	assert.Equal(t, true, put["created"])
 	assert.Equal(t, "nonsense", put["status"], "stored: the warning costs the write nothing")
 	assert.Equal(t, warned, put["lint"], "and is counted in the answer")
 
-	clean := e.must("memory_put", `{"bundle":"ops","path":"notes/clean","content":"---\ntype: Note\ntitle: C\n---\nC.\n"}`)
+	clean := e.must("memory_store", `{"bundle":"ops","path":"notes/clean","content":"---\ntype: Note\ntitle: C\n---\nC.\n"}`)
 	assert.NotContains(t, clean, "lint", "a clean write answers as it did")
 
 	edited := e.must("memory_edit", `{"bundle":"ops","path":"notes/clean","section":"New","content":"x","append":true}`)

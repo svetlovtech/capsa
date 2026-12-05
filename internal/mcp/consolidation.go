@@ -11,7 +11,7 @@ import (
 // records. memory_inbox lists what waits, in groups of similar episodes,
 // each next to the concepts it is nearest to — suggestions, not decisions —
 // and memory_consolidate marks a page handled. No model is called by capsa;
-// the writes are memory_put and memory_edit with derived_from. The
+// the writes are memory_store and memory_edit with derived_from. The
 // procedure is docs/mcp.md §6b.
 //
 // The handlers wait for the service's Inbox, InboxEpisode, Consolidate and
@@ -29,7 +29,7 @@ var (
 	consolidateTool = &gomcp.Tool{
 		Name: "memory_consolidate",
 		Description: "Mark episodes consolidated, so memory_inbox stops listing them: outcome applied (concepts written), noop (nothing to add) or review (a task holds it). " +
-			"Changes no concept, deletes nothing; writes need memory_put or memory_edit with derived_from. An id already consolidated is reported under already.",
+			"Changes no concept, deletes nothing; writes need memory_store or memory_edit with derived_from. An id already consolidated is reported under already.",
 		// Idempotent, and it loses nothing: a retried mark reports the ids
 		// under already and marks nothing more.
 		Annotations: &versionedAdditive,
