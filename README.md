@@ -1,10 +1,38 @@
-# capsa
+# ![capsa — project memory for your AI assistant](docs/media/capsa-cover.png)
 
-[![CI](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml/badge.svg)](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/svetlovtech/capsa)](https://github.com/svetlovtech/capsa/releases) [![License](https://img.shields.io/github/license/svetlovtech/capsa)](LICENSE) [![Go](https://img.shields.io/github/go-mod/go-version/svetlovtech/capsa)](https://go.dev/) [![Go Reference](https://pkg.go.dev/badge/github.com/svetlovtech/capsa.svg)](https://pkg.go.dev/github.com/svetlovtech/capsa) [![Codecov](https://codecov.io/gh/svetlovtech/capsa/graph/badge.svg)](https://codecov.io/gh/svetlovtech/capsa)
+When you start a new chat, you can pick up a project without explaining it all over again. Ask your assistant to save a decision in capsa. In the next chat, an assistant connected to the same library can find the answer and show you the note it came from.
 
-[![ghcr.io/svetlovtech/capsa:latest](https://img.shields.io/badge/ghcr.io-svetlovtech%2Fcapsa%3Alatest-333333?logo=docker&labelColor=555)](https://github.com/svetlovtech/capsa/pkgs/container/capsa) [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-333333)](https://modelcontextprotocol.io/specification/2026-07-28/) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-00675a)](CONTRIBUTING.md)
+> **Which cover did we choose for the hiking guide?**
+>
+> The green cover with the mountain photograph. The title goes in white above the ridgeline. [Open the saved decision](site/example/guide-cover.md).
 
-**capsa** is a memory and knowledge base for AI agents over your own HelixDB. It stores [OKF](https://okf.md) (Open Knowledge Format) markdown bundles that an agent **searches by meaning and by words**, reads whole, writes under a version check, remembers raw notes into, and consolidates into knowledge — all over MCP (Streamable HTTP at `/mcp`, or stdio through `capsa mcp`). capsa calls no model: a search is an embedding and a sort, and a consolidation is the agent's decision over a queue capsa proposes. It stores plaintext, as safe as the one HelixDB server that holds it — there is no encryption setting ([where it went](#where-encryption-went)). Nothing is hosted but the database: the binary builds a missing index of its graph at start and talks to one HelixDB server, named by `CAPSA_HELIX_URL`. Landing page: [svetlovtech.github.io/capsa](https://svetlovtech.github.io/capsa/).
+**[Get capsa](#get-capsa)** · [Try the example in your browser](https://svetlovtech.github.io/capsa/)
+
+## Get capsa
+
+You can give the [setup guide](skills/capsa-setup/SKILL.md) to a coding assistant that has terminal access to your computer. To set it up yourself, start with Git and Docker Compose. These commands start capsa and its database, then add the [weekend field guide](site/example/) from the example above.
+
+```bash
+git clone https://github.com/svetlovtech/capsa.git
+cd capsa
+docker compose up -d --build --wait
+docker compose cp site/example capsa:/tmp/guide
+docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
+```
+
+Connect your assistant so it can read and update the guide. For Claude Code, run the command below. Then run the `claude mcp add` command printed in `client_config.command`. [Other supported clients](#connect-an-mcp-client) can use the same library.
+
+```bash
+docker compose exec capsa /capsa token create --name guide-agent --scopes read,write --bundles guide --client claude-code
+```
+
+Ask the cover question from the example. To save a new decision, ask your assistant to update the guide. Notes live as plaintext Markdown in your own HelixDB. capsa serves them over the Model Context Protocol (MCP). Word search works immediately, and an [embeddings endpoint](#embeddings) adds search by meaning.
+
+| To explore | Start here |
+| --- | --- |
+| What an agent can find | [How search works](#how-a-search-answers) · [Measured retrieval quality](docs/eval/helixdb.md) |
+| What an agent can change | [MCP tool reference](docs/mcp.md) · [Tasks and skills](docs/tasks-skills.md) |
+| What you run | [Install options](#get-it) · [Configuration](#configuration) · [Security model](SECURITY.md) |
 
 ## Why capsa
 
@@ -17,12 +45,14 @@ Four choices, each of which is a decision rather than a feature checkbox:
 
 ## Get it
 
+The [v0.1.0 release](https://github.com/svetlovtech/capsa/releases/tag/v0.1.0) predates the HelixDB port and was still the latest release on 2026-12-05. To run the build described here, use Compose from a clone, install from `main`, or pull the `edge` image.
+
 | Way | Command | What you get |
 | --- | --- | --- |
-| GitHub Releases | [releases/latest](https://github.com/svetlovtech/capsa/releases/latest): `capsa_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), linux/darwin/windows amd64+arm64, an SBOM per archive and `checksums.txt` | The binary, `LICENSE` and `README.md`; unpack into a directory on `PATH` |
+| Tagged releases | [releases/latest](https://github.com/svetlovtech/capsa/releases/latest): `capsa_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), linux/darwin/windows amd64+arm64, an SBOM per archive and `checksums.txt` | The binary, `LICENSE` and `README.md`; unpack into a directory on `PATH` |
 | Docker Compose | `git clone https://github.com/svetlovtech/capsa.git && cd capsa && docker compose up -d` | HelixDB (`ghcr.io/helixdb/helixdb:v0.0.21`, its graph on a named volume) + capsa on `http://127.0.0.1:8116`, built from the clone; the CLI as `docker compose exec capsa /capsa <command>` — except `import --dir`, which reads a directory of the machine the command runs on: point the host CLI at the published `127.0.0.1:6969`, or `docker compose cp` the bundle in first. The embeddings endpoint, key, model, query instruction and timeout, the fallback endpoint, the reranker settings and the tool groups reach the container from a `.env` next to the compose file. An Ollama on the host is `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` with `CAPSA_EMBEDDINGS_MODEL=bge-m3` in that file. capsa stores plaintext. |
-| `go install` | `go install github.com/svetlovtech/capsa/cmd/capsa@latest` (Go 1.27) | The binary in `$(go env GOPATH)/bin` |
-| Container image | `docker pull ghcr.io/svetlovtech/capsa:latest` | The distroless image; it needs a HelixDB server, named by `CAPSA_HELIX_URL` |
+| `go install` | `go install github.com/svetlovtech/capsa/cmd/capsa@main` (Go 1.27) | The binary in `$(go env GOPATH)/bin` |
+| Container image | `docker pull ghcr.io/svetlovtech/capsa:edge` | The distroless image; it needs a HelixDB server, named by `CAPSA_HELIX_URL` |
 
 Linux packages (`.deb`, `.rpm`, `.apk`), a Scoop manifest, a Homebrew cask and an install script are built by the release chain as of the next release; [docs/releases.md](docs/releases.md) has every system, the asset names and what a release contains. From that release every archive also carries `THIRD-PARTY.md`, the licences and notices of the modules the binary is built from.
 
@@ -60,7 +90,7 @@ capsa import --dir testdata/smoke --slug smoke     # a tiny OKF bundle to try; -
 capsa stats                                       # pending_chunks should be 0
 ```
 
-This run stores plaintext — the only way capsa stores ([where encryption went](#where-encryption-went)); what protects it is the server's ([the recipe](#the-databases-protection)). Without an embeddings endpoint the server starts too, and search falls back to the words alone — BM25, the engine's own index: a fallback, not a peer. **Its recall on the graph is not measured yet**; the numbers under [Retrieval quality](#retrieval-quality) were measured on the store the graph replaced. Chunks left pending wait for an endpoint; with one, a chunk the model cannot take does not hold the others back — each pass embeds what it can, leaves that chunk pending and tries it again on the next, counting it as `failed`.
+This run stores plaintext — the only way capsa stores ([where encryption went](#where-encryption-went)); what protects it is the server's ([the recipe](#the-databases-protection)). Without an embeddings endpoint the server starts too, and search falls back to the words alone — BM25, the engine's own index: a fallback, not a peer. The [retrieval report](docs/eval/helixdb.md) measures both search modes on HelixDB. Chunks left pending wait for an endpoint; with one, a chunk the model cannot take does not hold the others back — each pass embeds what it can, leaves that chunk pending and tries it again on the next, counting it as `failed`.
 
 Every setting can also live in a `.env` file in the working directory (copy `.env.example`); **the file wins over the environment.** Hand the whole setup to the agent that will use the memory with [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md): preflight, three install paths (Docker Compose, binary, fully native with a HelixDB server and Ollama on the host and a service unit), tokens, clients, import, the hand-over to another machine, troubleshooting.
 
@@ -653,6 +683,8 @@ All routes are under `/api/admin` and need a bearer token with the `admin` scope
 The first token cannot come from the API (a fresh store has none): mint it with `capsa token create --name admin --scopes admin`. The task, skill, lint and episode routes answer the shapes the MCP tools answer; a bundle outside a restricted token's list reads as 404 and refuses a write with 403, like every other route.
 
 ## Development
+
+[Continuous integration](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml) · [Coverage](https://codecov.io/gh/svetlovtech/capsa) · [Go API reference](https://pkg.go.dev/github.com/svetlovtech/capsa) · [Contributing](CONTRIBUTING.md)
 
 ```bash
 go build ./... && go vet ./...
