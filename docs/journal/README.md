@@ -91,3 +91,6 @@ claimed.
 | 027 | 2026-12-04 | [The admin console is a React application behind a login, with a Kanban board](027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md) |
 | 028 | 2026-12-04 | [OKF lies on the graph: the file is the record](028-2026-12-04-okf-lies-on-the-graph.md) |
 | 029 | 2026-12-04 | [A page is a native read: what Cypher's LIMIT does not do](029-2026-12-04-a-page-is-a-native-read.md) |
+| 030 | 2026-12-05 | [The store on the graph as built: one request a write, no transaction across them](030-2026-12-05-one-request-a-write-and-no-transaction-across-them.md) |
+| 031 | 2026-12-05 | [What the suite found when the families met: a fixture that repeated the bug](031-2026-12-05-a-fixture-that-repeated-the-bug.md) |
+| 032 | 2026-12-04 | [A refused write writes no file: the files lane takes the write's version](032-2026-12-04-a-refused-write-writes-no-file.md) |
