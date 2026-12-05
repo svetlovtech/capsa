@@ -1,0 +1,10 @@
+# The queries CodeQL runs over the Go code (workflows/codeql.yml): the
+# default query suite and security-extended beside it — the data-flow queries
+# gosec does not have (golangci-lint's gosec is patterns; CodeQL follows a
+# value from a request to a file, a log or a query). A query that proves
+# noisy is switched off here by id, with the date and the reason — never by
+# widening the workflow.
+name: "capsa CodeQL config"
+
+queries:
+  - uses: security-extended
