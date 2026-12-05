@@ -93,10 +93,14 @@ container first.
 
 Release assets are named `capsa_<version>_<os>_<arch>.tar.gz` (`.zip` on
 Windows): linux amd64/arm64, darwin amd64/arm64 (Apple silicon is arm64),
-windows amd64/arm64. Take the latest from
-`https://github.com/svetlovtech/capsa/releases/latest`, verify it against
-`checksums.txt`, unpack into a directory on `PATH`. With Go 1.27 installed,
-`go install github.com/svetlovtech/capsa/cmd/capsa@latest` works too.
+windows amd64/arm64. **The latest release today is `v0.1.0` (2026-12-02), and
+it predates the build on HelixDB** — the one the README describes: do not
+install it for that product. That build is `main`: with Go 1.27 installed,
+`go install github.com/svetlovtech/capsa/cmd/capsa@main` (it reports its
+version as `dev`), the image `ghcr.io/svetlovtech/capsa:edge`, or a clone and
+`docker compose up -d` (path A). The archive of the next release will be at
+`https://github.com/svetlovtech/capsa/releases/latest`: verify it against
+`checksums.txt` and unpack it into a directory on `PATH`.
 
 The shorter ways, when the user's system has them. Check the right column
 before you promise a row: the assets of the latest release at
