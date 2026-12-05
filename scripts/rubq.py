@@ -143,7 +143,7 @@ def measure(args):
             binary = Path(tmp) / ("capsa.exe" if os.name == "nt" else "capsa")
             run("go", "build", "-o", binary, "./cmd/capsa")
         env["ENV_FILE"] = str(Path(tmp) / "no.env")
-        with helix() as (url, digest):
+        with helix() as (url, digest, flush):
             env["CAPSA_HELIX_URL"] = url
             result = json.loads(run(binary, "eval", "run", "--corpus", prepared / "corpus",
                                     "--questions", prepared / "questions.json", "--slug", "rubq",
@@ -153,12 +153,15 @@ def measure(args):
             or result["corpus"]["concepts"] != manifest["paragraphs"]
             or result["arm"]["modes"] != {expected_mode: questions}
             or result["answerable"] != questions or not result["binary"]["commit"]):
-        raise RuntimeError("the run did not import or search the entire release with the requested arm")
+        raise RuntimeError(f"expected {manifest['paragraphs']} imported paragraphs and {questions} "
+                           f"{expected_mode} answers, got {result['import']['created']} created, "
+                           f"{result['corpus']['concepts']} stored and {result['arm']['modes']}")
     if mode == "vector" and (result["import"]["failed"] or result["corpus"]["pending_chunks"]):
         raise RuntimeError("the vector index has pending or failed chunks")
     summary = {
         "arm": args.arm, "at": result["at"], "commit": result["binary"]["commit"],
-        "helix_image": digest, "questions": questions, "paragraphs": manifest["paragraphs"],
+        "helix_image": digest, "helix_wal_flush_ms": flush, "questions": questions,
+        "paragraphs": manifest["paragraphs"],
         "chunks": result["import"]["pending_chunks"], "metrics": result["metrics"],
         "random": manifest["random"], "fts_normalisation": args.arm == "fts-norm",
         "embedding_model": env.get("CAPSA_EMBEDDINGS_MODEL") if mode == "vector" else None,

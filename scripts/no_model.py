@@ -170,7 +170,7 @@ def measure(args, scratch, provider, report):
         binary = scratch / ("capsa.exe" if os.name == "nt" else "capsa")
         run("go", "build", "-o", binary, "./cmd/capsa")
 
-    with helix() as (url, digest):
+    with helix() as (url, digest, _):
         report["helix_image"] = digest
         # Keep the process isolated from the operator's providers and .env file.
         env = {k: v for k, v in os.environ.items() if not k.startswith("CAPSA_")}
