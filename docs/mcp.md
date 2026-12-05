@@ -329,6 +329,49 @@ second was not run:
 At this shape no cut of the catalog reaches 3 %: `CAPSA_TOOLS` stays the
 lever that works.
 
+**The composition — what the default set carries (decided 2026-12-05).** A
+group leaves the default (`CAPSA_TOOLS` empty) or two tools of one shape
+merge only by measurement: (i) in every scenario of its family the agents
+reached the tool around — a wrong neighbour first — or called it wrong in at
+least 2 of 6 runs, or no scenario needed it although one was written for it;
+and (ii) the tokens saved are at least 3 % of the profile. On the usability
+test (55 runs of two agents, 282 calls, three stands without an embeddings
+provider) **no group leaves the default and no two tools merge**: the tokens
+are there to be saved, and no tool earned its way out.
+
+| candidate | (i) what the agents did | (ii) the tokens it would save | verdict |
+| --- | --- | --- | --- |
+| `consolidate` out of the default | `memory_inbox` was the first call after `memory_whoami` in 8 of 9 runs; `memory_consolidate` marked what the 5 runs that called it had to mark (once twelve episodes where the prompt said one — a pass by the test's rule), and the two runs without it wrote nothing to mark — the queue's sentence (§1), not the tool, was missing | 1 070 t, 18 % of a read + write token's 5 982 | kept: fails (i) |
+| `lint` out | `okf_lint` was the first call on one agent in 3 of 3 runs; on the other it came second in l1, first in one of three l2 runs and in no other, and third in l3 | 411 t, 7 % | kept: fails (i) — one scenario (l2) reaches two runs |
+| `tasks` out | no wrong call in 8 runs, 8 passes; the right tool came first or after a right neighbour (the prompt named no path or bundle) | 1 131 t, 19 % | kept: fails (i) |
+| `skills` out | each skill tool was reached after `skill_list` (the prompt named no kind); a wrong neighbour first in 3 of 8 runs, never twice in one scenario | 631 t, 11 % (2 612 t, 40 %, for a token with the `skills` scope) | kept: fails (i) |
+| `skill_deprecate` → `memory_deprecate` of `skills/<name>` | called right in 2 of 2 runs, never confused with `memory_deprecate` | 172 t, 2.6 % of every group's 6 554 | kept: fails both |
+| `memory_deprecate`, `memory_remember` | no scenario was written for either: 0 and 1 call in 55 runs | — | kept: a tool with no scenario stays |
+
+The new sets are MCP1a's: the table above stands as it was.
+
+**One confusion outlives the descriptions, and it is not solved by the
+composition.** «Store, so that it is found later» is answered with
+`memory_edit {append: true}` on the nearest concept — by Claude Code in 6 of
+6 runs (three before §1's sentence «memory_put stores what must be found
+later», three after it) and by glm-5.3-flash in 3 of 3; glm-5.4 in OpenCode
+used `memory_put` in 1 of 3 runs (the others ran out of the run's limit, one
+before any write). Both descriptions already say what each
+is for (`memory_put`: «For knowledge that must be found later; does not edit
+one section (memory_edit)»; `memory_edit`: «Replace, append, delete or rename
+one section of a concept's body»), and the pass did not move: the next lever
+is a rename, measured with the passes after it — not made as of this text.
+
+**A `core` profile** — `memory_search`, `memory_get`, `memory_put`,
+`memory_edit` and `memory_whoami`, what one agent needs to read and write
+memory — is no group: a group set is the installation's (`CAPSA_TOOLS`), and
+a token narrows it by its scopes alone. `TestCatalogTable` measures it as
+every group's listing with the other tools left out: **3 950 B / 961 t** for a
+read token (three tools) and **7 074 B / 1 699 t** for a read + write token
+(five), against 15 416 / 3 747 and 24 874 / 5 982 for every group — 72 % fewer
+tokens for that token, 38 % fewer than `memory` alone (11 423 / 2 739). A
+group set per token needs the store to carry it on the Token; it is not built.
+
 ## 4. The byte budget
 
 No tool answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (default 32 KiB;
