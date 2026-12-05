@@ -15,13 +15,15 @@ import (
 )
 
 // Repo is capsa's store on one HelixDB server: one client, and the policy
-// that sends a conflicting write again. It holds no state of its own — every
-// request is a whole transaction — and is safe from several goroutines. The
-// width of its vectors is fixed when it is built (NewDim).
+// that sends a conflicting write again. It holds no state of a request —
+// every request is a whole transaction — and is safe from several goroutines.
+// What it keeps is its own count of the sends (Resends): per process, never
+// per request. The width of its vectors is fixed when it is built (NewDim).
 type Repo struct {
-	client *helixdb.Client
-	retry  helixdb.RetryPolicy
-	norm   bool // the word search's opt-in normalisation: SetNormalisedWords
+	client  *helixdb.Client
+	retry   helixdb.RetryPolicy
+	norm    bool // the word search's opt-in normalisation: SetNormalisedWords
+	resends resendCounters
 	// dim is the width of every vector the repository stores, searches and
 	// ranks: the configured model's, the one the server's vector indexes
 	// are built at (Config.NewRepo). 0: no provider, and no vector.
@@ -35,6 +37,10 @@ type Repo struct {
 // conflicted, and the client's default of eight sends failed two of 200
 // writes in one run where twenty and forty sent none. Thirty-two with a
 // pause of 1 ms doubling to 25 ms is about 0.9 s in the worst case.
+// Through the product (2026-12-05, step H1j): 45 % of memory_put's requests
+// were resent at eight writers and 69 % at forty, none of 4,131 was lost,
+// and a write that carries no audit row was resent 0 times in 5,200.
+// Repo.Resends counts them.
 var writeRetry = helixdb.RetryPolicy{Attempts: 32, Base: time.Millisecond, Max: 25 * time.Millisecond}
 
 // New returns a repository over the server's client whose vectors are
@@ -106,14 +112,16 @@ var ErrLeaseHeld = errors.New("capsa: the task is held by another token")
 var ErrConflict = errors.New("capsa: the write kept conflicting")
 
 // ConflictError is ErrConflict with what happened: the request was sent
-// Attempts times and the server answered a conflict each time.
+// Attempts times and the server answered a conflict each time. Nothing of it
+// committed, so the same request can be sent again — a retryable answer,
+// and its text says so: it is what an agent reads.
 type ConflictError struct {
 	Attempts int
 	Err      error
 }
 
 func (e *ConflictError) Error() string {
-	return fmt.Sprintf("%v: %d sends, the last answering %v", ErrConflict, e.Attempts, e.Err)
+	return fmt.Sprintf("%v: %d sends, nothing written — it can be sent again; the last answering %v", ErrConflict, e.Attempts, e.Err)
 }
 
 func (e *ConflictError) Unwrap() error {
@@ -204,7 +212,9 @@ func Unawaited() SendOption {
 // transaction conflict — which committed nothing — the whole request is sent
 // again, a bounded number of times; a conflict that outlives that answers a
 // ConflictError (ErrConflict). A unique violation is a UniqueViolationError,
-// naming its index. The answer says, per lane, whether it wrote.
+// naming its index. The answer says, per lane, whether it wrote. Every send
+// is counted on the repository (Resends): the request once, each resend once,
+// and a write that ends in ErrConflict once more.
 func (r *Repo) Send(ctx context.Context, w *writeBatch, opts ...SendOption) (*Answer, error) {
 	req, err := w.request()
 	if err != nil {
@@ -222,12 +232,21 @@ func (r *Repo) Send(ctx context.Context, w *writeBatch, opts ...SendOption) (*An
 		return nil, fmt.Errorf("%w: %.1f MiB of at most %d", ErrRequestTooLarge, float64(len(body))/(1<<20), maxRequestBytes>>20)
 	}
 	var raw map[string]json.RawMessage
+	// The write is counted before its first send: a snapshot never shows a
+	// resend without the write it belongs to.
+	r.resends.writes.Add(1)
+	sends := 0 // this request's: the closure runs on this goroutine only
 	err = r.client.Retry(ctx, r.retry, func() error {
+		if sends > 0 {
+			r.resends.resends.Add(1) // a send that followed a conflict
+		}
+		sends++
 		return r.client.Exec(ctx, req, &raw, helix.AwaitDurability(cfg.await))
 	})
 	if err != nil {
 		if helixdb.IsConflict(err) {
-			return nil, &ConflictError{Attempts: r.retry.Attempts, Err: err}
+			r.resends.exhausted.Add(1)
+			return nil, &ConflictError{Attempts: sends, Err: err}
 		}
 		return nil, mapErr(err)
 	}

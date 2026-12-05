@@ -101,10 +101,15 @@
 //  9. A conflict commits nothing, and the whole request is sent again. The
 //     write sender (repo.go) resends on `transaction_conflict` — 409, a
 //     bounded number of times with backoff — and answers `ErrConflict` when
-//     the server keeps saying it. Nothing else is sent again: a
+//     the server keeps saying it: nothing was written, and the same request
+//     can be sent again. Nothing else is sent again: a
 //     `unique_constraint_violation` is an unguarded create, a caller's bug
 //     (a `UniqueViolationError` names the index); an unknown outcome (408, a
-//     fenced 503) may have committed. A variable a value_map projected is a
+//     fenced 503) may have committed. A resend leaves nothing in the graph,
+//     so the sender counts it itself (`Repo.Resends`: the requests, the
+//     resends, the exhausted — per process, never a property of a request;
+//     `capsa stats` and the admin API's stats read it). A variable a
+//     value_map projected is a
 //     scalar stream: never read it as nodes later in the request — a lookup
 //     is a node stream, and its projection is a variable of its own.
 //
