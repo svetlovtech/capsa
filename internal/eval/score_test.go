@@ -141,18 +141,17 @@ func TestANegativeMissingFromTheArmReturnedNothing(t *testing.T) {
 	assert.Equal(t, 1.0, s.MRR10)
 }
 
-// A category outside the six counts in the whole set's recall and in no row
-// of its own.
-func TestACategoryOutsideTheSixHasNoRow(t *testing.T) {
+func TestScoreOrdersNewCategoriesAfterTheOriginalCategories(t *testing.T) {
 	qs := []Question{
-		{ID: "q1", Category: "other", Gold: []string{"made/a.md"}},
+		{ID: "q1", Category: "2", Gold: []string{"made/a.md"}},
 		{ID: "q2", Category: "exact", Gold: []string{"made/b.md"}},
+		{ID: "q3", Category: "1", Gold: []string{"made/c.md"}},
+		{ID: "q4", Category: "5"},
 	}
-	s, err := Score(qs, map[string]Hits{"q1": {Paths: []string{"a"}}, "q2": {Paths: []string{"x"}}})
+	s, err := Score(qs, map[string]Hits{"q1": {Paths: []string{"a"}}, "q2": {Paths: []string{"x"}}, "q3": {}})
 	require.NoError(t, err)
-	assert.Equal(t, 50.0, s.R1)
-	require.Len(t, s.ByCategory, 1)
-	assert.Equal(t, "exact", s.ByCategory[0].Category)
+	assert.Equal(t, 33.3, s.R1)
+	assert.Equal(t, []CategoryScore{{"exact", 0, 1}, {"1", 0, 1}, {"2", 100, 1}}, s.ByCategory)
 }
 
 func TestLoadQuestionsAndLoadArm(t *testing.T) {

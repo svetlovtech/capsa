@@ -2,6 +2,8 @@
 
 ### Added
 
+- A [LoCoMo retrieval benchmark](docs/eval/locomo.md) measures session retrieval with audited evidence, split by conversation and pooled. Evaluation reports include custom categories from the question set.
+
 - A weekly [HelixDB image watch](.github/workflows/helix-watch.yml) tracks newer stable server images in one upgrade issue with the pin locations and verification checklist.
 - CodeRabbit reviews draft pull requests too (`reviews.auto_review.drafts` in `.coderabbit.yaml`): a draft was left without a review.
 - [Import a Basic Memory OKF v0.2 export](README.md#from-basic-memory). A five-concept fixture covers linting, search, cross-folder links and a byte-for-byte round trip of the concepts.
