@@ -80,7 +80,7 @@ before the first edit; it is the short list. The long explanations are in
     *known* model made is never ranked — it is pending until the worker or
     `capsa index` makes it again. One made before the model was recorded keeps
     being ranked (in the common case it is the configured model's) and is
-    pending too; `capsa doctor` warns while any remain. A model switch is
+    pending too; `capsa stats` counts them as `stale_embeddings`. A model switch is
     `CAPSA_EMBEDDINGS_MODEL` changed and `capsa index` run, and nothing else.
   - **No write seals anything** (journal 020). capsa stores plaintext and no
     setting takes a key: there is none to give. Nothing here reads a value
@@ -429,7 +429,7 @@ minutes away from its first write.
   of the exact top-10 past them) are history, not a promise about the graph, and
   `CAPSA_VECTOR_EF_SEARCH` is no setting.
 - A vector with no recorded model (made before the model was kept per chunk) **keeps being
-  ranked**; it is pending, and `capsa doctor` warns until `capsa index` has made it
+  ranked**; it is pending, and `capsa stats` counts it as `stale_embeddings` until `capsa index` has made it
   again. A vector another *known* model made is never ranked. Do not "fix" a model
   switch by re-importing — `capsa import` skips unchanged files; `capsa index` is the
   remedy.
