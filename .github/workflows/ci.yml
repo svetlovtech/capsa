@@ -283,3 +283,62 @@ jobs:
           shellcheck --version | sed -n '2p'
           shellcheck -S style scripts/*.sh
           echo "shellcheck: $(ls scripts/*.sh | wc -l) scripts, no finding"
+
+  # -------------------------------------------------------------------------
+  # PR hygiene, two checks in one job (AGENTS.md rules 10 and 9): the title
+  # of the pull request is a Conventional Commit, and CHANGELOG.md is among
+  # the changed files when a .go file or go.mod is — unless the pull request
+  # carries the label `no-changelog`. Dependabot's pull requests and the
+  # release workflow's own (opened by github-actions[bot]) are exempt from
+  # both.
+  # -------------------------------------------------------------------------
+  pr-hygiene:
+    name: PR hygiene
+    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' && github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # Through env, never inline in run: a title is text a stranger writes.
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      BASE_REF: ${{ github.base_ref }}
+      NO_CHANGELOG: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The tip of the base branch: the changed files are a diff from it.
+          fetch-depth: 0
+
+      # The title is never printed back (a title is a stranger's text); the
+      # pull request's page shows it.
+      - name: The title is a Conventional Commit
+        run: |
+          set -euo pipefail
+          pattern='^(feat|fix|docs|test|refactor|perf|build|ci|chore|revert)(\([a-z0-9_.-]+\))?(!)?: .+'
+          if printf '%s\n' "$PR_TITLE" | grep -q -E -- "$pattern"; then
+            echo "title: a Conventional Commit, ok"
+          else
+            echo "::error::the title is not a Conventional Commit (AGENTS.md rule 10): <type>[!(scope)]: subject, a type among feat, fix, docs, test, refactor, perf, build, ci, chore, revert"
+            exit 1
+          fi
+
+      - name: CHANGELOG.md changes with the Go code
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only "origin/${BASE_REF}"...HEAD)"
+          go_changed="$(printf '%s\n' "$changed" | grep -E '\.go$|^go\.mod$' || true)"
+          if [ -z "$go_changed" ]; then
+            echo "no .go file and no go.mod changed: ok"
+            exit 0
+          fi
+          if printf '%s\n' "$changed" | grep -q -x 'CHANGELOG.md'; then
+            echo "CHANGELOG.md is among the changed files: ok"
+            exit 0
+          fi
+          if [ "$NO_CHANGELOG" = "true" ]; then
+            echo "CHANGELOG.md is not changed and the pull request carries no-changelog: ok"
+            exit 0
+          fi
+          echo "::error::a .go file or go.mod changed and CHANGELOG.md did not (AGENTS.md rule 9): a line under [Unreleased], or the label no-changelog"
+          exit 1
