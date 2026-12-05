@@ -192,12 +192,53 @@ func (h *Handler) putConcept(w http.ResponseWriter, r *http.Request) {
 // service logs the search like any other, as a memory_search call.
 func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	// rerank: "" and "on" leave the order to the server — a configured
+	// reranker ranks; "off" leaves it out of this one search.
+	var skip bool
+	switch q.Get("rerank") {
+	case "", "on":
+	case "off":
+		skip = true
+	default:
+		httpx.WriteError(w, http.StatusBadRequest, "rerank: on or off")
+		return
+	}
+	// mode names the leg — vector or word; empty is the server's choice.
 	out, err := h.svc.Search(r.Context(), adminToken(r), &service.Query{
-		Text:   q.Get("q"),
-		Bundle: q.Get("bundle"),
-		Limit:  httpx.QueryInt(r, "limit", 0),
+		Text:       q.Get("q"),
+		Bundle:     q.Get("bundle"),
+		Limit:      httpx.QueryInt(r, "limit", 0),
+		Mode:       q.Get("mode"),
+		SkipRerank: skip,
 	})
-	respond(w, out, err)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	view := searchView{Result: *out, Hits: make([]hitView, len(out.Hits)), LatencyMs: out.LatencyMs}
+	for i := range out.Hits {
+		view.Hits[i] = hitView{Hit: out.Hits[i], Ord: out.Hits[i].Ord, Source: out.Hits[i].Source, SearchScore: out.Hits[i].SearchScore}
+	}
+	respond(w, view, nil)
+}
+
+// searchView is the search answer as the playground reads it: what
+// memory_search answers — the mode, the hits, the flags — and beside it what
+// explains the answer: how long it took and, on each hit, its place in the
+// concept, the leg that placed it and the source's score under the
+// reranker's. The tool's own answer carries none of these.
+type searchView struct {
+	service.Result
+	Hits      []hitView `json:"hits"`
+	LatencyMs int       `json:"latency_ms"`
+}
+
+// hitView is a hit with what explains it.
+type hitView struct {
+	service.Hit
+	Ord         int      `json:"ord"`
+	Source      string   `json:"source"`
+	SearchScore *float32 `json:"search_score,omitempty"`
 }
 
 // statusView is the installation's configuration state as the console shows
@@ -213,6 +254,9 @@ type statusView struct {
 	// made than the configured one: not ranked until `capsa index` has made
 	// them again.
 	StaleEmbeddings int `json:"stale_embeddings"`
+	// Reranker is the configured reranker's name, "" when there is none: the
+	// console offers "rerank on" only when the server has one.
+	Reranker string `json:"reranker,omitempty"`
 }
 
 // status reports whether vector search is available, how many episodes wait
@@ -233,7 +277,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), EpisodesWaiting: waiting, StaleEmbeddings: stale}, nil)
+	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), EpisodesWaiting: waiting, StaleEmbeddings: stale, Reranker: h.svc.RerankerName()}, nil)
 }
 
 // listEpisodes is the bundle's episode log as the console lists it: the
@@ -707,7 +751,8 @@ func respond(w http.ResponseWriter, v any, err error) {
 		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
 		errors.Is(err, service.ErrTaskNotReady), errors.Is(err, service.ErrInvalidSkill),
 		errors.Is(err, service.ErrNotASkill), errors.Is(err, service.ErrInvalidInbox),
-		errors.Is(err, service.ErrInvalidConsolidation), errors.Is(err, service.ErrInvalidDerivedFrom):
+		errors.Is(err, service.ErrInvalidConsolidation), errors.Is(err, service.ErrInvalidDerivedFrom),
+		errors.Is(err, service.ErrInvalidMode):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
