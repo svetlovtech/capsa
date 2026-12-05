@@ -1,0 +1,191 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"runtime/debug"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/svetlovtech/capsa"
+	"github.com/svetlovtech/capsa/internal/eval"
+	"github.com/svetlovtech/capsa/internal/service"
+)
+
+// noRerank is what `--rerank` takes for no reranker at all: the vectors'
+// order stands, whatever CAPSA_RERANK_BASE_URL says.
+const noRerank = "none"
+
+// newEvalCmd is `capsa eval`: measure retrieval through the product.
+func newEvalCmd(c *cli) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "eval",
+		Short: "Measure retrieval through the product",
+		Args:  cobra.NoArgs,
+	}
+	cmd.AddCommand(newEvalRunCmd(c))
+	return cmd
+}
+
+// newEvalRunCmd is `capsa eval run`: a corpus is imported under --slug and a
+// question set is asked of the service's search — the call `memory_search`
+// makes, in process: no server, no token — and the answers are scored by the
+// definitions of docs/eval/recompute_agentops.py. The arm's knobs are the
+// server's own settings: the command sets none, and its JSON records the
+// configuration it ran under (secrets masked).
+func newEvalRunCmd(c *cli) *cobra.Command {
+	var corpus, questions, slug, mode, rerank, out, raw string
+	var limit int
+	var noImport bool
+	mode, wrap, limit := eval.ModeVector, true, eval.DefaultLimit
+	cmd := &cobra.Command{
+		Use:   "run",
+		Short: "Ask a question set of the search and score the answers",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			switch {
+			case corpus == "" || questions == "":
+				return usagef("eval run needs --corpus and --questions")
+			case mode != eval.ModeVector && mode != eval.ModeFTS:
+				return usagef("--mode is %s or %s", eval.ModeVector, eval.ModeFTS)
+			case limit < 1 || limit > 50:
+				return usagef("--limit is 1 to 50")
+			}
+			if rerank != "" && rerank != noRerank && c.cfg.RerankBaseURL == "" {
+				return errors.New("eval run: --rerank names a model of the rerank endpoint, and CAPSA_RERANK_BASE_URL is empty")
+			}
+			if mode == eval.ModeVector && c.cfg.EmbeddingsBaseURL == "" {
+				return fmt.Errorf("eval run: a vector arm needs an embeddings endpoint (CAPSA_EMBEDDINGS_BASE_URL); --mode %s measures the word search", eval.ModeFTS)
+			}
+			set, err := eval.LoadQuestions(questions)
+			if err != nil {
+				return fmt.Errorf("eval run: %w", err)
+			}
+			if slug == "" {
+				slug = eval.Slug(corpus)
+			}
+			recorded := recordedConfiguration(&c.cfg)
+			svc, err := c.evalArmService(mode, rerank)
+			if err != nil {
+				return err
+			}
+			asked := strings.ToLower(rerank)
+			if asked == noRerank {
+				asked = ""
+			}
+			rep, err := eval.Run(cmd.Context(), svc, &eval.Options{
+				Corpus: corpus, Questions: set, Slug: slug, Mode: mode, Limit: limit, NoImport: noImport, Wrap: wrap,
+				Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded,
+				// The indexing step of `capsa import`: the chunks the import
+				// left pending are embedded before a question is asked. The
+				// word search waits for no vector: its note is not printed.
+				IndexStep: func(ctx context.Context) (eval.IndexStep, error) {
+					step, err := embedPending(ctx, svc, false)
+					if step.Note != "" && mode == eval.ModeVector {
+						fmt.Fprintln(os.Stderr, step.Note)
+					}
+					noteRefused(os.Stderr, step.IndexResult)
+					return eval.IndexStep{Embedded: step.Embedded, Failed: step.Failed}, err
+				},
+			})
+			if err != nil {
+				return fmt.Errorf("eval run: %w", err)
+			}
+			if out != "" {
+				if _, err := eval.Write(out, rep); err != nil {
+					return fmt.Errorf("eval run: write the report: %w", err)
+				}
+			}
+			if raw != "" {
+				if err := eval.WriteRaw(raw, rep); err != nil {
+					return fmt.Errorf("eval run: write the answers: %w", err)
+				}
+			}
+			printJSON(rep)
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&corpus, "corpus", "", "the bundle's directory, imported under --slug")
+	f.StringVar(&questions, "questions", "", "the question set: a JSON list of {id, question, category, gold}")
+	f.StringVar(&slug, "slug", "", "the bundle the corpus is imported under (default eval-<the directory's name>)")
+	f.StringVarP(&mode, "mode", "m", eval.ModeVector, "the search asked: "+eval.ModeVector+" (the configured embeddings model) or "+eval.ModeFTS+" (the words, no endpoint)")
+	f.StringVar(&rerank, "rerank", "", "the reranker's model, on CAPSA_RERANK_BASE_URL; "+noRerank+" for none (default: as configured)")
+	f.IntVarP(&limit, "limit", "l", eval.DefaultLimit, "hits a question asks for, 1 to 50")
+	f.StringVarP(&out, "out", "o", "", "write <UTC time>-<mode>.json and last.json under this directory")
+	f.BoolVar(&noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
+	f.BoolVarP(&wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
+	f.StringVar(&raw, "raw", "", "also write the answers (the paths: private) in the runner's shape to this file, 0600")
+	return cmd
+}
+
+// evalArmService opens the service of an arm over a configuration of the
+// run's own: the word search is a server with no embeddings endpoint,
+// `--rerank` names a model of the configured rerank endpoint or none. Every
+// other setting is the process's, and none is changed in it. It mirrors
+// c.wire step by step, which reads c.cfg itself.
+func (c *cli) evalArmService(mode, rerank string) (*service.Service, error) {
+	if c.svc != nil {
+		return c.svc, nil
+	}
+	cfg := c.cfg
+	if mode == eval.ModeFTS {
+		cfg.EmbeddingsBaseURL = ""
+	}
+	switch rerank {
+	case noRerank:
+		cfg.RerankBaseURL = ""
+	case "":
+	default:
+		cfg.RerankModel = rerank
+	}
+	ctx := context.Background()
+	client, err := cfg.NewClient()
+	if err != nil {
+		return nil, fmt.Errorf("open the database: %w", err)
+	}
+	provider, err := cfg.NewProvider()
+	if err != nil {
+		_ = client.Close()
+		return nil, fmt.Errorf("embeddings configuration: %w", err)
+	}
+	repo, err := cfg.NewRepo(ctx, client)
+	if err != nil {
+		_ = client.Close()
+		return nil, fmt.Errorf("configuration: %w", err)
+	}
+	svc, err := cfg.NewService(repo, provider, c.logger)
+	if err != nil {
+		_ = client.Close()
+		return nil, fmt.Errorf("configuration: %w", err)
+	}
+	c.client, c.svc = client, svc
+	return svc, nil
+}
+
+// recordedConfiguration is every setting in effect as `capsa config show`
+// prints it: a secret as set or empty, the server's address with its
+// password masked — what a run's JSON records of the configuration.
+func recordedConfiguration(cfg *capsa.Config) map[string]string {
+	shown := map[string]string{}
+	for _, k := range configSettings {
+		shown[k.name] = shownValue(k, cfg)
+	}
+	return shown
+}
+
+// buildCommit is the commit the binary was built from, as `go build` records
+// it (vcs.revision): "" for a binary built without the record.
+func buildCommit() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" {
+				return s.Value
+			}
+		}
+	}
+	return ""
+}

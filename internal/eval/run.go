@@ -1,0 +1,350 @@
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// The doors a run can ask.
+const (
+	// ModeVector asks the search with the configured embeddings provider. A
+	// provider that fails is the product's own fallback: the words answer,
+	// and Arm.Modes says so.
+	ModeVector = "vector"
+	// ModeFTS asks the word search: the service as a server runs with no
+	// embeddings endpoint.
+	ModeFTS = "fts"
+)
+
+// Schema is the version of a run's JSON. A field added is no new version; a
+// field renamed, moved or given another meaning is.
+const Schema = 1
+
+// LastFile is the report of the run that wrote last under a directory
+// (`capsa eval run --out DIR`): what the next step reads.
+const LastFile = "last.json"
+
+// DefaultLimit is the hits a question asks for, as the runner of every
+// measurement did (`memory_search`, `limit: 50`).
+const DefaultLimit = 50
+
+// Arm is what a run asked and what answered.
+type Arm struct {
+	// Mode is the door asked: ModeVector or ModeFTS.
+	Mode string `json:"mode"`
+	// Reranker is the model that ordered the answers, "" when none did: the
+	// search's own word of it.
+	Reranker string `json:"reranker,omitempty"`
+	Limit    int    `json:"limit"`
+	// Modes counts, over the questions, the mode each answer came in as the
+	// tool reports it (vector, vector+rerank, fts).
+	Modes map[string]int `json:"modes"`
+	// Configuration is every setting the run was configured by, as `capsa
+	// config show` prints it: a secret as set or empty, the server's
+	// address with its password masked. The command sets none of them.
+	Configuration map[string]string `json:"configuration"`
+}
+
+// Binary is what ran: its version (`capsa version`) and the commit it was
+// built from — "" when the binary was built without the record of it.
+type Binary struct {
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+}
+
+// Corpus is what was measured. Files is how many markdown files the scan of
+// the directory reads; Concepts and PendingChunks what the bundle holds
+// after the import, the chunks without a vector of the configured model
+// among them. How many chunks a bundle holds is not readable through the
+// service today: an import's own count is Import.PendingChunks.
+type Corpus struct {
+	Slug          string `json:"slug"`
+	Files         int    `json:"files"`
+	Concepts      int64  `json:"concepts"`
+	PendingChunks int    `json:"pending_chunks"`
+}
+
+// Import is the import of a run: what it stored and how long it took, its
+// indexing step included — the vectors are made in it, as in `capsa import`.
+type Import struct {
+	Ran bool `json:"ran"`
+	// WallSeconds is the import's wall.
+	WallSeconds float64 `json:"wall_s"`
+	// Concepts is how many the directory holds.
+	Concepts int `json:"concepts"`
+	// Created, Updated and Unchanged are what the import did with them.
+	Created   int `json:"created"`
+	Updated   int `json:"updated"`
+	Unchanged int `json:"unchanged"`
+	// PendingChunks is what the import left waiting for a vector.
+	PendingChunks int `json:"pending_chunks"`
+	// Embedded and Failed are what its indexing step did with them.
+	Embedded int `json:"embedded"`
+	Failed   int `json:"failed"`
+}
+
+// Figures are the metrics of a run.
+type Figures struct {
+	R1                float64 `json:"R@1"`
+	R3                float64 `json:"R@3"`
+	R5                float64 `json:"R@5"`
+	R10               float64 `json:"R@10"`
+	MRR10             float64 `json:"MRR@10"`
+	NegativesReturned int     `json:"negative_returned"`
+}
+
+// Report is the JSON of a run, schema 1: aggregates and ids — the rank of
+// the gold file per question id, never a question, a path or a text. The
+// answers themselves are private material: WriteRaw writes them where asked.
+type Report struct {
+	Schema int       `json:"schema"`
+	At     time.Time `json:"at"`
+	Arm    Arm       `json:"arm"`
+	Binary Binary    `json:"binary"`
+	Corpus Corpus    `json:"corpus"`
+	Import Import    `json:"import"`
+	// Answerable and Negative count the question set.
+	Answerable int     `json:"answerable"`
+	Negative   int     `json:"negative"`
+	Metrics    Figures `json:"metrics"`
+	// ByCategory is R@5 per category, in the order of Categories.
+	ByCategory []CategoryScore `json:"by_category"`
+	Rank       map[string]int  `json:"rank"`
+	// SearchP50Ms and SearchP95Ms are a search's wall through the service —
+	// the provider's calls in it — by the nearest rank; SearchN how many.
+	SearchP50Ms float64 `json:"search_p50_ms"`
+	SearchP95Ms float64 `json:"search_p95_ms"`
+	SearchN     int     `json:"search_n"`
+
+	// raw is every answer — paths, private — for WriteRaw alone.
+	raw map[string]Hits
+}
+
+// IndexStep is what an import's indexing step did.
+type IndexStep struct {
+	Embedded int
+	Failed   int
+}
+
+// Options are what a run is asked.
+type Options struct {
+	// Corpus is the bundle's directory: imported under Slug, unless
+	// NoImport asks for the bundle to be there already.
+	Corpus    string
+	Questions []Question
+	Slug      string
+	// Mode is the door asked: ModeVector or ModeFTS. The service decides
+	// which it is — it is built with a provider or without one.
+	Mode string
+	// Limit is the hits a question asks for (0: DefaultLimit).
+	Limit int
+	// NoImport reads the bundle as it is stored.
+	NoImport bool
+	// Wrap turns the directory's plain markdown into concepts, as `capsa
+	// import --wrap`.
+	Wrap bool
+	// Actor names the run in the audit log (the import's row).
+	Actor string
+	// IndexStep is the indexing step of `capsa import` — the chunks the
+	// import left pending, embedded — run after the import and timed in the
+	// import's wall. nil: none, which is the word search's case.
+	IndexStep func(ctx context.Context) (IndexStep, error)
+	// Reranker names the model the run asked for, "" for none. What ordered
+	// the answers is the search's own word (Arm.Reranker).
+	Reranker string
+	// Version and Commit are the binary's.
+	Version string
+	Commit  string
+	// Configuration is recorded as it is given.
+	Configuration map[string]string
+}
+
+// ErrNoBundle is a bundle that `--no-import` asked for and the store does
+// not hold.
+var ErrNoBundle = errors.New("capsa eval: the bundle is not stored")
+
+// Run measures one arm through the product, in process: the corpus is
+// imported (unless NoImport), every question is one search of the service —
+// the call `memory_search` makes, with no bundle named and Limit hits, as
+// the runner of every measurement asked it — and the answers are scored. A
+// search is logged like any agent's. A failed import leaves what it wrote,
+// as every import does, and the error says how far it came.
+func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, error) {
+	rep := &Report{
+		Schema: Schema, At: time.Now().UTC(),
+		Arm:    Arm{Mode: opts.Mode, Reranker: opts.Reranker, Limit: max(opts.Limit, 1), Modes: map[string]int{}, Configuration: opts.Configuration},
+		Binary: Binary{Version: opts.Version, Commit: opts.Commit},
+		Rank:   map[string]int{},
+	}
+	if opts.Limit == 0 {
+		rep.Arm.Limit = DefaultLimit
+	}
+	b, err := okf.ScanBundle(opts.Corpus)
+	if err != nil {
+		return nil, fmt.Errorf("the corpus: %w", err)
+	}
+	rep.Corpus = Corpus{Slug: opts.Slug, Files: len(b.Concepts) + len(b.NonConcepts)}
+	if !opts.NoImport {
+		start := time.Now()
+		st, err := svc.ImportBundle(ctx, opts.Actor, opts.Corpus, opts.Slug, false, opts.Wrap)
+		if st != nil {
+			rep.Import = Import{Ran: true, Concepts: st.Concepts, Created: st.Created, Updated: st.Updated,
+				Unchanged: st.Unchanged, PendingChunks: st.Pending}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w — created %d, updated %d, unchanged %d of %d concepts; what it wrote stands, and the same run finishes it: an import is not atomic",
+				err, rep.Import.Created, rep.Import.Updated, rep.Import.Unchanged, rep.Import.Concepts)
+		}
+		if opts.IndexStep != nil {
+			step, err := opts.IndexStep(ctx)
+			rep.Import.Embedded, rep.Import.Failed = step.Embedded, step.Failed
+			if err != nil {
+				return nil, fmt.Errorf("the import's indexing step: %w", err)
+			}
+		}
+		rep.Import.WallSeconds = round1(float64(time.Since(start)) / float64(time.Second))
+	}
+	bundles, err := svc.ListBundles(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list bundles: %w", err)
+	}
+	i := slices.IndexFunc(bundles, func(b service.BundleInfo) bool { return b.Slug == opts.Slug })
+	if i < 0 {
+		return nil, fmt.Errorf("%w: %s (import it: the same command without --no-import)", ErrNoBundle, opts.Slug)
+	}
+	rep.Corpus.Concepts, rep.Corpus.PendingChunks = bundles[i].Concepts, bundles[i].Pending
+	// The process itself asks: every bundle, no token of the installation.
+	tok := &store.Token{Name: opts.Actor}
+	arm := make(map[string]Hits, len(opts.Questions))
+	walls := make([]float64, 0, len(opts.Questions))
+	for i, q := range opts.Questions {
+		start := time.Now()
+		res, err := svc.Search(ctx, tok, &service.Query{Text: q.Question, Limit: rep.Arm.Limit})
+		walls = append(walls, float64(time.Since(start).Microseconds())/1e3)
+		if err != nil {
+			// A question is private material: an error quoting it is not
+			// shown — the product's never do (rule 1), and this holds it.
+			if strings.Contains(err.Error(), q.Question) {
+				err = errors.New("the search failed")
+			}
+			return nil, fmt.Errorf("question %d of %d: %w", i+1, len(opts.Questions), err)
+		}
+		paths := make([]string, 0, len(res.Hits))
+		for i := range res.Hits {
+			paths = append(paths, res.Hits[i].Path)
+		}
+		arm[q.ID] = Hits{Paths: paths, Mode: res.Mode}
+		rep.Arm.Modes[res.Mode]++
+		if res.Reranker != "" {
+			rep.Arm.Reranker = res.Reranker
+		}
+	}
+	s, err := Score(opts.Questions, arm)
+	if err != nil {
+		return nil, err
+	}
+	rep.raw = arm
+	rep.Answerable, rep.Negative = s.Answerable, s.Negative
+	rep.Metrics = Figures{R1: s.R1, R3: s.R3, R5: s.R5, R10: s.R10, MRR10: s.MRR10, NegativesReturned: s.NegativesReturned}
+	rep.ByCategory, rep.Rank = s.ByCategory, s.Ranks
+	rep.SearchP50Ms, rep.SearchP95Ms = round1(percentile(walls, 50)), round1(percentile(walls, 95))
+	rep.SearchN = len(walls)
+	return rep, nil
+}
+
+// percentile is the nearest-rank one: of the samples sorted, the first at or
+// past the share asked (ceil(p·n), 1-based). Nothing is interpolated — the
+// figure is one that was measured. Zero samples: 0.
+func percentile(samples []float64, p float64) float64 {
+	if len(samples) == 0 {
+		return 0
+	}
+	sorted := slices.Clone(samples)
+	slices.Sort(sorted)
+	i := int(math.Ceil(p/100*float64(len(sorted)))) - 1
+	return sorted[min(max(i, 0), len(sorted)-1)]
+}
+
+// round1 is a figure to one decimal: a wall in milliseconds has no more.
+func round1(x float64) float64 { return math.Round(x*10) / 10 }
+
+// Slug is the bundle a run imports under when none is named: `eval-` and the
+// directory's name, lower case, every rune a slug cannot hold a dash.
+func Slug(dir string) string {
+	var out strings.Builder
+	out.WriteString("eval-")
+	for _, r := range strings.ToLower(filepath.Base(dir)) {
+		switch {
+		case unicode.IsDigit(r), r >= 'a' && r <= 'z', r == '-', r == '_':
+			out.WriteRune(r)
+		default:
+			out.WriteByte('-')
+		}
+	}
+	return out.String()[:min(out.Len(), 100)]
+}
+
+// Write writes the report under dir as `<UTC time>-<mode>.json` and as
+// last.json, replaced — through a file of its own directory renamed over it,
+// so a reader never sees half a document. It answers the first one's path.
+func Write(dir string, rep *Report) (string, error) {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", fmt.Errorf("the output directory: %w", err)
+	}
+	path := filepath.Join(dir, rep.At.Format("20060102T150405Z")+"-"+rep.Arm.Mode+".json")
+	if err := writeJSON(path, rep, 0o644); err != nil {
+		return "", err
+	}
+	if err := writeJSON(filepath.Join(dir, LastFile), rep, 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// WriteRaw writes the answers of a run — the paths of every one, private
+// material — in the runner's shape to path, readable by its owner alone.
+func WriteRaw(path string, rep *Report) error {
+	return writeJSON(path, map[string]map[string]Hits{"raw": rep.raw}, 0o600)
+}
+
+// writeJSON writes v to path through a temporary file of the same directory,
+// renamed over it: a reader sees the whole document or the one before, and
+// the mode is the one asked whatever the file had.
+func writeJSON(path string, v any, mode os.FileMode) error {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }() // a renamed file is gone; a failed one goes
+	if _, err = f.Write(append(raw, '\n')); err == nil {
+		err = f.Chmod(mode)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("write %s: %w", filepath.Base(path), err)
+	}
+	return nil
+}
