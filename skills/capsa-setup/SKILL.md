@@ -117,6 +117,12 @@ capsa version
 
 ### Path C — fully native (no Docker anywhere)
 
+> **Not yet rewritten for HelixDB.** Everything from here to *Embeddings without
+> Docker* is the store capsa had before the graph: none of it applies, and none of
+> it should be run. Until this section is replaced, take path A or B — a binary
+> against a server started by `docker compose up -d helix` works on any host that
+> has Docker once.
+
 **PostgreSQL 15 or newer, with pgvector and pg_search, installed on the
 host.** capsa needs **PostgreSQL 15+ with pgvector 0.7+ and pg_search 0.27+
 (ParadeDB)**, each for that exact major version. pg_search's packages are on
