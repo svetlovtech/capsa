@@ -397,7 +397,10 @@ request — what a remote client configures once, so a static value is the
 same for every session of that client; then the client's own name for the
 harness, `clientInfo` as `name@version`, which under this revision rides in
 the `_meta` of every request (SEP-2575) — `unknown` for a client that sends
-none; then the parameters `session`, `harness`, `machine` of `task_claim`,
+none on the request itself: OpenCode 2.4.1 carries it on `server/discover`
+and in the handshake, not on a `tools/call` (measured 2026-12-05), so over
+HTTP its harness is `unknown` unless a header names it, and over stdio it is
+the handshake's; then the parameters `session`, `harness`, `machine` of `task_claim`,
 each an identifier — 1 to 100 characters of letters, digits and `. _ @ : -`,
 `invalid` otherwise, the schema and the handler both. A parameter fills what
 the transport left empty and never what it named. A value a transport or an

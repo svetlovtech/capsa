@@ -85,7 +85,13 @@ Two agents race for a task; exactly one wins. A task never stays
   set in the claim's own request (no request more), kept by a renewal,
   removed by a takeover, and cleared with the lease by the release and the
   janitor. Measured on this host (2026-12-05): OpenCode 2.4.1 and Claude
-  Code 2.0.76 send `clientInfo` and nothing of a session or a machine;
+  Code 2.0.76 send `clientInfo` and nothing of a machine. OpenCode 2.4.1
+  sends its `clientInfo` in the handshake and in the `_meta` of
+  `server/discover` alone, never on a `tools/call`: over HTTP its harness is
+  `unknown` unless a header names it, over stdio it is the handshake's. It
+  sends its session id in the `_meta` of every `tools/call`
+  (`ai.opencode/sessionID`) — capsa does not read it: a harness's own key,
+  not a source named here, and the owner's call.
   OpenCode's model stated its session id in 6 of 6 runs, Claude Code's in
   0 of 3 — the parameter is there for the first, and its description asks
   for a value the shell showed and nothing else.
