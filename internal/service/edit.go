@@ -31,19 +31,42 @@ type writeOptions struct {
 	// be the stored one.
 	expectedVersion int
 	versionChecked  bool
+	// anyLeaseRefuses is the janitor's rule (store.WriteOptions). It sits
+	// beside versionChecked on purpose: the two share one word, and the
+	// options travel by value through every write — under gocritic's line.
+	anyLeaseRefuses bool
 	// action is what the audit row of the write says: "concept.put" unless
 	// said otherwise.
 	action string
-	// exceptLeaseOf is the token a task transition belongs to;
-	// anyLeaseRefuses is the janitor's rule (store.WriteOptions).
-	exceptLeaseOf   string
-	anyLeaseRefuses bool
+	// exceptLeaseOf is the token a task transition belongs to.
+	exceptLeaseOf string
 	// detail holds identifiers the audit row adds to its own.
 	detail map[string]any
 	// derivedFrom is the episodes a write cites (DerivedFrom): distinct ids
 	// in id order, behind a pointer — the options travel by value through
 	// every write, and stay small (episodes reads them).
 	derivedFrom *[]int64
+	// resolved is what the caller resolved before the write — the bundle it
+	// checked the token against, and what it read of the path — behind a
+	// pointer, like derivedFrom: the options stay small. nil: the write
+	// resolves both itself.
+	resolved *resolved
+}
+
+// resolved is a write's knowledge from its caller (inBundle, justRead): the
+// write does not look up again what its caller just did.
+type resolved struct {
+	// bundle is the bundle of the write, resolved and checked against the
+	// token, as bundleForWrite does.
+	bundle *store.Bundle
+	// stored is what the caller read of the path a moment ago — the concept
+	// the write overwrites — and read says it was read: nil with read set
+	// means the path is free, not unknown. The write's first decision is made
+	// on it, not on a read of its own. A retried write reads again, so a
+	// pre-read that went stale is answered by the write's own condition,
+	// never written over.
+	stored *store.Concept
+	read   bool
 }
 
 // episodes is the ids a write cites, nil for none.
@@ -90,6 +113,32 @@ func holdingLease(tokenID string) WriteOption {
 // asJanitor is the janitor's write: refused while any lease sits on the task.
 func asJanitor() WriteOption {
 	return func(o *writeOptions) { o.anyLeaseRefuses = true }
+}
+
+// inBundle is a write whose bundle the caller resolved and checked the token
+// against: the write goes into it without a lookup of its own. A draft — no
+// request has stored it — still asks the store whether it stands by now.
+func inBundle(b *store.Bundle) WriteOption {
+	return func(o *writeOptions) { o.handed().bundle = b }
+}
+
+// justRead is a write that follows the caller's own read of the path: what
+// the caller saw — the concept, or nil when the path is free — is the
+// write's pre-read, the first round alone (resolved.stored).
+func justRead(c *store.Concept) WriteOption {
+	return func(o *writeOptions) {
+		r := o.handed()
+		r.stored, r.read = c, true
+	}
+}
+
+// handed is the options' record of what the caller handed the write
+// (inBundle, justRead), made on first use.
+func (o *writeOptions) handed() *resolved {
+	if o.resolved == nil {
+		o.resolved = &resolved{}
+	}
+	return o.resolved
 }
 
 func writeOpts(opts []WriteOption) writeOptions {

@@ -166,9 +166,15 @@ func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept,
 // conceptPlan is what the client decides on the read: the rows the request
 // carries and the lanes it has.
 type conceptPlan struct {
-	read      int // the version the read saw, 0 when the concept is missing
-	chunks    []map[string]any
-	vchunks   []map[string]any
+	read    int // the version the read saw, 0 when the concept is missing
+	chunks  []map[string]any
+	vchunks []map[string]any
+	// qchunks are the kept chunks that stay pending — their stored vector is
+	// another model's, to be made again: the vector comes along, and so does
+	// the chunk's place in the indexer's page (`queued`, chunks.go). A row
+	// list declares the fields every row carries, so they are a list of their
+	// own: neither one with a `queued` nor one without it.
+	qchunks   []map[string]any
 	links     []map[string]any
 	tags      []map[string]any
 	cites     []map[string]any
@@ -215,8 +221,10 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise boo
 			byText[s.heading+"\x00"+s.text] = s
 		}
 	}
+	key := slug + "/" + c.Path
 	for _, ch := range o.Chunks {
-		if s, ok := byText[ch.Heading+"\x00"+ch.Text]; ok {
+		s, kept := byText[ch.Heading+"\x00"+ch.Text]
+		if kept && !s.pending {
 			p.vchunks = append(p.vchunks, map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, "text": ch.Text,
 				"embedding": s.vector, "model": s.model, "pending": s.pending})
 			if p.normalise {
@@ -224,9 +232,17 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise boo
 			}
 			continue
 		}
-		row := map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, "text": ch.Text}
+		// A chunk that will be pending — a new one, or a kept one whose stored
+		// vector is still to be made again — carries its place in the
+		// indexer's page.
+		row := map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, "text": ch.Text, "queued": queuedOf(key, ch.Ord)}
 		if p.normalise {
 			row[PropTextNorm] = normChunkText(ch.Heading, ch.Text)
+		}
+		if kept {
+			row["embedding"], row["model"] = s.vector, s.model
+			p.qchunks = append(p.qchunks, row)
+			continue
 		}
 		p.chunks = append(p.chunks, row)
 	}
@@ -293,11 +309,33 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 // nothing stands under b's slug, the request creates the bundle itself, with
 // b's id and metadata, and hangs the concept in it. A refused write leaves
 // no empty bundle behind. A bundle that another request made meanwhile under
-// the same slug is the one written into.
+// the same slug is the one written into — that is the draft's case, a bundle
+// no request has stored yet (CreatedAt is zero, as in the service's
+// bundleForWrite). A bundle the caller read as stored is written into as it
+// is: no request asks whether it stands.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (r *Repo) UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions) (UpsertConceptResult, error) {
-	return r.writeConcept(ctx, c, b, true, actor, o)
+	return r.writeConcept(ctx, c, b, b.CreatedAt.IsZero(), actor, o)
+}
+
+// GetConceptOf is GetConcept for a caller that has the bundle: the concept
+// by its key alone, one indexed lookup — the bundle's node is not read again
+// to learn the slug the caller holds. A path that is not there answers
+// ErrNotFound.
+func (r *Repo) GetConceptOf(ctx context.Context, b *Bundle, path string) (*Concept, error) {
+	rows, err := r.Lookup(ctx, helixdb.LabelConcept, "key", b.Slug+"/"+path, conceptProps...)
+	if err != nil {
+		return nil, opErr("get concept", err)
+	}
+	if len(rows) == 0 {
+		return nil, ErrNotFound
+	}
+	c, err := conceptOf(&rows[0])
+	if err != nil {
+		return nil, fmt.Errorf("get concept: %w", err)
+	}
+	return c, nil
 }
 
 // writeRounds bounds the read–decide–write: a lane that went stale because
@@ -468,6 +506,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		chunkProps := helix.Props{
 			helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")),
 			helix.Prop("text", helix.ExprParam("text")), helix.Prop("pending", helix.ExprVal(true)),
+			helix.Prop("queued", helix.ExprParam("queued")),
 		}
 		if p.normalise {
 			chunkProps = append(chunkProps, normProp(p.normalise)...)
@@ -478,10 +517,23 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 			helix.Prop("text", helix.ExprParam("text")), helix.Prop("embedding", helix.ExprParam("embedding")),
 			helix.Prop("embedding_model", helix.ExprParam("model")), helix.Prop("pending", helix.ExprParam("pending")),
 		}, normProp(p.normalise)...)
-		w.Each("vchunk_rows", func(bd *writeBody) {
-			bd.Bind("_child", helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelChunk, vchunkProps))
-			bd.Bind("_edge", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasChunk, helix.NodeVar("_child"), nil))
-		})
+		// A kept chunk that stays pending: its vector along, and its place in
+		// the indexer's page — a row list of its own (plan, conceptPlan).
+		qchunkProps := append(helix.Props{
+			helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")),
+			helix.Prop("text", helix.ExprParam("text")), helix.Prop("embedding", helix.ExprParam("embedding")),
+			helix.Prop("embedding_model", helix.ExprParam("model")), helix.Prop("pending", helix.ExprVal(true)),
+			helix.Prop("queued", helix.ExprParam("queued")),
+		}, normProp(p.normalise)...)
+		for _, list := range []struct {
+			rows  string
+			props helix.Props
+		}{{"vchunk_rows", vchunkProps}, {"qchunk_rows", qchunkProps}} {
+			w.Each(list.rows, func(bd *writeBody) {
+				bd.Bind("_child", helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelChunk, list.props))
+				bd.Bind("_edge", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasChunk, helix.NodeVar("_child"), nil))
+			})
+		}
 		//
 		// A lookup inside a body is under the lane, and the edge under the
 		// lookup: a refused lane binds no target, and an edge whose source is
@@ -552,7 +604,8 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		return helix.ParamTypeObjectFields(fields)
 	}
 	chunkFields := map[string]helix.QueryParamType{
-		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString()}
+		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString(),
+		"queued": helix.ParamTypeString()}
 	if p.normalise {
 		chunkFields[PropTextNorm] = helix.ParamTypeString()
 	}
@@ -564,6 +617,13 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		vchunkFields[PropTextNorm] = helix.ParamTypeString()
 	}
 	w.Rows("vchunk_rows", p.vchunks, obj(vchunkFields))
+	qchunkFields := map[string]helix.QueryParamType{
+		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString(),
+		"embedding": helix.ParamTypeArray(helix.ParamTypeF32()), "model": helix.ParamTypeString(), "queued": helix.ParamTypeString()}
+	if p.normalise {
+		qchunkFields[PropTextNorm] = helix.ParamTypeString()
+	}
+	w.Rows("qchunk_rows", p.qchunks, obj(qchunkFields))
 	w.Rows("link_rows", p.links, obj(map[string]helix.QueryParamType{"key": helix.ParamTypeString(), "kind": helix.ParamTypeString()}))
 	w.Rows("tag_rows", p.tags, obj(map[string]helix.QueryParamType{"name": helix.ParamTypeString()}))
 	w.Rows("cite_rows", p.cites, obj(map[string]helix.QueryParamType{"ids": helix.ParamTypeArray(helix.ParamTypeI64())}))

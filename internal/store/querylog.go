@@ -21,9 +21,9 @@ var queryLogProps = []string{"nid", "tool", "query", "mode", "latency_ms", "resu
 // every content value. The row is a node of its own, with no counter and no
 // audit row: a search must not contend with the audit sequence.
 //
-// The request is awaited unless an option says otherwise (Unawaited): the
-// row is written after every search, and one flush interval of the
-// write-ahead log on each is the caller's to choose.
+// The row records use, not knowledge: the service sends it unawaited after
+// every search (Unawaited; doc.go, "A sequence of requests" — the
+// exception), and nothing waits for a flush of the write-ahead log on it.
 func (r *Repo) QueryLog(ctx context.Context, tokenID, tool, query, bundleID, mode string, latency time.Duration, results int, topScore *float32, opts ...SendOption) error {
 	w := newWrite("query_log")
 	props := helix.Props{

@@ -304,6 +304,12 @@ func fresh(b *store.Bundle) bool { return b.CreatedAt.IsZero() }
 // or a draft that the first concept it stores creates. An import that stores
 // nothing creates nothing. The answer carries the stored id, never the one
 // of a refresh: the request of a refresh keeps the node it found.
+//
+// The refresh goes Unawaited: it is one of the import's own requests, and
+// the sequence's one awaited write is the audit row that ends it (ANSWERS.md,
+// "Bulk sequences"). A run that writes no row leaves the refresh to the
+// log's next flush, and nothing is lost that the next import does not write
+// again: the metadata as the directory has it.
 func (s *Service) importTarget(ctx context.Context, slug, title, description, version string) (*store.Bundle, error) {
 	if version == "" {
 		version = "0.3"
@@ -311,7 +317,7 @@ func (s *Service) importTarget(ctx context.Context, slug, title, description, ve
 	b, err := s.bundle(ctx, slug)
 	switch {
 	case err == nil:
-		if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, s.bundleSettings()); err != nil {
+		if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, s.bundleSettings(), store.Unawaited()); err != nil {
 			return nil, fmt.Errorf("ensure bundle %s: %w", slug, err)
 		}
 		return b, nil
@@ -564,7 +570,8 @@ type LintCounts struct {
 //
 // Not atomic (journal 028): a sequence of requests, each its own commit — a
 // concept a request, unawaited, its chunks, links and cited episodes inside
-// it — ended by one awaited write, the import's row. A run that fails leaves what it
+// it; the relink pass's requests unawaited too — ended by one awaited write,
+// the import's row. A run that fails leaves what it
 // wrote: the concepts before the failure stand, and when it changed anything
 // the row carries complete:false with the counts; the error names the path
 // and says how many of the directory are stored, and the same command
@@ -700,7 +707,14 @@ func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *
 		return fail(fmt.Errorf("import bundle: %w", err))
 	}
 	lost := lostPaths(held, paths)
-	edges, err := s.relinkBundle(ctx, slug)
+	// The pass is the import's own sequence of requests: every one
+	// unawaited, under the row that ends the run. Awaited-last, as a pass
+	// of its own is, it was a second flush of the write-ahead log before
+	// the row (measured 2026-12-05, step H1c). A run that fails after the
+	// pass and changed nothing writes no row: what the pass wrote — the
+	// same edges again — waits for the log's next flush, and the pass at
+	// the server's start makes it again if a crash takes it.
+	edges, err := s.relinkBundle(ctx, slug, store.Unawaited())
 	if err != nil {
 		return fail(err)
 	}
@@ -925,11 +939,12 @@ func linksOfStored(src store.RelinkSource) ([]store.LinkInput, error) {
 // relinkBundle links every concept of the bundle again from its stored file
 // — what an import ends with, and what a write that stopped between its two
 // steps leaves for the next pass. A concept's own links are replaced at its
-// version inside one request, so two passes agree and nothing is locked;
-// the store sends every request unawaited but the last. It answers how many
-// links became edges.
-func (s *Service) relinkBundle(ctx context.Context, slug string) (int, error) {
-	edges, err := s.repo.RelinkBundle(ctx, slug, "", linksOfStored)
+// version inside one request, so two passes agree and nothing is locked. It
+// answers how many links became edges. The mode is the caller's: a pass of
+// its own (RelinkAll) sends every request unawaited but the last; an import
+// hands Unawaited, and its audit row is the sequence's one awaited write.
+func (s *Service) relinkBundle(ctx context.Context, slug string, opts ...store.SendOption) (int, error) {
+	edges, err := s.repo.RelinkBundle(ctx, slug, "", linksOfStored, opts...)
 	return edges, wrap("relink bundle", err)
 }
 
@@ -1184,19 +1199,31 @@ const writeAttempts = 4
 // a checked write answers the conflict at once, as the caller asked.
 //
 // The bundle is a stored one or a draft the request creates: a refused
-// write leaves no empty bundle behind.
+// write leaves no empty bundle behind. A caller that resolved the bundle and
+// read the path hands both (inBundle, justRead): the bundle is not looked up
+// again, and the first round decides on what it saw — a stored bundle's
+// pre-read and its slug are round trips for nothing otherwise (step H1d).
 func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions, files *store.SkillFileSet) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
-	var res store.UpsertConceptResult
-	b, err := s.bundleForWrite(ctx, tok, slug)
-	if err != nil {
-		return nil, nil, res, err
-	}
 	var (
-		row    *store.Concept
-		stored *store.Concept
+		res      store.UpsertConceptResult
+		b        *store.Bundle
+		row      *store.Concept
+		stored   *store.Concept
+		err      error
+		known    *store.Concept // the caller's read: the first round alone
+		knownNow bool
 	)
+	if r := o.resolved; r != nil {
+		b, known, knownNow = r.bundle, r.stored, r.read
+	}
+	if b == nil {
+		if b, err = s.bundleForWrite(ctx, tok, slug); err != nil {
+			return nil, nil, res, err
+		}
+	}
 	for range writeAttempts {
-		c, row, stored, err = s.decideConcept(ctx, tok, b, p, c, o)
+		c, row, stored, err = s.decideConcept(ctx, tok, b, p, c, o, known, knownNow)
+		known, knownNow = nil, false
 		if err != nil {
 			return nil, nil, res, err
 		}
@@ -1230,9 +1257,18 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 // there is one; nil for a new path — and judges it: the type rule, the trust
 // rule, the episodes it cites. It answers the concept to store (the
 // generation rule may have restamped the file), the row to write and what
-// the write met.
-func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, o writeOptions) (next *okf.Concept, row, stored *store.Concept, err error) {
-	stored, err = s.repo.GetConcept(ctx, b.ID, p)
+// the write met. What the caller read a moment ago (known, when knownNow) is
+// the read: of a stored bundle the concept is read by its key alone, and of
+// a draft — whose id no request knows — by the bundle, as before.
+func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, o writeOptions, known *store.Concept, knownNow bool) (next *okf.Concept, row, stored *store.Concept, err error) {
+	switch {
+	case knownNow:
+		stored = known
+	case fresh(b):
+		stored, err = s.repo.GetConcept(ctx, b.ID, p)
+	default:
+		stored, err = s.repo.GetConceptOf(ctx, b, p)
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNotFound):

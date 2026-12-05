@@ -26,7 +26,7 @@ Four choices, each of which is a decision rather than a feature checkbox:
 
 Linux packages (`.deb`, `.rpm`, `.apk`), a Scoop manifest, a Homebrew cask and an install script are built by the release chain as of the next release; [docs/releases.md](docs/releases.md) has every system, the asset names and what a release contains. From that release every archive also carries `THIRD-PARTY.md`, the licences and notices of the modules the binary is built from.
 
-You need **a HelixDB server — v0.0.21 is what capsa is tested on**. The easy way is its image, `ghcr.io/helixdb/helixdb:v0.0.21`, on a loopback port; `docker compose up -d` runs one beside capsa, its graph on a volume. A server has no authentication of its own: keep it on loopback or behind a proxy you trust, and turn its telemetry off (`HELIX_TELEMETRY_LEVEL=off`). Give it a `HELIX_DATA_DIR` or it keeps its graph in memory and loses it at every stop. `capsa doctor` tells you whether the server is reached and ready, whether its indexes are built, and whether it keeps its data in memory only.
+You need **a HelixDB server — v0.0.21 is what capsa is tested on**. The easy way is its image, `ghcr.io/helixdb/helixdb:v0.0.21`, on a loopback port; `docker compose up -d` runs one beside capsa, its graph on a volume. A server has no authentication of its own: keep it on loopback or behind a proxy you trust, and turn its telemetry off (`HELIX_TELEMETRY_LEVEL=off`). Give it a `HELIX_DATA_DIR` or it keeps its graph in memory and loses it at every stop, and `HELIX_WAL_FLUSH_INTERVAL_MS=5` (the compose file does): an awaited write returns at the next flush of the write-ahead log, and the engine's default, 100 ms, is what every put costs beyond its own work ([docs/helixdb.md](docs/helixdb.md), section 6). `capsa doctor` tells you whether the server is reached and ready, whether its indexes are built, and whether it keeps its data in memory only.
 
 **Licence note.** The HelixDB server is a separate program: capsa links its Go client (Apache-2.0, [docs/licenses/README.md](docs/licenses/README.md)) and neither links nor ships the server — its image is referenced by name in `docker-compose.yml` and in CI, and pulled by whoever runs them.
 
@@ -608,7 +608,7 @@ sequenceDiagram
     X-->>S: a relevance score per candidate
   end
   S->>S: the reranker's order, or lexRerank: a key-term boost of 0.02 per term, cap 0.06,<br/>then at most 2 chunks per concept among the first 5, then cut to the limit
-  S->>R: one row in the query log (the query text, mode, latency) and touch the token
+  S->>R: one row in the query log (the query text, mode, latency) and touch the token, both unawaited<br/>(a write that records use never waits for a flush of the write-ahead log)
   S-->>A: mode, hits, low_confidence, fallback_reason, reranker
   Note over S,E: no provider, or it failed: the word search, mode fts
 ```

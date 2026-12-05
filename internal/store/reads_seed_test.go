@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -98,7 +99,9 @@ type chunkSpec struct {
 }
 
 // seedChunk stores a chunk under the concept's edge. A chunk with no vector,
-// or with one another model made, is pending — the indexer's work.
+// or with one another model made, is pending — the indexer's work — and
+// carries its place in the indexer's page (`queued`), as a write gives it:
+// the label-wide page lists nothing without one.
 func seedChunk(t *testing.T, r *Repo, concept int64, s *chunkSpec) int64 {
 	t.Helper()
 	pending := s.vec == nil || (s.model != "" && s.model != "m")
@@ -113,6 +116,9 @@ func seedChunk(t *testing.T, r *Repo, concept int64, s *chunkSpec) int64 {
 		props = append(props, helix.Prop("embedding_model", helix.ExprVal(s.model)))
 	}
 	w := newWrite("seed_chunk")
+	if pending {
+		props = append(props, helix.Prop("queued", w.Str("_queued", queuedOf(conceptKeyOf(t, r, concept), s.ord))))
+	}
 	w.Bind("c", ByID(w.I64s("_ids", []int64{concept})))
 	w.Bind("k", helix.G().N(helix.NodeVar("c")).AddN(helixdb.LabelChunk, props))
 	w.Bind("e", helix.G().N(helix.NodeVar("c")).AddE(helixdb.EdgeHasChunk, helix.NodeVar("k"), nil))
@@ -144,4 +150,19 @@ func linkConcepts(t *testing.T, r *Repo, from, to int64, kind string) {
 	w.Bind("b", ByID(w.I64s("_b", []int64{to})))
 	w.Bind("e", helix.G().N(helix.NodeVar("a")).AddE(helixdb.EdgeLinks, helix.NodeVar("b"), helix.Props{helix.Prop("kind", helix.ExprVal(kind))}))
 	mustSend(t, r, w)
+}
+
+// conceptKeyOf reads a concept's key by its id — what a seeded chunk's place
+// in the indexer's page is made of.
+func conceptKeyOf(t *testing.T, r *Repo, concept int64) string {
+	t.Helper()
+	q := helix.ReadQuery("seed_concept_key")
+	ids := q.ParamArray("ids", []int64{concept}, helix.ParamTypeI64())
+	q.VarAs("cn", helix.G().N(helix.NodeParam(ids.Name)).ValueMap("key"))
+	var out map[string]json.RawMessage
+	require.NoError(t, r.read(t.Context(), q.Returning("cn"), &out))
+	rows, err := Rows(out["cn"])
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	return rows[0].Str("key")
 }

@@ -223,6 +223,69 @@ v0.0.13–v0.0.21.
   upload loses the writes since it, a suffix of the write order (250–298 of
   300 lost, killed at once). **One awaited write makes the earlier
   non-awaited ones durable** (12 of 12 and 10 of 10 runs).
+- **A sequence ends with one awaited write — an import's is its audit
+  row.** Counted through the product on 2026-12-05: `capsa import` of a
+  bundle that does not exist yet, three concepts, `--index=false`, the
+  binary behind a proxy that notes `X-Helix-Await-Durable` on every
+  request. 51 requests: **31 index checks**, the process's start, then the
+  import's **20 — 13 reads and 7 writes, 6 of them unawaited and the row
+  awaited**.
+
+  | Step of the import | Reads | Writes |
+  |---|---|---|
+  | The bundle by its slug: not there, so a draft; nothing is written for it | 1 | — |
+  | A concept, three times: the bundle by its slug (the draft may stand by now), the concept by its key, then one request — the row, its chunks and its links; the first creates the bundle's node | 6 | 3, unawaited |
+  | The draft, read back once a concept created it | 1 | — |
+  | The tasks a live lease holds: the bundle's slug by its id, then a page | 2 | — |
+  | The relink pass: the bundle's sources with their files, then one request a source | 1 | 3, unawaited |
+  | The pending chunks, counted | 1 | — |
+  | The audit row `bundle.import`: the bundle's slug by its id, then the row with the counter | 1 | 1, **awaited** |
+
+  Before, the relink pass's last request was awaited too — two awaited
+  writes for a new bundle — and so was the metadata refresh of a bundle
+  that exists. Measured through the CLI the same day — 40 imports, each
+  its own new bundle, a fresh in-memory server of v0.0.21 a run; p50 / p95
+  in ms:
+
+  | `HELIX_WAL_FLUSH_INTERVAL_MS` | before | after |
+  |---|---|---|
+  | 1 | 101 / 136 | 89 / 122 |
+  | 100 — the engine's default | 383 / 579 | **283 / 385** |
+
+  One flush less. The difference between the two intervals is 194 ms at
+  p50, where the one awaited write is about one interval: the rest is the
+  process's start, not the import's requests. At 100 ms the 31
+  `CREATE INDEX IF NOT EXISTS` checks (`Config.NewRepo` →
+  `helixdb.EnsureWith`) wait on the server's flush cycle — the first of
+  them and one or two later ones: 243–272 ms for a start, against 19–28 at
+  1 ms (a first start after `capsa doctor`: about 20) — and sent unawaited
+  they gained nothing. They are the queue's step H1m: measured at the
+  recipe's interval and decided there.
+- **The interval the recipe names is 5 ms.** An awaited write — every put,
+  every claim, an import's audit row — returns at the next flush, so the
+  interval is what a write costs beyond its own work; the engine's default
+  is 100. `docker-compose.yml` sets `HELIX_WAL_FLUSH_INTERVAL_MS=5` on the
+  server it starts, and an operator who runs `helix-server` as a plain
+  process sets it on the server
+  ([skills/capsa-setup/SKILL.md](../skills/capsa-setup/SKILL.md), path C):
+  capsa does not set an engine's variable on a server it does not start.
+  Measured 2026-12-05 on one durable server of v0.0.21 (`HELIX_DATA_DIR` on
+  an ext4 volume of one Linux host, through `/mcp`, p50 / p95 in ms):
+
+  | `HELIX_WAL_FLUSH_INTERVAL_MS` | a put | the server's CPU a put¹ | idle, 5 s | the WAL in 60 s |
+  |---|---|---|---|---|
+  | 1 | 19.9 / 25.9 | 38.5 ms | 170 ms | +16.3 MiB |
+  | **5 — the recipe's** | 22.3 / 28.9 | 38.1 ms | 90 ms | +15.6 MiB |
+  | 10 | 23.7 / 36.2 | 37.2 ms | 60 ms | +15.4 MiB |
+  | 20 | 35.8 / 43.4 | 36.8 ms | 40 ms | +14.7 MiB |
+  | 100 — the engine's default | 70.3 / 80.1 | 30.1 ms | 20 ms | +7.6 MiB |
+
+  ¹ A put every 100 ms, each its own concept: the server's CPU (utime +
+  stime) over the window, divided by the puts that fitted it. Another disk
+  was not measured. A search is not in the table: it waits for no flush —
+  its two writes record use and go unawaited ([journal
+  034](journal/034-2026-12-05-a-write-that-records-use-is-never-awaited.md))
+  — 13.8 / 21.4 at 5 ms and 13.3 / 19.1 at 100, the same day.
 - **Without the header a success means durable** — on a volume
   (`HELIX_DATA_DIR`) or S3-compatible storage, GCS or Azure. In memory, the
   default, everything is lost at the stop.

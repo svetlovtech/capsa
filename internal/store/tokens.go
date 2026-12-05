@@ -172,12 +172,16 @@ func (r *Repo) RevokeToken(ctx context.Context, id string, audit *AuditRow) erro
 }
 
 // TouchToken records a use of the token: `last_used_at` is the server's
-// clock. A missing id is not an error.
+// clock. A missing id is not an error. It records use, not knowledge, so it
+// is never awaited (doc.go, "A sequence of requests" — the exception): the
+// search and the inbox call that end with it answer without waiting for a
+// flush of the write-ahead log, and a server killed inside the interval
+// loses the timestamp and nothing else.
 func (r *Repo) TouchToken(ctx context.Context, id string) error {
 	w := newWrite("touch_token")
 	w.Lookup("_t", helixdb.LabelToken, "id", w.Str("_id", id))
 	w.Set("s", "_t", "_t", helix.Props{helix.Prop("last_used_at", helix.ExprTimestamp())})
-	if _, err := r.Send(ctx, w); err != nil {
+	if _, err := r.Send(ctx, w, Unawaited()); err != nil {
 		return fmt.Errorf("touch token: %w", err)
 	}
 	return nil

@@ -169,9 +169,13 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if len(hits) > 0 {
 		top = &hits[0].Score
 	}
-	// Two writes end a search: the row of the query log goes unawaited, and
-	// the token's touch — awaited — makes it durable with it. A request sent
-	// alone is never unawaited; these two always go together.
+	// Two writes end a search, and both record use — a row of the query
+	// log and the token's `last_used_at` — so neither is awaited: a flush
+	// of the write-ahead log on every search cost 78.5 ms p50 against 12.9
+	// (2026-12-05, a durable server at the engine's default interval). The
+	// answer is final; the record is in the log's buffer when the call
+	// returns (store/doc.go, "A sequence of requests"). Nothing reads
+	// either back to decide anything.
 	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top, store.Unawaited())
 	_ = s.repo.TouchToken(ctx, tok.ID)
 	return res, nil
@@ -626,9 +630,9 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 
 // NormalisedWordsPass is one pass over the chunks that have no `text_norm`
 // — written while the word search's normalisation was off (CAPSA_FTS_NORM=1
-// turns it on), and so invisible to the normalised search — page by page
-// in `$id` order until the end of them: `capsa index`'s, before the vectors.
-// It answers how many it made. With the setting off it does nothing: no
+// turns it on), and so invisible to the normalised search — page by page,
+// the concepts in key order (page of them at a time), until the end of them:
+// `capsa index`'s, before the vectors. It answers how many it made. With the setting off it does nothing: no
 // property is written. The error is nil unless the pass ended before the
 // end — the caller's context over, or a store failure — and then the count
 // is what it had made. Every page's write is awaited, as any request: the
@@ -640,14 +644,14 @@ func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error
 	if page <= 0 {
 		page = 256
 	}
-	total, after := 0, int64(0)
+	total, after := 0, ""
 	for {
-		made, last, err := s.repo.FillTextNorm(ctx, after, page)
+		made, last, more, err := s.repo.FillTextNorm(ctx, after, page)
 		total += made
 		if err != nil {
 			return total, fmt.Errorf("fill the chunks' normalised words: %w", err)
 		}
-		if made < page {
+		if !more {
 			return total, nil
 		}
 		after = last
