@@ -296,7 +296,7 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 
 ### A copy of the data
 
-The engine has no backup of its own. **A copy of the server's data directory is the knowledge base** — everything the one server holds: the concepts with their chunks and vectors, the episodes, the tokens and the two logs. `capsa export` carries the concepts alone; an episode, a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata` of the `helix` service (`<project>_helixdata` to Docker — `docker volume ls` names it). A copy is the stopped writer and one archive:
+The engine has no backup of its own. **A copy of the server's data directory is the knowledge base** — everything the one server holds: the concepts with their chunks and vectors, the episodes, the tokens and the two logs. `capsa export` carries the concepts and the skills alone; an episode, a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata` of the `helix` service (`<project>_helixdata` to Docker — `docker volume ls` names it). A copy is the stopped writer and one archive:
 
 ```bash
 docker compose stop helix        # everything the server holds is on the volume once it has stopped
@@ -312,7 +312,7 @@ docker run --rm -v <project>_helixdata:/data -v "$PWD":/backup alpine sh -c 'cd 
 docker compose start helix       # then `capsa stats`: the bundles are back; and search for something you know is in there
 ```
 
-**A copy does not hold the configuration.** The embeddings endpoint, the model, the reranker and the tokens' secrets are capsa's settings, not the server's data. And **a restored copy answers by meaning only under the model its vectors were made with**: a chunk records that model, a vector of another known model is never ranked, and it waits as pending until `capsa index` makes it again — the word search needs no model and answers at once. [The hardened recipe](docs/hardening.md) does the same with an encrypted archive and a fresh volume.
+**A copy does not hold the configuration.** The embeddings endpoint, the model and the reranker are capsa's settings, not the server's data — and so is every token's secret: the copy carries its hash, the client carries the secret. And **a restored copy answers by meaning only under the model its vectors were made with**: a chunk records that model, a vector of another known model is never ranked, and it waits as pending until `capsa index` makes it again — the word search needs no model and answers at once. [The hardened recipe](docs/hardening.md) does the same with an encrypted archive and a fresh volume.
 
 Run on 2026-12-05, in two halves. The archive-and-restore lines, with a scratch volume in place of `<project>_helixdata`: 392 files back identical, the owner of every one kept. The round on the pinned server, run as a process with its data directory named — not through compose: a public bundle of 58 files imported, its ten questions answered and kept, the server stopped and its data copied, the bundle deleted over the admin API, the server stopped again and the copy put in place of its data. `capsa stats` gave the bundle back with its 536 chunks indexed and its token counted; the ten questions answered the same, and `capsa eval compare` against the kept answers exited 0 with no rank changed — by vectors and by words.
 
