@@ -495,6 +495,31 @@ func (s *Service) ListTaskNotes(ctx context.Context, tok *store.Token, slug, con
 	return notes, nil
 }
 
+// maxTaskNotePage is the largest page of a journal a caller may ask for.
+const maxTaskNotePage = 200
+
+// TaskNotesPage reads a page of the task's journal the way a listing
+// answers it: the notes newest first, and the cursor of the page that
+// follows — the id of this page's last note — or 0 when the journal is read
+// to its first note. The page asks the store for one row more than its
+// bound to know which it is: an extra row is dropped, and its presence names
+// the cursor.
+func (s *Service) TaskNotesPage(ctx context.Context, tok *store.Token, slug, conceptPath string, in TaskNotesInput) ([]store.TaskNote, int64, error) {
+	limit := in.Limit
+	if limit <= 0 {
+		limit = store.TaskNotePage
+	}
+	limit = min(limit, maxTaskNotePage)
+	notes, err := s.ListTaskNotes(ctx, tok, slug, conceptPath, TaskNotesInput{Before: in.Before, Limit: limit + 1})
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(notes) > limit {
+		return notes[:limit], notes[limit-1].ID, nil
+	}
+	return notes, 0, nil
+}
+
 // CompleteTask writes status done as a new version and releases the lease.
 // Only the holder may; the holder argument is ignored, as in RenewTask.
 func (s *Service) CompleteTask(ctx context.Context, tok *store.Token, slug, conceptPath, _ string) (*ConceptView, error) {
