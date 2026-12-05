@@ -238,6 +238,55 @@ out of the catalog an installation pays whose agents never consolidate, and
 the ceiling of every group set moved with its measured number
 (`catalogCeilings`).
 
+After the passes on the tools of 2026-12-05 — an error that ends with what
+to do next, `memory_list`'s slim default page, the lint counts on a write's
+answer — the same measurement as **bytes / tokens**, a token being
+`o200k_base`'s (a proxy for the agents' models: about 4.2 B a token over
+this catalog):
+
+| Profile | all groups | `CAPSA_TOOLS=memory` | `memory,consolidate` | `memory,lint` | `memory,tasks` | `memory,skills` |
+| --- | --- | --- | --- | --- | --- | --- |
+| read | 15 371 / 3 739 (10 tools) | 6 795 / 1 653 (5) | 9 757 / 2 376 (6) | 8 447 / 2 059 (6) | 8 154 / 1 979 (6) | 9 398 / 2 284 (7) |
+| read + write | 24 794 / 5 964 (18) | 11 407 / 2 736 (9) | 15 851 / 3 806 (11) | 13 059 / 3 142 (10) | 16 095 / 3 857 (13) | 14 010 / 3 367 (11) |
+| all (with skills) | 27 155 / 6 536 (20) | the same (9) | the same (11) | the same (10) | the same (13) | 16 371 / 3 939 (13) |
+
+By part, every tool (all groups, all scopes): descriptions 4 441 B / 986 t,
+input schemas 10 080 / 2 427, output schemas 9 184 / 2 338, annotations
+1 579 / 466, names 235 / 52; the rest, about 1 640 B, is the keys, braces
+and commas of the entries and of the list.
+
+**The ratchet holds every part**: beside a group set's total,
+`catalogCeilings` keeps a ceiling on its descriptions, its input schemas, its
+output schemas and its annotations — a part's is its measured bytes plus
+3 % — so a diet in one part cannot pay for growth in another;
+`TestCatalogTable` prints each part's bytes and share, and its tokens as an
+estimate (bytes ÷ 4.21: no tokenizer in a test).
+
+**Three cuts were measured against it on 2026-12-05, and none is kept.** The
+rule: a cut stays only when every sentence of `TestCatalogRatchet` still
+holds, the agents' passes per scenario of the usability test do not fall, and
+a group set is at least 3 % smaller. None reaches the third clause, so the
+second was not run:
+
+- `openWorldHint: false` off every tool — 440 B and about 120 tokens (22 B a
+  tool), 1.6 % of every group. Refused whatever its number: a client reads
+  the hint (Claude Code 2.0.76 maps it to `isOpenWorld`; read in its code on
+  2026-12-05), and the specification's default is `true`, so unsaid would
+  mean open-world. A test pins the hint on every tool.
+- The two `fields` enums → any string, the keys named in the parameter's
+  description — 38 B and 7 tokens, 0.14 % of every group (0.56 % at the
+  most: `memory` for a read token). The keys cost 170 of the 208 B the enums
+  took, and the schema would no longer refuse an unknown key (today `enum:
+  nope does not equal any of: […]`).
+- The six lists that are never `null` (§2: hits, concepts, tasks, skills,
+  findings, `depends_on`) typed `array` — 54 B and 13 tokens, 0.2 % of every
+  group (0.44 % at the most: `memory` with `tasks`, a read token): 9 B a
+  list. Every one of the twenty-eight nullable lists of the output schemas
+  would be 252 B, 0.9 %.
+
+At this shape no cut of the catalog reaches 3 %: `CAPSA_TOOLS` stays the
+lever that works.
+
 ## 4. The byte budget
 
 No tool answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (default 32 KiB;
