@@ -42,6 +42,12 @@ func BenchmarkX1CallCost(b *testing.B) {
 	} else {
 		seed = "x1-seed"
 	}
+	if os.Getenv("X1_FTS_NORM") == "1" {
+		// The word search's opt-in normalisation (CAPSA_FTS_NORM=1): the
+		// `search-fts` row is then the normalised search over a server whose
+		// graph carries `text_norm` (P1f).
+		r.SetNormalisedWords(true)
+	}
 	bun, err := r.UpsertBundle(ctx, "x1-bench", "x1-bench", "", "0.3", json.RawMessage(`{}`))
 	if err != nil {
 		b.Fatal(err)
