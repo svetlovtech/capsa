@@ -1,33 +1,16 @@
 /* The route is an ordered list. Its line and moving pulse follow the same
    four stops on a wide screen and turn vertically on a narrow one. */
 .flow-section {
-  --flow-board: #e3ebe2;
-  --flow-rule: #a6b7aa;
-  --flow-track: #738c7e;
-  --flow-ink: #1d3835;
-  --flow-dim: #3d5a50;
-  --flow-surface: #d1dfd2;
-  --flow-leaf: #b7cbb5;
-  --flow-lit: #e0f1af;
-  --flow-pulse: #23654c;
+  --flow-board: #171922;
+  --flow-rule: #494958; --flow-track: #797986;
+  --flow-ink: #f8f5f3; --flow-dim: #c1bfce;
+  --flow-surface: #282a36; --flow-leaf: #6f77a3;
+  --flow-lit: #ffbea3; --flow-pulse: #ff956d;
   --flow-stops: 4;
   --flow-disc: clamp(3.65rem, 5.7vw, 5.15rem);
   margin: 0;
   padding-block: clamp(3.3rem, 6.3vw, 5.8rem);
   border-bottom: 1px solid var(--rule);
-}
-@media (prefers-color-scheme: dark) {
-  .flow-section {
-    --flow-board: #1d3433;
-    --flow-rule: #516c61;
-    --flow-track: #8baa96;
-    --flow-ink: #edf3e5;
-    --flow-dim: #bdd1c1;
-    --flow-surface: #2e4c42;
-    --flow-leaf: #607e64;
-    --flow-lit: #c4df8d;
-    --flow-pulse: #d5ec9d;
-  }
 }
 .flow-symbols { position: absolute; pointer-events: none; }
 .flow-heading, .flow-toolbar, .flow-readout, .flow-switch, .flow-mode, .flow-play { display: flex; align-items: center; }

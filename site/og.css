@@ -1,53 +1,31 @@
-/* The share image is a 1200 × 630 rendering of this page with local fonts. */
 .preview {
   width: 1200px;
   height: 630px;
-  padding: 48px 58px 35px;
-  display: grid;
-  grid-template-columns: 510px 520px;
-  grid-template-rows: auto 1fr auto;
-  justify-content: space-between;
-  align-items: center;
+  padding: 52px 58px;
+  position: relative;
   overflow: hidden;
+  isolation: isolate;
 }
 .preview .wordmark {
-  font-size: 34px;
+  font-size: 38px;
 }
-.preview .wordmark svg {
-  color: var(--lime);
-  width: 30px;
-  height: 30px;
+.preview .brand-mark {
+  width: 43px;
+  height: 43px;
 }
 .preview .pitch {
-  grid-row: 2;
+  width: 47%;
+  padding-top: 105px;
 }
 .preview .pitch h1 {
-  font-size: 82px;
+  font-size: 88px;
 }
 .preview .pitch p {
-  max-width: 28ch;
-  font-size: 23px;
+  max-width: 32ch;
 }
-.preview-art {
-  grid-column: 2;
-  grid-row: 2;
+.preview .optic {
+  inset: 32px -15px 30px 520px;
 }
-.preview-art img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-.preview-foot {
-  grid-column: 1 / -1;
-  border-top: 1px solid var(--cover-rule);
-  padding-top: 16px;
-  color: var(--pale);
-  font: 15px var(--mono);
-}
-.preview-foot span {
-  padding-inline: 10px;
-}
-.preview *,
-.preview *::after {
+.preview * {
   animation: none !important;
 }

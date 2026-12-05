@@ -9,12 +9,11 @@
       content="Keep project decisions in readable files on your own computer or server. Start a new chat and let your connected assistant find the original note."
     />
     <meta name="author" content="Aleksei Svetlov" />
-    <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#112e33" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0a0b10" />
     <link rel="canonical" href="https://svetlovtech.github.io/capsa/" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-    <link rel="preload" href="fonts/SourceSerif4-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link
       rel="preload"
       href="fonts/SourceSans3-latin-cyrillic.woff2"
@@ -22,7 +21,7 @@
       type="font/woff2"
       crossorigin
     />
-    <link rel="preload" as="image" href="archive.webp" type="image/webp" />
+    <link rel="preload" as="image" href="memory-light.webp" type="image/webp" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="galaxy.css" />
     <link rel="stylesheet" href="flow.css" />
@@ -39,7 +38,7 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="A sculptural archive of metal and translucent index leaves beside the capsa wordmark."
+      content="A loop of light woven from optical fibers beside the words New chat. Same memory."
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="capsa · A memory for your next chat" />
@@ -50,7 +49,7 @@
     <meta name="twitter:image" content="https://svetlovtech.github.io/capsa/og.png" />
     <meta
       name="twitter:image:alt"
-      content="A sculptural archive of metal and translucent index leaves beside the capsa wordmark."
+      content="A loop of light woven from optical fibers beside the words New chat. Same memory."
     />
     <script type="application/ld+json">
       {
@@ -75,11 +74,11 @@
     <div class="cover">
       <header class="wrap mast">
         <a class="wordmark" href="#top" aria-label="capsa home"
-          ><img class="brand-mark" src="mark.svg" alt="" width="32" height="32" />capsa</a
+          ><img class="brand-mark" src="mark.svg" width="35" height="35" alt="" />capsa</a
         >
         <nav aria-label="Page sections">
-          <a href="#choices">How it works</a><a href="#galaxy">Explore</a
-          ><a href="#quickstart">Quick start</a>
+          <a href="#galaxy">Explore the galaxy</a><a href="#choices">How it works</a
+          ><a href="#quickstart">Install</a>
         </nav>
         <a class="repo-link" href="https://github.com/svetlovtech/capsa"
           >GitHub<span class="out" aria-hidden="true"></span
@@ -90,142 +89,138 @@
       <div class="cover">
         <section class="wrap hero" aria-labelledby="title">
           <div class="pitch">
-            <h1 id="title">Pick up where your last chat <em>ended.</em></h1>
+            <h1 id="title">New chat.<br />Same <em>memory.</em></h1>
             <p>
-              When you start a new chat, your connected assistant can look up what you already decided and
-              show you the original note. capsa keeps those notes as readable text on your own computer or
-              server.
+              Give your AI assistant a memory it can take from one conversation to the next. Save a decision
+              today. Pick up right there tomorrow.
             </p>
             <div class="actions">
-              <a class="button" href="#quickstart">Get capsa<span class="down" aria-hidden="true"></span></a
-              ><a
-                class="cover-link"
-                href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md"
-                >Read the setup guide</a
-              >
+              <a class="button" href="#quickstart"
+                >Get capsa<span class="arrow-line" aria-hidden="true"></span></a
+              ><a class="text-action" href="#recall">Try a memory</a>
             </div>
           </div>
-          <div class="shelf">
-            <figure class="specimen">
-              <div class="archive-stage" data-scene="idle">
-                <div class="case case-body">
-                  <div class="case-picture">
-                    <img
-                      src="archive.webp"
-                      width="1280"
-                      height="960"
-                      fetchpriority="high"
-                      alt="Metal archive holding three translucent index leaves."
-                    />
-                  </div>
-                </div>
-                <div class="paper-trail" aria-hidden="true"><i></i><i></i><i></i></div>
-                <div class="case case-lip" aria-hidden="true">
-                  <div class="case-picture"><img src="archive.webp" width="1280" height="960" alt="" /></div>
-                </div>
-                <div class="file-reader" id="sample-files">
-                  <article class="file cover-file" id="file-guide-cover" aria-labelledby="name-guide-cover">
-                    <div class="file-meta"><span>Weekends on foot</span><span>Saved note</span></div>
-                    <h2 id="name-guide-cover">Our cover choice</h2>
-                    <div class="file-excerpt">
-                      <img
-                        class="cover-thumb"
-                        src="guide-cover.webp"
-                        alt="The green guide cover with its mountain photograph"
-                        width="400"
-                        height="600"
-                      />
-                      <p>
-                        We chose <mark>the green cover</mark> with the mountain photograph. Set the title in
-                        white above the ridgeline.
-                      </p>
-                    </div>
-                    <a class="file-path" href="example/guide-cover.md"
-                      >Read the saved note<span class="out" aria-hidden="true"></span
-                    ></a>
-                  </article>
-                  <article class="file" id="file-print-run" aria-labelledby="name-print-run">
-                    <div class="file-meta"><span>Weekends on foot</span><span>Saved note</span></div>
-                    <h2 id="name-print-run">The first print run</h2>
-                    <div class="file-excerpt">
-                      <p>
-                        Order <mark>250 copies</mark> for the first print run. Keep 20 of them for the people
-                        who helped make the guide.
-                      </p>
-                    </div>
-                    <a class="file-path" href="example/print-run.md"
-                      >Read the saved note<span class="out" aria-hidden="true"></span
-                    ></a>
-                  </article>
-                  <article class="file" id="file-proof-deadline" aria-labelledby="name-proof-deadline">
-                    <div class="file-meta"><span>Weekends on foot</span><span>Saved note</span></div>
-                    <h2 id="name-proof-deadline">The proof deadline</h2>
-                    <div class="file-excerpt">
-                      <p>
-                        Send the proof to the printer by <mark>Friday at noon</mark>. Maya will check the map
-                        labels on Thursday.
-                      </p>
-                    </div>
-                    <a class="file-path" href="example/proof-deadline.md"
-                      >Read the saved note<span class="out" aria-hidden="true"></span
-                    ></a>
-                  </article>
-                </div>
-              </div>
-              <figcaption class="sample-caption">
-                <div class="sample-source">
-                  <span>Try it with a sample project</span><span>Weekends on foot</span>
-                </div>
-                <div class="sample-controls" hidden>
-                  <fieldset>
-                    <legend>Ask about the hiking guide</legend>
-                    <button
-                      type="button"
-                      data-query="Which cover did we choose?"
-                      aria-controls="file-guide-cover"
-                      aria-pressed="false"
-                    >
-                      Which cover?
-                    </button>
-                    <button
-                      type="button"
-                      data-query="How many copies are we printing?"
-                      aria-controls="file-print-run"
-                      aria-pressed="false"
-                    >
-                      How many copies?
-                    </button>
-                    <button
-                      type="button"
-                      data-query="When does the proof go to the printer?"
-                      aria-controls="file-proof-deadline"
-                      aria-pressed="false"
-                    >
-                      When is it due?
-                    </button>
-                  </fieldset>
-                  <button
-                    type="button"
-                    class="reset-sample"
-                    aria-label="Close the sample and return to the archive"
-                    hidden
-                  >
-                    Close
-                  </button>
-                </div>
-                <span class="sr-only" role="status" aria-live="polite" data-sample-status></span>
-              </figcaption>
-            </figure>
+          <div class="optic" aria-hidden="true">
+            <img src="memory-light.webp" alt="" width="1440" height="960" fetchpriority="high" />
           </div>
         </section>
-        <div class="spec-band">
-          <div class="wrap"><span>Readable project notes</span><span>Open source</span></div>
-        </div>
+        <section class="wrap recall" id="recall" aria-labelledby="recall-title">
+          <div class="recall-intro">
+            <h2 id="recall-title">Ask your next chat.</h2>
+            <p>Try a question about a sample hiking guide.</p>
+          </div>
+          <div class="recall-questions" role="group" aria-label="Choose a sample question" hidden>
+            <button
+              type="button"
+              data-note="guide-cover"
+              aria-controls="answer-guide-cover"
+              aria-pressed="true"
+            >
+              Which cover did we pick?
+            </button>
+            <button type="button" data-note="print-run" aria-controls="answer-print-run" aria-pressed="false">
+              How many copies?
+            </button>
+            <button
+              type="button"
+              data-note="proof-deadline"
+              aria-controls="answer-proof-deadline"
+              aria-pressed="false"
+            >
+              When is the proof due?
+            </button>
+          </div>
+          <div class="recall-answer" aria-live="polite" aria-atomic="true">
+            <article id="answer-guide-cover">
+              <img
+                class="recall-cover"
+                src="guide-cover.webp"
+                width="400"
+                height="600"
+                alt="The green edition of Weekends on foot"
+              />
+              <p>The green cover with the mountain photo. White title, just above the ridgeline.</p>
+              <a href="example/guide-cover.md"
+                >Read the cover decision<span class="out" aria-hidden="true"></span
+              ></a>
+            </article>
+            <article id="answer-print-run">
+              <p>250 copies for the first run. Set aside 20 for the people who helped make the guide.</p>
+              <a href="example/print-run.md"
+                >Read the print decision<span class="out" aria-hidden="true"></span
+              ></a>
+            </article>
+            <article id="answer-proof-deadline">
+              <p>
+                Friday at noon. Maya checks the map labels on Thursday before the proof goes to the printer.
+              </p>
+              <a href="example/proof-deadline.md"
+                >Read the deadline note<span class="out" aria-hidden="true"></span
+              ></a>
+            </article>
+          </div>
+        </section>
       </div>
       <div class="wrap page">
+        <section id="galaxy" class="galaxy-section" aria-labelledby="galaxy-title">
+          <div class="galaxy-heading">
+            <h2 id="galaxy-title">A galaxy of<br /><em>shared knowledge.</em></h2>
+            <p>
+              Follow a decision through the guide. Each bright star opens a note. The lines connect the
+              people, places and choices behind it.
+            </p>
+          </div>
+          <div data-knowledge-galaxy></div>
+          <noscript><a href="galaxy/trail-guide.md">Explore the guide through its linked notes</a></noscript>
+        </section>
+
+        <section class="spread" id="quickstart" aria-labelledby="start-title">
+          <div class="intro">
+            <h2 id="start-title">Give your assistant a memory.</h2>
+            <p>
+              You need Docker with Compose and Git on the computer that will hold your notes. These commands
+              start the memory server, import the three example decisions and print the connection
+              instructions for Claude Code.
+            </p>
+            <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md"
+              >Open the setup guide<span class="out" aria-hidden="true"></span
+            ></a>
+          </div>
+          <div class="commands">
+            <div class="shell">
+              <div class="shell-bar">
+                <span>Terminal · Docker Compose</span
+                ><button type="button" data-copy="compose" aria-live="polite" hidden>Copy commands</button>
+              </div>
+              <pre tabindex="0"><code id="compose">git clone https://github.com/svetlovtech/capsa.git
+cd capsa
+docker compose up -d --build --wait
+docker compose exec capsa /capsa ready
+docker compose cp site/example capsa:/tmp/guide
+docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
+docker compose exec capsa /capsa token create --name agent --scopes read,write --client claude-code</code></pre>
+            </div>
+            <p>
+              Use the printed client configuration to connect to <code>http://127.0.0.1:8116/mcp</code>. Start
+              a new chat and ask your connected assistant, “Which cover did we choose for the guide?” It can
+              now search the imported notes.
+            </p>
+            <details>
+              <summary>Use a local embedding model</summary>
+              <p>
+                With Ollama running on the host, pull <code>bge-m3</code>, then set these values in the
+                clone’s <code>.env</code>. Recreate the capsa container with
+                <code>docker compose up -d</code> and run
+                <code>docker compose exec capsa /capsa index</code> to embed pending chunks.
+              </p>
+              <pre><code>CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
+CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
+            </details>
+          </div>
+        </section>
         <section class="flow-section" id="choices" aria-labelledby="work-title">
           <div class="flow-heading">
-            <h2 id="work-title">How capsa works.</h2>
+            <h2 id="work-title">Inside a memory.</h2>
             <div class="flow-switch" role="group" aria-label="Memory workflow" hidden>
               <button
                 type="button"
@@ -428,56 +423,6 @@
             </div>
           </article>
         </section>
-        <section id="galaxy" class="galaxy-section" aria-labelledby="galaxy-title">
-          <h2 id="galaxy-title">Explore a galaxy of shared knowledge.</h2>
-          <p>Each star is a saved note. Follow a link to see how one decision connects to the next.</p>
-          <div data-knowledge-galaxy></div>
-          <noscript><a href="galaxy/trail-guide.md">Read the sample guide notes</a></noscript>
-        </section>
-        <section class="spread" id="quickstart" aria-labelledby="start-title">
-          <div class="intro">
-            <h2 id="start-title">Set up your memory.</h2>
-            <p>
-              You need Docker with Compose and Git on the computer that will hold your notes. These commands
-              start the memory server, import the three example decisions and print the connection
-              instructions for Claude Code.
-            </p>
-            <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md"
-              >Open the setup guide<span class="out" aria-hidden="true"></span
-            ></a>
-          </div>
-          <div class="commands">
-            <div class="shell">
-              <div class="shell-bar">
-                <span>Terminal · Docker Compose</span
-                ><button type="button" data-copy="compose" aria-live="polite" hidden>Copy commands</button>
-              </div>
-              <pre tabindex="0"><code id="compose">git clone https://github.com/svetlovtech/capsa.git
-cd capsa
-docker compose up -d --build --wait
-docker compose exec capsa /capsa ready
-docker compose cp site/example capsa:/tmp/guide
-docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
-docker compose exec capsa /capsa token create --name agent --scopes read,write --client claude-code</code></pre>
-            </div>
-            <p>
-              Use the printed client configuration to connect to <code>http://127.0.0.1:8116/mcp</code>. Start
-              a new chat and ask your connected assistant, “Which cover did we choose for the guide?” It can
-              now search the imported notes.
-            </p>
-            <details>
-              <summary>Use a local embedding model</summary>
-              <p>
-                With Ollama running on the host, pull <code>bge-m3</code>, then set these values in the
-                clone’s <code>.env</code>. Recreate the capsa container with
-                <code>docker compose up -d</code> and run
-                <code>docker compose exec capsa /capsa index</code> to embed pending chunks.
-              </p>
-              <pre><code>CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
-CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
-            </details>
-          </div>
-        </section>
         <section class="spread" id="proof" aria-labelledby="proof-title">
           <div class="intro" id="retrieval">
             <h2 id="proof-title">What does a search find?</h2>
@@ -514,9 +459,11 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             </dl>
             <p>
               898 concepts, 5,758 chunks. Each question went through <code>memory_search</code> over MCP. All
-              three methods returned results for the five questions with no known answer.
-              For results on public datasets, see the
-              <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/public_benchmark.md">NFCorpus and SciFact benchmark</a>.
+              three methods returned results for the five questions with no known answer. For results on
+              public datasets, see the
+              <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/public_benchmark.md"
+                >NFCorpus and SciFact benchmark</a
+              >.
             </p>
           </figure>
         </section>

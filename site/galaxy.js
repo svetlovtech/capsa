@@ -159,7 +159,7 @@
     ]
   ];
   const byId = new Map();
-  const inks = { Project: '#f8e9b9', Design: '#d8efa4', Field: '#7ee0cd', Print: '#ffc697' };
+  const inks = { Project: '#fff0c8', Design: '#ffa388', Field: '#8dbdff', Print: '#d7a6ff' };
   const examples = new Set(['guide-cover', 'print-run', 'proof-deadline']);
   const notes = rows.map(([id, title, group, body, links, x, y]) => {
     const note = { id, title, group, body, links, x, y, adjacent: new Set(), color: inks[group] };
@@ -178,47 +178,125 @@
     }
   }
 
-  host.innerHTML = `<div class="kg-atlas"><div class="kg-sky">
-    <div class="kg-map-head"><span>Weekends on foot</span><span>Sample project</span></div>
-    <canvas class="kg-canvas" aria-hidden="true"></canvas>
-    <div class="kg-map-foot"><span class="kg-gesture">Select a star · Drag to rotate</span>
-    <button class="kg-motion" type="button" aria-label="Pause galaxy motion"></button></div>
-    </div><aside class="kg-reader" aria-label="Selected note">
-    <label class="kg-select-label" for="kg-select">Explore the notes</label><select id="kg-select"></select>
-    <div class="kg-page" aria-live="polite" aria-atomic="true"><div class="kg-group"></div>
-    <h3 class="kg-title"></h3><p class="kg-text"></p><a class="kg-source">Open Markdown file <span aria-hidden="true">↗</span></a></div>
-    <div class="kg-connections"><h4>Connected notes</h4><div class="kg-links"></div></div></aside></div>`;
+  host.innerHTML = `<div class="kg-atlas">
+    <div class="kg-sky"><canvas class="kg-canvas" aria-hidden="true"></canvas>
+      <div class="kg-map-head"><span>Weekends on foot</span><span class="kg-map-tools">17 linked notes<button type="button" class="kg-expand" aria-label="Expand galaxy" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button></span></div>
+      <div class="kg-map-foot"><span>Select a star · Drag to orbit</span><button type="button" class="kg-motion"></button></div>
+    </div><div class="kg-reader"><div class="kg-page" aria-live="polite" aria-atomic="true">
+      <div class="kg-group"></div><h3 class="kg-title"></h3><p class="kg-text"></p>
+      <a class="kg-source">Read the original note<span class="out" aria-hidden="true"></span></a></div>
+      <div class="kg-connections"><h4>Follow a connection</h4><div class="kg-links"></div></div>
+    </div><div class="kg-nav"><button type="button" class="kg-back" aria-label="Back to the previous note">Back</button>
+      <label class="kg-picker"><span>All notes</span><select id="kg-select" aria-label="Choose any note"></select></label>
+      <button type="button" class="kg-next">Next stop<span class="arrow-line" aria-hidden="true"></span></button>
+    </div></div>`;
   const $ = (selector) => host.querySelector(selector);
   const canvas = $('.kg-canvas');
   const ctx = canvas.getContext('2d');
   const selector = $('#kg-select');
+  const atlas = $('.kg-atlas');
+  const expand = $('.kg-expand');
+  const dialog = document.createElement('dialog');
+  if (typeof dialog.showModal === 'function') {
+    dialog.className = 'kg-dialog';
+    dialog.setAttribute('aria-label', 'Expanded knowledge galaxy');
+    host.append(dialog);
+    expand.hidden = false;
+    expand.setAttribute('aria-haspopup', 'dialog');
+    expand.addEventListener('click', () => {
+      if (dialog.open) {
+        dialog.close();
+        return;
+      }
+      host.style.minHeight = atlas.offsetHeight + 'px';
+      dialog.append(atlas);
+      dialog.showModal();
+      expand.setAttribute('aria-label', 'Close expanded galaxy');
+      expand.focus({ preventScroll: true });
+    });
+    dialog.addEventListener('close', () => {
+      host.insertBefore(atlas, dialog);
+      host.style.minHeight = '';
+      expand.setAttribute('aria-label', 'Expand galaxy');
+      expand.focus({ preventScroll: true });
+    });
+  }
   for (const label of Object.keys(inks)) {
     const group = document.createElement('optgroup');
     group.label = label;
-    for (const note of notes.filter((item) => item.group === label)) {
+    for (const note of notes.filter((item) => item.group === label))
       group.append(new Option(note.title, note.id));
-    }
     selector.append(group);
   }
-
-  const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const tour = [
+    'guide-cover',
+    'ridge-photo',
+    'ridge-walk',
+    'trailhead',
+    'field-notebook',
+    'route-copy',
+    'reader-trial',
+    'map-key',
+    'map-proof',
+    'paper-stock',
+    'print-run',
+    'printer-brief',
+    'proof-deadline',
+    'trail-guide',
+    'meeting-photo',
+    'photo-credit',
+    'contents'
+  ];
+  const media = matchMedia('(prefers-reduced-motion: reduce)');
   let moving = !media.matches;
+  const history = [];
   let selected,
+    flight,
     hitPoints = [],
     visible = false,
     width = 0,
     height = 0,
     frame = 0;
-  let angle = -0.14,
+  let angle = -0.3,
     phase = 0,
     lastTime = 0,
     drag = null;
+  let camera = { x: 0, y: 0, zoom: 1 };
   const tau = Math.PI * 2;
-  function choose(note) {
+
+  // The light always travels along actual Markdown links, even for a direct jump in the picker.
+  function route(from, to) {
+    const queue = [[from]];
+    const seen = new Set([from]);
+    for (const path of queue) {
+      const tail = path[path.length - 1];
+      if (tail === to) return path;
+      for (const next of tail.adjacent) {
+        if (seen.has(next)) continue;
+        seen.add(next);
+        queue.push([...path, next]);
+      }
+    }
+    return [to];
+  }
+  function targetCamera(note) {
+    return { x: note.x * 0.53, y: note.y * 0.52, zoom: note.group === 'Project' ? 0.96 : 1.15 };
+  }
+  function choose(note, remember = true) {
+    if (!note || note === selected) return;
+    const previous = selected;
+    if (previous && remember) history.push(previous);
+    const target = targetCamera(note);
+    flight = null;
+    if (previous && moving && visible && !document.hidden) {
+      flight = { path: route(previous, note), from: { ...camera }, target, started: performance.now() };
+    } else camera = target;
     selected = note;
     selector.value = note.id;
-    $('.kg-group').textContent =
-      note.group === 'Project' ? 'Project notebook' : note.group + ' note';
+    $('.kg-back').disabled = !history.length;
+    const nextNote = byId.get(tour[(tour.indexOf(note.id) + 1) % tour.length]);
+    $('.kg-next').setAttribute('aria-label', 'Next stop: ' + nextNote.title);
+    $('.kg-group').textContent = note.group === 'Project' ? 'Project notebook' : note.group + ' note';
     $('.kg-title').textContent = note.title;
     $('.kg-text').textContent = note.body;
     $('.kg-source').href = (examples.has(note.id) ? 'example/' : 'galaxy/') + note.id + '.md';
@@ -228,14 +306,28 @@
       button.textContent = adjacent.title;
       button.addEventListener('click', () => {
         choose(adjacent);
-        selector.focus({ preventScroll: true });
+        $('.kg-next').focus({ preventScroll: true });
       });
       return button;
     });
     $('.kg-links').replaceChildren(...buttons);
+    const page = $('.kg-page');
+    page.getAnimations().forEach((a) => a.cancel());
+    if (flight)
+      page.animate(
+        [
+          { opacity: 0.52, transform: 'translateX(-8px)' },
+          { opacity: 1, transform: 'none' }
+        ],
+        { duration: 340, easing: 'cubic-bezier(.16,1,.3,1)' }
+      );
     requestFrame();
   }
   selector.addEventListener('change', () => choose(byId.get(selector.value)));
+  $('.kg-back').addEventListener('click', () => choose(history.pop(), false));
+  $('.kg-next').addEventListener('click', () =>
+    choose(byId.get(tour[(tour.indexOf(selected.id) + 1) % tour.length]))
+  );
 
   // Bake fine gas and dust into one texture. Rotating the same affine plane as
   // the notes avoids redrawing thousands of particles on every mobile frame.
@@ -265,17 +357,17 @@
       for (let i = 0; i < 116; i++) {
         const r = 0.04 + (i / 115) * 1.31;
         const a = (arm * tau) / 3 + 3.9 * Math.sqrt(r) + 0.21 * Math.sin(5 * r + arm);
-        const strength = (1 - r / 1.48) * 0.105;
+        const strength = (1 - r / 1.48) * 0.18;
         cloud(
           Math.cos(a) * r,
           Math.sin(a) * r,
           0.035 + 0.1 * r,
-          arm === 0 ? '91,182,174' : arm === 1 ? '154,161,119' : '81,149,158',
+          arm === 0 ? '77,108,245' : arm === 1 ? '218,99,167' : '125,92,214',
           strength
         );
       }
     }
-    const pigments = ['#a4e0d2', '#b5d8cb', '#d9eebd', '#b0cbd0', '#ffe2aa'];
+    const pigments = ['#829dff', '#aba8ff', '#e4a0d8', '#989bdb', '#ffd7bd'];
     for (let i = 0; i < 12500; i++) {
       const r = Math.pow(random(), 0.78) * 1.4;
       const arm = i % 3;
@@ -289,84 +381,122 @@
       sky.fillRect(x, y, size, size);
     }
     sky.globalAlpha = 1;
-    cloud(0, 0, 0.46, '185,191,139', 0.52);
-    cloud(0, 0, 0.2, '241,211,141', 0.72);
+    cloud(0, 0, 0.46, '190,137,210', 0.52);
+    cloud(0, 0, 0.2, '249,173,135', 0.72);
     cloud(0, 0, 0.075, '255,235,178', 0.87);
   }
-  const plane = Math.cos(0.17),
-    tilt = Math.sin(0.17);
-  function project(x, y, z, cos, sin, scale) {
-    const u = x * cos - y * sin;
-    const v = x * sin + y * cos;
-    const h = 0.52 * v - z;
-    return {
-      x: width * 0.5 + (u * plane + h * tilt) * scale,
-      y: height * 0.51 + (-u * tilt + h * plane) * scale
-    };
+  const dust = Array.from({ length: 115 }, () => ({
+    x: random(),
+    y: random(),
+    depth: random(),
+    alpha: 0.22 + random() * 0.55
+  }));
+  function project(x, y, scale, cos, sin) {
+    const dx = x - camera.x,
+      dy = y - camera.y;
+    const u = dx * cos - dy * sin,
+      v = dx * sin + dy * cos;
+    return { x: width * 0.5 + (u + 0.13 * v) * scale, y: height * 0.48 + (0.68 * v - 0.19 * u) * scale };
+  }
+  function bend(p, q) {
+    const dx = q.x - p.x,
+      dy = q.y - p.y;
+    return { x: (p.x + q.x) / 2 - dy * 0.11, y: (p.y + q.y) / 2 + dx * 0.11 };
+  }
+  function pointOnArc(p, c, q, t) {
+    const s = 1 - t;
+    return { x: s * s * p.x + 2 * s * t * c.x + t * t * q.x, y: s * s * p.y + 2 * s * t * c.y + t * t * q.y };
+  }
+  function curve(p, c, q) {
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.quadraticCurveTo(c.x, c.y, q.x, q.y);
+    ctx.stroke();
+  }
+  function circle(x, y, radius, color) {
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, tau);
+    ctx.fillStyle = color;
+    ctx.fill();
   }
   function paint(now) {
     frame = 0;
-    if (!ctx || !width || !height) return;
-    if (moving && lastTime && now - lastTime < 1000 / 32) {
+    if (!ctx || !width || !height || !selected) return;
+    if (moving && !flight && lastTime && now - lastTime < 32) {
       requestFrame();
       return;
     }
     const dt = lastTime ? Math.min((now - lastTime) / 1000, 0.05) : 0;
     lastTime = now;
     if (moving && visible && !drag && !document.hidden) {
-      angle += dt * 0.027;
-      phase += dt * 0.32;
+      if (!flight) angle += dt * 0.022;
+      phase += dt * 0.29;
     }
+    let travel = 0;
+    if (flight) {
+      travel = Math.min(1, (now - flight.started) / 1120);
+      const ease = travel * travel * (3 - 2 * travel);
+      for (const key of ['x', 'y', 'zoom'])
+        camera[key] = flight.from[key] + (flight.target[key] - flight.from[key]) * ease;
+      camera.zoom -= 0.2 * Math.sin(travel * Math.PI);
+    }
+    const scale = Math.min(width * 0.47, height * 0.79) * camera.zoom;
     const cos = Math.cos(angle),
       sin = Math.sin(angle);
-    const scale = Math.min(width * 0.4, height * 0.65);
-    const at = (x, y, z = 0) => project(x, y, z, cos, sin, scale);
+    const at = (x, y) => project(x, y, scale, cos, sin);
     ctx.clearRect(0, 0, width, height);
-    ctx.save();
-    ctx.translate(width * 0.5, height * 0.51);
-    ctx.rotate(-0.17);
-    ctx.scale(1, 0.52);
-    const haze = ctx.createRadialGradient(0, 0, 0, 0, 0, scale * 1.5);
-    haze.addColorStop(0, 'rgba(248,226,165,.20)');
-    haze.addColorStop(0.2, 'rgba(123,181,157,.13)');
-    haze.addColorStop(0.63, 'rgba(65,131,124,.08)');
-    haze.addColorStop(1, 'rgba(26,65,69,0)');
-    ctx.fillStyle = haze;
-    ctx.fillRect(-scale * 1.5, -scale * 1.5, scale * 3, scale * 3);
-    ctx.restore();
+    for (const star of dust) {
+      const parallax = star.depth * 13;
+      const x = (star.x * width - camera.x * parallax + width) % width;
+      const y = (star.y * height - camera.y * parallax + height) % height;
+      ctx.fillStyle = 'rgba(215,215,249,' + star.alpha + ')';
+      ctx.fillRect(x, y, 0.65 + star.depth, 0.65 + star.depth);
+    }
     if (sky) {
-      const origin = at(0, 0),
-        xAxis = at(1, 0),
-        yAxis = at(0, 1);
+      const o = at(0, 0),
+        x = at(1, 0),
+        y = at(0, 1);
       ctx.save();
-      ctx.transform(
-        xAxis.x - origin.x,
-        xAxis.y - origin.y,
-        yAxis.x - origin.x,
-        yAxis.y - origin.y,
-        origin.x,
-        origin.y
-      );
-      ctx.drawImage(disk, -diskRadius, -diskRadius, diskRadius * 2, diskRadius * 2);
+      ctx.transform(x.x - o.x, x.y - o.y, y.x - o.x, y.y - o.y, o.x, o.y);
+      ctx.drawImage(disk, -diskRadius, -diskRadius, 2 * diskRadius, 2 * diskRadius);
       ctx.restore();
     }
-    const positions = new Map(notes.map((n) => [n, at(n.x, n.y)]));
+    const positions = new Map(notes.map((note) => [note, at(note.x, note.y)]));
+    // Look up the same curve in either direction. Traveling backward retraces the edge.
+    const controls = new Map();
     for (const [a, b] of edges) {
       const p = positions.get(a),
-        q = positions.get(b);
+        q = positions.get(b),
+        c = bend(p, q);
+      controls.set(a.id + '/' + b.id, c);
+      controls.set(b.id + '/' + a.id, c);
       const lit = a === selected || b === selected;
-      ctx.strokeStyle = lit ? 'rgba(216,235,177,.57)' : 'rgba(146,204,195,.13)';
-      ctx.lineWidth = lit ? 1.25 : 0.8;
-      ctx.beginPath();
-      ctx.moveTo(p.x, p.y);
-      ctx.lineTo(q.x, q.y);
-      ctx.stroke();
-      if (lit && moving) {
-        const t = (phase + Math.abs(b.x)) % 1;
-        ctx.fillStyle = '#d9eab5';
-        ctx.beginPath();
-        ctx.arc(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t, 1.65, 0, tau);
-        ctx.fill();
+      ctx.lineWidth = lit ? 1.45 : 0.8;
+      ctx.strokeStyle = lit ? 'rgba(255,188,160,.78)' : 'rgba(186,186,242,.24)';
+      curve(p, c, q);
+      if (lit && moving && !flight) {
+        const pos = pointOnArc(p, c, q, (phase + Math.abs(b.x)) % 1);
+        circle(pos.x, pos.y, 1.8, '#ffe7ce');
+      }
+    }
+    if (flight && flight.path.length > 1) {
+      const hops = flight.path.length - 1;
+      const progress = Math.min(hops - 0.00001, travel * hops);
+      for (let h = 0; h <= Math.floor(progress); h++) {
+        const a = flight.path[h],
+          b = flight.path[h + 1];
+        const p = positions.get(a),
+          q = positions.get(b),
+          c = controls.get(a.id + '/' + b.id);
+        const t = Math.min(1, progress - h);
+        const head = pointOnArc(p, c, q, t);
+        ctx.shadowColor = '#ff673c';
+        ctx.shadowBlur = 9;
+        ctx.strokeStyle = '#ffe4bd';
+        ctx.lineWidth = 2.8;
+        curve(p, { x: p.x + (c.x - p.x) * t, y: p.y + (c.y - p.y) * t }, head);
+        if (h === Math.floor(progress)) circle(head.x, head.y, 4, '#fff6e0');
+        ctx.shadowBlur = 0;
       }
     }
     hitPoints = [];
@@ -374,37 +504,51 @@
       const p = positions.get(n);
       hitPoints.push({ note: n, ...p });
       const active = n === selected;
-      const radius = active ? 6.3 : 3.3;
+      const related = selected.adjacent.has(n);
       ctx.shadowColor = n.color;
-      ctx.shadowBlur = active ? 15 : 6;
-      ctx.fillStyle = n.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, radius, 0, tau);
-      ctx.fill();
+      ctx.shadowBlur = active ? 16 : 8;
+      circle(p.x, p.y, active ? 5.8 : related ? 4.2 : 3, n.color);
       ctx.shadowBlur = 0;
       if (active) {
         ctx.strokeStyle = n.color;
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.arc(p.x, p.y, 12, 0, tau);
         ctx.stroke();
-        ctx.fillStyle = '#fff9d9';
-        ctx.fillRect(p.x - 9, p.y - 0.5, 18, 1);
-        ctx.fillRect(p.x - 0.5, p.y - 9, 1, 18);
+        ctx.fillStyle = '#ffdfcb';
+        ctx.fillRect(p.x - 18, p.y - 0.5, 4, 1);
+        ctx.fillRect(p.x + 14, p.y - 0.5, 4, 1);
       }
     }
-    const pin = positions.get(selected);
-    ctx.font = '600 13px "Source Sans", sans-serif';
-    ctx.textAlign = 'center';
-    const tw = ctx.measureText(selected.title).width + 16;
-    const lx = Math.max(tw / 2 + 6, Math.min(width - tw / 2 - 6, pin.x));
-    const ly = pin.y + 29;
-    ctx.fillStyle = 'rgba(8,28,31,.91)';
-    ctx.fillRect(lx - tw / 2, ly - 13, tw, 20);
-    ctx.fillStyle = '#f1f4d9';
-    ctx.fillText(selected.title, lx, ly + 1);
-    if (moving && visible && !document.hidden) requestFrame();
+    const labels = [];
+    const neighbors = [...selected.adjacent];
+    for (const n of [selected, ...neighbors]) {
+      if (labels.length >= (width < 480 ? 3 : 5)) break;
+      const active = n === selected,
+        p = positions.get(n);
+      ctx.font = (active ? '600 15px' : '500 13px') + ' "Source Sans", sans-serif';
+      const labelWidth = ctx.measureText(n.title).width + 16;
+      const x = Math.max(8, Math.min(width - labelWidth - 8, p.x - labelWidth / 2)),
+        y = p.y + (active ? 17 : 11);
+      if (
+        p.x < 8 ||
+        p.x > width - 8 ||
+        y < 42 ||
+        y > height - 65 ||
+        labels.some((b) => x < b.x + b.w + 4 && x + labelWidth > b.x - 4 && y < b.y + 25 && y + 22 > b.y)
+      )
+        continue;
+      labels.push({ x, y, w: labelWidth });
+      ctx.fillStyle = active ? 'rgba(48,31,39,.96)' : 'rgba(12,13,23,.82)';
+      ctx.fillRect(x, y, labelWidth, 22);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = active ? '#ffd8bf' : '#e6e2f3';
+      ctx.fillText(n.title, x + 8, y + 15);
+    }
+    if (flight && travel >= 1) flight = null;
+    if ((moving || flight) && visible && !document.hidden) requestFrame();
   }
+
   function requestFrame() {
     if (ctx && visible && !document.hidden && !frame) frame = requestAnimationFrame(paint);
   }
@@ -425,11 +569,19 @@
   }
   $('.kg-motion').addEventListener('click', () => {
     moving = !moving;
+    if (!moving) {
+      flight = null;
+      camera = targetCamera(selected);
+    }
     motionButton();
     requestFrame();
   });
   media.addEventListener('change', (event) => {
     moving = !event.matches;
+    if (!moving) {
+      flight = null;
+      camera = targetCamera(selected);
+    }
     motionButton();
     requestFrame();
   });
@@ -443,6 +595,7 @@
     const dx = e.clientX - drag.x;
     if (Math.abs(dx) > 5) drag.moved = true;
     if (drag.moved) {
+      flight = null;
       angle = drag.angle + (dx / Math.max(220, width)) * 2;
       requestFrame();
     }
