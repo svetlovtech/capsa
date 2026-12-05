@@ -225,7 +225,20 @@ flowchart LR
   concepts -->|"capsa export --slug --dir"| out["the same files, byte for byte,<br/>plus a regenerated index.md"]
 ```
 
-A bundle goes in as files and comes back out as the same files. What the graph keeps is a projection: parsed properties to filter on, the frontmatter and the file verbatim to export, chunks to search, and the edges between concepts.
+Each concept file comes back out byte for byte. The graph keeps its parsed properties for filtering, its frontmatter and full text for export, chunks to search and the edges between concepts.
+
+### From Basic Memory
+
+Export a local Basic Memory project into a new directory outside the project, then import that directory directly into capsa. With both CLIs installed and capsa connected to HelixDB, these commands bring in the project named `workshop`:
+
+```sh
+bm okf export ./workshop-okf --project workshop
+capsa import --dir ./workshop-okf --slug workshop
+```
+
+The [handwritten OKF v0.2 example](testdata/okf-v0.2/) follows the [exporter's format](https://docs.basicmemory.com/reference/cli-reference#okf-export-commands). Searching for `sidelight` finds the footbridge reading. Its link opens the canvas hood note in another folder. All five concept files round-trip byte for byte, including the original relation types under `bm.okf_export`. capsa rebuilds the root index from the stored concepts and omits the folder indexes and the source journal. The v0.3 linter reports the older version and absent optional metadata as informational findings. A [run on 2026-12-05](https://github.com/svetlovtech/capsa/actions/runs/47546677668/job/145756751562) also imported an unmodified directory produced by Basic Memory 1.0.0. The two programs exchange Markdown files and keep their own licences, [AGPL-3.0-or-later for Basic Memory](https://pypi.org/project/basic-memory/) and [Apache-2.0 for capsa](LICENSE).
+
+Keep the Basic Memory export for attachments. capsa preserves links in the Markdown and skips non-Markdown files such as images and PDFs. Run `capsa lint --dir ./workshop-okf` to check custom note statuses. A note flagged by `OKF-W006` is stored and omitted from default search. Open it by path with `memory_get`, or give it a current status (`draft` or `stable`) and import again to make it searchable by default.
 
 ## Tasks, skills and the episode queue
 
@@ -445,6 +458,8 @@ It was removed, in principle, on 2026-12-03 — [journal 020](docs/journal/020-2
 Nothing here reads that form: a 0.1.0 database reaches the graph through files only, opened by a 0.2.x binary first ([Upgrade from 0.1.0](#upgrade-from-010)).
 
 ## The database's protection
+
+[Run the hardening recipes](docs/hardening.md) to configure an authenticating TLS proxy, check a versioned and encrypted S3 bucket, and restore an encrypted backup into a fresh server.
 
 **capsa is as safe as the one HelixDB server that holds it.** The concepts, their chunks and vectors, the episodes, the tokens' hashes and the two logs are that server's data, in plaintext: anyone who can reach the server reads everything. The encryption in play is the disk's and the backups', and it stops at a mounted file system and a valid password. That is a real position only if the server is hardened, and each of these is a setting of the server's or of its host's:
 
