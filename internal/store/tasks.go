@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -658,9 +659,7 @@ func (r *Repo) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID s
 		ValueMap(leaseHolder, leaseUntil))
 	audit.Action = ActionTaskReorder
 	detail := map[string]any{"task": conceptID, "rank": rank, "changed": true}
-	for k, v := range audit.Extra {
-		detail[k] = v
-	}
+	maps.Copy(detail, audit.Extra)
 	w.CounterIf("s", helixdb.AuditCounter)
 	w.AuditIf("s", audit, b, path, detail)
 	ans, err := r.Send(ctx, w)

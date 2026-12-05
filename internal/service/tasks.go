@@ -243,7 +243,10 @@ func (s *Service) ReorderTask(ctx context.Context, tok *store.Token, slug, conce
 	if (in.Rank == nil) == (in.Before == nil) {
 		return nil, fmt.Errorf("%w: a reorder names a rank or a task to go before, exactly one of the two", ErrInvalidTask)
 	}
-	target, renumbered := int64(0), 0
+	var (
+		target     int64
+		renumbered int
+	)
 	extra := map[string]any{}
 	if in.Rank != nil {
 		target = *in.Rank
