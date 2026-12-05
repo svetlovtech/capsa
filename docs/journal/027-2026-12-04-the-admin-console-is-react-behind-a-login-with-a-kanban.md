@@ -112,6 +112,21 @@ handshake over stdio, the `_meta` over HTTP under 2026-07-28 — and
 `CAPSA_MACHINE` are not settings (they name a caller, as the headers do, and
 `capsa mcp` alone reads them); and a value the transport gives wins over the
 parameters of `task_claim`, which fill what it left empty
-(`docs/mcp.md` §6, "Who holds a lease"). The console, the login and the
-board: in the commits that carry them, until this line is replaced by their
-names.
+(`docs/mcp.md` §6, "Who holds a lease"). The login (P3d, P3e,
+2026-12-05): the store of users and sessions in the commits `870b337`,
+`18fff46`, `6f1075c` and `7b05577`; the login itself in `98a44a4` (the
+service: PBKDF2-HMAC-SHA256 at 600,000, the throttle, the sessions' doors),
+`593a6de` (`bearer.WrapAdmin`, the origin check, the loopback rule, the pin
+that `/mcp` reads no cookie), `f36bc84` (the three routes, the console on
+loopback alone, the janitor) and `ee48793` (`capsa user …`, the doctor's
+`users`, one line at start) — on the branch of the console, the hashes stable
+under the merge into the stream. **The owner's choice was open**, and the
+defaults taken were: a session is twelve hours, absolute, with the `admin`
+scope alone and no bundle restriction (`skills` is not implied, as for a
+token); `Secure` only when `X-Forwarded-Proto` says https, because behind a
+tunnel the cookie must still be sent; a throttled login is 429, not 401;
+`capsa user enable` exists beside the four commands planned; the doctor's «no
+user» is a warn, since agents reach `/mcp` without a user. Open for the
+owner: behind the operator's proxy every browser is one peer to the
+throttle. The board: in the commits that carry it, until this line is
+replaced by their names.
