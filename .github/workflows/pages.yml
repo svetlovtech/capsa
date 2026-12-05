@@ -1,51 +1,94 @@
-# GitHub Pages: publishes site/ (a static page) with the official Pages
-# actions. Runs when site/ or this workflow changes on main, or by hand.
-# One deployment at a time: a running publish is never cancelled midway.
-name: Pages
-
+name: Capsa evaluation (isolated branch)
+run-name: ${{ inputs.suite }} at ${{ inputs.revision }}
 on:
-  push:
-    branches: [main]
-    paths:
-      - "site/**"
-      - ".github/workflows/pages.yml"
   workflow_dispatch:
-
+    inputs:
+      suite:
+        required: true
+        type: choice
+        options:
+          - gates
+          - resources
+          - public
+      revision:
+        description: Full commit SHA of the candidate in this repository
+        required: true
+        type: string
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
-  deploy:
-    name: Deploy site/ to GitHub Pages
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  gates:
+    if: inputs.suite == 'gates'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
-
-      - name: Check that site/ exists
-        run: |
-          if [ ! -f site/index.html ]; then
-            echo "::error::site/index.html is missing: nothing to publish"
-            exit 1
-          fi
-
-      - name: Configure Pages
-        uses: actions/configure-pages@v6
-
-      - name: Upload site/
-        uses: actions/upload-pages-artifact@v5
         with:
-          path: site
+          ref: ${{ inputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          install-only: true
+      - run: |
+          golangci-lint fmt ./...
+          git diff --exit-code
+          golangci-lint run --timeout 10m ./...
+          go vet ./...
+          image=$(awk '/image: ghcr.io\/helixdb\/helixdb:/ {print $2}' docker-compose.yml)
+          docker create --name helix-extract "$image"
+          docker cp helix-extract:/bin/helix-server "$RUNNER_TEMP/helix-server"
+          chmod +x "$RUNNER_TEMP/helix-server"
+          HELIX_BIN="$RUNNER_TEMP/helix-server" go test -race -json -count=1 ./... > "$RUNNER_TEMP/tests.json" || { jq -r 'select(.Action=="fail")' "$RUNNER_TEMP/tests.json"; exit 1; }
+          jq -rs '[.[]|select(.Action=="skip" and .Test!=null)|.Test]|unique' "$RUNNER_TEMP/tests.json"
+          export HELIX_URL=http://127.0.0.1:6969
+          HELIX_HTTP_ADDR=127.0.0.1:6969 HELIX_GRPC_ADDR=127.0.0.1:6970 HELIX_WAL_FLUSH_INTERVAL_MS=1 HELIX_TELEMETRY_LEVEL=off "$RUNNER_TEMP/helix-server" > "$RUNNER_TEMP/helix.log" 2>&1 &
+          for i in {1..60}; do if curl -fsS "$HELIX_URL/readyz"; then break; fi; sleep 1; done
+          go test -race -count=1 -json ./internal/helixdb/ -run '^TestLive' > "$RUNNER_TEMP/live.json" || { tail -80 "$RUNNER_TEMP/live.json"; exit 1; }
+          jq -se 'any(.[]; .Action=="pass" and .Test!=null) and all(.[]; .Action!="skip")' "$RUNNER_TEMP/live.json"
+          go build ./...
+          python3 scripts/doc-links.py
+  resources:
+    if: inputs.suite == 'resources'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [1000, 10000]
+        mode: [fts, vector]
+    env:
+      SIZE: ${{ matrix.size }}
+      MODE: ${{ matrix.mode }}
+      RESOURCES_HOST_LABEL: GitHub Actions ubuntu-24.04 (x86_64)
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Start an isolated local embedding model
+        if: matrix.mode == 'vector'
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama
+          for i in {1..120}; do if curl -fsS http://127.0.0.1:11434/api/version; then break; fi; sleep 1; done
+          docker exec ollama ollama pull all-minilm:22m
+          curl -fsS http://127.0.0.1:11434/api/tags | jq '.models[]|{name,digest}'
+          curl -fsS http://127.0.0.1:11434/v1/embeddings -H 'Content-Type: application/json' -d '{"model":"all-minilm:22m","input":"test"}' | jq -e '.data[0].embedding|length==384'
+      - name: Measure the product on a clean runner
+        run: |
+          if [[ "$MODE" == vector ]]; then
+            export CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1
+            export CAPSA_EMBEDDINGS_MODEL=all-minilm:22m CAPSA_EMBEDDINGS_DIM=384
+          fi
+          bash scripts/resources.sh "$SIZE" "resources-$SIZE-$MODE.md"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: resources-${{ matrix.size }}-${{ matrix.mode }}
+          path: resources-*.md
+          if-no-files-found: error
 
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v5
