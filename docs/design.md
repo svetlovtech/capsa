@@ -459,3 +459,87 @@ flowchart LR
 ```
 
 One process over one server. Every request passes `internal/bearer` once; the handlers hold no logic; the service never speaks to the graph; and only `internal/store` reads or writes content — and builds a request. The embedding provider and the reranker sit outside the process and see plaintext — the accepted boundary of §5. The release chain has its diagram in [`releases.md`](releases.md).
+
+## 12. Economy
+
+What a call, a write and a day of work on this code cost, as measured — every number with the run it comes
+from. Three levels: the product's own run, the development, the infrastructure. The reports named here (X1,
+G1, P1b, P1c, P1d, P1e) are the port pipeline's (`run/reports/<ID>.md` in its mirror); the rows the presets
+will publish are the presets' step's to bring into `docs/eval/`.
+
+### The product's run
+
+HelixDB v0.0.21, its graph in memory; the corpus of 898 concepts and 5,758 chunks; the vectors
+`Qwen/Qwen3-Embedding-8B` through OpenRouter, 1024 dimensions; measured 2026-12-05 through the product
+([eval/helixdb.md](eval/helixdb.md), the runs `hx-*` at `1b00bea`).
+
+| what | measured | per 1,000 calls · per 1 M chunks | source |
+|---|---|---|---|
+| a page of 20 concepts | 3.0 ms p50, 3.8 ms p95 at the store; 6.8 / 8.6 ms over `/mcp` | no tokens, 0 USD | eval/helixdb.md |
+| a write | awaited 101.1 ms; unawaited 1.1 ms — the WAL's interval, paid once by a request that waits for it | 0 USD; 1.7 min awaited, 1.1 s unawaited | eval/helixdb.md; [helixdb.md](helixdb.md) §6 |
+| a search by words | 55.3 ms at the store; 116 ms p50 / 139 ms p95 through the product | no tokens, 0 USD | eval/helixdb.md |
+| a search by vector | 292.9 ms at the store; 829 ms p50 / 29.1 s p95 through the product — the tail is the provider's | the query's embedding: 0.0025 USD a pass of 75 questions (0.033 USD per 1,000) in one run; in X1's two vector arms 0.0005 USD over the reranker's 0.010 (0.003 USD per 1,000). The two differ ten times; why, is not measured | reports P1b and X1 |
+| + `rerank-3-lite`, 20 candidates | 1,434 ms p50 / 9.5 s p95; R@5 90.0 % against 80.0 %, MRR 0.761 against 0.641 | **0.14 USD per 1,000** — about 6,800 tokens a query, the candidates' texts | [eval/rerank.md](eval/rerank.md), "Cost and latency"; report P1c |
+| an agent's session | `tools/list` at the start: 26,497 B, 6,305 tokens, 20 tools — the price of the catalog every client reads | per session, not per call | report MCP1b (the stand), 2026-12-05 |
+| 1,000 chunks embedded | 5,758 chunks: 15 s to store, 361–703 s with their vectors; 0.0062–0.0326 USD on five imports (X1 two, P1b one, P1d two) — the same tokens at five prices, OpenRouter's routing | **1.1–5.7 USD per 1 M chunks**; 63–122 s per 1,000 chunks; 1.16 M tokens for the corpus (§4.4), about 200,000 per 1,000 chunks — 0.002 USD at 0.010 USD per 1 M | eval/helixdb.md, "The import"; reports P1b, P1d; §4.4 |
+| the vectors' memory | 23.6 MB at 1024 (f32: 4.1 KB a chunk); the server 178 MiB after the load, 462 MiB with two indexes, 741 MiB after 150 searches | 4.1 MB per 1,000 chunks | [helixdb.md](helixdb.md) §6 |
+| the width 512 | the store's vector search 209.7 ms (−28 %); 11.8 MB (−50 %); R@5 80.0 % (equal), MRR 0.630 (−0.011) — an export of the branch with the width unpinned, not a build of it | 2.1 MB per 1,000 chunks | report P1d |
+
+**The rules.** A search pays one provider call and a write pays by the chunk that changed; the reranker stays
+opt-in — its 0.14 USD per 1,000 is 4 to 47 times the rest of a search's price, for ten points of R@5. A bulk
+sequence ends with one awaited write: 1,000 awaited writes are 1.7 minutes, the same writes unawaited 1.1 s.
+The width is the presets' decision (512 halves the bytes and makes the search 28 % faster at an equal R@5).
+Not measured, a step each: the query-vector cache's share of hits on a real load (4,096 entries,
+`internal/embed/cache.go`); what a second import embeds again; the provider's own usage per call.
+
+### The development
+
+The port and what follows it are made by unattended workers, one step per run (`run/WORKER.md`), in two
+classes of model: `strong` (glm-5.4) for judgment and new code, `fast` (glm-5.3-flash) for mechanics. 47 runs
+were logged from 2026-12-04 21:55 to 2026-12-05 06:23 UTC (`run/runs/tokens.log`); without the pump's own
+probes: 40 runs that closed 32 steps.
+
+| class | runs | a run, median | a step (its runs summed): median · third quartile · the most | a run's wall, median | a run's output, median |
+|---|---|---|---|---|---|
+| `strong` | 22 | 7.12 M tokens | 7.87 M · 10.62 M · W1f, 28.1 M in 3 runs | 1,076 s | 25,953 |
+| `fast` | 18 | 3.12 M | 3.35 M · 8.71 M · W1c, 51.1 M in 2 runs | 778 s | 10,502 |
+
+- 289.0 M tokens in all: 282.8 M (97.9 %) are reads of the context the model already had, 5.3 M came
+  uncached, 0.84 M were written.
+- A cold worker reads little before it starts: a median of 161,879 tokens until its first write (22,418
+  uncached, 142,976 cached; four model steps) — 2.1 % of a `strong` run's tokens, 6.2 % of a `fast` one's.
+  The reading is not what a run costs; its length is.
+- A warm agent — a session that already holds the context — is not in the log at all: there is no number.
+- No price: the gateway reports a cost of 0 in every event of every run, and no file of the pipeline names
+  either model's price. The tokens are the measure.
+- 9 of the 40 runs went past 25 minutes, the longest 2,112 s; six steps needed a second or a third run —
+  W1c, W1f, P1d, P1f, S1, X1.
+- The two most expensive steps of the log ran `fast`: W1c (51.1 M) and W1d (28.4 M), the test mechanics of
+  the wiring. The size of a step sets its cost, not its class.
+
+**The rules.** The norm of a step is the median of its class — 8 M tokens for a `strong` step, 3.5 M for a
+`fast` one — and its ceiling the third quartile, 10 M and 8 M: past the ceiling a step is split. The worker
+writes where it stopped at its next commit, and the rest becomes a row of its own with a task file of its
+own — never a second run on the same row. A task is written to fit one run of 25 minutes: one package, or
+one family of files. The class follows the task, and a large mechanical task is split before it is made
+`fast`: `fast` for merges, formatters, the gates and a measured run with no decision to take (P1c 1.8 M, M1
+0.8 M, G1 1.6 M); `strong` for new code, a decision rule, a number that goes into a document, and a step that
+may block (a `fast` step that blocks is re-queued once on the strong model). A split is cheap — the cold
+start is 2–6 % — and a run that goes on pays its whole context again at every step.
+
+### The infrastructure
+
+| what | measured | source |
+|---|---|---|
+| the suite | 1,238 tests, none skipped, at `1b00bea`, `-race -p 1`: store 61 s, service 84 s, mcp 50 s, helixdb 11.7 s, api 5.0 s with a server (212 s); the seven packages without one 32 s | report G1 |
+| a build | 6–8 s for the binaries of the branch | reports P1d, P1e |
+| the host | 4 CPUs; 7,750 MB of RAM, 1,981 MB available at 06:24 UTC on 2026-12-05 (1,407 MB while a test ran at 05:38, 2,265 MB at 05:42); the swap, 2,047 MB, full in every sample; 18 GB free of 72 | `free -m`, `df`; report P1e |
+| the engine | ready in 0.13 s, 49 MiB; 178 → 462 → 741 MiB on the corpus; cache budgets 960 MiB of a 1.3 GiB limit; an index build OOM-killed at a 900 MiB limit | [helixdb.md](helixdb.md) §6 |
+| the WAL | 100 ms by default: an awaited write 101 ms, 2.3–3.3 ms at 1 ms; unawaited about 1 ms, and a crash loses 250–298 of 300 such writes; one awaited write makes the earlier ones durable | [helixdb.md](helixdb.md) §6 |
+| the credits | 4.18 of 10 USD left at 06:24 UTC on 2026-12-05; the measurements since X1's first reading took 0.150 — X1 0.049, P1d 0.039, P1b at most 0.033, P1c nothing; the rest no report attributes | `/api/v1/credits`; the reports X1, P1b, P1c, P1d |
+
+**The rules.** One build or one test at a time, `-p 1`, behind the lock: a test run leaves 1.4 GB available
+with the swap full. The suite runs a package at a time — the five packages that need a server are 212 of the
+244 timed seconds. Every measurement reads the credits before and after (one free GET) and writes both in its
+report; a run costs at most 1 USD, and a whole one — two imports and three arms — is 0.05 USD, so the 4.18
+left are some 80 of those.
