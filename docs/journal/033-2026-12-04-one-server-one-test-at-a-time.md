@@ -49,6 +49,6 @@ the `TestMain` of every package that uses them (`internal/store`,
 `internal/service`, `internal/api`, `internal/bearer`, `internal/mcp`,
 `cmd/capsa`, the root). `.github/workflows/ci.yml` copies the server out of
 the pinned image into `HELIX_BIN` and guards on its presence. Commits
-`29ffe9b` and `91b4284` (the lock), `ebf5b26` (the harness) on
+`5379c01` and `36b0b18` (the lock), `e3ef22c` (the harness) on
 `feat/helix-store`; the suites after them: 1 238 ran, 0 skipped with a server
 (the gates of 2026-12-05).

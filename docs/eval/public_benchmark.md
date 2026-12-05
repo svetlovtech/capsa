@@ -18,7 +18,7 @@ same splits, word search reached 61.6% and 72.7%, respectively.
 | SciFact · 300 claims | Word | 72.7% | 79.0% | 0.605 | 0.64156 | 0.665 | [Output](https://github.com/svetlovtech/capsa/actions/runs/47534480485/job/145718751817) |
 | SciFact · 300 claims | Vector | 75.3% | 81.3% | 0.635 | 0.67097 | 0.665 | [Output](https://github.com/svetlovtech/capsa/actions/runs/47534480485/job/145718751864) |
 
-All four jobs used Ubuntu 24.04 runners, checkout `149dc4abe0ed0687f0bc15f3cffd7b4e598823c5`
+All four jobs used Ubuntu 24.04 runners, checkout `9dbd1fe3dc10c4717612f43e0420090fb548e06a`
 and HelixDB v0.0.21, image digest
 `sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3`.
 Ollama 0.40.21 served `all-minilm:22m` locally on CPU at 384 dimensions, model

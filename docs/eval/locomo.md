@@ -14,7 +14,7 @@ evidence for **82.3%**, compared with **70.9%** for word search.
 ## Measured results
 
 All eight arms ran on 2026-12-05 with capsa commit
-[`90dbbcb`](https://github.com/svetlovtech/capsa/commit/90dbbcba9a6769550f9343badeb218674191eb2a).
+[`ad59734`](https://github.com/svetlovtech/capsa/commit/ad597341c916702d18d2c30d28412dd552707d41).
 Each row links to its original job. The run artifacts contain ranked session
 paths, per-query ranks, the graph image digest and the product's scores.
 [Measurement run](https://github.com/svetlovtech/capsa/actions/runs/47546593578)

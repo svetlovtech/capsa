@@ -471,7 +471,7 @@ will publish are the presets' step's to bring into `docs/eval/`.
 
 HelixDB v0.0.21, its graph in memory; the corpus of 898 concepts and 5,758 chunks; the vectors
 `Qwen/Qwen3-Embedding-8B` through OpenRouter, 1024 dimensions; measured 2026-12-05 through the product
-([eval/helixdb.md](eval/helixdb.md), the runs `hx-*` at `1b00bea`).
+([eval/helixdb.md](eval/helixdb.md), the runs `hx-*` at `ddb8d7b`).
 
 | what | measured | per 1,000 calls · per 1 M chunks | source |
 |---|---|---|---|
@@ -531,7 +531,7 @@ start is 2–6 % — and a run that goes on pays its whole context again at ever
 
 | what | measured | source |
 |---|---|---|
-| the suite | 1,238 tests, none skipped, at `1b00bea`, `-race -p 1`: store 61 s, service 84 s, mcp 50 s, helixdb 11.7 s, api 5.0 s with a server (212 s); the seven packages without one 32 s | report G1 |
+| the suite | 1,238 tests, none skipped, at `ddb8d7b`, `-race -p 1`: store 61 s, service 84 s, mcp 50 s, helixdb 11.7 s, api 5.0 s with a server (212 s); the seven packages without one 32 s | report G1 |
 | a build | 6–8 s for the binaries of the branch | reports P1d, P1e |
 | the host | 4 CPUs; 7,750 MB of RAM, 1,981 MB available at 06:24 UTC on 2026-12-05 (1,407 MB while a test ran at 05:38, 2,265 MB at 05:42); the swap, 2,047 MB, full in every sample; 18 GB free of 72 | `free -m`, `df`; report P1e |
 | the engine | ready in 0.13 s, 49 MiB; 178 → 462 → 741 MiB on the corpus; cache budgets 960 MiB of a 1.3 GiB limit; an index build OOM-killed at a 900 MiB limit | [helixdb.md](helixdb.md) §6 |

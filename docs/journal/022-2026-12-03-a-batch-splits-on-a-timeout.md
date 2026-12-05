@@ -71,8 +71,8 @@ the instruction, the prefix are shared already).
 
 ## Evidence
 
-- Commits `4bb7f86` (the split) and `88d937e` (the setting), merged in
-  `9073b7f`.
+- Commits `b412ca2` (the split) and `b46472c` (the setting), merged in
+  `e3ec695`.
 - `TestOpenAISplitsABatchThatRunsOutOfTime` and
   `TestOpenAISplitsDownToOneText` sleep: never. The endpoint is an
   `http.RoundTripper` — the seam `OpenAIConfig.Client` offers — that answers

@@ -48,6 +48,6 @@ entry is where a reader of `git blame` is sent.
 `TestTheFilesLaneAndTheCitations`; `internal/store/wiring_additions.go` —
 `Page.From`; `internal/service/derived_test.go` — `TestDerivedFromWrite`;
 `TestTaskLifecycle`, `TestClaimNextReadyTask` (the whole-key prefix). Commits
-on `feat/helix-wiring`: `4a68ae7` (the suite green on the graph), `0f09d59`;
-merged at `0074edf`. The whole suite after them: 1 238 ran, 0 skipped, 0
-failed (the gates of 2026-12-05, `1b00bea`).
+on `feat/helix-wiring`: `1cbefb8` (the suite green on the graph), `044b0fd`;
+merged at `a559318`. The whole suite after them: 1 238 ran, 0 skipped, 0
+failed (the gates of 2026-12-05, `ddb8d7b`).
