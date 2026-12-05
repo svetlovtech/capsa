@@ -162,6 +162,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 		s.expireSessions(ctx)
 		if first {
 			s.relinkOnce(ctx)
+			s.noteNoUser(ctx)
 		}
 		if s.embed != nil {
 			s.indexOnce(ctx)
@@ -172,6 +173,17 @@ func (s *Server) RunWorker(ctx context.Context) error {
 		case <-ticks:
 		}
 	}
+}
+
+// noteNoUser says at start, once, when nobody can sign in to the console:
+// no route makes a user, so the first is the command line's. A store that
+// fails here says nothing — the doctor names it.
+func (s *Server) noteNoUser(ctx context.Context) {
+	users, err := s.svc.ListUsers(ctx)
+	if err != nil || len(users) > 0 {
+		return
+	}
+	s.logger.Warn("capsa: no user can sign in to the console; make the first with `capsa user add --login NAME`")
 }
 
 // relinkOnce is the relink pass at start: every bundle's links are made
