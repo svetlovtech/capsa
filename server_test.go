@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/adminui"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -73,9 +75,26 @@ func TestServerWiresEverything(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, get(http.MethodGet, "/api/admin/bundles", "").Code)
 	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/healthz", "").Code)
 	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/readyz", "").Code)
+	// The console is a React application: "/" and a route answer its page, and
+	// the page names the bundle it loads.
 	adminPage := get(http.MethodGet, "/admin/", "")
 	assert.Equal(t, http.StatusOK, adminPage.Code, "the admin page is served")
+	assert.Contains(t, adminPage.Body.String(), `id="root"`)
+	assert.Equal(t, adminui.CSP, adminPage.Header().Get("Content-Security-Policy"))
+	script := regexp.MustCompile(`src="/admin/(assets/[^"]+\.js)"`).FindStringSubmatch(adminPage.Body.String())
+	require.Len(t, script, 2, "the page names its script")
+	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/"+script[1], "").Code)
+	route := get(http.MethodGet, "/admin/search", "")
+	assert.Equal(t, http.StatusOK, route.Code, "a route of the console answers the page")
+	assert.Equal(t, adminPage.Body.String(), route.Body.String())
+	assert.Equal(t, http.StatusNotFound, get(http.MethodGet, "/admin/nope.txt", "").Code)
 	assert.Equal(t, http.StatusMovedPermanently, get(http.MethodGet, "/admin", "").Code)
+	// The old page keeps its own mount until every section of it has a screen.
+	legacy := get(http.MethodGet, "/admin/legacy/", "")
+	assert.Equal(t, http.StatusOK, legacy.Code, "the old page is served under /admin/legacy/")
+	assert.Contains(t, legacy.Body.String(), "<title>capsa admin</title>")
+	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/legacy/static/app.js", "").Code)
+	assert.Equal(t, http.StatusMovedPermanently, get(http.MethodGet, "/admin/legacy", "").Code)
 	reader, _, err := srv.svc.CreateToken(context.Background(), "test", "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, get(http.MethodGet, "/api/admin/bundles", reader).Code, "a read token does not open the admin API")

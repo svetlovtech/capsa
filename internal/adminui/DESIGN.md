@@ -1,8 +1,39 @@
 # capsa admin: design notes
 
-The console's design system in one place. `static/style.css` is its
+The console's design system in one place. `ui/src/styles.css` is its
 projection; when they drift, this file wins. The landing page under `site/`
 is a sibling voice (same words, same ink) with its own `site/DESIGN.md`.
+
+## How it is built
+
+The console is a React application. The sources are under `ui/` — `src/` in
+the dependency order `api.js` (every request to the admin API), `router.jsx`
+(the History API; a route is the path under `/admin`), `icons.jsx`, `ui.jsx`
+(the shared pieces below), then a file per screen (`login.jsx`, `shell.jsx`,
+`app.jsx`) — and `styles.css` carries the tokens. `npm run build` there
+(Vite, Node v22) writes `static/`: `index.html`, `assets/` (one script and
+one stylesheet, each named with a hash of its content) and the icon. That
+directory is committed and embedded, with the hash of `ui/` beside it;
+`ui_test.go` recomputes the hash and reads the built files, so `go build` and
+CI need no Node, a forgotten build cannot pass, and the policy is checked on
+what the browser is served — never on a development server, which injects
+styles.
+
+**The policy is what it was.** No inline script and no inline style: the
+stylesheet is a file the page links, and React's styles go through the
+CSSOM. A `<style>` is never written (React can hoist one when a page asks
+for `precedence`; the sources never do), API strings are text nodes, nothing
+is loaded from another origin, and no source map travels in the binary.
+
+**The gate is the login.** The first screen is the form (`POST
+/api/admin/login`); `GET /api/admin/me` says whether a session is open, and a
+401 on any route returns to the form, which keeps the route it came from.
+No token is pasted or kept: nothing sensitive — a token, a session, a query —
+reaches a storage or a URL.
+
+**The old page** — one page without a framework — is under `legacy/`,
+served unchanged at `/admin/legacy/` and linked from the shell until each of
+its sections has a screen. Its own notes below stay true of it until then.
 
 ## What it is
 
@@ -147,9 +178,16 @@ it and it does not imply `write`.
 ## Rules for changes
 
 - No inline script or style: the Content-Security-Policy has no
-  `unsafe-inline`. Icons are the `<symbol>` sprite in `index.html`, one
-  16px grid, one 1.5px stroke, round caps; `ui_test.go` checks that every
-  icon the script names is defined.
+  `unsafe-inline`. Icons are `ui/src/icons.jsx`: one 16px grid, one 1.5px
+  stroke, round caps; `ui_test.go` checks that every icon the pages name is
+  defined, and that the built page and the bundle carry no style tag, no
+  style attribute, no event handler and no script URL.
+- A change to `ui/` is followed by `npm run build` there and a commit of
+  `static/`; the bundle's hash fails the test otherwise.
+- The navigation is by task, not by the API: Search, Browse, Board, Queue,
+  State, Logs, Tokens — seven sections in `ui/src/shell.jsx`, a route each.
+  A screen is added there (`SCREENS`); until it is, its section says so and
+  links the old page.
 - API strings reach the DOM through `textContent` (and the node builder,
   which only creates text nodes); `ui_test.go` guards it. Read fields under
   both key shapes with `pick(obj, 'Path', 'path')`: the API mixes `json`

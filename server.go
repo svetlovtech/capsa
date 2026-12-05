@@ -125,6 +125,10 @@ func (s *Server) routes() {
 	// /api/admin call it makes needs the admin token the user enters.
 	mux.Handle("GET /admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
 	mux.Handle("GET /admin/", http.StripPrefix("/admin", adminui.Handler()))
+	// The old page keeps its own mount until each of its sections has a screen
+	// of the console above (the more specific pattern wins).
+	mux.Handle("GET /admin/legacy", http.RedirectHandler("/admin/legacy/", http.StatusMovedPermanently))
+	mux.Handle("GET /admin/legacy/", http.StripPrefix("/admin/legacy", adminui.LegacyHandler()))
 	s.mux = mux
 }
 
