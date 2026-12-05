@@ -129,7 +129,7 @@ by what the host has:
   is Linux amd64 and arm64 only.
 
   ```bash
-  cid=$(docker create ghcr.io/helixdb/helixdb:v0.0.21)   # podman: the same three commands
+  cid=$(docker create ghcr.io/helixdb/helixdb:v0.0.21)   # podman: the same commands, not tried here
   docker cp "$cid":/bin/helix-server ~/.local/bin/helix-server && docker rm "$cid"
   mkdir -p ~/.local/share/helix
   HELIX_HTTP_ADDR=127.0.0.1:6969 HELIX_GRPC_ADDR=127.0.0.1:8081 \
