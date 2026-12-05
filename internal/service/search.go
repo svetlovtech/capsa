@@ -822,9 +822,12 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 // Stats' fold of the query log: a page of statsFoldRows rows while a page
 // comes back full, at most statsFoldPages. The janitor's pass folds the
 // log's bulk (store.QueryLogFoldPage a pass); this one keeps the fold
-// moving between two passes without making the console's status wait on the
-// log. A page costs its rows, about 50 µs each at 1,000 rows a page
-// (2026-12-05); a page of this size is not measured yet.
+// moving between two passes. It does not make a backlog cheap: the
+// statistics walk every unfolded row — Stats is 5.3 s over 100,000 of them
+// and 4.8 ms once they are folded (2026-12-05,
+// BenchmarkH1StatsAfterFold) — so the janitor's pass is what clears one. A
+// page of this size is 12.6 / 16.6 ms p50 / p95 behind 10,000 rows
+// (BenchmarkH1FoldSmall): its requests more than its rows.
 const (
 	statsFoldRows  = 100
 	statsFoldPages = 5

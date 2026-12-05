@@ -259,8 +259,11 @@ v0.0.13–v0.0.21.
   (`Service.FoldQueryLog`, the janitor's door; `Stats` folds a small page
   before it reads), and `QueryStats` reads the counters and the unfolded
   tail, walked to its end in pages — a backlog before the fold is true in
-  the statistics, and costs a page a thousand rows of it. Until a janitor's
-  pass deletes old rows, the log's size is the installation's to watch.
+  the statistics, and costs a page a thousand rows of it: `Stats` is
+  4.8 / 7.1 ms p50 / p95 at 100,000 folded rows and 5.3 s with none folded
+  (`BenchmarkH1StatsAfterFold`); the fold clears 100,000 in 90 pages, 74 ms
+  a page. Until a janitor's pass deletes old rows, the log's size is the
+  installation's to watch.
 
 ## 7. Known issues that touch capsa (GitHub, read 2026-12-03)
 
