@@ -2,6 +2,7 @@
 
 ### Added
 
+- A [presets page](docs/eval/presets.md): quality × price × latency on the graph for `local`, `cheap` and `best`, every number with its run; the README's table under "Quality and cost". The shipped values are `cheap`'s — recipe `v2`, 512 wide, no reranker — and each of the two defaults becomes so in a commit of its own.
 - A [LoCoMo retrieval benchmark](docs/eval/locomo.md) measures session retrieval with audited evidence, split by conversation and pooled. Evaluation reports include custom categories from the question set.
 
 - A weekly [HelixDB image watch](.github/workflows/helix-watch.yml) tracks newer stable server images in one upgrade issue with the pin locations and verification checklist.

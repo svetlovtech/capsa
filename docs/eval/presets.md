@@ -1,0 +1,142 @@
+# The presets: quality × price × latency, and the values capsa ships with
+
+Written on 2026-12-05 from the runs of the quality steps, each named beside its
+row. A preset is a named choice of an embedding recipe, a model and its width, a
+reranker and a search mode. The question set is the product's own benchmark:
+75 questions over `agentops-okf` (898 concepts, 5,758 chunks; 70 answerable, 5
+negative), one `memory_search` a question, `limit: 50`, scored by
+[recompute_agentops.py](recompute_agentops.py). **Every row of the first two
+tables was measured on the graph** — HelixDB v0.0.21, through the product — on
+2026-12-05; the rows before the graph stand under their own label and never in
+these columns ([agentops_okf.md](agentops_okf.md)).
+
+## 1. Quality on the graph
+
+| arm — recipe · width · reranker | R@1 | R@3 | R@5 | R@10 | MRR@10 | the run |
+|---|---|---|---|---|---|---|
+| `v1` · 1024 · none | 51.4 | 74.3 | 80.0 | 85.7 | 0.641 | [helixdb.md](helixdb.md), 2026-12-05 |
+| `v1` · 1024 · `rerank-3-lite` | 64.3 | 88.6 | 90.0 | 90.0 | 0.761 | the same |
+| **`v2` · 1024 · none** | **64.3** | **85.7** | **88.6** | **94.3** | **0.749** | run A |
+| `v2` · 1024 · `rerank-3-lite` | 64.3 | 84.3 | 85.7 | 85.7 | 0.737 | run A |
+| `v1` · 512 · none | 50.0 | 74.3 | 80.0 | 85.7 | 0.630 | run B |
+| `v1` · 256 · none | 44.3 | 72.9 | 78.6 | 84.3 | 0.591 | run C |
+| `v2` · 512 · none — the shipped values | — | — | **not measured** | — | — | — |
+| the words (BM25), `CAPSA_FTS_NORM` off | 30.0 | 50.0 | 58.6 | 67.1 | 0.419 | [helixdb.md](helixdb.md) |
+| the words, `CAPSA_FTS_NORM` on | 30.0 | 52.9 | 61.4 | 68.6 | 0.429 | run D |
+| the words, on, + `rerank-3-lite` | 52.9 | 74.3 | 75.7 | 77.1 | 0.638 | run D |
+
+Paired at R@5 against the arm measured beside it (of 70): `v2` against `v1` at
+1024 — both 55, only `v1` 1, only `v2` 7; `v2` with the reranker against `v1`
+with it — both 60, 3 / 0: **the reranker inverts the order of the recipes**.
+512 against 1024 — both 55, 1 / 1. The words on against off — both 39, 2 / 4.
+
+**The runs.** Run A (04:28–05:03 UTC, the commit that introduced
+`CAPSA_EMBEDDINGS_RECIPE`, 2026-12-05): `CAPSA_EMBEDDINGS_RECIPE=v2`
+on `Qwen/Qwen3-Embedding-8B` through OpenRouter, the server in memory, the
+before-arm the kept answers of the same morning's run. Run B and run C
+(04:36–05:33 UTC, the same day): the same model, `CAPSA_EMBEDDINGS_DIM` 512
+then 256, the width's pin lifted in an export of the branch and not yet in the
+product, the before-arm the same kept answers. Run D (the normalisation): the
+setting on, the corpus twice in the
+index — once alone after the fill-pass it reads 60.0 at R@5 (morph 10 of 15
+against 11).
+
+## 2. Latency and price on the graph
+
+| arm | the service, p50 / p95 | the store's call, p50 / p95 | the query's embedding, USD per 1,000 searches | the reranker, USD per 1,000 searches | an import of the 5,758 chunks |
+|---|---|---|---|---|---|
+| `v1` · 1024 · none | 829 ms / 29.1 s | 293 / 324 ms | 0.003–0.033 | 0 | 0.0062–0.0326 USD, 361–703 s |
+| `v1` · 1024 · `rerank-3-lite` | 1 434 ms / 9.5 s | the same | the same | 0.14 | the same |
+| `v2` · 1024 · none | not measured | not measured | 0.033 | 0 | 0.0179 USD, 440.5 s |
+| `v1` · 512 · none | 1 448 / 7 202 ms | 210 / 244 ms | at most 0.015 | 0 | 0.0191 USD, 429.0 s |
+| `v1` · 256 · none | 763 / 10 074 ms | 151 / 171 ms | at most 0.017 | 0 | 0.0177 USD, 432.6 s |
+| the words, off | 15.3 s for the 75 questions | 55 ms ([helixdb.md](helixdb.md)); 58 / 72 (run D) | 0 | 0 | no vector to make; 15–18 s without embeddings |
+| the words, on | 15.9 s for the 75 questions | 51 / 58 ms | 0 | 0 | the same; run D's reranked arm 0.0067 USD for 75 questions |
+
+**The arithmetic, from what a run measured.** The service's time is
+`latency_ms` of the pass's 75 calls, the provider's call included — that call
+is most of it, and the p95 is the provider's (the slowest call of one morning:
+46 s). The store's call is `BenchmarkX1CallCost`, 200 calls. A price is a
+window's measured cost: `v2` — 0.0025 USD for 75 questions ÷ 75 × 1,000 =
+0.033; 512 and 256 — the pass and the benchmark together 0.0011 and 0.0013 USD,
+so the pass alone is under 0.015 and 0.017 per 1,000. The range 0.003–0.033 is
+the README's ("What a search costs", after [design.md](../design.md) §12): two
+hosted runs of the query's embedding. The reranker cost about
+0.010 USD for 75 questions on `v1` — 0.13 per 1,000; 0.14 is the same figure
+at 0.00014 a query, and on `v2` its window is not separable from another
+step's import. **The price per 1M
+tokens written is not measured for any preset**: no run counted an import's
+tokens — what was measured is the price of one import of this corpus, in the
+last column. A hosted model's two runs of the same import differ five times
+(0.0062 and 0.0326 USD) for a reason not measured.
+
+**What a narrower width moves.** A 512-wide vector is 11.8 MB for this corpus
+against 23.6 MB at 1024 (4 bytes × width × 5,758 — arithmetic, not a file the
+in-memory server wrote) and the store's vector search answers in 210 ms at p50
+against 293 (−28 %); at 256, 5.9 MB and 151 ms, under the quality floor (MRR
+0.591 against 0.621 allowed). The service's time did not follow: it is the
+provider's. The [resource benchmark](resources.md) ran at 1024 and says nothing
+about another width.
+
+## 3. Before the graph — never beside a row above
+
+| arm (the harness, 2026-12-04, [rerank.md](rerank.md)) | R@5 / MRR | + `rerank-3-lite` | a query's embedding | the corpus embedded | price |
+|---|---|---|---|---|---|
+| `embeddinggemma-2:270m`, 768 wide, the title's recipe | 72.9 % / 0.543 | 84.3 % / 0.731 | 112 ms at the median, 206 at p95 | 5,830 s | 0 USD a search |
+| the same on PostgreSQL: `rerank-5-fast`, `qwen3-reranker-8b` | 87 % / 0.725; 89 % / 0.716 | — | 353 and 559 ms a call | — | 0.13 and 1.70 USD per 1,000 searches |
+
+## 4. The presets
+
+| preset | what it is | R@5 / MRR on the graph | USD per 1,000 searches | the service, p50 / p95 | what a user sets | status |
+|---|---|---|---|---|---|---|
+| `local` | a local model, 0 USD a search | not measured through the product | 0 | not measured | `CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_DIM` (768 for the model above), `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | **a proposal**: its rows are the harness's |
+| `cheap` | `v2`, the default model, no reranker | 88.6 % / 0.749 at 1024 wide; **not measured at 512** | 0.033 at 1024 wide | not measured | the shipped values; today `CAPSA_EMBEDDINGS_RECIPE=v2` and `CAPSA_EMBEDDINGS_DIM=512` | **the shipped values**; a proposal by the letter until its row at 512 is measured |
+| `best` | `v1` + `rerank-3-lite` — the highest R@5 measured | 90.0 % / 0.761 | 0.14 + the embedding's 0.003–0.033 | 1 434 ms / 9.5 s | `CAPSA_EMBEDDINGS_RECIPE=v1` and the reranker's variables (the README, "Reranking") | **every number but one is on the graph** |
+
+**The rule, applied.** A preset is offered when each of its numbers is measured
+on the graph through the product. `best` is the highest R@5 measured, whatever
+it costs: 90.0 %, the vectors of `v1` with `rerank-3-lite`. `cheap` is the least
+expensive arm within three questions of it: `v2` alone, 88.6 % — one question
+under `best`, no reranker to pay. No preset is offered today by the letter of
+the rule: the price per 1M tokens written is measured for none, `cheap` has no
+latency and no row at its width, `local` has nothing on the graph.
+
+**What was measured and not taken.** The reranker on `v2` found less than `v2`
+alone (85.7 against 88.6) at 0.14 USD a thousand queries: it is not in `cheap`,
+and it stays in `best` only as `v1`'s arm until a run on the shipped values
+shows it above `v2` alone. The Russian normalisation of the word search: 61.4
+against 58.6, two questions lost where one is allowed — `CAPSA_FTS_NORM` stays
+opt-in. The hybrid (vectors + BM25, fused in Go): 75.7 % / 0.566 against the
+vectors' 80.0 / 0.637 of the same run — out of the tree. The ranking signals
+without a model (trust, freshness, the concept's type): none gains three
+questions or 0.03 of MRR; the type costs seven — out of the tree.
+
+## 5. The defaults
+
+The shipped values are `cheap`'s: quality first, then price. A default moves
+only by the rule of its own step:
+
+| setting | shipped at this page's first commit | the rule | measured |
+|---|---|---|---|
+| `CAPSA_EMBEDDINGS_RECIPE` | `v1` | both R@5 and MRR better, at most one question lost | 88.6 against 80.0, 0.749 against 0.641, one lost of 70 — holds |
+| `CAPSA_EMBEDDINGS_DIM` | 1024 | the narrowest width within one question and 0.02 of MRR | 512: equal at R@5, −0.011 — holds; 256 fails on MRR |
+| `CAPSA_RERANK_BASE_URL` | unset — opt-in | not below `v2` alone | 85.7 against 88.6 — stays off |
+| `CAPSA_FTS_NORM` | `0` — opt-in | both better, at most one question lost | loses two — stays off |
+
+The recipe and the width are chosen — `v2` and 512 — and each becomes the
+default in a commit of its own; until then the two variables of `cheap` are the
+user's to set. What a switch costs a stored installation: every stored vector
+is another identity's (`<model>` is `v1` at 1024; `<model>@v2@512` is the new
+one) and is not ranked until `capsa index` has made it again — `capsa doctor`
+names the count while they wait; and a graph that already holds 1024-wide
+vectors cannot take a 512-wide index until the old vectors are cleared, which
+no command does yet: such an installation keeps `CAPSA_EMBEDDINGS_DIM=1024`.
+
+## What is still not measured
+
+- `v2` at 512 — the shipped values as one arm: its quality, its latency, its
+  price per 1,000 searches.
+- The reranker on the shipped values: above `v2` alone or not.
+- The service's p50 / p95 of `v2` at any width.
+- The price per 1M tokens written: no import counted its tokens.
+- `local` through the product: the host has no Ollama; the harness's rows stand.

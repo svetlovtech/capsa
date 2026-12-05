@@ -475,8 +475,8 @@ One process over one server. Every request passes `internal/bearer` once; the ha
 
 What a call, a write and a day of work on this code cost, as measured — every number with the run it comes
 from. Three levels: the product's own run, the development, the infrastructure. The reports named here (X1,
-G1, P1b, P1c, P1d, P1e) are the port pipeline's (`run/reports/<ID>.md` in its mirror); the rows the presets
-will publish are the presets' step's to bring into `docs/eval/`.
+G1, P1b, P1c, P1d, P1e) are the port pipeline's (`run/reports/<ID>.md` in its mirror); the presets' rows — quality,
+price and latency on the graph, each with its run — are in [presets.md](eval/presets.md).
 
 ### The product's run
 
