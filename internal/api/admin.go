@@ -36,7 +36,7 @@ func NewHandler(svc *service.Service) *Handler { return &Handler{svc: svc} }
 // Register mounts the admin routes on the mux, each behind the admin scope.
 func (h *Handler) Register(mux *http.ServeMux) {
 	route := func(method, pattern string, next http.HandlerFunc) {
-		mux.Handle(method+" "+Prefix+pattern, bearer.Wrap(h.svc, store.ScopeAdmin, next))
+		mux.Handle(method+" "+Prefix+pattern, bearer.WrapAdmin(h.svc, store.ScopeAdmin, next))
 	}
 	route("GET", "/bundles", h.listBundles)
 	route("POST", "/bundles", h.createBundle)
@@ -76,6 +76,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("GET", "/stats", h.stats)
 	route("GET", "/queries", h.queries)
 	route("GET", "/audit", h.audit)
+	h.registerLogin(mux) // the login's three routes, outside the bearer
 }
 
 func (h *Handler) listBundles(w http.ResponseWriter, r *http.Request) {

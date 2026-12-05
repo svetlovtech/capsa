@@ -60,9 +60,12 @@ func TestServerWiresEverything(t *testing.T) {
 	assert.Same(t, srv.svc, srv.Service(), "the CLI subcommands work through the service")
 
 	// Routes: health open, the admin API behind the admin scope, MCP at /mcp.
+	// Every request is made from loopback — httptest's own peer is not, and
+	// the console answers a loopback peer alone (P3e).
 	get := func(method, path, token string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, http.NoBody)
+		req.RemoteAddr = "127.0.0.1:4000"
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -76,6 +79,29 @@ func TestServerWiresEverything(t *testing.T) {
 	adminPage := get(http.MethodGet, "/admin/", "")
 	assert.Equal(t, http.StatusOK, adminPage.Code, "the admin page is served")
 	assert.Equal(t, http.StatusMovedPermanently, get(http.MethodGet, "/admin", "").Code)
+	// The console and the routes of its login answer a loopback peer alone:
+	// 404 from any other, with a session, with a bearer, with nothing. The
+	// bearer routes answer as they did.
+	outside := func(method, path, token string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, http.NoBody) // the peer: 192.0.2.1
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		srv.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, path := range []string{"/admin", "/admin/", "/admin/static/app.js"} {
+		for _, token := range []string{"", "mem_whatever"} {
+			assert.Equal(t, http.StatusNotFound, outside(http.MethodGet, path, token), "%s %q", path, token)
+		}
+	}
+	for _, path := range []string{"/api/admin/login", "/api/admin/logout"} {
+		assert.Equal(t, http.StatusNotFound, outside(http.MethodPost, path, ""))
+	}
+	assert.Equal(t, http.StatusNotFound, outside(http.MethodGet, "/api/admin/me", ""))
+	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/static/app.js", "").Code, "the console's files, from loopback")
 	reader, _, err := srv.svc.CreateToken(context.Background(), "test", "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, get(http.MethodGet, "/api/admin/bundles", reader).Code, "a read token does not open the admin API")
