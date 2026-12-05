@@ -163,6 +163,12 @@ newest rows of the query
 log — mode, latency, count — filtered by tool and mode (the log keeps no
 bundle), and a row runs its query again from what the page holds. The query is
 content: it lives in the page's memory alone, never in a URL or a storage.
+**What the agent gets** sits under each table, closed: its line names the count
+of bytes, and the open form is the same answer as `memory_search` shapes it —
+the tool's keys alone, none of the explanation's — before the tool's byte
+budget. Every state has a way forward: a leg before its first search says to
+type a query and press Search; an empty answer says to try the other leg or
+other words, and the word leg adds that a word is matched whole.
 
 **Episode log and the mark bar.** The Episodes zone lists the newest notes
 with their place — `waiting` in the consolidation queue, or the outcome
@@ -312,17 +318,21 @@ system Chrome, no browser download), twice:
    `View`.
 6. **The search playground (2026-12-05).** The same Chrome over the built
    bundle against a stub of the routes the screen reads (`/me`, `/status`,
-   `/bundles`, `/search`, `/queries`): **39 checks, 0 failures**. The route;
-   one leg — the head with the mode, the reranker and the latency, the
-   source chip with a text label, both scores, the text's line break,
-   tabular figures, the model that made the hit's vector; two legs — one
-   table each, a hit keeping its place in both, a pending vector named;
-   «more like this chunk»; the empty answer, the fallback, low confidence;
-   the history's rows, filter and re-run; the four widths without a sideways
-   scroll; dark mode; one `h1`, no skipped heading, every button named; no
-   storage, no console error; and the AA contrast gate — every text of the
-   screen's main area over its effective background, 4.5:1 (3:1 for large
-   text), 71 texts in each mode. It found a hidden column header escaping
+   `/bundles`, `/search`, `/queries`): **52 checks, 0 failures**. The route;
+   the leg before its first search says what to do; one leg — the head with
+   the mode, the reranker and the latency, the source chip with a text
+   label, both scores, the text's line break, tabular figures, the model
+   that made the hit's vector, «what the agent gets» (the bytes on the
+   closed form, the tool's shape inside and none of the explanation's keys,
+   the form wraps, a keyboard opens it); two legs — one table each, a hit
+   keeping its place in both, a pending vector named; «more like this
+   chunk»; the empty answer and what to try next, the fallback, low
+   confidence; the history's rows, filter and re-run; the four widths
+   without a sideways scroll; dark mode; one `h1`, no skipped heading,
+   every button named; no storage, no console error; and the AA contrast
+   gate — every text of the screen's main area over its effective
+   background, the raw form open, 4.5:1 (3:1 for large text), 93 texts in
+   each mode. It found a hidden column header escaping
    the history's scroll wrapper (the page 929 px wide at 768): a visible
    header now. Not run yet: the drive against a live instance.
 

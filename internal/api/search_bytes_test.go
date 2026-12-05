@@ -27,9 +27,11 @@ import (
 // arguments an agent sends, beside the playground's requests with the same
 // ones. The figures are logged on every run — the presets read them
 // (`go test ./internal/api/ -run TestSearchAnswerBytes -v`). What is
-// asserted: the two answer the same hits, the explanation stays beside the
-// answer and never becomes a second one, and no vector travels. The smoke
-// bundle is three fictional concepts.
+// asserted: the two answer the same hits, the view's `agent_answer` is
+// memory_search's document with the same count of bytes (so this answer is
+// under the byte budget — the budget is not assumed), the explanation stays beside the answer and never
+// becomes a second one, and no vector travels. The smoke bundle is three
+// fictional concepts.
 func TestSearchAnswerBytes(t *testing.T) {
 	repo := store.New(testdb.New(t))
 	svc := service.New(repo, embed.NewFake(1024), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankCandidates: 20})
@@ -56,7 +58,7 @@ func TestSearchAnswerBytes(t *testing.T) {
 	// beside.
 	mcpServer := httptest.NewServer(mcp.New(svc, mcp.Options{Version: "test"}).Handler())
 	t.Cleanup(mcpServer.Close)
-	agent := func(name, args string) (n, text int) {
+	agent := func(name, args string) (n, text int, answer string) {
 		var params map[string]any
 		require.NoError(t, json.Unmarshal([]byte(args), &params))
 		params["_meta"] = map[string]any{
@@ -90,45 +92,67 @@ func TestSearchAnswerBytes(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &env))
 		require.False(t, env.Result.IsError, string(raw))
 		require.Len(t, env.Result.Content, 1)
-		answer, _ := env.Result.Content[0]["text"].(string)
+		answer, _ = env.Result.Content[0]["text"].(string)
 		var res struct {
 			Hits []json.RawMessage `json:"hits"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(answer), &res))
 		text = len(answer)
 		t.Logf("agent   %-44s %4d hits · text %5d B · structuredContent %5d B · body %6d B", name, len(res.Hits), text, len(env.Result.StructuredContent), len(raw))
-		return len(res.Hits), text
+		return len(res.Hits), text, answer
 	}
 
 	// The console's side: the playground's request for a leg.
-	screen := func(name, query string) (n, bytes int) {
+	// own is the body without the agent's copy of the answer: what the
+	// explanation costs beside what the agent gets.
+	screen := func(name, query string) (n, own int, agentCopy string) {
 		r := call(t, h, "GET", "/api/admin/search?"+query, admin, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		assert.NotContains(t, r.raw, `"embedding"`, "never a vector in the answer")
 		var res struct {
-			Hits []json.RawMessage `json:"hits"`
+			Hits        []json.RawMessage `json:"hits"`
+			AgentAnswer string            `json:"agent_answer"`
+			AgentBytes  int               `json:"agent_bytes"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(r.raw), &res))
-		t.Logf("screen  %-44s %4d hits · body %6d B", name, len(res.Hits), len(r.raw))
-		return len(res.Hits), len(r.raw)
+		assert.Equal(t, len(res.AgentAnswer), res.AgentBytes, "agent_bytes is the length of agent_answer")
+		encoded, err := json.Marshal(res.AgentAnswer)
+		require.NoError(t, err)
+		t.Logf("screen  %-44s %4d hits · body %6d B · the agent's copy %5d B · the explanation %5d B", name, len(res.Hits), len(r.raw), len(encoded), len(r.raw)-len(encoded))
+		return len(res.Hits), len(r.raw) - len(encoded), res.AgentAnswer
 	}
 
 	const query = "lighthouse telemetry deploy"
 	// The agent's default: the server's choice, a reranker configured.
-	n, text := agent("memory_search (the server's choice)", `{"name":"memory_search","arguments":{"query":"`+query+`","bundle":"smoke"}}`)
+	n, text, toolText := agent("memory_search (the server's choice)", `{"name":"memory_search","arguments":{"query":"`+query+`","bundle":"smoke"}}`)
 	require.Positive(t, n, "the fake provider answers and the stub ranks")
 	agent("memory_search, fields path and score", `{"name":"memory_search","arguments":{"query":"`+query+`","bundle":"smoke","fields":["path","score"]}}`)
 
 	// The screen's requests, the same arguments; the hit count is the
 	// agent's when neither names a leg.
-	got, _ := screen("/search (the server's choice)", "q="+url.QueryEscape(query)+"&bundle=smoke")
+	got, _, agentCopy := screen("/search (the server's choice)", "q="+url.QueryEscape(query)+"&bundle=smoke")
 	assert.Equal(t, n, got, "the screen shows the answer the agent gets")
-	_, wide := screen("/search mode=vector", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=vector")
+	// «What the agent gets» is memory_search's answer: the same document
+	// and the same count of bytes as the text the tool hands the model. The
+	// client's library orders the keys its own way (the SDK's text is sorted,
+	// the service's is in its fields' order), so what is pinned is the
+	// document and its length. The two differ the day the budget cuts the
+	// tool's — this answer is under it.
+	assert.JSONEq(t, toolText, agentCopy, "agent_answer is memory_search's answer")
+	assert.Equal(t, len(toolText), len(agentCopy), "and the same count of bytes")
+	_, wide, vectorCopy := screen("/search mode=vector", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=vector")
+	assert.JSONEq(t, toolText, vectorCopy, "a vector leg with the reranker on is the server's choice")
 	screen("/search mode=vector rerank=off", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=vector&rerank=off")
-	screen("/search mode=word", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=word")
+	_, _, wordCopy := screen("/search mode=word", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=word")
 	screen("/search mode=word rerank=off", "q="+url.QueryEscape(query)+"&bundle=smoke&mode=word&rerank=off")
+	var shaped struct {
+		Mode string `json:"mode"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(wordCopy), &shaped))
+	assert.True(t, strings.HasPrefix(shaped.Mode, "fts"), "the word leg's copy carries the mode the route answers with: %q", shaped.Mode)
 
 	// The explanation is beside the answer: the view is the tool's answer
-	// with a little on each hit, never a second answer.
-	assert.Less(t, wide, 2*text+200, "the playground's request stays under twice the agent's text")
+	// with a little on each hit, never a second one. The agent's copy is
+	// counted apart — it is the agent's bytes, shown as they are.
+	assert.Less(t, wide, 2*text+200, "the playground's own part stays under twice the agent's text")
 }

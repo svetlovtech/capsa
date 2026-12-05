@@ -9,6 +9,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -215,7 +216,18 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	view := searchView{Result: *out, Hits: make([]hitView, len(out.Hits)), LatencyMs: out.LatencyMs}
+	// The agent's answer: the service's Result is what memory_search
+	// marshals (its explanation is `json:"-"`), before the tool's byte
+	// budget fits it. A client's library orders the keys its own way;
+	// TestSearchAnswerBytes pins the document and the count of bytes against
+	// /mcp on an answer that is under the budget.
+	agent, err := json.Marshal(out)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	view := searchView{Result: *out, Hits: make([]hitView, len(out.Hits)), LatencyMs: out.LatencyMs,
+		AgentAnswer: string(agent), AgentBytes: len(agent)}
 	for i := range out.Hits {
 		view.Hits[i] = hitView{Hit: out.Hits[i], Ord: out.Hits[i].Ord, Source: out.Hits[i].Source, SearchScore: out.Hits[i].SearchScore,
 			EmbeddingModel: out.Hits[i].EmbeddingModel, Pending: out.Hits[i].Pending}
@@ -227,11 +239,17 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 // memory_search answers — the mode, the hits, the flags — and beside it what
 // explains the answer: how long it took and, on each hit, its place in the
 // concept, the leg that placed it and the source's score under the
-// reranker's. The tool's own answer carries none of these.
+// reranker's. AgentAnswer is the same answer as memory_search shapes it —
+// the object the tool builds, a JSON string, before the byte budget
+// (CAPSA_MCP_MAX_RESULT_BYTES) shortens a longer one — and AgentBytes its
+// length: the playground shows what the agent gets. The tool's own answer
+// carries none of the explanation.
 type searchView struct {
 	service.Result
-	Hits      []hitView `json:"hits"`
-	LatencyMs int       `json:"latency_ms"`
+	Hits        []hitView `json:"hits"`
+	LatencyMs   int       `json:"latency_ms"`
+	AgentAnswer string    `json:"agent_answer"`
+	AgentBytes  int       `json:"agent_bytes"`
 }
 
 // hitView is a hit with what explains it: its place in the concept, the leg
