@@ -391,6 +391,19 @@ func (s *Service) Remember(ctx context.Context, tok *store.Token, slug, text str
 	if err != nil {
 		return 0, err
 	}
+	if fresh(b) {
+		// The episode hangs under its bundle: a bundle that is not there is
+		// stored first, one request of its own — what the concept write does
+		// in its own. A refused episode leaves the empty bundle, as a refused
+		// concept leaves the one its request created.
+		if _, err := s.repo.UpsertBundle(ctx, slug, "", "", "0.3", s.bundleSettings()); err != nil {
+			return 0, fmt.Errorf("ensure bundle %s: %w", slug, err)
+		}
+		b, err = s.bundle(ctx, slug)
+		if err != nil {
+			return 0, err
+		}
+	}
 	// The row is written in the episode's transaction.
 	id, err := s.repo.InsertEpisode(ctx, b.ID, text, tok.Name, &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: "episode.remember"})
 	if err != nil {
