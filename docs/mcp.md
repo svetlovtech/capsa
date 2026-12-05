@@ -237,6 +237,19 @@ out of the catalog an installation pays whose agents never consolidate, and
 the ceiling of every group set moved with its measured number
 (`catalogCeilings`).
 
+After the task journal (`task_note`; `notes` on `task_claim` and on
+`task_list`) — twenty-one tools — the same measurement, taken on
+2026-12-05 with `TestCatalogTable` over `tools/list`: every group 15 180 B
+for `read` (10 tools), 25 430 B for `read,write` (19) and 27 684 B for
+every scope (21; was 26 577 with twenty); `memory,tasks` 7 973 B (6) and
+16 741 B (14; was 15 634); `memory` alone 6 603 B (5) and 11 001 B (9);
+`memory,consolidate` 9 555 B (6) and 15 435 B (11); `memory,lint` 8 255 B
+(6) and 12 653 B (10); `memory,skills` 9 206 B (7), 13 604 B for
+`read,write` (11) and 15 858 B (13). +1 107 B over the twenty-tool catalog
+for every scope: the tool, `task_claim`'s grown output schema and
+`task_list`'s `notes` count. The tables above are that catalog, measured
+2026-12-03.
+
 ## 4. The byte budget
 
 No tool answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (default 32 KiB;
@@ -345,11 +358,24 @@ an agent follows is §6b.
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `task_create` | write | `bundle`, `title` (required), `description`, `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body`, `derived_from[]` (1–200 episode ids the task comes from, cited on it as on any write) | `{bundle, path, title, status, version}`. Does not claim. |
-| `task_list` | read | `bundle` (required), `status` (default `open`: the work that waits; in_progress \| done \| failed \| cancelled \| `all`), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, depends_on[], blocked_by[], ready, lease?{holder, expires_at}}], next_cursor?}` |
-| `task_claim` | write | `bundle` (required), `path` or `next: true`, `prefix`, `holder` | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at} \| null, renewed?}` — `content` is the task's file (the work), windowed like a concept's; `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. |
+| `task_list` | read | `bundle` (required), `status` (default `open`: the work that waits; in_progress \| done \| failed \| cancelled \| `all`), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}}], next_cursor?}` — `notes` on a task is the count of its journal |
+| `task_claim` | write | `bundle` (required), `path` or `next: true`, `prefix`, `holder` | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at, notes?[]} \| null, renewed?}` — `content` is the task's file (the work), windowed like a concept's; `notes` is the newest notes of the task's journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal (the head of the journal is read back inside the claim's own request); `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. |
 | `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason` (with `fail`) | `{bundle, path, status, version}`. Only the holder may. |
+| `task_note` | write | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal: where a worker says where it stopped. The lease rule: the holder of the task's lease notes freely; a lease of another token refuses the note, naming the holder and the end of the lease; a token that holds no lease notes an open task. The audit row is `task.note`, identifiers only — never the text. |
 
 `task_claim` always answers one shape: the task under `task`, or `null`.
+
+A task's notes are separate nodes behind the task's node (label
+`TaskNote`, edge `HAS_NOTE` from the task's `Concept`), not a property of
+the task and not a part of its body. **The owner's choice was open**: PLAN
+§3 recommended «a node behind the task», nobody chose, so this is the
+default taken (2026-12-05) and the owner may overturn it with one word. A
+note is never OKF content: `capsa export` writes none, `capsa import`
+prunes nothing for them, and a task's delete drops its notes in the same
+request. The order of the journal is the note's own id — monotonic, newest
+last; no counter, no version; time is the server's (`at`, epoch ms).
+`task_list` answers `notes` on every task — the count of its journal, one
+read for the page's tasks.
 
 ### Skills
 
