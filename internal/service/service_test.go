@@ -659,7 +659,7 @@ func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 	hits := diversify(lexOrder([]store.Hit{
 		{ConceptID: 1, Text: "про это", Score: 0.5},
 		{ConceptID: 2, Text: "про runet-ip", Score: 0.5},
-	}), 5)
+	}, []string{"runet-ip"}), 5)
 	require.Len(t, hits, 2)
 	assert.Equal(t, int64(2), hits[0].ConceptID)
 	assert.InDelta(t, 0.52, hits[0].Score, 1e-6)

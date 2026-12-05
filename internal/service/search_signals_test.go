@@ -92,9 +92,9 @@ func TestRankFreshPutsStaleBelowFresh(t *testing.T) {
 	assert.Equal(t, []int64{2, 1}, conceptIDs(signalOrder(near, rankNow, signalConfig{trust: true}, nil)))
 
 	at := []store.Hit{{ConceptID: 1, Score: 0.6, StaleAfter: &rankNow}}
-	fresh := signalOrder(at, rankNow.Add(-time.Nanosecond), signalConfig{fresh: true})
+	fresh := signalOrder(at, rankNow.Add(-time.Nanosecond), signalConfig{fresh: true}, nil)
 	require.Len(t, fresh, 1)
-	stale := signalOrder(at, rankNow, signalConfig{fresh: true})
+	stale := signalOrder(at, rankNow, signalConfig{fresh: true}, nil)
 	require.Len(t, stale, 1)
 	// Before its `stale_after` a hit is fresh — it stays where it is; at it
 	// (now >= stale_after) it is stale, and alone it still stays.
