@@ -413,7 +413,11 @@ stateDiagram-v2
   in_progress --> failed: task_update fail, with a reason
   in_progress --> open: task_update release
   in_progress --> open: the lease ran out, the janitor writes open
-  open --> cancelled: memory_put with status cancelled
+  open --> cancelled: task_update cancel
+  in_progress --> cancelled: task_update cancel, by the holder
+  cancelled --> open: task_update reopen
+  done --> open: task_update reopen
+  failed --> open: task_update reopen
   done --> [*]
   failed --> [*]
   cancelled --> [*]

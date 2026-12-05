@@ -58,6 +58,17 @@ The body is the work: what to do, in which order, what "done" means.
 - **Ready** means: status `open`, every dependency `done`, and no live lease.
   Only `done` satisfies a dependency; a `failed` or `cancelled` one blocks
   its dependents until an agent replans (cancels them, or re-creates the work).
+- **Cancel and reopen** ([journal 027](journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md),
+  2026-12-05): `cancel` takes an `open` task to `cancelled` by any token
+  with `write` — no lease is involved — and a claimed one by its holder
+  alone, as a close without an outcome, the lease released with it;
+  `reopen` takes `done`, `failed` or `cancelled` back to `open`, by any
+  token with `write`. Each is one version with its own audit row
+  (`task.cancel`, `task.reopen`), as every transition is. A reopened task
+  is work again: the queue hands it out once it is ready. A reopen touches
+  no lease: one left on a closed task is the janitor's hygiene (§1, "The
+  janitor"), and until it is cleared another token's write is refused as
+  every put's is (§3).
 
 ### The lease
 
@@ -114,8 +125,9 @@ Two agents race for a task; exactly one wins. A task never stays
 - **Renewal** extends a *live* lease and writes no version. A lease that ran
   out is not renewed — the holder claims again like anyone else — which is
   what keeps a renewal from racing a fresh claim.
-- **Who may**: renew, complete, fail and release are the lease's token's
-  alone. Another token gets `ErrForbidden` even in the same bundle. A lease
+- **Who may**: renew, complete, fail, the cancel of a claimed task and
+  release are the lease's token's alone. Another token gets `ErrForbidden`
+  even in the same bundle. A lease
   that ran out still names its holder until someone else takes the task or
   the janitor releases it: work that is done can still be recorded.
 - **The janitor** (`ReleaseExpiredTasks`) runs in the server's worker at start
@@ -216,6 +228,8 @@ write into one is `ErrForbidden`).
 | `CompleteTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status done`, a new version, the lease released. |
 | `FailTask(ctx, tok, slug, path, _, reason string) (*ConceptView, error)` | `status failed` with the reason under `## Outcome` in the body. |
 | `ReleaseTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | An `in_progress` task goes back to `open`; the lease is released. |
+| `CancelTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status cancelled`, a new version. An `open` task, by any token with `write`; an `in_progress` one by the token that holds its lease — the lease is released after the write — and by nobody while another token holds it. Any other status: `ErrInvalidTask`. |
+| `ReopenTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | From `done`, `failed` or `cancelled` to `open`, a new version, by any token with `write`. From `open` or `in_progress`: `ErrInvalidTask`. |
 | `ListTasks(ctx, tok, slug, in TaskFilter) ([]TaskView, string, error)` | A page of tasks with `depends_on`, `blocked_by`, `ready`, `notes` (the count of the journal) and the live lease; the cursor for the next page. `in.Status` empty is the open work (2026-12-04), a status is that one, `all` is every one. |
 | `ReleaseExpiredTasks(ctx) (int, error)` | The janitor; no token — it is the process's. |
 | `ListSkills(ctx, tok, slug) ([]SkillSummary, error)` | The current skills, by name. |
@@ -226,9 +240,9 @@ write into one is `ErrForbidden`).
 
 The holder of a lease is the token's name unless the caller passes one (at
 most 100 characters: it is an identifier, stored like every structural property and shown in
-listings). `RenewTask`, `CompleteTask`, `FailTask` and `ReleaseTask` accept a
-holder argument for symmetry with the claim and ignore it — the token is the
-authority.
+listings). `RenewTask`, `CompleteTask`, `FailTask`, `CancelTask`, `ReleaseTask` and
+`ReopenTask` accept a holder argument for symmetry with the claim and
+ignore it — the token is the authority.
 
 **The lease invariant.** *No write path changes a claimed task but its
 holder's* ([journal 021](journal/021-2026-12-04-the-lease-invariants-doors.md)).
@@ -292,8 +306,9 @@ arrays, `notes` the count of the task's journal, `lease` only when one is live. 
 `SkillSummary` is `{path, name, description, version, updated_at}`.
 
 **Audit.** `task.create`, `task.claim`, `task.complete`, `task.fail`,
-`task.release` (the janitor's too, actor `process:lease-janitor`, detail
-`reason: lease_expired`) and `skill.put`. **One row per transition**: the status
+`task.cancel`, `task.release` (the janitor's too, actor
+`process:lease-janitor`, detail `reason: lease_expired`), `task.reopen`
+(detail `from`: the status the task comes back from) and `skill.put`. **One row per transition**: the status
 write's row *is* the transition's, written in the same request as its last
 entry, so the feed never shows a transition without its version. A renewal
 is not a transition and writes none. The detail holds identifiers and versions, never a title, a
@@ -308,7 +323,7 @@ Registered on `main` since 2026-12-03 (`internal/mcp/tasks.go`, `skills.go`), ov
 | `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]`, `body?`, `derived_from?[]` (1–200 episode ids the task comes from) | `{bundle, path, title, status, version}` |
 | `task_list` | `read` | `bundle` (required), `status?` (default `open`: the work that waits; `in_progress`, `done`, `failed`, `cancelled` or `all`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` — `notes` on a task is the count of its journal (§1), one read for the page's tasks |
 | `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters), `session?`, `harness?`, `machine?` (identifiers of at most 100 characters: they fill what the transport left empty — §1) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at, notes?[]} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error. `notes` is the newest notes of the journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal. A claim sends no request more for it: the head of the journal is read back inside the claim's own request. |
-| `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason?` (with `fail`: stored under `## Outcome`) | `{bundle, path, status, version}` |
+| `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `release` \| `reopen`, `reason?` (with `fail`: stored under `## Outcome`) | `{bundle, path, status, version}`. A claimed task is closed, cancelled or released by its holder alone; `cancel` of an open task and `reopen` of a closed one (`done`, `failed`, `cancelled`) are any writer's with `write` — each a new version. |
 | `task_note` | `write` | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal (§1); the lease rule of §3 applies; the audit row is `task.note`, identifiers only |
 | `skill_list` | `read` | `bundle` (required) | `{skills: SkillSummary[], truncated?, skills_total?}`, in name order; a deprecated skill is left out |
 | `skill_get` | `read` | `bundle`, `name` (required; a concept id works for a skill stored under another path), `file`, `offset`, `limit` | the skill as a concept (the shape of `memory_get`): `content` is its file, and `files: [{path, media_type, size, sha256}]` its other files; with `file`, `content` is that file's text, windowed, and `file: {path, media_type, size, sha256}` names it |
@@ -322,7 +337,8 @@ A description says what a tool does *not* do (AGENTS.md §4). For these:
 error when nothing is ready; `memory_put` of a Skill needs the `skills` scope
 and is refused with `write` alone; `skill_put` is refused when
 `expected_version` is not the stored version, and `0` means the skill must not
-exist yet. `task_claim` tells the agent
+exist yet; `task_update` closes, cancels or releases a claimed task for its
+holder alone, and cancels an open one or reopens a closed one for any writer. `task_claim` tells the agent
 the lease length and that it must renew or finish before `lease_expires_at`.
 
 `memory_put` stays behind `write`; the service refuses a Skill from a token
@@ -348,6 +364,8 @@ POST /api/admin/bundles/{slug}/tasks/renew          {"path"}                  �
 POST /api/admin/bundles/{slug}/tasks/complete       {"path"}                  → the task
 POST /api/admin/bundles/{slug}/tasks/fail           {"path", "reason?"}      → the task
 POST /api/admin/bundles/{slug}/tasks/release        {"path"}                  → the task
+POST /api/admin/bundles/{slug}/tasks/cancel          {"path"}                  → the task
+POST /api/admin/bundles/{slug}/tasks/reopen          {"path"}                  → the task
 GET  /api/admin/bundles/{slug}/tasks/notes   ?path&limit&before         → {notes[{id, at, actor, text}], next_before?}: newest first, a keyset page on id, 50 a page
 POST /api/admin/bundles/{slug}/tasks/notes   {"path", "text"}           → 201 {bundle, path, note{id, at}}; another token's lease is 409
 GET  /api/admin/bundles/{slug}/skills                          → {skills}
@@ -358,7 +376,11 @@ POST /api/admin/bundles/{slug}/skills/deprecate     {"name", "superseded_by?"} �
 
 A transition names its action in the path and the task in the body: Go's
 `ServeMux` cannot follow a `{...}` wildcard with a literal, so a task's path
-cannot be followed by `/claim`. `respond` maps the service's errors: the
+cannot be followed by `/claim`. `cancel` and `reopen` are the board's two
+transitions ([journal 027](journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md)):
+an open task is cancelled and a closed one reopened by any admin token, a
+claimed one by the token that holds it (another's: 403, the holder named).
+`respond` maps the service's errors: the
 invalid ones and `ErrNotATask`, `ErrNotASkill`, `ErrTaskNotReady` to 400;
 `ErrExists`, `ErrTaskClaimed`, `ErrTaskNotClaimed`, `ErrLeaseExpired` and
 `ErrVersionConflict` to 409. `skill_put` through the admin API needs an

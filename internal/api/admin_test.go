@@ -467,6 +467,38 @@ func TestAdminTasks(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, call(t, h, "POST", "/api/admin/bundles/ops/tasks/release", admin, `{"path":"tasks/first"}`).status)
 	assert.Equal(t, http.StatusBadRequest, call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/first"}`).status, "a failed task is not open")
 
+	// Cancel and reopen (journal 027): the failed task is open again by any
+	// admin token, an open one is cancelled the same way, a claimed one by
+	// the token that holds it alone — another's is 403 — and a cancelled
+	// task is out of the queue.
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/reopen", admin, `{"path":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "open", r.obj()["status"])
+	assert.Equal(t, float64(4), r.obj()["version"])
+	assert.Equal(t, http.StatusBadRequest, call(t, h, "POST", "/api/admin/bundles/ops/tasks/reopen", admin, `{"path":"tasks/first"}`).status, "an open task is not reopened")
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/cancel", admin, `{"path":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "cancelled", r.obj()["status"])
+	assert.Equal(t, float64(5), r.obj()["version"])
+	assert.Equal(t, http.StatusBadRequest, call(t, h, "POST", "/api/admin/bundles/ops/tasks/cancel", admin, `{"path":"tasks/first"}`).status, "a cancelled task is not cancelled again")
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/reopen", admin, `{"path":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, float64(6), r.obj()["version"])
+	// The holder is another admin token here: the route needs the admin scope.
+	rivalKey, rival, err := svc.CreateToken(t.Context(), "test", "rival", []string{store.ScopeWrite, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), rival, "ops", "tasks/first", "")
+	require.NoError(t, err)
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/cancel", admin, `{"path":"tasks/first"}`)
+	assert.Equal(t, http.StatusForbidden, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "held by another token")
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/cancel", rivalKey, `{"path":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "cancelled", r.obj()["status"])
+	assert.Equal(t, float64(8), r.obj()["version"])
+	assert.Equal(t, http.StatusBadRequest, call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/first"}`).status, "a cancelled task is not claimed")
+	assert.Equal(t, http.StatusNotFound, call(t, h, "POST", "/api/admin/bundles/ops/tasks/cancel", admin, `{"path":"tasks/ghost"}`).status)
+
 	// A concept that is not a task answers 400; a foreign bundle, 403 or 404.
 	require.Equal(t, http.StatusCreated, call(t, h, "PUT", "/api/admin/bundles/ops/concepts/notes/plain", admin, `{"content":"---\ntype: Note\n---\nPlain.\n"}`).status)
 	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"notes/plain"}`)

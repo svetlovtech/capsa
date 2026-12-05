@@ -1084,6 +1084,16 @@ func TestTaskTools(t *testing.T) {
 	assert.Len(t, reader.must("task_list", `{"bundle":"ops","status":"all"}`)["tasks"].([]any), 3)
 	assert.Contains(t, reader.fails("task_claim", `{"bundle":"ops","next":true}`), `no "write" scope`)
 
+	// Cancel and reopen (journal 027): any writer cancels an open task and
+	// reopens a closed one — a new version each; the reader does neither.
+	cancelled := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"cancel"}`)
+	assert.Equal(t, "cancelled", cancelled["status"])
+	assert.Equal(t, float64(released["version"].(float64)+1), cancelled["version"])
+	assert.Contains(t, reader.fails("task_update", `{"bundle":"ops","path":"tasks/third","action":"reopen"}`), `no "write" scope`)
+	reopened := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"reopen"}`)
+	assert.Equal(t, "open", reopened["status"])
+	assert.Equal(t, float64(released["version"].(float64)+2), reopened["version"])
+
 	// The journal (P3b): a note is a node behind the task; the holder's
 	// lands, a fresh claim's answer carries the newest back, a read-scope
 	// token cannot leave one, another token's is refused with the holder
@@ -1578,7 +1588,7 @@ func TestMemoryChanges(t *testing.T) {
 	assert.GreaterOrEqual(t, ahead["next_cursor"].(float64), last)
 	assert.Less(t, ahead["next_cursor"].(float64), last+1000)
 
-	// The feed says what the write was: the fifteen kinds are the service's;
+	// The feed says what the write was: the seventeen kinds are the service's;
 	// a skill with files is two rows, the files' the lower id.
 	se := f.endpoint(t, f.plain["skill"])
 	se.must("skill_put", `{"bundle":"ops","name":"feed","description":"d","body":"b","files":[{"path":"a.md","content":"A"}]}`)
