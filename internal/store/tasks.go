@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -27,11 +28,66 @@ import (
 // lane wrote. A claim that lost a race has one of two answers: the lane
 // empty (the winner's lease is there), or a transaction conflict — which
 // committed nothing, is sent again whole, and then sees the winner's lease.
-// Nobody is told "claimed" unless its own request set the four properties.
+// Nobody is told "claimed" unless its own request set the lease — the four
+// properties and the holder's three (Claimant).
 
 // leaseProps are what a read of a task's lease asks of its node: the four
-// properties, and what identifies the task.
-var leaseProps = []string{"$id", "path", "version", leaseToken, leaseHolder, leaseClaimedAt, leaseUntil}
+// properties, the three of the holder's identity (absent when no source named
+// them), and what identifies the task.
+var leaseProps = []string{"$id", "path", "version", leaseToken, leaseHolder, leaseClaimedAt, leaseUntil, leaseSession, leaseHarness, leaseMachine}
+
+// Claimant is who takes a lease: the holder — a free name, the token's
+// unless the caller passes one — and beside it the session, the harness and
+// the machine the board names (P3c). Each of the three is an identifier —
+// [A-Za-z0-9._@:-], 1 to 100 characters — or the claim is refused
+// (ErrBadClaimant); an empty one is absent on the task's node, and unknown
+// in a view — never guessed. The `@` is the transport's own form of a
+// harness, `clientInfo.name@version`: the planner's grammar left it out and
+// refused the one example the plan gives (P3c's report, Defaults taken).
+type Claimant struct {
+	Holder  string
+	Session string
+	Harness string
+	Machine string
+}
+
+// ErrBadClaimant refuses an identifier of a claim outside its grammar.
+var ErrBadClaimant = errors.New("capsa: a lease identifier is not [A-Za-z0-9._@:-]{1,100}")
+
+// identGrammar is the grammar of the lease's three identifiers: they are
+// shown in listings, so they are identifiers, never content (rule 1).
+var identGrammar = regexp.MustCompile(`^[A-Za-z0-9._@:-]{1,100}$`)
+
+// validate refuses an identifier outside the grammar. An empty one is valid:
+// it is absent, not wrong.
+func (c Claimant) validate() error {
+	for _, id := range []struct{ name, value string }{{"session", c.Session}, {"harness", c.Harness}, {"machine", c.Machine}} {
+		if id.value != "" && !identGrammar.MatchString(id.value) {
+			return fmt.Errorf("%w: %s", ErrBadClaimant, id.name)
+		}
+	}
+	return nil
+}
+
+// props are the lease's properties as the claim sets them: the four, and
+// each identifier that is not empty. absent names the ones that are — a
+// claim over a lease that ran out leaves nothing of the holder before.
+func (c Claimant) props(w *writeBatch, tokenID string, lease time.Duration) (props helix.Props, absent []string) {
+	props = helix.Props{
+		helix.Prop(leaseToken, w.Str("token", tokenID)),
+		helix.Prop(leaseHolder, w.Str("holder", c.Holder)),
+		helix.Prop(leaseClaimedAt, now()),
+		helix.Prop(leaseUntil, until(w, lease)),
+	}
+	for i, value := range []string{c.Session, c.Harness, c.Machine} {
+		if value == "" {
+			absent = append(absent, leaseIdentity[i])
+			continue
+		}
+		props = append(props, helix.Prop(leaseIdentity[i], w.Str("ident_"+leaseIdentity[i], value)))
+	}
+	return props, absent
+}
 
 // until is `lease_until` after a lease's length from the request's clock:
 // an i64 parameter, added by the server (it makes an f64; a comparison or a
@@ -68,6 +124,9 @@ func leaseOf(row *Row, live bool) (ClaimedTaskRow, error) {
 		ConceptID:  row.ID(),
 		TokenID:    row.Str(leaseToken),
 		Holder:     row.Str(leaseHolder),
+		Session:    row.Str(leaseSession),
+		Harness:    row.Str(leaseHarness),
+		Machine:    row.Str(leaseMachine),
 		ClaimedAt:  row.Time(leaseClaimedAt),
 		LeaseUntil: row.Time(leaseUntil),
 		Live:       live,
@@ -116,7 +175,15 @@ func (r *Repo) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder s
 // — all read by the claim's own request, so a claim sends no request more
 // for them.
 func (r *Repo) ClaimTaskRow(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
-	return r.claim(ctx, conceptID, tokenID, holder, lease)
+	return r.ClaimTaskRowBy(ctx, conceptID, tokenID, Claimant{Holder: holder}, lease)
+}
+
+// ClaimTaskRowBy is ClaimTaskRow with the claimant whole: the holder and the
+// session, the harness and the machine, set in the claim's own lane beside
+// the four properties — one request, as before. An identifier outside its
+// grammar is refused before anything is sent (ErrBadClaimant).
+func (r *Repo) ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID string, who Claimant, lease time.Duration) (ClaimedTaskRow, bool, error) {
+	return r.claim(ctx, conceptID, tokenID, who, lease)
 }
 
 // claimNotes is how many of the newest notes a claim reads back: what
@@ -126,16 +193,15 @@ const claimNotes = 10
 // claim is ClaimTaskRow: the task's path and version, as the claim's own
 // request read them, and the journal's head — the newest notes behind the
 // task it just took, read in the same request as the lease's read-back.
-func (r *Repo) claim(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
+func (r *Repo) claim(ctx context.Context, conceptID int64, tokenID string, who Claimant, lease time.Duration) (ClaimedTaskRow, bool, error) {
+	if err := who.validate(); err != nil {
+		return ClaimedTaskRow{}, false, fmt.Errorf("claim task: %w", err)
+	}
 	w := newWrite("claim_task")
 	w.Bind("t", taskNode(conceptID))
 	w.When("free", "t", Of("t", claimable()))
-	w.Set("s", "free", "free", helix.Props{
-		helix.Prop(leaseToken, w.Str("token", tokenID)),
-		helix.Prop(leaseHolder, w.Str("holder", holder)),
-		helix.Prop(leaseClaimedAt, now()),
-		helix.Prop(leaseUntil, until(w, lease)),
-	})
+	props, absent := who.props(w, tokenID, lease)
+	w.Set("s", "free", "free", props, absent...)
 	w.When("got", "free", helix.G().N(helix.NodeVar("free")).ValueMap(leaseProps...))
 	// The journal's head rides the read-back (task_notes.go): under the lane,
 	// so a claim that lost answers nothing of it, and in this request, so
@@ -185,7 +251,7 @@ func (r *Repo) ReleaseTaskLease(ctx context.Context, conceptID int64, tokenID st
 	w.Bind("t", taskNode(conceptID))
 	w.When("mine", "t", Of("t", helix.PredEq(leaseToken, w.Str("token", tokenID))))
 	// An absent property is a removed one, never a null (doc.go).
-	w.Set("s", "mine", "mine", nil, leaseToken, leaseHolder, leaseClaimedAt, leaseUntil)
+	w.Set("s", "mine", "mine", nil, append([]string{leaseToken, leaseHolder, leaseClaimedAt, leaseUntil}, leaseIdentity...)...)
 	ans, err := r.Send(ctx, w)
 	if err != nil {
 		return false, fmt.Errorf("release task lease: %w", err)
@@ -351,7 +417,16 @@ var queueStatuses = []string{okf.TaskOpen, okf.StatusStable}
 // statement: a dependency reopened between the page and the claim is not
 // seen, and a caller that must be exact checks again after the claim.
 func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
+	return r.ClaimNextReadyTaskBy(ctx, bundleID, prefix, tokenID, Claimant{Holder: holder}, lease)
+}
+
+// ClaimNextReadyTaskBy is ClaimNextReadyTask with the claimant whole, as
+// ClaimTaskRowBy is ClaimTaskRow.
+func (r *Repo) ClaimNextReadyTaskBy(ctx context.Context, bundleID, prefix, tokenID string, who Claimant, lease time.Duration) (ClaimedTaskRow, bool, error) {
 	const op = "claim next task"
+	if err := who.validate(); err != nil {
+		return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
+	}
 	slug, err := r.bundleSlug(ctx, bundleID)
 	if errors.Is(err, ErrNotFound) {
 		return ClaimedTaskRow{}, false, nil
@@ -419,7 +494,7 @@ func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID
 				if blocked[strings.TrimPrefix(c.key, slug+"/")] {
 					continue // it waits for a dependency that is not done
 				}
-				got, ok, err := r.claim(ctx, c.id, tokenID, holder, lease)
+				got, ok, err := r.claim(ctx, c.id, tokenID, who, lease)
 				if err != nil || ok {
 					return got, ok, err // taken — or a conflict that outlived the retry, an error and never "nothing ready"
 				}
@@ -553,8 +628,8 @@ func (r *Repo) ExpireTaskLeases(ctx context.Context, limit int) ([]StaleTask, er
 // clearLease is the janitor's guarded write for one candidate: the task
 // still holds the lease that was read, it has run out, and its status is
 // the one named — in_progress for a stale task, any other for the hygiene
-// (status "" says: not in_progress). The four properties go on the lane;
-// cleared says the lane wrote.
+// (status "" says: not in_progress). The lease goes on the lane whole — the
+// four properties and the holder's three; cleared says the lane wrote.
 func (r *Repo) clearLease(ctx context.Context, c *staleCandidate, status string) (cleared bool, err error) {
 	w := newWrite("clear_task_lease")
 	w.Bind("t", taskNode(c.id))
@@ -565,7 +640,7 @@ func (r *Repo) clearLease(ctx context.Context, c *staleCandidate, status string)
 		preds = append(preds, helix.PredNeq("status", okf.TaskInProgress))
 	}
 	w.When("stale", "t", Of("t", preds...))
-	w.Set("s", "stale", "stale", nil, leaseToken, leaseHolder, leaseClaimedAt, leaseUntil)
+	w.Set("s", "stale", "stale", nil, append([]string{leaseToken, leaseHolder, leaseClaimedAt, leaseUntil}, leaseIdentity...)...)
 	ans, err := r.Send(ctx, w)
 	if err != nil {
 		return false, fmt.Errorf("expire task leases: %w", err)
