@@ -442,3 +442,14 @@ func TestAnUnawaitedSequenceEndsInOneInterval(t *testing.T) {
 	require.Less(t, total, time.Duration(2*n/5)*interval, "a few intervals in all, not a hundred")
 	require.Equal(t, nodes, countNodes(ctx, t, r, "TestSequence"), "every write of the sequence is in the graph")
 }
+
+// A touch records use, not knowledge, and is never awaited (doc.go, "A
+// sequence of requests" — the exception; step H1b): the header of its one
+// request says false.
+func TestTouchTokenIsNeverAwaited(t *testing.T) {
+	c, seen := fakeServer(t)
+	r := New(c)
+	require.NoError(t, r.TouchToken(t.Context(), "00000000-0000-0000-0000-000000000000"))
+	require.Len(t, *seen, 1)
+	assert.Equal(t, "false", (*seen)[0].durable)
+}
