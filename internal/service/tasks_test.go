@@ -236,7 +236,10 @@ func TestTaskCreateAndList(t *testing.T) {
 	assert.Equal(t, []string{"tasks/deploy-the-thing"}, byPath["work/b"].DependsOn)
 	assert.Equal(t, []string{"tasks/deploy-the-thing"}, byPath["work/b"].BlockedBy)
 	assert.False(t, byPath["work/b"].Ready)
-	assert.JSONEq(t, `{"path":"tasks/c","title":"c","status":"open","version":1,"depends_on":["work/b"],"blocked_by":["work/b"],"ready":false,"notes":0}`,
+	// With the board's order: a task whose file named no rank carries the
+	// instant of its creation (P3g).
+	assert.Greater(t, byPath["tasks/c"].Rank, int64(1_000_000_000_000), "the default rank is the creation's instant")
+	assert.JSONEq(t, `{"path":"tasks/c","title":"c","status":"open","version":1,"rank":`+strconv.FormatInt(byPath["tasks/c"].Rank, 10)+`,"depends_on":["work/b"],"blocked_by":["work/b"],"ready":false,"notes":0}`,
 		mustJSON(t, byPath["tasks/c"]), "depends_on and blocked_by are arrays; the lease is absent when there is none")
 
 	// Filters and the cursor.
@@ -620,8 +623,32 @@ func TestTaskBundleRestriction(t *testing.T) {
 	assert.Len(t, bundles, 2)
 }
 
-// Export writes a task exactly as stored, extension key included, and an
-// import of that export stores the same bytes again.
+// withoutRank takes the rank line out of an exported task and gives the rank
+// it named: a task is exported exactly as stored but for that one line.
+func withoutRank(t *testing.T, text string) (string, int64) {
+	t.Helper()
+	var rest strings.Builder
+	var rank int64
+	lines := 0
+	for _, line := range strings.SplitAfter(text, "\n") {
+		if v, ok := strings.CutPrefix(line, okf.RankKey+": "); ok {
+			var err error
+			rank, err = strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			require.NoError(t, err)
+			lines++
+			continue
+		}
+		rest.WriteString(line)
+	}
+	require.Equal(t, 1, lines, "one rank line on an exported task")
+	return rest.String(), rank
+}
+
+// Export writes a task exactly as stored, extension key included — and its
+// rank as `x-capsa-rank` on every task, the default too (P3g), so that the
+// board's order survives the round trip. A file written without the key gains
+// the line once: an import of that export stores it, the rank kept, and from
+// then on the same bytes round-trip unchanged.
 func TestTaskExportRoundTrip(t *testing.T) {
 	f := newServiceFixtureIn(t, "rt", Config{})
 	svc := f.svc
@@ -631,32 +658,56 @@ func TestTaskExportRoundTrip(t *testing.T) {
 		b = "---\ntype: Task\ntitle: b\n---\n"
 		c = "---\ntype: Task\nx-capsa-depends-on: tasks/b\n---\n"
 	)
-	root := writeFiles(t, map[string]string{"tasks/a.md": a, "tasks/b.md": b, "tasks/c.md": c})
+	files := map[string]string{"tasks/a.md": a, "tasks/b.md": b, "tasks/c.md": c}
+	root := writeFiles(t, files)
 	_, err := svc.ImportBundle(t.Context(), "import", root, "rt", false, false)
 	require.NoError(t, err)
 	out := t.TempDir()
 	n, err := svc.ExportBundle(t.Context(), "rt", out, false)
 	require.NoError(t, err)
 	assert.Equal(t, 3, n)
-	for rel, want := range map[string]string{"tasks/a.md": a, "tasks/b.md": b, "tasks/c.md": c} {
+	ranks := map[string]int64{}
+	for rel, want := range files {
 		raw, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(rel)))
 		require.NoError(t, err)
-		assert.Equal(t, want, string(raw), rel, "exactly as written: a leading slash, a .md suffix")
+		body, rank := withoutRank(t, string(raw))
+		assert.Equal(t, want, body, rel, "exactly as written but for the rank line: a leading slash, a .md suffix")
+		assert.Greater(t, rank, int64(1_000_000_000_000), rel, "a task written without a rank is exported with the instant of its creation")
+		ranks[rel] = rank
 	}
+	// The files gained the key: each task is written once more, its rank kept.
 	st, err := svc.ImportBundle(t.Context(), "import", out, "rt", false, false)
 	require.NoError(t, err)
-	assert.Equal(t, 3, st.Unchanged, "a task with its extension key round-trips")
+	assert.Equal(t, 3, st.Updated, "a task whose file named no rank is rewritten with the key")
+	assert.Zero(t, st.Unchanged)
+	// From now on the export is stable and the round trip changes nothing.
+	out2 := t.TempDir()
+	_, err = svc.ExportBundle(t.Context(), "rt", out2, false)
+	require.NoError(t, err)
+	for rel := range files {
+		again, err := os.ReadFile(filepath.Join(out2, filepath.FromSlash(rel)))
+		require.NoError(t, err)
+		first, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(rel)))
+		require.NoError(t, err)
+		_, rank := withoutRank(t, string(again))
+		assert.Equal(t, string(first), string(again), rel, "the same bytes on a second export")
+		assert.Equal(t, ranks[rel], rank, rel, "the rank is kept")
+	}
+	st, err = svc.ImportBundle(t.Context(), "import", out2, "rt", false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 3, st.Unchanged, "a task with its extension keys round-trips")
 
 	// A task created through the service is exported the same way.
 	v, err := svc.TaskCreate(t.Context(), writer, "rt", TaskInput{Title: "created", DependsOn: []string{"/tasks/c.md"}})
 	require.NoError(t, err)
-	out2 := t.TempDir()
-	_, err = svc.ExportBundle(t.Context(), "rt", out2, false)
+	out3 := t.TempDir()
+	_, err = svc.ExportBundle(t.Context(), "rt", out3, false)
 	require.NoError(t, err)
-	raw, err := os.ReadFile(filepath.Join(out2, filepath.FromSlash(v.Path+".md")))
+	raw, err := os.ReadFile(filepath.Join(out3, filepath.FromSlash(v.Path+".md")))
 	require.NoError(t, err)
-	assert.Equal(t, v.Content, string(raw))
-	assert.Contains(t, string(raw), "x-capsa-depends-on:\n- tasks/c\n")
+	body, _ := withoutRank(t, string(raw))
+	assert.Equal(t, v.Content, body, "as stored, but for the rank line")
+	assert.Contains(t, body, "x-capsa-depends-on:\n- tasks/c\n")
 }
 
 func TestTitleSlug(t *testing.T) {
