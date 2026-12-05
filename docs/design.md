@@ -305,7 +305,7 @@ Admin REST API (`internal/api/admin.go`), 34 routes behind `admin`, a bundle-res
 | `GET /api/admin/bundles/{slug}/episodes` | `?limit=` (default 50, clamped 20–200) | `{episodes: [{id, content, actor, happened_at, consolidated_at, outcome, cited_by}], remaining}` — each note with its state and the concepts written from it |
 | `GET /api/admin/search` | `?q=`, `?bundle=`, `?limit=`, `?mode=vector\|word`, `?rerank=on\|off` | the `memory_search` answer with `latency_ms` and each hit's `source`, `ord` and `search_score`, with the admin token as the caller |
 | `POST /api/admin/bundles/{slug}/episodes/consolidate` | `{episodes, outcome, paths, task}` | the mark, as `memory_consolidate` makes it — for a person clearing junk from the queue |
-| `GET /api/admin/status` | — | `{embeddings, episodes_waiting, stale_embeddings, reranker?}` |
+| `GET /api/admin/status` | — | `{embeddings, episodes_waiting, stale_embeddings, reranker?, chunks_indexed, chunks_total, bundles: [{slug, concepts, chunks, indexed, pending}], memory: {heap_in_use_bytes, resident_bytes}}` — the indexing is the listing's counts, a row a bundle; `memory` is capsa's own process, never the engine's |
 | `GET /api/admin/bundles/{slug}/lint`, `POST …/lint/fix` | `{apply: false}` for the fix | the lint report; with the fix, `{report, fixes[]}` |
 | `GET /api/admin/bundles/{slug}/tasks`, `POST …/tasks` | `?status=&prefix=&limit=&cursor=`; the create body | `{tasks, next_cursor}`; the new task |
 | `POST /api/admin/bundles/{slug}/tasks/{claim, claim-next, renew, complete, fail, release}` | `{"path"}` (the task in the body; `reason` with `fail`) | the task after the call |

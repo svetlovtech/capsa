@@ -174,7 +174,11 @@ type BundleInfo struct {
 	// made again, and count as pending until then — what a model switch or
 	// an upgrade looks like before `capsa index` has run;
 	// Stats.StaleEmbeddings says how many of them carry a stale vector).
-	Pending  int             `json:"pending_chunks"`
+	Pending int `json:"pending_chunks"`
+	// Chunks is every chunk of the bundle; Indexed those with a vector of the
+	// configured identity — «chunks indexed of all» is the pair.
+	Chunks   int64           `json:"chunks"`
+	Indexed  int64           `json:"indexed"`
 	Settings json.RawMessage `json:"settings"`
 }
 
@@ -190,7 +194,7 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	for i := range rows {
 		r := &rows[i]
 		out = append(out, BundleInfo{ID: r.ID, Slug: r.Slug, Title: r.Title, Description: r.Description, OKFVersion: r.OKFVersion,
-			Concepts: r.Concepts, Pending: int(r.Pending), Settings: r.Settings})
+			Concepts: r.Concepts, Pending: int(r.Pending), Chunks: r.Chunks, Indexed: r.Indexed, Settings: r.Settings})
 	}
 	return out, nil
 }
@@ -239,6 +243,39 @@ func (s *Service) StaleEmbeddings(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("stale embeddings: %w", err)
 	}
 	return n, nil
+}
+
+// IndexingRow is one bundle's row of the indexing: its concepts, its
+// chunks, and among them the ones with a vector of the configured identity
+// and the ones pending for it.
+type IndexingRow struct {
+	Slug     string `json:"slug"`
+	Concepts int64  `json:"concepts"`
+	Chunks   int64  `json:"chunks"`
+	Indexed  int64  `json:"indexed"`
+	Pending  int64  `json:"pending"`
+}
+
+// Indexing is the state of the indexing over every bundle — a row a bundle,
+// by slug — and the totals: every chunk, and those with a vector of the
+// configured identity among them, the strip's «chunks indexed of all». The
+// totals are the rows' own counts added up: the engine's groupCounts of the
+// listing's one request, never a scan and never a count of the whole label
+// (a bare Count() over the label answered 0 on a graph that held chunks —
+// not understood, so not asked; the report of step U1g has the numbers).
+func (s *Service) Indexing(ctx context.Context) (rows []IndexingRow, indexed, total int64, err error) {
+	bundles, err := s.ListBundles(ctx)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	rows = make([]IndexingRow, 0, len(bundles))
+	for i := range bundles {
+		b := &bundles[i]
+		rows = append(rows, IndexingRow{Slug: b.Slug, Concepts: b.Concepts, Chunks: b.Chunks, Indexed: b.Indexed, Pending: int64(b.Pending)})
+		total += b.Chunks
+		indexed += b.Indexed
+	}
+	return rows, indexed, total, nil
 }
 
 // bundleSettings records how a bundle is indexed; the experiment checks it

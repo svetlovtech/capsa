@@ -60,6 +60,12 @@ type BundleWithCount struct {
 	Bundle
 	Concepts int64 `json:"concepts"`
 	Pending  int64 `json:"pending_chunks"`
+	// Chunks is every chunk under the bundle; Indexed those of them with a
+	// vector of the configured identity — the ones not pending for the model
+	// (with no model named: the ones with any vector). Chunks - Indexed is
+	// what the console's strip shows as «chunks indexed of all».
+	Chunks  int64 `json:"chunks"`
+	Indexed int64 `json:"indexed"`
 }
 
 // Concept is one stored OKF concept. ID is the concept node's `$id`; BundleID
