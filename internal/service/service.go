@@ -185,22 +185,19 @@ type BundleInfo struct {
 	Settings json.RawMessage `json:"settings"`
 }
 
-// ListBundles returns every bundle.
+// ListBundles returns every bundle with its counts. One request: the store's
+// listing answers the concepts and the pending chunks of every bundle
+// together — never a count a bundle, which was 1 + 2N requests for N bundles.
 func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
-	rows, err := s.repo.ListBundles(ctx)
+	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
 	if err != nil {
 		return nil, fmt.Errorf("list bundles: %w", err)
 	}
-	model := s.chunkIdentity()
 	out := make([]BundleInfo, 0, len(rows))
 	for i := range rows {
 		r := &rows[i]
-		pending, err := s.repo.CountPendingChunks(ctx, r.ID, model)
-		if err != nil {
-			return nil, fmt.Errorf("count pending chunks of %s: %w", r.Slug, err)
-		}
 		out = append(out, BundleInfo{ID: r.ID, Slug: r.Slug, Title: r.Title, Description: r.Description, OKFVersion: r.OKFVersion,
-			Concepts: r.Concepts, Pending: pending, Settings: r.Settings})
+			Concepts: r.Concepts, Pending: int(r.Pending), Settings: r.Settings})
 	}
 	return out, nil
 }
@@ -962,7 +959,7 @@ func (s *Service) relinkBundle(ctx context.Context, slug string, opts ...store.S
 // pass with what was done before it — counted, as the answer says — and the
 // next start tries again.
 func (s *Service) RelinkAll(ctx context.Context) (bundles, edges int, err error) {
-	rows, err := s.repo.ListBundles(ctx)
+	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
 	if err != nil {
 		return 0, 0, fmt.Errorf("list bundles: %w", err)
 	}

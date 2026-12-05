@@ -54,10 +54,12 @@ type Bundle struct {
 	UpdatedAt time.Time       `db:"updated_at" json:"updated_at"`
 }
 
-// BundleWithCount is a bundle with its number of concepts.
+// BundleWithCount is a bundle with its counts: the concepts under it and the
+// chunks of them pending for the configured model (ListBundles, one request).
 type BundleWithCount struct {
 	Bundle
 	Concepts int64 `db:"concepts" json:"concepts"`
+	Pending  int64 `db:"pending_chunks" json:"pending_chunks"`
 }
 
 // Concept is one stored OKF concept. ID is the concept node's `$id`; BundleID
