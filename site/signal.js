@@ -1,9 +1,10 @@
 // The document keeps its native scroll. Only crossing a chapter changes the art.
 (() => {
   const story = document.querySelector(".story");
-  if (!story) return;
+  if (!story || !("ResizeObserver" in window) || !("IntersectionObserver" in window)) return;
   const hero = story.querySelector(".hero");
   const caption = story.querySelector(".story-caption-text");
+  const staticCaption = caption.textContent;
   const cue = story.querySelector(".story-scroll");
   const proof = story.querySelector(".field-proof");
   const headlines = Array.from(story.querySelectorAll("[data-headline]"));
@@ -29,7 +30,7 @@
     const pitchPhase = story.hasAttribute("data-scroll") ? phase : 0;
     headlines.forEach((heading, index) => { heading.hidden = index !== pitchPhase; });
     description.textContent = descriptions[pitchPhase];
-    caption.textContent = lines[phase];
+    caption.textContent = story.hasAttribute("data-scroll") ? lines[phase] : staticCaption;
     proof.hidden = phase !== 2;
   }
   function scrollPhase() {
@@ -45,9 +46,10 @@
     if (canPin) {
       if (!visible && !story.hasAttribute("data-phase")) setPhase(0);
       scrollPhase();
+      if (visible && !document.hidden) story.dataset.motion = "on";
     } else {
+      delete story.dataset.motion;
       setPhase(2);
-      cue.hidden = true;
     }
   }
   function visibility() {
