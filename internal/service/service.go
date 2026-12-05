@@ -215,18 +215,16 @@ func (s *Service) embedName() string {
 }
 
 // chunkIdentity is what a chunk's vector is recorded with and ranked by:
-// the model's name, and under recipe v2 the recipe after it (`<model>@v2`).
-// The identity of a stored vector is the model AND the recipe — a vector is
-// ranked only when the configured identity made it, and is made again while
-// another did — so a recipe switch is like a model switch: every vector is
-// made again at the next index pass, and v1 keeps the bare model name, so
-// every graph already stored stays valid. "" without a provider.
+// VectorIdentity of the configured model — its name, the recipe under v2
+// (`<model>@v2`) and the width when it is not the shipped 1024
+// (`<model>@512`). The identity of a stored vector is the model AND the
+// recipe AND the width — a vector is ranked only when the configured
+// identity made it, and is made again while another did — so a recipe or a
+// width switch is like a model switch: every vector is made again at the
+// next index pass, and at 1024 under v1 the identity is the bare model name,
+// so every graph already stored stays valid. "" without a provider.
 func (s *Service) chunkIdentity() string {
-	name := s.embedName()
-	if s.cfg.EmbeddingsTitleFirst && name != "" {
-		return name + "@" + RecipeV2
-	}
-	return name
+	return VectorIdentity(s.embedName(), s.cfg.EmbeddingsTitleFirst, s.embedDim())
 }
 
 // chunkInput is the text a chunk is embedded as — the one function both

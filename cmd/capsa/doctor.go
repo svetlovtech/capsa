@@ -12,7 +12,9 @@ import (
 // newDoctorCmd is `capsa doctor`: examine the HelixDB server the way every
 // process will use it and say what to fix — reached, ready, a writer, its
 // storage, and the indexes of the graph, a missing one built here as at
-// every start. --fix is accepted and adds nothing. Exit status 1 when a
+// every start. --fix is accepted and adds nothing. With an embeddings
+// provider the stored vectors are counted: those another model, recipe or
+// width made are a warning that names `capsa index`. Exit status 1 when a
 // process of capsa cannot start against this server.
 func newDoctorCmd(c *cli) *cobra.Command {
 	var fix bool
@@ -26,7 +28,11 @@ func newDoctorCmd(c *cli) *cobra.Command {
 				return fmt.Errorf("doctor: %w", err)
 			}
 			defer func() { _ = client.Close() }()
-			report, err := capsa.Doctor(cmd.Context(), client, c.cfg.VectorWidth(), fix, c.logger)
+			opts := []capsa.DoctorOption{}
+			if identity := c.cfg.VectorIdentity(); c.cfg.VectorWidth() > 0 && identity != "" {
+				opts = append(opts, capsa.WithVectorIdentity(identity))
+			}
+			report, err := capsa.Doctor(cmd.Context(), client, c.cfg.VectorWidth(), fix, c.logger, opts...)
 			if err != nil {
 				return fmt.Errorf("doctor: %w", err)
 			}
