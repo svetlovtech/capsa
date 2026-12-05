@@ -4,10 +4,10 @@
 #   ecosystem.
 # - A major update comes alone: it may break something, and it is read on
 #   its own.
-# - An update waits seven days after its release and a major one fourteen
-#   (seven is zizmor's floor for its cooldown audit): a release that is taken
-#   back inside that time is never taken here. Security updates are never
-#   delayed by it: the cooldown is for version updates only.
+# - An update waits seven days after its release, and a major one of a Go
+#   module fourteen (seven is zizmor's floor for its cooldown audit): a
+#   release that is taken back inside that time is never taken here. Security
+#   updates are never delayed by it: the cooldown is for version updates only.
 # - One label, `dependencies`. A label that is not defined in the repository
 #   is ignored by Dependabot (its options reference, read 2026-12-05), which
 #   is what happened to the four the first version of this file named.
@@ -32,6 +32,7 @@ updates:
     labels: ["dependencies"]
     cooldown:
       default-days: 7
+      # A major of a module may break the build: two weeks, and alone.
       semver-major-days: 14
     groups:
       go-minor-patch:
