@@ -224,7 +224,7 @@ func pendingOf(out map[string]json.RawMessage, chunks, concepts string, one bool
 		list[i] = PendingChunk{
 			ConceptID: c.ID(), Ord: k[i].Int("ord"), Path: c.Str("path"),
 			Heading: k[i].Str("heading"), Text: k[i].Str("text"), Version: c.Int("version"),
-			Title:   c.Str("title"),
+			Title: c.Str("title"),
 		}
 		errs = append(errs, k[i].Err())
 	}
