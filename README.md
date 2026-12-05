@@ -20,7 +20,7 @@ Four choices, each of which is a decision rather than a feature checkbox:
 | Way | Command | What you get |
 | --- | --- | --- |
 | GitHub Releases | [releases/latest](https://github.com/svetlovtech/capsa/releases/latest): `capsa_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), linux/darwin/windows amd64+arm64, an SBOM per archive and `checksums.txt` | The binary, `LICENSE` and `README.md`; unpack into a directory on `PATH` |
-| Docker Compose | `git clone https://github.com/svetlovtech/capsa.git && cd capsa && docker compose up -d` | HelixDB (`ghcr.io/helixdb/helixdb:v0.0.21`, its graph on a named volume) + capsa on `http://127.0.0.1:8116`, built from the clone; the CLI as `docker compose exec capsa /capsa <command>`. The embeddings endpoint, key, model, query instruction and timeout, the fallback endpoint, the reranker settings and the tool groups reach the container from a `.env` next to the compose file. An Ollama on the host is `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` with `CAPSA_EMBEDDINGS_MODEL=bge-m3` in that file. capsa stores plaintext. |
+| Docker Compose | `git clone https://github.com/svetlovtech/capsa.git && cd capsa && docker compose up -d` | HelixDB (`ghcr.io/helixdb/helixdb:v0.0.21`, its graph on a named volume) + capsa on `http://127.0.0.1:8116`, built from the clone; the CLI as `docker compose exec capsa /capsa <command>` — except `import --dir`, which reads a directory of the machine the command runs on: point the host CLI at the published `127.0.0.1:6969`, or `docker compose cp` the bundle in first. The embeddings endpoint, key, model, query instruction and timeout, the fallback endpoint, the reranker settings and the tool groups reach the container from a `.env` next to the compose file. An Ollama on the host is `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` with `CAPSA_EMBEDDINGS_MODEL=bge-m3` in that file. capsa stores plaintext. |
 | `go install` | `go install github.com/svetlovtech/capsa/cmd/capsa@latest` (Go 1.27) | The binary in `$(go env GOPATH)/bin` |
 | Container image | `docker pull ghcr.io/svetlovtech/capsa:latest` | The distroless image; it needs a HelixDB server, named by `CAPSA_HELIX_URL` |
 
@@ -31,6 +31,11 @@ You need **a HelixDB server — v0.0.21 is what capsa is tested on**. The easy w
 **Licence note.** The HelixDB server is a separate program: capsa links its Go client (Apache-2.0, [docs/licenses/README.md](docs/licenses/README.md)) and neither links nor ships the server — its image is referenced by name in `docker-compose.yml` and in CI, and pulled by whoever runs them.
 
 Bare `capsa` prints help. The server is `capsa serve`.
+
+Measured on a scratch state (2026-12-05, the port's effort run P2a, each step timed): from zero — a fresh
+HelixDB server, no bundles, no tokens — to the first `memory_search` in **6.6 s** along this path with no
+embeddings endpoint set (the search answered on the words alone), and in **44 s** through `docker compose up`,
+the image build included (a warm Go build cache; from cold it is minutes, plus the HelixDB image's pull).
 
 ### The five-minute path
 
