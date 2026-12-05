@@ -329,7 +329,9 @@ func (s *Service) ImportSkills(ctx context.Context, actor, dir, slug string, pru
 			return fail(fmt.Errorf("import skills: %w", err))
 		}
 	}
-	if _, err := s.relinkBundle(ctx, slug); err != nil {
+	// The pass goes unawaited, under the row that ends the run (the
+	// bundle's import says why, in runImport).
+	if _, err := s.relinkBundle(ctx, slug, store.Unawaited()); err != nil {
 		return fail(err)
 	}
 	pending, err := s.repo.CountPendingChunks(ctx, b.ID, s.chunkIdentity())
