@@ -193,7 +193,8 @@ type sendConfig struct {
 // For a sequence of requests — an import, a relink pass, an indexer's pass —
 // and the sequence's LAST request is awaited, without this option: one
 // awaited write makes the earlier unawaited ones durable with it. A request
-// sent alone is never unawaited (doc.go, "A sequence of requests").
+// sent alone is never unawaited — a write that records use is the exception:
+// the query log's row and a token's touch (doc.go, "A sequence of requests").
 func Unawaited() SendOption {
 	return func(c *sendConfig) { c.await = false }
 }
