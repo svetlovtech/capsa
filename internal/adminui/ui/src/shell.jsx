@@ -3,6 +3,7 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Dialog, Failure, Panes, View } from './ui.jsx'
+import SearchScreen from './search.jsx'
 
 // The navigation is by the three users' tasks, not by the API: seven
 // sections, each with a route of its own. A section whose screen is not
@@ -20,7 +21,7 @@ export const SECTIONS = [
 
 // SCREENS maps a section's path to its screen; a section without an entry is
 // pending. The screens arrive one step at a time.
-const SCREENS = {}
+const SCREENS = { '/search': SearchScreen }
 
 function Home() {
   return (

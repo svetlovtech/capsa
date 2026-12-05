@@ -137,12 +137,30 @@ the history). Leaving an edited concept (another concept, another section,
 the tab) asks through the browser's own confirm; the editor's Cancel and the
 conflict actions ask in the console's dialog only.
 
-**Search preview.** The same query, bundle and limit an agent would send;
+**Search preview** (the old page). The same query, bundle and limit an agent would send;
 the answer head names the mode (vector, fts, vector+rerank, the reranker),
 and says when the answer came from a fallback or is flagged low confidence.
 A hit is its score in tabular figures in the margin, the chunk text exactly
 as the agent reads it (line breaks kept), its heading, type, status, trust
 tier and version, and a path that opens the concept in the viewer.
+
+**The search playground** (the React screen at `/admin/search`, 2026-12-05).
+For the developer of agents — «why did the search return this». The query box;
+under it the legs chosen — vector and word — side by side, with the limit, the
+bundle and the reranker on or off (offered only when `/status` names one).
+**One table per leg, never merged and never sorted across**: the scores of the
+legs are not comparable, and a hit in two legs keeps its place in each. A
+table's head names the mode the server answered with, the reranker and the
+latency, and says when the answer is a fallback or is flagged low confidence.
+**The hit's margin is the signature move**: the place, the score in tabular
+figures, the vector's score in small under the reranker's, the source as a
+chip with a text label. The body is the heading, the text as the agent reads
+it (line breaks kept) and the path, with «more like this chunk» re-running the
+search on the hit's text. Until the content browser has its screen a hit links
+the old page, not the concept. Under the tables: the newest rows of the query
+log — mode, latency, count — filtered by tool and mode (the log keeps no
+bundle), and a row runs its query again from what the page holds. The query is
+content: it lives in the page's memory alone, never in a URL or a storage.
 
 **Episode log and the mark bar.** The Episodes zone lists the newest notes
 with their place — `waiting` in the consolidation queue, or the outcome
