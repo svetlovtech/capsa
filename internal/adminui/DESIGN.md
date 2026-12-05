@@ -353,6 +353,30 @@ system Chrome, no browser download), twice:
    the history's scroll wrapper (the page 929 px wide at 768): a visible
    header now. Not run yet: the drive against a live instance.
 
+8. **The board (2026-12-05).** The same Chrome over the built bundle against a
+   stub of the routes the screen reads (`/me`, `/bundles`, a bundle's board,
+   the move, the reorder, the create and the audit — a stub with a state of
+   its own, where a refused move answers 403 with the card, and a stub-only
+   route lets «an agent» claim a card while the page is open): **47 checks,
+   0 failures**. The bundles; five columns in the order with their counts;
+   the cards in the board's order, the first ready card of Open marked; what
+   a card waits for by the name; the holder with the session, the harness and
+   the machine; the notes' count; the age of the last read. The keyboard: a
+   named grip, ArrowRight claims the card (the announce names the column and
+   the place, the focus follows the card), a claimed card does not move — an
+   alert with the reason and the holder —, ArrowUp and ArrowDown reorder
+   within the column. The menu: cancel asks once in the dialog, reopen does
+   not; a create sends `task_create`'s body and says where it landed. Kept
+   current: an agent's claim moves the card by the feed with one read of the
+   board, and no page action wrote a move. The four widths without a sideways
+   scroll (at 390 the columns scroll inside their wrapper), dark mode, one
+   `h1`, no skipped level, every button named, the targets 24px or more, no
+   storage, no console error. It found three defects, fixed: the card's menu
+   asked a question nothing rendered, the focus did not follow a moved card,
+   and a create's announce named no title. **Not run yet:** the drive against
+   a live instance (a login, an agent over `/mcp`), and the AA contrast gate
+   on this screen.
+
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
 empty state ran together without a space; the concept zone widened a 390px
