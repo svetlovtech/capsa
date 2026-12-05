@@ -136,7 +136,7 @@ var catalogCeilings = map[string]int{
 	"memory":             11500, // 11 001 (9 tools): derived_from on the two writes, +401
 	"memory+consolidate": 16000, // 15 435 (11 tools)
 	"memory+lint":        13200, // 12 653
-	"memory+tasks":       17700, // rank on task_list (P3g), +<NOT measured on 2026-12-05: the build lock was held — measure with TestCatalogTable and pin the number>; before it: 17 600 (14 tools), at the ceiling: a lease names a session, a harness and a machine (P3c), +769 over 16 714, 2026-12-05; then task_update's cancel and reopen (P3g), +117 — the next byte of the tasks tools moves this number with a reason
+	"memory+tasks":       17750, // 17 702 (14 tools), 2026-12-05: rank on task_list (P3g) — 27 B on its output schema and a clause of 75 B in its description, +102 over 17 600, and no byte was found to cut inside the tasks tools (named for MCP1e, which cuts the catalog); before it: 17 600 — a lease names a session, a harness and a machine (P3c), +769 over 16 714; then task_update's cancel and reopen (P3g), +117
 	"memory+skills":      16450, // 15 858
 }
 

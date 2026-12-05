@@ -55,8 +55,9 @@ func TestTaskRankGivenOnEveryPath(t *testing.T) {
 
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "imported.md"), []byte("---\ntype: Task\ntitle: Imported\n---\nDo it too.\n"), 0o600))
-	_, err = f.svc.ImportBundle(ctx, "import", root, f.slug+"-import", false, false)
+	stats, err := f.svc.ImportBundle(ctx, "import", root, f.slug+"-import", false, false)
 	require.NoError(t, err)
+	require.NotZero(t, stats.Concepts, "the file was imported")
 	creationInstant(storedConcept(t, f, f.slug+"-import", "imported.md"))
 }
 
@@ -103,7 +104,7 @@ func TestReorderTask(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, before, version(p[2]), "no version is written")
 	assert.Equal(t, p[2], take(), "the board's first is the queue's first")
-	assert.Equal(t, p[0], take())
+	assert.Equal(t, p[2], take(), "released, it is the board's first again — the order holds")
 
 	// Before a task with nothing before it: a rankStep under it.
 	res, err := f.svc.ReorderTask(ctx, writer, f.slug, p[1], ReorderInput{Before: &p[2]})
