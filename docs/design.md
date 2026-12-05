@@ -267,35 +267,9 @@ Paired against local bge-m3 (70 answerable questions), wins / ties / losses and 
 
 **No setting takes a key.** There is none to give: `CAPSA_CONTENT_KEY` and `CAPSA_CONTENT_KEY_FILE` are no settings, and nothing reads them. No write seals: a chunk's words are in the word search index from its write — the index is never withheld.
 
-**What follows is capsa 0.2.x, not this tree.** The Box, the associated data, the decrypt and the startup check below were 0.2.x's way with a database 0.1.0 sealed; none of that code is here, and nothing on the graph reads such a database — it comes over through files, opened by a 0.2.x binary first. The paragraphs are kept as the record of how it worked.
+**What capsa 0.2.x held, and the way over.** capsa 0.2.x could still open a database that 0.1.0 had sealed: the text was sealed with a key the operator gave, under AES-GCM, and 0.2.x carried a reader for it, a command named `capsa decrypt` that opened the whole database, and a check at every start. None of that code is in this tree, and nothing on the graph reads such a database. The way from a 0.1.0 database to this one is files only, in three steps, on the old binary first: `capsa decrypt --yes` there, with the key 0.1.0 was given; then `capsa export` there; then `capsa import` here. Episodes, tokens, the audit log and the query log have no export and do not come over. The record of how it worked and of why the option was removed is in [journal 018](journal/018-2026-12-03-the-plaintext-mode-is-the-main-path.md) — the decision that made sealing opt-in — and [journal 020](journal/020-2026-12-03-encryption-is-removed.md) — the removal; the detail of how it worked is left to those two entries.
 
-**The Box** (`internal/store/crypt.go` there) opened what 0.1.0 sealed, and sealed nothing. AES-256-GCM; the key is 32 bytes in base64 (standard or URL alphabet, padded or raw), read from the variable or from the file named by `CAPSA_CONTENT_KEY_FILE` (the file wins; `chmod 600`; non-empty; a repeated byte is refused as a placeholder). A nil Box is what every process has but `capsa decrypt`: it reads a sealed value as an error, never as plaintext.
-
-**The form 0.1.0 wrote.** `enc1:` + `<key-id>` + `:` + base64(nonce ‖ ciphertext), in the existing text columns — no schema change. The key id is the first 8 hex characters of SHA-256(key), so a value sealed with another key reads as exactly that ("sealed with key X; the configured key is Y"). In the `frontmatter` jsonb column the sealed text is a JSON string literal. The prefix is what tells a sealed value from a plaintext one, so it is not authenticated. `TestOpenReadsWhat010Wrote` pins the reader to values that v0.1.0's own code wrote.
-
-**AAD: every value bound to its row and column.** `cipher.AEAD.Open` takes the associated data `memory:<table>:<row…>:<column>`; a ciphertext copied to another row or column does not open. The row part lives in one place (`store.go`), and every read path, the rewrite of `capsa decrypt` and its key check all go through the same factories, so none of them drifts:
-
-| Factory | AAD | Row identity |
-| ------- | --- | ------------ |
-| `conceptAAD(bundleID, path)` | `memory:concept:<bundle_id>:<path>:` + column | bundle id and path, which the concept row is unique on |
-| `chunkAAD(conceptID, ord)` | `memory:chunk:<concept_id>:<ord>:` + column | concept id and ordinal |
-| `versionAAD(conceptID, version)` | `memory:version:<concept_id>:<version>:` + column | concept id and version number |
-| `episodeAAD(bundleID)` | `memory:episode:<bundle_id>:` | **bundle, not row**: the database assigns the id at insert |
-| `queryAAD()` | `memory:query_log:` | **table, not row** |
-| `skillFileAAD(conceptID, path)` | `memory:skill_file:<concept_id>:<path>:` + column | the concept and the file's relative path — a natural key, known before the insert |
-
-**`capsa decrypt`** (`cmd/capsa/rewrite.go`, `crypt_rewrite.go` there). The way out of a 0.1.0 database and the last reader of the key. It proves the key first — `ProveContentKey` opens the first sealed value of every table that has one (concepts, versions, chunks, skill files, episodes, query log) through the same row helpers the read paths use — then `DecryptAll` walks every content column and opens the values that carry the prefix, **in one transaction** with `SET LOCAL lock_timeout = '30s'` and `SELECT … FOR UPDATE` on every table. A write that lands meanwhile waits for the lock and then sees the plaintext row, instead of being overwritten with the opened text of what it replaced (`TestDecryptAllKeepsAConcurrentWrite`); a value the key cannot open takes the whole run back, and the count says zero. A sealed chunk's words are ciphertext in the word search index; the walk puts its text back, and the index follows. Without `--yes` the command prints what it would change and exits 1.
-
-```mermaid
-flowchart LR
-  sealed["a database capsa 0.1.0 sealed<br/>enc1:key-id:base64(nonce and ciphertext)"] -->|"capsa decrypt --yes<br/>the key proved, then one transaction, FOR UPDATE on every row"| plain["plaintext rows"]
-  sealed --> start["at every start: the content check<br/>counts the sealed values"]
-  start -->|"one sealed value"| refuse["the server refuses to start<br/>and names capsa decrypt"]
-```
-
-**The startup check** (`CheckContent` there). `CountContent` counts the sealed and the plaintext values over every content column (`contentColumns`; in the jsonb column the prefix follows the quote). One sealed value is an error with the count and the way out — a service that starts that way would answer a read with an error — and no key makes it startable: the server has none. `capsa doctor` answers `ready: false` with the same words.
-
-**Known limits.** Episodes and query-log rows are bound to their bundle and table, not to their row (their ids are assigned at insert), so a sealed episode can be moved within its bundle without failing the open. `content_hash` and a skill file's `sha256` are fingerprints: they confirm a guess. The vectors are a function of the content and are stored in the clear — an episode's only while it waits, dropped at the mark. And a lost 0.1.0 key is a sealed database for good: there is no escrow and no recovery.
+**A lost 0.1.0 key is a sealed database for good:** there is no escrow and no recovery.
 
 **The embedding boundary.** The embedding provider sees plaintext: `openPending` reads the chunk texts the indexer sends, a waiting episode's text goes to it for the queue's backlog vector, and a query is sent as the agent wrote it. The database stores them in plaintext as well. Both endpoints see every text when a fallback is configured. That is the accepted boundary of the design: a local endpoint (TEI, Ollama) keeps it on the host; a hosted one does not — and `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers behind OpenRouter, not a guarantee.
 
@@ -406,7 +380,7 @@ The state on 2026-12-03, at the end of the documentation pass for 0.2.0. Nothing
 | 0 | Skeleton: the store's schema and its doctor, CI against a server of the pinned image (`ghcr.io/helixdb/helixdb:v0.0.21`, copied out of it for every test binary) | done |
 | 1 | OKF: import/export with a round trip, the v0.3 consumer rules, versions, edges | done |
 | 2 | MCP over Streamable HTTP, tokens with scopes and bundle restriction, audit and query logs | done |
-| — | Content sealing (0.1.0): the Box, AAD per row and column, the startup check, the rewrite, `tsv` as a plain column — removed in 0.2.0; the read side and `capsa decrypt` stay ([journal 020](journal/020-2026-12-03-encryption-is-removed.md)) | done, then removed |
+| — | Content sealing (0.1.0): the Box, AAD per row and column, the startup check, the rewrite, `tsv` as a plain column — removed in 0.2.0; the read side and `capsa decrypt` stayed until the graph took them too ([journal 020](journal/020-2026-12-03-encryption-is-removed.md)) | done, then removed |
 | 3 | Reranker stage (opt-in): a cross-encoder re-orders the candidates — the best chunk of each of the first 20 concepts | done, and measured through the product: 80 → 89 % R@5 with `rerank-3-lite` ([`eval/rerank.md`](eval/rerank.md), [journal 024](journal/024-2026-12-04-the-reranker-judges-documents.md)) |
 | 4 | Section-level `memory_edit` with a version check: edit one section of a concept, refuse a stale version | done, with `expected_version` and `changed` on every write, the change feed `memory_changes`, and `fields` on the search and the list |
 | 5 | Files and assets: blobs, upload, text extraction (pdf, docx, txt, md, html, csv, json) | planned; a first piece is done — a skill's own text files, stored with the skill, with `capsa import --skills` ([`skills.md`](skills.md)) |
