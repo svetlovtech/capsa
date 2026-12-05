@@ -2,6 +2,8 @@
 
 ### Added
 
+- **The consolidation queue is read over the admin API** — `GET /api/admin/bundles/{slug}/episodes/inbox?after=&limit=` is the agent's inbox (`memory_inbox`'s own read): the waiting episodes after the cursor, grouped by likeness, each group with its suggestion — a heuristic, never a decision — and its candidates, the nearest concepts best first with the heading and an excerpt of the best chunk; without an embeddings provider the page is `mode: time` (the episodes in id order, no candidates) and `fallback_reason` says so. `GET …/episodes/{id}` answers one waiting episode in a window of its text (up to 4 KiB, `next_offset` the rest). Both are reads the service had; a bundle outside the token's restriction answers 404 like an unknown one, a consolidated episode is no longer the inbox's, and a test pins that an episode's text reaches no log line. The console's screen for them is the next step.
+
 - A [presets page](docs/eval/presets.md): quality × price × latency on the graph for `local`, `cheap` and `best`, every number with its run; the README's table under "Quality and cost". The shipped values are `cheap`'s — recipe `v2`, 512 wide, no reranker — and each of the two defaults becomes so in a commit of its own.
 - A [LoCoMo retrieval benchmark](docs/eval/locomo.md) measures session retrieval with audited evidence, split by conversation and pooled. Evaluation reports include custom categories from the question set.
 
