@@ -131,6 +131,9 @@ type Report struct {
 	// Split is the figures over dev, over holdout and over the whole set
 	// against a split file (--split): nil without one.
 	Split *Columns `json:"split,omitempty"`
+	// Gate is the gate file the run was run under (--gate): its SHA-256,
+	// read before the import, and the gate as it was then. nil without one.
+	Gate *GateRecord `json:"gate,omitempty"`
 
 	// raw is every answer — paths, private — for WriteRaw alone.
 	raw map[string]Hits
@@ -178,6 +181,10 @@ type Options struct {
 	// document then carries a column over dev, one over holdout, beside the
 	// whole set's.
 	Split *Split
+	// Gate, when the run names one, is recorded in the document as read:
+	// the file's SHA-256 and its gate, from before the import. A comparison
+	// judges the run by the same content of the file alone.
+	Gate *Gate
 }
 
 // ErrNoBundle is a bundle that `--no-import` asked for and the store does
@@ -199,6 +206,11 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	}
 	if opts.Limit == 0 {
 		rep.Arm.Limit = DefaultLimit
+	}
+	// The gate is recorded before anything is asked of the store: its sum
+	// is the file's from before the import.
+	if opts.Gate != nil {
+		rep.Gate = opts.Gate.Record()
 	}
 	// With NoImport and no directory there is nothing to scan: the bundle is
 	// Slug's, and Files stays 0 — nothing was counted.

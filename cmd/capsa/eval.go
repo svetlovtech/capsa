@@ -99,26 +99,53 @@ func loadSplit(path string) (*eval.Split, error) {
 	return sp, nil
 }
 
+// loadGate reads --gate: nil when no gate file is named.
+func loadGate(path string) (*eval.Gate, error) {
+	if path == "" {
+		return nil, nil
+	}
+	g, err := eval.LoadGate(path)
+	if err != nil {
+		return nil, fmt.Errorf("--gate: %w", err)
+	}
+	return g, nil
+}
+
 // newEvalCompareCmd is `capsa eval compare`: one scored document against
 // another, after against before — a run's JSON, a scored hit list — every
 // metric with its difference, R@5 by category and the paired counts at R@1,
 // R@5 and R@10. The gate: exit 1 when R@5 or MRR@10 dropped by more than
 // --max-drop-r5 questions; 0 for a gate on one import. AFTER defaults to the
-// last run under BEFORE's directory.
+// last run under BEFORE's directory. With --split FILE the gate is on the
+// holdout's column; with --gate FILE it is the gate file's — written before
+// the run — and the after document is refused when it was run under another
+// content of the file.
 func newEvalCompareCmd(_ *cli) *cobra.Command {
 	var asJSON bool
 	var maxDrop float64
-	var split string
+	var split, gate string
 	cmd := &cobra.Command{
-		Use:   "compare BEFORE.json [AFTER.json] [--split FILE.json]",
+		Use:   "compare BEFORE.json [AFTER.json] [--split FILE.json] [--gate FILE.json]",
 		Short: "One scored document against another, with a gate",
 		Args:  cobra.RangeArgs(1, 2),
 		// Files alone: no configuration is read, as `capsa lint --dir` reads
 		// none.
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			if maxDrop < 0 || math.IsNaN(maxDrop) || math.IsInf(maxDrop, 0) {
 				return usagef("--max-drop-r5 is a number of questions, 0 or more")
+			}
+			g, err := loadGate(gate)
+			if err != nil {
+				return fmt.Errorf("eval compare: %w", err)
+			}
+			switch {
+			case g != nil && cmd.Flags().Changed("max-drop-r5"):
+				// The threshold is written in one place: the file, before
+				// the run, or the command line.
+				return usagef("--gate carries its threshold: --max-drop-r5 is not given with it")
+			case g != nil && split == "":
+				return usagef("--gate judges the holdout's column: name the split with --split")
 			}
 			before := args[0]
 			// AFTER defaults to the last run under BEFORE's directory.
@@ -149,6 +176,12 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 					return fmt.Errorf("eval compare: %w", err)
 				}
 			}
+			if g != nil {
+				// The gate file's threshold, on its metric, over the holdout.
+				if err := cmp.Judge(g, sp, b); err != nil {
+					return fmt.Errorf("eval compare: %w", err)
+				}
+			}
 			if asJSON {
 				printJSON(cmp)
 			} else if _, err := fmt.Fprint(os.Stdout, cmp.Text()); err != nil {
@@ -162,8 +195,9 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.BoolVar(&asJSON, "json", false, "the comparison as one JSON document")
-	f.Float64Var(&maxDrop, "max-drop-r5", eval.DefaultMaxDrop, "the most a run may drop, in questions (0: a gate on one import)")
+	f.Float64Var(&maxDrop, "max-drop-r5", eval.DefaultMaxDrop, "the most a run may drop, in questions (0: a gate on one import); not with --gate")
 	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the gate is on the holdout's questions")
+	f.StringVar(&gate, "gate", "", "the gate file the after document was run under (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its metric and threshold on the holdout are the exit code")
 	return cmd
 }
 
@@ -174,7 +208,7 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 // server's own settings: the command sets none, and its JSON records the
 // configuration it ran under (secrets masked).
 func newEvalRunCmd(c *cli) *cobra.Command {
-	var corpus, questions, slug, mode, rerank, out, raw, split string
+	var corpus, questions, slug, mode, rerank, out, raw, split, gate string
 	var limit int
 	var noImport bool
 	mode, wrap, limit := eval.ModeVector, true, eval.DefaultLimit
@@ -211,6 +245,13 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("eval run: %w", err)
 			}
+			g, err := loadGate(gate)
+			if err != nil {
+				return fmt.Errorf("eval run: %w", err)
+			}
+			if g != nil && sp != nil && g.Set != sp.Set {
+				return usagef("--gate is written for the set %s and --split is %s's", g.Set, sp.Set)
+			}
 			recorded := recordedConfiguration(&c.cfg)
 			svc, err := c.evalArmService(mode, rerank)
 			if err != nil {
@@ -224,7 +265,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			}
 			rep, err := eval.Run(cmd.Context(), svc, &eval.Options{
 				Corpus: corpus, Questions: set, Slug: slug, Mode: mode, Limit: limit, NoImport: noImport, Wrap: wrap,
-				Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded, Split: sp,
+				Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded, Split: sp, Gate: g,
 				// The indexing step of `capsa import`: the chunks the import
 				// left pending are embedded before a question is asked. The
 				// word search waits for no vector: its note is not printed.
@@ -264,6 +305,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.StringVarP(&out, "out", "o", "", "write <UTC time>-<mode>.json and last.json under this directory")
 	f.BoolVar(&noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
 	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
+	f.StringVar(&gate, "gate", "", "the gate file the run is judged by (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its SHA-256 is recorded in the run's JSON")
 	f.BoolVarP(&wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
 	f.StringVar(&raw, "raw", "", "also write the answers (the paths: private) in the runner's shape to this file, 0600")
 	return cmd

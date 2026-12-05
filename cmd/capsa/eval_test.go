@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -291,4 +294,93 @@ func TestEvalCompareGatesOnTheHoldout(t *testing.T) {
 	code, out = runArgs(t, "eval", "compare", b, a, "--split", other)
 	assert.Equal(t, 1, code, out.stdout)
 	assert.Contains(t, out.stderr, "another set")
+}
+
+// A gate file written before the run judges the comparison: the after
+// document records the file's SHA-256, the verdict is the file's threshold on
+// its metric over the holdout, and the exit code is that verdict; a document
+// run under another content of the file is refused, and so is a gate without
+// a split or beside a threshold on the command line. Files alone: no server,
+// no configuration.
+func TestEvalCompareByAGateFile(t *testing.T) {
+	clearSettings(t)
+	set, before, after := evalKept(t)
+	dir := t.TempDir()
+	b, a := filepath.Join(dir, "before.json"), filepath.Join(dir, "after.json")
+	split := filepath.Join(dir, "split.json")
+	require.NoError(t, os.WriteFile(split, []byte(`{"schema":1,"set":"made","seed":42,"dev_share":0.2,"strata":["category"],"dev":["q1"],"holdout":["q2","q3","q4","q5"]}`), 0o600))
+	code, out := runArgs(t, "eval", "score", "--questions", set, before, "--out", b)
+	require.Equal(t, 0, code, out.stderr)
+	code, out = runArgs(t, "eval", "score", "--questions", set, after, "--out", a)
+	require.Equal(t, 0, code, out.stderr)
+
+	// A gate, and the after document as a run writes it under it: the arm
+	// and the record of the file as read at the start.
+	const decision = `"decision":"a pass: nothing changes; a fail: the arm is not proposed"`
+	gate := func(threshold string) (path, body string) {
+		body = `{"schema":1,"name":"the words hold","set":"made","metric":"R@5","arm":"fts","max_drop_questions":` + threshold + `,` + decision + `}`
+		path = filepath.Join(dir, "gate-"+threshold+".json")
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path, body
+	}
+	under := func(body string) {
+		raw, err := os.ReadFile(a)
+		require.NoError(t, err)
+		var doc map[string]any
+		require.NoError(t, json.Unmarshal(raw, &doc))
+		sum := sha256.Sum256([]byte(body))
+		doc["arm"] = map[string]any{"mode": "fts", "limit": 50}
+		var record map[string]any
+		require.NoError(t, json.Unmarshal([]byte(body), &record))
+		record["file"], record["sha256"] = "gate.json", hex.EncodeToString(sum[:])
+		doc["gate"] = record
+		raw, err = json.Marshal(doc)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(a, raw, 0o600))
+	}
+
+	// One question left the first five on the holdout: a regression at 0.
+	zero, body := gate("0")
+	under(body)
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", split, "--gate", zero)
+	assert.Equal(t, 1, code, out.stdout)
+	assert.Contains(t, out.stdout, "gate the words hold: REGRESSION — R@5 dropped 1 questions on the holdout, at most 0 allowed")
+	assert.Contains(t, out.stdout, "decision, written before the run: a pass: nothing changes; a fail: the arm is not proposed")
+	assert.Contains(t, out.stderr, "error: eval compare: gate the words hold: REGRESSION — R@5 dropped 1 questions on the holdout, at most 0 allowed\n")
+	assert.Contains(t, out.stderr, "decision, written before the run: a pass: nothing changes")
+
+	// The same documents under a gate that allows one: no regression.
+	one, body := gate("1")
+	under(body)
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", split, "--gate", one, "--json")
+	require.Equal(t, 0, code, out.stderr)
+	hold, ok := mustJSON(t, out)["holdout"].(map[string]any)
+	require.True(t, ok, out.stdout)
+	verdict, ok := hold["gate"].(map[string]any)
+	require.True(t, ok, out.stdout)
+	assert.Equal(t, "the words hold", verdict["name"])
+	assert.Equal(t, false, verdict["regression"])
+	assert.EqualValues(t, 1, verdict["max_drop_questions"])
+
+	// The file was edited after the run: its hash is another one now.
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", split, "--gate", zero)
+	assert.Equal(t, 1, code, out.stdout)
+	assert.Contains(t, out.stderr, "after.json records the hash of another content of it")
+
+	// A gate judges the holdout alone, and carries its own threshold.
+	code, out = runArgs(t, "eval", "compare", b, a, "--gate", one)
+	assert.Equal(t, 2, code, out.stdout)
+	assert.Contains(t, out.stderr, "--gate judges the holdout's column: name the split with --split")
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", split, "--gate", one, "--max-drop-r5", "0")
+	assert.Equal(t, 2, code, out.stdout)
+	assert.Contains(t, out.stderr, "--gate carries its threshold")
+	// A gate for another set than the split's is refused by the run, before
+	// anything is asked of the store.
+	other := filepath.Join(dir, "other.json")
+	require.NoError(t, os.WriteFile(other, []byte(strings.Replace(body, `"set":"made"`, `"set":"another"`, 1)), 0o600))
+	// No store is asked: the address is one nothing listens on.
+	t.Setenv("CAPSA_HELIX_URL", "http://127.0.0.1:1")
+	code, out = runArgs(t, "eval", "run", "--questions", set, "--slug", "evaltest", "--no-import", "--mode", "fts", "--split", split, "--gate", other)
+	assert.Equal(t, 2, code, out.stdout)
+	assert.Contains(t, out.stderr, "--gate is written for the set another and --split is made's")
 }

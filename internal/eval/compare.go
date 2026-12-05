@@ -35,6 +35,12 @@ type Scored struct {
 	// Split is the figures over dev, over holdout and over the whole set
 	// against a split file (--split): nil for a document scored without one.
 	Split *Columns `json:"split,omitempty"`
+	// Arm is the arm a run's JSON names — its door and its reranker — as a
+	// gate matches it: nil for a scored hit list, which names none.
+	Arm *Arm `json:"arm,omitempty"`
+	// Gate is the gate file the run was run under (run --gate): nil for a
+	// run without one and for a scored hit list.
+	Gate *GateRecord `json:"gate,omitempty"`
 
 	// column says the document is one column of a split (OnHoldout): no
 	// negative is counted in it.
@@ -141,6 +147,9 @@ type Comparison struct {
 	// Split is the split the holdout was read by — on the holdout's own
 	// comparison alone.
 	Split string `json:"split,omitempty"`
+	// Judged is the verdict of a gate file on the holdout's comparison
+	// (Judge): nil without one.
+	Judged *GateVerdict `json:"gate,omitempty"`
 }
 
 // MetricDiff is one metric in the two documents and its difference.
@@ -353,6 +362,9 @@ func (c *Comparison) Text() string {
 func (c *Comparison) Verdict() string {
 	if c.Holdout != nil {
 		return c.Holdout.Verdict()
+	}
+	if c.Judged != nil {
+		return c.Judged.Text()
 	}
 	if !c.Regression {
 		return "no regression\n"
