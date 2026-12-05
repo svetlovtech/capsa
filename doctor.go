@@ -51,7 +51,8 @@ type Report struct {
 const doctorReachFix = "check CAPSA_HELIX_URL and that the HelixDB server runs"
 
 // Doctor examines the HelixDB server the way every process of capsa uses it:
-// reached, ready, a writer, its storage, and the indexes of the graph built.
+// reached, ready, a writer, its storage, the indexes of the graph built, and
+// the console's users — no user is a warning that names `capsa user add`.
 // A missing index is created here as at every start — in both modes: fix is
 // accepted and adds nothing. The report comes back whole, with its failed
 // checks; the error is only for a report that could not be made, which is
@@ -117,6 +118,20 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 		return nil, fmt.Errorf("doctor: %w", err)
 	default:
 		r.add("indexes", StatusFailed, "an index could not be built: "+helixdb.CodeOf(err), doctorReachFix)
+	}
+	// users: the console's login. Nobody can sign in until `capsa user add`
+	// made the first, and no route makes one — a warning, not a failure:
+	// agents reach capsa over /mcp with bearer tokens all the same.
+	users, err := store.New(client).ListUsers(ctx)
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return nil, fmt.Errorf("doctor: %w", err)
+	case err != nil:
+		r.add("users", StatusWarn, "the users could not be counted: "+helixdb.CodeOf(err), "")
+	case len(users) == 0:
+		r.add("users", StatusWarn, "no user: nobody can sign in to the console", "capsa user add --login NAME")
+	default:
+		r.add("users", StatusOK, fmt.Sprintf("%d users", len(users)), "")
 	}
 	if cfg.identity != "" {
 		r.vectors(ctx, client, dim, cfg.identity)

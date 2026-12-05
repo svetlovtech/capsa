@@ -192,3 +192,28 @@ drained:
 	assert.Equal(t, "vector", page.Mode)
 	assert.Equal(t, 1, page.Remaining)
 }
+
+// With no user the start says once how the first is made — no route makes a
+// user — and says nothing once one exists. The line names a command, never a
+// secret.
+func TestWorkerSaysWhenNobodyCanSignIn(t *testing.T) {
+	client := testdb.New(t)
+	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: time.Hour}, nil)
+	logs := logSignal(make(chan string, 16))
+	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
+	logs.waitLog(t, "no user can sign in to the console")
+	cancel()
+	<-done
+
+	// A user made behind the service (no hash is computed here): the same
+	// call at the start is silent — the handler is called in line, so the
+	// channel is read the moment the call returns.
+	_, err := store.New(client).CreateUser(t.Context(), "alice", "not-a-hash", nil)
+	require.NoError(t, err)
+	srv.noteNoUser(t.Context())
+	assert.Empty(t, logs, "a user exists: nothing is said")
+}
