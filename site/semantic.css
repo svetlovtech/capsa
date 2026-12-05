@@ -1,36 +1,39 @@
 .meaning {
   display: grid;
-  grid-template-columns: minmax(15rem, .75fr) minmax(0, 1.45fr);
-  gap: clamp(1.8rem, 5vw, 5rem);
+  grid-template-columns: minmax(16rem, .7fr) minmax(0, 1.5fr);
+  gap: 2rem clamp(1.8rem, 5vw, 5rem);
   align-items: center;
   border-bottom: 1px solid var(--rule);
-  padding-block: clamp(3.8rem, 7vw, 6.8rem);
+  padding-block: clamp(3.8rem, 7vw, 6.4rem);
 }
 .meaning-copy h2 {
-  max-width: 8.5em;
   color: var(--white);
-  font-size: clamp(2.6rem, 5vw, 4.75rem);
+  font-size: clamp(2.65rem, 4.5vw, 4.55rem);
   font-weight: 530;
   letter-spacing: -.045em;
   line-height: 1;
 }
 .meaning-copy h2 em { display: block; color: #edc4b6; font-family: var(--serif); font-weight: 430; }
-.meaning-copy p { max-width: 34ch; color: var(--sub); margin-top: 1.15rem; }
-.meaning-queries { margin-top: 1.35rem; }
+.meaning-copy p { max-width: 37ch; color: var(--sub); margin-top: 1.15rem; }
+.meaning-queries { margin-top: 1.5rem; }
 .meaning-queries button {
   display: flex;
   align-items: center;
-  gap: .7rem;
+  gap: .8rem;
+  width: 100%;
   min-height: 44px;
-  padding: .25rem .3rem;
+  padding: .52rem 0;
   background: transparent;
   border: 0;
+  border-bottom: 1px solid var(--rule);
   color: var(--sub);
   text-align: left;
   line-height: 1.2;
 }
+.meaning-queries button:first-child { border-top: 1px solid var(--rule); }
 .meaning-queries button::before {
   content: "";
+  flex: 0 0 .45rem;
   width: .45rem;
   height: .45rem;
   border: 1px solid #948e9b;
@@ -38,55 +41,109 @@
 }
 .meaning-queries button:hover, .meaning-queries button[aria-pressed="true"] { color: var(--white); }
 .meaning-queries button[aria-pressed="true"]::before { border-color: var(--link); background: var(--link); }
-.meaning-map { min-width: 0; }
-.meaning-map > svg { display: block; width: 100%; overflow: visible; }
-.meaning-route, .meaning-origin { color: #aaa7c1; }
-.meaning-light { transform-box: fill-box; transform-origin: center; }
-.meaning-line, .meaning-ripple, .meaning-pulse {
+.meaning-map { width: 100%; min-width: 0; }
+.meaning-chart { position: relative; }
+.meaning-chart > svg { display: block; width: 100%; }
+.meaning-marks { color: #b3adc9; opacity: .78; }
+.meaning-route { display: none; }
+.meaning-route.is-match { display: inline; }
+.meaning-lens { fill: #facc9a; fill-opacity: .07; stroke: #ffe1bc; stroke-width: 1; }
+.meaning-candidate { fill: #ffe1bc; }
+.meaning-line, .meaning-branch, .meaning-rejected, .meaning-edges path {
   fill: none;
-  stroke: currentColor;
-  stroke-width: 1.1;
   stroke-linecap: round;
-}
-.meaning-line { opacity: .28; }
-.meaning-ripple { opacity: .32; }
-.meaning-dot, .meaning-origin path { fill: currentColor; stroke: #13141c; stroke-width: .9; }
-.meaning-label {
-  font: 500 13px var(--sans);
-  fill: currentColor;
-  stroke: var(--page);
-  stroke-width: 3.6;
   stroke-linejoin: round;
-  paint-order: stroke fill;
 }
-.meaning-label:not([text-anchor]) { text-anchor: middle; }
-.meaning-route[data-route="paper"] .meaning-label { text-anchor: start; }
-.meaning-route.is-match, .meaning-origin { color: #ffc4a0; }
-.meaning-route.is-match .meaning-line { opacity: .91; stroke-width: 1.55; }
-.meaning-route.is-match .meaning-ripple { opacity: .86; }
-.meaning-route.is-match .meaning-dot { stroke: #fff0d8; stroke-width: 2; }
-.meaning-pulse { opacity: 0; stroke-width: 3.5; }
-.meaning-map figcaption {
-  padding: .85rem .2rem 0;
-  margin-top: .4rem;
-  min-height: 5.6rem;
-  border-top: 1px solid var(--rule);
+.meaning-line { stroke: #ffc29a; stroke-width: 2; }
+.meaning-rejected { stroke: #d4b5b2; stroke-width: 1.1; opacity: .58; stroke-dasharray: 3 4; }
+.meaning-discard { color: #ad949b; fill: #252029; }
+.meaning-edges { stroke: #68756f; stroke-width: 1; }
+.meaning-edges circle { fill: #29352e; }
+.meaning-branch { stroke: #9fe3c9; stroke-width: 2; }
+.meaning-pulse { stroke-width: 4; stroke-linecap: round; opacity: 0; }
+.meaning-key {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--pale);
+  font-size: .86rem;
+  pointer-events: none;
 }
-.meaning-map figcaption a { font-size: .93rem; }
-.meaning-map figcaption p { color: var(--white); font: 450 clamp(1.18rem, 2vw, 1.65rem)/1.3 var(--serif); margin-top: .2rem; }
-@media (max-width: 48rem) {
-  .meaning { grid-template-columns: 1fr; gap: 1rem; }
-  .meaning-copy h2 { max-width: none; }
+.meaning-key li {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: .42rem;
+  white-space: nowrap;
+}
+.meaning-key li:nth-child(1) { left: 4%; bottom: 5%; }
+.meaning-key-focus {
+  left: 18.4%;
+  bottom: 76%;
+  color: #f7cfac;
+  transform: translateX(-50%);
+}
+.meaning-chart:has([data-route="tabs"].is-match) .meaning-key-focus { left: 32.5%; bottom: 90%; }
+.meaning-chart:has([data-route="meeting"].is-match) .meaning-key-focus { left: 48%; bottom: 57%; }
+.meaning-key li:nth-child(3) { left: 72%; top: 57%; transform: translateX(-50%); }
+.meaning-key li:nth-child(4) { left: 87%; bottom: 86%; transform: translateX(-50%); }
+.meaning-key i { display: inline-block; flex: none; width: .65rem; height: .65rem; }
+.meaning-key-library {
+  background: radial-gradient(circle, #bcb1ce 1px, transparent 1.4px) 0 0 / 3.5px 3.5px;
+}
+.meaning-key-match { border: 1px solid #ffc29a; border-radius: 50%; background: #35292b; }
+.meaning-key-linked { border: 1px solid #9fe3c9; transform: rotate(45deg) scale(.8); }
+.meaning-map figcaption { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--rule); }
+.meaning-answer {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem 2rem;
+  min-height: 6.9rem;
+}
+.meaning-answer > div + div { position: relative; }
+.meaning-answer > div + div::before {
+  content: "";
+  position: absolute;
+  top: .85rem;
+  left: -1.45rem;
+  width: .75rem;
+  height: .5rem;
+  border-left: 1px solid #769789;
+  border-bottom: 1px solid #769789;
+  border-bottom-left-radius: .3rem;
+}
+.meaning-answer a { color: #ffc29a; font-size: .95rem; }
+.meaning-answer > div + div a { color: #a0e4cb; }
+.meaning-answer p { color: var(--white); font: 450 clamp(1.18rem, 1.7vw, 1.55rem)/1.26 var(--serif); margin-top: .35rem; text-wrap: pretty; }
+.meaning-benchmark { grid-column: 2; color: var(--sub); font-size: .94rem; max-width: 74ch; }
+.meaning-benchmark strong { font-weight: 620; color: var(--white); }
+.meaning-benchmark a { color: inherit; }
+@media (max-width: 54rem) {
+  .meaning { grid-template-columns: 1fr; gap: 1.65rem; }
   .meaning-copy h2 em { display: inline; }
-  .meaning-copy p { max-width: 43ch; }
-  .meaning-queries { display: flex; flex-wrap: wrap; gap: 0 .9rem; margin-top: .75rem; }
-  .meaning-queries button { font-size: 1rem; }
-  .meaning-map { max-width: 38rem; justify-self: center; width: 100%; }
+  .meaning-copy p { max-width: 55ch; }
+  .meaning-queries { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin-top: .75rem; }
+  .meaning-queries button { width: auto; font-size: 1rem; }
+  .meaning-queries button:first-child { border-top: 0; }
+  .meaning-benchmark { grid-column: 1; }
 }
-@media (max-width: 32rem) {
-  .meaning { padding-block: 3rem; }
-  .meaning-label { font-size: 19px; }
-  .meaning-route[data-route="paper"] .meaning-label { text-anchor: middle; transform: translate(6px, -4px); }
-  .meaning-origin .meaning-label { transform: translate(0, 3px); }
-  .meaning-map figcaption { min-height: 6rem; }
+@media (max-width: 38rem) {
+  .meaning { padding-block: 3.25rem; gap: 1.1rem; }
+  .meaning-queries { display: block; }
+  .meaning-queries button { width: 100%; }
+  .meaning-queries button:first-child { border-top: 1px solid var(--rule); }
+  .meaning-chart > svg { aspect-ratio: 1.86; }
+  .meaning-key { font-size: .76rem; }
+  .meaning-key li { gap: .26rem; }
+  .meaning-key li:nth-child(1) { left: 2%; bottom: 1%; }
+  .meaning-key li:nth-child(3) { left: 72%; top: 56%; }
+  .meaning-key li:nth-child(4) { left: auto; right: 0; transform: none; }
+  .meaning-key i { width: .5rem; height: .5rem; }
+  .meaning-map figcaption { padding-top: .8rem; margin-top: .75rem; }
+  .meaning-answer { gap: .65rem; grid-template-columns: 1fr; min-height: 0; }
+  .meaning-answer > div + div { padding-left: 1.2rem; }
+  .meaning-answer > div + div::before { left: .05rem; top: .65rem; }
+  .meaning-answer p { margin-top: .1rem; font-size: 1.2rem; }
+  .meaning-benchmark { margin-top: .65rem; }
 }

@@ -1,101 +1,111 @@
 (() => {
   const section = document.getElementById("meaning");
   if (!section) return;
+
   const map = section.querySelector(".meaning-map");
   const controls = section.querySelector(".meaning-queries");
-  const buttons = Array.from(controls.querySelectorAll("button"));
-  const routes = Array.from(map.querySelectorAll(".meaning-route"));
-  const answers = Array.from(map.querySelectorAll("[data-answer]"));
+  const buttons = [...controls.querySelectorAll("button")];
+  const routes = [...map.querySelectorAll("[data-route]")];
+  const answers = [...map.querySelectorAll("[data-answer]")];
   const light = map.querySelector(".meaning-light");
+  const branch = map.querySelector(".meaning-branch");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  let selected = section.querySelector(".is-match").dataset.route;
+  let route = map.querySelector(".is-match");
   let visible = false;
   let started = false;
   let animations = [];
 
-  for (const route of routes) {
-    const line = route.querySelector(".meaning-line");
-    const pulse = line.cloneNode(false);
-    pulse.setAttribute("class", "meaning-pulse");
-    pulse.setAttribute("stroke-dasharray", ".10 1.1");
-    line.after(pulse);
+  // The bright trace is separate from the permanent line so the diagram still
+  // reads at rest and with motion disabled.
+  function addTrace(path, color) {
+    const trace = path.cloneNode(false);
+    trace.setAttribute("class", "meaning-pulse");
+    trace.setAttribute("stroke", color);
+    trace.setAttribute("stroke-dasharray", ".13 1.2");
+    path.after(trace);
   }
+  routes.forEach(item => addTrace(item.querySelector(".meaning-line"), "#fff0c8"));
+  addTrace(branch, "#ccffdf");
 
   function stop() {
     animations.forEach(animation => animation.cancel());
     animations = [];
   }
 
-  function play() {
-    if (!visible || document.hidden || reduced.matches || !map.animate) return;
-    stop();
-    started = true;
-    // A soft front travels across the terrain from the query to the winning neighborhood.
-    const targetX = Number(light.getAttribute("cx"));
-    const targetY = Number(light.getAttribute("cy"));
-    const launch = "translate(" + (77 - targetX) + "px," + (252 - targetY) + "px)";
-    animations.push(light.animate([
-      { transform: launch + " scale(.32)", opacity: .42 },
-      { transform: "translate(0,0) scale(.52)", opacity: 1, offset: .67 },
-      { transform: "translate(0,0) scale(1)", opacity: 1 },
-    ], { duration: 2060, easing: "cubic-bezier(.25,.05,.36,1)" }));
-    for (const route of routes) {
-      const match = route.dataset.route === selected;
-      const duration = match ? 1780 : 1150;
-      // The question fans into related neighborhoods. Only its closest route reaches a source.
-      animations.push(route.querySelector(".meaning-pulse").animate([
-        { strokeDashoffset: .1, opacity: 0 },
-        { strokeDashoffset: -.07, opacity: match ? 1 : .77, offset: .18 },
-        { strokeDashoffset: match ? -.86 : -.44, opacity: match ? 1 : .22, offset: .82 },
-        { strokeDashoffset: match ? -1 : -.57, opacity: 0 },
-      ], { duration, easing: "cubic-bezier(.27,.04,.34,1)" }));
-      if (!match) continue;
-      animations.push(route.querySelector(".meaning-line").animate([
-        { strokeDasharray: "1 1", strokeDashoffset: 1 },
-        { strokeDasharray: "1 1", strokeDashoffset: 0 },
-      ], { duration, easing: "cubic-bezier(.27,.04,.34,1)" }));
-      animations.push(route.querySelector(".meaning-ripple").animate([
-        { opacity: .12, transform: "rotate(-9deg) scale(.38)" },
-        { opacity: 1, transform: "rotate(-9deg) scale(.77)", offset: .35 },
-        { opacity: .86, transform: "rotate(-9deg) scale(1)" },
-      ], { duration: 820, delay: 1100, easing: "ease-out" }));
-    }
-    const answer = answers.find(item => item.dataset.answer === selected);
-    animations.push(answer.animate([{opacity: .72}, {opacity: 1}], {duration: 360, delay: 1250}));
+  function animate(element, frames, duration, delay = 0) {
+    animations.push(element.animate(frames, {
+      duration, delay, fill: "backwards", easing: "cubic-bezier(.32,.02,.25,1)",
+    }));
   }
 
-  function visibility() {
+  function draw(path, duration, delay) {
+    animate(path, [
+      { strokeDasharray: "1 1", strokeDashoffset: 1 },
+      { strokeDasharray: "1 1", strokeDashoffset: 0 },
+    ], duration, delay);
+    animate(path.nextElementSibling, [
+      { strokeDashoffset: .13, opacity: 0 },
+      { strokeDashoffset: 0, opacity: 1, offset: .12 },
+      { strokeDashoffset: -.82, opacity: 1, offset: .88 },
+      { strokeDashoffset: -1, opacity: 0 },
+    ], duration, delay);
+  }
+
+  function play() {
+    started = true;
+    // Sweep the archive, briefly show the shortlist, then carry one passage
+    // to its source and follow the source's link to the qualifying detail.
+    const fieldX = Number(route.dataset.fieldX);
+    animate(light, [
+      { transform: `translate(${-fieldX}px, 30px) scale(1.6, 1)`, opacity: .4 },
+      { transform: "translate(-30px, 4px) scale(1.15, 1)", opacity: 1, offset: .65 },
+      { transform: "translate(0, 0)", opacity: 1 },
+    ], 780);
+    animate(route.querySelector(".meaning-rejected"), [
+      { opacity: .05 }, { opacity: .95, offset: .47 }, { opacity: .58 },
+    ], 800, 230);
+    draw(route.querySelector(".meaning-line"), 870, 370);
+    animate(map.querySelector(".meaning-extracted"), [
+      { opacity: .3 }, { opacity: 1 },
+    ], 320, 930);
+    draw(branch, 650, 1120);
+    animate(map.querySelector(".meaning-neighbor"), [
+      { opacity: .2 }, { opacity: 1 },
+    ], 340, 1510);
+  }
+
+  function syncMotion() {
     if (reduced.matches) { stop(); return; }
     if (!visible || document.hidden) {
-      animations.filter(animation => animation.playState === "running").forEach(animation => animation.pause());
-    } else if (!started) {
+      animations.filter(animation => animation.playState === "running")
+        .forEach(animation => animation.pause());
+    } else if (!started && map.animate) {
       play();
     } else {
-      animations.filter(animation => animation.playState === "paused").forEach(animation => animation.play());
+      animations.filter(animation => animation.playState === "paused")
+        .forEach(animation => animation.play());
     }
   }
 
-  for (const button of buttons) {
-    button.addEventListener("click", () => {
-      selected = button.dataset.search;
-      buttons.forEach(item => item.setAttribute("aria-pressed", String(item === button)));
-      answers.forEach(answer => { answer.hidden = answer.dataset.answer !== selected; });
-      routes.forEach(route => route.classList.toggle("is-match", route.dataset.route === selected));
-      const marker = map.querySelector(".is-match .meaning-dot").parentElement;
-      const position = marker.transform.baseVal.getItem(0).matrix;
-      light.setAttribute("cx", position.e);
-      light.setAttribute("cy", position.f);
-      stop();
-      started = false;
-      visibility();
-    });
-  }
+  buttons.forEach(button => button.addEventListener("click", () => {
+    stop();
+    started = false;
+    const selected = button.dataset.search;
+    buttons.forEach(item => item.setAttribute("aria-pressed", String(item === button)));
+    answers.forEach(item => { item.hidden = item.dataset.answer !== selected; });
+    routes.forEach(item => item.classList.toggle("is-match", item.dataset.route === selected));
+    route = routes.find(item => item.dataset.route === selected);
+    light.setAttribute("cx", route.dataset.fieldX);
+    light.setAttribute("cy", route.dataset.fieldY);
+    syncMotion();
+  }));
   controls.hidden = false;
+
   if (!("IntersectionObserver" in window)) return;
-  document.addEventListener("visibilitychange", visibility);
-  reduced.addEventListener("change", visibility);
+  reduced.addEventListener("change", syncMotion);
+  document.addEventListener("visibilitychange", syncMotion);
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
-    visibility();
-  }, {threshold: .15}).observe(map);
+    syncMotion();
+  }, { threshold: .1 }).observe(map);
 })();
