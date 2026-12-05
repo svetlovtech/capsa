@@ -118,6 +118,7 @@
 
 ### Changed
 
+- **Tests come in four kinds — unit, with the test server, live, and over private material — and each says its kind by what it calls** (AGENTS.md §5 rule 8, README, CONTRIBUTING). The twelve `TestLive*` of `internal/helixdb` need a running server (`HELIX_URL`) and skipped on every runner; CI runs them in a `Live tests` job of their own and fails on a skip.
 - **`CAPSA_EMBEDDINGS_DIM` is the width of the configured model's vectors, from 64 to 4096** (the default stays `1024`, what the provider is asked for when it is unset): the two vector indexes and every stored vector take it — never a constant — and a vector's identity is the model, the recipe **and** the width (`<model>@512`; at 1024 the bare name, so a graph already stored stays valid), so a vector of another width is never ranked with the configured one and `capsa index` makes it again. `capsa doctor` counts the vectors another model, recipe or width made and names `capsa index`. **Not supported yet: a change of width on a graph that holds vectors** — on HelixDB v0.0.21 the index is not built over vectors of another width and the blocked build cannot be dropped, and no path of capsa clears the old vectors first.
 **The storage is HelixDB**
 
