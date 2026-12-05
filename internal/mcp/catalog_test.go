@@ -17,7 +17,7 @@ import (
 // The catalog is what every agent pays for before its first call, so it is
 // measured as the client receives it: the tools of a group set, as
 // tools/list marshals them. TestCatalogTable prints the table with -v;
-// TestCatalogCeiling holds the numbers down.
+// TestCatalogRatchet holds the numbers down, part by part.
 
 // allScopes is a token that may call everything.
 var allScopes = &store.Token{Name: "all", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeSkills, store.ScopeAdmin}}
@@ -47,6 +47,15 @@ type catalogSizes struct {
 	name, description, input, output, annotations, total int
 }
 
+// hundredthsPerToken: the catalog measures 4.21 bytes a token under
+// o200k_base (measured 2026-12-05, a proxy — no tokenizer of the agents'
+// models is at hand). A test carries no tokenizer, so its tokens are bytes
+// divided by this, and are said as an estimate.
+const hundredthsPerToken = 421
+
+// estTokens is the estimate of a byte count's tokens.
+func estTokens(bytes int) int { return (bytes*100 + hundredthsPerToken/2) / hundredthsPerToken }
+
 func measure(tool *gomcp.Tool) catalogSizes {
 	size := func(v any) int {
 		raw, err := json.Marshal(v)
@@ -59,6 +68,20 @@ func measure(tool *gomcp.Tool) catalogSizes {
 		name: size(tool.Name), description: size(tool.Description), input: size(tool.InputSchema),
 		output: size(tool.OutputSchema), annotations: size(tool.Annotations), total: size(tool),
 	}
+}
+
+// catalogSum is a listing's tools, part by part, added up.
+func catalogSum(tools *gomcp.ListToolsResult) (sum catalogSizes) {
+	for _, tool := range tools.Tools {
+		s := measure(tool)
+		sum.name += s.name
+		sum.description += s.description
+		sum.input += s.input
+		sum.output += s.output
+		sum.annotations += s.annotations
+		sum.total += s.total
+	}
+	return sum
 }
 
 // groupSets are the configurations the catalog is measured under: every
@@ -85,33 +108,36 @@ func catalogBytes(t *testing.T, groups []string) (tools *gomcp.ListToolsResult, 
 }
 
 // TestCatalogTable prints, with -v, what the catalog costs: the server's
-// instructions, then per group set its tools part by part. Run it with
+// instructions, then per group set its tools part by part, then the same per
+// scope profile. Bytes are exact; a token figure is an estimate (bytes
+// divided by 4.21: o200k_base's measure of the catalog — no tokenizer in a
+// test). Run it with
 //
 //	go test -run TestCatalogTable -v ./internal/mcp/
 func TestCatalogTable(t *testing.T) {
 	_, instructions, _ := catalogBytes(t, nil)
-	fmt.Printf("catalog: instructions %d bytes (%d words)\n", len(instructions), len(strings.Fields(instructions)))
+	fmt.Printf("catalog: instructions %d bytes (about %d tokens; %d words)\n", len(instructions), estTokens(len(instructions)), len(strings.Fields(instructions)))
 	for _, set := range groupSets {
 		tools, _, total := catalogBytes(t, set.groups)
-		fmt.Printf("\ncatalog: %s — %d tools, tools/list %d bytes\n", set.name, len(tools.Tools), total)
-		fmt.Printf("  %-18s %5s %5s %5s %6s %5s %6s\n", "tool", "name", "desc", "in", "out", "annot", "total")
-		var sum catalogSizes
+		fmt.Printf("\ncatalog: %s — %d tools, tools/list %d bytes (about %d tokens)\n", set.name, len(tools.Tools), total, estTokens(total))
+		fmt.Printf("  %-18s %5s %5s %5s %5s %6s %5s %6s %6s\n", "tool", "name", "desc", "in", "out", "annot", "total", "~tok", "")
 		for _, tool := range tools.Tools {
 			s := measure(tool)
-			sum.name += s.name
-			sum.description += s.description
-			sum.input += s.input
-			sum.output += s.output
-			sum.annotations += s.annotations
-			sum.total += s.total
-			fmt.Printf("  %-18s %5d %5d %5d %6d %5d %6d\n", tool.Name, s.name, s.description, s.input, s.output, s.annotations, s.total)
+			fmt.Printf("  %-18s %5d %5d %5d %5d %6d %5d %6d\n", tool.Name, s.name, s.description, s.input, s.output, s.annotations, s.total, estTokens(s.total))
 		}
-		fmt.Printf("  %-18s %5d %5d %5d %6d %5d %6d  (envelope: %d)\n", "sum", sum.name, sum.description, sum.input, sum.output, sum.annotations, sum.total, total-sum.total)
+		sum := catalogSum(tools)
+		fmt.Printf("  %-18s %5d %5d %5d %5d %6d %5d %6d  (envelope: %d)\n", "sum", sum.name, sum.description, sum.input, sum.output, sum.annotations, sum.total, estTokens(sum.total), total-sum.total)
+		for _, part := range []struct {
+			name string
+			n    int
+		}{{"descriptions", sum.description}, {"input schemas", sum.input}, {"output schemas", sum.output}, {"annotations", sum.annotations}} {
+			fmt.Printf("  %-18s %5d bytes, about %d tokens (%d%%)\n", part.name, part.n, estTokens(part.n), (part.n*100+total/2)/total)
+		}
 	}
 
 	// The same catalog per scope profile: what a read token, a read + write
 	// token and a token with every scope pays under each group set.
-	fmt.Printf("\ncatalog: tools/list bytes per scope profile — read | read+write | all (tools)\n")
+	fmt.Printf("\ncatalog: tools/list bytes, about tokens (tools) per scope profile — read | read+write | all\n")
 	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
 	writer := &store.Token{Name: "writer", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	for _, set := range groupSets {
@@ -120,24 +146,33 @@ func TestCatalogTable(t *testing.T) {
 			tools, _ := listedTools(t, tok, set.groups)
 			raw, err := json.Marshal(tools)
 			require.NoError(t, err)
-			cells = append(cells, fmt.Sprintf("%6d (%2d)", len(raw), len(tools.Tools)))
+			cells = append(cells, fmt.Sprintf("%6d, ~%5d (%2d)", len(raw), estTokens(len(raw)), len(tools.Tools)))
 		}
-		fmt.Printf("  %-14s %s\n", set.name, strings.Join(cells, " | "))
+		fmt.Printf("  %-20s %s\n", set.name, strings.Join(cells, " | "))
 	}
 }
 
 // The ratchet: a description is within 50 words, and a group set's catalog
-// does not grow past its ceiling — the measured bytes plus a margin. A tool
-// that needs more says so here, with its reason, and the number moves.
+// does not grow past its ceiling — the measured bytes plus a margin — as a
+// whole and part by part: descriptions, input schemas, output schemas and
+// annotations each have their own, so a diet in one cannot pay for growth in
+// another. A tool that needs more says so here, with its reason, and the
+// number moves.
 const maxDescriptionWords = 50
 
-var catalogCeilings = map[string]int{
-	"all":                27200, // 26 577 with twenty tools: the task tools say when, +387, 2026-12-04
-	"memory":             11500, // 11 001 (9 tools): derived_from on the two writes, +401
-	"memory+consolidate": 16000, // 15 435 (11 tools)
-	"memory+lint":        13200, // 12 653
-	"memory+tasks":       16200, // 15 634 (13 tools): the task tools say when, +387, 2026-12-04
-	"memory+skills":      16450, // 15 858
+// catalogCeiling is one group set's ceilings, in compact JSON bytes. A
+// part's is its measured bytes plus 3 %, to the next ten; the total keeps
+// the ceiling it had. Each comment carries the measurement a ceiling was
+// set from: bytes, and tokens at 4.21 B/t (an estimate, as TestCatalogTable's).
+type catalogCeiling struct{ total, descriptions, input, output, annotations int }
+
+var catalogCeilings = map[string]catalogCeiling{
+	"all":                {27200, 4580, 10390, 9460, 1630}, // 27 155 B, 6 448 t (20 tools), 2026-12-05: descriptions 4 441 / 1 055 t, input 10 080 / 2 394, output 9 184 / 2 182, annotations 1 579 / 375
+	"memory":             {11500, 2090, 4640, 3360, 710},   // 11 407 / 2 710 (9 tools): descriptions 2 024 / 481 t, input 4 496 / 1 068, output 3 255 / 773, annotations 686 / 163
+	"memory+consolidate": {16000, 2750, 6090, 5480, 870},   // 15 851 / 3 767 (11 tools): descriptions 2 667 / 634 t, input 5 906 / 1 403, output 5 315 / 1 262, annotations 841 / 200
+	"memory+lint":        {13200, 2340, 5160, 4100, 810},   // 13 059 / 3 102 (10 tools): descriptions 2 268 / 539 t, input 5 009 / 1 190, output 3 978 / 945, annotations 777 / 185
+	"memory+tasks":       {16200, 2940, 6630, 4650, 1060},  // 16 095 / 3 823 (13 tools): descriptions 2 852 / 677 t, input 6 433 / 1 528, output 4 507 / 1 070, annotations 1 024 / 243
+	"memory+skills":      {16450, 2810, 6410, 5310, 1030},  // 16 371 / 3 889 (13 tools): descriptions 2 726 / 648 t, input 6 220 / 1 477, output 5 149 / 1 223, annotations 995 / 236
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -178,10 +213,23 @@ func TestCatalogRatchet(t *testing.T) {
 	for _, set := range groupSets {
 		t.Run(set.name, func(t *testing.T) {
 			tools, instructions, bytes := catalogBytes(t, set.groups)
-			assert.LessOrEqual(t, bytes, catalogCeilings[set.name], "tools/list of %s grew past its ceiling; measure, cut, or move the number with a reason", set.name)
 			// 803 measured: 606, and the sentence on tasks (2026-12-04) — the
 			// one thing an agent could not read off a tool's description.
 			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 803 measured")
+			sum := catalogSum(tools)
+			ceiling := catalogCeilings[set.name]
+			for _, part := range []struct {
+				name      string
+				got, most int
+			}{
+				{"tools/list", bytes, ceiling.total},
+				{"the descriptions", sum.description, ceiling.descriptions},
+				{"the input schemas", sum.input, ceiling.input},
+				{"the output schemas", sum.output, ceiling.output},
+				{"the annotations", sum.annotations, ceiling.annotations},
+			} {
+				assert.LessOrEqual(t, part.got, part.most, "%s of %s grew past its ceiling (%d); measure, cut, or move the number with a reason", part.name, set.name, part.most)
+			}
 			for _, tool := range tools.Tools {
 				// A read carries no write hint; an output schema carries no
 				// validation-only key.
