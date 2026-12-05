@@ -13,4 +13,3 @@ The example walk starts beside the old station clock. Put that landmark in the o
 
 - [Field notebook](field-notebook.md)
 - [Station photograph](meeting-photo.md)
-

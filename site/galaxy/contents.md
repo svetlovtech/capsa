@@ -14,4 +14,3 @@ Open with the ridge walk, then introduce the rest of the guide. Place the photo 
 - [The ridge walk](ridge-walk.md)
 - [Photo credits](photo-credit.md)
 - [Printer brief](printer-brief.md)
-

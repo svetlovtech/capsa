@@ -15,4 +15,3 @@ A pocket guide for people who want to spend a Saturday outdoors. The team shares
 - [The ridge walk](ridge-walk.md)
 - [First print run](../example/print-run.md)
 - [Map symbols](map-key.md)
-

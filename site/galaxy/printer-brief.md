@@ -15,4 +15,3 @@ Send the printer the final cover, the approved map proof and the quantity for th
 - [Map proof](map-proof.md)
 - [First print run](../example/print-run.md)
 - [Proof deadline](../example/proof-deadline.md)
-

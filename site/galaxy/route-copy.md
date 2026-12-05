@@ -13,4 +13,3 @@ Start each route with a place a reader can picture. Use the station clock as the
 
 - [Meeting place](trailhead.md)
 - [First reader feedback](reader-trial.md)
-

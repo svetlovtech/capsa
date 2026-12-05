@@ -13,4 +13,3 @@ Use uncoated paper for the sample guide. It takes pencil notes and keeps the fie
 
 - [First print run](../example/print-run.md)
 - [Printer brief](printer-brief.md)
-

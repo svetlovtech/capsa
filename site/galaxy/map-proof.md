@@ -14,4 +14,3 @@ Maya will compare the printed symbols with the map key. Record the check before 
 - [Proof deadline](../example/proof-deadline.md)
 - [Map symbols](map-key.md)
 - [Paper choice](paper-stock.md)
-

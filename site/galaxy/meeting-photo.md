@@ -13,4 +13,3 @@ The station photo shows the clock and the entrance together. It belongs beside t
 
 - [Meeting place](trailhead.md)
 - [Photo credits](photo-credit.md)
-
