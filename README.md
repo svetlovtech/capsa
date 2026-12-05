@@ -18,7 +18,7 @@ Two consequences. **OKF is the format:** a knowledge base is a directory of type
 
 ## Get it
 
-**Status (2026-12-05).** `main` is the build on HelixDB — the one this README describes. The latest release, `v0.1.0` of 2026-12-02, predates it and ran on a store that is gone: `releases/latest`, `go install …@latest` and the `latest` tag on GHCR do not give this build (the registry has no `latest` tag — `edge` and `sha-<commit>` only). The next release has no number fixed. What gives the HelixDB build today, each run on 2026-12-05:
+**Status (2026-12-05).** `main` is the build on HelixDB — the one this README describes. The latest release, `v0.1.0` of 2026-12-02, predates it and ran on a store that is gone: `releases/latest`, `go install …@latest` and the `latest` tag on GHCR all give that release, not this build (the image that follows `main` is tagged `edge`). The next release has no number fixed. What gives the HelixDB build today, each run on 2026-12-05:
 
 | Way | Command | What you get |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ Two consequences. **OKF is the format:** a knowledge base is a directory of type
 | `go install` | `go install github.com/svetlovtech/capsa/cmd/capsa@main` (Go 1.27) | The binary in `$(go env GOPATH)/bin` — it reports its version as `dev`. It needs a HelixDB server, named by `CAPSA_HELIX_URL`. |
 | Container image | `docker pull ghcr.io/svetlovtech/capsa:edge` | The distroless image the Release workflow publishes from every push to `main`; it needs a HelixDB server. |
 
-Linux packages (`.deb`, `.rpm`, `.apk`), a Scoop manifest, a Homebrew cask and an install script are built by the release chain as of the next release; [docs/releases.md](docs/releases.md) has every system and what a release contains.
+Linux packages (`.deb`, `.rpm`, `.apk`), a Scoop manifest and a Homebrew cask come with the next release. The install script — `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh | sh` — installs `releases/latest` by default, which is still `v0.1.0`: pass `--version` once the next release is out. [docs/releases.md](docs/releases.md) has every system and what a release contains.
 
 You need **a HelixDB server — v0.0.21 is what capsa is tested on.** `docker compose up -d helix` runs one on a loopback port, its graph on a volume. A server has no authentication of its own: keep it on loopback or behind a proxy you trust, turn its telemetry off (`HELIX_TELEMETRY_LEVEL=off`), and give it a `HELIX_DATA_DIR` — without one it keeps its graph in memory and loses it at every stop. `capsa doctor` says whether the server is reached and ready, whether its indexes are built and whether it keeps its data in memory only. capsa stores plaintext.
 
