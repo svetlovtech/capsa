@@ -1,0 +1,318 @@
+package eval
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/testdb"
+)
+
+func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }
+
+// filesOfTheCorpus are three made-up concepts: their paths and their files.
+var filesOfTheCorpus = map[string]string{
+	"lighthouse": "---\ntype: Note\n---\n# The lighthouse\n\nThe lighthouse keeps its oars under the stair.\n",
+	"oars":       "---\ntype: Note\n---\n# The oars\n\nEvery oar is numbered, and the longest one is ash.\n",
+	"ledger":     "---\ntype: Note\n---\n# The ledger\n\nThe ledger of the harbour lists the ferries and their bells.\n",
+}
+
+// set is a made-up question set over the corpus: two answerable questions and
+// a negative. Its texts are distinctive enough that a document found carrying
+// one of them is caught.
+var set = []Question{
+	{ID: "q1", Question: "WHERE DOES THE LIGHTHOUSE KEEP ITS OARS", Category: "exact", Gold: []string{"evaltest/lighthouse.md"}},
+	{ID: "q2", Question: "which oar is the longest one", Category: "morph", Gold: []string{"evaltest/oars.md"}},
+	{ID: "n1", Question: "a question about a subject the corpus never mentions", Category: "negative"},
+}
+
+// corpusDir writes the files to a directory of the test's own.
+func corpusDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for path, body := range filesOfTheCorpus {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, path+".md"), []byte(body), 0o600))
+	}
+	return dir
+}
+
+// serviceOf is a service over the harness's server, with the fake embedder
+// or with no provider at all — the word search's service.
+func serviceOf(t *testing.T, withVectors bool) *service.Service {
+	t.Helper()
+	var provider embed.Provider
+	if withVectors {
+		provider = embed.NewFake(1024)
+	}
+	return service.New(store.New(testdb.New(t)), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+}
+
+// stored seeds the bundle through the service, as an agent's writes would.
+func stored(t *testing.T, svc *service.Service) {
+	t.Helper()
+	writer := &store.Token{Name: "test", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	for path, body := range filesOfTheCorpus {
+		_, _, err := svc.PutConcept(t.Context(), writer, "evaltest", path, body)
+		require.NoError(t, err)
+	}
+}
+
+// mcpSearch asks `memory_search` over the MCP handler, on a real server, the
+// way a client does: the paths of the answer, in its order.
+func mcpSearch(t *testing.T, url, token, query string) []string {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{
+		"name": "memory_search", "arguments": map[string]any{"query": query, "limit": DefaultLimit},
+		"_meta": map[string]any{
+			"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
+			"io.modelcontextprotocol/clientInfo":         map[string]string{"name": "test", "version": "0"},
+			"io.modelcontextprotocol/clientCapabilities": map[string]any{},
+		},
+	}})
+	require.NoError(t, err)
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("MCP-Protocol-Version", "2026-07-28")
+	req.Header.Set("Mcp-Method", "tools/call")
+	req.Header.Set("Mcp-Name", "memory_search")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	text := string(raw)
+	if strings.HasPrefix(text, "event:") || strings.HasPrefix(text, "data:") {
+		lines := []string{}
+		for l := range strings.SplitSeq(text, "\n") {
+			if strings.HasPrefix(l, "data:") {
+				lines = append(lines, strings.TrimSpace(l[5:]))
+			}
+		}
+		require.NotEmpty(t, lines)
+		text = lines[len(lines)-1]
+	}
+	var env struct {
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Result struct {
+			IsError           bool            `json:"isError"`
+			StructuredContent json.RawMessage `json:"structuredContent"`
+		} `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(text), &env))
+	require.Nil(t, env.Error, "the handler's error")
+	require.False(t, env.Result.IsError, "the tool's isError")
+	var out struct {
+		Hits []struct {
+			Path string `json:"path"`
+		} `json:"hits"`
+	}
+	require.NoError(t, json.Unmarshal(env.Result.StructuredContent, &out))
+	paths := make([]string, 0, len(out.Hits))
+	for _, h := range out.Hits {
+		paths = append(paths, h.Path)
+	}
+	return paths
+}
+
+// The run asks what `memory_search` answers: for every question the command's
+// order is the handler's, through the service with the fake embedder and
+// through the one with no provider — the two doors of a run.
+func TestRunAsksWhatMemorySearchAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		mode    string
+		vectors bool
+	}{{ModeVector, true}, {ModeFTS, false}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			svc := serviceOf(t, tc.vectors)
+			stored(t, svc)
+			plain, _, err := svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
+			require.NoError(t, err)
+			srv := httptest.NewServer(mcp.New(svc, mcp.Options{Version: "test", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
+			t.Cleanup(srv.Close)
+			want := map[string][]string{}
+			for _, q := range set {
+				want[q.ID] = mcpSearch(t, srv.URL+"/mcp", plain, q.Question)
+			}
+			rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: "evaltest", Mode: tc.mode, NoImport: true})
+			require.NoError(t, err)
+			require.Len(t, rep.raw, len(set))
+			for id, paths := range want {
+				assert.Equal(t, paths, rep.raw[id].Paths, "question %s", id)
+			}
+			assert.Equal(t, map[string]int{tc.mode: 3}, rep.Arm.Modes)
+			assert.Equal(t, DefaultLimit, rep.Arm.Limit)
+			assert.Equal(t, int64(3), rep.Corpus.Concepts)
+			assert.Equal(t, 3, rep.Corpus.Files)
+			assert.Equal(t, 2, rep.Answerable)
+			assert.Equal(t, 1, rep.Negative)
+			assert.Equal(t, 3, rep.SearchN)
+		})
+	}
+}
+
+// A run imports the corpus under its slug — the plain files become concepts
+// — and `--no-import` then reads it; a slug that is not stored is refused.
+func TestRunImportsTheCorpusThenReadsIt(t *testing.T) {
+	svc := serviceOf(t, false)
+	dir := corpusDir(t)
+	rep, err := Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: "evaltest", Mode: ModeFTS, Wrap: true, Actor: "test"})
+	require.NoError(t, err)
+	assert.True(t, rep.Import.Ran)
+	assert.Equal(t, 3, rep.Import.Concepts)
+	assert.Equal(t, 3, rep.Import.Created)
+	assert.Equal(t, int64(3), rep.Corpus.Concepts)
+	assert.Equal(t, Schema, rep.Schema)
+	assert.Equal(t, ModeFTS, rep.Arm.Mode)
+
+	again, err := Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: "evaltest", Mode: ModeFTS, NoImport: true})
+	require.NoError(t, err)
+	assert.False(t, again.Import.Ran)
+	assert.Equal(t, 0, again.Import.Created, "nothing was imported: no count")
+
+	_, err = Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: "nope", Mode: ModeFTS, NoImport: true})
+	require.ErrorIs(t, err, ErrNoBundle)
+
+	// The indexing step runs after the import, and its counts are the import's.
+	steps := 0
+	rep, err = Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: "evaltest", Mode: ModeFTS,
+		IndexStep: func(_ context.Context) (IndexStep, error) { steps++; return IndexStep{Embedded: 7, Failed: 2}, nil }})
+	require.NoError(t, err)
+	assert.Equal(t, 1, steps)
+	assert.Equal(t, 7, rep.Import.Embedded)
+	assert.Equal(t, 2, rep.Import.Failed)
+	assert.True(t, rep.Import.Ran)
+	assert.GreaterOrEqual(t, rep.Import.WallSeconds, 0.0)
+}
+
+// A search that fails ends the run, and the error names the question by its
+// number — an empty question is refused by the service.
+func TestRunStopsAtAFailingSearch(t *testing.T) {
+	svc := serviceOf(t, false)
+	stored(t, svc)
+	_, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Slug: "evaltest", Mode: ModeFTS, NoImport: true,
+		Questions: append([]Question{{ID: "q0", Question: "   ", Gold: []string{"evaltest/lighthouse.md"}}}, set...)})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "question 1 of 4")
+}
+
+// The document is aggregates and ids: no question, no gold path, no answer
+// path and no mode's text of a file — on a made-up set, marshalled and read
+// back. The answers are written only where WriteRaw is told, 0600.
+func TestReportCarriesNoPrivateMaterial(t *testing.T) {
+	svc := serviceOf(t, true)
+	stored(t, svc)
+	rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: "evaltest", Mode: ModeVector, NoImport: true,
+		Reranker: "made/up-reranker", Version: "test", Commit: "0123abcd", Configuration: map[string]string{"CAPSA_EMBEDDINGS_MODEL": "made/model", "CAPSA_EMBEDDINGS_API_KEY": "set"}})
+	require.NoError(t, err)
+	require.NotEmpty(t, rep.raw["q1"].Paths, "the arm has paths to keep out")
+	raw, err := json.MarshalIndent(rep, "", "  ")
+	require.NoError(t, err)
+	doc := string(raw)
+	for _, q := range set {
+		assert.NotContains(t, doc, q.Question)
+		for _, g := range q.Gold {
+			assert.NotContains(t, doc, g)
+			assert.NotContains(t, doc, strings.TrimSuffix(g, ".md"))
+		}
+	}
+	for _, h := range rep.raw {
+		for _, p := range h.Paths {
+			assert.NotContains(t, doc, p+"/")
+			assert.NotContains(t, doc, `"`+p+`.md`)
+		}
+	}
+	// The arm's knobs are what was configured, and a secret as "set".
+	assert.Contains(t, doc, `"reranker": "made/up-reranker"`)
+	assert.Contains(t, doc, `"commit": "0123abcd"`)
+	assert.Contains(t, doc, `"CAPSA_EMBEDDINGS_MODEL": "made/model"`)
+	assert.Contains(t, doc, `"CAPSA_EMBEDDINGS_API_KEY": "set"`)
+	assert.Contains(t, doc, `"schema": 1`)
+
+	out := t.TempDir()
+	path, err := Write(out, rep)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(out, rep.At.Format("20060102T150405Z")+"-vector.json"), path)
+	written, err := os.ReadFile(path)
+	require.NoError(t, err)
+	last, err := os.ReadFile(filepath.Join(out, LastFile))
+	require.NoError(t, err)
+	assert.Equal(t, string(written), string(last), "last.json is the run's document")
+	var back Report
+	require.NoError(t, json.Unmarshal(last, &back))
+	assert.Equal(t, rep.Rank, back.Rank)
+	assert.Equal(t, rep.Metrics, back.Metrics)
+	assert.Nil(t, back.raw, "the answers are not in the document")
+
+	rawPath := filepath.Join(out, "answers.json")
+	require.NoError(t, os.WriteFile(rawPath, []byte("old"), 0o644))
+	require.NoError(t, WriteRaw(rawPath, rep))
+	info, err := os.Stat(rawPath)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "whatever the file was")
+	arm, err := LoadArm(rawPath)
+	require.NoError(t, err)
+	assert.Equal(t, rep.raw, arm, "the runner's shape, read back")
+}
+
+// The nearest rank: of the sorted samples, the first at or past the share.
+func TestPercentileIsTheNearestRank(t *testing.T) {
+	samples := []float64{50, 10, 40, 20, 30}
+	assert.Equal(t, 30.0, percentile(samples, 50), "the third of five")
+	assert.Equal(t, 50.0, percentile(samples, 95), "the fifth of five")
+	assert.Equal(t, 10.0, percentile(samples, 1), "the first")
+	assert.Equal(t, 50.0, percentile(samples[:1], 95), "the one there is")
+	assert.Equal(t, 0.0, percentile(nil, 50))
+	assert.Equal(t, []float64{50, 10, 40, 20, 30}, samples, "the samples are not sorted in place")
+}
+
+func TestSlugOfADirectory(t *testing.T) {
+	assert.Equal(t, "eval-my-corpus-v2", Slug("/somewhere/My Corpus.v2"))
+	assert.Equal(t, "eval-agentops-okf", Slug("/tmp/x/agentops-okf"))
+	assert.Equal(t, "eval-", Slug("/x/ЁЖ"))
+	assert.Len(t, Slug("/x/"+strings.Repeat("d", 200)), 100)
+	assert.Equal(t, "eval-a", Slug("/x/— A —"), "a run of what a slug cannot hold is one dash")
+}
+
+// A wall is written as it is measured, in milliseconds to one decimal; the
+// import's in seconds to one decimal.
+func TestWallsAreFiguresOfOneDecimal(t *testing.T) {
+	svc := serviceOf(t, false)
+	stored(t, svc)
+	rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: "evaltest", Mode: ModeFTS, NoImport: true,
+		IndexStep: func(context.Context) (IndexStep, error) { time.Sleep(2 * time.Millisecond); return IndexStep{}, nil }})
+	require.NoError(t, err)
+	assert.Equal(t, round1(rep.SearchP50Ms), rep.SearchP50Ms)
+	assert.Equal(t, round1(rep.SearchP95Ms), rep.SearchP95Ms)
+	assert.GreaterOrEqual(t, rep.Import.WallSeconds, 0.0)
+}
+
+// A question that is not there is a refusal by its shape, never by its text.
+func TestErrorsNameNoQuestion(t *testing.T) {
+	svc := serviceOf(t, false)
+	_, err := Run(t.Context(), svc, &Options{Corpus: filepath.Join(t.TempDir(), "no-such-dir"), Slug: "evaltest", Mode: ModeFTS, Questions: set})
+	require.Error(t, err)
+	assert.False(t, errors.Is(err, ErrNoBundle))
+	assert.NotContains(t, err.Error(), set[0].Question)
+}

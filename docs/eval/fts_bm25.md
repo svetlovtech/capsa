@@ -1,5 +1,9 @@
 # Word search as BM25 through pg_search: the product on the 75 questions
 
+> **Which store (2026-12-05).** This report was measured on the store the graph replaced. The
+> product's word search on HelixDB — the engine's own BM25, 30 / 50 / 59 / 67 %, MRR 0.419 against
+> the 29 / 56 / 60 % and 0.390 below — is in [helixdb.md](helixdb.md).
+
 Measured 2026-12-04 on the branch `feat/pg-search` at `5aa377d` (the binary
 built from it), against pg_search 0.27.1 on PostgreSQL 17.12 (the image
 `paradedb/paradedb:0.27.1-pg17`), on the box. No embeddings provider: every

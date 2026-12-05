@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,12 +19,28 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+// closedClient is a client of a server nothing runs: a connection to it is
+// refused at once. Where a closed pool stood, the tests now point at a
+// closed port.
+func closedClient(t *testing.T) *helixdb.Client {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := l.Addr().String()
+	require.NoError(t, l.Close())
+	c, err := helixdb.New("http://" + addr)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	return c
 }
 
 // logging builds a server logger over a buffer, with the handler the binary
@@ -34,11 +51,11 @@ func logging() (*slog.Logger, *bytes.Buffer) {
 }
 
 func TestServerWiresEverything(t *testing.T) {
-	pool := testdb.New(t)
-	repo := store.New(pool)
+	client := testdb.New(t)
+	repo := store.New(client)
 	fake := embed.NewFake(1024)
-	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", IndexInterval: 50 * time.Millisecond, EmbeddingsModel: "fake"}, fake)
-	require.NoError(t, srv.Start(context.Background(), pool, quietLogger()))
+	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 50 * time.Millisecond, EmbeddingsModel: "fake"}, fake)
+	require.NoError(t, srv.Start(context.Background(), client, quietLogger()))
 	assert.True(t, srv.svc.HasEmbeddings())
 	assert.Same(t, srv.svc, srv.Service(), "the CLI subcommands work through the service")
 
@@ -90,22 +107,23 @@ func TestServerWiresEverything(t *testing.T) {
 
 	// A bad configuration is reported at startup, not at the first request —
 	// with an injected provider too: Validate always runs, and a fake provider
-	// needs no embeddings URL, only the database the server is wired over.
-	bad := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", EmbeddingsDim: 7}, embed.NewFake(1024))
-	err = bad.Start(context.Background(), pool, quietLogger())
+	// needs no embeddings URL, only the server the client is built over.
+	bad := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 63}, embed.NewFake(1024))
+	err = bad.Start(context.Background(), client, quietLogger())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "1024")
-	mismatch := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", EmbeddingsModel: "fake"}, embed.NewFake(8))
-	err = mismatch.Start(context.Background(), pool, quietLogger())
+	assert.Contains(t, err.Error(), "must be from 64 to 4096")
+	mismatch := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 512}, embed.NewFake(1024))
+	err = mismatch.Start(context.Background(), client, quietLogger())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "dimensions")
+	assert.Contains(t, err.Error(), "1024 dimensions")
+	assert.Contains(t, err.Error(), "512")
 }
 
 func TestServerWithoutProvider(t *testing.T) {
-	pool := testdb.New(t)
-	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, nil)
+	client := testdb.New(t)
+	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969"}, nil)
 	logger, logs := logging()
-	require.NoError(t, srv.Start(context.Background(), pool, logger))
+	require.NoError(t, srv.Start(context.Background(), client, logger))
 	assert.False(t, srv.svc.HasEmbeddings())
 	assert.Contains(t, logs.String(), "CAPSA_EMBEDDINGS_BASE_URL is empty", "said once, at startup")
 	rec := httptest.NewRecorder()
@@ -117,33 +135,33 @@ func TestServerWithoutProvider(t *testing.T) {
 }
 
 // What Start refuses, before the first request: a provider or a reranker
-// that cannot be built, a key that is not one, a database that stopped
-// answering.
+// that cannot be built, and a server that does not answer.
 func TestServerStartRefusals(t *testing.T) {
-	pool := testdb.New(t)
+	client := testdb.New(t)
 	tests := []struct {
 		name string
 		srv  *Server
 		want string
 	}{
-		{"a provider that cannot be built", NewServer(&Config{DatabaseURL: "postgres://u:p@db/capsa", EmbeddingsBaseURL: "http://x/v1"}, nil), "embeddings provider:"},
-		{"a reranker that cannot be built", NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", RerankBaseURL: "https://x/v1", RerankAPI: "nope"}, embed.NewFake(1024)), "unknown rerank API"},
+		{"a provider that cannot be built", NewServer(&Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "http://x/v1"}, nil), "embeddings provider:"},
+		{"a reranker that cannot be built", NewServer(&Config{HelixURL: "http://db:6969", RerankBaseURL: "https://x/v1", RerankAPI: "nope"}, embed.NewFake(1024)), "unknown rerank API"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := tt.srv.Start(t.Context(), pool, quietLogger())
+			err := tt.srv.Start(t.Context(), client, quietLogger())
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
 			assert.Nil(t, tt.srv.Handler(), "nothing is served by a server that did not start")
 		})
 	}
 
-	closed := testdb.New(t)
-	closed.Close() // the test's own cleanup closes it again, which is a no-op
-	err := NewServer(&Config{DatabaseURL: "postgres://u:p@db/capsa"}, nil).Start(t.Context(), closed, nil)
+	// A server that does not answer: the indexes cannot be ensured, and the
+	// refusal is the configuration's — the doctor's own words carry it.
+	refused := closedClient(t)
+	err := NewServer(&Config{HelixURL: refused.URL()}, nil).Start(t.Context(), refused, quietLogger())
 	require.Error(t, err, "a nil logger is the default one")
-	assert.Contains(t, err.Error(), "capsa: configuration:", "the first question the server asks the database is the word search's extension")
-	assert.Contains(t, err.Error(), "closed pool")
+	assert.Contains(t, err.Error(), "capsa: configuration:")
+	assert.Contains(t, err.Error(), "connection refused")
 
 	fresh := NewServer(&Config{}, nil)
 	assert.Nil(t, fresh.Handler(), "no routes before Start")
@@ -153,78 +171,27 @@ func TestServerStartRefusals(t *testing.T) {
 // A reranker that is configured is said at startup with its name and how
 // many candidates it sees.
 func TestServerWithReranker(t *testing.T) {
-	pool := testdb.New(t)
-	cfg := &Config{DatabaseURL: "postgres://u:p@db:5432/capsa", RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
+	client := testdb.New(t)
+	cfg := &Config{HelixURL: "http://127.0.0.1:6969", RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
 	srv := NewServer(cfg, embed.NewFake(1024))
 	logger, logs := logging()
-	require.NoError(t, srv.Start(t.Context(), pool, logger))
+	require.NoError(t, srv.Start(t.Context(), client, logger))
 	assert.Contains(t, logs.String(), "capsa: reranker on")
 	assert.Contains(t, logs.String(), "reranker=rerank:127.0.0.1")
 	assert.Contains(t, logs.String(), "candidates=7")
-}
-
-// The startup check refuses a sealed value — what a capsa 0.1.0 database
-// holds — with the count and the way out, and the server starts again once
-// the values are opened: a plaintext database is the only one it serves, and
-// it serves it without a word about content. No key is configured anywhere
-// in the server, so none can reach a log line.
-func TestServerRefusesASealedDatabase(t *testing.T) {
-	pool := testdb.New(t)
-	plain := store.New(pool)
-	b, err := plain.UpsertBundle(t.Context(), "kb", "KB", "", "0.3", nil)
-	require.NoError(t, err)
-	res, err := plain.UpsertConcept(t.Context(), &store.Concept{BundleID: b.ID, Path: "a", Type: "Note", Title: "a", Status: "stable",
-		TrustTier: "unverified", Frontmatter: []byte(`{"type":"Note"}`), Body: "текст", Content: "---\ntype: Note\n---\nтекст\n", ContentHash: "h"}, "test")
-	require.NoError(t, err)
-	logger, logs := logging()
-	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, embed.NewFake(1024))
-	require.NoError(t, srv.Start(t.Context(), pool, logger))
-	assert.NotContains(t, logs.String(), "content", "a plaintext database starts without a word about content")
-
-	// What 0.1.0 left: a value in the sealed form. The check counts by the
-	// prefix — what the value opens to is `capsa decrypt`'s, not the
-	// server's — so one prefix-bearing value is the whole database's state.
-	var content string
-	require.NoError(t, pool.QueryRow(t.Context(), `SELECT content FROM memory_concepts WHERE id = $1`, res.ID).Scan(&content))
-	_, err = pool.Exec(t.Context(), `UPDATE memory_concepts SET content = 'enc1:3ffd7a39:AAAA' WHERE id = $1`, res.ID)
-	require.NoError(t, err)
-
-	logs.Reset()
-	refusing := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, embed.NewFake(1024))
-	err = refusing.Start(t.Context(), pool, quietLogger())
-	require.Error(t, err, "the server refuses to start")
-	assert.Contains(t, err.Error(), "capsa: content check at startup:")
-	assert.Contains(t, err.Error(), store.SealedContentDetail(1))
-	assert.Contains(t, err.Error(), store.SealedContentFix)
-	assert.Contains(t, err.Error(), "`capsa decrypt --yes`", "the way out is named")
-	assert.Contains(t, err.Error(), "CAPSA_CONTENT_KEY", "and the key it takes")
-	assert.NotContains(t, err.Error(), "текст", "no content in the message")
-	assert.NotContains(t, logs.String(), "sealed", "the refusal is the error's to make, not a log line's")
-	assert.Nil(t, refusing.Handler(), "no routes of a server that did not start")
-	assert.Nil(t, refusing.Service())
-
-	// Opened — by `capsa decrypt`, which the command's own tests run — the
-	// server starts again.
-	_, err = pool.Exec(t.Context(), `UPDATE memory_concepts SET content = $2 WHERE id = $1`, res.ID, content)
-	require.NoError(t, err)
-	logs.Reset()
-	srv = NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, embed.NewFake(1024))
-	require.NoError(t, srv.Start(t.Context(), pool, logger))
-	assert.NotContains(t, logs.String(), "content")
-	assert.NotContains(t, logs.String(), "key=", "no key is configured, so none is logged")
 }
 
 // One pass of the worker: nothing pending is nothing to do; a provider that
 // is down is logged and left for the next pass; the chunks are embedded
 // once it answers.
 func TestIndexOnce(t *testing.T) {
-	pool := testdb.New(t)
+	client := testdb.New(t)
 	fake := embed.NewFake(1024)
-	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, fake)
+	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969"}, fake)
 	logger, logs := logging()
-	require.NoError(t, srv.Start(t.Context(), pool, logger))
+	require.NoError(t, srv.Start(t.Context(), client, logger))
 	pending := func() int {
-		n, err := store.New(pool).CountPendingChunks(t.Context(), "", "")
+		n, err := store.New(client).CountPendingChunks(t.Context(), "", "")
 		require.NoError(t, err)
 		return n
 	}
@@ -259,8 +226,8 @@ func TestIndexOnce(t *testing.T) {
 	// pass embeds the rest, leaves it pending, and names its concept.
 	logs.Reset()
 	picky := &picky{Fake: embed.NewFake(1024)}
-	srv = NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}, picky)
-	require.NoError(t, srv.Start(t.Context(), pool, logger))
+	srv = NewServer(&Config{HelixURL: "http://127.0.0.1:6969"}, picky)
+	require.NoError(t, srv.Start(t.Context(), client, logger))
 	root = t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a.md"), []byte("---\ntype: x\n---\nalpha beta\n"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "b.md"), []byte("---\ntype: y\n---\n"+pickyChunk+" is a chunk the model cannot take.\n"), 0o644))

@@ -2,165 +2,183 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"slices"
-	"time"
 
-	"github.com/jackc/pgx/v5"
+	helix "github.com/helixdb/helix-db/sdks/go"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
-// Scopes a token can carry.
-const (
-	ScopeRead  = "read"  // memory_search, memory_get, memory_list
-	ScopeWrite = "write" // memory_put, memory_remember, memory_deprecate
-	ScopeAdmin = "admin" // the admin API: tokens, bundles, logs
-	// ScopeSkills writes concepts of type Skill — the text an agent runs
-	// under. It is a write scope of its own: `write` alone does not change
-	// a skill, `skills` alone does not change anything else, and `admin`
-	// does not imply it.
-	ScopeSkills = "skills"
-)
+// tokenProps are a token node's properties, as its rows are read.
+var tokenProps = []string{"id", "name", "hash", "prefix", "scopes", "bundle_ids", "created_at", "last_used_at", "revoked_at"}
 
-// Token is an agent's bearer token. The plaintext exists only at creation.
-type Token struct {
-	ID   string `db:"id" json:"id"`
-	Name string `db:"name" json:"name"`
-	// TokenHash is never serialized: it is what an attacker would need to
-	// forge a token, and no API has a reason to show it.
-	TokenHash string   `db:"token_hash" json:"-"`
-	Prefix    string   `db:"prefix" json:"prefix"`
-	Scopes    []string `db:"scopes" json:"scopes"`
-	// BundleIDs restricts the token to these bundles; nil means all of them.
-	BundleIDs  []string   `db:"bundle_ids" json:"bundle_ids,omitempty"`
-	AllBundles bool       `db:"-" json:"all_bundles"`
-	CreatedAt  time.Time  `db:"created_at" json:"created_at"`
-	LastUsedAt *time.Time `db:"last_used_at" json:"last_used_at,omitempty"`
-	RevokedAt  *time.Time `db:"revoked_at" json:"revoked_at,omitempty"`
+// tokenOf is the token of a row that carries tokenProps. A token with no
+// `bundle_ids` is restricted to nothing: every bundle (BundleIDs nil).
+func tokenOf(row *Row) (*Token, error) {
+	tok := &Token{
+		ID:         row.Str("id"),
+		Name:       row.Str("name"),
+		TokenHash:  row.Str("hash"),
+		Prefix:     row.Str("prefix"),
+		Scopes:     row.Strs("scopes"),
+		BundleIDs:  row.Strs("bundle_ids"),
+		CreatedAt:  row.Time("created_at"),
+		LastUsedAt: row.TimePtr("last_used_at"),
+		RevokedAt:  row.TimePtr("revoked_at"),
+	}
+	tok.AllBundles = tok.BundleIDs == nil
+	return tok, row.Err()
 }
 
-//nolint:gosec // G101: a column list, not a credential
-const tokenColumns = `id AS id, name AS name, token_hash AS token_hash, prefix AS prefix, scopes AS scopes,
-	bundle_ids AS bundle_ids, created_at AS created_at, last_used_at AS last_used_at, revoked_at AS revoked_at`
-
-// HasScope reports whether the token carries the scope.
-func (t *Token) HasScope(scope string) bool { return slices.Contains(t.Scopes, scope) }
-
-// Active reports whether the token may be used.
-func (t *Token) Active() bool { return t.RevokedAt == nil }
-
-// AllowsBundle reports whether the token may touch the bundle.
-func (t *Token) AllowsBundle(bundleID string) bool {
-	return len(t.BundleIDs) == 0 || slices.Contains(t.BundleIDs, bundleID)
+// token finds one token by an indexed property.
+func (r *Repo) token(ctx context.Context, prop, value, op string) (*Token, error) {
+	row, found, err := r.One(ctx, helixdb.LabelToken, prop, value, tokenProps...)
+	if err != nil {
+		return nil, opErr(op, err)
+	}
+	if !found {
+		return nil, ErrNotFound
+	}
+	tok, err := tokenOf(row)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	return tok, nil
 }
 
 // CreateToken stores a token and, when audit is given, records its row in
-// the same transaction — the row names the token it is about. bundleIDs is
-// nil for all bundles.
+// the same request — the row names the token it is about, by its id, with
+// the token's name as its path. bundleIDs nil is every bundle: no
+// `bundle_ids` is written then (an absent property is "all of them"; an
+// empty array would be "none"). Only the SHA-256 and a prefix are stored,
+// never the plaintext. A name or a hash that is taken is refused by its
+// unique index: the request fails, and the error names the index.
 func (r *Repo) CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string, audit *AuditRow) (*Token, error) {
-	if len(bundleIDs) == 0 {
-		bundleIDs = nil
+	tok := &Token{ID: newUUID(), Name: name, TokenHash: hash, Prefix: prefix, Scopes: scopes, BundleIDs: bundleIDs, AllBundles: len(bundleIDs) == 0}
+	if tok.BundleIDs != nil && len(tok.BundleIDs) == 0 {
+		tok.BundleIDs = nil // an empty restriction is no restriction
 	}
-	var tok Token
-	err := r.withTx(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `INSERT INTO memory_tokens (name, token_hash, prefix, scopes, bundle_ids)
-			VALUES ($1, $2, $3, $4, $5::uuid[]) RETURNING `+tokenColumns,
-			name, hash, prefix, toArray(scopes), bundleIDs)
-		if err != nil {
-			return fmt.Errorf("create token: %w", mapErr(err))
-		}
-		tok, err = pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
-		if err != nil {
-			return opErr("create token", err)
-		}
-		if audit != nil {
-			a := *audit
-			a.TokenID = tok.ID
-			return insertAudit(ctx, tx, a, "", tok.Name, detailOfExtra(a.Extra))
-		}
-		return nil
-	})
+	w := newWrite("create_token")
+	props := helix.Props{
+		helix.Prop("id", w.Str("_id", tok.ID)),
+		helix.Prop("name", w.Str("_name", name)),
+		helix.Prop("hash", w.Str("_hash", hash)),
+		helix.Prop("prefix", w.Str("_prefix", prefix)),
+		helix.Prop("scopes", w.Strs("_scopes", scopes)),
+		helix.Prop("created_at", helix.ExprTimestamp()),
+	}
+	if len(bundleIDs) > 0 {
+		props = append(props, helix.Prop("bundle_ids", w.Strs("_bundles", bundleIDs)))
+	}
+	w.Bind("_t", helix.G().AddN(helixdb.LabelToken, props))
+	// The server's clock set created_at: read it in the same request.
+	w.Project("_made", "_t", "created_at")
+	if audit != nil {
+		a := *audit
+		a.TokenID = tok.ID
+		w.CounterIf("_t", helixdb.AuditCounter)
+		w.AuditIf("_t", a, nil, tok.Name, a.Extra)
+	}
+	ans, err := r.Send(ctx, w)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create token: %w", err)
 	}
-	return &tok, nil
+	made, _, err := ans.Row("_made")
+	if err != nil {
+		return nil, fmt.Errorf("create token: the token's creation time did not come back: %w", err)
+	}
+	if made == nil {
+		return nil, errors.New("create token: the token's creation time did not come back")
+	}
+	if err := made.Err(); err != nil {
+		return nil, fmt.Errorf("create token: %w", err)
+	}
+	tok.CreatedAt = made.Time("created_at")
+	return tok, nil
 }
 
-// GetTokenByHash resolves a plaintext token's hash.
+// GetTokenByHash resolves a plaintext token's hash: the bearer gate's read,
+// on every request — one lookup by a unique index.
 func (r *Repo) GetTokenByHash(ctx context.Context, hash string) (*Token, error) {
-	rows, err := r.conn().Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE token_hash = $1`, hash)
-	if err != nil {
-		return nil, opErr("get token by hash", err)
-	}
-	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
-	if err != nil {
-		return nil, opErr("get token by hash", err)
-	}
-	return &tok, nil
+	return r.token(ctx, "hash", hash, "get token by hash")
 }
 
 // GetToken returns the token by id.
 func (r *Repo) GetToken(ctx context.Context, id string) (*Token, error) {
-	rows, err := r.conn().Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE id = $1::uuid`, id)
-	if err != nil {
-		return nil, opErr("get token", err)
-	}
-	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
-	if err != nil {
-		return nil, opErr("get token", err)
-	}
-	return &tok, nil
-}
-
-// ListTokens returns every token, newest first.
-func (r *Repo) ListTokens(ctx context.Context) ([]Token, error) {
-	rows, err := r.conn().Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens ORDER BY created_at DESC`)
-	if err != nil {
-		return nil, fmt.Errorf("list tokens: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Token])
-	return out, opErr("list tokens", err)
-}
-
-// RevokeToken revokes a token and, when audit is given, records its row in
-// the same transaction; revoking twice is not an error.
-func (r *Repo) RevokeToken(ctx context.Context, id string, audit *AuditRow) error {
-	return r.withTx(ctx, func(tx pgx.Tx) error {
-		ct, err := tx.Exec(ctx, `UPDATE memory_tokens SET revoked_at = now() WHERE id = $1::uuid AND revoked_at IS NULL`, id)
-		if err != nil {
-			return fmt.Errorf("revoke token: %w", mapErr(err))
-		}
-		if ct.RowsAffected() == 0 {
-			if _, err := r.GetToken(ctx, id); err != nil {
-				return err
-			}
-			return nil // revoked already: nothing changed, nothing to record
-		}
-		if audit != nil {
-			a := *audit
-			a.TokenID = id
-			return insertAudit(ctx, tx, a, "", id, detailOfExtra(a.Extra)) // the row names the token by its id
-		}
-		return nil
-	})
-}
-
-// TouchToken records a use of the token.
-func (r *Repo) TouchToken(ctx context.Context, id string) error {
-	if _, err := r.conn().Exec(ctx, `UPDATE memory_tokens SET last_used_at = now() WHERE id = $1::uuid`, id); err != nil {
-		return fmt.Errorf("touch token: %w", mapErr(err))
-	}
-	return nil
+	return r.token(ctx, "id", id, "get token")
 }
 
 // GetTokenByName returns the token by its name.
 func (r *Repo) GetTokenByName(ctx context.Context, name string) (*Token, error) {
-	rows, err := r.conn().Query(ctx, `SELECT `+tokenColumns+` FROM memory_tokens WHERE name = $1`, name)
-	if err != nil {
-		return nil, opErr("get token by name", err)
+	return r.token(ctx, "name", name, "get token by name")
+}
+
+// ListTokens returns every token, newest first — by the server's clock when
+// it was created, and by the node's own id where two were made in one
+// millisecond. Revoked tokens are included. It reads the whole label: the
+// tokens are few, and no page of them is ever asked for.
+func (r *Repo) ListTokens(ctx context.Context) ([]Token, error) {
+	q := helix.ReadQuery("list_tokens")
+	q.VarAs("rows", helix.G().NWithLabel(helixdb.LabelToken).
+		OrderByMultiple(
+			helix.Ordering{Property: "created_at", Order: helix.OrderDesc},
+			helix.Ordering{Property: "$id", Order: helix.OrderDesc},
+		).
+		ValueMap(tokenProps...))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("rows"), &out); err != nil {
+		return nil, fmt.Errorf("list tokens: %w", err)
 	}
-	tok, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[Token])
+	rows, err := Rows(out["rows"])
 	if err != nil {
-		return nil, opErr("get token by name", err)
+		return nil, fmt.Errorf("list tokens: %w", err)
 	}
-	return &tok, nil
+	tokens := make([]Token, len(rows))
+	for i := range rows {
+		tok, err := tokenOf(&rows[i])
+		if err != nil {
+			return nil, fmt.Errorf("list tokens: %w", err)
+		}
+		tokens[i] = *tok
+	}
+	return tokens, nil
+}
+
+// RevokeToken revokes a token and, when audit is given, records its row in
+// the same request — the row names the token by its id. Revoking twice is
+// not an error and writes no second row; an unknown id is ErrNotFound.
+func (r *Repo) RevokeToken(ctx context.Context, id string, audit *AuditRow) error {
+	w := newWrite("revoke_token")
+	w.Lookup("_t", helixdb.LabelToken, "id", w.Str("_id", id))
+	// The lane: the token, while it is still active.
+	w.When("u", "_t", Of("_t", helix.PredIsNull("revoked_at")))
+	w.Set("s", "u", "u", helix.Props{helix.Prop("revoked_at", helix.ExprTimestamp())})
+	if audit != nil {
+		a := *audit
+		a.TokenID = id
+		w.CounterIf("u", helixdb.AuditCounter)
+		w.AuditIf("u", a, nil, id, a.Extra)
+	}
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return fmt.Errorf("revoke token: %w", err)
+	}
+	if !ans.Has("_t") {
+		return ErrNotFound
+	}
+	return nil // revoked here (u wrote), or revoked already: nothing more to do
+}
+
+// TouchToken records a use of the token: `last_used_at` is the server's
+// clock. A missing id is not an error.
+func (r *Repo) TouchToken(ctx context.Context, id string) error {
+	w := newWrite("touch_token")
+	w.Lookup("_t", helixdb.LabelToken, "id", w.Str("_id", id))
+	w.Set("s", "_t", "_t", helix.Props{helix.Prop("last_used_at", helix.ExprTimestamp())})
+	if _, err := r.Send(ctx, w); err != nil {
+		return fmt.Errorf("touch token: %w", err)
+	}
+	return nil
 }

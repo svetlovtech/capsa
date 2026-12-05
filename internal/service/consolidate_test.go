@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
 	"github.com/svetlovtech/capsa/okf"
@@ -42,35 +42,50 @@ func (c *countingEmbedder) Embed(ctx context.Context, texts []string, kind embed
 }
 
 // inboxFixture is a service over the counting fake embedder, with its
-// repository and pool.
+// repository and the harness client the store runs on.
 type inboxFixture struct {
 	svc    *Service
 	repo   *store.Repo
-	pool   *pgxpool.Pool
+	client *helixdb.Client
 	embeds *countingEmbedder
 }
 
 func newInboxFixture(t *testing.T, cfg Config) *inboxFixture {
 	t.Helper()
-	pool := testdb.New(t)
+	client := testdb.New(t)
 	counting := &countingEmbedder{Fake: embed.NewFake(1024)}
-	repo := store.New(pool)
-	return &inboxFixture{svc: New(repo, counting, slog.New(slog.DiscardHandler), cfg), repo: repo, pool: pool, embeds: counting}
+	repo := store.New(client)
+	return &inboxFixture{svc: New(repo, counting, slog.New(slog.DiscardHandler), cfg), repo: repo, client: client, embeds: counting}
 }
 
-func mustBundleID(t *testing.T, svc *Service, slug string) string {
+func mustBundleID(ctx context.Context, t *testing.T, svc *Service, slug string) string {
 	t.Helper()
-	b, err := svc.bundle(t.Context(), slug)
+	b, err := svc.bundle(ctx, slug)
 	require.NoError(t, err)
 	return b.ID
 }
 
-// episodeRow reads an episode's stored state straight from the database.
-func episodeRow(ctx context.Context, t *testing.T, pool *pgxpool.Pool, id int64) (outcome string, consolidated, vector bool) {
+// episodeRow reads an episode's stored state through the store: what the
+// log says of it (its outcome, and whether it has left the queue), and —
+// from the queue — whether it still carries its backlog vector, which is
+// the mark's to null.
+func episodeRow(ctx context.Context, t *testing.T, f *inboxFixture, id int64) (outcome string, consolidated, vector bool) {
 	t.Helper()
-	require.NoError(t, pool.QueryRow(ctx,
-		`SELECT outcome, consolidated_at IS NOT NULL, embedding IS NOT NULL FROM memory_episodes WHERE id = $1`, id).
-		Scan(&outcome, &consolidated, &vector))
+	bundle := mustBundleID(ctx, t, f.svc, "kb")
+	states, err := f.repo.ListEpisodeStates(ctx, bundle, 1000)
+	require.NoError(t, err)
+	queue, err := f.repo.ListEpisodeQueue(ctx, bundle, 0, 1000)
+	require.NoError(t, err)
+	for i := range states {
+		if states[i].ID == id {
+			outcome, consolidated = states[i].Outcome, states[i].ConsolidatedAt != nil
+		}
+	}
+	for i := range queue {
+		if queue[i].ID == id {
+			vector = queue[i].Vector != nil
+		}
+	}
 	return outcome, consolidated, vector
 }
 
@@ -78,7 +93,7 @@ func episodeRow(ctx context.Context, t *testing.T, pool *pgxpool.Pool, id int64)
 // whether it has its backlog vector.
 func queueVectors(t *testing.T, svc *Service, slug string) []bool {
 	t.Helper()
-	queue, err := svc.repo.ListEpisodeQueue(t.Context(), mustBundleID(t, svc, slug), 0, 1000)
+	queue, err := svc.repo.ListEpisodeQueue(t.Context(), mustBundleID(t.Context(), t, svc, slug), 0, 1000)
 	require.NoError(t, err)
 	out := make([]bool, 0, len(queue))
 	for i := range queue {
@@ -496,7 +511,7 @@ func TestConsolidate(t *testing.T) {
 	assert.Equal(t, OutcomeApplied, detail["outcome"])
 	assert.Equal(t, []any{"beacon/x"}, detail["paths"])
 	assert.NotContains(t, mustAudit(t, svc.repo, "episode.consolidate", "").Detail, "harbor", "identifiers only, never the note")
-	outcome, consolidated, vector := episodeRow(ctx, t, f.pool, one)
+	outcome, consolidated, vector := episodeRow(ctx, t, f, one)
 	assert.Equal(t, OutcomeApplied, outcome)
 	assert.True(t, consolidated)
 	assert.False(t, vector, "the backlog vector was temporary")
@@ -529,9 +544,9 @@ func TestConsolidate(t *testing.T) {
 	four := remember(t, svc, writer, "kb", harborNote)
 	_, err = svc.Consolidate(ctx, writer, "kb", []int64{four, foreign}, OutcomeNoop, nil, "")
 	require.ErrorIs(t, err, store.ErrNotFound)
-	_, consolidated, _ = episodeRow(ctx, t, f.pool, four)
+	_, consolidated, _ = episodeRow(ctx, t, f, four)
 	assert.False(t, consolidated, "the whole call went back")
-	_, consolidated, _ = episodeRow(ctx, t, f.pool, foreign)
+	_, consolidated, _ = episodeRow(ctx, t, f, foreign)
 	assert.False(t, consolidated)
 	_, err = svc.Consolidate(ctx, writer, "kb", []int64{1 << 40}, OutcomeNoop, nil, "")
 	assert.ErrorIs(t, err, store.ErrNotFound)
@@ -557,7 +572,7 @@ func TestConsolidate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := svc.Consolidate(ctx, writer, "kb", tc.ids, tc.outcome, tc.paths, tc.task)
 			require.ErrorIs(t, err, tc.want)
-			_, consolidated, _ := episodeRow(ctx, t, f.pool, four)
+			_, consolidated, _ := episodeRow(ctx, t, f, four)
 			assert.False(t, consolidated, "nothing was marked")
 		})
 	}
@@ -577,7 +592,7 @@ func TestConsolidate(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoBundle)
 	_, err = svc.Consolidate(ctx, restricted, "kb", []int64{four}, OutcomeNoop, nil, "")
 	assert.ErrorIs(t, err, ErrForbidden)
-	_, consolidated, _ = episodeRow(ctx, t, f.pool, four)
+	_, consolidated, _ = episodeRow(ctx, t, f, four)
 	assert.False(t, consolidated)
 	page, err = svc.Inbox(ctx, restricted, "other", 0, 0)
 	require.NoError(t, err)
@@ -615,7 +630,7 @@ func TestEmbedEpisodes(t *testing.T) {
 	// un-embedded, and the error says so.
 	picky := &countingEmbedder{Fake: embed.NewFake(1024), refuse: func(s string) bool { return strings.Contains(s, "POISON") }}
 	broken := newInboxFixture(t, Config{})
-	broken.svc = New(store.New(broken.pool), picky, slog.New(slog.DiscardHandler), Config{})
+	broken.svc = New(store.New(broken.client), picky, slog.New(slog.DiscardHandler), Config{})
 	bw := token(t, broken.svc, store.ScopeRead, store.ScopeWrite)
 	remember(t, broken.svc, bw, "kb", harborNote)
 	remember(t, broken.svc, bw, "kb", "POISON the encoder cannot take")
@@ -637,7 +652,7 @@ func TestEmbedEpisodes(t *testing.T) {
 		remember(t, broken.svc, bw, "kb", fmt.Sprintf("%s %d", harborMore, i))
 	}
 	down := &countingEmbedder{Fake: embed.NewFake(1024), down: true}
-	out := New(store.New(broken.pool), down, slog.New(slog.DiscardHandler), Config{})
+	out := New(store.New(broken.client), down, slog.New(slog.DiscardHandler), Config{})
 	n, err = out.EmbedEpisodes(t.Context(), 256)
 	require.Error(t, err)
 	assert.Zero(t, n)
@@ -649,7 +664,7 @@ func TestEmbedEpisodes(t *testing.T) {
 	fresh := newInboxFixture(t, Config{})
 	fw := token(t, fresh.svc, store.ScopeRead, store.ScopeWrite)
 	remember(t, fresh.svc, fw, "kb", harborNote)
-	dead := New(store.New(fresh.pool), &countingEmbedder{Fake: embed.NewFake(1024), down: true}, slog.New(slog.DiscardHandler), Config{})
+	dead := New(store.New(fresh.client), &countingEmbedder{Fake: embed.NewFake(1024), down: true}, slog.New(slog.DiscardHandler), Config{})
 	page, err = dead.Inbox(t.Context(), fw, "kb", 0, 0)
 	require.NoError(t, err)
 	assert.Equal(t, "time", page.Mode, "nothing on the page has a vector: nothing to group by")
@@ -664,7 +679,7 @@ type namedEmbedder struct {
 
 func (n *namedEmbedder) Name() string { return n.name }
 
-// The model identity of the queue, as of the chunks (000005): the candidate
+// The model identity of the queue, as of the chunks': the candidate
 // lookup carries the configured model, and a backlog vector another model
 // made is made again — by the worker, or by the next read — and, until then,
 // groups nothing: two models' vectors are not comparable.
@@ -685,7 +700,7 @@ func TestInboxKeepsTheEmbeddingModel(t *testing.T) {
 	// The model changes: the queue is pending again, whole; a read embeds
 	// what it can and groups nothing on the old model's vectors.
 	other := &namedEmbedder{countingEmbedder: &countingEmbedder{Fake: embed.NewFake(1024)}, name: "another-model"}
-	switched := New(store.New(f.pool), other, slog.New(slog.DiscardHandler), Config{})
+	switched := New(store.New(f.client), other, slog.New(slog.DiscardHandler), Config{})
 	unembedded, err := f.repo.ListUnembeddedEpisodes(ctx, "", "another-model", 10)
 	require.NoError(t, err)
 	assert.Len(t, unembedded, 3, "every backlog vector is another model's")
@@ -710,7 +725,7 @@ func TestInboxKeepsTheEmbeddingModel(t *testing.T) {
 	_, err = many.svc.EmbedEpisodes(ctx, 256)
 	require.NoError(t, err)
 	renamed := &namedEmbedder{countingEmbedder: &countingEmbedder{Fake: embed.NewFake(1024)}, name: "renamed"}
-	over := New(store.New(many.pool), renamed, slog.New(slog.DiscardHandler), Config{})
+	over := New(store.New(many.client), renamed, slog.New(slog.DiscardHandler), Config{})
 	page, err = over.Inbox(ctx, mw, "kb", 0, 100)
 	require.NoError(t, err)
 	require.Len(t, page.Episodes, 100)

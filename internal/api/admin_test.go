@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -24,15 +23,6 @@ import (
 func adminAPI(t *testing.T) (*service.Service, http.Handler, string) {
 	t.Helper()
 	return adminOver(t, store.New(testdb.New(t)))
-}
-
-// adminAPIOverPool is adminAPI over a pool the test keeps, for the state it
-// writes into the database by hand.
-func adminAPIOverPool(t *testing.T) (*pgxpool.Pool, *service.Service, http.Handler, string) {
-	t.Helper()
-	pool := testdb.New(t)
-	svc, h, admin := adminOver(t, store.New(pool))
-	return pool, svc, h, admin
 }
 
 // adminOver mounts the admin routes over repo, without an embeddings provider
@@ -364,7 +354,9 @@ func TestAdminPutConceptBundleRestriction(t *testing.T) {
 }
 
 // The status route is what the console's first screen reads: is vector search
-// available, how much content is stored, and how many episodes wait.
+// available, how many episodes wait, and how many chunks carry a stale
+// vector. capsa stores plaintext and nothing seals: there is no content
+// state in the answer.
 func TestAdminStatus(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	tok, err := svc.Authenticate(t.Context(), admin)
@@ -375,14 +367,15 @@ func TestAdminStatus(t *testing.T) {
 	r := call(t, h, "GET", "/api/admin/status", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, false, r.obj()["embeddings"], "no provider configured")
-	assert.Equal(t, float64(0), r.obj()["sealed_values"])
-	assert.Greater(t, r.obj()["plaintext_values"].(float64), float64(0))
 	assert.Equal(t, float64(0), r.obj()["episodes_waiting"])
+	assert.Equal(t, float64(0), r.obj()["stale_embeddings"], "no model configured: no vector is another model's")
+	for _, gone := range []string{"key", "encrypted", "sealing", "content_key", "sealed_values", "plaintext_values"} {
+		assert.NotContains(t, r.raw, "\""+gone+"\"", "no field of the status speaks of sealing: %s", gone)
+	}
 	_, err = svc.Remember(t.Context(), tok, "ops", "a note waiting in the queue")
 	require.NoError(t, err)
 	r = call(t, h, "GET", "/api/admin/status", admin, "")
 	assert.Equal(t, float64(1), r.obj()["episodes_waiting"], "the queue's count is the console's figure")
-	assert.Equal(t, float64(0), r.obj()["stale_embeddings"], "no model configured: no vector is another model's")
 
 	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
 	require.NoError(t, err)
@@ -390,37 +383,6 @@ func TestAdminStatus(t *testing.T) {
 	reader, _, err := svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, "GET", "/api/admin/status", reader, "").status)
-}
-
-// sealed_values is the legacy state and nothing else: a value capsa 0.1.0
-// sealed is counted — the console then says to run `capsa decrypt` — and a
-// write stores plaintext whatever the database already holds. No field of the
-// status offers sealing.
-func TestAdminStatusCountsLegacySealedValues(t *testing.T) {
-	pool, svc, h, admin := adminAPIOverPool(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
-	require.NoError(t, err)
-	// Both writes first: with a sealed row in the bundle, a later write's
-	// rebuild of the edges reads every concept of it and is refused — which
-	// is right, the server not being meant to run on such a database at all.
-	for path, body := range map[string]string{"howto/deploy": "Деплой", "howto/rollback": "Откат"} {
-		_, _, err = svc.PutConcept(t.Context(), tok, "ops", path, "---\ntype: How-to\ntitle: "+path+"\n---\n"+body+"\n")
-		require.NoError(t, err)
-	}
-	plain := call(t, h, "GET", "/api/admin/status", admin, "").obj()["plaintext_values"].(float64)
-	require.Positive(t, plain)
-
-	// What 0.1.0 left: one value in the sealed form. The count reads the
-	// prefix; opening it is `capsa decrypt`'s, not the status's.
-	_, err = pool.Exec(t.Context(), `UPDATE memory_concepts SET content = 'enc1:3ffd7a39:AAAA' WHERE path = 'howto/deploy'`)
-	require.NoError(t, err)
-	r := call(t, h, "GET", "/api/admin/status", admin, "")
-	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, float64(1), r.obj()["sealed_values"])
-	assert.Equal(t, plain-1, r.obj()["plaintext_values"])
-	for _, gone := range []string{"key", "encrypted", "sealing", "content_key"} {
-		assert.NotContains(t, r.raw, "\""+gone+"\"", "no field of the status offers sealing: %s", gone)
-	}
 }
 
 // The task routes: create, list, claim (the next one and by path), renew,

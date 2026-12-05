@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,24 +16,21 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
-	"github.com/svetlovtech/capsa/internal/database"
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// settings are every variable LoadConfig reads. CAPSA_CONTENT_KEY and
-// CAPSA_CONTENT_KEY_FILE are not among them: they are no longer settings
-// (journal 020), and `capsa decrypt` reads them alone.
-var settings = []string{"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
+// settings are every variable LoadConfig reads.
+var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
 	"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS",
-	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
+	"CAPSA_EMBEDDINGS_RECIPE", "CAPSA_FTS_NORM",
+	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
 
@@ -52,7 +50,7 @@ func clearEnv(t *testing.T) {
 func withDatabase(t *testing.T) {
 	t.Helper()
 	clearEnv(t)
-	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa")
+	t.Setenv("CAPSA_HELIX_URL", "http://127.0.0.1:6969")
 }
 
 // refusal loads a configuration of env, on top of a loadable one, and
@@ -71,8 +69,8 @@ func refusal(t *testing.T, env map[string]string) string {
 func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	clearEnv(t)
 	_, err := LoadConfig("")
-	require.Error(t, err, "the database is the one thing capsa cannot default")
-	assert.Contains(t, err.Error(), "CAPSA_DATABASE_URL")
+	require.Error(t, err, "the HelixDB server is the one thing capsa cannot default")
+	assert.Contains(t, err.Error(), "CAPSA_HELIX_URL")
 
 	withDatabase(t)
 	cfg, err := LoadConfig("")
@@ -81,11 +79,10 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, "info", cfg.LogLevel)
 	assert.Equal(t, "text", cfg.LogFormat)
 	assert.Equal(t, defaultEmbeddingsModel, cfg.EmbeddingsModel)
-	assert.Equal(t, store.VectorDim, cfg.EmbeddingsDim)
+	assert.Equal(t, VectorDim, cfg.EmbeddingsDim)
 	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction)
 	assert.True(t, cfg.EmbeddingsInputType)
 	assert.Equal(t, 2*time.Minute, cfg.IndexInterval)
-	assert.Equal(t, database.DefaultVectorEFSearch, cfg.VectorEFSearch, "the default: an unset or empty setting")
 	assert.Equal(t, 20, cfg.RerankCandidates)
 	assert.Zero(t, cfg.RerankMinScore)
 	assert.Equal(t, 15*time.Minute, cfg.TaskLease)
@@ -100,7 +97,6 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("CAPSA_EMBEDDINGS_DOC_PREFIX", "passage: ")
 	t.Setenv("CAPSA_EMBEDDINGS_INPUT_TYPE", "false")
 	t.Setenv("CAPSA_EMBEDDINGS_DATA_COLLECTION", "deny")
-	t.Setenv("CAPSA_VECTOR_EF_SEARCH", "400")
 	t.Setenv("CAPSA_INDEX_INTERVAL_SECONDS", "30")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
@@ -111,7 +107,6 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, cfg.EmbeddingsQueryInstruction)
 	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "query: ")
-	assert.Equal(t, 400, cfg.VectorEFSearch)
 	assert.Equal(t, 30*time.Second, cfg.IndexInterval)
 	assert.False(t, cfg.EmbeddingsInputType)
 	assert.Equal(t, "deny", cfg.EmbeddingsDataCollection, "read as written: the provider sends it (internal/embed pins the body)")
@@ -119,7 +114,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, p)
 	assert.Equal(t, "intfloat/multilingual-e5-large", p.Name())
-	assert.Equal(t, store.VectorDim, p.Dim())
+	assert.Equal(t, VectorDim, p.Dim())
 
 	// Space around a value is not part of it.
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", " http://x/v1 \n")
@@ -144,7 +139,9 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		{"a dimension that needs a migration", map[string]string{"CAPSA_EMBEDDINGS_DIM": "7"}, "must be 1024"},
+		{"a dimension too narrow", map[string]string{"CAPSA_EMBEDDINGS_DIM": "63"}, "must be from 64 to 4096"},
+		{"a dimension too wide", map[string]string{"CAPSA_EMBEDDINGS_DIM": "4097"}, "must be from 64 to 4096"},
+		{"a negative dimension", map[string]string{"CAPSA_EMBEDDINGS_DIM": "-512"}, "must be from 64 to 4096"},
 		{"a dimension that is not a number", map[string]string{"CAPSA_EMBEDDINGS_DIM": "x"}, "must be an integer"},
 		{"an input type that is not a boolean", map[string]string{"CAPSA_EMBEDDINGS_INPUT_TYPE": "x"}, "must be a boolean"},
 		{"a data collection that is not deny", map[string]string{"CAPSA_EMBEDDINGS_DATA_COLLECTION": "allow"}, `must be "deny" or empty`},
@@ -156,8 +153,6 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a timeout that is negative", map[string]string{"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS": "-30"}, "at least 1"},
 		{"a timeout that cannot be a duration", map[string]string{"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS": "9223372037"}, "at most"},
 		{"an interval that is not a number", map[string]string{"CAPSA_INDEX_INTERVAL_SECONDS": "x"}, "must be an integer"},
-		{"an ef_search that is not a number", map[string]string{"CAPSA_VECTOR_EF_SEARCH": "x"}, "must be an integer"},
-		{"an ef_search of zero", map[string]string{"CAPSA_VECTOR_EF_SEARCH": "0"}, "1 or more"},
 		{"a base URL that is not http(s)", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "tei:8080"}, "http(s) URL"},
 		{"a base URL without a host", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://"}, "http(s) URL"},
 		{"a log level that does not exist", map[string]string{"CAPSA_LOG_LEVEL": "verbose"}, "CAPSA_LOG_LEVEL"},
@@ -165,6 +160,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a lease that is not a number", map[string]string{"CAPSA_TASK_LEASE_SECONDS": "x"}, "must be an integer"},
 		{"a lease of zero", map[string]string{"CAPSA_TASK_LEASE_SECONDS": "0"}, "greater than 0"},
 		{"a lease that is negative", map[string]string{"CAPSA_TASK_LEASE_SECONDS": "-60"}, "greater than 0"},
+		{"a recipe that is neither v1 nor v2", map[string]string{"CAPSA_EMBEDDINGS_RECIPE": "v3"}, `CAPSA_EMBEDDINGS_RECIPE must be "v1" or "v2"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -187,7 +183,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 // lease that ends at once would hand every task to whoever asks.
 func TestTaskLeaseConfig(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa")
+	t.Setenv("CAPSA_HELIX_URL", "http://127.0.0.1:6969")
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, 15*time.Minute, cfg.TaskLease, "the default")
@@ -198,8 +194,8 @@ func TestTaskLeaseConfig(t *testing.T) {
 	assert.Equal(t, 45*time.Second, cfg.TaskLease)
 
 	// A Config built by hand: zero is the default, a negative one is refused.
-	assert.NoError(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}).Validate())
-	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", TaskLease: -time.Second}).Validate(), "greater than 0")
+	assert.NoError(t, (&Config{HelixURL: "http://127.0.0.1:6969"}).Validate())
+	assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", TaskLease: -time.Second}).Validate(), "greater than 0")
 }
 
 // An embeddings request's time is a length too: the default is 30 seconds,
@@ -227,9 +223,9 @@ func TestEmbeddingsTimeoutConfig(t *testing.T) {
 	assert.Equal(t, 2*time.Minute, secondary.Timeout(), "the fallback endpoint gets the same time")
 
 	// A Config built by hand: zero is the default, a negative one is refused.
-	assert.NoError(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}).Validate())
-	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", EmbeddingsTimeout: -time.Second}).Validate(), "at least 1")
-	handBuilt := &Config{DatabaseURL: "postgres://u:p@db:5432/capsa", EmbeddingsBaseURL: "http://127.0.0.1:8080/v1", EmbeddingsModel: "m"}
+	assert.NoError(t, (&Config{HelixURL: "http://127.0.0.1:6969"}).Validate())
+	assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsTimeout: -time.Second}).Validate(), "at least 1")
+	handBuilt := &Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsBaseURL: "http://127.0.0.1:8080/v1", EmbeddingsModel: "m"}
 	primary, secondary = clientsOf(t, mustProvider(t, handBuilt))
 	assert.Equal(t, embed.DefaultTimeout, primary.Timeout(), "a zero is the client's default")
 	assert.Nil(t, secondary)
@@ -294,16 +290,16 @@ func TestMCPConfig(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
-			assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", InstructionsFile: file}).Validate(), "CAPSA_INSTRUCTIONS_FILE:")
+			assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", InstructionsFile: file}).Validate(), "CAPSA_INSTRUCTIONS_FILE:")
 		})
 	}
-	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", InstructionsFile: filepath.Join(t.TempDir(), "none")}).Validate(), "CAPSA_INSTRUCTIONS_FILE:")
+	assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", InstructionsFile: filepath.Join(t.TempDir(), "none")}).Validate(), "CAPSA_INSTRUCTIONS_FILE:")
 	assert.NoError(t, os.WriteFile(file, []byte("ok"), 0o600))
 
 	// A Config built by hand: zero is the default, a budget under the floor
 	// is refused at load, with a clear message.
-	assert.NoError(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}).Validate())
-	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", MaxResultBytes: 512}).Validate(), "at least 1024")
+	assert.NoError(t, (&Config{HelixURL: "http://127.0.0.1:6969"}).Validate())
+	assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", MaxResultBytes: 512}).Validate(), "at least 1024")
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_MCP_MAX_RESULT_BYTES": "512"}), "at least 1024")
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_MCP_MAX_RESULT_BYTES": "many"}), "must be an integer")
 }
@@ -340,8 +336,8 @@ func TestToolGroupsConfig(t *testing.T) {
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_TOOLS": "memory,notes"}), `unknown tool group "notes"`)
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_TOOLS": "Memory"}), `unknown tool group "Memory"`)
 	// A Config built by hand: nothing is every group, an unknown one is refused.
-	assert.NoError(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}).Validate())
-	assert.ErrorContains(t, (&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", Tools: []string{"memory", "notes"}}).Validate(), "unknown tool group")
+	assert.NoError(t, (&Config{HelixURL: "http://127.0.0.1:6969"}).Validate())
+	assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", Tools: []string{"memory", "notes"}}).Validate(), "unknown tool group")
 }
 
 // .env.example is the template a local setup starts from. Every key it lists
@@ -373,9 +369,9 @@ func TestEnvExampleListsOnlyWhatTheServerReads(t *testing.T) {
 
 	dir := t.TempDir()
 	env := filepath.Join(dir, ".env.example")
-	require.NoError(t, os.WriteFile(env, bytes.ReplaceAll(raw, []byte("CAPSA_DATABASE_URL=\n"), []byte("CAPSA_DATABASE_URL=postgres://u:p@db:5432/capsa\n")), 0o600))
+	require.NoError(t, os.WriteFile(env, bytes.ReplaceAll(raw, []byte("CAPSA_HELIX_URL=\n"), []byte("CAPSA_HELIX_URL=http://127.0.0.1:6969\n")), 0o600))
 	_, err = LoadConfig(env)
-	require.NoError(t, err, "the template as shipped loads and validates once the database is set")
+	require.NoError(t, err, "the template as shipped loads and validates once the server is set")
 }
 
 // Reranking is off until an endpoint is set; the request shape follows the
@@ -448,13 +444,17 @@ func TestValidate(t *testing.T) {
 		cfg  Config
 		want string // "" for a configuration that validates
 	}{
-		{name: "only a database", cfg: Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}},
-		{name: "no database", cfg: Config{}, want: "CAPSA_DATABASE_URL is required"},
-		{name: "a zero dimension is the stored one", cfg: Config{DatabaseURL: "x", EmbeddingsBaseURL: "http://x", EmbeddingsModel: "m"}},
-		{name: "another dimension", cfg: Config{DatabaseURL: "x", EmbeddingsDim: 7}, want: "needs a migration first"},
-		{name: "a base URL that is not http(s)", cfg: Config{DatabaseURL: "x", EmbeddingsBaseURL: "tei:8080"}, want: "http(s) URL"},
-		{name: "an API key without a model", cfg: Config{DatabaseURL: "x", EmbeddingsBaseURL: "http://x", EmbeddingsAPIKey: "k"}, want: "CAPSA_EMBEDDINGS_MODEL is required"},
-		{name: "an unknown rerank API", cfg: Config{DatabaseURL: "x", RerankBaseURL: "https://x", RerankAPI: "nope"}, want: "unknown rerank API"},
+		{name: "only a server", cfg: Config{HelixURL: "http://db:6969"}},
+		{name: "no server", cfg: Config{}, want: "CAPSA_HELIX_URL is required"},
+		{name: "a server address that is not http(s)", cfg: Config{HelixURL: "db:6969"}, want: "CAPSA_HELIX_URL must be an http(s) URL with a host"},
+		{name: "a zero dimension is the stored one", cfg: Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "http://x", EmbeddingsModel: "m"}},
+		{name: "the narrowest dimension", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 64}},
+		{name: "the widest dimension", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 4096}},
+		{name: "a dimension under the range", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 7}, want: "CAPSA_EMBEDDINGS_DIM must be from 64 to 4096"},
+		{name: "a dimension over the range", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 4097}, want: "CAPSA_EMBEDDINGS_DIM must be from 64 to 4096"},
+		{name: "a base URL that is not http(s)", cfg: Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "tei:8080"}, want: "http(s) URL"},
+		{name: "an API key without a model", cfg: Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "http://x", EmbeddingsAPIKey: "k"}, want: "CAPSA_EMBEDDINGS_MODEL is required"},
+		{name: "an unknown rerank API", cfg: Config{HelixURL: "http://db:6969", RerankBaseURL: "https://x", RerankAPI: "nope"}, want: "unknown rerank API"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -506,7 +506,7 @@ func lowestLevel(logger *slog.Logger) slog.Level {
 // repository that holds no key — capsa stores plaintext, and a repository
 // with a key is `capsa decrypt`'s alone.
 func TestConstructors(t *testing.T) {
-	cfg := &Config{DatabaseURL: "postgres://u:p@db:5432/capsa"}
+	cfg := &Config{HelixURL: "http://127.0.0.1:6969"}
 	p, err := cfg.NewProvider()
 	require.NoError(t, err)
 	assert.Nil(t, p)
@@ -516,16 +516,21 @@ func TestConstructors(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, p)
 	assert.Equal(t, "bge-m3", p.Name())
-	assert.Equal(t, store.VectorDim, p.Dim(), "a zero dimension is the stored one")
-	cfg.EmbeddingsDim = 7
+	assert.Equal(t, VectorDim, p.Dim(), "a zero dimension is the stored one")
+	cfg.EmbeddingsDim = 512
 	p, err = cfg.NewProvider()
 	require.NoError(t, err)
-	assert.Equal(t, 7, p.Dim(), "unless it is set (Validate is what refuses it)")
+	assert.Equal(t, 512, p.Dim(), "unless it is set: the width is the configured model's")
+	assert.Equal(t, uint(512), cfg.VectorWidth(), "and the vector indexes are built at it")
+	cfg.EmbeddingsBaseURL = ""
+	assert.Zero(t, cfg.VectorWidth(), "without a provider no vector index is built, whatever the setting says")
 
+	// A nil client keeps the hand-built configuration's meaning: no index is
+	// asked of any server, and the repository comes back over it — the
+	// test that passes a client wires it over the harness's server itself.
 	repo, err := cfg.NewRepo(t.Context(), nil)
 	require.NoError(t, err)
-	assert.False(t, repo.Enabled(), "no key: the repository opens nothing sealed")
-	assert.Empty(t, repo.KeyID())
+	assert.NotNil(t, repo)
 }
 
 // The query instruction follows the model when the setting is left to
@@ -576,7 +581,7 @@ func TestQueryInstructionFollowsTheModel(t *testing.T) {
 // the wrapped one's.
 func TestNewProviderCachesQueries(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa?sslmode=disable")
+	t.Setenv("CAPSA_HELIX_URL", "http://127.0.0.1:6969")
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
 	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "intfloat/multilingual-e5-large")
 	cfg, err := LoadConfig("")
@@ -595,7 +600,7 @@ func TestNewProviderCachesQueries(t *testing.T) {
 // client under the query cache.
 func TestEmbeddingsFallback(t *testing.T) {
 	clearEnv(t)
-	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa?sslmode=disable")
+	t.Setenv("CAPSA_HELIX_URL", "http://127.0.0.1:6969")
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
 	t.Setenv("CAPSA_EMBEDDINGS_API_KEY", "primary-key")
 	cfg, err := LoadConfig("")
@@ -659,46 +664,169 @@ func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
 	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction, "with the default model, the instruction the template spells")
 }
 
-// NewRepo needs the word search's extension in this database and says so
-// with the doctor's own words: a database without pg_search is refused at
-// the first connection, naming what is missing and the fix; one with it
-// gives the repository. (Until the word search moved to pg_search this
-// check was CAPSA_FTS_CONFIG's: a text-search configuration's name.)
-func TestNewRepoRequiresSearchExtension(t *testing.T) {
-	pool := testdb.New(t)
-	repo, err := (&Config{}).NewRepo(t.Context(), pool)
+// The width is the configured model's. CAPSA_EMBEDDINGS_DIM takes 64 to
+// 4096; the provider is asked for that width, the vector indexes are built
+// at it — never at a constant — and the repository takes it from the
+// configuration. Unset is the shipped 1024.
+func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
+	withDatabase(t)
+	for _, dim := range []string{"64", "512", "768", "4096"} {
+		t.Setenv("CAPSA_EMBEDDINGS_DIM", dim)
+		t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
+		cfg, err := LoadConfig("")
+		require.NoError(t, err)
+		n, err := strconv.Atoi(dim)
+		require.NoError(t, err)
+		assert.Equal(t, n, cfg.EmbeddingsDim)
+		p, err := cfg.NewProvider()
+		require.NoError(t, err)
+		require.NotNil(t, p)
+		assert.Equal(t, n, p.Dim(), "the request asks for the configured width")
+		assert.Equal(t, uint(n), cfg.VectorWidth(), "and the indexes are built at it")
+	}
+
+	// The index's dimension is the configured one, on a server with no
+	// vector index to start from: a configuration of 512 builds the two at
+	// 512, and one of 1024 is then refused — the index exists with another
+	// definition — until they are dropped and built again at 1024.
+	client := testdb.NewDim(t, 0)
+	narrow := helixdb.VectorIndexes(512)
+	defer func() {
+		// Best effort, on a context of the cleanup's own: the server is left
+		// with no vector index, as the harness remembers it.
+		ctx := context.Background()
+		for _, vix := range helixdb.VectorIndexes(1024) {
+			_ = client.Drop(ctx, vix)
+		}
+	}()
+	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "m", EmbeddingsDim: 512}
+	repo, err := cfg.NewRepo(t.Context(), client)
+	require.NoError(t, err)
+	assert.NotNil(t, repo)
+	_, err = client.Ensure(t.Context(), 512)
+	require.NoError(t, err, "the vector indexes are at the configured width")
+	var conflict *helixdb.DefinitionConflictError
+	_, err = client.Ensure(t.Context(), VectorDim)
+	require.ErrorAs(t, err, &conflict, "not at the shipped width")
+	assert.Equal(t, helixdb.IdxChunkVector, conflict.Index)
+	built, err := client.Ensure(t.Context(), 0)
+	require.NoError(t, err)
+	assert.Empty(t, built, "every other index was built; the vector ones are the configured width's")
+
+	// Unset, the shipped width: 1024.
+	cfg.EmbeddingsDim = 0
+	assert.Equal(t, uint(VectorDim), cfg.VectorWidth())
+	for _, vix := range narrow {
+		require.NoError(t, client.Drop(t.Context(), vix))
+	}
+	_, err = cfg.NewRepo(t.Context(), client)
+	require.NoError(t, err)
+	_, err = client.Ensure(t.Context(), VectorDim)
+	require.NoError(t, err)
+}
+
+// The doctor counts the stored vectors another identity made — another
+// model's, recipe's or width's — and names `capsa index` while they wait: a
+// warning, never a failure, and no check without an identity.
+func TestDoctorCountsTheVectorsThatWait(t *testing.T) {
+	client := testdb.New(t)
+	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "fake"}
+	repo, err := cfg.NewRepo(t.Context(), client)
+	require.NoError(t, err)
+	svc, err := cfg.NewService(repo, embed.NewFake(1024), slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	_, writer, err := svc.CreateToken(t.Context(), "agent", "a", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "a", "---\ntype: Note\n---\nalpha beta\n")
+	require.NoError(t, err)
+	check := func(opts ...DoctorOption) Check {
+		report, err := Doctor(t.Context(), client, uint(VectorDim), false, nil, opts...)
+		require.NoError(t, err)
+		require.True(t, report.Ready, "a warning leaves it ready")
+		for _, c := range report.Checks {
+			if c.Name == "vectors" {
+				return c
+			}
+		}
+		return Check{Name: "none"}
+	}
+	assert.Equal(t, "none", check().Name, "no identity: no vectors check")
+	ok := check(WithVectorIdentity(cfg.VectorIdentity()))
+	assert.Equal(t, StatusOK, ok.Status, "the configured model's own vectors: %v", ok)
+	assert.Equal(t, "fake", cfg.VectorIdentity(), "at the shipped width the identity is the bare name")
+	waiting := check(WithVectorIdentity("another-model"))
+	assert.Equal(t, StatusWarn, waiting.Status)
+	assert.Contains(t, waiting.Detail, "1 chunks carry a vector")
+	assert.Contains(t, waiting.Fix, "capsa index")
+	narrow := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "fake", EmbeddingsDim: 512}
+	assert.Equal(t, "fake@512", narrow.VectorIdentity(), "another width is another identity")
+	assert.Equal(t, StatusWarn, check(WithVectorIdentity(narrow.VectorIdentity())).Status)
+}
+
+// NewRepo ensures the graph's indexes as every process does at its start:
+// one dropped through the public Drop is built again, and one that exists
+// with another definition is refused with the doctor's own words — the
+// index named, the way out said.
+func TestNewRepoEnsuresTheIndexes(t *testing.T) {
+	client := testdb.New(t)
+	cfg := &Config{HelixURL: client.URL()}
+	repo, err := cfg.NewRepo(t.Context(), client)
 	require.NoError(t, err)
 	assert.NotNil(t, repo)
 
-	// A database the server serves but where the extension is not created —
-	// what testdb.Create makes, with pg_search taken out again.
-	bare := testdb.Create(t)
-	admin, err := pgx.Connect(t.Context(), bare)
+	// An index dropped through the public Drop is built again by the next
+	// process's NewRepo: the server holds nothing to build afterwards.
+	ix, ok := helixdb.IndexOf("Concept", "status")
+	require.True(t, ok)
+	require.NoError(t, client.Drop(t.Context(), ix))
+	_, err = cfg.NewRepo(t.Context(), client)
 	require.NoError(t, err)
-	_, err = admin.Exec(t.Context(), `DROP EXTENSION pg_search CASCADE`)
+	built, err := client.Ensure(t.Context(), 0)
 	require.NoError(t, err)
-	_ = admin.Close(t.Context())
-	without, err := pgxpool.New(t.Context(), bare)
-	require.NoError(t, err)
-	t.Cleanup(without.Close)
-	_, err = (&Config{}).NewRepo(t.Context(), without)
-	refused := err
-	require.Error(t, refused)
-	assert.Contains(t, refused.Error(), "pg_search")
-	assert.Contains(t, refused.Error(), "not created in this database")
-	assert.Contains(t, refused.Error(), "capsa doctor --fix")
-	assert.Contains(t, refused.Error(), "CREATE EXTENSION pg_search CASCADE")
+	assert.Empty(t, built, "NewRepo built the dropped index: nothing was left to build")
 
-	// The doctor says the same of that database: the check's words are one.
-	report, err := database.Doctor(t.Context(), bare, false, nil, "", nil)
+	// A definition the binary does not ask for — the vector index at a width
+	// no model of ours may have — is a conflict, named: NewRepo's error is
+	// the doctor's own words, and the doctor fails the same check.
+	for _, vix := range helixdb.VectorIndexes(VectorDim) {
+		require.NoError(t, client.Drop(t.Context(), vix))
+	}
+	narrow := helixdb.VectorIndexes(3)
+	defer func() {
+		// The test's context is canceled by the time this runs, and the
+		// drops may race the body's own: best effort, on a context of the
+		// cleanup's own — the next test's Ensure builds the width back.
+		ctx := context.Background()
+		for _, vix := range narrow {
+			_ = client.Drop(ctx, vix)
+		}
+	}()
+	_, err = client.Ensure(t.Context(), 3)
 	require.NoError(t, err)
-	var check *database.Check
+
+	withProvider := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "m", EmbeddingsDim: int(VectorDim)}
+	_, refused := withProvider.NewRepo(t.Context(), client)
+	var conflict *helixdb.DefinitionConflictError
+	require.ErrorAs(t, refused, &conflict)
+	assert.Equal(t, helixdb.IdxChunkVector, conflict.Index)
+
+	report, err := Doctor(t.Context(), client, uint(VectorDim), false, nil)
+	require.NoError(t, err)
+	var indexes *Check
 	for i := range report.Checks {
-		if report.Checks[i].Name == "pg_search" {
-			check = &report.Checks[i]
+		if report.Checks[i].Name == "indexes" {
+			indexes = &report.Checks[i]
 		}
 	}
-	require.NotNil(t, check, "the doctor examines pg_search: %v", report.Checks)
-	assert.Equal(t, database.StatusFailed, check.Status)
-	assert.Equal(t, check.Detail+". "+check.Fix, refused.Error(), "NewRepo says what the doctor says")
+	require.NotNil(t, indexes, "the doctor examines the indexes: %v", report.Checks)
+	assert.Equal(t, StatusFailed, indexes.Status)
+	assert.Equal(t, refused.Error(), indexes.Detail, "NewRepo says what the doctor says")
+
+	// Dropped, the narrow indexes are built again at the width the provider
+	// names — the way out the doctor's fix names.
+	for _, vix := range narrow {
+		require.NoError(t, client.Drop(t.Context(), vix))
+	}
+	_, err = withProvider.NewRepo(t.Context(), client)
+	require.NoError(t, err)
 }

@@ -108,6 +108,75 @@ func TestSearchLimitCutsOnlyTheAnswer(t *testing.T) {
 	assert.Equal(t, []int{1, 2, 2}, counts, "no concept gives more than two of the first five")
 }
 
+// onePerConcept keeps, of a search's chunks in their order, the best chunk of
+// each concept: the first n concepts, a concept once.
+func TestOnePerConcept(t *testing.T) {
+	hit := func(ids ...int64) []store.Hit {
+		out := make([]store.Hit, len(ids))
+		for i, id := range ids {
+			out[i] = store.Hit{ConceptID: id, Ord: i}
+		}
+		return out
+	}
+	ids := func(hits []store.Hit) []int64 {
+		out := make([]int64, 0, len(hits))
+		for _, h := range hits {
+			out = append(out, h.ConceptID)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name string
+		hits []store.Hit
+		n    int
+		want []int64
+	}{
+		{"a concept's chunks are one candidate", hit(1, 1, 2, 1, 3, 3, 4), 10, []int64{1, 2, 3, 4}},
+		{"the first n concepts", hit(1, 1, 2, 1, 3, 3, 4), 3, []int64{1, 2, 3}},
+		{"fewer concepts than candidates", hit(1, 1), 20, []int64{1}},
+		{"nothing", nil, 20, []int64{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, ids(onePerConcept(tc.hits, tc.n)))
+		})
+	}
+}
+
+// The reranker judges documents, not chunks: it is given the best chunk of
+// each of the first RerankCandidates concepts. A long concept whose chunks
+// fill the top of the vector order sends one chunk, and the other candidates
+// are other concepts — under the first-twenty-chunks rule they could not be
+// judged at all (docs/eval/rerank.md).
+func TestSearchRerankerSeesOneChunkPerConcept(t *testing.T) {
+	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}}
+	svc := quietService(t, embed.NewFake(1024), Config{Reranker: rr, RerankCandidates: 20})
+	writer := token(t, svc, store.ScopeWrite)
+	// One long concept whose every chunk carries the query's rare word, so its
+	// chunks rank ahead of the short concepts' — more than twenty of them.
+	body := strings.Repeat("Деплой идёт через ansible, длинная заметка. ", 800)
+	require.Greater(t, len(chunkInputs(body)), 20, "the long concept is more than twenty chunks")
+	_, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/long", "---\ntype: Note\ntitle: длинная\n---\n"+body)
+	require.NoError(t, err)
+	seedMany(t, svc, 30)
+
+	res, err := svc.Search(t.Context(), token(t, svc, store.ScopeRead), &Query{Text: "деплой ansible длинная", Bundle: "kb", Limit: 5})
+	require.NoError(t, err)
+	assert.Equal(t, "vector+rerank", res.Mode)
+	require.Len(t, rr.texts, 20, "twenty candidates went to the reranker")
+	long, others := 0, map[string]bool{}
+	for _, text := range rr.texts {
+		if strings.Contains(text, "длинная") {
+			long++
+			continue
+		}
+		_, number, found := strings.Cut(text, "заметка ")
+		require.True(t, found, "a short concept's chunk names its note")
+		others[strings.TrimSpace(number)] = true
+	}
+	assert.Equal(t, 1, long, "the long concept sends one chunk")
+	assert.Len(t, others, 19, "the rest are nineteen other concepts, each once")
+}
+
 // paragraph is one chunk of prose: above the chunker's minimum and below its
 // maximum, so a paragraph is a chunk of its own. A marker goes in front.
 func paragraph(t *testing.T, marker string) string {

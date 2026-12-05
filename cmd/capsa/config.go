@@ -17,7 +17,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/svetlovtech/capsa"
-	"github.com/svetlovtech/capsa/migrations"
 )
 
 // newConfigCmd is `capsa config show|export|check`: the configuration of one
@@ -59,7 +58,8 @@ type setting struct {
 	// included — or "" when there is none.
 	value func(c *capsa.Config) string
 	// secret is never shown as its value (set or empty) and is a placeholder
-	// in a redacted export. dsn is a URL whose password is treated like one.
+	// in a redacted export. dsn is an address (the server's URL) whose
+	// password is treated like one.
 	secret bool
 	dsn    bool
 	scope  scope
@@ -68,8 +68,10 @@ type setting struct {
 }
 
 var configSettings = []setting{
-	{name: "CAPSA_DATABASE_URL", value: func(c *capsa.Config) string { return c.DatabaseURL }, dsn: true, scope: shared,
-		note: "the database capsa owns"},
+	{name: "CAPSA_HELIX_URL", value: func(c *capsa.Config) string { return c.HelixURL }, dsn: true, scope: shared,
+		note: "the HelixDB server capsa talks to"},
+	{name: "CAPSA_HELIX_API_KEY", value: func(c *capsa.Config) string { return c.HelixAPIKey }, secret: true, scope: shared,
+		note: "the bearer key of an authenticating proxy in front of the server; empty for a server reached directly"},
 	{name: "CAPSA_HTTP_ADDR", value: func(c *capsa.Config) string { return c.HTTPAddr }, scope: local},
 	{name: "CAPSA_LOG_LEVEL", value: func(c *capsa.Config) string { return c.LogLevel }, scope: local},
 	{name: "CAPSA_LOG_FORMAT", value: func(c *capsa.Config) string { return c.LogFormat }, scope: local},
@@ -86,8 +88,10 @@ var configSettings = []setting{
 		note: "the second embeddings endpoint: the same model, asked once when the first fails"},
 	{name: "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", value: func(c *capsa.Config) string { return c.EmbeddingsFallbackAPIKey }, secret: true, scope: shared},
 	{name: "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS", value: func(c *capsa.Config) string { return seconds(c.EmbeddingsTimeout) }, scope: shared},
-	{name: "CAPSA_VECTOR_EF_SEARCH", value: func(c *capsa.Config) string { return strconv.Itoa(c.VectorEFSearch) }, scope: shared,
-		note: "the vector index's width: more candidates, a better recall, a slower search"},
+	{name: "CAPSA_EMBEDDINGS_RECIPE", value: func(c *capsa.Config) string { return c.EmbeddingsRecipe }, scope: shared,
+		note: "what text a chunk is embedded as: the model and the recipe are a vector's identity"},
+	{name: "CAPSA_FTS_NORM", value: func(c *capsa.Config) string { return strconv.FormatBool(c.FTSNorm) }, scope: shared,
+		note: "the word search's opt-in normalisation: a chunk's normalised words under an index of their own"},
 	{name: "CAPSA_INDEX_INTERVAL_SECONDS", value: func(c *capsa.Config) string { return seconds(c.IndexInterval) }, scope: shared},
 	{name: "CAPSA_TASK_LEASE_SECONDS", value: func(c *capsa.Config) string { return seconds(c.TaskLease) }, scope: shared,
 		note: "how long a claim holds a task"},
@@ -100,9 +104,6 @@ var configSettings = []setting{
 	{name: "CAPSA_RERANK_MIN_SCORE", value: func(c *capsa.Config) string {
 		return strconv.FormatFloat(float64(c.RerankMinScore), 'g', -1, 32)
 	}, scope: shared},
-	// CAPSA_CONTENT_KEY is not here: it is no longer a setting (journal 020).
-	// `capsa decrypt` reads it, alone, and every other command refuses while
-	// it is set.
 	{name: "CAPSA_INSTRUCTIONS_FILE", value: func(c *capsa.Config) string { return c.InstructionsFile }, scope: byFile},
 	{name: "CAPSA_MCP_MAX_RESULT_BYTES", value: func(c *capsa.Config) string { return strconv.Itoa(c.MaxResultBytes) }, scope: shared,
 		note: "the MCP server's own settings"},
@@ -195,16 +196,16 @@ func shownValue(k setting, c *capsa.Config) string {
 	return v
 }
 
-// isURL says whether a DSN is a URL with a host — the only form that is
-// ever echoed. Anything else may hold a password in a form nothing here
-// parses (the keyword form does), so it is not echoed at all.
+// isURL says whether an address is a URL with a host — the only form that
+// is ever echoed. Anything else may hold a password in a form nothing here
+// parses, so it is not echoed at all.
 func isURL(dsn string) bool {
 	u, err := url.Parse(dsn)
 	return err == nil && u.Host != ""
 }
 
-// maskDSN is a database URL with its password under *** — the way `capsa
-// doctor` shows one — or a word, when it is not a URL.
+// maskDSN is the server's address with its password under *** — the way
+// `capsa doctor` shows one — or a word, when it is not a URL.
 func maskDSN(dsn string) string {
 	if !isURL(dsn) {
 		return "(not a URL)"
@@ -222,7 +223,7 @@ func redactDSN(dsn string) (string, bool) {
 	return dsnWithPassword(dsn, placeholderPassword)
 }
 
-// dsnWithPassword is a database URL with its password replaced by mark,
+// dsnWithPassword is an address with its password replaced by mark,
 // written as it is (not percent-encoded); changed says whether there was
 // one. A URL without a password comes back as it is.
 func dsnWithPassword(dsn, mark string) (out string, changed bool) {
@@ -549,27 +550,23 @@ func writePrivate(path, text string, force bool) error {
 // ---------------------------------------------------------------------------
 
 // checkReport is what `capsa config check` answers: whether this machine, as
-// configured, can use the database. What was found in it is absent when it
-// could not be opened; the counts are pointers so that a zero prints as one.
+// configured, can use the HelixDB server — reached, its indexes built, its
+// storage (the doctor's own checks). IndexesBuilt names the indexes this
+// check built, as every process does at its start.
 type checkReport struct {
-	OK       bool          `json:"ok"`
-	Version  string        `json:"version"`
-	Database checkDatabase `json:"database"`
-	// SchemaVersion is the one the binary's migrations brought the database to.
-	SchemaVersion int `json:"schema_version,omitempty"`
-	// Content is plaintext, sealed or empty. Sealed is the state a capsa
-	// 0.1.0 database is in: values it sealed, which the server refuses to
-	// start on until `capsa decrypt` has opened them.
-	Content         string          `json:"content,omitempty"`
-	SealedValues    *int            `json:"sealed_values,omitempty"`
-	PlaintextValues *int            `json:"plaintext_values,omitempty"`
-	Embeddings      checkEmbeddings `json:"embeddings"`
-	Warnings        []string        `json:"warnings"`
-	// Error is why the check failed, as the store or the pool said it.
+	OK           bool          `json:"ok"`
+	Version      string        `json:"version"`
+	Database     checkDatabase `json:"database"`
+	IndexesBuilt []string      `json:"indexes_built"`
+	// Warnings are the doctor's warnings: a server that keeps its data in
+	// memory, a build the server is not done with.
+	Warnings   []string        `json:"warnings"`
+	Embeddings checkEmbeddings `json:"embeddings"`
+	// Error is why the check failed: the doctor's failed checks, one a line.
 	Error string `json:"error,omitempty"`
 }
 
-// checkDatabase is the database that was checked, its password masked.
+// checkDatabase is the HelixDB server that was checked, its password masked.
 type checkDatabase struct {
 	URL       string `json:"url"`
 	Reachable bool   `json:"reachable"`
@@ -585,65 +582,63 @@ type checkEmbeddings struct {
 }
 
 // modelWarning is said on every check: what a second machine can get wrong
-// without a word from the database. The model is recorded per chunk since
-// migration 000005 — a vector another model made is not ranked, and `capsa
-// index` makes it again — but the instruction put before a query and the
-// prefix put before a document are not recorded anywhere.
+// without a word from the database. The model is recorded per chunk — a
+// vector another model made is not ranked, and `capsa index` makes it
+// again — but the instruction put before a query and the prefix put before
+// a document are not recorded anywhere.
 const modelWarning = "the database records which embedding model made each vector, but not the instruction or the prefix " +
 	"the texts were sent with: compare CAPSA_EMBEDDINGS_QUERY_INSTRUCTION and CAPSA_EMBEDDINGS_DOC_PREFIX with the export " +
 	"of the machine that indexed it — a query embedded under another instruction does not compare, and the search degrades without a word"
 
 // newConfigCheckCmd is `capsa config check`: on the other machine, after
-// ENV_FILE names the export — the database reached and migrated, the
-// content checked (the service's own startup check), and the embedding
-// model this machine would use. Exit 1 when the database could not be
-// opened or holds a value capsa 0.1.0 sealed, which the server refuses to
-// start on until `capsa decrypt` has opened it.
+// ENV_FILE names the export — the HelixDB server reached, ready, with the
+// indexes of the graph built (the doctor's own checks), and the embedding
+// model this machine would use. Exit 1 when the server cannot be used.
 func newConfigCheckCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "check",
-		Short: "Check that this machine can use the configured database",
+		Short: "Check that this machine can use the configured HelixDB server",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r := checkReport{Version: version, Warnings: []string{},
-				Database: checkDatabase{URL: maskDSN(c.cfg.DatabaseURL)},
+			r := checkReport{Version: version, Warnings: []string{}, IndexesBuilt: []string{},
+				Database: checkDatabase{URL: maskDSN(c.cfg.HelixURL)},
 				Embeddings: checkEmbeddings{BaseURL: c.cfg.EmbeddingsBaseURL, Model: c.cfg.EmbeddingsModel, Dim: c.cfg.EmbeddingsDim,
 					APIKey: "empty", VectorSearch: c.cfg.EmbeddingsBaseURL != ""},
 			}
 			if c.cfg.EmbeddingsAPIKey != "" {
 				r.Embeddings.APIKey = "set"
 			}
-			svc, err := c.service()
+			client, err := c.cfg.NewClient()
 			if err != nil {
-				// "open the database:" is what cli.service answers when the
-				// pool never opened; every other failure is after the database
-				// answered.
-				r.Database.Reachable = !strings.HasPrefix(err.Error(), "open the database:")
 				r.Error = err.Error()
 				return r.finish()
 			}
+			defer func() { _ = client.Close() }()
+			report, err := capsa.Doctor(cmd.Context(), client, c.cfg.VectorWidth(), false, c.logger)
+			if err != nil {
+				r.Error = err.Error()
+				return r.finish()
+			}
+			if report.IndexesBuilt != nil {
+				r.IndexesBuilt = report.IndexesBuilt
+			}
 			r.Database.Reachable = true
-			// The service opened: the migrations ran to the version the
-			// binary carries. (The ledger itself is not read here: no
-			// service method exposes it.)
-			r.SchemaVersion = schemaVersion()
-			counts, keyErr := svc.CheckContent(cmd.Context())
-			r.SealedValues, r.PlaintextValues = &counts.Sealed, &counts.Plain
-			switch {
-			case counts.Sealed > 0:
-				r.Content = "sealed"
-			case counts.Plain > 0:
-				r.Content = "plaintext"
-			default:
-				r.Content = "empty"
+			for _, check := range report.Checks {
+				switch check.Status {
+				case capsa.StatusFailed:
+					r.Error += check.Name + ": " + check.Detail + "; "
+					if check.Name == "server" {
+						r.Database.Reachable = false
+					}
+				case capsa.StatusWarn:
+					r.Warnings = append(r.Warnings, check.Name+": "+check.Detail)
+				case capsa.StatusOK:
+					// Said in full by `capsa doctor`; the check needs no word here.
+				}
 			}
-			r.Warnings = []string{modelWarning}
-			if keyErr != nil {
-				// A value 0.1.0 sealed: the server would refuse to start
-				// here, and the error is the way out.
-				r.Error = keyErr.Error()
-			}
-			r.OK = keyErr == nil
+			r.Error = strings.TrimSpace(strings.TrimSuffix(r.Error, ";"))
+			r.Warnings = append(r.Warnings, modelWarning)
+			r.OK = report.Ready
 			return r.finish()
 		},
 	}
@@ -656,23 +651,4 @@ func (r *checkReport) finish() error {
 		return nil
 	}
 	return fmt.Errorf("config check failed: %s", r.Error)
-}
-
-// schemaVersion is the version the embedded migrations end at: once the
-// service has opened the database, its schema is at least there.
-func schemaVersion() int {
-	entries, err := fs.ReadDir(migrations.FS, ".")
-	if err != nil {
-		return 0
-	}
-	best := 0
-	for _, e := range entries {
-		var n int
-		if strings.HasSuffix(e.Name(), ".up.sql") {
-			if _, err := fmt.Sscanf(e.Name(), "%d_", &n); err == nil && n > best {
-				best = n
-			}
-		}
-	}
-	return best
 }

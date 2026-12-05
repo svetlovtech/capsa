@@ -85,3 +85,13 @@ claimed.
 | 021 | 2026-12-04 | [The lease invariant's doors: one home for the guard, and the writers that carry no token](021-2026-12-04-the-lease-invariants-doors.md) |
 | 022 | 2026-12-03 | [A batch splits on a timeout, down to one text; the request's time is a setting](022-2026-12-03-a-batch-splits-on-a-timeout.md) |
 | 023 | 2026-12-04 | [The word search is BM25 through pg_search, an extension beside pgvector](023-2026-12-04-word-search-is-bm25-through-pg-search.md) |
+| 024 | 2026-12-04 | [The reranker judges documents, not chunks](024-2026-12-04-the-reranker-judges-documents.md) |
+| 025 | 2026-12-04 | [The pillars are quality, minimum effort and minimum cost](025-2026-12-04-the-pillars-are-quality-effort-and-cost.md) |
+| 026 | 2026-12-04 | [The storage is HelixDB, and capsa stays in Go](026-2026-12-04-the-storage-is-helixdb-and-capsa-stays-in-go.md) |
+| 027 | 2026-12-04 | [The admin console is a React application behind a login, with a Kanban board](027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md) |
+| 028 | 2026-12-04 | [OKF lies on the graph: the file is the record](028-2026-12-04-okf-lies-on-the-graph.md) |
+| 029 | 2026-12-04 | [A page is a native read: what Cypher's LIMIT does not do](029-2026-12-04-a-page-is-a-native-read.md) |
+| 030 | 2026-12-05 | [The store on the graph as built: one request a write, no transaction across them](030-2026-12-05-one-request-a-write-and-no-transaction-across-them.md) |
+| 031 | 2026-12-05 | [What the suite found when the families met: a fixture that repeated the bug](031-2026-12-05-a-fixture-that-repeated-the-bug.md) |
+| 032 | 2026-12-04 | [A refused write writes no file: the files lane takes the write's version](032-2026-12-04-a-refused-write-writes-no-file.md) |
+| 033 | 2026-12-04 | [One server, one test at a time: the harness's lock and its `TestMain`](033-2026-12-04-one-server-one-test-at-a-time.md) |

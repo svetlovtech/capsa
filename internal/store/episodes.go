@@ -1,357 +1,767 @@
 package store
 
+// Episodes: the consolidation queue and the provenance of a write
+// (journal 016). memory_remember appends an episode; from here an agent
+// consolidates — the queue is listed with each episode's backlog vector, a
+// write cites the episodes it was written from (CITES, written by the
+// concept's own write: WriteOptions.DerivedFrom), and a mark takes the
+// episode out of the queue. Nothing here is sealed: the vector is a function
+// of the text, the outcome is an enum word, and the edges hold ids.
+//
+// An episode's id is its `seq`: the episode counter's value, taken inside
+// the request that wrote it — commit-ordered, without a gap, from 1 (doc.go,
+// rule 4). In the graph it is an f64; here an int64. Every page and every
+// lookup of the family filters on `bundle_id` (the uuid the service hands)
+// and on `pending`, both under equality indexes; the queue's order is the
+// range index on `seq`.
+
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	helix "github.com/helixdb/helix-db/sdks/go"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
-// Episodes: the consolidation queue and the provenance of a write
-// (migration 000007_episodes). memory_remember appends an episode; from
-// here an agent consolidates — the queue is listed with each episode's
-// backlog vector, a write cites the episodes it was written from, and a
-// mark takes the episode out of the queue. Nothing here is a content
-// column: the vector is a function of the text stored in the clear like
-// every chunk vector, the outcome is an enum word, and the link table
-// holds ids. The episode's text is read where it is read, through
-// episodeAAD, as everywhere: a value 0.1.0 sealed is opened, a plaintext
-// one is read as it is.
-//
-// The service opens nothing itself: these statements return opened episodes.
+// metaEmbeddingModel is the Meta node that names the model the store was
+// last indexed with. The store reads it as a hint and writes it on request;
+// what it means is the service's (W1a).
+const metaEmbeddingModel = "embedding_model"
 
-// QueueEpisode is an episode of the consolidation queue: a waiting episode
-// with its content opened and, once the worker or the first inbox read has
-// given it one, its backlog vector (nil until then).
-type QueueEpisode struct {
-	ID         int64     `db:"id" json:"id"`
-	BundleID   string    `db:"bundle_id" json:"-"`
-	Content    string    `db:"content" json:"content"`
-	Actor      string    `db:"actor" json:"actor"`
-	HappenedAt time.Time `db:"happened_at" json:"happened_at"`
-	Vector     []float32 `db:"vector" json:"-"`
-	// Model is the model that made the vector, "" when there is none.
-	Model string `db:"model" json:"-"`
-}
+const (
+	// episodeVectorChunk is how many backlog vectors one request stores: the
+	// planner's budget is about 1,435 steps, and an episode costs about ten.
+	episodeVectorChunk = 64
+	// episodeSearchCap is the widest vector search the engine answers within
+	// a filtered set. The prefilter is exact while a bundle's waiting vectors
+	// are about 6,144 at 1024 dimensions (24 MiB of them) — documented, not
+	// promised: beyond that the search is approximate.
+	episodeSearchCap = 800
+	// markAttempts is how often a mark whose lane refused — an id stopped
+	// waiting between its read and its write — is read and sent again.
+	markAttempts = 5
+)
 
-// EpisodeRef is an episode near another one in the queue, with the cosine
-// between their backlog vectors.
-type EpisodeRef struct {
-	ID    int64   `db:"id" json:"id"`
-	Score float32 `db:"score" json:"score"`
-}
+// episodeColumns are what a row of the queue carries.
+var episodeColumns = []string{"seq", "content", "actor", "happened_at", "embedding", "embedding_model"}
 
-const queueColumns = `e.id AS id, e.bundle_id AS bundle_id, e.content AS content, e.actor AS actor,
-	e.happened_at AS happened_at, e.embedding::real[] AS vector, coalesce(e.embedding_model, '') AS model`
-
-// openQueue collects a queue statement's rows and opens each episode's text.
-func (r *Repo) openQueue(rows pgx.Rows) ([]QueueEpisode, error) {
-	collected, err := pgx.CollectRows(rows, pgx.RowToStructByName[QueueEpisode])
+// InsertEpisode stores a raw memory and, when audit is given, records its
+// row in the same request. The episode takes its id from the episode
+// counter, grown inside the request; its node hangs under the bundle
+// (HAS_EPISODE). An unknown bundle is ErrNotFound and nothing is written —
+// not even the counter.
+func (r *Repo) InsertEpisode(ctx context.Context, bundleID, content, actor string, audit *AuditRow) (int64, error) {
+	slug, err := r.bundleSlug(ctx, bundleID)
 	if err != nil {
-		return nil, opErr("list episode queue", err)
+		return 0, fmt.Errorf("insert episode: %w", err)
 	}
-	for i := range collected {
-		if collected[i].Content, err = r.open(collected[i].Content, episodeAAD(collected[i].BundleID)); err != nil {
-			return nil, err
+	w := newWrite("insert_episode")
+	w.Lookup("b", helixdb.LabelBundle, "id", w.Str("_id", bundleID))
+	counter, fresh := episodeCounter(w, "b")
+	props := helix.Props{
+		helix.Prop("bundle", w.Str("_bundle", slug)), helix.Prop("bundle_id", w.Str("_bundle_id", bundleID)),
+		helix.Prop("content", w.Str("_content", content)), helix.Prop("actor", w.Str("_actor", actor)),
+		helix.Prop("happened_at", helix.ExprTimestamp()),
+		helix.Prop("seq", helix.ExprInput(helix.ExprProp("value"))), // the counter's, read on its own node
+		helix.Prop("pending", helix.ExprVal(true)), helix.Prop("embedded", helix.ExprVal(false)),
+	}
+	// The node is created from the counter's node: the one just bumped, or
+	// the one the first episode made.
+	w.When("e1", "ecb", helix.G().N(helix.NodeVar(counter)).AddN(helixdb.LabelEpisode, props))
+	w.When("e2", "ecf", helix.G().N(helix.NodeVar(fresh)).AddN(helixdb.LabelEpisode, props))
+	w.Edge("x1", "e1", "b", helixdb.EdgeHasEpisode, "e1", nil)
+	w.Edge("x2", "e2", "b", helixdb.EdgeHasEpisode, "e2", nil)
+	w.Project("s1", "e1", "seq")
+	w.Project("s2", "e2", "seq")
+	if audit != nil {
+		w.CounterIf("b", helixdb.AuditCounter)
+		w.AuditIf("b", *audit, &Bundle{ID: bundleID, Slug: slug}, "", audit.Extra)
+	}
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return 0, fmt.Errorf("insert episode: %w", err)
+	}
+	seq, ok := episodeSeqOf(ans)
+	if !ok {
+		// The bundle was there at the read and is gone at the write: its
+		// lane is empty, and so is everything under it.
+		return 0, fmt.Errorf("%w: bundle %s", ErrNotFound, bundleID)
+	}
+	return seq, nil
+}
+
+// episodeCounter grows the episode counter under the lane — the five
+// entries of CounterIf, under names of this family's, because the node that
+// takes the number is not an audit row. It answers the variable of the
+// counter (a node once bumped) and of the fresh counter (the first episode
+// makes it, at 1): a node created from either reads the counter's value.
+func episodeCounter(w *writeBatch, lane string) (counter, fresh string) {
+	name := w.Str("_ec", helixdb.EpisodeCounter)
+	w.Bind("ec", helix.G().NWithLabelWhere(helixdb.LabelCounter, helix.SourceEq("name", name)))
+	w.When("ecl", lane, helix.G().N(helix.NodeVar("ec")).Limit(1))
+	w.When("ecb", "ecl", helix.G().N(helix.NodeVar("ec")).
+		SetProperty("value", helix.ExprProp("value").Add(helix.ExprVal(int64(1)))))
+	w.Unless("ecn", "ec", helix.G().N(helix.NodeVar(lane)).Limit(1))
+	w.When("ecf", "ecn", helix.G().AddN(helixdb.LabelCounter, helix.Props{
+		helix.Prop("name", name), helix.Prop("value", helix.F64(1)),
+	}))
+	return "ec", "ecf"
+}
+
+// episodeSeqOf is the seq of the episode an InsertEpisode created, from the
+// entry that ran; false when none did.
+func episodeSeqOf(ans *Answer) (seq int64, ok bool) {
+	for _, name := range []string{"s1", "s2"} {
+		rows, err := ans.Rows(name)
+		if err == nil && len(rows) > 0 {
+			return rows[0].Int64("seq"), true
 		}
 	}
-	return collected, nil
+	return 0, false
+}
+
+// ListEpisodes returns the newest episodes of a bundle, waiting or not.
+func (r *Repo) ListEpisodes(ctx context.Context, bundleID string, limit int) ([]Episode, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", bundleID).
+		After("seq", 0).Desc("seq").Limit(limit).Props("seq", "content", "actor", "happened_at"))
+	if err != nil {
+		return nil, opErr("list episodes", err)
+	}
+	out := make([]Episode, len(rows))
+	for i := range rows {
+		out[i] = Episode{ID: rows[i].Int64("seq"), Content: rows[i].Str("content"),
+			Actor: rows[i].Str("actor"), HappenedAt: rows[i].Time("happened_at")}
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("list episodes: %w", err)
+		}
+	}
+	return out, nil
 }
 
 // ListEpisodeQueue lists a bundle's waiting episodes in id order, after the
-// cursor: consolidated_at is NULL, with or without a backlog vector. The
-// content is opened; the vector is nil for an episode that has none yet.
+// cursor: pending, with or without a backlog vector. The vector is nil for
+// an episode that has none yet.
 func (r *Repo) ListEpisodeQueue(ctx context.Context, bundleID string, after int64, limit int) ([]QueueEpisode, error) {
-	rows, err := r.conn().Query(ctx, `SELECT `+queueColumns+`
-		FROM memory_episodes e
-		WHERE e.bundle_id = $1::uuid AND e.consolidated_at IS NULL AND e.id > $2
-		ORDER BY e.id LIMIT $3`, bundleID, after, limit)
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelEpisode).After("seq", after).
+		Where(helix.SourceEq("bundle_id", bundleID)).Where(helix.SourceEq("pending", true)).
+		Asc("seq").Limit(limit).Props(episodeColumns...))
 	if err != nil {
 		return nil, opErr("list episode queue", err)
 	}
-	return r.openQueue(rows)
+	return queueEpisodes(rows, bundleID, "list episode queue")
 }
 
 // ListUnembeddedEpisodes lists the waiting episodes that are pending for
-// the model — no backlog vector, or one another model made — in id order:
-// what EmbedEpisodes embeds, which after a model switch is the whole queue
-// again. bundleID "" is every bundle's: the worker's pass.
+// the model — no backlog vector, or one another model made — in id order,
+// those without a vector first: what the embedding pass embeds, which after
+// a model switch is the whole queue again (journal 016, rule 7). bundleID
+// "" is every bundle's. "Another model" has no index, so the question is
+// answered by two counts first — index-only — and only a queue that holds
+// such vectors is walked.
 func (r *Repo) ListUnembeddedEpisodes(ctx context.Context, bundleID, model string, limit int) ([]QueueEpisode, error) {
-	rows, err := r.conn().Query(ctx, `SELECT `+queueColumns+`
-		FROM memory_episodes e
-		WHERE ($1::uuid IS NULL OR e.bundle_id = $1::uuid) AND e.consolidated_at IS NULL
-			AND (e.embedding IS NULL OR e.embedding_model IS DISTINCT FROM $3::text)
-		ORDER BY e.id LIMIT $2`, nullIfEmpty(bundleID), limit, model)
-	if err != nil {
+	if limit <= 0 {
+		return nil, nil
+	}
+	q := helix.ReadQuery("unembedded_episodes")
+	waiting := helix.SourceEq("pending", true)
+	if bundleID != "" {
+		waiting = helix.SourceAnd(waiting, helix.SourceEq("bundle_id", q.ParamString("_bundle", bundleID)))
+	}
+	embedded := helix.SourceAnd(waiting, helix.SourceEq("embedded", true))
+	one := q.ParamI64("_one", 1)
+	q.VarAs("waiting", helix.G().NWithLabelWhere(helixdb.LabelEpisode, embedded).Count())
+	q.VarAs("fresh", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(embedded,
+		helix.SourceEq("embedding_model", q.ParamString("_model", model)))).Count())
+	q.VarAs("meta", helix.G().NWithLabelWhere(helixdb.LabelMeta,
+		helix.SourceEq("name", helix.ExprVal(metaEmbeddingModel))).Limit(one).ValueMap("value"))
+	// A bound from the low end makes the page an index-ordered read: it
+	// stops at its limit whatever the queue holds.
+	q.VarAs("rows", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(waiting,
+		helix.SourceEq("embedded", false), helix.SourceGt("seq", q.ParamI64("_zero", 0)))).
+		OrderBy("seq", helix.OrderAsc).Limit(q.ParamI64("limit", int64(limit))).ValueMap(episodeColumns...))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("waiting", "fresh", "meta", "rows"), &out); err != nil {
 		return nil, opErr("list unembedded episodes", err)
 	}
-	return r.openQueue(rows)
+	page, err := queueOf(out["rows"], bundleID, "list unembedded episodes")
+	if err != nil {
+		return nil, err
+	}
+	waitingN, err := episodeCount(out["waiting"], "waiting")
+	if err != nil {
+		return nil, fmt.Errorf("list unembedded episodes: %w", err)
+	}
+	freshN, err := episodeCount(out["fresh"], "fresh")
+	if err != nil {
+		return nil, fmt.Errorf("list unembedded episodes: %w", err)
+	}
+	if waitingN == freshN || len(page) >= limit {
+		return page, nil
+	}
+	// Some waiting vectors are another model's: the model the store was
+	// last indexed with names the usual one — an indexed page — and the
+	// walk is for the rest.
+	staleSeqs, err := r.staleEpisodeSeqs(ctx, bundleID, model, out["meta"], limit-len(page), waitingN-freshN)
+	if err != nil {
+		return nil, fmt.Errorf("list unembedded episodes: %w", err)
+	}
+	if len(staleSeqs) > 0 {
+		stale := NewPage(helixdb.LabelEpisode).Where(helix.SourceEq("pending", true)).InInts("seq", staleSeqs)
+		if bundleID != "" {
+			stale = stale.Where(helix.SourceEq("bundle_id", bundleID))
+		}
+		rows, err := r.Rows(ctx, stale.Props(episodeColumns...))
+		if err != nil {
+			return nil, opErr("list unembedded episodes", err)
+		}
+		rest, err := queueEpisodes(rows, bundleID, "list unembedded episodes")
+		if err != nil {
+			return nil, err
+		}
+		byID := make(map[int64]QueueEpisode, len(rest))
+		for _, e := range rest {
+			byID[e.ID] = e
+		}
+		for _, id := range staleSeqs {
+			if e, ok := byID[id]; ok {
+				page = append(page, e)
+			}
+		}
+	}
+	return page, nil
+}
+
+// staleEpisodeSeqs are up to need waiting episodes whose vector a model
+// other than model made, in id order, of the bundle's scope ("" every
+// bundle). total is how many such episodes there are. The model the store
+// was last indexed with (meta's row) is asked first, through the equality
+// index on embedding_model; when it names fewer than there are, the rest are
+// found by a walk over the embedded waiting episodes that reads two
+// properties a row.
+func (r *Repo) staleEpisodeSeqs(ctx context.Context, bundleID, model string, meta json.RawMessage, need int, total int64) ([]int64, error) {
+	embedded := func() *Page {
+		p := NewPage(helixdb.LabelEpisode).
+			Where(helix.SourceEq("pending", true)).Where(helix.SourceEq("embedded", true))
+		if bundleID != "" {
+			p = p.Where(helix.SourceEq("bundle_id", bundleID))
+		}
+		return p
+	}
+	metaRows, err := Rows(meta)
+	if err != nil || len(metaRows) > 1 {
+		return nil, fmt.Errorf("the model the store was last indexed with: %w", err)
+	}
+	var seqs []int64
+	if len(metaRows) == 1 && metaRows[0].Str("value") != "" && metaRows[0].Str("value") != model {
+		rows, err := r.Rows(ctx, embedded().
+			Where(helix.SourceEq("embedding_model", metaRows[0].Str("value"))).
+			After("seq", 0).Asc("seq").Limit(need).Props("seq"))
+		if err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			seqs = append(seqs, rows[i].Int64("seq"))
+		}
+		if err := rowsErr(rows); err != nil {
+			return nil, err
+		}
+		if err := metaRows[0].Err(); err != nil {
+			return nil, err
+		}
+		if len(seqs) >= need || int64(len(seqs)) >= total {
+			return seqs, nil
+		}
+	}
+	// The walk: every embedded waiting episode of the scope, two properties a row.
+	rows, err := r.Rows(ctx, embedded().After("seq", 0).Asc("seq").Props("seq", "embedding_model"))
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[int64]bool, len(seqs))
+	for _, id := range seqs {
+		seen[id] = true
+	}
+	for i := range rows {
+		id := rows[i].Int64("seq")
+		if id > 0 && !seen[id] && rows[i].Str("embedding_model") != model {
+			seqs = append(seqs, id)
+			seen[id] = true
+		}
+	}
+	if err := rowsErr(rows); err != nil {
+		return nil, err
+	}
+	slices.Sort(seqs)
+	return seqs[:min(len(seqs), need)], nil
 }
 
 // SetEpisodeEmbeddings stores the backlog vector of each episode, with the
-// model that made it. Every vector is checked before anything is written, as
-// the chunk embeddings are: pgvector refuses NaN, and one bad vector would
-// fail the whole batch and look like a queue that never embeds. An episode
-// marked meanwhile keeps no vector: the statement leaves a consolidated row
-// alone.
+// model that made it. Every vector is checked before anything is written,
+// as the chunk embeddings are: one unusable vector would fail a whole batch
+// and look like a queue that never embeds. A vector lands only on an
+// episode that still waits and has no vector of this model yet: one embedded
+// meanwhile by the same model keeps its vector (a late answer of the provider
+// is a no-op), one of another model gets this one — the re-embedding a model
+// switch needs — and a marked episode keeps none.
 func (r *Repo) SetEpisodeEmbeddings(ctx context.Context, ids []int64, model string, vecs [][]float32) error {
 	if len(ids) != len(vecs) {
 		return fmt.Errorf("episode embeddings: %d ids for %d vectors", len(ids), len(vecs))
 	}
+	if model == "" {
+		return errors.New("episode embeddings: a vector is stored with the model that made it")
+	}
 	for i, v := range vecs {
-		if !validVector(v) {
-			return fmt.Errorf("episode embeddings: episode %d has an unusable vector (length %d, NaN, Inf or all zero)", ids[i], len(v))
+		if !validVector(v, r.dim) {
+			return fmt.Errorf("episode embeddings: episode %d has an unusable vector (length %d, NaN, Inf or all zero; the width is %d)", ids[i], len(v), r.dim)
 		}
 	}
-	batch := &pgx.Batch{}
-	for i, id := range ids {
-		batch.Queue(`UPDATE memory_episodes SET embedding = $2::halfvec, embedding_model = $3 WHERE id = $1 AND consolidated_at IS NULL`,
-			id, vectorLiteral(vecs[i]), model)
+	for len(ids) > 0 {
+		n := min(len(ids), episodeVectorChunk)
+		if err := r.setEpisodeVectors(ctx, ids[:n], model, vecs[:n]); err != nil {
+			return fmt.Errorf("store episode embeddings: %w", err)
+		}
+		ids, vecs = ids[n:], vecs[n:]
 	}
-	if err := r.conn().SendBatch(ctx, batch).Close(); err != nil {
-		return fmt.Errorf("store episode embeddings: %w", mapErr(err))
+	return nil
+}
+
+// setEpisodeVectors stores one chunk: a guarded set per episode, all in one
+// request.
+func (r *Repo) setEpisodeVectors(ctx context.Context, ids []int64, model string, vecs [][]float32) error {
+	w := newWrite("episode_embeddings")
+	m := w.Str("model", model)
+	for i, id := range ids {
+		e, s := "e"+strconv.Itoa(i), "s"+strconv.Itoa(i)
+		w.Lookup(e, helixdb.LabelEpisode, "seq", w.I64("_id"+strconv.Itoa(i), id))
+		lane := Of(e, helix.PredEq("pending", true),
+			helix.PredOr(helix.PredEq("embedded", false), helix.PredNeq("embedding_model", m)))
+		w.If(s, helix.VarNotEmpty(e), lane.
+			SetProperty("embedding", vecs[i]).
+			SetProperty("embedding_model", m).
+			SetProperty("embedded", helix.ExprVal(true)))
+	}
+	if _, err := r.Send(ctx, w); err != nil {
+		return err
 	}
 	return nil
 }
 
 // EpisodeNeighbors returns, for each of the ids, its k nearest other waiting
 // episodes of the bundle that have a vector, best first, with the cosine
-// between their backlog vectors. One statement for the whole page: a lateral
-// join runs the k-nearest lookup once per id. Waiting episodes only — a
-// consolidated one is no sibling, its vector is gone — and of the same
-// model as the episode asked about: two models' vectors are not comparable.
+// between their backlog vectors. Waiting episodes only — a consolidated one
+// is no sibling, its vector is gone — and of the model of the episode asked
+// about: two models' vectors are not comparable. The search ranks the
+// bundle's waiting vectors within the candidate set (exact up to
+// episodeSearchCap's note), one search per asked episode, because the query
+// is that episode's own vector; the asked episode is its own nearest hit and
+// is dropped. An asked episode without a vector gets no entry.
 func (r *Repo) EpisodeNeighbors(ctx context.Context, bundleID string, ids []int64, k int) (map[int64][]EpisodeRef, error) {
 	out := make(map[int64][]EpisodeRef, len(ids))
 	if len(ids) == 0 || k <= 0 {
 		return out, nil
 	}
-	rows, err := r.conn().Query(ctx, `SELECT q.id AS id, n.id AS neighbor_id, (1 - (q.embedding <=> n.embedding))::real AS score
-		FROM (SELECT id, embedding, embedding_model FROM memory_episodes
-			WHERE bundle_id = $1::uuid AND id = ANY($2::bigint[]) AND embedding IS NOT NULL) q
-		CROSS JOIN LATERAL (
-			SELECT n.id, n.embedding FROM memory_episodes n
-			WHERE n.bundle_id = $1::uuid AND n.consolidated_at IS NULL AND n.embedding IS NOT NULL AND n.id <> q.id
-				AND n.embedding_model IS NOT DISTINCT FROM q.embedding_model
-			ORDER BY q.embedding <=> n.embedding, n.id
-			LIMIT $3
-		) n
-		ORDER BY q.id, score DESC, neighbor_id`, bundleID, ids, k)
-	if err != nil {
-		return nil, fmt.Errorf("episode neighbors: %w", mapErr(err))
-	}
-	refs, err := pgx.CollectRows(rows, pgx.RowToStructByName[struct {
-		ID         int64   `db:"id"`
-		NeighborID int64   `db:"neighbor_id"`
-		Score      float32 `db:"score"`
-	}])
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", bundleID).
+		InInts("seq", ids).Props("seq", "embedding", "embedding_model"))
 	if err != nil {
 		return nil, opErr("episode neighbors", err)
 	}
-	for _, ref := range refs {
-		out[ref.ID] = append(out[ref.ID], EpisodeRef{ID: ref.NeighborID, Score: ref.Score})
+	q := helix.ReadQuery("episode_neighbors")
+	candidates := helix.SourceAnd(
+		helix.SourceEq("bundle_id", q.ParamString("_bundle", bundleID)),
+		helix.SourceEq("pending", true), helix.SourceEq("embedded", true))
+	width := q.ParamI64("k", int64(min(k+1, episodeSearchCap)))
+	asked := map[string]int64{} // the search entry, by the episode it was made for
+	names := []string{}
+	for i := range rows {
+		vector := rows[i].Vec("embedding")
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("episode neighbors: %w", err)
+		}
+		if vector == nil {
+			continue // no vector yet: no direction to compare by
+		}
+		name := "n" + strconv.Itoa(i)
+		q.VarAs(name, helix.G().NWithLabelWhere(helixdb.LabelEpisode, candidates).
+			Where(helix.PredEq("embedding_model", q.ParamString("_m"+strconv.Itoa(i), rows[i].Str("embedding_model")))).
+			VectorSearchNodesWithin(helixdb.LabelEpisode, "embedding", vector, width).
+			ValueMap("seq", "$distance"))
+		asked[name], names = rows[i].Int64("seq"), append(names, name)
+	}
+	if len(names) == 0 {
+		return out, nil
+	}
+	var hits map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning(names...), &hits); err != nil {
+		return nil, fmt.Errorf("episode neighbors: %w", mapErr(err))
+	}
+	for name, id := range asked {
+		found, err := Rows(hits[name])
+		if err != nil {
+			return nil, fmt.Errorf("episode neighbors: %w", err)
+		}
+		refs := make([]EpisodeRef, 0, k)
+		for i := range found {
+			if other, dist := found[i].Int64("seq"), found[i].Float64("$distance"); other != id && other > 0 {
+				// $distance under cosine is (1 − cos)/2: the likeness is 1 − 2·d.
+				refs = append(refs, EpisodeRef{ID: other, Score: float32(1 - 2*dist)})
+			}
+			if err := found[i].Err(); err != nil {
+				return nil, fmt.Errorf("episode neighbors: %w", err)
+			}
+		}
+		slices.SortStableFunc(refs, func(a, b EpisodeRef) int {
+			if a.Score != b.Score {
+				return cmp.Compare(b.Score, a.Score) // the likeness, greatest first
+			}
+			return cmp.Compare(a.ID, b.ID) // a tie breaks by id
+		})
+		out[id] = refs[:min(len(refs), k)]
 	}
 	return out, nil
 }
 
 // CountEpisodeQueue returns how many episodes of the bundle wait in the
-// queue, and when the oldest of them happened (the zero time for none).
-// The two numbers are the automation's trigger: a count, or an age.
+// queue, and when the oldest of them happened (the zero time for none). The
+// two numbers are the automation's trigger: a count, or an age. The oldest
+// is the first waiting episode in id order: the counter is read inside the
+// request and the loser of a conflict is sent again whole, so happened_at —
+// taken in that request, after — never decreases with the id.
 func (r *Repo) CountEpisodeQueue(ctx context.Context, bundleID string) (n int, oldest time.Time, err error) {
-	var since *time.Time
-	if err := r.conn().QueryRow(ctx, `SELECT count(*) AS waiting, min(happened_at) AS oldest
-		FROM memory_episodes WHERE bundle_id = $1::uuid AND consolidated_at IS NULL`, bundleID).Scan(&n, &since); err != nil {
+	q := helix.ReadQuery("episode_queue_count")
+	waiting := helix.SourceAnd(helix.SourceEq("bundle_id", q.ParamString("_bundle", bundleID)), helix.SourceEq("pending", true))
+	q.VarAs("waiting", helix.G().NWithLabelWhere(helixdb.LabelEpisode, waiting).Count())
+	q.VarAs("oldest", helix.G().NWithLabelWhere(helixdb.LabelEpisode,
+		helix.SourceAnd(waiting, helix.SourceGt("seq", q.ParamI64("_zero", 0)))).
+		OrderBy("seq", helix.OrderAsc).Limit(q.ParamI64("_one", 1)).ValueMap("happened_at"))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("waiting", "oldest"), &out); err != nil {
 		return 0, time.Time{}, opErr("count episode queue", err)
 	}
-	if since != nil {
-		oldest = *since
+	count, err := episodeCount(out["waiting"], "waiting")
+	if err != nil {
+		return 0, time.Time{}, fmt.Errorf("count episode queue: %w", err)
 	}
-	return n, oldest, nil
+	rows, err := Rows(out["oldest"])
+	if err != nil || len(rows) > 1 {
+		return 0, time.Time{}, fmt.Errorf("count episode queue: the oldest episode: %w", err)
+	}
+	if len(rows) == 1 {
+		oldest = rows[0].Time("happened_at")
+		if err := rows[0].Err(); err != nil {
+			return 0, time.Time{}, fmt.Errorf("count episode queue: %w", err)
+		}
+	}
+	return int(count), oldest, nil
 }
 
 // CountWaitingEpisodes is how many episodes wait in the queue, over every
 // bundle: the installation's figure the console shows beside its pending
 // chunks.
 func (r *Repo) CountWaitingEpisodes(ctx context.Context) (int, error) {
-	var n int
-	if err := r.conn().QueryRow(ctx, `SELECT count(*) AS waiting FROM memory_episodes WHERE consolidated_at IS NULL`).Scan(&n); err != nil {
+	q := helix.ReadQuery("waiting_episodes")
+	q.VarAs("waiting", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceEq("pending", true)).Count())
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("waiting"), &out); err != nil {
 		return 0, opErr("count waiting episodes", err)
 	}
-	return n, nil
+	n, err := episodeCount(out["waiting"], "waiting")
+	if err != nil {
+		return 0, fmt.Errorf("count waiting episodes: %w", err)
+	}
+	return int(n), nil
 }
 
-// MarkEpisodesConsolidated takes the episodes out of the queue: one
-// statement sets consolidated_at, the outcome and a NULL vector, and the
-// audit row is written in the same transaction, so a mark no row mentions
-// never happened. Every id must be an episode of the bundle, whatever its
-// state: the statement's WHERE would skip a foreign id silently, so the
-// bundle's ids are counted first in the transaction and a mismatch takes
-// everything back with ErrNotFound. Returns the ids that were marked (they
-// waited) and those that were consolidated already (the call is idempotent
-// — a retried mark is safe), each in id order. The detail holds identifiers
-// only: the episodes, the outcome and the paths the service hands in.
+// MarkEpisodesConsolidated takes the episodes out of the queue: one request
+// sets pending to false, consolidated_at, the outcome, and removes the
+// backlog vector; the audit row is written in the same request, so a mark no
+// row mentions never happened. Every id must be an episode of the bundle,
+// whatever its state: one that is not answers ErrNotFound with nothing
+// written. Returns the ids that were marked (they waited) and those that
+// were consolidated already — the call is idempotent, a retried mark is
+// safe — each in id order. The detail holds identifiers only.
+//
+// The mark is read–decide–write (doc.go, rule 5): the read sorts the ids
+// into the waiting and the already-marked; the write's lane holds only
+// while every id it names still waits (VarMinSize), so the row says exactly
+// what the request marked. A lane that refused — an id was marked between
+// the two — is read and sent again, a bounded number of times. A mark that
+// has nothing to mark writes no row (the old store wrote one: discrepancy 7
+// of the inventory, not carried over).
 func (r *Repo) MarkEpisodesConsolidated(ctx context.Context, bundleID string, ids []int64, outcome string, audit *AuditRow) (marked, already []int64, err error) {
 	if len(ids) == 0 {
 		return nil, nil, errors.New("mark episodes: no episodes given")
 	}
-	err = r.withTx(ctx, func(tx pgx.Tx) error {
-		// The bundle's row lock first, as every writer to a bundle takes it.
-		if _, err := tx.Exec(ctx, `SELECT id FROM memory_bundles WHERE id = $1::uuid FOR UPDATE`, bundleID); err != nil {
-			return fmt.Errorf("mark episodes: %w", mapErr(err))
+	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
+	var slug string
+	if audit != nil {
+		if slug, err = r.bundleSlug(ctx, bundleID); err != nil {
+			return nil, nil, fmt.Errorf("mark episodes: %w", err)
 		}
-		asked := len(slices.Compact(slices.Sorted(slices.Values(ids))))
-		var mine int
-		if err := tx.QueryRow(ctx, `SELECT count(DISTINCT id) AS mine FROM memory_episodes WHERE bundle_id = $1::uuid AND id = ANY($2::bigint[])`,
-			bundleID, ids).Scan(&mine); err != nil {
-			return fmt.Errorf("mark episodes: %w", mapErr(err))
-		}
-		if mine != asked {
-			return fmt.Errorf("%w: an episode given is not an episode of this bundle", ErrNotFound)
-		}
-		rows, err := tx.Query(ctx, `SELECT id FROM memory_episodes
-			WHERE bundle_id = $1::uuid AND id = ANY($2::bigint[]) AND consolidated_at IS NOT NULL ORDER BY id`, bundleID, ids)
+	}
+	for range markAttempts {
+		rows, err := r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", bundleID).
+			InInts("seq", ids).Props("seq", "pending"))
 		if err != nil {
-			return fmt.Errorf("mark episodes: %w", mapErr(err))
+			return nil, nil, opErr("mark episodes", err)
 		}
-		if already, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil {
-			return opErr("mark episodes", err)
+		already, marked = nil, nil
+		for i := range rows {
+			if rows[i].Err() != nil {
+				return nil, nil, fmt.Errorf("mark episodes: %w", rows[i].Err())
+			}
+			if rows[i].Bool("pending") {
+				marked = append(marked, rows[i].Int64("seq"))
+			} else {
+				already = append(already, rows[i].Int64("seq"))
+			}
 		}
-		rows, err = tx.Query(ctx, `UPDATE memory_episodes SET consolidated_at = now(), outcome = $3, embedding = NULL
-			WHERE bundle_id = $1::uuid AND id = ANY($2::bigint[]) AND consolidated_at IS NULL RETURNING id`, bundleID, ids, outcome)
-		if err != nil {
-			return fmt.Errorf("mark episodes: %w", mapErr(err))
-		}
-		if marked, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil {
-			return opErr("mark episodes", err)
+		if len(marked)+len(already) != len(ids) {
+			return nil, nil, fmt.Errorf("%w: an episode given is not an episode of this bundle", ErrNotFound)
 		}
 		slices.Sort(marked)
-		if audit == nil {
-			return nil
+		slices.Sort(already)
+		if len(marked) == 0 {
+			return nil, already, nil
 		}
-		detail := make(map[string]any, len(audit.Extra)+2)
-		maps.Copy(detail, audit.Extra)
-		detail["episodes"] = marked
-		detail["outcome"] = outcome
-		if err := insertAudit(ctx, tx, *audit, bundleID, "", detail); err != nil {
-			return fmt.Errorf("mark episodes: %w", err)
+		w := newWrite("mark_episodes")
+		w.Bind("q", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(
+			helix.SourceEq("bundle_id", w.Str("_bundle", bundleID)), helix.SourceEq("pending", true),
+			helix.SourceIsIn("seq", w.I64s("_ids", marked)))))
+		w.If("m", helix.VarMinSize("q", len(marked)), helix.G().N(helix.NodeVar("q")).
+			SetProperty("pending", helix.ExprVal(false)).
+			SetProperty("consolidated_at", helix.ExprTimestamp()).
+			SetProperty("outcome", w.Str("outcome", outcome)).
+			RemoveProperty("embedding").RemoveProperty("embedding_model").
+			SetProperty("embedded", helix.ExprVal(false)))
+		if audit != nil {
+			detail := make(map[string]any, len(audit.Extra)+2)
+			maps.Copy(detail, audit.Extra)
+			detail["episodes"], detail["outcome"] = marked, outcome
+			w.CounterIf("m", helixdb.AuditCounter)
+			w.AuditIf("m", *audit, &Bundle{ID: bundleID, Slug: slug}, "", detail)
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, nil, err
+		ans, err := r.Send(ctx, w)
+		if err != nil {
+			return nil, nil, fmt.Errorf("mark episodes: %w", err)
+		}
+		if ans.Has("m") {
+			return marked, already, nil
+		}
+		// The lane refused: an episode stopped waiting since the read. Read again.
 	}
-	return marked, already, nil
+	return nil, nil, fmt.Errorf("mark episodes: %w after %d attempts", ErrConflict, markAttempts)
+}
+
+// citedBy is the CITES traversal: from the episodes of the ids out to the
+// concepts that cite them, the episode's seq kept by a binding — one row per
+// (episode, concept). Only concepts of the bundle are named.
+func citedBy(bundleParam, ids helix.ParamRef) *helix.Traversal {
+	return helix.G().
+		NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(
+			helix.SourceEq("bundle_id", bundleParam), helix.SourceIsIn("seq", ids))).
+		Bind("e").Out(helixdb.EdgeCites).
+		Where(helix.PredEq("bundle_id", bundleParam)).
+		ProjectBindings(
+			helix.ProjectNamedBinding("e", "seq", "episode"),
+			helix.ProjectCurrentBinding("path", "path"),
+		)
 }
 
 // CitedBy returns, for each of the episode ids, the paths of the concepts
-// of the same bundle whose x-capsa-derived-from names it, in path order —
-// what the inbox shows next to an episode that a write already cited, and
-// the console next to an episode. A concept of another bundle is never
-// named, whatever its file says: a path is not another bundle's to read.
+// of the same bundle whose x-capsa-derived-from names it, in path order. A
+// concept of another bundle is never named: a path is not another bundle's
+// to read. An episode nobody cites gets no map entry.
 func (r *Repo) CitedBy(ctx context.Context, bundleID string, ids []int64) (map[int64][]string, error) {
 	out := make(map[int64][]string, len(ids))
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := r.conn().Query(ctx, `SELECT s.episode_id AS episode_id, c.path AS path
-		FROM memory_episode_sources s JOIN memory_concepts c ON c.id = s.concept_id
-		WHERE c.bundle_id = $1::uuid AND s.episode_id = ANY($2::bigint[])
-		ORDER BY s.episode_id, c.path`, bundleID, ids)
-	if err != nil {
+	q := helix.ReadQuery("cited_by")
+	q.VarAs("cites", citedBy(q.ParamString("_bundle", bundleID), q.ParamArray("_ids", ids, helix.ParamTypeI64())))
+	var raw map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("cites"), &raw); err != nil {
 		return nil, fmt.Errorf("cited by: %w", mapErr(err))
 	}
-	links, err := pgx.CollectRows(rows, pgx.RowToStructByName[struct {
-		EpisodeID int64  `db:"episode_id"`
-		Path      string `db:"path"`
-	}])
+	rows, err := Rows(raw["cites"])
 	if err != nil {
-		return nil, opErr("cited by", err)
+		return nil, fmt.Errorf("cited by: %w", err)
 	}
-	for _, l := range links {
-		out[l.EpisodeID] = append(out[l.EpisodeID], l.Path)
+	for i := range rows {
+		id := rows[i].Int64("episode")
+		out[id] = append(out[id], rows[i].Str("path"))
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("cited by: %w", err)
+		}
+	}
+	for id := range out {
+		slices.Sort(out[id])
 	}
 	return out, nil
 }
 
 // EpisodeIDsOfBundle returns which of the ids are episodes of the bundle,
-// whatever their state. A write that cites episodes refuses when an id is
-// missing here: citing an old, consolidated episode is legitimate
-// provenance, citing another bundle's is not.
+// whatever their state, in id order. A write that cites episodes refuses
+// when an id is missing here: citing an old, consolidated episode is
+// legitimate provenance, citing another bundle's is not.
 func (r *Repo) EpisodeIDsOfBundle(ctx context.Context, bundleID string, ids []int64) ([]int64, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	rows, err := r.conn().Query(ctx, `SELECT id FROM memory_episodes
-		WHERE bundle_id = $1::uuid AND id = ANY($2::bigint[]) ORDER BY id`, bundleID, ids)
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", bundleID).
+		InInts("seq", ids).Props("seq"))
 	if err != nil {
-		return nil, fmt.Errorf("episode ids of bundle: %w", mapErr(err))
+		return nil, opErr("episode ids of bundle", err)
 	}
-	out, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	return out, opErr("episode ids of bundle", err)
-}
-
-// ReplaceEpisodeSources makes ids the whole set of episodes the concept was
-// written from, in the repository's transaction — the concept write's, so
-// the table follows the file in the same commit (a later whole-file put
-// that drops x-capsa-derived-from empties it). Only the ids that are
-// episodes of the concept's own bundle are linked: a file may carry the ids
-// of another installation (a directory exported elsewhere and imported),
-// and a link never crosses a bundle.
-func (r *Repo) ReplaceEpisodeSources(ctx context.Context, conceptID int64, ids []int64) error {
-	return r.withTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM memory_episode_sources WHERE concept_id = $1`, conceptID); err != nil {
-			return fmt.Errorf("replace episode sources: %w", mapErr(err))
+	out := make([]int64, 0, len(rows))
+	for i := range rows {
+		out = append(out, rows[i].Int64("seq"))
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("episode ids of bundle: %w", err)
 		}
-		if len(ids) == 0 {
-			return nil
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO memory_episode_sources (episode_id, concept_id)
-			SELECT e.id, c.id FROM memory_concepts c
-			CROSS JOIN unnest($2::bigint[]) AS e(id)
-			JOIN memory_episodes ep ON ep.id = e.id AND ep.bundle_id = c.bundle_id
-			WHERE c.id = $1
-			ON CONFLICT DO NOTHING`, conceptID, ids); err != nil {
-			return fmt.Errorf("replace episode sources: %w", mapErr(err))
-		}
-		return nil
-	})
-}
-
-// EpisodeState is one episode of the log as the console lists it: its
-// content opened, when and how it left the queue, and the concepts of the
-// bundle that cite it.
-type EpisodeState struct {
-	ID             int64      `db:"id" json:"id"`
-	Content        string     `db:"content" json:"content"`
-	Actor          string     `db:"actor" json:"actor"`
-	HappenedAt     time.Time  `db:"happened_at" json:"happened_at"`
-	ConsolidatedAt *time.Time `db:"consolidated_at" json:"consolidated_at,omitempty"`
-	Outcome        string     `db:"outcome" json:"outcome,omitempty"`
-	CitedBy        []string   `db:"cited_by" json:"cited_by"`
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // ListEpisodeStates lists the newest episodes of the bundle, waiting or
-// not, with their state and their citations.
+// not, with their state and their citations: one request, one snapshot for
+// a page and the concepts that cite it.
 func (r *Repo) ListEpisodeStates(ctx context.Context, bundleID string, limit int) ([]EpisodeState, error) {
-	rows, err := r.conn().Query(ctx, `SELECT e.id AS id, e.content AS content, e.actor AS actor, e.happened_at AS happened_at,
-		e.consolidated_at AS consolidated_at, coalesce(NULLIF(e.outcome, ''), '') AS outcome,
-		coalesce((SELECT array_agg(c.path ORDER BY c.path) FROM memory_episode_sources s
-			JOIN memory_concepts c ON c.id = s.concept_id WHERE s.episode_id = e.id), '{}') AS cited_by
-		FROM memory_episodes e WHERE e.bundle_id = $1::uuid ORDER BY e.id DESC LIMIT $2`, bundleID, limit)
-	if err != nil {
+	if limit <= 0 {
+		return nil, nil
+	}
+	q := helix.ReadQuery("episode_states")
+	bundle := q.ParamString("_bundle", bundleID)
+	source := helix.SourceAnd(helix.SourceGt("seq", q.ParamI64("_zero", 0)), helix.SourceEq("bundle_id", bundle))
+	lim := q.ParamI64("limit", int64(limit))
+	q.VarAs("rows", helix.G().NWithLabelWhere(helixdb.LabelEpisode, source).
+		OrderBy("seq", helix.OrderDesc).Limit(lim).
+		ValueMap("seq", "content", "actor", "happened_at", "consolidated_at", "outcome"))
+	q.VarAs("cites", helix.G().NWithLabelWhere(helixdb.LabelEpisode, source).
+		OrderBy("seq", helix.OrderDesc).Limit(lim).
+		Bind("e").Out(helixdb.EdgeCites).Where(helix.PredEq("bundle_id", bundle)).
+		ProjectBindings(helix.ProjectNamedBinding("e", "seq", "episode"), helix.ProjectCurrentBinding("path", "path")))
+	var raw map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("rows", "cites"), &raw); err != nil {
 		return nil, opErr("list episode states", err)
 	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[EpisodeState])
+	rows, err := Rows(raw["rows"])
 	if err != nil {
-		return nil, opErr("list episode states", err)
+		return nil, fmt.Errorf("list episode states: %w", err)
 	}
-	for i := range out {
-		if out[i].Content, err = r.open(out[i].Content, episodeAAD(bundleID)); err != nil {
-			return nil, err
+	cites, err := Rows(raw["cites"])
+	if err != nil {
+		return nil, fmt.Errorf("list episode states: %w", err)
+	}
+	paths := make(map[int64][]string)
+	for i := range cites {
+		id := cites[i].Int64("episode")
+		paths[id] = append(paths[id], cites[i].Str("path"))
+		if err := cites[i].Err(); err != nil {
+			return nil, fmt.Errorf("list episode states: %w", err)
+		}
+	}
+	out := make([]EpisodeState, len(rows))
+	for i := range rows {
+		s := EpisodeState{
+			ID: rows[i].Int64("seq"), Content: rows[i].Str("content"), Actor: rows[i].Str("actor"),
+			HappenedAt: rows[i].Time("happened_at"), ConsolidatedAt: rows[i].TimePtr("consolidated_at"),
+			Outcome: rows[i].Str("outcome"), CitedBy: []string{},
+		}
+		if cited := paths[s.ID]; len(cited) > 0 {
+			s.CitedBy = cited
+			slices.Sort(s.CitedBy)
+		}
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("list episode states: %w", err)
+		}
+		out[i] = s
+	}
+	return out, nil
+}
+
+// metaEmbeddingModelOf reads the model the store was last indexed with: "",
+// until it was written.
+func (r *Repo) metaEmbeddingModelOf(ctx context.Context) (string, error) {
+	row, found, err := r.One(ctx, helixdb.LabelMeta, "name", metaEmbeddingModel, "value")
+	if err != nil {
+		return "", opErr("embedding model", err)
+	}
+	if !found {
+		return "", nil
+	}
+	return row.Str("value"), row.Err()
+}
+
+// setMetaEmbeddingModel records the model the store was last indexed with.
+func (r *Repo) setMetaEmbeddingModel(ctx context.Context, model string) error {
+	w := newWrite("embedding_model")
+	name := w.Str("_name", metaEmbeddingModel)
+	w.Lookup("m", helixdb.LabelMeta, "name", name)
+	w.Create("c", "m", helixdb.LabelMeta, helix.Props{
+		helix.Prop("name", name), helix.Prop("value", w.Str("_value", model)),
+	})
+	w.When("s", "m", helix.G().N(helix.NodeVar("m")).SetProperty("value", w.Str("_set", model)))
+	if _, err := r.Send(ctx, w); err != nil {
+		return fmt.Errorf("embedding model: %w", err)
+	}
+	return nil
+}
+
+// queueEpisodes decodes the rows of a queue page.
+func queueEpisodes(rows []Row, bundleID, op string) ([]QueueEpisode, error) {
+	out := make([]QueueEpisode, len(rows))
+	for i := range rows {
+		out[i] = QueueEpisode{
+			ID: rows[i].Int64("seq"), BundleID: bundleID, Content: rows[i].Str("content"),
+			Actor: rows[i].Str("actor"), HappenedAt: rows[i].Time("happened_at"),
+			Vector: rows[i].Vec("embedding"), Model: rows[i].Str("embedding_model"),
+		}
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
 		}
 	}
 	return out, nil
+}
+
+// queueOf decodes a page's raw answer into queue episodes.
+func queueOf(raw json.RawMessage, bundleID, op string) ([]QueueEpisode, error) {
+	rows, err := Rows(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	return queueEpisodes(rows, bundleID, op)
+}
+
+// rowsErr is the first row that could not be read.
+func rowsErr(rows []Row) error {
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// episodeCount is a count()'s answer: one number. name says which.
+func episodeCount(raw json.RawMessage, name string) (int64, error) {
+	var n int64
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return 0, fmt.Errorf("the %s count: %w", name, err)
+	}
+	return n, nil
 }

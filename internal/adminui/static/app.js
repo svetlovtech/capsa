@@ -37,7 +37,7 @@
     section: 'gate', // gate | a section id | bundle
     restricted: false, // the admin token is limited to some bundles
     health: null,
-    status: null, // /status: embeddings on, and whether a 0.1.0 database still holds sealed values
+    status: null, // /status: embeddings on, the episodes waiting, the chunks with a stale vector
     stats: null,
     bundles: [],
     bundle: '', // the open bundle's slug
@@ -891,8 +891,8 @@
     version.textContent = 'capsa ' + (state.health ? pick(state.health, 'version') || 'version unknown' : 'unreachable');
   }
 
-  // loadStatus reads the configuration state (vector search, sealed values a
-  // capsa 0.1.0 database holds). A 403 is the answer to a bundle-restricted
+  // loadStatus reads the configuration state (vector search, the episodes
+  // waiting, the chunks with a stale vector). A 403 is the answer to a bundle-restricted
   // token, which then sees less.
   async function loadStatus() {
     try {
@@ -948,21 +948,16 @@
     return chip(status || 'unknown', status === 'ok' ? 'ok' : 'warn');
   }
 
-  // contentNode says how the stored content sits. capsa stores plaintext. A
-  // sealed value is what a capsa 0.1.0 database holds: the server refuses to
-  // start on it until `capsa decrypt` has opened it, so the count is here
-  // for the state a `capsa config check` or `capsa doctor` reports, and
-  // nothing offers sealing any more.
+  // contentNode says how the stored content sits: capsa stores plaintext and
+  // seals nothing, so there is no count to show and no state to leave —
+  // the cells beside it carry the two backlogs (chunks waiting for a
+  // vector, episodes waiting for an agent).
   function contentNode(status) {
     if (!status) {
       return el('span', null, chip(state.restricted ? 'restricted' : 'unknown', 'warn'),
         el('small', null, state.restricted ? 'needs an unrestricted admin token' : 'status unavailable'));
     }
-    const sealed = Number(pick(status, 'sealed_values')) || 0;
-    const plain = Number(pick(status, 'plaintext_values')) || 0;
-    if (sealed > 0) return el('span', null, chip('sealed by capsa 0.1.0', 'danger'), el('small', null, int.format(sealed) + ' values: run capsa decrypt --yes with the key that sealed them, then remove the key'));
-    if (plain > 0) return el('span', null, chip('plaintext'), el('small', null, int.format(plain) + ' values, stored in the clear: as safe as this PostgreSQL'));
-    return el('span', null, chip('empty'), el('small', null, 'no content yet'));
+    return el('span', null, chip('plaintext', 'ok'), el('small', null, 'stored in the clear: capsa seals nothing'));
   }
 
   function searchNode(status) {
