@@ -550,17 +550,25 @@
   }
 
   function requestFrame() {
-    if (ctx && visible && !document.hidden && !frame) frame = requestAnimationFrame(paint);
+    if (!ctx || !visible || document.hidden || frame) return;
+    if (moving || flight) frame = requestAnimationFrame(paint);
+    else paint(performance.now());
   }
   function resize() {
     const bounds = canvas.getBoundingClientRect();
     width = bounds.width;
     height = bounds.height;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
+    const pixelWidth = Math.round(width * dpr), pixelHeight = Math.round(height * dpr);
+    if (!pixelWidth || !pixelHeight) return;
+    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
     if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    requestFrame();
+    // Setting a canvas dimension clears its pixels. Restore the image in
+    // the same rendering update, including before the first observer event.
+    if (frame) cancelAnimationFrame(frame);
+    lastTime = 0;
+    paint(performance.now());
   }
   function motionButton() {
     const button = $('.kg-motion');
@@ -638,4 +646,5 @@
   });
   motionButton();
   choose(byId.get('guide-cover'));
+  resize();
 })();
