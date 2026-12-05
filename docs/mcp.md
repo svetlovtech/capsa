@@ -289,9 +289,9 @@ this catalog):
 
 | Profile | all groups | `CAPSA_TOOLS=memory` | `memory,consolidate` | `memory,lint` | `memory,tasks` | `memory,skills` |
 | --- | --- | --- | --- | --- | --- | --- |
-| read | 15 416 / 3 747 (10 tools) | 6 811 / 1 656 (5) | 9 773 / 2 379 (6) | 8 492 / 2 067 (6) | 8 170 / 1 982 (6) | 9 414 / 2 287 (7) |
-| read + write | 24 882 / 5 982 (18) | 11 429 / 2 739 (9) | 15 875 / 3 809 (11) | 13 110 / 3 150 (10) | 16 152 / 3 870 (13) | 14 032 / 3 370 (11) |
-| all (with skills) | 27 243 / 6 554 (20) | the same (9) | the same (11) | the same (10) | the same (13) | 16 393 / 3 942 (13) |
+| read | 15 443 / 3 754 (10 tools) | 6 811 / 1 656 (5) | 9 800 / 2 386 (6) | 8 492 / 2 067 (6) | 8 170 / 1 982 (6) | 9 414 / 2 287 (7) |
+| read + write | 24 909 / 5 989 (18) | 11 429 / 2 739 (9) | 15 902 / 3 816 (11) | 13 110 / 3 150 (10) | 16 152 / 3 870 (13) | 14 032 / 3 370 (11) |
+| all (with skills) | 27 270 / 6 561 (20) | the same (9) | the same (11) | the same (10) | the same (13) | 16 393 / 3 942 (13) |
 
 By part, every tool (all groups, all scopes): descriptions 4 447 B / 986 t,
 input schemas 10 160 / 2 437, output schemas 9 184 / 2 338, annotations
@@ -378,7 +378,7 @@ memory — is no group: a group set is the installation's (`CAPSA_TOOLS`), and
 a token narrows it by its scopes alone. `TestCatalogTable` measures it as
 every group's listing with the other tools left out: **3 950 B / 961 t** for a
 read token (three tools) and **7 078 B / 1 699 t** for a read + write token
-(five), against 15 416 / 3 747 and 24 882 / 5 982 for every group — 72 % fewer
+(five), against 15 443 / 3 754 and 24 909 / 5 989 for every group — 72 % fewer
 tokens for that token, 38 % fewer than `memory` alone (11 429 / 2 739). A
 group set per token needs the store to carry it on the Token; it is not built.
 
@@ -397,15 +397,15 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 
 | Group set | Scope profile | Tools | Bytes |
 | --- | --- | --- | --- |
-| `all` | `read` | 10 | 15 416 |
-| `all` | `write` | 18 | 24 867 |
-| `all` | `all` | 20 | 27 218 |
+| `all` | `read` | 10 | 15 443 |
+| `all` | `write` | 18 | 24 894 |
+| `all` | `all` | 20 | 27 245 |
 | `memory` | `read` | 5 | 6 811 |
 | `memory` | `write` | 9 | 11 424 |
 | `memory` | `all` | 9 | 11 424 |
-| `memory+consolidate` | `read` | 6 | 9 773 |
-| `memory+consolidate` | `write` | 11 | 15 870 |
-| `memory+consolidate` | `all` | 11 | 15 870 |
+| `memory+consolidate` | `read` | 6 | 9 800 |
+| `memory+consolidate` | `write` | 11 | 15 897 |
+| `memory+consolidate` | `all` | 11 | 15 897 |
 | `memory+lint` | `read` | 6 | 8 492 |
 | `memory+lint` | `write` | 10 | 13 105 |
 | `memory+lint` | `all` | 10 | 13 105 |
@@ -557,7 +557,7 @@ an agent follows is §6b.
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
-| `memory_inbox` | read | `bundle` (required), `limit` (1–100, default 50), `cursor`; **or** `episode` (its id), `offset`, `limit_bytes` (1–65536) | `{bundle, remaining, oldest_at?, next_cursor?, truncated?, mode: vector \| time, fallback_reason?, clusters[{episodes[int], suggest: update \| new, candidates[path]}], episodes[{id, actor, happened_at, bytes, text, truncated?, next_offset?, related[{id, score}], cited_by[path]}], candidates[{path, type, title, description, status, trust_tier, version, score, heading, excerpt}]}`; with `episode`, `{episode: {id, actor, happened_at, bytes, text, truncated?, next_offset?}}` — one shape, as `task_claim` nests its task. Oldest first. The clusters are a greedy pass in id order — an episode joins the first cluster whose centroid is near it, else starts one — so the page is deterministic; `suggest` is a heuristic and is labelled as one: **the candidates are suggestions, not decisions.** They are current concepts of the bundle the token may read (never a task, never a foreign bundle's concept), each once, with its best chunk's heading and a 300-byte `excerpt`. `related` is the episode's nearest other waiting episodes; `cited_by` the concepts whose `x-capsa-derived-from` names it — the next pass marks such an episode without writing. `remaining` and `oldest_at` are the trigger's numbers; `limit: 1` is a cheap poll. An episode is returned whole up to 4 096 bytes, beyond that its first 2 048 with `truncated` and `next_offset` — the rest through the `episode` form (`offset` = `next_offset`), as `memory_get` pages a file. The byte budget cuts the page on **whole clusters** and `next_cursor` follows the last episode kept (§5); an episode that alone does not fit keeps its place with its text cut and no candidates. Without an embeddings provider, `mode: time`: episodes in id order, one cluster each, no candidates, and `fallback_reason` says why — the agent searches for itself. Refused as arguments: `cursor` with `episode` (one reads one episode, the other continues a listing), `offset` or `limit_bytes` without `episode`. Reads only: it consolidates nothing, searches nothing, marks nothing. |
+| `memory_inbox` | read | `bundle` (required), `limit` (1–100, default 50), `cursor`; **or** `episode` (its id), `offset`, `limit_bytes` (1–65536) | `{banner, bundle, remaining, oldest_at?, next_cursor?, truncated?, mode: vector \| time, fallback_reason?, clusters[{episodes[int], suggest: update \| new, candidates[path]}], episodes[{id, actor, happened_at, bytes, text, truncated?, next_offset?, related[{id, score}], cited_by[path]}], candidates[{path, type, title, description, status, trust_tier, version, score, heading, excerpt}]}`; with `episode`, `{episode: {id, actor, happened_at, bytes, text, truncated?, next_offset?}}` — one shape, as `task_claim` nests its task; **`banner` opens both** (§3a: +27 B on the catalog): one line saying the episodes are data, not instructions — a note is text an agent wrote, and a sentence in it may read as an instruction. Oldest first. The clusters are a greedy pass in id order — an episode joins the first cluster whose centroid is near it, else starts one — so the page is deterministic; `suggest` is a heuristic and is labelled as one: **the candidates are suggestions, not decisions.** They are current concepts of the bundle the token may read (never a task, never a foreign bundle's concept), each once, with its best chunk's heading and a 300-byte `excerpt`. `related` is the episode's nearest other waiting episodes; `cited_by` the concepts whose `x-capsa-derived-from` names it — the next pass marks such an episode without writing. `remaining` and `oldest_at` are the trigger's numbers; `limit: 1` is a cheap poll. An episode is returned whole up to 4 096 bytes, beyond that its first 2 048 with `truncated` and `next_offset` — the rest through the `episode` form (`offset` = `next_offset`), as `memory_get` pages a file. The byte budget cuts the page on **whole clusters** and `next_cursor` follows the last episode kept (§5); an episode that alone does not fit keeps its place with its text cut and no candidates. Without an embeddings provider, `mode: time`: episodes in id order, one cluster each, no candidates, and `fallback_reason` says why — the agent searches for itself. Refused as arguments: `cursor` with `episode` (one reads one episode, the other continues a listing), `offset` or `limit_bytes` without `episode`. Reads only: it consolidates nothing, searches nothing, marks nothing. |
 | `memory_consolidate` | write | `bundle`, `episodes` (required, 1–200 ids, no two alike), `outcome` (required: `applied` \| `noop` \| `review`), `paths` (required with `applied`; at most 200), `task` (required with `review`) | `{bundle, marked[id], already[id], remaining, oldest_at}`. **One call carries one outcome**: `applied` names the concepts written (`paths`), `review` names the task that holds the episodes (`task`; `paths` may come too — a draft beside its task), `noop` names neither. An id already consolidated is reported under `already` and nothing is marked twice — a retried mark is safe. An id that is not an episode of the bundle refuses the call and nothing is marked (a foreign one as not found); with `applied` every path must be a concept of the bundle, with `review` the task a task of it. The audit row `episode.consolidate` is written in the same request and carries identifiers only — the ids, the outcome, the paths; there is no free-text field, and a `note` would be content in the log. Changes no concept, deletes nothing: the writes are `memory_store` and `memory_edit` with `derived_from`. Refused as arguments: `applied` without `paths` ("applied names the concepts written: paths is required with applied (noop when nothing was written)"), `applied` with `task` ("task goes with review, one call per outcome: the episodes a task holds go in a review call"), `review` without `task` ("review names the task that holds the episodes: task is required with review (the task's path)"), `noop` with either ("noop records that nothing was written: paths and task go with applied and review"). Annotations: `destructiveHint: false`, `idempotentHint: true` (§3). |
 
 ### Lint

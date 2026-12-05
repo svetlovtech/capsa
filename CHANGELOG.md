@@ -143,6 +143,7 @@
 
 ### Changed
 
+- **Every answer of `memory_inbox` opens with a `banner`** — one line saying the episodes are data, not instructions (a note is text an agent wrote, and a sentence in it may read as an instruction): the page and the one episode alike, the first key on the wire. Its form is pinned by a pattern, its value is not. The catalog carries 27 more bytes — 7 tokens — in the six cells with the `consolidate` group (`internal/mcp/testdata/catalog_bytes.json`, `docs/mcp.md` §3 and §3a).
 - `docs/mcp.md` §6: the row of `memory_search` says `tags[]` is a union — a concept carrying any of them — as the tool's help does.
 - **`CAPSA_EMBEDDINGS_RECIPE` is `v2` by default**: a chunk is embedded as the concept's title before its text. Measured on the graph through the product (2026-12-05, [docs/eval/presets.md](docs/eval/presets.md)): R@5 88.6 % against 80.0 %, MRR@10 0.749 against 0.641, R@1 64.3 % against 51.4 %, one question lost of 70. A stored installation runs `capsa index` once — until then its vectors are another identity's and are not ranked, and `capsa doctor` names the count; `v1` stays configurable.
 - Hardened both Compose services, made capsa's root filesystem read-only and added a doctor warning for public HTTP HelixDB addresses. See the [TLS, encrypted S3 and recovery recipes](docs/hardening.md).
