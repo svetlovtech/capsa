@@ -154,6 +154,32 @@ func TestLoginThrottleCountsPerKey(t *testing.T) {
 		require.Equal(t, throttleSweep, th.size())
 		require.False(t, th.refused("login:old"), "the window that ended was swept")
 	})
+	t.Run("a login outside the grammar is one key", func(t *testing.T) {
+		th, _ := newTh()
+		require.Equal(t, []string{"login:", "peer:10.0.0.1"}, loginKeys("not a login!", "10.0.0.1"))
+		spend(th, loginKeys("not a login!", "10.0.0.1")...)
+		require.Equal(t, 2, th.size())
+		require.True(t, th.refused(loginKeys("also;invalid", "10.0.0.1")...), "every name that cannot sign in shares the count")
+		require.False(t, th.refused(loginKey("alice")), "a name that could sign in is a key of its own")
+	})
+	t.Run("at the cap no new key enters, the keys there still count", func(t *testing.T) {
+		th, clock := newTh()
+		in := "login:fill-" + time.Duration(7).String()
+		for i := range throttleCap {
+			th.fail("login:fill-" + time.Duration(i).String())
+		}
+		require.Equal(t, throttleCap, th.size())
+		th.fail("login:beyond")
+		require.Equal(t, throttleCap, th.size(), "the map stops at its cap")
+		require.False(t, th.refused("login:beyond"), "a key that could not enter counts nothing")
+		for range LoginFailures - 1 {
+			th.fail(in)
+		}
+		require.True(t, th.refused(in), "a key that is in still counts")
+		clock.at = clock.at.Add(LoginWindow)
+		th.fail("login:after")
+		require.Equal(t, 1, th.size(), "the windows that ended were swept, and the key went in")
+	})
 }
 
 func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
