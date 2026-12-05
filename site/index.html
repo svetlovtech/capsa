@@ -6,7 +6,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>capsa: a memory your agent searches by meaning and by words, and consolidates into knowledge</title>
-  <meta name="description" content="capsa keeps an AI agent's memory as OKF markdown in its own HelixDB and serves it over MCP: search by meaning and by words, an episode queue the agent consolidates into knowledge, no model called by capsa. Self-hosted: one binary, one database. Sealing at rest is optional and off by default.">
+  <meta name="description" content="capsa keeps an AI agent's memory as OKF markdown in its own HelixDB and serves it over MCP: search by meaning and by words, an episode queue the agent consolidates into knowledge, no model called by capsa. Self-hosted: one binary, one HelixDB server.">
   <meta name="author" content="Aleksei Svetlov">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f6f9fa" media="(prefers-color-scheme: light)">
@@ -41,7 +41,7 @@
     "url": "https://svetlovtech.github.io/capsa/",
     "downloadUrl": "https://github.com/svetlovtech/capsa/releases/latest",
     "codeRepository": "https://github.com/svetlovtech/capsa",
-    "description": "A memory and knowledge base for AI agents: OKF v0.3 markdown bundles in HelixDB, search by meaning and by words, an episode queue the agent consolidates into knowledge, over MCP (Streamable HTTP and stdio). Sealing at rest is optional and off by default; capsa calls no model.",
+    "description": "A memory and knowledge base for AI agents: OKF v0.3 markdown bundles in HelixDB, search by meaning and by words, an episode queue the agent consolidates into knowledge, over MCP (Streamable HTTP and stdio). capsa calls no model, and stores plaintext.",
     "operatingSystem": "Linux, macOS, Windows",
     "applicationCategory": "DeveloperApplication",
     "inLanguage": "en",
@@ -88,7 +88,7 @@
         <ul class="who">
           <li><span class="who-for">for a coding agent</span>that should find what it was told last week, by meaning, in any language the embedding model covers</li>
           <li><span class="who-for">for a fleet of agents</span>sharing one memory, each with a token that names what it may read and write, told of each other's writes by the feed</li>
-          <li><span class="who-for">for a self-hoster</span>one binary, one PostgreSQL, no vector store and no cloud; sealing a choice, off by default</li>
+          <li><span class="who-for">for a self-hoster</span>one binary, one HelixDB server, no vector store and no cloud; stores plaintext, no key</li>
         </ul>
       </div>
 
@@ -124,7 +124,7 @@
             <li><a href="#queue" data-rail="queue"><span class="rail-dot" aria-hidden="true"></span>The queue</a></li>
             <li><a href="#tasks" data-rail="tasks"><span class="rail-dot" aria-hidden="true"></span>Work an agent can run</a></li>
             <li><a href="#okf" data-rail="okf"><span class="rail-dot" aria-hidden="true"></span>Plain markdown</a></li>
-            <li><a href="#sealed" data-rail="sealed"><span class="rail-dot" aria-hidden="true"></span>Encryption is a choice</a></li>
+            <li><a href="#sealed" data-rail="sealed"><span class="rail-dot" aria-hidden="true"></span>Plaintext, and what protects it</a></li>
           </ol>
         </nav>
 
@@ -132,7 +132,7 @@
 <article class="plate" id="retrieval" aria-labelledby="retrieval-title">
             <div class="plate-head">
               <h3 id="retrieval-title">Search by meaning, and by words, with no LLM in the path</h3>
-              <p>One <code>memory_search</code>, from the query to the answer: an embedding, a cosine scan, a lexical re-score, a diversity rule. No model call, no tokens. With no embedding provider the same question is answered on words and word prefixes, in any script, by PostgreSQL itself. The optional cross-encoder is a branch you can switch on; the LLM is a box that is not there.</p>
+              <p>One <code>memory_search</code>, from the query to the answer: an embedding, a vector search, a lexical re-score, a diversity rule. No model call, no tokens. With no embedding provider the same question is answered on whole words, in any script, by the engine's own BM25 index. The optional cross-encoder is a branch you can switch on; the LLM is a box that is not there.</p>
             </div>
             <figure class="figure demo" id="path" data-demo="path" data-step="6">
               <figcaption class="figure-bar"><span>memory_search</span><span>bge-m3 on a local Ollama · the smoke bundle, no key · one answer of 2,351 bytes</span></figcaption>
@@ -151,14 +151,14 @@
               <ol class="panels">
                 <li class="panel st-0"><span class="st-name">query</span><span class="st-data">"how does a deployed instance register with the fleet"</span></li>
                 <li class="panel st-1"><span class="st-name">embed</span><span class="st-data">[0.011676629, -0.04905674, -0.022522246, …] <span class="muted">1024 numbers</span></span></li>
-                <li class="panel st-2"><span class="st-name">vector scan <span class="muted">· cosine over halfvec(1024)</span></span><span class="st-data"><span class="kv"><span>deploys</span><b>0.5565</b></span><span class="kv"><span>harbor-lighthouse</span><b>0.5535</b></span><span class="kv"><span>telemetry-pipeline</span><b>0.4257</b></span></span></li>
+                <li class="panel st-2"><span class="st-name">vector scan <span class="muted">· cosine over the stored vectors</span></span><span class="st-data"><span class="kv"><span>deploys</span><b>0.5565</b></span><span class="kv"><span>harbor-lighthouse</span><b>0.5535</b></span><span class="kv"><span>telemetry-pipeline</span><b>0.4257</b></span></span></li>
                 <li class="panel st-3"><span class="st-name">key-term boost <span class="muted">· +0.02 per term of 4+ characters, cap +0.06</span></span><span class="st-data"><span class="kv"><span>harbor-lighthouse <span class="up">↑ 5 terms</span></span><b>0.6135</b></span><span class="kv"><span>deploys <span class="muted">2 terms</span></span><b>0.5965</b></span><span class="kv"><span>telemetry-pipeline <span class="muted">2 terms</span></span><b>0.4657</b></span></span></li>
                 <li class="panel st-4"><span class="st-name">diversify</span><span class="st-data">at most 2 chunks per concept in the top 5 <span class="muted">· nothing to spread here</span></span></li>
                 <li class="panel st-5"><span class="st-name">answer</span><span class="st-data">{ "mode": "vector", "hits": [ … 3 ], "low_confidence": false }</span></li>
               </ol>
               <div class="lane">
                 <div class="branch branch-three">
-                  <div class="branch-box fts"><span class="st-name">no embedding provider <span class="chip">fallback</span></span><span class="st-data">PostgreSQL full-text: words and word prefixes, in any script, ranked by the database. <code>mode: fts</code>, and the scores are not cosine. A floor, not a method to choose: 24 % R@5 on the benchmark, where vectors find 91 %. Sealed content has no full-text index: with a key this lane is closed.</span></div>
+                  <div class="branch-box fts"><span class="st-name">no embedding provider <span class="chip">fallback</span></span><span class="st-data">BM25 on the engine's own index over each chunk's text: whole words, no prefixes, in any script. <code>mode: fts</code>, and the scores are not cosine. A floor, not a method to choose; its recall on this store is not measured yet. Nothing closes the lane: there is no key.</span></div>
                 <div class="branch-box optional"><span class="st-name">cross-encoder <span class="chip">optional</span></span><span class="st-data"><code>CAPSA_RERANK_BASE_URL</code>, off by default: it re-orders the top 20 and the mode becomes <code>vector+rerank</code>. A failing reranker falls back to the order above.</span></div>
                   <div class="branch-box absent"><span class="st-name">LLM reranker</span><span class="st-data">would sit here: +2 p.p. R@5 for 5–30 s per query. Not in the path.</span></div>
                 </div>
@@ -420,8 +420,8 @@ region and build. …</code></pre>
           </article>
           <article class="plate" id="sealed" aria-labelledby="sealed-title">
             <div class="plate-head">
-              <h3 id="sealed-title">Encryption is a choice, off by default</h3>
-              <p>Without a content key the database stores plaintext, and that is the main path: every tool works and search keeps its full-text fallback. With a key, every content value is sealed on its way into PostgreSQL and opened on its way out, bound to its table, row and column: the text is sealed, search is by vectors only, and a dump still shows the structure and the vectors. <code>capsa encrypt --yes</code> and <code>capsa decrypt --yes</code> take a whole database either way; to turn sealing off, decrypt first, then remove the key.</p>
+              <h3 id="sealed-title">Plaintext, and what protects it</h3>
+              <p>capsa stores plaintext, and that is the only path: every tool works and search keeps its word fallback, and there is no key and no encryption to choose. The protection is the one HelixDB server's boundary, which has no authentication of its own beyond an optional API key: the server on loopback or behind a proxy, its data directory on an encrypted volume, encrypted backups.</p>
             </div>
             <figure class="figure demo" id="seal" data-demo="seal" data-step="4" role="group" aria-labelledby="seal-title">
               <figcaption class="figure-bar"><span id="seal-title">memory_concepts · row 2 of 3</span><span>key <span class="keyid">38c2a197</span> · sealed in a scratch run with a throwaway key, discarded afterwards</span></figcaption>
@@ -472,7 +472,7 @@ title: Harbor Lighthouse
     <section class="section" id="quickstart" aria-labelledby="qs-title">
       <div class="section-head">
         <h2 id="qs-title">Five minutes to a memory your agent can search</h2>
-        <p>Get the binary three ways. Then one database, an embeddings endpoint for search by meaning, one token. No key unless you choose sealing.</p>
+        <p>Get the binary three ways. Then one HelixDB server, an embeddings endpoint for search by meaning, one token. No key: capsa stores plaintext.</p>
       </div>
       <div class="section-body">
 <div class="tabs">
@@ -482,11 +482,11 @@ title: Harbor Lighthouse
             <button type="button" class="tab" role="tab" id="tab-go" aria-controls="panel-go" aria-selected="false" tabindex="-1">go install</button>
           </div>
           <div class="tabpanel" role="tabpanel" id="panel-compose" aria-labelledby="tab-compose">
-            <p class="panel-title">PostgreSQL with pgvector and capsa, on 127.0.0.1:8116</p>
+            <p class="panel-title">HelixDB and capsa, on 127.0.0.1:6969 and 127.0.0.1:8116</p>
             <div class="code"><pre><code>git clone https://github.com/svetlovtech/capsa.git <span class="k">&amp;&amp;</span> cd capsa
 docker compose up -d
 docker compose exec capsa /capsa token create --name admin --scopes admin --client opencode</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the Docker Compose commands">Copy</button></div>
-            <p>Settings go in a <code>.env</code> next to the compose file: <code>CAPSA_EMBEDDINGS_BASE_URL</code> for search by meaning (without one, search runs on words), <code>CAPSA_EMBEDDINGS_API_KEY</code> for a hosted provider, and <code>CAPSA_CONTENT_KEY_FILE</code> if you choose sealing. The CLI runs inside the container as <code>docker compose exec capsa /capsa …</code>.</p>
+            <p>Settings go in a <code>.env</code> next to the compose file: <code>CAPSA_EMBEDDINGS_BASE_URL</code> for search by meaning (without one, search runs on words), <code>CAPSA_EMBEDDINGS_API_KEY</code> for a hosted provider. The CLI runs inside the container as <code>docker compose exec capsa /capsa …</code>.</p>
           </div>
           <div class="tabpanel" role="tabpanel" id="panel-binary" aria-labelledby="tab-binary">
             <p class="panel-title">A release archive, a Linux package, Scoop or Homebrew</p>
@@ -510,14 +510,14 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
 
         <div class="terminal"
         <div class="terminal" id="terminal">
-          <div class="term-bar"><span>the five-minute path · the plaintext mode, the default</span><button type="button" class="btn btn-quiet term-skip" data-skip="terminal" hidden>Skip typing</button></div>
-          <pre class="term" id="term-path"><code><span class="ln c"># 1. a database with pgvector. --fix creates the extension when the role may.
-#    No key: the database stores plaintext, and that is the default.</span>
-<span class="ln cmd"><span class="p">$</span> export CAPSA_DATABASE_URL='postgres://capsa:capsa@127.0.0.1:5432/capsa?sslmode=disable'</span>
+          <div class="term-bar"><span>the five-minute path · capsa stores plaintext</span><button type="button" class="btn btn-quiet term-skip" data-skip="terminal" hidden>Skip typing</button></div>
+          <pre class="term" id="term-path"><code><span class="ln c"># 1. a HelixDB server (docker compose up -d helix runs one on 127.0.0.1:6969).
+#    --fix builds a missing index of the graph. capsa stores plaintext.</span>
+<span class="ln cmd"><span class="p">$</span> export CAPSA_HELIX_URL=http://127.0.0.1:6969</span>
 <span class="ln cmd"><span class="p">$</span> capsa doctor --fix</span>
-<span class="ln out">{"checks": [{"name": "connect", "status": "ok", "detail": "postgres://capsa:***@127.0.0.1:5432/capsa?sslmode=disable"}, …], "ready": true}</span>
+<span class="ln out">{"url": "http://127.0.0.1:6969", "mode": "writer", "storage": "open", "indexes_built": [], "checks": [{"name": "server", "status": "ok", "detail": "reached and ready"}, {"name": "mode", "status": "ok", "detail": "writer"}, {"name": "indexes", "status": "ok", …}, {"name": "storage", "status": "ok", …}], "ready": true}</span>
 <span class="ln c"># 2. an embeddings endpoint, for search by meaning (Ollama, local; bge-m3 takes no
-#    query instruction). Without one, search runs on words: PostgreSQL full-text.</span>
+#    query instruction). Without one, search runs on words: BM25, the engine's own index.</span>
 <span class="ln cmd"><span class="p">$</span> export CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1
 <span class="p">$</span> export CAPSA_EMBEDDINGS_MODEL=bge-m3 CAPSA_EMBEDDINGS_QUERY_INSTRUCTION=</span>
 <span class="ln c"># 3. the server, then a token; --client prints the client's entry for it</span>
@@ -532,11 +532,11 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
  "lint": {"errors": 0, "warnings": 0}, "embedded": 3}</span>
 <span class="ln c"># 5. a second machine: the shared settings as one 0600 file, then the check there</span>
 <span class="ln cmd"><span class="p">$</span> capsa config export --out capsa.env</span>
-<span class="ln out">{"path": "capsa.env", "format": "env", "redacted": false, "mode": "0600", "written": ["CAPSA_DATABASE_URL", …],
+<span class="ln out">{"path": "capsa.env", "format": "env", "redacted": false, "mode": "0600", "written": ["CAPSA_HELIX_URL", …],
  "note": "use it with ENV_FILE set to the file …, then run `capsa config check` the same way on the other machine"}</span>
 <span class="ln cmd"><span class="p">$</span> ENV_FILE=capsa.env capsa config check</span>
-<span class="ln out">{"ok": true, "database": {"reachable": true}, "schema_version": 7, "content": "plaintext", "sealed_values": 0,
- "plaintext_values": 27, "key": "unverified", "embeddings": {"model": "bge-m3", …}}</span></code></pre>
+<span class="ln out">{"ok": true, "database": {"url": "http://127.0.0.1:6969", "reachable": true}, "indexes_built": [],
+ "warnings": ["…"], "embeddings": {"base_url": "http://127.0.0.1:11434/v1", "model": "bge-m3", "dim": 1024, …}}</span></code></pre>
         </div>
         <p class="note term-note">Every command ran as written against a scratch database on 2026-12-03; the outputs are trimmed with <code>…</code>. <button type="button" class="btn btn-quiet copy-btn" data-copy-target="term-path" aria-label="Copy the five-minute path">Copy the five-minute path</button></p>
 
@@ -585,7 +585,7 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
         "type": "local",
         "command": ["/usr/local/bin/capsa", "mcp"],
         "environment": {
-          "CAPSA_DATABASE_URL": "postgres://…",
+          "CAPSA_HELIX_URL": "http://127.0.0.1:6969",
           "CAPSA_TOKEN": "{env:CAPSA_TOKEN}"
         }
       }
@@ -692,27 +692,26 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
               <div class="bnode bnode-a"><h4>Agent</h4><p>Claude Code, Cursor, OpenCode, any MCP client. A bearer token with a scope.</p><span class="mono">memory_search</span></div>
               <div class="arrow" aria-hidden="true"><span>MCP, bearer token</span></div>
               <div class="bnode bnode-c"><h4>capsa</h4><p>One binary. Seals what it writes and opens what it reads when a key is configured; the default is plaintext.</p><span class="mono">AES-256-GCM · off by default</span></div>
-              <div class="arrow" aria-hidden="true"><span>SQL</span></div>
-              <div class="bnode bnode-p"><h4>Your PostgreSQL</h4><p>The whole state: concepts, chunks, vectors, tokens, logs, the episode queue. Nothing else to run.</p><span class="mono">plaintext, or enc1:&lt;key-id&gt;:&lt;base64&gt; with a key</span></div>
+              <div class="arrow" aria-hidden="true"><span>graph requests</span></div>
+              <div class="bnode bnode-p"><h4>Your HelixDB server</h4><p>The whole state: concepts, chunks, vectors, tokens, logs, the episode queue. Nothing else to run.</p><span class="mono">plaintext, no key · CAPSA_HELIX_URL</span></div>
               <div class="bnode bnode-e"><h4>Embedding provider <span class="chip chip-wax">sees plaintext</span></h4><p>Every chunk when it is indexed, every query, and every episode waiting in the queue. <code>CAPSA_EMBEDDINGS_BASE_URL</code>: Ollama or TEI on your host keeps the text there.</p></div>
             </div>
             <div class="edge">
-              <span><span class="edge-line" aria-hidden="true"></span>Token-gated; the text sealed only with a key.</span>
+              <span><span class="edge-line" aria-hidden="true"></span>Token-gated; the text in plaintext.</span>
               <span><span class="edge-line dashed" aria-hidden="true"></span>Plaintext leaves capsa for one thing: the embedding provider.</span>
             </div>
           </figure>
 
           <ol>
-            <li>Two positions. In the plaintext mode, the default, capsa is as safe as your PostgreSQL: loopback or a Unix socket, SCRAM, a dedicated role, an encrypted volume, <strong>encrypted backups</strong>, and TLS to the database when they are not on one host. That is the recommended path for most.</li>
-            <li>Sealing is optional, for the text: with a key, a dump, a stolen disk or a leaked backup shows ciphertext, not knowledge; the vectors and the structure stay plaintext, and search is by vectors only.</li>
+            <li>One position. capsa stores plaintext and is as safe as your HelixDB server and its host: the server on loopback or a private network, never exposed (it has no authentication of its own), an authenticating proxy where it must leave the host, an encrypted volume for its data directory, <strong>encrypted backups</strong>, and TLS to it when they are not on one host. There is no other path.</li>
             <li>Neither mode protects the shape of the knowledge base: paths, types, tags, statuses and bundle titles are plaintext, and <code>incidents/2026-04-churn</code> says a lot on its own.</li>
             <li>Neither protects the vectors (a function of the text, stored plaintext) or <code>content_hash</code> (confirms a guess).</li>
-            <li>The capsa process works with plaintext in memory; with a key, anyone who can run code as that user has it.</li>
+            <li>The capsa process works with plaintext in memory; anyone who can run code as that user reads the knowledge and reaches the server as capsa.</li>
             <li>The embeddings provider sees every text in plaintext: every chunk, every query and every episode waiting in the queue. A local model keeps them on your host; a hosted one does not, and a <code>deny</code> data-collection setting is a request to the providers, not a guarantee.</li>
             <li>capsa calls no model. A search is an embedding and a sort, or the database's own words; the queue is capsa's clustering next to the agent's decisions. The only model calls are the agent's own.</li>
             <li>A consolidation never deprecates a concept and never edits a human-reviewed one: a contradiction with a verified concept becomes a draft and a review task, and every new concept is a draft that says so.</li>
-            <li>Anyone with a valid token reads plaintext: sealing is not access control, tokens are. Scopes are <code>read</code>, <code>write</code>, <code>skills</code> and <code>admin</code>, with a bundle restriction that holds in every search mode and on every read and write.</li>
-            <li>The server speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; there is no rate limiting. A lost key is a lost database: no escrow, no recovery.</li>
+            <li>Anyone with a valid token reads plaintext: tokens are the access control. Scopes are <code>read</code>, <code>write</code>, <code>skills</code> and <code>admin</code>, with a bundle restriction that holds in every search mode and on every read and write.</li>
+            <li>The server speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; there is no rate limiting.</li>
           </ol>
         </div>
 
@@ -737,11 +736,11 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
       <div class="section-body">
         <details>
           <summary>Does capsa call a model?</summary>
-          <p>No. A search is an embedding and a sort, or, with no embedding provider, PostgreSQL's own full-text on words and word prefixes, in any script: a floor, 24 % against 91 % R@5 on the benchmark, not a method to choose. The queue is capsa's clustering next to the agent's decisions; the writes are the agent's. The only model calls are the agent's own. Search by meaning does need an OpenAI-compatible <code>/embeddings</code> endpoint, local or hosted; without one, search runs on words.</p>
+          <p>No. A search is an embedding and a sort, or, with no embedding provider, the engine's own BM25 over the words of each chunk, in any script: a floor, not a method to choose, and its recall on this store is not measured yet. The queue is capsa's clustering next to the agent's decisions; the writes are the agent's. The only model calls are the agent's own. Search by meaning does need an OpenAI-compatible <code>/embeddings</code> endpoint, local or hosted; without one, search runs on words.</p>
         </details>
         <details>
           <summary>Is encryption mandatory?</summary>
-          <p>No. Without a content key the database stores plaintext, and that is the default and the recommended path for most: protect the database instead, as safe as your PostgreSQL, with loopback or a Unix socket, SCRAM, a dedicated role, an encrypted volume and encrypted backups. Sealing is optional, for the text: set a key and new writes are sealed, <code>capsa encrypt --yes</code> seals what is already there, and sealed text is searched by vectors only. To turn it off, <code>capsa decrypt --yes</code> first and remove the key second, because a row written while a key is set is sealed again. A lost key is a lost database.</p>
+          <p>No: there is no encryption to choose. capsa stores plaintext, and that is the only path it has; protect the one HelixDB server instead, which has no authentication of its own beyond an optional API key: keep it on loopback or behind a proxy you trust, put its data directory on an encrypted volume, and encrypt the backups. A copy of its data directory is the whole knowledge base in the clear, so a backup without a cipher is the knowledge base to whoever holds it.</p>
         </details>
         <details>
           <summary>Who consolidates what the agent remembers?</summary>
@@ -769,7 +768,7 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
     <section class="closing" aria-labelledby="closing-title">
       <h2 id="closing-title">Nothing is hosted but the database.</h2>
       <div>
-        <p>One Go binary that carries its schema, one PostgreSQL with pgvector, and a token per agent. Import a directory of markdown, point an agent at it, let it remember and consolidate, and read the query log to see whether the memory is used.</p>
+        <p>One Go binary that builds a missing index of its graph at start, one HelixDB server, and a token per agent. Import a directory of markdown, point an agent at it, let it remember and consolidate, and read the query log to see whether the memory is used.</p>
         <div class="actions">
           <a class="btn btn-primary" href="https://github.com/svetlovtech/capsa">Get capsa on GitHub</a>
           <a class="btn btn-secondary" href="https://github.com/svetlovtech/capsa#readme">Read the README</a>
