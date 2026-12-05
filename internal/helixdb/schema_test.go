@@ -93,7 +93,9 @@ func TestEnsureWaitsForTheBuildAndEnds(t *testing.T) {
 				switch {
 				case strings.Contains(string(body), `"request_type":"write"`):
 					creates++
-					if strings.Contains(string(body), `"property":"hash"`) {
+					// token.hash by its label and its property: a session's hash
+					// (P3d) builds like any other index here.
+					if strings.Contains(string(body), `"label":"Token"`) && strings.Contains(string(body), `"property":"hash"`) {
 						_, _ = w.Write([]byte(`{"index": {"kind": "accepted", "operation_id": "` + id + `", "index_id": "1", "generation": "1"}}`))
 						return
 					}
