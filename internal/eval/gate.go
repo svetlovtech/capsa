@@ -122,10 +122,16 @@ func (g *Gate) Sum() string { return g.sum }
 // armName is an arm as a gate file names it: the door asked and, when a
 // reranker ordered the answers, `+` and the reranker.
 func armName(a *Arm) string {
+	name := a.Mode
 	if a.Reranker != "" {
-		return a.Mode + "+" + a.Reranker
+		name += "+" + a.Reranker
 	}
-	return a.Mode
+	// A fusion arm is named by its fusion, not by the door its legs came
+	// in by: a gate written for the vectors judges no fusion.
+	if a.Fusion != "" {
+		name += "+" + a.Fusion
+	}
+	return name
 }
 
 // GateVerdict is a gate file's judgement of a comparison: the file as the

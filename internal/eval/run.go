@@ -45,6 +45,9 @@ const DefaultLimit = 50
 type Arm struct {
 	// Mode is the door asked: ModeVector or ModeFTS.
 	Mode string `json:"mode"`
+	// Fusion, with `--arm`, is the arm as it names itself (`rrf-60`,
+	// `w-06+cut-05`): the two legs were asked and fused (arms_fusion.go).
+	Fusion string `json:"fusion,omitempty"`
 	// Reranker is the model that ordered the answers, "" when none did: the
 	// search's own word of it.
 	Reranker string `json:"reranker,omitempty"`
@@ -134,6 +137,9 @@ type Report struct {
 	// Gate is the gate file the run was run under (--gate): its SHA-256,
 	// read before the import, and the gate as it was then. nil without one.
 	Gate *GateRecord `json:"gate,omitempty"`
+	// Answer is what an answer holds, as a mean over the questions: the
+	// hits and the bytes of their text (arms_fusion.go).
+	Answer Answer `json:"answer"`
 
 	// raw is every answer — paths, private — for WriteRaw alone.
 	raw map[string]Hits
@@ -185,6 +191,13 @@ type Options struct {
 	// the file's SHA-256 and its gate, from before the import. A comparison
 	// judges the run by the same content of the file alone.
 	Gate *Gate
+	// Arm, when set, is a fusion of the two legs (arms_fusion.go): every
+	// question is asked of the vectors and of the words and the fused order
+	// answers, as the service runs with a provider. nil: the door Mode names.
+	Arm *Fusion
+	// BM25Max, with ArmFusionAbs, is where the query's BM25 bound is read
+	// (arms_fusion.go); the arm is refused without it, before the import.
+	BM25Max BM25Max
 }
 
 // ErrNoBundle is a bundle that `--no-import` asked for and the store does
@@ -206,6 +219,13 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	}
 	if opts.Limit == 0 {
 		rep.Arm.Limit = DefaultLimit
+	}
+	if opts.Arm != nil {
+		rep.Arm.Fusion = opts.Arm.String()
+	}
+	// An arm that cannot score is refused before the import costs anything.
+	if opts.Arm != nil && opts.Arm.Fusion == ArmFusionAbs && opts.BM25Max == nil {
+		return nil, ErrNoBM25Max
 	}
 	// The gate is recorded before anything is asked of the store: its sum
 	// is the file's from before the import.
@@ -255,9 +275,10 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	tok := &store.Token{Name: opts.Actor}
 	arm := make(map[string]Hits, len(opts.Questions))
 	walls := make([]float64, 0, len(opts.Questions))
+	hits, bytes := 0, 0
 	for i, q := range opts.Questions {
 		start := time.Now()
-		res, err := svc.Search(ctx, tok, &service.Query{Text: q.Question, Limit: rep.Arm.Limit})
+		res, err := ask(ctx, svc, tok, q.Question, rep.Arm.Limit, opts.Arm, opts.BM25Max)
 		walls = append(walls, float64(time.Since(start).Microseconds())/1e3)
 		if err != nil {
 			// A question is private material: an error quoting it is not
@@ -267,6 +288,7 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 			}
 			return nil, fmt.Errorf("question %d of %d: %w", i+1, len(opts.Questions), err)
 		}
+		hits, bytes = hits+len(res.Hits), bytes+answerBytes(res.Hits)
 		paths := make([]string, 0, len(res.Hits))
 		for i := range res.Hits {
 			paths = append(paths, res.Hits[i].Path)
@@ -282,6 +304,7 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 		return nil, err
 	}
 	rep.record(s, arm, walls)
+	rep.Answer = Answer{Hits: mean(float64(hits), len(walls)), Bytes: mean(float64(bytes), len(walls))}
 	if opts.Split != nil {
 		rep.Split, err = opts.Split.Columns(s.Ranks, rep.Metrics, "")
 		if err != nil {
