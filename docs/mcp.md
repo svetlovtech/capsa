@@ -268,7 +268,10 @@ the same measurement, taken on 2026-12-05: every group 15 397 B for `read`
 for every scope and +102 B for `read`: the two actions and the rank. A
 description of `task_update` that named the status each action takes (+30 B)
 was measured with real agents the same day and taken back — no refused call
-the fewer (the report of step P3f) — so it is not in these numbers.
+the fewer (the report of step P3f) — so it is not in these numbers. A
+second one, «Act on the task asked about, never another.» (+44 B), was
+measured the same way and taken back the same day: in the first chain after
+it the agent cancelled another open task again.
 
 ## 4. The byte budget
 
