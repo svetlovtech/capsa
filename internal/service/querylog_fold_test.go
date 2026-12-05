@@ -58,7 +58,7 @@ func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
 
 	// Rows just written are within the grace: the service's fold takes
 	// nothing — on the clock of now, by either door — and Stats is unchanged.
-	svc.foldQueryLog(ctx, time.Now())
+	svc.foldQueryLogAt(ctx, time.Now())
 	n, err := svc.FoldQueryLog(ctx, 100)
 	require.NoError(t, err)
 	assert.Zero(t, n, "rows within the grace stay for the next page")
@@ -67,11 +67,11 @@ func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
 	// A clock past the grace: the fold Stats runs takes every row in pages
 	// of statsFoldRows (fewer than a page here), and Stats answers the same
 	// from the counters.
-	svc.foldQueryLog(ctx, time.Now().Add(time.Hour))
+	svc.foldQueryLogAt(ctx, time.Now().Add(time.Hour))
 	agrees("everything folded: Stats reads the counters")
 
 	// The page landed: the fold again takes nothing.
-	svc.foldQueryLog(ctx, time.Now().Add(time.Hour))
+	svc.foldQueryLogAt(ctx, time.Now().Add(time.Hour))
 	agrees("a log folded whole gives the fold nothing")
 
 	// A row written after the fold is the tail: counted by the next Stats.
