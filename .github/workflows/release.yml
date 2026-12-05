@@ -233,7 +233,11 @@ jobs:
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: capsa:scan
-          scanners: os
+          # The action's --scanners takes vuln|misconfig|secret|license — `os`
+          # is not one of them (Trivy v0.70.0 refused it at flag parse). The
+          # OS packages alone are the gate: vuln, and vuln-type os.
+          scanners: vuln
+          vuln-type: os
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: 1
@@ -244,7 +248,8 @@ jobs:
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: capsa:scan
-          scanners: os
+          scanners: vuln
+          vuln-type: os
           severity: CRITICAL,HIGH
           limit-severities-for-sarif: true
           ignore-unfixed: false
