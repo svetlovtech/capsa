@@ -329,6 +329,11 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 				if raw != "" {
 					path := raw
 					if several {
+						// A list's answers go to a directory of their own,
+						// made here as -o's is.
+						if err := os.MkdirAll(raw, 0o750); err != nil {
+							return fmt.Errorf("eval run: the answers' directory: %w", err)
+						}
 						path = filepath.Join(raw, a.String()+".json")
 					}
 					if err := eval.WriteRaw(path, rep); err != nil {
