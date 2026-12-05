@@ -1,0 +1,271 @@
+package store
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	helix "github.com/helixdb/helix-db/sdks/go"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
+)
+
+// The word search's opt-in normalisation (CAPSA_FTS_NORM=1). The engine's
+// index tokenises without stemming and names no language, so a Russian
+// question in another case than the document finds it by the luck of an
+// exact form. With the setting on, a write stores a chunk's normalised
+// heading and text as a second property, text_norm, under a BM25 index of
+// its own, and the word search asks of that property, the query made by the
+// same normaliser. Nothing here calls a model, and with the setting off
+// nothing of this is on any path: the search reads `text` as it did.
+
+// PropTextNorm is a chunk's normalised property: its heading and its text,
+// word by word, as normWords makes them. Its index is helixdb.IdxChunkTextNorm.
+const PropTextNorm = "text_norm"
+
+// normChunkText is the `text_norm` of a chunk: its heading and its text,
+// normalised. The heading is in it, although the word search never matched
+// it: the index of the normalised property is this property's own.
+func normChunkText(heading, text string) string {
+	return normWords(heading + "\n" + text)
+}
+
+// normWords normalises a text as the index tokenises it: a term is a run of
+// letters or digits and everything else separates terms. A term is
+// lower-cased and its `ё` made `е`; one of Cyrillic letters only is reduced
+// to its stem (stemRU); any other is left as it is — a Latin identifier is
+// the engine's to split, so it is found as today. The terms are joined by
+// one space, which is all the tokeniser needs.
+func normWords(text string) string {
+	var b strings.Builder
+	b.Grow(len(text))
+	for text != "" {
+		r, size := utf8.DecodeRuneInString(text)
+		if !isTermRune(r) {
+			text = text[size:]
+			continue
+		}
+		end := size
+		for end < len(text) {
+			r, size = utf8.DecodeRuneInString(text[end:])
+			if !isTermRune(r) {
+				break
+			}
+			end += size
+		}
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(normTerm(text[:end]))
+		text = text[end:]
+	}
+	return b.String()
+}
+
+// isTermRune reports whether a rune continues a term, as in the engine's
+// index: a letter or a digit.
+func isTermRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// normTerm normalises one term.
+func normTerm(term string) string {
+	t := strings.ToLower(term)
+	cyrillic := true
+	for _, r := range t {
+		if !unicode.Is(unicode.Cyrillic, r) {
+			cyrillic = false
+			break
+		}
+	}
+	if !cyrillic {
+		return t
+	}
+	return stemRU(strings.ReplaceAll(t, "ё", "е"))
+}
+
+// stemRU reduces a Russian word — lower case, Cyrillic letters only — to
+// the stem its inflections share. An ending is cut only after the first
+// vowel (the RV region, as the published Snowball Russian stemmer names it,
+// whose order of steps this follows with tables of its own): the
+// derivational `ость` and `ост`, the perfective gerund, or the reflexive and
+// then the adjective's, the verb's or the noun's ending; then, until
+// nothing more comes off, the same derivational, the stem's `и`, and what a
+// word form ends with and its stem does not — a soft sign, an imperative's
+// `й`, an infinitive's `ть`, the past's `л` after a vowel and its `ил`/`ел`
+// after a consonant, the participle's `н` after a vowel. A word with no
+// vowel, or with nothing after its first one, is left as it is.
+//
+// A stem is not a lemma: forms of one word may keep two stems (a fleeting
+// vowel: "решает" and "решил"), and two words may share one; the word
+// search weighs what it finds. Unlike the Snowball stemmer, "делал" and
+// "делает" meet, "журнал" and "журнала" keep one stem, "сделан" and
+// "сделала" too, and the bare perfective `в` is not cut — it took the
+// `-ов` of a genitive plural for a gerund.
+func stemRU(w string) string {
+	rv := -1
+	for i, r := range w {
+		if isRUVowel(r) {
+			rv = i + utf8.RuneLen(r)
+			break
+		}
+	}
+	if rv < 0 || rv >= len(w) {
+		return w
+	}
+	s := w
+	if end := cutEnding(s, rv, derivational); end >= 0 {
+		s = s[:end]
+	}
+	if end := cutEnding(s, rv, perfective); end >= 0 {
+		s = s[:end]
+	} else {
+		if end := cutEnding(s, rv, reflexive); end >= 0 {
+			s = s[:end]
+		}
+		if end := cutEnding(s, rv, adjectival); end >= 0 {
+			s = s[:end]
+		} else if end := cutEnding(s, rv, verbal); end >= 0 {
+			s = s[:end]
+		} else if end := cutEnding(s, rv, noun); end >= 0 {
+			s = s[:end]
+		}
+	}
+	for cut := true; cut && len(s) > rv; {
+		cut = false
+		for _, endings := range [][]string{derivational, reflexive, iSuffix, dangling} {
+			if end := cutEnding(s, rv, endings); end >= 0 {
+				s, cut = s[:end], true
+			}
+		}
+		if end := cutTail(s, rv); end >= 0 {
+			s, cut = s[:end], true
+		}
+	}
+	return s
+}
+
+// The ending tables, each longest first.
+var (
+	// derivational: what makes a noun of an adjective — "новость",
+	// "специальность" — cut before the endings and after them, so that the
+	// nominative and the other cases meet.
+	derivational = []string{"ость", "ост"}
+	// perfective: the perfective gerund after a consonant, with its
+	// reflexive and its `ши`. The bare `в` is not here.
+	perfective = []string{"ившись", "ивши", "ывшись", "ывши"}
+	// reflexive: the reflexive of a verb.
+	reflexive = []string{"ся", "сь"}
+	// adjectival: the adjective's ending, a participle's too.
+	adjectival = []string{"ого", "его", "ому", "ему", "ими", "ыми", "ие", "ые", "ей", "ий", "ый", "ой", "ем", "им", "ым", "ом", "их", "ых", "ую", "юю", "ая", "яя", "ою", "ею", "ее", "ое"}
+	// verbal: the verb's ending.
+	verbal = []string{"ейте", "йте", "ишь", "ешь", "ите", "нно", "ет", "ит", "ут", "ют"}
+	// noun: the noun's ending.
+	noun = []string{"иями", "ями", "ами", "ием", "ией", "иям", "ах", "ях", "ев", "ов", "ие", "ье", "ей", "ой", "ий", "ям", "ам", "ем", "ом", "ию", "ия", "а", "е", "и", "о", "у", "ы", "ю", "я"}
+	// iSuffix: the stem's last `и`, once the ending is gone.
+	iSuffix = []string{"и"}
+	// dangling: what a word form ends with and its stem does not — a soft
+	// sign, an imperative's `й`, an infinitive's `ть`, the past's `ил` and
+	// `ел` after a consonant.
+	dangling = []string{"ейше", "ейш", "ть", "ь", "й", "ил", "ел"}
+)
+
+// cutEnding strips the longest of the endings that s ends with, when it
+// lies whole after the first vowel — in s[rv:]. It answers the length of
+// what remains, or -1 when none fits: the stem keeps its first vowel and
+// one letter more.
+func cutEnding(s string, rv int, endings []string) int {
+	for _, e := range endings {
+		if len(s)-len(e) >= rv && strings.HasSuffix(s, e) {
+			return len(s) - len(e)
+		}
+	}
+	return -1
+}
+
+// cutTail strips what no table of endings holds: the past's `л` after a
+// vowel other than и and е (their `ил` and `ел` are cut whole, so that
+// "говорил" and "говорит" meet), and the participle's `н` — as many as
+// stand there — after a vowel, when three letters at least remain: so
+// "сделан", "сделана" and "сделанный" keep the stem of "сделать", and
+// "данные" keeps its `нн` rather than become the particle "да".
+func cutTail(s string, rv int) int {
+	const past = "аяоыуюэ"
+	if len(s)-2 >= rv && strings.HasSuffix(s, "л") && len(s) >= 4 {
+		if before, _ := utf8.DecodeLastRuneInString(s[:len(s)-2]); strings.ContainsRune(past, before) {
+			return len(s) - 2
+		}
+	}
+	n := 0
+	for len(s) >= 2*(n+1) && s[len(s)-2*(n+1):len(s)-2*n] == "н" {
+		n++
+	}
+	if n == 0 || len(s) < 2*(n+1) || len(s)-2*n < rv || len(s)-2*n < 6 {
+		return -1
+	}
+	// Before the run a vowel, and not `и`: "логин" and "логи" are two words.
+	before, _ := utf8.DecodeLastRuneInString(s[:len(s)-2*n])
+	if !isRUVowel(before) || before == 'и' {
+		return -1
+	}
+	return len(s) - 2*n
+}
+
+// isRUVowel names the vowels of Russian.
+func isRUVowel(r rune) bool {
+	switch r {
+	case 'а', 'е', 'и', 'о', 'у', 'ы', 'э', 'ю', 'я':
+		return true
+	}
+	return false
+}
+
+// FillTextNorm makes the `text_norm` of the chunks that have none — written
+// before the normalisation was turned on — up to limit of them in `$id`
+// order after the id. One page: a read of the chunks' heading and text, and
+// one write that sets each its normalised property; nothing else of a chunk
+// changes and no audit row is written (the content is what it was, as in
+// the indexer's pass). It answers how many it made and the last id of the
+// page, the cursor of the next call; a page shorter than limit was the
+// last. A page's write is awaited like any request unless Unawaited is
+// given: a pass over many pages sends every page but its last that way.
+func (r *Repo) FillTextNorm(ctx context.Context, after int64, limit int, opts ...SendOption) (made int, last int64, err error) {
+	if limit <= 0 {
+		return 0, after, nil
+	}
+	page := NewPage(helixdb.LabelChunk).After("$id", after).Asc("$id").Limit(limit).Props("$id", "heading", "text")
+	page.Where(helix.SourceIsNull(PropTextNorm))
+	rows, err := r.Rows(ctx, page)
+	if err != nil {
+		return 0, after, opErr("fill normalised words", err)
+	}
+	w := newWrite("fill_chunk_text_norm")
+	for i := range rows {
+		n := strconv.Itoa(i)
+		w.Bind("k"+n, ByID(w.I64s("ids"+n, []int64{rows[i].ID()})))
+		w.Set("s"+n, "k"+n, "k"+n, helix.Props{helix.Prop(PropTextNorm, w.Str(PropTextNorm+n, normChunkText(rows[i].Str("heading"), rows[i].Str("text"))))})
+	}
+	ans, err := r.Send(ctx, w, opts...)
+	if err != nil {
+		return 0, after, opErr("fill normalised words", err)
+	}
+	for i := range rows {
+		if ans.Has("s" + strconv.Itoa(i)) {
+			made++
+		}
+	}
+	if len(rows) > 0 {
+		last = rows[len(rows)-1].ID()
+	}
+	return made, last, rowErr(rows)
+}
+
+// rowErr is the first decode error of a page of rows, or nil.
+func rowErr(rows []Row) error {
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
