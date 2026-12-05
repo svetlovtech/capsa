@@ -1,5 +1,9 @@
 # Retrieval eval: 75 questions, 4 methods
 
+> **Which store (2026-12-05).** Nothing in this report was measured on the graph: HelixDB was
+> measured on the other corpus, `agentops-okf`, and its three arms are in
+> [helixdb.md](helixdb.md). Every row below is the store's that the graph replaced.
+
 > **Which corpus, which questions (2026-12-04).** Every row of this report is
 > on the first experiment's corpus — the repository's own markdown
 > (`knowledge-base/…`, `backend/…`, `infra/…`) — and on its 75 questions as
