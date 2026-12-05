@@ -305,6 +305,7 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes) (order []string, s
 	add(scWrite, store.ScopeWrite, GroupTasks, taskClaimTool.Name, func() { addTool(&order, sdk, taskClaimTool, s.taskClaim) })
 	add(scWrite, store.ScopeWrite, GroupTasks, taskCreateTool.Name, func() { addTool(&order, sdk, taskCreateTool, s.taskCreate) })
 	add(scWrite, store.ScopeWrite, GroupTasks, taskUpdateTool.Name, func() { addTool(&order, sdk, taskUpdateTool, s.taskUpdate) })
+	add(scWrite, store.ScopeWrite, GroupTasks, taskNoteTool.Name, func() { addTool(&order, sdk, taskNoteTool, s.taskNote) })
 	add(scRead, store.ScopeRead, GroupSkills, skillListTool.Name, func() { addTool(&order, sdk, skillListTool, s.skillList) })
 	add(scRead, store.ScopeRead, GroupSkills, skillGetTool.Name, func() { addTool(&order, sdk, skillGetTool, s.skillGet) })
 	add(scSkills, store.ScopeSkills, GroupSkills, skillPutTool.Name, func() { addTool(&order, sdk, skillPutTool, s.skillPut) })

@@ -194,6 +194,17 @@ const taskUpdateSchema = `{
   "additionalProperties": false
 }`
 
+const taskNoteSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"},
+    "path": {"type": "string"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "Where you stopped, for the next holder: 1 to 2000 characters after trimming"}
+  },
+  "required": ["bundle", "path", "text"],
+  "additionalProperties": false
+}`
+
 const skillListSchema = `{
   "type": "object",
   "properties": {
