@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -383,4 +384,49 @@ func TestEvalCompareByAGateFile(t *testing.T) {
 	code, out = runArgs(t, "eval", "run", "--questions", set, "--slug", "evaltest", "--no-import", "--mode", "fts", "--split", split, "--gate", other)
 	assert.Equal(t, 2, code, out.stdout)
 	assert.Contains(t, out.stderr, "--gate is written for the set another and --split is made's")
+}
+
+// quoted is a figure the README's «Quality and cost» takes from a report
+// under docs/eval/: how the README writes it, and the report. A price or a
+// competitor's claim is not a report's to hold, and is not here.
+var quoted = []struct{ readme, report, says string }{
+	{"| 30 % | 50 % | 59 % | 67 % | 0.419 |", "helixdb.md", "| 30% | 50% | **59%** | 67% | 0.419 |"},
+	{"| 51 % | 74 % | 80 % | 86 % | 0.641 |", "helixdb.md", "| 51% | 74% | **80%** | 86% | 0.641 |"},
+	{"| 64 % | 89 % | 90 % | 90 % | 0.761 |", "helixdb.md", "| 64% | 89% | **90%** | 90% | 0.761 |"},
+	{"61.6 % and 72.7 % by words", "public_benchmark.md", "word search reached 61.6% and 72.7%"},
+	{"64.4 % and 75.3 % by vectors", "public_benchmark.md", "64.4% of NFCorpus questions and 75.3% of SciFact claims"},
+}
+
+// The README's numbers are held by the reports they quote: each figure is
+// read in README.md and in its report, written as each writes it (spaces and
+// a report's emphasis aside) — a number changed on one side alone fails here
+// and names both. Files alone: no server, no configuration.
+func TestReadmeQuotesTheEvalReports(t *testing.T) {
+	readme := squashed(readmeBytes(t, "../../README.md"))
+	for _, q := range quoted {
+		report := squashed(readmeBytes(t, filepath.Join("..", "..", "docs", "eval", q.report)))
+		assert.Contains(t, readme, squashed(q.readme), "README.md, «Quality and cost», against %s", q.report)
+		assert.Contains(t, report, squashed(q.says), "%s, which README.md's «Quality and cost» quotes", q.report)
+	}
+}
+
+// readmeBytes reads a document of the tree; it fails the test when it is not
+// where the repository keeps it.
+func readmeBytes(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+// squashed is a text as a figure is compared in it: no space of any kind, no
+// markdown emphasis.
+func squashed(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r), r == '*', r == ' ':
+			return -1
+		}
+		return r
+	}, s)
 }
