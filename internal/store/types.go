@@ -22,6 +22,14 @@ import (
 // or ranked there.
 const VectorDim = 1024
 
+// FirstVectorDim is the width every graph had before the width was a
+// setting — 1024, the only width there was: the identities recorded there
+// carry none (`<model>`, `<model>@v2`), and a vector of no recorded model
+// is that wide. The bare identities are kept at it whatever the shipped
+// width becomes, so a graph stored at it stays valid; the unrecorded vector
+// is ranked there, and only there.
+const FirstVectorDim = 1024
+
 // validVector reports whether v can be stored and compared at the width dim:
 // exactly that wide, finite components, not all zero (a zero vector has no
 // cosine). A store without a width (0: no provider) takes no vector.

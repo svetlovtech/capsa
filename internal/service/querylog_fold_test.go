@@ -16,7 +16,7 @@ import (
 // after a page that landed already. Seven rows of two tools, as the store's
 // fold test writes them.
 func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
-	svc, repo := newService(t, embed.NewFake(1024))
+	svc, repo := newService(t, embed.NewFake(store.VectorDim))
 	ctx := t.Context()
 	want := []store.QueryStats{
 		{Tool: "admin_search", Calls: 2, AvgLatencyMs: 6.5, AvgResults: 1},
@@ -105,7 +105,7 @@ var queryLogRows = []struct {
 // Stats do not move. A row no fold counted stays, and a pass over nothing
 // deletes nothing.
 func TestPruneQueryLogKeepsTheStatisticsOfStats(t *testing.T) {
-	svc, repo := newService(t, embed.NewFake(1024))
+	svc, repo := newService(t, embed.NewFake(store.VectorDim))
 	ctx := t.Context()
 	later := time.Now().Add(time.Hour)
 	for _, e := range queryLogRows {

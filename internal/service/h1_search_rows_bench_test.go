@@ -36,7 +36,7 @@ func BenchmarkH1SearchRows(b *testing.B) {
 			repo := store.New(testdb.New(b))
 			var provider embed.Provider
 			if m.fake {
-				provider = embed.NewFake(1024)
+				provider = embed.NewFake(store.VectorDim)
 			}
 			svc := New(repo, provider, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 			_, tok, err := svc.CreateToken(ctx, "agent", "agent-h1h", []string{store.ScopeRead, store.ScopeWrite}, nil)

@@ -55,7 +55,7 @@ func logging() (*slog.Logger, *bytes.Buffer) {
 func TestServerWiresEverything(t *testing.T) {
 	client := testdb.New(t)
 	repo := store.New(client)
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 50 * time.Millisecond, EmbeddingsModel: "fake"}, fake)
 	require.NoError(t, srv.Start(context.Background(), client, quietLogger()))
 	assert.True(t, srv.svc.HasEmbeddings())
@@ -156,14 +156,14 @@ func TestServerWiresEverything(t *testing.T) {
 	// A bad configuration is reported at startup, not at the first request —
 	// with an injected provider too: Validate always runs, and a fake provider
 	// needs no embeddings URL, only the server the client is built over.
-	bad := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 63}, embed.NewFake(1024))
+	bad := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 63}, embed.NewFake(store.VectorDim))
 	err = bad.Start(context.Background(), client, quietLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must be from 64 to 4096")
-	mismatch := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 512}, embed.NewFake(1024))
+	mismatch := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 512}, embed.NewFake(768))
 	err = mismatch.Start(context.Background(), client, quietLogger())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "1024 dimensions")
+	assert.Contains(t, err.Error(), "768 dimensions")
 	assert.Contains(t, err.Error(), "512")
 }
 
@@ -192,7 +192,7 @@ func TestServerStartRefusals(t *testing.T) {
 		want string
 	}{
 		{"a provider that cannot be built", NewServer(&Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "http://x/v1"}, nil), "embeddings provider:"},
-		{"a reranker that cannot be built", NewServer(&Config{HelixURL: "http://db:6969", RerankBaseURL: "https://x/v1", RerankAPI: "nope"}, embed.NewFake(1024)), "unknown rerank API"},
+		{"a reranker that cannot be built", NewServer(&Config{HelixURL: "http://db:6969", RerankBaseURL: "https://x/v1", RerankAPI: "nope"}, embed.NewFake(store.VectorDim)), "unknown rerank API"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -221,7 +221,7 @@ func TestServerStartRefusals(t *testing.T) {
 func TestServerWithReranker(t *testing.T) {
 	client := testdb.New(t)
 	cfg := &Config{HelixURL: "http://127.0.0.1:6969", RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
-	srv := NewServer(cfg, embed.NewFake(1024))
+	srv := NewServer(cfg, embed.NewFake(store.VectorDim))
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), client, logger))
 	assert.Contains(t, logs.String(), "capsa: reranker on")
@@ -234,7 +234,7 @@ func TestServerWithReranker(t *testing.T) {
 // once it answers.
 func TestIndexOnce(t *testing.T) {
 	client := testdb.New(t)
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969"}, fake)
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), client, logger))
@@ -273,7 +273,7 @@ func TestIndexOnce(t *testing.T) {
 	// A chunk the provider cannot take does not hold the others back: the
 	// pass embeds the rest, leaves it pending, and names its concept.
 	logs.Reset()
-	picky := &picky{Fake: embed.NewFake(1024)}
+	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
 	srv = NewServer(&Config{HelixURL: "http://127.0.0.1:6969"}, picky)
 	require.NoError(t, srv.Start(t.Context(), client, logger))
 	root = t.TempDir()

@@ -30,7 +30,7 @@ func (p *renamedProvider) Name() string { return p.name }
 // heals that concept on its own. The full-text search is untouched: a
 // chunk is found by its words whatever made its vector.
 func TestAModelSwitchIsRefusedThenHealed(t *testing.T) {
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	svc, _ := newService(t, fake)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
@@ -121,7 +121,7 @@ func TestNoProviderMeansNoStaleVectors(t *testing.T) {
 // *known* model, and an unrecorded one is, in the common case, the very
 // model still configured. It is counted stale, and `capsa index` stamps it.
 func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	f := newServiceFixture(t)
 	svc := New(f.repo, fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)

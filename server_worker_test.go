@@ -153,7 +153,7 @@ func TestWorkerExpiresSessions(t *testing.T) {
 // line says how many, never a note.
 func TestWorkerEmbedsWaitingEpisodes(t *testing.T) {
 	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 40 * time.Millisecond}, embed.NewFake(1024))
+	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 40 * time.Millisecond}, embed.NewFake(store.VectorDim))
 	logs := logSignal(make(chan string, 64))
 	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
 	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeRead, store.ScopeWrite}, nil)

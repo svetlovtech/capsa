@@ -162,7 +162,7 @@ func TestWrapAdminRefusesAPeerThatIsNotLoopback(t *testing.T) {
 
 func TestWrapAdminEndsADeadSession(t *testing.T) {
 	repo := store.New(testdb.New(t))
-	svc := service.New(repo, embed.NewFake(1024), slog.New(slog.DiscardHandler), service.Config{})
+	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	alice := openSession(t, svc, "alice")
 	bob := openSession(t, svc, "bob")
 	// A session that ran out on the server's clock, made behind the service:
@@ -246,7 +246,7 @@ func TestWrapAdminKeepsTheBearer(t *testing.T) {
 
 func TestWrapAdminStoreUnavailable(t *testing.T) {
 	token := openSession(t, newService(t), "alice")
-	dead := service.New(store.New(closedClient(t)), embed.NewFake(1024), slog.New(slog.DiscardHandler), service.Config{})
+	dead := service.New(store.New(closedClient(t)), embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 	h := WrapAdmin(dead, store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("an unavailable store admits nothing")
 	}))

@@ -686,24 +686,24 @@ func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 	}
 
 	// The index's dimension is the configured one, on a server with no
-	// vector index to start from: a configuration of 512 builds the two at
-	// 512, and one of 1024 is then refused — the index exists with another
-	// definition — until they are dropped and built again at 1024.
+	// vector index to start from: a configuration of 768 builds the two at
+	// 768, and one of the shipped width is then refused — the index exists
+	// with another definition — until they are dropped and built again.
 	client := testdb.NewDim(t, 0)
-	narrow := helixdb.VectorIndexes(512)
+	narrow := helixdb.VectorIndexes(768)
 	defer func() {
 		// Best effort, on a context of the cleanup's own: the server is left
 		// with no vector index, as the harness remembers it.
 		ctx := context.Background()
-		for _, vix := range helixdb.VectorIndexes(1024) {
+		for _, vix := range helixdb.VectorIndexes(768) {
 			_ = client.Drop(ctx, vix)
 		}
 	}()
-	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "m", EmbeddingsDim: 512}
+	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "m", EmbeddingsDim: 768}
 	repo, err := cfg.NewRepo(t.Context(), client)
 	require.NoError(t, err)
 	assert.NotNil(t, repo)
-	_, err = client.Ensure(t.Context(), 512)
+	_, err = client.Ensure(t.Context(), 768)
 	require.NoError(t, err, "the vector indexes are at the configured width")
 	var conflict *helixdb.DefinitionConflictError
 	_, err = client.Ensure(t.Context(), VectorDim)
@@ -713,7 +713,7 @@ func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, built, "every other index was built; the vector ones are the configured width's")
 
-	// Unset, the shipped width: 1024.
+	// Unset, the shipped width.
 	cfg.EmbeddingsDim = 0
 	assert.Equal(t, uint(VectorDim), cfg.VectorWidth())
 	for _, vix := range narrow {
@@ -733,7 +733,7 @@ func TestDoctorCountsTheVectorsThatWait(t *testing.T) {
 	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "fake"}
 	repo, err := cfg.NewRepo(t.Context(), client)
 	require.NoError(t, err)
-	svc, err := cfg.NewService(repo, embed.NewFake(1024), slog.New(slog.DiscardHandler))
+	svc, err := cfg.NewService(repo, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	_, writer, err := svc.CreateToken(t.Context(), "agent", "a", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
@@ -758,8 +758,8 @@ func TestDoctorCountsTheVectorsThatWait(t *testing.T) {
 	assert.Equal(t, StatusWarn, waiting.Status)
 	assert.Contains(t, waiting.Detail, "1 chunks carry a vector")
 	assert.Contains(t, waiting.Fix, "capsa index")
-	narrow := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "fake", EmbeddingsDim: 512}
-	assert.Equal(t, "fake@512", narrow.VectorIdentity(), "another width is another identity")
+	narrow := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "fake", EmbeddingsDim: 768}
+	assert.Equal(t, "fake@768", narrow.VectorIdentity(), "another width is another identity")
 	assert.Equal(t, StatusWarn, check(WithVectorIdentity(narrow.VectorIdentity())).Status)
 }
 

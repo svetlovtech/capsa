@@ -45,7 +45,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	repo := store.New(testdb.New(t))
-	svc := service.New(repo, embed.NewFake(1024), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	f := &fixture{svc: svc, plain: map[string]string{}}
 	f.srv = New(svc, Options{Version: "test"})
 	for name, scopes := range map[string][]string{
@@ -1799,7 +1799,7 @@ func TestDeprecateChanged(t *testing.T) {
 // either the whole write is there or nothing of it is.
 func TestSkillFilesAtomic(t *testing.T) {
 	repo := store.New(testdb.New(t))
-	blocking := &blockingProvider{Provider: embed.NewFake(1024), started: make(chan struct{})}
+	blocking := &blockingProvider{Provider: embed.NewFake(store.VectorDim), started: make(chan struct{})}
 	svc := service.New(repo, blocking, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	f := &fixture{svc: svc, plain: map[string]string{}}
 	f.srv = New(svc, Options{Version: "test"})
