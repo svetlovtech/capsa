@@ -423,6 +423,11 @@ var quoted = []struct{ readme, report, says string }{
 	{"on SciFact 0.642", "public_benchmark.md", "0.64156"},
 	{"reaches 0.325 and", "public_benchmark.md", "0.32486"},
 	{"0.671", "public_benchmark.md", "0.67097"},
+	// The resource benchmark: the README rounds, and writes seconds where the
+	// report writes milliseconds.
+	{"capsa 16 to 37 MiB", "resources.md", "16.2"},
+	{"HelixDB 68 to 831 MiB", "resources.md", "830.6"},
+	{"a search by words at p95", "resources.md", "Word | 37.2 | 522.5 | 1189.96"},
 }
 
 // decimalFigure is a number written with a decimal point.
