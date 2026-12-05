@@ -258,8 +258,9 @@ v0.0.13–v0.0.21.
   after a watermark into a counter a tool, off the search's path
   (`Service.FoldQueryLog`, the janitor's door; `Stats` folds a small page
   before it reads), and `QueryStats` reads the counters and the unfolded
-  tail. Until a janitor's pass deletes old rows, the log's size is the
-  installation's to watch.
+  tail, walked to its end in pages — a backlog before the fold is true in
+  the statistics, and costs a page a thousand rows of it. Until a janitor's
+  pass deletes old rows, the log's size is the installation's to watch.
 
 ## 7. Known issues that touch capsa (GitHub, read 2026-12-03)
 

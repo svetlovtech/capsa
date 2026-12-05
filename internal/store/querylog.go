@@ -93,38 +93,39 @@ func (r *Repo) RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, e
 // in the vector mode (`vector` exactly: `vector+rerank` is another mode), the
 // mean latency and result count, and when the tool was last used. Ordered by
 // tool. It reads the counters the fold keeps and the unfolded tail after the
-// watermark — a page of queryLogTailRows by `at`, added up here — and never
-// the label: no answer grows with the log. The tail is the rows of the last
-// grace once the fold is caught up; a page that comes back full leaves what
-// is after it to the janitor.
+// watermark — pages by `at`, walked to their end and added up here — and
+// never the label: no answer grows with the folded log. The tail is the rows
+// of the last grace once the fold is caught up. A backlog left for the
+// janitor — every log written before the fold existed — costs a page of it,
+// here as in the fold, and the statistics are true all the same; a full
+// page is cut at a whole millisecond, so the next one, bound after the last
+// row kept, reads that millisecond from its start.
 func (r *Repo) QueryStats(ctx context.Context) ([]QueryStats, error) {
 	counters, err := r.queryLogCounters(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := r.Rows(ctx, NewPage(helixdb.LabelQueryLog).After("at", queryLogBound(counters.watermark)).Asc("at").
-		Limit(queryLogTailRows).Props("tool", "mode", "latency_ms", "results", "at"))
-	if err != nil {
-		return nil, opErr("query stats", err)
-	}
-	for i := range rows {
-		if err := rows[i].Err(); err != nil {
-			return nil, fmt.Errorf("query stats: %w", err)
+	bound := queryLogBound(counters.watermark)
+	for {
+		rows, err := r.Rows(ctx, NewPage(helixdb.LabelQueryLog).After("at", bound).Asc("at").
+			Limit(queryLogTailRows).Props("tool", "mode", "latency_ms", "results", "at"))
+		if err != nil {
+			return nil, opErr("query stats", err)
 		}
-		s := counters.tools[rows[i].Str("tool")]
-		if s == nil {
-			s = &queryLogSum{}
-			counters.tools[rows[i].Str("tool")] = s
+		for i := range rows {
+			if err := rows[i].Err(); err != nil {
+				return nil, fmt.Errorf("query stats: %w", err)
+			}
 		}
-		s.calls++
-		if rows[i].Str("mode") == "vector" {
-			s.vector++
+		full := len(rows) == queryLogTailRows
+		if full {
+			rows = cutQueryLogBefore(rows, rows[len(rows)-1].Time("at"))
 		}
-		s.latency += int64(rows[i].Int("latency_ms"))
-		s.results += int64(rows[i].Int("results"))
-		if at := rows[i].Time("at"); at.After(s.last) {
-			s.last = at
+		addQueryLogRows(counters.tools, rows)
+		if !full {
+			break
 		}
+		bound = Millis(rows[len(rows)-1].Time("at"))
 	}
 	out := make([]QueryStats, 0, len(counters.tools))
 	for tool, s := range counters.tools {
