@@ -188,68 +188,6 @@
         </section>
       </div>
       <div class="wrap page">
-        <section class="why-capsa" id="why-capsa" aria-labelledby="why-title">
-          <h2 id="why-title">Why keep your project in capsa?</h2>
-          <dl>
-            <div><dt>Switch assistants mid-project.</dt>
-              <dd>Make a decision in Claude Code. Open Cursor, connect it to the same project, and ask what you decided.</dd></div>
-            <div><dt>Search from the first note.</dt>
-              <dd>Built-in word search works immediately and needs no paid AI service. Add a local model to find notes even when you remember them in different words.</dd></div>
-            <div><dt>Take the notes with you.</dt>
-              <dd>You run the memory on your computer or server. Export the project as linked Markdown files you can open in any text editor.</dd></div>
-          </dl>
-        </section>
-        <section class="spread" id="quickstart" aria-labelledby="start-title">
-          <div class="intro">
-            <h2 id="start-title">Start with one decision.</h2>
-            <p>
-              Paste this request into a coding assistant with terminal access to your computer.
-            </p>
-            <blockquote id="setup-request">Use the <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md">capsa setup guide</a> to install it on my computer. Connect this assistant and help me save my first project decision.</blockquote>
-            <button class="copy-request" type="button" data-copy="setup-request" aria-live="polite" hidden>Copy setup request</button>
-          </div>
-          <div class="commands">
-            <p class="manual-intro">Setting it up yourself? With Git and Docker Compose installed, run these commands to try the hiking guide in Claude Code.</p>
-            <div class="shell">
-              <div class="shell-bar">
-                <span>Terminal · Docker Compose</span
-                ><button type="button" data-copy="compose" aria-live="polite" hidden>Copy commands</button>
-              </div>
-              <pre tabindex="0"><code id="compose">git clone https://github.com/svetlovtech/capsa.git
-cd capsa
-docker compose up -d --build --wait
-docker compose exec capsa /capsa ready
-docker compose cp site/example/. capsa:/tmp/guide
-docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
-docker compose exec capsa /capsa token create --name guide-agent --scopes read,write --bundles guide --client claude-code</code></pre>
-            </div>
-            <p>
-              Run the command printed in <code>client_config.command</code> to connect Claude Code. Start
-              a new chat and ask your connected assistant, “Which cover did we choose for the guide?” It can
-              now search the imported notes.
-            </p>
-            <details>
-              <summary>Other ways to install</summary>
-              <p>
-                Build from <code>main</code> with Go 1.27 using
-                <code>go install github.com/svetlovtech/capsa/cmd/capsa@main</code>, or run the
-                <code>ghcr.io/svetlovtech/capsa:edge</code> image alongside HelixDB.
-                <a href="https://github.com/svetlovtech/capsa#get-it">Check the release status and installation commands</a>.
-              </p>
-            </details>
-            <details>
-              <summary>Use a local embedding model</summary>
-              <p>
-                With Ollama running on the host, pull <code>bge-m3</code>, then set these values in the
-                clone’s <code>.env</code>. Recreate the capsa container with
-                <code>docker compose up -d</code> and run
-                <code>docker compose exec capsa /capsa index</code> to embed pending chunks.
-              </p>
-              <pre><code>CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
-CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
-            </details>
-          </div>
-        </section>
         <section class="meaning" id="meaning" aria-labelledby="meaning-title">
           <div class="meaning-copy">
             <h2 id="meaning-title">A whole archive. <em>One answer.</em></h2>
@@ -344,6 +282,68 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             </figcaption>
           </figure>
           <p class="meaning-benchmark">In a separate test, capsa searched <strong>5,758 passages</strong> across 898 notes. Median search time by meaning was <strong>829 ms</strong> over 75 questions. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/helixdb.md">See the measurements</a>.</p>
+        </section>
+        <section class="why-capsa" id="why-capsa" aria-labelledby="why-title">
+          <h2 id="why-title">Why keep your project in capsa?</h2>
+          <dl>
+            <div><dt>Switch assistants mid-project.</dt>
+              <dd>Make a decision in Claude Code. Open Cursor, connect it to the same project, and ask what you decided.</dd></div>
+            <div><dt>Search from the first note.</dt>
+              <dd>Built-in word search works immediately and needs no paid AI service. Add a local model to find notes even when you remember them in different words.</dd></div>
+            <div><dt>Take the notes with you.</dt>
+              <dd>You run the memory on your computer or server. Export the project as linked Markdown files you can open in any text editor.</dd></div>
+          </dl>
+        </section>
+        <section class="spread" id="quickstart" aria-labelledby="start-title">
+          <div class="intro">
+            <h2 id="start-title">Start with one decision.</h2>
+            <p>
+              Paste this request into a coding assistant with terminal access to your computer.
+            </p>
+            <blockquote id="setup-request">Use the <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md">capsa setup guide</a> to install it on my computer. Connect this assistant and help me save my first project decision.</blockquote>
+            <button class="copy-request" type="button" data-copy="setup-request" aria-live="polite" hidden>Copy setup request</button>
+          </div>
+          <div class="commands">
+            <p class="manual-intro">Setting it up yourself? With Git and Docker Compose installed, run these commands to try the hiking guide in Claude Code.</p>
+            <div class="shell">
+              <div class="shell-bar">
+                <span>Terminal · Docker Compose</span
+                ><button type="button" data-copy="compose" aria-live="polite" hidden>Copy commands</button>
+              </div>
+              <pre tabindex="0"><code id="compose">git clone https://github.com/svetlovtech/capsa.git
+cd capsa
+docker compose up -d --build --wait
+docker compose exec capsa /capsa ready
+docker compose cp site/example/. capsa:/tmp/guide
+docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
+docker compose exec capsa /capsa token create --name guide-agent --scopes read,write --bundles guide --client claude-code</code></pre>
+            </div>
+            <p>
+              Run the command printed in <code>client_config.command</code> to connect Claude Code. Start
+              a new chat and ask your connected assistant, “Which cover did we choose for the guide?” It can
+              now search the imported notes.
+            </p>
+            <details>
+              <summary>Other ways to install</summary>
+              <p>
+                Build from <code>main</code> with Go 1.27 using
+                <code>go install github.com/svetlovtech/capsa/cmd/capsa@main</code>, or run the
+                <code>ghcr.io/svetlovtech/capsa:edge</code> image alongside HelixDB.
+                <a href="https://github.com/svetlovtech/capsa#get-it">Check the release status and installation commands</a>.
+              </p>
+            </details>
+            <details>
+              <summary>Use a local embedding model</summary>
+              <p>
+                With Ollama running on the host, pull <code>bge-m3</code>, then set these values in the
+                clone’s <code>.env</code>. Recreate the capsa container with
+                <code>docker compose up -d</code> and run
+                <code>docker compose exec capsa /capsa index</code> to embed pending chunks.
+              </p>
+              <pre><code>CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
+CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
+            </details>
+          </div>
         </section>
         <section class="flow-section" id="choices" aria-labelledby="work-title">
           <div class="flow-heading">
