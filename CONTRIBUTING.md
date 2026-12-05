@@ -35,7 +35,7 @@ Tests come in four kinds (AGENTS.md §5, rule 8):
 | Live | a server that is already running — a throwaway | `TestLive*` in `internal/helixdb`; `HELIX_URL` |
 | Over private material | the private benchmark — never on a runner | skips without `X1_KEPT_DIR` |
 
-The first two are the suite. The tests that touch the store need the server above: without `HELIX_URL` or `HELIX_BIN` they skip, and the message names the ways to give them one — a skip is not a pass. With one, every test gets an empty graph with every index of the schema built.
+The first two are the suite. The tests that touch the store need a HelixDB: the harness takes one from the pinned image through Docker, or from `HELIX_BIN` or `HELIX_URL`. Without any of the three they skip, and the message names the ways — a skip is not a pass. With one, every test gets an empty graph with every index of the schema built.
 
 ```bash
 go test -race -shuffle=on -count=1 ./...

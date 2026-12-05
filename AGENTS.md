@@ -360,8 +360,12 @@ minutes away from its first write.
    - **Over private material** — skip without it, on purpose (`TestX1KeptAnswers`:
      `X1_KEPT_DIR`, `X1_QUESTIONS`): the benchmark is private; such a test never
      runs on a runner and never carries the material.
-   In every kind: `-race`, testify, table-driven, no network, no timing, no
-   randomness; a flaky test is rewritten or removed, never skipped. **A new test is
+   In every kind: `-race`, testify, table-driven; no network beyond the loopback
+   a test's own server listens on; no timing a slow machine can break (a test that
+   measures an interval — `TestAnUnawaitedSequenceEndsInOneInterval` — runs on a
+   server of its own, with the interval it names, and bounds wide enough to say so
+   in a comment); no randomness; a flaky test is rewritten or removed, never
+   skipped. **A new test is
    a unit test unless what it checks is the server's answer**; the kinds are not
    mixed in one test — a test with the server does not also stub what the server
    would answer.
@@ -379,8 +383,10 @@ minutes away from its first write.
 
 - **A green `go test ./...` proves what ran, not what was skipped.** Without Docker,
   `HELIX_BIN` or `HELIX_URL` the server tests skip; the live tests skip wherever
-  `HELIX_URL` is unset. Count them before calling a suite green:
-  `go test -json ./... | grep -c '"Action":"skip"'`.
+  `HELIX_URL` is unset. Count them before calling a suite green, with the exit
+  status of `go test` kept — never through a pipe, whose status is `grep`'s:
+  `go test -race -json ./... > suite.json; echo "go test exit=$?"; grep -c
+  '"Action":"skip"' suite.json`.
 - `.env` in the working directory **wins over the environment** (`godotenv.Overload`);
   `ENV_FILE` names another file. A stale `.env` overrides your exported variables.
 - `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` is read with `envInstruction`: an unset value is
