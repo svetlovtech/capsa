@@ -291,7 +291,9 @@ report before it was measured on the store the graph replaced: a number
 for the graph is written only after it is measured on it. `capsa eval run` asks the
 questions through the service — the call `memory_search` makes, in process — and
 writes the JSON that `capsa eval compare` sets against the last run, exiting 1 on a
-drop (README, "Measure").
+drop (README, "Measure"). The presets — quality × price × latency on the graph,
+the shipped values and what is still not measured — are [docs/eval/presets.md](docs/eval/presets.md):
+its rows are measured on the graph, each with its run, and the rows before the graph stand apart.
 
 **Add a CLI command.** One file in `cmd/capsa/`, `newXCmd(c *cli)`, registered in
 `newRootCmd` (`root.go`). Usage errors through `usagef` (exit 2); the server

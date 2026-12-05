@@ -239,7 +239,15 @@ Also at the store, on a server keeping its graph in memory (the same report): a 
 
 **What a search costs.** No generation model is called per query: one embeddings call for the query's vector (a repeated query reuses a cached one) and a sort. With a local endpoint nothing leaves the host and nothing is billed; with a hosted one that call is — 0.003 to 0.033 USD per 1,000 queries for the default model, in two runs that differ ten times for a reason not measured ([docs/design.md](docs/design.md)). The optional reranker adds about $0.00014 a query with `rerank-3-lite` ([docs/eval/rerank.md](docs/eval/rerank.md), 2026-12-04, on the store before the graph). Embedding the benchmark's 5,758 chunks once cost 0.006–0.033 USD through a hosted provider that day ([docs/eval/helixdb.md](docs/eval/helixdb.md)); a local embeddings endpoint keeps every text on the host, and a hosted one sees every chunk, every waiting episode and every query in plaintext.
 
-Presets — a named choice of quality, price and latency — are not published yet.
+**The presets — quality × price × latency.** A preset is a named choice of an embedding recipe, a model and its width, and a reranker or none. On the graph, the same 75 questions — [docs/eval/presets.md](docs/eval/presets.md), 2026-12-05, every number there with its run:
+
+| Preset | What it is | R@5 / MRR@10 on the graph | USD per 1,000 searches | p50 / p95 | What you set |
+| --- | --- | --- | --- | --- | --- |
+| `local` | a local model; nothing leaves the host, nothing is billed | not measured through the product | 0 | not measured | `CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_DIM` — a proposal, not offered |
+| `cheap` | recipe `v2`, the default model, no reranker | 88.6 % / 0.749 at 1024 wide; not measured at 512 | 0.033 at 1024 wide | not measured | the shipped values; at this commit `CAPSA_EMBEDDINGS_RECIPE=v2` and `CAPSA_EMBEDDINGS_DIM=512` |
+| `best` | recipe `v1` with `rerank-3-lite` | 90.0 % / 0.761 | 0.14, plus the query's embedding | 1.4 s / 9.5 s | `CAPSA_EMBEDDINGS_RECIPE=v1` and the reranker's variables ("Reranking" below) |
+
+`best` is the highest recall measured, whatever it costs; `cheap` is the least expensive arm within three questions of it — one question under it, with no reranker to pay. **The values capsa ships with are `cheap`'s.** At this commit `v1` and 1024 wide are still the defaults, so `cheap` is the two variables above until each becomes the default in a commit of its own. What a switch costs a stored installation: every stored vector is another identity's until `capsa index` has made it again — a whole pass, and `capsa doctor` counts the chunks that wait; and a graph that already holds 1024-wide vectors cannot take a 512-wide index, so it keeps `CAPSA_EMBEDDINGS_DIM=1024` (the page says why). What the narrower width moves: a vector is half the bytes — 11.8 MB for the benchmark's 5,758 chunks against 23.6 MB — and the store's search answers 28 % faster at p50; the [resource benchmark](docs/eval/resources.md) ran at 1024. Measured for no preset: the price per 1M tokens written (an import of those chunks cost 0.006–0.033 USD) and the latency of `v2`.
 
 ## Security
 
