@@ -2,9 +2,9 @@
 # goes to Codecov), govulncheck, the licences of the bundled modules, a
 # cross-platform build matrix, the GoReleaser config and an end-to-end smoke
 # test — the definition of done of AGENTS.md §7 — shellcheck over the shell
-# scripts, the hygiene of a pull request, the links of the documentation and
-# the registry entry against its schema. Runs on every push to main and every
-# pull request; a newer push cancels the older run.
+# scripts, the hygiene of a pull request, the links of the documentation, the
+# registry entry against its schema and the fuzzing of okf. Runs on every
+# push to main and every pull request; a newer push cancels the older run.
 name: CI
 
 on:
@@ -408,3 +408,66 @@ jobs:
           /tmp/server-json-venv/bin/python scripts/server-json.py \
             --file server.json \
             --schema https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
+
+  # -------------------------------------------------------------------------
+  # Fuzzing where untrusted input enters: the okf package parses the bundle
+  # a user imports, and other projects import it (its two targets are
+  # okf/fuzz_test.go: a concept file, and the target of a link line). Twenty
+  # seconds a target on every push to main, and on a pull request that
+  # touches okf/ — the seeds of a target run with the suite in the test job
+  # whatever the pull request touches. A crash is a failing input under
+  # okf/testdata/fuzz/, committed with the fix and never a disabled target;
+  # the artifact of a failed run holds it.
+  # -------------------------------------------------------------------------
+  fuzz:
+    name: Fuzz okf
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The tip of the base branch: whether okf/ changed is a diff from it.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Did okf/ change?
+        id: changed
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && git diff --quiet --name-only "origin/${BASE_REF}...HEAD" -- okf/; then
+            echo "okf=false" >> "$GITHUB_OUTPUT"
+            echo "okf/ did not change: not fuzzed (its seeds ran in the test job)"
+          else
+            echo "okf=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A crash is written to okf/testdata/fuzz/<target>/ and fails here.
+      - name: Fuzz each target (20 seconds)
+        if: steps.changed.outputs.okf == 'true'
+        run: |
+          set -euo pipefail
+          targets="$(grep -h -o '^func Fuzz[A-Za-z0-9_]*' okf/*_test.go | sed 's/^func //' | sort)"
+          n=0
+          for target in $targets; do
+            n=$((n + 1))
+            echo "== okf: ${target}, 20 s"
+            go test -run '^$' -fuzz "^${target}\$" -fuzztime 20s -fuzzminimizetime 10s ./okf/
+          done
+          echo "fuzz: ${n} targets, 20 s each, no crash"
+
+      - name: Keep a failing input
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: okf-fuzz-inputs
+          path: okf/testdata/fuzz/
+          if-no-files-found: ignore
+          retention-days: 14
