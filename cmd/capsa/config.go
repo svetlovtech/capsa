@@ -609,22 +609,27 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 				r.Error = err.Error()
 				return r.finish()
 			}
-			defer client.Close()
+			defer func() { _ = client.Close() }()
 			report, err := capsa.Doctor(cmd.Context(), client, c.cfg.VectorWidth(), false, c.logger)
 			if err != nil {
 				r.Error = err.Error()
 				return r.finish()
 			}
-			r.Database.Reachable = true
 			if report.IndexesBuilt != nil {
 				r.IndexesBuilt = report.IndexesBuilt
 			}
+			r.Database.Reachable = true
 			for _, check := range report.Checks {
 				switch check.Status {
 				case capsa.StatusFailed:
 					r.Error += check.Name + ": " + check.Detail + "; "
+					if check.Name == "server" {
+						r.Database.Reachable = false
+					}
 				case capsa.StatusWarn:
 					r.Warnings = append(r.Warnings, check.Name+": "+check.Detail)
+				case capsa.StatusOK:
+					// Said in full by `capsa doctor`; the check needs no word here.
 				}
 			}
 			r.Error = strings.TrimSpace(strings.TrimSuffix(r.Error, ";"))
