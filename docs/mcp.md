@@ -240,18 +240,19 @@ the ceiling of every group set moved with its measured number
 
 After the passes on the tools of 2026-12-05 — an error that ends with what
 to do next, `memory_list`'s slim default page, the lint counts on a write's
-answer — the same measurement as **bytes / tokens**, a token being
+answer, the three corrected parameter descriptions (§6) — the same
+measurement as **bytes / tokens**, a token being
 `o200k_base`'s (a proxy for the agents' models: about 4.2 B a token over
 this catalog):
 
 | Profile | all groups | `CAPSA_TOOLS=memory` | `memory,consolidate` | `memory,lint` | `memory,tasks` | `memory,skills` |
 | --- | --- | --- | --- | --- | --- | --- |
-| read | 15 371 / 3 739 (10 tools) | 6 795 / 1 653 (5) | 9 757 / 2 376 (6) | 8 447 / 2 059 (6) | 8 154 / 1 979 (6) | 9 398 / 2 284 (7) |
-| read + write | 24 794 / 5 964 (18) | 11 407 / 2 736 (9) | 15 851 / 3 806 (11) | 13 059 / 3 142 (10) | 16 095 / 3 857 (13) | 14 010 / 3 367 (11) |
-| all (with skills) | 27 155 / 6 536 (20) | the same (9) | the same (11) | the same (10) | the same (13) | 16 371 / 3 939 (13) |
+| read | 15 416 / 3 747 (10 tools) | 6 811 / 1 656 (5) | 9 773 / 2 379 (6) | 8 492 / 2 067 (6) | 8 170 / 1 982 (6) | 9 414 / 2 287 (7) |
+| read + write | 24 874 / 5 982 (18) | 11 423 / 2 739 (9) | 15 867 / 3 809 (11) | 13 104 / 3 150 (10) | 16 146 / 3 870 (13) | 14 026 / 3 370 (11) |
+| all (with skills) | 27 235 / 6 554 (20) | the same (9) | the same (11) | the same (10) | the same (13) | 16 387 / 3 942 (13) |
 
 By part, every tool (all groups, all scopes): descriptions 4 441 B / 986 t,
-input schemas 10 080 / 2 427, output schemas 9 184 / 2 338, annotations
+input schemas 10 160 / 2 437, output schemas 9 184 / 2 338, annotations
 1 579 / 466, names 235 / 52; the rest, about 1 640 B, is the keys, braces
 and commas of the entries and of the list.
 
@@ -363,6 +364,21 @@ description is within 50 words, says what the tool does **not** do and
 carries an example only where two arguments must go together;
 `TestCatalogRatchet` holds the cap and a ceiling per group set. "Read" tools
 carry `readOnlyHint`.
+
+**A parameter carries a description only for a call an agent got wrong**, and
+`bundle` stays required wherever the tool's job is within one bundle
+(`TestParameterRatchet` holds both, parameter × tool). Decided on the
+usability test of 2026-12-05 — 282 calls in 55 runs, on a token that reads
+two bundles: `bundle` was left out only where the schema lets it
+(`memory_search`, and `memory_changes` on one agent) and never where a tool
+requires it — no call was refused for it — and no run had a one-bundle
+token, so the default of the only bundle is not built. Of the 26 parameters
+without a description none got one: `include_deprecated`, `action`, `name`
+and `path` were never misgiven. Three that had one were corrected:
+`memory_search`'s `type` is an exact match, so it says *case-sensitive*
+(`note` found no `Note`); `okf_lint`'s `bundle` says *never together with
+`content`* (the tool refuses both, and three calls gave both);
+`task_create`'s `description` sends the work to `body`.
 
 ### Memory
 

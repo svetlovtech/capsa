@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -140,12 +143,19 @@ func TestCatalogTable(t *testing.T) {
 	fmt.Printf("\ncatalog: tools/list bytes, about tokens (tools) per scope profile — read | read+write | all\n")
 	reader := &store.Token{Name: "reader", Scopes: []string{store.ScopeRead}}
 	writer := &store.Token{Name: "writer", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	// CAPSA_CATALOG_DUMP names a directory: every cell's tools/list is
+	// written there as compact JSON (<group set>.<profile>.json), for a
+	// tokenizer outside the test.
+	dump := os.Getenv("CAPSA_CATALOG_DUMP")
 	for _, set := range groupSets {
 		cells := make([]string, 0, 3)
-		for _, tok := range []*store.Token{reader, writer, allScopes} {
+		for i, tok := range []*store.Token{reader, writer, allScopes} {
 			tools, _ := listedTools(t, tok, set.groups)
 			raw, err := json.Marshal(tools)
 			require.NoError(t, err)
+			if dump != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(dump, fmt.Sprintf("%s.%s.json", set.name, []string{"read", "write", "all"}[i])), raw, 0o644))
+			}
 			cells = append(cells, fmt.Sprintf("%6d, ~%5d (%2d)", len(raw), estTokens(len(raw)), len(tools.Tools)))
 		}
 		fmt.Printf("  %-20s %s\n", set.name, strings.Join(cells, " | "))
@@ -167,12 +177,12 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	"all":                {27200, 4580, 10390, 9460, 1630}, // 27 155 B, 6 448 t (20 tools), 2026-12-05: descriptions 4 441 / 1 055 t, input 10 080 / 2 394, output 9 184 / 2 182, annotations 1 579 / 375
-	"memory":             {11500, 2090, 4640, 3360, 710},   // 11 407 / 2 710 (9 tools): descriptions 2 024 / 481 t, input 4 496 / 1 068, output 3 255 / 773, annotations 686 / 163
-	"memory+consolidate": {16000, 2750, 6090, 5480, 870},   // 15 851 / 3 767 (11 tools): descriptions 2 667 / 634 t, input 5 906 / 1 403, output 5 315 / 1 262, annotations 841 / 200
-	"memory+lint":        {13200, 2340, 5160, 4100, 810},   // 13 059 / 3 102 (10 tools): descriptions 2 268 / 539 t, input 5 009 / 1 190, output 3 978 / 945, annotations 777 / 185
-	"memory+tasks":       {16200, 2940, 6630, 4650, 1060},  // 16 095 / 3 823 (13 tools): descriptions 2 852 / 677 t, input 6 433 / 1 528, output 4 507 / 1 070, annotations 1 024 / 243
-	"memory+skills":      {16450, 2810, 6410, 5310, 1030},  // 16 371 / 3 889 (13 tools): descriptions 2 726 / 648 t, input 6 220 / 1 477, output 5 149 / 1 223, annotations 995 / 236
+	"all":                {28060, 4580, 10470, 9460, 1630}, // 27 235 B (20 tools), 2026-12-05: descriptions 4 441, input 10 160, output 9 184, annotations 1 579 — the parameters' pass moved every input ceiling by what three corrected descriptions added (docs/mcp.md §6)
+	"memory":             {11500, 2090, 4650, 3360, 710},   // 11 423 (9 tools): descriptions 2 024, input 4 512, output 3 255, annotations 686
+	"memory+consolidate": {16000, 2750, 6100, 5480, 870},   // 15 867 (11 tools): descriptions 2 667, input 5 922, output 5 315, annotations 841
+	"memory+lint":        {13200, 2340, 5210, 4100, 810},   // 13 104 (10 tools): descriptions 2 268, input 5 054, output 3 978, annotations 777
+	"memory+tasks":       {16200, 2940, 6680, 4650, 1060},  // 16 146 (13 tools): descriptions 2 852, input 6 484, output 4 507, annotations 1 024
+	"memory+skills":      {16450, 2810, 6430, 5310, 1030},  // 16 387 (13 tools): descriptions 2 726, input 6 236, output 5 149, annotations 995
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -250,4 +260,79 @@ func slimmed(t *testing.T, schema any) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), `"required"`)
 	assert.NotContains(t, string(raw), `"additionalProperties"`)
+}
+
+// TestParameterRatchet holds the parameters as the usability test left them
+// (docs/mcp.md §6): a parameter carries a description only for a call an
+// agent got wrong — one nobody misgave says nothing, and the catalog does not
+// grow by prose — and `bundle` stays required wherever the tool's job is
+// within one bundle: no agent omitted it there. The table is tool → the
+// parameters without a description (alphabetical) | the required ones (the
+// schema's order); a change here names, in its comment, the run behind it.
+func TestParameterRatchet(t *testing.T) {
+	// The three descriptions the usability test corrected (2026-12-05): the
+	// type filter is an exact match (one agent gave `note` for `Note`: 0
+	// hits), okf_lint refuses a bundle beside a draft (three calls), and the
+	// work of a task goes in its body, not its description (one agent).
+	corrected := map[string]map[string]string{
+		searchTool.Name:     {"type": "case-sensitive"},
+		lintTool.Name:       {"bundle": "never together with content"},
+		taskCreateTool.Name: {"description": "goes in body"},
+	}
+	table := map[string][2]string{
+		"memory_search":      {"include_deprecated", "query"},
+		"memory_get":         {"bundle path", "bundle path"},
+		"memory_list":        {"bundle include_deprecated", "bundle"},
+		"memory_changes":     {"", ""},
+		"memory_whoami":      {"", ""},
+		"memory_edit":        {"bundle path", "bundle path section"},
+		"memory_put":         {"bundle path", "bundle path content"},
+		"memory_deprecate":   {"bundle path", "bundle path"},
+		"memory_remember":    {"bundle", "bundle text"},
+		"memory_inbox":       {"bundle", "bundle"},
+		"memory_consolidate": {"bundle", "bundle episodes outcome"},
+		"okf_lint":           {"", ""},
+		"task_list":          {"bundle", "bundle"},
+		"task_claim":         {"bundle", "bundle"},
+		"task_create":        {"bundle", "bundle title"},
+		"task_update":        {"action bundle path", "bundle path action"},
+		"skill_list":         {"bundle", "bundle"},
+		"skill_get":          {"bundle", "bundle name"},
+		"skill_put":          {"bundle name", "bundle name description body"},
+		"skill_deprecate":    {"bundle name", "bundle name"},
+	}
+	require.Len(t, table, len(everyTool()))
+	undescribed, withBundle := 0, 0
+	for _, tool := range everyTool() {
+		var schema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+			Required []string `json:"required"`
+		}
+		raw, err := json.Marshal(tool.InputSchema)
+		require.NoError(t, err, tool.Name)
+		require.NoError(t, json.Unmarshal(raw, &schema), tool.Name)
+		row, ok := table[tool.Name]
+		require.True(t, ok, "%s is in the table", tool.Name)
+		var bare []string
+		for name, p := range schema.Properties {
+			if p.Description == "" {
+				bare = append(bare, name)
+				continue
+			}
+			if want, is := corrected[tool.Name][name]; is {
+				assert.Contains(t, p.Description, want, "%s's %s keeps its correction", tool.Name, name)
+			}
+		}
+		slices.Sort(bare)
+		assert.Equal(t, row[0], strings.Join(bare, " "), "%s: the parameters without a description", tool.Name)
+		assert.Equal(t, row[1], strings.Join(schema.Required, " "), "%s: the required parameters", tool.Name)
+		undescribed += len(bare)
+		if slices.Contains(schema.Required, "bundle") {
+			withBundle++
+		}
+	}
+	assert.Equal(t, 26, undescribed, "the parameters without a description")
+	assert.Equal(t, 16, withBundle, "the tools that require bundle")
 }
