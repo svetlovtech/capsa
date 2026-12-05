@@ -661,9 +661,9 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 
 // NormalisedWordsPass is one pass over the chunks that have no `text_norm`
 // — written while the word search's normalisation was off (CAPSA_FTS_NORM=1
-// turns it on), and so invisible to the normalised search — page by page
-// in `$id` order until the end of them: `capsa index`'s, before the vectors.
-// It answers how many it made. With the setting off it does nothing: no
+// turns it on), and so invisible to the normalised search — page by page,
+// the concepts in key order (page of them at a time), until the end of them:
+// `capsa index`'s, before the vectors. It answers how many it made. With the setting off it does nothing: no
 // property is written. The error is nil unless the pass ended before the
 // end — the caller's context over, or a store failure — and then the count
 // is what it had made. Every page's write is awaited, as any request: the
@@ -675,14 +675,14 @@ func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error
 	if page <= 0 {
 		page = 256
 	}
-	total, after := 0, int64(0)
+	total, after := 0, ""
 	for {
-		made, last, err := s.repo.FillTextNorm(ctx, after, page)
+		made, last, more, err := s.repo.FillTextNorm(ctx, after, page)
 		total += made
 		if err != nil {
 			return total, fmt.Errorf("fill the chunks' normalised words: %w", err)
 		}
-		if made < page {
+		if !more {
 			return total, nil
 		}
 		after = last

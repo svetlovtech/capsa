@@ -175,8 +175,8 @@ func TestNormalisedWordsOnAndOff(t *testing.T) {
 
 // A mixed bundle: with the setting on, a chunk written before it has no
 // `text_norm` and the normalised search does not see it; FillTextNorm makes
-// the property, and the search finds it. The pass is behind a cursor and
-// answers where it stopped.
+// the property, and the search finds it. The pass walks the concepts on
+// their keys, behind a cursor, and answers where it stopped.
 func TestFillTextNormOverAMixedBundle(t *testing.T) {
 	r := newRepo(t)
 	_, err := r.client.EnsureWith(t.Context(), testdb.DefaultDim, helixdb.NormalisedIndex())
@@ -194,17 +194,20 @@ func TestFillTextNormOverAMixedBundle(t *testing.T) {
 	r.SetNormalisedWords(true)
 	assert.Empty(t, mustFTS(t, r, "нормализация", in), "no property yet")
 	assert.Empty(t, mustFTS(t, r, "архив", in), "no property yet")
-	// The pass, a page of one: one chunk a call, the cursor after the last.
-	made, last, err := r.FillTextNorm(ctx, 0, 1)
+	// The pass, a page of one concept: one chunk a call, the cursor the key
+	// of the last concept of the page — and a full page may have more after it.
+	made, last, more, err := r.FillTextNorm(ctx, "", 1)
 	require.NoError(t, err)
 	assert.Equal(t, 1, made)
-	made, last2, err := r.FillTextNorm(ctx, last, 1)
+	assert.True(t, more, "a full page")
+	made, last2, _, err := r.FillTextNorm(ctx, last, 1)
 	require.NoError(t, err)
 	assert.Equal(t, 1, made)
 	assert.Greater(t, last2, last)
-	made, _, err = r.FillTextNorm(ctx, last2, 1)
+	made, _, more, err = r.FillTextNorm(ctx, last2, 1)
 	require.NoError(t, err)
 	assert.Zero(t, made, "nothing left")
+	assert.False(t, more, "an empty page is the end")
 	for _, row := range chunkRows(t, r) {
 		assert.Equal(t, normChunkText(row.Str("heading"), row.Str("text")), row.Str(PropTextNorm))
 	}
@@ -216,10 +219,40 @@ func TestFillTextNormOverAMixedBundle(t *testing.T) {
 	assert.Empty(t, mustFTS(t, r, "нормализации", in))
 	assert.Equal(t, []string{"old/one"}, hitPaths(mustFTS(t, r, "нормализация", in)))
 	// A page of nothing is nothing.
-	made, last, err = r.FillTextNorm(ctx, 0, 0)
+	made, last, more, err = r.FillTextNorm(ctx, "kb", 0)
 	require.NoError(t, err)
 	assert.Zero(t, made)
-	assert.Zero(t, last)
+	assert.Equal(t, "kb", last)
+	assert.False(t, more)
+}
+
+// A page of the fill holds a concept whole, however many of its chunks lack
+// the property: one concept of more chunks than one request sets (fillBatch)
+// is filled by two requests, and answers them all.
+func TestFillTextNormSplitsALargeConceptAcrossRequests(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	kb := seedBundle(t, r, "kb")
+	const each = fillBatch + 1
+	if _, err := h1WriteChunks(ctx, r, kb.ID, "notes/big", each, 0); err != nil {
+		t.Fatal(err)
+	}
+	r.SetNormalisedWords(true)
+	made, last, more, err := r.FillTextNorm(ctx, "", 1)
+	require.NoError(t, err)
+	assert.Equal(t, each, made, "%d chunks, in requests of %d at most", each, fillBatch)
+	assert.Equal(t, "kb/notes/big", last)
+	assert.True(t, more, "a full page: only the next one can say it was the last")
+	made, _, more, err = r.FillTextNorm(ctx, last, 1)
+	require.NoError(t, err)
+	assert.Zero(t, made)
+	assert.False(t, more, "nothing stands after it")
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelChunk).Limit(0).Props("ord", PropTextNorm))
+	require.NoError(t, err)
+	require.Len(t, rows, each)
+	for i := range rows {
+		assert.True(t, rows[i].Has(PropTextNorm), "chunk %d", rows[i].Int("ord"))
+	}
 }
 
 // chunkRows are the graph's chunks with the properties the normalisation
