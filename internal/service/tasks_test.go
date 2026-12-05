@@ -11,23 +11,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// serviceFixture is a service over a pool the tests can reach, bound to one
-// bundle slug: the task tests move a lease into the past through the pool,
-// as time passing would.
+// serviceFixture is a service over a graph the tests can reach, bound to one
+// bundle slug: the task tests move a lease into the past through the graph,
+// as time passing would, and any test may arm the fixture's fault (see
+// fault_test.go) — a refusal at the door of requests whose body carries the
+// markers given.
 type serviceFixture struct {
-	svc  *Service
-	repo *store.Repo
-	pool *pgxpool.Pool
-	slug string
+	svc    *Service
+	repo   *store.Repo
+	client *helixdb.Client
+	gun    *faultGun
+	slug   string
 }
 
 func newServiceFixture(t *testing.T) serviceFixture {
@@ -37,9 +39,9 @@ func newServiceFixture(t *testing.T) serviceFixture {
 
 func newServiceFixtureIn(t *testing.T, slug string, cfg Config) serviceFixture {
 	t.Helper()
-	pool := testdb.New(t)
-	repo := store.New(pool)
-	return serviceFixture{svc: New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg), repo: repo, pool: pool, slug: slug}
+	client, gun := newFaultClient(t)
+	repo := store.New(client)
+	return serviceFixture{svc: New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg), repo: repo, client: client, gun: gun, slug: slug}
 }
 
 func (f serviceFixture) id(t *testing.T, conceptPath string) int64 {
@@ -73,10 +75,16 @@ func (f serviceFixture) versions(t *testing.T, conceptPath string) []store.Versi
 	return vs
 }
 
-// expire moves a task's lease into the past.
+// expire moves a task's lease into the past: one statement on the graph, of
+// the kind the store has no way of its own to make — the server's clock
+// decides a lease's end (run/tasks T1), so a test borrows its clock by
+// writing an instant an hour back. The datetime type is kept: a lease is
+// judged against the server's `timestamp()`.
 func (f serviceFixture) expire(t *testing.T, conceptPath string) {
 	t.Helper()
-	_, err := f.pool.Exec(t.Context(), `UPDATE memory_task_leases SET lease_until = now() - interval '1 hour' WHERE concept_id = $1`, f.id(t, conceptPath))
+	_, err := f.client.Cypher(t.Context(), "expire_lease",
+		"MATCH (c:Concept {key: $key}) SET c.lease_until = datetime({epochMillis: timestamp() - 3600000})",
+		map[string]any{"key": f.slug + "/" + conceptPath})
 	require.NoError(t, err)
 }
 
