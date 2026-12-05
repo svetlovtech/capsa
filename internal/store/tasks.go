@@ -58,6 +58,11 @@ var ErrBadClaimant = errors.New("capsa: a lease identifier is not [A-Za-z0-9._@:
 // shown in listings, so they are identifiers, never content (rule 1).
 var identGrammar = regexp.MustCompile(`^[A-Za-z0-9._@:-]{1,100}$`)
 
+// ValidLeaseIdent says whether s may be one of the three: empty (absent) or
+// inside the grammar. The transports and the service sieve a source's value
+// with it before it reaches a claim.
+func ValidLeaseIdent(s string) bool { return s == "" || identGrammar.MatchString(s) }
+
 // validate refuses an identifier outside the grammar. An empty one is valid:
 // it is absent, not wrong.
 func (c Claimant) validate() error {
