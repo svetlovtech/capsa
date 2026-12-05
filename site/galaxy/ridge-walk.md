@@ -15,4 +15,3 @@ The ridge walk is the opening route in our sample guide. The map and photographs
 - [Mountain photograph](ridge-photo.md)
 - [Map symbols](map-key.md)
 - [Field notebook](field-notebook.md)
-

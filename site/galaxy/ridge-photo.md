@@ -14,4 +14,3 @@ Use the wide mountain photograph from the ridge walk. Its clear sky leaves room 
 - [Cover design](../example/guide-cover.md)
 - [The ridge walk](ridge-walk.md)
 - [Photo credits](photo-credit.md)
-
