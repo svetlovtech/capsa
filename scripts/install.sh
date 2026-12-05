@@ -143,5 +143,9 @@ case ":$PATH:" in
   *) log "note: $PREFIX is not on your PATH — add it: export PATH=\"$PREFIX:\$PATH\"" ;;
 esac
 
-"$DEST" version >/dev/null 2>&1 && log "capsa $("$DEST" version) runs" || fail "the installed binary does not run on this machine"
+if "$DEST" version >/dev/null 2>&1; then
+  log "capsa $("$DEST" version) runs"
+else
+  fail "the installed binary does not run on this machine"
+fi
 log "next: capsa doctor --fix   (CAPSA_HELIX_URL names a HelixDB server; settings are CAPSA_* variables)"
