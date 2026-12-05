@@ -114,7 +114,7 @@
     <section class="choices" id="choices" aria-labelledby="choices-title">
       <div class="section-head">
         <h2 id="choices-title">What capsa does, each part shown running</h2>
-        <p>Five plates with the values real runs produced: a search, a consolidation pass, a claim, a file, a sealed row.</p>
+        <p>Five plates with the values real runs produced: a search, a consolidation pass, a claim, a file, a row in plaintext.</p>
       </div>
 
       <div class="plates">
@@ -245,7 +245,7 @@ deployed instance registers with the lighthouse once a minute, …",
               <div class="figure-foot">
                 <div>
                   <h4>The run, quoted</h4>
-                  <p class="small">The service agent's pass by hand, 2026-12-03: bge-m3 on a local Ollama, a sealed scratch database, twenty episodes over the smoke bundle. 24 calls; 22,829 bytes read and 4,555 written; five drafts, three edits, one task; 0 model calls by capsa. Every episode's outcome and the concept that cites it are the console's after the run. Seven of the eight clusters are listed, episodes 4–20; the first, a draft from three notes about one container, is left out.</p>
+                  <p class="small">The service agent's pass by hand, 2026-12-03: bge-m3 on a local Ollama, a scratch database sealed with a throwaway key, on the store capsa had before HelixDB (the pass was not made again on the graph), twenty episodes over the smoke bundle. 24 calls; 22,829 bytes read and 4,555 written; five drafts, three edits, one task; 0 model calls by capsa. Every episode's outcome and the concept that cites it are the console's after the run. Seven of the eight clusters are listed, episodes 4–20; the first, a draft from three notes about one container, is left out.</p>
                 </div>
                 <div>
                   <h4>The rules that held</h4>
@@ -423,44 +423,40 @@ region and build. …</code></pre>
               <h3 id="sealed-title">Plaintext, and what protects it</h3>
               <p>capsa stores plaintext, and that is the only path: every tool works and search keeps its word fallback, and there is no key and no encryption to choose. The protection is the one HelixDB server's boundary, which has no authentication of its own beyond an optional API key: the server on loopback or behind a proxy, its data directory on an encrypted volume, encrypted backups.</p>
             </div>
-            <figure class="figure demo" id="seal" data-demo="seal" data-step="4" role="group" aria-labelledby="seal-title">
-              <figcaption class="figure-bar"><span id="seal-title">memory_concepts · row 2 of 3</span><span>key <span class="keyid">38c2a197</span> · sealed in a scratch run with a throwaway key, discarded afterwards</span></figcaption>
-<div class="register register-inset">
-          <dl class="fields">
-            <div class="field"><dt>path</dt><dd class="open">concepts/harbor-lighthouse</dd></div>
-            <div class="field"><dt>type</dt><dd class="open">Service</dd></div>
-            <div class="field"><dt>status</dt><dd class="open">stable</dd></div>
-            <div class="field sealable" data-seal="1"><dt>title</dt>
-              <dd class="sealed"><span class="cipher">enc1:38c2a197:hiIy1K7JWu4jirRnHmeMfBeodY1g0hJpAmCfC1yy9HT204Z/PY6nBYwg5wIT</span><span class="plain">Harbor Lighthouse</span><span class="seal">sealed</span></dd></div>
-            <div class="field sealable" data-seal="2"><dt>description</dt>
-              <dd class="sealed"><span class="cipher">enc1:38c2a197:WylHyNqUNp/nLJ332gQUbvxiols0BGmGjTaTE8UVJvpxy87jAJHppSXYgTdA8IF+tuUrkC59sQE9JBR1kv9Iej5RtZWf8kt3…</span><span class="plain">The beacon service of the Harbor stack that keeps the registry of every deployed instance.</span><span class="seal">sealed</span></dd></div>
-            <div class="field sealable" data-seal="3"><dt>content</dt>
-              <dd class="sealed"><span class="cipher">enc1:38c2a197:/Tg0dHJ+ahPp/OY5cqGXOyNUhJOx8EIngWIPvlZg6T9/1I7mhub8FxiQ8uv4jzpiHx6xv…</span><span class="plain">---
-type: Service
-title: Harbor Lighthouse
-… the whole file, 941 bytes, verbatim</span><span class="seal">sealed</span></dd></div>
-            <div class="field"><dt>embedding</dt><dd class="open">[-0.0032043457, -0.019302368, -0.013221741, -0.008163452, …] <span class="why">halfvec(1024), open: ranking needs it</span></dd></div>
-          </dl>
-          <div class="register-reads">
-            <span class="label">the agent reads, over MCP</span>
-            <p>Harbor Lighthouse. The beacon service of the Harbor stack that keeps the registry of every deployed instance.</p>
-          </div>
-          <div class="choice">
-            <p class="choice-title">Encryption is a choice. The same row, as the database holds it either way:</p>
-            <div class="choice-row"><span class="choice-key">no key <em>the default</em></span><code>title: Harbor Lighthouse</code></div>
-            <div class="choice-row"><span class="choice-key">a key <em>CAPSA_CONTENT_KEY</em></span><code>title: enc1:38c2a197:hiIy1K7JWu4jirRnHmeMfBeodY1g0hJpAmCfC1yy9HT204Z/PY6nBYwg5wIT</code></div>
-            <p class="choice-how"><code>capsa encrypt --yes</code> seals a whole database. To turn it off, <code>capsa decrypt --yes</code> first and remove the key second: while a key is set, new rows are sealed again. The sealed values here are from a scratch run with a throwaway key, discarded afterwards.</p>
-          </div>
-          <button type="button" class="btn btn-quiet replay" data-replay="seal" hidden>Replay the seal</button>
-        </div>
+            <figure class="figure" id="seal" role="group" aria-labelledby="seal-title">
+              <figcaption class="figure-bar"><span id="seal-title">Concept node · bundle harbor · concepts/harbor-lighthouse</span><span>as the one HelixDB server holds it · no key</span></figcaption>
+              <div class="register register-inset">
+                <dl class="fields">
+                  <div class="field"><dt>path</dt><dd class="open">concepts/harbor-lighthouse</dd></div>
+                  <div class="field"><dt>type</dt><dd class="open">Service</dd></div>
+                  <div class="field"><dt>status</dt><dd class="open">stable</dd></div>
+                  <div class="field"><dt>title</dt><dd class="open">Harbor Lighthouse</dd></div>
+                  <div class="field"><dt>description</dt><dd class="open">The beacon service of the Harbor stack that keeps the registry of every deployed instance.</dd></div>
+                  <div class="field"><dt>content</dt><dd class="open">---<br>type: Service<br>title: Harbor Lighthouse<br>… the whole file, 941 bytes, verbatim</dd></div>
+                  <div class="field"><dt>embedding</dt><dd class="open">[-0.0032043457, -0.019302368, -0.013221741, -0.008163452, …] <span class="why">1024 floats, stored in the clear; the model that made them is recorded with every vector, and a vector another model made is not ranked until it is made again</span></dd></div>
+                </dl>
+                <div class="register-reads">
+                  <span class="label">the agent reads, over MCP</span>
+                  <p>Harbor Lighthouse. The beacon service of the Harbor stack that keeps the registry of every deployed instance.</p>
+                </div>
+              </div>
+              <div class="figure-foot">
+                <div>
+                  <h4>What stands between it and the world</h4>
+                  <p class="small">The one HelixDB server, and nothing inside capsa. It has no authentication of its own, so it listens on loopback or a private network, or behind an authenticating proxy whose bearer key is <code>CAPSA_HELIX_API_KEY</code>; its data directory sits on an encrypted volume; the backups are encrypted by the operator, or they are the whole knowledge base in the clear. The README has the recipe, each setting's source named.</p>
+                </div>
+                <div>
+                  <h4>What there is none of</h4>
+                  <p class="small">No key, and no setting that takes one: <code>CAPSA_CONTENT_KEY</code> is read by nothing. A database of capsa 0.2.x or 0.1.0 does not carry over to the graph except through files: <code>capsa export</code> there, on that version's binary, <code>capsa import</code> here; episodes, tokens, the audit log and the query log have no export.</p>
+                </div>
+              </div>
               <details class="demo-text">
-                <summary>The demonstration in words</summary>
+                <summary>The plate in words</summary>
                 <ol>
-                  <li>The row is held in plaintext: the title, the description and the whole file, as the agent reads them.</li>
-                  <li>With a key configured, each value is sealed on its way into the database: AES-256-GCM, a random nonce per value, stored as <code>enc1:&lt;key-id&gt;:&lt;base64(nonce‖ciphertext)&gt;</code>.</li>
-                  <li>The associated data names the table, the row and the column, so a ciphertext copied to another row does not open; the server checks one value of every table at startup.</li>
-                  <li>Paths, types, tags, statuses and the vectors stay plaintext in both modes: a filter cannot run over ciphertext.</li>
-                  <li>Turn it on with <code>capsa encrypt --yes</code>; off with <code>capsa decrypt --yes</code> first and the key removed second, since a row written while a key is set is sealed again.</li>
+                  <li>The concept is held in plaintext: the title, the description and the whole file, as the agent reads them.</li>
+                  <li>The vector is a function of the text and is stored in the clear, with the model that made it: a vector another model made is not ranked until <code>capsa index</code> makes it again.</li>
+                  <li>Paths, types, tags and statuses are plaintext as well: a filter runs on them, and so does the word search, on every chunk's words, from the chunk's write.</li>
+                  <li>Nothing is sealed on the way in, so there is no mode to choose and no key to lose: the protection is the server's boundary, in the README's "The database's protection" section.</li>
                 </ol>
               </details>
             </figure>
@@ -691,7 +687,7 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
             <div class="flow-grid">
               <div class="bnode bnode-a"><h4>Agent</h4><p>Claude Code, Cursor, OpenCode, any MCP client. A bearer token with a scope.</p><span class="mono">memory_search</span></div>
               <div class="arrow" aria-hidden="true"><span>MCP, bearer token</span></div>
-              <div class="bnode bnode-c"><h4>capsa</h4><p>One binary. Seals what it writes and opens what it reads when a key is configured; the default is plaintext.</p><span class="mono">AES-256-GCM · off by default</span></div>
+              <div class="bnode bnode-c"><h4>capsa</h4><p>One binary. Stores what it is given as plaintext and reads it back the same way: there is no key and no setting for one.</p><span class="mono">plaintext · no key, no setting</span></div>
               <div class="arrow" aria-hidden="true"><span>graph requests</span></div>
               <div class="bnode bnode-p"><h4>Your HelixDB server</h4><p>The whole state: concepts, chunks, vectors, tokens, logs, the episode queue. Nothing else to run.</p><span class="mono">plaintext, no key · CAPSA_HELIX_URL</span></div>
               <div class="bnode bnode-e"><h4>Embedding provider <span class="chip chip-wax">sees plaintext</span></h4><p>Every chunk when it is indexed, every query, and every episode waiting in the queue. <code>CAPSA_EMBEDDINGS_BASE_URL</code>: Ollama or TEI on your host keeps the text there.</p></div>
@@ -704,8 +700,8 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
 
           <ol>
             <li>One position. capsa stores plaintext and is as safe as your HelixDB server and its host: the server on loopback or a private network, never exposed (it has no authentication of its own), an authenticating proxy where it must leave the host, an encrypted volume for its data directory, <strong>encrypted backups</strong>, and TLS to it when they are not on one host. There is no other path.</li>
-            <li>Neither mode protects the shape of the knowledge base: paths, types, tags, statuses and bundle titles are plaintext, and <code>incidents/2026-04-churn</code> says a lot on its own.</li>
-            <li>Neither protects the vectors (a function of the text, stored plaintext) or <code>content_hash</code> (confirms a guess).</li>
+            <li>Plaintext hides nothing of the shape of the knowledge base: paths, types, tags, statuses and bundle titles are stored as they are, and <code>incidents/2026-04-churn</code> says a lot on its own.</li>
+            <li>Nor the vectors (a function of the text, stored plaintext) or <code>content_hash</code> (confirms a guess).</li>
             <li>The capsa process works with plaintext in memory; anyone who can run code as that user reads the knowledge and reaches the server as capsa.</li>
             <li>The embeddings provider sees every text in plaintext: every chunk, every query and every episode waiting in the queue. A local model keeps them on your host; a hosted one does not, and a <code>deny</code> data-collection setting is a request to the providers, not a guarantee.</li>
             <li>capsa calls no model. A search is an embedding and a sort, or the database's own words; the queue is capsa's clustering next to the agent's decisions. The only model calls are the agent's own.</li>
