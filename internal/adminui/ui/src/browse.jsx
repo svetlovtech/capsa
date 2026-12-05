@@ -10,12 +10,14 @@ import { api, ApiError } from './api.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
 import { Frontmatter, Reader, browseTo, derivedFrom, frontmatterValue, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View } from './ui.jsx'
+import { useRead as useFetch } from './resource.js'
+import Bundles from './bundles.jsx'
 import './browse.css'
 
 const enc = (s) => encodeURIComponent(s)
 const encPath = (p) => String(p || '').split('/').map(enc).join('/')
 const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
-const NEW_CONCEPT = '---\ntype: How-to\ntitle: \ndescription: \ntags: []\nstatus: draft\n---\n\n# Title\n\nBody.\n'
+const NEW_CONCEPT = '---\ntype: How-to\ntitle: ""\ndescription: ""\ntags: []\nstatus: draft\n---\n\n# Title\n\nBody.\n'
 const SORTS = [
   ['path', 'Path'],
   ['type', 'Type'],
@@ -30,27 +32,6 @@ function when(t) {
 }
 
 const bytes = (n) => (typeof n === 'number' ? `${n.toLocaleString('en-US')} B` : '—')
-
-// fetchOne reads one route into state: data, error, and a reload. key is
-// what makes the same route read again (a write the screen made).
-function useFetch(url, key) {
-  const [data, setData] = useState(null)
-  const [error, setError] = useState(null)
-  const [tick, setTick] = useState(0)
-  useEffect(() => {
-    let live = true
-    setData(null)
-    setError(null)
-    api.get(url).then(
-      (d) => live && setData(d),
-      (e) => live && setError(e),
-    )
-    return () => {
-      live = false
-    }
-  }, [url, key, tick])
-  return { data, error, reload: () => setTick((n) => n + 1) }
-}
 
 function Chip({ status, type }) {
   const kind = statusKind(status, type)
@@ -666,7 +647,7 @@ function Catalogue({ slug, current, refreshKey }) {
         </button>
       )}
       {rows.length > 0 && (
-        <table className="table catalogue-table">
+        <div className="table-wrap"><table className="table catalogue-table">
           <thead>
             <tr>
               {SORTS.map(([key, label]) => (
@@ -700,7 +681,7 @@ function Catalogue({ slug, current, refreshKey }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
     </nav>
   )
@@ -770,37 +751,10 @@ function Bundle({ slug, path }) {
 
 // Browse is the screen: the bundles, then one bundle — its catalogue, and
 // a concept under it by its path, every segment decoded.
-export default function Browse({ route }) {
+export default function Browse({ route, restricted }) {
   const rest = route.slice('/browse'.length).replace(/^\//, '')
   const segs = rest ? rest.split('/').map(decodeURIComponent) : []
-  if (segs.length === 0) return <Bundles />
+  if (segs.length === 0) return <Bundles restricted={restricted} />
   if (segs.length === 1) return <Bundle key={segs[0]} slug={segs[0]} path={null} />
   return <Bundle key={segs[0]} slug={segs[0]} path={segs.slice(1).join('/')} />
-}
-
-// Bundles are the installation's bundles, each one screen.
-function Bundles() {
-  const q = useFetch('/api/admin/bundles')
-  return (
-      <View title="Browse">
-        <p className="lede">One bundle is one screen: its catalogue and what is in it.</p>
-        {q.error && <Failure error={q.error} onRetry={q.reload} />}
-        {!q.error && !q.data && <Loading what="the bundles" />}
-        {q.data && (q.data.bundles || []).length === 0 && (
-          <p className="state">No bundle yet. One is made behind a token that may — through memory_put, or the admin API's POST /bundles.</p>
-        )}
-        {q.data && (q.data.bundles || []).length > 0 && (
-          <ul className="contents">
-            {q.data.bundles.map((b) => (
-              <li key={b.slug}>
-                <Link to={`/browse/${enc(b.slug)}`}>
-                  <span className="mono">{b.slug}</span>
-                </Link>
-                <span>{b.title || b.description || '—'}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </View>
-  )
 }

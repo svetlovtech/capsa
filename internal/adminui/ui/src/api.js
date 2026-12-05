@@ -4,6 +4,12 @@
 // token, no session id and no query ever reaches a storage or a URL.
 
 let sessionEnded = () => {}
+let bearer = ''
+
+// Bearer-only installations keep the credential in this page's memory.
+export function setBearer(token) {
+  bearer = token
+}
 
 // onUnauthorized names what a 401 does while a session is open.
 export function onUnauthorized(fn) {
@@ -27,13 +33,16 @@ function detailOf(data, status) {
 
 // request sends one call. session: false is the login's own — its 401 is an
 // answer to show, not the end of a session.
-async function request(method, url, body, { session = true } = {}) {
+async function request(method, url, body, { session = true, token = bearer } = {}) {
+  const headers = {}
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (token && url.startsWith('/api/admin/')) headers.Authorization = 'Bearer ' + token
   let res
   try {
     res = await fetch(url, {
       method,
       credentials: 'same-origin',
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
@@ -49,12 +58,13 @@ async function request(method, url, body, { session = true } = {}) {
     }
   }
   if (res.ok) return data
-  if (res.status === 401 && session) sessionEnded()
+  if (res.status === 401 && session && token === bearer) sessionEnded()
   throw new ApiError(res.status, detailOf(data, res.status), res.headers.get('Retry-After'))
 }
 
 export const api = {
-  get: (url) => request('GET', url),
+  get: (url, options) => request('GET', url, undefined, options),
+  delete: (url) => request('DELETE', url),
   put: (url, body) => request('PUT', url, body),
   post: (url, body, options) => request('POST', url, body, options),
 }

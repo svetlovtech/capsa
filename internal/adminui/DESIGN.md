@@ -1,255 +1,49 @@
-# capsa admin: design notes
+# capsa admin workspace
 
-The console's design system in one place. `ui/src/styles.css` is its
-projection; when they drift, this file wins. The landing page under `site/`
-is a sibling voice (same words, same ink) with its own `site/DESIGN.md`.
+The maintainer of a self-hosted instance needs to answer three questions quickly. What has been indexed? What is waiting? Which bundle or agent made the change? The overview answers from the installation’s own status and audit endpoints. Opening a document, running a search and granting access each have their own screen.
 
-## How it is built
+![The workspace overview showing fixture data](workspace-preview.png)
 
-The console is a React application. The sources are under `ui/` — `src/` in
-the dependency order `api.js` (every request to the admin API), `router.jsx`
-(the History API; a route is the path under `/admin`), `icons.jsx`, `ui.jsx`
-(the shared pieces below), then a file per screen (`login.jsx`, `shell.jsx`,
-`app.jsx`) — and `styles.css` carries the tokens. `npm run build` there
-(Vite, Node v22) writes `static/`: `index.html`, `assets/` (one script and
-one stylesheet, each named with a hash of its content) and the icon. That
-directory is committed and embedded, with the hash of `ui/` beside it;
-`ui_test.go` recomputes the hash and reads the built files, so `go build` and
-CI need no Node, a forgotten build cannot pass, and the policy is checked on
-what the browser is served — never on a development server, which injects
-styles. The licences of the packages in the bundle (react, react-dom,
-scheduler — MIT) travel at the top of the script: `scripts/finish.mjs` writes
-them after the build, the minifier dropping a package's `@license` comment.
+The screenshot uses two example bundles and three audit events.
 
-**The policy is what it was.** No inline script and no inline style: the
-stylesheet is a file the page links, and React's styles go through the
-CSSOM. A `<style>` is never written (React can hoist one when a page asks
-for `precedence`; the sources never do), API strings are text nodes, nothing
-is loaded from another origin, and no source map travels in the binary.
+## Layout
 
-**The gate is the login.** The first screen is the form (`POST
-/api/admin/login`); `GET /api/admin/me` says whether a session is open, and a
-401 on any route returns to the form, which keeps the route it came from.
-No token is pasted or kept: nothing sensitive — a token, a session, a query —
-reaches a storage or a URL.
+The navigation groups reading and search under Workspace, tasks and episodes under Operations, and installation-wide controls under Administration. The title bar names the current section and host. A button discloses the same navigation on narrow screens. The account and classic console link stay together.
 
-**The old page** — one page without a framework — is under `legacy/`,
-served unchanged at `/admin/legacy/` and linked from the shell until each of
-its sections has a screen. Its own notes below stay true of it until then.
+The index panel pairs the indexed count with its denominator. The four illustrated index sheets are a decorative identity shared with the sign-in screen. The percentage and progress element are the data. An empty index has its own state. An unavailable API response offers a retry. Recent activity and indexing load independently.
 
-## What it is
+## Type and colour
 
-A console for one person: the maintainer of a self-hosted capsa instance, on
-a laptop, who already knows the API. It optimizes for finding and reading
-knowledge safely, previewing what an agent's search returns, changing a
-concept without clobbering a newer version, and managing tokens and bundles
-with guarded destructive actions. Density is medium to high, zoned with rules.
+System sans-serif carries screen titles, controls and table labels. Identifiers, paths and tabular measurements use monospace. Long-form concept text uses a serif reading face. Violet identifies actions and the active destination. Dark plum and pale yellow distinguish the index panel. The dark palette follows the operating system. Status, scope and destructive actions have text labels.
 
-**Words:** archival, precise, calm, instrument-like. *capsa* is Latin for a
-scroll-case, hence the voice of a reading room.
+The main content has a bounded reading width. Tables scroll inside their own containers. Filters retain labels on narrow screens. Native dialogs keep focus inside the action and return it to the trigger on dismissal. The page honours reduced motion.
 
-**Aesthetic:** "ink ledger". Rules instead of cards, a serif voice for
-headings, monospace for data, one green ink. No gradients, no shadows except
-under the dialog, no card grids.
+## Screens
 
-**Signature move:** the finding-aid viewer. A bundle opens as two panes: the
-catalogue list on the left (hanging monospace paths, type and version
-beneath), the document on the right (facts, frontmatter, the text set in the
-serif, neighbours). The first screen of Browse carries the status strip: the
-nine figures that answer "is it healthy and what is in it".
+| Screen | Work |
+| --- | --- |
+| Overview | Inspect installation-wide indexing, jump into a bundle, open the audit log or the waiting queue. |
+| Browse | Find, create and delete bundles. Read, create and edit a concept, inspect chunks, compare versions and resolve a save conflict. Deleting a bundle requires typing its slug. |
+| Search | Run word and vector searches, read scores, open a hit at its chunk and rerun a logged query. |
+| Task board | Select a bundle, follow blocking dependencies and lease holders, create a task and page through its queue. The columns describe stored task status. |
+| Episode queue | Inspect grouped waiting episodes and candidate concepts, read the episode log and mark an outcome. |
+| Instance state | Read process health, indexing, memory and query statistics. |
+| Logs | Inspect audit details and query history. Filters apply to the selected number of recent rows. |
+| Access tokens | Issue a scoped token, optionally select bundles, copy the secret when issued and confirm a revocation. |
 
-## Navigation, by task
+## Access and delivery
 
-| Section | The task | Data |
-|---|---|---|
-| Browse | Is it healthy, what is in it; open a bundle, read or edit a concept, create or delete a bundle, clear the episode queue | `/healthz`, `/status`, `/stats`, `/bundles`, `/bundles/{slug}/concepts…`, `/episodes`, `/episodes/consolidate` |
-| Search | Run a real search and read the answer an agent gets | `/search`, `/bundles` |
-| Tokens | Mint, read once, revoke | `/tokens` |
+On the bearer-only server, the sign-in form checks an admin token against the bundle listing. A forbidden status read identifies bundle-restricted access. The credential lives in page memory and is cleared on sign-out, session expiry or reload. Only Browse and Search are shown to a restricted token. On deployments that provide session endpoints, the existing username/password and same-origin cookie flow is used. The classic token console has its own route and session rules.
 
-The gate's help names the long flags (`capsa token create --name admin
---scopes admin`): Cobra reads `-name` as `-n ame`. Without JavaScript the
-page is its notice and nothing else — the view is hidden until the script
-renders a section, so no spinner outlives the script that would stop it.
+The UI sources are in `ui/`. The production build in `static/` ships inside the Go binary. Its fingerprint uses LF source bytes on all platforms. JavaScript and CSS are same-origin assets. Data from the API is rendered as text. For the backend and embedding boundary see [ui.go](ui.go) and [the handler tests](ui_test.go).
 
-| Queries | The per-tool aggregates and the newest searches | `/stats`, `/queries` |
-| Audit | Who did what | `/audit` |
+## Verification
 
-The gate validates a token against `/bundles`, which every admin token may
-list (a restricted one its own). `/status` then tells a bundle-restricted
-token apart (403): it gets Browse and Search only, and the figures of the
-whole installation show "needs an unrestricted admin token" instead of a
-number. The sections it cannot use are not offered, so nothing in the
-console is a dead end behind a 403.
+On 2026-12-06 the release bundle was driven in Chromium with isolated HTTP fixtures for the API. Checks covered the two sign-in modes, restricted access, opening and saving a concept, search-to-chunk navigation, task and bundle creation, episode marking, logs, token issuance and revocation, error retry and keyboard focus. Nine screens were checked at 390 and 1440 pixels in both colour schemes.
 
-## Tokens
+## Earlier verification
 
-| role | value |
-|---|---|
-| display | system serif: Charter, Bitstream Charter, Sitka Text, Cambria, Iowan Old Style, Palatino, Georgia |
-| body | system sans (legible at 13 to 14px; the reading text uses the serif) |
-| data | system mono for slugs, paths, ids, timestamps and figures |
-| type scale | ratio 1.2 over a 14px base: 12, 13, 14, 17, 20, 24; the reader sets its body at 16px/1.65 in the serif, a 72ch measure |
-| spacing | 4px base: 4, 8, 12, 16, 24, 32, 48 |
-| radius | 4px controls, 6px panels, a pill for status chips only |
-| edge | defined: 1px borders; a 2px rule under headings and table heads |
-| accent | pine ink `oklch(0.46 0.085 180)`, lighter `oklch(0.80 0.085 180)` in dark |
-| states | danger `oklch(0.52 0.18 27)`, warning `oklch(0.52 0.12 70)`, always with a text label |
-| strong edge | `oklch(0.60 0.012 230)`, `oklch(0.56 0.014 220)` in dark: the one line that may be a control's edge, at 3:1 or better on every surface |
-| motion | 150ms ease-out, opacity and transform only; none under `prefers-reduced-motion` |
-
-Dark mode is a designed sibling: a near-black base tinted toward the accent
-hue, elevation by lightness, a lighter and less saturated accent, borders
-lighter than the surface, off-white text.
-
-## Components beyond the stock set
-
-**Status strip.** A `dl` of nine figures in three rows of three: status,
-version, content (plaintext — capsa seals nothing, so the chip is the same
-on every installation; unknown, or restricted for a bundle-restricted
-token), search
-(vector or full-text only), bundles, concepts, pending chunks, episodes
-waiting, tokens — the two backlogs side by side in the last row. A state is
-a chip plus a line of explanation under it ("stored in the clear: capsa
-seals nothing", "3 memory_remember notes no agent consolidated yet"); the
-colour never carries the meaning alone. Episodes waiting is
-whole-installation data (`/status`), so a bundle-restricted token sees the
-same dash as for content and search; its bundle's own count is the Episodes
-zone's sub-line.
-
-**Reader.** The concept's body rendered through a reading subset of
-CommonMark (headings, fenced code with its language in the corner, lists
-nested by indentation, quotes, rules; inline code, links, bold, italic), as
-DOM nodes only. Two headings or more earn a table of contents beside the
-text, sticky on wide screens, a row of chips under 960px; a contents link
-moves focus to its heading. Links to `.md` files and to extension-less paths
-open the concept; other schemes open in a new tab; anything else stays text.
-"Raw file" shows the verbatim content. Frontmatter is a key/value list with
-its nested lines in monospace, not a block of YAML. A concept written from
-episodes carries their ids as a `Derived from episodes` fact, read off its
-`x-capsa-derived-from` — the provenance of a consolidation, shown where the
-other facts of the concept are.
-
-**Editor.** The whole file in a monospace `textarea`; Save and Ctrl+S send
-the content with `expected_version`, the version the editor opened. A 409 is
-answered in place with the two ways out, each asking once in its own dialog:
-load the stored version, or overwrite anyway (the replaced version stays in
-the history). Leaving an edited concept (another concept, another section,
-the tab) asks through the browser's own confirm; the editor's Cancel and the
-conflict actions ask in the console's dialog only.
-
-**Search preview** (the old page). The same query, bundle and limit an agent would send;
-the answer head names the mode (vector, fts, vector+rerank, the reranker),
-and says when the answer came from a fallback or is flagged low confidence.
-A hit is its score in tabular figures in the margin, the chunk text exactly
-as the agent reads it (line breaks kept), its heading, type, status, trust
-tier and version, and a path that opens the concept in the viewer.
-
-**The search playground** (the React screen at `/admin/search`, 2026-12-05).
-For the developer of agents — «why did the search return this». The query box;
-under it the legs chosen — vector and word — side by side, with the limit, the
-bundle and the reranker on or off (offered only when `/status` names one).
-**One table per leg, never merged and never sorted across**: the scores of the
-legs are not comparable, and a hit in two legs keeps its place in each. A
-table's head names the mode the server answered with, the reranker and the
-latency, and says when the answer is a fallback or is flagged low confidence.
-**The hit's margin is the signature move**: the place, the score in tabular
-figures, the vector's score in small under the reranker's, the source as a
-chip with a text label. The body is the heading, the text as the agent reads
-it (line breaks kept), the model that made the chunk's vector — «pending»
-while the index pass owes it another — and the path, with «more like this
-chunk» re-running the search on the hit's text. A hit opens the concept in
-the content browser, at its chunk (`#chunk-<ord>`). Under the tables: the
-newest rows of the query
-log — mode, latency, count — filtered by tool and mode (the log keeps no
-bundle), and a row runs its query again from what the page holds. The query is
-content: it lives in the page's memory alone, never in a URL or a storage.
-**What the agent gets** sits under each table, closed: its line names the count
-of bytes, and the open form is the same answer as `memory_search` shapes it —
-the tool's keys alone, none of the explanation's — before the tool's byte
-budget. Every state has a way forward: a leg before its first search says to
-type a query and press Search; an empty answer says to try the other leg or
-other words, and the word leg adds that a word is matched whole.
-
-**The queue's groups (the React screen at `/admin/queue`).** A bundle's queue
-is the agent's inbox as `memory_inbox` answers it: the waiting episodes in
-groups by likeness, a group between rules — never a card. Its title is the
-group's number, its count and its suggestion as a chip with the word
-«heuristic» beside it (the suggestion is never a decision: the agent
-decides); its episodes are buttons (the number, who remembered it, when, how
-long) that open the episode whole in a dialog; its candidates follow best
-first, each with its score in the margin and a link into the content browser
-carrying the best chunk's heading and an excerpt. Without an embeddings
-endpoint the page is mode `time` — the episodes in the order they came, one
-list, no candidates — and an alert says so. The head of the screen carries
-how many wait and since when (the oldest); one line says the console
-consolidates nothing. The episode log and the mark bar follow below it, as
-they are.
-
-**Episode log and the mark bar.** The Episodes zone lists the newest notes
-with their place — `waiting` in the consolidation queue, or the outcome
-that took them out (`applied`, `noop`, `review`) — and `Cited by`, the
-concepts whose `x-capsa-derived-from` names the note, each a link into the
-reader. The zone's sub-line says how many still wait. Above the table, when
-anything waits, the mark bar is how a person clears junk: a checkbox a
-waiting note (Select all waiting for the lot), an outcome with one line of
-help, the paths or the task the outcome names, and `Mark selected`, quiet
-until a note is ticked. One question per decision: the console's dialog asks
-before the mark, and the answer is an alert with the counts. The mark is
-`memory_consolidate` through the admin route, audited as `admin:<name>`;
-it changes no concept, and the notes stay.
-
-**Segmented control.** Reader / Raw file as two buttons with `aria-pressed`;
-the pressed one sits on the accent wash.
-
-**Typed concepts in the catalogue and the reader.** A Task's chip is its
-lifecycle in words — `in progress`, `done`, `failed`, `open` (a task stored
-without a status reads as open) — with the colour as a second signal only
-(done is ok, failed is a danger). The catalogue lists current concepts by
-default; its switch, "Include not current: deprecated, and tasks that are
-not open", lists the rest, as the API's `include_deprecated` does. In the
-reader a task in progress carries a `Lease` fact (how it ends: the server
-returns the task to open when the lease runs out) and a skill its `Skill
-name`, the address `skill_get` and `skill_put` take. Both are read off the
-concept view and its frontmatter; the lease is data since the content browser: `GET …/lease/{path...}` answers who
-  holds it, since when and until when — never the token's id.
-
-**Tokens form.** The four scopes as checkboxes in the order `read`,
-`write`, `skills`, `admin`, with one line of help: none checked means
-read; `skills` writes Skill concepts only, `write` and `admin` do not imply
-it and it does not imply `write`.
-
-## Rules for changes
-
-- No inline script or style: the Content-Security-Policy has no
-  `unsafe-inline`. Icons are `ui/src/icons.jsx`: one 16px grid, one 1.5px
-  stroke, round caps; `ui_test.go` checks that every icon the pages name is
-  defined, and that the built page and the bundle carry no style tag, no
-  style attribute, no event handler and no script URL.
-- A change to `ui/` is followed by `npm run build` there and a commit of
-  `static/`; the bundle's hash fails the test otherwise.
-- The navigation is by task, not by the API: Search, Browse, Board, Queue,
-  State, Logs, Tokens — seven sections in `ui/src/shell.jsx`, a route each.
-  A screen is added there (`SCREENS`); until it is, its section says so and
-  links the old page.
-- API strings reach the DOM through `textContent` (and the node builder,
-  which only creates text nodes); `ui_test.go` guards it. Read fields under
-  both key shapes with `pick(obj, 'Path', 'path')`: the API mixes `json`
-  tags with Go field names.
-- Buttons rank by importance: one primary per view, quiet tertiary actions in
-  rows, the loud red only on the confirm inside a destructive dialog.
-- Numbers right in tabular figures; text left; light separators. Identifiers
-  (slugs) never break; paths break only between segments.
-- Every view has loading, empty and error states with a way forward; a
-  failed request shows the API's `detail` with its status and a retry.
-- One question per decision. An action that already confirmed in the
-  console's dialog must not hit the leave guard again.
-- Focus: one ring treatment (a 2px ink ring with a 2px gap); dialogs move
-  focus in and return it to the trigger or the view heading; a render moves
-  focus to the view heading; a contents link moves it to its heading.
-- Tables scroll inside their wrapper: every grid item of the viewer has
-  `min-width: 0`, so a wide table never widens the page (390px held).
-
-## Checking the page
+The following runs describe the versions and dates on which they were performed.
 
 Headless Chrome, driven over the DevTools protocol (`puppeteer-core` with the
 system Chrome, no browser download), twice:
@@ -384,30 +178,3 @@ token, so such a token could not enter the console at all.
    the body was mounted without its contents, and the editor followed a route
    change. **Not driven yet: a live instance** (a server, a login), and the
    old viewer's 36 checks are not mapped onto this screen — the next run's.
-
-## Slop audit (2026-12-03)
-
-- Artifact: settings/admin console. Words, type and palette unchanged from
-  the system above; the audit covered the new surfaces.
-- Colour: one ink, the states always with a label; no gradient, no glow.
-- Typography: the display serif for headings and the reading text, the body
-  sans for controls, the mono for data; no face below 12px; links and
-  buttons at 13 to 14px.
-- Layout: rules and zones, no card grids; the viewer's two panes and the
-  hit's score-in-the-margin are the two brief-specific moves; headings sit
-  closer to what follows than to what precedes.
-- Components: every button has hover, active, focus and disabled; the
-  segmented control has a pressed state; forms keep their text on error;
-  tables left text, right tabular figures.
-- Motion: the alert's 150ms fade and the spinner only; nothing else moves.
-- Dark mode: the same tokens as before, verified on Browse and the reader.
-- Accessibility gate: AA contrast on both modes, computed over every
-  text/background pair of the tokens (the closest: the warning chip's text on
-  its wash, 5.0:1) and the non-text pairs (a control's edge against its
-  surface, 3.2:1 or better). The gate failed twice before the fix: the
-  warning text sat at 4.43:1 on its wash, and the strong border, the line
-  every input is drawn with, was at 2.5:1 in light mode and 1.8:1 in dark.
-  Both tokens moved (warning L 0.55 to 0.52; border-strong L 0.70 to 0.60
-  and, in dark, 0.42 to 0.56). One focus ring, every icon-only button named,
-  no skipped heading level, every target 24px or more, nothing conveyed by
-  colour alone.
