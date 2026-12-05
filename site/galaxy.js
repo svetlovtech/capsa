@@ -1,650 +1,377 @@
-/* Constellations in the Weekends on foot sample. The paths and links mirror the Markdown files. */
+/* An on-demand atlas of the links in the Weekends on foot sample. */
 (() => {
   'use strict';
+
   const host = document.querySelector('[data-knowledge-galaxy]');
-  if (!host) return;
-  const rows = [
-    [
-      'trail-guide',
-      'Weekends on foot',
-      'Project',
-      'A pocket guide for people who want to spend a Saturday outdoors. The team shares its routes, design choices and print plan here.',
-      ['guide-cover', 'ridge-walk', 'print-run', 'map-key'],
-      0,
-      0
-    ],
-    [
-      'guide-cover',
-      'Cover design',
-      'Design',
-      'We chose the green cover with the mountain photograph. Set the title in white above the ridgeline.',
-      [],
-      -0.7,
-      0.16
-    ],
-    [
-      'print-run',
-      'First print run',
-      'Print',
-      'Order 250 copies for the first print run. Keep 20 of them for the people who helped make the guide.',
-      [],
-      0.38,
-      -0.69
-    ],
-    [
-      'proof-deadline',
-      'Proof deadline',
-      'Print',
-      'Send the proof to the printer by Friday at noon. Maya will check the map labels on Thursday.',
-      [],
-      0.81,
-      -0.38
-    ],
-    [
-      'ridge-walk',
-      'The ridge walk',
-      'Field',
-      'The ridge walk is the opening route in our sample guide. The map and photographs should tell the same story as the route notes.',
-      ['trailhead', 'ridge-photo', 'map-key', 'field-notebook'],
-      0.19,
-      0.56
-    ],
-    [
-      'ridge-photo',
-      'Mountain photograph',
-      'Design',
-      'Use the wide mountain photograph from the ridge walk. Its clear sky leaves room for the white cover title.',
-      ['guide-cover', 'ridge-walk', 'photo-credit'],
-      -0.36,
-      0.57
-    ],
-    [
-      'map-key',
-      'Map symbols',
-      'Design',
-      'A hollow circle marks a meeting place. A solid dot marks a viewpoint. Use these shapes on every route map.',
-      ['trailhead', 'map-proof'],
-      -0.43,
-      -0.22
-    ],
-    [
-      'trailhead',
-      'Meeting place',
-      'Field',
-      'The example walk starts beside the old station clock. Put that landmark in the opening sentence so everyone knows where to meet.',
-      ['field-notebook', 'meeting-photo'],
-      0.68,
-      0.56
-    ],
-    [
-      'field-notebook',
-      'Field notebook',
-      'Field',
-      'The field team keeps a short record of each walk. Those notes are the source for landmarks, photo captions and route introductions.',
-      ['ridge-walk', 'route-copy', 'meeting-photo'],
-      0.46,
-      0.92
-    ],
-    [
-      'meeting-photo',
-      'Station photograph',
-      'Field',
-      'The station photo shows the clock and the entrance together. It belongs beside the meeting-place note.',
-      ['trailhead', 'photo-credit'],
-      0.88,
-      0.18
-    ],
-    [
-      'route-copy',
-      'Opening paragraph',
-      'Field',
-      'Start each route with a place a reader can picture. Use the station clock as the example for the ridge walk.',
-      ['trailhead', 'reader-trial'],
-      0.82,
-      0.78
-    ],
-    [
-      'reader-trial',
-      'First reader feedback',
-      'Field',
-      'A first-time reader asked for bigger map symbols. Check the printed map with the revised key before sending the final proof.',
-      ['map-key', 'map-proof'],
-      0.08,
-      0.85
-    ],
-    [
-      'map-proof',
-      'Map proof',
-      'Print',
-      'Maya will compare the printed symbols with the map key. Record the check before the Friday proof goes out.',
-      ['proof-deadline', 'map-key', 'paper-stock'],
-      0.48,
-      -0.24
-    ],
-    [
-      'paper-stock',
-      'Paper choice',
-      'Print',
-      'Use uncoated paper for the sample guide. It takes pencil notes and keeps the field maps readable in daylight.',
-      ['print-run', 'printer-brief'],
-      -0.05,
-      -0.77
-    ],
-    [
-      'printer-brief',
-      'Printer brief',
-      'Print',
-      'Send the printer the final cover, the approved map proof and the quantity for the first run in one package.',
-      ['guide-cover', 'map-proof', 'print-run', 'proof-deadline'],
-      0.76,
-      -0.71
-    ],
-    [
-      'photo-credit',
-      'Photo credits',
-      'Design',
-      "Keep each photographer's credit beside the image it belongs to. The credits page includes the cover and the station photograph.",
-      ['ridge-photo', 'meeting-photo', 'contents'],
-      -0.81,
-      -0.32
-    ],
-    [
-      'contents',
-      'Contents page',
-      'Design',
-      'Open with the ridge walk, then introduce the rest of the guide. Place the photo credits next to the publication details.',
-      ['ridge-walk', 'photo-credit', 'printer-brief'],
-      -0.55,
-      -0.66
-    ]
-  ];
-  const byId = new Map();
-  const inks = { Project: '#fff0c8', Design: '#ffa388', Field: '#8dbdff', Print: '#d7a6ff' };
-  const examples = new Set(['guide-cover', 'print-run', 'proof-deadline']);
-  const notes = rows.map(([id, title, group, body, links, x, y]) => {
-    const note = { id, title, group, body, links, x, y, adjacent: new Set(), color: inks[group] };
-    byId.set(id, note);
-    return note;
-  });
+  const rows = window.capsaGalaxyNotes;
+  if (!host || !rows?.length) return;
+
+  const colors = { Project: '#ffe8b0', Design: '#ffa685', Field: '#8bcdff', Print: '#dcadff' };
+  const originals = new Set(['guide-cover', 'print-run', 'proof-deadline']);
+  const notes = rows.map(([id, title, group, body, links, x, y], index) =>
+    ({ id, title, group, body, links, x, y, index, color: colors[group], adjacent: new Set() }));
+  const byId = new Map(notes.map(note => [note.id, note]));
+  const core = notes.slice(0, 17);
   const edges = [];
   for (const note of notes) {
     for (const id of note.links) {
       const other = byId.get(id);
-      if (!note.adjacent.has(other)) {
-        edges.push([note, other]);
-        note.adjacent.add(other);
-        other.adjacent.add(note);
-      }
+      if (!other || note.adjacent.has(other)) continue;
+      edges.push([note, other]);
+      note.adjacent.add(other);
+      other.adjacent.add(note);
     }
   }
 
   host.innerHTML = `<div class="kg-atlas">
-    <div class="kg-sky"><canvas class="kg-canvas" aria-hidden="true"></canvas>
-      <div class="kg-map-head"><span>Weekends on foot</span><span class="kg-map-tools">17 linked notes<button type="button" class="kg-expand" aria-label="Expand galaxy" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button></span></div>
-      <div class="kg-map-foot"><span>Select a star · Drag to orbit</span><button type="button" class="kg-motion"></button></div>
-    </div><div class="kg-reader"><div class="kg-page" aria-live="polite" aria-atomic="true">
-      <div class="kg-group"></div><h3 class="kg-title"></h3><p class="kg-text"></p>
-      <a class="kg-source">Read the original note<span class="out" aria-hidden="true"></span></a></div>
-      <div class="kg-connections"><h4>Follow a connection</h4><div class="kg-links"></div></div>
-    </div><div class="kg-nav"><button type="button" class="kg-back" aria-label="Back to the previous note">Back</button>
-      <label class="kg-picker"><span>All notes</span><select id="kg-select" aria-label="Choose any note"></select></label>
-      <button type="button" class="kg-next">Next stop<span class="arrow-line" aria-hidden="true"></span></button>
-    </div></div>`;
-  const $ = (selector) => host.querySelector(selector);
+    <div class="kg-sky">
+      <img class="kg-disk" src="galaxy-disk.webp" width="1152" height="1152" alt="" draggable="false" decoding="async">
+      <canvas class="kg-canvas" tabindex="0" role="img" aria-label="Star map. Drag or use the arrow keys to orbit. Choose a note with the picker below."></canvas>
+      <div class="kg-map-head"><span class="kg-sky-name">Weekends on foot</span>
+        <button class="kg-density" type="button" aria-pressed="false"></button></div>
+      <div class="kg-map-foot"><span>Select a star · Drag to orbit</span>
+        <label class="kg-motion"><input type="checkbox"> Animate flights</label></div>
+    </div>
+    <aside class="kg-reader" aria-label="Selected note">
+      <div class="kg-page" aria-live="polite" aria-atomic="true">
+        <p class="kg-group"></p><h2 class="kg-title" tabindex="-1"></h2><p class="kg-text"></p>
+        <a class="kg-source" target="_blank" rel="noopener">Read the original note <span aria-hidden="true">↗</span><span class="kg-sr"> (opens in a new tab)</span></a>
+      </div>
+      <div class="kg-connections"><h3>Follow a connection</h3><div class="kg-links"></div></div>
+    </aside>
+    <nav class="kg-nav" aria-label="Explore the notes">
+      <button type="button" class="kg-back" aria-label="Back to the previous note"><span aria-hidden="true">←</span> Back</button>
+      <label class="kg-picker"><span class="kg-sr">Choose any visible note</span><select id="kg-select"></select></label>
+      <button type="button" class="kg-next">Next stop <span aria-hidden="true">→</span></button>
+    </nav></div>`;
+  const $ = selector => host.querySelector(selector);
+  const sky = $('.kg-sky');
+  const disk = $('.kg-disk');
   const canvas = $('.kg-canvas');
   const ctx = canvas.getContext('2d');
-  const selector = $('#kg-select');
-  const atlas = $('.kg-atlas');
-  const expand = $('.kg-expand');
-  const dialog = document.createElement('dialog');
-  if (typeof dialog.showModal === 'function') {
-    dialog.className = 'kg-dialog';
-    dialog.setAttribute('aria-label', 'Expanded knowledge galaxy');
-    host.append(dialog);
-    expand.hidden = false;
-    expand.setAttribute('aria-haspopup', 'dialog');
-    expand.addEventListener('click', () => {
-      if (dialog.open) {
-        dialog.close();
-        return;
-      }
-      host.style.minHeight = atlas.offsetHeight + 'px';
-      dialog.append(atlas);
-      dialog.showModal();
-      expand.setAttribute('aria-label', 'Close expanded galaxy');
-      expand.focus({ preventScroll: true });
-    });
-    dialog.addEventListener('close', () => {
-      host.insertBefore(atlas, dialog);
-      host.style.minHeight = '';
-      expand.setAttribute('aria-label', 'Expand galaxy');
-      expand.focus({ preventScroll: true });
-    });
-  }
-  for (const label of Object.keys(inks)) {
-    const group = document.createElement('optgroup');
-    group.label = label;
-    for (const note of notes.filter((item) => item.group === label))
-      group.append(new Option(note.title, note.id));
-    selector.append(group);
-  }
-  const tour = [
-    'guide-cover',
-    'ridge-photo',
-    'ridge-walk',
-    'trailhead',
-    'field-notebook',
-    'route-copy',
-    'reader-trial',
-    'map-key',
-    'map-proof',
-    'paper-stock',
-    'print-run',
-    'printer-brief',
-    'proof-deadline',
-    'trail-guide',
-    'meeting-photo',
-    'photo-credit',
-    'contents'
-  ];
-  const media = matchMedia('(prefers-reduced-motion: reduce)');
-  let moving = !media.matches;
-  const history = [];
-  let selected,
-    flight,
-    hitPoints = [],
-    visible = false,
-    width = 0,
-    height = 0,
-    frame = 0;
-  let angle = -0.3,
-    phase = 0,
-    lastTime = 0,
-    drag = null;
-  let camera = { x: 0, y: 0, zoom: 1 };
-  const tau = Math.PI * 2;
+  const picker = $('#kg-select');
+  const density = $('.kg-density');
+  const back = $('.kg-back');
+  const connections = $('.kg-links');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const animate = $('.kg-motion input');
+  animate.checked = !motion.matches;
 
-  // The light always travels along actual Markdown links, even for a direct jump in the picker.
-  function route(from, to) {
-    const queue = [[from]];
-    const seen = new Set([from]);
-    for (const path of queue) {
-      const tail = path[path.length - 1];
-      if (tail === to) return path;
-      for (const next of tail.adjacent) {
-        if (seen.has(next)) continue;
-        seen.add(next);
-        queue.push([...path, next]);
-      }
+  let expanded = false;
+  let visibleNotes = core;
+  let visibleSet = new Set(core);
+  let selected = byId.get('guide-cover') || core[0];
+  let history = [];
+  let width = 0, height = 0, ratio = 1, frame = 0;
+  let angle = -0.28, incline = 0.64;
+  let camera = { x: 0, y: 0, zoom: 1 };
+  let flight = null, drag = null;
+  let hitPoints = [];
+
+  function refreshOptions() {
+    picker.replaceChildren();
+    for (const name of Object.keys(colors)) {
+      const group = document.createElement('optgroup');
+      group.label = name;
+      for (const note of visibleNotes.filter(note => note.group === name))
+        group.append(new Option(note.title, note.id));
+      if (group.children.length) picker.append(group);
     }
-    return [to];
+    density.hidden = core.length === notes.length;
+    density.setAttribute('aria-pressed', String(expanded));
+    density.textContent = expanded ? 'Show ' + core.length + ' notes' : 'Show all ' + notes.length + ' notes';
   }
-  function targetCamera(note) {
-    return { x: note.x * 0.53, y: note.y * 0.52, zoom: note.group === 'Project' ? 0.96 : 1.15 };
-  }
-  function choose(note, remember = true) {
-    if (!note || note === selected) return;
-    const previous = selected;
-    if (previous && remember) history.push(previous);
-    const target = targetCamera(note);
-    flight = null;
-    if (previous && moving && visible && !document.hidden) {
-      flight = { path: route(previous, note), from: { ...camera }, target, started: performance.now() };
-    } else camera = target;
-    selected = note;
-    selector.value = note.id;
-    $('.kg-back').disabled = !history.length;
-    const nextNote = byId.get(tour[(tour.indexOf(note.id) + 1) % tour.length]);
-    $('.kg-next').setAttribute('aria-label', 'Next stop: ' + nextNote.title);
-    $('.kg-group').textContent = note.group === 'Project' ? 'Project notebook' : note.group + ' note';
-    $('.kg-title').textContent = note.title;
-    $('.kg-text').textContent = note.body;
-    $('.kg-source').href = (examples.has(note.id) ? 'example/' : 'galaxy/') + note.id + '.md';
-    const buttons = Array.from(note.adjacent, (adjacent) => {
+
+  function refreshReader() {
+    picker.value = selected.id;
+    back.disabled = !history.length;
+    $('.kg-group').textContent = selected.group + ' note';
+    $('.kg-title').textContent = selected.title;
+    $('.kg-text').textContent = selected.body;
+    $('.kg-source').href = (originals.has(selected.id) ? 'example/' : 'galaxy/') + selected.id + '.md';
+    const buttons = [];
+    for (const note of selected.adjacent) {
+      if (!visibleSet.has(note)) continue;
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = adjacent.title;
+      button.textContent = note.title;
       button.addEventListener('click', () => {
-        choose(adjacent);
-        $('.kg-next').focus({ preventScroll: true });
+        choose(note);
+        // The link just followed was replaced. Read the new note from its heading.
+        const heading = $('.kg-title');
+        heading.focus({ preventScroll: true });
+        heading.scrollIntoView({ block: 'nearest', behavior: 'instant' });
       });
-      return button;
-    });
-    $('.kg-links').replaceChildren(...buttons);
-    const page = $('.kg-page');
-    page.getAnimations().forEach((a) => a.cancel());
-    if (flight)
-      page.animate(
-        [
-          { opacity: 0.52, transform: 'translateX(-8px)' },
-          { opacity: 1, transform: 'none' }
-        ],
-        { duration: 340, easing: 'cubic-bezier(.16,1,.3,1)' }
-      );
-    requestFrame();
+      buttons.push(button);
+    }
+    connections.replaceChildren(...buttons);
   }
-  selector.addEventListener('change', () => choose(byId.get(selector.value)));
-  $('.kg-back').addEventListener('click', () => choose(history.pop(), false));
-  $('.kg-next').addEventListener('click', () =>
-    choose(byId.get(tour[(tour.indexOf(selected.id) + 1) % tour.length]))
-  );
 
-  // Bake fine gas and dust into one texture. Rotating the same affine plane as
-  // the notes avoids redrawing thousands of particles on every mobile frame.
-  const disk = document.createElement('canvas');
-  disk.width = disk.height = 1024;
-  const sky = disk.getContext('2d');
-  const diskRadius = 1.48;
-  const unit = disk.width / (2 * diskRadius);
-  let seed = 7439;
-  function random() {
-    seed = (1664525 * seed + 1013904223) >>> 0;
-    return seed / 4294967296;
-  }
-  function cloud(x, y, radius, rgb, alpha) {
-    const cx = (x + diskRadius) * unit;
-    const cy = (y + diskRadius) * unit;
-    const glow = sky.createRadialGradient(cx, cy, 0, cx, cy, radius * unit);
-    glow.addColorStop(0, 'rgba(' + rgb + ',' + alpha + ')');
-    glow.addColorStop(0.48, 'rgba(' + rgb + ',' + alpha * 0.45 + ')');
-    glow.addColorStop(1, 'rgba(' + rgb + ',0)');
-    sky.fillStyle = glow;
-    sky.fillRect(cx - radius * unit, cy - radius * unit, 2 * radius * unit, 2 * radius * unit);
-  }
-  if (sky) {
-    sky.globalCompositeOperation = 'lighter';
-    for (let arm = 0; arm < 3; arm++) {
-      for (let i = 0; i < 116; i++) {
-        const r = 0.04 + (i / 115) * 1.31;
-        const a = (arm * tau) / 3 + 3.9 * Math.sqrt(r) + 0.21 * Math.sin(5 * r + arm);
-        const strength = (1 - r / 1.48) * 0.18;
-        cloud(
-          Math.cos(a) * r,
-          Math.sin(a) * r,
-          0.035 + 0.1 * r,
-          arm === 0 ? '77,108,245' : arm === 1 ? '218,99,167' : '125,92,214',
-          strength
-        );
+  // A picker jump can cross multiple Markdown links. Never draw a fictitious shortcut.
+  function route(from, to) {
+    const queue = [from];
+    const parent = new Map([[from, null]]);
+    for (const note of queue) {
+      if (note === to) {
+        const path = [];
+        for (let stop = note; stop; stop = parent.get(stop)) path.unshift(stop);
+        return path;
+      }
+      for (const other of note.adjacent) {
+        if (visibleSet.has(other) && !parent.has(other)) {
+          parent.set(other, note);
+          queue.push(other);
+        }
       }
     }
-    const pigments = ['#829dff', '#aba8ff', '#e4a0d8', '#989bdb', '#ffd7bd'];
-    for (let i = 0; i < 12500; i++) {
-      const r = Math.pow(random(), 0.78) * 1.4;
-      const arm = i % 3;
-      const scatter = (random() + random() + random() - 1.5) * (0.2 + 0.38 * r);
-      const a = (arm * tau) / 3 + 3.9 * Math.sqrt(r) + 0.21 * Math.sin(5 * r + arm) + scatter;
-      const x = (diskRadius + Math.cos(a) * r) * unit;
-      const y = (diskRadius + Math.sin(a) * r) * unit;
-      const size = 0.42 + random() ** 5 * 1.85;
-      sky.globalAlpha = (0.35 + random() * 0.6) * Math.min(1, (1.46 - r) * 3);
-      sky.fillStyle = pigments[Math.floor(random() * pigments.length)];
-      sky.fillRect(x, y, size, size);
+    return [];
+  }
+
+  function choose(note, remember = true) {
+    if (!visibleSet.has(note) || note === selected) return;
+    const previous = selected;
+    if (remember) history.push(previous);
+    const target = { x: note.x * 0.30, y: note.y * 0.30, zoom: 1.06 };
+    if (!animate.checked || document.hidden) {
+      camera = target;
+      flight = null;
+    } else {
+      const path = route(previous, note);
+      flight = { from: camera, target, path, started: performance.now(), duration: Math.min(1150, 550 + path.length * 95) };
     }
-    sky.globalAlpha = 1;
-    cloud(0, 0, 0.46, '190,137,210', 0.52);
-    cloud(0, 0, 0.2, '249,173,135', 0.72);
-    cloud(0, 0, 0.075, '255,235,178', 0.87);
+    selected = note;
+    refreshReader();
+    schedule();
   }
-  const dust = Array.from({ length: 115 }, () => ({
-    x: random(),
-    y: random(),
-    depth: random(),
-    alpha: 0.22 + random() * 0.55
+
+  density.addEventListener('click', () => {
+    expanded = !expanded;
+    visibleNotes = expanded ? notes : core;
+    visibleSet = new Set(visibleNotes);
+    history = history.filter(note => visibleSet.has(note))
+      .filter((note, i, retained) => !i || retained[i - 1] !== note);
+    if (!visibleSet.has(selected)) selected = history.pop() || core[0];
+    if (history.at(-1) === selected) history.pop();
+    flight = null;
+    camera = { x: 0, y: 0, zoom: 1 };
+    refreshOptions();
+    refreshReader();
+    schedule();
+  });
+  picker.addEventListener('change', () => choose(byId.get(picker.value)));
+  $('.kg-next').addEventListener('click', () =>
+    choose(visibleNotes[(visibleNotes.indexOf(selected) + 1) % visibleNotes.length]));
+  back.addEventListener('click', () => {
+    const previous = history.pop();
+    if (previous) choose(previous, false);
+    if (back.disabled) picker.focus({ preventScroll: true });
+  });
+
+  function resize() {
+    const w = sky.clientWidth, h = sky.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(devicePixelRatio || 1, w < 600 ? 1.25 : 1.5, 1900 / Math.max(w, h));
+    if (w === width && h === height && ratio === dpr) return;
+    width = w;
+    height = h;
+    ratio = dpr;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    schedule();
+  }
+
+  function schedule() {
+    if (!frame && width && !document.hidden) frame = requestAnimationFrame(paint);
+  }
+
+  // Rotate the stars and their photographic disk on one plane.
+  function projection() {
+    const scale = Math.min(width * 0.405, height * 0.55) * camera.zoom;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const a = (c + 0.15 * s) * scale, b = (incline * s - 0.19 * c) * scale;
+    const d = (incline * c + 0.19 * s) * scale, e = (-s + 0.15 * c) * scale;
+    const cx = width * 0.5 - a * camera.x - e * camera.y;
+    const cy = height * 0.50 - b * camera.x - d * camera.y;
+    return { a, b, e, d, cx, cy };
+  }
+
+  const field = Array.from({ length: 94 }, (_, i) => ({
+    x: (0.11 + i * 0.754877666) % 1,
+    y: (0.43 + i * 0.569840296) % 1,
+    size: i % 8 === 0 ? 1.3 : 0.65
   }));
-  function project(x, y, scale, cos, sin) {
-    const dx = x - camera.x,
-      dy = y - camera.y;
-    const u = dx * cos - dy * sin,
-      v = dx * sin + dy * cos;
-    return { x: width * 0.5 + (u + 0.13 * v) * scale, y: height * 0.48 + (0.68 * v - 0.19 * u) * scale };
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  function paint(time) {
+    frame = 0;
+    let path, progress;
+    if (flight) {
+      progress = Math.max(0, Math.min(1, (time - flight.started) / flight.duration));
+      const t = progress * progress * (3 - 2 * progress);
+      camera = {
+        x: lerp(flight.from.x, flight.target.x, t), y: lerp(flight.from.y, flight.target.y, t),
+        zoom: lerp(flight.from.zoom, flight.target.zoom, t) - Math.sin(Math.PI * t) * 0.08
+      };
+      path = flight.path;
+      if (progress >= 1) flight = null;
+    }
+    const { a, b, e, d, cx, cy } = projection();
+    const radius = 1.44;
+    const unit = 2 * radius / disk.width;
+    disk.style.transform = 'matrix(' + [a * unit, b * unit, e * unit, d * unit,
+      cx - (a + e) * radius, cy - (b + d) * radius].join(',') + ')';
+    if (ctx) {
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = '#8595bc67';
+      for (const speck of field)
+        ctx.fillRect(speck.x * width, speck.y * height, speck.size, speck.size);
+      const points = new Map(visibleNotes.map(note => [note, {
+        x: cx + note.x * a + note.y * e, y: cy + note.x * b + note.y * d
+      }]));
+      hitPoints = [];
+      for (const [from, to] of edges) {
+        const p = points.get(from), q = points.get(to);
+        if (!p || !q) continue;
+        const highlight = from === selected || to === selected;
+        if (!highlight && (from.index >= core.length || to.index >= core.length)) continue;
+        if (Math.max(p.x, q.x) < 0 || Math.min(p.x, q.x) > width ||
+            Math.max(p.y, q.y) < 0 || Math.min(p.y, q.y) > height) continue;
+        ctx.strokeStyle = highlight ? '#ffedce87' : '#c6d9ff27';
+        ctx.lineWidth = highlight ? 1.2 : 0.65;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(q.x, q.y);
+        ctx.stroke();
+      }
+      for (const [note, p] of points) {
+        if (p.x < -10 || p.x > width + 10 || p.y < -10 || p.y > height + 10) continue;
+        hitPoints.push({ note, ...p });
+        drawStar(note, p);
+      }
+      if (flight && path.length > 1) drawFlight(path, points, progress);
+      const current = points.get(selected);
+      drawSelection(current);
+    }
+    if (flight) schedule();
   }
-  function bend(p, q) {
-    const dx = q.x - p.x,
-      dy = q.y - p.y;
-    return { x: (p.x + q.x) / 2 - dy * 0.11, y: (p.y + q.y) / 2 + dx * 0.11 };
+
+  function circle(x, y, radius, color, stroke = false) {
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, 2 * Math.PI);
+    if (stroke) {
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
   }
-  function pointOnArc(p, c, q, t) {
-    const s = 1 - t;
-    return { x: s * s * p.x + 2 * s * t * c.x + t * t * q.x, y: s * s * p.y + 2 * s * t * c.y + t * t * q.y };
+
+  function drawStar(note, p) {
+    const isCore = note.index < core.length;
+    const r = isCore ? 3.4 : 2.1;
+    circle(p.x, p.y, r + (isCore ? 6 : 3), note.color + '27');
+    circle(p.x, p.y, r + 2, '#101426b8');
+    ctx.lineWidth = 0.9;
+    circle(p.x, p.y, r + 2, note.color + (isCore ? 'aa' : '70'), true);
+    circle(p.x, p.y, r, note.color);
+    if (isCore) {
+      ctx.fillStyle = note.color + 'a6';
+      ctx.fillRect(p.x - 0.5, p.y - 7, 1, 14);
+      ctx.fillRect(p.x - 7, p.y - 0.5, 14, 1);
+      circle(p.x, p.y, 1.6, '#fff7e2');
+    }
   }
-  function curve(p, c, q) {
+
+  function drawFlight(path, points, progress) {
+    const position = Math.min(progress * (path.length - 1), path.length - 1 - 0.00001);
+    const leg = Math.floor(position);
+    const p = points.get(path[leg]), q = points.get(path[leg + 1]);
+    const x = lerp(p.x, q.x, position - leg), y = lerp(p.y, q.y, position - leg);
+    ctx.strokeStyle = '#fff2c3';
+    ctx.lineWidth = 1.7;
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
-    ctx.quadraticCurveTo(c.x, c.y, q.x, q.y);
+    ctx.lineTo(x, y);
     ctx.stroke();
-  }
-  function circle(x, y, radius, color) {
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, tau);
-    ctx.fillStyle = color;
-    ctx.fill();
-  }
-  function paint(now) {
-    frame = 0;
-    if (!ctx || !width || !height || !selected) return;
-    if (moving && !flight && lastTime && now - lastTime < 32) {
-      requestFrame();
-      return;
-    }
-    const dt = lastTime ? Math.min((now - lastTime) / 1000, 0.05) : 0;
-    lastTime = now;
-    if (moving && visible && !drag && !document.hidden) {
-      if (!flight) angle += dt * 0.022;
-      phase += dt * 0.29;
-    }
-    let travel = 0;
-    if (flight) {
-      travel = Math.min(1, (now - flight.started) / 1120);
-      const ease = travel * travel * (3 - 2 * travel);
-      for (const key of ['x', 'y', 'zoom'])
-        camera[key] = flight.from[key] + (flight.target[key] - flight.from[key]) * ease;
-      camera.zoom -= 0.2 * Math.sin(travel * Math.PI);
-    }
-    const scale = Math.min(width * 0.47, height * 0.79) * camera.zoom;
-    const cos = Math.cos(angle),
-      sin = Math.sin(angle);
-    const at = (x, y) => project(x, y, scale, cos, sin);
-    ctx.clearRect(0, 0, width, height);
-    for (const star of dust) {
-      const parallax = star.depth * 13;
-      const x = (star.x * width - camera.x * parallax + width) % width;
-      const y = (star.y * height - camera.y * parallax + height) % height;
-      ctx.fillStyle = 'rgba(215,215,249,' + star.alpha + ')';
-      ctx.fillRect(x, y, 0.65 + star.depth, 0.65 + star.depth);
-    }
-    if (sky) {
-      const o = at(0, 0),
-        x = at(1, 0),
-        y = at(0, 1);
-      ctx.save();
-      ctx.transform(x.x - o.x, x.y - o.y, y.x - o.x, y.y - o.y, o.x, o.y);
-      ctx.drawImage(disk, -diskRadius, -diskRadius, 2 * diskRadius, 2 * diskRadius);
-      ctx.restore();
-    }
-    const positions = new Map(notes.map((note) => [note, at(note.x, note.y)]));
-    // Look up the same curve in either direction. Traveling backward retraces the edge.
-    const controls = new Map();
-    for (const [a, b] of edges) {
-      const p = positions.get(a),
-        q = positions.get(b),
-        c = bend(p, q);
-      controls.set(a.id + '/' + b.id, c);
-      controls.set(b.id + '/' + a.id, c);
-      const lit = a === selected || b === selected;
-      ctx.lineWidth = lit ? 1.45 : 0.8;
-      ctx.strokeStyle = lit ? 'rgba(255,188,160,.78)' : 'rgba(186,186,242,.24)';
-      curve(p, c, q);
-      if (lit && moving && !flight) {
-        const pos = pointOnArc(p, c, q, (phase + Math.abs(b.x)) % 1);
-        circle(pos.x, pos.y, 1.8, '#ffe7ce');
-      }
-    }
-    if (flight && flight.path.length > 1) {
-      const hops = flight.path.length - 1;
-      const progress = Math.min(hops - 0.00001, travel * hops);
-      for (let h = 0; h <= Math.floor(progress); h++) {
-        const a = flight.path[h],
-          b = flight.path[h + 1];
-        const p = positions.get(a),
-          q = positions.get(b),
-          c = controls.get(a.id + '/' + b.id);
-        const t = Math.min(1, progress - h);
-        const head = pointOnArc(p, c, q, t);
-        ctx.shadowColor = '#ff673c';
-        ctx.shadowBlur = 9;
-        ctx.strokeStyle = '#ffe4bd';
-        ctx.lineWidth = 2.8;
-        curve(p, { x: p.x + (c.x - p.x) * t, y: p.y + (c.y - p.y) * t }, head);
-        if (h === Math.floor(progress)) circle(head.x, head.y, 4, '#fff6e0');
-        ctx.shadowBlur = 0;
-      }
-    }
-    hitPoints = [];
-    for (const n of notes) {
-      const p = positions.get(n);
-      hitPoints.push({ note: n, ...p });
-      const active = n === selected;
-      const related = selected.adjacent.has(n);
-      ctx.shadowColor = n.color;
-      ctx.shadowBlur = active ? 16 : 8;
-      circle(p.x, p.y, active ? 5.8 : related ? 4.2 : 3, n.color);
-      ctx.shadowBlur = 0;
-      if (active) {
-        ctx.strokeStyle = n.color;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 12, 0, tau);
-        ctx.stroke();
-        ctx.fillStyle = '#ffdfcb';
-        ctx.fillRect(p.x - 18, p.y - 0.5, 4, 1);
-        ctx.fillRect(p.x + 14, p.y - 0.5, 4, 1);
-      }
-    }
-    const labels = [];
-    const neighbors = [...selected.adjacent];
-    for (const n of [selected, ...neighbors]) {
-      if (labels.length >= (width < 480 ? 3 : 5)) break;
-      const active = n === selected,
-        p = positions.get(n);
-      ctx.font = (active ? '600 15px' : '500 13px') + ' "Source Sans", sans-serif';
-      const labelWidth = ctx.measureText(n.title).width + 16;
-      const x = Math.max(8, Math.min(width - labelWidth - 8, p.x - labelWidth / 2)),
-        y = p.y + (active ? 17 : 11);
-      if (
-        p.x < 8 ||
-        p.x > width - 8 ||
-        y < 42 ||
-        y > height - 65 ||
-        labels.some((b) => x < b.x + b.w + 4 && x + labelWidth > b.x - 4 && y < b.y + 25 && y + 22 > b.y)
-      )
-        continue;
-      labels.push({ x, y, w: labelWidth });
-      ctx.fillStyle = active ? 'rgba(48,31,39,.96)' : 'rgba(12,13,23,.82)';
-      ctx.fillRect(x, y, labelWidth, 22);
-      ctx.textAlign = 'left';
-      ctx.fillStyle = active ? '#ffd8bf' : '#e6e2f3';
-      ctx.fillText(n.title, x + 8, y + 15);
-    }
-    if (flight && travel >= 1) flight = null;
-    if ((moving || flight) && visible && !document.hidden) requestFrame();
+    circle(x, y, 6.5, '#ffe9b23c');
+    circle(x, y, 2.5, '#fff4d5');
   }
 
-  function requestFrame() {
-    if (!ctx || !visible || document.hidden || frame) return;
-    if (moving || flight) frame = requestAnimationFrame(paint);
-    else paint(performance.now());
+  function drawSelection(p) {
+    ctx.lineWidth = 1.4;
+    circle(p.x, p.y, 11, '#fff2d6', true);
+    ctx.font = '600 13px system-ui, sans-serif';
+    const labelWidth = ctx.measureText(selected.title).width + 16;
+    const x = Math.min(Math.max(6, p.x + 16), width - labelWidth - 6);
+    const y = Math.min(Math.max(16, p.y - 10), height - 16);
+    ctx.fillStyle = '#0a0e1be6';
+    ctx.fillRect(x, y - 13, labelWidth, 23);
+    ctx.fillStyle = '#fff1d6';
+    ctx.fillText(selected.title, x + 8, y + 3);
   }
-  function resize() {
-    const bounds = canvas.getBoundingClientRect();
-    width = bounds.width;
-    height = bounds.height;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const pixelWidth = Math.round(width * dpr), pixelHeight = Math.round(height * dpr);
-    if (!pixelWidth || !pixelHeight) return;
-    if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
-    if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
-    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    // Setting a canvas dimension clears its pixels. Restore the image in
-    // the same rendering update, including before the first observer event.
-    if (frame) cancelAnimationFrame(frame);
-    lastTime = 0;
-    paint(performance.now());
-  }
-  function motionButton() {
-    const button = $('.kg-motion');
-    button.textContent = moving ? 'Pause motion' : 'Play motion';
-    button.setAttribute('aria-label', button.textContent);
-  }
-  $('.kg-motion').addEventListener('click', () => {
-    moving = !moving;
-    if (!moving) {
-      flight = null;
-      camera = targetCamera(selected);
-    }
-    motionButton();
-    requestFrame();
+
+  canvas.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    canvas.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, angle, incline, moved: false };
   });
-  media.addEventListener('change', (event) => {
-    moving = !event.matches;
-    if (!moving) {
-      flight = null;
-      camera = targetCamera(selected);
-    }
-    motionButton();
-    requestFrame();
+  canvas.addEventListener('pointermove', event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) <= 5) return;
+    drag.moved = true;
+    flight = null;
+    angle = drag.angle + dx * 0.006;
+    incline = Math.max(0.35, Math.min(0.88, drag.incline + dy * 0.0025));
+    schedule();
   });
-  canvas.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, angle, moved: false };
-    canvas.setPointerCapture(e.pointerId);
-  });
-  canvas.addEventListener('pointermove', (e) => {
-    if (!drag || drag.id !== e.pointerId) return;
-    const dx = e.clientX - drag.x;
-    if (Math.abs(dx) > 5) drag.moved = true;
-    if (drag.moved) {
-      flight = null;
-      angle = drag.angle + (dx / Math.max(220, width)) * 2;
-      requestFrame();
-    }
-  });
-  canvas.addEventListener('pointercancel', () => {
+  canvas.addEventListener('pointerup', event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const moved = drag.moved;
     drag = null;
-  });
-  canvas.addEventListener('pointerup', (e) => {
-    if (!drag || drag.id !== e.pointerId) return;
-    const tapped = !drag.moved && Math.abs(e.clientY - drag.y) < 9;
-    drag = null;
-    if (!tapped) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left,
-      y = e.clientY - rect.top;
-    let nearest,
-      distance = 22;
+    if (moved) return;
+    const box = canvas.getBoundingClientRect();
+    const x = event.clientX - box.left, y = event.clientY - box.top;
+    let nearest = null, distance = event.pointerType === 'touch' ? 23 : 16;
     for (const p of hitPoints) {
-      const d = Math.hypot(p.x - x, p.y - y);
-      if (d < distance) {
-        nearest = p.note;
-        distance = d;
-      }
+      const d = Math.hypot(x - p.x, y - p.y);
+      if (d < distance) { nearest = p.note; distance = d; }
     }
     if (nearest) choose(nearest);
   });
-  new ResizeObserver(resize).observe(canvas);
-  new IntersectionObserver(([entry]) => {
-    visible = entry.isIntersecting;
-    lastTime = 0;
-    if (visible) requestFrame();
-    else if (frame) {
+  canvas.addEventListener('lostpointercapture', () => { drag = null; });
+  canvas.addEventListener('keydown', event => {
+    const turns = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, 0.05], ArrowDown: [0, -0.05] };
+    const step = turns[event.key];
+    if (!step) return;
+    event.preventDefault();
+    flight = null;
+    angle += step[0];
+    incline = Math.max(0.35, Math.min(0.88, incline + step[1]));
+    schedule();
+  });
+  function finishFlight() {
+    if (flight) camera = flight.target;
+    flight = null;
+  }
+  motion.addEventListener('change', () => {
+    animate.checked = !motion.matches;
+    if (!animate.checked) { finishFlight(); schedule(); }
+  });
+  animate.addEventListener('change', () => {
+    if (!animate.checked) { finishFlight(); schedule(); }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
       cancelAnimationFrame(frame);
       frame = 0;
-    }
-  }).observe(canvas);
-  document.addEventListener('visibilitychange', () => {
-    lastTime = 0;
-    requestFrame();
+      finishFlight();
+    } else schedule();
   });
-  motionButton();
-  choose(byId.get('guide-cover'));
+  refreshOptions();
+  refreshReader();
+  new ResizeObserver(resize).observe(sky);
   resize();
 })();
