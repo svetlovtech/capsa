@@ -55,6 +55,11 @@ const (
 	// throttleSweep is where the throttle's map is swept of windows that
 	// ended: a peer that keeps failing is one entry, a scan is not.
 	throttleSweep = 1024
+	// throttleCap is where the map takes no new key: the keys it holds
+	// still count, and a window that ended is swept — from throttleSweep
+	// the sweep runs at every failure. A caller that keeps inventing login
+	// names cannot grow the map past it.
+	throttleCap = 4096
 )
 
 var (
@@ -216,7 +221,9 @@ func (t *loginThrottle) fail(keys ...string) {
 		if f, ok := t.fails[k]; ok && t.live(now, f) {
 			f.n++
 			t.fails[k] = f
-		} else {
+		} else if _, ok := t.fails[k]; ok || len(t.fails) < throttleCap {
+			// At the cap a key that is not in stays out: the keys there
+			// still count, and a new caller is held by its peer's.
 			t.fails[k] = loginFailure{since: now, n: 1}
 		}
 	}
@@ -238,7 +245,17 @@ func (t *loginThrottle) size() int {
 	return len(t.fails)
 }
 
-func loginKey(login string) string { return "login:" + normalizeLogin(login) }
+// loginKey is the throttle's key of a login. A login outside the grammar
+// is not a key of its own: every one of them shares a single key, so a
+// caller that keeps inventing names that can never sign in does not grow
+// the map.
+func loginKey(login string) string {
+	login = normalizeLogin(login)
+	if !ValidLogin(login) {
+		return "login:"
+	}
+	return "login:" + login
+}
 
 func peerKey(peer string) string {
 	if peer == "" {
