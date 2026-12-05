@@ -281,7 +281,8 @@ def measure(args):
         raise ValueError(f"the preflight search did not return the requested {args.mode} mode")
     client.conn.close()
     for clients in (1, 8, 32):
-        latencies.extend(record(f"{clients} clients", lambda: load(clients, args, token, corpus)))
+        label = "1 client" if clients == 1 else f"{clients} clients"
+        latencies.extend(record(label, lambda: load(clients, args, token, corpus)))
     record("Recovery", lambda: time.sleep(args.settle))
     host_os = platform.freedesktop_os_release().get("PRETTY_NAME", platform.system())
     digests = []
