@@ -46,6 +46,8 @@ import (
 //	`Meta`      | `name`, `value` (strings) — `embedding_model`: the model the store was last indexed with | `name` unique
 //	`Tag`       | `name` | `name` unique — a concept's tags are `HAS_TAG` edges to these nodes (a search filters by tag through them: the engine has no membership predicate over an array); `Concept.tags` stays for the export
 //	`TaskNote`  | `$id`; an edge from its task; `at` (i64 ms, the server's clock), `actor` (the token's id, as an audit row names it), `text` (1–2,000 characters), `nid` (the node's own id, set by the entry after the create — the journal's order: no counter) | — (read through the traversal from the task, never as a label scan)
+//	`User`      | `id` (uuid), `login`, `password_hash` (the string the service made of a password — `pbkdf2-sha256$600000$<salt>$<dk>`, base64: held, never read), `created_at` (i64 ms), `disabled_at`? (i64 ms — absent while the user may log in) | `login` unique; `id` eq
+//	`Session`   | `id` (uuid); an edge from its user; `user_id` (uuid), `hash` (the SHA-256 hex of a token of capsa's own: never the token), `created_at` (i64 ms), `expires_at` (the server's timestamp plus the ttl, as a lease's end: made by the server's add, an f64 there), `last_seen_at`? (i64 ms) | `hash` unique; `user_id` eq; `expires_at` range (the janitor's page: one bound, the server's clock)
 //
 // A task's notes are separate nodes behind the task's node — **the owner's
 // choice was open**: PLAN §3 recommended «a node behind the task», nobody
@@ -64,11 +66,16 @@ import (
 // `HAS_VERSION` (Concept → Version), `HAS_FILE` (Concept → SkillFile),
 // `HAS_EPISODE` (Bundle → Episode), `CITES` (Episode → Concept), `LINKS`
 // (Concept → Concept, `kind` a property of the edge), `HAS_TAG`
-// (Concept → Tag) and `HAS_NOTE` (Concept → TaskNote: a task's journal —
-// the note's choice was open, see the table).
+// (Concept → Tag), `HAS_NOTE` (Concept → TaskNote: a task's journal —
+// the note's choice was open, see the table) and `HAS_SESSION`
+// (User → Session).
 //
-// Not in the graph until the console track decides it: the nodes of a user
-// and of a session (journal 027).
+// A user and a session are the console's login (journal 027, 2; P3d,
+// 2026-12-05): a `User` node holds a login, unique by index, and the hash
+// of its password; a `Session` node is bound to its user by `HAS_SESSION`
+// and by `user_id`, and is known to its holder by the hash of the token it
+// carries. Both keep uuid strings, as tokens do. The store holds the two
+// hashes and compares nothing: the service hashes and verifies.
 const (
 	LabelBundle    = "Bundle"
 	LabelConcept   = "Concept"
@@ -85,12 +92,17 @@ const (
 	// LabelTaskNote is a task's journal: one note a worker left behind the
 	// task, reached through HAS_NOTE from the task's node.
 	LabelTaskNote = "TaskNote"
+	// LabelUser is an account of the console's login; LabelSession is one
+	// of its logins, bound to the user by HAS_SESSION.
+	LabelUser    = "User"
+	LabelSession = "Session"
 )
 
 // Labels lists every label, for a store that is emptied or counted.
 var Labels = []string{
 	LabelBundle, LabelConcept, LabelChunk, LabelVersion, LabelSkillFile, LabelEpisode,
 	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelMeta, LabelTaskNote,
+	LabelUser, LabelSession,
 }
 
 // The edge types of the graph: what hangs under a node hangs behind an edge.
@@ -108,6 +120,8 @@ const (
 	EdgeHasTag     = "HAS_TAG"
 	// EdgeHasNote leads from a task to a note of its journal (TaskNote).
 	EdgeHasNote = "HAS_NOTE"
+	// EdgeHasSession leads from a user to a session of theirs.
+	EdgeHasSession = "HAS_SESSION"
 )
 
 // The names of the graph's counters. A counter is one node of the label
@@ -157,6 +171,11 @@ const (
 	IdxQueryLogTool          = "query_log.tool" // the statistics by tool
 	IdxQueryLogMode          = "query_log.mode" // the statistics' split by mode (the reads family)
 	IdxQueryLogNid           = "query_log.nid"  // the newest queries, in a unique order
+	IdxUserLogin             = "user.login"     // unique: nobody logs in under another's name
+	IdxUserID                = "user.id"        // a session names its user
+	IdxSessionHash           = "session.hash"   // unique: the SHA-256 of the token the holder sent
+	IdxSessionUserID         = "session.user_id"
+	IdxSessionExpiresAt      = "session.expires_at" // the janitor's page: the sessions that ran out
 	IdxChunkVector           = "chunk.embedding"
 	IdxEpisodeVec            = "episode.embedding"
 )
@@ -238,6 +257,11 @@ func Indexes(dim uint) []Index {
 		eqIndex(IdxQueryLogTool, LabelQueryLog, "tool"),
 		eqIndex(IdxQueryLogMode, LabelQueryLog, "mode"),
 		rangeIndex(IdxQueryLogNid, LabelQueryLog, "nid"),
+		uniqueIndex(IdxUserLogin, LabelUser, "login"),
+		eqIndex(IdxUserID, LabelUser, "id"),
+		uniqueIndex(IdxSessionHash, LabelSession, "hash"),
+		eqIndex(IdxSessionUserID, LabelSession, "user_id"),
+		rangeIndex(IdxSessionExpiresAt, LabelSession, "expires_at"),
 	}
 	if dim > 0 {
 		indexes = append(indexes, VectorIndexes(dim)...)
