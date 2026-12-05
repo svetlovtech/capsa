@@ -148,9 +148,10 @@ A per-model recipe the configuration lacks is a finding of this page, not a chan
 ## 6. The public sets — not measured yet
 
 BEIR SciFact and NFCorpus, as [public_benchmark.md](public_benchmark.md) runs them, for the
-default, `bge-m3` and the best of the others (`gemini-embedding-2`): the run is written and costs
-about 0.6 USD — more than the key had left that day (0.76 of its 1 USD daily limit went to this page's
-chain). Until it is run, this page says nothing of the models on a public set, and no published
+default, `bge-m3` and the best of the others (`gemini-embedding-2`). The two sets are about 3.4M
+tokens a model (5.8 and 7.8 MB of text, a fourth of the characters — arithmetic, not a count), so
+about 0.03 USD for each of the first two and 0.7 for the third: more than the key had left that day
+(0.76 of its 1 USD daily limit went to this page's chain). Until it is run, this page says nothing of the models on a public set, and no published
 number is set beside a row here. What waits to be set beside ours: the BEIR paper's BM25 (nDCG@10
 0.325 on NFCorpus, 0.665 on SciFact — [public_benchmark.md](public_benchmark.md)) and the board's
 own nDCG@10 on the same sets for three of these models — SciFact / NFCorpus: Qwen3-Embedding-8B
