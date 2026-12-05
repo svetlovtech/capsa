@@ -85,10 +85,97 @@ type TaskFilter struct {
 	Cursor string `json:"cursor"`
 }
 
-// LeaseView is the live lease of a task.
+// Unknown is what a view says of an identifier no source named: never
+// guessed, and never an empty cell on the board (P3c).
+const Unknown = "unknown"
+
+// Caller is what the transport knows of who is calling, for the lease a
+// claim takes (P3c): a session, a harness and a machine. The transport puts
+// it in the context with WithCaller — the three headers of a remote client,
+// the environment a stdio server was given, the entry's own name
+// (admin-api, cli) or what the call's parameter passed; the first that is
+// not empty wins. An empty one is unknown on the node and in every view.
+type Caller struct {
+	Session string
+	Harness string
+	Machine string
+}
+
+type callerKey struct{}
+
+// WithCaller returns ctx carrying c: what the transport knows of its caller.
+func WithCaller(ctx context.Context, c Caller) context.Context {
+	return context.WithValue(ctx, callerKey{}, c)
+}
+
+// CallerOf is the caller the transport named; the zero value when none did.
+func CallerOf(ctx context.Context) Caller {
+	c, _ := ctx.Value(callerKey{}).(Caller)
+	return c
+}
+
+// claimant is who takes a lease: the holder, and the three identifiers the
+// transport named. A value outside the grammar is dropped here — unknown,
+// never a refused claim — because the caller did not choose it: a
+// parameter's own value is refused by the transport that read it (P3c's
+// report, default 4).
+func claimant(ctx context.Context, holder string) store.Claimant {
+	c := CallerOf(ctx)
+	who := store.Claimant{Holder: holder}
+	for _, id := range []struct {
+		dst   *string
+		value string
+	}{{&who.Session, c.Session}, {&who.Harness, c.Harness}, {&who.Machine, c.Machine}} {
+		if store.ValidLeaseIdent(id.value) {
+			*id.dst = id.value
+		}
+	}
+	return who
+}
+
+// known is an identifier for a view: the word when no source named it.
+func known(s string) string {
+	if s == "" {
+		return Unknown
+	}
+	return s
+}
+
+// LeaseView is the live lease of a task: who holds it — the holder's name,
+// and the session, the harness and the machine when a source named them —
+// and from when until when.
 type LeaseView struct {
 	Holder    string    `json:"holder"`
+	Session   string    `json:"session"`
+	Harness   string    `json:"harness"`
+	Machine   string    `json:"machine"`
+	ClaimedAt time.Time `json:"claimed_at"`
 	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// leaseView is the lease's view.
+func leaseView(l store.TaskLease) LeaseView {
+	return LeaseView{Holder: l.Holder, Session: known(l.Session), Harness: known(l.Harness), Machine: known(l.Machine),
+		ClaimedAt: l.ClaimedAt, ExpiresAt: l.LeaseUntil}
+}
+
+// withLease is d with one entry more: what an audit row says of a lease beside
+// its identifiers — when it runs out, why it went.
+func withLease(d map[string]any, key string, value any) map[string]any {
+	d[key] = value
+	return d
+}
+
+// leaseDetail is what the audit rows of a claim and a release carry of a
+// lease: identifiers only (rule 1), the three when a source named them.
+func leaseDetail(l store.TaskLease) map[string]any {
+	d := map[string]any{"holder": l.Holder}
+	for _, id := range []struct{ name, value string }{{"session", l.Session}, {"harness", l.Harness}, {"machine", l.Machine}} {
+		if id.value != "" {
+			d[id.name] = id.value
+		}
+	}
+	return d
 }
 
 // TaskView is one task of the listing.
@@ -115,7 +202,12 @@ type TaskView struct {
 // runs out; close or release it after.
 type ClaimedTask struct {
 	*ConceptView
-	Holder         string    `json:"holder"`
+	Holder  string `json:"holder"`
+	Session string `json:"session"`
+	Harness string `json:"harness"`
+	Machine string `json:"machine"`
+	// ClaimedAt is when the lease was taken; LeaseExpiresAt when it runs out.
+	ClaimedAt      time.Time `json:"claimed_at"`
 	LeaseExpiresAt time.Time `json:"lease_expires_at"`
 	// Notes is the head of the task's journal as the claim's own request
 	// read it back: the newest notes, newest first — where the holders
@@ -281,7 +373,7 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 	if err != nil {
 		return nil, err
 	}
-	got, ok, err := s.repo.ClaimTaskRow(ctx, c.ID, tok.ID, holder, s.lease())
+	got, ok, err := s.repo.ClaimTaskRowBy(ctx, c.ID, tok.ID, claimant(ctx, holder), s.lease())
 	if err != nil {
 		return nil, wrap("claim task", err)
 	}
@@ -311,7 +403,7 @@ func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, pre
 	if err != nil {
 		return nil, err
 	}
-	got, ok, err := s.repo.ClaimNextReadyTask(ctx, b.ID, prefix, tok.ID, holder, s.lease())
+	got, ok, err := s.repo.ClaimNextReadyTaskBy(ctx, b.ID, prefix, tok.ID, claimant(ctx, holder), s.lease())
 	if err != nil {
 		return nil, wrap("claim next task", err)
 	}
@@ -383,14 +475,15 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
 	}
 	v, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
-		auditAs("task.claim", map[string]any{"holder": lease.Holder, "lease_until": lease.LeaseUntil}))
+		auditAs("task.claim", withLease(leaseDetail(*lease), "lease_until", lease.LeaseUntil)))
 	if err != nil {
 		s.undoClaim(ctx, c.ID, c.Path, tok)
 		return nil, err
 	}
 	// The journal's head came back in the claim's own request: the view
 	// carries it and no request more is sent for it.
-	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, LeaseExpiresAt: lease.LeaseUntil, Notes: got.Notes}, nil
+	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, Session: known(lease.Session), Harness: known(lease.Harness),
+		Machine: known(lease.Machine), ClaimedAt: lease.ClaimedAt, LeaseExpiresAt: lease.LeaseUntil, Notes: got.Notes}, nil
 }
 
 // undoClaim gives a lease back when its claim could not be written, and
@@ -429,7 +522,8 @@ func (s *Service) RenewTask(ctx context.Context, tok *store.Token, slug, concept
 	if err != nil {
 		return nil, err
 	}
-	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, LeaseExpiresAt: lease.LeaseUntil}, nil
+	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, Session: known(lease.Session), Harness: known(lease.Harness),
+		Machine: known(lease.Machine), ClaimedAt: lease.ClaimedAt, LeaseExpiresAt: lease.LeaseUntil}, nil
 }
 
 // NoteTask appends a note to the journal of a task: where a worker stopped,
@@ -557,7 +651,7 @@ func (s *Service) closeTask(ctx context.Context, tok *store.Token, slug, concept
 // against a claim that lands between the check and the write.
 func (s *Service) closeHeld(ctx context.Context, tok *store.Token, b *store.Bundle, c *store.Concept, lease *store.TaskLease, status, outcome, action string) (*ConceptView, error) {
 	v, err := s.writeTask(ctx, tok, b.Slug, c, status, &outcome, holdingLease(tok.ID),
-		auditAs(action, map[string]any{"holder": lease.Holder}))
+		auditAs(action, leaseDetail(*lease)))
 	if err != nil {
 		return nil, err
 	}
@@ -574,7 +668,7 @@ func (s *Service) ReleaseTask(ctx context.Context, tok *store.Token, slug, conce
 		return nil, err
 	}
 	v, err := s.writeTask(ctx, tok, slug, c, okf.TaskOpen, nil, holdingLease(tok.ID),
-		auditAs("task.release", map[string]any{"holder": lease.Holder}))
+		auditAs("task.release", leaseDetail(lease)))
 	if err != nil {
 		return nil, err
 	}
@@ -743,7 +837,8 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 		_, held := live[r.ID]
 		v.Ready = v.Status == okf.TaskOpen && len(v.BlockedBy) == 0 && !held
 		if l, ok := live[r.ID]; ok {
-			v.Lease = &LeaseView{Holder: l.Holder, ExpiresAt: l.LeaseUntil}
+			lv := leaseView(l)
+			v.Lease = &lv
 		}
 		views = append(views, v)
 	}
