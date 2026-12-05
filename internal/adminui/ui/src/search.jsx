@@ -68,6 +68,7 @@ function Leg({ leg, state, onMore }) {
       <h2 id={`leg-${leg.id}`}>{leg.label}</h2>
       {state.status === 'failed' && <Failure error={state.error} />}
       {state.status === 'loading' && <Loading what={`the ${leg.label.toLowerCase()} search`} />}
+      {!state.status && <p className="state">Not run yet — type the words an agent sent and press Search.</p>}
       {res && (
         <>
           <p className="leg-head">
@@ -83,13 +84,28 @@ function Leg({ leg, state, onMore }) {
             </p>
           )}
           {res.hits.length === 0 ? (
-            <p className="state">Nothing matched in this leg.</p>
+            <p className="state">
+              Nothing matched in this leg. {leg.id === 'word' ? 'A word is matched whole, with no prefix and no stemming — ' : ''}
+              Try the other leg, or other words.
+            </p>
           ) : (
             <ol className="hits">
               {res.hits.map((hit, i) => (
                 <Hit key={`${hit.bundle}/${hit.path}/${hit.ord}`} hit={hit} place={i + 1} onMore={onMore} />
               ))}
             </ol>
+          )}
+          {res.agent_answer !== undefined && (
+            <details className="agent-answer">
+              <summary>
+                What the agent gets · <span className="num">{res.agent_bytes.toLocaleString()}</span> bytes
+              </summary>
+              <p className="help">
+                The answer as memory_search shapes it — the tool takes the query, the bundle and the limit alone, never a leg. Before the byte budget (32 KiB by default), which shortens the chunk
+                texts of a longer answer and leaves out its lowest hits.
+              </p>
+              <pre className="mono">{res.agent_answer}</pre>
+            </details>
           )}
         </>
       )}

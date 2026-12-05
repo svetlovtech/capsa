@@ -717,6 +717,25 @@ code {
   margin-top: 3px;
 }
 
+/* «What the agent gets»: the tool's shape of the answer, openable — the
+   raw form stays with the table it explains and wraps, never scrolls. */
+.agent-answer {
+  margin: var(--space-4) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid var(--color-border);
+}
+
+.agent-answer summary {
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.agent-answer pre {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* The hit's margin is the signature move: place, score, source. */
 .hits {
   margin: 0;
