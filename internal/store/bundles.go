@@ -190,14 +190,15 @@ func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
 }
 
 // ListBundles returns every bundle with its counts — the concepts under it,
-// and among their chunks the ones pending for model — by slug, in ONE
-// request. The counts are the engine's: a groupCount over the traversal
-// bundle → concept, and over bundle → concept → chunk → the chunk's concept
-// for the pending ones, by the concept's `bundle_id` — an object a bundle,
-// never a concept's id over the wire. A bundle nothing hangs under has no
-// object: zero. model is the configured embedding model's name, "" without
-// a provider — then only a missing vector is pending, as in CountPendingChunks,
-// which the status of one bundle still asks alone.
+// its chunks, among them the ones indexed for the model and the ones pending
+// for it — by slug, in ONE request. The counts are the engine's: a
+// groupCount over the traversal bundle → concept, and over bundle → concept
+// → chunk → the chunk's concept for the chunks, the pending and the indexed
+// ones, by the concept's `bundle_id` — an object a bundle, never a concept's
+// id over the wire. A bundle nothing hangs under has no object: zero. model
+// is the configured embedding identity, "" without a provider — then only a
+// missing vector is pending, as in CountPendingChunks, which the status of
+// one bundle still asks alone.
 func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount, error) {
 	const op = "list bundles"
 	q := helix.ReadQuery("list_bundles")
@@ -207,10 +208,22 @@ func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount
 		return helix.G().NWithLabel(helixdb.LabelBundle).Out(helixdb.EdgeHasConcept)
 	}
 	q.VarAs("concepts", under().GroupCount("bundle_id"))
-	q.VarAs("pending", under().Out(helixdb.EdgeHasChunk).Where(pendingFor(model, q.ParamString("model", model))).
-		In(helixdb.EdgeHasChunk).GroupCount("bundle_id"))
+	chunksOf := func() *helix.Traversal {
+		return under().Out(helixdb.EdgeHasChunk).In(helixdb.EdgeHasChunk)
+	}
+	// The rule is applied on the chunk, before the way back to its concept:
+	// after In the nodes are the concepts, and a concept owns no vector. The
+	// parameter is declared once and named twice: the client refuses a
+	// duplicate ("helix Serialization error: model: helix: duplicate parameter").
+	m := q.ParamString("model", model)
+	chunksWhere := func(rule helix.Predicate) *helix.Traversal {
+		return under().Out(helixdb.EdgeHasChunk).Where(rule).In(helixdb.EdgeHasChunk)
+	}
+	q.VarAs("pending", chunksWhere(pendingFor(model, m)).GroupCount("bundle_id"))
+	q.VarAs("chunks", chunksOf().GroupCount("bundle_id"))
+	q.VarAs("indexed", chunksWhere(helix.PredNot(pendingFor(model, m))).GroupCount("bundle_id"))
 	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("bundles", "concepts", "pending"), &out); err != nil {
+	if err := r.read(ctx, q.Returning("bundles", "concepts", "pending", "chunks", "indexed"), &out); err != nil {
 		return nil, opErr(op, err)
 	}
 	rows, err := Rows(out["bundles"])
@@ -225,13 +238,21 @@ func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount
 	if err != nil {
 		return nil, fmt.Errorf("%s: the pending counts: %w", op, err)
 	}
+	chunks, err := grouped(out["chunks"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: the chunks' counts: %w", op, err)
+	}
+	indexed, err := grouped(out["indexed"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: the indexed counts: %w", op, err)
+	}
 	list := make([]BundleWithCount, 0, len(rows))
 	for i := range rows {
 		b, err := bundleRow(&rows[i])
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
-		list = append(list, BundleWithCount{Bundle: *b, Concepts: concepts[b.ID], Pending: pending[b.ID]})
+		list = append(list, BundleWithCount{Bundle: *b, Concepts: concepts[b.ID], Pending: pending[b.ID], Chunks: chunks[b.ID], Indexed: indexed[b.ID]})
 	}
 	return list, nil
 }

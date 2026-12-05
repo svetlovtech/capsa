@@ -623,7 +623,7 @@ All routes are under `/api/admin` and need a bearer token with the `admin` scope
 
 | Method and path | Body / query | Response |
 | --- | --- | --- |
-| `GET /api/admin/bundles` | none | Bundles with concept and pending-chunk counts; a restricted token sees its own only. |
+| `GET /api/admin/bundles` | none | Bundles with their counts — `concepts`, `chunks`, `indexed` (with a vector of the configured identity), `pending_chunks` — in one request; a restricted token sees its own only. |
 | `POST /api/admin/bundles` | `{"slug", "title", "description"}` | 201; creates an empty bundle. |
 | `DELETE /api/admin/bundles/{slug}` | none | `{"deleted": "slug"}`: the bundle and everything in it. |
 | `GET /api/admin/bundles/{slug}/concepts` | `?prefix=services/`, `?include_deprecated=true` | `{"concepts": [...]}`: path, type, title, description, status, version. |
@@ -648,7 +648,7 @@ All routes are under `/api/admin` and need a bearer token with the `admin` scope
 | `PUT /api/admin/bundles/{slug}/skills/{name...}` | `{"description", "body", "expected_version"?}` | The skill after the write; a version conflict is 409. |
 | `POST /api/admin/bundles/{slug}/skills/deprecate` | `{"name": …, "superseded_by"?}` | The skill after the transition. |
 | `GET /api/admin/search` | `?q=` (required), `?bundle=`, `?limit=` (1–50), `?mode=vector\|word` (empty: the server's choice), `?rerank=on\|off` | The `memory_search` answer — `{mode, hits[], low_confidence, fallback_reason?, reranker?, latency_ms, agent_answer, agent_bytes}`; a hit carries `score`, `source` (`vector` or `word`), `ord`, `search_score` (the source's score beside the reranker's, when one ran), `embedding_model` (the model that made the chunk's vector) and `pending` (the index pass makes it again; never the vector); `agent_answer` is the same answer as `memory_search` shapes it — a JSON string, the tool's keys alone, before the tool's byte budget — and `agent_bytes` its length — with the admin token as the caller, so its bundle restriction holds on every leg. Logged in the query log like any search. |
-| `GET /api/admin/status` | none | `{"embeddings": bool, "episodes_waiting": K, "stale_embeddings": S, "reranker"?: name}`: whether vector search is available, how many episodes wait, how many chunks carry a vector of another model, and which reranker is configured (absent when none). |
+| `GET /api/admin/status` | none | `{"embeddings": bool, "episodes_waiting": K, "stale_embeddings": S, "reranker"?: name, "chunks_indexed": I, "chunks_total": T, "bundles": [{slug, concepts, chunks, indexed, pending}], "memory": {heap_in_use_bytes, resident_bytes}}`: whether vector search is available, how many episodes wait, how many chunks carry a vector of another model, which reranker is configured (absent when none), the indexing — the chunks with a vector of the configured identity over all of them (`chunks_indexed` of `chunks_total`, the console's «chunks indexed of all»), a row a bundle — and capsa's own process: its heap in use and its resident size in bytes (the engine's memory is not capsa's to read). Four requests, each a count. |
 | `GET /api/admin/tokens` | none | `{"tokens": [...]}`: name, prefix, scopes, bundles, last use, revoked at. Never the hash. |
 | `POST /api/admin/tokens` | `{"name", "scopes": ["read"], "bundles": ["a","b"]}` | 201 with the plaintext, shown once. |
 | `DELETE /api/admin/tokens/{id}` | none | `{"revoked": "id"}`. |

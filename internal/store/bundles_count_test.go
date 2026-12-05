@@ -33,6 +33,8 @@ func TestListBundlesCountsInOneRequest(t *testing.T) {
 		seedChunk(t, r, id, &chunkSpec{ord: 1, heading: "h", text: "the model's", vec: unit(0), model: "m"})
 		seedChunk(t, r, id, &chunkSpec{ord: 2, heading: "h", text: "another model's", vec: unit(1), model: "other"})
 	}
+	// CountChunks is the strip's pair over every bundle (step U1g): one
+	// request, and the totals the listing's rows add up to.
 	for _, tc := range []struct {
 		model       string
 		kb, pending int64 // the chunks of kb and of other pending for model; empty has none
@@ -52,6 +54,16 @@ func TestListBundlesCountsInOneRequest(t *testing.T) {
 		assert.Equal(t, []string{"empty", "kb", "other"}, wireSlugs(list), "by slug")
 		assert.Equal(t, []int64{0, 2, 1}, wireConcepts(list))
 		assert.Equal(t, []int64{0, tc.kb, tc.pending}, wirePendings(list))
+		// Chunks and indexed — the pair of the strip, a row a bundle.
+		assert.Equal(t, []int64{0, 6, 3}, wireOf(list, func(b BundleWithCount) int64 { return b.Chunks }))
+		wantIndexed := []int64{0, 2, 1} // the model's own
+		if tc.model == "" {
+			wantIndexed = []int64{0, 4, 2} // any vector
+		}
+		assert.Equal(t, wantIndexed, wireOf(list, func(b BundleWithCount) int64 { return b.Indexed }))
+		for i := range list {
+			assert.Equal(t, list[i].Chunks-list[i].Pending, list[i].Indexed, "%s: indexed is what is not pending", list[i].Slug)
+		}
 		// The rule is the one count of a bundle's status.
 		for i := range list {
 			if list[i].Concepts == 0 {
@@ -93,6 +105,15 @@ func wireConcepts(list []BundleWithCount) []int64 {
 	out := make([]int64, len(list))
 	for i := range list {
 		out[i] = list[i].Concepts
+	}
+	return out
+}
+
+// wireOf is one count of every bundle, by the listing's order.
+func wireOf(list []BundleWithCount, of func(BundleWithCount) int64) []int64 {
+	out := make([]int64, len(list))
+	for i := range list {
+		out[i] = of(list[i])
 	}
 	return out
 }

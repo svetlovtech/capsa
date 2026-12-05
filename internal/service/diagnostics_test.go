@@ -127,6 +127,7 @@ func TestNoWarningOnThePathsOfAWriteAndASearch(t *testing.T) {
 		{"a claim", func() error { _, err := svc.ClaimTask(ctx, writer, "kb", "tasks/t", ""); return err }},
 		{"its release", func() error { _, err := svc.ReleaseTask(ctx, writer, "kb", "tasks/t", ""); return err }},
 		{"the bundles' listing, the read of memory_whoami", func() error { _, err := svc.ListBundles(ctx); return err }},
+		{"the indexing, the strip's pair", func() error { _, _, _, err := svc.Indexing(ctx); return err }},
 		{"the tokens' listing", func() error { _, err := svc.ListTokens(ctx); return err }},
 		{"the relink pass", func() error { _, _, err := svc.RelinkAll(ctx); return err }},
 		{"the statistics", func() error { _, err := svc.Stats(ctx); return err }},
