@@ -2,6 +2,8 @@
 
 ### Added
 
+- **`CAPSA_EMBEDDINGS_RECIPE=v2`, opt-in (the default stays `v1`)** — a chunk is embedded as the concept's title before its text, in EmbeddingGemma's titled form. A vector's identity is the model **and** the recipe (`<model>@v2` under v2; `v1` keeps the bare model's name, so every graph already stored stays valid): switching the recipe makes every vector again at the next index pass, and the old ones are not ranked meanwhile.
+
 **Search by words**
 
 - **Search by words is BM25 through pg_search (ParadeDB), a required extension beside pgvector** — the owner's decision of 2026-12-04 ([journal 023](docs/journal/023-2026-12-04-word-search-is-bm25-through-pg-search.md)). `memory_search` without an embeddings provider — and whenever the provider fails — matches the query's words through the ParadeDB index `memory_chunks_search`: any term, tokenised by the index's default tokeniser (word boundaries by UAX #29, lowercased; no language is named), ranked by BM25 over the whole installation. Measured through the product on the benchmark corpus (75 questions over 5,758 chunks, 2026-12-04): **56 % R@5, 29 % R@1, MRR 0.390**, where the `tsvector` search found 24 %, 9 % and 0.142 — paired question by question, 26 won and 4 lost ([docs/eval/fts_bm25.md](docs/eval/fts_bm25.md)). `mode: fts` and `fallback_reason` answer as before.
