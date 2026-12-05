@@ -8,11 +8,12 @@ using authenticated `memory_get` calls over `/mcp`.
 
 ## Measured run
 
-The [NFCorpus provider count](https://github.com/svetlovtech/capsa/actions/runs/47569657434)
-started at 00:10 MSK on 2026-12-06 (21:10 UTC on 2026-12-05) on capsa
-[`2eb2d01`](https://github.com/svetlovtech/capsa/commit/2eb2d01780bbfe36ee9d6f8be1a4acd0c7a546d5)
-with HelixDB v0.0.21. It imported 3,633 documents, indexed 5,897 chunks at
-64 dimensions and asked 323 test questions.
+The [NFCorpus provider count](https://github.com/svetlovtech/capsa/actions/runs/47572033669)
+started at 00:35 MSK on 2026-12-06 (21:35 UTC on 2026-12-05) on capsa
+[`d6bad8d`](https://github.com/svetlovtech/capsa/commit/d6bad8ddd5c83a6152b4e3bb033b0caa5c14c228)
+with HelixDB v0.0.21 and the Compose recipe's 5 ms WAL flush interval. It
+imported 3,633 documents, indexed 5,897 chunks at 64 dimensions and asked 323
+test questions.
 
 | Phase | Embedding calls |
 | --- | ---: |
@@ -22,10 +23,12 @@ with HelixDB v0.0.21. It imported 3,633 documents, indexed 5,897 chunks at
 | 20 MCP reads | 0 |
 
 The endpoint counted zero generative requests, zero reranker requests, and
-6,170,158 bytes across all request bodies. The earlier run used an identical
-vector for every input and recorded the same counts and request body bytes.
+6,170,158 bytes across all request bodies. The two earlier runs used the
+engine's default WAL flush interval and recorded the same counts and request
+body bytes. The first used an identical vector for every input.
 [Counter output](no_model_nfcorpus.json) ·
-[Earlier run](https://github.com/svetlovtech/capsa/actions/runs/47568832196)
+[First run](https://github.com/svetlovtech/capsa/actions/runs/47568832196) ·
+[Second run](https://github.com/svetlovtech/capsa/actions/runs/47569657434)
 
 ## What the counter measures
 

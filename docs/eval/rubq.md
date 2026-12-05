@@ -31,13 +31,18 @@ had an empty answer-bearing paragraph list.
 
 ## Results
 
-The [four-arm run](https://github.com/svetlovtech/capsa/actions/runs/47568966667)
-uses capsa [`a03e652`](https://github.com/svetlovtech/capsa/commit/a03e652)
-on a fresh HelixDB graph for each arm. The product measurements are in progress.
+The initial normalised BM25 arm completed on capsa
+[`f98e05e`](https://github.com/svetlovtech/capsa/commit/f98e05efe21c288099b6294b638e6f7de71098e9).
+The plain BM25 job reached its 45-minute runner limit. The
+[four-arm run](https://github.com/svetlovtech/capsa/actions/runs/47572033697)
+on [`d6bad8d`](https://github.com/svetlovtech/capsa/commit/d6bad8ddd5c83a6152b4e3bb033b0caa5c14c228)
+uses a fresh HelixDB graph and the Compose recipe's 5 ms WAL flush interval
+for each arm. Its measurements are in progress.
 
 | Arm | R@5 | R@10 | MRR@10 |
 | --- | ---: | ---: | ---: |
 | Random | 0.01494% | 0.02987% | 0.00008751 |
+| [BM25 with Russian normalisation, initial run](https://github.com/svetlovtech/capsa/actions/runs/47568832336/job/145826702008) | 52.2% | 63.0% | 0.366 |
 
 ## Protocol
 
