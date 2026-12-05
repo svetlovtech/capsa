@@ -206,11 +206,6 @@ type statusView struct {
 	// Embeddings is false when no provider is configured: search then runs
 	// full-text only.
 	Embeddings bool `json:"embeddings"`
-	// Sealed counts the values capsa 0.1.0 sealed — a state the server
-	// refuses to start on until `capsa decrypt` has opened them — and
-	// Plaintext the rest. capsa stores plaintext; nothing seals any more.
-	Sealed    int `json:"sealed_values"`
-	Plaintext int `json:"plaintext_values"`
 	// EpisodesWaiting is how many episodes wait in the consolidation queue,
 	// over every bundle.
 	EpisodesWaiting int `json:"episodes_waiting"`
@@ -220,16 +215,12 @@ type statusView struct {
 	StaleEmbeddings int `json:"stale_embeddings"`
 }
 
-// status reports whether vector search is available, whether a 0.1.0
-// database still holds sealed values, and how many episodes wait. It is
-// whole-installation data.
+// status reports whether vector search is available, how many episodes wait
+// and how many chunks carry a stale vector. It is whole-installation data.
+// capsa stores plaintext and nothing seals: there is no content state to
+// report.
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
-		return
-	}
-	counts, err := h.svc.ContentCounts(r.Context())
-	if err != nil {
-		respond(w, nil, err)
 		return
 	}
 	waiting, err := h.svc.WaitingEpisodes(r.Context())
@@ -242,8 +233,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), Sealed: counts.Sealed, Plaintext: counts.Plain,
-		EpisodesWaiting: waiting, StaleEmbeddings: stale}, nil)
+	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), EpisodesWaiting: waiting, StaleEmbeddings: stale}, nil)
 }
 
 // listEpisodes is the bundle's episode log as the console lists it: the

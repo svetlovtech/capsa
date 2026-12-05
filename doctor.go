@@ -1,0 +1,184 @@
+package capsa
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
+)
+
+// Status is the outcome of one check of the doctor's report.
+type Status string
+
+const (
+	// StatusOK: the check found what capsa needs.
+	StatusOK Status = "ok"
+	// StatusWarn: the server can be used, and something is worth knowing —
+	// a store that keeps its data in memory, a build the server is not done
+	// with. The check says what to run.
+	StatusWarn Status = "warn"
+	// StatusFailed: a process of capsa cannot start against this server.
+	StatusFailed Status = "failed"
+)
+
+// Check is one line of the doctor's report: the check's name, its status,
+// what it found and the way to fix it.
+type Check struct {
+	Name   string `json:"name"`
+	Status Status `json:"status"`
+	Detail string `json:"detail"`
+	Fix    string `json:"fix,omitempty"`
+}
+
+// Report is what `capsa doctor` answers. Ready is true when no check failed:
+// a warning leaves it ready and names what to do. IndexesBuilt names the
+// indexes this run created — the server cannot list its indexes, so the
+// doctor builds a missing one as every process does at its start.
+type Report struct {
+	URL          string   `json:"url"`
+	Mode         string   `json:"mode,omitempty"`
+	Storage      string   `json:"storage,omitempty"`
+	IndexesBuilt []string `json:"indexes_built"`
+	Checks       []Check  `json:"checks"`
+	Ready        bool     `json:"ready"`
+}
+
+// doctorReachFix is said when the server does not answer.
+const doctorReachFix = "check CAPSA_HELIX_URL and that the HelixDB server runs"
+
+// Doctor examines the HelixDB server the way every process of capsa uses it:
+// reached, ready, a writer, its storage, and the indexes of the graph built.
+// A missing index is created here as at every start — in both modes: fix is
+// accepted and adds nothing. The report comes back whole, with its failed
+// checks; the error is only for a report that could not be made, which is
+// never the case today — a server that does not answer is a failed check.
+//
+// dim is the width of the embedding vectors, 0 without a provider.
+func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, logger *slog.Logger) (*Report, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	r := &Report{Checks: []Check{}, IndexesBuilt: []string{}}
+	if client != nil {
+		r.URL = client.URL()
+	}
+	if fix {
+		logger.Debug("capsa: doctor --fix: nothing to fix by hand — a missing index is built as at every start")
+	}
+	// server: reached and ready to take requests.
+	h, err := client.Reach(ctx)
+	if err != nil {
+		r.add("server", StatusFailed, "the server did not answer: "+reachReason(err), doctorReachFix)
+		return r, nil
+	}
+	if !h.Ready || h.Storage != "open" {
+		state := h.Storage
+		if state == "" {
+			state = "unknown"
+		}
+		r.add("server", StatusFailed, fmt.Sprintf("the server answers but is not ready: ready=%t, storage=%s", h.Ready, state),
+			"wait for the server to open its storage, or read its /v2/diagnostics")
+		return r, nil
+	}
+	r.Mode, r.Storage = h.Mode, h.Storage
+	r.add("server", StatusOK, "reached and ready", "")
+	// mode: capsa writes, so a reader refuses it.
+	if h.Mode != "writer" {
+		r.add("mode", StatusFailed, fmt.Sprintf("the server is a %q: capsa writes, and needs the writer", h.Mode), "point CAPSA_HELIX_URL at the writer")
+	} else {
+		r.add("mode", StatusOK, "writer", "")
+	}
+	// indexes: built as every process builds them at its start.
+	built, err := client.Ensure(ctx, dim)
+	r.IndexesBuilt = built
+	var conflict *helixdb.DefinitionConflictError
+	var build *helixdb.IndexBuildError
+	switch {
+	case err == nil:
+		r.add("indexes", StatusOK, fmt.Sprintf("%d built this run, the rest already there", len(built)), "")
+	case errors.As(err, &conflict):
+		r.add("indexes", StatusFailed, err.Error(), "drop the index on the server and run again: what it indexed is made again")
+	case errors.As(err, &build):
+		r.add("indexes", StatusFailed, err.Error(), "read the server's /v2/diagnostics for the blocked build")
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return nil, fmt.Errorf("doctor: %w", err)
+	default:
+		r.add("indexes", StatusFailed, "an index could not be built: "+helixdb.CodeOf(err), doctorReachFix)
+	}
+	// The server's own checks: a failure is one here, a warning one here, a
+	// skipped check left out. storage.durability is the store's own: said
+	// with capsa's words below.
+	checks, err := client.Diagnostics(ctx)
+	if err != nil {
+		r.add("diagnostics", StatusWarn, "the server's own checks could not be read: "+helixdb.CodeOf(err), "")
+		return r, nil
+	}
+	for _, c := range checks {
+		switch c.ID {
+		case "storage.durability", "storage.data_device":
+			continue
+		}
+		switch c.Status {
+		case "fail":
+			r.add(c.ID, StatusFailed, c.Summary, c.Fix)
+		case "warn":
+			r.add(c.ID, StatusWarn, c.Summary, c.Fix)
+		}
+	}
+	r.storageChecks(checks)
+	r.Ready = true
+	for _, c := range r.Checks {
+		if c.Status == StatusFailed {
+			r.Ready = false
+		}
+	}
+	return r, nil
+}
+
+// storageChecks says the two checks of the server's storage in capsa's
+// words: a store in memory loses every write at the stop — a warning, since
+// a throwaway server is a fair use — and a data device the server is not
+// happy with, as the server says.
+func (r *Report) storageChecks(checks []helixdb.Check) {
+	for _, c := range checks {
+		switch c.ID {
+		case "storage.durability":
+			if c.Status != "pass" {
+				r.add("storage", StatusWarn, "the server keeps every write in memory only: all of it is lost when the server stops", "give the server HELIX_DATA_DIR, a volume, to keep its data")
+			} else {
+				r.add("storage", StatusOK, c.Summary, "")
+			}
+		case "storage.data_device":
+			if c.Status != "pass" {
+				r.add(c.ID, StatusWarn, c.Summary, c.Fix)
+			}
+		}
+	}
+}
+
+// add appends a check.
+func (r *Report) add(name string, status Status, detail, fix string) {
+	r.Checks = append(r.Checks, Check{Name: name, Status: status, Detail: strings.TrimSpace(detail), Fix: strings.TrimSpace(fix)})
+}
+
+// reachReason is the first line of the client's error: its text names the
+// path and the status, or the network's own reason. The client sends no body
+// back, and net/http cuts a password out of the address it names in its
+// errors — so no secret reaches the line.
+func reachReason(err error) string {
+	if reason := firstLine(err.Error()); reason != "" {
+		return reason
+	}
+	return helixdb.CodeOf(err)
+}
+
+// firstLine keeps the first line of a text.
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
