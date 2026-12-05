@@ -100,6 +100,9 @@ type skillPutOutput struct {
 	Created bool   `json:"created"`
 	// Files is how many files the skill holds after the write.
 	Files int `json:"files"`
+	// Lint is as on memory_put: what the linter found in the skill as
+	// stored, absent when nothing.
+	Lint *service.LintCounts `json:"lint,omitempty"`
 }
 
 type skillDeprecateInput struct {
@@ -140,7 +143,7 @@ func (s *Server) skillGet(ctx context.Context, _ *gomcp.CallToolRequest, in skil
 	}
 	v, err := s.svc.GetSkill(ctx, tok, in.Bundle, in.Name)
 	if err != nil {
-		return fail("skill_get", err), out, nil
+		return orFail(notFound("skill_get", in.Bundle, in.Name, "skill_list shows the skills of "+in.Bundle, err), "skill_get", err), out, nil
 	}
 	base := skillGetOutput{conceptOutput: viewOf(v)}
 	if in.File != "" {
@@ -206,6 +209,7 @@ func (s *Server) skillPut(ctx context.Context, _ *gomcp.CallToolRequest, in skil
 	if in.Files != nil {
 		out.Files = len(*in.Files)
 	}
+	out.Lint = s.lintCounts(v)
 	return nil, out, nil
 }
 
