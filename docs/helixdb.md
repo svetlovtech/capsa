@@ -139,8 +139,35 @@ The match is a scan of the concept's chunks a row, so a chunking that moves
 every chunk of a large concept pays it for each row; the common edit (a text
 changed, a section added) names its own rows alone. An indexed match (a
 fingerprint property on `Chunk` with an equality index) is what closes a full
-move; it is a change of the schema and is not built. The times of a write on
-this shape are not measured yet on the graph; none is written here.
+move; it is a change of the schema and is not built.
+
+**The times on this shape** (`BenchmarkH1UsagePreread`, 2026-12-05, in
+memory, a vector on every chunk, p50 / p95 ms; one run):
+
+| chunks | the stored chunking | the common edit | every chunk moved |
+|---|---|---|---|
+| 3 | 10.0 / 17.0 | 12.9 / 20.3 | 13.6 / 17.6 |
+| 300 | 32.7 / 37.1 | 48.6 / 59.3 | 724.7 / 858.4 |
+| 1,000 | 59.2 / 72.9 | 108.9 / 132.2 | 8,995.9 / 9,634.7 |
+| 8,000 | 408.1 / 456.0 | 2,309.5 / 2,427.6 | — |
+
+Before, the stored chunking at 300 chunks answered 1.27 MB and took
+519.9 / 600.8. The bytes are gone; the time is not the chunks' alone:
+
+- **The rows still travel when no version is expected.** The create lane
+  stands beside the update one and its rows go with it — 48 KB at 300 chunks
+  and 134 KB at 1,000, against 9 KB under an expected version — and the
+  engine walks them under the refused lane. At 300 chunks the write's own
+  request takes 9.2 ms with them and 6.2 without; the whole write 23.4 and
+  17.7 ms (three chunks: 10.1 and 8.3). With 1,000 rows the client spends
+  about 31 ms between the three requests, 7.6 ms without a row.
+- **The pre-read** is 0.7 ms at three chunks, 3.7 at 300 and 10.3 at 1,000 —
+  about 10 µs a chunk for its ordinal, heading and text.
+- **A full move is the scan squared**: 725 ms at 300 chunks, 9.0 s at 1,000.
+- **The common edit** marks with the kept list and drops, two walks of the
+  concept's chunks: 16 ms over the stored chunking at 300 chunks, 50 at
+  1,000 — and about 3.3 times more a doubling of the chunks from 1,000 on:
+  1.9 s more at 8,000.
 
 Measured through the Go SDK on the image (2026-12-04):
 
