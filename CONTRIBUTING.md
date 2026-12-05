@@ -117,6 +117,10 @@ Reference an issue with a closing keyword (`closes #12`, `fixes #34`) so the iss
 4. Keep the PR to one change. A refactor and a feature in one PR are two PRs.
 5. Update `CHANGELOG.md` under `[Unreleased]` for anything a user would notice, and the README when a flag, a variable or a tool changes.
 
+## HelixDB image updates
+
+The [HelixDB image watch](.github/workflows/helix-watch.yml) runs every Monday at 08:17 UTC. It reads the stable tags of the server image on GHCR and opens an upgrade checklist when a tag is newer than the Compose pin. Later checks update the same open issue. To test either comparison, use **Run workflow** and set `expect` to a tag such as `v0.0.99`, or leave it empty to check the registry.
+
 ## Security reports
 
 Do not open a public issue for a vulnerability. Use GitHub Private Vulnerability Reporting — see [SECURITY.md](SECURITY.md).
