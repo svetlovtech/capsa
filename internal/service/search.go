@@ -18,7 +18,6 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/okf"
 )
 
 // ErrInvalidQuery marks an empty search.
@@ -55,7 +54,7 @@ type Hit struct {
 }
 
 // Result is a search's answer. Mode is "vector", or "fts" when no embedding
-// provider answered and the word search (BM25, through pg_search) answered
+// provider answered and the word search (BM25, over the chunks' words) answered
 // instead, with "+rerank" appended when a reranker ordered the candidates.
 // The scores of the modes are not comparable.
 type Result struct {
@@ -112,11 +111,11 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 			mode, fallback = "fts", "embedding provider failed: "+shortErr(e)
 			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", e)
 		} else {
-			// Chunks this model made, and those of no recorded model, are the
-			// candidates: a vector another model left is refused, never mixed
-			// (Filter.EmbeddingModel).
-			filter.EmbeddingModel = s.embed.Name()
-			hits, err = s.repo.SearchVector(ctx, vecs[0], &filter, max(limit*4, s.cfg.RerankCandidates))
+			// Chunks this identity — the model and the recipe — made, and
+			// those of no recorded model, are the candidates: a vector another
+			// left is refused, never mixed (Filter.EmbeddingModel).
+			filter.EmbeddingModel = s.chunkIdentity()
+			hits, err = s.repo.SearchVector(ctx, vecs[0], &filter, s.candidateWidth(limit))
 			err = wrap("vector search", err)
 		}
 	}
@@ -125,7 +124,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		// by another model, is still found by its words. The query goes as
 		// it is: the index's tokeniser splits it (store.SearchFTS).
 		filter.EmbeddingModel = ""
-		hits, err = s.repo.SearchFTS(ctx, text, &filter, max(limit*4, s.cfg.RerankCandidates))
+		hits, err = s.repo.SearchFTS(ctx, text, &filter, s.candidateWidth(limit))
 		err = wrap("word search", err)
 	}
 	if err != nil {
@@ -170,7 +169,10 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if len(hits) > 0 {
 		top = &hits[0].Score
 	}
-	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top)
+	// Two writes end a search: the row of the query log goes unawaited, and
+	// the token's touch — awaited — makes it durable with it. A request sent
+	// alone is never unawaited; these two always go together.
+	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top, store.Unawaited())
 	_ = s.repo.TouchToken(ctx, tok.ID)
 	return res, nil
 }
@@ -184,6 +186,18 @@ func (s *Service) answerLimit(n int) int {
 		return s.cfg.DefaultLimit
 	}
 	return min(max(n, 1), s.cfg.MaxLimit)
+}
+
+// candidateWidth is how many chunks a search fetches: the pool the reranker
+// and the lexical pass work on, before the answer is cut to the limit. With a
+// reranker the pool is five candidates wide: the reranker judges the best
+// chunk of each concept (onePerConcept), and the first twenty concepts of a
+// vector order sit within its first hundred chunks (docs/eval/rerank.md).
+func (s *Service) candidateWidth(limit int) int {
+	if s.cfg.Reranker == nil {
+		return max(limit*4, s.cfg.RerankCandidates)
+	}
+	return max(limit*4, 5*s.cfg.RerankCandidates)
 }
 
 // lowConfidence flags a vector answer that may have nothing behind it: no
@@ -238,18 +252,20 @@ func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
 	return diversify(hits, limit)
 }
 
-// rerank lets the configured reranker order the candidates: the best
-// RerankCandidates hits go to it with their heading, its scores replace the
-// search's, hits under RerankMinScore are dropped, and the per-concept
-// diversity rule still applies to the final order.
+// rerank lets the configured reranker order the candidates: the best chunk of
+// each of the first RerankCandidates concepts goes to it with its heading
+// (onePerConcept), its scores replace the search's, hits under RerankMinScore
+// are dropped, and the per-concept diversity rule still applies to the final
+// order.
 func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, limit int) ([]store.Hit, error) {
-	n := min(len(hits), s.cfg.RerankCandidates)
+	cand := onePerConcept(hits, s.cfg.RerankCandidates)
+	n := len(cand)
 	texts := make([]string, n)
 	for i := range n {
-		if hits[i].Heading != "" {
-			texts[i] = hits[i].Heading + "\n" + hits[i].Text
+		if cand[i].Heading != "" {
+			texts[i] = cand[i].Heading + "\n" + cand[i].Text
 		} else {
-			texts[i] = hits[i].Text
+			texts[i] = cand[i].Text
 		}
 	}
 	scores, err := s.cfg.Reranker.Rerank(ctx, query, texts)
@@ -261,12 +277,33 @@ func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, li
 		if sc.Index < 0 || sc.Index >= n || sc.Value < s.cfg.RerankMinScore || math.IsNaN(float64(sc.Value)) {
 			continue
 		}
-		h := hits[sc.Index]
+		h := cand[sc.Index]
 		h.Score = sc.Value
 		out = append(out, h)
 	}
 	slices.SortStableFunc(out, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
 	return diversify(out, limit), nil
+}
+
+// onePerConcept keeps, of a search's chunks in their order, the best chunk of
+// each concept — the first n concepts. The reranker is shown documents, not
+// chunks: the first twenty chunks of a vector order are some thirteen
+// concepts, and a file outside them could not be judged at all (measured
+// through the product on the benchmark corpus, 2026-12-04: docs/eval/rerank.md).
+func onePerConcept(hits []store.Hit, n int) []store.Hit {
+	out := make([]store.Hit, 0, min(n, len(hits)))
+	seen := make(map[int64]struct{}, min(n, len(hits)))
+	for i := range hits {
+		if _, ok := seen[hits[i].ConceptID]; ok {
+			continue
+		}
+		seen[hits[i].ConceptID] = struct{}{}
+		out = append(out, hits[i])
+		if len(out) == n {
+			break
+		}
+	}
+	return out
 }
 
 // diversify keeps at most maxPerConcept chunks of one concept among the
@@ -352,6 +389,19 @@ func (s *Service) Remember(ctx context.Context, tok *store.Token, slug, text str
 	b, err := s.bundleForWrite(ctx, tok, slug)
 	if err != nil {
 		return 0, err
+	}
+	if fresh(b) {
+		// The episode hangs under its bundle: a bundle that is not there is
+		// stored first, one request of its own — what the concept write does
+		// in its own. A refused episode leaves the empty bundle, as a refused
+		// concept leaves the one its request created.
+		if _, err := s.repo.UpsertBundle(ctx, slug, "", "", "0.3", s.bundleSettings()); err != nil {
+			return 0, fmt.Errorf("ensure bundle %s: %w", slug, err)
+		}
+		b, err = s.bundle(ctx, slug)
+		if err != nil {
+			return 0, err
+		}
 	}
 	// The row is written in the episode's transaction.
 	id, err := s.repo.InsertEpisode(ctx, b.ID, text, tok.Name, &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: "episode.remember"})
@@ -491,7 +541,7 @@ type IndexResult struct {
 }
 
 // refuse counts a chunk the provider would not take.
-func (r *IndexResult) refuse(c store.PendingChunk, err error) {
+func (r *IndexResult) refuse(c *store.PendingChunk, err error) {
 	r.Failed++
 	if r.First == nil {
 		r.First = err
@@ -574,6 +624,36 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 	}
 }
 
+// NormalisedWordsPass is one pass over the chunks that have no `text_norm`
+// — written while the word search's normalisation was off (CAPSA_FTS_NORM=1
+// turns it on), and so invisible to the normalised search — page by page
+// in `$id` order until the end of them: `capsa index`'s, before the vectors.
+// It answers how many it made. With the setting off it does nothing: no
+// property is written. The error is nil unless the pass ended before the
+// end — the caller's context over, or a store failure — and then the count
+// is what it had made. Every page's write is awaited, as any request: the
+// command that runs the pass may exit right after it.
+func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error) {
+	if !s.cfg.NormalisedWords {
+		return 0, nil
+	}
+	if page <= 0 {
+		page = 256
+	}
+	total, after := 0, int64(0)
+	for {
+		made, last, err := s.repo.FillTextNorm(ctx, after, page)
+		total += made
+		if err != nil {
+			return total, fmt.Errorf("fill the chunks' normalised words: %w", err)
+		}
+		if made < page {
+			return total, nil
+		}
+		after = last
+	}
+}
+
 // indexBatch is one step of a pass: the batch of pending chunks after
 // after, in the listing's order.
 func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKey) (indexStep, error) {
@@ -583,7 +663,7 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 	if batch <= 0 {
 		batch = 256
 	}
-	pending, err := s.repo.ListPendingChunksAfter(ctx, batch, s.embed.Name(), after)
+	pending, err := s.repo.ListPendingChunksAfter(ctx, batch, s.chunkIdentity(), after)
 	if err != nil {
 		return indexStep{}, wrap("list pending chunks", err)
 	}
@@ -595,7 +675,7 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 	step.last = store.ChunkKey{ConceptID: last.ConceptID, Ord: last.Ord}
 	texts := make([]string, len(pending))
 	for i := range pending {
-		texts[i] = okf.Chunk{Heading: pending[i].Heading, Text: pending[i].Text}.Input()
+		texts[i] = s.chunkInput(&pending[i])
 	}
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
 	if batchErr == nil {
@@ -612,7 +692,7 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 		// This is the steady state of a chunk the model cannot take, once all
 		// the others have their vectors — every pass finds it, alone, and
 		// refuses it once, not twice.
-		step.result.refuse(pending[0], batchErr)
+		step.result.refuse(&pending[0], batchErr)
 		return step, fmt.Errorf("embed pending chunks: %w", batchErr)
 	}
 	// The batch failed and the caller has time: one chunk at a time. A
@@ -627,7 +707,7 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 			return step, fmt.Errorf("embed pending chunks: %w", ctx.Err())
 		}
 		if err != nil {
-			step.result.refuse(pending[i], err)
+			step.result.refuse(&pending[i], err)
 			continue
 		}
 		n, err := s.storeVectors(ctx, pending[i:i+1], one)
@@ -663,7 +743,7 @@ func (s *Service) storeVectors(ctx context.Context, pending []store.PendingChunk
 	}
 	n := 0
 	for conceptID, ords := range byConcept {
-		stored, err := s.repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], s.embed.Name(), ords, vecsBy[conceptID])
+		stored, err := s.repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], s.chunkIdentity(), ords, vecsBy[conceptID])
 		if err != nil {
 			return n, fmt.Errorf("store embeddings: %w", err)
 		}
@@ -710,23 +790,6 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 func (s *Service) RecentQueries(ctx context.Context, limit int) ([]store.QueryLogEntry, error) {
 	queries, err := s.repo.RecentQueries(ctx, min(max(limit, 1), 1000))
 	return queries, wrap("recent queries", err)
-}
-
-// CheckContent is the startup self-check, through the service: a sealed
-// value — what a 0.1.0 database holds — is refused with the way out, and
-// nothing else is. (DecryptAll and ProveContentKey, the command's own, are
-// in legacy.go.)
-func (s *Service) CheckContent(ctx context.Context) (store.ContentCounts, error) {
-	c, err := s.repo.CheckContent(ctx)
-	return c, wrap("content check", err)
-}
-
-// ContentCounts reports how many stored content values are sealed — by 0.1.0
-// — and how many are plaintext: what `capsa decrypt` would open, and what
-// the console's status shows.
-func (s *Service) ContentCounts(ctx context.Context) (store.ContentCounts, error) {
-	c, err := s.repo.CountContent(ctx)
-	return c, wrap("count content", err)
 }
 
 // RecentAudit returns the newest audit rows.

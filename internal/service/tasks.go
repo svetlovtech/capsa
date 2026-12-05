@@ -72,7 +72,9 @@ type TaskInput struct {
 
 // TaskFilter narrows ListTasks.
 type TaskFilter struct {
-	// Status is one of the task statuses, or "" for all of them.
+	// Status is one of the task statuses. Empty asks for the open work —
+	// what waits, ready or blocked — and "all" for every status: a closed
+	// task is history, read when it is asked for.
 	Status string `json:"status"`
 	// Prefix is a path prefix.
 	Prefix string `json:"prefix"`
@@ -148,7 +150,9 @@ func (s *Service) task(ctx context.Context, b *store.Bundle, conceptPath string)
 
 // TaskCreate stores a new task: type Task, status open, its dependencies in
 // x-capsa-depends-on. The bundle is created on first use, like any write.
-func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string, in TaskInput) (*ConceptView, error) { //nolint:gocritic // a request value of 88 bytes; nil is not a state
+// opts are the write's: DerivedFrom cites the episodes the task comes from,
+// as on any write.
+func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string, in TaskInput, opts ...WriteOption) (*ConceptView, error) { //nolint:gocritic // a request value of 88 bytes; nil is not a state
 	// The scope first: a refused task leaves no bundle and no version.
 	if err := mayWrite(tok); err != nil {
 		return nil, err
@@ -194,7 +198,7 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 	// The write's own audit row is the transition's: one row, in the write's
 	// transaction (as for every task transition).
 	v, _, err := s.PutConcept(ctx, tok, slug, p, taskFile(title, in.Description, deps, in.Body),
-		auditAs("task.create", map[string]any{"depends_on": deps}))
+		append([]WriteOption{auditAs("task.create", map[string]any{"depends_on": deps})}, opts...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +264,7 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 	if err := claimable(c, held); err != nil {
 		return nil, err
 	}
-	if err := s.checkReady(ctx, b.ID, c); err != nil {
+	if err := s.checkReady(ctx, c); err != nil {
 		return nil, err
 	}
 	holder, err = taskHolder(holder, tok.Name)
@@ -326,8 +330,8 @@ func claimable(c *store.Concept, lease *store.TaskLease) error {
 }
 
 // checkReady refuses a task whose dependencies are not all done.
-func (s *Service) checkReady(ctx context.Context, bundleID string, c *store.Concept) error {
-	deps, err := s.repo.ListDependsOn(ctx, bundleID, []int64{c.ID})
+func (s *Service) checkReady(ctx context.Context, c *store.Concept) error {
+	deps, err := s.repo.ListDependsOn(ctx, []int64{c.ID})
 	if err != nil {
 		return wrap("check dependencies", err)
 	}
@@ -564,10 +568,11 @@ func (s *Service) leaseTaken(ctx context.Context, c *store.Concept, tok *store.T
 }
 
 // ListTasks lists the tasks of a bundle, in path order, a page at a time:
-// every status, each with its dependencies, the ones not done yet, whether
-// it is ready, and the lease when one is live. A task is not current
-// knowledge (its status is neither draft nor stable), so memory_list never
-// shows it; this is its listing.
+// the open work by default, another status or all of them when asked, each
+// with its dependencies, the ones not done yet, whether it is ready, and the
+// lease when one is live. A task is not current knowledge (its status is
+// neither draft nor stable), so memory_list never shows it; this is its
+// listing.
 func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, in TaskFilter) ([]TaskView, string, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
@@ -584,7 +589,7 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 		limit = defaultTaskPage
 	}
 	limit = min(limit, maxTaskPage)
-	rows, err := s.repo.ListConceptsByType(ctx, b.ID, okf.TaskType, store.TypedQuery{
+	rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.TaskType, store.TypedQuery{
 		Prefix: NormalizePath(in.Prefix), Statuses: taskStatuses(in.Status), After: in.Cursor, Limit: limit + 1,
 	})
 	if err != nil {
@@ -599,7 +604,7 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 	for i := range rows {
 		ids = append(ids, rows[i].ID)
 	}
-	deps, err := s.repo.ListDependsOn(ctx, b.ID, ids)
+	deps, err := s.repo.ListDependsOn(ctx, ids)
 	if err != nil {
 		return nil, "", wrap("list dependencies", err)
 	}
@@ -639,7 +644,7 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 // validateTaskFilter refuses a status outside the vocabulary and a prefix or
 // cursor that cannot be a path.
 func validateTaskFilter(in TaskFilter) error {
-	if in.Status != "" && !okf.IsTaskStatus(in.Status) {
+	if in.Status != "" && in.Status != taskFilterAll && !okf.IsTaskStatus(in.Status) {
 		return fmt.Errorf("%w: unknown status %q", ErrInvalidTask, in.Status)
 	}
 	for _, p := range []string{in.Prefix, in.Cursor} {
@@ -653,14 +658,18 @@ func validateTaskFilter(in TaskFilter) error {
 	return nil
 }
 
-// taskStatuses is the status filter as the store compares it: "open" is
-// also what a task without a status reads as.
+// taskFilterAll is the TaskFilter.Status that asks for every status.
+const taskFilterAll = "all"
+
+// taskStatuses is the status filter as the store compares it: the open work
+// by default ("open" is also what a task without a status reads as), every
+// status for "all".
 func taskStatuses(status string) []string {
 	switch status {
-	case "":
-		return nil
-	case okf.TaskOpen:
+	case "", okf.TaskOpen:
 		return []string{okf.TaskOpen, okf.StatusStable}
+	case taskFilterAll:
+		return nil
 	default:
 		return []string{status}
 	}

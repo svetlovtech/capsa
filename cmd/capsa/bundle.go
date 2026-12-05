@@ -36,9 +36,15 @@ func newImportCmd(c *cli) *cobra.Command {
 			// One indented JSON document on stdout, whatever happened: the
 			// import's stats and its indexing step in it. Diagnostics go to
 			// stderr, so a script reads stdout as one answer.
+			// An import is not atomic: a run that fails leaves what it wrote,
+			// and its stats come back with the error — printed here, with the
+			// error, as one document; the next run finishes the work.
 			if skills {
 				st, err := svc.ImportSkills(cmd.Context(), "cli", dir, slug, prune)
 				if err != nil {
+					if st != nil {
+						printJSON(skillsImportReport{SkillImportStats: *st, Error: err.Error()})
+					}
 					return fmt.Errorf("import: %w", err)
 				}
 				report := skillsImportReport{SkillImportStats: *st}
@@ -52,6 +58,9 @@ func newImportCmd(c *cli) *cobra.Command {
 			}
 			st, err := svc.ImportBundle(cmd.Context(), "cli", dir, slug, prune, wrap)
 			if err != nil {
+				if st != nil {
+					printJSON(importReport{ImportStats: *st, Error: err.Error()})
+				}
 				return fmt.Errorf("import: %w", err)
 			}
 			report := importReport{ImportStats: *st}
@@ -79,12 +88,17 @@ func newImportCmd(c *cli) *cobra.Command {
 type importReport struct {
 	service.ImportStats
 	service.IndexResult
+	// Error is set when the run stopped: what was stored stands, and the
+	// stats say how far it came.
+	Error string `json:"error,omitempty"`
 }
 
 // skillsImportReport is importReport for `capsa import --skills`.
 type skillsImportReport struct {
 	service.SkillImportStats
 	service.IndexResult
+	// Error is set when the run stopped: what was stored stands.
+	Error string `json:"error,omitempty"`
 }
 
 // embedAfterImport is the indexing step of `capsa import`: it embeds the
@@ -165,9 +179,8 @@ func newExportCmd(c *cli) *cobra.Command {
 // newIndexCmd is `capsa index`: embed every pending chunk — one a write left,
 // or one whose vector another model made. One document answers on stdout
 // whatever happened, printed before any failure, so a script reads one
-// answer. (Until the word search moved to pg_search the command rebuilt the
-// stored full-text vectors first, and answered `rebuilt`; a chunk's words are
-// in the index from its write now, and there is nothing to rebuild.)
+// answer. A chunk's words are in the word search index from its write:
+// there is nothing to rebuild here.
 func newIndexCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "index",
@@ -182,7 +195,12 @@ func newIndexCmd(c *cli) *cobra.Command {
 			noteRefused(os.Stderr, step.IndexResult)
 			// What was done stands and is the answer's, even when the
 			// embedding step failed; why it failed is the error, on stderr.
-			printJSON(step.IndexResult)
+			// The normalised count is in the document when the setting made
+			// any (CAPSA_FTS_NORM=1); off, the document is what it was.
+			printJSON(struct {
+				service.IndexResult
+				Normalised int `json:"normalised_words,omitempty"`
+			}{step.IndexResult, step.Normalised})
 			if err != nil {
 				return err
 			}
@@ -202,6 +220,10 @@ type indexStep struct {
 	service.IndexResult
 	// Note says why nothing was embedded: no embeddings endpoint.
 	Note string
+	// Normalised is how many chunks got their `text_norm` in this step —
+	// the word search's opt-in normalisation (CAPSA_FTS_NORM=1); with the
+	// setting off it is 0 and the answer does not carry it.
+	Normalised int `json:"normalised_words,omitempty"`
 }
 
 // embedPending embeds the pending chunks in one pass (service.IndexPass).
@@ -212,7 +234,18 @@ type indexStep struct {
 // refused is not an error here: it is in the result, and the command that
 // called decides what it means. It prints nothing on stdout: the command
 // that called it decides what one document answers.
+//
+// The word search's normalisation comes first (CAPSA_FTS_NORM=1): a chunk
+// written while it was off gets its `text_norm` here, with or without an
+// embeddings endpoint — it is what the normalised search reads.
 func embedPending(ctx context.Context, svc *service.Service, explicit bool) (indexStep, error) {
+	step := indexStep{}
+	n, err := svc.NormalisedWordsPass(ctx, 256)
+	step.Normalised = n
+	if err != nil {
+		// What the pass made stands and is the answer's, as below.
+		return step, fmt.Errorf("make the chunks' normalised words: %w", err)
+	}
 	if !svc.HasEmbeddings() {
 		pending := 0
 		if bundles, err := svc.ListBundles(ctx); err == nil {
@@ -220,16 +253,20 @@ func embedPending(ctx context.Context, svc *service.Service, explicit bool) (ind
 				pending += b.Pending
 			}
 		}
+		step.Note = fmt.Sprintf("no embeddings endpoint configured; %d chunks stay pending until one is set (then `capsa index`)", pending)
 		if explicit {
-			return indexStep{}, fmt.Errorf("no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL): %d chunks are pending", pending)
+			// The step keeps what the normalisation made: the command
+			// prints it before this error.
+			return step, fmt.Errorf("no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL): %d chunks are pending", pending)
 		}
-		return indexStep{Note: fmt.Sprintf("no embeddings endpoint configured; %d chunks stay pending until one is set (then `capsa index`)", pending)}, nil
+		return step, nil
 	}
 	pass, err := svc.IndexPass(ctx, 128)
+	step.IndexResult = pass
 	if err != nil {
-		return indexStep{IndexResult: pass}, fmt.Errorf("index pending chunks: %w", err)
+		return step, fmt.Errorf("index pending chunks: %w", err)
 	}
-	return indexStep{IndexResult: pass}, nil
+	return step, nil
 }
 
 // pendingOf is how many chunks of the bundle still wait for an embedding:

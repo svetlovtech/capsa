@@ -412,4 +412,11 @@ func TestDerivedFrom(t *testing.T) {
 	for _, ids := range []string{`[]`, `[0]`, `[` + strings.TrimSuffix(strings.Repeat("1,", 201), ",") + `]`} {
 		assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"runbooks/x","content":`+js(file)+`,"derived_from":`+ids+`}`), "derived_from", ids)
 	}
+
+	// A task cites its episodes the same way: work that came out of a note.
+	r = e.must("task_create", `{"bundle":"ops","title":"Verify the row counts","derived_from":[`+id(first)+`]}`)
+	path := r["path"].(string)
+	content = e.must("memory_get", `{"bundle":"ops","path":`+js(path)+`}`)["content"].(string)
+	assert.Contains(t, content, "x-capsa-derived-from: ["+id(first)+"]", "the key on the task")
+	assert.Contains(t, e.fails("task_create", `{"bundle":"ops","title":"Foreign","derived_from":[`+id(other)+`]}`), "Error: task_create:")
 }

@@ -1,225 +1,303 @@
 package store
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
-	"time"
+	"unicode"
 
-	"github.com/jackc/pgx/v5"
+	helix "github.com/helixdb/helix-db/sdks/go"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
 )
-
-// Filter narrows a search.
-type Filter struct {
-	// BundleID limits to one bundle ("" = every bundle).
-	BundleID string
-	// Type limits to one concept type ("" = any).
-	Type string
-	// Tags limits to concepts carrying at least one of the tags.
-	Tags []string
-	// IncludeNotCurrent also returns deprecated concepts and concepts of an
-	// unknown status; current knowledge is draft and stable (OKF §5.4).
-	IncludeNotCurrent bool
-	// BundleIDs limits to these bundles regardless of BundleID: the bundle
-	// restriction of the calling token, which must hold in every search mode
-	// whether or not the request names a bundle. nil means no restriction.
-	BundleIDs []string
-	// EmbeddingModel is the model the query vector was made with: a chunk
-	// whose vector another model made is never mixed into the ranking. A
-	// vector of no recorded model — made before the identity was kept — is a
-	// candidate for every model: the mixing this prevents is a vector of
-	// another known model, and in the common case an unrecorded one is the
-	// very model still configured. It is ranked, and pending: the worker and
-	// `capsa index` make it again with the model recorded. The vector search
-	// requires a model; the full-text search leaves it empty (no
-	// restriction: a chunk waiting for its vector is still found by its words).
-	EmbeddingModel string
-}
-
-// Hit is one chunk a search returned.
-type Hit struct {
-	ConceptID      int64      `db:"concept_id"`
-	BundleID       string     `db:"bundle_id"`
-	BundleSlug     string     `db:"bundle_slug"`
-	Path           string     `db:"path"`
-	Type           string     `db:"type"`
-	Title          string     `db:"title"`
-	Description    string     `db:"description"`
-	Status         string     `db:"status"`
-	TrustTier      string     `db:"trust_tier"`
-	StaleAfter     *time.Time `db:"stale_after"`
-	StaleMalformed bool       `db:"stale_malformed"`
-	Ord            int        `db:"ord"`
-	Heading        string     `db:"heading"`
-	Text           string     `db:"text"`
-	Version        int        `db:"version"`
-	// Score is the cosine similarity for a vector search and the BM25 score
-	// for a word search (SearchFTS); the two are not comparable.
-	Score float32 `db:"score"`
-}
-
-const hitColumns = `c.id AS concept_id, c.bundle_id AS bundle_id, b.slug AS bundle_slug, c.path AS path,
-	c.type AS type, c.title AS title, c.description AS description, c.status AS status,
-	c.trust_tier AS trust_tier, c.stale_after AS stale_after, c.stale_malformed AS stale_malformed,
-	k.ord AS ord, k.heading AS heading, k.text AS text, c.version AS version`
-
-// filterSQL is the WHERE clause of both searches; its parameters are $1..$6.
-const filterSQL = `($1::uuid IS NULL OR c.bundle_id = $1::uuid)
-	AND (cardinality($5::uuid[]) = 0 OR c.bundle_id = ANY($5::uuid[]))
-	AND ($2::text IS NULL OR c.type = $2::text)
-	AND (cardinality($3::text[]) = 0 OR c.tags && $3::text[])
-	AND ($4::boolean OR c.status IN ('draft', 'stable'))
-	AND ($6::text IS NULL OR k.embedding_model IS NULL OR k.embedding_model = $6::text)`
-
-const hitJoins = `memory_chunks k
-	JOIN memory_concepts c ON c.id = k.concept_id
-	JOIN memory_bundles b ON b.id = c.bundle_id`
-
-func filterArgs(f *Filter) []any {
-	var bundleID, typ, model any
-	if f.BundleID != "" {
-		bundleID = f.BundleID
-	}
-	if f.Type != "" {
-		typ = f.Type
-	}
-	if f.EmbeddingModel != "" {
-		model = f.EmbeddingModel
-	}
-	return []any{bundleID, typ, toArray(f.Tags), f.IncludeNotCurrent, toArray(f.BundleIDs), model}
-}
 
 // SearchVector ranks the embedded chunks by cosine similarity to the query
 // vector. The candidates are the chunks whose vector the query's model made
 // and the chunks of no recorded model (Filter.EmbeddingModel); a vector
-// another model left is never ranked.
-//
-// The SQL orders by the distance alone: that is the one form the HNSW index
-// can answer (pgvector: the ORDER BY must be the distance operator). With
-// the tie-breakers in the statement — `ORDER BY distance, c.id, k.ord`, as
-// it was — the planner could not use the index at all, forced to it or not,
-// and took the concept b-tree and a sort instead (measured on this box,
-// scratch pgvector 0.8.7, 2026-12-03). The order among equal distances is
-// set here instead (orderHits), so the answer reads the same as it did.
-// Until the index exists (database.VectorIndexMinRows) the scan is exact.
+// another model left is never ranked, and a chunk with no vector is no
+// candidate. Everything Filter names is a prefilter — the token's bundle
+// restriction, the type, the tags, the current statuses — on the walk from
+// the concepts to their chunks, before the ranking: never a filter after a
+// whole-index search, where an excluded hit would still consume the limit.
+// The engine cuts to limit and orders by the distance alone; the order among
+// equal scores is set here (orderHits), so the answer does not depend on the
+// index. Score is the cosine similarity. The query vector is the
+// repository's width (NewDim); another is refused before anything is sent.
 func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error) {
-	if len(query) != VectorDim {
-		return nil, fmt.Errorf("query vector has %d dimensions, want %d", len(query), VectorDim)
+	if r.dim <= 0 {
+		return nil, errors.New("vector search needs the width of the configured model: this store has none")
 	}
-	if !validVector(query) {
+	if len(query) != r.dim {
+		return nil, fmt.Errorf("query vector has %d dimensions, want %d", len(query), r.dim)
+	}
+	if !validVector(query, r.dim) {
 		return nil, errors.New("query vector is unusable: NaN, Inf or all zero")
 	}
 	if f.EmbeddingModel == "" {
 		return nil, errors.New("vector search needs the model the query vector was made with: without it a chunk of another model would be ranked beside it")
 	}
-	q := vectorLiteral(query)
-	rows, err := r.conn().Query(ctx, `SELECT `+hitColumns+`, 1 - (k.embedding <=> $7::halfvec) AS score FROM `+hitJoins+
-		` WHERE k.embedding IS NOT NULL AND `+filterSQL+
-		` ORDER BY k.embedding <=> $7::halfvec LIMIT $8`,
-		append(filterArgs(f), q, limit)...)
+	return r.search(ctx, f, limit, r.vectorMode(f.EmbeddingModel, query), "vector search")
+}
+
+// SearchFTS ranks the chunks by the words of the query with BM25, over the
+// same prefilter as the vector search. It is the fallback when no embedding
+// provider answers, and the only search of an installation without one: it
+// ranks no vector, so a chunk waiting for one is still found by its words.
+//
+// The word search names no language. The index's tokeniser is the engine's:
+// lowercased runs of Unicode letters and digits, everything else separating
+// terms — `_` and `-` split an identifier, an apostrophe splits a word, a
+// run of Han or kana characters is one term — with no stemming and no
+// prefix; the terms are ORed; the heading is not matched; the statistics
+// are the installation's. The text is a parameter: no syntax of ours
+// reaches a query parser. A query with no letter or digit is asked of
+// nothing: an empty answer.
+func (r *Repo) SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error) {
+	if !hasTerm(text) {
+		return nil, nil
+	}
+	if r.norm {
+		// The opt-in normalisation (CAPSA_FTS_NORM=1): the chunks' `text_norm`
+		// is ranked, the query made by the same normaliser (fts_norm.go).
+		return r.search(ctx, f, limit, wordsMode(normWords(text), PropTextNorm), "word search")
+	}
+	return r.search(ctx, f, limit, wordsMode(text, "text"), "word search")
+}
+
+// searchMode is how one search ranks the candidate chunks: the property the
+// score is read from, the chunks that are ranked (keep; nil: every chunk),
+// and the search step itself.
+type searchMode struct {
+	score string
+	keep  func(q *helix.ReadQueryBuilder) helix.Predicate
+	rank  func(chunks *helix.Traversal, q *helix.ReadQueryBuilder, k helix.ParamRef) *helix.Traversal
+}
+
+// vectorMode is the vector search: a chunk is ranked when it has a vector
+// made by the configured model, or one of no recorded model — made before
+// the model was kept, the very model still configured in the common case,
+// which the worker makes again with its model recorded. An unrecorded vector
+// is ranked only at the shipped width (VectorDim): no identity was recorded
+// while it was the only width there was, so an unrecorded vector is that
+// wide — at another width it is another width's vector, and is never ranked
+// beside the configured one (it is pending, and made again).
+func (r *Repo) vectorMode(model string, query []float32) searchMode {
+	return searchMode{
+		score: "$distance",
+		keep: func(q *helix.ReadQueryBuilder) helix.Predicate {
+			fresh := helix.PredEq("embedding_model", q.ParamString("model", model))
+			if r.dim == VectorDim {
+				fresh = helix.PredOr(helix.PredIsNull("embedding_model"), fresh)
+			}
+			return helix.PredAnd(helix.PredIsNotNull("embedding"), fresh)
+		},
+		rank: func(chunks *helix.Traversal, q *helix.ReadQueryBuilder, k helix.ParamRef) *helix.Traversal {
+			return chunks.VectorSearchNodesWithin(helixdb.LabelChunk, "embedding", q.ParamArray("vec", query, helix.ParamTypeF32()), k)
+		},
+	}
+}
+
+// wordsMode is the word search: every chunk is a candidate, ranked by the
+// property named — a chunk's `text`, or its `text_norm` under the opt-in
+// normalisation.
+func wordsMode(text, prop string) searchMode {
+	return searchMode{
+		score: "$score",
+		rank: func(chunks *helix.Traversal, q *helix.ReadQueryBuilder, k helix.ParamRef) *helix.Traversal {
+			return chunks.TextSearchNodesWithin(helixdb.LabelChunk, prop, q.ParamString("q", text), k)
+		},
+	}
+}
+
+// search is one read request of either mode: the allowed bundles' concepts
+// (under the type and the status filters), their chunks (under the mode's),
+// the ranking, and each hit with its chunk, its concept and the score.
+func (r *Repo) search(ctx context.Context, f *Filter, limit int, m searchMode, op string) ([]Hit, error) {
+	allowed, ok := allowedBundles(f)
+	if !ok || limit <= 0 {
+		return nil, nil // a bundle outside the token's restriction, or nothing asked: no request
+	}
+	q := helix.ReadQuery("search")
+	k := q.ParamI64("k", int64(limit))
+	concepts := allowedConcepts(q, f, allowed)
+	if f.Type != "" {
+		concepts = concepts.Where(helix.PredEq("type", q.ParamString("type", f.Type)))
+	}
+	if !f.IncludeNotCurrent {
+		concepts = concepts.Where(helix.PredIsIn("status", currentStatuses))
+	}
+	chunks := concepts.Out(helixdb.EdgeHasChunk)
+	if m.keep != nil {
+		chunks = chunks.Where(m.keep(q))
+	}
+	q.VarAs("hits", m.rank(chunks, q, k).
+		Bind("hit").
+		In(helixdb.EdgeHasChunk).
+		ProjectBindings(
+			helix.ProjectNamedBinding("hit", m.score, "score"),
+			helix.ProjectNamedBinding("hit", "ord", "ord"),
+			helix.ProjectNamedBinding("hit", "heading", "heading"),
+			helix.ProjectNamedBinding("hit", "text", "text"),
+			helix.ProjectCurrentBinding("$id", "concept_id"),
+			helix.ProjectCurrentBinding("path", "path"),
+			helix.ProjectCurrentBinding("type", "type"),
+			helix.ProjectCurrentBinding("title", "title"),
+			helix.ProjectCurrentBinding("description", "description"),
+			helix.ProjectCurrentBinding("status", "status"),
+			helix.ProjectCurrentBinding("trust_tier", "trust_tier"),
+			helix.ProjectCurrentBinding("stale_after", "stale_after"),
+			helix.ProjectCurrentBinding("stale_malformed", "stale_malformed"),
+			helix.ProjectCurrentBinding("version", "version"),
+			helix.ProjectCurrentBinding("bundle", "bundle"),
+			helix.ProjectCurrentBinding("bundle_id", "bundle_id"),
+		))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("hits"), &out); err != nil {
+		return nil, opErr(op, codedError{err})
+	}
+	rows, err := Rows(out["hits"])
 	if err != nil {
-		return nil, fmt.Errorf("vector search: %w", err)
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Hit])
-	if err != nil {
-		return nil, opErr("vector search", err)
+	hits := make([]Hit, 0, len(rows))
+	for i := range rows {
+		h, err := hitOf(&rows[i])
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		hits = append(hits, h)
 	}
-	if err := r.openHits(out); err != nil {
-		return nil, err
+	if m.score == "$distance" {
+		// cosine `$distance` is (1 − cos) / 2.
+		for i := range hits {
+			hits[i].Score = 1 - 2*hits[i].Score
+		}
+		orderHits(hits)
+	} else {
+		orderWords(hits)
 	}
-	orderHits(out)
-	return out, nil
+	return hits, nil
+}
+
+// allowedConcepts is where the walk to the chunks starts: the concepts of
+// the allowed bundles — the token's restriction is the traversal's start,
+// read from the `bundle_id` index — or, with tags, the concepts that carry
+// one of them, a tag being an edge to a Tag node (the engine has no
+// predicate of membership over an array); the restriction is then a
+// predicate on the concepts reached.
+func allowedConcepts(q *helix.ReadQueryBuilder, f *Filter, allowed []string) *helix.Traversal {
+	bundles := func() helix.ParamRef { return q.ParamArray("bundles", allowed, helix.ParamTypeString()) }
+	if len(f.Tags) > 0 {
+		tags := q.ParamArray("tags", f.Tags, helix.ParamTypeString())
+		concepts := helix.G().NWithLabelWhere(helixdb.LabelTag, helix.SourceIsIn("name", tags)).In(helixdb.EdgeHasTag).Dedup()
+		if len(allowed) > 0 {
+			return concepts.Where(helix.PredIsIn("bundle_id", bundles()))
+		}
+		return concepts
+	}
+	if len(allowed) > 0 {
+		return helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceIsIn("bundle_id", bundles()))
+	}
+	return helix.G().NWithLabel(helixdb.LabelConcept)
+}
+
+// allowedBundles is the ids of the bundles a search may read: the bundle
+// asked for, inside the token's restriction. ok is false when that bundle is
+// outside the restriction — no hits, and no request.
+func allowedBundles(f *Filter) (ids []string, ok bool) {
+	if len(f.BundleIDs) == 0 {
+		if f.BundleID == "" {
+			return nil, true
+		}
+		return []string{f.BundleID}, true
+	}
+	if f.BundleID == "" {
+		return f.BundleIDs, true
+	}
+	// A bundle is named: it alone is searched, and only inside the
+	// restriction — the service refuses a foreign one before, and this holds
+	// with no service at all.
+	return []string{f.BundleID}, slices.Contains(f.BundleIDs, f.BundleID)
+}
+
+// hitOf is one hit as the request answered it: the chunk's, the concept's
+// and the score's properties. A property answered as null is an absent one.
+func hitOf(row *Row) (Hit, error) {
+	present := Row{props: make(map[string]json.RawMessage, len(row.props))}
+	for _, key := range row.Keys() {
+		if raw, _ := row.Raw(key); !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			present.props[key] = raw
+		}
+	}
+	h := Hit{
+		ConceptID:      present.Int64("concept_id"),
+		BundleID:       present.Str("bundle_id"),
+		BundleSlug:     present.Str("bundle"),
+		Path:           present.Str("path"),
+		Type:           present.Str("type"),
+		Title:          present.Str("title"),
+		Description:    present.Str("description"),
+		Status:         present.Str("status"),
+		TrustTier:      present.Str("trust_tier"),
+		StaleAfter:     present.TimePtr("stale_after"),
+		StaleMalformed: present.Bool("stale_malformed"),
+		Ord:            present.Int("ord"),
+		Heading:        present.Str("heading"),
+		Text:           present.Str("text"),
+		Version:        present.Int("version"),
+		Score:          present.Float32("score"),
+	}
+	return h, errors.Join(row.Err(), present.Err())
 }
 
 // orderHits puts a vector search's candidates in the order the answer
-// promises: the nearest first, and among equal distances the older concept
-// first, then the chunk's place. The database returns equal distances in
-// any order (the exact scan's top-N sort is not stable, and the index's is
-// the graph's); the answer must not depend on it.
+// promises: the nearest first, and among equal scores the older concept
+// first, then the chunk's place. The engine returns equal distances by node
+// id; the answer must not depend on it.
 func orderHits(hits []Hit) {
 	slices.SortStableFunc(hits, func(a, b Hit) int {
-		if c := cmp.Compare(b.Score, a.Score); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.ConceptID, b.ConceptID); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Ord, b.Ord)
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.ConceptID, b.ConceptID), cmp.Compare(a.Ord, b.Ord))
 	})
 }
 
-// openHits reads what a search returns: the chunk texts and the concept's
-// title and description. A value capsa 0.1.0 sealed is opened with the
-// concept's or the chunk's AAD; anything else is read as it is.
-func (r *Repo) openHits(hits []Hit) error {
-	for i := range hits {
-		chunk := chunkAAD(hits[i].ConceptID, hits[i].Ord)
-		concept := conceptAAD(hits[i].BundleID, hits[i].Path)
-		var err error
-		if hits[i].Heading, err = r.open(hits[i].Heading, chunk+"heading"); err != nil {
-			return err
-		}
-		if hits[i].Text, err = r.open(hits[i].Text, chunk+"text"); err != nil {
-			return err
-		}
-		if hits[i].Title, err = r.open(hits[i].Title, concept+"title"); err != nil {
-			return err
-		}
-		if hits[i].Description, err = r.open(hits[i].Description, concept+"description"); err != nil {
-			return err
-		}
-	}
-	return nil
+// orderWords puts a word search's candidates in the order the old statement
+// promised: the best score first, and among equal scores the path, the
+// concept, the chunk's place.
+func orderWords(hits []Hit) {
+	slices.SortStableFunc(hits, func(a, b Hit) int {
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Path, b.Path), cmp.Compare(a.ConceptID, b.ConceptID), cmp.Compare(a.Ord, b.Ord))
+	})
 }
 
-// ftsQueryArgs is the search by words after the filter's six parameters: $7
-// is the query's text and $8 the limit.
-const ftsQuerySQL = `SELECT ` + hitColumns + `, pdb.score(k.id) AS score FROM ` + hitJoins +
-	` WHERE k.text ||| $7 AND ` + filterSQL +
-	` ORDER BY pdb.score(k.id) DESC, c.path, c.id, k.ord LIMIT $8`
-
-// SearchFTS ranks the chunks by the words of the query with BM25, through
-// pg_search (ParadeDB): `k.text ||| $7` tokenises the query with the indexed
-// column's tokeniser — unicode_words, the default: word boundaries by UAX
-// #29, lowercased — and matches a chunk carrying any of its terms;
-// pdb.score(k.id) is the row's BM25 score over the installation's index. It
-// is the fallback when no embedding provider answers, and the only search of
-// an installation without one. Measured through the product on the benchmark
-// corpus (75 questions over 5,758 chunks, 2026-12-04): docs/eval/fts_bm25.md
-// and docs/eval/agentops_okf.md, beside the tsvector search it replaced (24 %
-// R@5, docs/eval/fts_neutral.md).
-//
-// The text is a parameter and never interpolated: `|||` takes it as words to
-// tokenise, so no syntax of ours reaches a query parser — unlike `@@@`,
-// which parses. The match needs the ParadeDB index (database.SearchIndexName);
-// without it the statement is an error ("does not contain a USING paradedb
-// index"), never a scan — which is why the binary builds the index at every
-// start (database.ensureSearchIndex), before any process searches. A query of
-// no term (blank, or only punctuation) is asked of nothing: an empty answer.
-//
-// The order among equal scores is the statement's — the path, the concept,
-// the chunk's place — so the answer does not depend on the plan: the scan
-// hands back every match and a top-N sort cuts it, with or without the
-// tie-breakers (EXPLAIN ANALYZE on a 3,000-row table of the query's shape:
-// Limit → Sort (top-N heapsort) → Hash Join → Custom Scan (ParadeDB Base
-// Scan) both ways, 2026-12-04).
-func (r *Repo) SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error) {
-	if strings.TrimSpace(text) == "" {
-		return nil, nil
+// hasTerm reports whether the text has a word the index can find: a letter
+// or a digit. Everything else separates terms, so a query of punctuation
+// alone names none.
+func hasTerm(text string) bool {
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
+		}
 	}
-	rows, err := r.conn().Query(ctx, ftsQuerySQL, append(filterArgs(f), text, limit)...)
-	if err != nil {
-		return nil, fmt.Errorf("word search: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, pgx.RowToStructByName[Hit])
-	if err != nil {
-		return nil, opErr("word search", err)
-	}
-	if err := r.openHits(out); err != nil {
-		return nil, err
-	}
-	return out, nil
+	return false
 }
+
+// codedError is a failed request's error with the server's message hidden
+// behind its code. A search carries a query text as a parameter, and whether
+// an error text echoes a parameter is unknown: content never reaches an
+// error (AGENTS.md rule 1). The original stays reachable to errors.As; an
+// error that is not the server's answer — the client's own — is worded as it
+// was.
+type codedError struct{ err error }
+
+func (e codedError) Error() string {
+	if code := helixdb.CodeOf(e.err); code != "" {
+		return "helixdb: " + code
+	}
+	return e.err.Error()
+}
+
+func (e codedError) Unwrap() error { return e.err }

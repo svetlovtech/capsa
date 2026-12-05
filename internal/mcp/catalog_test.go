@@ -132,11 +132,11 @@ func TestCatalogTable(t *testing.T) {
 const maxDescriptionWords = 50
 
 var catalogCeilings = map[string]int{
-	"all":                27000, // 26 190 with twenty tools: the queue's two, 2026-12-03
+	"all":                27200, // 26 577 with twenty tools: the task tools say when, +387, 2026-12-04
 	"memory":             11500, // 11 001 (9 tools): derived_from on the two writes, +401
 	"memory+consolidate": 16000, // 15 435 (11 tools)
 	"memory+lint":        13200, // 12 653
-	"memory+tasks":       15800, // 15 247
+	"memory+tasks":       16200, // 15 634 (13 tools): the task tools say when, +387, 2026-12-04
 	"memory+skills":      16450, // 15 858
 }
 
@@ -179,7 +179,9 @@ func TestCatalogRatchet(t *testing.T) {
 		t.Run(set.name, func(t *testing.T) {
 			tools, instructions, bytes := catalogBytes(t, set.groups)
 			assert.LessOrEqual(t, bytes, catalogCeilings[set.name], "tools/list of %s grew past its ceiling; measure, cut, or move the number with a reason", set.name)
-			assert.LessOrEqual(t, len(instructions), 650, "the instructions stay short: 606 measured")
+			// 803 measured: 606, and the sentence on tasks (2026-12-04) — the
+			// one thing an agent could not read off a tool's description.
+			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 803 measured")
 			for _, tool := range tools.Tools {
 				// A read carries no write hint; an output schema carries no
 				// validation-only key.

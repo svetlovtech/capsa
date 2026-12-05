@@ -247,7 +247,7 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 	// right after a model switch) still carries another model's vector: not a
 	// direction to group by. It waits on as if it had none, a cluster of its
 	// own with no sibling, until the next read or the worker makes it again.
-	stale := staleEpisodes(episodes, s.embedName())
+	stale := staleEpisodes(episodes, s.episodeIdentity())
 	remaining, oldest, err := s.repo.CountEpisodeQueue(ctx, b.ID)
 	if err != nil {
 		return nil, wrap("count episode queue", err)
@@ -295,7 +295,7 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 			suggest[k] = "new"
 			// The candidates are the configured model's chunks: the centroid
 			// is made of that model's vectors, as every query vector is.
-			hits, err := s.repo.SearchVector(ctx, centroid, &store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs, EmbeddingModel: s.embedName()},
+			hits, err := s.repo.SearchVector(ctx, centroid, &store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs, EmbeddingModel: s.chunkIdentity()},
 				inboxCandidatesPerCluster)
 			if err != nil {
 				return nil, wrap("inbox candidates", err)
@@ -480,7 +480,7 @@ func (s *Service) InboxEpisode(ctx context.Context, tok *store.Token, slug strin
 	if next < len(e.Content) {
 		out.Truncated, out.NextOffset = true, next
 	}
-	if len(e.Vector) > 0 && e.Model == s.embedName() {
+	if len(e.Vector) > 0 && e.Model == s.episodeIdentity() {
 		refs, err := s.repo.EpisodeNeighbors(ctx, b.ID, []int64{e.ID}, inboxRelated)
 		if err != nil {
 			return nil, wrap("episode neighbors", err)
@@ -625,7 +625,7 @@ func (s *Service) EmbedEpisodes(ctx context.Context, batch int) (int, error) {
 // episode text in plaintext: the boundary design.md §5 names, crossed by
 // one more kind of text.
 func (s *Service) embedEpisodeBatch(ctx context.Context, bundleID string, limit int) (stored, refused int, err error) {
-	pending, err := s.repo.ListUnembeddedEpisodes(ctx, bundleID, s.embedName(), limit)
+	pending, err := s.repo.ListUnembeddedEpisodes(ctx, bundleID, s.episodeIdentity(), limit)
 	if err != nil || len(pending) == 0 {
 		return 0, 0, wrap("list unembedded episodes", err)
 	}
@@ -638,7 +638,7 @@ func (s *Service) embedEpisodeBatch(ctx context.Context, bundleID string, limit 
 	}
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
 	if batchErr == nil {
-		return len(pending), 0, s.repo.SetEpisodeEmbeddings(ctx, episodeIDs(pending), s.embedName(), vecs)
+		return len(pending), 0, s.repo.SetEpisodeEmbeddings(ctx, episodeIDs(pending), s.episodeIdentity(), vecs)
 	}
 	// The batch failed. One by one: a provider that is down fails the first
 	// few too, and the pass gives up on it; one that answers stores what it
@@ -656,7 +656,7 @@ func (s *Service) embedEpisodeBatch(ctx context.Context, bundleID string, limit 
 			}
 			continue
 		}
-		if err := s.repo.SetEpisodeEmbeddings(ctx, []int64{pending[i].ID}, s.embedName(), one); err != nil {
+		if err := s.repo.SetEpisodeEmbeddings(ctx, []int64{pending[i].ID}, s.episodeIdentity(), one); err != nil {
 			return stored, refused, fmt.Errorf("embed episodes: %w", err)
 		}
 		stored++

@@ -1039,9 +1039,16 @@ func TestTaskTools(t *testing.T) {
 	assert.Equal(t, true, renewed["renewed"])
 	assert.Equal(t, float64(2), renewed["task"].(map[string]any)["version"], "a renewal writes no version")
 
+	// The default listing is the open work: a claimed task is in_progress and
+	// leaves it until its status is asked for.
 	list = e.must("task_list", `{"bundle":"ops"}`)
-	assert.Empty(t, list["tasks"].([]any)[0].(map[string]any)["lease"], "deploy is not claimed")
-	held := list["tasks"].([]any)[1].(map[string]any)
+	tasks = list["tasks"].([]any)
+	require.Len(t, tasks, 1, "the default is the open work")
+	assert.Equal(t, "tasks/deploy", tasks[0].(map[string]any)["path"])
+	assert.Empty(t, tasks[0].(map[string]any)["lease"], "deploy is not claimed")
+	assert.Len(t, e.must("task_list", `{"bundle":"ops","status":"all"}`)["tasks"].([]any), 2, "all is every status")
+	held := e.must("task_list", `{"bundle":"ops","status":"in_progress"}`)["tasks"].([]any)[0].(map[string]any)
+	assert.Equal(t, "tasks/write-the-changelog", held["path"])
 	assert.Equal(t, "writer", held["lease"].(map[string]any)["holder"], "the listing shows the live lease")
 	assert.Equal(t, false, held["ready"])
 	assert.Equal(t, "in_progress", held["status"])
@@ -1074,7 +1081,7 @@ func TestTaskTools(t *testing.T) {
 	assert.Len(t, e.must("memory_list", `{"bundle":"ops"}`)["concepts"].([]any), 1, "memory_list leaves tasks out")
 	assert.Len(t, e.must("memory_list", `{"bundle":"ops","include_deprecated":true}`)["concepts"].([]any), 4, "and lists them on request")
 	reader := f.endpoint(t, f.plain["reader"])
-	assert.Len(t, reader.must("task_list", `{"bundle":"ops"}`)["tasks"].([]any), 3)
+	assert.Len(t, reader.must("task_list", `{"bundle":"ops","status":"all"}`)["tasks"].([]any), 3)
 	assert.Contains(t, reader.fails("task_claim", `{"bundle":"ops","next":true}`), `no "write" scope`)
 
 	// Pages: a cursor walks the listing and is bound to it.
@@ -1084,7 +1091,7 @@ func TestTaskTools(t *testing.T) {
 	seen := map[string]bool{}
 	cursor := ""
 	for range 10 {
-		args := `{"bundle":"ops","limit":10`
+		args := `{"bundle":"ops","status":"all","limit":10`
 		if cursor != "" {
 			args += `,"cursor":` + js(cursor)
 		}
