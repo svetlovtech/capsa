@@ -1,0 +1,622 @@
+/* capsa admin: the "ink ledger" system. Words: archival, precise, calm,
+   instrument-like. Rules instead of cards, a serif voice for headings,
+   monospace for data, one green ink. Authored in OKLCH; dark mode is a
+   designed sibling, not an inversion. DESIGN.md is the source of truth; this
+   file is its projection. The policy has no unsafe-inline: every style lives
+   here, never in a style attribute or an injected <style>. */
+
+:root {
+  color-scheme: light dark;
+
+  --font-display: Charter, "Bitstream Charter", "Sitka Text", Cambria, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Type scale: ratio 1.2 over a 14px base. */
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
+  --text-md: 1.0625rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 2rem;
+
+  /* Spacing: a 4px base. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+
+  /* Radius: two structural values, a pill for chips only. */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-pill: 999px;
+
+  --color-bg: oklch(0.98 0.004 220);
+  --color-surface: oklch(0.955 0.005 220);
+  --color-raised: oklch(1 0 0);
+  --color-fg: oklch(0.22 0.015 230);
+  --color-muted: oklch(0.47 0.015 230);
+  --color-border: oklch(0.86 0.01 230);
+  /* Strong enough to be a control's edge: 3:1 against every light surface. */
+  --color-border-strong: oklch(0.60 0.012 230);
+  --color-accent: oklch(0.46 0.085 180);
+  --color-accent-hover: oklch(0.40 0.08 180);
+  --color-accent-fg: oklch(0.99 0.003 180);
+  --color-accent-soft: oklch(0.93 0.03 180);
+  --color-danger: oklch(0.52 0.18 27);
+  --color-danger-fg: oklch(0.99 0.005 27);
+  --color-danger-soft: oklch(0.95 0.03 27);
+  /* On its wash the warning text keeps 4.5:1. */
+  --color-warning: oklch(0.52 0.12 70);
+  --color-warning-soft: oklch(0.96 0.04 85);
+  --color-focus: oklch(0.46 0.085 180);
+  --shadow-dialog: 0 12px 32px oklch(0.22 0.015 230 / 0.18);
+
+  --duration: 150ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-bg: oklch(0.19 0.014 220);
+    --color-surface: oklch(0.23 0.016 220);
+    --color-raised: oklch(0.27 0.016 220);
+    --color-fg: oklch(0.93 0.01 220);
+    --color-muted: oklch(0.73 0.012 220);
+    --color-border: oklch(0.31 0.014 220);
+    --color-border-strong: oklch(0.56 0.014 220);
+    --color-accent: oklch(0.80 0.085 180);
+    --color-accent-hover: oklch(0.87 0.07 180);
+    --color-accent-fg: oklch(0.17 0.02 180);
+    --color-accent-soft: oklch(0.27 0.03 180);
+    --color-danger: oklch(0.72 0.14 27);
+    --color-danger-fg: oklch(0.15 0.03 27);
+    --color-danger-soft: oklch(0.27 0.06 27);
+    --color-warning: oklch(0.80 0.11 80);
+    --color-warning-soft: oklch(0.27 0.04 80);
+    --color-focus: oklch(0.80 0.085 180);
+    --shadow-dialog: 0 12px 32px oklch(0 0 0 / 0.5);
+  }
+}
+
+/* ---------- base ---------- */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+a {
+  color: var(--color-accent);
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+h2 {
+  font-size: var(--text-lg);
+  margin: 0 0 var(--space-2);
+}
+
+/* One focus treatment everywhere: a 2px ink ring with a 2px gap. */
+:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--color-bg), 0 0 0 4px var(--color-focus);
+}
+
+/* A view's heading takes the focus a render gives it; it is not a control. */
+.view-title:focus {
+  box-shadow: none;
+}
+
+.skip {
+  position: absolute;
+  top: -100px;
+  left: var(--space-2);
+  z-index: 10;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-raised);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.skip:focus {
+  top: var(--space-2);
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: -3px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-sm);
+}
+
+/* Identifiers never break. */
+.nowrap,
+code {
+  white-space: nowrap;
+}
+
+/* The notice of a page without JavaScript: the one thing on it. */
+.noscript {
+  position: absolute;
+  top: var(--space-5);
+  left: var(--space-5);
+  max-width: 36ch;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius);
+  background: var(--color-warning-soft);
+}
+
+/* ---------- the shell ---------- */
+
+.shell {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  min-height: 100vh;
+}
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-4);
+  border-right: 1px solid var(--color-border);
+}
+
+.wordmark {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  color: var(--color-fg);
+}
+
+.wordmark .icon {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.25;
+}
+
+.wordmark-sub {
+  color: var(--color-muted);
+}
+
+.wordmark-sub::before {
+  content: " ";
+}
+
+.wordmark-lg {
+  font-size: var(--text-lg);
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nav a {
+  display: block;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--color-fg);
+  text-decoration: none;
+}
+
+.nav a:hover {
+  background: var(--color-surface);
+}
+
+.nav a[aria-current="page"] {
+  background: var(--color-accent-soft);
+  box-shadow: inset 2px 0 0 var(--color-accent);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.rail-foot {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: auto;
+}
+
+.rail-foot .who {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.rail-foot .who-login {
+  color: var(--color-fg);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.main {
+  min-width: 0;
+  padding: var(--space-5) var(--space-6) var(--space-7);
+}
+
+.view-title {
+  margin: 0;
+  padding-bottom: var(--space-2);
+  border-bottom: 2px solid var(--color-fg);
+  font-size: var(--text-2xl);
+}
+
+.lede {
+  max-width: 72ch;
+  margin: var(--space-4) 0;
+  font-size: var(--text-md);
+  color: var(--color-muted);
+}
+
+.help {
+  margin: var(--space-4) 0 0;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+.contents {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.contents li {
+  display: grid;
+  gap: 2px;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--color-border);
+}
+
+.contents li:hover {
+  border-left-color: var(--color-accent);
+}
+
+.contents a {
+  font-weight: 600;
+}
+
+.contents span {
+  color: var(--color-muted);
+}
+
+/* Two panes: the list on the left, the document on the right. Every item
+   takes min-width 0, so a wide table never widens the page (390px held). */
+.panes {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(0, 3fr);
+  gap: var(--space-5);
+  margin-top: var(--space-4);
+}
+
+.panes > * {
+  min-width: 0;
+}
+
+.pane-side {
+  padding-right: var(--space-4);
+  border-right: 1px solid var(--color-border);
+}
+
+/* ---------- controls ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: var(--space-2) 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--duration) var(--ease-out), border-color var(--duration) var(--ease-out);
+}
+
+.btn:hover {
+  background: var(--color-surface);
+}
+
+.btn:active {
+  background: var(--color-accent-soft);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-accent-fg);
+  font-weight: 600;
+}
+
+.btn-primary:hover {
+  border-color: var(--color-accent-hover);
+  background: var(--color-accent-hover);
+}
+
+.btn-quiet {
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-muted);
+}
+
+.btn-quiet:hover {
+  background: var(--color-surface);
+  color: var(--color-fg);
+}
+
+/* The loud red only on the confirm inside a destructive dialog. */
+.btn-danger {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-danger-fg);
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  margin-bottom: var(--space-4);
+}
+
+.field label {
+  font-weight: 600;
+}
+
+.field input {
+  min-height: 36px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: inherit;
+}
+
+/* ---------- the gate ---------- */
+
+.gate {
+  display: grid;
+  align-content: center;
+  gap: var(--space-4);
+  width: min(440px, 100%);
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: var(--space-5);
+}
+
+.gate-form {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.gate-form .btn {
+  justify-self: start;
+}
+
+/* ---------- alerts, states, the dialog ---------- */
+
+.alert {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  margin: 0 0 var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-left-width: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  animation: fade var(--duration) var(--ease-out);
+}
+
+.alert p {
+  margin: 0;
+}
+
+.alert .icon {
+  margin-top: 3px;
+  color: var(--color-muted);
+}
+
+.alert-info {
+  border-left-color: var(--color-accent);
+}
+
+.alert-danger {
+  border-left-color: var(--color-danger);
+}
+
+.alert-danger .icon {
+  color: var(--color-danger);
+}
+
+.failure {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  margin: var(--space-4) 0;
+}
+
+.state {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: var(--space-2);
+  border: 2px solid var(--color-border-strong);
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: spin 0.8s linear infinite;
+}
+
+.dialog {
+  width: min(440px, calc(100% - 32px));
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  box-shadow: var(--shadow-dialog);
+}
+
+.dialog::backdrop {
+  background: oklch(0.22 0.015 230 / 0.45);
+}
+
+.dialog-body {
+  padding: var(--space-5);
+}
+
+.dialog-body h2 {
+  font-size: var(--text-xl);
+}
+
+.dialog-body p {
+  margin: 0;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  border-top: 1px solid var(--color-border);
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- widths ---------- */
+
+@media (max-width: 960px) {
+  .panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pane-side {
+    padding-right: 0;
+    padding-bottom: var(--space-3);
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+}
+
+/* The rail becomes a bar: the sections wrap, nothing scrolls sideways. */
+@media (max-width: 760px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .rail-foot {
+    flex-direction: row;
+    align-items: center;
+    margin-top: 0;
+    margin-left: auto;
+  }
+
+  .rail-foot .who {
+    display: none;
+  }
+
+  .main {
+    padding: var(--space-4);
+  }
+}
+
+/* ---------- motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

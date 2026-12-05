@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>capsa admin</title>
+  <meta name="description" content="Console for a self-hosted capsa instance: browse and edit concepts, preview a search, manage tokens, read the query log and the audit log.">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="static/style.css">
+  <script src="static/app.js" defer></script>
+</head>
+<body>
+  <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <symbol id="i-capsa" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.25"/><path d="M6.5 6.5v7M10 6.5v7M13.5 6.5v7"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3 10.5v-6A1.5 1.5 0 0 1 4.5 3h6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 5"/></symbol>
+    <symbol id="i-out" viewBox="0 0 16 16"><path d="M6.5 3.5h-3A1.5 1.5 0 0 0 2 5v6a1.5 1.5 0 0 0 1.5 1.5h3M10.5 5.5L13 8l-2.5 2.5M13 8H6.5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 0 1-9.4 3.9M2.5 8a5.5 5.5 0 0 1 9.4-3.9M12 1.5v2.6h-2.6M4 14.5v-2.6h2.6"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.5l6 11H2zM8 6.5v3M8 11.5h.01"/></symbol>
+    <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7.5v4M8 5h.01"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 16 16"><path d="M10.5 2.5l3 3L6 13H3v-3zM9 4l3 3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+  </svg>
+
+  <a class="skip" href="#main">Skip to content</a>
+
+  <div class="shell">
+    <aside class="rail" id="rail" hidden>
+      <nav aria-label="Sections">
+        <p class="wordmark"><svg class="mark" aria-hidden="true"><use href="#i-capsa"/></svg>capsa<span class="wordmark-sub">admin</span></p>
+        <ul class="nav" id="nav"></ul>
+      </nav>
+      <div class="rail-foot">
+        <p class="version" id="version">capsa</p>
+        <button type="button" class="btn btn-quiet" id="signout"><svg class="icon" aria-hidden="true"><use href="#i-out"/></svg>Sign out</button>
+      </div>
+    </aside>
+
+    <main id="main" class="main" tabindex="-1">
+      <div id="alerts" class="alerts"></div>
+
+      <section id="gate" class="gate" aria-labelledby="gate-title" hidden>
+        <p class="wordmark wordmark-lg"><svg class="mark" aria-hidden="true"><use href="#i-capsa"/></svg>capsa<span class="wordmark-sub">admin</span></p>
+        <h1 id="gate-title">Admin token</h1>
+        <p class="lede">Paste a bearer token that carries the <code>admin</code> scope. It stays in this browser tab and is sent only to this instance.</p>
+        <form id="gate-form" class="gate-form">
+          <div class="field">
+            <label for="token">Admin token</label>
+            <input id="token" name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required aria-describedby="token-help">
+          </div>
+          <label class="check"><input type="checkbox" id="token-show">Show token</label>
+          <button type="submit" class="btn btn-primary" id="gate-submit">Unlock</button>
+        </form>
+        <p class="help" id="token-help">Create one on the host with <code>capsa token create --name admin --scopes admin</code>.</p>
+        <div id="gate-alert" class="alerts"></div>
+      </section>
+
+      <!-- Hidden until the script unlocks a token and renders a section: a
+           page without JavaScript shows the notice below and nothing else. -->
+      <section id="view" class="view" aria-labelledby="view-title" hidden></section>
+    </main>
+  </div>
+
+  <noscript><p class="noscript">The capsa admin console needs JavaScript. The admin API under <code>/api/admin</code> works without it.</p></noscript>
+</body>
+</html>
