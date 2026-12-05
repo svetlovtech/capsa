@@ -374,6 +374,6 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 26, undescribed, "the parameters without a description")
-	assert.Equal(t, 16, withBundle, "the tools that require bundle")
+	assert.Equal(t, 28, undescribed, "the parameters without a description") // 26 + task_note's bundle and path (P3b)
+	assert.Equal(t, 17, withBundle, "the tools that require bundle")         // 16 + task_note
 }
