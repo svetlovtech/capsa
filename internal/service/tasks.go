@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 
@@ -112,6 +113,11 @@ type ClaimedTask struct {
 	*ConceptView
 	Holder         string    `json:"holder"`
 	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+	// Notes is the head of the task's journal as the claim's own request
+	// read it back: the newest notes, newest first — where the holders
+	// before stopped. Absent when the task has none or when no claim read
+	// it (a renewal): an answer with no notes is the answer of before.
+	Notes []store.TaskNote `json:"notes,omitempty"`
 }
 
 func (s *Service) lease() time.Duration {
@@ -271,14 +277,14 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 	if err != nil {
 		return nil, err
 	}
-	got, ok, err := s.repo.ClaimTask(ctx, c.ID, tok.ID, holder, s.lease())
+	got, ok, err := s.repo.ClaimTaskRow(ctx, c.ID, tok.ID, holder, s.lease())
 	if err != nil {
 		return nil, wrap("claim task", err)
 	}
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrTaskClaimed, c.Path)
 	}
-	return s.claimed(ctx, tok, b, c.Path, &got, c.Version)
+	return s.claimed(ctx, tok, b, &got, c.Version)
 }
 
 // ClaimNextTask is the work queue: it claims one ready task of the bundle,
@@ -308,7 +314,7 @@ func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, pre
 	if !ok {
 		return nil, nil
 	}
-	return s.claimed(ctx, tok, b, got.Path, &got.TaskLease, got.Version)
+	return s.claimed(ctx, tok, b, &got, got.Version)
 }
 
 // claimable reports whether the task can be claimed: open, or in_progress
@@ -361,10 +367,11 @@ func blockedBy(deps []store.DependencyEdge) []string {
 // lease: a change that landed in between refuses it, and the claim is undone
 // too. When the read or the write fails the lease is given back, so a claim
 // that did not complete leaves nothing behind.
-func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle, conceptPath string, lease *store.TaskLease, expected int) (*ClaimedTask, error) {
-	c, err := s.task(ctx, b, conceptPath)
+func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle, got *store.ClaimedTaskRow, expected int) (*ClaimedTask, error) {
+	lease := &got.TaskLease
+	c, err := s.task(ctx, b, got.Path)
 	if err != nil {
-		s.undoClaim(ctx, lease.ConceptID, conceptPath, tok)
+		s.undoClaim(ctx, lease.ConceptID, got.Path, tok)
 		return nil, err
 	}
 	if st := okf.TaskStatusOf(c.Status); st != okf.TaskOpen && st != okf.TaskInProgress {
@@ -377,7 +384,9 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle
 		s.undoClaim(ctx, c.ID, c.Path, tok)
 		return nil, err
 	}
-	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, LeaseExpiresAt: lease.LeaseUntil}, nil
+	// The journal's head came back in the claim's own request: the view
+	// carries it and no request more is sent for it.
+	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, LeaseExpiresAt: lease.LeaseUntil, Notes: got.Notes}, nil
 }
 
 // undoClaim gives a lease back when its claim could not be written, and
@@ -417,6 +426,73 @@ func (s *Service) RenewTask(ctx context.Context, tok *store.Token, slug, concept
 		return nil, err
 	}
 	return &ClaimedTask{ConceptView: v, Holder: lease.Holder, LeaseExpiresAt: lease.LeaseUntil}, nil
+}
+
+// NoteTask appends a note to the journal of a task: where a worker stopped,
+// for the next holder. A note is a node behind the task — the owner's choice
+// was open, and "a node behind the task" is the default taken (the store's,
+// task_notes.go) — never a part of the body, so an export writes none of it.
+// The lane is journal 021's lease rule of a put: the holder notes freely,
+// and while a lease of ANOTHER token sits on the task — ran out or not — the
+// note is refused with store.ErrLeaseHeld, naming the holder and the end. A
+// token that holds no lease notes an open task; one whose own lease ran out
+// notes still: the note is the record of where it stopped. The text is 1 to
+// store.MaxTaskNoteText characters after trimming; the audit row is
+// store.ActionTaskNote, with identifiers only — never the text.
+func (s *Service) NoteTask(ctx context.Context, tok *store.Token, slug, conceptPath, text string) (store.TaskNote, error) {
+	text = strings.TrimSpace(text)
+	if text == "" || utf8.RuneCountInString(text) > store.MaxTaskNoteText {
+		return store.TaskNote{}, fmt.Errorf("%w: a note is 1 to %d characters, after trimming", ErrInvalidTask, store.MaxTaskNoteText)
+	}
+	b, err := s.bundleForTaskWrite(ctx, tok, slug)
+	if err != nil {
+		return store.TaskNote{}, err
+	}
+	c, err := s.task(ctx, b, conceptPath)
+	if err != nil {
+		return store.TaskNote{}, err
+	}
+	note, err := s.repo.AddTaskNote(ctx, c.ID, tok.ID, text, store.AuditRow{TokenID: tok.ID, Actor: tok.Name}, b, c.Path)
+	if err != nil {
+		if held, ok := errors.AsType[*store.LeaseHeldError](err); ok {
+			return store.TaskNote{}, fmt.Errorf("%w: %s is held by %s until %s; the holder notes freely, and the task is free to claim once the lease runs out",
+				store.ErrLeaseHeld, c.Path, held.Holder, held.Until.UTC().Format(time.RFC3339))
+		}
+		return store.TaskNote{}, wrap("add task note", err)
+	}
+	return note, nil
+}
+
+// TaskNotesInput asks for a page of a task's journal.
+type TaskNotesInput struct {
+	// Before is the id of the last note the previous page ended at; 0 (or
+	// absent) is the head of the journal.
+	Before int64 `json:"before"`
+	// Limit is the page size (0: store.TaskNotePage).
+	Limit int `json:"limit"`
+}
+
+// ListTaskNotes reads a page of the task's journal, newest first: where the
+// holders before stopped. One native read with one bound, through the
+// traversal from the task; the next page starts at the last note's id
+// (Before). The token's bundle restriction holds, as on every read.
+func (s *Service) ListTaskNotes(ctx context.Context, tok *store.Token, slug, conceptPath string, in TaskNotesInput) ([]store.TaskNote, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	c, err := s.task(ctx, b, conceptPath)
+	if err != nil {
+		return nil, err
+	}
+	notes, err := s.repo.ListTaskNotes(ctx, c.ID, in.Before, in.Limit)
+	if err != nil {
+		return nil, wrap("list task notes", err)
+	}
+	return notes, nil
 }
 
 // CompleteTask writes status done as a new version and releases the lease.
