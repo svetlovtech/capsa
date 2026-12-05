@@ -74,14 +74,14 @@ and two sentences later that statistics, the logs, token management and
 bundle creation "answer 403 to it". Root cause: both sentences, and the
 code that matches the second — `wholeInstallation` refusing the routes of
 the whole installation, `listBundles` filtering to the token's bundles —
-arrived together in `5ae587a`, the public import: the document described a
+arrived together in `a550521`, the public import: the document described a
 behaviour the code it came with did not have. Whether an earlier version of
 the service leaked the listing, the public history cannot show; what it does
 show is that the first sentence was never read against the code again. Fix:
 one bullet, written from the handlers: its bundles against the whole
 installation, 404 on a read of a foreign bundle and 403 on a write.
 Evidence: `TestAdminTokenBundleRestriction` in `internal/api/admin_test.go`
-runs every route of both groups; commit `6c69b58`.
+runs every route of both groups; commit `9576e5f`.
 
 The lesson is the one a merge cannot teach: a grep for the old behaviour
 over every document finds the second sentence; reading the first match does
@@ -89,12 +89,12 @@ not.
 
 ## Evidence
 
-- Commits on `docs/truth`: `8e32357` (the reranker figure), `6c69b58`
-  (SECURITY.md), `ca138da` and `da72d4c` (the licences and the release that
-  carries them), `1deedeb` (the README with its diagrams), `b1bd2b6` (the
-  skill, run end to end), `71eb481` (the console), `1b0944e` (the README's
+- Commits on `docs/truth`: `b8ca222` (the reranker figure), `9576e5f`
+  (SECURITY.md), `d91d6c5` and `f448c2c` (the licences and the release that
+  carries them), `36c8495` (the README with its diagrams), `73217db` (the
+  skill, run end to end), `a95ff6b` (the console), `e794110` (the README's
   MCP rows from the code).
-- `git log -S'+8 points of R@1'`: added in `5ae587a`, removed in `8e32357`.
+- `git log -S'+8 points of R@1'`: added in `a550521`, removed in `b8ca222`.
 - `docs/eval/`: `models_strict.md`, `models_strict_lenient.md`,
   `models_pplx_v2.md` — no reranker among them.
 - The code the SECURITY.md bullet was written from: `internal/api/admin.go`

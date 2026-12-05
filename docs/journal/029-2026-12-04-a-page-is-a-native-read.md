@@ -99,5 +99,5 @@ The store leaves with 0.2.0's successor; the rule here is what replaces it.
 Every number: [docs/helixdb.md](../helixdb.md) §3–4, measured 2026-12-04
 through the Go SDK v0.5.0 over HTTP; the scripts are not in the repository.
 The client that carries both forms: `internal/helixdb/client.go` (commit
-59d78e4). The cursor: `internal/mcp/cursor.go`. The pages, the write and
+e7d5a6f). The cursor: `internal/mcp/cursor.go`. The pages, the write and
 the counter land with the store that carries them.

@@ -35,7 +35,7 @@ search, then the key file deleted and the database dropped. The scratch
 database was seeded with plaintext, not with the sealed form: the sealing is
 the product's. The search answer on the page is trimmed to the fields that
 are right on a sealed instance (path, heading, text, score); `title` and
-`description` were left out because on main@1d05c58 they come back as
+`description` were left out because on main@b3554eb they come back as
 ciphertext (the case of journal 006, still open). The retrieval numbers are
 the run's: the cosine order put `deploys` first by 0.003, the key-term boost
 moved `harbor-lighthouse` to the top, and the page says so.
@@ -54,7 +54,7 @@ for the MCP branch in flight: the seven tools of 0.1.0, `memory_edit`,
 `memory_changes`, `okf_lint`, four task tools and four skill tools. The
 seven were checked against `internal/mcp/schemas.go`; the others against
 `docs/tasks-skills.md` and `docs/lint.md`, which are the contract the branch
-implements. On main@27bb4ce the branch is merged and `docs/mcp.md` is the
+implements. On main@6371d71 the branch is merged and `docs/mcp.md` is the
 contract: the rows follow it, parameter by parameter; `memory_changes` and
 `memory_edit` are registered when the service has `Changes` and
 `EditConcept` (its §9), and the feed figure shows the shape §6a states. The
@@ -102,6 +102,6 @@ that the quick start has exactly two children.
   0.4257, the query log's sealed query with the same key id.
 - `capsa lint --dir testdata/lint/messy`: `7 files checked: 3 errors, 11
   warnings, 5 info`; `capsa lint --rules`: 46 rules.
-- `git show 1d05c58:site/index.html | grep -c '</code></div>'`: 6; the
+- `git show b3554eb:site/index.html | grep -c '</code></div>'`: 6; the
   first draft of this page: 13.
 - The drive and its checks: `site/DESIGN.md`, "The method".

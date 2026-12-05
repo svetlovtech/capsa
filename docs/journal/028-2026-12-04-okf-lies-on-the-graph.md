@@ -111,7 +111,7 @@ own behind the task, the way episodes stand beside concepts.
 
 The engine's facts and every number quoted:
 [docs/helixdb.md](../helixdb.md), with its dates. The labels and the first
-indexes: `internal/helixdb/schema.go` (commit 59d78e4); the range index on
+indexes: `internal/helixdb/schema.go` (commit e7d5a6f); the range index on
 the key, the equality indexes of a page and the write of §3 land with the
 store that carries them. The PostgreSQL schema this maps: `migrations/`,
 read on 2026-12-04.
