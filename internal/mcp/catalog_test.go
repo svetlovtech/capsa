@@ -223,9 +223,24 @@ func TestCatalogRatchet(t *testing.T) {
 	for _, set := range groupSets {
 		t.Run(set.name, func(t *testing.T) {
 			tools, instructions, bytes := catalogBytes(t, set.groups)
-			// 803 measured: 606, and the sentence on tasks (2026-12-04) — the
-			// one thing an agent could not read off a tool's description.
-			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 803 measured")
+			// 841 measured (2026-12-05): 803 before the rewrite, +38 for the
+			// queue, `fields` and the words — under the 850 the cap held.
+			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 841 measured")
+			// The sentences the usability test found an agent needed and did
+			// not have (2026-12-05): a diet must not bring that back.
+			for _, need := range []string{
+				// A stand with no provider searched by words; the
+				// instructions said «found by meaning».
+				"or by words when no embeddings provider is set",
+				// Eleven default pages of 100 rows and eighteen default
+				// search answers were a run's first read.
+				"fields keeps a page or a search small",
+				// The queue: an agent read everything and wrote nothing,
+				// twice.
+				"memory_inbox", "derived_from", "memory_consolidate",
+			} {
+				assert.Contains(t, instructions, need, "the instructions say %q", need)
+			}
 			sum := catalogSum(tools)
 			ceiling := catalogCeilings[set.name]
 			for _, part := range []struct {

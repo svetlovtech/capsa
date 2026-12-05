@@ -502,6 +502,10 @@ tools (20 for every scope, 10 for `read`); with `CAPSA_TOOLS=memory`, 9 for
 in a Code Mode client: 23 936 B for that `read,write` token with every
 group, 26 190 B with every scope, 11 001 B for a memory-only `read,write`
 token (measured 2026-12-03), which is the reason to set `CAPSA_TOOLS`. The
+server's own instructions — what every client reads with `server/discover`
+— name the queue of remembered notes (`memory_inbox`, a write with
+`derived_from`, `memory_consolidate`), `fields` for a large bundle, and the
+search by words when no embeddings provider is set (`docs/mcp.md` §1). The
 tools the user will see:
 
 | tool | does | scope |
