@@ -3,13 +3,12 @@
 // ui/; `npm run build` there writes static/ and the hash of ui/ beside it
 // (static/.build-hash), which a test recomputes — so go build and CI need no
 // Node, and a committed bundle that is not what its sources build cannot
-// pass. The page talks to the admin API under /api/admin on the same origin
-// and signs in through its login: the session is a cookie; no token is kept
-// in the browser.
+// pass. The page talks to /api/admin on the same origin. It keeps an admin
+// bearer token in page memory, or uses a session cookie when the deployment
+// supplies the login endpoints.
 //
 // legacy/ is the console as it was before: one page without a framework, its
-// script, stylesheet and icon, served unchanged at /admin/legacy/ until each
-// of its sections has a screen of the new console. It keeps the admin token
+// script, stylesheet and icon, served at /admin/legacy/. It keeps the admin token
 // in the browser's session storage and sends it only as a bearer header.
 //
 // The server mounts the two under prefixes it strips, since the old page

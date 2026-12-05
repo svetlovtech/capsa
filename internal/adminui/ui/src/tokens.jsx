@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
-import { Timestamp, useAdminList } from './management.jsx'
+import { Timestamp } from './management.jsx'
+import { useRead as useAdminList } from './resource.js'
 import { Dialog, Failure, Loading, View } from './ui.jsx'
 
 const scopes = [

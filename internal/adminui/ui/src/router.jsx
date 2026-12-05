@@ -21,9 +21,9 @@ export function useRoute() {
   return [
     route,
     (next) => {
-      const to = routeOf(BASE + next)
-      if (to !== routeOf(window.location.pathname)) window.history.pushState(null, '', BASE + next)
-      setRoute(to)
+      const href = BASE + next
+      if (href !== window.location.pathname + window.location.hash) window.history.pushState(null, '', href)
+      setRoute(routeOf(window.location.pathname))
     },
   ]
 }
@@ -40,7 +40,7 @@ export function setLeaveGuard(fn) {
 
 // Link is a link first — it works without the router's JavaScript path — and
 // a route change under the normal click. A modified click is the browser's.
-export function Link({ to, children, ...rest }) {
+export function Link({ to, children, onNavigate, ...rest }) {
   const navigate = useContext(NavContext)
   return (
     <a
@@ -50,6 +50,7 @@ export function Link({ to, children, ...rest }) {
         event.preventDefault()
         if (leaveGuard && !leaveGuard()) return
         navigate(to)
+        onNavigate?.()
       }}
       {...rest}
     >

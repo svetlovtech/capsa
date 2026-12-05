@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { icon } from './icons.jsx'
-import { Timestamp, useAdminList } from './management.jsx'
+import { Timestamp } from './management.jsx'
+import { useRead as useAdminList } from './resource.js'
 import { Link } from './router.jsx'
 import { Failure, Loading, View } from './ui.jsx'
 

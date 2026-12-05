@@ -1,171 +1,109 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
+import { Brand } from './identity.jsx'
 import { Link } from './router.jsx'
-import { Dialog, Failure, Panes, View } from './ui.jsx'
-import SearchScreen from './search.jsx'
-import BrowseScreen from './browse.jsx'
-import StateScreen from './state.jsx'
-import QueueScreen from './queue.jsx'
+import { Dialog, Failure, View } from './ui.jsx'
+import Overview from './overview.jsx'
+import Search from './search.jsx'
+import Browse from './browse.jsx'
+import Board from './board.jsx'
+import Queue from './queue.jsx'
+import State from './state.jsx'
+import Logs from './logs.jsx'
+import Tokens from './tokens.jsx'
 
-// The navigation is by the three users' tasks, not by the API: seven
-// sections, each with a route of its own. A section whose screen is not
-// built yet says so and links the old page, which keeps it until then
-// (it stays at /admin/legacy/).
-export const SECTIONS = [
-  { path: '/search', label: 'Search', task: 'Run the query an agent sent and read each hit: its score, its source, its latency.' },
-  { path: '/browse', label: 'Browse', task: 'Is it healthy, what is in it: the bundles, a concept, its chunks and versions, the editor.' },
-  { path: '/board', label: 'Board', task: 'Who holds which task, until when, and what is blocked by what.' },
-  { path: '/queue', label: 'Queue', task: 'What waits to be consolidated, and with which candidates.' },
-  { path: '/state', label: 'State', task: 'The figures of the instance and the state of its indexing.' },
-  { path: '/logs', label: 'Logs', task: 'The change feed, the audit rows and what the agents asked.' },
-  { path: '/tokens', label: 'Tokens', task: 'Mint a token for an agent, revoke one; make or delete a bundle.' },
+const GROUPS = [
+  ['Workspace', [
+    { path: '/', label: 'Overview', icon: 'overview', Screen: Overview },
+    { path: '/browse', label: 'Browse', icon: 'folder', Screen: Browse, restricted: true },
+    { path: '/search', label: 'Search', icon: 'search', Screen: Search, restricted: true },
+  ]],
+  ['Operations', [
+    { path: '/board', label: 'Task board', icon: 'board', Screen: Board },
+    { path: '/queue', label: 'Episode queue', icon: 'queue', Screen: Queue },
+  ]],
+  ['Administration', [
+    { path: '/state', label: 'Instance state', icon: 'pulse', Screen: State },
+    { path: '/logs', label: 'Logs', icon: 'logs', Screen: Logs },
+    { path: '/tokens', label: 'Access tokens', icon: 'key', Screen: Tokens },
+  ]],
 ]
+const pages = GROUPS.flatMap(([, items]) => items)
 
-// SCREENS maps a section's path to its screen; a section without an entry is
-// pending. The screens arrive one step at a time.
-const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/queue': QueueScreen, '/state': StateScreen }
-
-// sectionOf is the section a route belongs to: the section's own path, or a
-// screen's route under it (/browse/<slug>/<path…>). The nav marks the same.
-export function sectionOf(route) {
-  return SECTIONS.find((s) => s.path === route || route.startsWith(s.path + '/'))
-}
-
-function Home() {
-  return (
-    <View title="capsa admin">
-      <p className="lede">One installation, seven sections by the task each answers.</p>
-      <ul className="contents">
-        {SECTIONS.map((section) => (
-          <li key={section.path}>
-            <Link to={section.path}>{section.label}</Link>
-            <span>{section.task}</span>
-          </li>
-        ))}
-      </ul>
-    </View>
-  )
-}
-
-function Pending({ section }) {
-  return (
-    <View title={section.label}>
-      <p className="lede">{section.task}</p>
-      <Panes
-        aside={
-          <>
-            <h2>Not here yet</h2>
-            <p>This screen is being built. The old page has this today, behind a token pasted into it.</p>
-          </>
-        }
-      >
-        <h2>Until then</h2>
-        <p>The old page opens in this tab. Its token stays in that tab alone.</p>
-        <a className="btn btn-primary" href="/admin/legacy/">
-          Open the old page
-        </a>
-      </Panes>
-    </View>
-  )
-}
-
-function NotFound({ route }) {
-  return (
-    <View title="Not found">
-      <p className="lede">
-        No screen lives at <code>{route}</code>.
-      </p>
-      <Link to="/" className="btn btn-primary">
-        Back to the start
-      </Link>
-    </View>
-  )
-}
-
-export function Shell({ login, onSignOut, route }) {
+export function Shell({ session, onSignOut, route }) {
   const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const section = sectionOf(route)
-  const Screen = section && SCREENS[section.path]
-
+  const [menu, setMenu] = useState(false)
+  const home = session.restricted ? '/browse' : '/'
+  const current = route === '/' ? home : route
+  const page = pages.find(({ path }) => current === path || current.startsWith(path + '/'))
+  const Screen = page && (!session.restricted || page.restricted) ? page.Screen : null
+  const groups = GROUPS.map(([name, items]) => [name, items.filter((p) => !session.restricted || p.restricted)])
+  useEffect(() => setMenu(false), [route])
   async function signOut() {
-    setAsking(false)
+    setBusy(true)
     try {
-      await api.post('/api/admin/logout')
+      if (!session.bearer) await api.post('/api/admin/logout')
       onSignOut()
     } catch (err) {
       setError(err)
+      setAsking(false)
+      setBusy(false)
     }
   }
-
-  function cancel() {
-    setAsking(false)
-    setError(null)
-  }
-
-  let content
-  if (route === '/') content = <Home />
-  else if (Screen) content = <Screen route={route} />
-  else if (section) content = <Pending key={section.path} section={section} />
-  else content = <NotFound key="not-found" route={route} />
-
   return (
     <div className="shell">
       <aside className="rail">
-        <p className="wordmark">
-          {icon('caps')}
-          capsa<span className="wordmark-sub">admin</span>
-        </p>
-        <nav aria-label="Sections">
-          <ul className="nav">
-            {SECTIONS.map((s) => (
-              <li key={s.path}>
-                <Link to={s.path} aria-current={s.path === (sectionOf(route) || {}).path ? 'page' : undefined}>
-                  {s.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </nav>
-        <div className="rail-foot">
-          <p className="who">
-            Signed in as <span className="who-login">{login}</span>
-          </p>
-          <button
-            type="button"
-            className="btn btn-quiet"
-            onClick={() => {
-              setError(null)
-              setAsking(true)
-            }}
-          >
-            {icon('out')}Sign out
+        <div className="rail-brand">
+          <Link to={home} aria-label="capsa console home"><Brand /></Link>
+          <button className="btn menu-toggle" type="button" aria-expanded={menu} aria-controls="sections" onClick={() => setMenu(!menu)}>
+            {icon(menu ? 'close' : 'menu')} Menu
           </button>
         </div>
+        <div id="sections" className={'rail-body' + (menu ? ' is-open' : '')}>
+          <nav aria-label="Sections">
+            {groups.map(([group, items]) => items.length > 0 && (
+              <div className="nav-group" key={group}>
+                <p>{group}</p>
+                <ul className="nav">
+                  {items.map((entry) => <li key={entry.path}><Link to={entry.path} onNavigate={() => setMenu(false)} aria-current={entry === page ? 'page' : undefined}>
+                    {icon(entry.icon)}{entry.label}
+                  </Link></li>)}
+                </ul>
+              </div>
+            ))}
+          </nav>
+          <div className="rail-foot">
+            <a className="classic" href="/admin/legacy/">{icon('external')}Classic console</a>
+            <div className="account">
+              <span className="avatar" aria-hidden="true">{session.login.slice(0, 1).toUpperCase()}</span>
+              <span className="account-name"><strong>{session.login}</strong><small>{session.restricted ? 'Bundle access' : 'Administrator'}</small></span>
+              <button className="btn icon-button" type="button" aria-label="Sign out" title="Sign out" onClick={() => { setError(null); setAsking(true) }}>{icon('out')}</button>
+            </div>
+          </div>
+        </div>
       </aside>
-      <main id="main" className="main" tabIndex={-1}>
-        {error && <Failure error={error} />}
-        {content}
-      </main>
-      {asking && (
-        <Dialog
-          title="End the session?"
-          onClose={cancel}
-          actions={
-            <>
-              <button type="button" className="btn btn-quiet" onClick={cancel} autoFocus>
-                Stay signed in
-              </button>
-              <button type="button" className="btn btn-danger" onClick={signOut}>
-                End the session
-              </button>
-            </>
-          }
-        >
-          <p>The cookie of this browser is cleared. The agents' tokens are not touched.</p>
-        </Dialog>
-      )}
+      <div className="workspace">
+        <header className="topbar">
+          <span className="location">{icon('console')} Console <span aria-hidden="true">/</span> <strong>{page?.label || 'Unknown page'}</strong></span>
+          <span className="instance">{icon('server')} {window.location.host}</span>
+        </header>
+        <main id="main" className="main" tabIndex={-1}>
+          {error && <Failure error={error} />}
+          {Screen ? <Screen route={current} restricted={session.restricted} /> :
+            <View title={page ? 'Access limited' : 'Page not found'}>
+              <p className="lede">{page ? 'Your token has access to selected bundles.' : 'There is no console screen at this address.'}</p>
+              <Link to={home} className="btn btn-primary">Return to workspace</Link>
+            </View>}
+        </main>
+      </div>
+      {asking && <Dialog title="Sign out of capsa?" onClose={() => { if (!busy) setAsking(false) }}
+        actions={<><button type="button" className="btn" disabled={busy} onClick={() => setAsking(false)} autoFocus>Stay signed in</button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={signOut}>Sign out</button></>}>
+        <p>You’ll need to sign in again to open this workspace.</p>
+      </Dialog>}
     </div>
   )
 }

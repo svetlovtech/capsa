@@ -73,6 +73,12 @@
   margin: 0;
 }
 
+.catalogue .filters .check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .catalogue-table th,
 .catalogue-table td {
   vertical-align: top;
