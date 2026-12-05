@@ -55,43 +55,46 @@ jobs:
   resources:
     if: inputs.suite == 'resources'
     runs-on: ubuntu-24.04
-    timeout-minutes: 200
-    strategy:
-      fail-fast: false
-      matrix:
-        size: [1000, 10000]
-        mode: [fts, vector]
+    timeout-minutes: 260
     env:
-      SIZE: ${{ matrix.size }}
-      MODE: ${{ matrix.mode }}
-      RESOURCES_HOST_LABEL: GitHub Actions ubuntu-24.04 (x86_64)
+      RESOURCES_HOST_LABEL: GitHub Actions ubuntu-24.04 (single x86_64 VM)
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.revision }}
           persist-credentials: false
-      - name: Start an isolated local embedding model
-        if: matrix.mode == 'vector'
+      - name: Measure word search at both corpus sizes
         run: |
-          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama
-          for i in {1..120}; do if curl -fsS http://127.0.0.1:11434/api/version; then break; fi; sleep 1; done
-          docker exec ollama ollama pull all-minilm:22m
-          curl -fsS http://127.0.0.1:11434/api/tags | jq '.models[]|{name,digest}'
-          curl -fsS http://127.0.0.1:11434/v1/embeddings -H 'Content-Type: application/json' -d '{"model":"all-minilm:22m","input":"test"}' | jq -e '.data[0].embedding|length==384'
-      - name: Measure the product on a clean runner
-        run: |
-          if [[ "$MODE" == vector ]]; then
-            export CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1
-            export CAPSA_EMBEDDINGS_MODEL=all-minilm:22m CAPSA_EMBEDDINGS_DIM=384
-          fi
-          bash scripts/resources.sh "$SIZE" "resources-$SIZE-$MODE.md"
+          for size in 1000 10000; do
+            bash scripts/resources.sh "$size" "resources-$size-fts.md"
+          done
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: resources-${{ matrix.size }}-${{ matrix.mode }}
-          path: resources-*.md
+          name: resources-fts
+          path: resources-*-fts.md
           if-no-files-found: error
-
+      - name: Start pinned local embeddings
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama:0.40.21
+          for i in {1..120}; do if curl -fsS http://127.0.0.1:11434/api/version; then break; fi; sleep 1; done
+          docker exec ollama ollama pull all-minilm:22m
+          curl -fsS http://127.0.0.1:11434/api/tags | jq '.models[]|{name,digest}'
+      - name: Measure vector search at both corpus sizes
+        env:
+          CAPSA_EMBEDDINGS_BASE_URL: http://127.0.0.1:11434/v1
+          CAPSA_EMBEDDINGS_MODEL: all-minilm:22m
+          CAPSA_EMBEDDINGS_DIM: 384
+        run: |
+          for size in 1000 10000; do
+            bash scripts/resources.sh "$size" "resources-$size-vector.md"
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: resources-vector
+          path: resources-*-vector.md
+          if-no-files-found: error
   public:
     if: inputs.suite == 'public'
     runs-on: ubuntu-24.04
