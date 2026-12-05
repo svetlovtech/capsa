@@ -1,70 +1,71 @@
-// A finite optical echo: the incoming wave crosses the glass, then resolves
-// on its far side. Only the small pulse layers animate; the glass is static.
+// The document keeps its native scroll. Only crossing a chapter changes the art.
 (() => {
-  const scene = document.querySelector(".signal");
-  if (!scene || typeof scene.animate !== "function") return;
-  const replay = scene.querySelector(".signal-replay");
+  const story = document.querySelector(".story");
+  if (!story) return;
+  const hero = story.querySelector(".hero");
+  const caption = story.querySelector(".story-caption-text");
+  const cue = story.querySelector(".story-scroll");
+  const proof = story.querySelector(".field-proof");
+  const headlines = Array.from(story.querySelectorAll("[data-headline]"));
+  const description = story.querySelector(".story-description");
+  const descriptions = [
+    description.textContent,
+    "You can forget the exact words. Ask about the front of the guide and your assistant can still find the cover notes.",
+    "The green cover with the mountain photograph. Open the saved decision and see exactly what you chose."
+  ];
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const lines = [
+    "“What goes on the front of our guide?”",
+    "Vector search finds nearby ideas.",
+    "Follow a link to the original note."
+  ];
   let visible = false;
-  let started = false;
-  let animations = [];
 
-  function stop() {
-    for (const animation of animations) animation.cancel();
-    animations = [];
+  function setPhase(phase) {
+    cue.hidden = !story.hasAttribute("data-scroll") || phase === 2;
+    if (story.dataset.phase === String(phase)) return;
+    story.dataset.phase = phase;
+    // Keep the product introduction on short screens and for reduced motion.
+    const pitchPhase = story.hasAttribute("data-scroll") ? phase : 0;
+    headlines.forEach((heading, index) => { heading.hidden = index !== pitchPhase; });
+    description.textContent = descriptions[pitchPhase];
+    caption.textContent = lines[phase];
+    proof.hidden = phase !== 2;
   }
-
-  function play() {
-    if (!visible || document.hidden || reduce.matches) return;
-    stop();
-    started = true;
-    const add = (element, frames, duration, delay = 0) => {
-      animations.push(element.animate(frames, {duration, delay, easing: "linear"}));
-    };
-    const pulse = (selector, delay, duration) => {
-      add(scene.querySelector(selector), [
-        {strokeDashoffset: 29, opacity: 0},
-        {strokeDashoffset: 16, opacity: 1, offset: .12},
-        {strokeDashoffset: -80, opacity: 1, offset: .84},
-        {strokeDashoffset: -104, opacity: 0}
-      ], duration, delay);
-    };
-    pulse(".signal-entry", 0, 1660);
-    pulse(".signal-thread", 1120, 1210);
-    for (const [index, slice] of Array.from(scene.querySelectorAll(".signal-slice")).entries()) {
-      add(slice, [{opacity: 0}, {opacity: 1, offset: .25}, {opacity: .26, offset: .57}, {opacity: 0}],
-        980, 1150 + index * 135);
-    }
-    add(scene.querySelector(".signal-flare"), [
-      {opacity: 0}, {opacity: .92, offset: .45}, {opacity: 0}
-    ], 1350, 1350);
-    pulse(".signal-echo", 2010, 2090);
+  function scrollPhase() {
+    if (!visible || !story.hasAttribute("data-scroll")) return;
+    const travel = story.offsetHeight - hero.offsetHeight;
+    const progress = -story.getBoundingClientRect().top / Math.max(1, travel);
+    setPhase(progress < .24 ? 0 : progress < .68 ? 1 : 2);
   }
-
-  function update() {
-    replay.hidden = reduce.matches;
-    if (reduce.matches) { stop(); return; }
-    if (!visible || document.hidden) {
-      for (const animation of animations) {
-        if (animation.playState === "running") animation.pause();
-      }
-    } else if (!started) {
-      play();
+  function layout() {
+    const canPin = !reduce.matches && hero.offsetHeight + 12 <= window.innerHeight;
+    if (story.hasAttribute("data-scroll") !== canPin) delete story.dataset.phase;
+    story.toggleAttribute("data-scroll", canPin);
+    if (canPin) {
+      if (!visible && !story.hasAttribute("data-phase")) setPhase(0);
+      scrollPhase();
     } else {
-      for (const animation of animations) {
-        if (animation.playState === "paused") animation.play();
-      }
+      setPhase(2);
+      cue.hidden = true;
     }
   }
-
-  replay.addEventListener("click", play);
-  document.querySelector(".recall-questions")?.addEventListener("click", (event) => {
-    if (event.target.closest("button")) play();
-  });
-  document.addEventListener("visibilitychange", update);
-  reduce.addEventListener("change", update);
+  function visibility() {
+    const active = visible && !document.hidden;
+    story.toggleAttribute("data-paused", !active);
+    if (active) {
+      scrollPhase();
+      if (story.hasAttribute("data-scroll")) story.dataset.motion = "on";
+    }
+  }
+  window.addEventListener("scroll", scrollPhase, {passive: true});
+  new ResizeObserver(layout).observe(hero);
+  window.addEventListener("resize", layout);
+  reduce.addEventListener("change", layout);
+  document.addEventListener("visibilitychange", visibility);
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
-    update();
-  }).observe(scene);
+    visibility();
+  }).observe(hero);
+  layout();
 })();
