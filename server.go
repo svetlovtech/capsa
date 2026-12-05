@@ -133,8 +133,9 @@ func (s *Server) Service() *service.Service { return s.svc }
 // is done: the task leases that ran out are released, always, and the chunks
 // a write or an import left pending are embedded when there is a provider.
 // The first pass runs at start, so a restart releases what ran out while the
-// server was down without waiting an interval. Nothing is rebuilt here: a
-// chunk's words are in the word search index from its write.
+// server was down without waiting an interval, and relinks every bundle
+// once (relinkOnce). Nothing is rebuilt here: a chunk's words are in the
+// word search index from its write.
 func (s *Server) RunWorker(ctx context.Context) error {
 	// A hand-built Config may leave the interval at zero: then the start pass
 	// is the only one, and the worker still ends with ctx.
@@ -144,8 +145,11 @@ func (s *Server) RunWorker(ctx context.Context) error {
 		defer ticker.Stop()
 		ticks = ticker.C
 	}
-	for {
+	for first := true; ; first = false {
 		s.releaseExpiredTasks(ctx)
+		if first {
+			s.relinkOnce(ctx)
+		}
 		if s.embed != nil {
 			s.indexOnce(ctx)
 		}
@@ -154,6 +158,21 @@ func (s *Server) RunWorker(ctx context.Context) error {
 			return nil
 		case <-ticks:
 		}
+	}
+}
+
+// relinkOnce is the relink pass at start: every bundle's links are made
+// again from its stored files, for a write that stopped between its two
+// steps. Once a run, and never on a timer: a write keeps the links current
+// from here. A failure is logged and left for the next start.
+func (s *Server) relinkOnce(ctx context.Context) {
+	bundles, edges, err := s.svc.RelinkAll(ctx)
+	switch {
+	case errors.Is(err, context.Canceled):
+	case err != nil:
+		s.logger.Warn("capsa: relinking at start; the next start tries again", "error", err, "bundles", bundles, "edges", edges)
+	case edges > 0:
+		s.logger.Info("capsa: relinked at start", "bundles", bundles, "edges", edges)
 	}
 }
 
