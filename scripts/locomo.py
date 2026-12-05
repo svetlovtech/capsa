@@ -34,7 +34,10 @@ def fetch(path, url, expected):
             data = response.read()
         if sha256(data).hexdigest() != expected:
             raise ValueError(f"download checksum mismatch: {url}")
-        path.write_bytes(data)
+        with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+            downloaded = Path(tmp) / path.name
+            downloaded.write_bytes(data)
+            downloaded.replace(path)
     if sha256(path.read_bytes()).hexdigest() != expected:
         raise ValueError(f"cache checksum mismatch: {path.name}")
 
@@ -79,7 +82,7 @@ def make_questions(sample, index, by_turn, corrections, excluded):
             cited = fix["correct_evidence"]
         # Some original array elements contain several space-delimited turn IDs.
         # One annotation contains a surplus colon (D:11:26); require a real turn.
-        turns = [word.replace("D:11:26", "D11:26") for item in cited for word in item.split()]
+        turns = [("D11:26" if word == "D:11:26" else word) for item in cited for word in item.split()]
         if row["category"] == 5:
             gold = []
         elif not turns:
@@ -165,7 +168,11 @@ def summarize(args):
         with tempfile.TemporaryDirectory() as tmp:
             questions = Path(tmp) / "questions.json"
             write_json(questions, subset)
-            result = subprocess.run([args.capsa, "eval", "score", merged, "--questions", questions],
+            hits = merged
+            if category != "all":
+                hits = Path(tmp) / "raw.json"
+                write_json(hits, {"raw": {q["id"]: raw[q["id"]] for q in subset}})
+            result = subprocess.run([args.capsa, "eval", "score", hits, "--questions", questions],
                                     stdout=subprocess.PIPE, check=True)
         write_json(args.out / f"{category}.json", json.loads(result.stdout))
 
@@ -174,7 +181,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     p = sub.add_parser("prepare")
-    p.add_argument("--cache", type=Path, default=Path(".cache/locomo"))
+    p.add_argument("--cache", type=Path, default=Path(".local/locomo-cache"))
     p.add_argument("--out", type=Path, required=True)
     p = sub.add_parser("grep")
     p.add_argument("--corpus", type=Path, required=True)
