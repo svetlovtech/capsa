@@ -130,10 +130,14 @@ Two agents race for a task; exactly one wins. A task never stays
   One limit: a page holds fifty, and cannot tell apart more tasks than
   that at one rank — a whole page of one rank that it showed is stepped
   past, and the tasks behind it wait for the claim's `in_progress` to take
-  the first ones off the page, or for ranks of their own. `task_list` is
-  still in path order; the reorder from the board, the export and import of
-  `x-capsa-rank` and the linter's warning on a rank that is not an integer
-  are **not built yet** (P3g continues).
+  the first ones off the page, or for ranks of their own. `task_list` and
+  the admin listing carry each task's `rank` (the listing is still in path
+  order). The board sets the order through the admin API alone (§5,
+  `POST …/tasks/reorder`): agents only honour it. `capsa export` writes
+  every task's rank as `x-capsa-rank` — the default too — and `capsa import`
+  reads it back, so the order survives a round trip through files (§6); the
+  linter's `CAPSA-W004` warns on a rank that is not an integer (a write
+  leaves the stored rank alone and gives its default).
 - **Length**: `CAPSA_TASK_LEASE_SECONDS` (default 900). The server's clock
   decides when a lease has run out and when a new one does.
 - **The claim is a version.** After the lease is taken, `status: in_progress`
@@ -249,7 +253,8 @@ write into one is `ErrForbidden`).
 | `ReleaseTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | An `in_progress` task goes back to `open`; the lease is released. |
 | `CancelTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status cancelled`, a new version. An `open` task, by any token with `write`; an `in_progress` one by the token that holds its lease — the lease is released after the write — and by nobody while another token holds it. Any other status: `ErrInvalidTask`. |
 | `ReopenTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | From `done`, `failed` or `cancelled` to `open`, a new version, by any token with `write`. From `open` or `in_progress`: `ErrInvalidTask`. |
-| `ListTasks(ctx, tok, slug, in TaskFilter) ([]TaskView, string, error)` | A page of tasks with `depends_on`, `blocked_by`, `ready`, `notes` (the count of the journal) and the live lease; the cursor for the next page. `in.Status` empty is the open work (2026-12-04), a status is that one, `all` is every one. |
+| `ReorderTask(ctx, tok, slug, path string, in ReorderInput) (*ReorderResult, error)` | The board's order: `in.Rank` moves the task to that rank, `in.Before` puts it before another task of the same status in that bundle — exactly one of them, else `ErrInvalidTask`. One guarded set of the property: no version, no content, an audit row `task.reorder` with identifiers and the rank. When the two neighbours leave no integer between them (or a task of the column has no rank), the column is renumbered by 10 000 in its order first — bookkeeping, no row of the feed for a renumbered task — and the row carries `renumbered: N`. A lease of another token on the task: `ErrLeaseHeld`. |
+| `ListTasks(ctx, tok, slug, in TaskFilter) ([]TaskView, string, error)` | A page of tasks with `rank`, `depends_on`, `blocked_by`, `ready`, `notes` (the count of the journal) and the live lease; the cursor for the next page. `in.Status` empty is the open work (2026-12-04), a status is that one, `all` is every one. |
 | `ReleaseExpiredTasks(ctx) (int, error)` | The janitor; no token — it is the process's. |
 | `ListSkills(ctx, tok, slug) ([]SkillSummary, error)` | The current skills, by name. |
 | `GetSkill(ctx, tok, slug, name string) (*ConceptView, error)` | By name, or by path. |
@@ -340,8 +345,8 @@ Registered on `main` since 2026-12-03 (`internal/mcp/tasks.go`, `skills.go`), ov
 | tool | scope | parameters | output |
 |---|---|---|---|
 | `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]`, `body?`, `derived_from?[]` (1–200 episode ids the task comes from) | `{bundle, path, title, status, version}` |
-| `task_list` | `read` | `bundle` (required), `status?` (default `open`: the work that waits; `in_progress`, `done`, `failed`, `cancelled` or `all`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` — `notes` on a task is the count of its journal (§1), one read for the page's tasks |
-| `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters), `session?`, `harness?`, `machine?` (identifiers of at most 100 characters: they fill what the transport left empty — §1) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at, notes?[]} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error. `notes` is the newest notes of the journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal. A claim sends no request more for it: the head of the journal is read back inside the claim's own request. |
+| `task_list` | `read` | `bundle` (required), `status?` (default `open`: the work that waits; `in_progress`, `done`, `failed`, `cancelled` or `all`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` — each task carries its `rank` (an integer: the board's order, the lowest first — the queue's order), `notes` is the count of its journal (§1), one read for the page's tasks |
+| `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it, in the board's order: the lowest `rank` first — §1); `holder?` (at most 100 characters), `session?`, `harness?`, `machine?` (identifiers of at most 100 characters: they fill what the transport left empty — §1) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at, notes?[]} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error. `notes` is the newest notes of the journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal. A claim sends no request more for it: the head of the journal is read back inside the claim's own request. |
 | `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `release` \| `reopen`, `reason?` (with `fail`: stored under `## Outcome`) | `{bundle, path, status, version}`. A claimed task is closed, cancelled or released by its holder alone; `cancel` of an open task and `reopen` of a closed one (`done`, `failed`, `cancelled`) are any writer's with `write` — each a new version. |
 | `task_note` | `write` | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal (§1); the lease rule of §3 applies; the audit row is `task.note`, identifiers only |
 | `skill_list` | `read` | `bundle` (required) | `{skills: SkillSummary[], truncated?, skills_total?}`, in name order; a deprecated skill is left out |
@@ -405,6 +410,20 @@ invalid ones and `ErrNotATask`, `ErrNotASkill`, `ErrTaskNotReady` to 400;
 `ErrExists`, `ErrTaskClaimed`, `ErrTaskNotClaimed`, `ErrLeaseExpired` and
 `ErrVersionConflict` to 409. `skill_put` through the admin API needs an
 admin token that also carries `skills`: `admin` does not imply it.
+
+The reorder route is how the board sets the order the agents' queue
+follows — and the only door: no tool of an agent moves a task. `rank` is an
+absolute place, `before` names a task of the same status in that bundle
+(exactly one of them: 400 otherwise; a task outside the column: 400). The
+reorder is one guarded set of the property: **no version is written and no
+content is read**, so it is never a conflict for a writer holding an older
+`version`. When the neighbours leave no integer between them, or a task of
+the column has no rank, the column is renumbered by 10 000 in its current
+order in the same call — bookkeeping, as the fill at the start: no row for a
+renumbered task, and `renumbered` in the answer is their count. The row
+`task.reorder` carries the task's id, the path and the rank. While a lease of
+another token sits on the task the reorder is refused with 409, the holder
+named; the holder's own passes.
 
 The notes routes are the task's journal (§1) as the admin sees it: `path`
 is required (400), an unknown bundle or task answers 404, and the GET page
