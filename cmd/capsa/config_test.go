@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -10,37 +9,35 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa"
-	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // secretsOf names the secrets a configuration of the tests below carries.
 // The values are never asserted as such — only their absence is.
 type markers struct {
-	dsnPassword, embeddingsKey, rerankKey string
+	urlPassword, embeddingsKey, rerankKey string
 }
 
 func (m markers) all() []string {
-	return []string{m.dsnPassword, m.embeddingsKey, m.rerankKey}
+	return []string{m.urlPassword, m.embeddingsKey, m.rerankKey}
 }
 
 // configured sets every setting the loader reads to a value of its own — the
 // hostile ones included: spaces, quotes, a dollar, a hash, a newline — and
-// names the secrets it set. The configuration needs no database. The content
-// key is not among them: it is no longer a setting, and a command run with
-// one refuses (TestDecryptCommand).
+// names the secrets it set. The configuration needs no reachable server. The
+// content key is not among them: it is no longer a setting at all.
 func configured(t *testing.T) markers {
 	t.Helper()
-	m := markers{dsnPassword: "MARKER-db-password", embeddingsKey: "MARKER-embed \"key\" $HOME", rerankKey: "MARKER-rerank \\key"}
+	m := markers{urlPassword: "MARKER-url-password", embeddingsKey: "MARKER-embed \"key\" $HOME", rerankKey: "MARKER-rerank \\key"}
 	instructions := filepath.Join(t.TempDir(), "instructions.md")
 	require.NoError(t, os.WriteFile(instructions, []byte("Pick a tool before you guess.\n"), 0o600))
 	for k, v := range map[string]string{
-		"CAPSA_DATABASE_URL":                 "postgres://u:" + m.dsnPassword + "@127.0.0.1:5440/db?sslmode=disable&x=1",
+		"CAPSA_HELIX_URL":                    "http://u:" + m.urlPassword + "@127.0.0.1:5440/db?x=1",
+		"CAPSA_HELIX_API_KEY":                "MARKER-helix-proxy-key",
 		"CAPSA_HTTP_ADDR":                    "10.9.8.7:9000",
 		"CAPSA_LOG_LEVEL":                    "debug",
 		"CAPSA_LOG_FORMAT":                   "json",
@@ -111,8 +108,9 @@ func TestConfigShow(t *testing.T) {
 		assert.Regexp(t, `(?m)^`+k.name+`\s+\S`, out.stdout, "%s is shown", k.name)
 	}
 	assert.Regexp(t, `(?m)^CAPSA_EMBEDDINGS_API_KEY\s+set$`, out.stdout)
+	assert.Regexp(t, `(?m)^CAPSA_HELIX_API_KEY\s+set$`, out.stdout)
 	assert.NotContains(t, out.stdout, "CAPSA_CONTENT_KEY", "the content key is no setting: it has no row")
-	assert.Regexp(t, `(?m)^CAPSA_DATABASE_URL\s+postgres://u:\*\*\*@127\.0\.0\.1:5440/db\?sslmode=disable&x=1$`, out.stdout)
+	assert.Regexp(t, `(?m)^CAPSA_HELIX_URL\s+http://u:\*\*\*@127\.0\.0\.1:5440/db\?x=1$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_HTTP_ADDR\s+10\.9\.8\.7:9000$`, out.stdout, "a local setting is shown too")
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_MIN_SCORE\s+0\.85$`, out.stdout)
 	assert.Regexp(t, `(?m)^CAPSA_RERANK_BASE_URL\s+https://api\.voyageai\.com/v1$`, out.stdout)
@@ -128,7 +126,7 @@ func TestConfigShow(t *testing.T) {
 	assert.NotContains(t, got, "CAPSA_CONTENT_KEY")
 	assert.Equal(t, "set", got["CAPSA_EMBEDDINGS_API_KEY"])
 	assert.Equal(t, "set", got["CAPSA_RERANK_API_KEY"])
-	assert.Equal(t, "postgres://u:***@127.0.0.1:5440/db?sslmode=disable&x=1", got["CAPSA_DATABASE_URL"])
+	assert.Equal(t, "http://u:***@127.0.0.1:5440/db?x=1", got["CAPSA_HELIX_URL"])
 	assert.Equal(t, "memory,tasks", got["CAPSA_TOOLS"])
 	assert.Equal(t, "false", got["CAPSA_EMBEDDINGS_INPUT_TYPE"])
 	assert.Equal(t, "30", got["CAPSA_INDEX_INTERVAL_SECONDS"])
@@ -140,19 +138,19 @@ func TestConfigShow(t *testing.T) {
 
 	// No secret configured: empty, and nothing to mask.
 	clearSettings(t)
-	t.Setenv("CAPSA_DATABASE_URL", "postgres://u@127.0.0.1:5440/db")
+	t.Setenv("CAPSA_HELIX_URL", "http://u@127.0.0.1:5440/db")
 	code, out = runArgs(t, "config", "show", "--json")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, "empty", got["CAPSA_EMBEDDINGS_API_KEY"])
-	assert.Equal(t, "postgres://u@127.0.0.1:5440/db", got["CAPSA_DATABASE_URL"], "no password: nothing masked")
+	assert.Equal(t, "http://u@127.0.0.1:5440/db", got["CAPSA_HELIX_URL"], "no password: nothing masked")
 
 	// A configuration that does not load is an error, not a partial table;
 	// the group itself prints help.
-	t.Setenv("CAPSA_DATABASE_URL", "")
+	t.Setenv("CAPSA_HELIX_URL", "")
 	code, out = runArgs(t, "config", "show")
 	assert.Equal(t, exitFail, code)
-	assert.Contains(t, out.stderr, "CAPSA_DATABASE_URL is required")
+	assert.Contains(t, out.stderr, "CAPSA_HELIX_URL is required")
 	assert.Empty(t, out.stdout)
 	code, out = runArgs(t, "config")
 	assert.Equal(t, exitOK, code)
@@ -197,7 +195,7 @@ func TestSettingsTableMatchesEnvExample(t *testing.T) {
 		assert.NotContains(t, keysOf(shared), name)
 	}
 	assert.Equal(t, []string{"CAPSA_INSTRUCTIONS_FILE"}, keysOf(byFile))
-	assert.Subset(t, keysOf(shared), []string{"CAPSA_DATABASE_URL", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_TOOLS"})
+	assert.Subset(t, keysOf(shared), []string{"CAPSA_HELIX_URL", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_TOOLS"})
 	for _, gone := range []string{"CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE"} {
 		assert.NotContains(t, listed, gone, "%s is no setting and no template line", gone)
 		assert.NotContains(t, in, gone, "%s has no row of the table", gone)
@@ -230,7 +228,7 @@ func TestConfigExportUsage(t *testing.T) {
 			assert.Contains(t, out.stderr, tt.want)
 			assert.Contains(t, out.stderr, "run `capsa --help` for usage")
 			assert.Empty(t, out.stdout, "nothing is printed as a result")
-			assert.NotContains(t, out.stderr, "CAPSA_DATABASE_URL is required", "the configuration was not read")
+			assert.NotContains(t, out.stderr, "CAPSA_HELIX_URL is required", "the configuration was not read")
 		})
 	}
 }
@@ -255,7 +253,7 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	require.NoError(t, err)
 	file := string(raw)
 	assert.NotContains(t, file, "CAPSA_CONTENT_KEY", "the content key is no setting: the export neither carries nor names it")
-	assert.Contains(t, file, "CAPSA_DATABASE_URL=\"postgres://u:"+m.dsnPassword+"@")
+	assert.Contains(t, file, "CAPSA_HELIX_URL=\"http://u:"+m.urlPassword+"@")
 	assert.Contains(t, file, "Made by capsa "+version+" on ")
 	assert.Contains(t, file, "never commit it")
 	assert.Contains(t, file, "ENV_FILE=/path/to/this-file capsa serve")
@@ -345,9 +343,9 @@ func TestConfigExportRedacted(t *testing.T) {
 	assert.Contains(t, out.stdout, "# Redacted: <set>, <empty> and <password> stand for the secrets")
 	assert.NotContains(t, out.stdout, "CAPSA_CONTENT_KEY")
 	assert.Contains(t, out.stdout, "CAPSA_EMBEDDINGS_API_KEY=\"<set>\"\n")
-	assert.Contains(t, out.stdout, `CAPSA_DATABASE_URL="postgres://u:<password>@127.0.0.1:5440/db?sslmode=disable&x=1"`)
+	assert.Contains(t, out.stdout, `CAPSA_HELIX_URL="http://u:<password>@127.0.0.1:5440/db?x=1"`)
 	assert.Contains(t, out.stdout, "CAPSA_EMBEDDINGS_MODEL=\"bge-m3\"\n", "what is not a secret is written as it is")
-	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", len(keysOf(shared)), 4))
+	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", len(keysOf(shared)), 5))
 	assertAbsent(t, m, out.stdout, out.stderr)
 
 	path := filepath.Join(t.TempDir(), "shared.env")
@@ -355,7 +353,7 @@ func TestConfigExportRedacted(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.Equal(t, true, got["redacted"])
-	assert.Equal(t, []string{"CAPSA_DATABASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_RERANK_API_KEY"}, namesOf(t, got["redacted_keys"]))
+	assert.Equal(t, []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_RERANK_API_KEY"}, namesOf(t, got["redacted_keys"]))
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assertAbsent(t, m, string(raw))
@@ -377,13 +375,14 @@ func TestConfigExportRedacted(t *testing.T) {
 }
 
 // envQuote is read back exactly by the loader's parser, whatever the value
-// holds; a DSN's password is masked, or replaced, without touching the rest.
+// holds; a server address's password is masked, or replaced, without
+// touching the rest.
 func TestEnvQuoteAndDSN(t *testing.T) {
 	tests := []struct {
 		name string
 		in   string
 	}{
-		{"plain", "postgres://u:p@h:5432/db?sslmode=disable&x=1"},
+		{"plain", "http://u:p@h:6969/db?x=1"},
 		{"empty", ""},
 		{"spaces and a hash", "a b # not a comment"},
 		{"quotes", `he said "hi" and 'bye'`},
@@ -403,17 +402,17 @@ func TestEnvQuoteAndDSN(t *testing.T) {
 	assert.Equal(t, `"a \$b \\ \"q\" \n"`, envQuote("a $b \\ \"q\" \n"))
 	_, err := godotenv.Parse(strings.NewReader("K=" + envQuote("ends with \\") + "\n"))
 	assert.Error(t, err, "a trailing backslash escapes the closing quote: the one value an env file cannot carry")
-	dsn := "postgres://u:sec%40ret@h:5432/db?sslmode=disable"
+	dsn := "http://u:sec%40ret@h:6969"
 	masked, changed := dsnWithPassword(dsn, "***")
 	assert.True(t, changed)
-	assert.Equal(t, "postgres://u:***@h:5432/db?sslmode=disable", masked)
+	assert.Equal(t, "http://u:***@h:6969", masked)
 	redacted, changed := redactDSN(dsn)
 	assert.True(t, changed)
-	assert.Equal(t, "postgres://u:<password>@h:5432/db?sslmode=disable", redacted)
-	_, changed = dsnWithPassword("postgres://u@h/db", "***")
+	assert.Equal(t, "http://u:<password>@h:6969", redacted)
+	_, changed = dsnWithPassword("http://u@h/db", "***")
 	assert.False(t, changed, "no password to mask")
-	assert.Equal(t, "postgres://u@h/db", maskDSN("postgres://u@h/db"))
-	assert.Equal(t, "(not a URL)", maskDSN("host=h password=secret"), "a DSN that is not a URL is not echoed: it may hold a password")
+	assert.Equal(t, "http://u@h/db", maskDSN("http://u@h/db"))
+	assert.Equal(t, "(not a URL)", maskDSN("host=h password=secret"), "an address that is not a URL is not echoed: it may hold a password")
 	redacted, changed = redactDSN("host=h password=secret")
 	assert.True(t, changed)
 	assert.Equal(t, "(not a URL)", redacted)
@@ -423,78 +422,51 @@ func TestEnvQuoteAndDSN(t *testing.T) {
 // config check
 // ---------------------------------------------------------------------------
 
-// check answers one document for every state of the database: unreachable;
-// empty; plaintext; and sealed — a database capsa 0.1.0 left, which the
-// server refuses to start on, so the check fails and names the way out. A
-// secret never reaches it, and a content key is no field of it: the key is
-// no setting, and a check run with one refuses (TestDecryptCommand).
+// check answers one document for every state of the server: unreachable; a
+// server this machine can use. A secret never reaches it, and a content key
+// is no field of it: the key is no setting at all.
 func TestConfigCheck(t *testing.T) {
 	smoke := smokeBundle(t) // before any runArgs: those change the directory
 	clearSettings(t)
-	t.Setenv("CAPSA_DATABASE_URL", refusingDSN(t))
+	t.Setenv("CAPSA_HELIX_URL", refusingURL(t))
 	code, out := runArgs(t, "config", "check")
 	assert.Equal(t, exitFail, code)
 	got := mustJSON(t, out)
 	assert.Equal(t, false, got["ok"])
 	assert.Equal(t, false, got["database"].(map[string]any)["reachable"])
-	assert.Contains(t, got["error"], "open the database:")
+	assert.Contains(t, got["error"], "server:", "the check that failed, in the doctor's own words")
 	assert.Contains(t, out.stderr, "config check failed:")
-	assert.NotContains(t, got, "content", "nothing was found in it")
+	assert.NotContains(t, got, "content", "there are no content states any more")
 
 	clearSettings(t)
-	dsn := scratch(t)
+	url := scratch(t)
 	code, out = runArgs(t, "config", "check")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, true, got["ok"])
-	assert.Equal(t, map[string]any{"url": maskDSN(dsn), "reachable": true}, got["database"])
-	assert.EqualValues(t, schemaVersion(), got["schema_version"])
-	assert.Equal(t, "empty", got["content"])
-	assert.EqualValues(t, 0, got["sealed_values"], "a zero is printed as one")
-	assert.EqualValues(t, 0, got["plaintext_values"])
-	assert.Equal(t, map[string]any{"base_url": "", "model": "qwen/qwen3-embedding-8b", "dim": float64(store.VectorDim), "api_key": "empty",
+	assert.Equal(t, map[string]any{"url": maskDSN(url), "reachable": true}, got["database"])
+	assert.NotContains(t, got, "schema_version", "the graph has no schema version to name")
+	assert.Empty(t, got["indexes_built"], "the harness built them: nothing left to build")
+	assert.Contains(t, warningsOf(t, got), "storage:", "the throwaway server keeps its data in memory, and the check says so")
+	assert.Equal(t, map[string]any{"base_url": "", "model": "qwen/qwen3-embedding-8b", "dim": float64(capsa.VectorDim), "api_key": "empty",
 		"vector_search": false}, got["embeddings"])
-	assert.Len(t, got["warnings"], 1)
-	assert.Contains(t, warningsOf(t, got), "records which embedding model made each vector", "true since migration 000005")
+	// The diagnostics' query-shape warnings depend on the server's lifetime,
+	// not on this test's graph: only the two that are always there are named.
+	assert.Contains(t, warningsOf(t, got), "records which embedding model made each vector")
 	assert.Contains(t, warningsOf(t, got), "CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "and what is not recorded is named")
-	for _, gone := range []string{"key", "content_key_configured"} {
-		assert.NotContains(t, got, gone, "a content key is no field of the report")
+	for _, gone := range []string{"key", "content_key_configured", "sealed_values", "plaintext_values"} {
+		assert.NotContains(t, got, gone, "the content states have gone with PostgreSQL")
 	}
 
-	// Plaintext, and the embeddings key masked.
+	// The embeddings key masked, and the search it would serve.
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:9999/v1")
 	t.Setenv("CAPSA_EMBEDDINGS_API_KEY", "MARKER-embed")
 	code, out = runArgs(t, "import", "--dir", smoke, "--slug", "smoke", "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
 	code, out = runArgs(t, "config", "check")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
-	assert.Equal(t, "plaintext", got["content"])
-	assert.EqualValues(t, 0, got["sealed_values"])
-	assert.Greater(t, got["plaintext_values"], float64(0))
 	assert.Equal(t, "set", got["embeddings"].(map[string]any)["api_key"])
-	assert.NotContains(t, out.stdout, "MARKER-embed")
-
-	// Sealed — what a capsa 0.1.0 database holds. The server refuses to
-	// start on it: the check fails with the count and the way out, and no
-	// key in the error.
-	pool, err := pgxpool.New(t.Context(), dsn)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-	raw, err := base64.StdEncoding.DecodeString(contentKey("the key that sealed it"))
-	require.NoError(t, err)
-	sealed := sealDatabaseAs010(t, pool, raw)
-	require.Positive(t, sealed)
-	code, out = runArgs(t, "config", "check")
-	assert.Equal(t, exitFail, code)
-	assert.Contains(t, out.stderr, "config check failed:")
-	got = mustJSON(t, out)
-	assert.Equal(t, false, got["ok"])
-	assert.Equal(t, "sealed", got["content"])
-	assert.EqualValues(t, sealed, got["sealed_values"])
-	assert.EqualValues(t, 0, got["plaintext_values"])
-	assert.Contains(t, got["error"], fmt.Sprintf("%d content values are sealed", sealed))
-	assert.Contains(t, got["error"], "`capsa decrypt --yes`")
-	assert.Contains(t, got["error"], "CAPSA_CONTENT_KEY", "the variable the way out takes is named — never a key")
-	assert.Len(t, got["warnings"], 1, "the way out is the error, not a warning")
+	assert.Equal(t, true, got["embeddings"].(map[string]any)["vector_search"])
 	assert.NotContains(t, out.stdout, "MARKER-embed")
 }
