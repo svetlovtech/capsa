@@ -13,7 +13,7 @@ import (
 // inclusive twin, the first page of a prefix keyset whose boundary key is a
 // row of its own: the task queue's prefix may name one task whole
 // (ClaimNextReadyTask), and the old LIKE 'prefix%' matched it. The resumes
-// keep After: the last candidate's key must not come back. (wiring)
+// keep After: the last candidate's key must not come back. (wiring.)
 func (p *Page) From(prop string, bound any) *Page {
 	return p.rangeOf(helix.SourceGte, prop, bound)
 }
