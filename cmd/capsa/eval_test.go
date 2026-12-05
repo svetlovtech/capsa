@@ -232,3 +232,63 @@ func TestEvalHelpIsShort(t *testing.T) {
 	}
 	assert.Less(t, total, 60, "the four helps together")
 }
+
+// With --split a document carries three columns — dev, holdout and the whole
+// set — and the gate of a comparison is on the holdout's: the question that
+// dropped is the gate's when it is a holdout question, and nothing to it when
+// it is a dev one. A document split as another set than the file's is refused.
+// Files alone: no server, no configuration.
+func TestEvalCompareGatesOnTheHoldout(t *testing.T) {
+	clearSettings(t)
+	set, before, after := evalKept(t)
+	scored := filepath.Join(t.TempDir(), "scored")
+	b, a := filepath.Join(scored, "before.json"), filepath.Join(scored, "after.json")
+	splitFile := func(name, set, dev, holdout string) string {
+		path := filepath.Join(t.TempDir(), name)
+		body := `{"schema":1,"set":"` + set + `","seed":42,"dev_share":0.2,"strata":["category"],"dev":[` + dev + `],"holdout":[` + holdout + `]}`
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+	devDropped := splitFile("dev.json", "made", `"q3"`, `"q1","q2","q4","q5","n1"`)
+	holdoutDropped := splitFile("holdout.json", "made", `"q1"`, `"q2","q3","q4","q5"`)
+	other := splitFile("other.json", "another", `"q1"`, `"q2","q3","q4","q5"`)
+
+	code, out := runArgs(t, "eval", "score", "--questions", set, before, "--out", b, "--split", devDropped)
+	require.Equal(t, 0, code, out.stderr)
+	cols, ok := mustJSON(t, out)["split"].(map[string]any)
+	require.True(t, ok, out.stdout)
+	assert.Equal(t, "made", cols["set"])
+	assert.EqualValues(t, 1, cols["dev"].(map[string]any)["answerable"])
+	assert.EqualValues(t, 4, cols["holdout"].(map[string]any)["answerable"])
+	assert.Equal(t, 100.0, cols["holdout"].(map[string]any)["R@5"])
+	assert.EqualValues(t, 5, cols["all"].(map[string]any)["answerable"])
+	// The whole set's figures are the document's own.
+	assert.Equal(t, mustJSON(t, out)["metrics"].(map[string]any)["R@5"], cols["all"].(map[string]any)["R@5"])
+
+	code, out = runArgs(t, "eval", "score", "--questions", set, after, "--out", a)
+	require.Equal(t, 0, code, out.stderr)
+
+	// The dropped question is a dev one: the holdout did not move.
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", devDropped, "--max-drop-r5", "0")
+	require.Equal(t, 0, code, out.stdout)
+	assert.Contains(t, out.stdout, "the gate is on the holdout — split made (seed 42, strata category)")
+	assert.Contains(t, out.stdout, "drop: R@5 0 questions")
+	assert.Contains(t, out.stdout, "no regression")
+
+	// The same two documents, the dropped question a holdout one: exit 1.
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", holdoutDropped, "--max-drop-r5", "0")
+	assert.Equal(t, 1, code, out.stdout)
+	assert.Contains(t, out.stderr, "eval compare: REGRESSION: R@5 dropped 1 questions and MRR@10 0.083; at most 0 allowed")
+
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", holdoutDropped, "--max-drop-r5", "1", "--json")
+	require.Equal(t, 0, code, out.stderr)
+	hold, ok := mustJSON(t, out)["holdout"].(map[string]any)
+	require.True(t, ok, out.stdout)
+	assert.Equal(t, "made (seed 42, strata category)", hold["split"])
+	assert.Equal(t, false, hold["regression"])
+
+	// The document was split as "made": a file naming another set is refused.
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", other)
+	assert.Equal(t, 1, code, out.stdout)
+	assert.Contains(t, out.stderr, "another set")
+}

@@ -38,7 +38,7 @@ func newEvalCmd(c *cli) *cobra.Command {
 // by the same definitions, and becomes the document a comparison reads: how
 // the answers of a run before the command enter one. No server, no token.
 func newEvalScoreCmd(_ *cli) *cobra.Command {
-	var questions, out string
+	var questions, out, split string
 	cmd := &cobra.Command{
 		Use:   "score HITS.json",
 		Short: "Score a kept answer over a question set",
@@ -62,6 +62,15 @@ func newEvalScoreCmd(_ *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("eval score: %w", err)
 			}
+			sp, err := loadSplit(split)
+			if err != nil {
+				return fmt.Errorf("eval score: %w", err)
+			}
+			if sp != nil {
+				if doc.Split, err = sp.Columns(doc.Rank, doc.Metrics, ""); err != nil {
+					return fmt.Errorf("eval score: %w", err)
+				}
+			}
 			if out != "" {
 				if err := eval.WriteScored(out, doc); err != nil {
 					return fmt.Errorf("eval score: %w", err)
@@ -74,7 +83,16 @@ func newEvalScoreCmd(_ *cli) *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&questions, "questions", "", "the question set: a JSON list of {id, question, category, gold}")
 	f.StringVarP(&out, "out", "o", "", "also write the document to this file")
+	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
 	return cmd
+}
+
+// loadSplit reads --split: nil when no split is named.
+func loadSplit(path string) (*eval.Split, error) {
+	if path == "" {
+		return nil, nil
+	}
+	return eval.LoadSplit(path)
 }
 
 // newEvalCompareCmd is `capsa eval compare`: one scored document against
@@ -86,8 +104,9 @@ func newEvalScoreCmd(_ *cli) *cobra.Command {
 func newEvalCompareCmd(_ *cli) *cobra.Command {
 	var asJSON bool
 	var maxDrop float64
+	var split string
 	cmd := &cobra.Command{
-		Use:   "compare BEFORE.json [AFTER.json]",
+		Use:   "compare BEFORE.json [AFTER.json] [--split FILE.json]",
 		Short: "One scored document against another, with a gate",
 		Args:  cobra.RangeArgs(1, 2),
 		// Files alone: no configuration is read, as `capsa lint --dir` reads
@@ -116,12 +135,22 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 				return fmt.Errorf("eval compare: %w", err)
 			}
 			cmp.Gate(maxDrop)
+			sp, err := loadSplit(split)
+			if err != nil {
+				return fmt.Errorf("eval compare: %w", err)
+			}
+			if sp != nil {
+				// The gate is on the holdout: the exit code is its verdict.
+				if err := cmp.OnHoldout(sp, a, b, maxDrop); err != nil {
+					return fmt.Errorf("eval compare: %w", err)
+				}
+			}
 			if asJSON {
 				printJSON(cmp)
 			} else if _, err := fmt.Fprint(os.Stdout, cmp.Text()); err != nil {
 				return fmt.Errorf("eval compare: write the comparison: %w", err)
 			}
-			if cmp.Regression {
+			if cmp.Holdout != nil && cmp.Holdout.Regression || cmp.Holdout == nil && cmp.Regression {
 				return fmt.Errorf("eval compare: %s", strings.TrimSuffix(cmp.Verdict(), "\n"))
 			}
 			return nil
@@ -130,6 +159,7 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 	f := cmd.Flags()
 	f.BoolVar(&asJSON, "json", false, "the comparison as one JSON document")
 	f.Float64Var(&maxDrop, "max-drop-r5", eval.DefaultMaxDrop, "the most a run may drop, in questions (0: a gate on one import)")
+	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the gate is on the holdout's questions")
 	return cmd
 }
 
@@ -140,7 +170,7 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 // server's own settings: the command sets none, and its JSON records the
 // configuration it ran under (secrets masked).
 func newEvalRunCmd(c *cli) *cobra.Command {
-	var corpus, questions, slug, mode, rerank, out, raw string
+	var corpus, questions, slug, mode, rerank, out, raw, split string
 	var limit int
 	var noImport bool
 	mode, wrap, limit := eval.ModeVector, true, eval.DefaultLimit
@@ -173,6 +203,10 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			if slug == "" {
 				slug = eval.Slug(corpus)
 			}
+			sp, err := loadSplit(split)
+			if err != nil {
+				return fmt.Errorf("eval run: %w", err)
+			}
 			recorded := recordedConfiguration(&c.cfg)
 			svc, err := c.evalArmService(mode, rerank)
 			if err != nil {
@@ -186,7 +220,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			}
 			rep, err := eval.Run(cmd.Context(), svc, &eval.Options{
 				Corpus: corpus, Questions: set, Slug: slug, Mode: mode, Limit: limit, NoImport: noImport, Wrap: wrap,
-				Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded,
+				Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded, Split: sp,
 				// The indexing step of `capsa import`: the chunks the import
 				// left pending are embedded before a question is asked. The
 				// word search waits for no vector: its note is not printed.
@@ -225,6 +259,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.IntVarP(&limit, "limit", "l", eval.DefaultLimit, "hits a question asks for, 1 to 50")
 	f.StringVarP(&out, "out", "o", "", "write <UTC time>-<mode>.json and last.json under this directory")
 	f.BoolVar(&noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
+	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
 	f.BoolVarP(&wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
 	f.StringVar(&raw, "raw", "", "also write the answers (the paths: private) in the runner's shape to this file, 0600")
 	return cmd

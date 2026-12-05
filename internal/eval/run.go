@@ -128,6 +128,9 @@ type Report struct {
 	SearchP50Ms float64 `json:"search_p50_ms"`
 	SearchP95Ms float64 `json:"search_p95_ms"`
 	SearchN     int     `json:"search_n"`
+	// Split is the figures over dev, over holdout and over the whole set
+	// against a split file (--split): nil without one.
+	Split *Columns `json:"split,omitempty"`
 
 	// raw is every answer — paths, private — for WriteRaw alone.
 	raw map[string]Hits
@@ -171,6 +174,10 @@ type Options struct {
 	Commit  string
 	// Configuration is recorded as it is given.
 	Configuration map[string]string
+	// Split, when the run names one, is what the figures are read by: the
+	// document then carries a column over dev, one over holdout, beside the
+	// whole set's.
+	Split *Split
 }
 
 // ErrNoBundle is a bundle that `--no-import` asked for and the store does
@@ -263,6 +270,12 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 		return nil, err
 	}
 	rep.record(s, arm, walls)
+	if opts.Split != nil {
+		rep.Split, err = opts.Split.Columns(s.Ranks, rep.Metrics, "")
+		if err != nil {
+			return nil, err
+		}
+	}
 	return rep, nil
 }
 

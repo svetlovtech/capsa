@@ -32,6 +32,13 @@ type Scored struct {
 	// Modes counts, over a kept answer's questions, the mode each answer
 	// came in as the tool reported it.
 	Modes map[string]int `json:"modes,omitempty"`
+	// Split is the figures over dev, over holdout and over the whole set
+	// against a split file (--split): nil for a document scored without one.
+	Split *Columns `json:"split,omitempty"`
+
+	// column says the document is one column of a split (OnHoldout): no
+	// negative is counted in it.
+	column bool
 }
 
 // DefaultMaxDrop is the most a comparison lets a run drop, in questions:
@@ -128,6 +135,12 @@ type Comparison struct {
 	// Regression says whether it did.
 	MaxDrop    float64 `json:"max_drop_questions"`
 	Regression bool    `json:"regression"`
+	// Holdout is the same comparison over the holdout's questions alone
+	// (OnHoldout): nil without a split. The gate is its verdict when it is there.
+	Holdout *Comparison `json:"holdout,omitempty"`
+	// Split is the split the holdout was read by — on the holdout's own
+	// comparison alone.
+	Split string `json:"split,omitempty"`
 }
 
 // MetricDiff is one metric in the two documents and its difference.
@@ -174,7 +187,7 @@ func Compare(before, after *Scored, beforeName, afterName string) (*Comparison, 
 		return nil, fmt.Errorf("%w: %s and %s, %d ids in both", ErrDifferentQuestions, beforeName, afterName, common(before.Rank, after.Rank))
 	}
 	c := &Comparison{Schema: Schema, Before: beforeName, After: afterName, Answerable: before.Answerable}
-	for _, m := range []struct {
+	diffs := []struct {
 		name          string
 		before, after float64
 	}{
@@ -183,8 +196,15 @@ func Compare(before, after *Scored, beforeName, afterName string) (*Comparison, 
 		{"R@5", before.Metrics.R5, after.Metrics.R5},
 		{"R@10", before.Metrics.R10, after.Metrics.R10},
 		{"MRR@10", before.Metrics.MRR10, after.Metrics.MRR10},
-		{"negative_returned", float64(before.Metrics.NegativesReturned), float64(after.Metrics.NegativesReturned)},
-	} {
+	}
+	if !before.column {
+		// A negative has no rank: a column of a split counts none.
+		diffs = append(diffs, struct {
+			name          string
+			before, after float64
+		}{"negative_returned", float64(before.Metrics.NegativesReturned), float64(after.Metrics.NegativesReturned)})
+	}
+	for _, m := range diffs {
 		c.Metrics = append(c.Metrics, MetricDiff{Metric: m.name, Before: m.before, After: m.after, Diff: difference(m.after, m.before, decimalsOf(m.name))})
 	}
 	afterBy := make(map[string]CategoryScore, len(after.ByCategory))
@@ -219,6 +239,40 @@ func Compare(before, after *Scored, beforeName, afterName string) (*Comparison, 
 	}
 	c.Drop = Drop{R5: withinBefore[1] - withinAfter[1], MRR10: rounded(reciprocal[0]-reciprocal[1], 3)}
 	return c, nil
+}
+
+// OnHoldout sets the same comparison over the holdout's questions alone, by a
+// split: the paired counts, the ranks changed and the drop are the holdout
+// column's, and the gate — the exit code of `capsa eval compare` — is its
+// verdict. The documents are refused when a question of either is in neither
+// column of the split, or when one was split as another set. A comparison of
+// the whole set stays as it was: it is read beside the holdout's.
+func (c *Comparison) OnHoldout(split *Split, before, after *Scored, maxDrop float64) error {
+	cb, err := split.Columns(before.Rank, before.Metrics, splitOf(before))
+	if err != nil {
+		return fmt.Errorf("%s: %w", c.Before, err)
+	}
+	ca, err := split.Columns(after.Rank, after.Metrics, splitOf(after))
+	if err != nil {
+		return fmt.Errorf("%s: %w", c.After, err)
+	}
+	hold, err := Compare(OnHoldout(before, split, cb), OnHoldout(after, split, ca), c.Before, c.After)
+	if err != nil {
+		return err
+	}
+	hold.Split, hold.MaxDrop = split.String(), maxDrop
+	hold.Gate(maxDrop)
+	c.Holdout = hold
+	return nil
+}
+
+// splitOf is the set a document's own columns were made against: "" when it
+// was scored without a split.
+func splitOf(doc *Scored) string {
+	if doc.Split == nil {
+		return ""
+	}
+	return doc.Split.Set
 }
 
 // Gate judges the comparison: a regression when R@5 or MRR@10 dropped by
@@ -286,12 +340,20 @@ func (c *Comparison) Text() string {
 	}
 	fmt.Fprintf(&b, "ranks changed: %d of %d\n", c.RankChanged, c.Answerable)
 	fmt.Fprintf(&b, "drop: R@5 %d questions, MRR@10 %s (a question at rank 1 is 1); at most %s allowed\n", c.Drop.R5, figure(c.Drop.MRR10, 3), strconv.FormatFloat(c.MaxDrop, 'f', -1, 64))
-	b.WriteString(c.Verdict())
-	return b.String()
+	if c.Holdout == nil {
+		b.WriteString(c.Verdict())
+		return b.String()
+	}
+	// The whole set's block stands without a verdict: the gate is on the holdout.
+	fmt.Fprintf(&b, "the gate is on the holdout — split %s\n", c.Holdout.Split)
+	return b.String() + c.Holdout.Text()
 }
 
-// Verdict is the gate's last line.
+// Verdict is the gate's last line: the holdout's when the comparison has one.
 func (c *Comparison) Verdict() string {
+	if c.Holdout != nil {
+		return c.Holdout.Verdict()
+	}
 	if !c.Regression {
 		return "no regression\n"
 	}
