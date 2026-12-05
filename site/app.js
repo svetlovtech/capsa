@@ -53,13 +53,16 @@ document.querySelectorAll("[data-copy]").forEach((copy) => {
   copy.hidden = false;
   copy.addEventListener("click", async () => {
     clearTimeout(reset);
-    const code = document.getElementById(copy.dataset.copy);
+    const source = document.getElementById(copy.dataset.copy);
+    const guide = source.querySelector("a");
+    const address = guide && !source.textContent.includes(guide.href) ? "\n" + guide.href : "";
     try {
-      await navigator.clipboard.writeText(code.textContent);
+      await navigator.clipboard.writeText(source.textContent + address);
       copy.textContent = "Copied";
     } catch {
       const range = document.createRange();
-      range.selectNodeContents(code);
+      if (address) source.append(document.createTextNode(address));
+      range.selectNodeContents(source);
       const selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);

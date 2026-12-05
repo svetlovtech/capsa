@@ -224,7 +224,6 @@ footer a:hover {
   z-index: 1;
   padding-block: 3.75rem;
   width: 47%;
-  pointer-events: none;
 }
 .pitch h1 {
   font-size: clamp(4.2rem, 7.1vw, 6.65rem);
@@ -338,8 +337,8 @@ footer a:hover {
   border-left: 2px solid var(--rule);
   padding-left: .9rem;
   max-width: 42ch;
+  overflow-wrap: anywhere;
 }
-#setup-request a { overflow-wrap: anywhere; font-size: .87em; }
 .copy-request {
   min-height: 44px;
   padding: .48rem .85rem;
