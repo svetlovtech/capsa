@@ -25,18 +25,22 @@ import (
 // whole-index search, where an excluded hit would still consume the limit.
 // The engine cuts to limit and orders by the distance alone; the order among
 // equal scores is set here (orderHits), so the answer does not depend on the
-// index. Score is the cosine similarity.
+// index. Score is the cosine similarity. The query vector is the
+// repository's width (NewDim); another is refused before anything is sent.
 func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, limit int) ([]Hit, error) {
-	if len(query) != VectorDim {
-		return nil, fmt.Errorf("query vector has %d dimensions, want %d", len(query), VectorDim)
+	if r.dim <= 0 {
+		return nil, errors.New("vector search needs the width of the configured model: this store has none")
 	}
-	if !validVector(query) {
+	if len(query) != r.dim {
+		return nil, fmt.Errorf("query vector has %d dimensions, want %d", len(query), r.dim)
+	}
+	if !validVector(query, r.dim) {
 		return nil, errors.New("query vector is unusable: NaN, Inf or all zero")
 	}
 	if f.EmbeddingModel == "" {
 		return nil, errors.New("vector search needs the model the query vector was made with: without it a chunk of another model would be ranked beside it")
 	}
-	return r.search(ctx, f, limit, vectorMode(f.EmbeddingModel, query), "vector search")
+	return r.search(ctx, f, limit, r.vectorMode(f.EmbeddingModel, query), "vector search")
 }
 
 // SearchFTS ranks the chunks by the words of the query with BM25, over the
@@ -76,15 +80,20 @@ type searchMode struct {
 // vectorMode is the vector search: a chunk is ranked when it has a vector
 // made by the configured model, or one of no recorded model — made before
 // the model was kept, the very model still configured in the common case,
-// which the worker makes again with its model recorded.
-func vectorMode(model string, query []float32) searchMode {
+// which the worker makes again with its model recorded. An unrecorded vector
+// is ranked only at the shipped width (VectorDim): no identity was recorded
+// while it was the only width there was, so an unrecorded vector is that
+// wide — at another width it is another width's vector, and is never ranked
+// beside the configured one (it is pending, and made again).
+func (r *Repo) vectorMode(model string, query []float32) searchMode {
 	return searchMode{
 		score: "$distance",
 		keep: func(q *helix.ReadQueryBuilder) helix.Predicate {
-			return helix.PredAnd(
-				helix.PredIsNotNull("embedding"),
-				helix.PredOr(helix.PredIsNull("embedding_model"), helix.PredEq("embedding_model", q.ParamString("model", model))),
-			)
+			fresh := helix.PredEq("embedding_model", q.ParamString("model", model))
+			if r.dim == VectorDim {
+				fresh = helix.PredOr(helix.PredIsNull("embedding_model"), fresh)
+			}
+			return helix.PredAnd(helix.PredIsNotNull("embedding"), fresh)
 		},
 		rank: func(chunks *helix.Traversal, q *helix.ReadQueryBuilder, k helix.ParamRef) *helix.Traversal {
 			return chunks.VectorSearchNodesWithin(helixdb.LabelChunk, "embedding", q.ParamArray("vec", query, helix.ParamTypeF32()), k)

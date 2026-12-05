@@ -38,7 +38,6 @@ import (
 // of docs/eval, 1024 dimensions through MRL; a local endpoint sets its own.
 const (
 	defaultEmbeddingsModel     = "qwen/qwen3-embedding-8b"
-	defaultEmbeddingsDim       = VectorDim
 	defaultEmbeddingsInputType = true
 	defaultHTTPAddr            = "127.0.0.1:8116"
 	defaultIndexInterval       = 2 * time.Minute
@@ -52,12 +51,17 @@ const (
 	// a Duration: past it the seconds would wrap around, into a negative
 	// time the provider would read as the default.
 	maxTimeoutSeconds = math.MaxInt64 / int64(time.Second)
+	// What CAPSA_EMBEDDINGS_DIM takes: the width of the model's vectors, from
+	// minEmbeddingsDim to maxEmbeddingsDim.
+	minEmbeddingsDim = 64
+	maxEmbeddingsDim = 4096
 )
 
-// VectorDim is the width of every stored embedding vector — the one width
-// the two vector indexes are built at. Another model with another width
-// takes those two indexes dropped and every vector made again: not a
-// migration, and nothing capsa does on its own.
+// VectorDim is the shipped width of an embedding vector: 1024, what the
+// provider is asked for when CAPSA_EMBEDDINGS_DIM is unset. The width of a
+// graph is the configured model's — the two vector indexes are built at it
+// — and a change of it is a change of model: every vector is made again by
+// `capsa index`.
 const VectorDim = store.VectorDim
 
 // queryInstructionOf is the instruction the queries sent to a model need
@@ -91,9 +95,13 @@ type Config struct {
 	// provider or a local one (TEI, Ollama's OpenAI-compatible endpoint).
 	// Empty disables vector search: the server searches by words only.
 	// EmbeddingsAPIKey is empty for a local endpoint.
-	EmbeddingsBaseURL          string
-	EmbeddingsAPIKey           string
-	EmbeddingsModel            string
+	EmbeddingsBaseURL string
+	EmbeddingsAPIKey  string
+	EmbeddingsModel   string
+	// EmbeddingsDim is the width of the model's vectors
+	// (CAPSA_EMBEDDINGS_DIM): the width the provider is asked for, the two
+	// vector indexes are built at and every stored vector has. Zero, or
+	// unset: the shipped VectorDim. From 64 to 4096.
 	EmbeddingsDim              int
 	EmbeddingsQueryInstruction string
 	EmbeddingsDocPrefix        string
@@ -228,7 +236,7 @@ func LoadConfig(envFile string) (Config, error) {
 	if cfg.Tools, err = mcp.ParseGroups(os.Getenv("CAPSA_TOOLS")); err != nil {
 		return cfg, fmt.Errorf("CAPSA_TOOLS: %w", err)
 	}
-	if cfg.EmbeddingsDim, err = intEnv("CAPSA_EMBEDDINGS_DIM", defaultEmbeddingsDim); err != nil {
+	if cfg.EmbeddingsDim, err = intEnv("CAPSA_EMBEDDINGS_DIM", VectorDim); err != nil {
 		return cfg, err
 	}
 	// A request's time is a length, like the task lease: zero or a negative
@@ -315,8 +323,8 @@ func (c *Config) Validate() error {
 	if err := httpURL(c.HelixURL); err != nil {
 		return fmt.Errorf("CAPSA_HELIX_URL must be an http(s) URL with a host, got %q", maskURL(c.HelixURL))
 	}
-	if c.EmbeddingsDim != 0 && c.EmbeddingsDim != VectorDim {
-		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be %d (the width of the vector indexes); %d takes the two vector indexes dropped and every vector made again", VectorDim, c.EmbeddingsDim)
+	if c.EmbeddingsDim != 0 && (c.EmbeddingsDim < minEmbeddingsDim || c.EmbeddingsDim > maxEmbeddingsDim) {
+		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be from %d to %d, got %d", minEmbeddingsDim, maxEmbeddingsDim, c.EmbeddingsDim)
 	}
 	if c.EmbeddingsBaseURL != "" {
 		if err := httpURL(c.EmbeddingsBaseURL); err != nil {
@@ -435,17 +443,26 @@ func (c *Config) NewClient() (*helixdb.Client, error) {
 // error in a handler. A missing index is built here; one that exists with
 // another definition, or a build the server blocks, is refused with the
 // doctor's own words (a *helixdb.DefinitionConflictError, an
-// *helixdb.IndexBuildError). dim is the provider's width, 0 without a
-// provider. A nil client keeps today's meaning: a Config built by hand in a
-// test, whose repository is built over the harness's client by the test.
+// *helixdb.IndexBuildError). The indexes and the repository take the
+// configured width (VectorWidth). A nil client keeps today's meaning: a
+// Config built by hand in a test, whose repository is built over the
+// harness's client by the test.
 func (c *Config) NewRepo(ctx context.Context, client *helixdb.Client) (*store.Repo, error) {
-	repo := store.New(client)
+	return c.NewRepoAt(ctx, client, c.VectorWidth())
+}
+
+// NewRepoAt is NewRepo at a width of the caller's: the provider's, where a
+// caller has resolved one — the server, whose provider may be the one a
+// test injected. The repository stores, searches and ranks vectors of that
+// width alone; width 0 is no provider's.
+func (c *Config) NewRepoAt(ctx context.Context, client *helixdb.Client, width uint) (*store.Repo, error) {
+	repo := store.NewDim(client, width)
 	if client != nil {
 		var optIn []helixdb.Index
 		if c.FTSNorm {
 			optIn = append(optIn, helixdb.NormalisedIndex())
 		}
-		if _, err := client.EnsureWith(ctx, c.VectorWidth(), optIn...); err != nil {
+		if _, err := client.EnsureWith(ctx, width, optIn...); err != nil {
 			return nil, err //nolint:wrapcheck // the error is the doctor's own ("index …: …": what is missing and the fix); a prefix here hid it
 		}
 	}
@@ -456,13 +473,31 @@ func (c *Config) NewRepo(ctx context.Context, client *helixdb.Client) (*store.Re
 }
 
 // VectorWidth is the width the vector indexes are built at: the configured
-// provider's, and none without a provider — the two indexes exist only once
-// a width is known.
+// provider's (width), and none without a provider — the two indexes exist
+// only once a width is known.
 func (c *Config) VectorWidth() uint {
-	if c.EmbeddingsBaseURL == "" || c.EmbeddingsDim <= 0 {
+	if c.EmbeddingsBaseURL == "" {
 		return 0
 	}
-	return uint(c.EmbeddingsDim)
+	return uint(c.width())
+}
+
+// VectorIdentity is what a vector the configured provider makes is recorded
+// with and ranked by (service.VectorIdentity): the model's name, the recipe
+// under v2 and the width when it is not the shipped 1024. "" without a
+// provider. It is the doctor's word for the vectors that wait.
+func (c *Config) VectorIdentity() string {
+	return service.VectorIdentity(c.EmbeddingsModel, c.EmbeddingsRecipe == service.RecipeV2, c.width())
+}
+
+// width is the width of the configured provider's vectors:
+// CAPSA_EMBEDDINGS_DIM, or the shipped VectorDim when it is unset — the
+// request asks for 1024 and the answer must be that wide.
+func (c *Config) width() int {
+	if c.EmbeddingsDim <= 0 {
+		return VectorDim
+	}
+	return c.EmbeddingsDim
 }
 
 // maskURL is a URL with its password replaced by ***, for an error, a log
@@ -528,20 +563,18 @@ func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *s
 }
 
 // NewProvider builds the embeddings provider: nil (no vector search) when no
-// base URL is configured. A zero dimension means the index's width (VectorDim).
+// base URL is configured. Its vectors are the configured width (width): the
+// request asks for it and the answer must be that wide; an unset dimension
+// is the shipped VectorDim.
 func (c *Config) NewProvider() (embed.Provider, error) {
 	if c.EmbeddingsBaseURL == "" {
 		return nil, nil
-	}
-	dim := c.EmbeddingsDim
-	if dim == 0 {
-		dim = VectorDim
 	}
 	cfg := &embed.OpenAIConfig{
 		BaseURL:     c.EmbeddingsBaseURL,
 		APIKey:      c.EmbeddingsAPIKey,
 		Model:       c.EmbeddingsModel,
-		Dim:         dim,
+		Dim:         c.width(),
 		QueryPrefix: c.EmbeddingsQueryInstruction,
 		DocPrefix:   c.EmbeddingsDocPrefix,
 		InputType:   c.EmbeddingsInputType,

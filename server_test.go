@@ -108,14 +108,15 @@ func TestServerWiresEverything(t *testing.T) {
 	// A bad configuration is reported at startup, not at the first request —
 	// with an injected provider too: Validate always runs, and a fake provider
 	// needs no embeddings URL, only the server the client is built over.
-	bad := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 7}, embed.NewFake(1024))
+	bad := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 63}, embed.NewFake(1024))
 	err = bad.Start(context.Background(), client, quietLogger())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "1024")
-	mismatch := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsModel: "fake"}, embed.NewFake(8))
+	assert.Contains(t, err.Error(), "must be from 64 to 4096")
+	mismatch := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 512}, embed.NewFake(1024))
 	err = mismatch.Start(context.Background(), client, quietLogger())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "dimensions")
+	assert.Contains(t, err.Error(), "1024 dimensions")
+	assert.Contains(t, err.Error(), "512")
 }
 
 func TestServerWithoutProvider(t *testing.T) {

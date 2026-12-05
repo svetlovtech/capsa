@@ -325,8 +325,8 @@ func (r *Repo) SetEpisodeEmbeddings(ctx context.Context, ids []int64, model stri
 		return errors.New("episode embeddings: a vector is stored with the model that made it")
 	}
 	for i, v := range vecs {
-		if !validVector(v) {
-			return fmt.Errorf("episode embeddings: episode %d has an unusable vector (length %d, NaN, Inf or all zero)", ids[i], len(v))
+		if !validVector(v, r.dim) {
+			return fmt.Errorf("episode embeddings: episode %d has an unusable vector (length %d, NaN, Inf or all zero; the width is %d)", ids[i], len(v), r.dim)
 		}
 	}
 	for len(ids) > 0 {

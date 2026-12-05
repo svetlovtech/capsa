@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // Status is the outcome of one check of the doctor's report.
@@ -56,10 +57,15 @@ const doctorReachFix = "check CAPSA_HELIX_URL and that the HelixDB server runs"
 // checks; the error is only for a report that could not be made, which is
 // never the case today — a server that does not answer is a failed check.
 //
-// dim is the width of the embedding vectors, 0 without a provider.
-func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, logger *slog.Logger) (*Report, error) {
+// dim is the width of the embedding vectors, 0 without a provider. An
+// option adds the vectors check (WithVectorIdentity).
+func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, logger *slog.Logger, opts ...DoctorOption) (*Report, error) {
 	if logger == nil {
 		logger = slog.Default()
+	}
+	var cfg doctorConfig
+	for _, opt := range opts {
+		opt(&cfg)
 	}
 	r := &Report{Checks: []Check{}, IndexesBuilt: []string{}}
 	if client != nil {
@@ -112,6 +118,9 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 	default:
 		r.add("indexes", StatusFailed, "an index could not be built: "+helixdb.CodeOf(err), doctorReachFix)
 	}
+	if cfg.identity != "" {
+		r.vectors(ctx, client, dim, cfg.identity)
+	}
 	// The server's own checks: a failure is one here, a warning one here, a
 	// skipped check left out. storage.durability is the store's own: said
 	// with capsa's words below.
@@ -140,6 +149,42 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 		}
 	}
 	return r, nil
+}
+
+// DoctorOption changes what the doctor examines.
+type DoctorOption func(*doctorConfig)
+
+// doctorConfig is what the options set.
+type doctorConfig struct {
+	// identity is what a vector of the configured model, recipe and width
+	// is recorded with (Config.VectorIdentity). "": no vectors check.
+	identity string
+}
+
+// WithVectorIdentity adds the `vectors` check. identity is what a vector of
+// the configured model, recipe and width is recorded with; the chunks whose
+// stored vector is not that one's — another model's, another recipe's,
+// another width's, or one made before the model was recorded — are counted,
+// and a warning names `capsa index` while they wait: it makes them again.
+func WithVectorIdentity(identity string) DoctorOption {
+	return func(c *doctorConfig) { c.identity = identity }
+}
+
+// vectors is the `vectors` check: how many chunks carry a vector the
+// configured identity did not make. A warning, never a failure: the server
+// can be used, and the old vectors are not ranked meanwhile.
+func (r *Report) vectors(ctx context.Context, client *helixdb.Client, dim uint, identity string) {
+	n, err := store.NewDim(client, dim).CountStaleEmbeddings(ctx, "", identity)
+	const op = "vectors"
+	switch {
+	case err != nil:
+		r.add(op, StatusWarn, "the stored vectors could not be counted: "+helixdb.CodeOf(err), "")
+	case n > 0:
+		r.add(op, StatusWarn, fmt.Sprintf("%d chunks carry a vector that is not the configured model's, recipe's or width's, or that was made before the model was recorded: not ranked, or ranked without a record", n),
+			"run capsa index: it makes every waiting vector again")
+	default:
+		r.add(op, StatusOK, "every stored vector is the configured model's, recipe's and width's", "")
+	}
 }
 
 // storageChecks says the two checks of the server's storage in capsa's

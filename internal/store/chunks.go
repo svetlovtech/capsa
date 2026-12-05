@@ -64,15 +64,17 @@ func (w *writeBatch) F32s(name string, values []float32) helix.ParamRef {
 // while that version is still the concept's, so a late answer (the concept
 // was rewritten meanwhile) is a no-op. A chunk takes a vector only while it
 // is pending for the model: never over the model's own. Every vector is
-// validated before anything is sent; one unusable refuses the call and
-// nothing is written. The count is the chunks a request set.
+// validated before anything is sent — the repository's width, finite, not
+// all zero; one unusable refuses the call and nothing is written. The count
+// is the chunks a request set. A vector of another width, stored under an
+// identity of another width, is replaced like another model's.
 func (r *Repo) SetChunkEmbeddings(ctx context.Context, conceptID int64, version int, model string, ords []int, vecs [][]float32) (int, error) {
 	if len(ords) != len(vecs) {
 		return 0, fmt.Errorf("store embeddings: %d ords for %d vectors", len(ords), len(vecs))
 	}
 	for i, ord := range ords {
-		if !validVector(vecs[i]) {
-			return 0, fmt.Errorf("store embeddings: chunk %d has an unusable vector (length %d, NaN, Inf or all zero)", ord, len(vecs[i]))
+		if !validVector(vecs[i], r.dim) {
+			return 0, fmt.Errorf("store embeddings: chunk %d has an unusable vector (length %d, NaN, Inf or all zero; the width is %d)", ord, len(vecs[i]), r.dim)
 		}
 	}
 	stored := 0
