@@ -10,6 +10,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/adminui"
 	"github.com/svetlovtech/capsa/internal/api"
+	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/httpx"
@@ -121,14 +122,17 @@ func (s *Server) routes() {
 		Version: Version, Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
 	}).Handler())
 	api.NewHandler(s.svc).Register(mux)
-	// The admin page is static and open; the data behind it is not: every
-	// /api/admin call it makes needs the admin token the user enters.
-	mux.Handle("GET /admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
-	mux.Handle("GET /admin/", http.StripPrefix("/admin", adminui.Handler()))
+	// The console answers a loopback peer alone (journal 027, 3): 404 from
+	// any other, as the three routes of its login. Access from outside is
+	// the operator's tunnel or proxy, which stands on loopback. The page is
+	// static and open; the data behind it is not: every /api/admin call it
+	// makes carries a session's cookie or the admin token the user enters.
+	mux.Handle("GET /admin", bearer.LoopbackOnly(http.RedirectHandler("/admin/", http.StatusMovedPermanently)))
+	mux.Handle("GET /admin/", bearer.LoopbackOnly(http.StripPrefix("/admin", adminui.Handler())))
 	// The old page keeps its own mount until each of its sections has a screen
 	// of the console above (the more specific pattern wins).
-	mux.Handle("GET /admin/legacy", http.RedirectHandler("/admin/legacy/", http.StatusMovedPermanently))
-	mux.Handle("GET /admin/legacy/", http.StripPrefix("/admin/legacy", adminui.LegacyHandler()))
+	mux.Handle("GET /admin/legacy", bearer.LoopbackOnly(http.RedirectHandler("/admin/legacy/", http.StatusMovedPermanently)))
+	mux.Handle("GET /admin/legacy/", bearer.LoopbackOnly(http.StripPrefix("/admin/legacy", adminui.LegacyHandler())))
 	s.mux = mux
 }
 
@@ -141,11 +145,13 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) Service() *service.Service { return s.svc }
 
 // RunWorker does the server's periodic work every IndexInterval until ctx
-// is done: the task leases that ran out are released, always, and the chunks
-// a write or an import left pending are embedded when there is a provider.
-// The first pass runs at start, so a restart releases what ran out while the
-// server was down without waiting an interval, and relinks every bundle
-// once (relinkOnce). Nothing is rebuilt here: a chunk's words are in the
+// is done: the task leases and the sessions that ran out are removed,
+// always, and the chunks a write or an import left pending are embedded when
+// there is a provider. The first pass runs at start, so a restart releases
+// what ran out while the server was down without waiting an interval,
+// relinks every bundle once (relinkOnce), gives the tasks written before
+// the rank existed theirs (fillRanksOnce) and says when nobody can sign in
+// to the console (noteNoUser). Nothing is rebuilt here: a chunk's words are in the
 // word search index from its write.
 func (s *Server) RunWorker(ctx context.Context) error {
 	// A hand-built Config may leave the interval at zero: then the start pass
@@ -158,8 +164,11 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	}
 	for first := true; ; first = false {
 		s.releaseExpiredTasks(ctx)
+		s.expireSessions(ctx)
 		if first {
 			s.relinkOnce(ctx)
+			s.fillRanksOnce(ctx)
+			s.noteNoUser(ctx)
 		}
 		if s.embed != nil {
 			s.indexOnce(ctx)
@@ -170,6 +179,17 @@ func (s *Server) RunWorker(ctx context.Context) error {
 		case <-ticks:
 		}
 	}
+}
+
+// noteNoUser says at start, once, when nobody can sign in to the console:
+// no route makes a user, so the first is the command line's. A store that
+// fails here says nothing — the doctor names it.
+func (s *Server) noteNoUser(ctx context.Context) {
+	users, err := s.svc.ListUsers(ctx)
+	if err != nil || len(users) > 0 {
+		return
+	}
+	s.logger.Warn("capsa: no user can sign in to the console; make the first with `capsa user add --login NAME`")
 }
 
 // relinkOnce is the relink pass at start: every bundle's links are made
@@ -187,6 +207,22 @@ func (s *Server) relinkOnce(ctx context.Context) {
 	}
 }
 
+// fillRanksOnce is the rank pass at start (P3g): every task written
+// before the rank existed gets `created_at` as its rank, so the queue — the
+// board's order — sees it; a task never slips past «next» for want of a
+// rank. Once a run, and idempotent: a second start finds nothing. A failure
+// is logged and left for the next start.
+func (s *Server) fillRanksOnce(ctx context.Context) {
+	filled, err := s.svc.FillTaskRanks(ctx)
+	switch {
+	case errors.Is(err, context.Canceled):
+	case err != nil:
+		s.logger.Warn("capsa: giving tasks their rank at start; the next start tries again", "error", err, "tasks", filled)
+	case filled > 0:
+		s.logger.Info("capsa: tasks ranked at start", "tasks", filled)
+	}
+}
+
 // releaseExpiredTasks is one pass of the lease janitor: a task whose holder
 // went silent goes back to open. It needs no embeddings provider.
 func (s *Server) releaseExpiredTasks(ctx context.Context) {
@@ -199,6 +235,22 @@ func (s *Server) releaseExpiredTasks(ctx context.Context) {
 	}
 	if n > 0 {
 		s.logger.Info("capsa: tasks released whose lease ran out", "count", n)
+	}
+}
+
+// expireSessions is one pass of the session janitor, beside the lease one:
+// a session whose end passed is removed, and the cookie that carried it is
+// a dead one from then on. It needs no embeddings provider.
+func (s *Server) expireSessions(ctx context.Context) {
+	n, err := s.svc.ExpireSessions(ctx)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.logger.Warn("capsa: expiring sessions", "error", err)
+		}
+		return
+	}
+	if n > 0 {
+		s.logger.Info("capsa: sessions removed whose end passed", "count", n)
 	}
 }
 

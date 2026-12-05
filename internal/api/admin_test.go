@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -602,6 +603,38 @@ func TestAdminTasks(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, call(t, h, "POST", "/api/admin/bundles/ops/tasks/release", admin, `{"path":"tasks/first"}`).status)
 	assert.Equal(t, http.StatusBadRequest, call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/first"}`).status, "a failed task is not open")
 
+	// Cancel and reopen (journal 027): the failed task is open again by any
+	// admin token, an open one is cancelled the same way, a claimed one by
+	// the token that holds it alone — another's is 403 — and a cancelled
+	// task is out of the queue.
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/reopen", admin, `{"path":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "open", r.obj()["status"])
+	assert.Equal(t, float64(4), r.obj()["version"])
+	assert.Equal(t, http.StatusBadRequest, call(t, h, "POST", "/api/admin/bundles/ops/tasks/reopen", admin, `{"path":"tasks/first"}`).status, "an open task is not reopened")
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/cancel", admin, `{"path":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "cancelled", r.obj()["status"])
+	assert.Equal(t, float64(5), r.obj()["version"])
+	assert.Equal(t, http.StatusBadRequest, call(t, h, "POST", "/api/admin/bundles/ops/tasks/cancel", admin, `{"path":"tasks/first"}`).status, "a cancelled task is not cancelled again")
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/reopen", admin, `{"path":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, float64(6), r.obj()["version"])
+	// The holder is another admin token here: the route needs the admin scope.
+	rivalKey, rival, err := svc.CreateToken(t.Context(), "test", "rival", []string{store.ScopeWrite, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), rival, "ops", "tasks/first", "")
+	require.NoError(t, err)
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/cancel", admin, `{"path":"tasks/first"}`)
+	assert.Equal(t, http.StatusForbidden, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "held by another token")
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/cancel", rivalKey, `{"path":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "cancelled", r.obj()["status"])
+	assert.Equal(t, float64(8), r.obj()["version"])
+	assert.Equal(t, http.StatusBadRequest, call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/first"}`).status, "a cancelled task is not claimed")
+	assert.Equal(t, http.StatusNotFound, call(t, h, "POST", "/api/admin/bundles/ops/tasks/cancel", admin, `{"path":"tasks/ghost"}`).status)
+
 	// A concept that is not a task answers 400; a foreign bundle, 403 or 404.
 	require.Equal(t, http.StatusCreated, call(t, h, "PUT", "/api/admin/bundles/ops/concepts/notes/plain", admin, `{"content":"---\ntype: Note\n---\nPlain.\n"}`).status)
 	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"notes/plain"}`)
@@ -623,6 +656,287 @@ func TestAdminTasks(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 3, creates)
+}
+
+// The journal of a task through the admin API: a note is appended under the
+// admin actor (201), the page reads newest first with next_before while more
+// follow, a lease of another token refuses a note (409), the token's bundle
+// restriction holds as on every route, and the audit row names no text.
+func TestAdminTaskNotes(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"beta"}`).status)
+	for _, title := range []string{"First", "Second"} {
+		require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, fmt.Sprintf(`{"title":%q}`, title)).status)
+	}
+	long := strings.Repeat("x", store.MaxTaskNoteText+1)
+
+	// Three notes, the newest with the largest id.
+	ids := make([]float64, 0, 3)
+	for _, text := range []string{"stopped at the first file", "stopped at the second", "stopped at the third file"} {
+		r := call(t, h, "POST", "/api/admin/bundles/ops/tasks/notes", admin, fmt.Sprintf(`{"path":"tasks/first","text":%q}`, text))
+		require.Equal(t, http.StatusCreated, r.status, r.raw)
+		assert.Equal(t, "ops", r.obj()["bundle"])
+		assert.Equal(t, "tasks/first", r.obj()["path"])
+		note := r.obj()["note"].(map[string]any)
+		assert.Greater(t, note["id"].(float64), float64(0))
+		assert.Contains(t, note["at"], "T")
+		ids = append(ids, note["id"].(float64))
+	}
+	assert.Greater(t, ids[1], ids[0])
+	assert.Greater(t, ids[2], ids[1])
+
+	// The whole journal: newest first, no cursor.
+	r := call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	notes := r.obj()["notes"].([]any)
+	require.Len(t, notes, 3)
+	assert.Equal(t, "stopped at the third file", notes[0].(map[string]any)["text"])
+	assert.Equal(t, ids[2], notes[0].(map[string]any)["id"])
+	assert.NotContains(t, r.obj(), "next_before", "the journal is read to its first note")
+
+	// A page of two names the page that follows; that page is the last one.
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first&limit=2", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	page := r.obj()["notes"].([]any)
+	require.Len(t, page, 2)
+	assert.Equal(t, ids[2], page[0].(map[string]any)["id"])
+	assert.Equal(t, ids[1], page[1].(map[string]any)["id"])
+	assert.Equal(t, ids[1], r.obj()["next_before"])
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first&limit=2&before="+strconv.FormatInt(int64(ids[1]), 10), admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	require.Len(t, r.obj()["notes"].([]any), 1)
+	assert.Equal(t, ids[0], r.obj()["notes"].([]any)[0].(map[string]any)["id"])
+	assert.NotContains(t, r.obj(), "next_before")
+
+	// A bare task's journal is an empty list; a bad request is 400, a
+	// missing task or bundle 404.
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/second", admin, "")
+	assert.JSONEq(t, `{"notes":[]}`, r.raw)
+	require.Equal(t, http.StatusCreated, call(t, h, "PUT", "/api/admin/bundles/ops/concepts/notes/plain", admin, `{"content":"---\ntype: Note\n---\nPlain.\n"}`).status)
+	for name, c := range map[string]struct {
+		method, path, body, detail string
+		status                     int
+	}{
+		"no path in the query": {"GET", "/api/admin/bundles/ops/tasks/notes", "", "the task's path", http.StatusBadRequest},
+		"before is not an id":  {"GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first&before=oldest", "", "a whole number", http.StatusBadRequest},
+		"unknown task":         {"GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/ghost", "", "not found", http.StatusNotFound},
+		"no path in the body":  {"POST", "/api/admin/bundles/ops/tasks/notes", `{"text":"x"}`, "the task's path", http.StatusBadRequest},
+		"empty text":           {"POST", "/api/admin/bundles/ops/tasks/notes", `{"path":"tasks/second","text":"   "}`, "1 to 2000 characters", http.StatusBadRequest},
+		"too long a text":      {"POST", "/api/admin/bundles/ops/tasks/notes", `{"path":"tasks/second","text":"` + long + `"}`, "1 to 2000 characters", http.StatusBadRequest},
+		"not a task":           {"POST", "/api/admin/bundles/ops/tasks/notes", `{"path":"notes/plain","text":"x"}`, "not a task: notes/plain", http.StatusBadRequest},
+		"unknown task, write":  {"POST", "/api/admin/bundles/ops/tasks/notes", `{"path":"tasks/ghost","text":"x"}`, "not found", http.StatusNotFound},
+		"unknown bundle":       {"POST", "/api/admin/bundles/ghost/tasks/notes", `{"path":"tasks/x","text":"x"}`, "not found", http.StatusNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := call(t, h, c.method, c.path, admin, c.body)
+			assert.Equal(t, c.status, r.status, r.raw)
+			assert.Contains(t, r.obj()["detail"], c.detail)
+		})
+	}
+
+	// A worker holds tasks/second: the admin's note is refused, the holder
+	// and the end named; the journal is still read.
+	_, worker, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), worker, "ops", "tasks/second", "")
+	require.NoError(t, err)
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/notes", admin, `{"path":"tasks/second","text":"the admin notes too"}`)
+	assert.Equal(t, http.StatusConflict, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "held by worker until")
+	assert.Equal(t, http.StatusOK, call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/second", admin, "").status)
+	// A put through the admin API meets the same lease: 409, not 500.
+	r = call(t, h, "PUT", "/api/admin/bundles/ops/concepts/tasks/second", admin, `{"content":"---\ntype: Task\ntitle: Second\n---\n1. Do it\n"}`)
+	assert.Equal(t, http.StatusConflict, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "held by worker until")
+
+	// The restriction: a foreign bundle reads as not found and writes 403;
+	// its own bundle it may note.
+	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/beta/tasks/notes?path=tasks/first", restricted, "").status)
+	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/beta/tasks/notes", restricted, `{"path":"tasks/x","text":"x"}`).status)
+	assert.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks/notes", restricted, `{"path":"tasks/first","text":"  kept for later  "}`).status)
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first", restricted, "")
+	notes = r.obj()["notes"].([]any)
+	require.Len(t, notes, 4)
+	assert.Equal(t, "kept for later", notes[0].(map[string]any)["text"], "trimmed")
+
+	// Every note is audited under the admin actor, with identifiers only:
+	// no note's text is in the feed.
+	r = call(t, h, "GET", "/api/admin/audit?limit=100", admin, "")
+	var noted int
+	for _, e := range r.obj()["audit"].([]any) {
+		if m := e.(map[string]any); m["action"] == store.ActionTaskNote {
+			noted++
+			assert.True(t, strings.HasPrefix(m["actor"].(string), "admin:"), "under the admin actor: %v", m["actor"])
+		}
+	}
+	assert.Equal(t, 4, noted, "the refused note wrote no row")
+	assert.NotContains(t, r.raw, "third file")
+	assert.NotContains(t, r.raw, "kept for later")
+	assert.NotContains(t, r.raw, "the admin notes too")
+}
+
+// The reorder route (P3g): the board alone arranges the queue. A rank given
+// is taken as it is — no version moves, and the audit row names the task and
+// the rank, identifiers only.
+func TestAdminReorderTaskByRank(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	adminTok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	for _, body := range []string{`{"title":"First"}`, `{"title":"Second","path":"tasks/second"}`} {
+		require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, body).status, body)
+	}
+	before, _, err := svc.ListTasks(t.Context(), adminTok, "ops", service.TaskFilter{Status: "all"})
+	require.NoError(t, err)
+	require.Len(t, before, 2)
+
+	r := call(t, h, "POST", "/api/admin/bundles/ops/tasks/reorder", admin, `{"path":"tasks/second","rank":1}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, float64(1), r.obj()["rank"])
+	assert.Equal(t, float64(0), r.obj()["renumbered"])
+
+	// The board's order moved, the task's version did not.
+	after, _, err := svc.ListTasks(t.Context(), adminTok, "ops", service.TaskFilter{Status: "all"})
+	require.NoError(t, err)
+	rank, version := map[string]int64{}, map[string]int{}
+	for _, v := range after {
+		rank[v.Path], version[v.Path] = v.Rank, v.Version
+	}
+	assert.Equal(t, int64(1), rank["tasks/second"])
+	assert.Less(t, rank["tasks/second"], rank["tasks/first"], "the second now sorts above the first")
+	for _, v := range before {
+		assert.Equal(t, v.Version, version[v.Path], "%s kept its version", v.Path)
+	}
+
+	// The feed carries the row: the action, the path, the admin actor —
+	// identifiers only, no title anywhere in it.
+	r = call(t, h, "GET", "/api/admin/audit?limit=100", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	reorders := 0
+	for _, e := range r.obj()["audit"].([]any) {
+		m := e.(map[string]any)
+		if m["action"] == store.ActionTaskReorder {
+			reorders++
+			assert.Equal(t, "tasks/second", m["path"])
+			assert.True(t, strings.HasPrefix(m["actor"].(string), "admin:"), "under the admin actor: %v", m["actor"])
+		}
+	}
+	assert.Equal(t, 1, reorders)
+	assert.NotContains(t, r.raw, "Second", "identifiers only: the title is not in the feed")
+}
+
+// A `before` reorder takes the place between the named task and its
+// predecessor. When the neighbours leave no integer between them, the whole
+// column is renumbered by the step first, and the answer counts the moves.
+func TestAdminReorderTaskBefore(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	adminTok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	for _, body := range []string{
+		`{"title":"First","path":"tasks/first"}`,
+		`{"title":"Second","path":"tasks/second"}`,
+		`{"title":"Third","path":"tasks/third"}`,
+	} {
+		require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, body).status, body)
+	}
+
+	// The third before the first — the top of the column, a rank under the
+	// first's, and no column had to move for it.
+	r := call(t, h, "POST", "/api/admin/bundles/ops/tasks/reorder", admin, `{"path":"tasks/third","before":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, float64(0), r.obj()["renumbered"], "there was room above")
+	ranks := taskRanks(t, svc, adminTok, "ops")
+	assert.Less(t, ranks["tasks/third"], ranks["tasks/first"])
+
+	// Two neighbours with no integer between them: a fourth task moves before
+	// the rank-11 one and the column spreads by the step to make room.
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, `{"title":"Fourth","path":"tasks/fourth"}`).status)
+	require.Equal(t, http.StatusOK, call(t, h, "POST", "/api/admin/bundles/ops/tasks/reorder", admin, `{"path":"tasks/first","rank":10}`).status)
+	require.Equal(t, http.StatusOK, call(t, h, "POST", "/api/admin/bundles/ops/tasks/reorder", admin, `{"path":"tasks/second","rank":11}`).status)
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/reorder", admin, `{"path":"tasks/fourth","before":"tasks/second"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Greater(t, r.obj()["renumbered"], float64(0), "the column was renumbered")
+	ranks = taskRanks(t, svc, adminTok, "ops")
+	assert.Less(t, ranks["tasks/first"], ranks["tasks/fourth"], "the fourth went between first and second")
+	assert.Less(t, ranks["tasks/fourth"], ranks["tasks/second"])
+}
+
+// taskRanks reads one bundle's board through the service's listing: the path
+// to the rank it carries.
+func taskRanks(t *testing.T, svc *service.Service, tok *store.Token, slug string) map[string]int64 {
+	t.Helper()
+	views, _, err := svc.ListTasks(t.Context(), tok, slug, service.TaskFilter{Status: "all"})
+	require.NoError(t, err)
+	out := make(map[string]int64, len(views))
+	for i := range views {
+		out[views[i].Path] = views[i].Rank
+	}
+	return out
+}
+
+// The refusals: the body needs the task's path and exactly one of rank and
+// before; an unknown task or bundle is not found.
+func TestAdminReorderTaskRefusals(t *testing.T) {
+	_, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, `{"title":"First","path":"tasks/first"}`).status)
+	for name, c := range map[string]struct {
+		path, body, detail string
+		status             int
+	}{
+		"no path in the body":  {"/api/admin/bundles/ops/tasks/reorder", `{"rank":1}`, "the body needs the task's path", http.StatusBadRequest},
+		"both rank and before": {"/api/admin/bundles/ops/tasks/reorder", `{"path":"tasks/first","rank":1,"before":"tasks/first"}`, "exactly one of the two", http.StatusBadRequest},
+		"neither":              {"/api/admin/bundles/ops/tasks/reorder", `{"path":"tasks/first"}`, "exactly one of the two", http.StatusBadRequest},
+		"unknown task":         {"/api/admin/bundles/ops/tasks/reorder", `{"path":"tasks/ghost","rank":1}`, "not found", http.StatusNotFound},
+		"unknown bundle":       {"/api/admin/bundles/ghost/tasks/reorder", `{"path":"tasks/first","rank":1}`, "not found", http.StatusNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := call(t, h, "POST", c.path, admin, c.body)
+			assert.Equal(t, c.status, r.status, r.raw)
+			assert.Contains(t, r.obj()["detail"], c.detail)
+		})
+	}
+}
+
+// A reorder under a lease: another token's live lease refuses it (409) with
+// the holder named; the holder reorders freely.
+func TestAdminReorderTaskUnderALease(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, `{"title":"First"}`).status)
+	holderKey, holder, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite, store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), holder, "ops", "tasks/first", "")
+	require.NoError(t, err)
+
+	r := call(t, h, "POST", "/api/admin/bundles/ops/tasks/reorder", admin, `{"path":"tasks/first","rank":1}`)
+	assert.Equal(t, http.StatusConflict, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "held by worker until")
+
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/reorder", holderKey, `{"path":"tasks/first","rank":1}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, float64(1), r.obj()["rank"])
+}
+
+// The bundle restriction holds as on every task route: a foreign bundle is
+// forbidden (403, as cancel is), its own bundle it may arrange.
+func TestAdminReorderTaskBundleRestriction(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	for _, slug := range []string{"ops", "beta"} {
+		require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, fmt.Sprintf(`{"slug":%q}`, slug)).status)
+	}
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, `{"title":"First"}`).status)
+	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
+	require.NoError(t, err)
+
+	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/beta/tasks/reorder", restricted, `{"path":"tasks/x","rank":1}`).status)
+	r := call(t, h, "POST", "/api/admin/bundles/ops/tasks/reorder", restricted, `{"path":"tasks/first","rank":1}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, float64(1), r.obj()["rank"])
 }
 
 // The skill routes: writing a skill through the admin API takes the skills
@@ -801,4 +1115,38 @@ func TestAdminEpisodes(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, log.Episodes, 2)
 	assert.Equal(t, "noop", log.Episodes[0].Outcome, "newest first: the second note was marked")
+}
+
+// A claim through the admin API names its entry (P3c): the lease's harness
+// is admin-api, a session and a machine unknown, and the answer carries when
+// the lease was taken; the listing's lease says the same.
+func TestAdminTaskClaimNamesTheEntry(t *testing.T) {
+	_, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, `{"title":"First"}`).status)
+
+	r := call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim-next", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	task := r.obj()["task"].(map[string]any)
+	assert.Equal(t, "admin-api", task["harness"])
+	assert.Equal(t, "unknown", task["session"])
+	assert.Equal(t, "unknown", task["machine"])
+	assert.Contains(t, task, "claimed_at")
+	assert.Contains(t, task, "lease_expires_at")
+
+	// A claim on the held task meets the conflict, as TestAdminTasks pins;
+	// the renewal is its own route and keeps the three.
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/first"}`)
+	assert.Equal(t, http.StatusConflict, r.status, r.raw)
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/renew", admin, `{"path":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "admin-api", r.obj()["harness"], "the renewal keeps the identity")
+
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks?status=in_progress", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	lease := r.obj()["tasks"].([]any)[0].(map[string]any)["lease"].(map[string]any)
+	assert.Equal(t, "admin-api", lease["harness"])
+	assert.Equal(t, "unknown", lease["session"])
+	assert.Contains(t, lease, "claimed_at")
+	assert.Contains(t, lease, "expires_at")
 }
