@@ -645,22 +645,22 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
     <section class="section full" id="proof" aria-labelledby="proof-title">
       <div class="section-head">
         <h2 id="proof-title">Measured, blind, on a real corpus</h2>
-        <p>75 questions over a real OKF bundle of 899 files, written by a separate agent that knew nothing of the retrieval methods. 70 answerable, 5 not.</p>
+        <p>75 questions over a real OKF bundle of 899 files, written by a separate agent that knew nothing of the retrieval methods. 70 answerable, 5 not. Every figure below was measured on 2026-12-03, on the store capsa had before HelixDB; on the graph the same questions are not measured yet.</p>
       </div>
       <div class="section-body">
         <div class="bars demo" id="bars" data-demo="bars" data-step="4">
           <ol>
-            <li><span class="bar-label">the fallback: words, no embedding provider <span class="chip">a floor</span></span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">24 %</span></li>
+            <li><span class="bar-label">the word search as it was before the graph <span class="chip">a floor</span></span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">24 %</span></li>
             <li><span class="bar-label">grep, literal</span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">37 %</span></li>
             <li><span class="bar-label">vectors, <span class="mono">bge-m3</span> (local)</span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">91 %</span></li>
             <li class="lead"><span class="bar-label">vectors, <span class="mono">qwen3-embedding-8b</span> <span class="chip chip-ok">default</span></span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">93 %</span></li>
           </ol>
-          <p class="bar-caption">R@5, strict gold set: a hit is the gold file among the first five. Vectors and grep from <code>docs/eval/models_strict.md</code>; the fallback through the product's own <code>memory_search</code>, its default since 2026-12-03, from <code>docs/eval/fts_neutral.md</code>. On this corpus the fallback sits under grep: no language is named in the code, and the price is paid here, in the last resort. The vector bars are the product.</p>
+          <p class="bar-caption">R@5, strict gold set: a hit is the gold file among the first five. Vectors and grep from <code>docs/eval/models_strict.md</code>; the word search from <code>docs/eval/fts_neutral.md</code> — all on the store capsa had before HelixDB, where that search sat under grep: no language is named in the code, and the price is paid here, in the last resort. The product's word search is BM25 on the engine's own index today, not measured on the graph yet; the vector bars are what those two models did on that store.</p>
           <button type="button" class="btn btn-quiet replay" data-replay="bars" hidden>Replay</button>
         </div>
         <div class="table-wrap">
           <table>
-            <caption>Strict gold set, 70 answerable questions. File-level recall: a hit is the gold file in the top-k. The vectors and grep: <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/models_strict.md">docs/eval/models_strict.md</a>. The fallback (2026-12-03): <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/fts_neutral.md">docs/eval/fts_neutral.md</a>, measured through <code>memory_search</code> with no embedding provider; the 69 % an earlier report gave for full-text over chunks was a spike with its own loader and a stop list for two languages, never the product. <strong>The caveat:</strong> the question set is not published because it references private documents.</caption>
+            <caption>Strict gold set, 70 answerable questions, all measured before the graph on 2026-12-03. File-level recall: a hit is the gold file in the top-k. The vectors and grep: <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/models_strict.md">docs/eval/models_strict.md</a>. The fallback (2026-12-03): <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/fts_neutral.md">docs/eval/fts_neutral.md</a>, measured through <code>memory_search</code> with no embedding provider; the 69 % an earlier report gave for full-text over chunks was a spike with its own loader and a stop list for two languages, never the product. <strong>The caveat:</strong> the question set is not published because it references private documents.</caption>
             <thead>
               <tr>
                 <th scope="col">Method</th>
@@ -669,7 +669,7 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
               </tr>
             </thead>
             <tbody>
-              <tr><td>The fallback: words and word prefixes, no embedding provider <span class="chip">a floor</span></td><td class="num">9%</td><td class="num">16%</td><td class="num">24%</td><td class="num">29%</td><td class="num">0.142</td><td class="num">—</td></tr>
+              <tr><td>The word search before the graph: words and word prefixes, no embedding provider — a search the product no longer has <span class="chip">a floor</span></td><td class="num">9%</td><td class="num">16%</td><td class="num">24%</td><td class="num">29%</td><td class="num">0.142</td><td class="num">—</td></tr>
               <tr><td>grep, literal</td><td class="num">6%</td><td class="num">29%</td><td class="num">37%</td><td class="num">61%</td><td class="num">0.224</td><td class="num">420.7</td></tr>
               <tr><td>vectors, <span class="mono">bge-m3</span> on a local Ollama</td><td class="num">60%</td><td class="num">86%</td><td class="num">91%</td><td class="num">96%</td><td class="num">0.727</td><td class="num">3.3</td></tr>
               <tr><td>vectors, <span class="mono">qwen3-embedding-8b</span> <span class="chip chip-ok">default</span></td><td class="num">70%</td><td class="num">89%</td><td class="num">93%</td><td class="num">97%</td><td class="num">0.804</td><td class="num">2.2</td></tr>
