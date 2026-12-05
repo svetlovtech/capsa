@@ -174,6 +174,10 @@ type conceptPlan struct {
 	cites     []map[string]any
 	linkPaths []string // the distinct targets of its links, sorted
 	files     *filePlan
+	// normalise is the repository's own (Repo.SetNormalisedWords): with the
+	// word search's opt-in normalisation on, every chunk row carries its
+	// `text_norm` (fts_norm.go).
+	normalise bool
 }
 
 // filePlan is a write's skill files: the rows the request writes and whether
@@ -190,9 +194,13 @@ type filePlan struct {
 // refused here — before anything is sent — for a set of files that is not
 // one path per file.
 //
+// plan is what one write of the concept will ask: read beside the stored
+// concept. normalise is the repository's setting of the word search
+// (Repo.SetNormalisedWords): on, every chunk carries its `text_norm`.
+//
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
-func plan(c *Concept, o WriteOptions, rd conceptRead, slug string) (*conceptPlan, error) {
-	p := &conceptPlan{read: 0}
+func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise bool) (*conceptPlan, error) {
+	p := &conceptPlan{normalise: normalise}
 	if rd.found {
 		p.read = rd.version
 	}
@@ -211,13 +219,13 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string) (*conceptPlan
 		if s, ok := byText[ch.Heading+"\x00"+ch.Text]; ok {
 			p.vchunks = append(p.vchunks, map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, "text": ch.Text,
 				"embedding": s.vector, "model": s.model, "pending": s.pending})
-			if o.normalise {
+			if p.normalise {
 				p.vchunks[len(p.vchunks)-1][PropTextNorm] = normChunkText(ch.Heading, ch.Text)
 			}
 			continue
 		}
 		row := map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, "text": ch.Text}
-		if o.normalise {
+		if p.normalise {
 			row[PropTextNorm] = normChunkText(ch.Heading, ch.Text)
 		}
 		p.chunks = append(p.chunks, row)
@@ -299,7 +307,6 @@ const writeRounds = 4
 
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bool, actor string, o WriteOptions, opts ...SendOption) (UpsertConceptResult, error) {
-	o.normalise = r.norm
 	var last int
 	for range writeRounds {
 		if draft {
@@ -316,7 +323,7 @@ func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bo
 		if err != nil {
 			return UpsertConceptResult{}, opErr("upsert concept", err)
 		}
-		p, err := plan(c, o, rd, b.Slug)
+		p, err := plan(c, o, rd, b.Slug, r.norm)
 		if err != nil {
 			return UpsertConceptResult{}, fmt.Errorf("upsert concept: %w", err)
 		}
@@ -462,15 +469,15 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 			helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")),
 			helix.Prop("text", helix.ExprParam("text")), helix.Prop("pending", helix.ExprVal(true)),
 		}
-		if o.normalise {
-			chunkProps = append(chunkProps, normProp(o.normalise)...)
+		if p.normalise {
+			chunkProps = append(chunkProps, normProp(p.normalise)...)
 		}
 		w.Children("chunk_rows", lane, helixdb.LabelChunk, helixdb.EdgeHasChunk, chunkProps)
 		vchunkProps := append(helix.Props{
 			helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")),
 			helix.Prop("text", helix.ExprParam("text")), helix.Prop("embedding", helix.ExprParam("embedding")),
 			helix.Prop("embedding_model", helix.ExprParam("model")), helix.Prop("pending", helix.ExprParam("pending")),
-		}, normProp(o.normalise)...)
+		}, normProp(p.normalise)...)
 		w.Each("vchunk_rows", func(bd *writeBody) {
 			bd.Bind("_child", helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelChunk, vchunkProps))
 			bd.Bind("_edge", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasChunk, helix.NodeVar("_child"), nil))
@@ -546,14 +553,14 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	}
 	chunkFields := map[string]helix.QueryParamType{
 		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString()}
-	if o.normalise {
+	if p.normalise {
 		chunkFields[PropTextNorm] = helix.ParamTypeString()
 	}
 	w.Rows("chunk_rows", p.chunks, obj(chunkFields))
 	vchunkFields := map[string]helix.QueryParamType{
 		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString(),
 		"embedding": helix.ParamTypeArray(helix.ParamTypeF32()), "model": helix.ParamTypeString(), "pending": helix.ParamTypeBool()}
-	if o.normalise {
+	if p.normalise {
 		vchunkFields[PropTextNorm] = helix.ParamTypeString()
 	}
 	w.Rows("vchunk_rows", p.vchunks, obj(vchunkFields))

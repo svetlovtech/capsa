@@ -148,11 +148,6 @@ type WriteOptions struct {
 	// 021's pair (lease.go).
 	AnyLeaseRefuses bool
 
-	// normalise is the repository's own (Repo.SetNormalisedWords): a chunk
-	// is stored with its `text_norm` when the word search's opt-in
-	// normalisation is on. No caller sets it: writeConcept does.
-	normalise bool
-
 	// Chunks are the concept's new chunks, written in the same request as
 	// the concept (nil: only the concept).
 	Chunks []ChunkInput
