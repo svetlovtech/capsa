@@ -248,6 +248,18 @@ v0.0.13–v0.0.21.
 - **`GET /v2/diagnostics`** names a filter that scans without an index and a
   dropped generation that waits for compaction; `helix doctor --url <URL>`
   is the same report from the CLI, exit 1 on a failure.
+- **The query log grows, and no retention is built** (measured 2026-12-05,
+  `BenchmarkH1QueryLog` and `BenchmarkH1SearchRows` in the tree). Every
+  search writes one `QueryLog` row — a thousand searches of the product, a
+  thousand rows — at about 1 ms unawaited and about 3.3 MiB of the server's
+  memory a thousand rows, never given back: 1,000 searches a day are 1.2 GiB
+  a year. An aggregate over the label is linear, 16.4 µs a row (1.6 s at
+  100,000), so the statistics are counters: a fold takes a page of rows
+  after a watermark into a counter a tool, off the search's path
+  (`Service.FoldQueryLog`, the janitor's door; `Stats` folds a small page
+  before it reads), and `QueryStats` reads the counters and the unfolded
+  tail. Until a janitor's pass deletes old rows, the log's size is the
+  installation's to watch.
 
 ## 7. Known issues that touch capsa (GitHub, read 2026-12-03)
 

@@ -1,0 +1,85 @@
+package service
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The statistics of Stats answer what the log holds before anything is
+// folded (the tail is the whole log), after the service's own fold, and
+// after a page that landed already. Seven rows of two tools, as the store's
+// fold test writes them.
+func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
+	svc, repo := newService(t, embed.NewFake(1024))
+	ctx := t.Context()
+	want := []store.QueryStats{
+		{Tool: "admin_search", Calls: 2, AvgLatencyMs: 6.5, AvgResults: 1},
+		{Tool: "memory_search", Calls: 5, VectorCalls: 3, AvgLatencyMs: 50, AvgResults: 2.8},
+	}
+	for _, e := range []struct {
+		tool, mode string
+		latency    time.Duration
+		results    int
+	}{
+		{"memory_search", "vector", 150 * time.Millisecond, 3},
+		{"memory_search", "fts", 20 * time.Millisecond, 0},
+		{"admin_search", "vector+rerank", 5 * time.Millisecond, 1},
+		{"memory_search", "vector", 10 * time.Millisecond, 2},
+		{"memory_search", "fts", 30 * time.Millisecond, 4},
+		{"admin_search", "fts", 8 * time.Millisecond, 1},
+		{"memory_search", "vector", 40 * time.Millisecond, 5},
+	} {
+		require.NoError(t, repo.QueryLog(ctx, "", e.tool, "q", "", e.mode, e.latency, e.results, nil))
+	}
+	withoutTime := func(st *Stats) []store.QueryStats {
+		out := make([]store.QueryStats, len(st.Queries))
+		for i, q := range st.Queries {
+			out[i] = q
+			out[i].LastUsedAt = nil
+		}
+		return out
+	}
+	agrees := func(step string) {
+		t.Helper()
+		st, err := svc.Stats(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, want, withoutTime(st), step)
+		require.NotEmpty(t, st.Queries)
+		assert.NotNil(t, st.Queries[0].LastUsedAt, step)
+	}
+
+	agrees("nothing folded: Stats reads the whole log as the tail")
+
+	// Rows just written are within the grace: the service's fold takes
+	// nothing — on the clock of now, by either door — and Stats is unchanged.
+	svc.foldQueryLog(ctx, time.Now())
+	n, err := svc.FoldQueryLog(ctx, 100)
+	require.NoError(t, err)
+	assert.Zero(t, n, "rows within the grace stay for the next page")
+	agrees("within the grace nothing is folded")
+
+	// A clock past the grace: the fold Stats runs takes every row in pages
+	// of statsFoldRows (fewer than a page here), and Stats answers the same
+	// from the counters.
+	svc.foldQueryLog(ctx, time.Now().Add(time.Hour))
+	agrees("everything folded: Stats reads the counters")
+
+	// The page landed: the fold again takes nothing.
+	svc.foldQueryLog(ctx, time.Now().Add(time.Hour))
+	agrees("a log folded whole gives the fold nothing")
+
+	// A row written after the fold is the tail: counted by the next Stats.
+	require.NoError(t, repo.QueryLog(ctx, "", "admin_search", "q", "", "fts", 3*time.Millisecond, 0, nil))
+	st, err := svc.Stats(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []store.QueryStats{
+		{Tool: "admin_search", Calls: 3, AvgLatencyMs: float64(16) / 3, AvgResults: float64(2) / 3},
+		want[1],
+	}, withoutTime(st), "a row after the fold is the tail")
+}
