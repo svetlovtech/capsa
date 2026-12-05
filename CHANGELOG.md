@@ -178,6 +178,7 @@
 
 ### Fixed
 
+- CodeRabbit's configuration failed its own schema: a tone longer than 250 characters took the whole file down, and every review ran on defaults. The tone is 241 characters now, and the repository's rules reach the review.
 - Two sentences of the setup skill were stale: `capsa import` prints one JSON document (not two, so `jq` reads it whole), and `memory_edit` and `memory_changes` are registered tools with rows of their own.
 - `capsa import --dir .` (and a bundle root whose own name starts with a dot) scanned nothing and reported an empty bundle; with `--prune` it removed every concept of the bundle. The bundle root is scanned however it was named.
 - The gate help text of the admin console named `capsa token create -name admin -scopes admin`, which Cobra reads as `-n ame` and `-s copes`; it says `--name` and `--scopes` now.
