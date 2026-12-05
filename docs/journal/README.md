@@ -94,3 +94,4 @@ claimed.
 | 030 | 2026-12-05 | [The store on the graph as built: one request a write, no transaction across them](030-2026-12-05-one-request-a-write-and-no-transaction-across-them.md) |
 | 031 | 2026-12-05 | [What the suite found when the families met: a fixture that repeated the bug](031-2026-12-05-a-fixture-that-repeated-the-bug.md) |
 | 032 | 2026-12-04 | [A refused write writes no file: the files lane takes the write's version](032-2026-12-04-a-refused-write-writes-no-file.md) |
+| 033 | 2026-12-04 | [One server, one test at a time: the harness's lock and its `TestMain`](033-2026-12-04-one-server-one-test-at-a-time.md) |
