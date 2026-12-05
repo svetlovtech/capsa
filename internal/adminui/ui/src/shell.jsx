@@ -6,6 +6,7 @@ import { Dialog, Failure, Panes, View } from './ui.jsx'
 import SearchScreen from './search.jsx'
 import BrowseScreen from './browse.jsx'
 import StateScreen from './state.jsx'
+import BoardScreen from './board.jsx'
 import QueueScreen from './queue.jsx'
 
 // The navigation is by the three users' tasks, not by the API: seven
@@ -24,7 +25,7 @@ export const SECTIONS = [
 
 // SCREENS maps a section's path to its screen; a section without an entry is
 // pending. The screens arrive one step at a time.
-const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/queue': QueueScreen, '/state': StateScreen }
+const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/board': BoardScreen, '/queue': QueueScreen, '/state': StateScreen }
 
 // sectionOf is the section a route belongs to: the section's own path, or a
 // screen's route under it (/browse/<slug>/<path…>). The nav marks the same.
