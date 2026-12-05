@@ -137,7 +137,7 @@ by what the host has:
   docker cp "$cid":/bin/helix-server ~/.local/bin/helix-server && docker rm "$cid"
   mkdir -p ~/.local/share/helix
   HELIX_HTTP_ADDR=127.0.0.1:6969 HELIX_GRPC_ADDR=127.0.0.1:8081 \
-  HELIX_DATA_DIR="$HOME/.local/share/helix" \
+  HELIX_DATA_DIR="$HOME/.local/share/helix" HELIX_WAL_FLUSH_INTERVAL_MS=5 \
   HELIX_TELEMETRY_LEVEL=off DO_NOT_TRACK=1 ~/.local/bin/helix-server
   ```
 
@@ -148,7 +148,13 @@ by what the host has:
   interface by default — `0.0.0.0:8080` and `0.0.0.0:8081` — and the server has
   no authentication and no TLS of its own, so any machine that reaches the port
   reads and writes everything. `HELIX_DATA_DIR`: without it the graph is in
-  memory and lost at the stop — `capsa doctor` warns. The last two variables
+  memory and lost at the stop — `capsa doctor` warns. `HELIX_WAL_FLUSH_INTERVAL_MS`:
+  how often the server flushes its write-ahead log, 100 ms by default — and an
+  awaited write (every put, every claim) returns at the next flush. The compose
+  file sets 5; set it on a server you run yourself (measured 2026-12-05, one
+  durable server: a put 70.3 ms p50 at 100 and 22.3 at 5, the server's CPU a
+  quarter more under a sustained load of writes, 1.8 % of a core idle against
+  0.4; `docs/helixdb.md`, section 6). The last two variables
   turn the server's usage telemetry off (it is `basic` by default). Stop a
   server by its pid, never by a pattern: a `pkill -f` of it ends the shell that
   runs the command.
@@ -214,6 +220,7 @@ Description=HelixDB — the database capsa talks to
 Environment=HELIX_HTTP_ADDR=127.0.0.1:6969
 Environment=HELIX_GRPC_ADDR=127.0.0.1:8081
 Environment=HELIX_DATA_DIR=%h/.local/share/helix
+Environment=HELIX_WAL_FLUSH_INTERVAL_MS=5
 Environment=HELIX_TELEMETRY_LEVEL=off
 Environment=DO_NOT_TRACK=1
 ExecStart=%h/.local/bin/helix-server
