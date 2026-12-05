@@ -661,9 +661,12 @@ golangci-lint fmt --diff ./...     # gofmt + goimports: exits 1 on a file it wou
 golangci-lint run ./...            # .golangci.yml; the CI gate (new code is linted against origin/main)
 scripts/thirdparty.sh              # the licences of what the binary bundles; non-zero on a problem
 
-# the tests need a HelixDB server: the pinned image is copied out once (Docker), or HELIX_BIN names a binary
-# or HELIX_URL a server that keeps its graph in memory; without any of the three they skip, and say so
+# four kinds of tests (AGENTS.md §5, rule 8). Unit: nothing to start. With the test server: the pinned image is
+# copied out once (Docker), or HELIX_BIN names a binary or HELIX_URL a server that keeps its graph in memory;
+# without any of the three they skip, and say so — a skip is not a pass
 go test -race -shuffle=on -count=1 ./...
+go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/   # the unit packages alone
+HELIX_URL=http://127.0.0.1:6969 go test -race -count=1 ./internal/helixdb/ -run '^TestLive'      # the live tests: a throwaway server that is already running
 make cover                         # the same with a profile: the coverage of every package and the total
 make smoke                         # end-to-end: build, doctor, serve, import, MCP search, export (starts the image itself, or takes SMOKE_HELIX_URL)
 ```

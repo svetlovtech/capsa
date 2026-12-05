@@ -74,6 +74,8 @@ jobs:
   # copied out once; every test binary starts its own server and the packages
   # run in parallel), with -race, shuffled, and a coverage gate on the total.
   # -------------------------------------------------------------------------
+  # The unit tests and the tests with the server, in one go test ./...: the
+  # live tests are the job after this one.
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -138,6 +140,83 @@ jobs:
           name: coverage
           path: coverage.out
           retention-days: 7
+
+  # -------------------------------------------------------------------------
+  # The live tests (AGENTS.md §5, rule 8): the TestLive* of internal/helixdb
+  # check what the engine itself does with a request, and need a server that
+  # is already running — HELIX_URL. The Test job sets HELIX_BIN alone, so
+  # there they skip; here the pinned server is started and they run against
+  # it. One of them empties the whole graph: the server is this job's own
+  # and goes with the runner.
+  # -------------------------------------------------------------------------
+  live:
+    name: Live tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      HELIX_URL: http://127.0.0.1:6969
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The server binary out of the pinned image, as the Test job takes it.
+      - name: Copy the HelixDB server out of the pinned image
+        run: |
+          docker create --name helix-extract ghcr.io/helixdb/helixdb:v0.0.21
+          docker cp helix-extract:/bin/helix-server /usr/local/bin/helix-server
+          docker rm helix-extract
+          chmod 0755 /usr/local/bin/helix-server
+
+      # In memory, its write-ahead log flushed every millisecond, no
+      # telemetry: the environment internal/testdb gives a server it starts.
+      - name: Start the server
+        run: |
+          HELIX_HTTP_ADDR=127.0.0.1:6969 HELIX_GRPC_ADDR=127.0.0.1:6970 \
+            HELIX_WAL_FLUSH_INTERVAL_MS=1 HELIX_TELEMETRY_LEVEL=off DO_NOT_TRACK=1 \
+            /usr/local/bin/helix-server > "$RUNNER_TEMP/helix.log" 2>&1 &
+          echo "$!" > "$RUNNER_TEMP/helix.pid"
+          for i in $(seq 1 60); do
+            if curl -fsS -m 2 "$HELIX_URL/readyz" > /dev/null 2>&1; then
+              echo "the server answers /readyz (try $i)"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::the server did not answer /readyz in 60 s"
+          cat "$RUNNER_TEMP/helix.log"
+          exit 1
+
+      # A skip is not a pass, and a pattern that matches nothing is not a
+      # run: the passed top-level tests are counted against the TestLive
+      # functions of the file.
+      - name: The live tests
+        run: |
+          if ! go test -race -count=1 -json ./internal/helixdb/ -run '^TestLive' > live.json; then
+            echo "::error::a live test failed:"
+            jq -r 'select(.Action == "output") | .Output' live.json | tail -n 80
+            exit 1
+          fi
+          jq -r 'select(.Action == "pass" and .Test != null and (.Test | contains("/") | not)) | .Test' live.json > passed.txt
+          if jq -e 'select(.Action == "skip" and .Test != null)' live.json > skipped.json; then
+            echo "::error::a live test skipped — HELIX_URL is set here, so a skip is a defect:"
+            jq -r '.Test' skipped.json
+            exit 1
+          fi
+          want="$(grep -c -E '^func TestLive' internal/helixdb/live_test.go)"
+          echo "live tests passed: $(wc -l < passed.txt) of $want defined"
+          test "$(wc -l < passed.txt)" -eq "$want"
+
+      - name: Stop the server
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/helix.pid" ]; then kill "$(cat "$RUNNER_TEMP/helix.pid")" 2>/dev/null || true; fi
+          tail -n 20 "$RUNNER_TEMP/helix.log" 2>/dev/null || true
 
   # -------------------------------------------------------------------------
   # The licences of every module the binary bundles, and the NOTICE files

@@ -114,15 +114,14 @@ client of one server) → HelixDB.
 
 ## 2. Commands
 
-Run from the repo root. The tests need a HelixDB server (v0.0.21 is what capsa is
-tested on): `internal/testdb` copies it out of the image once and starts one server
-per test binary, or takes `HELIX_BIN` (a binary) or `HELIX_URL` (a server that keeps
-its graph in memory); **without any of the three they skip — and say so; a skip is
-not a pass.**
+Run from the repo root. **Tests come in four kinds (§5, rule 8)** and the commands
+differ by what they need started. A skip is not a pass.
 
 ```bash
 go build ./... && go vet ./...
-go test -race ./...                         # the whole suite (CI runs it with -shuffle=on -count=1)
+go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/   # the unit packages: no server, nothing to start
+go test -race ./...                         # unit + server tests (CI: the Test job, -shuffle=on -count=1). testdb starts a HelixDB (v0.0.21) per test binary — from the pinned image (Docker), HELIX_BIN or HELIX_URL; without one they skip
+HELIX_URL=http://127.0.0.1:6969 go test -race -count=1 ./internal/helixdb/ -run '^TestLive'   # the live tests (CI: the Live tests job): a server that is already running, a throwaway
 go test -race ./internal/store/ -run TestSearchFTSMatchesWordsAsTheIndexTokenises -v   # one test
 make cover                                  # the suite with a profile, the coverage per package and the total
 golangci-lint run ./...                     # the CI gate (.golangci.yml; run from the repo root)
@@ -342,9 +341,34 @@ minutes away from its first write.
    anything that needs a chunk's words reads through the store.
 7. **No LLM in retrieval; hybrid ranking is never the default.** A failing reranker
    falls back to the search order, never to an error.
-8. **Tests**: `-race`, testify, table-driven, no network, no timing, no randomness.
-   Tests that need the store use `testdb.New(t)`; embeddings use `embed.NewFake`. A
-   flaky test is rewritten or removed, never skipped.
+8. **Tests come in kinds, and a test says its kind by what it calls — never by its
+   name alone** (`TestLive*` is the one name that is a kind):
+   - **Unit** — no server: the logic under an interface, `embed.NewFake` for the
+     embeddings, `httptest` for an HTTP client. Nothing to start; a unit test never
+     imports `internal/testdb`.
+   - **With the test server** — `testdb.New(t)`, or `testdb.Another(t, …)` for a
+     second one: an empty graph with every index built, on a server the test binary
+     owns, emptied before every test — never `t.Parallel()` with it — and the
+     package carries `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`.
+     Without a server (§2) the test SKIPS, and a skip is not a pass.
+   - **Live** — `TestLive*`, in `internal/helixdb` alone: what the *engine* does
+     with a request (an index's semantics, a retry, a timestamp, the diagnostics).
+     They need a server that is already running, named by `HELIX_URL`, and they are
+     destructive on it — one empties the whole graph — so it is a throwaway. Where
+     `HELIX_URL` is unset they skip, silently green: CI runs them in the `Live tests`
+     job and fails on a skip.
+   - **Over private material** — skip without it, on purpose (`TestX1KeptAnswers`:
+     `X1_KEPT_DIR`, `X1_QUESTIONS`): the benchmark is private; such a test never
+     runs on a runner and never carries the material.
+   In every kind: `-race`, testify, table-driven; no network beyond the loopback
+   a test's own server listens on; no timing a slow machine can break (a test that
+   measures an interval — `TestAnUnawaitedSequenceEndsInOneInterval` — runs on a
+   server of its own, with the interval it names, and bounds wide enough to say so
+   in a comment); no randomness; a flaky test is rewritten or removed, never
+   skipped. **A new test is
+   a unit test unless what it checks is the server's answer**; the kinds are not
+   mixed in one test — a test with the server does not also stub what the server
+   would answer.
 9. **Keep the docs in step** with every flag, variable, tool or route: README,
    `.env.example`, `skills/capsa-setup/SKILL.md`. Add a line under `[Unreleased]` in
    `CHANGELOG.md`.
@@ -357,6 +381,12 @@ minutes away from its first write.
 
 ## 6. Pitfalls
 
+- **A green `go test ./...` proves what ran, not what was skipped.** Without Docker,
+  `HELIX_BIN` or `HELIX_URL` the server tests skip; the live tests skip wherever
+  `HELIX_URL` is unset. Count them before calling a suite green, with the exit
+  status of `go test` kept — never through a pipe, whose status is `grep`'s:
+  `go test -race -json ./... > suite.json; echo "go test exit=$?"; grep -c
+  '"Action":"skip"' suite.json`.
 - `.env` in the working directory **wins over the environment** (`godotenv.Overload`);
   `ENV_FILE` names another file. A stale `.env` overrides your exported variables.
 - `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` is read with `envInstruction`: an unset value is
@@ -455,7 +485,8 @@ minutes away from its first write.
 ## 7. Definition of done
 
 Before you report a change: `golangci-lint fmt ./...` → `golangci-lint run ./...`
-(0 issues) → `go vet ./...` → `go test -race ./...` → `go build ./...`;
+(0 issues) → `go vet ./...` → `go test -race ./...` with a server configured, the skips counted
+   (§2) → `go build ./...`;
 `make smoke` when the CLI, the server or the schema changed; `scripts/thirdparty.sh`
 when `go.mod` changed; README, `.env.example` and the skill updated; a CHANGELOG
 line; a Conventional Commit. CI (`.github/workflows/ci.yml`) runs the same list:

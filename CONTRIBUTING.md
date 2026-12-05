@@ -26,14 +26,27 @@ go vet ./...
 
 ## Running the tests
 
-The tests that touch the store need the server above. Without `HELIX_URL` or `HELIX_BIN` they skip, and the message names the ways to give them one — a skip is not a pass. With one, every test gets an empty graph with every index of the schema built.
+Tests come in four kinds (AGENTS.md §5, rule 8):
+
+| Kind | What it needs | How a test says so |
+|---|---|---|
+| Unit | nothing | no `internal/testdb` import; `embed.NewFake`, `httptest` |
+| With the test server | a HelixDB the test binary owns | `testdb.New(t)`, `testdb.Another(t, …)` |
+| Live | a server that is already running — a throwaway | `TestLive*` in `internal/helixdb`; `HELIX_URL` |
+| Over private material | the private benchmark — never on a runner | skips without `X1_KEPT_DIR` |
+
+The first two are the suite. The tests that touch the store need a HelixDB: the harness takes one from the pinned image through Docker, or from `HELIX_BIN` or `HELIX_URL`. Without any of the three they skip, and the message names the ways — a skip is not a pass. With one, every test gets an empty graph with every index of the schema built.
 
 ```bash
 go test -race -shuffle=on -count=1 ./...
+go test -race ./okf/ ./internal/embed/ ./internal/rerank/ ./internal/httpx/ ./internal/adminui/   # the unit packages alone
+HELIX_URL=http://127.0.0.1:6969 go test -race -count=1 ./internal/helixdb/ -run '^TestLive'      # the live tests, against a throwaway server
 make cover   # the same, with a profile: the coverage per package and the total
 ```
 
-CI copies the server out of the pinned image into `HELIX_BIN`, fails the job when neither `HELIX_BIN` nor `HELIX_URL` is set, and runs the suite with `-race -shuffle=on`; it gates the total coverage at 70 % and uploads the profile to Codecov — `make coverage-gate` is that gate in one command. The gate is a floor, not a target.
+The live tests check what the engine itself does with a request, and one of them empties the whole graph: never point `HELIX_URL` at a server that holds anything. Where `HELIX_URL` is unset they skip.
+
+CI copies the server out of the pinned image into `HELIX_BIN`, fails the job when neither `HELIX_BIN` nor `HELIX_URL` is set, and runs the suite with `-race -shuffle=on`; a second job, `Live tests`, starts that server and runs the twelve `TestLive*` against it, failing on a skip. CI gates the total coverage at 70 % and uploads the profile to Codecov — `make coverage-gate` is that gate in one command. The gate is a floor, not a target.
 
 The scratch graphs come from `internal/testdb`: `store.New(testdb.New(t))`. One server serves a whole test binary and its graph is emptied before every test, so the tests of a package that use it never call `t.Parallel()`, and every such package carries `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`, which stops the server at the end; without it the server's working directory stays behind. `testdb.Another(t, …)` gives a test a second server.
 
