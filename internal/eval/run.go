@@ -237,7 +237,7 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 		if err != nil {
 			// A question is private material: an error quoting it is not
 			// shown — the product's never do (rule 1), and this holds it.
-			if strings.Contains(err.Error(), q.Question) {
+			if q.Question != "" && strings.Contains(err.Error(), q.Question) {
 				err = errors.New("the search failed")
 			}
 			return nil, fmt.Errorf("question %d of %d: %w", i+1, len(opts.Questions), err)
@@ -256,13 +256,19 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	if err != nil {
 		return nil, err
 	}
-	rep.raw = arm
-	rep.Answerable, rep.Negative = s.Answerable, s.Negative
-	rep.Metrics = Figures{R1: s.R1, R3: s.R3, R5: s.R5, R10: s.R10, MRR10: s.MRR10, NegativesReturned: s.NegativesReturned}
-	rep.ByCategory, rep.Rank = s.ByCategory, s.Ranks
-	rep.SearchP50Ms, rep.SearchP95Ms = round1(percentile(walls, 50)), round1(percentile(walls, 95))
-	rep.SearchN = len(walls)
+	rep.record(s, arm, walls)
 	return rep, nil
+}
+
+// record puts a scored arm and the walls of its searches in the report. The
+// document is aggregates and ids: the arm itself (the paths) stays out of it.
+func (r *Report) record(s *Result, arm map[string]Hits, walls []float64) {
+	r.raw = arm
+	r.Answerable, r.Negative = s.Answerable, s.Negative
+	r.Metrics = Figures{R1: s.R1, R3: s.R3, R5: s.R5, R10: s.R10, MRR10: s.MRR10, NegativesReturned: s.NegativesReturned}
+	r.ByCategory, r.Rank = s.ByCategory, s.Ranks
+	r.SearchP50Ms, r.SearchP95Ms = round1(percentile(walls, 50)), round1(percentile(walls, 95))
+	r.SearchN = len(walls)
 }
 
 // percentile is the nearest-rank one: of the samples sorted, the first at or
@@ -282,10 +288,9 @@ func percentile(samples []float64, p float64) float64 {
 func round1(x float64) float64 { return math.Round(x*10) / 10 }
 
 // Slug is the bundle a run imports under when none is named: `eval-` and the
-// directory's name, lower case, every rune a slug cannot hold a dash.
+// directory's name, lower case, a run of what a slug cannot hold one dash.
 func Slug(dir string) string {
 	var out strings.Builder
-	out.WriteString("eval-")
 	for _, r := range strings.ToLower(filepath.Base(dir)) {
 		switch {
 		case unicode.IsDigit(r), r >= 'a' && r <= 'z', r == '-', r == '_':
@@ -294,7 +299,8 @@ func Slug(dir string) string {
 			out.WriteByte('-')
 		}
 	}
-	return out.String()[:min(out.Len(), 100)]
+	name := strings.Join(strings.FieldsFunc(out.String(), func(r rune) bool { return r == '-' }), "-")
+	return ("eval-" + name)[:min(len("eval-")+len(name), 100)]
 }
 
 // Write writes the report under dir as `<UTC time>-<mode>.json` and as
