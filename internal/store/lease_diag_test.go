@@ -100,7 +100,7 @@ func leaseRequests() []leaseRequest {
 			_, _, err := r.ClaimNextReadyTask(ctx, board.b.ID, "", tokenID(1), "holder", time.Minute)
 			return err
 		}},
-		{"the janitor", func(ctx context.Context, r *Repo, board *leaseBoard) error {
+		{"the janitor", func(ctx context.Context, r *Repo, _ *leaseBoard) error {
 			_, err := r.ExpireTaskLeases(ctx, 1000)
 			return err
 		}},
@@ -163,22 +163,35 @@ func TestLeaseReadsNameNoMissingIndex(t *testing.T) {
 		})
 	}
 
-	// The control: the shape the store never sends — leaseHeldBy's equality
-	// with a token laid over the label's rows. Named; then, with an equality
-	// index built over the token, the same read runs quiet.
-	t.Run("the control", func(t *testing.T) {
-		seededTasks(t, r)
-		overTheLabel := func() []string { return matching(t, r, leaseHeldBy("me")) }
-		assert.Equal(t, []string{"mine"}, overTheLabel())
-		named := leaseIndexesNamed(ctx, t, c)
-		require.Len(t, named, 1, "without an index the diagnostics name the filter")
-		assert.Contains(t, named[0], "Concept."+leaseToken+" (node equality)")
+	t.Run("the control", func(t *testing.T) { leaseControlOverTheLabel(t, r, c) })
+}
 
-		_, err := c.EnsureWith(ctx, testdb.DefaultDim, helixdb.Index{
-			Name: "probe." + leaseToken, Spec: helix.NodeEqualityIndex(helixdb.LabelConcept, leaseToken),
-		})
+// leaseControlOverTheLabel is the control of TestLeaseReadsNameNoMissingIndex:
+// the shape the store never sends — leaseHeldBy's equality with a token laid
+// over the label's rows — is named; then, with an equality index built over
+// the token, the same read runs quiet.
+func leaseControlOverTheLabel(t *testing.T, r *Repo, c *helixdb.Client) {
+	t.Helper()
+	ctx := t.Context()
+	seededTasks(t, r)
+	overTheLabel := func() {
+		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("type", "Task").Where(leaseHeldBy("me")).Asc("key").Limit(0).Props("path"))
 		require.NoError(t, err)
-		assert.Equal(t, []string{"mine"}, overTheLabel())
-		assert.Empty(t, leaseIndexesNamed(ctx, t, c), "with the index the read runs quiet")
+		paths := make([]string, len(rows))
+		for i := range rows {
+			paths[i] = rows[i].Str("path")
+		}
+		assert.Equal(t, []string{"mine"}, paths)
+	}
+	overTheLabel()
+	named := leaseIndexesNamed(ctx, t, c)
+	require.Len(t, named, 1, "without an index the diagnostics name the filter")
+	assert.Contains(t, named[0], "Concept."+leaseToken+" (node equality)")
+
+	_, err := c.EnsureWith(ctx, testdb.DefaultDim, helixdb.Index{
+		Name: "probe." + leaseToken, Spec: helix.NodeEqualityIndex(helixdb.LabelConcept, leaseToken),
 	})
+	require.NoError(t, err)
+	overTheLabel()
+	assert.Empty(t, leaseIndexesNamed(ctx, t, c), "with the index the read runs quiet")
 }
