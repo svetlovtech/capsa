@@ -13,4 +13,3 @@ A first-time reader asked for bigger map symbols. Check the printed map with the
 
 - [Map symbols](map-key.md)
 - [Map proof](map-proof.md)
-

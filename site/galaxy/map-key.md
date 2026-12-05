@@ -13,4 +13,3 @@ A hollow circle marks a meeting place. A solid dot marks a viewpoint. Use these 
 
 - [Meeting place](trailhead.md)
 - [Map proof](map-proof.md)
-
