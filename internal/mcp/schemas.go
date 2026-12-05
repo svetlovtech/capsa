@@ -20,7 +20,7 @@ const searchSchema = `{
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, 1 to 50; default 8"},
     "include_deprecated": {"type": "boolean"},
-    "fields": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each hit: bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version; absent: every key. path and score is the search-then-get pattern"}
+    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each hit; absent: every key. path and score is the search-then-get pattern"}
   },
   "required": ["query"],
   "additionalProperties": false
@@ -46,7 +46,7 @@ const listSchema = `{
     "include_deprecated": {"type": "boolean"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Rows per page, 1 to 500; default 100"},
     "cursor": {"type": "string", "description": "The previous page's next_cursor"},
-    "fields": {"type": "array", "items": {"type": "string"}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each row: bundle_id, path, type, title, description, status, version, updated_at; absent: every key, the slim five on a default page of over 50 rows"}
+    "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle_id", "path", "type", "title", "description", "status", "version", "updated_at"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each row; absent: every key, the slim five on a default page of over 50 rows"}
   },
   "required": ["bundle"],
   "additionalProperties": false
