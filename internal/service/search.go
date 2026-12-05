@@ -797,13 +797,13 @@ type Stats struct {
 }
 
 // Stats returns the aggregates. It folds a small page of the query log
-// first (foldQueryLog), so the statistics are read off the counters.
+// first (foldQueryLogAt), so the statistics are read off the counters.
 func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	bundles, err := s.ListBundles(ctx)
 	if err != nil {
 		return nil, err
 	}
-	s.foldQueryLog(ctx, time.Now())
+	s.foldQueryLogAt(ctx, time.Now())
 	queries, err := s.repo.QueryStats(ctx)
 	if err != nil {
 		return nil, wrap("query stats", err)
@@ -842,11 +842,11 @@ func (s *Service) FoldQueryLog(ctx context.Context, limit int) (int, error) {
 	return n, nil
 }
 
-// foldQueryLog is Stats' fold, on the clock it is given. It never fails
+// foldQueryLogAt is Stats' fold, on the clock it is given. It never fails
 // Stats: with nothing folded the statistics are read off the unfolded tail,
 // and a fold that fails is logged — by the error, which carries a code.
-func (s *Service) foldQueryLog(ctx context.Context, now time.Time) {
-	for page := 0; page < statsFoldPages; page++ {
+func (s *Service) foldQueryLogAt(ctx context.Context, now time.Time) {
+	for page := range statsFoldPages {
 		n, err := s.repo.FoldQueryLog(ctx, statsFoldRows, now)
 		if err != nil {
 			s.logger.Warn("capsa: the query log's fold failed", "page", page, "error", err)
