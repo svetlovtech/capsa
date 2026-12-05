@@ -222,6 +222,8 @@
 
 ### Fixed
 
+- `capsa export` percent-encodes links in the generated `index.md`, so filenames with spaces, reserved characters or Unicode resolve to the exported files.
+
 - `capsa import --prune`'s help said «skills only»: the flag also removes the concepts an ordinary bundle's directory no longer holds, as the README says and the code does.
 - CodeRabbit's configuration failed its own schema: a tone longer than 250 characters took the whole file down, and every review ran on defaults. The tone is 241 characters now, and the repository's rules reach the review.
 

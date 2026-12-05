@@ -611,6 +611,7 @@ content hash) are skipped, changed ones get a new version. To get the
 knowledge back out: `capsa export --slug kb --dir /tmp/kb` — the same
 files, plus a regenerated `index.md`, into an empty directory (a non-empty
 one is refused: `--yes` writes into it).
+The generated links percent-encode characters such as spaces and `#` in paths.
 
 A token limited to the new bundles is minted now, not before: `capsa token
 create --name <client>-<user> --scopes read,write --bundles kb`.
