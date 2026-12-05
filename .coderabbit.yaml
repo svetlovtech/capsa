@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit's configuration (schema V2, https://docs.coderabbit.ai/guides/configure-coderabbit, read 2026-12-05).
+# The repository's own rules are in AGENTS.md; a review that quotes them is worth more than one that guesses.
+language: en-US
+tone_instructions: "capsa is an MCP memory server in Go on HelixDB. The repository's rules are in AGENTS.md: no content, query or secret ever reaches a log line or an error (identifiers and counts only); commits are Conventional Commits; a number in a document is measured, or it is not written. Keep a review concrete: a finding names the file and the line and says what breaks and why; when the repository's rules decide a question, cite the rule."
+early_access: false
+inheritance: false
+reviews:
+  profile: chill
+  path_instructions: []
+chat:
+  auto_reply: true
+knowledge_base: {}
