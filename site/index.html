@@ -38,7 +38,7 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="An optical signal passes through a crystalline memory core beside the words New chat. Same memory."
+      content="A question travels through a folded field of notes and follows a connection to the original decision."
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="capsa · A memory for your next chat" />
@@ -49,7 +49,7 @@
     <meta name="twitter:image" content="https://svetlovtech.github.io/capsa/og.png" />
     <meta
       name="twitter:image:alt"
-      content="An optical signal passes through a crystalline memory core beside the words New chat. Same memory."
+      content="A question travels through a folded field of notes and follows a connection to the original decision."
     />
     <script type="application/ld+json">
       {
@@ -77,7 +77,7 @@
           ><img class="brand-mark" src="mark.svg" width="35" height="35" alt="" />capsa</a
         >
         <nav aria-label="Page sections">
-          <a href="#galaxy">Playground</a><a href="#choices">How it works</a
+          <a href="#galaxy">Playground</a><a href="#meaning">How it works</a
           ><a href="#quickstart">Install</a>
         </nav>
         <a class="repo-link" href="https://github.com/svetlovtech/capsa"
@@ -87,39 +87,56 @@
     </div>
     <main id="main">
       <div class="cover">
-        <section class="wrap hero" aria-labelledby="title">
-          <div class="pitch">
-            <h1 id="title">New chat.<br />Same <em>memory.</em></h1>
-            <p>
-              Give your AI assistant a memory it can take from one conversation to the next. Save a decision
-              today. Pick up right there tomorrow.
-            </p>
-            <div class="actions">
-              <a class="button" href="#quickstart"
-                >Get capsa<span class="arrow-line" aria-hidden="true"></span></a
-              ><a class="text-action" href="#recall">Try a memory</a>
+        <section class="story" aria-labelledby="title">
+          <div class="wrap hero">
+            <div class="pitch">
+              <h1 id="title">
+                <span data-headline>New chat.<br />Same <em>memory.</em></span>
+                <span data-headline hidden>Find it<br />by <em>meaning.</em></span>
+                <span data-headline hidden>Go to the<br /><em>source.</em></span>
+              </h1>
+              <p class="story-description">Give your assistant a memory that carries across conversations. Save a decision today. Pick up right there tomorrow.</p>
+              <div class="actions">
+                <a class="button" href="#quickstart">Get capsa<span class="arrow-line" aria-hidden="true"></span></a>
+                <a class="text-action" href="#recall">Try a memory</a>
+              </div>
             </div>
+            <figure class="signal" aria-label="An illustrated search for a saved cover decision">
+              <svg class="signal-stage" viewBox="0 0 800 510" fill="none" aria-hidden="true" focusable="false">
+                <g class="field-camera">
+                  <use class="field-dots" href="memory-field.svg#field"></use>
+                  <use class="field-network" href="memory-field.svg#linked-notes"></use>
+                  <use class="field-streams" href="memory-field.svg#streams" stroke="#e0d7ec" stroke-dasharray="12 125" stroke-linecap="round"></use>
+                  <use class="field-query" href="memory-field.svg#question-vector" stroke="#a9c8ff" stroke-width="2.1"></use>
+                  <use class="field-packet" href="memory-field.svg#question-vector" stroke="#d5edff" stroke-width="5" stroke-linecap="round" stroke-dasharray="3 115"></use>
+                  <circle class="field-radar" cx="435" cy="232" r="46" stroke="#ffcea7" stroke-width="1.5" stroke-dasharray="3 6"></circle>
+                  <use class="field-cluster" href="memory-field.svg#nearby"></use>
+                  <g class="field-edge" stroke="#ffcea7" stroke-width="2.5" stroke-linecap="round">
+                    <use href="memory-field.svg#photo-link"></use><use href="memory-field.svg#cover-link"></use>
+                  </g>
+                  <use class="field-source" href="memory-field.svg#destination"></use>
+                  <g class="field-query-tag">
+                    <path d="M45 404v10m-5-5h10" stroke="#d9e7ff" stroke-width="1.8"></path>
+                    <text x="45" y="446">Your question</text>
+                  </g>
+                  <g class="field-match-tag">
+                    <path d="M531 170h34l13 13h52" stroke="#b89b87"></path>
+                    <text x="580" y="209">Cover notes</text>
+                  </g>
+                  <g class="field-photo-tag"><text x="477" y="149">Mountain photo</text></g>
+                </g>
+              </svg>
+              <a class="field-proof" href="example/guide-cover.md">
+                <img src="guide-cover.webp" width="400" height="600" alt="" />
+                <span><small>Original note</small><strong>Cover design</strong><span>Read note ↗</span></span>
+              </a>
+              <figcaption class="story-caption">
+                <span class="story-steps" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="story-caption-text">A question finds related notes and follows a link to the cover decision.</span>
+                <span class="story-scroll" aria-hidden="true" hidden>Scroll <span>↓</span></span>
+              </figcaption>
+            </figure>
           </div>
-          <figure class="signal" aria-label="A saved decision travels into memory and returns in a new chat">
-            <svg class="signal-stage" viewBox="0 0 760 470" fill="none" aria-hidden="true" focusable="false">
-              <use href="memory-signal.svg#resting"></use>
-              <g transform="translate(386 234) rotate(-16)">
-                <use class="signal-trace signal-entry" href="memory-signal.svg#incoming" stroke-dasharray="24 108"></use>
-                <use class="signal-trace signal-thread" href="memory-signal.svg#stored" stroke-dasharray="22 110"></use>
-                <g class="signal-flash signal-slice" color="#cddaff"><use href="memory-signal.svg#lens" transform="translate(-80) scale(.86)"></use></g>
-                <g class="signal-flash signal-slice" color="#f3d7ed"><use href="memory-signal.svg#lens" transform="translate(-32)"></use></g>
-                <g class="signal-flash signal-slice" color="#ffe2bc"><use href="memory-signal.svg#lens" transform="translate(16)"></use></g>
-                <g class="signal-flash signal-slice" color="#fff0d1"><use href="memory-signal.svg#lens" transform="translate(64) scale(.91)"></use></g>
-                <g class="signal-flash signal-slice" color="#ffe8cc"><use href="memory-signal.svg#lens" transform="translate(112) scale(.7)"></use></g>
-                <use class="signal-flash signal-flare" href="memory-signal.svg#focus-light"></use>
-                <use class="signal-trace signal-echo" href="memory-signal.svg#outgoing" stroke-dasharray="24 108"></use>
-              </g>
-            </svg>
-            <figcaption><button type="button" class="signal-replay" hidden>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 10a8.5 8.5 0 1 1 .8 6.2M3.5 4.7v5.5H9"/></svg>
-              Replay signal
-            </button></figcaption>
-          </figure>
         </section>
         <section class="wrap recall" id="recall" aria-labelledby="recall-title">
           <div class="recall-intro">
