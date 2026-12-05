@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -72,7 +71,9 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			asked := strings.ToLower(rerank)
+			// The model is recorded as it was asked; the service gets it as
+			// given, and a search's answer names it in the service's own word.
+			asked := rerank
 			if asked == noRerank {
 				asked = ""
 			}
