@@ -885,6 +885,8 @@ func (s *Server) lintCounts(v *service.ConceptView) *service.LintCounts {
 			c.Errors++
 		case okf.SeverityWarning:
 			c.Warnings++
+		case okf.SeverityInfo:
+			// Worth knowing, not worth a write's answer saying so.
 		}
 	}
 	if c.Errors == 0 && c.Warnings == 0 {
