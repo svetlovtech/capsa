@@ -209,6 +209,7 @@
 
 .card-title {
   display: block;
+  min-height: 24px;
   overflow-wrap: anywhere;
   font-family: var(--font-display);
   font-size: var(--text-md);

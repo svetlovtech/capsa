@@ -167,6 +167,7 @@ function BundleBoard({ slug }) {
   const rootRef = useRef(null)
   const lastSeen = useRef(null) // the newest audit id the poll has read
   const dragging = useRef(null) // the path of the card being dragged
+  const pendingFocus = useRef(null) // the card a move leaves focused, once the board has rendered
   const [board, setBoard] = useState(null)
   const [error, setError] = useState(null)
   const [updatedAt, setUpdatedAt] = useState(null)
@@ -245,6 +246,15 @@ function BundleBoard({ slug }) {
     }
   }, [base, visible, pollOff, board === null, load])
 
+  // A moved card is another node once the board is read again (it changed
+  // list): the focus follows it after that render, not before.
+  useEffect(() => {
+    if (!board || !pendingFocus.current) return
+    const { path, ci } = pendingFocus.current
+    pendingFocus.current = null
+    focusCard(path, ci)
+  }, [board])
+
   // settle moves the poll's baseline past the rows a move of this page wrote,
   // so the board is not read twice for one move.
   async function settle() {
@@ -293,7 +303,7 @@ function BundleBoard({ slug }) {
       setAnnounce(`${card.title} did not move: ${where}. capsa says: ${refusal.detail}`)
       setNotice({ title: card.title, detail: refusal.detail, where, card: at ? at.col.cards[at.place] : null })
     }
-    focusCard(card.path, at?.ci)
+    pendingFocus.current = { path: card.path, ci: at?.ci ?? 0 }
   }
 
   const moved = (at, card) => (at ? `${card.title} is in ${labelOf(at.col.status)}, place ${at.place + 1} of ${count(at.col.count)}` : `${card.title} is not among the cards shown`)
@@ -381,7 +391,7 @@ function BundleBoard({ slug }) {
   }
 
   // onCreated reads the board again for the new task and says where it is.
-  async function onCreated(out) {
+  async function onCreated(out, title) {
     setDialog(null)
     let data = null
     try {
@@ -390,12 +400,12 @@ function BundleBoard({ slug }) {
       setError(err)
     }
     const at = placeOf(data, out.path)
-    setAnnounce(`${out.title} created in ${at ? `${labelOf(at.col.status)}, place ${at.place + 1}` : 'the bundle'}`)
-    focusCard(out.path, at?.ci)
+    setAnnounce(`${title} created in ${at ? `${labelOf(at.col.status)}, place ${at.place + 1}` : 'the bundle'}`)
+    pendingFocus.current = { path: out.path, ci: at?.ci ?? 0 }
   }
 
   // The menu: reopen is one decision, made; cancel and fail ask once.
-  const onMenu = (kind, card) => (kind === 'reopen' ? moveTo(card, 'open') : setDialog({ kind, card }))
+  const onMenu = (asked) => (asked.kind === 'reopen' ? moveTo(asked.card, 'open') : setDialog(asked))
 
   if (error && !board) {
     return (
@@ -650,7 +660,7 @@ function NewTask({ slug, base, tasks, onClose, onCreated }) {
           .map((p) => p.trim())
           .filter(Boolean),
       })
-      onCreated(out)
+      onCreated(out, title.trim())
     } catch (err) {
       setError(err)
     }
