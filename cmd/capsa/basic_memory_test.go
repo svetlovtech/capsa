@@ -52,6 +52,7 @@ func TestBasicMemoryV02RoundTrip(t *testing.T) {
 	target, err := svc.GetConcept(t.Context(), reader, slug, link.Path)
 	require.NoError(t, err)
 	assert.Contains(t, target.Content, "The seam faces down.")
+	assert.Contains(t, target.Neighbors, store.Neighbor{Path: "bench/glazed-tile", Kind: "link", Out: true})
 
 	exported := t.TempDir()
 	code, out = runArgs(t, "export", "--slug", slug, "--dir", exported)

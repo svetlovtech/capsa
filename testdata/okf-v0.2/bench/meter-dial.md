@@ -20,4 +20,4 @@ bm:
 
 ## Relations
 
-- uses [Canvas hood](canvas-hood.md) (reading outdoors)
+- uses [Canvas hood](/bench/canvas-hood.md) (reading outdoors)

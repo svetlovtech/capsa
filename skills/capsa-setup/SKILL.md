@@ -543,7 +543,7 @@ end on 2026-12-03). Server push waits for the SDK; do not promise it.
 For a local Basic Memory project, run `bm okf export ./workshop-okf --project workshop`
 with a new destination outside the project. Then run
 `capsa import --dir ./workshop-okf --slug workshop`. The exported concept files
-already carry OKF frontmatter and relative Markdown links. For the round trip
+already carry OKF frontmatter and Markdown links within the bundle. For the round trip
 and the files capsa regenerates, see [From Basic Memory](../../README.md#from-basic-memory).
 
 A bundle is a directory of markdown: each concept file carries YAML
