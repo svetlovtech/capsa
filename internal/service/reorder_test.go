@@ -11,8 +11,6 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-func ptr64(v int64) *int64 { return &v }
-
 // storedConcept is a concept read straight from the store of the bundle slug.
 func storedConcept(t *testing.T, f serviceFixture, slug, conceptPath string) *store.Concept {
 	t.Helper()
@@ -96,12 +94,12 @@ func TestReorderTask(t *testing.T) {
 	}
 
 	for i, r := range []int64{100, 200, 300} {
-		res, err := f.svc.ReorderTask(ctx, writer, f.slug, p[i], ReorderInput{Rank: ptr64(r)})
+		res, err := f.svc.ReorderTask(ctx, writer, f.slug, p[i], ReorderInput{Rank: new(int64(r))})
 		require.NoError(t, err)
 		assert.Equal(t, ReorderResult{Rank: r}, *res, "a rank given is taken as it is")
 	}
 	before := version(p[2])
-	_, err := f.svc.ReorderTask(ctx, writer, f.slug, p[2], ReorderInput{Rank: ptr64(50)})
+	_, err := f.svc.ReorderTask(ctx, writer, f.slug, p[2], ReorderInput{Rank: new(int64(50))})
 	require.NoError(t, err)
 	assert.Equal(t, before, version(p[2]), "no version is written")
 	assert.Equal(t, p[2], take(), "the board's first is the queue's first")
@@ -116,7 +114,7 @@ func TestReorderTask(t *testing.T) {
 	// Neighbours with no integer between them: the column is renumbered in
 	// its order first, and the reorder lands between them.
 	for path, r := range map[string]int64{p[0]: 10, p[1]: 20, p[2]: 11} {
-		_, err = f.svc.ReorderTask(ctx, writer, f.slug, path, ReorderInput{Rank: ptr64(r)})
+		_, err = f.svc.ReorderTask(ctx, writer, f.slug, path, ReorderInput{Rank: new(int64(r))})
 		require.NoError(t, err)
 	}
 	res, err = f.svc.ReorderTask(ctx, writer, f.slug, p[1], ReorderInput{Before: &p[2]})
@@ -140,7 +138,7 @@ func TestReorderTask(t *testing.T) {
 	// Exactly one of rank and before.
 	_, err = f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{})
 	assert.ErrorIs(t, err, ErrInvalidTask)
-	_, err = f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{Rank: ptr64(1), Before: &p[1]})
+	_, err = f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{Rank: new(int64(1)), Before: &p[1]})
 	assert.ErrorIs(t, err, ErrInvalidTask)
 	other := "tasks/nobody.md"
 	_, err = f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{Before: &other})
@@ -151,9 +149,9 @@ func TestReorderTask(t *testing.T) {
 	claimed, err := f.svc.ClaimNextTask(ctx, claimer, f.slug, "", "w")
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
-	_, err = f.svc.ReorderTask(ctx, writer, f.slug, claimed.Path, ReorderInput{Rank: ptr64(1)})
+	_, err = f.svc.ReorderTask(ctx, writer, f.slug, claimed.Path, ReorderInput{Rank: new(int64(1))})
 	assert.ErrorIs(t, err, store.ErrLeaseHeld)
-	_, err = f.svc.ReorderTask(ctx, claimer, f.slug, claimed.Path, ReorderInput{Rank: ptr64(1)})
+	_, err = f.svc.ReorderTask(ctx, claimer, f.slug, claimed.Path, ReorderInput{Rank: new(int64(1))})
 	require.NoError(t, err)
 }
 
@@ -167,7 +165,7 @@ func TestExportImportKeepsTheRank(t *testing.T) {
 	require.NoError(t, err)
 	defaulted, err := f.svc.TaskCreate(ctx, writer, f.slug, TaskInput{Title: "Defaulted"})
 	require.NoError(t, err)
-	_, err = f.svc.ReorderTask(ctx, writer, f.slug, ranked.Path, ReorderInput{Rank: ptr64(5)})
+	_, err = f.svc.ReorderTask(ctx, writer, f.slug, ranked.Path, ReorderInput{Rank: new(int64(5))})
 	require.NoError(t, err)
 
 	dir := filepath.Join(t.TempDir(), "out")

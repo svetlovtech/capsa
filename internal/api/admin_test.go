@@ -736,8 +736,8 @@ func taskRanks(t *testing.T, svc *service.Service, tok *store.Token, slug string
 	views, _, err := svc.ListTasks(t.Context(), tok, slug, service.TaskFilter{Status: "all"})
 	require.NoError(t, err)
 	out := make(map[string]int64, len(views))
-	for _, v := range views {
-		out[v.Path] = v.Rank
+	for i := range views {
+		out[views[i].Path] = views[i].Rank
 	}
 	return out
 }
