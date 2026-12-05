@@ -125,6 +125,8 @@
 
 ### Changed
 
+- Hardened both Compose services, made capsa's root filesystem read-only and added a doctor warning for public HTTP HelixDB addresses. See the [TLS, encrypted S3 and recovery recipes](docs/hardening.md).
+
 - Every GitHub Action of the workflows is pinned to its commit, with its release beside it; a checkout keeps no credential on the runner and a job of a release's shape reads no cache. The `Workflows` workflow's zizmor is a gate now: it counted 65 unpinned actions, 24 checkouts that kept their token and 4 such caches before.
 - Dependabot's pull requests carry one label, `dependencies`, a major update comes alone — fourteen days after its release for a Go module, seven for the rest; the first version of the file named four labels that did not exist, which Dependabot ignores.
 - **Tests come in four kinds — unit, with the test server, live, and over private material — and each says its kind by what it calls** (AGENTS.md §5 rule 8, README, CONTRIBUTING). The twelve `TestLive*` of `internal/helixdb` need a running server (`HELIX_URL`) and skipped on every runner; CI runs them in a `Live tests` job of their own and fails on a skip.
