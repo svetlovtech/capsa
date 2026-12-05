@@ -2,12 +2,9 @@ package service
 
 import (
 	"bytes"
-	"context"
 	"log/slog"
-	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -16,37 +13,25 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// refuseAudit makes the audit log refuse the rows of the given actions — the
-// way a broken log would, but deterministically, through a constraint on new
-// rows (NOT VALID: the rows already there stay).
-func refuseAudit(t *testing.T, pool *pgxpool.Pool, actions ...string) {
-	t.Helper()
-	literals := make([]string, len(actions))
-	for i, a := range actions {
-		literals[i] = "'" + strings.ReplaceAll(a, "'", "''") + "'"
-	}
-	_, err := pool.Exec(context.Background(),
-		`ALTER TABLE memory_audit_log ADD CONSTRAINT refuse_audit CHECK (action NOT IN (`+strings.Join(literals, ", ")+`)) NOT VALID`)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `ALTER TABLE memory_audit_log DROP CONSTRAINT refuse_audit`)
-	})
-}
-
 // The audit policy of the whole service, decided with the change feed in
 // mind (the feed reads the audit log): a write commits with its audit row
-// or not at all. The row is written in the write's own transaction, so when
-// it cannot be written the write does not happen and the caller is told —
-// nothing half-landed, no token minted without its record, no episode, no
-// bundle, no task transition, no import. Before, half the writes failed
-// their request after they had landed (a deleted bundle, an import, a
-// revoked token, a lint fix answered as an error) and the other half dropped
-// the failure without a word.
+// or not at all. The row rides the write's own request, so when it cannot
+// be written the write does not happen and the caller is told — nothing
+// half-landed, no token minted without its record, no episode, no bundle,
+// no task transition. The refusal here is the door's (there is no CHECK
+// constraint on the graph): a request whose body carries the action's name
+// is answered with an error before it leaves — the audit row is in every
+// write's body, and the reads carry no action names.
+//
+// An import is the one sequence: its concepts' requests carry no rows, and
+// its own row — the awaited one — is refused. What the sequence wrote
+// stands (ANSWERS.md, "an import is not atomic"); only the row is lost, and
+// the run says so. import_tx_test.go holds the whole story.
 func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	var logs bytes.Buffer
-	pool := testdb.New(t)
-	svc := New(store.New(pool), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
-	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills) // minted while the log works
+	svc, repo, gun := faultService(t, nil)
+	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills) // minted while the door is open
 	_, err := svc.TaskCreate(t.Context(), writer, "tasks", TaskInput{Path: "tasks/a", Title: "a"})
 	require.NoError(t, err)
 	earlyPlain, early, err := svc.CreateToken(t.Context(), "admin", "early", nil, nil)
@@ -59,16 +44,18 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	require.NoError(t, err)
 	const marker = "AUDIT-6f0c2b1e-content-never-in-a-log-line"
 
-	refuseAudit(t, pool, "concept.put", "concept.edit", "concept.deprecate", "skill.put", "episode.remember", "episode.consolidate",
-		"bundle.create", "bundle.delete", "bundle.import", "token.create", "token.revoke",
-		"task.create", "task.claim", "task.complete", "task.fail", "task.release")
+	gun.refuse([]string{"concept.put"}, []string{"concept.edit"}, []string{"concept.deprecate"},
+		[]string{"skill.put"}, []string{"episode.remember"}, []string{"episode.consolidate"},
+		[]string{"bundle.create"}, []string{"bundle.delete"}, []string{"bundle.import"},
+		[]string{"token.create"}, []string{"token.revoke"},
+		[]string{"task.create"}, []string{"task.claim"}, []string{"task.complete"}, []string{"task.fail"}, []string{"task.release"})
 
 	// Concepts, skills, edits, episodes.
 	_, created, err := svc.PutConcept(t.Context(), writer, "kb", "notes/x", "---\ntype: Note\n---\n"+marker+"\n")
 	require.Error(t, err, "a concept is not stored without its row")
 	assert.False(t, created)
 	// The whole write went back: not even the bundle a first put creates is
-	// there.
+	// there — the write that would have made it never reached the graph.
 	_, err = svc.bundle(t.Context(), "kb")
 	assert.ErrorIs(t, err, ErrNoBundle, "no empty bundle is left behind by a refused write")
 	_, _, err = svc.PutConcept(t.Context(), writer, "early-bundle", "skills/s", "---\ntype: Skill\nname: s\ndescription: d\n---\n"+marker+"\n")
@@ -107,11 +94,13 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	_, err = svc.bundle(t.Context(), "early-bundle")
 	assert.NoError(t, err, "and the bundle stands")
 	root := writeFiles(t, map[string]string{"a.md": "---\ntype: Note\ntitle: " + marker + "\n---\n" + marker + "\n"})
-	_, err = svc.ImportBundle(t.Context(), "import", root, "import-target", false, false)
-	require.Error(t, err, "an import is not stored without its row")
+	st, err := svc.ImportBundle(t.Context(), "import", root, "import-target", false, false)
+	require.Error(t, err, "an import ends without its row: both its awaited row and the failed run's were refused")
+	require.NotNil(t, st, "what was stored comes back with the error")
 	concepts, err := svc.ListConcepts(t.Context(), writer, "import-target", "", false)
 	require.NoError(t, err)
-	assert.Empty(t, concepts, "and nothing of it half-landed: the whole import went back")
+	assert.NotEmpty(t, concepts, "the import is a sequence: the concepts' requests carried no rows, and what they wrote stands")
+	assert.Nil(t, auditOf(auditEntries(t, repo), "bundle.import", ""), "no row of the run anywhere")
 
 	// Tokens: not minted without a row; not revoked without one.
 	before, err := svc.ListTokens(t.Context())
@@ -137,20 +126,20 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 // identifiers only.
 func TestAuditFailureOfALintRunSummaryIsLogged(t *testing.T) {
 	var logs bytes.Buffer
-	pool := testdb.New(t)
-	svc := New(store.New(pool), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
+	svc, repo, gun := faultService(t, nil)
+	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	const marker = "AUDIT-6f0c2b1e-content-never-in-a-log-line"
 	writer := token(t, svc, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/bare", "---\ntype: Note\n---\n# Bare\n\n"+marker+"\n")
 	require.NoError(t, err)
-	refuseAudit(t, pool, "bundle.lint_fix")
+	gun.refuse([]string{"bundle.lint_fix"})
 
 	_, fixed, err := svc.FixBundle(t.Context(), writer, "kb", true)
 	require.NoError(t, err, "the run stands: each concept has its row in its own write")
 	require.Len(t, fixed, 1)
 	assert.Equal(t, 2, mustGet(t, svc, writer, "kb", "notes/bare").Version)
-	assert.NotNil(t, auditOf(auditEntries(t, svc.repo), "concept.put", "notes/bare"), "the change's own row")
-	assert.Nil(t, auditOf(auditEntries(t, svc.repo), "bundle.lint_fix", ""), "the summary is not there")
+	assert.NotNil(t, auditOf(auditEntries(t, repo), "concept.put", "notes/bare"), "the change's own row")
+	assert.Nil(t, auditOf(auditEntries(t, repo), "bundle.lint_fix", ""), "the summary is not there")
 	assert.Contains(t, logs.String(), "action=bundle.lint_fix", "and the failure is logged")
 	assert.NotContains(t, logs.String(), marker, "content never reaches a log line")
 }
@@ -159,8 +148,8 @@ func TestAuditFailureOfALintRunSummaryIsLogged(t *testing.T) {
 // for what the write is — and nothing is logged.
 func TestAuditRowsAreWritten(t *testing.T) {
 	var logs bytes.Buffer
-	pool := testdb.New(t)
-	svc := New(store.New(pool), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
+	client := testdb.New(t)
+	svc := New(store.New(client), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills)
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/x", "---\ntype: Note\n---\ntext\n")
 	require.NoError(t, err)

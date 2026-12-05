@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -66,6 +67,17 @@ title: joy
 `
 
 var tokenSeq int
+
+// releaseOnce frees a held goroutine exactly once — by the test when it
+// gets there, by the cleanup when an assertion stops it first, so a failed
+// test never leaves the other one waiting.
+func releaseOnce(t *testing.T, ch chan struct{}) func() {
+	t.Helper()
+	var once sync.Once
+	free := func() { once.Do(func() { close(ch) }) }
+	t.Cleanup(free)
+	return free
+}
 
 func token(t *testing.T, svc *Service, scopes ...string) *store.Token {
 	t.Helper()
@@ -183,11 +195,11 @@ func TestImportExportRoundTrip(t *testing.T) {
 // the claimed task is the no-op it always was, and a lease that ran out is
 // free: that file is written.
 func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
-	pool := testdb.New(t)
-	repo := store.New(pool)
+	client := testdb.New(t)
+	repo := store.New(client)
 	var logs bytes.Buffer
 	svc := New(repo, nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
-	f := serviceFixture{svc: svc, repo: repo, pool: pool, slug: "kb"}
+	f := serviceFixture{svc: svc, repo: repo, client: client, slug: "kb"}
 	holder := token(t, svc, store.ScopeWrite)
 	const (
 		factFile = "---\ntype: Note\ntitle: Fact\ndescription: A fact.\n---\n# Fact\n\nA fact that [held](../tasks/held.md) relies on.\n"
@@ -250,7 +262,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 
 	// The graph is the stored file's: held still links to fact both ways,
 	// and the dependency the directory gave it is not there.
-	deps, err := repo.ListDependsOn(t.Context(), bundle.ID, []int64{held.ID})
+	deps, err := repo.ListDependsOn(t.Context(), []int64{held.ID})
 	require.NoError(t, err)
 	assert.Empty(t, deps, "x-capsa-depends-on from the directory's file is not stored")
 	nb, err := repo.ListNeighbors(t.Context(), held.ID)
@@ -307,7 +319,7 @@ func TestImportLeavesAClaimedTaskAlone(t *testing.T) {
 	got = f.get(t, "tasks/held")
 	assert.Equal(t, released.Version+1, got.Version)
 	assert.Contains(t, got.Content, "Changed by the operator: do it differently.")
-	deps, err = repo.ListDependsOn(t.Context(), bundle.ID, []int64{held.ID})
+	deps, err = repo.ListDependsOn(t.Context(), []int64{held.ID})
 	require.NoError(t, err)
 	assert.Equal(t, []store.DependencyEdge{{SrcPath: "tasks/held", DstPath: "tasks/free", DstStatus: okf.TaskOpen}}, deps)
 	assert.NotContains(t, logs.String(), "left claimed tasks")
@@ -869,10 +881,10 @@ func (f *fakeReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 // fails the search order stands and the answer says why; a floor drops the
 // weak ones.
 func TestSearchWithReranker(t *testing.T) {
-	pool := testdb.New(t)
+	client := testdb.New(t)
 	fake := embed.NewFake(1024)
 	rr := &fakeReranker{order: []int{2, 0, 1}}
-	svc := New(store.New(pool), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	svc := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: rr, RerankCandidates: 20})
 	writer := token(t, svc, store.ScopeWrite)
 	for path, text := range map[string]string{"a": "alpha", "b": "beta", "c": "gamma"} {
@@ -894,7 +906,7 @@ func TestSearchWithReranker(t *testing.T) {
 	// A failing reranker is a fallback, not a failure: the vector order with
 	// the lexical pass, and the reason in the answer.
 	down := &fakeReranker{err: errors.New("provider down")}
-	svc = New(store.New(pool), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down})
+	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: down})
 	res, err = svc.Search(t.Context(), writer, &Query{Text: "alpha beta gamma", Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
 	assert.Equal(t, "vector", res.Mode)
@@ -903,7 +915,7 @@ func TestSearchWithReranker(t *testing.T) {
 	require.Len(t, res.Hits, 3)
 
 	// A floor drops what the reranker deems barely relevant.
-	floored := New(store.New(pool), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
+	floored := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: &fakeReranker{order: []int{0, 1, 2}}, RerankMinScore: 0.85})
 	res, err = floored.Search(t.Context(), writer, &Query{Text: "alpha beta gamma", Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
@@ -911,10 +923,48 @@ func TestSearchWithReranker(t *testing.T) {
 
 	// Full-text mode gets reranked too.
 	fake.Err = errors.New("embeddings down")
-	svc = New(store.New(pool), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: &fakeReranker{order: []int{1, 0, 2}}})
+	svc = New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{Reranker: &fakeReranker{order: []int{1, 0, 2}}})
 	res, err = svc.Search(t.Context(), writer, &Query{Text: "alpha beta gamma", Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 3, "full-text finds all three, then the reranker orders them")
 	assert.Equal(t, "fts+rerank", res.Mode)
 	fake.Err = nil
+}
+
+// A put replaces its own links: a link into a path that is not there yet
+// waits — no edge to nothing — and the write that creates that path relinks
+// the sources that named it; a write that moves a link of its own replaces
+// it at once. The neighbours of nobody else move.
+func TestAPutReplacesItsOwnLinks(t *testing.T) {
+	svc, _ := newService(t, nil)
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
+	ctx := t.Context()
+	// a links to b, who is not there: the edge waits.
+	_, _, err := svc.PutConcept(ctx, writer, "kb", "notes/a", "---\ntype: Note\n---\n# A\n\nSee [b](b.md).\n")
+	require.NoError(t, err)
+	a := mustGet(t, svc, writer, "kb", "notes/a")
+	assert.Empty(t, a.Neighbors, "nothing to link to yet")
+
+	// b lands: a's link to it is written with b's own put.
+	_, _, err = svc.PutConcept(ctx, writer, "kb", "notes/b", "---\ntype: Note\n---\n# B\n\nB.\n")
+	require.NoError(t, err)
+	a = mustGet(t, svc, writer, "kb", "notes/a")
+	require.Len(t, a.Neighbors, 1)
+	assert.Equal(t, "notes/b", a.Neighbors[0].Path)
+	assert.True(t, a.Neighbors[0].Out)
+
+	// b changes: the edge stands once.
+	_, _, err = svc.PutConcept(ctx, writer, "kb", "notes/b", "---\ntype: Note\n---\n# B\n\nB, changed.\n")
+	require.NoError(t, err)
+	a = mustGet(t, svc, writer, "kb", "notes/a")
+	require.Len(t, a.Neighbors, 1, "one edge, however many writes of b")
+
+	// a moves its link to c: its own links, replaced at once.
+	_, _, err = svc.PutConcept(ctx, writer, "kb", "notes/c", "---\ntype: Note\n---\n# C\n\nC.\n")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(ctx, writer, "kb", "notes/a", "---\ntype: Note\n---\n# A\n\nSee [c](c.md) instead.\n")
+	require.NoError(t, err)
+	a = mustGet(t, svc, writer, "kb", "notes/a")
+	require.Len(t, a.Neighbors, 1)
+	assert.Equal(t, "notes/c", a.Neighbors[0].Path)
 }
