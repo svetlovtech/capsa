@@ -278,7 +278,10 @@ you claim: `docs/eval/` is the benchmark and the protocol — through the produc
 (`memory_search`), as `fts_bm25.md` is, not through a spike's own loader — and on one
 corpus: `docs/eval/agentops_okf.md` says which report measured which, and no table mixes them.
 **Every report there today was measured on the store the graph replaced**: a number
-for the graph is written only after it is measured on it.
+for the graph is written only after it is measured on it. `capsa eval run` asks the
+questions through the service — the call `memory_search` makes, in process — and
+writes the JSON that `capsa eval compare` sets against the last run, exiting 1 on a
+drop (README, "Measure").
 
 **Add a CLI command.** One file in `cmd/capsa/`, `newXCmd(c *cli)`, registered in
 `newRootCmd` (`root.go`). Usage errors through `usagef` (exit 2); the server

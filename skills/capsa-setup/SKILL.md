@@ -563,9 +563,14 @@ capsa lint --dir ~/notes/kb                       # 46 rules against OKF v0.3; a
 capsa import --dir ~/notes/kb --slug kb            # --prune drops concepts deleted from the directory
 capsa stats                                       # concepts stored; pending = chunks still waiting for an embedding
 capsa index                                       # embeds pending chunks (needs an embeddings endpoint)
+capsa eval run --corpus ~/notes/kb --questions ~/qa/set.json --slug eval-kb   # retrieval measured: the answers scored, a JSON of aggregates under -o
+capsa eval compare ~/qa/runs/before.json          # a run against the last one beside it; exits 1 when R@5 or MRR@10 dropped
 ```
 
-`capsa lint` exits 0 without errors; `capsa lint --dir DIR --fix` is a dry
+`capsa eval` reads a question set by path — it references private documents, so
+it is never written into the bundle — and `capsa eval score` and `capsa eval
+compare` read files alone: no server. `capsa lint` exits 0 without errors;
+`capsa lint --dir DIR --fix` is a dry
 run that says what it would change and exits 1 when something would (add
 `--yes` to write). The import reports `lint: {errors, warnings}` too and is
 never blocked by them. A claimed task is left alone: a file that differs
