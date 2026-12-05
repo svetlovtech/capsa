@@ -67,6 +67,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("GET", "/bundles/{slug}/lint", h.lintBundle)
 	route("POST", "/bundles/{slug}/lint/fix", h.lintFix)
 	route("GET", "/bundles/{slug}/tasks", h.listTasks)
+	route("GET", "/bundles/{slug}/tasks/board", h.taskBoard)
+	route("POST", "/bundles/{slug}/tasks/move", h.taskMove)
 	route("POST", "/bundles/{slug}/tasks", h.createTask)
 	// A transition names its action in the path and the task in the body: the
 	// mux cannot follow a {...} wildcard with a literal, so a task's path
@@ -1000,6 +1002,14 @@ func respond(w http.ResponseWriter, v any, err error) {
 		httpx.WriteJSON(w, http.StatusOK, v)
 		return
 	}
+	httpx.WriteError(w, errorStatus(err), err.Error())
+}
+
+// errorStatus is the HTTP status of a service's error: ErrNoBundle and
+// ErrNotFound 404, ErrForbidden 403, the invalid ones 400, the conflicts
+// 409 — ErrLeaseHeld is a task write refused by another token's live lease —
+// and 500 for one this package does not know, so add it here with the method.
+func errorStatus(err error) int {
 	status := http.StatusInternalServerError
 	if code, ok := httpx.StatusCodeOf(err); ok {
 		status = code // 413 for an oversized body, 422 for a malformed one
@@ -1019,12 +1029,12 @@ func respond(w http.ResponseWriter, v any, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
-		errors.Is(err, store.ErrLeaseHeld), // a task write refused by another token's live lease
+		errors.Is(err, store.ErrLeaseHeld),
 		errors.Is(err, service.ErrVersionConflict), errors.Is(err, service.ErrHumanReviewed):
 		status = http.StatusConflict
 	}
 	if status == http.StatusInternalServerError && strings.Contains(err.Error(), "unique constraint") {
 		status = http.StatusConflict
 	}
-	httpx.WriteError(w, status, err.Error())
+	return status
 }
