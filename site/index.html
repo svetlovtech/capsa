@@ -1,7 +1,5 @@
 <!DOCTYPE html>
 <html lang="en">
-<!DOCTYPE html>
-<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -39,7 +37,6 @@
     "@type": "SoftwareApplication",
     "name": "capsa",
     "url": "https://svetlovtech.github.io/capsa/",
-    "downloadUrl": "https://github.com/svetlovtech/capsa/releases/latest",
     "codeRepository": "https://github.com/svetlovtech/capsa",
     "description": "A memory and knowledge base for AI agents: OKF v0.3 markdown bundles in HelixDB, search by meaning and by words, an episode queue the agent consolidates into knowledge, over MCP (Streamable HTTP and stdio). capsa calls no model, and stores plaintext.",
     "operatingSystem": "Linux, macOS, Windows",
@@ -70,20 +67,20 @@
 
   <main id="main" class="wrap">
     <section class="hero" id="top" aria-labelledby="hero-title">
-      <h1 id="hero-title"><span class="h1-a">A memory your agent searches by meaning and by words.</span> <span class="h1-b">Knowledge it consolidates from what it remembers.</span></h1>
+      <h1 id="hero-title"><span class="h1-a">A memory your agent searches by meaning and by words.</span> <span class="h1-b">On a HelixDB server you run yourself.</span></h1>
 
       <div class="hero-side hero-agent">
         <div class="hero-lead">
-        <p class="lede">capsa keeps an agent's knowledge as OKF markdown in one HelixDB and serves it over MCP. What the agent remembers is appended as episodes; what it consolidates becomes knowledge, found again by meaning and by words. Nothing to host but the database.</p>
+        <p class="lede">capsa is a memory and knowledge base for AI agents over a HelixDB server you run yourself. It stores OKF markdown bundles, typed concepts with YAML frontmatter and links, that an agent searches by meaning and by words, writes under a version check, remembers raw notes into and consolidates into knowledge, all over MCP. capsa calls no model. It stores plaintext; there is no encryption setting.</p>
         <div class="install">
-          <pre><code id="install-cmd">go install github.com/svetlovtech/capsa/cmd/capsa@latest</code></pre>
+          <pre><code id="install-cmd">go install github.com/svetlovtech/capsa/cmd/capsa@main</code></pre>
           <button type="button" class="btn btn-quiet copy-btn" data-copy="install-cmd" aria-label="Copy the install command">Copy</button>
         </div>
         <div class="actions">
           <a class="btn btn-primary" href="https://github.com/svetlovtech/capsa">Get capsa on GitHub</a>
           <a class="btn btn-secondary" href="#quickstart">The five-minute path</a>
         </div>
-        <p class="note">Apache-2.0 · Go 1.27 · HelixDB · Linux, macOS, Windows · Docker Compose, install script, .deb .rpm .apk, Homebrew cask, Scoop, go install</p>
+        <p class="note">Apache-2.0 · Go 1.27 · HelixDB v0.0.21 · Linux, macOS, Windows · Docker Compose, the <code>edge</code> image, <code>go install</code><br>Status on 2026-12-05: <code>main</code> is the build on HelixDB, and it has no release yet: the one release there was, v0.1.0, ran on a store that is gone and was removed.</p>
         </div>
         <ul class="who">
           <li><span class="who-for">for a coding agent</span>that should find what it was told last week, by meaning, in any language the embedding model covers</li>
@@ -105,7 +102,7 @@
             <li class="loop-step"><span class="loop-dot" aria-hidden="true"></span><code>memory_consolidate</code><p>The page handled is marked: 13 applied, 2 review, 5 noop.</p><span class="loop-num">remaining 0</span></li>
             <li class="loop-step"><span class="loop-dot" aria-hidden="true"></span><code>memory_search</code><p>The new knowledge is found from the moment of the write, by meaning and by words.</p><span class="loop-num">0</span></li>
           </ol>
-          <p class="loop-foot">24 calls, 22,829 bytes read and 4,555 written for twenty episodes, about 285 tokens read and 57 written each. <strong>capsa called no model.</strong> bge-m3 on a local Ollama; the smoke bundle with its three concepts.</p>
+          <p class="loop-foot">24 calls, 22,829 bytes read and 4,555 written for twenty episodes, about 285 tokens read and 57 written each. <strong>capsa called no model.</strong> The service agent's pass of 2026-12-03, on the store capsa had before HelixDB: bge-m3 on a local Ollama; the smoke bundle with its three concepts.</p>
           <button type="button" class="btn btn-quiet replay" data-replay="loop" hidden>Replay the pass</button>
         </div>
       </div>
@@ -114,7 +111,7 @@
     <section class="choices" id="choices" aria-labelledby="choices-title">
       <div class="section-head">
         <h2 id="choices-title">What capsa does, each part shown running</h2>
-        <p>Five plates with the values real runs produced: a search, a consolidation pass, a claim, a file, a row in plaintext.</p>
+        <p>Five plates with the values real runs produced, each saying when and on what store: a search, a consolidation pass, a claim, a file, a node in plaintext.</p>
       </div>
 
       <div class="plates">
@@ -135,14 +132,14 @@
               <p>One <code>memory_search</code>, from the query to the answer: an embedding, a vector search, a lexical re-score, a diversity rule. No model call, no tokens. With no embedding provider the same question is answered on whole words, in any script, by the engine's own BM25 index. The optional cross-encoder is a branch you can switch on; the LLM is a box that is not there.</p>
             </div>
             <figure class="figure demo" id="path" data-demo="path" data-step="6">
-              <figcaption class="figure-bar"><span>memory_search</span><span>bge-m3 on a local Ollama · the smoke bundle, no key · one answer of 2,351 bytes</span></figcaption>
+              <figcaption class="figure-bar"><span>memory_search</span><span>captured 2026-12-03, on the store before HelixDB · bge-m3 on a local Ollama · the smoke bundle · one answer of 2,351 bytes</span></figcaption>
               <div class="line" aria-hidden="true">
                 <span class="rail-line"></span>
                 <span class="track"><span class="pulse"></span></span>
                 <ol class="nodes">
                   <li><span class="node"></span><span class="st-name">query</span></li>
                   <li><span class="node"></span><span class="st-name">embed</span></li>
-                  <li><span class="node"></span><span class="st-name">vector scan</span></li>
+                  <li><span class="node"></span><span class="st-name">vector search</span></li>
                   <li><span class="node"></span><span class="st-name">key-term boost</span></li>
                   <li><span class="node"></span><span class="st-name">diversify</span></li>
                   <li><span class="node"></span><span class="st-name">answer</span></li>
@@ -151,16 +148,16 @@
               <ol class="panels">
                 <li class="panel st-0"><span class="st-name">query</span><span class="st-data">"how does a deployed instance register with the fleet"</span></li>
                 <li class="panel st-1"><span class="st-name">embed</span><span class="st-data">[0.011676629, -0.04905674, -0.022522246, …] <span class="muted">1024 numbers</span></span></li>
-                <li class="panel st-2"><span class="st-name">vector scan <span class="muted">· cosine over the stored vectors</span></span><span class="st-data"><span class="kv"><span>deploys</span><b>0.5565</b></span><span class="kv"><span>harbor-lighthouse</span><b>0.5535</b></span><span class="kv"><span>telemetry-pipeline</span><b>0.4257</b></span></span></li>
+                <li class="panel st-2"><span class="st-name">vector search <span class="muted">· over the chunks' vectors, the model of each checked</span></span><span class="st-data"><span class="kv"><span>deploys</span><b>0.5565</b></span><span class="kv"><span>harbor-lighthouse</span><b>0.5535</b></span><span class="kv"><span>telemetry-pipeline</span><b>0.4257</b></span></span></li>
                 <li class="panel st-3"><span class="st-name">key-term boost <span class="muted">· +0.02 per term of 4+ characters, cap +0.06</span></span><span class="st-data"><span class="kv"><span>harbor-lighthouse <span class="up">↑ 5 terms</span></span><b>0.6135</b></span><span class="kv"><span>deploys <span class="muted">2 terms</span></span><b>0.5965</b></span><span class="kv"><span>telemetry-pipeline <span class="muted">2 terms</span></span><b>0.4657</b></span></span></li>
                 <li class="panel st-4"><span class="st-name">diversify</span><span class="st-data">at most 2 chunks per concept in the top 5 <span class="muted">· nothing to spread here</span></span></li>
                 <li class="panel st-5"><span class="st-name">answer</span><span class="st-data">{ "mode": "vector", "hits": [ … 3 ], "low_confidence": false }</span></li>
               </ol>
               <div class="lane">
                 <div class="branch branch-three">
-                  <div class="branch-box fts"><span class="st-name">no embedding provider <span class="chip">fallback</span></span><span class="st-data">BM25 on the engine's own index over each chunk's text: whole words, no prefixes, in any script. <code>mode: fts</code>, and the scores are not cosine. A floor, not a method to choose; its recall on this store is not measured yet. Nothing closes the lane: there is no key.</span></div>
+                  <div class="branch-box fts"><span class="st-name">no embedding provider <span class="chip">fallback</span></span><span class="st-data">BM25 on the engine's own index over each chunk's text: whole words, no prefixes, in any script. <code>mode: fts</code>, and the scores are not cosine. A floor, not a method to choose: on the graph it finds 59 % of the gold files in the first five, against the vectors' 80 % (<code>docs/eval/helixdb.md</code>, 2026-12-05). Nothing closes the lane: there is no key.</span></div>
                 <div class="branch-box optional"><span class="st-name">cross-encoder <span class="chip">optional</span></span><span class="st-data"><code>CAPSA_RERANK_BASE_URL</code>, off by default: it re-orders the top 20 and the mode becomes <code>vector+rerank</code>. A failing reranker falls back to the order above.</span></div>
-                  <div class="branch-box absent"><span class="st-name">LLM reranker</span><span class="st-data">would sit here: +2 p.p. R@5 for 5–30 s per query. Not in the path.</span></div>
+                  <div class="branch-box absent"><span class="st-name">LLM reranker</span><span class="st-data">would sit here: on the store before the graph it bought 2 points of R@5 for 5 to 30 s a query. Not in the path.</span></div>
                 </div>
               </div>
               <div class="figure-foot answer">
@@ -177,13 +174,13 @@ deployed instance registers with the lighthouse once a minute, …",
   "score": 0.613495,
   "version": 1
 }</code></pre>
-                <p class="small">The vector scan put <em>deploys</em> first by 0.003; the key-term boost moved <em>harbor-lighthouse</em> to the top. Identifiers and numbers stay findable whatever the model makes of them. Trimmed from a real answer. With <code>fields: ["path", "score", "heading"]</code> the same three hits come back in 288 bytes instead of 2,351: the search-then-get pattern.</p>
+                <p class="small">The vector search put <em>deploys</em> first by 0.003; the key-term boost moved <em>harbor-lighthouse</em> to the top. Identifiers and numbers stay findable whatever the model makes of them. Trimmed from a real answer. With <code>fields: ["path", "score", "heading"]</code> the same three hits come back in 288 bytes instead of 2,351: the search-then-get pattern.</p>
               </div>
               <details class="demo-text">
                 <summary>The path in words</summary>
                 <ol>
                   <li>The query is embedded: 1024 numbers.</li>
-                  <li>An exact cosine scan over the chunks returns the candidates nearest to it.</li>
+                  <li>A vector search over the graph's chunk index returns the candidates nearest to it: a chunk is ranked only when the configured model made its vector.</li>
                   <li>The cross-encoder, when one is configured, re-orders the top 20. Here none is.</li>
                   <li>Each chunk that literally contains a query term of four or more characters gains 0.02, capped at 0.06.</li>
                   <li>At most two chunks per concept among the first five results.</li>
@@ -274,7 +271,7 @@ deployed instance registers with the lighthouse once a minute, …",
               <p>A task is a concept of <code>type: Task</code> whose life is the OKF <code>status</code> field: open, in_progress, done. Two agents race for one claim; exactly one wins, with a lease. A lease that runs out is free again, so a task never stays in progress because a worker died. And when several agents share one memory, a change feed and a version check keep them from talking past each other.</p>
             </div>
             <figure class="figure demo" id="race" data-demo="race" data-step="6" role="group" aria-labelledby="race-title">
-              <figcaption class="figure-bar"><span id="race-title">tasks/deploy-the-release</span><span>lease 900 s (CAPSA_TASK_LEASE_SECONDS) · two workers</span></figcaption>
+              <figcaption class="figure-bar"><span id="race-title">tasks/deploy-the-release</span><span>lease 900 s (CAPSA_TASK_LEASE_SECONDS) · two workers · the model drawn, not a captured run</span></figcaption>
               <div class="race">
                 <div class="worker worker-a"><span class="w-name">worker-a</span><code>task_claim</code></div>
                 <div class="task">
@@ -299,7 +296,7 @@ deployed instance registers with the lighthouse once a minute, …",
                 <summary>The race in words</summary>
                 <ol>
                   <li>Two workers call <code>task_claim</code> on the same open task at the same moment.</li>
-                  <li>The claim is one statement, an upsert that writes only when the lease has run out or was never taken. The database serializes the two: worker-a takes the lease, worker-b is refused.</li>
+                  <li>The claim is one guarded request to the graph: it writes only a task that is open with no live lease, or whose lease has run out, on the server's clock. One of the two lands: worker-a takes the lease, worker-b is refused.</li>
                   <li>worker-a dies. Its lease runs out; the janitor, at start and on every worker pass, returns the task to open as a new version.</li>
                   <li>worker-b claims it and completes it. Each transition is a version: the history is the task's life.</li>
                 </ol>
@@ -310,7 +307,7 @@ deployed instance registers with the lighthouse once a minute, …",
               <h4>Several agents, one memory</h4>
               <p class="muted">A change feed tells the others what moved; the version check keeps a stale write from overwriting a fresh one.</p>
               <figure class="figure demo" id="feed" data-demo="feed" data-step="6" role="group" aria-labelledby="feed-title">
-                <figcaption class="figure-bar"><span id="feed-title">concepts/harbor-lighthouse</span><span>three agents · one memory</span></figcaption>
+                <figcaption class="figure-bar"><span id="feed-title">concepts/harbor-lighthouse</span><span>three agents · one memory · the model drawn, not a captured run</span></figcaption>
                 <div class="feed-stage">
                   <ol class="agents">
                     <li class="agent ag-a" data-agent="a"><span class="ag-name">agent-a</span><code class="ag-call">memory_put</code><span class="ag-holds"><span class="holds-label">holds</span><b class="v v1">v1</b><b class="v v2">v2</b></span></li>
@@ -388,7 +385,7 @@ with the lighthouse once a minute, …
 An instance sends a `beacon` request with its name,
 region and build. …</code></pre>
                 <div class="io">
-                  <div class="io-step in"><span class="io-dir" aria-hidden="true"></span><code>capsa import --dir testdata/smoke --slug smoke</code><span class="io-out">{"concepts": 3, "created": 3, "edges": 4, "pending_chunks": 0}</span></div>
+                  <div class="io-step in"><span class="io-dir" aria-hidden="true"></span><code>capsa import --dir testdata/smoke --slug smoke</code><span class="io-out">{"concepts": 3, "created": 3, "edges": 3, "pending_chunks": 0}</span></div>
                   <div class="io-step out"><span class="io-dir" aria-hidden="true"></span><code>capsa export --slug smoke --dir /tmp/kb</code><span class="io-out">3 concepts back byte for byte, files 0600; index.md regenerated</span></div>
                 </div>
                 <div class="lint">
@@ -421,7 +418,7 @@ region and build. …</code></pre>
           <article class="plate" id="sealed" aria-labelledby="sealed-title">
             <div class="plate-head">
               <h3 id="sealed-title">Plaintext, and what protects it</h3>
-              <p>capsa stores plaintext, and that is the only path: every tool works and search keeps its word fallback, and there is no key and no encryption to choose. The protection is the one HelixDB server's boundary, which has no authentication of its own beyond an optional API key: the server on loopback or behind a proxy, its data directory on an encrypted volume, encrypted backups.</p>
+              <p>capsa stores plaintext, and that is the only path: every tool works and search keeps its word fallback, and there is no key and no encryption to choose. The protection is the one HelixDB server's boundary: it has no authentication of its own, so it stays on loopback or behind a proxy you trust, its data directory on an encrypted volume, its backups encrypted.</p>
             </div>
             <figure class="figure" id="seal" role="group" aria-labelledby="seal-title">
               <figcaption class="figure-bar"><span id="seal-title">Concept node · bundle harbor · concepts/harbor-lighthouse</span><span>as the one HelixDB server holds it · no key</span></figcaption>
@@ -468,13 +465,13 @@ region and build. …</code></pre>
     <section class="section" id="quickstart" aria-labelledby="qs-title">
       <div class="section-head">
         <h2 id="qs-title">Five minutes to a memory your agent can search</h2>
-        <p>Get the binary three ways. Then one HelixDB server, an embeddings endpoint for search by meaning, one token. No key: capsa stores plaintext.</p>
+        <p>Three ways give the build on HelixDB today. Then one HelixDB server, an embeddings endpoint for search by meaning, one token. No key: capsa stores plaintext.</p>
       </div>
       <div class="section-body">
 <div class="tabs">
           <div class="tablist" role="tablist" aria-label="Ways to install capsa">
             <button type="button" class="tab" role="tab" id="tab-compose" aria-controls="panel-compose" aria-selected="true">Docker Compose</button>
-            <button type="button" class="tab" role="tab" id="tab-binary" aria-controls="panel-binary" aria-selected="false" tabindex="-1">Binary</button>
+            <button type="button" class="tab" role="tab" id="tab-image" aria-controls="panel-image" aria-selected="false" tabindex="-1">Container image</button>
             <button type="button" class="tab" role="tab" id="tab-go" aria-controls="panel-go" aria-selected="false" tabindex="-1">go install</button>
           </div>
           <div class="tabpanel" role="tabpanel" id="panel-compose" aria-labelledby="tab-compose">
@@ -484,34 +481,29 @@ docker compose up -d
 docker compose exec capsa /capsa token create --name admin --scopes admin --client opencode</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the Docker Compose commands">Copy</button></div>
             <p>Settings go in a <code>.env</code> next to the compose file: <code>CAPSA_EMBEDDINGS_BASE_URL</code> for search by meaning (without one, search runs on words), <code>CAPSA_EMBEDDINGS_API_KEY</code> for a hosted provider. The CLI runs inside the container as <code>docker compose exec capsa /capsa …</code>.</p>
           </div>
-          <div class="tabpanel" role="tabpanel" id="panel-binary" aria-labelledby="tab-binary">
-            <p class="panel-title">A release archive, a Linux package, Scoop or Homebrew</p>
-            <dl class="ways">
-              <div><dt>Linux, macOS (script)</dt><dd><div class="code"><pre><code>curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh | sh</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the install script command">Copy</button></div></dd></div>
-              <div><dt>Debian, Ubuntu</dt><dd><div class="code"><pre><code>sudo apt install ./capsa_&lt;version&gt;_linux_amd64.deb</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the apt command">Copy</button></div></dd></div>
-              <div><dt>RHEL, Fedora</dt><dd><div class="code"><pre><code>sudo dnf install ./capsa_&lt;version&gt;_linux_amd64.rpm</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the dnf command">Copy</button></div></dd></div>
-              <div><dt>Alpine</dt><dd><div class="code"><pre><code>sudo apk add --allow-untrusted ./capsa_&lt;version&gt;_linux_amd64.apk</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the apk command">Copy</button></div></dd></div>
-              <div><dt>Windows</dt><dd><div class="code"><pre><code>scoop bucket add capsa https://github.com/svetlovtech/capsa
-scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the Scoop commands">Copy</button></div></dd></div>
-              <div><dt>macOS</dt><dd><div class="code"><pre><code>brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the Homebrew command">Copy</button></div></dd></div>
-            </dl>
-            <p>Each release also carries <code>capsa_&lt;version&gt;_&lt;os&gt;_&lt;arch&gt;.tar.gz</code> for linux, darwin and windows on amd64 and arm64, with an SBOM and <code>checksums.txt</code>; the image is <code>ghcr.io/svetlovtech/capsa:latest</code>. The install script checks the checksum before it installs. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/releases.md">The distribution matrix</a>.</p>
+          <div class="tabpanel" role="tabpanel" id="panel-image" aria-labelledby="tab-image">
+            <p class="panel-title">The image that follows main</p>
+            <div class="code"><pre><code>docker network create capsa
+docker run -d --name helix --network capsa -v helixdata:/var/lib/helix -e HELIX_DATA_DIR=/var/lib/helix -e HELIX_TELEMETRY_LEVEL=off ghcr.io/helixdb/helixdb:v0.0.21
+docker run -d --name capsa --network capsa -p 127.0.0.1:8116:8116 -e CAPSA_HELIX_URL=http://helix:8080 ghcr.io/svetlovtech/capsa:edge
+docker exec capsa /capsa doctor</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the container commands">Copy</button></div>
+            <p>The distroless image the Release workflow publishes from every push to <code>main</code>. Its CLI runs inside it as <code>docker exec capsa /capsa …</code>, where the first token is minted. The server and capsa share one Docker network — a server on the host's loopback is not reachable from a container — and the embeddings settings go in as <code>-e</code>. Run as written on 2026-12-05: <code>doctor</code> answered ready and <code>tools/list</code> answered from the host. The <code>latest</code> tag on GHCR gives nothing until the next release.</p>
           </div>
           <div class="tabpanel" role="tabpanel" id="panel-go" aria-labelledby="tab-go">
             <p class="panel-title">From source, with Go 1.27</p>
-            <div class="code"><pre><code>go install github.com/svetlovtech/capsa/cmd/capsa@latest</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the go install command">Copy</button></div>
-            <p>The binary lands in <code>$(go env GOPATH)/bin</code>. Every later step is the same.</p>
+            <div class="code"><pre><code>go install github.com/svetlovtech/capsa/cmd/capsa@main</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the go install command">Copy</button></div>
+            <p>The binary lands in <code>$(go env GOPATH)/bin</code> and reports its version as <code>dev</code>. It needs a HelixDB server, named by <code>CAPSA_HELIX_URL</code>. Every later step is the same.</p>
           </div>
         </div>
 
-        <div class="terminal"
+        <p class="note">Linux packages (<code>.deb</code>, <code>.rpm</code>, <code>.apk</code>), a Scoop manifest and a Homebrew cask come with the next release. The install script (<code>scripts/install.sh</code>) installs <code>releases/latest</code> and finds none today.</p>
         <div class="terminal" id="terminal">
           <div class="term-bar"><span>the five-minute path · capsa stores plaintext</span><button type="button" class="btn btn-quiet term-skip" data-skip="terminal" hidden>Skip typing</button></div>
           <pre class="term" id="term-path"><code><span class="ln c"># 1. a HelixDB server (docker compose up -d helix runs one on 127.0.0.1:6969).
 #    --fix builds a missing index of the graph. capsa stores plaintext.</span>
 <span class="ln cmd"><span class="p">$</span> export CAPSA_HELIX_URL=http://127.0.0.1:6969</span>
 <span class="ln cmd"><span class="p">$</span> capsa doctor --fix</span>
-<span class="ln out">{"url": "http://127.0.0.1:6969", "mode": "writer", "storage": "open", "indexes_built": [], "checks": [{"name": "server", "status": "ok", "detail": "reached and ready"}, {"name": "mode", "status": "ok", "detail": "writer"}, {"name": "indexes", "status": "ok", …}, {"name": "storage", "status": "ok", …}], "ready": true}</span>
+<span class="ln out">{"url": "http://127.0.0.1:6969", "mode": "writer", "storage": "open", "indexes_built": ["bundle.slug", "bundle.id", "concept.key", … 31], "checks": [{"name": "server", "status": "ok", "detail": "reached and ready"}, {"name": "mode", "status": "ok", "detail": "writer"}, {"name": "indexes", "status": "ok", "detail": "31 of the graph's 31 indexes built this run"}, …], "ready": true}</span>
 <span class="ln c"># 2. an embeddings endpoint, for search by meaning (Ollama, local; bge-m3 takes no
 #    query instruction). Without one, search runs on words: BM25, the engine's own index.</span>
 <span class="ln cmd"><span class="p">$</span> export CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1
@@ -519,22 +511,23 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
 <span class="ln c"># 3. the server, then a token; --client prints the client's entry for it</span>
 <span class="ln cmd"><span class="p">$</span> capsa serve <span class="k">&amp;</span></span>
 <span class="ln cmd"><span class="p">$</span> capsa token create --name agent --scopes read,write --client opencode</span>
-<span class="ln out">{"name": "agent", "scopes": ["read", "write"], "token": "mem_…", "note": "shown once; store it now",
- "client_config": {"client": "opencode", "transport": "http", "url": "http://127.0.0.1:8116/mcp",
-   "command": "opencode mcp add capsa --url http://127.0.0.1:8116/mcp --header 'Authorization=Bearer mem_…'", …}}</span>
-<span class="ln c"># 4. knowledge in, as plain markdown, and a search by meaning</span>
+<span class="ln out">{"bundles": null, "client_config": {"client": "opencode", "transport": "http", "url": "http://127.0.0.1:8116/mcp",
+  "command": "opencode mcp add capsa --url http://127.0.0.1:8116/mcp --header 'Authorization=Bearer mem_…', …}, "id": "…", "name": "agent",
+ "note": "shown once; store it now", "scopes": ["read", "write"], "token": "mem_…"}</span>
+        <span class="ln c"># 4. knowledge in, as plain markdown, and a search by meaning</span>
 <span class="ln cmd"><span class="p">$</span> capsa import --dir testdata/smoke --slug smoke</span>
-<span class="ln out">{"concepts": 3, "created": 3, "updated": 0, "unchanged": 0, "removed": 0, "edges": 4, "pending_chunks": 0,
- "lint": {"errors": 0, "warnings": 0}, "embedded": 3}</span>
+<span class="ln out">{"concepts": 3, "created": 3, "updated": 0, "unchanged": 0, "removed": 0, "claimed_left": 0, "edges": 3, "pending_chunks": 0,
+ "complete": true, "lint": {"errors": 0, "warnings": 0}, "embedded": 3}</span>
 <span class="ln c"># 5. a second machine: the shared settings as one 0600 file, then the check there</span>
 <span class="ln cmd"><span class="p">$</span> capsa config export --out capsa.env</span>
 <span class="ln out">{"path": "capsa.env", "format": "env", "redacted": false, "mode": "0600", "written": ["CAPSA_HELIX_URL", …],
- "note": "use it with ENV_FILE set to the file …, then run `capsa config check` the same way on the other machine"}</span>
+ "redacted_keys": [], "commented": [], "left_out": ["CAPSA_HTTP_ADDR", …], "note": "use it with ENV_FILE set to the file …"}</span>
 <span class="ln cmd"><span class="p">$</span> ENV_FILE=capsa.env capsa config check</span>
-<span class="ln out">{"ok": true, "database": {"url": "http://127.0.0.1:6969", "reachable": true}, "indexes_built": [],
- "warnings": ["…"], "embeddings": {"base_url": "http://127.0.0.1:11434/v1", "model": "bge-m3", "dim": 1024, …}}</span></code></pre>
+<span class="ln out">{"ok": true, "version": "dev", "database": {"url": "http://127.0.0.1:6969", "reachable": true}, "indexes_built": [],
+ "warnings": ["…"], "embeddings": {"base_url": "http://127.0.0.1:11434/v1", "model": "bge-m3", "dim": 1024, "api_key": "empty",
+ "vector_search": true}}</span></code></pre>
         </div>
-        <p class="note term-note">Every command ran as written against a scratch database on 2026-12-03; the outputs are trimmed with <code>…</code>. <button type="button" class="btn btn-quiet copy-btn" data-copy-target="term-path" aria-label="Copy the five-minute path">Copy the five-minute path</button></p>
+        <p class="note term-note">The commands ran on 2026-12-05 against a scratch server of HelixDB v0.0.21, on a host with no embeddings endpoint. The outputs are the tool's own keys, on fewer lines and trimmed with <code>…</code>; the import's <code>pending_chunks</code> and <code>embedded</code> are what an endpoint gives: the run printed 3 and 0. <button type="button" class="btn btn-quiet copy-btn" data-copy-target="term-path" aria-label="Copy the five-minute path">Copy the five-minute path</button></p>
 
 <details class="clients">
           <summary>Connect an MCP client, or let the CLI print the entry</summary>
@@ -615,7 +608,7 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
               <tr><th scope="col">Tool</th><th scope="col">Group · scope</th><th scope="col">Parameters</th><th scope="col">Does</th></tr>
             </thead>
             <tbody>
-              <tr data-group="memory" data-scope="read"><td class="mono">memory_search</td><td class="mono small">memory · <span class="scope">read</span></td><td class="mono small">query · bundle · type · tags[] · limit · include_deprecated · fields[]</td><td>Search by meaning; with no embedding provider, the same call is answered on words and word prefixes, in any script. <code>fields</code> projects each hit to the named keys, before the byte budget: <code>path</code> and <code>score</code> is the search-then-get pattern. Does not search the episode log.</td></tr>
+              <tr data-group="memory" data-scope="read"><td class="mono">memory_search</td><td class="mono small">memory · <span class="scope">read</span></td><td class="mono small">query · bundle · type · tags[] · limit · include_deprecated · fields[]</td><td>Search by meaning; with no embedding provider, the same call is answered on whole words, BM25 on the engine's own index, in any script. <code>fields</code> projects each hit to the named keys, before the byte budget: <code>path</code> and <code>score</code> is the search-then-get pattern. Does not search the episode log.</td></tr>
               <tr data-group="memory" data-scope="read"><td class="mono">memory_get</td><td class="mono small">memory · <span class="scope">read</span></td><td class="mono small">bundle · path · offset · limit</td><td>One concept: its whole file, status, trust tier, staleness, version and the concepts linked to and from it. A file over the byte budget comes back as a window.</td></tr>
               <tr data-group="memory" data-scope="read"><td class="mono">memory_list</td><td class="mono small">memory · <span class="scope">read</span></td><td class="mono small">bundle · prefix · include_deprecated · limit · cursor · fields[]</td><td>A bundle’s concepts, a page at a time, optionally under a path prefix. Tasks are left out: they are not current knowledge.</td></tr>
               <tr data-group="memory" data-scope="read"><td class="mono">memory_changes</td><td class="mono small">memory · <span class="scope">read</span></td><td class="mono small">since · limit · bundle</td><td>The feed over the audit log, oldest first: kind, actor, bundle, path and version of every write. <code>since</code> absent is a baseline at the head, so a client hears only what comes next. Identifiers only, never content.</td></tr>
@@ -632,7 +625,7 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
               <tr data-group="tasks" data-scope="write"><td class="mono">task_update</td><td class="mono small">tasks · <span class="scope">write</span></td><td class="mono small">bundle · path · action · reason</td><td>Moves a claimed task on: <code>complete</code>, <code>fail</code> with a reason, or <code>release</code> back to open. Only the holder may; each transition is a version.</td></tr>
               <tr data-group="skills" data-scope="read"><td class="mono">skill_list</td><td class="mono small">skills · <span class="scope">read</span></td><td class="mono small">bundle</td><td>The current skills of a bundle, by name, with the one sentence that says when to use each.</td></tr>
               <tr data-group="skills" data-scope="read"><td class="mono">skill_get</td><td class="mono small">skills · <span class="scope">read</span></td><td class="mono small">bundle · name · file · offset · limit</td><td>A skill: its instruction text and its files, each with its <code>sha256</code>; with <code>file</code>, that file’s text, windowed by the byte budget.</td></tr>
-              <tr data-group="skills" data-scope="skills"><td class="mono">skill_put</td><td class="mono small">skills · <span class="scope">skills</span></td><td class="mono small">bundle · name · description · body · files[] · expected_version</td><td>Writes a skill and its files in one transaction. <code>expected_version</code>: absent no check, <code>0</code> the skill must not exist, <code>n</code> the stored version. Needs the <code>skills</code> scope, which <code>write</code> does not imply: an agent must not rewrite the skills it runs under.</td></tr>
+              <tr data-group="skills" data-scope="skills"><td class="mono">skill_put</td><td class="mono small">skills · <span class="scope">skills</span></td><td class="mono small">bundle · name · description · body · files[] · expected_version</td><td>Writes a skill and its files in one request, its audit row included. <code>expected_version</code>: absent no check, <code>0</code> the skill must not exist, <code>n</code> the stored version. Needs the <code>skills</code> scope, which <code>write</code> does not imply: an agent must not rewrite the skills it runs under.</td></tr>
               <tr data-group="skills" data-scope="skills"><td class="mono">skill_deprecate</td><td class="mono small">skills · <span class="scope">skills</span></td><td class="mono small">bundle · name · superseded_by</td><td>Retires a skill. It leaves <code>skill_list</code> and stays readable.</td></tr>
               <tr data-group="memory" data-scope="any"><td class="mono">memory_whoami</td><td class="mono small">memory · <span class="scope">any</span></td><td class="mono small">none</td><td>The token’s name, scopes and bundles, the server’s version and the hash of the catalog it was shown.</td></tr>
             </tbody>
@@ -645,42 +638,49 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
     <section class="section full" id="proof" aria-labelledby="proof-title">
       <div class="section-head">
         <h2 id="proof-title">Measured, blind, on a real corpus</h2>
-        <p>75 questions over a real OKF bundle of 899 files, written by a separate agent that knew nothing of the retrieval methods. 70 answerable, 5 not. Every figure below was measured on 2026-12-03, on the store capsa had before HelixDB; on the graph the same questions are not measured yet.</p>
+        <p>75 questions over a real OKF bundle of 899 files, 898 concepts and 5,758 chunks, written by a separate agent that knew nothing of the retrieval methods. 70 answerable, each with one gold file; 5 not. Every figure below was measured on 2026-12-05 through the product, on HelixDB v0.0.21: <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/helixdb.md">docs/eval/helixdb.md</a>.</p>
       </div>
       <div class="section-body">
-        <div class="bars demo" id="bars" data-demo="bars" data-step="4">
+        <div class="bars demo" id="bars" data-demo="bars" data-step="3">
           <ol>
-            <li><span class="bar-label">the word search as it was before the graph <span class="chip">a floor</span></span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">24 %</span></li>
-            <li><span class="bar-label">grep, literal</span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">37 %</span></li>
-            <li><span class="bar-label">vectors, <span class="mono">bge-m3</span> (local)</span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">91 %</span></li>
-            <li class="lead"><span class="bar-label">vectors, <span class="mono">qwen3-embedding-8b</span> <span class="chip chip-ok">default</span></span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">93 %</span></li>
+            <li><span class="bar-label">search by words: BM25 on the engine's own index <span class="chip">a floor</span></span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">59 %</span></li>
+            <li><span class="bar-label">vectors, <span class="mono">qwen3-embedding-8b</span> <span class="chip chip-ok">default model</span></span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">80 %</span></li>
+            <li class="lead"><span class="bar-label">the same with the cross-encoder <span class="mono">rerank-3-lite</span> <span class="chip">opt-in</span></span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">90 %</span></li>
           </ol>
-          <p class="bar-caption">R@5, strict gold set: a hit is the gold file among the first five. Vectors and grep from <code>docs/eval/models_strict.md</code>; the word search from <code>docs/eval/fts_neutral.md</code> — all on the store capsa had before HelixDB, where that search sat under grep: no language is named in the code, and the price is paid here, in the last resort. The product's word search is BM25 on the engine's own index today, not measured on the graph yet; the vector bars are what those two models did on that store.</p>
+          <p class="bar-caption">R@5, strict gold set: a hit is the gold file among the first five. Three arms of the product, measured on the graph on 2026-12-05: <code>docs/eval/helixdb.md</code>. The word search is the engine's own BM25 with no embeddings endpoint; the reranker is a second provider, off by default.</p>
           <button type="button" class="btn btn-quiet replay" data-replay="bars" hidden>Replay</button>
         </div>
         <div class="table-wrap">
           <table>
-            <caption>Strict gold set, 70 answerable questions, all measured before the graph on 2026-12-03. File-level recall: a hit is the gold file in the top-k. The vectors and grep: <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/models_strict.md">docs/eval/models_strict.md</a>. The fallback (2026-12-03): <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/fts_neutral.md">docs/eval/fts_neutral.md</a>, measured through <code>memory_search</code> with no embedding provider; the 69 % an earlier report gave for full-text over chunks was a spike with its own loader and a stop list for two languages, never the product. <strong>The caveat:</strong> the question set is not published because it references private documents.</caption>
+            <caption>Strict gold set, 70 answerable questions, measured through the product on HelixDB v0.0.21 on 2026-12-05. File-level recall: a hit is the gold file in the top-k. The method, the rows of the store before the graph and the caveats: <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/helixdb.md">docs/eval/helixdb.md</a>. <strong>The caveat:</strong> one corpus and 70 questions, so a question is 1.4 points; the question set is not published because it references private documents.</caption>
             <thead>
               <tr>
                 <th scope="col">Method</th>
                 <th scope="col" class="num">R@1</th><th scope="col" class="num">R@3</th><th scope="col" class="num">R@5</th><th scope="col" class="num">R@10</th>
-                <th scope="col" class="num">MRR@10</th><th scope="col" class="num">KB read to an answer</th>
+                <th scope="col" class="num">MRR@10</th><th scope="col" class="num">p50 through the product</th>
               </tr>
             </thead>
             <tbody>
-              <tr><td>The word search before the graph: words and word prefixes, no embedding provider — a search the product no longer has <span class="chip">a floor</span></td><td class="num">9%</td><td class="num">16%</td><td class="num">24%</td><td class="num">29%</td><td class="num">0.142</td><td class="num">—</td></tr>
-              <tr><td>grep, literal</td><td class="num">6%</td><td class="num">29%</td><td class="num">37%</td><td class="num">61%</td><td class="num">0.224</td><td class="num">420.7</td></tr>
-              <tr><td>vectors, <span class="mono">bge-m3</span> on a local Ollama</td><td class="num">60%</td><td class="num">86%</td><td class="num">91%</td><td class="num">96%</td><td class="num">0.727</td><td class="num">3.3</td></tr>
-              <tr><td>vectors, <span class="mono">qwen3-embedding-8b</span> <span class="chip chip-ok">default</span></td><td class="num">70%</td><td class="num">89%</td><td class="num">93%</td><td class="num">97%</td><td class="num">0.804</td><td class="num">2.2</td></tr>
+              <tr><td>Search by words: BM25 on the engine's own index, no embeddings endpoint <span class="chip">a floor</span></td><td class="num">30%</td><td class="num">50%</td><td class="num">59%</td><td class="num">67%</td><td class="num">0.419</td><td class="num">116 ms</td></tr>
+              <tr><td>Vectors, <span class="mono">qwen3-embedding-8b</span> (the default model), no reranker</td><td class="num">51%</td><td class="num">74%</td><td class="num">80%</td><td class="num">86%</td><td class="num">0.641</td><td class="num">829 ms</td></tr>
+              <tr><td>The same with the cross-encoder <span class="mono">rerank-3-lite</span> (opt-in)</td><td class="num">64%</td><td class="num">89%</td><td class="num">90%</td><td class="num">90%</td><td class="num">0.761</td><td class="num">1 434 ms</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="note">On paraphrased questions the default finds the file 87% of the time, grep 33%. An agent reads 2 to 3 KB to an answer instead of 400. Ten models compared with paired confidence intervals in <a href="https://github.com/svetlovtech/capsa/tree/main/docs/eval">docs/eval</a>; embedding the whole corpus costs about $0.01. No model abstains on cosine, which is why <code>low_confidence</code> is advisory and the agent reads the chunks. The fallback's KB was not measured.</p>
+        <p class="note">The time is mostly the provider's: through the product the three arms took 116 ms, 829 ms and 1 434 ms at p50 that morning, a hosted embeddings provider in two of them; at the store alone the word search is 55 ms and the vector search 293 ms. On the store before the graph, on 2026-12-04, the same three rows found 56 %, 80 % and 89 % at R@5: no arm finds less on HelixDB (<code>docs/eval/helixdb.md</code>).</p>
+
+        <div class="security">
+          <h3>What a search costs, in three lines</h3>
+          <ol>
+            <li><strong>No generation model is called per query.</strong> A search is one embeddings call for the query's vector (a repeated query reuses a cached one) and a sort over the graph's index. With a local endpoint nothing leaves the host and nothing is billed; with a hosted one the query's embedding is — 0.003 to 0.033 USD per 1,000 queries for the default model, in two runs that differ ten times (<a href="https://github.com/svetlovtech/capsa/blob/main/docs/design.md">docs/design.md</a>).</li>
+            <li>The optional reranker adds its call: about $0.00014 a query with <code>rerank-3-lite</code> (<a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/rerank.md">docs/eval/rerank.md</a>, 2026-12-04, on the store before the graph).</li>
+            <li>Embedding the benchmark's 5,758 chunks once cost 0.006 to 0.033 USD through a hosted provider (<code>docs/eval/helixdb.md</code>). A local embeddings endpoint keeps every text on the host; a hosted one sees every chunk, every waiting episode and every query in plaintext.</li>
+          </ol>
+        </div>
 
         <div class="security">
           <h3>The security model in ten lines</h3>
-          <p class="muted">The short form; the threat model, the exact column lists and how to report a vulnerability are in <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+          <p class="muted">The short form; the threat model, the exact property lists and how to report a vulnerability are in <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md">SECURITY.md</a>.</p>
 
           <figure class="flow" role="group" aria-labelledby="flow-title">
             <figcaption id="flow-title" class="figure-bar"><span>the boundary</span><span>what crosses it, and in which form</span></figcaption>
@@ -704,10 +704,11 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
             <li>Nor the vectors (a function of the text, stored plaintext) or <code>content_hash</code> (confirms a guess).</li>
             <li>The capsa process works with plaintext in memory; anyone who can run code as that user reads the knowledge and reaches the server as capsa.</li>
             <li>The embeddings provider sees every text in plaintext: every chunk, every query and every episode waiting in the queue. A local model keeps them on your host; a hosted one does not, and a <code>deny</code> data-collection setting is a request to the providers, not a guarantee.</li>
-            <li>capsa calls no model. A search is an embedding and a sort, or the database's own words; the queue is capsa's clustering next to the agent's decisions. The only model calls are the agent's own.</li>
+            <li>capsa calls no model, not in retrieval and not in consolidation. A search is an embedding and a sort, or the engine's own word index; the queue is capsa's clustering next to the agent's decisions. The only model calls are the agent's own.</li>
             <li>A consolidation never deprecates a concept and never edits a human-reviewed one: a contradiction with a verified concept becomes a draft and a review task, and every new concept is a draft that says so.</li>
             <li>Anyone with a valid token reads plaintext: tokens are the access control. Scopes are <code>read</code>, <code>write</code>, <code>skills</code> and <code>admin</code>, with a bundle restriction that holds in every search mode and on every read and write.</li>
             <li>The server speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; there is no rate limiting.</li>
+            <li>Nothing here reads a value capsa 0.1.0 sealed, and no setting takes a key: there is none to give. A store of 0.1.0, or of the 0.2.x line that was never released, comes over through its files alone: <code>capsa export</code> there, <code>capsa import</code> here.</li>
           </ol>
         </div>
 
@@ -716,7 +717,7 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
           <a class="badge" href="https://github.com/svetlovtech/capsa/releases"><span class="b-key">release</span><span class="b-val v-pine">GitHub Releases</span></a>
           <a class="badge" href="https://github.com/svetlovtech/capsa/blob/main/LICENSE"><span class="b-key">license</span><span class="b-val v-pine">Apache-2.0</span></a>
           <a class="badge" href="https://pkg.go.dev/github.com/svetlovtech/capsa"><span class="b-key">go reference</span><span class="b-val v-pine">pkg.go.dev</span></a>
-          <a class="badge" href="https://github.com/svetlovtech/capsa/pkgs/container/capsa"><span class="b-key">ghcr.io</span><span class="b-val">svetlovtech/capsa:latest</span></a>
+          <a class="badge" href="https://github.com/svetlovtech/capsa/pkgs/container/capsa"><span class="b-key">ghcr.io</span><span class="b-val">svetlovtech/capsa:edge</span></a>
           <a class="badge" href="https://modelcontextprotocol.io/specification/2026-07-28"><span class="b-key">MCP</span><span class="b-val">2026-07-28</span></a>
           <a class="badge" href="https://github.com/svetlovtech/capsa/blob/main/CONTRIBUTING.md"><span class="b-key">PRs</span><span class="b-val v-pine">welcome</span></a>
         </div>
@@ -732,11 +733,11 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
       <div class="section-body">
         <details>
           <summary>Does capsa call a model?</summary>
-          <p>No. A search is an embedding and a sort, or, with no embedding provider, the engine's own BM25 over the words of each chunk, in any script: a floor, not a method to choose, and its recall on this store is not measured yet. The queue is capsa's clustering next to the agent's decisions; the writes are the agent's. The only model calls are the agent's own. Search by meaning does need an OpenAI-compatible <code>/embeddings</code> endpoint, local or hosted; without one, search runs on words.</p>
+          <p>No. A search is an embedding and a sort, or, with no embedding provider, the engine's own BM25 over the words of each chunk, in any script: a floor, not a method to choose: it finds 59 % of the gold files in the first five, against the vectors' 80 % (<code>docs/eval/helixdb.md</code>, 2026-12-05). The queue is capsa's clustering next to the agent's decisions; the writes are the agent's. The only model calls are the agent's own. Search by meaning does need an OpenAI-compatible <code>/embeddings</code> endpoint, local or hosted; without one, search runs on words.</p>
         </details>
         <details>
           <summary>Is encryption mandatory?</summary>
-          <p>No: there is no encryption to choose. capsa stores plaintext, and that is the only path it has; protect the one HelixDB server instead, which has no authentication of its own beyond an optional API key: keep it on loopback or behind a proxy you trust, put its data directory on an encrypted volume, and encrypt the backups. A copy of its data directory is the whole knowledge base in the clear, so a backup without a cipher is the knowledge base to whoever holds it.</p>
+          <p>No: there is no encryption to choose. capsa stores plaintext, and that is the only path it has; protect the one HelixDB server instead: it has no authentication of its own, so keep it on loopback or behind a proxy you trust, put its data directory on an encrypted volume, and encrypt the backups. A copy of its data directory is the whole knowledge base in the clear, so a backup without a cipher is the knowledge base to whoever holds it.</p>
         </details>
         <details>
           <summary>Who consolidates what the agent remembers?</summary>
@@ -744,11 +745,11 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
         </details>
         <details>
           <summary>Does the embeddings provider see my text?</summary>
-          <p>Yes, in plaintext: every chunk when it is indexed, every query when an agent searches, and every episode waiting in the queue. The database sees ciphertext only when you set a key. Ollama or Text Embeddings Inference on the same host keeps the text on that host; a hosted provider does not, and a <code>deny</code> data-collection setting is a request to the providers, not a guarantee.</p>
+          <p>Yes, in plaintext: every chunk when it is indexed, every query when an agent searches, and every episode waiting in the queue. Ollama or Text Embeddings Inference on the same host keeps the text on that host; a hosted provider does not, and a <code>deny</code> data-collection setting is a request to the providers, not a guarantee.</p>
         </details>
         <details>
           <summary>Which embedding providers work?</summary>
-          <p>Any OpenAI-compatible <code>/embeddings</code> endpoint that produces 1024 dimensions: OpenRouter (the default model, <code>qwen/qwen3-embedding-8b</code>), Ollama (<code>bge-m3</code>, <code>qwen3-embedding:0.6b</code>), Text Embeddings Inference, vLLM, OpenAI (<code>text-embedding-3-small</code> or <code>-large</code> at <code>dimensions: 1024</code>). Another size is refused with a clear message. A second endpoint with the same model can be named as a fallback.</p>
+          <p>Any OpenAI-compatible <code>/embeddings</code> endpoint whose model produces vectors of the configured width (<code>CAPSA_EMBEDDINGS_DIM</code>, 1024 by default): OpenRouter (the default model, <code>qwen/qwen3-embedding-8b</code>), Ollama (<code>bge-m3</code>, <code>qwen3-embedding:0.6b</code>), Text Embeddings Inference, OpenAI (<code>text-embedding-3-small</code> or <code>-large</code>). A second endpoint with the same model can be named as a fallback.</p>
         </details>
         <details>
           <summary>Which MCP clients work?</summary>
@@ -756,7 +757,7 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
         </details>
         <details>
           <summary>Can my knowledge leave capsa?</summary>
-          <p>Yes, as the same markdown it came in. <code>capsa export</code> writes a bundle back as an OKF directory, each concept exactly as stored, readable by any other OKF consumer. The files are plaintext: treat the directory as you treat the key.</p>
+          <p>Yes, as the same markdown it came in. <code>capsa export</code> writes a bundle back as an OKF directory, each concept exactly as stored, readable by any other OKF consumer. The files are plaintext: treat the directory as you treat the server's data.</p>
         </details>
       </div>
     </section>
@@ -768,7 +769,6 @@ scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet
         <div class="actions">
           <a class="btn btn-primary" href="https://github.com/svetlovtech/capsa">Get capsa on GitHub</a>
           <a class="btn btn-secondary" href="https://github.com/svetlovtech/capsa#readme">Read the README</a>
-          <a class="btn btn-secondary" href="https://github.com/svetlovtech/capsa/releases/latest">Releases</a>
         </div>
       </div>
     </section>
