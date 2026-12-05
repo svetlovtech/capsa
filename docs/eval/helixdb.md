@@ -219,9 +219,16 @@ kept its graph in memory: with a data directory (`HELIX_DATA_DIR`) a page and
 a search may cost more and an awaited write depends on the disk — none of
 that is measured, and the flush interval is the engine's default, not varied.
 Another step's workload was on the host during the arms. Not measured: a
-scale other than 5,758 chunks, a hybrid of the two searches, the local
+scale other than 5,758 chunks, the local
 models of [rerank.md](rerank.md), a decoy bundle beside the corpus (the
 56 % → 46 % of [fts_bm25.md](fts_bm25.md) there), the lenient gold.
+The hybrid of the two searches was measured after this page (2026-12-05,
+through the product, the same questions and the same scorer): fused by
+reciprocal rank it scored R@5 75.7 % and MRR 0.566 against the vectors'
+80.0 % and 0.637 — below at every cut, seven questions down at R@1 — and
+by the rule written before the run it is neither the default nor in the
+tree: the mode left the code, and this page and the step's report keep
+the numbers it earned.
 
 ## Reproducing
 
