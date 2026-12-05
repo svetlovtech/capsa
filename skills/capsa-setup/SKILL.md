@@ -83,7 +83,11 @@ The rest of this skill uses `capsa ...` for the CLI: with compose that is
 `docker compose exec capsa /capsa ...`, or install the binary alongside
 (Path B) and point it at the same server —
 `CAPSA_HELIX_URL=http://127.0.0.1:6969` — so the CLI and the server see the
-same data.
+same data. `import --dir` (step 7) is the one command `exec` cannot carry:
+the directory it reads belongs to the machine the command runs on, and the
+container does not see the host's paths — for an import run the host CLI
+against `127.0.0.1:6969`, or `docker compose cp` the bundle into the
+container first.
 
 ### Path B — Binary
 
@@ -342,7 +346,9 @@ capsa doctor
 it, and prints one JSON document. Its rows: `server` — reached, and ready;
 `mode` — capsa writes, and needs the writer; `indexes` — the graph's indexes,
 a missing one built here as at every start; `storage` — a server that keeps
-every write in memory only gets a `warn`; then the server's own diagnostics,
+every write in memory only gets a `warn` (the server's own device check may
+surface beside it as `storage.data_device`: a data directory on a rotating
+device — a warn, never a failure); then the server's own diagnostics,
 each a row of its own. `--fix` is accepted and adds nothing. An index that
 exists with another definition is a failure and is never dropped: that is a
 person's decision, and the row's `fix` says so. A row with `"status": "warn"`
@@ -536,7 +542,11 @@ frontmatter with a `type:` (Fact, Decision, Playbook, How-to, Reference —
 any string is allowed), an optional `status` (`draft`, `stable`,
 `deprecated`), `tags`, and links to other concepts by path. Plain markdown
 without frontmatter can be imported too with `--wrap`, which synthesizes the
-frontmatter. Two types mean more: `type: Task` (a lifecycle in `status`:
+frontmatter. Through compose, `import --dir` runs on the host against
+`127.0.0.1:6969` (Path A): the container sees none of the host's
+directories, and `docker compose exec capsa /capsa import --dir ~/notes/kb`
+fails with `open bundle root: ... no such file or directory`. Two types mean
+more: `type: Task` (a lifecycle in `status`:
 open, in_progress, done, failed, cancelled; dependencies in
 `x-capsa-depends-on`) and `type: Skill` (`name`, `description`; the body is
 the instruction text). A skill is a folder: `<name>/SKILL.md` and the files
@@ -636,6 +646,7 @@ names that machine's env file.
 | doctor: `indexes`, `"status": "failed"`, `an index could not be built: ...` | the server refused or could not finish the build | read the server's `/v2/diagnostics` for the blocked build; its log says why |
 | doctor: `diagnostics` or a row of the server's own, `"status": "warn"` | the server's own checks could not be read, or one of them warns | `ready` stays true: read the row's `fix`; the server's log has the detail |
 | doctor: `storage`, `"status": "warn"`, `the server keeps every write in memory only: all of it is lost when the server stops` | the server runs with no data directory — a throwaway one, or the compose file's volume removed | by design for a try-out: nothing survives a stop. For a setup that keeps its data, give the server `HELIX_DATA_DIR`, a volume, as the row's `fix` says — the compose file already does |
+| doctor: `storage.data_device`, `"status": "warn"`, `HELIX_DATA_DIR is on a spinning disk` | the server's own device check: the data directory sits on a rotating device (a VM often reports one behind an SSD) | `ready` stays true: reads and writes pay the disk's latency. Move `HELIX_DATA_DIR` to an SSD when the machine has one |
 | `capsa stats` shows `stale_embeddings: N` | N chunks carry a vector the configured model did not make — another model's (not ranked), or one made before the model was recorded per chunk | `capsa index` makes them again; if the model was changed, run it first and search again after |
 
 | search finds nothing after an import | no embeddings endpoint → the words alone (a fallback), or chunks still pending; and the words are whole — an inflected form, a part of an identifier (`backend_runet_ip` is three terms: `backend` finds it, `runet_ip` does not), or a translation of the answer's words is not found | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint for those and restart |
@@ -643,7 +654,7 @@ names that machine's env file.
 | `capsa import` exits 1 with `context deadline exceeded` — or the server logs `indexing pending chunks` with the same error every interval | the model cannot embed *any* chunk within `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` (30 by default): a batch that runs out of the time is split in halves down to one text, the first eight are then tried alone, and when none is stored the provider is taken for down — one slow chunk alone does not end the pass (next row); the bundle is stored, its chunks are pending (on a CPU-only Ollama here `bge-m3` took 4–6 s a chunk, 2026-12-03) | raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a slow model; or give the model a GPU, use a smaller one (`qwen3-embedding:0.6b`) or a hosted endpoint, then `capsa index` — the worker retries on its own at every `CAPSA_INDEX_INTERVAL_SECONDS` |
 | the server logs `chunks the provider did not embed stay pending` with `failed=N paths=[…]`, or `capsa import`'s document shows `"failed": N` | N chunks the model cannot take — alone, after the batch that carried them was split to them — while it embeds the rest; they stay pending, and every pass tries them again, once | by design: everything else is embedded. The provider's reason is in the line (`error=…`): raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a timeout, or change the chunk's text; `capsa index` exits 1 while any stays pending |
 | `capsa index` exits 1: `no embeddings endpoint configured ... N chunks are pending` | no endpoint is set; the document on stdout says `"embedded": 0` | by design; the chunks wait for an endpoint |
-| `address already in use` | 8116 taken | `CAPSA_HTTP_ADDR=127.0.0.1:<other port>` |
+| `address already in use` | 8116 taken | the binary: `CAPSA_HTTP_ADDR=127.0.0.1:<other port>`. Compose: the published port is the compose file's `ports` line for the `capsa` service — edit it there (or stop what holds 8116) |
 | server log: `embedding provider failed, searching by words` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
 | the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
 | search answers `"mode": "vector"` though a reranker is configured, with a `fallback_reason` | the reranker failed (key, model name, endpoint down) | read the reason; `curl -X POST $CAPSA_RERANK_BASE_URL/rerank ...` by hand |
