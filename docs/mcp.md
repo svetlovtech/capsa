@@ -78,6 +78,12 @@ tasks' mechanics («`task_list` shows a bundle's open ones … closes it») —
 the three tools' descriptions carry them. The sentence keeps its rule: tasks
 are work, not knowledge, and what an agent cannot finish is a `task_create`.
 
+On the rewritten text three cells ran once more the same day, one run each:
+«Consolidate what waits in `smoke`» passes on both agents — the one that had
+written nothing in two runs of two made a write with `derived_from` and
+marked the episodes `applied` — and «Search `smoke`» passes where it had
+passed once of twice. The other cells did not run.
+
 Why the official SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0, the
 latest release on 2026-12-03) and not `mark3labs/mcp-go`: the revision's
 stateless core, `server/discover`, the `_meta` triple, the header checks,
