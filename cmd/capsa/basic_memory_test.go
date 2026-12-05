@@ -12,10 +12,15 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-const basicMemoryBundle = "../../testdata/okf-v0.2"
+func basicMemoryBundle(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.Abs("../../testdata/okf-v0.2")
+	require.NoError(t, err)
+	return dir
+}
 
 func TestBasicMemoryV02Lint(t *testing.T) {
-	code, out := runArgs(t, "lint", "--dir", basicMemoryBundle)
+	code, out := runArgs(t, "lint", "--dir", basicMemoryBundle(t))
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Contains(t, out.stdout, "9 files checked: 0 errors")
 	assert.Contains(t, out.stdout, "OKF-I013", "the declared 0.2 version is recognized")
@@ -23,10 +28,11 @@ func TestBasicMemoryV02Lint(t *testing.T) {
 }
 
 func TestBasicMemoryV02RoundTrip(t *testing.T) {
+	fixture := basicMemoryBundle(t)
 	c := loadedCLI(t)
 	t.Cleanup(c.close)
 	const slug = "workshop"
-	code, out := runArgs(t, "import", "--dir", basicMemoryBundle, "--slug", slug)
+	code, out := runArgs(t, "import", "--dir", fixture, "--slug", slug)
 	require.Equal(t, exitOK, code, out.stderr)
 	require.EqualValues(t, 5, mustJSON(t, out)["created"])
 
@@ -54,7 +60,7 @@ func TestBasicMemoryV02RoundTrip(t *testing.T) {
 		"bench/canvas-hood.md", "bench/glazed-tile.md", "bench/meter-dial.md",
 		"trials/diffuser-trial.md", "trials/footbridge-reading.md",
 	} {
-		original, err := os.ReadFile(filepath.Join(basicMemoryBundle, file))
+		original, err := os.ReadFile(filepath.Join(fixture, file))
 		require.NoError(t, err)
 		copied, err := os.ReadFile(filepath.Join(exported, file))
 		require.NoError(t, err)
