@@ -44,6 +44,37 @@ const ActionTaskNote = "task.note"
 // noteProps are what a read of the journal asks of a note.
 var noteProps = []string{"$id", "nid", "at", "actor", "text"}
 
+// headOf is the head of the journal of the nodes of from: the newest notes
+// behind them, at most limit, newest first — the newest-first page's one
+// bound (below the smallest id a node has), read through the traversal.
+func headOf(from string, limit int) *helix.Traversal {
+	return helix.G().N(helix.NodeVar(from)).Out(helixdb.EdgeHasNote).
+		Where(helix.PredGt("nid", -1)).
+		OrderBy("nid", helix.OrderDesc).Limit(limit)
+}
+
+// Notes decodes a variable's rows as notes of a journal, newest first; nil
+// when there are none — an answer with no notes is the answer of before.
+func (a *Answer) Notes(name string) ([]TaskNote, error) {
+	rows, err := a.Rows(name)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return notesOfRows(rows)
+}
+
+// notesOfRows is rows of noteProps as notes.
+func notesOfRows(rows []Row) ([]TaskNote, error) {
+	out := make([]TaskNote, 0, len(rows))
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return nil, err
+		}
+		out = append(out, TaskNote{ID: rows[i].ID(), At: rows[i].Time("at"), Actor: rows[i].Str("actor"), Text: rows[i].Str("text")})
+	}
+	return out, nil
+}
+
 // TaskNote is one note of a task's journal.
 type TaskNote struct {
 	// ID is the node's own id: the journal's order, newest last.
@@ -173,12 +204,9 @@ func (r *Repo) ListTaskNotes(ctx context.Context, conceptID, before int64, limit
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	page := make([]TaskNote, 0, len(rows))
-	for i := range rows {
-		if err := rows[i].Err(); err != nil {
-			return nil, fmt.Errorf("%s: %w", op, err)
-		}
-		page = append(page, TaskNote{ID: rows[i].ID(), At: rows[i].Time("at"), Actor: rows[i].Str("actor"), Text: rows[i].Str("text")})
+	page, err := notesOfRows(rows)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	return page, nil
 }
