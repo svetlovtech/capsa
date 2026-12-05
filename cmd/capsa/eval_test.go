@@ -28,6 +28,7 @@ func TestEvalRunUsageErrors(t *testing.T) {
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--mode", "hybrid"},
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--limit", "0"},
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--limit", "51"},
+		{"eval", "run", "--no-import", "--questions", "q.json"},
 	} {
 		code, out := runArgs(t, tc...)
 		assert.Equal(t, 2, code, "%s: %s", strings.Join(tc, " "), out.stderr)
@@ -77,6 +78,31 @@ func TestEvalRunByWords(t *testing.T) {
 	answers, err := os.ReadFile(raw)
 	require.NoError(t, err)
 	assert.Contains(t, string(answers), `"raw"`, "the runner's shape")
+}
+
+// With --no-import a stored bundle is asked by --slug alone: no --corpus is
+// demanded — the refusal ran before the flag was read — and nothing is
+// counted: the document says the bundle and no files.
+func TestEvalRunNoImportWithoutACorpus(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	set := evalQuestions(t)
+	code, first := runArgs(t, "eval", "run", "--corpus", smoke, "--slug", "kept", "--questions", set, "--mode", "fts")
+	require.Equal(t, 0, code, first.stderr)
+
+	code, again := runArgs(t, "eval", "run", "--no-import", "--slug", "kept", "--questions", set, "--mode", "fts")
+	require.Equal(t, 0, code, again.stderr)
+	doc := mustJSON(t, again)
+	corpus, ok := doc["corpus"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "kept", corpus["slug"])
+	assert.EqualValues(t, 0, corpus["files"])
+	assert.Equal(t, mustJSON(t, first)["rank"], doc["rank"], "the same bundle answers the same")
+	stored, ok := doc["import"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, false, stored["ran"])
 }
 
 // A vector arm needs an embeddings endpoint, and --rerank a rerank endpoint:

@@ -149,9 +149,12 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 		Short: "Ask a question set of the search and score the answers",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// With --no-import a bundle that is stored is asked: --corpus is
+			// optional there and --slug names it — without a directory there
+			// is no default name.
 			switch {
-			case corpus == "" || questions == "":
-				return usagef("eval run needs --corpus and --questions")
+			case questions == "" || corpus == "" && (!noImport || slug == ""):
+				return usagef("eval run needs --corpus and --questions; with --no-import, --questions and --slug ask a bundle that is stored already")
 			case mode != eval.ModeVector && mode != eval.ModeFTS:
 				return usagef("--mode is %s or %s", eval.ModeVector, eval.ModeFTS)
 			case limit < 1 || limit > 50:
@@ -214,9 +217,9 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&corpus, "corpus", "", "the bundle's directory, imported under --slug")
+	f.StringVar(&corpus, "corpus", "", "the bundle's directory, imported under --slug (optional with --no-import: --slug names what is stored)")
 	f.StringVar(&questions, "questions", "", "the question set: a JSON list of {id, question, category, gold}")
-	f.StringVar(&slug, "slug", "", "the bundle the corpus is imported under (default eval-<the directory's name>)")
+	f.StringVar(&slug, "slug", "", "the bundle the corpus is imported under (default eval-<the directory's name>; required with --no-import and no --corpus)")
 	f.StringVarP(&mode, "mode", "m", eval.ModeVector, "the search asked: "+eval.ModeVector+" (the configured embeddings model) or "+eval.ModeFTS+" (the words, no endpoint)")
 	f.StringVar(&rerank, "rerank", "", "the reranker's model, on CAPSA_RERANK_BASE_URL; "+noRerank+" for none (default: as configured)")
 	f.IntVarP(&limit, "limit", "l", eval.DefaultLimit, "hits a question asks for, 1 to 50")

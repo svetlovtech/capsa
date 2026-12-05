@@ -20,7 +20,9 @@ documents, so it is passed by path and never written to the tree.
 1. **The import.** The corpus directory is imported under `--slug` (the default is
    `eval-<the directory's name>`), with `--wrap` on: the plain markdown becomes concepts, as
    `capsa import --wrap` does. A failed import leaves what it wrote and the error says how far
-   it came. `--no-import` asks the questions of what is stored already. **`--corpus` is the
+   it came. `--no-import` asks the questions of what is stored already: `--corpus` is optional
+   there and `--slug` names the bundle — without a directory there is no default name — and the
+   document's `corpus.files` is 0, nothing being scanned. **`--corpus` is the
    directory the question set was made against**: a gold file is matched as the tool spells a
    concept of that directory (its path under it, no bundle, no `.md`), so a directory above it
    gives every concept a leading folder — no gold is found and every arm scores 0, at the
