@@ -310,7 +310,7 @@ Admin REST API (`internal/api/admin.go`), 29 routes behind `admin`, a bundle-res
 | `GET /api/admin/tokens` | — | `{tokens: […]}` — never the hash, never a plaintext |
 | `POST /api/admin/tokens` | `{name, scopes[], bundles[]}` | 201 with the plaintext, once |
 | `DELETE /api/admin/tokens/{id}` | — | `{revoked: id}` |
-| `GET /api/admin/stats` | — | `{bundles, queries: [{tool, calls, vector_calls, avg_latency_ms, avg_results, last_used_at}], tokens}` |
+| `GET /api/admin/stats` | — | `{bundles, queries: [{tool, calls, vector_calls, avg_latency_ms, avg_results, last_used_at}], tokens, resends: {writes, resends, exhausted}}` — the last one is the server process's own count of the requests its write sender took, sent again after a conflict, and gave up on |
 | `GET /api/admin/queries` | `?limit=` (default 100, max 1000) | `{queries: […]}` |
 | `GET /api/admin/audit` | `?limit=` (default 100, max 1000) | `{audit: […]}` |
 
