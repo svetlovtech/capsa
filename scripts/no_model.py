@@ -243,9 +243,12 @@ def main():
     parser.add_argument("--binary", type=lambda p: Path(p).resolve(), help="use a binary with VCS metadata")
     parser.add_argument("--out", type=Path, default=ROOT / "docs" / "eval" / "no_model_run.json")
     args = parser.parse_args()
-    dim = int(os.environ.get("CAPSA_EMBEDDINGS_DIM", "8"))
-    if dim < 1:
-        parser.error("CAPSA_EMBEDDINGS_DIM must be positive")
+    try:
+        dim = int(os.environ.get("CAPSA_EMBEDDINGS_DIM", "64"))
+    except ValueError:
+        parser.error("CAPSA_EMBEDDINGS_DIM must be an integer")
+    if not 64 <= dim <= 4096:
+        parser.error("CAPSA_EMBEDDINGS_DIM must be between 64 and 4096")
     report = {"started_at": datetime.now(timezone.utc).isoformat(), "corpus": args.dataset,
               "dimensions": dim, "mcp_gets": 0, "complete": False}
     with tempfile.TemporaryDirectory() as scratch, Provider(dim) as provider:
