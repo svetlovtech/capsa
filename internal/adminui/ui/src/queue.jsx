@@ -15,6 +15,7 @@ import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, View } from './ui.jsx'
+import { useRead as useFetch } from './resource.js'
 import './queue.css'
 
 const enc = (s) => encodeURIComponent(s)
@@ -58,27 +59,6 @@ function age(t) {
     }
   }
   return 'just now'
-}
-
-// useFetch reads one route into state: data, error, and a reload. key is
-// what makes the same route read again (a write the screen made).
-function useFetch(url, key) {
-  const [data, setData] = useState(null)
-  const [error, setError] = useState(null)
-  const [tick, setTick] = useState(0)
-  useEffect(() => {
-    let live = true
-    setData(null)
-    setError(null)
-    api.get(url).then(
-      (d) => live && setData(d),
-      (e) => live && setError(e),
-    )
-    return () => {
-      live = false
-    }
-  }, [url, key, tick])
-  return { data, error, reload: () => setTick((n) => n + 1) }
 }
 
 // QueueHead is /queue: how many episodes wait over every bundle, and the

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Failure, Loading, View } from './ui.jsx'
+import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
 
 // The search playground: the query an agent sent, run leg by leg — the
@@ -69,7 +70,7 @@ function Leg({ leg, state, onMore }) {
       <h2 id={`leg-${leg.id}`}>{leg.label}</h2>
       {state.status === 'failed' && <Failure error={state.error} />}
       {state.status === 'loading' && <Loading what={`the ${leg.label.toLowerCase()} search`} />}
-      {!state.status && <p className="state">Not run yet — type the words an agent sent and press Search.</p>}
+      {!state.status && <p className="state">Run a search to see matches.</p>}
       {res && (
         <>
           <p className="leg-head">
@@ -213,7 +214,7 @@ function History({ onRerun }) {
   )
 }
 
-export default function SearchScreen() {
+export default function SearchScreen({ restricted }) {
   const [text, setText] = useState('')
   const [legs, setLegs] = useState(['vector'])
   const [rerank, setRerank] = useState('on')
@@ -224,6 +225,7 @@ export default function SearchScreen() {
 
   useEffect(() => {
     let live = true
+    if (restricted) return
     // /status says which legs the server can run; a restricted admin token
     // may not read it, and the playground then offers both legs.
     api
@@ -237,9 +239,11 @@ export default function SearchScreen() {
     return () => {
       live = false
     }
-  }, [])
+  }, [restricted])
 
+  const sequence = useRef(0)
   async function run(query, chosen = legs) {
+    const request = ++sequence.current
     const params = new URLSearchParams({ q: query, limit: String(limit), rerank })
     if (bundle) params.set('bundle', bundle)
     setAnswers(Object.fromEntries(chosen.map((id) => [id, { status: 'loading' }])))
@@ -247,8 +251,10 @@ export default function SearchScreen() {
       chosen.map(async (id) => {
         try {
           const result = await api.get(`/api/admin/search?${params}&mode=${id}`)
+          if (sequence.current !== request) return
           setAnswers((a) => ({ ...a, [id]: { status: 'done', result } }))
         } catch (err) {
+          if (sequence.current !== request) return
           setAnswers((a) => ({ ...a, [id]: { status: 'failed', error: err } }))
         }
       }),
@@ -270,7 +276,7 @@ export default function SearchScreen() {
 
   return (
     <View title="Search">
-      <p className="lede">Run the query an agent sent and read each hit: its score, the leg that placed it, the latency.</p>
+      <p className="lede">Compare vector and word results for the same query.</p>
       <form className="playground" onSubmit={submit}>
         <div className="field">
           <label htmlFor="query">Query</label>
@@ -283,7 +289,7 @@ export default function SearchScreen() {
           />
         </div>
         <fieldset className="fields">
-          <legend>Legs — side by side, never merged</legend>
+          <legend>Search methods</legend>
           {LEGS.map((leg) => (
             <label key={leg.id} className="check">
               <input
@@ -318,7 +324,7 @@ export default function SearchScreen() {
             </select>
           </label>
           <BundlePicker value={bundle} onChange={setBundle} />
-          <button type="submit" className="btn btn-primary">
+          <button type="submit" className="btn btn-primary" disabled={!text.trim() || !legs.length}>
             Search
           </button>
         </div>
@@ -328,10 +334,10 @@ export default function SearchScreen() {
           <Leg key={leg.id} leg={leg} state={answers[leg.id] || {}} onMore={again} />
         ))}
       </div>
-      <section className="history" aria-labelledby="history-title">
-        <h2 id="history-title">What was asked</h2>
+      {!restricted && <section className="history" aria-labelledby="history-title">
+        <h2 id="history-title">Recent queries</h2>
         <History onRerun={again} />
-      </section>
+      </section>}
     </View>
   )
 }

@@ -3,13 +3,12 @@
 // ui/; `npm run build` there writes static/ and the hash of ui/ beside it
 // (static/.build-hash), which a test recomputes — so go build and CI need no
 // Node, and a committed bundle that is not what its sources build cannot
-// pass. The page talks to the admin API under /api/admin on the same origin
-// and signs in through its login: the session is a cookie; no token is kept
-// in the browser.
+// pass. The page talks to /api/admin on the same origin. It keeps an admin
+// bearer token in page memory, or uses a session cookie when the deployment
+// supplies the login endpoints.
 //
 // legacy/ is the console as it was before: one page without a framework, its
-// script, stylesheet and icon, served unchanged at /admin/legacy/ until each
-// of its sections has a screen of the new console. It keeps the admin token
+// script, stylesheet and icon, served at /admin/legacy/. It keeps the admin token
 // in the browser's session storage and sends it only as a bearer header.
 //
 // The server mounts the two under prefixes it strips, since the old page
@@ -76,9 +75,9 @@ var contentTypes = map[string]string{
 }
 
 // Handler returns the console. The server mounts it under /admin/ and strips
-// the prefix: "/" and any path without a dot — the application's routes,
-// /search, /board/<slug>… — answer index.html, so a link to a screen survives
-// a reload; "/assets/<file>" is an asset, named with a hash of its content and
+// the prefix. Extensionless routes and /browse/<slug>/<concept path> answer
+// index.html, so a document link survives a reload even with dots in its path.
+// "/assets/<file>" is an asset, named with a hash of its content and
 // cached as immutable; "/favicon.svg" the icon; anything else 404. Only GET
 // and HEAD are served. index.html is revalidated on every load.
 func Handler() http.Handler {
@@ -99,8 +98,8 @@ func Handler() http.Handler {
 		case name == "assets":
 			http.Error(w, "not found", http.StatusNotFound)
 			return
-		case !strings.Contains(name, "."):
-			// A route of the application: the page, and the History API does the rest.
+		case !strings.Contains(name, ".") || (strings.HasPrefix(name, "browse/") && strings.Count(name, "/") >= 2):
+			// A concept path belongs to the router. Its data comes from the admin API.
 			file, cache = "index.html", "no-cache"
 		default:
 			http.Error(w, "not found", http.StatusNotFound)

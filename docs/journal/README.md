@@ -97,3 +97,4 @@ claimed.
 | 033 | 2026-12-04 | [One server, one test at a time: the harness's lock and its `TestMain`](033-2026-12-04-one-server-one-test-at-a-time.md) |
 | 034 | 2026-12-05 | [A long default page is slim](034-2026-12-05-a-long-default-page-is-slim.md) |
 | 035 | 2026-12-05 | [A search waits for no flush: a write that records use is never awaited](035-2026-12-05-a-write-that-records-use-is-never-awaited.md) |
+| 036 | 2026-12-06 | [The admin workspace signs in on the server it ships with](036-2026-12-06-the-admin-workspace-signs-in-on-the-server-it-ships-with.md) |

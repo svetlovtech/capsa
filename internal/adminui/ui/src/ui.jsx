@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { icon } from './icons.jsx'
 
 // The shared pieces of every screen: the alert, the three states with a way
@@ -49,10 +49,16 @@ export function Failure({ error, onRetry, children }) {
 // it to the trigger, and Escape is the cancel; the safe answer is focused.
 export function Dialog({ title, onClose, children, actions }) {
   const ref = useRef(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current
+    const trigger = document.activeElement
     el.showModal()
-    return () => el.close()
+    return () => {
+      el.close()
+      if (trigger instanceof HTMLElement && trigger.isConnected && !el.contains(trigger)) {
+        trigger.focus({ preventScroll: true })
+      }
+    }
   }, [])
   return (
     <dialog
@@ -90,16 +96,17 @@ export function Panes({ aside, children }) {
 // View is one screen: its heading is the page's h1, and a render moves focus
 // to it — a route change is announced. focus: false is a view whose first
 // control takes the focus itself (the login form).
-export function View({ title, children, focus = true }) {
+export function View({ title, children, focus = true, actions }) {
   const heading = useRef(null)
   useEffect(() => {
     if (focus) heading.current.focus()
-  }, [])
+  }, [title, focus])
   return (
     <section className="view" aria-labelledby="view-title">
-      <h1 id="view-title" className="view-title" tabIndex={-1} ref={heading}>
-        {title}
-      </h1>
+      <header className="view-head">
+        <h1 id="view-title" className="view-title" tabIndex={-1} ref={heading}>{title}</h1>
+        {actions}
+      </header>
       {children}
     </section>
   )

@@ -1,63 +1,56 @@
 import { useRef, useState } from 'react'
 import { api } from './api.js'
+import { icon } from './icons.jsx'
 import { Alert, View } from './ui.jsx'
 
-// The gate is the login: a user and a password, exchanged for a session in
-// an HttpOnly cookie of this origin. The browser keeps nothing else — no
-// token is pasted or stored. A 401 is one answer for an unknown login, a
-// wrong password and a disabled user; a 429 says to wait.
-function wordsFor(error) {
-  if (error.status === 401) return 'The login or the password is wrong.'
-  if (error.status === 429) return `Too many failed sign-ins. Try again in a minute${error.retryAfter ? ` — ${error.retryAfter} s` : ''}.`
-  return error.detail
-}
-
-export function Login({ onSignedIn }) {
-  const [error, setError] = useState(null)
+export function Login({ tokenMode, onToken, onSignedIn }) {
+  const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const password = useRef(null)
+  const credential = useRef(null)
 
   async function submit(event) {
     event.preventDefault()
+    if (busy) return
     const form = new FormData(event.currentTarget)
     setBusy(true)
-    setError(null)
+    setError('')
     try {
-      await api.post('/api/admin/login', { login: form.get('login'), password: form.get('password') }, { session: false })
-      onSignedIn()
+      if (tokenMode) await onToken(form.get('token').trim())
+      else {
+        await api.post('/api/admin/login', { login: form.get('login'), password: form.get('password') }, { session: false })
+        onSignedIn()
+      }
     } catch (err) {
-      setError(err)
+      let message = err.detail
+      if (err.status === 401) message = tokenMode ? 'The server did not accept this token.' : 'Check your login and password.'
+      if (err.status === 403 && tokenMode) message = 'This workspace requires a token with admin scope.'
+      if (err.status === 429) message = err.retryAfter ? `Try again in ${err.retryAfter} seconds.` : 'Too many sign-in attempts. Please try again later.'
+      setError(message)
       setBusy(false)
-      // Back on the password: the person retypes it, and the alert is read.
-      password.current.focus()
-      password.current.select()
+      credential.current?.focus()
+      credential.current?.select()
     }
   }
 
-  return (
-    <View title="Sign in" focus={false}>
-      <p className="lede">The console of this capsa instance. The session lives in a cookie of this browser and this origin; nothing else is kept here.</p>
-      <form className="gate-form" onSubmit={submit}>
-        {error && (
-          <Alert tone="danger">
-            <p>{wordsFor(error)}</p>
-          </Alert>
-        )}
-        <div className="field">
-          <label htmlFor="login">Login</label>
-          <input id="login" name="login" autoComplete="username" autoCapitalize="none" spellCheck="false" required autoFocus />
-        </div>
-        <div className="field">
-          <label htmlFor="password">Password</label>
-          <input id="password" name="password" type="password" autoComplete="current-password" required ref={password} />
-        </div>
-        <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? 'Signing in…' : 'Sign in'}
-        </button>
-      </form>
-      <p className="help">
-        A user is made on the host with <code>capsa user add --login NAME</code>.
-      </p>
-    </View>
-  )
+  return <View title="Sign in" focus={false}>
+    <p className="lede">{tokenMode ? 'Open this workspace with your admin token.' : 'Enter your credentials for this capsa instance.'}</p>
+    <form className="gate-form" onSubmit={submit}>
+      {error && <Alert tone="danger">{error}</Alert>}
+      {tokenMode ? <div className="field">
+        <label htmlFor="token">Admin token</label>
+        <input id="token" name="token" type="password" autoComplete="off" spellCheck="false" required autoFocus ref={credential} />
+      </div> : <>
+        <div className="field"><label htmlFor="login">Login</label>
+          <input id="login" name="login" autoComplete="username" autoCapitalize="none" spellCheck="false" required autoFocus /></div>
+        <div className="field"><label htmlFor="password">Password</label>
+          <input id="password" name="password" type="password" autoComplete="current-password" required ref={credential} /></div>
+      </>}
+      <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}{icon('arrow')}</button>
+    </form>
+    <details className="gate-help"><summary>{tokenMode ? 'How do I get an admin token?' : 'How do I create a login?'}</summary>
+      <p>Run this command on the host.</p>
+      <code>{tokenMode ? 'capsa token create --name admin --scopes admin' : 'capsa user add --login NAME'}</code>
+    </details>
+    {tokenMode && <p className="help">The token is held in memory until you sign out, reload or close this tab.</p>}
+  </View>
 }
