@@ -295,24 +295,6 @@ footer a:hover {
   text-decoration-color: #747079;
   text-underline-offset: 0.35em;
 }
-.optic {
-  position: absolute;
-  inset: 0 -2vw 0 39%;
-  z-index: -1;
-  overflow: hidden;
-  pointer-events: none;
-}
-.optic img {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: contain;
-  mix-blend-mode: lighten;
-  mask-image: radial-gradient(ellipse 70% 68% at 51% 50%, black 58%, transparent 91%);
-}
-.optic {
-  background: var(--cover);
-}
 .recall {
   position: relative;
   display: grid;
@@ -695,15 +677,6 @@ footer > a {
     gap: 1.25rem;
     margin-top: 1.15rem;
   }
-  .optic {
-    position: relative;
-    inset: auto;
-    margin: 0.65rem -0.35rem 0.55rem;
-    height: clamp(12rem, 55vw, 20rem);
-  }
-  .optic img {
-    object-fit: contain;
-  }
   .recall {
     grid-template-columns: 1fr;
     gap: 0.7rem;
@@ -742,21 +715,6 @@ footer > a {
     flex-wrap: wrap;
     font-size: 1rem;
     gap: 1rem;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .optic img {
-    animation: optic-arrive 1.3s cubic-bezier(0.16, 1, 0.3, 1) both;
-  }
-  @keyframes optic-arrive {
-    from {
-      transform: scale(0.94) rotate(-3deg);
-      opacity: 0.67;
-    }
-    to {
-      transform: none;
-      opacity: 1;
-    }
   }
 }
 @media (forced-colors: active) {

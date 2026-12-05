@@ -21,8 +21,8 @@
       type="font/woff2"
       crossorigin
     />
-    <link rel="preload" as="image" href="memory-light.webp" type="image/webp" />
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="signal.css" />
     <link rel="stylesheet" href="playground.css" />
     <link rel="stylesheet" href="flow.css" />
     <meta property="og:type" content="website" />
@@ -38,7 +38,7 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="A loop of light woven from optical fibers beside the words New chat. Same memory."
+      content="An optical signal passes through a crystalline memory core beside the words New chat. Same memory."
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="capsa · A memory for your next chat" />
@@ -49,7 +49,7 @@
     <meta name="twitter:image" content="https://svetlovtech.github.io/capsa/og.png" />
     <meta
       name="twitter:image:alt"
-      content="A loop of light woven from optical fibers beside the words New chat. Same memory."
+      content="An optical signal passes through a crystalline memory core beside the words New chat. Same memory."
     />
     <script type="application/ld+json">
       {
@@ -66,6 +66,7 @@
       }
     </script>
     <script src="app.js" defer></script>
+    <script src="signal.js" defer></script>
     <script src="flow.js" defer></script>
   </head>
   <body id="top">
@@ -99,9 +100,26 @@
               ><a class="text-action" href="#recall">Try a memory</a>
             </div>
           </div>
-          <div class="optic" aria-hidden="true">
-            <img src="memory-light.webp" alt="" width="1440" height="960" fetchpriority="high" />
-          </div>
+          <figure class="signal" aria-label="A saved decision travels into memory and returns in a new chat">
+            <svg class="signal-stage" viewBox="0 0 760 470" fill="none" aria-hidden="true" focusable="false">
+              <use href="memory-signal.svg#resting"></use>
+              <g transform="translate(386 234) rotate(-16)">
+                <use class="signal-trace signal-entry" href="memory-signal.svg#incoming" stroke-dasharray="24 108"></use>
+                <use class="signal-trace signal-thread" href="memory-signal.svg#stored" stroke-dasharray="22 110"></use>
+                <g class="signal-flash signal-slice" color="#cddaff"><use href="memory-signal.svg#lens" transform="translate(-80) scale(.86)"></use></g>
+                <g class="signal-flash signal-slice" color="#f3d7ed"><use href="memory-signal.svg#lens" transform="translate(-32)"></use></g>
+                <g class="signal-flash signal-slice" color="#ffe2bc"><use href="memory-signal.svg#lens" transform="translate(16)"></use></g>
+                <g class="signal-flash signal-slice" color="#fff0d1"><use href="memory-signal.svg#lens" transform="translate(64) scale(.91)"></use></g>
+                <g class="signal-flash signal-slice" color="#ffe8cc"><use href="memory-signal.svg#lens" transform="translate(112) scale(.7)"></use></g>
+                <use class="signal-flash signal-flare" href="memory-signal.svg#focus-light"></use>
+                <use class="signal-trace signal-echo" href="memory-signal.svg#outgoing" stroke-dasharray="24 108"></use>
+              </g>
+            </svg>
+            <figcaption><button type="button" class="signal-replay" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 10a8.5 8.5 0 1 1 .8 6.2M3.5 4.7v5.5H9"/></svg>
+              Replay signal
+            </button></figcaption>
+          </figure>
         </section>
         <section class="wrap recall" id="recall" aria-labelledby="recall-title">
           <div class="recall-intro">

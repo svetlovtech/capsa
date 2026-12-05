@@ -23,9 +23,12 @@
 .preview .pitch p {
   max-width: 32ch;
 }
-.preview .optic {
-  inset: 32px -15px 30px 520px;
-}
-.preview * {
-  animation: none !important;
+.preview-art {
+  position: absolute;
+  width: 665px;
+  height: 530px;
+  right: -10px;
+  top: 50px;
+  object-fit: contain;
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 92%, transparent);
 }
