@@ -56,14 +56,19 @@ type Options struct {
 const (
 	// DefaultInstructions is what a client reads about capsa when
 	// CAPSA_INSTRUCTIONS_FILE names no file: what an agent needs before its
-	// first call, and nothing it can read off a tool's description.
-	DefaultInstructions = "capsa is a memory and knowledge base for AI agents: OKF markdown concepts in bundles, found by meaning. " +
-		"Search first (memory_search), then memory_get for a whole file; memory_list shows what a bundle holds; " +
+	// first call, and nothing it can read off a tool's description. Rewritten
+	// on the usability test of 2026-12-05 (55 runs, two agents): the three
+	// things an agent needed and was not told — the queue, `fields`, and a
+	// search by words without an embeddings provider — came in; what no
+	// scenario needed went (docs/mcp.md §1). TestCatalogRatchet holds the cap
+	// and the three sentences.
+	DefaultInstructions = "capsa is a memory and knowledge base for AI agents: OKF markdown concepts in bundles, found by meaning, or by words when no embeddings provider is set. " +
+		"Search first (memory_search), then memory_get for a whole file; memory_list shows what a bundle holds; a large bundle: fields keeps a page or a search small. " +
 		"memory_put stores what must be found later — memory_remember only appends a raw note that search does not find. " +
-		"A cut answer says so: truncated with next_offset or next_cursor, a text ending in …(+N bytes). " +
-		"No model is called; low_confidence is advisory. Paths are concept ids (bundle-relative, without .md); every answer is one JSON object. " +
+		"That log is a queue no model clears: memory_inbox lists what waits, a write with derived_from consolidates it, memory_consolidate marks it handled. " +
+		"A cut answer says so: truncated with next_offset or next_cursor. " +
 		"To learn what changed, memory_changes since a cursor. " +
-		"Tasks are work, not knowledge: task_list shows a bundle's open ones, task_claim next takes one, task_update closes it; " +
+		"Tasks are work, not knowledge (task_list, task_claim next, task_update); " +
 		"leave what you cannot finish, or what another agent can do, as a task_create."
 	DefaultMaxResultBytes = 32 << 10
 	// cacheTTL is the ttlMs of server/discover and tools/list.

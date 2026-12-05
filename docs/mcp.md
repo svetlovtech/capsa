@@ -43,6 +43,41 @@ What the revision asks and capsa does (the changelog of the revision:
   URL, statelessly. A client that sends neither the `_meta` triple nor the
   handshake is refused: there is no session to have initialized.
 
+**The instructions** are what a client reads about capsa before its first
+call: `server/discover` answers them, and a host prints them into its system
+prompt. They are `DefaultInstructions` in `internal/mcp/server.go`,
+`CAPSA_INSTRUCTIONS_FILE` replaces them (§8), and `TestCatalogRatchet` holds
+them to 850 bytes and to the sentences an agent needed.
+
+**Rewritten on 2026-12-05** on the usability test (55 runs, two agents, a
+stand without an embeddings provider): 803 → 841 bytes, 178 → 185 tokens
+(`o200k_base`). `catalog_hash` moved with them, as it does with any change
+of the instructions. What an agent needed and was not told came in:
+
+- **The queue.** `memory_remember`'s note is «a queue no model clears:
+  `memory_inbox` lists what waits, a write with `derived_from` consolidates
+  it, `memory_consolidate` marks it handled». Asked to consolidate, one
+  agent read the whole installation and wrote nothing, in two runs of two.
+- **`fields`.** «A large bundle: `fields` keeps a page or a search small.»
+  The default page of 100 rows was the first list of its bundle in run
+  after run, 18 of 28 searches took the default answer, and `fields` came
+  unprompted in 7 of 30 lists and 10 of 28 searches.
+- **By words.** «Found by meaning, or by words when no embeddings provider
+  is set» — `mode: fts` is how such a server searches, and the instructions
+  said «by meaning» alone.
+
+What no scenario needed went, each with what replaces it: «No model is
+called; low_confidence is advisory» — the clause *no model clears* keeps the
+first fact where it decides a call, and `memory_search`'s description says
+the second; «Paths are concept ids (bundle-relative, without .md); every
+answer is one JSON object» — the agents passed paths they had read in an
+answer, or their own on a write, and §6 keeps the definition; «, a text
+ending in …(+N bytes)» — the marker is in the answer itself, and
+`memory_search`'s description sends a whole file to `memory_get`; and the
+tasks' mechanics («`task_list` shows a bundle's open ones … closes it») —
+the three tools' descriptions carry them. The sentence keeps its rule: tasks
+are work, not knowledge, and what an agent cannot finish is a `task_create`.
+
 Why the official SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0, the
 latest release on 2026-12-03) and not `mark3labs/mcp-go`: the revision's
 stateless core, `server/discover`, the `_meta` triple, the header checks,
@@ -758,7 +793,7 @@ token's, on the configured groups, as over HTTP.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file whose text replaces the server's built-in instructions (what capsa is, how to pick a tool, the two facts: the episode log is append-only and unsearched; no model is called). Read by every client through `server/discover` and the system prompt OpenCode builds from it. Must hold something; at most 16 KiB. |
+| `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file whose text replaces the server's built-in instructions (what capsa is, how to pick a tool, the queue of remembered notes, `fields`, and the search by words — §1). Read by every client through `server/discover` and the system prompt OpenCode builds from it. Must hold something; at most 16 KiB. |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | `32768` | The byte budget of an answer (§4). At least 1 024. |
 | `CAPSA_TOOLS` | *(empty: all)* | The tool groups exposed: `memory`, `consolidate`, `tasks`, `skills`, `lint`. `memory` is always on; an unknown name is refused at load. `consolidate` (`memory_inbox`, `memory_consolidate`) is on by default and out of the catalog for an installation whose agents never consolidate. |
 | `CAPSA_TOKEN` | — | Only for `capsa mcp`: the token every call is made with. |
