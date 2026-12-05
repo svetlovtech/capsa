@@ -7,9 +7,9 @@ the hand-assembled measurements behind [helixdb.md](helixdb.md): one command, on
 per arm, one comparison.
 
 ```
-capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector|fts [--rerank MODEL|none] [--no-import] [-o DIR] [--raw PATH]
-capsa eval score --questions SET.json HITS.json [-o FILE.json]
-capsa eval compare BEFORE.json [AFTER.json] [--json] [--max-drop-r5 N]
+capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector|fts [--rerank MODEL|none] [--no-import] [-o DIR] [--raw PATH] [--split FILE.json] [--gate FILE.json]
+capsa eval score --questions SET.json HITS.json [-o FILE.json] [--split FILE.json]
+capsa eval compare BEFORE.json [AFTER.json] [--json] [--max-drop-r5 N | --split FILE.json [--gate FILE.json]]
 ```
 
 A question set is a JSON list of `{id, question, category, gold}`. It references private
@@ -55,6 +55,8 @@ question, no path, no chunk text (`TestReportCarriesNoPrivateMaterial`):
   pending, embedded and failed. A fresh bundle's `import.pending_chunks` is all of its chunks.
 - `answerable`, `negative`, `metrics`, `by_category` and **`rank`: the rank of the gold of
   every answerable question, by id** — what two arms are compared on.
+- `gate`, with `--gate FILE`: the gate file the run was run under — its SHA-256, read before the import, the
+  file's base name and the gate as it was then ([below](#the-gate-is-written-before-the-run)).
 - `search_p50_ms`, `search_p95_ms`, `search_n`: the service call's wall. It carries the wait
   of an awaited write ([helixdb.md](helixdb.md), "The cost of one call"): not a search's own cost.
 
@@ -116,6 +118,32 @@ split (another set, or the set as another maker made it) and a document split as
 questions: the paired counts, the ranks changed and the drop are the holdout's, and the exit code is their
 verdict; the whole set's comparison is printed above them without one. A question that left the first
 five is the gate's when it is a holdout question, and nothing to it when it is a dev one.
+
+**The gate is written before the run.** A threshold on the command line is chosen when the result is known;
+a gate file is written before the first question is asked, and the run records it:
+
+```json
+{"schema":1,"name":"rerank-3-lite over the vectors","set":"locomo","metric":"R@5",
+ "arm":"vector+mongodb/rerank-3-lite","max_drop_questions":0,
+ "decision":"a pass: the arm is proposed as the default of the best preset; a fail: the verdict is published as measured and the arm stays opt-in"}
+```
+
+- `set` is the question set — the split file's; `metric` is the one judged, `R@5` or `MRR@10`; `arm` is the arm
+  judged, as a run's JSON names it: the door asked and, when a reranker ordered the answers, `+` and the reranker
+  (`fts`, `vector`, `vector+mongodb/rerank-3-lite`).
+- `max_drop_questions` is the most the arm may drop of its metric against the before-document **over the
+  holdout**, in questions — a question at rank 1 lost is one of MRR@10.
+- `decision` is what is done with either verdict, written before the run; the comparison prints it after its own.
+- A gate file lives under `docs/eval/gates/` and is committed before the run it judges: it names a set, an arm
+  and a decision — never a question. A step that measures writes its gate first, and a gate is never edited
+  after its run: another threshold is another gate, under its own name.
+
+`capsa eval run … --gate FILE` records the file's SHA-256 (`gate.sha256`), read before the import, with the gate as
+it was then. `capsa eval compare BEFORE.json AFTER.json --split FILE --gate FILE` refuses an after-document that
+was run under another content of the file — or under none —, one that is another arm than the gate's, and a gate
+written for another set than the split's; then the file's threshold, on its metric, over the holdout is the exit
+code (1: the gate is failed). `--gate` needs `--split` and takes no `--max-drop-r5`: a threshold is written in
+one place. A kept document scored by `score` carries no gate: a gate judges a run of `capsa eval run`.
 
 ## What a number is worth
 
