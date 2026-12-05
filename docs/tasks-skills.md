@@ -15,8 +15,8 @@ tools" table is the user-facing version of §4, one tool per line;
 
 A skill is a folder: `<name>/SKILL.md` and the files it needs (UTF-8 text,
 at most 64 KiB a file and 64 files a skill; binary assets in a later release),
-stored as skill files of the Skill concept — a content column like every
-other, in plaintext — and written in one transaction with it. `capsa import --dir
+stored as skill files of the Skill concept — a content property like every
+other, in plaintext — and written in the concept's own request with it. `capsa import --dir
 <skills-root> --slug SLUG --skills` and `capsa export --slug SLUG --dir DIR
 --skills` are its CLI; [skills.md](skills.md) is its reference page.
 
@@ -64,18 +64,48 @@ The body is the work: what to do, in which order, what "done" means.
 Two agents race for a task; exactly one wins. A task never stays
 `in_progress` because a worker died.
 
-- `memory_task_leases` holds one row per claimed task: the claiming token's
-  id, a holder name, when it was claimed, and `lease_until`. It holds no
-  content column.
-- **The claim is one statement**: `INSERT … ON CONFLICT (concept_id) DO UPDATE
-  SET … WHERE lease_until <= now()`. Concurrent callers serialize on the
-  conflict; the first inserts, every other one re-evaluates the `WHERE`
-  against the committed row, finds a live lease and writes nothing. A lease
-  that ran out is free.
-- **The queue** (`ClaimNextTask`) picks the first ready task in path order
-  under `FOR UPDATE SKIP LOCKED`, so two workers pulling at once get two
-  different tasks, never the same one.
-- **Length**: `CAPSA_TASK_LEASE_SECONDS` (default 900). The database clock
+- The lease is seven properties of the task's own node: the claiming token's
+  id (`lease_token`), a holder name (`lease_holder`), when it was claimed
+  (`lease_claimed_at`), `lease_until`, and — who holds it (2026-12-05) —
+  `lease_session`, `lease_harness` and `lease_machine`. All of them are
+  absent when nobody holds it. None of them is content.
+- **The three name who is working**, and each comes from the first source
+  that names it: a remote client's headers `X-Capsa-Session`,
+  `X-Capsa-Harness`, `X-Capsa-Machine` ([docs/mcp.md](mcp.md) §6); the
+  environment `CAPSA_SESSION`, `CAPSA_HARNESS`, `CAPSA_MACHINE` of a stdio
+  server (`capsa mcp`); the client's own name for the harness —
+  `clientInfo`, as `name@version`; the entry — the admin API names
+  `admin-api` (the CLI claims no task); and last the parameters `session`,
+  `harness`, `machine` of `task_claim`, which fill what the transport left
+  empty and never what it named. Each is an identifier — 1 to 100 characters
+  of letters, digits and `. _ @ : -` — or absent on the node; a view says
+  `unknown` where no source named it, and nothing is guessed. Only a
+  parameter's own value is refused as invalid: a value another source gave
+  outside the grammar is dropped, for the caller did not choose it. They are
+  set in the claim's own request (no request more), kept by a renewal,
+  removed by a takeover, and cleared with the lease by the release and the
+  janitor. Measured on this host (2026-12-05): OpenCode 2.4.1 and Claude
+  Code 2.0.76 send `clientInfo` and nothing of a machine. OpenCode 2.4.1
+  sends its `clientInfo` in the handshake and in the `_meta` of
+  `server/discover` alone, never on a `tools/call`: over HTTP its harness is
+  `unknown` unless a header names it, over stdio it is the handshake's. It
+  sends its session id in the `_meta` of every `tools/call`
+  (`ai.opencode/sessionID`) — capsa does not read it: a harness's own key,
+  not a source named here, and the owner's call.
+  OpenCode's model stated its session id in 6 of 6 runs, Claude Code's in
+  0 of 3 — the parameter is there for the first, and its description asks
+  for a value the shell showed and nothing else.
+- **The claim is one request**: its lane takes the task only if it is a Task
+  in an open status and free — no lease, or one whose `lease_until` has run
+  out — sets the seven properties together, and reads them back. Concurrent
+  callers have exactly one winner; the others answer claimed=false and
+  nothing was written for them. A lease that ran out is free.
+- **The queue** (`ClaimNextTask`) reads a page of open tasks in path order,
+  judges "ready" from the `depends_on` edges, and takes the candidates in
+  order, one claim request each — a claim that lost a race moves to the
+  next candidate. Two workers pulling at once get two different tasks,
+  never the same one.
+- **Length**: `CAPSA_TASK_LEASE_SECONDS` (default 900). The server's clock
   decides when a lease has run out and when a new one does.
 - **The claim is a version.** After the lease is taken, `status: in_progress`
   is written through the ordinary write path: one version per transition is
@@ -92,8 +122,30 @@ Two agents race for a task; exactly one wins. A task never stays
   and at every `CAPSA_INDEX_INTERVAL_SECONDS`, whether or not an embeddings
   provider is configured. An `in_progress` task with no live lease — its
   worker died, or its lease ran out — goes back to `open` as a new version
-  whose actor is `process:lease-janitor`, and its lease row is gone. Two
-  replicas may run it at once: `SKIP LOCKED` keeps them off the same task.
+  whose actor is `process:lease-janitor`, and the lease's four properties
+  are gone. Two replicas may run it at once: each clear is its own guarded
+  request, so a lease that became live again between the read and the clear
+  is neither cleared nor returned, and a task without a lease is returned
+  by every replica — the expected-version write lets one of them land.
+
+### The journal
+
+A note is where a worker says where it stopped. A note is a separate node
+behind the task's node — label `TaskNote`, the edge `HAS_NOTE` from the
+task's `Concept` — not a property of the task and not a part of its body.
+**The owner's choice was open**: PLAN §3 recommended «a node behind the
+task», nobody chose, so this is the default taken (2026-12-05) and the
+owner may overturn it with one word.
+
+- **A note is never OKF content**: `capsa export` writes none, `capsa
+  import` prunes nothing for them, and a task's delete drops its notes in
+  the same request.
+- **The order of the journal is the note's own id** — monotonic, newest
+  last. There is no counter and no version; time is the server's (`at`,
+  epoch ms).
+- **A note follows the lease** (§3): the holder of the task's lease notes
+  freely; a lease of another token refuses the note; a task with no lease
+  takes a note from any token.
 
 ### A skill is a concept with `type: Skill`
 
@@ -122,11 +174,11 @@ The body is the instruction text an agent follows.
   leaves `skill_list` and stays readable.
 - **A skill is a folder.** `<name>/SKILL.md` and the files it needs travel
   together: the files are stored with the skill concept like every
-  content column, so a directory of Agent Skills comes in whole —
+  content property, so a directory of Agent Skills comes in whole —
   `capsa import --skills` — and goes back out as the same folders
   (`capsa export --skills`). `skill_put` takes `files`, `skill_get` takes
   `file` (the limits and the flag names are [skills.md](skills.md)'s). The
-  concept and its files are one transaction: a refused file changes nothing.
+  concept and its files are one request: a refused file changes nothing.
 - An update keeps the keys `skill_put` does not know (§4.1: a producer keeps
   what it did not change) and rewrites the description and the body.
 
@@ -157,40 +209,42 @@ write into one is `ErrForbidden`).
 
 | Method | What |
 |---|---|
-| `TaskCreate(ctx, tok, slug, in TaskInput) (*ConceptView, error)` | A new task: `type Task`, `status open`, dependencies in `x-capsa-depends-on`. `in.Path` empty → `tasks/<slug of the title>`. `ErrExists` when the path is taken; `store.ErrNotFound` when a dependency is not a task of the bundle. |
-| `ClaimTask(ctx, tok, slug, path, holder string) (*ClaimedTask, error)` | Takes the lease of an open (or lease-less `in_progress`) ready task and writes `in_progress` as a new version. |
+| `TaskCreate(ctx, tok, slug, in TaskInput, opts ...WriteOption) (*ConceptView, error)` | A new task: `type Task`, `status open`, dependencies in `x-capsa-depends-on`. `in.Path` empty → `tasks/<slug of the title>`. `ErrExists` when the path is taken; `store.ErrNotFound` when a dependency is not a task of the bundle, or when a cited episode is not an episode of the bundle. `opts` are the write's: `DerivedFrom` cites the episodes the task came from, as on any write (2026-12-04). |
+| `ClaimTask(ctx, tok, slug, path, holder string) (*ClaimedTask, error)` | Takes the lease of an open (or lease-less `in_progress`) ready task and writes `in_progress` as a new version. The lease names who is calling from the context: `WithCaller(ctx, Caller{Session, Harness, Machine})` — the transport's, the entry's — and `ClaimedTask` and `LeaseView` (`task_list`'s `lease`) answer `{holder, session, harness, machine, claimed_at, expires_at}`, `unknown` where no source named one. |
 | `ClaimNextTask(ctx, tok, slug, prefix, holder string) (*ClaimedTask, error)` | The queue: one ready task in path order under the prefix; `nil, nil` when nothing is ready. |
 | `RenewTask(ctx, tok, slug, path, _ string) (*ClaimedTask, error)` | Extends a live lease; no version. |
 | `CompleteTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status done`, a new version, the lease released. |
 | `FailTask(ctx, tok, slug, path, _, reason string) (*ConceptView, error)` | `status failed` with the reason under `## Outcome` in the body. |
 | `ReleaseTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | An `in_progress` task goes back to `open`; the lease is released. |
-| `ListTasks(ctx, tok, slug, in TaskFilter) ([]TaskView, string, error)` | A page of tasks with `depends_on`, `blocked_by`, `ready` and the live lease; the cursor for the next page. |
+| `ListTasks(ctx, tok, slug, in TaskFilter) ([]TaskView, string, error)` | A page of tasks with `depends_on`, `blocked_by`, `ready`, `notes` (the count of the journal) and the live lease; the cursor for the next page. `in.Status` empty is the open work (2026-12-04), a status is that one, `all` is every one. |
 | `ReleaseExpiredTasks(ctx) (int, error)` | The janitor; no token — it is the process's. |
 | `ListSkills(ctx, tok, slug) ([]SkillSummary, error)` | The current skills, by name. |
 | `GetSkill(ctx, tok, slug, name string) (*ConceptView, error)` | By name, or by path. |
 | `PutSkill(ctx, tok, slug, name, description, body string, expectedVersion int, opts ...WriteOption) (*ConceptView, bool, error)` | Creates or updates under `skills/<name>`. `expectedVersion` means what it means everywhere: absent (0) is no check, `MustNotExist()` is create-only — refused when the skill is already there — and another value must match (`ErrVersionConflict`). An update keeps the keys `PutSkill` does not know. The bool is `created`. |
-| `PutSkillWithFiles(ctx, tok, slug, name, description, body string, files []SkillFileInput, expectedVersion int, opts ...WriteOption) (*ConceptView, bool, error)` | `PutSkill` with the skill's files as the whole set (`skill_files.go`): every file checked before anything is written, and the concept, its chunks, the edges, the files and their audit rows in **one transaction**. A bad file refuses the whole write and the concept does not change. |
+| `PutSkillWithFiles(ctx, tok, slug, name, description, body string, files []SkillFileInput, expectedVersion int, opts ...WriteOption) (*ConceptView, bool, error)` | `PutSkill` with the skill's files as the whole set (`skill_files.go`): every file checked before anything is written, and the concept, its chunks, the edges, the files and their audit rows in **one request**, committed whole. A bad file refuses the whole write and the concept does not change. |
 | `DeprecateSkill(ctx, tok, slug, name, supersededBy string) (*ConceptView, error)` | `DeprecateConcept` on the skill; needs `skills`. |
 
 The holder of a lease is the token's name unless the caller passes one (at
-most 100 characters: it is an identifier, stored like every structural column and shown in
+most 100 characters: it is an identifier, stored like every structural property and shown in
 listings). `RenewTask`, `CompleteTask`, `FailTask` and `ReleaseTask` accept a
 holder argument for symmetry with the claim and ignore it — the token is the
 authority.
 
 **The lease invariant.** *No write path changes a claimed task but its
 holder's* ([journal 021](journal/021-2026-12-04-the-lease-invariants-doors.md)).
-The guard is the repository's (`leaseGuard`, checked in the write's own
-statement, under the row lock), and every writer passes one of two rules —
+The guard is the repository's (`leaseGuard`, a predicate of the write's own
+lane, judged in the request that writes, on the server's clock), and every
+writer passes one of two rules —
 which count different things once a lease runs out:
 
-- **A token's rule** (`WriteOptions.ExceptLeaseOf`) counts lease *rows*.
+- **A token's rule** (`WriteOptions.ExceptLeaseOf`) counts a lease of
+  another token, ran out or not.
   A transition passes its token, and `PutConcept` — `memory_put`,
   `memory_deprecate`, the admin editor — passes the calling token whenever
-  the file is a Task or overwrites one. While a lease row of another token
+  the file is a Task or overwrites one. While a lease of another token
   sits on the task, the write is refused with `store.ErrLeaseHeld`, naming
   the holder and until when; the holder's own put lands; a put of the same
-  content changes nothing and is never refused. A row that ran out still
+  content changes nothing and is never refused. A lease that ran out still
   refuses another token's put until the janitor releases the task: a token
   that wants the task claims it, and a late holder never finds its work
   written over by an unclaimed put.
@@ -208,12 +262,21 @@ which count different things once a lease runs out:
   the directory's file and to prune it.)
 
 A section edit refuses every Task (`ErrTaskBody`): the body is the work and
-the outcome, not shared knowledge. An open task has no lease row, so
+the outcome, not shared knowledge. An open task has no lease, so
 `memory_put` with another status still works on it. The janitor is the one
 writer without a token that changes a task somebody held, and it is no
-door: `ExpireTaskLeases` deletes the lease that ran out — on the database's
+door: `ExpireTaskLeases` deletes the lease that ran out — on the server's
 clock — before the write, which is refused while a live lease sits on the
 task.
+
+**A note follows the same invariant**
+([journal 021](journal/021-2026-12-04-the-lease-invariants-doors.md)): the
+holder of the task's lease notes freely; while a lease of another token
+sits on the task — ran out or not — the note is refused naming the holder
+and the end of the lease; a token that holds no lease notes an open task.
+A note writes no version. The audit action is `task.note` with identifiers
+only — the bundle, the path, the task's id, never the text — so the board
+learns of a note from the change feed (`memory_changes`).
 
 **Errors and their status.** `ErrNoBundle`, `store.ErrNotFound` → 404;
 `ErrForbidden` → 403; `ErrInvalidTask`, `ErrNotATask`, `ErrTaskNotReady`,
@@ -223,16 +286,16 @@ task.
 every service error is.
 
 **Views.** `TaskView` is `{path, title, status, version, depends_on[],
-blocked_by[], ready, lease?{holder, expires_at}}` — the two lists are always
-arrays, `lease` only when one is live. `ClaimedTask` is the `ConceptView`
+blocked_by[], ready, notes, lease?{holder, expires_at}}` — the two lists are always
+arrays, `notes` the count of the task's journal, `lease` only when one is live. `ClaimedTask` is the `ConceptView`
 (content included: that is the work) plus `holder` and `lease_expires_at`.
 `SkillSummary` is `{path, name, description, version, updated_at}`.
 
 **Audit.** `task.create`, `task.claim`, `task.complete`, `task.fail`,
 `task.release` (the janitor's too, actor `process:lease-janitor`, detail
 `reason: lease_expired`) and `skill.put`. **One row per transition**: the status
-write's row *is* the transition's, written in the same transaction as its last
-statement, so the feed never shows a transition without its version. A renewal
+write's row *is* the transition's, written in the same request as its last
+entry, so the feed never shows a transition without its version. A renewal
 is not a transition and writes none. The detail holds identifiers and versions, never a title, a
 reason or a body.
 
@@ -242,13 +305,14 @@ Registered on `main` since 2026-12-03 (`internal/mcp/tasks.go`, `skills.go`), ov
 
 | tool | scope | parameters | output |
 |---|---|---|---|
-| `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]`, `body?` | `{bundle, path, title, status, version}` |
-| `task_list` | `read` | `bundle` (required), `status?` (`open`, `in_progress`, `done`, `failed`, `cancelled`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` |
-| `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error |
+| `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]`, `body?`, `derived_from?[]` (1–200 episode ids the task comes from) | `{bundle, path, title, status, version}` |
+| `task_list` | `read` | `bundle` (required), `status?` (default `open`: the work that waits; `in_progress`, `done`, `failed`, `cancelled` or `all`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` — `notes` on a task is the count of its journal (§1), one read for the page's tasks |
+| `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters), `session?`, `harness?`, `machine?` (identifiers of at most 100 characters: they fill what the transport left empty — §1) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at, notes?[]} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error. `notes` is the newest notes of the journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal. A claim sends no request more for it: the head of the journal is read back inside the claim's own request. |
 | `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason?` (with `fail`: stored under `## Outcome`) | `{bundle, path, status, version}` |
+| `task_note` | `write` | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal (§1); the lease rule of §3 applies; the audit row is `task.note`, identifiers only |
 | `skill_list` | `read` | `bundle` (required) | `{skills: SkillSummary[], truncated?, skills_total?}`, in name order; a deprecated skill is left out |
 | `skill_get` | `read` | `bundle`, `name` (required; a concept id works for a skill stored under another path), `file`, `offset`, `limit` | the skill as a concept (the shape of `memory_get`): `content` is its file, and `files: [{path, media_type, size, sha256}]` its other files; with `file`, `content` is that file's text, windowed, and `file: {path, media_type, size, sha256}` names it |
-| `skill_put` | `skills` | `bundle`, `name` (`^[a-z0-9-]{1,64}$`), `description`, `body` (required), `files?[]: {path, content}` (the whole set of the skill's files: omitted leaves them, `[]` removes them), `expected_version?` (absent: no check; `0`: the skill must not exist; `n`: must match) | `{bundle, path, name, version, created, files}` — the concept and its files in one transaction |
+| `skill_put` | `skills` | `bundle`, `name` (`^[a-z0-9-]{1,64}$`), `description`, `body` (required), `files?[]: {path, content}` (the whole set of the skill's files: omitted leaves them, `[]` removes them), `expected_version?` (absent: no check; `0`: the skill must not exist; `n`: must match) | `{bundle, path, name, version, created, files}` — the concept and its files in one request |
 | `skill_deprecate` | `skills` | `bundle`, `name` (required), `superseded_by?` | `{bundle, path, status, superseded_by, version}` |
 
 **Renewal is a second `task_claim`.** `task_claim` with `path` on a task the token already holds calls `RenewTask`: the lease is extended, `renewed: true` is answered and no version is written — which is what keeps a renewal from racing a fresh claim (§1). So a task that outlives `CAPSA_TASK_LEASE_SECONDS` is kept by calling `task_claim` again before `lease_expires_at`; the tool's description tells the model so. One limit stays: a task that is claimed through the admin route (`POST …/tasks/claim`) is renewed through the admin route too, since the lease names the token that took it.
@@ -284,6 +348,8 @@ POST /api/admin/bundles/{slug}/tasks/renew          {"path"}                  �
 POST /api/admin/bundles/{slug}/tasks/complete       {"path"}                  → the task
 POST /api/admin/bundles/{slug}/tasks/fail           {"path", "reason?"}      → the task
 POST /api/admin/bundles/{slug}/tasks/release        {"path"}                  → the task
+GET  /api/admin/bundles/{slug}/tasks/notes   ?path&limit&before         → {notes[{id, at, actor, text}], next_before?}: newest first, a keyset page on id, 50 a page
+POST /api/admin/bundles/{slug}/tasks/notes   {"path", "text"}           → 201 {bundle, path, note{id, at}}; another token's lease is 409
 GET  /api/admin/bundles/{slug}/skills                          → {skills}
 GET  /api/admin/bundles/{slug}/skills/{name...}                → the skill
 PUT  /api/admin/bundles/{slug}/skills/{name...}     {"description", "body", "expected_version?"} → the skill
@@ -298,9 +364,16 @@ invalid ones and `ErrNotATask`, `ErrNotASkill`, `ErrTaskNotReady` to 400;
 `ErrVersionConflict` to 409. `skill_put` through the admin API needs an
 admin token that also carries `skills`: `admin` does not imply it.
 
+The notes routes are the task's journal (§1) as the admin sees it: `path`
+is required (400), an unknown bundle or task answers 404, and the GET page
+runs newest first on the note's `id` with `next_before` absent on the last
+page. A note refused by another token's lease answers 409. Notes are never
+OKF content: `capsa export` writes none and `capsa import` prunes nothing
+for them; a task's delete drops its notes in the same request.
+
 ## 6. The CLI
 
 - On `main`: `capsa token create --scopes read,write,skills` — the `skills` scope is accepted and named in the help; `CAPSA_TASK_LEASE_SECONDS` in `.env.example`, the README and the setup skill; `capsa lint` checks a Task's status and dependencies and a Skill's name and description (`CAPSA-E001`, `CAPSA-W001`…`CAPSA-W003` of [lint.md](lint.md)).
-- `capsa import --dir <skills-root> --slug SLUG --skills` (`-k`) wraps a directory of Agent Skills (`<name>/SKILL.md` and its files) into Skill concepts under `skills/<name>`, the files with them, the whole import one transaction; `capsa export --slug SLUG --dir DIR --skills` writes the folders back, byte for byte, into an empty directory — a non-empty one is refused without `--yes` ([skills.md](skills.md)). Such a directory imported as a plain bundle also lists and reads correctly (`skill_list` shows `legacy/SKILL` as the name `legacy`); the files come only with `--skills`.
+- `capsa import --dir <skills-root> --slug SLUG --skills` (`-k`) wraps a directory of Agent Skills (`<name>/SKILL.md` and its files) into Skill concepts under `skills/<name>`, the files with them, one request a skill — the import is not atomic: a run that fails leaves what it wrote, its row says `complete: false`, and the same command finishes the work; `capsa export --slug SLUG --dir DIR --skills` writes the folders back, byte for byte, into an empty directory — a non-empty one is refused without `--yes` ([skills.md](skills.md)). Such a directory imported as a plain bundle also lists and reads correctly (`skill_list` shows `legacy/SKILL` as the name `legacy`); the files come only with `--skills`.
 - The CLI's fixer writes as the process (`systemToken`: every scope, and a Skill is fixed again), and nothing is written until every fix is known to apply. For a claimed task it is under the same rule as `okf_lint` with `fix: apply` and the admin lint route: a fix that would change it is refused with the holder named, the fixes before it stand, and the run stops there (exit 1), until the task is free. Until 2026-12-03 the CLI was a hole in the invariant — its token has no id, and the guard was skipped for it — closed in `writeConcept`: a writer with no token holds no lease, so a live lease refuses its write.
-- `capsa import` is under the same rule. It used to write through `UpsertConcept` with no guard, so a changed task file overwrote a claimed task and `--prune` deleted one. Now a file that differs from a task a live lease sits on is not written (the guard is the write's own, `AnyLeaseRefuses`, on every file), `--prune` keeps the task (`DeleteConceptsNotIn` looks at the lease in its own statement and says how many it kept), and the graph takes the stored file for it (`ListHeldTasks`, `storedGraph`). The stats carry `claimed_left`, stderr names the paths, and the import exits 0. An expired lease is written; an unchanged file is the no-op it always was (2026-12-04).
+- `capsa import` is under the same rule. It used to write through `UpsertConcept` with no guard, so a changed task file overwrote a claimed task and `--prune` deleted one. Now a file that differs from a task a live lease sits on is not written (the guard is the write's own, `AnyLeaseRefuses`, on every file), `--prune` keeps the task (`DeleteConceptsNotIn` looks at the lease in its own request and says how many it kept), and the graph takes the stored file for it (`ListHeldTasks`, the relink that follows the stored file). The stats carry `claimed_left`, stderr names the paths, and the import exits 0. An expired lease is written; an unchanged file is the no-op it always was (2026-12-04).

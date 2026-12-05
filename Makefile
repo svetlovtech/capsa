@@ -1,10 +1,10 @@
 # capsa — build, test and run. `make help` lists the targets.
 #
 # Everything runs with GOWORK=off: the module builds on its own, as in CI.
-# Tests need a PostgreSQL with pgvector and pg_search (the ParadeDB image,
-# paradedb/paradedb:0.27.1-pg17): DB_PORT (plus DB_USER, DB_PASSWORD, DB_HOST,
-# DB_NAME) — without DB_PORT the database tests skip themselves.
-#   make test DB_PORT=5440 DB_PASSWORD=eval
+# Tests need a HelixDB server: HELIX_BIN names the server binary the harness
+# starts one of per test binary (or HELIX_URL points at a running server) —
+# without either the tests that need a server skip themselves.
+#   make test HELIX_BIN=/path/to/helix-server
 
 BINARY     := bin/capsa
 GO         := go
@@ -14,9 +14,9 @@ GOLANGCI   := golangci-lint
 # Coverage floor of `make coverage-gate`, the same as CI.
 COVERAGE_MIN := 70
 
-# Test and smoke settings pass through to the tools: `make test DB_PORT=5440`.
-export DB_PORT DB_HOST DB_USER DB_PASSWORD DB_NAME
-export SMOKE_DB_URL SMOKE_PG_IMAGE
+# Test and smoke settings pass through to the tools: `make test HELIX_BIN=…`.
+export HELIX_URL HELIX_BIN
+export SMOKE_HELIX_URL SMOKE_HELIX_IMAGE
 export GOWORK := off
 
 .DEFAULT_GOAL := build
@@ -27,14 +27,14 @@ export GOWORK := off
 build:
 	$(GO) build $(LDFLAGS) -o $(BINARY) ./cmd/capsa
 
-## test: unit and database tests (DB_PORT etc. from the environment)
+## test: unit and server tests (HELIX_URL or HELIX_BIN from the environment)
 test:
-	@test -n "$(DB_PORT)" || echo "DB_PORT is empty: the database tests will skip themselves (e.g. make test DB_PORT=5440)" >&2
+	@test -n "$(HELIX_URL)$(HELIX_BIN)" || echo "Neither HELIX_URL nor HELIX_BIN is set: the tests that need a server will skip themselves (e.g. make test HELIX_BIN=/path/to/helix-server)" >&2
 	$(GO) test -count=1 -coverprofile=coverage.out ./...
 
 ## test-race: the CI gate — race detector, shuffled order, no cache
 test-race:
-	@test -n "$(DB_PORT)" || echo "DB_PORT is empty: the database tests will skip themselves (e.g. make test-race DB_PORT=5440)" >&2
+	@test -n "$(HELIX_URL)$(HELIX_BIN)" || echo "Neither HELIX_URL nor HELIX_BIN is set: the tests that need a server will skip themselves (e.g. make test-race HELIX_BIN=/path/to/helix-server)" >&2
 	$(GO) test -race -shuffle=on -count=1 -coverprofile=coverage.out ./...
 
 ## coverage-gate: the CI gate in one target — test-race, then fail below $(COVERAGE_MIN)%
@@ -78,7 +78,7 @@ image:
 	scripts/thirdparty.sh --notices > THIRD-PARTY.md
 	docker build --build-arg VERSION=$(VERSION) -t capsa:$(VERSION) .
 
-## up: start capsa and postgres with docker compose
+## up: start capsa and HelixDB with docker compose
 up:
 	docker compose up -d
 

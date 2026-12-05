@@ -38,8 +38,6 @@ type writeOptions struct {
 	// anyLeaseRefuses is the janitor's rule (store.WriteOptions).
 	exceptLeaseOf   string
 	anyLeaseRefuses bool
-	// noEdges leaves the bundle's edges to the caller (withoutEdges).
-	noEdges bool
 	// detail holds identifiers the audit row adds to its own.
 	detail map[string]any
 	// derivedFrom is the episodes a write cites (DerivedFrom): distinct ids
@@ -92,13 +90,6 @@ func holdingLease(tokenID string) WriteOption {
 // asJanitor is the janitor's write: refused while any lease sits on the task.
 func asJanitor() WriteOption {
 	return func(o *writeOptions) { o.anyLeaseRefuses = true }
-}
-
-// withoutEdges is a write of a run that rebuilds the bundle's edges once at
-// its end (the linter's fix): every PutConcept otherwise recomputes the
-// links of the whole bundle, which is the bundle's size per write.
-func withoutEdges() WriteOption {
-	return func(o *writeOptions) { o.noEdges = true }
 }
 
 func writeOpts(opts []WriteOption) writeOptions {

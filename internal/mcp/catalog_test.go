@@ -132,11 +132,11 @@ func TestCatalogTable(t *testing.T) {
 const maxDescriptionWords = 50
 
 var catalogCeilings = map[string]int{
-	"all":                27000, // 26 190 with twenty tools: the queue's two, 2026-12-03
+	"all":                28800, // 28 426 with twenty-one tools: a lease names a session, a harness and a machine (P3c), +742 over 27 684 — task_list's lease, task_claim's answer and its three parameters, 2026-12-05
 	"memory":             11500, // 11 001 (9 tools): derived_from on the two writes, +401
 	"memory+consolidate": 16000, // 15 435 (11 tools)
 	"memory+lint":        13200, // 12 653
-	"memory+tasks":       15800, // 15 247
+	"memory+tasks":       17600, // 17 483 (14 tools): a lease names a session, a harness and a machine (P3c), +769 over 16 714, 2026-12-05
 	"memory+skills":      16450, // 15 858
 }
 
@@ -145,7 +145,7 @@ var catalogCeilings = map[string]int{
 func everyTool() []*gomcp.Tool {
 	return []*gomcp.Tool{searchTool, getTool, listTool, putTool, deprecateTool, rememberTool, whoamiTool, editTool, changesTool,
 		inboxTool, consolidateTool,
-		lintTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, skillListTool, skillGetTool, skillPutTool, skillDeprecateTool}
+		lintTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, taskNoteTool, skillListTool, skillGetTool, skillPutTool, skillDeprecateTool}
 }
 
 func TestCatalogRatchet(t *testing.T) {
@@ -179,7 +179,9 @@ func TestCatalogRatchet(t *testing.T) {
 		t.Run(set.name, func(t *testing.T) {
 			tools, instructions, bytes := catalogBytes(t, set.groups)
 			assert.LessOrEqual(t, bytes, catalogCeilings[set.name], "tools/list of %s grew past its ceiling; measure, cut, or move the number with a reason", set.name)
-			assert.LessOrEqual(t, len(instructions), 650, "the instructions stay short: 606 measured")
+			// 803 measured: 606, and the sentence on tasks (2026-12-04) — the
+			// one thing an agent could not read off a tool's description.
+			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 803 measured")
 			for _, tool := range tools.Tools {
 				// A read carries no write hint; an output schema carries no
 				// validation-only key.

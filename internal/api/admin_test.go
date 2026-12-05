@@ -7,10 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -24,15 +24,6 @@ import (
 func adminAPI(t *testing.T) (*service.Service, http.Handler, string) {
 	t.Helper()
 	return adminOver(t, store.New(testdb.New(t)))
-}
-
-// adminAPIOverPool is adminAPI over a pool the test keeps, for the state it
-// writes into the database by hand.
-func adminAPIOverPool(t *testing.T) (*pgxpool.Pool, *service.Service, http.Handler, string) {
-	t.Helper()
-	pool := testdb.New(t)
-	svc, h, admin := adminOver(t, store.New(pool))
-	return pool, svc, h, admin
 }
 
 // adminOver mounts the admin routes over repo, without an embeddings provider
@@ -364,7 +355,9 @@ func TestAdminPutConceptBundleRestriction(t *testing.T) {
 }
 
 // The status route is what the console's first screen reads: is vector search
-// available, how much content is stored, and how many episodes wait.
+// available, how many episodes wait, and how many chunks carry a stale
+// vector. capsa stores plaintext and nothing seals: there is no content
+// state in the answer.
 func TestAdminStatus(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	tok, err := svc.Authenticate(t.Context(), admin)
@@ -375,14 +368,15 @@ func TestAdminStatus(t *testing.T) {
 	r := call(t, h, "GET", "/api/admin/status", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, false, r.obj()["embeddings"], "no provider configured")
-	assert.Equal(t, float64(0), r.obj()["sealed_values"])
-	assert.Greater(t, r.obj()["plaintext_values"].(float64), float64(0))
 	assert.Equal(t, float64(0), r.obj()["episodes_waiting"])
+	assert.Equal(t, float64(0), r.obj()["stale_embeddings"], "no model configured: no vector is another model's")
+	for _, gone := range []string{"key", "encrypted", "sealing", "content_key", "sealed_values", "plaintext_values"} {
+		assert.NotContains(t, r.raw, "\""+gone+"\"", "no field of the status speaks of sealing: %s", gone)
+	}
 	_, err = svc.Remember(t.Context(), tok, "ops", "a note waiting in the queue")
 	require.NoError(t, err)
 	r = call(t, h, "GET", "/api/admin/status", admin, "")
 	assert.Equal(t, float64(1), r.obj()["episodes_waiting"], "the queue's count is the console's figure")
-	assert.Equal(t, float64(0), r.obj()["stale_embeddings"], "no model configured: no vector is another model's")
 
 	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
 	require.NoError(t, err)
@@ -390,37 +384,6 @@ func TestAdminStatus(t *testing.T) {
 	reader, _, err := svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, call(t, h, "GET", "/api/admin/status", reader, "").status)
-}
-
-// sealed_values is the legacy state and nothing else: a value capsa 0.1.0
-// sealed is counted — the console then says to run `capsa decrypt` — and a
-// write stores plaintext whatever the database already holds. No field of the
-// status offers sealing.
-func TestAdminStatusCountsLegacySealedValues(t *testing.T) {
-	pool, svc, h, admin := adminAPIOverPool(t)
-	tok, err := svc.Authenticate(t.Context(), admin)
-	require.NoError(t, err)
-	// Both writes first: with a sealed row in the bundle, a later write's
-	// rebuild of the edges reads every concept of it and is refused — which
-	// is right, the server not being meant to run on such a database at all.
-	for path, body := range map[string]string{"howto/deploy": "Деплой", "howto/rollback": "Откат"} {
-		_, _, err = svc.PutConcept(t.Context(), tok, "ops", path, "---\ntype: How-to\ntitle: "+path+"\n---\n"+body+"\n")
-		require.NoError(t, err)
-	}
-	plain := call(t, h, "GET", "/api/admin/status", admin, "").obj()["plaintext_values"].(float64)
-	require.Positive(t, plain)
-
-	// What 0.1.0 left: one value in the sealed form. The count reads the
-	// prefix; opening it is `capsa decrypt`'s, not the status's.
-	_, err = pool.Exec(t.Context(), `UPDATE memory_concepts SET content = 'enc1:3ffd7a39:AAAA' WHERE path = 'howto/deploy'`)
-	require.NoError(t, err)
-	r := call(t, h, "GET", "/api/admin/status", admin, "")
-	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, float64(1), r.obj()["sealed_values"])
-	assert.Equal(t, plain-1, r.obj()["plaintext_values"])
-	for _, gone := range []string{"key", "encrypted", "sealing", "content_key"} {
-		assert.NotContains(t, r.raw, "\""+gone+"\"", "no field of the status offers sealing: %s", gone)
-	}
 }
 
 // The task routes: create, list, claim (the next one and by path), renew,
@@ -525,6 +488,126 @@ func TestAdminTasks(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 3, creates)
+}
+
+// The journal of a task through the admin API: a note is appended under the
+// admin actor (201), the page reads newest first with next_before while more
+// follow, a lease of another token refuses a note (409), the token's bundle
+// restriction holds as on every route, and the audit row names no text.
+func TestAdminTaskNotes(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"beta"}`).status)
+	for _, title := range []string{"First", "Second"} {
+		require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, fmt.Sprintf(`{"title":%q}`, title)).status)
+	}
+	long := strings.Repeat("x", store.MaxTaskNoteText+1)
+
+	// Three notes, the newest with the largest id.
+	ids := make([]float64, 0, 3)
+	for _, text := range []string{"stopped at the first file", "stopped at the second", "stopped at the third file"} {
+		r := call(t, h, "POST", "/api/admin/bundles/ops/tasks/notes", admin, fmt.Sprintf(`{"path":"tasks/first","text":%q}`, text))
+		require.Equal(t, http.StatusCreated, r.status, r.raw)
+		assert.Equal(t, "ops", r.obj()["bundle"])
+		assert.Equal(t, "tasks/first", r.obj()["path"])
+		note := r.obj()["note"].(map[string]any)
+		assert.Greater(t, note["id"].(float64), float64(0))
+		assert.Contains(t, note["at"], "T")
+		ids = append(ids, note["id"].(float64))
+	}
+	assert.Greater(t, ids[1], ids[0])
+	assert.Greater(t, ids[2], ids[1])
+
+	// The whole journal: newest first, no cursor.
+	r := call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	notes := r.obj()["notes"].([]any)
+	require.Len(t, notes, 3)
+	assert.Equal(t, "stopped at the third file", notes[0].(map[string]any)["text"])
+	assert.Equal(t, ids[2], notes[0].(map[string]any)["id"])
+	assert.NotContains(t, r.obj(), "next_before", "the journal is read to its first note")
+
+	// A page of two names the page that follows; that page is the last one.
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first&limit=2", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	page := r.obj()["notes"].([]any)
+	require.Len(t, page, 2)
+	assert.Equal(t, ids[2], page[0].(map[string]any)["id"])
+	assert.Equal(t, ids[1], page[1].(map[string]any)["id"])
+	assert.Equal(t, ids[1], r.obj()["next_before"])
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first&limit=2&before="+strconv.FormatInt(int64(ids[1]), 10), admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	require.Len(t, r.obj()["notes"].([]any), 1)
+	assert.Equal(t, ids[0], r.obj()["notes"].([]any)[0].(map[string]any)["id"])
+	assert.NotContains(t, r.obj(), "next_before")
+
+	// A bare task's journal is an empty list; a bad request is 400, a
+	// missing task or bundle 404.
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/second", admin, "")
+	assert.JSONEq(t, `{"notes":[]}`, r.raw)
+	require.Equal(t, http.StatusCreated, call(t, h, "PUT", "/api/admin/bundles/ops/concepts/notes/plain", admin, `{"content":"---\ntype: Note\n---\nPlain.\n"}`).status)
+	for name, c := range map[string]struct {
+		method, path, body, detail string
+		status                     int
+	}{
+		"no path in the query": {"GET", "/api/admin/bundles/ops/tasks/notes", "", "the task's path", http.StatusBadRequest},
+		"before is not an id":  {"GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first&before=oldest", "", "a whole number", http.StatusBadRequest},
+		"unknown task":         {"GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/ghost", "", "not found", http.StatusNotFound},
+		"no path in the body":  {"POST", "/api/admin/bundles/ops/tasks/notes", `{"text":"x"}`, "the task's path", http.StatusBadRequest},
+		"empty text":           {"POST", "/api/admin/bundles/ops/tasks/notes", `{"path":"tasks/second","text":"   "}`, "1 to 2000 characters", http.StatusBadRequest},
+		"too long a text":      {"POST", "/api/admin/bundles/ops/tasks/notes", `{"path":"tasks/second","text":"` + long + `"}`, "1 to 2000 characters", http.StatusBadRequest},
+		"not a task":           {"POST", "/api/admin/bundles/ops/tasks/notes", `{"path":"notes/plain","text":"x"}`, "not a task: notes/plain", http.StatusBadRequest},
+		"unknown task, write":  {"POST", "/api/admin/bundles/ops/tasks/notes", `{"path":"tasks/ghost","text":"x"}`, "not found", http.StatusNotFound},
+		"unknown bundle":       {"POST", "/api/admin/bundles/ghost/tasks/notes", `{"path":"tasks/x","text":"x"}`, "not found", http.StatusNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := call(t, h, c.method, c.path, admin, c.body)
+			assert.Equal(t, c.status, r.status, r.raw)
+			assert.Contains(t, r.obj()["detail"], c.detail)
+		})
+	}
+
+	// A worker holds tasks/second: the admin's note is refused, the holder
+	// and the end named; the journal is still read.
+	_, worker, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), worker, "ops", "tasks/second", "")
+	require.NoError(t, err)
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/notes", admin, `{"path":"tasks/second","text":"the admin notes too"}`)
+	assert.Equal(t, http.StatusConflict, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "held by worker until")
+	assert.Equal(t, http.StatusOK, call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/second", admin, "").status)
+	// A put through the admin API meets the same lease: 409, not 500.
+	r = call(t, h, "PUT", "/api/admin/bundles/ops/concepts/tasks/second", admin, `{"content":"---\ntype: Task\ntitle: Second\n---\n1. Do it\n"}`)
+	assert.Equal(t, http.StatusConflict, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "held by worker until")
+
+	// The restriction: a foreign bundle reads as not found and writes 403;
+	// its own bundle it may note.
+	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/beta/tasks/notes?path=tasks/first", restricted, "").status)
+	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/beta/tasks/notes", restricted, `{"path":"tasks/x","text":"x"}`).status)
+	assert.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks/notes", restricted, `{"path":"tasks/first","text":"  kept for later  "}`).status)
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/notes?path=tasks/first", restricted, "")
+	notes = r.obj()["notes"].([]any)
+	require.Len(t, notes, 4)
+	assert.Equal(t, "kept for later", notes[0].(map[string]any)["text"], "trimmed")
+
+	// Every note is audited under the admin actor, with identifiers only:
+	// no note's text is in the feed.
+	r = call(t, h, "GET", "/api/admin/audit?limit=100", admin, "")
+	var noted int
+	for _, e := range r.obj()["audit"].([]any) {
+		if m := e.(map[string]any); m["action"] == store.ActionTaskNote {
+			noted++
+			assert.True(t, strings.HasPrefix(m["actor"].(string), "admin:"), "under the admin actor: %v", m["actor"])
+		}
+	}
+	assert.Equal(t, 4, noted, "the refused note wrote no row")
+	assert.NotContains(t, r.raw, "third file")
+	assert.NotContains(t, r.raw, "kept for later")
+	assert.NotContains(t, r.raw, "the admin notes too")
 }
 
 // The skill routes: writing a skill through the admin API takes the skills
@@ -703,4 +786,38 @@ func TestAdminEpisodes(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, log.Episodes, 2)
 	assert.Equal(t, "noop", log.Episodes[0].Outcome, "newest first: the second note was marked")
+}
+
+// A claim through the admin API names its entry (P3c): the lease's harness
+// is admin-api, a session and a machine unknown, and the answer carries when
+// the lease was taken; the listing's lease says the same.
+func TestAdminTaskClaimNamesTheEntry(t *testing.T) {
+	_, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, `{"title":"First"}`).status)
+
+	r := call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim-next", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	task := r.obj()["task"].(map[string]any)
+	assert.Equal(t, "admin-api", task["harness"])
+	assert.Equal(t, "unknown", task["session"])
+	assert.Equal(t, "unknown", task["machine"])
+	assert.Contains(t, task, "claimed_at")
+	assert.Contains(t, task, "lease_expires_at")
+
+	// A claim on the held task meets the conflict, as TestAdminTasks pins;
+	// the renewal is its own route and keeps the three.
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/first"}`)
+	assert.Equal(t, http.StatusConflict, r.status, r.raw)
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/renew", admin, `{"path":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "admin-api", r.obj()["harness"], "the renewal keeps the identity")
+
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks?status=in_progress", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	lease := r.obj()["tasks"].([]any)[0].(map[string]any)["lease"].(map[string]any)
+	assert.Equal(t, "admin-api", lease["harness"])
+	assert.Equal(t, "unknown", lease["session"])
+	assert.Contains(t, lease, "claimed_at")
+	assert.Contains(t, lease, "expires_at")
 }

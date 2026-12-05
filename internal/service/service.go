@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/svetlovtech/capsa/internal/helixdb"
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/rerank"
@@ -50,7 +50,8 @@ type Config struct {
 	// Reranker scores the best vector hits with a cross-encoder before the
 	// answer is cut to the limit (nil: the vector order stands).
 	Reranker rerank.Provider
-	// RerankCandidates is how many of the best hits the reranker sees (0 = 20).
+	// RerankCandidates is how many concepts the reranker sees — the best
+	// chunk of each (0 = 20).
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
@@ -61,10 +62,38 @@ type Config struct {
 	// it — a prefix of its episodes in id order — before a transport's own
 	// budget sees it.
 	InboxPageBytes int
+	// EmbeddingsTitleFirst is the embedding recipe v2 — the concept's title
+	// before the chunk's text — and false is recipe v1, the breadcrumb and the
+	// text (CAPSA_EMBEDDINGS_RECIPE names it in the configuration). It is part of a vector's identity (Service.chunkIdentity): a
+	// recipe switch makes every chunk again.
+	EmbeddingsTitleFirst bool
+	// NormalisedWords is the word search's opt-in normalisation
+	// (CAPSA_FTS_NORM=1): `capsa index` makes the `text_norm` of the chunks
+	// a write left without it (NormalisedWordsPass). Off, nothing of the
+	// normalisation is on any path.
+	NormalisedWords bool
+	// SearchHybrid is the hybrid search (CAPSA_SEARCH_HYBRID=1): with an
+	// embeddings provider, one vector search and one word search are fused
+	// by reciprocal rank (searchHybrid) and `mode` is "hybrid". Off, the
+	// vector order answers alone, as it always did (rule 7: hybrid ranking
+	// is never the default); with no provider the word search answers either
+	// way.
+	SearchHybrid bool
 }
 
+// The embedding recipes — what text a chunk is embedded as. RecipeV1 is the
+// input as it always was, the chunk's breadcrumb and its text
+// (okf.Chunk.Input); RecipeV2 puts the concept's title before the chunk's
+// text, in EmbeddingGemma's titled form (`title: … | text: …`). A query has
+// no title: its text is the same under both.
+const (
+	RecipeV1 = "v1"
+	RecipeV2 = "v2"
+)
+
 // defaultRerankCandidates is what the benchmark settled on: the reranker
-// sees the top 20, fewer cost several points of recall.
+// sees the best chunk of each of the first 20 concepts, fewer cost several
+// points of recall.
 const defaultRerankCandidates = 20
 
 // RerankerName is the reranker's name for the answer, "" when there is none.
@@ -162,7 +191,7 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list bundles: %w", err)
 	}
-	model := s.embedName()
+	model := s.chunkIdentity()
 	out := make([]BundleInfo, 0, len(rows))
 	for i := range rows {
 		r := &rows[i]
@@ -185,13 +214,37 @@ func (s *Service) embedName() string {
 	return s.embed.Name()
 }
 
+// chunkIdentity is what a chunk's vector is recorded with and ranked by:
+// VectorIdentity of the configured model — its name, the recipe under v2
+// (`<model>@v2`) and the width when it is not the shipped 1024
+// (`<model>@512`). The identity of a stored vector is the model AND the
+// recipe AND the width — a vector is ranked only when the configured
+// identity made it, and is made again while another did — so a recipe or a
+// width switch is like a model switch: every vector is made again at the
+// next index pass, and at 1024 under v1 the identity is the bare model name,
+// so every graph already stored stays valid. "" without a provider.
+func (s *Service) chunkIdentity() string {
+	return VectorIdentity(s.embedName(), s.cfg.EmbeddingsTitleFirst, s.embedDim())
+}
+
+// chunkInput is the text a chunk is embedded as — the one function both
+// indexers, a write's and the pass's, take it from. v1: the breadcrumb and
+// the text, as before. v2: the concept's title before the chunk's text, in
+// EmbeddingGemma's titled form.
+func (s *Service) chunkInput(p *store.PendingChunk) string {
+	if s.cfg.EmbeddingsTitleFirst {
+		return "title: " + p.Title + " | text: " + p.Text
+	}
+	return okf.Chunk{Heading: p.Heading, Text: p.Text}.Input()
+}
+
 // StaleEmbeddings is how many chunks of the whole installation carry a
 // vector the configured model did not make — another model's (not ranked),
 // or of no recorded model (ranked as if the configured model made it) —
 // waiting to be made again by the worker or `capsa index`. Zero without a
 // provider.
 func (s *Service) StaleEmbeddings(ctx context.Context) (int, error) {
-	n, err := s.repo.CountStaleEmbeddings(ctx, "", s.embedName())
+	n, err := s.repo.CountStaleEmbeddings(ctx, "", s.chunkIdentity())
 	if err != nil {
 		return 0, fmt.Errorf("stale embeddings: %w", err)
 	}
@@ -212,31 +265,12 @@ func (s *Service) bundleSettings() json.RawMessage {
 	return raw
 }
 
-// ensureBundle creates the bundle on first use — or refreshes its metadata —
-// and returns it, through the repository the caller's write runs on.
-func (s *Service) ensureBundle(ctx context.Context, repo *store.Repo, slug, title, description, version string) (*store.Bundle, error) {
-	if version == "" {
-		version = "0.3"
-	}
-	b, err := repo.UpsertBundle(ctx, slug, title, description, version, s.bundleSettings())
-	if err != nil {
-		return nil, fmt.Errorf("ensure bundle %s: %w", slug, err)
-	}
-	return b, nil
-}
-
 // bundle resolves a slug; an unknown slug is ErrNoBundle.
 func (s *Service) bundle(ctx context.Context, slug string) (*store.Bundle, error) {
-	return s.bundleOn(ctx, s.repo, slug)
-}
-
-// bundleOn is bundle on a given repository: the pool's, or the transaction
-// of a write.
-func (s *Service) bundleOn(ctx context.Context, repo *store.Repo, slug string) (*store.Bundle, error) {
 	if slug == "" {
 		return nil, ErrNoBundle
 	}
-	b, err := repo.GetBundle(ctx, slug)
+	b, err := s.repo.GetBundle(ctx, slug)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, fmt.Errorf("%w: %s", ErrNoBundle, slug)
 	}
@@ -247,17 +281,13 @@ func (s *Service) bundleOn(ctx context.Context, repo *store.Repo, slug string) (
 }
 
 // bundleForWrite resolves the bundle of a write and checks the token against
-// it. A bundle that does not exist yet is created — unless the token is
-// restricted to a list of bundles, which by definition holds existing ones.
+// it. A bundle that does not exist yet is a draft — nothing is stored, and
+// its id is a fresh one no read can find: the write creates the bundle in its
+// own request (store.UpsertConceptIn), so a refused write leaves no empty
+// bundle behind. A token restricted to a list of bundles holds existing ones
+// by definition, so it may not write into a bundle that is not there.
 func (s *Service) bundleForWrite(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
-	return s.bundleForWriteOn(ctx, s.repo, tok, slug)
-}
-
-// bundleForWriteOn is bundleForWrite on a given repository — the
-// transaction of the write, so that a bundle created on first use commits
-// with the write or not at all.
-func (s *Service) bundleForWriteOn(ctx context.Context, repo *store.Repo, tok *store.Token, slug string) (*store.Bundle, error) {
-	b, err := s.bundleOn(ctx, repo, slug)
+	b, err := s.bundle(ctx, slug)
 	switch {
 	case err == nil:
 		return b, allowed(tok, b)
@@ -269,7 +299,33 @@ func (s *Service) bundleForWriteOn(ctx context.Context, repo *store.Repo, tok *s
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
 	}
-	return s.ensureBundle(ctx, repo, slug, "", "", "")
+	return store.DraftBundle(slug, "", "", "0.3", s.bundleSettings()), nil
+}
+
+// fresh reports whether b is a draft: a bundle no request has stored yet. A
+// stored one carries the instant the server made it.
+func fresh(b *store.Bundle) bool { return b.CreatedAt.IsZero() }
+
+// importTarget is the bundle an import writes into: a stored one — whose
+// metadata the import refreshes, one request of its own, as it always did —
+// or a draft that the first concept it stores creates. An import that stores
+// nothing creates nothing. The answer carries the stored id, never the one
+// of a refresh: the request of a refresh keeps the node it found.
+func (s *Service) importTarget(ctx context.Context, slug, title, description, version string) (*store.Bundle, error) {
+	if version == "" {
+		version = "0.3"
+	}
+	b, err := s.bundle(ctx, slug)
+	switch {
+	case err == nil:
+		if _, err := s.repo.UpsertBundle(ctx, slug, title, description, version, s.bundleSettings()); err != nil {
+			return nil, fmt.Errorf("ensure bundle %s: %w", slug, err)
+		}
+		return b, nil
+	case !errors.Is(err, ErrNoBundle):
+		return nil, err
+	}
+	return store.DraftBundle(slug, title, description, version, s.bundleSettings()), nil
 }
 
 // allowed checks a token's bundle restriction against a bundle for a write.
@@ -431,12 +487,12 @@ func (s *Service) audit(ctx context.Context, tokenID, actor, action, bundleID, c
 	}
 }
 
-// auditFailure says why an audit row failed without the row in it: a database
-// error is named by its code and constraint, because its message quotes the
-// row it refused.
+// auditFailure says why an audit row failed without the row in it: the
+// server's error is named by its code, because its message may quote what it
+// refused.
 func auditFailure(err error) string {
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
-		return fmt.Sprintf("code=%s constraint=%s", pgErr.Code, pgErr.ConstraintName)
+	if code := helixdb.CodeOf(err); code != "" {
+		return "code=" + code
 	}
 	return shortErr(err)
 }
@@ -472,9 +528,25 @@ type ImportStats struct {
 	ClaimedLeft int `json:"claimed_left"`
 	Edges       int `json:"edges"`
 	Pending     int `json:"pending_chunks"`
+	// Complete is false on a run that failed after it changed something:
+	// what it stored stands, the import's audit row says so, and the same
+	// command finishes the work. The stats come back with the error too.
+	Complete bool `json:"complete"`
 	// Lint counts what the linter found in the directory. It never blocks
 	// the import: the spec is permissive, and the concepts are stored.
 	Lint LintCounts `json:"lint"`
+}
+
+// changed is how many concepts a run created, updated or removed: whether a
+// failed run left anything behind that its row must speak for.
+func (st *ImportStats) changed() int { return st.Created + st.Updated + st.Removed }
+
+// row is the import's audit document: the counts, saying whether the run is
+// complete.
+func (st *ImportStats) row(complete bool) (json.RawMessage, error) {
+	st.Complete = complete
+	raw, err := json.Marshal(st) //nolint:errchkjson // the error is checked below; counts and a bool
+	return raw, err              //nolint:wrapcheck // worded by every caller with its action
 }
 
 // LintCounts is the errors and warnings of a lint run.
@@ -496,6 +568,17 @@ type LintCounts struct {
 // the graph takes the stored file for it. The import counts what it left
 // (ClaimedLeft) and names the paths in a warning; the rest of the directory
 // is imported, and the import succeeds.
+//
+// Not atomic (journal 028): a sequence of requests, each its own commit — a
+// concept a request, unawaited, its chunks, links and cited episodes inside
+// it — ended by one awaited write, the import's row. A run that fails leaves what it
+// wrote: the concepts before the failure stand, and when it changed anything
+// the row carries complete:false with the counts; the error names the path
+// and says how many of the directory are stored, and the same command
+// finishes the work. The prune runs only after every write succeeded, so a
+// failed run never prunes. A crash leaves what was written and no row: until
+// the next import the bundle is a prefix of the directory. The stats come
+// back with a failure's error too — what was stored, for the command to say.
 func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, prune, wrap bool) (*ImportStats, error) {
 	if !validSlug(slug) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidPath, slug)
@@ -513,26 +596,12 @@ func (s *Service) ImportBundle(ctx context.Context, actor, dir, slug string, pru
 	if title == "" {
 		title = slug
 	}
-	// The whole import is one transaction, its audit row included: a bundle
-	// is stored whole or not at all — an import that fails on its last
-	// concept no longer leaves the ones before it in the database, and the
-	// change feed never misses an import whose row could not be written.
-	var st *ImportStats
-	err = s.repo.InTx(ctx, func(tx *store.Repo) error {
-		st, err = s.importInTx(ctx, tx, actor, src, b, slug, title, prune, wrap)
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return st, nil
+	return s.runImport(ctx, actor, src, b, slug, title, prune, wrap)
 }
 
-// importInTx is the body of an import, on the repository of its
-// transaction: every statement it makes commits with the audit row it ends
-// with.
-func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string, src *os.Root, b *okf.Bundle, slug, title string, prune, wrap bool) (*ImportStats, error) {
-	bundle, err := s.ensureBundle(ctx, repo, slug, title, b.Description, b.Version)
+// runImport is the body of an import: the sequence of its requests.
+func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *okf.Bundle, slug, title string, prune, wrap bool) (*ImportStats, error) {
+	bundle, err := s.importTarget(ctx, slug, title, b.Description, b.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -553,16 +622,21 @@ func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string
 			concepts = append(concepts, c)
 		}
 	}
-	st := &ImportStats{Concepts: len(concepts)}
+	st := &ImportStats{Concepts: len(concepts), Complete: true}
 	// What the linter found in the directory; it never blocks the import
 	// (LintBundle fails only on a nil bundle).
 	if rep, lerr := okf.LintBundle(b, okf.LintOptions{}); lerr == nil {
 		st.Lint = LintCounts{Errors: rep.Errors, Warnings: rep.Warnings}
 	}
+	// A run that fails after it changed something ends here: what it wrote
+	// stands, and its row — the awaited write of the sequence — says so.
+	fail := func(err error) (*ImportStats, error) {
+		return importFailed(ctx, s, actor, "bundle.import", slug, bundle, b.Root, st, err)
+	}
 	// The lease invariant: the import writes with no token, so it holds no
 	// lease, and a task a live lease sits on is not its file to change. The
 	// decision is the write's own (store.WriteOptions.AnyLeaseRefuses, in
-	// the statement, under the row lock), so a claim the import could not
+	// the request, on the server's clock), so a claim the import could not
 	// have read is met. A file that does not change the claimed task is the
 	// no-op it always was: nothing to write is never refused.
 	var left []string
@@ -573,13 +647,21 @@ func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string
 		if h, ok := sourceHashes[c.ID]; ok {
 			row.ContentHash = h
 		}
-		res, err := repo.UpsertConceptIf(ctx, row, actor, store.WriteOptions{AnyLeaseRefuses: true})
+		// One request a concept: the row, its chunks, its links, the
+		// episodes its x-capsa-derived-from cites (for ids that are episodes
+		// of this bundle — a directory exported from another installation
+		// carries none that are) and no row of its own, as ever. Unawaited:
+		// the sequence's last request, the import's row, makes them durable.
+		res, err := s.repo.UpsertConceptInSeq(ctx, row, bundle, actor, store.WriteOptions{
+			AnyLeaseRefuses: true, Chunks: chunkInputs(c.Body), Links: linkInputs(c), DerivedFrom: citedEpisodes(c),
+		}, store.Unawaited())
 		switch {
 		case errors.Is(err, store.ErrLeaseHeld):
 			left = append(left, c.ID) // its holder's: no version, no chunks, no row
 			continue
 		case err != nil:
-			return nil, fmt.Errorf("import %s: %w", c.ID, err)
+			return fail(fmt.Errorf("import bundle: %s: %w; %d of %d concepts are stored — import again to finish",
+				c.ID, err, st.Created+st.Updated, len(concepts)))
 		}
 		if !res.Changed {
 			st.Unchanged++
@@ -590,112 +672,146 @@ func (s *Service) importInTx(ctx context.Context, repo *store.Repo, actor string
 		} else {
 			st.Updated++
 		}
-		if err := repo.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
-			return nil, fmt.Errorf("import %s: %w", c.ID, err)
-		}
-		// An imported file's x-capsa-derived-from is followed as any write's
-		// is — for the ids that are episodes of this bundle (a directory
-		// exported from another installation carries none that are).
-		if err := repo.ReplaceEpisodeSources(ctx, res.ID, derivedFromOf(c.Frontmatter)); err != nil {
-			return nil, fmt.Errorf("import %s: %w", c.ID, err)
+	}
+	if fresh(bundle) {
+		// A bundle this run's first stored concept created — or nobody: an
+		// import that stores nothing creates nothing, and writes no row.
+		if bundle, err = s.storedDraft(ctx, slug, bundle); errors.Is(err, ErrNoBundle) {
+			return st, nil
+		} else if err != nil {
+			return nil, err
 		}
 	}
 	st.ClaimedLeft = len(left)
 	if prune {
-		// Each pruned concept gets its concept.delete row in the delete's
-		// own statement: a client of the change feed drops what it cached.
-		// A task a live lease sits on is kept by the delete itself — the
-		// same statement decides, so a claim that landed meanwhile is seen —
-		// and is counted with the files left alone.
-		gone, kept, err := repo.DeleteConceptsNotIn(ctx, bundle.ID, paths, &store.AuditRow{Actor: actor, Action: "concept.delete"})
-		if err != nil {
-			return nil, fmt.Errorf("import bundle: %w", err)
-		}
+		// Only after every write succeeded. Each pruned concept gets its
+		// concept.delete row in the delete's own request: a client of the
+		// change feed drops what it cached. A task a live lease sits on is
+		// kept by the delete itself — the same request decides, so a claim
+		// that landed meanwhile is seen — and is counted with the files left
+		// alone.
+		gone, kept, err := s.repo.DeleteConceptsNotIn(ctx, bundle.ID, paths, &store.AuditRow{Actor: actor, Action: "concept.delete"})
+		// gone comes with an error midway: what it deleted stands, and the
+		// failed run's row must speak for it.
 		st.Removed, st.ClaimedLeft = int(gone), len(left)+int(kept)
+		if err != nil {
+			return fail(fmt.Errorf("import bundle: %w", err))
+		}
 	}
-	// The graph is rebuilt from the directory's files — except for a task a
-	// live lease sits on: the file that is stored is the bundle's, so its
-	// links and its dependencies are that file's and not the directory's,
-	// which was refused; and a held task the directory lost keeps its edges
-	// as prune keeps its row.
-	held, err := repo.ListHeldTasks(ctx, bundle.ID)
+	// The graph follows the stored files: a task a live lease sits on keeps
+	// the file that is stored, so its links are that file's and not the
+	// directory's, which was refused; a held task the directory lost keeps
+	// its edges, as prune keeps its row. lost names those.
+	held, err := s.repo.ListHeldTasks(ctx, bundle.ID)
 	if err != nil {
-		return nil, fmt.Errorf("import bundle: %w", err)
+		return fail(fmt.Errorf("import bundle: %w", err))
 	}
-	graph, lost := storedGraph(concepts, held)
-	edges, err := s.rebuildEdges(ctx, repo, bundle.ID, graph)
+	lost := lostPaths(held, paths)
+	edges, err := s.relinkBundle(ctx, slug)
+	if err != nil {
+		return fail(err)
+	}
+	st.Edges = edges
+	pending, err := s.repo.CountPendingChunks(ctx, bundle.ID, s.chunkIdentity())
+	if err != nil {
+		return fail(fmt.Errorf("import bundle: %w", err))
+	}
+	st.Pending = pending
+	detail, err := st.row(true)
 	if err != nil {
 		return nil, err
 	}
-	st.Edges = edges
-	pending, err := repo.CountPendingChunks(ctx, bundle.ID, s.embedName())
-	if err != nil {
-		return nil, fmt.Errorf("import bundle: %w", err)
-	}
-	st.Pending = pending
-	detail, err := json.Marshal(st) //nolint:errchkjson // counts
-	if err != nil {
-		return nil, fmt.Errorf("import bundle: %w", err)
-	}
-	// The row of the import is written in its transaction: it is there
-	// whenever the import is, and never without it.
-	if err := repo.Audit(ctx, "", actor, "bundle.import", bundle.ID, b.Root, detail); err != nil {
-		return nil, fmt.Errorf("import bundle: %w", err)
+	// The row of the import is the sequence's one awaited write: what the
+	// run wrote unawaited is durable with it.
+	if err := s.repo.Audit(ctx, "", actor, "bundle.import", bundle.ID, b.Root, detail); err != nil {
+		return st, fmt.Errorf("import bundle: %w", err)
 	}
 	s.logger.Info("capsa: bundle imported", "bundle", slug, "concepts", st.Concepts, "created", st.Created,
 		"updated", st.Updated, "pending", st.Pending, "claimed_left", st.ClaimedLeft, "lint_errors", st.Lint.Errors, "lint_warnings", st.Lint.Warnings)
-	if st.ClaimedLeft > 0 {
-		// Identifiers only (rule 1): which tasks the import did not touch,
-		// so an operator knows where the directory and the bundle disagree.
-		// The names come from reads beside the writes; a lease that ran out
-		// in the instant between is counted and not named.
-		named := slices.Clone(left)
-		if prune {
-			named = append(named, lost...)
-		}
-		s.logger.Warn("capsa: import left claimed tasks alone; import again once they are free",
-			"bundle", slug, "count", st.ClaimedLeft, "paths", slices.Sorted(slices.Values(named)))
-	}
+	s.importLeftAlone(slug, st, left, lost)
 	return st, nil
 }
 
-// storedGraph is what an import rebuilds a bundle's graph from: the
-// directory's concepts, and in place of a task's its stored file whenever a
-// live lease sits on that task — what the bundle holds is that file, and
-// the directory's was refused. A held task the directory no longer holds
-// keeps its place in the graph, as prune keeps its row; lost names those.
-// Without a held task the graph is the directory's, and nothing is lost.
-func storedGraph(concepts []*okf.Concept, held []store.HeldTask) (graph []*okf.Concept, lost []string) {
-	graph = concepts
-	if len(held) == 0 {
-		return graph, nil
+// storedDraft answers the bundle a draft stood for, once a write of this run
+// created it; ErrNoBundle when nobody did.
+func (s *Service) storedDraft(ctx context.Context, slug string, draft *store.Bundle) (*store.Bundle, error) {
+	stored, err := s.bundle(ctx, slug)
+	if errors.Is(err, ErrNoBundle) {
+		return draft, fmt.Errorf("%w: nothing was stored into %s", ErrNoBundle, slug)
 	}
-	stored := make(map[string]*okf.Concept, len(held))
-	for _, h := range held {
-		c, err := okf.ParseConcept(h.Path, path.Dir(h.Path), []byte(h.Content))
-		if err != nil {
-			continue // a stored non-concept (should not happen) has no links
+	if err != nil {
+		return draft, err
+	}
+	return stored, nil
+}
+
+// importProgress is what a failed import says of itself: whether the run
+// changed anything, and its row's document, the run complete or not.
+type importProgress interface {
+	changed() int
+	row(complete bool) (json.RawMessage, error)
+}
+
+// importFailed ends an import that failed after it began to write: what was
+// stored stands. When the run changed something, its row is written with the
+// counts and complete:false — the awaited write that makes the run's
+// unawaited ones durable; a run that changed nothing writes none. A bundle
+// the run was to create and did not is left uncreated. The stats come back
+// with the error, for the command to say what was stored.
+func importFailed[P importProgress](ctx context.Context, s *Service, actor, action, slug string, bundle *store.Bundle, root string, st P, err error) (P, error) {
+	if fresh(bundle) {
+		stored, derr := s.storedDraft(ctx, slug, bundle)
+		if errors.Is(derr, ErrNoBundle) {
+			return st, err // nothing was stored, and nothing is to record
 		}
-		stored[h.Path] = c
-	}
-	inDirectory := make(map[string]bool, len(concepts))
-	for _, c := range concepts {
-		inDirectory[c.ID] = true
-	}
-	graph = make([]*okf.Concept, 0, len(concepts)+len(held))
-	for _, c := range concepts {
-		if inStore, ok := stored[c.ID]; ok {
-			c = inStore
+		if derr != nil {
+			return st, errors.Join(err, derr)
 		}
-		graph = append(graph, c)
+		bundle = stored
 	}
+	if st.changed() == 0 {
+		return st, err
+	}
+	detail, derr := st.row(false)
+	if derr != nil {
+		return st, errors.Join(err, fmt.Errorf("%s: %w", action, derr))
+	}
+	if aerr := s.repo.Audit(ctx, "", actor, action, bundle.ID, root, detail); aerr != nil {
+		return st, errors.Join(err, fmt.Errorf("%s: the row of the failed run was not written: %w", action, aerr))
+	}
+	s.logger.Warn("capsa: import failed; what it stored stands — import again to finish", "action", action, "bundle", slug,
+		"changed", st.changed(), "error", shortErr(err))
+	return st, err
+}
+
+// importLeftAlone names, in a warning, the tasks the import did not touch:
+// those a live lease kept it from writing, and those prune kept. Identifiers
+// only (rule 1), so an operator knows where the directory and the bundle
+// disagree. The names come from reads beside the writes; a lease that ran
+// out in the instant between is counted and not named.
+func (s *Service) importLeftAlone(slug string, st *ImportStats, left, lost []string) {
+	if st.ClaimedLeft == 0 && len(lost) == 0 {
+		return
+	}
+	named := append(slices.Clone(left), lost...)
+	s.logger.Warn("capsa: import left claimed tasks alone; import again once they are free",
+		"bundle", slug, "count", st.ClaimedLeft, "paths", slices.Sorted(slices.Values(named)))
+}
+
+// lostPaths names the held tasks the directory no longer holds: a live lease
+// sits on them, the prune kept them, and the graph keeps their stored file.
+func lostPaths(held []store.HeldTask, paths []string) []string {
+	inDirectory := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		inDirectory[p] = true
+	}
+	var lost []string
 	for _, h := range held {
-		if c, ok := stored[h.Path]; ok && !inDirectory[h.Path] {
-			graph = append(graph, c)
+		if !inDirectory[h.Path] {
 			lost = append(lost, h.Path)
 		}
 	}
-	return graph, lost
+	return lost
 }
 
 // ExportBundle writes the concepts of the bundle as OKF files under dir,
@@ -716,7 +832,7 @@ func (s *Service) ExportBundle(ctx context.Context, slug, dir string, overwrite 
 	if err := exportDirState(dir, overwrite); err != nil {
 		return 0, err // worded for the caller, who names the command
 	}
-	rows, err := s.repo.ListConceptContents(ctx, b.ID)
+	rows, err := s.repo.ListConceptContents(ctx, b.Slug)
 	if err != nil {
 		return 0, fmt.Errorf("export bundle: %w", err)
 	}
@@ -756,49 +872,94 @@ func chunkInputs(body string) []store.ChunkInput {
 	return out
 }
 
-// rebuildEdges stores the bundle graph computed from the given concepts. Of
-// the task edges only depends_on is stored: blocks is its reverse, which
-// Edges computes, and a relationship is stored once.
-//
-// The bundle's row lock comes first, before a concept is read: a rebuild
-// is whole-bundle — delete everything, insert what the files say now — so
-// one that read before another's commit and wrote after it would put back
-// the links the other removed. Under the lock the second rebuild reads
-// what the first committed. For a put or a bundle's import the lock is
-// held since its first statement and this only re-takes it.
-func (s *Service) rebuildEdges(ctx context.Context, repo *store.Repo, bundleID string, concepts []*okf.Concept) (int, error) {
-	if err := repo.LockBundle(ctx, bundleID); err != nil {
-		return 0, fmt.Errorf("rebuild edges: %w", err)
+// citedEpisodes is the episodes a concept's file cites (x-capsa-derived-from): an
+// empty set, never nil, when it cites none. A write replaces the CITES
+// edges with what the file says now — a put that drops the key empties
+// them, as ReplaceEpisodeSources once did. The service hands the set; the
+// store (concepts.go, the cites lane) drops the old edges under a non-empty
+// one only today, so an empty one leaves them until that guard is widened.
+func citedEpisodes(c *okf.Concept) []int64 {
+	if ids := derivedFromOf(c.Frontmatter); ids != nil {
+		return ids
 	}
-	var scan *okf.Bundle
-	if concepts == nil {
-		rows, err := repo.ListConceptContents(ctx, bundleID)
+	return []int64{}
+}
+
+// linkInputs is what a concept's file says its own links are: the kinds
+// okf.Bundle.Edges stores — link, source, resource, superseded_by and
+// depends_on (blocks is its reverse, derived and never stored) — each target
+// a bundle-relative concept path. Whether the target is stored is the
+// request's to decide: a link to a path that is not there is not an edge, as
+// a broken link never was, and becomes one when the path is written or the
+// relink pass runs.
+func linkInputs(c *okf.Concept) []store.LinkInput {
+	var out []store.LinkInput
+	add := func(target, kind string) {
+		if p, ok := okf.ResolvePath(c.Dir, target); ok {
+			out = append(out, store.LinkInput{Kind: kind, Path: strings.TrimSuffix(p, ".md")})
+		}
+	}
+	for _, l := range c.Links {
+		add(l, okf.EdgeLink)
+	}
+	if c.SupersededBy != "" {
+		add(c.SupersededBy, okf.EdgeSupersededBy)
+	}
+	if r, ok := c.Frontmatter["resource"]; ok {
+		add(fmt.Sprint(r), okf.EdgeResource)
+	}
+	for _, src := range c.Sources {
+		add(src.Resource, okf.EdgeSource)
+	}
+	// A dependency is already a concept id (DependsOn normalizes it).
+	for _, dep := range c.DependsOn() {
+		out = append(out, store.LinkInput{Kind: okf.EdgeDependsOn, Path: dep})
+	}
+	return out
+}
+
+// linksOfStored is the parser the relink pass hands the store
+// (store.RelinkBundle): the links a stored file says its concept has. A
+// stored file that is not a concept has no links, as it never had an edge.
+func linksOfStored(src store.RelinkSource) ([]store.LinkInput, error) {
+	c, err := okf.ParseConcept(src.Path, path.Dir(src.Path), []byte(src.Content))
+	if err != nil {
+		return []store.LinkInput{}, nil //nolint:nilerr // a stored non-concept (should not happen): no links to make edges
+	}
+	return linkInputs(c), nil
+}
+
+// relinkBundle links every concept of the bundle again from its stored file
+// — what an import ends with, and what a write that stopped between its two
+// steps leaves for the next pass. A concept's own links are replaced at its
+// version inside one request, so two passes agree and nothing is locked;
+// the store sends every request unawaited but the last. It answers how many
+// links became edges.
+func (s *Service) relinkBundle(ctx context.Context, slug string) (int, error) {
+	edges, err := s.repo.RelinkBundle(ctx, slug, "", linksOfStored)
+	return edges, wrap("relink bundle", err)
+}
+
+// RelinkAll is the relink pass: every bundle is linked again from its stored
+// files — what the server runs once at its start, for a write that stopped
+// between its two steps (the concept stands; its inbound links waited for
+// this pass or for the next write of theirs). A bundle's failure ends the
+// pass with what was done before it — counted, as the answer says — and the
+// next start tries again.
+func (s *Service) RelinkAll(ctx context.Context) (bundles, edges int, err error) {
+	rows, err := s.repo.ListBundles(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("list bundles: %w", err)
+	}
+	for i := range rows {
+		n, err := s.relinkBundle(ctx, rows[i].Slug)
 		if err != nil {
-			return 0, fmt.Errorf("rebuild edges: %w", err)
+			return bundles, edges, fmt.Errorf("relink %s: %w", rows[i].Slug, err)
 		}
-		scan = &okf.Bundle{}
-		for _, r := range rows {
-			c, err := okf.ParseConcept(r.Path, path.Dir(r.Path), []byte(r.Content))
-			if err != nil {
-				continue // a stored non-concept (should not happen) has no links
-			}
-			scan.Concepts = append(scan.Concepts, c)
-		}
-	} else {
-		scan = &okf.Bundle{Concepts: concepts}
+		bundles++
+		edges += n
 	}
-	edges := scan.Edges()
-	inputs := make([]store.EdgeInput, 0, len(edges))
-	for _, e := range edges {
-		if e.Kind == okf.EdgeBlocks {
-			continue // the reverse of depends_on, computed by Edges; stored once, as depends_on
-		}
-		inputs = append(inputs, store.EdgeInput{Src: e.From, Dst: e.To, Kind: e.Kind})
-	}
-	if err := repo.ReplaceEdges(ctx, bundleID, inputs); err != nil {
-		return 0, fmt.Errorf("rebuild edges: %w", err)
-	}
-	return len(inputs), nil
+	return bundles, edges, nil
 }
 
 func slugRune(r rune) bool {
@@ -874,7 +1035,7 @@ func (s *Service) ListConcepts(ctx context.Context, tok *store.Token, slug, pref
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	concepts, err := s.repo.ListConcepts(ctx, b.ID, NormalizePath(prefix), includeNotCurrent)
+	concepts, err := s.repo.ListConcepts(ctx, b.Slug, NormalizePath(prefix), includeNotCurrent)
 	return concepts, wrap("list concepts", err)
 }
 
@@ -909,7 +1070,7 @@ func (s *Service) ListConceptsPage(ctx context.Context, tok *store.Token, slug, 
 	default:
 		limit = min(max(limit, 1), MaxListLimit)
 	}
-	rows, err := s.repo.ListConceptsPage(ctx, b.ID, NormalizePath(prefix), cursor, limit+1, includeNotCurrent)
+	rows, err := s.repo.ListConceptsPage(ctx, b.Slug, NormalizePath(prefix), cursor, limit+1, includeNotCurrent)
 	if err != nil {
 		return nil, wrap("list concepts", err)
 	}
@@ -978,8 +1139,10 @@ func parse(p, content string) (*okf.Concept, error) {
 // (mayVerify), and a put whose text differs from the stored file while
 // `generated.at` did not move is a generation capsa stamps, so the concept
 // reads as unverified until a person confirms it again (newGeneration; an
-// identical re-put is a no-op). The write records its audit row in its own
-// transaction.
+// identical re-put is a no-op). The write is one request — the concept, its
+// chunks, its links, the episodes it cites and its audit row, last — and a
+// write that creates the path links, in a second step, the concepts that
+// linked to it while it was missing.
 func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, conceptPath, content string, opts ...WriteOption) (*ConceptView, bool, error) {
 	o := writeOpts(opts)
 	if o.versionChecked && o.expectedVersion < 0 {
@@ -1001,100 +1164,149 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 	if c, err = withDerivedFrom(p, content, c, o); err != nil {
 		return nil, false, err
 	}
-	var (
-		b   *store.Bundle
-		row *store.Concept
-		res store.UpsertConceptResult
-	)
-	err = s.repo.InTx(ctx, func(tx *store.Repo) error {
-		var err error
-		b, row, res, err = s.writeConcept(ctx, tx, tok, slug, p, c, o, nil)
-		return err
-	})
+	b, row, res, err := s.writeConcept(ctx, tok, slug, p, c, o, nil)
 	if err != nil {
-		return nil, false, err //nolint:wrapcheck // worded inside: an answer of the write as it is, the rest with its operation
+		return nil, false, err
 	}
 	return s.written(ctx, b, row, res)
 }
 
-// writeConcept is the transaction of a concept write, on the repository's
-// transaction: the bundle when the write creates it, the concept, the
-// chunks, the edges — then more, what belongs to the same write and must
-// commit with the concept (a skill's files) — and the audit row, last.
+// writeAttempts bounds the optimistic write: a write without an expected
+// version whose pre-read went stale is read again and decided again this
+// many times, then it answers the conflict.
+const writeAttempts = 4
+
+// writeConcept is a concept write on the store: a read, the decisions on
+// what it saw, and ONE request — the concept, its chunks, its links, the
+// episodes it cites, a skill's files (files, when the write carries them)
+// and the audit row, the request's last entry — so everything here lands
+// together or not at all, and a refused row takes the write back with it.
 //
-// One transaction: everything here commits together or not at all. (A
-// chunk write that failed used to leave the new version stored with the
-// previous version's chunks; a refused row left an empty bundle.) The row
-// is the write's last statement: every audit insert takes a lock that is
-// held until commit — so that ids follow commits — and this way it is held
-// for an insert and a commit, not for the edges.
-func (s *Service) writeConcept(ctx context.Context, tx *store.Repo, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions,
-	more func(tx *store.Repo, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult) error,
-) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
+// The read is not locked. It holds because the write carries the version it
+// saw: a write without an expected version passes the version its pre-read
+// found (create-only when it found nothing), so two writers that read the
+// same version cannot both pass — what the row lock made one step is now
+// read, decide, write, and a stale answer comes back as a conflict. The
+// service answers it with a new pre-read and a new decision (writeAttempts);
+// a checked write answers the conflict at once, as the caller asked.
+//
+// The bundle is a stored one or a draft the request creates: a refused
+// write leaves no empty bundle behind.
+func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions, files *store.SkillFileSet) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
 	var res store.UpsertConceptResult
-	row := s.conceptRow("", c) // the bundle is known inside the transaction
-	b, err := s.bundleForWriteOn(ctx, tx, tok, slug)
+	b, err := s.bundleForWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, nil, res, err
 	}
-	// The bundle's row lock, before a concept row is locked: every writer
-	// to a bundle takes its locks in this order — the bundle, then its
-	// concepts — as a bundle's deletion does (the row, then the cascade), so
-	// the two wait for each other instead of deadlocking. Held to the
-	// commit, it is what makes the rebuild's whole-bundle read and write
-	// one step: a second writer reads what the first committed.
-	if err := tx.LockBundle(ctx, b.ID); err != nil {
+	var (
+		row    *store.Concept
+		stored *store.Concept
+	)
+	for range writeAttempts {
+		c, row, stored, err = s.decideConcept(ctx, tok, b, p, c, o)
+		if err != nil {
+			return nil, nil, res, err
+		}
+		res, err = s.repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, o, c, stored, files))
+		if !errors.Is(err, store.ErrVersionConflict) || o.versionChecked {
+			break // the write's answer: a checked conflict, a lease, a failure — or the write itself
+		}
+		// An unchecked write that met another: read again, decide again.
+	}
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrLeaseHeld):
+		return nil, nil, res, s.leaseHeldOn(ctx, stored, tok)
+	case errors.Is(err, store.ErrVersionConflict):
+		return nil, nil, res, err //nolint:wrapcheck // an answer of the write, worded already: a prefix would bury the conflict
+	case errors.Is(err, store.ErrRequestTooLarge) && files != nil:
+		return nil, nil, res, fmt.Errorf("%w: the skill's files are too large for one request", ErrInvalidSkillFile)
+	default:
 		return nil, nil, res, fmt.Errorf("put concept: %w", err)
 	}
-	// What the write meets, read under the row lock: the concept it
-	// overwrites, if there is one.
-	stored, err := tx.ConceptForUpdate(ctx, b.ID, p)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return nil, nil, res, fmt.Errorf("put concept: %w", err)
+	if fresh(b) {
+		// Created by the write itself; its id is the request's to give.
+		if made, err := s.bundle(ctx, slug); err == nil {
+			b = made
+		}
+	}
+	return b, row, res, nil
+}
+
+// decideConcept reads what a write meets — the concept it overwrites, if
+// there is one; nil for a new path — and judges it: the type rule, the trust
+// rule, the episodes it cites. It answers the concept to store (the
+// generation rule may have restamped the file), the row to write and what
+// the write met.
+func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, o writeOptions) (next *okf.Concept, row, stored *store.Concept, err error) {
+	stored, err = s.repo.GetConcept(ctx, b.ID, p)
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrNotFound):
+		stored = nil // a new path
+	default:
+		return nil, nil, nil, fmt.Errorf("put concept: %w", err)
 	}
 	if err := mayOverwriteType(tok, stored, c.Type); err != nil {
-		return nil, nil, res, err
+		return nil, nil, nil, err
 	}
 	if err := mayVerify(tok, stored, c); err != nil {
-		return nil, nil, res, err
+		return nil, nil, nil, err
 	}
-	// A write that cites episodes (DerivedFrom) meets two rules here, under
-	// the locks: every id is an episode of this bundle — a foreign one is
-	// not provenance, and the write is refused with nothing stored — and a
-	// human-reviewed concept is not rewritten by it (ErrHumanReviewed).
+	// A write that cites episodes (DerivedFrom) meets two rules here: every
+	// id is an episode of this bundle — a foreign one is not provenance, and
+	// the write is refused with nothing stored — and a human-reviewed concept
+	// is not rewritten by it (ErrHumanReviewed).
 	if o.derivedFrom != nil {
 		if stored != nil && stored.TrustTier == okf.TrustHumanReviewed {
-			return nil, nil, res, fmt.Errorf("%w: %s; write the new claim as a draft beside it (memory_put with "+
+			return nil, nil, nil, fmt.Errorf("%w: %s; write the new claim as a draft beside it (memory_put with "+
 				"expected_version 0 and status draft, x-capsa-conflicts-with naming %s) and open a review task with task_create for both paths",
 				ErrHumanReviewed, p, p)
 		}
 		ids := o.episodes()
-		mine, err := tx.EpisodeIDsOfBundle(ctx, b.ID, ids)
+		mine, err := s.repo.EpisodeIDsOfBundle(ctx, b.ID, ids)
 		if err != nil {
-			return nil, nil, res, fmt.Errorf("put concept: %w", err)
+			return nil, nil, nil, fmt.Errorf("put concept: %w", err)
 		}
 		if len(mine) != len(ids) {
-			return nil, nil, res, fmt.Errorf("%w: an episode cited in derived_from is not an episode of bundle %s", store.ErrNotFound, b.Slug)
+			return nil, nil, nil, fmt.Errorf("%w: an episode cited in derived_from is not an episode of bundle %s", store.ErrNotFound, b.Slug)
 		}
 	}
+	row = s.conceptRow(b.ID, c)
 	if stored != nil {
 		content, stamp, err := s.newGeneration(tok, stored, row.Content, c)
 		if err != nil {
-			return nil, nil, res, err
+			return nil, nil, nil, err
 		}
 		if stamp {
 			// capsa authors this generation: the file is read again with its
 			// stamp, and stored as that.
 			if c, err = parse(p, content); err != nil {
-				return nil, nil, res, fmt.Errorf("stamp generation: %w", err)
+				return nil, nil, nil, fmt.Errorf("stamp generation: %w", err)
 			}
-			row = s.conceptRow("", c)
+			row = s.conceptRow(b.ID, c)
 		}
 	}
-	row.BundleID = b.ID
+	return c, row, stored, nil
+}
+
+// storeWrite is the repository's view of the write: the caller's options,
+// what the write replaces in the same request — the chunks, the concept's
+// own links, the episodes its file cites, a skill's files — and the audit
+// row. The detail carries identifiers only.
+func storeWrite(tok *store.Token, o writeOptions, c *okf.Concept, stored *store.Concept, files *store.SkillFileSet) store.WriteOptions {
 	so := o.storeOptions(tok)
-	audit := *so.Audit
-	so.Audit = nil
+	so.Chunks, so.Links, so.DerivedFrom, so.Files = chunkInputs(c.Body), linkInputs(c), citedEpisodes(c), files
+	if !o.versionChecked {
+		// The version the pre-read saw, create-only when it saw nothing: the
+		// decisions above were made on it, and a write over another writer's
+		// version is refused and made again.
+		if stored == nil {
+			so.MustNotExist = true
+		} else {
+			so.ExpectedVersion = stored.Version
+		}
+	}
 	// The lease invariant: a claimed task is changed by its holder's hand
 	// only. A put of a Task — or of anything over a Task — is refused while
 	// a lease another token holds sits on it. A transition names its own
@@ -1103,10 +1315,10 @@ func (s *Service) writeConcept(ctx context.Context, tx *store.Repo, tok *store.T
 	// lease at all refuses its write (the CLI's system token: `capsa lint
 	// --slug --fix` leaves a claimed task alone, as `okf_lint` does). The
 	// janitor is the one writer without a token that changes a task somebody
-	// held, and it is no door: `ExpireTaskLeases` deletes the lease that ran
-	// out — on the database's clock — before the write, which then runs
-	// under the strictest rule, so a live lease, or a claim that landed after
-	// the expiry, refuses it.
+	// held, and it is no door: `ExpireTaskLeases` removes the lease that ran
+	// out — on the server's clock — before the write, which then runs under
+	// the strictest rule, so a live lease, or a claim that landed after the
+	// expiry, refuses it.
 	if c.Type == okf.TaskType || (stored != nil && stored.Type == okf.TaskType) {
 		switch {
 		case o.exceptLeaseOf != "", o.anyLeaseRefuses:
@@ -1117,46 +1329,20 @@ func (s *Service) writeConcept(ctx context.Context, tx *store.Repo, tok *store.T
 			so.ExceptLeaseOf = tok.ID
 		}
 	}
-	res, err = tx.UpsertConceptIf(ctx, row, tok.Name, so)
-	if err != nil {
-		if errors.Is(err, store.ErrLeaseHeld) {
-			return nil, nil, res, s.leaseHeldOn(ctx, stored, tok)
-		}
-		if errors.Is(err, store.ErrVersionConflict) {
-			return nil, nil, res, err //nolint:wrapcheck // an answer of the write, worded already: a prefix would bury the conflict
-		}
-		return nil, nil, res, fmt.Errorf("put concept: %w", err)
-	}
-	if res.Changed {
-		if err := tx.ReplaceChunks(ctx, res.ID, chunkInputs(c.Body)); err != nil {
-			return nil, nil, res, fmt.Errorf("put concept: %w", err)
-		}
-		if !o.noEdges {
-			if _, err := s.rebuildEdges(ctx, tx, b.ID, nil); err != nil {
-				return nil, nil, res, err
-			}
-		}
-		// The link rows follow the file: what its x-capsa-derived-from says
-		// now, in the write's transaction — a later whole-file put that
-		// drops the key empties them.
-		if err := tx.ReplaceEpisodeSources(ctx, res.ID, derivedFromOf(c.Frontmatter)); err != nil {
-			return nil, nil, res, fmt.Errorf("put concept: %w", err)
-		}
-	}
-	if more != nil {
-		if err := more(tx, b, row, res); err != nil {
-			return nil, nil, res, err
-		}
-	}
-	if err := tx.WriteAudit(ctx, audit, row, res); err != nil {
-		return nil, nil, res, fmt.Errorf("put concept: %w", err)
-	}
-	return b, row, res, nil
+	return so
 }
 
-// written is what comes after a write committed: the concept is indexed
-// when it changed, and the view of it says whether it did.
+// written is what comes after a write committed: a write that created the
+// path links the concepts that linked to it while it was missing (its second
+// step — a failure there is a warning: the concept stands, and its inbound
+// links wait for the next write of theirs or the relink pass at start), the
+// concept is indexed when it changed, and the view of it says whether it did.
 func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult) (*ConceptView, bool, error) {
+	if res.Created {
+		if _, err := s.repo.RelinkBundle(ctx, b.Slug, row.Path, linksOfStored); err != nil {
+			s.logger.Warn("capsa: concept stored, the links into it wait for the next write of theirs or the relink pass", "path", row.Path, "error", shortErr(err))
+		}
+	}
 	if res.Changed {
 		if err := s.indexConcept(ctx, res.ID); err != nil {
 			s.logger.Warn("capsa: concept stored, embedding deferred", "path", row.Path, "error", err)
@@ -1304,14 +1490,14 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	// This concept's pending chunks and no others: the whole installation's
 	// listing used to be read and opened here, on every put, for the chunks
 	// of one concept to be picked out of it.
-	pending, err := s.repo.ListPendingChunksOf(ctx, conceptID, s.embed.Name())
+	pending, err := s.repo.ListPendingChunksOf(ctx, conceptID, s.chunkIdentity())
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
 	var ords []int
 	var texts []string
-	for _, p := range pending {
-		ords, texts = append(ords, p.Ord), append(texts, okf.Chunk{Heading: p.Heading, Text: p.Text}.Input())
+	for i := range pending {
+		ords, texts = append(ords, pending[i].Ord), append(texts, s.chunkInput(&pending[i]))
 	}
 	if len(ords) == 0 {
 		return nil
@@ -1320,7 +1506,7 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
-	if _, err := s.repo.SetChunkEmbeddings(ctx, conceptID, pending[0].Version, s.embed.Name(), ords, vecs); err != nil {
+	if _, err := s.repo.SetChunkEmbeddings(ctx, conceptID, pending[0].Version, s.chunkIdentity(), ords, vecs); err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
 	return nil

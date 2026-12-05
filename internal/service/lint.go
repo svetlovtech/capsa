@@ -104,7 +104,7 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 		planned = append(planned, plannedFix{concept: r, content: string(content)})
 	}
 	if apply {
-		wrote, err := s.applyFixes(ctx, tok, slug, b.ID, planned, fixed)
+		wrote, err := s.applyFixes(ctx, tok, slug, planned, fixed)
 		if err != nil {
 			return nil, fixed[:wrote], err
 		}
@@ -128,44 +128,22 @@ type plannedFix struct {
 	content string
 }
 
-// applyFixes stores each planned fix as a new version under the token, and
-// rebuilds the edges of the bundle once at the end: a write of a concept
-// otherwise recomputes the links of the whole bundle, and a fix run cost
-// the bundle's size per fixed concept. When a write fails, the concepts
-// before it stand (each a complete version of itself) and the graph follows
-// them. It returns how many were written.
-func (s *Service) applyFixes(ctx context.Context, tok *store.Token, slug, bundleID string, planned []plannedFix, fixed []FixedConcept) (int, error) {
+// applyFixes stores each planned fix as a new version under the token. Each
+// write carries the concept's own links in its request, so there is nothing
+// to rebuild at the end. When a write fails, the concepts before it stand
+// (each a complete version of itself, its links with it). It returns how
+// many were written.
+func (s *Service) applyFixes(ctx context.Context, tok *store.Token, slug string, planned []plannedFix, fixed []FixedConcept) (int, error) {
 	wrote := 0
 	for i, p := range planned {
-		v, _, err := s.PutConcept(ctx, tok, slug, p.concept.ID, p.content, withoutEdges())
+		v, _, err := s.PutConcept(ctx, tok, slug, p.concept.ID, p.content)
 		if err != nil {
-			if _, e := s.rebuildEdgesNow(context.WithoutCancel(ctx), bundleID); e != nil {
-				s.logger.Warn("capsa: fixed concepts stored, their links are rebuilt by the next write", "error", e)
-			}
 			return wrote, fmt.Errorf("fix %s: %w", p.concept.ID, err)
 		}
 		fixed[i].Version = v.Version
 		wrote++
 	}
-	if wrote > 0 {
-		if _, err := s.rebuildEdgesNow(ctx, bundleID); err != nil {
-			return wrote, fmt.Errorf("fix bundle %s: %w", slug, err)
-		}
-	}
 	return wrote, nil
-}
-
-// rebuildEdgesNow is the rebuild of a bundle's edges in a transaction of
-// its own: the bundle's lock, the read, the write. (On the pool the lock
-// would be released with the statement that took it.)
-func (s *Service) rebuildEdgesNow(ctx context.Context, bundleID string) (int, error) {
-	var n int
-	err := s.repo.InTx(ctx, func(tx *store.Repo) error {
-		var err error
-		n, err = s.rebuildEdges(ctx, tx, bundleID, nil)
-		return err
-	})
-	return n, err //nolint:wrapcheck // worded inside, by the rebuild
 }
 
 // FixConcept applies the linter's safe fixes to one stored concept: a dry
@@ -228,7 +206,7 @@ func (s *Service) storedBundle(ctx context.Context, tok *store.Token, slug strin
 	if err := visible(tok, b); err != nil {
 		return nil, nil, err
 	}
-	rows, err := s.repo.ListConceptContents(ctx, b.ID)
+	rows, err := s.repo.ListConceptContents(ctx, b.Slug)
 	if err != nil {
 		return nil, nil, fmt.Errorf("lint bundle %s: %w", slug, err)
 	}

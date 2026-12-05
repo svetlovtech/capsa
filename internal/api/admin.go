@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
@@ -60,6 +61,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("POST", "/bundles/{slug}/tasks/complete", h.completeTask)
 	route("POST", "/bundles/{slug}/tasks/fail", h.failTask)
 	route("POST", "/bundles/{slug}/tasks/release", h.releaseTask)
+	// The journal of a task: the task's path is in the query and in the
+	// body, as the transitions' — a task's path cannot be followed by a
+	// literal.
+	route("GET", "/bundles/{slug}/tasks/notes", h.listTaskNotes)
+	route("POST", "/bundles/{slug}/tasks/notes", h.addTaskNote)
 	route("GET", "/bundles/{slug}/skills", h.listSkills)
 	route("GET", "/bundles/{slug}/skills/{name...}", h.getSkill)
 	route("PUT", "/bundles/{slug}/skills/{name...}", h.putSkill)
@@ -206,11 +212,6 @@ type statusView struct {
 	// Embeddings is false when no provider is configured: search then runs
 	// full-text only.
 	Embeddings bool `json:"embeddings"`
-	// Sealed counts the values capsa 0.1.0 sealed — a state the server
-	// refuses to start on until `capsa decrypt` has opened them — and
-	// Plaintext the rest. capsa stores plaintext; nothing seals any more.
-	Sealed    int `json:"sealed_values"`
-	Plaintext int `json:"plaintext_values"`
 	// EpisodesWaiting is how many episodes wait in the consolidation queue,
 	// over every bundle.
 	EpisodesWaiting int `json:"episodes_waiting"`
@@ -220,16 +221,12 @@ type statusView struct {
 	StaleEmbeddings int `json:"stale_embeddings"`
 }
 
-// status reports whether vector search is available, whether a 0.1.0
-// database still holds sealed values, and how many episodes wait. It is
-// whole-installation data.
+// status reports whether vector search is available, how many episodes wait
+// and how many chunks carry a stale vector. It is whole-installation data.
+// capsa stores plaintext and nothing seals: there is no content state to
+// report.
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
-		return
-	}
-	counts, err := h.svc.ContentCounts(r.Context())
-	if err != nil {
-		respond(w, nil, err)
 		return
 	}
 	waiting, err := h.svc.WaitingEpisodes(r.Context())
@@ -242,8 +239,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), Sealed: counts.Sealed, Plaintext: counts.Plain,
-		EpisodesWaiting: waiting, StaleEmbeddings: stale}, nil)
+	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), EpisodesWaiting: waiting, StaleEmbeddings: stale}, nil)
 }
 
 // listEpisodes is the bundle's episode log as the console lists it: the
@@ -442,7 +438,7 @@ func (h *Handler) claimNextTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	task, err := h.svc.ClaimNextTask(r.Context(), actorToken(r), slug, req.Prefix, req.Holder)
+	task, err := h.svc.ClaimNextTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req.Prefix, req.Holder)
 	respond(w, map[string]any{"task": task}, err)
 }
 
@@ -452,6 +448,8 @@ type taskRef struct {
 	Path   string `json:"path"`
 	Holder string `json:"holder"`
 	Reason string `json:"reason"`
+	// Text is the note the journal's route appends: where a worker stopped.
+	Text string `json:"text"`
 }
 
 // taskOf reads the body of a transition; the task's path is required.
@@ -480,8 +478,69 @@ func (h *Handler) claimTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	task, err := h.svc.ClaimTask(r.Context(), actorToken(r), slug, req.Path, req.Holder)
+	task, err := h.svc.ClaimTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req.Path, req.Holder)
 	respond(w, task, err)
+}
+
+// listTaskNotes reads a page of a task's journal, newest first: where the
+// workers before stopped. A note is a node behind the task — the owner's
+// choice was open, and that is the default taken (the store's,
+// task_notes.go). The page is limit rows (store.TaskNotePage) after the
+// note before (0: the head); next_before is the id of the page's last note
+// when more follow, absent on the last page.
+func (h *Handler) listTaskNotes(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	path := q.Get("path")
+	if path == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "the query needs the task's path")
+		return
+	}
+	var before int64
+	if v := q.Get("before"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			httpx.WriteError(w, http.StatusBadRequest, "before is the id of a note: a whole number")
+			return
+		}
+		before = n
+	}
+	notes, next, err := h.svc.TaskNotesPage(r.Context(), adminToken(r), r.PathValue("slug"), path,
+		service.TaskNotesInput{Before: before, Limit: httpx.QueryInt(r, "limit", 0)})
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	if notes == nil {
+		notes = []store.TaskNote{} // an empty journal is a list, not null
+	}
+	if next > 0 {
+		respond(w, map[string]any{"notes": notes, "next_before": next}, nil)
+		return
+	}
+	respond(w, map[string]any{"notes": notes}, nil)
+}
+
+// addTaskNote appends a note to a task's journal under the admin actor: 201
+// with the note's id and the time the server wrote it. The lease rule holds
+// as on every write of a task (journal 021): the admin token holds no lease
+// here unless it claimed the task itself, so a live lease of another token
+// refuses the note (409) naming the holder and the end.
+func (h *Handler) addTaskNote(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	req, ok := taskOf(w, r)
+	if !ok {
+		return
+	}
+	note, err := h.svc.NoteTask(r.Context(), actorToken(r), slug, req.Path, req.Text)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"bundle": slug, "path": req.Path, "note": note})
 }
 
 func (h *Handler) renewTask(w http.ResponseWriter, r *http.Request) {
@@ -494,7 +553,7 @@ func (h *Handler) renewTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	task, err := h.svc.RenewTask(r.Context(), actorToken(r), slug, req.Path, req.Holder)
+	task, err := h.svc.RenewTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req.Path, req.Holder)
 	respond(w, task, err)
 }
 
@@ -628,6 +687,13 @@ func actorToken(r *http.Request) *store.Token {
 	return &tok
 }
 
+// entryCaller is what a task route names as who is calling (P3c): the entry
+// itself — a claim through the admin API is held from admin-api; the session
+// and the machine stay unknown. The route puts it on the request's context.
+func entryCaller() service.Caller {
+	return service.Caller{Harness: "admin-api"}
+}
+
 // wholeInstallation writes the refusal for the routes that show every
 // bundle's data when the admin token is restricted to some bundles.
 func wholeInstallation(w http.ResponseWriter, r *http.Request) bool {
@@ -721,6 +787,7 @@ func respond(w http.ResponseWriter, v any, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
+		errors.Is(err, store.ErrLeaseHeld), // a task write refused by another token's live lease
 		errors.Is(err, service.ErrVersionConflict), errors.Is(err, service.ErrHumanReviewed):
 		status = http.StatusConflict
 	}

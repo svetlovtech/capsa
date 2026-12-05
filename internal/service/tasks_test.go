@@ -6,27 +6,30 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/internal/testdb"
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// serviceFixture is a service over a pool the tests can reach, bound to one
-// bundle slug: the task tests move a lease into the past through the pool,
-// as time passing would.
+// serviceFixture is a service over a graph the tests can reach, bound to one
+// bundle slug: the task tests move a lease into the past through the graph,
+// as time passing would, and any test may arm the fixture's fault (see
+// fault_test.go) — a refusal at the door of requests whose body carries the
+// markers given.
 type serviceFixture struct {
-	svc  *Service
-	repo *store.Repo
-	pool *pgxpool.Pool
-	slug string
+	svc    *Service
+	repo   *store.Repo
+	client *helixdb.Client
+	gun    *faultGun
+	slug   string
 }
 
 func newServiceFixture(t *testing.T) serviceFixture {
@@ -36,9 +39,9 @@ func newServiceFixture(t *testing.T) serviceFixture {
 
 func newServiceFixtureIn(t *testing.T, slug string, cfg Config) serviceFixture {
 	t.Helper()
-	pool := testdb.New(t)
-	repo := store.New(pool)
-	return serviceFixture{svc: New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg), repo: repo, pool: pool, slug: slug}
+	client, gun := newFaultClient(t)
+	repo := store.New(client)
+	return serviceFixture{svc: New(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg), repo: repo, client: client, gun: gun, slug: slug}
 }
 
 func (f serviceFixture) id(t *testing.T, conceptPath string) int64 {
@@ -72,10 +75,17 @@ func (f serviceFixture) versions(t *testing.T, conceptPath string) []store.Versi
 	return vs
 }
 
-// expire moves a task's lease into the past.
+// expire moves a task's lease into the past: one statement on the graph, of
+// the kind the store has no way of its own to make — the server's clock
+// decides a lease's end (run/tasks T1), so a test borrows its clock by
+// writing an instant an hour back. The type is the store's own: a claim
+// writes `lease_until` as epoch milliseconds (a number), so the fixture
+// writes a number too — a datetime there would never compare Lte a number.
 func (f serviceFixture) expire(t *testing.T, conceptPath string) {
 	t.Helper()
-	_, err := f.pool.Exec(t.Context(), `UPDATE memory_task_leases SET lease_until = now() - interval '1 hour' WHERE concept_id = $1`, f.id(t, conceptPath))
+	_, err := f.client.Cypher(t.Context(), "expire_lease",
+		"MATCH (c:Concept {key: $key}) SET c.lease_until = timestamp() - 3600000",
+		map[string]any{"key": f.slug + "/" + conceptPath})
 	require.NoError(t, err)
 }
 
@@ -226,7 +236,7 @@ func TestTaskCreateAndList(t *testing.T) {
 	assert.Equal(t, []string{"tasks/deploy-the-thing"}, byPath["work/b"].DependsOn)
 	assert.Equal(t, []string{"tasks/deploy-the-thing"}, byPath["work/b"].BlockedBy)
 	assert.False(t, byPath["work/b"].Ready)
-	assert.JSONEq(t, `{"path":"tasks/c","title":"c","status":"open","version":1,"depends_on":["work/b"],"blocked_by":["work/b"],"ready":false}`,
+	assert.JSONEq(t, `{"path":"tasks/c","title":"c","status":"open","version":1,"depends_on":["work/b"],"blocked_by":["work/b"],"ready":false,"notes":0}`,
 		mustJSON(t, byPath["tasks/c"]), "depends_on and blocked_by are arrays; the lease is absent when there is none")
 
 	// Filters and the cursor.
@@ -343,7 +353,7 @@ func TestTaskLifecycle(t *testing.T) {
 			assert.ErrorIs(t, call(rival), ErrForbidden, "another token, even in the same bundle")
 		})
 	}
-	tasks, _, err := svc.ListTasks(t.Context(), worker, "kb", TaskFilter{Prefix: "tasks/a"})
+	tasks, _, err := svc.ListTasks(t.Context(), worker, "kb", TaskFilter{Status: okf.TaskInProgress, Prefix: "tasks/a"})
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 	require.NotNil(t, tasks[0].Lease, "a listing shows the live lease")
@@ -792,4 +802,54 @@ func TestTaskClaimIsUndoneWhenTheWriteFails(t *testing.T) {
 	svc.undoClaim(t.Context(), f.id(t, plain.Path), plain.Path, writer)
 	_, has = f.lease(t, plain.Path)
 	assert.False(t, has, "released by the token that holds it")
+}
+
+// The listing's default is the open work — a closed task is history, read
+// when it is asked for — and a task cites the episodes it came from as any
+// write does.
+func TestTaskListDefaultsToTheOpenWork(t *testing.T) {
+	f := newServiceFixture(t)
+	svc := f.svc
+	writer := token(t, svc, store.ScopeWrite)
+
+	first, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "First"})
+	require.NoError(t, err)
+	second, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "Second"})
+	require.NoError(t, err)
+	tasks, _, err := svc.ListTasks(t.Context(), writer, "kb", TaskFilter{})
+	require.NoError(t, err)
+	require.Len(t, tasks, 2)
+
+	_, err = svc.ClaimTask(t.Context(), writer, "kb", first.Path, "")
+	require.NoError(t, err)
+	_, err = svc.CompleteTask(t.Context(), writer, "kb", first.Path, "")
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		filter TaskFilter
+		paths  []string
+	}{
+		"default": {TaskFilter{}, []string{second.Path}},
+		"open":    {TaskFilter{Status: okf.TaskOpen}, []string{second.Path}},
+		"all":     {TaskFilter{Status: taskFilterAll}, []string{first.Path, second.Path}},
+		"done":    {TaskFilter{Status: okf.TaskDone}, []string{first.Path}},
+	} {
+		tasks, _, err := svc.ListTasks(t.Context(), writer, "kb", tc.filter)
+		require.NoError(t, err, name)
+		got := []string{}
+		for _, tv := range tasks {
+			got = append(got, tv.Path)
+		}
+		assert.Equal(t, tc.paths, got, name)
+	}
+
+	// derived_from: the episodes a task came from are cited on it, and a
+	// foreign episode refuses the task.
+	ep, err := svc.Remember(t.Context(), writer, "kb", "The deploy script lost its lock again.")
+	require.NoError(t, err)
+	v, err := svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "Fix the lock"}, DerivedFrom([]int64{ep}))
+	require.NoError(t, err)
+	assert.Contains(t, mustGet(t, svc, writer, "kb", v.Path).Content, DerivedFromKey+": ["+strconv.FormatInt(ep, 10)+"]")
+	_, err = svc.TaskCreate(t.Context(), writer, "kb", TaskInput{Title: "Foreign"}, DerivedFrom([]int64{999}))
+	assert.ErrorIs(t, err, store.ErrNotFound)
 }

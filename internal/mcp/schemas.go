@@ -148,7 +148,8 @@ const taskCreateSchema = `{
     "description": {"type": "string", "description": "One sentence"},
     "path": {"type": "string", "description": "Omit: tasks/<slug of the title>"},
     "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Tasks to finish first, by id"},
-    "body": {"type": "string", "description": "The work, as markdown"}
+    "body": {"type": "string", "description": "The work, as markdown"},
+    "derived_from": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 1, "maxItems": 200, "description": "Episodes this task comes from; cited on it as x-capsa-derived-from"}
   },
   "required": ["bundle", "title"],
   "additionalProperties": false
@@ -158,7 +159,7 @@ const taskListSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string"},
-    "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled"]},
+    "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled", "all"], "description": "Default: open"},
     "prefix": {"type": "string", "description": "A path prefix"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Per page, default 50"},
     "cursor": {"type": "string", "description": "The previous page's next_cursor"}
@@ -174,7 +175,10 @@ const taskClaimSchema = `{
     "path": {"type": "string", "description": "This task (renews when this token holds it)"},
     "next": {"type": "boolean", "description": "The next ready task under prefix, instead of path"},
     "prefix": {"type": "string", "description": "A path prefix"},
-    "holder": {"type": "string", "maxLength": 100, "description": "A lease name; default the token's name"}
+    "holder": {"type": "string", "maxLength": 100, "description": "A lease name; default the token's name"},
+    "session": {"type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9._@:-]{1,100}$", "description": "Your session's id, if your shell showed it (OPENCODE_SESSION_ID); else leave out"},
+    "harness": {"type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9._@:-]{1,100}$", "description": "The agent you run as, if you know it; the client's own name wins"},
+    "machine": {"type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9._@:-]{1,100}$", "description": "This machine's name, if your shell showed it (hostname); else leave out"}
   },
   "required": ["bundle"],
   "oneOf": [{"required": ["path"]}, {"required": ["next"]}],
@@ -190,6 +194,17 @@ const taskUpdateSchema = `{
     "reason": {"type": "string", "description": "With fail: why (stored under ## Outcome)"}
   },
   "required": ["bundle", "path", "action"],
+  "additionalProperties": false
+}`
+
+const taskNoteSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"},
+    "path": {"type": "string"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "Where you stopped, for the next holder: 1 to 2000 characters after trimming"}
+  },
+  "required": ["bundle", "path", "text"],
   "additionalProperties": false
 }`
 

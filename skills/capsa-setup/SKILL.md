@@ -6,13 +6,13 @@ description: Install and configure capsa — a memory and knowledge base for AI 
 # capsa setup
 
 capsa keeps an agent's memory and knowledge base — OKF markdown bundles — in
-PostgreSQL with pgvector and pg_search (ParadeDB) and serves them over MCP: search by meaning and by
+one HelixDB server — a graph database with a vector index and BM25 over the
+chunks' text — and serves them over MCP: search by meaning and by
 words, whole-file reads, writes under a version check, a queue of remembered
 notes an agent consolidates, tasks with a lease, skills with their files. It
-stores plaintext in the database — there is no encryption setting (it was
-removed in 0.2.0; a database that 0.1.0 sealed is opened by `capsa
-decrypt`, step 2). Nothing is hosted but the
-database: one binary, or one `docker compose up`. When this skill ends the
+stores plaintext in the database — there is no encryption setting and no key
+(the key 0.1.0 could take was removed in 0.2.0). Nothing is hosted but the
+server: one binary, or one `docker compose up`. When this skill ends the
 user has: a running server on loopback, a token in their MCP client, and
 (optionally) their knowledge imported and searchable.
 
@@ -27,22 +27,19 @@ Run and read:
 uname -s -m            # OS and arch, for the release asset name
 docker info >/dev/null 2>&1 && echo docker:yes || echo docker:no
 go version 2>/dev/null || echo go:no
-psql --version 2>/dev/null || echo psql:no
 printenv | grep -E '^CAPSA_' | sed 's/=.*/=<set>/'   # settings already present
 ```
 
-Then decide the database, which is the only thing capsa needs from outside:
+Then decide where the HelixDB server runs — the only thing capsa needs from
+outside:
 
 | the user has... | path |
 |---|---|
-| Docker, and "just make it work" | **A. Docker Compose** — PostgreSQL (ParadeDB's image: pg_search and pgvector) + capsa in one command |
-| a PostgreSQL that already has pg_search 0.27+ and pgvector 0.7+ — PostgreSQL 15+ — or a managed one (Supabase, Neon, RDS, Cloud SQL) | **B. Binary + their database**. Check first that the service carries **pg_search**: capsa does not run without it, and which managed services have it was not verified on 2026-12-04 — read the service's own extension list |
-| a PostgreSQL *without* pg_search or pgvector | still **B**: `capsa doctor` tells exactly how to add each to their server — pg_search is a package for PostgreSQL 15+ and must be preloaded by the server — and the superuser creates the extensions |
-| no Docker at all, no database | **C. Fully native** — the binary, a locally installed PostgreSQL with pgvector and pg_search, Ollama for embeddings, a service unit to keep it running |
-
+| Docker, and "just make it work" | **A. Docker Compose** — one HelixDB server (the image capsa is tested on, `ghcr.io/helixdb/helixdb:v0.0.21`) + capsa in one command |
+| a HelixDB server already running — theirs, a team's, or the compose file's `helix` service alone | **B. Binary + their server**. capsa is tested on v0.0.21 and builds a missing index at its start; what another version does was not verified — say so, and run `capsa doctor` (step 3) before anything else |
+| no Docker at all, no server | **C. Fully native** — the binary, a HelixDB server on the host (the image's binary or a container), Ollama for embeddings, a service unit to keep it running |
 Ask the user which one, in one sentence, unless the answer is obvious. Do not
-install PostgreSQL unasked: offer it, or a managed database, and let them
-choose. All three paths end in the same steps 2–8.
+install a server unasked: offer it, and let them choose. All three paths end in the same steps 2–8.
 
 ## 1. Install
 
@@ -51,19 +48,22 @@ choose. All three paths end in the same steps 2–8.
 ```bash
 git clone --depth 1 https://github.com/svetlovtech/capsa.git ~/capsa && cd ~/capsa
 docker compose up -d --build     # builds the image from the clone (a Go build: a few minutes the first time)
-docker compose ps                # postgres healthy, capsa running
+docker compose ps                # helix running, capsa running
 ```
 
 The clone is needed: the compose file builds the image from the checkout
 (`build: .`), so a directory that holds only `docker-compose.yml` fails with
-`failed to read dockerfile`. It starts `paradedb/paradedb:0.27.1-pg17` —
-PostgreSQL 17 with pg_search and pgvector, pg_search preloaded — and capsa on
-`127.0.0.1:8116`. These settings reach the container from `~/capsa/.env`:
+`failed to read dockerfile`. It starts `ghcr.io/helixdb/helixdb:v0.0.21` —
+the HelixDB server capsa is tested on, its graph on the named volume `helixdata`,
+telemetry off — and capsa on `127.0.0.1:8116`; the server itself is published
+on `127.0.0.1:6969` (`CAPSA_HELIX_PORT` overrides the port), for a CLI on the
+host. These settings reach the container from `~/capsa/.env`:
 the embeddings block (`CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY`,
-`CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION`,
+`CAPSA_EMBEDDINGS_MODEL`,
 `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, the fallback pair,
-`CAPSA_EMBEDDINGS_DATA_COLLECTION`), the four `CAPSA_RERANK_*`,
-`CAPSA_TOOLS`, `CAPSA_VECTOR_EF_SEARCH`,
+`CAPSA_EMBEDDINGS_DATA_COLLECTION`; `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` only
+when the host sets it), the four `CAPSA_RERANK_*`,
+`CAPSA_TOOLS`,
 `CAPSA_TASK_LEASE_SECONDS` and `CAPSA_LOG_LEVEL` — and no other does
 (`CAPSA_EMBEDDINGS_DIM`, the document prefix, `CAPSA_RERANK_CANDIDATES` /
 `CAPSA_RERANK_MIN_SCORE`, `CAPSA_INDEX_INTERVAL_SECONDS`,
@@ -81,8 +81,13 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3
 The container stores plaintext; nothing in that file can change it.
 The rest of this skill uses `capsa ...` for the CLI: with compose that is
 `docker compose exec capsa /capsa ...`, or install the binary alongside
-(Path B) and point it at the same database — both talk to the same Postgres,
-so the CLI and the server see the same data.
+(Path B) and point it at the same server —
+`CAPSA_HELIX_URL=http://127.0.0.1:6969` — so the CLI and the server see the
+same data. `import --dir` (step 7) is the one command `exec` cannot carry:
+the directory it reads belongs to the machine the command runs on, and the
+container does not see the host's paths — for an import run the host CLI
+against `127.0.0.1:6969`, or `docker compose cp` the bundle into the
+container first.
 
 ### Path B — Binary
 
@@ -116,48 +121,62 @@ capsa version
 
 ### Path C — fully native (no Docker anywhere)
 
-**PostgreSQL 15 or newer, with pgvector and pg_search, installed on the
-host.** capsa needs **PostgreSQL 15+ with pgvector 0.7+ and pg_search 0.27+
-(ParadeDB)**, each for that exact major version. pg_search's packages are on
-ParadeDB's GitHub Releases (`github.com/paradedb/paradedb/releases`; take the
-file of the current release, 0.27.1 on 2026-12-04), and after installing one
-the server must load the library: add `pg_search` to `shared_preload_libraries`
-in `postgresql.conf` — `SHOW config_file;` names it; keep the libraries
-already listed — and restart PostgreSQL (docs.paradedb.com, read 2026-12-04).
+**A HelixDB server on the host: v0.0.21, the version capsa is tested on.** The
+server is one binary, `helix-server`, and a directory that keeps its graph;
+there is nothing to create inside it — capsa builds the graph's indexes at its
+first start, and there are no migrations. How the binary gets onto the host,
+by what the host has:
 
-| OS | PostgreSQL | pgvector | pg_search |
-|---|---|---|---|
-| Debian 12/13, Ubuntu 24.04/26.04 | `sudo apt install postgresql-17` (PGDG repo) | `sudo apt install postgresql-17-pgvector` | the `.deb` of the release for the major and the codename — `postgresql-17-pg-search_0.27.1-1PARADEDB-bookworm_amd64.deb` (Debian 12), `-trixie` (13), `-noble` (Ubuntu 24.04), `-resolute` (26.04) — then `sudo apt install -y /tmp/pg_search.deb` |
-| RHEL / Rocky / Alma 9 and 10 | PGDG repo, `dnf install postgresql17-server` | `dnf install pgvector_17` | `pg_search_17-0.27.1-1PARADEDB.el9.x86_64.rpm` (`el10` for RHEL 10, `aarch64` for arm64): `sudo dnf install -y /tmp/pg_search.rpm` |
-| macOS 15/26, Apple Silicon | Postgres.app (PostgreSQL 18), or a build | ships inside Postgres.app | the `.pkg` of the release for the major — `pg_search@17--0.27.1.arm64_sequoia.pkg` (`tahoe` for 26) — or the installer from Postgres.app's extensions page |
-| Windows | the EDB installer, or WSL with the Debian steps | build with Visual Studio's `nmake` from github.com/pgvector/pgvector, or use WSL | ParadeDB publishes no Windows package: WSL with the Debian steps, or a container |
+- **A container runtime once — Docker or Podman — then a plain process.** Take
+  the server out of the image capsa is tested on and run it as the user; nothing
+  of the container stays. Verified here on Linux amd64 (2026-12-05); the image
+  is Linux amd64 and arm64 only.
 
-ParadeDB's own image is the shortcut on any of them: a container of
-`paradedb/paradedb:0.27.1-pg17` on a loopback port is a PostgreSQL with both
-extensions and nothing to install.
+  ```bash
+  cid=$(docker create ghcr.io/helixdb/helixdb:v0.0.21)   # podman: the same commands, not tried here
+  docker cp "$cid":/bin/helix-server ~/.local/bin/helix-server && docker rm "$cid"
+  mkdir -p ~/.local/share/helix
+  HELIX_HTTP_ADDR=127.0.0.1:6969 HELIX_GRPC_ADDR=127.0.0.1:8081 \
+  HELIX_DATA_DIR="$HOME/.local/share/helix" \
+  HELIX_TELEMETRY_LEVEL=off DO_NOT_TRACK=1 ~/.local/bin/helix-server
+  ```
 
-Then create the database and its role. Make the role the **owner** of the
-database: on PostgreSQL 15+ only the owner may create tables in `public`, and
-capsa creates its own schema. The role owns capsa's tables and nothing else,
-and the password is stored as SCRAM:
+  It answers `/readyz` within a second of its start (`curl -s
+  http://127.0.0.1:6969/readyz`: `"storage":"open"`) and keeps running in the
+  foreground — Ctrl-C stops it; the service unit below runs it instead. Nothing
+  in that line is optional. The two addresses: the bare binary listens on every
+  interface by default — `0.0.0.0:8080` and `0.0.0.0:8081` — and the server has
+  no authentication and no TLS of its own, so any machine that reaches the port
+  reads and writes everything. `HELIX_DATA_DIR`: without it the graph is in
+  memory and lost at the stop — `capsa doctor` warns. The last two variables
+  turn the server's usage telemetry off (it is `basic` by default). Stop a
+  server by its pid, never by a pattern: a `pkill -f` of it ends the shell that
+  runs the command.
 
-```sql
--- as the superuser (sudo -u postgres psql, or psql -U postgres)
-CREATE USER capsa WITH PASSWORD 'choose-a-password';
-CREATE DATABASE capsa OWNER capsa;
--- neither extension is "trusted": the superuser enables them once, per database
--- (pg_search brings pgvector with it; it needs pg_search in shared_preload_libraries and a restart first)
-\c capsa
-CREATE EXTENSION IF NOT EXISTS pg_search CASCADE;
-```
+- **With Docker to stay, the shortest server is one service**: in the clone of
+  path A, `docker compose up -d helix` — then path B, the binary against it.
+  The engine's own CLI (`curl -sSL "https://install.helix-db.com" | bash`, then
+  `helix init local --name capsa` and `helix start capsa --disk --persist`;
+  docs.helix-db.com, "Local server", read 2026-12-05) is the same thing with
+  more steps: it needs Docker or Podman too, it publishes the port on every
+  host interface, and without `--disk` every stop discards the graph. Set
+  `tag = "v0.0.21"` in `helix.toml`'s `[local.capsa]` block before starting
+  it — a saved tag wins over the CLI's — and run `capsa doctor` (step 3).
 
-Without the superuser step `capsa doctor --fix` stops at the extension checks
-and says exactly this; the rest (`GRANT`-free, since the role owns the
-database) is nothing. Keep the database on loopback or a Unix socket
-(`listen_addresses`, `pg_hba.conf`), and `scram-sha-256` for the password:
-capsa is as safe as its PostgreSQL, and the README's "The database's
-protection" section has the whole recipe, encrypted backups included —
-pgBackRest and WAL-G encrypt nothing unless their cipher setting is on.
+- **No runtime at all, and never**: the engine's release page carries its CLI
+  only (v3.9.0 on 2026-12-05: five `helix-*` binaries, no server), so the
+  server binary is carried from a Linux machine that has one, or built from the
+  engine's source — the build was not run here; say so. On macOS and Windows the
+  image does not run natively either: path A or B, on Linux or with a container
+  runtime.
+
+Then `CAPSA_HELIX_URL=http://127.0.0.1:6969` — in the environment or the env
+file of step 2 — and on to step 2. The server holds everything in plaintext and
+has no authentication of its own: it stays on loopback or a private network,
+behind an authenticating proxy where it must leave the host, with its data
+directory on an encrypted volume and backups whose cipher is on. The README's
+"The database's protection" section has the recipe, each setting's source
+named.
 
 **Embeddings without Docker: Ollama as a native app** (ollama.com — macOS,
 Windows, Linux). Pull a 1024-dimension model so it matches the stored vectors:
@@ -182,11 +201,33 @@ an import with `context deadline exceeded`, and `CAPSA_EMBEDDINGS_TIMEOUT_SECOND
 gives more time — the troubleshooting table has the rows.
 
 **Keep it running without Docker.** Offer a service unit once `capsa serve`
-works in the foreground; ask before installing one.
+works in the foreground; ask before installing one. A server started by hand in
+path C wants one first — `~/.config/systemd/user/helix.service`, the variables
+of its command line (the two units passed `systemd-analyze --user verify` on
+2026-12-05; neither was installed here):
 
-systemd user unit (`~/.config/systemd/user/capsa.service`, then
+```ini
+[Unit]
+Description=HelixDB — the database capsa talks to
+
+[Service]
+Environment=HELIX_HTTP_ADDR=127.0.0.1:6969
+Environment=HELIX_GRPC_ADDR=127.0.0.1:8081
+Environment=HELIX_DATA_DIR=%h/.local/share/helix
+Environment=HELIX_TELEMETRY_LEVEL=off
+Environment=DO_NOT_TRACK=1
+ExecStart=%h/.local/bin/helix-server
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+```
+
+Then capsa's systemd user unit (`~/.config/systemd/user/capsa.service`, then
 `systemctl --user daemon-reload && systemctl --user enable --now capsa`;
-`loginctl enable-linger "$USER"` so it survives logout):
+`loginctl enable-linger "$USER"` so it survives logout; with the unit above,
+`After=helix.service` and `Wants=helix.service` in its `[Unit]` block):
 
 ```ini
 [Unit]
@@ -218,8 +259,9 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 
 | variable | required | value |
 |---|---|---|
-| `CAPSA_DATABASE_URL` | yes | `postgres://user:password@host:5432/capsa?sslmode=disable` — the database capsa owns; the binary creates and migrates the schema itself |
+| `CAPSA_HELIX_URL` | yes | `http://127.0.0.1:6969` — the HelixDB server capsa talks to; the binary builds a missing index at its start, and there are no migrations. Give the server a data directory (`HELIX_DATA_DIR`, a volume): without one it keeps its graph in memory and loses it at its stop |
 | `CAPSA_HTTP_ADDR` | no | `127.0.0.1:8116` (loopback). Keep it loopback unless the user runs a reverse proxy with TLS in front |
+| `CAPSA_HELIX_API_KEY` | no | the bearer key of an authenticating proxy in front of the server; empty for a server reached directly |
 | `CAPSA_LOG_FORMAT` | no | `text` for a terminal, `json` for a log pipeline |
 | `CAPSA_EMBEDDINGS_BASE_URL` | no | see below; empty = search on the words alone (the fallback) |
 | `CAPSA_EMBEDDINGS_API_KEY` | no | needed by a hosted provider, never by a local endpoint |
@@ -228,7 +270,10 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_EMBEDDINGS_FALLBACK_URL`, `CAPSA_EMBEDDINGS_FALLBACK_API_KEY` | no | a second endpoint serving the same model, asked once when the first fails in a way that can change; it sees every text the first one does |
 | `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | no | `30`: how long one embeddings request gets, in seconds (at least 1). A batch that runs out of it is split in halves down to one text, so a slow local model embeds a few chunks at a time; raise it for a slow model |
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | no | `deny` with OpenRouter: asks its providers not to keep the text (a request, not a guarantee); leave empty for any other endpoint |
-| `CAPSA_VECTOR_EF_SEARCH` | no | 100: how many candidates the vector index walks; matters from 100,000 chunks on, when the index is built |
+| `CAPSA_EMBEDDINGS_DIM` | no | `1024` by default, or the model's own width from 64 to 4096: the vector indexes and every stored vector take it, and a vector's identity carries it beside the model and the recipe (`<model>@512`; the bare name is 1024). Set it before the first import on a fresh server: a change of width on a graph that already holds vectors is not supported yet (the README says why) |
+| `CAPSA_EMBEDDINGS_RECIPE` | no | `v1` by default (the breadcrumb and the chunk's text); `v2` embeds the concept's title before each chunk's text. A vector's identity is the model and the recipe, so switching it is this changed and `capsa index` run, like a model switch |
+| `CAPSA_FTS_NORM` | no | `0` by default: the word search is the engine's own (a word matched whole). `1` stores each chunk's normalised words — a Russian word as its stem — under an index of their own, and the word search reads it; chunks stored before it was turned on need `capsa index` once. |
+| `CAPSA_SEARCH_HYBRID` | no | `0` by default: the vector order answers, the word search is the fallback. `1` fuses the two by reciprocal rank (`mode: hybrid`) when an embeddings endpoint is configured — two store calls a search; without an endpoint the word search answers as before. |
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
 | `CAPSA_INDEX_INTERVAL_SECONDS` | no | 120 — how often the worker embeds what a write left pending and returns expired task leases |
@@ -240,7 +285,9 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 **Embeddings — any OpenAI-compatible `/embeddings` endpoint. Ask the user
 which, with these options (the stored vectors are 1024-wide; the `dimensions`
 parameter is sent, so MRL models like OpenAI's `text-embedding-3-*` and
-Qwen3 fit; a model with another size is refused with a clear message):**
+Qwen3 fit; a model with another size is refused, and the message says what another
+width would take — the two vector indexes dropped and every vector made
+again):**
 
 | option | `CAPSA_EMBEDDINGS_BASE_URL` | `CAPSA_EMBEDDINGS_MODEL` | key | notes |
 |---|---|---|---|---|
@@ -249,7 +296,7 @@ Qwen3 fit; a model with another size is refused with a clear message):**
 | Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `bge-m3` (the measured local model: strict R@5 91 %) or `qwen3-embedding:0.6b` (1024 dims; not in the benchmark reports) | none | no query instruction to set; slow on a CPU (above) |
 | Text Embeddings Inference — private, fastest local | `http://127.0.0.1:8080/v1` | whatever TEI serves | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false` if the endpoint rejects the field |
 | vLLM — private | `http://127.0.0.1:8000/v1` | whatever vLLM serves | none | same |
-| none for now | *(empty)* | — | — | search runs on the words alone, in any script — BM25 through pg_search; a fallback, not a peer: on the benchmark corpus it finds 56 % R@5 where the vectors find 87 % (`docs/eval/agentops_okf.md`). Stored chunks are embedded by the worker once a provider appears (`capsa index`) |
+| none for now | *(empty)* | — | — | search runs on the words alone, in any script — BM25 on the engine's own index; a fallback, not a peer: on the benchmark corpus, through the product, the word search finds 59 % R@5 on the graph (56 % before the move to HelixDB) where the product's vectors find 80 % and 90 % with `rerank-3-lite` (`docs/eval/helixdb.md`). Stored chunks are embedded by the worker once a provider appears (`capsa index`) |
 
 Check a local model's size before committing to it: `ollama show <model> |
 grep embedding` must say 1024. After the first import with embeddings on,
@@ -273,58 +320,44 @@ is inferred from the host unless `CAPSA_RERANK_API` says otherwise:
 
 Ollama has no rerank endpoint, so a local reranker is TEI or vLLM. A CPU
 reranker takes seconds per query (tens of seconds with long documents): for a
-laptop, recommend none. `CAPSA_RERANK_CANDIDATES` (20) is how many of the best
-hits it sees; `CAPSA_RERANK_MIN_SCORE` (0 = off) drops reranked hits below a
+laptop, recommend none. `CAPSA_RERANK_CANDIDATES` (20) is how many concepts
+it sees — the best chunk of each; `CAPSA_RERANK_MIN_SCORE` (0 = off) drops reranked hits below a
 relevance. When the reranker fails, search still answers in the vector order
 and the result carries `"fallback_reason": "reranker failed: ..."`. Verify: a
 search answers with `"mode": "vector+rerank"` and a `"reranker"` name.
 
-**Plaintext — and a 0.1.0 key is the one thing to look for.** capsa has no
-encryption: say first that the content is stored as plaintext and is as safe
-as its PostgreSQL — loopback or a Unix socket, SCRAM, a dedicated role, an
-encrypted volume, and backups encrypted by the operator. Then look for what
-capsa 0.1.0 ran with: if the environment or the env file still names
-`CAPSA_CONTENT_KEY` or `CAPSA_CONTENT_KEY_FILE`, **every command but one
-refuses** — `CAPSA_CONTENT_KEY is set: capsa stores plaintext and seals
-nothing, and the key is no longer a setting. To leave a database that capsa
-0.1.0 sealed, run capsa decrypt --yes with the key that sealed it … then
-remove CAPSA_CONTENT_KEY and CAPSA_CONTENT_KEY_FILE … and run this command
-again` — and the database may hold sealed rows, which the server refuses to
-start on. The one way out, with that key still set:
+**Plaintext — say it first.** capsa has no encryption and takes no key: the
+content is stored as plaintext and is as safe as the one HelixDB server that
+holds it — on loopback or a private network (it has no authentication of its
+own), behind an authenticating proxy where it must leave the host, its data
+directory on an encrypted volume, TLS between capsa and the server when they
+are not on one host, and backups encrypted by the operator. Then one thing to
+look for: a database of capsa 0.2.x or 0.1.0 does not carry over to the graph
+except through files — `capsa export` there, with that version's binary (its
+`capsa decrypt --yes` first, when 0.1.0 ran with a content key), `capsa
+import` here (step 7). Nothing here reads such a database directly. Record
+in the final report that the installation stores plaintext and is protected
+by its server's settings.
 
-```bash
-capsa decrypt --dry-run   # values_to_change, sealed_values, plaintext_values; exits 0
-capsa decrypt --yes       # opens every value; its `next` says the rest
-```
-
-`values_to_change: 0` means nothing was sealed: remove both variables and go
-on. Above zero, `capsa decrypt --yes` rewrites in one transaction — it proves
-the key against the first sealed value of every table first, and a key that
-does not open what is stored changes nothing — so run it when agents are
-idle. **Then remove both variables** from the environment and the env file:
-while one is set, no other command runs. Without the key the rows stay
-sealed: say so, do not improvise. Record in the final report that the
-installation stores plaintext and is protected by its database's settings.
-
-## 3. Verify the database
+## 3. Verify the server
 
 ```bash
 export ENV_FILE=/path/to/.env     # or have the variables in the environment
-capsa doctor --fix
+capsa doctor
 ```
 
-`doctor` checks, in order: the URL, the connection (it names the exact cause:
-wrong password, database missing, `pg_hba.conf`), PostgreSQL ≥ 13, pgvector —
-on the server, created in this database, version ≥ 0.7.0 (`halfvec`) —
-pg_search — on the server, version ≥ 0.27.0, preloaded by the server
-(`shared_preload_libraries`), created in this database — that this role may
-create tables, and applies the schema. `--fix` creates an extension when the
-server has it and the role may; nothing else is changed. Every failed check
-prints a `fix` with the command for the environment: for pg_search the
-ParadeDB image, its packages on GitHub Releases, `shared_preload_libraries` and
-a restart; for pgvector the `apt`/`dnf`/Homebrew package, managed clouds. A
-row with `"status": "warn"` leaves `"ready": true`: read its `fix` (the
-troubleshooting table has them). When `"ready": true`, continue.
+`doctor` examines the HelixDB server the way every process of capsa will use
+it, and prints one JSON document. Its rows: `server` — reached, and ready;
+`mode` — capsa writes, and needs the writer; `indexes` — the graph's indexes,
+a missing one built here as at every start; `storage` — a server that keeps
+every write in memory only gets a `warn` (the server's own device check may
+surface beside it as `storage.data_device`: a data directory on a rotating
+device — a warn, never a failure); then the server's own diagnostics,
+each a row of its own. `--fix` is accepted and adds nothing. An index that
+exists with another definition is a failure and is never dropped: that is a
+person's decision, and the row's `fix` says so. A row with `"status": "warn"`
+leaves `"ready": true`: read its `fix` (the troubleshooting table has them).
+When `"ready": true`, continue.
 
 ## 4. Run the server
 
@@ -408,6 +441,17 @@ or no type with `"url"`):
 }
 ```
 
+A remote client can also say **who is calling** when it claims a task — a
+lease names a session, a harness and a machine beside its holder. Three
+headers do it, each an identifier of at most 100 characters, all optional:
+`X-Capsa-Session`, `X-Capsa-Harness`, `X-Capsa-Machine`. A header is static
+in a client's configuration, so it suits a machine or a harness that the
+client's own name (`clientInfo`, which capsa reads by itself over stdio and
+on an HTTP request that carries it — OpenCode 2.4.1 carries none on a
+`tools/call`, so name the harness in the header there) does not say;
+a value per session is the harness's own variable expansion to send, or the
+agent passes `session` to `task_claim` when its shell showed the id.
+
 OpenCode V2 (`~/.config/opencode/opencode.json` or the project's
 `opencode.json`) keeps its servers under `mcp.servers`; V1 takes the same
 object directly under `mcp`:
@@ -447,6 +491,13 @@ opencode --transport stdio` prints, with `ENV_FILE` set, is this shape:
 }
 ```
 
+Over stdio the same three come from the server's **environment**, and they
+are not settings of capsa: `CAPSA_SESSION`, `CAPSA_HARNESS` and
+`CAPSA_MACHINE` in the entry's `environment` name who holds a claimed task
+(each an identifier of at most 100 characters; unset is unknown). Set what
+the harness truly knows — `"CAPSA_MACHINE": "{env:HOSTNAME}"` where the
+client expands variables — and nothing it does not: capsa never guesses.
+
 The token is in the process's environment, so give a stdio server the least
 token that suffices. Over stdio a client initializes the session before its
 first call — a `tools/list` sent first is refused as "invalid during session
@@ -485,10 +536,11 @@ tools the user will see:
 | `memory_changes` | what changed since a cursor (the audit log's row id) — identifiers and versions only, no content; an absent `since` is a baseline at the head | read |
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
-| `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?` | write |
-| `task_list` | the tasks of a bundle: status, dependencies, `ready`, the live lease | read |
+| `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?`, `derived_from?[]` (episodes it comes from) | write |
+| `task_list` | a bundle's open tasks by default (`status` for another one, `all` for every): status, dependencies, `ready`, the live lease | read |
 | `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one with `next: true` and `prefix?` | write |
 | `task_update` | `action: complete`, `fail` or `release`, with `reason?` | write |
+| `task_note` | a note in the task's journal — where a worker says where it stopped; a node behind the task — the owner's choice was open; this is the default taken; `bundle`, `path`, `text` (1–2 000 characters after trimming); the lease rule holds: the holder notes freely, another token's lease refuses, a task with no lease takes a note from any token; `capsa export` writes none and `capsa import` prunes nothing for them | write |
 | `skill_list` | the current skills of a bundle, by name | read |
 | `skill_get` | one skill by `name` — `content` is its `SKILL.md` and `files` its other files; with `file`, that file's text, windowed | read |
 | `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `files` (the whole set of its files — omitted leaves them, `[]` removes them), `expected_version?`; one transaction | skills |
@@ -513,7 +565,11 @@ frontmatter with a `type:` (Fact, Decision, Playbook, How-to, Reference —
 any string is allowed), an optional `status` (`draft`, `stable`,
 `deprecated`), `tags`, and links to other concepts by path. Plain markdown
 without frontmatter can be imported too with `--wrap`, which synthesizes the
-frontmatter. Two types mean more: `type: Task` (a lifecycle in `status`:
+frontmatter. Through compose, `import --dir` runs on the host against
+`127.0.0.1:6969` (Path A): the container sees none of the host's
+directories, and `docker compose exec capsa /capsa import --dir ~/notes/kb`
+fails with `open bundle root: ... no such file or directory`. Two types mean
+more: `type: Task` (a lifecycle in `status`:
 open, in_progress, done, failed, cancelled; dependencies in
 `x-capsa-depends-on`) and `type: Skill` (`name`, `description`; the body is
 the instruction text). A skill is a folder: `<name>/SKILL.md` and the files
@@ -581,15 +637,15 @@ End with a short report: what was installed and where, the server address,
 stored as plaintext, which embeddings option is active, what was imported,
 and the one command to check it is alive (`capsa ready`). Mention the
 operation the user will need eventually: backups — an unencrypted backup is
-the whole knowledge base in the clear, so the backup tool's cipher must be on
-(pgBackRest and WAL-G encrypt nothing by default).
+the whole knowledge base in the clear — a copy of the server's data directory
+is the knowledge base itself — so the backup's cipher must be on.
 
-For a second machine on the same database — the user asks for one, or the
+For a second machine on the same server — the user asks for one, or the
 client will run elsewhere — the configuration travels as one file:
-`capsa config export --out FILE` here (it holds the database password and
+`capsa config export --out FILE` here (it holds the server's address and
 the API keys: mode 0600, never into a repository), carry the file and the
-binary, then there `ENV_FILE=FILE capsa config check` (the database reached,
-nothing sealed left, `"ok": true`; a warning asks to compare the
+binary, then there `ENV_FILE=FILE capsa config check` (the server reached and
+ready, its indexes built, `"ok": true`; a warning asks to compare the
 embeddings block — the model is recorded per chunk, so another model's
 vectors are not ranked there and `capsa index` makes them again, but the
 instruction and the prefix are not recorded), `ENV_FILE=FILE capsa serve` if
@@ -605,28 +661,27 @@ names that machine's env file.
 | `403` from `/mcp` | token revoked, unknown, or lacking the scope the tool needs | `capsa token create ... --scopes read,write` |
 | `403` from `/api/admin` | the token has no `admin` scope | use the admin token |
 | `403` from `/api/admin/status`, `/stats`, `/queries`, `/audit`, `/tokens` | the admin token is restricted with `--bundles`: the routes of the whole installation need an unrestricted one | by design; mint `capsa token create --name admin --scopes admin` without `--bundles` for the whole installation |
-| doctor: `pgvector ... not installed on this PostgreSQL server` | the server lacks the extension files | the `fix` text names the package per platform; Docker users switch to `paradedb/paradedb:0.27.1-pg17`, which has both; then `capsa doctor --fix` |
-| doctor: `the pg_search extension (ParadeDB) is not installed on this PostgreSQL server` | the server lacks pg_search's files — or is older than PostgreSQL 15, where ParadeDB publishes no package | the `fix` text names it by platform: the `.deb` or `.rpm` for the server's major from ParadeDB's GitHub Releases (path C's table has the file names), then `shared_preload_libraries` and a restart; Docker users switch to `paradedb/paradedb:0.27.1-pg17`; then `capsa doctor --fix` |
-| doctor: `pg_search ... is on the server, but its library is not preloaded: shared_preload_libraries does not name pg_search` | the package is installed and the server was not told to load it | in `postgresql.conf` (`SHOW config_file;` names it): `shared_preload_libraries = 'pg_search'` — appended to the libraries already listed, never replacing them — then restart PostgreSQL; `capsa doctor --fix` |
-| doctor: `not created in this database` (pgvector) | extension present, not enabled here | `capsa doctor --fix`; if it fails on privilege (pgvector is not "trusted"), once as a superuser: `CREATE EXTENSION vector;` in the capsa database |
-| doctor: `pg_search ... is on the server but not created in this database` | present, not enabled here | `capsa doctor --fix`; if it fails on privilege (pg_search is not "trusted"), once as a superuser: `CREATE EXTENSION pg_search CASCADE;` in the capsa database — it brings pgvector |
-| doctor: `needs 0.7.0 or newer` (pgvector) | old pgvector | upgrade the package, then `ALTER EXTENSION vector UPDATE;` |
-| doctor: `pg_search ... capsa needs 0.27.0 or newer` | an old pg_search | install the current package, restart, then `ALTER EXTENSION pg_search UPDATE;` |
-| any command exits 1: `... the pg_search extension (ParadeDB) is missing and could not be created (... permission denied ...): install it in the database once, as a superuser — `capsa doctor` names the fix for this server` | the role capsa runs as is not a superuser, and this database has no pg_search — one made before the word search moved to it, on a server that has it | once, as a superuser, in the capsa database: `CREATE EXTENSION pg_search CASCADE;` — then the command again |
-| doctor: `"status": "warn"`, `embedding model`: `N chunks have no recorded embedding model; they are ranked as if made by <model>` | the vectors were made before the model was recorded per chunk (an upgrade from 0.1.x) | `capsa index` records it; if the model was changed before the upgrade, run `capsa index` first and search again after. `ready` stays true |
-| any command but `capsa decrypt` exits 1: `CAPSA_CONTENT_KEY is set: capsa stores plaintext and seals nothing …` | a content key is still in the environment or the env file — what capsa 0.1.0 ran with; it is no setting | with the key still set, `capsa decrypt --dry-run`: `values_to_change: 0` → remove `CAPSA_CONTENT_KEY` / `CAPSA_CONTENT_KEY_FILE` and go on; above zero → `capsa decrypt --yes`, then remove them |
-| server refuses to start, or `capsa doctor` answers `ready: false`: `N content values are sealed; capsa 0.2.0 and later store plaintext only; run capsa decrypt --yes with the key that sealed them …` | a capsa 0.1.0 database that ran with a content key, and the key is not in the environment | put the key that sealed it back for one command: `capsa decrypt --yes`; then remove it and start again |
-| `capsa decrypt` exits 1: `decrypt refused: the key does not open the stored content` | a different key | find the original key; without it the sealed content is unrecoverable. Nothing was changed |
-| search finds nothing after an import | no embeddings endpoint → the words alone (a fallback), or chunks still pending; and the words are whole — an inflected form, a part of an identifier (`backend_runet_ip` is one token), or a translation of the answer's words is not found | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint for those and restart |
+| any command exits 1: `... CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)` | no server is named | set `CAPSA_HELIX_URL` in the environment or the env file, then the command again |
+| doctor: `server`, `"status": "failed"`, `the server did not answer: ...` | the address or the port is wrong, the server is down, or a proxy in front of it refuses the request | read the reason after the colon — a connection refused is a server not listening on that port, an authentication error a proxy that wants `CAPSA_HELIX_API_KEY`; the row's `fix` says: check `CAPSA_HELIX_URL` and that the HelixDB server runs |
+| doctor: `server`, `"status": "failed"`, `the server answers but is not ready: ready=false, storage=...` | the server is up and still loading, or its storage is not what it reports | wait and run again; a storage that stays not ready is the server's own problem — its log says why |
+| doctor: `mode`, `"status": "failed"`, `the server is a "...": capsa writes, and needs the writer` | the address points at a server that is not the writer — its mode says which | `point CAPSA_HELIX_URL at the writer`, as the row's `fix` says |
+| doctor: `indexes`, `"status": "failed"`, an index `exists with another definition` | the graph holds an index of that name with another definition — a vector index of another width, or a unique one where capsa wants it plain: a server shared with something else | the doctor never drops it: that is a person's decision. Read what the server has (`/v2/diagnostics`), then drop that index on the server and run again — what it indexed is made again |
+| doctor: `indexes`, `"status": "failed"`, `an index could not be built: ...` | the server refused or could not finish the build | read the server's `/v2/diagnostics` for the blocked build; its log says why |
+| doctor: `diagnostics` or a row of the server's own, `"status": "warn"` | the server's own checks could not be read, or one of them warns | `ready` stays true: read the row's `fix`; the server's log has the detail |
+| doctor: `storage`, `"status": "warn"`, `the server keeps every write in memory only: all of it is lost when the server stops` | the server runs with no data directory — a throwaway one, or the compose file's volume removed | by design for a try-out: nothing survives a stop. For a setup that keeps its data, give the server `HELIX_DATA_DIR`, a volume, as the row's `fix` says — the compose file already does |
+| doctor: `storage.data_device`, `"status": "warn"`, `HELIX_DATA_DIR is on a spinning disk` | the server's own device check: the data directory sits on a rotating device (a VM often reports one behind an SSD) | `ready` stays true: reads and writes pay the disk's latency. Move `HELIX_DATA_DIR` to an SSD when the machine has one |
+| `capsa stats` shows `stale_embeddings: N` | N chunks carry a vector the configured model did not make — another model's (not ranked), or one made before the model was recorded per chunk | `capsa index` makes them again; if the model was changed, run it first and search again after |
+
+| search finds nothing after an import | no embeddings endpoint → the words alone (a fallback), or chunks still pending; and the words are whole — an inflected form, a part of an identifier (`backend_runet_ip` is three terms: `backend` finds it, `runet_ip` does not), or a translation of the answer's words is not found | `capsa stats` shows `pending`; `capsa index`; or set an embeddings endpoint for those and restart |
 | search answers `"mode": "fts"` though an endpoint is configured, with a `fallback_reason` | the endpoint was down, slow, or refused the model for that call | read the reason; a local model on a CPU may be too slow for the time a request gets (next row) |
 | `capsa import` exits 1 with `context deadline exceeded` — or the server logs `indexing pending chunks` with the same error every interval | the model cannot embed *any* chunk within `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` (30 by default): a batch that runs out of the time is split in halves down to one text, the first eight are then tried alone, and when none is stored the provider is taken for down — one slow chunk alone does not end the pass (next row); the bundle is stored, its chunks are pending (on a CPU-only Ollama here `bge-m3` took 4–6 s a chunk, 2026-12-03) | raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a slow model; or give the model a GPU, use a smaller one (`qwen3-embedding:0.6b`) or a hosted endpoint, then `capsa index` — the worker retries on its own at every `CAPSA_INDEX_INTERVAL_SECONDS` |
 | the server logs `chunks the provider did not embed stay pending` with `failed=N paths=[…]`, or `capsa import`'s document shows `"failed": N` | N chunks the model cannot take — alone, after the batch that carried them was split to them — while it embeds the rest; they stay pending, and every pass tries them again, once | by design: everything else is embedded. The provider's reason is in the line (`error=…`): raise `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` for a timeout, or change the chunk's text; `capsa index` exits 1 while any stays pending |
 | `capsa index` exits 1: `no embeddings endpoint configured ... N chunks are pending` | no endpoint is set; the document on stdout says `"embedded": 0` | by design; the chunks wait for an endpoint |
-| `address already in use` | 8116 taken | `CAPSA_HTTP_ADDR=127.0.0.1:<other port>` |
+| `address already in use` | 8116 taken | the binary: `CAPSA_HTTP_ADDR=127.0.0.1:<other port>`. Compose: the published port is the compose file's `ports` line for the `capsa` service — edit it there (or stop what holds 8116) |
 | server log: `embedding provider failed, searching by words` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
 | the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
 | search answers `"mode": "vector"` though a reranker is configured, with a `fallback_reason` | the reranker failed (key, model name, endpoint down) | read the reason; `curl -X POST $CAPSA_RERANK_BASE_URL/rerank ...` by hand |
-| `embeddings API returned N dimensions, want 1024` | the model's size differs | pick a 1024-dimension model, or a migration is needed before another size can be stored |
+| `embeddings API returned N dimensions, want 1024` | the model's size differs | pick a 1024-dimension model; another width takes the two vector indexes dropped and every vector made again — a person's decision, not a setup step |
 | `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export and `--skills` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
 | `capsa lint --fix` exits 1 | a dry run found something to change; nothing was written | `capsa lint --fix --yes` to write it |
 | `capsa lint --fix --yes`, `okf_lint` with `fix: apply` or the admin lint route stop with `fix <path>: the task is held by another token: <path> is held by <holder> until …` | a task of the bundle is claimed: a claimed task is its holder's to write, and the fix writes as a token — or, from the CLI, with none, which holds no lease | by design; the fixes before it stand. The fix lands when the lease ends or is released, or run it as the holder |
@@ -648,7 +703,6 @@ names that machine's env file.
 | `capsa mcp` exits 1: `CAPSA_TOKEN is not an active token` | revoked, unknown, or mistyped | mint a new one; the error never echoes the value |
 | a stdio client answers `method "tools/list" is invalid during session initialization` | a request was sent before `initialize` (over stdio the session is initialized first) | the client's own order does it; a hand-made probe sends `initialize` first |
 | `capsa token create --transport stdio` exits 2: `a stdio entry points the server at the env file in use, and there is none (ENV_FILE, or .env here)` | a stdio entry names an env file by reference and none is in use | `capsa config export --out FILE`, then run again with `ENV_FILE=FILE` |
-| `capsa config check` exits 1 with `content: "sealed"` | the database holds values capsa 0.1.0 sealed: the server refuses to start on them | `capsa decrypt --yes` with the key that sealed them, on a machine that has it (the export does not carry it: it is no setting); then remove the key |
 | a tool call answers `this token (…) has no "write" scope` | the token's scopes leave the tool out; the client cached a list from before the token changed | mint the token with the scope it needs; the client runs `tools/list` again |
 | a tool call answers `unknown tool "task_list"` | the tool's group is off in `CAPSA_TOOLS` | add the group to `CAPSA_TOOLS` and restart, or drop the tool from the client's instructions |
 | the client keeps calling a tool the server no longer offers | a stale catalog: the server was upgraded or `CAPSA_TOOLS` edited | `memory_whoami.catalog_hash` differs from the one the client saw: run `tools/list` again (the list is cached for a minute) |
@@ -656,19 +710,21 @@ names that machine's env file.
 
 ## Rules for the agent
 
-- Never write a token, the content key of a 0.1.0 database, or the database
-  password into a repository, a commit message, a log you share, or any file with wider
+- Never write a token, the key of an authenticating proxy, or a server
+  address that carries a password into a repository, a commit message, a log you share, or any file with wider
   permissions than the user's own.
-- Never run `capsa decrypt` without the user's explicit yes — it rewrites
-  every sealed row back to plaintext (the command itself asks for `--yes`).
-- Never set a content key: capsa has none to set. The only key you meet is
-  the one a 0.1.0 database was sealed with, and it is used once — for
-  `capsa decrypt --yes` — and removed.
+- Never set or ask for a content key: capsa has none. A database of 0.1.0 or
+  0.2.x comes over through files — `capsa export` there with that version's
+  binary, `capsa import` here — and nothing here reads it directly.
+- Never publish the server's port: a HelixDB server has no authentication of
+  its own — loopback or a private network, an authenticating proxy where it
+  must leave the host.
+
 - Default to loopback and to least privilege: a `read,write` token for the
   client, the `admin` token only for administration, `-bundles` when the user
   names one knowledge base, `skills` only for a client that must change them.
 - Say whether the backups are encrypted: an unencrypted backup is the whole
-  knowledge base in the clear, and pgBackRest and WAL-G
-  encrypt nothing until their cipher setting is on.
+  knowledge base in the clear — a copy of the server's data directory is the
+  knowledge base itself.
 - Verify each step's output before moving on; when a step fails, show the
   user the exact error and the fix, not a guess.

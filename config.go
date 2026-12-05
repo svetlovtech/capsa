@@ -2,10 +2,10 @@
 // routes (the MCP endpoint, the admin API, health) and the indexing worker.
 //
 // capsa is a memory and knowledge base for AI agents: OKF v0.3 bundles in
-// PostgreSQL + pgvector and pg_search, search by meaning and by words over
-// MCP, bearer tokens with scopes, and an audit and query log. Nothing is
-// hosted but the database: the binary carries its schema and talks to any
-// PostgreSQL with the two extensions. It stores plaintext; the database's
+// HelixDB, search by meaning and by words over MCP, bearer tokens with
+// scopes, and an audit and query log. Nothing is hosted but the database:
+// the binary carries its schema — the indexes it builds at every start — and
+// talks to one HelixDB server. It stores plaintext; the database's
 // protection is the operator's (SECURITY.md).
 //
 // Settings come from the environment with the CAPSA_ prefix, or from an env
@@ -24,11 +24,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 
-	"github.com/svetlovtech/capsa/internal/database"
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -39,7 +38,6 @@ import (
 // of docs/eval, 1024 dimensions through MRL; a local endpoint sets its own.
 const (
 	defaultEmbeddingsModel     = "qwen/qwen3-embedding-8b"
-	defaultEmbeddingsDim       = store.VectorDim
 	defaultEmbeddingsInputType = true
 	defaultHTTPAddr            = "127.0.0.1:8116"
 	defaultIndexInterval       = 2 * time.Minute
@@ -53,7 +51,18 @@ const (
 	// a Duration: past it the seconds would wrap around, into a negative
 	// time the provider would read as the default.
 	maxTimeoutSeconds = math.MaxInt64 / int64(time.Second)
+	// What CAPSA_EMBEDDINGS_DIM takes: the width of the model's vectors, from
+	// minEmbeddingsDim to maxEmbeddingsDim.
+	minEmbeddingsDim = 64
+	maxEmbeddingsDim = 4096
 )
+
+// VectorDim is the shipped width of an embedding vector: 1024, what the
+// provider is asked for when CAPSA_EMBEDDINGS_DIM is unset. The width of a
+// graph is the configured model's — the two vector indexes are built at it
+// — and a change of it is a change of model: every vector is made again by
+// `capsa index`.
+const VectorDim = store.VectorDim
 
 // queryInstructionOf is the instruction the queries sent to a model need
 // when the setting is left to capsa: the Qwen3 embedding instruction for a
@@ -70,10 +79,12 @@ func queryInstructionOf(model string) string {
 
 // Config is every setting of the server.
 type Config struct {
-	// DatabaseURL is the PostgreSQL connection string of the capsa database
-	// (CAPSA_DATABASE_URL). The database needs the pgvector and pg_search
-	// extensions.
-	DatabaseURL string
+	// HelixURL is the HelixDB server capsa talks to (CAPSA_HELIX_URL):
+	// http(s)://host[:port]. HelixAPIKey is the bearer key of an
+	// authenticating proxy in front of it (CAPSA_HELIX_API_KEY); empty for a
+	// server reached directly — a self-hosted HelixDB has no authentication.
+	HelixURL    string
+	HelixAPIKey string
 	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR). Loopback by
 	// default: expose it deliberately, behind TLS.
 	HTTPAddr string
@@ -84,9 +95,13 @@ type Config struct {
 	// provider or a local one (TEI, Ollama's OpenAI-compatible endpoint).
 	// Empty disables vector search: the server searches by words only.
 	// EmbeddingsAPIKey is empty for a local endpoint.
-	EmbeddingsBaseURL          string
-	EmbeddingsAPIKey           string
-	EmbeddingsModel            string
+	EmbeddingsBaseURL string
+	EmbeddingsAPIKey  string
+	EmbeddingsModel   string
+	// EmbeddingsDim is the width of the model's vectors
+	// (CAPSA_EMBEDDINGS_DIM): the width the provider is asked for, the two
+	// vector indexes are built at and every stored vector has. Zero, or
+	// unset: the shipped VectorDim. From 64 to 4096.
 	EmbeddingsDim              int
 	EmbeddingsQueryInstruction string
 	EmbeddingsDocPrefix        string
@@ -116,14 +131,22 @@ type Config struct {
 	// where it cannot embed sixty-four; and a request that goes nowhere
 	// holds a write this long. Journal 022 is the record.
 	EmbeddingsTimeout time.Duration
-	// VectorEFSearch is hnsw.ef_search on every pooled connection: how many
-	// candidates the vector index walks per search (CAPSA_VECTOR_EF_SEARCH;
-	// default 100, minimum 1). More is a better recall at a slower search.
-	// It matters once the index exists — database.VectorIndexMinRows chunks
-	// or more; below that every search is an exact scan. Zero in a Config
-	// built by hand is the default (Validate); the setting itself refuses a
-	// zero (LoadConfig).
-	VectorEFSearch int
+	// EmbeddingsRecipe is what text a chunk is embedded as: service.RecipeV1
+	// (the default, also when empty) the breadcrumb and the text;
+	// service.RecipeV2 the concept's title before the chunk's text. A vector's
+	// identity is the model and the recipe: a switch makes every vector again.
+	EmbeddingsRecipe string
+	// FTSNorm is the word search's opt-in normalisation (CAPSA_FTS_NORM=1):
+	// a chunk's heading and text are normalised at the write into
+	// `text_norm`, under an index of its own, and the word search reads that
+	// property. Off, the word search reads a chunk's `text` as the engine
+	// tokenises it.
+	FTSNorm bool
+	// SearchHybrid is the hybrid search (CAPSA_SEARCH_HYBRID=1): a vector
+	// search and a word search under one filter, fused in the service by
+	// reciprocal rank. Off, the vector order answers and the word search is
+	// the fallback.
+	SearchHybrid bool
 	// IndexInterval is how often the worker embeds chunks left pending and
 	// releases the task leases that ran out.
 	IndexInterval time.Duration
@@ -141,7 +164,8 @@ type Config struct {
 	RerankAPIKey  string
 	RerankModel   string
 	RerankAPI     string
-	// RerankCandidates is how many of the best hits the reranker sees.
+	// RerankCandidates is how many concepts the reranker sees — the best
+	// chunk of each (0 = 20).
 	RerankCandidates int
 	// RerankMinScore drops reranked hits below this relevance (0: keep all).
 	RerankMinScore float32
@@ -179,7 +203,8 @@ func LoadConfig(envFile string) (Config, error) {
 	}
 	model := envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel)
 	cfg := Config{
-		DatabaseURL:                strings.TrimSpace(os.Getenv("CAPSA_DATABASE_URL")),
+		HelixURL:                   strings.TrimSpace(os.Getenv("CAPSA_HELIX_URL")),
+		HelixAPIKey:                strings.TrimSpace(os.Getenv("CAPSA_HELIX_API_KEY")),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
 		LogLevel:                   envOr("CAPSA_LOG_LEVEL", "info"),
 		LogFormat:                  envOr("CAPSA_LOG_FORMAT", "text"),
@@ -193,7 +218,7 @@ func LoadConfig(envFile string) (Config, error) {
 		EmbeddingsFallbackURL:      strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_URL")),
 		EmbeddingsFallbackAPIKey:   os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY"),
 		EmbeddingsTimeout:          embed.DefaultTimeout,
-		VectorEFSearch:             database.DefaultVectorEFSearch,
+		EmbeddingsRecipe:           envOr("CAPSA_EMBEDDINGS_RECIPE", service.RecipeV1),
 		IndexInterval:              defaultIndexInterval,
 		TaskLease:                  defaultTaskLease,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
@@ -211,7 +236,7 @@ func LoadConfig(envFile string) (Config, error) {
 	if cfg.Tools, err = mcp.ParseGroups(os.Getenv("CAPSA_TOOLS")); err != nil {
 		return cfg, fmt.Errorf("CAPSA_TOOLS: %w", err)
 	}
-	if cfg.EmbeddingsDim, err = intEnv("CAPSA_EMBEDDINGS_DIM", defaultEmbeddingsDim); err != nil {
+	if cfg.EmbeddingsDim, err = intEnv("CAPSA_EMBEDDINGS_DIM", VectorDim); err != nil {
 		return cfg, err
 	}
 	// A request's time is a length, like the task lease: zero or a negative
@@ -234,13 +259,15 @@ func LoadConfig(envFile string) (Config, error) {
 			return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
 		}
 	}
-	// A width of zero candidates is not a default but a mistake, and is
-	// refused as such; empty is the default.
-	if cfg.VectorEFSearch, err = intEnv("CAPSA_VECTOR_EF_SEARCH", database.DefaultVectorEFSearch); err != nil {
-		return cfg, err
+	if v := os.Getenv("CAPSA_FTS_NORM"); v != "" {
+		if cfg.FTSNorm, err = strconv.ParseBool(v); err != nil {
+			return cfg, fmt.Errorf("CAPSA_FTS_NORM must be a boolean, got %q", v)
+		}
 	}
-	if cfg.VectorEFSearch < 1 {
-		return cfg, fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", cfg.VectorEFSearch)
+	if v := os.Getenv("CAPSA_SEARCH_HYBRID"); v != "" {
+		if cfg.SearchHybrid, err = strconv.ParseBool(v); err != nil {
+			return cfg, fmt.Errorf("CAPSA_SEARCH_HYBRID must be a boolean, got %q", v)
+		}
 	}
 	if cfg.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
 		return cfg, err
@@ -290,11 +317,14 @@ func durationEnv(name string, fallback time.Duration) (time.Duration, error) {
 
 // Validate refuses a configuration the server cannot run with.
 func (c *Config) Validate() error {
-	if c.DatabaseURL == "" {
-		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/capsa?sslmode=...)")
+	if c.HelixURL == "" {
+		return errors.New("CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)")
 	}
-	if c.EmbeddingsDim != 0 && c.EmbeddingsDim != store.VectorDim {
-		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be %d (the stored vector size); %d needs a migration first", store.VectorDim, c.EmbeddingsDim)
+	if err := httpURL(c.HelixURL); err != nil {
+		return fmt.Errorf("CAPSA_HELIX_URL must be an http(s) URL with a host, got %q", maskURL(c.HelixURL))
+	}
+	if c.EmbeddingsDim != 0 && (c.EmbeddingsDim < minEmbeddingsDim || c.EmbeddingsDim > maxEmbeddingsDim) {
+		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be from %d to %d, got %d", minEmbeddingsDim, maxEmbeddingsDim, c.EmbeddingsDim)
 	}
 	if c.EmbeddingsBaseURL != "" {
 		if err := httpURL(c.EmbeddingsBaseURL); err != nil {
@@ -311,6 +341,9 @@ func (c *Config) Validate() error {
 	if c.EmbeddingsTimeout < 0 {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS must be at least 1, got %d", int(c.EmbeddingsTimeout.Seconds()))
 	}
+	if c.EmbeddingsRecipe != "" && c.EmbeddingsRecipe != service.RecipeV1 && c.EmbeddingsRecipe != service.RecipeV2 {
+		return fmt.Errorf("CAPSA_EMBEDDINGS_RECIPE must be %q or %q, got %q", service.RecipeV1, service.RecipeV2, c.EmbeddingsRecipe)
+	}
 	if c.EmbeddingsFallbackURL != "" || c.EmbeddingsFallbackAPIKey != "" {
 		if c.EmbeddingsBaseURL == "" {
 			return errors.New("CAPSA_EMBEDDINGS_FALLBACK_URL is set but CAPSA_EMBEDDINGS_BASE_URL is not: a fallback needs a first endpoint")
@@ -321,9 +354,6 @@ func (c *Config) Validate() error {
 		if err := httpURL(c.EmbeddingsFallbackURL); err != nil {
 			return fmt.Errorf("CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL, got %q", c.EmbeddingsFallbackURL)
 		}
-	}
-	if c.VectorEFSearch < 0 {
-		return fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", c.VectorEFSearch)
 	}
 	// Empty means the default: a Config built by hand needs neither.
 	switch c.LogLevel {
@@ -378,7 +408,7 @@ func (c *Config) InstructionsText() (string, error) {
 }
 
 // defaultRerankCandidates is what the benchmark settled on: the reranker
-// sees the top 20.
+// sees the best chunk of each of the first 20 concepts.
 const defaultRerankCandidates = 20
 
 // NewReranker builds the reranker of the configuration; nil (and no error)
@@ -391,24 +421,103 @@ func (c *Config) NewReranker() (rerank.Provider, error) {
 	return p, nil
 }
 
-// NewRepo returns the repository over the pool. It holds no key: capsa
-// stores plaintext, and a repository with a key is `capsa decrypt`'s alone
-// (cmd/capsa/rewrite.go).
-//
-// The word search needs pg_search created in *this* database, and the check
-// is made here, at the first connection every process makes — serve, mcp,
-// import, index — rather than at the first search, where it would surface as
-// an operator error in a handler. MigrateUp has created the extension
-// already wherever it could (the door every process passes before this
-// one); what reaches this check without it is a pool opened around it, and
-// the error says what the doctor says.
-func (c *Config) NewRepo(ctx context.Context, db *pgxpool.Pool) (*store.Repo, error) {
-	if db != nil {
-		if err := database.RequireSearchExtension(ctx, db); err != nil {
-			return nil, err //nolint:wrapcheck // the error is the doctor's own message ("pg_search …": what is missing and the fix); a prefix here hid it
+// NewClient opens the connection to the configured HelixDB server. Nothing
+// is sent: Reach and Ensure are the first calls (NewRepo, the doctor).
+func (c *Config) NewClient() (*helixdb.Client, error) {
+	var opts []helixdb.Option
+	if c.HelixAPIKey != "" {
+		opts = append(opts, helixdb.WithAPIKey(c.HelixAPIKey))
+	}
+	client, err := helixdb.New(c.HelixURL, opts...)
+	if err != nil {
+		// The client's error quotes the address as it was given, and the
+		// address may carry a password: capsa's word is the masked one.
+		return nil, fmt.Errorf("CAPSA_HELIX_URL: %w (%s)", helixdb.ErrInvalidURL, maskURL(c.HelixURL))
+	}
+	return client, nil
+}
+
+// NewRepo returns the repository over the client, once the graph has its
+// indexes: the check every process makes at its start — serve, mcp, import,
+// index — rather than at the first request, where it would surface as an
+// error in a handler. A missing index is built here; one that exists with
+// another definition, or a build the server blocks, is refused with the
+// doctor's own words (a *helixdb.DefinitionConflictError, an
+// *helixdb.IndexBuildError). The indexes and the repository take the
+// configured width (VectorWidth). A nil client keeps today's meaning: a
+// Config built by hand in a test, whose repository is built over the
+// harness's client by the test.
+func (c *Config) NewRepo(ctx context.Context, client *helixdb.Client) (*store.Repo, error) {
+	return c.NewRepoAt(ctx, client, c.VectorWidth())
+}
+
+// NewRepoAt is NewRepo at a width of the caller's: the provider's, where a
+// caller has resolved one — the server, whose provider may be the one a
+// test injected. The repository stores, searches and ranks vectors of that
+// width alone; width 0 is no provider's.
+func (c *Config) NewRepoAt(ctx context.Context, client *helixdb.Client, width uint) (*store.Repo, error) {
+	repo := store.NewDim(client, width)
+	if client != nil {
+		var optIn []helixdb.Index
+		if c.FTSNorm {
+			optIn = append(optIn, helixdb.NormalisedIndex())
+		}
+		if _, err := client.EnsureWith(ctx, width, optIn...); err != nil {
+			return nil, err //nolint:wrapcheck // the error is the doctor's own ("index …: …": what is missing and the fix); a prefix here hid it
 		}
 	}
-	return store.New(db), nil
+	// The word search's normalisation is read by a write and by a search
+	// alike: it is set here, before the first request.
+	repo.SetNormalisedWords(c.FTSNorm)
+	return repo, nil
+}
+
+// VectorWidth is the width the vector indexes are built at: the configured
+// provider's (width), and none without a provider — the two indexes exist
+// only once a width is known.
+func (c *Config) VectorWidth() uint {
+	if c.EmbeddingsBaseURL == "" {
+		return 0
+	}
+	return uint(c.width())
+}
+
+// VectorIdentity is what a vector the configured provider makes is recorded
+// with and ranked by (service.VectorIdentity): the model's name, the recipe
+// under v2 and the width when it is not the shipped 1024. "" without a
+// provider. It is the doctor's word for the vectors that wait.
+func (c *Config) VectorIdentity() string {
+	return service.VectorIdentity(c.EmbeddingsModel, c.EmbeddingsRecipe == service.RecipeV2, c.width())
+}
+
+// width is the width of the configured provider's vectors:
+// CAPSA_EMBEDDINGS_DIM, or the shipped VectorDim when it is unset — the
+// request asks for 1024 and the answer must be that wide.
+func (c *Config) width() int {
+	if c.EmbeddingsDim <= 0 {
+		return VectorDim
+	}
+	return c.EmbeddingsDim
+}
+
+// maskURL is a URL with its password replaced by ***, for an error, a log
+// line or a report: the address may carry one. The rest of the address is
+// written as it was given; a URL that does not parse is not echoed at all.
+func maskURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(not a URL)"
+	}
+	if _, ok := u.User.Password(); !ok {
+		return raw
+	}
+	if i := strings.Index(raw, u.User.String()); i >= 0 {
+		return raw[:i] + url.User(u.User.Username()).String() + ":***" + raw[i+len(u.User.String()):]
+	}
+	// The password was percent-encoded in the address: the masked form is
+	// written as a URL encodes it, and still says nothing of the password.
+	u.User = url.UserPassword(u.User.Username(), "***")
+	return u.String()
 }
 
 // NewLogger builds the process logger from the configured level and format.
@@ -447,24 +556,25 @@ func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *s
 	}
 	return service.New(repo, provider, logger, service.Config{
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
+		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
+		NormalisedWords:      c.FTSNorm,
+		SearchHybrid:         c.SearchHybrid,
 	}), nil
 }
 
 // NewProvider builds the embeddings provider: nil (no vector search) when no
-// base URL is configured. A zero dimension means the stored vector size.
+// base URL is configured. Its vectors are the configured width (width): the
+// request asks for it and the answer must be that wide; an unset dimension
+// is the shipped VectorDim.
 func (c *Config) NewProvider() (embed.Provider, error) {
 	if c.EmbeddingsBaseURL == "" {
 		return nil, nil
-	}
-	dim := c.EmbeddingsDim
-	if dim == 0 {
-		dim = store.VectorDim
 	}
 	cfg := &embed.OpenAIConfig{
 		BaseURL:     c.EmbeddingsBaseURL,
 		APIKey:      c.EmbeddingsAPIKey,
 		Model:       c.EmbeddingsModel,
-		Dim:         dim,
+		Dim:         c.width(),
 		QueryPrefix: c.EmbeddingsQueryInstruction,
 		DocPrefix:   c.EmbeddingsDocPrefix,
 		InputType:   c.EmbeddingsInputType,

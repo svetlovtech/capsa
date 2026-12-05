@@ -237,6 +237,29 @@ out of the catalog an installation pays whose agents never consolidate, and
 the ceiling of every group set moved with its measured number
 (`catalogCeilings`).
 
+After the task journal (`task_note`; `notes` on `task_claim` and on
+`task_list`) — twenty-one tools — the same measurement, taken on
+2026-12-05 with `TestCatalogTable` over `tools/list`: every group 15 180 B
+for `read` (10 tools), 25 430 B for `read,write` (19) and 27 684 B for
+every scope (21; was 26 577 with twenty); `memory,tasks` 7 973 B (6) and
+16 741 B (14; was 15 634); `memory` alone 6 603 B (5) and 11 001 B (9);
+`memory,consolidate` 9 555 B (6) and 15 435 B (11); `memory,lint` 8 255 B
+(6) and 12 653 B (10); `memory,skills` 9 206 B (7), 13 604 B for
+`read,write` (11) and 15 858 B (13). +1 107 B over the twenty-tool catalog
+for every scope: the tool, `task_claim`'s grown output schema and
+`task_list`'s `notes` count. The tables above are that catalog, measured
+2026-12-03.
+
+After a lease named who holds it — `session`, `harness` and `machine` on
+`task_list`'s `lease`, on `task_claim`'s answer, and as the three parameters
+of `task_claim` (§6, "Who holds a lease") — the same measurement, taken on
+2026-12-05: every group 15 295 B for `read` (10 tools; was 15 180), 26 172 B
+for `read,write` (19; was 25 430) and 28 426 B for every scope (21; was
+27 684); `memory,tasks` 8 088 B (6; was 7 973) and 17 483 B (14; was
+16 741); the other group sets as above. +742 B for every scope and +115 B
+for `read`: `task_claim` is 2 209 B (its input 1 008, its output 754) and
+`task_list` 1 484 B (its output 653).
+
 ## 4. The byte budget
 
 No tool answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (default 32 KiB;
@@ -313,10 +336,10 @@ carry `readOnlyHint`.
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
-| `memory_search` | read | `query` (required), `bundle`, `type`, `tags[]`, `limit` (1–50, default 8), `include_deprecated`, `fields[]` (the hit's keys; `uniqueItems`, at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`. Does not search the episode log. **`mode`** is `vector`, or `fts` when no embeddings provider answered and the word search did — BM25 through pg_search: the query's words, whole, any of them, ranked by the installation's index (`fallback_reason` says why it answered) — and carries `+rerank` when a reranker ordered the candidates. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts` mode; the two are not comparable. **`fields` is a projection**: each hit carries only the named keys, in the hit's order — `path` and `score` is the search-then-get pattern. Absent, the answer is byte for byte what it was. The output schema stays the full hit (a partial object validates: the catalog's schemas carry no `required`). The projection is applied before the byte budget, so more hits fit, and a hit the budget cut keeps the keys it was asked for. Measured (2026-12-03, the fake embedder): 8 hits of 700-byte chunks with every key 7 232 B, with `path`+`score` 376 B — 5 %. An unknown key is refused by the schema. |
+| `memory_search` | read | `query` (required), `bundle`, `type`, `tags[]`, `limit` (1–50, default 8), `include_deprecated`, `fields[]` (the hit's keys; `uniqueItems`, at least one) | `{mode, hits[{bundle, path, type, title, description, status, trust_tier, stale, heading, text, score, version}], low_confidence, fallback_reason?, reranker?, truncated?, hits_dropped?}`. Does not search the episode log. **`mode`** is `vector`, or `fts` when no embeddings provider answered and the word search did — BM25 over the stored chunks: the query's terms — lowercased runs of letters and digits, `_`, `-` and an apostrophe separating terms, a run of Han or kana characters one term — any of them, ranked by the installation's index (`fallback_reason` says why it answered) — and carries `+rerank` when a reranker ordered the candidates. `score` is the cosine similarity in `vector` mode and the BM25 score in `fts` mode; the two are not comparable. With `CAPSA_SEARCH_HYBRID=1` (opt-in) and an embeddings provider, the two searches are fused by reciprocal rank and `mode` is `hybrid` (`hybrid+rerank`), its score of that mode alone. **`fields` is a projection**: each hit carries only the named keys, in the hit's order — `path` and `score` is the search-then-get pattern. Absent, the answer is byte for byte what it was. The output schema stays the full hit (a partial object validates: the catalog's schemas carry no `required`). The projection is applied before the byte budget, so more hits fit, and a hit the budget cut keeps the keys it was asked for. Measured (2026-12-03, the fake embedder): 8 hits of 700-byte chunks with every key 7 232 B, with `path`+`score` 376 B — 5 %. An unknown key is refused by the schema. |
 | `memory_get` | read | `bundle`, `path` (required), `offset`, `limit` | The concept: `{bundle, path, type, title, description, tags?, status, trust_tier, stale, stale_after?, superseded_by?, version, content, neighbors?, truncated, next_offset?, content_bytes?, neighbors_total?}`; a neighbour: `{path, kind, out}` — `out` true when the link leaves the concept, false when it enters |
 | `memory_list` | read | `bundle` (required), `prefix`, `include_deprecated`, `limit` (1–500), `cursor`, `fields[]` (the row's keys) | `{concepts[…], next_cursor?}`: a concept is `{bundle_id, path, type, title, description, status, version, updated_at}` (the store's JSON names). Tasks are left out: they are not current knowledge. `fields` projects each row as on `memory_search` — a page of 100 described rows is 31 KB, as much as the byte budget; `path`+`title` is 4.9 KB. The cursor does not depend on the projection. |
-| `memory_put` | write | `bundle`, `path`, `content` (required), `expected_version`, `derived_from[]` (1–200 episode ids) | `{bundle, path, version, created, status, trust_tier, changed}`. **`derived_from` records provenance**: the episodes this write consolidates, written in the write's transaction into the file's `x-capsa-derived-from` (merged into the list that is there, in order, none repeated — a line edit, the file's other bytes stay), into the link table `memory_episode_sources` and into the audit row (`episodes: [ids]`). Every id must be an episode of the write's bundle, whatever its state — citing an old, consolidated episode is legitimate; a foreign id refuses the write and nothing is stored. A write with `derived_from` on a `human-reviewed` concept is **refused**: a verified concept is not changed by a consolidation (the new draft and the review task are its path, §6b); an edit without `derived_from` drops the tier to `unverified` as every edit does. **`expected_version` has three states**: absent is no check; `0` creates only (the write is refused when the path exists: "… exists, at version N; memory_get it, then put with expected_version N — or another path"); `n` must be the stored version (another version is a conflict naming both: "… is at version 4, not 3; memory_get it, then write with expected_version 4", and nothing changes). A retried write whose content is already stored is a **no-op success** — `changed: false` with the stored version — never a conflict; create-only is the one refusal a retry does not soften. `changed` is always said. A `type: Skill` needs the skills scope; a claimed task is its holder's to write (another token's put is refused: the task is held). |
+| `memory_put` | write | `bundle`, `path`, `content` (required), `expected_version`, `derived_from[]` (1–200 episode ids) | `{bundle, path, version, created, status, trust_tier, changed}`. **`derived_from` records provenance**: the episodes this write consolidates, written in the write's request into the file's `x-capsa-derived-from` (merged into the list that is there, in order, none repeated — a line edit, the file's other bytes stay), into the link table `memory_episode_sources` and into the audit row (`episodes: [ids]`). Every id must be an episode of the write's bundle, whatever its state — citing an old, consolidated episode is legitimate; a foreign id refuses the write and nothing is stored. A write with `derived_from` on a `human-reviewed` concept is **refused**: a verified concept is not changed by a consolidation (the new draft and the review task are its path, §6b); an edit without `derived_from` drops the tier to `unverified` as every edit does. **`expected_version` has three states**: absent is no check; `0` creates only (the write is refused when the path exists: "… exists, at version N; memory_get it, then put with expected_version N — or another path"); `n` must be the stored version (another version is a conflict naming both: "… is at version 4, not 3; memory_get it, then write with expected_version 4", and nothing changes). A retried write whose content is already stored is a **no-op success** — `changed: false` with the stored version — never a conflict; create-only is the one refusal a retry does not soften. `changed` is always said. A `type: Skill` needs the skills scope; a claimed task is its holder's to write (another token's put is refused: the task is held). |
 | `memory_deprecate` | write | `bundle`, `path` (required), `superseded_by`, `expected_version` (minimum 1; absent: no check) | `{bundle, path, status, superseded_by, version, changed}`. Nothing is deleted. A stale `expected_version` is refused naming both versions, and nothing changes; deprecating what is deprecated already changes nothing (`changed: false`). |
 | `memory_remember` | write | `bundle`, `text` (required, at most 64 KiB) | `{episode_id}`. Append-only; `memory_search` does not search it. |
 | `memory_whoami` | any | — | `{name, scopes, bundles (slugs), all_bundles, version, catalog_hash}` — §6a |
@@ -332,7 +355,7 @@ an agent follows is §6b.
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `memory_inbox` | read | `bundle` (required), `limit` (1–100, default 50), `cursor`; **or** `episode` (its id), `offset`, `limit_bytes` (1–65536) | `{bundle, remaining, oldest_at?, next_cursor?, truncated?, mode: vector \| time, fallback_reason?, clusters[{episodes[int], suggest: update \| new, candidates[path]}], episodes[{id, actor, happened_at, bytes, text, truncated?, next_offset?, related[{id, score}], cited_by[path]}], candidates[{path, type, title, description, status, trust_tier, version, score, heading, excerpt}]}`; with `episode`, `{episode: {id, actor, happened_at, bytes, text, truncated?, next_offset?}}` — one shape, as `task_claim` nests its task. Oldest first. The clusters are a greedy pass in id order — an episode joins the first cluster whose centroid is near it, else starts one — so the page is deterministic; `suggest` is a heuristic and is labelled as one: **the candidates are suggestions, not decisions.** They are current concepts of the bundle the token may read (never a task, never a foreign bundle's concept), each once, with its best chunk's heading and a 300-byte `excerpt`. `related` is the episode's nearest other waiting episodes; `cited_by` the concepts whose `x-capsa-derived-from` names it — the next pass marks such an episode without writing. `remaining` and `oldest_at` are the trigger's numbers; `limit: 1` is a cheap poll. An episode is returned whole up to 4 096 bytes, beyond that its first 2 048 with `truncated` and `next_offset` — the rest through the `episode` form (`offset` = `next_offset`), as `memory_get` pages a file. The byte budget cuts the page on **whole clusters** and `next_cursor` follows the last episode kept (§5); an episode that alone does not fit keeps its place with its text cut and no candidates. Without an embeddings provider, `mode: time`: episodes in id order, one cluster each, no candidates, and `fallback_reason` says why — the agent searches for itself. Refused as arguments: `cursor` with `episode` (one reads one episode, the other continues a listing), `offset` or `limit_bytes` without `episode`. Reads only: it consolidates nothing, searches nothing, marks nothing. |
-| `memory_consolidate` | write | `bundle`, `episodes` (required, 1–200 ids, no two alike), `outcome` (required: `applied` \| `noop` \| `review`), `paths` (required with `applied`; at most 200), `task` (required with `review`) | `{bundle, marked[id], already[id], remaining, oldest_at}`. **One call carries one outcome**: `applied` names the concepts written (`paths`), `review` names the task that holds the episodes (`task`; `paths` may come too — a draft beside its task), `noop` names neither. An id already consolidated is reported under `already` and nothing is marked twice — a retried mark is safe. An id that is not an episode of the bundle refuses the call and nothing is marked (a foreign one as not found); with `applied` every path must be a concept of the bundle, with `review` the task a task of it. The audit row `episode.consolidate` is written in the same transaction and carries identifiers only — the ids, the outcome, the paths; there is no free-text field, and a `note` would be content in the log. Changes no concept, deletes nothing: the writes are `memory_put` and `memory_edit` with `derived_from`. Refused as arguments: `applied` without `paths` ("applied names the concepts written: paths is required with applied (noop when nothing was written)"), `applied` with `task` ("task goes with review, one call per outcome: the episodes a task holds go in a review call"), `review` without `task` ("review names the task that holds the episodes: task is required with review (the task's path)"), `noop` with either ("noop records that nothing was written: paths and task go with applied and review"). Annotations: `destructiveHint: false`, `idempotentHint: true` (§3). |
+| `memory_consolidate` | write | `bundle`, `episodes` (required, 1–200 ids, no two alike), `outcome` (required: `applied` \| `noop` \| `review`), `paths` (required with `applied`; at most 200), `task` (required with `review`) | `{bundle, marked[id], already[id], remaining, oldest_at}`. **One call carries one outcome**: `applied` names the concepts written (`paths`), `review` names the task that holds the episodes (`task`; `paths` may come too — a draft beside its task), `noop` names neither. An id already consolidated is reported under `already` and nothing is marked twice — a retried mark is safe. An id that is not an episode of the bundle refuses the call and nothing is marked (a foreign one as not found); with `applied` every path must be a concept of the bundle, with `review` the task a task of it. The audit row `episode.consolidate` is written in the same request and carries identifiers only — the ids, the outcome, the paths; there is no free-text field, and a `note` would be content in the log. Changes no concept, deletes nothing: the writes are `memory_put` and `memory_edit` with `derived_from`. Refused as arguments: `applied` without `paths` ("applied names the concepts written: paths is required with applied (noop when nothing was written)"), `applied` with `task` ("task goes with review, one call per outcome: the episodes a task holds go in a review call"), `review` without `task` ("review names the task that holds the episodes: task is required with review (the task's path)"), `noop` with either ("noop records that nothing was written: paths and task go with applied and review"). Annotations: `destructiveHint: false`, `idempotentHint: true` (§3). |
 
 ### Lint
 
@@ -344,12 +367,47 @@ an agent follows is §6b.
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
-| `task_create` | write | `bundle`, `title` (required), `description`, `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body` | `{bundle, path, title, status, version}`. Does not claim. |
-| `task_list` | read | `bundle` (required), `status` (open \| in_progress \| done \| failed \| cancelled), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, depends_on[], blocked_by[], ready, lease?{holder, expires_at}}], next_cursor?}` |
-| `task_claim` | write | `bundle` (required), `path` or `next: true`, `prefix`, `holder` | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at} \| null, renewed?}` — `content` is the task's file (the work), windowed like a concept's; `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. |
+| `task_create` | write | `bundle`, `title` (required), `description`, `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body`, `derived_from[]` (1–200 episode ids the task comes from, cited on it as on any write) | `{bundle, path, title, status, version}`. Does not claim. |
+| `task_list` | read | `bundle` (required), `status` (default `open`: the work that waits; in_progress \| done \| failed \| cancelled \| `all`), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}}], next_cursor?}` — `notes` on a task is the count of its journal |
+| `task_claim` | write | `bundle` (required), `path` or `next: true`, `prefix`, `holder`, `session`, `harness`, `machine` | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?[]} \| null, renewed?}` — `content` is the task's file (the work), windowed like a concept's; `notes` is the newest notes of the task's journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal (the head of the journal is read back inside the claim's own request); `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. |
 | `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason` (with `fail`) | `{bundle, path, status, version}`. Only the holder may. |
+| `task_note` | write | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal: where a worker says where it stopped. The lease rule: the holder of the task's lease notes freely; a lease of another token refuses the note, naming the holder and the end of the lease; a token that holds no lease notes an open task. The audit row is `task.note`, identifiers only — never the text. |
 
 `task_claim` always answers one shape: the task under `task`, or `null`.
+
+A task's notes are separate nodes behind the task's node (label
+`TaskNote`, edge `HAS_NOTE` from the task's `Concept`), not a property of
+the task and not a part of its body. **The owner's choice was open**: PLAN
+§3 recommended «a node behind the task», nobody chose, so this is the
+default taken (2026-12-05) and the owner may overturn it with one word. A
+note is never OKF content: `capsa export` writes none, `capsa import`
+prunes nothing for them, and a task's delete drops its notes in the same
+request. The order of the journal is the note's own id — monotonic, newest
+last; no counter, no version; time is the server's (`at`, epoch ms).
+`task_list` answers `notes` on every task — the count of its journal, one
+read for the page's tasks.
+
+**Who holds a lease** (2026-12-05). The lease of a task names a session, a
+harness and a machine beside the holder, and `task_list`'s `lease` and
+`task_claim`'s task answer them as `{holder, session, harness, machine,
+claimed_at, expires_at}` — `unknown` where no source named one; nothing is
+guessed. The sources, the first that is not empty winning for each: the
+headers `X-Capsa-Session`, `X-Capsa-Harness` and `X-Capsa-Machine` of the
+request — what a remote client configures once, so a static value is the
+same for every session of that client; then the client's own name for the
+harness, `clientInfo` as `name@version`, which under this revision rides in
+the `_meta` of every request (SEP-2575) — `unknown` for a client that sends
+none on the request itself: OpenCode 2.4.1 carries it on `server/discover`
+and in the handshake, not on a `tools/call` (measured 2026-12-05), so over
+HTTP its harness is `unknown` unless a header names it, and over stdio it is
+the handshake's; then the parameters `session`, `harness`, `machine` of `task_claim`,
+each an identifier — 1 to 100 characters of letters, digits and `. _ @ : -`,
+`invalid` otherwise, the schema and the handler both. A parameter fills what
+the transport left empty and never what it named. A value a transport or an
+entry gives outside the grammar is dropped — `unknown`, never a refused
+claim. Over stdio the environment stands in for the headers (§7). They are
+identifiers, never content: they reach no log line, and the audit rows
+`task.claim` and `task.release` carry them.
 
 ### Skills
 
@@ -664,6 +722,17 @@ Only the protocol reaches stdout; diagnostics go to stderr. It ends when the
 client closes the stream, and a signal ends it cleanly. The catalog is the
 token's, on the configured groups, as over HTTP.
 
+A stdio server is a process of the harness's, so it reads who is calling
+from **its environment**: `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE`
+(§6, "Who holds a lease") — each an identifier of at most 100 characters,
+unset meaning unknown. They are not settings of the server: `capsa serve`
+never reads them, `capsa config` does not list them, and what a harness
+puts there is the harness's own — a client that expands a variable per
+session in a server's environment can name the session truly; neither
+OpenCode 2.4.1 nor Claude Code 2.0.76 put a session id there by itself
+(measured 2026-12-05). The harness is the handshake's `clientInfo` when the
+environment names none.
+
 ## 8. Settings
 
 | Variable | Default | Meaning |
@@ -678,7 +747,7 @@ token's, on the configured groups, as over HTTP.
 Registered: the memory tools, `memory_edit` and `memory_changes` (phase 3),
 `expected_version` on every write (absent, `0`, `n` — one meaning
 everywhere), `changed` in the answers of the writes, the skill files on
-`skill_put` and `skill_get` (one transaction), `fields` on `memory_search`
+`skill_put` and `skill_get` (one request), `fields` on `memory_search`
 and `memory_list`, and the consolidation queue — `memory_inbox`,
 `memory_consolidate` in the `consolidate` group, `derived_from` on
 `memory_put` and `memory_edit` (§6b). Not built, and why:

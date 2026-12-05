@@ -131,9 +131,11 @@ func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
 		require.NoError(t, err)
 	}
 	svc.embed = &renamedProvider{Provider: fake, name: "other-model"}
-	// The chunk of "legacy" loses its record — made before 000005.
-	_, err := f.pool.Exec(ctx, `UPDATE memory_chunks SET embedding_model = NULL
-		WHERE concept_id = (SELECT id FROM memory_concepts WHERE path = 'legacy' AND bundle_id = (SELECT id FROM memory_bundles WHERE slug = $1))`, f.slug)
+	// The chunk of "legacy" loses its record — made before the model was
+	// kept: the property goes, the vector stays.
+	_, err := f.client.Cypher(ctx, "unrecord_model",
+		"MATCH (c:Concept {key: $key})-[:HAS_CHUNK]->(k:Chunk) REMOVE k.embedding_model",
+		map[string]any{"key": f.slug + "/legacy"})
 	require.NoError(t, err)
 	paths := func(q string) []string {
 		res, err := svc.Search(ctx, writer, &Query{Text: q, Bundle: f.slug})
