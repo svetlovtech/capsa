@@ -41,11 +41,10 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 	assert.Equal(t, "${CAPSA_EMBEDDINGS_MODEL:-"+defaultEmbeddingsModel+"}", env["CAPSA_EMBEDDINGS_MODEL"],
 		"the compose default of the embeddings model is the binary's")
 	// An unset value is off, not a default written there — for the reranker
-	// and the embeddings, and for the settings a compose run had no way to
-	// reach before 0.2.0: the tool groups, the fallback endpoint, the
-	// data-collection request and the index's width.
+	// and the embeddings, and for the settings that only ever pass through:
+	// the tool groups, the fallback endpoint and the data-collection request.
 	for _, k := range []string{"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_RERANK_BASE_URL", "CAPSA_TOOLS",
-		"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_DATA_COLLECTION", "CAPSA_VECTOR_EF_SEARCH",
+		"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
 		"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS"} {
 		assert.Equal(t, "${"+k+":-}", env[k], "%s passes through, and an unset value is off, not a default written here", k)
 	}
@@ -65,13 +64,12 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 	assert.Equal(t, []string{"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION"}, bareNames, "no default here, not even an empty one")
 }
 
-// One ParadeDB image everywhere: the compose file's database, the two
-// services of the CI workflow and the container the smoke test starts all
-// name the same pinned tag, so a run on one machine is a run on another.
-// The requirement the binary checks is a version (pg_search 0.27+); the tag
-// is what capsa itself is tested on.
-func TestOneParadeDBImageEverywhere(t *testing.T) {
-	const tag = "paradedb/paradedb:0.27.1-pg17"
+// One HelixDB image everywhere it exists today: the compose file's server
+// and the test harness's pinned tag are the same, so a run on one machine is
+// a run on another. ci.yml and scripts/smoke.sh join this test when the
+// wiring's CI step carries the server to them (W1e).
+func TestOneHelixImageEverywhere(t *testing.T) {
+	const image = "ghcr.io/helixdb/helixdb:v0.0.21"
 	raw, err := os.ReadFile("docker-compose.yml")
 	require.NoError(t, err)
 	var compose struct {
@@ -80,14 +78,7 @@ func TestOneParadeDBImageEverywhere(t *testing.T) {
 		} `yaml:"services"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &compose))
-	assert.Equal(t, tag, compose.Services["postgres"].Image, "docker-compose.yml")
-
-	workflow, err := os.ReadFile(".github/workflows/ci.yml")
-	require.NoError(t, err)
-	assert.Equal(t, 2, strings.Count(string(workflow), "image: "+tag), "the test and smoke services of ci.yml")
-	assert.NotContains(t, string(workflow), "pgvector/pgvector", "no second database image in CI")
-
-	smoke, err := os.ReadFile("scripts/smoke.sh")
-	require.NoError(t, err)
-	assert.Contains(t, string(smoke), `PG_IMAGE="${SMOKE_PG_IMAGE:-`+tag+`}"`, "scripts/smoke.sh's throwaway container")
+	assert.Equal(t, image, compose.Services["helix"].Image, "docker-compose.yml")
+	assert.NotContains(t, compose.Services, "postgres", "the PostgreSQL service has gone")
+	assert.NotContains(t, string(raw), "paradedb/paradedb", "no ParadeDB image anywhere in the compose file")
 }
