@@ -134,7 +134,7 @@ golangci-lint run ./...                     # the CI gate (.golangci.yml; run fr
 golangci-lint fmt ./...                     # gofmt + goimports
 make smoke                                  # end-to-end: build, doctor, serve, import, MCP search, export
 go run ./cmd/capsa lint --dir testdata/smoke # the linter over a directory; no server, exit 0
-go run ./cmd/capsa lint --rules              # the registry: 46 ids with their severity
+go run ./cmd/capsa lint --rules              # the registry: 47 ids with their severity
 CAPSA_TOKEN=mem_… go run ./cmd/capsa mcp      # the same tools over stdio, as that token (only the protocol on stdout)
 scripts/thirdparty.sh                        # every module the binary bundles, with its licence; non-zero on one it does not know
 ```
@@ -523,7 +523,7 @@ what follows the release is listed as *next*.
    (`internal/service/skills.go`), the separate `skills` scope, the tools
    `skill_list`, `skill_get`, `skill_put`, `skill_deprecate`, and the admin
    routes; and a skill as a folder (item 4).
-7. **The OKF linter** — done: 46 rules in `okf`, `capsa lint` with `--fix`, the
+7. **The OKF linter** — done: 47 rules in `okf`, `capsa lint` with `--fix`, the
    service's `LintBundle`/`FixBundle`, the `okf_lint` tool and the admin routes
    (`docs/lint.md`).
 8. **MCP revision 2026-07-28** — done on `main`: the official SDK

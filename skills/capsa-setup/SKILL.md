@@ -553,9 +553,9 @@ tools the user will see:
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
 | `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?`, `derived_from?[]` (episodes it comes from) | write |
-| `task_list` | a bundle's open tasks by default (`status` for another one, `all` for every): status, dependencies, `ready`, the live lease | read |
-| `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one with `next: true` and `prefix?` | write |
-| `task_update` | `action: complete`, `fail` or `release`, with `reason?` | write |
+| `task_list` | a bundle's open tasks by default (`status` for another one, `all` for every): status, `rank` (the board's order, the lowest first), dependencies, `ready`, the live lease | read |
+| `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one — the board's order, the lowest `rank` first — with `next: true` and `prefix?` | write |
+| `task_update` | `action: complete`, `fail`, `cancel` or `release` on a task the token holds (`reason?` with `fail`); `cancel` on an open task and `reopen` on a closed one (`done`, `failed`, `cancelled`) by any writer | write |
 | `task_note` | a note in the task's journal — where a worker says where it stopped; a node behind the task — the owner's choice was open; this is the default taken; `bundle`, `path`, `text` (1–2 000 characters after trimming); the lease rule holds: the holder notes freely, another token's lease refuses, a task with no lease takes a note from any token; `capsa export` writes none and `capsa import` prunes nothing for them | write |
 | `skill_list` | the current skills of a bundle, by name | read |
 | `skill_get` | one skill by `name` — `content` is its `SKILL.md` and `files` its other files; with `file`, that file's text, windowed | read |
@@ -587,7 +587,10 @@ directories, and `docker compose exec capsa /capsa import --dir ~/notes/kb`
 fails with `open bundle root: ... no such file or directory`. Two types mean
 more: `type: Task` (a lifecycle in `status`:
 open, in_progress, done, failed, cancelled; dependencies in
-`x-capsa-depends-on`) and `type: Skill` (`name`, `description`; the body is
+`x-capsa-depends-on`; `x-capsa-rank` — an integer — is its place in the
+board's order, the order `task_claim next` follows; a task without one takes
+its creation time, and only the admin route `POST …/tasks/reorder` moves a
+task (`rank`, or `before` another task's path)) and `type: Skill` (`name`, `description`; the body is
 the instruction text). A skill is a folder: `<name>/SKILL.md` and the files
 it needs travel together (UTF-8 text, at most 64 KiB a file and 64 files a
 skill) — so `capsa import --dir <skills-root> --slug SLUG --skills` brings a
@@ -595,7 +598,7 @@ directory of Agent Skills in, and `capsa export --slug SLUG --dir DIR
 --skills` writes the folders back (`docs/skills.md`).
 
 ```bash
-capsa lint --dir ~/notes/kb                       # 46 rules against OKF v0.3; an error means not conformant
+capsa lint --dir ~/notes/kb                       # 47 rules against OKF v0.3; an error means not conformant
 capsa import --dir ~/notes/kb --slug kb            # --prune drops concepts deleted from the directory
 capsa stats                                       # concepts stored; pending = chunks still waiting for an embedding
 capsa index                                       # embeds pending chunks (needs an embeddings endpoint)
@@ -715,6 +718,8 @@ names that machine's env file.
 | `memory_put` answers `a verified event is added or changed, and only an "admin" token writes one` | the file carries a `verified` event that is new or changed, and the token is not an admin | by design: a person's badge is an admin's to write; drop the event from the file |
 | `task_claim` answers `task is claimed by another holder` | another token holds a live lease | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s), or claim the next ready task |
 | `task_update` answers `task is not claimed by this token` | the lease ran out and the server returned the task to `open`, or another token holds it | claim it again, then update |
+| `task_update` answers `... is done, not open or in progress` or `... is open, not a closed task` | `cancel` on a task that is not open or claimed, or `reopen` on one that is not closed | nothing to do: `reopen` a closed task first, or leave an open one |
+| `task_update` answers `... is held by another token (<holder>)` | `cancel` on a task another token has claimed, or `reopen` on a closed task whose lease another token left and the janitor has not cleared yet | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s); an *open* task is cancelled by any writer |
 | `memory_changes` answers `{"changes": [], "next_cursor": N}` on the first call | `since` was absent: a baseline at the head, nothing replayed — not an error | store `next_cursor` and ask again with `since: N`; `since: 0` for the whole history |
 | `memory_inbox` answers `"mode": "time"` with a `fallback_reason` | no embeddings provider (or it failed): episodes in time order, one cluster each, no candidates | set an endpoint for clusters and candidates; the agent can still read and consolidate the notes |
 | MCP client says the server is unreachable | the server binds loopback and the client runs elsewhere (container, VM, WSL) | expose it deliberately: a reverse proxy with TLS in front, or `CAPSA_HTTP_ADDR=0.0.0.0:8116` on a trusted network — tokens still gate every route |

@@ -190,7 +190,7 @@ const taskUpdateSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "path": {"type": "string"},
-    "action": {"type": "string", "enum": ["complete", "fail", "release"]},
+    "action": {"type": "string", "enum": ["complete", "fail", "cancel", "release", "reopen"]},
     "reason": {"type": "string", "description": "With fail: why (stored under ## Outcome)"}
   },
   "required": ["bundle", "path", "action"],

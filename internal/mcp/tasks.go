@@ -27,8 +27,9 @@ var (
 	}
 	taskListTool = &gomcp.Tool{
 		Name: "task_list",
-		Description: "See a bundle's open tasks in path order: ready ones task_claim takes, blocked ones with blocked_by; " +
-			"other statuses with status (all for every one). Tasks are work, not knowledge: memory_search never shows them. Follow next_cursor.",
+		Description: "See a bundle's open tasks in path order, each with rank — the board's order task_claim next follows, lowest first: " +
+			"ready ones task_claim takes, blocked ones with blocked_by; other statuses with status (all for every one). " +
+			"Tasks are work, not knowledge: memory_search never shows them. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(taskListSchema),
 	}
@@ -40,8 +41,9 @@ var (
 		InputSchema: json.RawMessage(taskClaimSchema),
 	}
 	taskUpdateTool = &gomcp.Tool{
-		Name:        "task_update",
-		Description: "Close a task you hold — complete, or fail with a reason — or release it back to open. Only the token that claimed it can.",
+		Name: "task_update",
+		Description: "Close a task: complete, fail with a reason, cancel, or release it back to open; " +
+			"reopen a done, failed or cancelled task. A claimed task is its holder's alone; an open one is cancelled and a closed one reopened by any writer.",
 		Annotations: &additive,
 		InputSchema: json.RawMessage(taskUpdateSchema),
 	}
@@ -381,8 +383,12 @@ func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in ta
 		v, err = s.svc.CompleteTask(ctx, tok, in.Bundle, in.Path, "")
 	case "fail":
 		v, err = s.svc.FailTask(ctx, tok, in.Bundle, in.Path, "", in.Reason)
+	case "cancel":
+		v, err = s.svc.CancelTask(ctx, tok, in.Bundle, in.Path, "")
 	case "release":
 		v, err = s.svc.ReleaseTask(ctx, tok, in.Bundle, in.Path, "")
+	case "reopen":
+		v, err = s.svc.ReopenTask(ctx, tok, in.Bundle, in.Path, "")
 	default:
 		return invalid("task_update", "unknown action %q", in.Action), out, nil
 	}
