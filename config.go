@@ -128,6 +128,12 @@ type Config struct {
 	// service.RecipeV2 the concept's title before the chunk's text. A vector's
 	// identity is the model and the recipe: a switch makes every vector again.
 	EmbeddingsRecipe string
+	// FTSNorm is the word search's opt-in normalisation (CAPSA_FTS_NORM=1):
+	// a chunk's heading and text are normalised at the write into
+	// `text_norm`, under an index of its own, and the word search reads that
+	// property. Off, the word search reads a chunk's `text` as the engine
+	// tokenises it.
+	FTSNorm bool
 	// IndexInterval is how often the worker embeds chunks left pending and
 	// releases the task leases that ran out.
 	IndexInterval time.Duration
@@ -238,6 +244,11 @@ func LoadConfig(envFile string) (Config, error) {
 	if v := os.Getenv("CAPSA_EMBEDDINGS_INPUT_TYPE"); v != "" {
 		if cfg.EmbeddingsInputType, err = strconv.ParseBool(v); err != nil {
 			return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
+		}
+	}
+	if v := os.Getenv("CAPSA_FTS_NORM"); v != "" {
+		if cfg.FTSNorm, err = strconv.ParseBool(v); err != nil {
+			return cfg, fmt.Errorf("CAPSA_FTS_NORM must be a boolean, got %q", v)
 		}
 	}
 	if cfg.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
@@ -418,12 +429,20 @@ func (c *Config) NewClient() (*helixdb.Client, error) {
 // provider. A nil client keeps today's meaning: a Config built by hand in a
 // test, whose repository is built over the harness's client by the test.
 func (c *Config) NewRepo(ctx context.Context, client *helixdb.Client) (*store.Repo, error) {
+	repo := store.New(client)
 	if client != nil {
-		if _, err := client.Ensure(ctx, c.VectorWidth()); err != nil {
+		var optIn []helixdb.Index
+		if c.FTSNorm {
+			optIn = append(optIn, helixdb.NormalisedIndex())
+		}
+		if _, err := client.EnsureWith(ctx, c.VectorWidth(), optIn...); err != nil {
 			return nil, err //nolint:wrapcheck // the error is the doctor's own ("index …: …": what is missing and the fix); a prefix here hid it
 		}
 	}
-	return store.New(client), nil
+	// The word search's normalisation is read by a write and by a search
+	// alike: it is set here, before the first request.
+	repo.SetNormalisedWords(c.FTSNorm)
+	return repo, nil
 }
 
 // VectorWidth is the width the vector indexes are built at: the configured
