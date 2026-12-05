@@ -889,6 +889,28 @@ func (s *Service) relinkBundle(ctx context.Context, slug string) (int, error) {
 	return edges, wrap("relink bundle", err) //nolint:wrapcheck // wrap is the service's wording of a repository error
 }
 
+// RelinkAll is the relink pass: every bundle is linked again from its stored
+// files — what the server runs once at its start, for a write that stopped
+// between its two steps (the concept stands; its inbound links waited for
+// this pass or for the next write of theirs). A bundle's failure ends the
+// pass with what was done before it — counted, as the answer says — and the
+// next start tries again.
+func (s *Service) RelinkAll(ctx context.Context) (bundles, edges int, err error) {
+	rows, err := s.repo.ListBundles(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("list bundles: %w", err)
+	}
+	for i := range rows {
+		n, err := s.relinkBundle(ctx, rows[i].Slug)
+		if err != nil {
+			return bundles, edges, fmt.Errorf("relink %s: %w", rows[i].Slug, err)
+		}
+		bundles++
+		edges += n
+	}
+	return bundles, edges, nil
+}
+
 func slugRune(r rune) bool {
 	return r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_'
 }
