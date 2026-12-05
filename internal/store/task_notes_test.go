@@ -258,7 +258,7 @@ func TestTaskDeleteDropsItsNotes(t *testing.T) {
 	assert.Equal(t, int64(0), held)
 	assert.Empty(t, notesOf(t, r, task), "the notes went with the task")
 	assert.Len(t, notesOf(t, r, kept), 1, "the other task's journal stays")
-	left, err := r.Rows(ctx, NewPage(helixdb.LabelTaskNote))
+	left, err := r.Rows(ctx, NewPage(helixdb.LabelTaskNote).Limit(5))
 	require.NoError(t, err)
 	assert.Len(t, left, 1, "no orphan behind the task")
 	edges, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("bundle_id", b.ID).Props("$id", "path"))
