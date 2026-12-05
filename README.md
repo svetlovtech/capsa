@@ -674,6 +674,8 @@ The first user cannot come from the API either: `capsa user add --login NAME` ma
 
 **The wait.** A login is one PBKDF2-HMAC-SHA256 at 600,000 iterations: 342 ms on the 4-vCPU virtual machine that measured it (`BenchmarkPasswordHash`, one run without `-race`, 2026-12-05). An unknown login costs the same work and answers the same 401 as a wrong password — the audit log alone tells them apart (`session.login` with `reason: password`, `disabled` or `throttled`; identifiers only, never a password). After four failed logins of one login, or from one peer, inside a minute, the fifth is refused with 429 until the minute has passed, its password not hashed at all.
 
+**The requests.** Counted by the engine's own diagnostics (2026-12-05): a login that opens is two requests (the user, the session with its audit row) and a refused one two (the read, the audit row); under a session the gate costs one read before any route — `/me` is three in all, one page of the admin API two — and the logout four.
+
 ## Development
 
 ```bash
