@@ -246,7 +246,7 @@ func TestEmbedPending(t *testing.T) {
 	// A provider that was down at import time leaves the chunks pending;
 	// embedPending embeds them, batch by batch, and says so on stderr as it
 	// goes: the service's own log line, one a batch.
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	svc := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(stderr{}, nil)), service.Config{})
 	dir := longBundle(t)
 	st, err := svc.ImportBundle(t.Context(), "test", dir, "kb", false, false)

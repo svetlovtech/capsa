@@ -61,8 +61,9 @@ import (
 // Default image the server binary is copied out of, and the container runs.
 const defaultImage = "ghcr.io/helixdb/helixdb:v0.0.21"
 
-// DefaultDim is the width of the two vector indexes New builds: the stored
-// embedding size, as every provider's dimension is expected to be.
+// DefaultDim is the width of the two vector indexes New builds: the shipped
+// one, store.VectorDim (a test in internal/store pins that the two agree —
+// this package cannot import it), as every fixture's provider is.
 const DefaultDim = 1024
 
 // defaultFlush is how often the server flushes its write-ahead log: every

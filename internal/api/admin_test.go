@@ -225,7 +225,7 @@ func (s *stubReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 func TestAdminSearchPlayground(t *testing.T) {
 	var logs bytes.Buffer
 	rr := &stubReranker{}
-	svc := service.New(store.New(testdb.New(t)), embed.NewFake(1024), slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20})
+	svc := service.New(store.New(testdb.New(t)), embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20})
 	handler := NewHandler(svc)
 	h := http.NewServeMux()
 	handler.Register(h)
