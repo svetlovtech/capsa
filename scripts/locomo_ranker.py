@@ -5,6 +5,7 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import tempfile
 from urllib.request import urlopen
 
 import numpy as np
@@ -37,7 +38,7 @@ class Handler(BaseHTTPRequestHandler):
             encoded = self.server.tokenizer.encode_batch(pairs)
             values = {name: np.array([getattr(pair, field) for pair in encoded], dtype=np.int64)
                       for name, field in self.server.inputs.items()}
-            logits = self.server.model.run(None, values)[0].reshape(-1)
+            logits = self.server.model.run(None, values)[0].reshape(len(pairs))
             scores = 1 / (1 + np.exp(-logits))
             result = json.dumps({"results": [{"index": i, "relevance_score": float(score)}
                                              for i, score in enumerate(scores)]}).encode()
@@ -65,7 +66,10 @@ if __name__ == "__main__":
         dest = args.cache / Path(name).name
         if not dest.is_file():
             with urlopen(f"https://huggingface.co/{MODEL}/resolve/{REV}/{name}", timeout=120) as r:
-                dest.write_bytes(r.read())
+                with tempfile.TemporaryDirectory(dir=args.cache) as tmp:
+                    downloaded = Path(tmp) / dest.name
+                    downloaded.write_bytes(r.read())
+                    downloaded.replace(dest)
     weights = args.cache / "model_quantized.onnx"
     if sha256(weights.read_bytes()).hexdigest() != WEIGHTS:
         raise ValueError("cross-encoder checksum mismatch")
