@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -307,4 +309,51 @@ func TestCountAnswersANumber(t *testing.T) {
 	n, err := countOf(out["n"])
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), n)
+}
+
+// fingerprint is a chunk's hash as the listing makes it: the heading, a NUL,
+// the text.
+func fingerprint(heading, text string) string {
+	sum := sha256.Sum256([]byte(heading + "\x00" + text))
+	return hex.EncodeToString(sum[:])
+}
+
+// The chunks of one concept: in ordinal order, after a bound, each with the
+// size and the hash of its text and the state of its vector — pending by the
+// exact rule — and never the text nor the vector.
+func TestListChunksOf(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	res := putConcept(t, r, b, "a", "first", "second", "third")
+	n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{1}, [][]float32{unit(1)})
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+
+	chunks, err := r.ListChunksOf(ctx, res.ID, -1, 0, "m")
+	require.NoError(t, err)
+	assert.Equal(t, []ChunkSummary{
+		{Ord: 0, Heading: "a", Size: 5, Hash: fingerprint("a", "first"), Pending: true},
+		{Ord: 1, Heading: "a", Size: 6, Hash: fingerprint("a", "second"), EmbeddingModel: "m"},
+		{Ord: 2, Heading: "a", Size: 5, Hash: fingerprint("a", "third"), Pending: true},
+	}, chunks)
+
+	// With no model named every vector is as good as any other's: only a
+	// missing one is pending.
+	chunks, err = r.ListChunksOf(ctx, res.ID, -1, 0, "")
+	require.NoError(t, err)
+	assert.Equal(t, []bool{true, false, true}, []bool{chunks[0].Pending, chunks[1].Pending, chunks[2].Pending})
+
+	// A bound and a limit cut the page; the pending rule holds inside it.
+	chunks, err = r.ListChunksOf(ctx, res.ID, 0, 1, "m")
+	require.NoError(t, err)
+	assert.Equal(t, []int{1}, []int{chunks[0].Ord})
+	assert.False(t, chunks[0].Pending)
+	chunks, err = r.ListChunksOf(ctx, res.ID, 0, 0, "m")
+	require.NoError(t, err)
+	assert.Equal(t, []int{1, 2}, []int{chunks[0].Ord, chunks[1].Ord})
+
+	chunks, err = r.ListChunksOf(ctx, 9999, -1, 0, "m")
+	require.NoError(t, err)
+	assert.Empty(t, chunks, "a concept that is not there has none")
 }

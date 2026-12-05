@@ -289,7 +289,7 @@ Errors are JSON: `{"detail": "…"}`. `bearer.Wrap` is the one gate for both the
 
 MCP tools (`internal/mcp`; [mcp.md](mcp.md) is the contract, and the README's "MCP tools" table is the one user-facing table): twenty registered, in five groups and the house order of `tools/list` — the memory group `memory_search`, `memory_get`, `memory_list`, `memory_changes` (read), `memory_edit`, `memory_put`, `memory_deprecate`, `memory_remember` (write); the `consolidate` group `memory_inbox` (read) and `memory_consolidate` (write); `okf_lint` (read; `write` for `fix: apply`); the task group `task_list` (read), `task_claim`, `task_create`, `task_update` (write); the skill group `skill_list`, `skill_get` (read), `skill_put`, `skill_deprecate` (`skills`); and `memory_whoami`, every valid token's. `memory` is always on; the other four are `CAPSA_TOOLS`. Every answer is one JSON object in `structuredContent` and as the text, with an `outputSchema` the SDK derives from the output struct; an error is an `isError` result naming the tool and the cause; nothing is larger than `CAPSA_MCP_MAX_RESULT_BYTES` ([§11](#11-the-surfaces-in-one-picture) has the picture).
 
-Admin REST API (`internal/api/admin.go`), 29 routes behind `admin`, a bundle-restricted token seeing its bundles only (the routes of the whole installation answer 403):
+Admin REST API (`internal/api/admin.go`), 34 routes behind `admin`, a bundle-restricted token seeing its bundles only (the routes of the whole installation answer 403):
 
 | Method and path | Body / query | Response |
 | --------------- | ------------ | -------- |
@@ -299,6 +299,9 @@ Admin REST API (`internal/api/admin.go`), 29 routes behind `admin`, a bundle-res
 | `GET /api/admin/bundles/{slug}/concepts` | `?prefix=`, `?include_deprecated=true` | `{concepts: […]}` |
 | `GET /api/admin/bundles/{slug}/concepts/{path...}` | — | the concept view |
 | `PUT /api/admin/bundles/{slug}/concepts/{path...}` | `{content, expected_version?}` | 201 or 200 `{bundle, path, version, created, status, trust_tier}`; 409 on a version mismatch |
+| `GET /api/admin/bundles/{slug}/versions/{path...}`, `GET …/version/{n}/{path...}` | `?limit=`, `?before=` on the list | the concept's versions newest first — `version`, `actor`, `created_at`, `size`, `content_hash`, a page with `next_before` — and one of them whole; the kind comes before the path because the mux cannot follow a `{path...}` wildcard with a literal |
+| `GET /api/admin/bundles/{slug}/chunks/{path...}` | `?limit=`, `?after=` | the concept's chunks in ordinal order — `ord`, `heading`, `size`, `hash`, `embedding_model`, `pending` — a page with `next_after`; never the text, never the vector |
+| `GET /api/admin/bundles/{slug}/lease/{path...}` | — | the lease on a task — `{lease: {holder, claimed_at, expires_at, live}}`, or `null` — as data for the reader; never the token's id |
 | `GET /api/admin/bundles/{slug}/episodes` | `?limit=` (default 50, clamped 20–200) | `{episodes: [{id, content, actor, happened_at, consolidated_at, outcome, cited_by}], remaining}` — each note with its state and the concepts written from it |
 | `GET /api/admin/search` | `?q=`, `?bundle=`, `?limit=`, `?mode=vector\|word`, `?rerank=on\|off` | the `memory_search` answer with `latency_ms` and each hit's `source`, `ord` and `search_score`, with the admin token as the caller |
 | `POST /api/admin/bundles/{slug}/episodes/consolidate` | `{episodes, outcome, paths, task}` | the mark, as `memory_consolidate` makes it — for a person clearing junk from the queue |

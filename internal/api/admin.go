@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
@@ -44,6 +45,15 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("GET", "/bundles/{slug}/concepts", h.listConcepts)
 	route("GET", "/bundles/{slug}/concepts/{path...}", h.getConcept)
 	route("PUT", "/bundles/{slug}/concepts/{path...}", h.putConcept)
+	// A concept's versions and chunks are named by the path after the kind:
+	// the mux cannot follow a {path...} wildcard with a literal, so
+	// …/concepts/{path...}/versions is no pattern it takes. One version is
+	// the singular, its number before the path: …/versions/{n}/{path...}
+	// would take every two-segment path of the list.
+	route("GET", "/bundles/{slug}/versions/{path...}", h.listVersions)
+	route("GET", "/bundles/{slug}/version/{n}/{path...}", h.getVersion)
+	route("GET", "/bundles/{slug}/chunks/{path...}", h.listChunks)
+	route("GET", "/bundles/{slug}/lease/{path...}", h.getLease)
 	route("GET", "/bundles/{slug}/episodes", h.listEpisodes)
 	route("POST", "/bundles/{slug}/episodes/consolidate", h.consolidateEpisodes)
 	route("GET", "/search", h.search)
@@ -185,6 +195,57 @@ func (h *Handler) putConcept(w http.ResponseWriter, r *http.Request) {
 		"bundle": v.Bundle, "path": v.Path, "version": v.Version, "created": created,
 		"status": v.Status, "trust_tier": v.TrustTier,
 	})
+}
+
+// listVersions lists a concept's versions, newest first: the number, the
+// actor, the time and the size of each, never the content — one version is
+// getVersion. before is the lowest version the last page showed; limit 0 is
+// the default page. A bundle outside the token's restriction, or a concept
+// that is not there, answers 404, through the service.
+func (h *Handler) listVersions(w http.ResponseWriter, r *http.Request) {
+	out, err := h.svc.ConceptVersions(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"),
+		max(httpx.QueryInt(r, "before", 0), 0), httpx.QueryInt(r, "limit", 0))
+	respond(w, out, err)
+}
+
+// getVersion answers one version of a concept as it was written. A number
+// that is no version answers 404, like a concept that is not there.
+func (h *Handler) getVersion(w http.ResponseWriter, r *http.Request) {
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 1 {
+		respond(w, nil, fmt.Errorf("%w: version %q", store.ErrNotFound, r.PathValue("n")))
+		return
+	}
+	out, err := h.svc.ConceptVersion(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"), n)
+	respond(w, out, err)
+}
+
+// listChunks lists a concept's chunks in ordinal order: the place, the
+// heading, the size of the text, a hash of it and the state of its vector.
+// after is the last ordinal the previous page showed (absent: from the
+// first); limit 0 is the default page.
+func (h *Handler) listChunks(w http.ResponseWriter, r *http.Request) {
+	after := -1
+	if r.URL.Query().Has("after") {
+		after = httpx.QueryInt(r, "after", -1)
+	}
+	out, err := h.svc.ConceptChunks(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"),
+		after, httpx.QueryInt(r, "limit", 0))
+	respond(w, out, err)
+}
+
+// getLease answers the lease on a task as data: the holder's name, since
+// when, until when, and whether it still runs — {"lease": null} when none
+// sits on it. A concept that is not a task answers 404. Never the token's
+// id: the audit's rule for a lease is the answer's.
+func (h *Handler) getLease(w http.ResponseWriter, r *http.Request) {
+	fact, err := h.svc.ConceptLease(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"))
+	respond(w, leaseView{Lease: fact}, err)
+}
+
+// leaseView is the lease route's answer: the fact, or null for none.
+type leaseView struct {
+	Lease *service.LeaseFact `json:"lease"`
 }
 
 // search runs a search the way memory_search does, with the admin token as
