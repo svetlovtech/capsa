@@ -211,6 +211,15 @@ docker compose exec capsa /capsa token create --name agent --scopes read,write -
               now search the imported notes.
             </p>
             <details>
+              <summary>Other ways to install</summary>
+              <p>
+                Build from <code>main</code> with Go 1.27 using
+                <code>go install github.com/svetlovtech/capsa/cmd/capsa@main</code>, or run the
+                <code>ghcr.io/svetlovtech/capsa:edge</code> image alongside HelixDB.
+                <a href="https://github.com/svetlovtech/capsa#get-it">Check the release status and installation commands</a>.
+              </p>
+            </details>
+            <details>
               <summary>Use a local embedding model</summary>
               <p>
                 With Ollama running on the host, pull <code>bge-m3</code>, then set these values in the
@@ -492,6 +501,20 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
                 >NFCorpus and SciFact benchmark</a
               >.
             </p>
+            <details>
+              <summary>Rank and latency measurements</summary>
+              <div class="measure-scroll" tabindex="0" role="region" aria-label="Search measurements">
+                <table>
+                  <caption>Recall at ranks 1, 3, 5 and 10, mean reciprocal rank, and median search time</caption>
+                  <thead><tr><th scope="col">Method</th><th scope="col">R@1</th><th scope="col">R@3</th><th scope="col">R@5</th><th scope="col">R@10</th><th scope="col">MRR@10</th><th scope="col">Median</th></tr></thead>
+                  <tbody>
+                    <tr><th scope="row">Words</th><td>30%</td><td>50%</td><td>59%</td><td>67%</td><td>0.419</td><td>116 ms</td></tr>
+                    <tr><th scope="row">Vectors</th><td>51%</td><td>74%</td><td>80%</td><td>86%</td><td>0.641</td><td>829 ms</td></tr>
+                    <tr><th scope="row">Reranked vectors</th><td>64%</td><td>89%</td><td>90%</td><td>90%</td><td>0.761</td><td>1,434 ms</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </details>
           </figure>
         </section>
         <section class="spread" id="tools" aria-labelledby="tools-title">
@@ -572,6 +595,15 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
               </p>
             </details>
             <details>
+              <summary>What does a search cost?</summary>
+              <p>
+                Word search uses your own server. Semantic search embeds the query and can reuse a cached
+                embedding. A local model runs on your hardware. A hosted provider charges for embeddings
+                and, if enabled, reranking.
+                <a href="https://github.com/svetlovtech/capsa#quality-and-cost">See the measured costs per query and for indexing</a>.
+              </p>
+            </details>
+            <details>
               <summary>What does the model provider see?</summary>
               <p>
                 Word search runs on the graph alone. For semantic search, the embeddings endpoint sees indexed
@@ -593,7 +625,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
               <p>
                 Use an MCP client over Streamable HTTP or stdio. The CLI can print entries for Claude Code,
                 Claude Desktop, Cursor, Codex and OpenCode.
-                <a href="https://github.com/svetlovtech/capsa#readme">Find the client instructions</a>.
+                <a href="https://github.com/svetlovtech/capsa#connect-an-mcp-client">Find the client instructions</a>.
               </p>
             </details>
           </div>
