@@ -117,55 +117,62 @@ capsa version
 
 ### Path C — fully native (no Docker anywhere)
 
-> **Not yet rewritten for HelixDB.** Everything from here to *Embeddings without
-> Docker* is the store capsa had before the graph: none of it applies, and none of
-> it should be run. Until this section is replaced, take path A or B — a binary
-> against a server started by `docker compose up -d helix` works on any host that
-> has Docker once.
+**A HelixDB server on the host: v0.0.21, the version capsa is tested on.** The
+server is one binary, `helix-server`, and a directory that keeps its graph;
+there is nothing to create inside it — capsa builds the graph's indexes at its
+first start, and there are no migrations. How the binary gets onto the host,
+by what the host has:
 
-**PostgreSQL 15 or newer, with pgvector and pg_search, installed on the
-host.** capsa needs **PostgreSQL 15+ with pgvector 0.7+ and pg_search 0.27+
-(ParadeDB)**, each for that exact major version. pg_search's packages are on
-ParadeDB's GitHub Releases (`github.com/paradedb/paradedb/releases`; take the
-file of the current release, 0.27.1 on 2026-12-04), and after installing one
-the server must load the library: add `pg_search` to `shared_preload_libraries`
-in `postgresql.conf` — `SHOW config_file;` names it; keep the libraries
-already listed — and restart PostgreSQL (docs.paradedb.com, read 2026-12-04).
+- **A container runtime once — Docker or Podman — then a plain process.** Take
+  the server out of the image capsa is tested on and run it as the user; nothing
+  of the container stays. Verified here on Linux amd64 (2026-12-05); the image
+  is Linux amd64 and arm64 only.
 
-| OS | PostgreSQL | pgvector | pg_search |
-|---|---|---|---|
-| Debian 12/13, Ubuntu 24.04/26.04 | `sudo apt install postgresql-17` (PGDG repo) | `sudo apt install postgresql-17-pgvector` | the `.deb` of the release for the major and the codename — `postgresql-17-pg-search_0.27.1-1PARADEDB-bookworm_amd64.deb` (Debian 12), `-trixie` (13), `-noble` (Ubuntu 24.04), `-resolute` (26.04) — then `sudo apt install -y /tmp/pg_search.deb` |
-| RHEL / Rocky / Alma 9 and 10 | PGDG repo, `dnf install postgresql17-server` | `dnf install pgvector_17` | `pg_search_17-0.27.1-1PARADEDB.el9.x86_64.rpm` (`el10` for RHEL 10, `aarch64` for arm64): `sudo dnf install -y /tmp/pg_search.rpm` |
-| macOS 15/26, Apple Silicon | Postgres.app (PostgreSQL 18), or a build | ships inside Postgres.app | the `.pkg` of the release for the major — `pg_search@17--0.27.1.arm64_sequoia.pkg` (`tahoe` for 26) — or the installer from Postgres.app's extensions page |
-| Windows | the EDB installer, or WSL with the Debian steps | build with Visual Studio's `nmake` from github.com/pgvector/pgvector, or use WSL | ParadeDB publishes no Windows package: WSL with the Debian steps, or a container |
+  ```bash
+  cid=$(docker create ghcr.io/helixdb/helixdb:v0.0.21)   # podman: the same three commands
+  docker cp "$cid":/bin/helix-server ~/.local/bin/helix-server && docker rm "$cid"
+  mkdir -p ~/.local/share/helix
+  HELIX_HTTP_ADDR=127.0.0.1:6969 HELIX_GRPC_ADDR=127.0.0.1:8081 \
+  HELIX_DATA_DIR="$HOME/.local/share/helix" \
+  HELIX_TELEMETRY_LEVEL=off DO_NOT_TRACK=1 ~/.local/bin/helix-server
+  ```
 
-ParadeDB's own image is the shortcut on any of them: a container of
-`paradedb/paradedb:0.27.1-pg17` on a loopback port is a PostgreSQL with both
-extensions and nothing to install.
+  It answers `/readyz` within a second of its start (`curl -s
+  http://127.0.0.1:6969/readyz`: `"storage":"open"`) and keeps running in the
+  foreground — Ctrl-C stops it; the service unit below runs it instead. Nothing
+  in that line is optional. The two addresses: the bare binary listens on every
+  interface by default — `0.0.0.0:8080` and `0.0.0.0:8081` — and the server has
+  no authentication and no TLS of its own, so any machine that reaches the port
+  reads and writes everything. `HELIX_DATA_DIR`: without it the graph is in
+  memory and lost at the stop — `capsa doctor` warns. The last two variables
+  turn the server's usage telemetry off (it is `basic` by default). Stop a
+  server by its pid, never by a pattern: a `pkill -f` of it ends the shell that
+  runs the command.
 
-Then create the database and its role. Make the role the **owner** of the
-database: on PostgreSQL 15+ only the owner may create tables in `public`, and
-capsa creates its own schema. The role owns capsa's tables and nothing else,
-and the password is stored as SCRAM:
+- **With Docker to stay, the shortest server is one service**: in the clone of
+  path A, `docker compose up -d helix` — then path B, the binary against it.
+  The engine's own CLI (`curl -sSL "https://install.helix-db.com" | bash`, then
+  `helix init local --name capsa` and `helix start capsa --disk --persist`;
+  docs.helix-db.com, "Local server", read 2026-12-05) is the same thing with
+  more steps: it needs Docker or Podman too, it publishes the port on every
+  host interface, and without `--disk` every stop discards the graph. Set
+  `tag = "v0.0.21"` in `helix.toml`'s `[local.capsa]` block before starting
+  it — a saved tag wins over the CLI's — and run `capsa doctor` (step 3).
 
-```sql
--- as the superuser (sudo -u postgres psql, or psql -U postgres)
-CREATE USER capsa WITH PASSWORD 'choose-a-password';
-CREATE DATABASE capsa OWNER capsa;
--- neither extension is "trusted": the superuser enables them once, per database
--- (pg_search brings pgvector with it; it needs pg_search in shared_preload_libraries and a restart first)
-\c capsa
-CREATE EXTENSION IF NOT EXISTS pg_search CASCADE;
-```
+- **No runtime at all, and never**: the engine's release page carries its CLI
+  only (v3.9.0 on 2026-12-05: five `helix-*` binaries, no server), so the
+  server binary is carried from a Linux machine that has one, or built from the
+  engine's source — the build was not run here; say so. On macOS and Windows the
+  image does not run natively either: path A or B, on Linux or with a container
+  runtime.
 
-Without the superuser step `capsa doctor --fix` stops at the extension checks
-and says exactly this; the rest (`GRANT`-free, since the role owns the
-database) is nothing. Keep the database on loopback or a Unix socket
-(`listen_addresses`, `pg_hba.conf`), and `scram-sha-256` for the password:
-capsa is as safe as its PostgreSQL, and the README's "The database's
-protection" section has the whole recipe, encrypted backups included —
-pgBackRest and WAL-G encrypt nothing unless their cipher setting is on.
-
+Then `CAPSA_HELIX_URL=http://127.0.0.1:6969` — in the environment or the env
+file of step 2 — and on to step 2. The server holds everything in plaintext and
+has no authentication of its own: it stays on loopback or a private network,
+behind an authenticating proxy where it must leave the host, with its data
+directory on an encrypted volume and backups whose cipher is on. The README's
+"The database's protection" section has the recipe, each setting's source
+named.
 **Embeddings without Docker: Ollama as a native app** (ollama.com — macOS,
 Windows, Linux). Pull a 1024-dimension model so it matches the stored vectors:
 
@@ -189,11 +196,33 @@ an import with `context deadline exceeded`, and `CAPSA_EMBEDDINGS_TIMEOUT_SECOND
 gives more time — the troubleshooting table has the rows.
 
 **Keep it running without Docker.** Offer a service unit once `capsa serve`
-works in the foreground; ask before installing one.
+works in the foreground; ask before installing one. A server started by hand in
+path C wants one first — `~/.config/systemd/user/helix.service`, the variables
+of its command line (the two units passed `systemd-analyze --user verify` on
+2026-12-05; neither was installed here):
 
-systemd user unit (`~/.config/systemd/user/capsa.service`, then
+```ini
+[Unit]
+Description=HelixDB — the database capsa talks to
+
+[Service]
+Environment=HELIX_HTTP_ADDR=127.0.0.1:6969
+Environment=HELIX_GRPC_ADDR=127.0.0.1:8081
+Environment=HELIX_DATA_DIR=%h/.local/share/helix
+Environment=HELIX_TELEMETRY_LEVEL=off
+Environment=DO_NOT_TRACK=1
+ExecStart=%h/.local/bin/helix-server
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target
+```
+
+Then capsa's systemd user unit (`~/.config/systemd/user/capsa.service`, then
 `systemctl --user daemon-reload && systemctl --user enable --now capsa`;
-`loginctl enable-linger "$USER"` so it survives logout):
+`loginctl enable-linger "$USER"` so it survives logout; with the unit above,
+`After=helix.service` and `Wants=helix.service` in its `[Unit]` block):
 
 ```ini
 [Unit]
