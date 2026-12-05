@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 #
 # scripts/smoke.sh — end-to-end smoke test of the capsa binary against a real
-# PostgreSQL with pgvector and pg_search (ParadeDB). It works locally and in CI (the CI smoke job calls
-# it with CAPSA_BIN pointing at the binary it just built). The first failure
-# ends the run with a non-zero status; everything it prints goes to stderr.
+# HelixDB server. It works locally and in CI (the CI smoke job calls it with
+# CAPSA_BIN pointing at the binary it just built). The first failure ends the
+# run with a non-zero status; everything it prints goes to stderr.
 #
 # What it proves, in order:
-#   1. a database is available (a throwaway container, or SMOKE_DB_URL)
-#   2. `doctor --fix` prepares a fresh database, and `doctor` agrees
+#   1. a HelixDB server is available (a throwaway container, or SMOKE_HELIX_URL)
+#   2. `doctor --fix` builds the indexes of a fresh graph, and `doctor` agrees
+#      (a throwaway server keeps its data in memory: its storage check warns)
 #   3. `serve` starts and `capsa ready` answers (words only: no embeddings)
 #   4. tokens are minted (admin, agent)
 #   5. testdata/smoke is imported as the bundle "smoke"; its chunks stay pending
@@ -18,31 +19,22 @@
 #   7b. a directory of Agent Skills: `import --skills` stores three skills
 #      and their six files as the bundle "harbor", `export --skills` writes
 #      them back byte for byte
-#   8. a content key in the environment — what a 0.1.0 env file left — makes
-#      every command refuse and name the way out, and `capsa decrypt`, the
-#      one command that reads it, opens nothing on a plaintext database and
-#      says the key must go. (A sealed database itself cannot be made here
-#      any more: nothing seals. `capsa decrypt` is proven on one by the Go
-#      tests of cmd/capsa, against a fixture sealed independently.)
-#   9. a revoked token is refused (403) and `stats` reflects the run
-#  10. the server, the container and the scratch database are removed on exit
+#   8. a revoked token is refused (403) and `stats` reflects the run
+#   9. the server, the container and the temp dir are removed on exit
 #
 # Usage:
 #   CAPSA_BIN=./bin/capsa scripts/smoke.sh
-#   SMOKE_DB_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable \
-#     CAPSA_BIN=/tmp/capsa scripts/smoke.sh
+#   SMOKE_HELIX_URL=http://127.0.0.1:6969 CAPSA_BIN=/tmp/capsa scripts/smoke.sh
 #
-# Database: without SMOKE_DB_URL a throwaway paradedb/paradedb:0.27.1-pg17
-# container — PostgreSQL with pg_search and pgvector — is started on a random
-# loopback port (docker must be available) and removed on exit. With
-# SMOKE_DB_URL the instance must carry both extensions: `capsa doctor` says
-# so and names the fix when it does not. With SMOKE_DB_URL that instance is used instead: a scratch database
-# is created on it (and dropped on exit) when psql is available, otherwise the
-# database of the URL is used as it is.
+# Server: without SMOKE_HELIX_URL a throwaway ghcr.io/helixdb/helixdb
+# container — the tag capsa is tested on — is started on a random loopback
+# port (docker must be available) and removed on exit. It keeps its data in
+# memory: everything it holds is the smoke test's, lost with the container.
+# With SMOKE_HELIX_URL that server is used as it is: its graph is emptied by
+# nothing here, so the bundles it holds before the run must not collide with
+# "smoke" and "harbor".
 #
-# Needs: bash, curl, jq, and docker unless SMOKE_DB_URL is set. psql is
-# optional: with it a scratch database is created and dropped; without it
-# the database of SMOKE_DB_URL is used as it is.
+# Needs: bash, curl, jq, and docker unless SMOKE_HELIX_URL is set.
 
 set -euo pipefail
 
@@ -53,15 +45,13 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CAPSA_BIN="${CAPSA_BIN:-$ROOT/bin/capsa}"
 case "$CAPSA_BIN" in /*) ;; *) CAPSA_BIN="$PWD/$CAPSA_BIN" ;; esac
 FIXTURE="$ROOT/testdata/smoke"
-PG_IMAGE="${SMOKE_PG_IMAGE:-paradedb/paradedb:0.27.1-pg17}"
+HELIX_IMAGE="${SMOKE_HELIX_IMAGE:-ghcr.io/helixdb/helixdb:v0.0.21}"
 QUERY="${SMOKE_QUERY:-beacon}"
 EXPECT_PATH="${SMOKE_EXPECT_PATH:-concepts/harbor-lighthouse}"
 READY_TIMEOUT="${READY_TIMEOUT:-20}"   # seconds the server gets to answer `capsa ready`
 
 SERVER_PID=""
 SMOKE_CONTAINER=""
-SCRATCH_DB=""
-MAINT_URL=""
 SMOKE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/capsa-smoke.XXXXXX")"
 
 log()  { printf '[smoke] %s\n' "$*" >&2; }
@@ -69,7 +59,7 @@ die()  { log "FAIL: $*"; exit 1; }
 step() { printf '[smoke] == %s: %s\n' "$1" "$2" >&2; }
 
 # ---------------------------------------------------------------------------
-# Cleanup: the server, the scratch database, the container, the temp dir.
+# Cleanup: the server process, the container, the temp dir.
 # ---------------------------------------------------------------------------
 cleanup() {
   local rc=$?
@@ -77,11 +67,6 @@ cleanup() {
   if [ -n "$SERVER_PID" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
-  fi
-  if [ -n "$SCRATCH_DB" ]; then
-    if ! psql "$MAINT_URL" -qc "DROP DATABASE \"$SCRATCH_DB\" WITH (FORCE)" >/dev/null 2>&1; then
-      log "could not drop the scratch database $SCRATCH_DB: drop it by hand"
-    fi
   fi
   if [ -n "$SMOKE_CONTAINER" ]; then
     docker rm -f "$SMOKE_CONTAINER" >/dev/null 2>&1 || true
@@ -114,6 +99,18 @@ free_port() {
     fi
   done
   die "no free loopback port found"
+}
+
+# wait_ready polls a HelixDB /readyz until it answers 200.
+wait_ready() { # wait_ready <url>
+  local url="$1" _
+  for _ in $(seq 1 $(( READY_TIMEOUT * 4 ))); do
+    if [ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "$url/readyz" 2>/dev/null)" = 200 ]; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  die "the server at $url did not answer /readyz within ${READY_TIMEOUT}s"
 }
 
 # mcp posts one JSON-RPC request to /mcp and prints the HTTP status; the body
@@ -176,56 +173,30 @@ log "capsa binary: $CAPSA_BIN (version $("$CAPSA_BIN" version 2>/dev/null || ech
 # developer's .env in the working directory would otherwise win over these.
 export ENV_FILE="$SMOKE_TMP/no.env"
 export CAPSA_LOG_FORMAT=text CAPSA_LOG_LEVEL=info
-unset CAPSA_CONTENT_KEY CAPSA_CONTENT_KEY_FILE CAPSA_EMBEDDINGS_BASE_URL CAPSA_EMBEDDINGS_API_KEY
+unset CAPSA_EMBEDDINGS_BASE_URL CAPSA_EMBEDDINGS_API_KEY
 
 # ---------------------------------------------------------------------------
-# 1. Database
+# 1. HelixDB server
 # ---------------------------------------------------------------------------
-step 1 "database"
-if [ -n "${SMOKE_DB_URL:-}" ]; then
-  log "SMOKE_DB_URL is set: using that instance"
-  CAPSA_DATABASE_URL="$SMOKE_DB_URL"
-  if command -v psql >/dev/null 2>&1; then
-    # The instance URL (path and query kept) for the scratch database.
-    base="${SMOKE_DB_URL%/*}"
-    last="${SMOKE_DB_URL##*/}"
-    query=""
-    case "$last" in *\?*) query="?${last#*\?}" ;; esac
-    MAINT_URL="$base/postgres$query"
-    SCRATCH_DB="capsa_smoke_$$"
-    if psql "$MAINT_URL" -qc "CREATE DATABASE \"$SCRATCH_DB\"" >/dev/null 2>"$SMOKE_TMP/createdb.err"; then
-      log "scratch database $SCRATCH_DB on the instance (dropped on exit)"
-      CAPSA_DATABASE_URL="$base/$SCRATCH_DB$query"
-    else
-      log "could not create a scratch database there ($(tr '\n' ' ' <"$SMOKE_TMP/createdb.err")); using SMOKE_DB_URL as is"
-      SCRATCH_DB=""
-    fi
-  else
-    log "psql is not available: using SMOKE_DB_URL as is"
-  fi
+step 1 "HelixDB server"
+if [ -n "${SMOKE_HELIX_URL:-}" ]; then
+  log "SMOKE_HELIX_URL is set: using that server"
+  CAPSA_HELIX_URL="$SMOKE_HELIX_URL"
+  wait_ready "$CAPSA_HELIX_URL"
 else
-  command -v docker >/dev/null 2>&1 || die "docker is required without SMOKE_DB_URL"
+  command -v docker >/dev/null 2>&1 || die "docker is required without SMOKE_HELIX_URL"
   SMOKE_CONTAINER="capsa-smoke-$$-$RANDOM"
-  log "starting $PG_IMAGE as $SMOKE_CONTAINER on a random loopback port"
-  docker run -d --rm --name "$SMOKE_CONTAINER" -e POSTGRES_PASSWORD=postgres -p 127.0.0.1::5432 "$PG_IMAGE" >/dev/null
-  port="$(docker port "$SMOKE_CONTAINER" 5432/tcp | head -1)"
+  log "starting $HELIX_IMAGE as $SMOKE_CONTAINER on a random loopback port"
+  docker run -d --rm --name "$SMOKE_CONTAINER" \
+    -e HELIX_WAL_FLUSH_INTERVAL_MS=1 -e HELIX_TELEMETRY_LEVEL=off -e DO_NOT_TRACK=1 \
+    -p 127.0.0.1::8080 "$HELIX_IMAGE" >/dev/null
+  port="$(docker port "$SMOKE_CONTAINER" 8080/tcp | head -1)"
   port="${port##*:}"
-  # Asked over TCP, inside the container: while the image initialises — the
-  # ParadeDB bootstrap included — a temporary server answers on the unix
-  # socket alone, and the one capsa reaches over TCP is not up yet.
-  up=""
-  for _ in $(seq 1 60); do
-    if docker exec "$SMOKE_CONTAINER" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then
-      up=1
-      break
-    fi
-    sleep 0.5
-  done
-  [ "$up" = 1 ] || die "postgres did not come up in the container"
-  CAPSA_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:$port/postgres?sslmode=disable"
+  CAPSA_HELIX_URL="http://127.0.0.1:$port"
+  wait_ready "$CAPSA_HELIX_URL"
 fi
-export CAPSA_DATABASE_URL
-log "database: ${CAPSA_DATABASE_URL#*@}"
+export CAPSA_HELIX_URL
+log "server: $CAPSA_HELIX_URL ($(curl -sS "$CAPSA_HELIX_URL/readyz" | jq -r '.mode, .storage' | tr '\n' ' ')no data dir)"
 
 # ---------------------------------------------------------------------------
 # 2. Doctor
@@ -234,9 +205,11 @@ step 2 "doctor --fix, then doctor"
 out="$("$CAPSA_BIN" doctor --fix 2>"$SMOKE_TMP/doctor.err")" || { cat "$SMOKE_TMP/doctor.err" >&2; die "doctor --fix failed"; }
 jq -e '.ready == true' <<<"$out" >/dev/null || { printf '%s\n' "$out" >&2; cat "$SMOKE_TMP/doctor.err" >&2; die "doctor --fix did not end with ready true"; }
 out="$("$CAPSA_BIN" doctor 2>"$SMOKE_TMP/doctor.err")" || { cat "$SMOKE_TMP/doctor.err" >&2; die "doctor failed"; }
-jq -e '.ready == true and all(.checks[]; .status == "ok")' <<<"$out" >/dev/null \
-  || { printf '%s\n' "$out" >&2; cat "$SMOKE_TMP/doctor.err" >&2; die "doctor reports a check that is not ok"; }
-log "doctor: ready, $(jq '.checks | length' <<<"$out") checks ok"
+# A throwaway server keeps its data in memory: its storage check warns, and
+# the warning is the doctor's own advice (HELIX_DATA_DIR), not a failure.
+jq -e '.ready == true and all(.checks[]; .status != "failed")' <<<"$out" >/dev/null \
+  || { printf '%s\n' "$out" >&2; cat "$SMOKE_TMP/doctor.err" >&2; die "doctor reports a failed check"; }
+log "doctor: ready, $(jq '[.checks[] | select(.status == "ok")] | length' <<<"$out") ok, $(jq '[.checks[] | select(.status == "warn")] | length' <<<"$out") warn"
 
 # ---------------------------------------------------------------------------
 # 3. Server
@@ -277,7 +250,7 @@ step 5 "import $FIXTURE as the bundle smoke"
 # --index=false: with no embeddings endpoint the chunks stay pending; asking
 # for the embedding step here would only fail.
 out="$("$CAPSA_BIN" import --dir "$FIXTURE" --slug smoke --index=false)" || die "import failed"
-jq -e --argjson n 3 '.concepts == $n and .pending_chunks > 0' <<<"$out" >/dev/null \
+jq -e --argjson n 3 '.concepts == $n and .pending_chunks > 0 and .complete == true' <<<"$out" >/dev/null \
   || { printf '%s\n' "$out" >&2; die "import did not store 3 concepts with pending chunks"; }
 log "imported: $(jq -c '{concepts, created, edges, pending_chunks}' <<<"$out")"
 
@@ -346,55 +319,9 @@ diff -r --exclude=README.md --exclude=SKILL.md "$SKILLS" "$SMOKE_TMP/skills" || 
 log "skills: 3 skills and 6 files; the files are identical to testdata/skills"
 
 # ---------------------------------------------------------------------------
-# 8. A content key set: refused; decrypt on a plaintext database
+# 8. Revoke and stats
 # ---------------------------------------------------------------------------
-step 8 "a content key set: every command refuses; decrypt opens nothing"
-# What a 0.1.0 env file left in the environment. capsa stores plaintext and
-# the key is no setting: every command but decrypt refuses, and names the way
-# out — the decrypt that opens a 0.1.0 database, then the key removed.
-export CAPSA_CONTENT_KEY="$(printf '%s' 'capsa-smoke-key-0123456789abcdef' | base64)"
-refused=0
-while read -r -a args; do
-  [ ${#args[@]} -gt 0 ] || continue
-  out="$("$CAPSA_BIN" "${args[@]}" 2>"$SMOKE_TMP/refused.err")" && die "\`capsa ${args[*]}\` must refuse while a content key is set"
-  [ -z "$out" ] || { printf '%s\n' "$out" >&2; die "\`capsa ${args[*]}\` wrote to stdout before it refused"; }
-  grep -q 'CAPSA_CONTENT_KEY is set' "$SMOKE_TMP/refused.err" || { cat "$SMOKE_TMP/refused.err" >&2; die "the refusal of \`capsa ${args[*]}\` does not name the key"; }
-  grep -q 'capsa decrypt --yes' "$SMOKE_TMP/refused.err" || { cat "$SMOKE_TMP/refused.err" >&2; die "the refusal of \`capsa ${args[*]}\` does not name the way out"; }
-  refused=$((refused + 1))
-done <<'COMMANDS'
-stats
-doctor
-config show
-lint --slug smoke
-COMMANDS
-[ "$refused" -eq 4 ] || die "expected four commands to refuse, got $refused"
-log "a content key set: $refused commands refuse, each naming the way out"
-
-# decrypt is the one command that reads the key. On a plaintext database it
-# has nothing to open: without --yes it only counts and exits 1, and --yes
-# changes nothing and says the key must go.
-if out="$("$CAPSA_BIN" decrypt 2>"$SMOKE_TMP/decrypt.err")"; then die "decrypt without --yes must exit 1 after counting"; fi
-jq -e '.dry_run == true and .values_to_change == 0 and .sealed_values == 0 and .plaintext_values > 0' <<<"$out" >/dev/null \
-  || { printf '%s\n' "$out" >&2; die "decrypt without --yes must only count, and count nothing to open"; }
-out="$("$CAPSA_BIN" decrypt --yes)" || die "decrypt --yes failed"
-jq -e '.operation == "decrypt" and .values_changed == 0' <<<"$out" >/dev/null \
-  || { printf '%s\n' "$out" >&2; die "decrypt --yes on a plaintext database must open nothing"; }
-jq -e '.next | contains("remove CAPSA_CONTENT_KEY")' <<<"$out" >/dev/null \
-  || { printf '%s\n' "$out" >&2; die "decrypt does not say that the key must go"; }
-log "decrypt on a plaintext database: nothing to open, and the key named to go"
-unset CAPSA_CONTENT_KEY
-# The key gone, the commands run again.
-"$CAPSA_BIN" stats >/dev/null || die "stats must run once the key is removed"
-# The search answers again with the key gone: the same query, the same hit.
-search_query "$AGENT_TOKEN"
-jq -e --arg p "$EXPECT_PATH" '(.mode == "fts") and (.hits | map(.path) | index($p) != null)' <<<"$RESULT" >/dev/null \
-  || { printf '%s\n' "$RESULT" >&2; die "memory_search did not return $EXPECT_PATH once the key was removed"; }
-log "search with the key gone: $(jq -c '{mode, hits: (.hits | map(.path))}' <<<"$RESULT")"
-
-# ---------------------------------------------------------------------------
-# 9. Revoke and stats
-# ---------------------------------------------------------------------------
-step 9 "token revoke, stats"
+step 8 "token revoke, stats"
 "$CAPSA_BIN" token revoke --name agent >/dev/null || die "token revoke failed"
 status="$(mcp "$AGENT_TOKEN" tools/call '{"name":"memory_search","arguments":{"query":"x","bundle":"smoke"}}')" \
   || die "the request to $BASE/mcp failed"
@@ -407,11 +334,11 @@ out="$("$CAPSA_BIN" stats)" || die "stats failed"
 jq -e '
   (.tokens == 2)
   and (.bundles | map(select(.slug == "smoke" and .concepts == 3 and .pending_chunks > 0)) | length == 1)
-  and (.queries | map(select((.tool // .Tool) == "memory_search" and ((.calls // .Calls) >= 2))) | length == 1)' <<<"$out" >/dev/null \
+  and (.queries | map(select((.tool // .Tool) == "memory_search" and ((.calls // .Calls) >= 1))) | length == 1)' <<<"$out" >/dev/null \
   || { printf '%s\n' "$out" >&2; die "stats do not reflect the run"; }
 log "stats: $(jq -c '{tokens, bundles: (.bundles | map({slug, concepts, pending_chunks}))}' <<<"$out")"
 
 # ---------------------------------------------------------------------------
-# 10. Cleanup runs in the EXIT trap.
+# 9. Cleanup runs in the EXIT trap.
 # ---------------------------------------------------------------------------
 log "OK: the smoke test passed"
