@@ -353,7 +353,10 @@ a missing one built here as at every start; `storage` — a server that keeps
 every write in memory only gets a `warn` (the server's own device check may
 surface beside it as `storage.data_device`: a data directory on a rotating
 device — a warn, never a failure); then the server's own diagnostics,
-each a row of its own. `--fix` is accepted and adds nothing. An index that
+each a row of its own. `--fix` is accepted and adds nothing. `users` is a `warn` while no user of the
+console exists (nobody can sign in; its `fix` names `capsa user add --login
+NAME`) and `ok` with the count — a warn, never a failure: agents reach `/mcp`
+without a user. An index that
 exists with another definition is a failure and is never dropped: that is a
 person's decision, and the row's `fix` says so. A row with `"status": "warn"`
 leaves `"ready": true`: read its `fix` (the troubleshooting table has them).
@@ -380,6 +383,19 @@ also has the lint, task and skill routes (`docs/lint.md`,
 `docs/tasks-skills.md` §5), which the console does not show yet. For a
 long-lived install without Docker, use the service unit from Path C; compose
 has `restart: unless-stopped`.
+
+**The console behind a login.** `capsa user add --login NAME` makes a user of
+the console (the password is asked twice; `--password-stdin` reads the first
+line of the standard input); `capsa user list | passwd | disable | enable`
+manage them, and a disabled user's sessions are deleted in the same call.
+`POST /api/admin/login` answers a session in an `HttpOnly` cookie that the
+admin API alone reads — `/mcp` never reads a cookie — and the console, its
+files and the login answer a loopback peer alone. From another machine the
+user reaches the console through their own tunnel or a proxy on the same host
+(it must pass `Host` unchanged; `X-Forwarded-Proto: https` makes the cookie
+`Secure`); behind a proxy every browser is one peer to the login's throttle.
+The page at `/admin/` keeps its token gate until the new console is built, so
+the admin token in the browser tab is still how it opens.
 
 ## 5. Tokens
 
@@ -662,6 +678,9 @@ names that machine's env file.
 | `403` from `/api/admin` | the token has no `admin` scope | use the admin token |
 | `403` from `/api/admin/status`, `/stats`, `/queries`, `/audit`, `/tokens` | the admin token is restricted with `--bundles`: the routes of the whole installation need an unrestricted one | by design; mint `capsa token create --name admin --scopes admin` without `--bundles` for the whole installation |
 | any command exits 1: `... CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)` | no server is named | set `CAPSA_HELIX_URL` in the environment or the env file, then the command again |
+| doctor: `users`, `"status": "warn"`, `no user: nobody can sign in to the console` | no user was made yet — agents reach `/mcp` without one; a person cannot open a session | `capsa user add --login NAME`; `ready` stays true |
+| `404` from `/admin/` or `/api/admin/login` | the request's peer is not loopback: capsa bound wider than loopback, or a proxy on another host | by design — the console, its files and the login answer a loopback peer alone. Reach them through a tunnel to the loopback port, or a proxy on the same host |
+| `429` from `/api/admin/login` | the login or its peer has four failures inside the minute | wait a minute (`Retry-After: 60`); behind a proxy every browser is one peer |
 | doctor: `server`, `"status": "failed"`, `the server did not answer: ...` | the address or the port is wrong, the server is down, or a proxy in front of it refuses the request | read the reason after the colon — a connection refused is a server not listening on that port, an authentication error a proxy that wants `CAPSA_HELIX_API_KEY`; the row's `fix` says: check `CAPSA_HELIX_URL` and that the HelixDB server runs |
 | doctor: `server`, `"status": "failed"`, `the server answers but is not ready: ready=false, storage=...` | the server is up and still loading, or its storage is not what it reports | wait and run again; a storage that stays not ready is the server's own problem — its log says why |
 | doctor: `mode`, `"status": "failed"`, `the server is a "...": capsa writes, and needs the writer` | the address points at a server that is not the writer — its mode says which | `point CAPSA_HELIX_URL at the writer`, as the row's `fix` says |
