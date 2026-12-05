@@ -1,4 +1,51 @@
 const motion = matchMedia("(prefers-reduced-motion: no-preference)");
+const launchGalaxy = document.querySelector(".launch-galaxy");
+const galaxyDialog = document.querySelector("#galaxy-dialog");
+if (launchGalaxy && typeof galaxyDialog?.showModal === "function") {
+  const closeGalaxy = galaxyDialog.querySelector(".close-galaxy");
+  let game;
+  function leaveGalaxy() {
+    // Destroy the game document, including its animation callbacks and canvas.
+    game?.remove();
+    game = null;
+    if (galaxyDialog.open) galaxyDialog.close();
+  }
+  launchGalaxy.setAttribute("aria-haspopup", "dialog");
+  launchGalaxy.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (game) return;
+    const frame = document.createElement("iframe");
+    game = frame;
+    frame.title = "Interactive map of the hiking guide notes";
+    frame.addEventListener("load", () => {
+      // Keyboard events inside a frame do not bubble to its parent dialog.
+      if (game !== frame) return;
+      const content = frame.contentDocument;
+      if (!content) return;
+      content.querySelector(".standalone-return")?.setAttribute("hidden", "");
+      content.addEventListener("keydown", (key) => {
+        if (key.key === "Escape" && !key.defaultPrevented) {
+          key.preventDefault();
+          leaveGalaxy();
+        }
+      });
+    }, { once: true });
+    frame.src = launchGalaxy.href;
+    galaxyDialog.append(frame);
+    galaxyDialog.showModal();
+    closeGalaxy.focus();
+  });
+  closeGalaxy.addEventListener("click", leaveGalaxy);
+  galaxyDialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    leaveGalaxy();
+  });
+  galaxyDialog.addEventListener("close", () => {
+    if (!galaxyDialog.open && !document.hidden) launchGalaxy.focus({ preventScroll: true });
+  });
+  window.addEventListener("pagehide", leaveGalaxy);
+}
 const questions = document.querySelector(".recall-questions");
 const replies = Array.from(document.querySelectorAll(".recall-answer article"));
 if (questions && replies.length) {
