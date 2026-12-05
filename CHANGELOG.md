@@ -128,6 +128,7 @@
 
 - Hardened both Compose services, made capsa's root filesystem read-only and added a doctor warning for public HTTP HelixDB addresses. See the [TLS, encrypted S3 and recovery recipes](docs/hardening.md).
 
+- The commits the journals, the reports and the design notes name carry the hashes they have since the history was rewritten (2026-12-05): 96 references in 26 documents point at the commits again.
 - Every GitHub Action of the workflows is pinned to its commit, with its release beside it; a checkout keeps no credential on the runner and a job of a release's shape reads no cache. The `Workflows` workflow's zizmor is a gate now: it counted 65 unpinned actions, 24 checkouts that kept their token and 4 such caches before.
 - Dependabot's pull requests carry one label, `dependencies`, a major update comes alone — fourteen days after its release for a Go module, seven for the rest; the first version of the file named four labels that did not exist, which Dependabot ignores.
 - **The README is written anew for the product on HelixDB — the front door, not the archive**: the three pillars (retrieval quality, minimum effort, the lowest possible cost), the status of `main` against the last release (`v0.1.0` predates the build on HelixDB: `main`, the `edge` image or a clone give it), the three rows measured on the graph with their report and their date, what a search costs, and every command, flag, setting, tool and route checked against the code; the detail that left it is under `docs/`. The setup skill's binary path says the same about the release.
