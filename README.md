@@ -1,12 +1,14 @@
 # ![capsa — project memory for your AI assistant](docs/media/capsa-cover.png)
 
-When you start a new chat, you can pick up a project without explaining it all over again. Ask your assistant to save a decision in capsa. In the next chat, an assistant connected to the same library can find the answer and show you the note it came from.
+Start a new chat and pick up where you left off. Ask your assistant to save a project decision in capsa. Tomorrow, even a different assistant connected to the project can find that decision and show you the note it came from.
 
 > **Which cover did we choose for the hiking guide?**
 >
 > The green cover with the mountain photograph. The title goes in white above the ridgeline. [Open the saved decision](site/example/guide-cover.md).
 
 **[Get capsa](#get-capsa)** · [Try the example in your browser](https://svetlovtech.github.io/capsa/)
+
+Word search works as soon as you save a note. A local embedding model adds search by meaning. You run the memory yourself and can export your project as linked Markdown files.
 
 ## Get capsa
 
@@ -16,7 +18,7 @@ You can give the [setup guide](skills/capsa-setup/SKILL.md) to a coding assistan
 git clone https://github.com/svetlovtech/capsa.git
 cd capsa
 docker compose up -d --build --wait
-docker compose cp site/example capsa:/tmp/guide
+docker compose cp site/example/. capsa:/tmp/guide
 docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
 ```
 
