@@ -1167,6 +1167,30 @@ func TestTaskTools(t *testing.T) {
 	assert.Contains(t, e.fails("task_list", `{"bundle":"ops","status":"done","cursor":`+js(cursor)+`}`), "another listing")
 }
 
+// The listing carries the board's order (P3g): every task answers a numeric
+// rank, and a task created later ranks after an earlier one — a new task
+// takes its creation instant where nobody arranged it. The reorder itself is
+// the admin API's alone.
+func TestTaskListCarriesRank(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+
+	e.must("task_create", `{"bundle":"ops","title":"First","body":"1."}`)
+	e.must("task_create", `{"bundle":"ops","title":"Second","body":"2."}`)
+
+	tasks := e.must("task_list", `{"bundle":"ops"}`)["tasks"].([]any)
+	require.Len(t, tasks, 2)
+	ranks := map[string]float64{}
+	for _, item := range tasks {
+		m := item.(map[string]any)
+		rank, ok := m["rank"].(float64)
+		require.True(t, ok, "%s: rank is a number, got %v", m["path"], m["rank"])
+		assert.Positive(t, rank, "%s carries a rank from its creation", m["path"])
+		ranks[m["path"].(string)] = rank
+	}
+	assert.Greater(t, ranks["tasks/second"], ranks["tasks/first"], "created later, ranked later")
+}
+
 // ---------------------------------------------------------------------------
 // Skills
 // ---------------------------------------------------------------------------
@@ -1588,7 +1612,8 @@ func TestMemoryChanges(t *testing.T) {
 	assert.GreaterOrEqual(t, ahead["next_cursor"].(float64), last)
 	assert.Less(t, ahead["next_cursor"].(float64), last+1000)
 
-	// The feed says what the write was: the seventeen kinds are the service's;
+	// The feed says what the write was: the eighteen kinds are the service's —
+	// seventeen through the tools, the reorder's through the admin API;
 	// a skill with files is two rows, the files' the lower id.
 	se := f.endpoint(t, f.plain["skill"])
 	se.must("skill_put", `{"bundle":"ops","name":"feed","description":"d","body":"b","files":[{"path":"a.md","content":"A"}]}`)
