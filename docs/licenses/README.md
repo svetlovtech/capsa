@@ -72,9 +72,12 @@ to the official SDK (22 modules):
 | indirect | 15 modules (`golang.org/x/sync`, `golang.org/x/text`, `golang.org/x/oauth2`, `github.com/spf13/pflag`, `github.com/google/jsonschema-go`, `github.com/segmentio/encoding`, …) | MIT, BSD-3-Clause, Apache-2.0 | none |
 
 The HelixDB client came with `internal/helixdb` on 2026-12-04 ([journal 026](../journal/026-2026-12-04-the-storage-is-helixdb-and-capsa-stays-in-go.md)),
-v0.5.0, zero dependencies of its own; the script lists it as unlinked until
-the store speaks through it, and this table is read again when PostgreSQL's
-modules leave.
+v0.5.0, zero dependencies of its own. The table above is what the script
+found on 2026-12-03, the day before the port. Read again on 2026-12-05, on
+the tree of `feat/helix-wiring` with the store on the graph, it lists
+**16 modules**: the client linked (Apache-2.0, no NOTICE), the database
+driver and the migration tool of the store before it gone with their
+indirect modules, every licence known and the one NOTICE reproduced.
 
 The one NOTICE file is `go.yaml.in/yaml/v3`'s. That module is not a dual
 licence: its `LICENSE` splits by file — the files ported from libyaml are under
