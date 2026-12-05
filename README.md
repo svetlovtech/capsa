@@ -227,6 +227,17 @@ flowchart LR
 
 A bundle goes in as files and comes back out as the same files. What the graph keeps is a projection: parsed properties to filter on, the frontmatter and the file verbatim to export, chunks to search, and the edges between concepts.
 
+### From Basic Memory
+
+Export a local Basic Memory project into a new directory outside the project, then import that directory directly into capsa. With both CLIs installed and capsa connected to HelixDB, these commands bring in the project named `workshop`:
+
+```sh
+bm okf export ./workshop-okf --project workshop
+capsa import --dir ./workshop-okf --slug workshop
+```
+
+The [handwritten OKF v0.2 example](testdata/okf-v0.2/) follows the [exporter's format](https://docs.basicmemory.com/reference/cli-reference#okf-export-commands), checked on 2026-12-05. Its five concept files round-trip byte for byte, including the original relation types under `bm.okf_export`. Searching for `sidelight` finds the footbridge reading. Its outgoing link opens the canvas hood note. capsa regenerates the root index and omits the folder indexes and the source journal on export. The v0.3 lint rules report the older version and missing optional metadata as informational findings. The two programs exchange Markdown files and keep their own licences, [AGPL-3.0-or-later for Basic Memory](https://pypi.org/project/basic-memory/) and [Apache-2.0 for capsa](LICENSE).
+
 ## Tasks, skills and the episode queue
 
 Three things carry a meaning beyond a document.
