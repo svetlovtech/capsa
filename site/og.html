@@ -1,34 +1,22 @@
-<!DOCTYPE html>
-<!-- The source of og.png (1200x630), rendered with headless Chrome:
-       google-chrome --headless=new --no-sandbox --allow-file-access-from-files --hide-scrollbars
-         --window-size=1200,630 --screenshot=og.png file:///.../site/og.html
-     Its stylesheet is og.css (no inline style in site/). It is not linked
-     from anywhere. The numbers are the service agent's consolidation pass of
-     2026-12-03, as the page quotes them. -->
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<title>capsa</title>
-<link rel="stylesheet" href="og.css">
-</head>
-<body>
-<div class="sheet">
-  <div class="pitch">
-    <div class="wordmark"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.25"/><path d="M6.5 6.5v7M10 6.5v7M13.5 6.5v7"/></svg>capsa</div>
-    <h1>A memory your agent searches by meaning and by words.<span>Knowledge it consolidates from what it remembers.</span></h1>
-    <p class="lede">OKF markdown in your own HelixDB, served over MCP. capsa proposes the queue; the agent decides; capsa calls no model.</p>
-    <p class="facts"><span>Apache-2.0</span><span>20 MCP tools</span><span>nothing hosted but the database</span></p>
-  </div>
-  <div class="loop">
-    <div class="loop-head"><span>one consolidation pass</span><span>2026-12-03</span></div>
-    <ol>
-      <li><span class="dot"></span><code>memory_remember</code><p>Twenty notes appended to the episode log.</p><b>20</b></li>
-      <li><span class="dot"></span><code>memory_inbox</code><p>What waits, in clusters, with the nearest concepts as suggestions.</p><b>remaining 20</b></li>
-      <li><span class="dot"></span><code>the agent decides</code><p>Five drafts, three section edits, a task for a contradiction with a verified concept, five left as nothing to add.</p><b>5 · 3 · 1 · 5</b></li>
-      <li><span class="dot"></span><code>memory_consolidate</code><p>The page handled is marked.</p><b>remaining 0</b></li>
-      <li><span class="dot"></span><code>memory_search</code><p>The new knowledge is found from the moment of the write.</p><b>0 model calls by capsa</b></li>
-    </ol>
-  </div>
-</div>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <title>capsa · Social preview</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="og.css" />
+  </head>
+  <body class="cover preview">
+    <div class="wordmark"><img class="brand-mark" src="mark.svg" alt="" width="32" height="32" />capsa</div>
+    <div class="pitch">
+      <h1>Pick up where your last chat <em>ended.</em></h1>
+      <p>Give your assistant your saved decisions, ready for the next conversation.</p>
+    </div>
+    <div class="preview-art">
+      <img src="archive.webp" alt="A metal and acrylic index archive" width="1280" height="960" />
+    </div>
+    <div class="preview-foot">
+      Your files <span>·</span> Your computer or server <span>·</span> Open source
+    </div>
+  </body>
 </html>
