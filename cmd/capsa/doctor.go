@@ -1,65 +1,47 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/spf13/cobra"
 
-	"github.com/svetlovtech/capsa/internal/database"
-	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa"
 )
 
-// newDoctorCmd is `capsa doctor`: examine the database the way the server
-// will use it and say what to fix. With --fix it creates the pgvector and
-// pg_search extensions when the server has them and the role may; nothing
-// else is changed. A database that capsa 0.1.0 sealed makes the report not
-// ready, with the way out. Exit status 1 when the server cannot start
-// against this database.
+// newDoctorCmd is `capsa doctor`: examine the HelixDB server the way every
+// process will use it and say what to fix — reached, ready, a writer, its
+// storage, and the indexes of the graph, a missing one built here as at
+// every start. --fix is accepted and adds nothing. Exit status 1 when a
+// process of capsa cannot start against this server.
 func newDoctorCmd(c *cli) *cobra.Command {
 	var fix bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "Check the database: PostgreSQL, pgvector, pg_search, privileges, schema",
+		Short: "Check the HelixDB server: reached, ready, a writer, its storage, the indexes",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			model := ""
-			if c.cfg.EmbeddingsBaseURL != "" {
-				model = c.cfg.EmbeddingsModel // what the service records and ranks by (Provider.Name)
+			client, err := c.cfg.NewClient()
+			if err != nil {
+				return fmt.Errorf("doctor: %w", err)
 			}
-			report, err := database.Doctor(cmd.Context(), c.cfg.DatabaseURL, fix, c.logger, model, sealedContent)
+			defer client.Close()
+			report, err := capsa.Doctor(cmd.Context(), client, c.cfg.VectorWidth(), fix, c.logger)
 			if err != nil {
 				return fmt.Errorf("doctor: %w", err)
 			}
 			printJSON(report)
 			for _, check := range report.Checks {
-				if check.Status != database.StatusOK {
+				if check.Status != capsa.StatusOK {
 					c.logger.Warn(check.Name+": "+check.Detail, "fix", check.Fix)
 				}
 			}
 			if !report.Ready {
-				return errors.New("the database is not ready for capsa: see the checks above")
+				return errors.New("the HelixDB server is not ready for capsa: see the checks above")
 			}
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&fix, "fix", false, "create the pgvector and pg_search extensions when the server has them and the role may")
+	cmd.Flags().BoolVar(&fix, "fix", false, "accepted and adds nothing: a missing index is built as at every start")
 	return cmd
-}
-
-// sealedContent is the doctor's content check: the values a capsa 0.1.0
-// database holds sealed, counted by the store over its one list of content
-// columns, said with the words every check gives.
-func sealedContent(ctx context.Context, conn *pgx.Conn) (*database.Check, error) {
-	counts, err := store.CountContentOn(ctx, conn)
-	if err != nil {
-		return nil, err //nolint:wrapcheck // the store's error is worded ("count content: …"); the doctor names the check once around it
-	}
-	if counts.Sealed == 0 {
-		return nil, nil
-	}
-	return &database.Check{Name: "content", Status: database.StatusFailed,
-		Detail: store.SealedContentDetail(counts.Sealed), Fix: store.SealedContentFix}, nil
 }
