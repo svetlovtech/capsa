@@ -140,6 +140,7 @@
 
 ### Changed
 
+- **`CAPSA_EMBEDDINGS_RECIPE` is `v2` by default**: a chunk is embedded as the concept's title before its text. Measured on the graph through the product (2026-12-05, [docs/eval/presets.md](docs/eval/presets.md)): R@5 88.6 % against 80.0 %, MRR@10 0.749 against 0.641, R@1 64.3 % against 51.4 %, one question lost of 70. A stored installation runs `capsa index` once — until then its vectors are another identity's and are not ranked, and `capsa doctor` names the count; `v1` stays configurable.
 - Hardened both Compose services, made capsa's root filesystem read-only and added a doctor warning for public HTTP HelixDB addresses. See the [TLS, encrypted S3 and recovery recipes](docs/hardening.md).
 
 - The commits the journals, the reports and the design notes name carry the hashes they have since the history was rewritten (2026-12-05): 96 references in 26 documents point at the commits again.

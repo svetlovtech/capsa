@@ -131,10 +131,10 @@ type Config struct {
 	// where it cannot embed sixty-four; and a request that goes nowhere
 	// holds a write this long. Journal 022 is the record.
 	EmbeddingsTimeout time.Duration
-	// EmbeddingsRecipe is what text a chunk is embedded as: service.RecipeV1
-	// (the default, also when empty) the breadcrumb and the text;
-	// service.RecipeV2 the concept's title before the chunk's text. A vector's
-	// identity is the model and the recipe: a switch makes every vector again.
+	// EmbeddingsRecipe is what text a chunk is embedded as: service.RecipeV2
+	// (the default, also when empty) the concept's title before the chunk's
+	// text; service.RecipeV1 the breadcrumb and the text. A vector's identity
+	// is the model and the recipe: a switch makes every vector again.
 	EmbeddingsRecipe string
 	// FTSNorm is the word search's opt-in normalisation (CAPSA_FTS_NORM=1):
 	// a chunk's heading and text are normalised at the write into
@@ -213,7 +213,7 @@ func LoadConfig(envFile string) (Config, error) {
 		EmbeddingsFallbackURL:      strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_URL")),
 		EmbeddingsFallbackAPIKey:   os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY"),
 		EmbeddingsTimeout:          embed.DefaultTimeout,
-		EmbeddingsRecipe:           envOr("CAPSA_EMBEDDINGS_RECIPE", service.RecipeV1),
+		EmbeddingsRecipe:           envOr("CAPSA_EMBEDDINGS_RECIPE", service.RecipeV2),
 		IndexInterval:              defaultIndexInterval,
 		TaskLease:                  defaultTaskLease,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),

@@ -78,7 +78,9 @@ type Config struct {
 // input as it always was, the chunk's breadcrumb and its text
 // (okf.Chunk.Input); RecipeV2 puts the concept's title before the chunk's
 // text, in EmbeddingGemma's titled form (`title: … | text: …`). A query has
-// no title: its text is the same under both.
+// no title: its text is the same under both. RecipeV2 is the shipped one
+// since 2026-12-05: on the graph 88.6 % R@5 against 80.0 % for RecipeV1, MRR
+// 0.749 against 0.641, one question lost of 70 (docs/eval/presets.md).
 const (
 	RecipeV1 = "v1"
 	RecipeV2 = "v2"
