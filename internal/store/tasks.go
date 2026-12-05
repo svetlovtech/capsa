@@ -336,11 +336,21 @@ func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID
 		return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
 	}
 	// The listing of a bundle is a keyset on its prefixed key: one bound,
-	// the page cut where the prefix ends (doc.go).
+	// the page cut where the prefix ends (doc.go). The first bound includes
+	// the boundary — the prefix may name one task whole — and every resume
+	// goes on past the last candidate's key.
 	lower := slug + "/" + prefix
 	after := lower
+	first := true
 	for {
-		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After("key", after).
+		page := NewPage(helixdb.LabelConcept)
+		if first {
+			page = page.From("key", lower)
+			first = false
+		} else {
+			page = page.After("key", after)
+		}
+		rows, err := r.Rows(ctx, page.
 			Where(helix.SourceAnd(
 				helix.SourceEq("bundle_id", bundleID),
 				helix.SourceEq("type", okf.TaskType),

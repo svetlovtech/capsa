@@ -1,6 +1,6 @@
 // Package helixdb is capsa's door to one HelixDB server: the client, the
 // retry a conflicting write gets, and the graph's indexes — what a migration
-// was when the store was PostgreSQL. The package speaks to the server and
+// was on the store before the graph. The package speaks to the server and
 // nothing else: the shape of the graph and every query in it live in
 // internal/store.
 //

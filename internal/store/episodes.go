@@ -43,8 +43,7 @@ const (
 	// episodeSearchCap is the widest vector search the engine answers within
 	// a filtered set. The prefilter is exact while a bundle's waiting vectors
 	// are about 6,144 at 1024 dimensions (24 MiB of them) — documented, not
-	// promised: beyond that the search is approximate where PostgreSQL's
-	// scan was exact.
+	// promised: beyond that the search is approximate.
 	episodeSearchCap = 800
 	// markAttempts is how often a mark whose lane refused — an id stopped
 	// waiting between its read and its write — is read and sent again.

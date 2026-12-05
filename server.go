@@ -8,29 +8,27 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/svetlovtech/capsa/internal/adminui"
 	"github.com/svetlovtech/capsa/internal/api"
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
-	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // Version is the release the binary was built from (set with -ldflags
 // "-X main.version=..." at release time).
 var Version = "dev"
 
-// Server is one capsa process over one database: the MCP endpoint (/mcp),
-// the admin API (/api/admin), the health routes and the indexing worker.
+// Server is one capsa process over one HelixDB server: the MCP endpoint
+// (/mcp), the admin API (/api/admin), the health routes and the worker.
 type Server struct {
 	cfg              *Config
 	providerOverride embed.Provider
 	embed            embed.Provider
 	svc              *service.Service
-	pool             *pgxpool.Pool
+	client           *helixdb.Client
 	logger           *slog.Logger
 	mux              *http.ServeMux
 	// instructions is what the MCP server tells its clients: the file named
@@ -44,13 +42,15 @@ func NewServer(cfg *Config, provider embed.Provider) *Server {
 	return &Server{cfg: cfg, providerOverride: provider}
 }
 
-// Start wires the server over the pool: the embeddings provider, the
-// repository with its startup check, the service and the routes.
-func (s *Server) Start(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) error {
+// Start wires the server over the client of the HelixDB server: the
+// embeddings provider, the repository with its startup check (the indexes),
+// the service and the routes. There is no content check: capsa stores
+// plaintext and seals nothing.
+func (s *Server) Start(ctx context.Context, client *helixdb.Client, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s.pool, s.logger = pool, logger
+	s.client, s.logger = client, logger
 	// Always: a hand-built Config with an injected provider (the tests) is
 	// refused like a loaded one, not served with a setting nobody checked.
 	if err := s.cfg.Validate(); err != nil {
@@ -63,25 +63,19 @@ func (s *Server) Start(ctx context.Context, pool *pgxpool.Pool, logger *slog.Log
 			return err
 		}
 	}
-	if provider != nil && provider.Dim() != store.VectorDim {
-		return fmt.Errorf("embeddings provider %s has %d dimensions; the stored vectors have %d", provider.Name(), provider.Dim(), store.VectorDim)
+	if provider != nil && provider.Dim() != VectorDim {
+		return fmt.Errorf("embeddings provider %s has %d dimensions; the vector indexes have %d", provider.Name(), provider.Dim(), VectorDim)
 	}
 	if provider == nil {
 		logger.Warn("capsa: CAPSA_EMBEDDINGS_BASE_URL is empty; searching by words only")
 	}
 	s.embed = provider
 
-	repo, err := s.cfg.NewRepo(ctx, pool)
+	repo, err := s.cfg.NewRepo(ctx, client)
 	if err != nil {
-		// The word search's extension is the database's to have: the error is
-		// the doctor's own message, as the CLI's is (cli.wire).
+		// The indexes are the server's to have: the error is the doctor's
+		// own message, as the CLI's is (cli.wire).
 		return fmt.Errorf("capsa: configuration: %w", err)
-	}
-	// Refuse to start on a sealed value — what a 0.1.0 database holds. capsa
-	// stores plaintext only, and no key is configured here: the error is the
-	// way out, `capsa decrypt` with the key that sealed it.
-	if _, err := repo.CheckContent(ctx); err != nil {
-		return fmt.Errorf("capsa: content check at startup: %w", err)
 	}
 	// The same construction as the CLI's service (Config.NewService): what
 	// `capsa serve` searches and claims with is what `capsa mcp` does.
@@ -106,8 +100,11 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "capsa", "version": Version})
 	})
+	// Ready is the HelixDB server's own readiness: reached, its storage
+	// open. A process whose indexes were built at its start needs nothing
+	// else.
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if err := s.pool.Ping(r.Context()); err != nil {
+		if _, err := s.client.Reach(r.Context()); err != nil {
 			httpx.WriteError(w, http.StatusServiceUnavailable, "database is not answering")
 			return
 		}
@@ -136,8 +133,9 @@ func (s *Server) Service() *service.Service { return s.svc }
 // is done: the task leases that ran out are released, always, and the chunks
 // a write or an import left pending are embedded when there is a provider.
 // The first pass runs at start, so a restart releases what ran out while the
-// server was down without waiting an interval. Nothing is rebuilt here: a
-// chunk's words are in the word search index from its write.
+// server was down without waiting an interval, and relinks every bundle
+// once (relinkOnce). Nothing is rebuilt here: a chunk's words are in the
+// word search index from its write.
 func (s *Server) RunWorker(ctx context.Context) error {
 	// A hand-built Config may leave the interval at zero: then the start pass
 	// is the only one, and the worker still ends with ctx.
@@ -147,8 +145,11 @@ func (s *Server) RunWorker(ctx context.Context) error {
 		defer ticker.Stop()
 		ticks = ticker.C
 	}
-	for {
+	for first := true; ; first = false {
 		s.releaseExpiredTasks(ctx)
+		if first {
+			s.relinkOnce(ctx)
+		}
 		if s.embed != nil {
 			s.indexOnce(ctx)
 		}
@@ -157,6 +158,21 @@ func (s *Server) RunWorker(ctx context.Context) error {
 			return nil
 		case <-ticks:
 		}
+	}
+}
+
+// relinkOnce is the relink pass at start: every bundle's links are made
+// again from its stored files, for a write that stopped between its two
+// steps. Once a run, and never on a timer: a write keeps the links current
+// from here. A failure is logged and left for the next start.
+func (s *Server) relinkOnce(ctx context.Context) {
+	bundles, edges, err := s.svc.RelinkAll(ctx)
+	switch {
+	case errors.Is(err, context.Canceled):
+	case err != nil:
+		s.logger.Warn("capsa: relinking at start; the next start tries again", "error", err, "bundles", bundles, "edges", edges)
+	case edges > 0:
+		s.logger.Info("capsa: relinked at start", "bundles", bundles, "edges", edges)
 	}
 }
 

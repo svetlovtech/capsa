@@ -2,13 +2,14 @@ package service
 
 import (
 	"encoding/json"
+	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -359,7 +360,7 @@ func TestSkillsRoundTrip(t *testing.T) {
 
 	st, err := svc.ImportSkills(ctx, "cli", src, "harbor", false)
 	require.NoError(t, err)
-	assert.Equal(t, SkillImportStats{Skills: 3, Created: 3, Files: 6, Pending: 3}, *st, "three SKILL.md bodies chunked, each one piece")
+	assert.Equal(t, SkillImportStats{Skills: 3, Created: 3, Files: 6, Pending: 3, Complete: true}, *st, "three SKILL.md bodies chunked, each one piece")
 	assert.Contains(t, mustJSON(t, st), `"skills":3,"created":3,"updated":0,"unchanged":0,"removed":0,"files":6,`)
 
 	// Every file of every folder is stored, byte for byte, under its skill.
@@ -416,7 +417,7 @@ func TestSkillsRoundTrip(t *testing.T) {
 	// A re-import changes nothing: no version, no file written.
 	st, err = svc.ImportSkills(ctx, "cli", src, "harbor", true)
 	require.NoError(t, err)
-	assert.Equal(t, SkillImportStats{Skills: 3, Unchanged: 3, Files: 6, Pending: 3}, *st)
+	assert.Equal(t, SkillImportStats{Skills: 3, Unchanged: 3, Files: 6, Pending: 3, Complete: true}, *st)
 	assert.Equal(t, 1, mustGet(t, svc, reader, "harbor", "skills/deploy").Version)
 
 	// A changed file is stored under an unchanged SKILL.md (no version); a
@@ -428,7 +429,7 @@ func TestSkillsRoundTrip(t *testing.T) {
 	require.NoError(t, os.RemoveAll(filepath.Join(work, "release-notes")))
 	st, err = svc.ImportSkills(ctx, "cli", work, "harbor", false)
 	require.NoError(t, err)
-	assert.Equal(t, SkillImportStats{Skills: 2, Updated: 1, Unchanged: 1, Files: 6, Pending: 3}, *st,
+	assert.Equal(t, SkillImportStats{Skills: 2, Updated: 1, Unchanged: 1, Files: 6, Pending: 3, Complete: true}, *st,
 		"deploy's new body is one new pending chunk in place of its old one")
 	got, err := svc.GetSkillFile(ctx, reader, "harbor", "triage", "assets/template.md")
 	require.NoError(t, err)
@@ -643,24 +644,26 @@ func TestExportSkillsRefuses(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "nothing was written outside the directory")
 }
 
-// A skill and its files are one transaction: a files write whose audit row
-// cannot be written takes the SKILL.md back with it — where two commits
-// left the new SKILL.md stored and the files not. A failure in the files
-// leaves nothing: no version, no skill.
-func TestPutSkillWithFilesIsOneTransaction(t *testing.T) {
-	f := newServiceFixture(t)
-	svc := f.svc
+// A skill and its files ride ONE request — the files' row and the skill's
+// in it, the skill's last — so a failure in the files leaves nothing: no
+// version, no skill, no file. The fault is the door's: a request whose body
+// carries the files' audit action is refused before it leaves. Were the
+// skill and its files two requests again, the skill's would land and the
+// first call would leave a version behind.
+func TestPutSkillWithFilesIsOneRequest(t *testing.T) {
+	svc, _, gun := faultService(t, nil)
 	_, plain, err := svc.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeSkills}, nil)
 	require.NoError(t, err)
-	// A token whose id the audit row cannot carry: written around the
-	// service, since the store creates ids.
-	broken := *plain
-	broken.ID = "not a uuid"
-	_, _, err = svc.PutSkillWithFiles(t.Context(), &broken, "kb", "deploy", skillDesc, skillBody, []SkillFileInput{skillFile("run.sh", "echo run\n")}, 0)
-	require.Error(t, err)
+	gun.refuse([]string{"skill.replace_files"})
+	_, _, err = svc.PutSkillWithFiles(t.Context(), plain, "kb", "deploy", skillDesc, skillBody, []SkillFileInput{skillFile("run.sh", "echo run\n")}, 0)
+	require.Error(t, err, "the whole request is refused: the files' row is in it")
+	gun.allow()
 	_, _, err = svc.PutSkillWithFiles(t.Context(), plain, "kb", "deploy", skillDesc, skillBody, []SkillFileInput{skillFile("run.sh", "echo run\n")}, 0)
 	require.NoError(t, err)
 	assert.Equal(t, 1, mustGet(t, svc, plain, "kb", "skills/deploy").Version, "the first call left no version behind")
+	files, ferr := svc.ListSkillFiles(t.Context(), plain, "kb", "deploy")
+	require.NoError(t, ferr)
+	assert.Len(t, files, 1, "and the files came with the request that landed")
 }
 
 // The files of a skill are in the change feed: each write of them is a
@@ -729,50 +732,52 @@ func TestSkillFilesAreInTheFeed(t *testing.T) {
 	assert.Equal(t, "cli", last.Actor)
 }
 
-// An import of a skills directory is one transaction: while its audit row
-// waits for a lock another write holds, nothing of it is visible — not a
-// SKILL.md, not a file — where statement-by-statement commits showed the
-// first folders stored and the last not.
-func TestImportSkillsIsOneTransaction(t *testing.T) {
-	f := newServiceFixture(t)
-	svc := f.svc
+// An import of a skills directory is a sequence (as a bundle's import is):
+// a run that fails leaves the skills it wrote — each with its files — its
+// row says so, and the same command again finishes the work. The fault is
+// the door's: the request of the one skill whose body carries the marker
+// word is refused before it leaves.
+func TestImportSkillsStopsAndIsFinishedByTheNext(t *testing.T) {
+	svc, repo, gun := faultService(t, nil)
+	svc.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx := t.Context()
-	_, err := svc.CreateBundle(ctx, "admin", f.slug, "", "")
-	require.NoError(t, err)
+	const stop = "STOPSKILL-9d21"
+	src := writeFiles(t, map[string]string{
+		"first/SKILL.md":  "---\ntype: Skill\nname: first\ntitle: first\ndescription: the first skill\n---\n# First\n\n" + skillBody,
+		"first/notes.md":  "a file of the first skill\n",
+		"second/SKILL.md": "---\ntype: Skill\nname: second\ntitle: second\ndescription: the second, carrying " + stop + "\n---\n# Second\n\n" + skillBody,
+		"third/SKILL.md":  "---\ntype: Skill\nname: third\ntitle: third\ndescription: the third skill\n---\n# Third\n\n" + skillBody,
+	})
 	sk := token(t, svc, store.ScopeSkills)
-	// A transaction with its audit row written, held open: the import's
-	// own row waits for the lock it holds.
-	held, release, heldDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-	free := releaseOnce(t, release)
-	go func() {
-		heldDone <- f.repo.InTx(ctx, func(tx *store.Repo) error {
-			if err := tx.Audit(ctx, "", "holder", "bundle.lint_fix", "", "", nil); err != nil {
-				return err
-			}
-			close(held)
-			<-release
-			return nil
-		})
-	}()
-	<-held
-	done := make(chan error, 1)
-	go func() {
-		_, err := svc.ImportSkills(ctx, "cli", "../../testdata/skills", f.slug, false)
-		done <- err
-	}()
-	// the import is blocked on the audit lock: wait until it really is
-	require.Eventually(t, func() bool {
-		var waiting int
-		require.NoError(t, f.pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting))
-		return waiting > 0
-	}, 10*time.Second, 20*time.Millisecond, "the import must wait for the audit lock")
-	list, err := svc.ListSkills(ctx, sk, f.slug)
+	gun.refuse([]string{stop})
+	st, err := svc.ImportSkills(ctx, "cli", src, "kb", false)
+	require.Error(t, err, "the import fails on second's write")
+	require.NotNil(t, st, "what was stored comes back with the error")
+	assert.False(t, st.Complete)
+	assert.Equal(t, 1, st.Created, "first is in, with its files")
+	gun.allow()
+
+	list, err := svc.ListSkills(ctx, sk, "kb")
 	require.NoError(t, err)
-	assert.Empty(t, list, "nothing of it is visible while its row waits")
-	free()
-	require.NoError(t, <-heldDone)
-	require.NoError(t, <-done)
-	list, err = svc.ListSkills(ctx, sk, f.slug)
+	require.Len(t, list, 1, "nothing of second or third is there")
+	assert.Equal(t, "first", list[0].Name)
+	files, err := svc.ListSkillFiles(ctx, sk, "kb", "first")
 	require.NoError(t, err)
-	assert.Len(t, list, 3, "and all of it is once the row landed")
+	require.Len(t, files, 1, "and the files came with the skill")
+	row := mustAudit(t, repo, "bundle.import_skills", src)
+	assert.Equal(t, false, mustKey(t, row.Detail, "complete"), "the failed run's row says so")
+
+	// The same command again, the fault gone: the work is finished. first is
+	// unchanged, second and third land, whole with their files.
+	st, err = svc.ImportSkills(ctx, "cli", src, "kb", false)
+	require.NoError(t, err)
+	assert.True(t, st.Complete)
+	assert.Equal(t, 2, st.Created, "second and third written")
+	assert.Equal(t, 1, st.Unchanged, "first stands")
+	list, err = svc.ListSkills(ctx, sk, "kb")
+	require.NoError(t, err)
+	assert.Len(t, list, 3, "and all of it, once the run landed")
+	row = mustAudit(t, repo, "bundle.import_skills", src)
+	assert.Equal(t, true, mustKey(t, row.Detail, "complete"))
+	assert.Equal(t, "cli", row.Actor)
 }

@@ -144,4 +144,4 @@ case ":$PATH:" in
 esac
 
 "$DEST" version >/dev/null 2>&1 && log "capsa $("$DEST" version) runs" || fail "the installed binary does not run on this machine"
-log "next: capsa doctor --fix   (against a PostgreSQL with pgvector; settings are CAPSA_* variables)"
+log "next: capsa doctor --fix   (CAPSA_HELIX_URL names a HelixDB server; settings are CAPSA_* variables)"

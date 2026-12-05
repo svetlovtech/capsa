@@ -17,7 +17,7 @@ import "context"
 // from the same configuration — model, dimensions, prefixes, input type —
 // with its own URL and key. A second endpoint that silently served another
 // model would show as vectors of the wrong identity: with the model
-// recorded per chunk (memory_chunks.embedding_model) those vectors are not
+// recorded per chunk (a chunk's `embedding_model`) those vectors are not
 // ranked and are made again, so a mislabelled mirror cannot corrupt
 // ranking; it costs a re-embedding, not the search.
 //
