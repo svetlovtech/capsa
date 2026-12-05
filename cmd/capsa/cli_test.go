@@ -156,9 +156,9 @@ func mustJSON(t *testing.T, out captured) map[string]any {
 // capsa index without an embeddings endpoint says so and exits 1, and still
 // answers with one document on stdout — what it embedded, nothing — printed
 // before the failure, so a script reads one answer; the reason is the error,
-// on stderr. (Until the word search moved to pg_search the command rebuilt
-// the stored full-text vectors first and answered `rebuilt`; a chunk's words
-// are in the index from its write now, and there is nothing to rebuild.)
+// on stderr. (Before the graph the command rebuilt the stored full-text
+// vectors first and answered `rebuilt`; a chunk's words are in the index
+// from its write now, and there is nothing to rebuild.)
 func TestIndexWithoutAProviderSaysSoAndAnswers(t *testing.T) {
 	clearSettings(t)
 	smoke, err := filepath.Abs("../../testdata/smoke")
@@ -172,6 +172,6 @@ func TestIndexWithoutAProviderSaysSoAndAnswers(t *testing.T) {
 	assert.Contains(t, out.stderr, "no embeddings endpoint configured")
 	got := oneJSONDocument(t, out)
 	assert.EqualValues(t, 0, got["embedded"], "nothing was embedded, and the document says so")
-	assert.NotContains(t, got, "rebuilt", "nothing is rebuilt since the word search moved to pg_search")
+	assert.NotContains(t, got, "rebuilt", "nothing is rebuilt: a chunk's words are indexed from its write")
 	assert.NotContains(t, out.stdout, "no embeddings endpoint", "the reason is the error, on stderr")
 }
