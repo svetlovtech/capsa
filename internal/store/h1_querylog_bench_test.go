@@ -708,3 +708,91 @@ func BenchmarkH1FoldSmall(b *testing.B) {
 	b.Logf("eight writers of 1,000: %d polls of the newest 1,000 rows saw %d rows; %d landed after a row executed later than they were, %d of them with a lower nid than a row seen before, the latest of them %.1f ms behind the newest row seen before it",
 		polls, seen, late, low, float64(latest.Microseconds())/1000)
 }
+
+// h1PruneRows is the retention's page: a thousand rows, the janitor's fold's.
+const h1PruneRows = 1000
+
+// h1PrunePage is the delete's shape: the oldest rows under one bound on
+// `at` — a page in the index's order — dropped in one request. It answers
+// how many the page held.
+func h1PrunePage(ctx context.Context, r *Repo, before time.Time, limit int) (int, error) {
+	w := newWrite("query_log_prune")
+	w.Bind("p", helix.G().NWithLabelWhere(helixdb.LabelQueryLog, helix.SourceLt("at", w.I64("before", Millis(before)))).
+		OrderBy("at", helix.OrderAsc).Limit(limit))
+	w.DropNodes("d", "p", "p")
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return 0, err
+	}
+	return ans.Len("p"), nil
+}
+
+// BenchmarkH1Prune times the delete's shape before anything is sent (queue
+// step H1h, the retention): the oldest rows under one bound on `at`, a page
+// of h1PruneRows in the index's order, dropped in one request — the whole
+// log deleted page by page under a bound fixed at the top, as a
+// retention's bound stands at N days behind the last search. A page is
+// logged at the start of the prune, the label whole behind the bound, and
+// over the prune; the server's resident set is read before and after when
+// H1_RSS_PID names its process — whether a delete gives the rows' memory
+// back. Run by `-bench` alone: nothing here asserts a time.
+//
+//	go test ./internal/store/ -run '^$' -bench H1Prune -benchtime 1x -v
+func BenchmarkH1Prune(b *testing.B) {
+	ctx := context.Background()
+	c := testdb.New(b)
+	r := New(c)
+	pid, _ := strconv.Atoi(os.Getenv("H1_RSS_PID"))
+	written, gone := 0, 0 // the rows written so far, and those the prunes took
+	for _, n := range h1LogSizes() {
+		for ; written < n; written++ {
+			if err := h1LogRow(ctx, r, written); err != nil {
+				b.Fatal(err)
+			}
+		}
+		// The rows the log holds: the prunes before took theirs.
+		if err := h1LogLanded(ctx, r, written-gone); err != nil {
+			b.Fatal(err)
+		}
+		rssBefore, peakBefore := h1RSS(pid)
+		t0 := time.Now()
+		var pages []float64
+		deleted := 0
+		for {
+			t1 := time.Now()
+			k, err := h1PrunePage(ctx, r, time.Now().Add(time.Hour), h1PruneRows)
+			if err != nil {
+				b.Fatal(err)
+			}
+			pages = append(pages, float64(time.Since(t1).Microseconds())/1000)
+			deleted += k
+			if k < h1PruneRows {
+				break
+			}
+		}
+		rssAfter, _ := h1RSS(pid)
+		sorted := slices.Clone(pages)
+		slices.Sort(sorted)
+		b.Logf("at %d rows: the prune took %d rows in %d pages of %d in %.1f s — the first page %.2f ms, the last %.2f ms, a page p50 / p95 %.2f / %.2f ms over the prune; the server's RSS %.0f MiB before, %.0f MiB after (its peak before %.0f MiB)",
+			n, deleted, len(pages), h1PruneRows, time.Since(t0).Seconds(), pages[0], pages[len(pages)-1],
+			sorted[len(sorted)/2], sorted[(len(sorted)*95)/100], rssBefore, rssAfter, peakBefore)
+		if deleted != written-gone {
+			b.Fatalf("the prune took %d rows of %d", deleted, written-gone)
+		}
+		gone = written
+	}
+	checks, err := c.Diagnostics(ctx)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, ch := range checks {
+		if ch.ID != "queries.unbounded_scans" {
+			continue
+		}
+		for line := range strings.Lines(ch.Summary + "\n" + ch.Detail) {
+			if strings.Contains(line, helixdb.LabelQueryLog) {
+				b.Logf("the engine names: %s", strings.TrimSpace(line))
+			}
+		}
+	}
+}

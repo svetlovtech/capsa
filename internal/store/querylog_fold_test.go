@@ -339,6 +339,110 @@ func TestQueryLogRequestsNameNoMissingIndex(t *testing.T) {
 	assert.Contains(t, named[0], "every "+helixdb.LabelQueryLog+" node", "the control: a count over the label is named")
 }
 
+// The retention deletes folded rows only. A log never folded keeps every
+// row; once the log is folded, the rows older than the bound go — the
+// listing no longer has them — and the statistics do not move: the counters
+// hold what was counted. A bound older than the watermark deletes up to it
+// alone, and a row written after the fold stays until a fold counts it.
+func TestPruneQueryLogDeletesFoldedRowsOnly(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	later := time.Now().Add(time.Hour)
+	writeLog(t, r)
+	want := logged(ctx, t, r)
+	agrees := func(step string) {
+		t.Helper()
+		got, err := r.QueryStats(ctx)
+		require.NoError(t, err)
+		require.Equal(t, want, got, step)
+	}
+	listed := func() int {
+		t.Helper()
+		entries, err := r.RecentQueries(ctx, 100)
+		require.NoError(t, err)
+		return len(entries)
+	}
+
+	// Nothing folded: nothing is deleted, however old the bound.
+	n, err := r.PruneQueryLog(ctx, later, 1000)
+	require.NoError(t, err)
+	assert.Zero(t, n, "a log never folded keeps every row")
+	assert.Equal(t, 7, listed())
+
+	// Folded whole, three rows a page at most.
+	for range 10 {
+		n, err := r.FoldQueryLog(ctx, 3, later)
+		require.NoError(t, err)
+		if n == 0 {
+			break
+		}
+	}
+	agrees("folded")
+
+	// A bound a millisecond past the oldest row: up to it alone — the rows
+	// as old as it stay, whatever ties the millisecond holds.
+	entries, err := r.RecentQueries(ctx, 100)
+	require.NoError(t, err)
+	require.Len(t, entries, 7)
+	n, err = r.PruneQueryLog(ctx, entries[6].CreatedAt.Add(time.Millisecond), 1000)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, n, 1, "the oldest row goes")
+	assert.LessOrEqual(t, n, 7)
+	assert.Equal(t, 7-n, listed())
+	agrees("the first rows deleted")
+
+	// The rest, in pages of three until a page takes nothing.
+	for range 5 {
+		k, err := r.PruneQueryLog(ctx, later, 3)
+		require.NoError(t, err)
+		if k == 0 {
+			break
+		}
+		assert.LessOrEqual(t, k, 3)
+		n += k
+	}
+	assert.Equal(t, 7, n, "the seven rows, each in one page")
+	assert.Zero(t, listed(), "the listing no longer has them")
+	agrees("every row deleted: the counters hold the log")
+
+	// A row written after the fold is the tail: older than the bound as the
+	// clock sees it, it stays until a fold has counted it.
+	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "q", "", "fts", 7*time.Millisecond, 1, nil))
+	n, err = r.PruneQueryLog(ctx, later, 1000)
+	require.NoError(t, err)
+	assert.Zero(t, n, "an unfolded row stays")
+	n, err = r.FoldQueryLog(ctx, 1000, later)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	n, err = r.PruneQueryLog(ctx, later, 1000)
+	require.NoError(t, err)
+	assert.Equal(t, 1, n, "counted, it is the retention's")
+	assert.Zero(t, listed())
+	n, err = r.PruneQueryLog(ctx, later, 1000)
+	require.NoError(t, err)
+	assert.Zero(t, n, "nothing is left to delete")
+}
+
+// The retention's request leaves the diagnostics quiet too: no shape of the
+// query log is named after a page is deleted.
+func TestPruneQueryLogNamesNoMissingIndex(t *testing.T) {
+	ctx := t.Context()
+	c := testdb.Another(t)
+	r := New(c)
+	writeLog(t, r)
+	later := time.Now().Add(time.Hour)
+	for range 10 {
+		n, err := r.FoldQueryLog(ctx, 3, later)
+		require.NoError(t, err)
+		if n == 0 {
+			break
+		}
+	}
+	require.NoError(t, func() error { _, err := r.PruneQueryLog(ctx, later, 3); return err }())
+	require.NoError(t, func() error { _, err := r.PruneQueryLog(ctx, later, 1000); return err }())
+	assert.Empty(t, queryLogShapesNamed(ctx, t, c), "the diagnostics name a shape of the query log")
+}
+
 // queryLogShapesNamed is every line of the diagnostics that names the query
 // log's label or the counters'.
 func queryLogShapesNamed(ctx context.Context, t *testing.T, c *helixdb.Client) (named []string) {

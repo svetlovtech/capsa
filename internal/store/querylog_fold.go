@@ -108,6 +108,46 @@ func (r *Repo) FoldQueryLog(ctx context.Context, limit int, now time.Time) (int,
 	return len(rows), nil
 }
 
+// QueryLogPrunePage is one page of the retention's delete: the oldest
+// folded rows, about PRUNE_MS ms a page (2026-12-05, BenchmarkH1Prune).
+const QueryLogPrunePage = 1000
+
+// PruneQueryLog deletes at most limit rows of the query log older than
+// before — folded rows only: the bound is the smaller of before and the
+// millisecond after the watermark (a fold takes a page to a whole
+// millisecond, so every row up to the watermark is counted), so no row is
+// deleted before a fold has counted it, and a log never folded keeps every
+// row. The page is the oldest rows under that one
+// bound on `at`, in the index's order, dropped in one request; the
+// statistics lose nothing, the counters hold what was counted. It returns
+// how many it deleted: 0 when nothing is old enough — the janitor's pass
+// stops on a page short of its limit.
+func (r *Repo) PruneQueryLog(ctx context.Context, before time.Time, limit int) (int, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	wm, folded, err := r.queryLogWatermark(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if !folded {
+		return 0, nil
+	}
+	bound := before
+	if wmt := TimeAt(wm).Add(time.Millisecond); wmt.Before(bound) {
+		bound = wmt
+	}
+	w := newWrite("query_log_prune")
+	w.Bind("p", helix.G().NWithLabelWhere(helixdb.LabelQueryLog, helix.SourceLt("at", w.I64("before", Millis(bound)))).
+		OrderBy("at", helix.OrderAsc).Limit(limit))
+	w.DropNodes("d", "p", "p")
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return 0, fmt.Errorf("the query log's prune: %w", mapErr(err))
+	}
+	return ans.Len("p"), nil
+}
+
 // queryLogFoldWrite is the guarded fold of one page: every lane runs only
 // when the watermark is where the page was read (wm), and it moves to hi.
 // Sent again, the watermark is past wm and nothing is written. The tools'
