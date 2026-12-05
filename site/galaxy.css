@@ -37,19 +37,19 @@
   position: relative;
   overflow: hidden;
   isolation: isolate;
-  background: radial-gradient(ellipse at 46% 54%, #111928 0, #070d18 43%, #03060c 82%);
+  background: radial-gradient(ellipse at 48% 53%, #171726 0, #0b101c 47%, #05080f 83%);
 }
 .kg-disk {
   position: absolute;
   left: 0;
   top: 0;
-  width: 1152px;
-  height: 1152px;
+  width: auto;
+  height: auto;
   max-width: none;
   transform-origin: top left;
   pointer-events: none;
   mix-blend-mode: screen;
-  opacity: 0.78;
+  opacity: 0.95;
 }
 .kg-canvas {
   position: absolute;
@@ -86,16 +86,16 @@
 .kg-sky-name {
   font-family: var(--serif, Georgia, serif);
   font-style: italic;
-  font-size: clamp(1.02rem, 1.7vw, 1.4rem);
+  font-size: clamp(1.12rem, 2.6vw, 2.1rem);
   color: #f9e9dc;
   text-shadow: 0 1px 5px #04060d;
 }
 .kg-density {
   pointer-events: auto;
-  border: 1px solid #8f806f;
+  border: 1px solid #685e60;
   border-radius: 2rem;
-  background: #11141de6;
-  color: #f7e3c9;
+  background: #181924ed;
+  color: #f5d4b4;
   padding: 0 1rem;
   font-size: 0.92rem;
   font-weight: 580;
@@ -121,14 +121,14 @@
   overscroll-behavior-y: contain;
   padding: clamp(1.2rem, 3.2vw, 3.2rem) clamp(1.1rem, 2.2vw, 2.15rem);
   border-left: 1px solid #36383e;
-  background: linear-gradient(150deg, #20212a 0%, #15181f 50%, #11151c 100%);
+  background: linear-gradient(152deg, #241e23 0%, #17171d 40%, #11141b 100%);
 }
 .kg-page { overflow-wrap: anywhere; }
 .kg-group {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  color: #edc49b;
+  color: var(--star-color, #edc49b);
   font: 0.73rem/1.2 var(--mono, monospace);
   text-transform: uppercase;
   letter-spacing: 0.12em;
@@ -171,7 +171,8 @@
 }
 .kg-links { display: grid; }
 .kg-links button {
-  display: flex;
+  display: grid;
+  grid-template-columns: .42rem 1fr auto;
   align-items: center;
   justify-content: space-between;
   gap: 0.55rem;
@@ -183,6 +184,11 @@
   text-align: left;
   font: 540 1.02rem/1.22 var(--sans, system-ui);
 }
+.kg-reader[data-group="Project"], .kg-links button[data-group="Project"] { --star-color: #ffe5a9; }
+.kg-reader[data-group="Design"], .kg-links button[data-group="Design"] { --star-color: #ffa886; }
+.kg-reader[data-group="Field"], .kg-links button[data-group="Field"] { --star-color: #91d3e8; }
+.kg-reader[data-group="Print"], .kg-links button[data-group="Print"] { --star-color: #c3adf4; }
+.kg-links button::before { content: ''; width: 4px; height: 4px; border-radius: 50%; background: var(--star-color); }
 .kg-links button::after { content: '→'; color: #d5b58c; }
 .kg-links button:hover { color: #ffce9b; }
 .kg-nav {

@@ -6,7 +6,7 @@
   const rows = window.capsaGalaxyNotes;
   if (!host || !rows?.length) return;
 
-  const colors = { Project: '#ffe8b0', Design: '#ffa685', Field: '#8bcdff', Print: '#dcadff' };
+  const colors = { Project: '#ffe5a9', Design: '#ffa886', Field: '#91d3e8', Print: '#c3adf4' };
   const originals = new Set(['guide-cover', 'print-run', 'proof-deadline']);
   const notes = rows.map(([id, title, group, body, links, x, y], index) =>
     ({ id, title, group, body, links, x, y, index, color: colors[group], adjacent: new Set() }));
@@ -25,7 +25,7 @@
 
   host.innerHTML = `<div class="kg-atlas">
     <div class="kg-sky">
-      <img class="kg-disk" src="galaxy-disk.webp" width="1152" height="1152" alt="" draggable="false" decoding="async">
+      <img class="kg-disk" src="galaxy-disk.webp" width="1120" height="1120" alt="" draggable="false" decoding="async">
       <canvas class="kg-canvas" tabindex="0" role="img" aria-label="Star map. Drag or use the arrow keys to orbit. Choose a note with the picker below."></canvas>
       <div class="kg-map-head"><span class="kg-sky-name">Weekends on foot</span>
         <button class="kg-density" type="button" aria-pressed="false"></button></div>
@@ -37,7 +37,7 @@
         <p class="kg-group"></p><h2 class="kg-title" tabindex="-1"></h2><p class="kg-text"></p>
         <a class="kg-source" target="_blank" rel="noopener">Read the original note <span aria-hidden="true">↗</span><span class="kg-sr"> (opens in a new tab)</span></a>
       </div>
-      <div class="kg-connections"><h3>Follow a connection</h3><div class="kg-links"></div></div>
+      <div class="kg-connections"><h3>Connected notes</h3><div class="kg-links"></div></div>
     </aside>
     <nav class="kg-nav" aria-label="Explore the notes">
       <button type="button" class="kg-back" aria-label="Back to the previous note"><span aria-hidden="true">←</span> Back</button>
@@ -63,9 +63,9 @@
   let selected = byId.get('guide-cover') || core[0];
   let history = [];
   let width = 0, height = 0, ratio = 1, frame = 0;
-  let angle = -0.28, incline = 0.64;
+  let angle = -0.28, incline = 0.76;
   let camera = { x: 0, y: 0, zoom: 1 };
-  let flight = null, drag = null;
+  let flight = null, drag = null, revealStarted = null;
   let hitPoints = [];
 
   function refreshOptions() {
@@ -85,6 +85,7 @@
   function refreshReader() {
     picker.value = selected.id;
     back.disabled = !history.length;
+    $('.kg-reader').dataset.group = selected.group;
     $('.kg-group').textContent = selected.group + ' note';
     $('.kg-title').textContent = selected.title;
     $('.kg-text').textContent = selected.body;
@@ -94,6 +95,7 @@
       if (!visibleSet.has(note)) continue;
       const button = document.createElement('button');
       button.type = 'button';
+      button.dataset.group = note.group;
       button.textContent = note.title;
       button.addEventListener('click', () => {
         choose(note);
@@ -129,15 +131,16 @@
 
   function choose(note, remember = true) {
     if (!visibleSet.has(note) || note === selected) return;
+    revealStarted = null;
     const previous = selected;
     if (remember) history.push(previous);
-    const target = { x: note.x * 0.30, y: note.y * 0.30, zoom: 1.06 };
+    const target = { x: note.x * 0.39, y: note.y * 0.39, zoom: 1.08 };
     if (!animate.checked || document.hidden) {
       camera = target;
       flight = null;
     } else {
       const path = route(previous, note);
-      flight = { from: camera, target, path, started: performance.now(), duration: Math.min(1150, 550 + path.length * 95) };
+      flight = { from: camera, target, path, started: performance.now(), duration: Math.min(1320, 1000 + path.length * 58) };
     }
     selected = note;
     refreshReader();
@@ -153,6 +156,7 @@
     if (!visibleSet.has(selected)) selected = history.pop() || core[0];
     if (history.at(-1) === selected) history.pop();
     flight = null;
+    revealStarted = expanded && animate.checked && !document.hidden ? performance.now() : null;
     camera = { x: 0, y: 0, zoom: 1 };
     refreshOptions();
     refreshReader();
@@ -184,9 +188,9 @@
     if (!frame && width && !document.hidden) frame = requestAnimationFrame(paint);
   }
 
-  // Rotate the stars and their photographic disk on one plane.
+  // The camera projects the spiral disk first, then the constellations above it.
   function projection() {
-    const scale = Math.min(width * 0.405, height * 0.55) * camera.zoom;
+    const scale = Math.min(width * 0.405, (height - 78) * 0.57) * camera.zoom;
     const c = Math.cos(angle), s = Math.sin(angle);
     const a = (c + 0.15 * s) * scale, b = (incline * s - 0.19 * c) * scale;
     const d = (incline * c + 0.19 * s) * scale, e = (-s + 0.15 * c) * scale;
@@ -195,121 +199,179 @@
     return { a, b, e, d, cx, cy };
   }
 
-  const field = Array.from({ length: 94 }, (_, i) => ({
+  const field = Array.from({ length: 148 }, (_, i) => ({
     x: (0.11 + i * 0.754877666) % 1,
     y: (0.43 + i * 0.569840296) % 1,
-    size: i % 8 === 0 ? 1.3 : 0.65
+    size: i % 11 === 0 ? 1.5 : 0.75
   }));
   const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp = t => Math.max(0, Math.min(1, t));
+  const smooth = t => t * t * (3 - 2 * t);
+
+  // A link is the same quadratic in either direction. Cutting it at t
+  // gives the travelling light and the settled thread exactly the same arc.
+  function thread(p, q, t, color, weight) {
+    const bend = p.index < q.index ? 0.10 : -0.10;
+    const bx = (p.x + q.x) / 2 - (q.y - p.y) * bend;
+    const by = (p.y + q.y) / 2 + (q.x - p.x) * bend;
+    const x1 = lerp(p.x, bx, t), y1 = lerp(p.y, by, t);
+    const x = lerp(x1, lerp(bx, q.x, t), t);
+    const y = lerp(y1, lerp(by, q.y, t), t);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.quadraticCurveTo(x1, y1, x, y);
+    ctx.lineWidth = weight;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    return { x, y };
+  }
+
+  function flare(x, y, radius, color) {
+    const light = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    light.addColorStop(0, '#fff5dd');
+    light.addColorStop(0.11, color);
+    light.addColorStop(0.28, color + '88');
+    light.addColorStop(0.59, color + '29');
+    light.addColorStop(1, color + '00');
+    ctx.fillStyle = light;
+    ctx.fillRect(x - radius, y - radius, 2 * radius, 2 * radius);
+  }
+
+  function star(note, p, strength) {
+    const coreStar = note.index < core.length;
+    const base = (coreStar ? 6.3 : 4.3) * (0.88 + (note.index % 5) * 0.06);
+    const radius = base + strength * (note === selected ? 19 : 7.5);
+    flare(p.x, p.y, radius, note.color);
+    if (coreStar || strength > 0.1) {
+      ctx.fillStyle = note.color + (strength > 0.1 ? 'bf' : '70');
+      ctx.beginPath();
+      const long = radius * 0.90, short = radius * 0.53;
+      ctx.moveTo(p.x - long, p.y);
+      ctx.lineTo(p.x - 1, p.y - 1);
+      ctx.lineTo(p.x, p.y - short);
+      ctx.lineTo(p.x + 1, p.y - 1);
+      ctx.lineTo(p.x + long, p.y);
+      ctx.lineTo(p.x + 1, p.y + 1);
+      ctx.lineTo(p.x, p.y + short);
+      ctx.lineTo(p.x - 1, p.y + 1);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, coreStar ? 2.15 : 1.7, 0, 2 * Math.PI);
+    ctx.fillStyle = strength > 0.1 ? '#fff5df' : note.color;
+    ctx.fill();
+  }
+
+  // Give the selected note first choice of position. Name nearby neighbours
+  // only where their text fits, keeping the narrow sky readable.
+  function label(note, p, placed) {
+    const active = note === selected;
+    ctx.font = active ? '600 16px "Source Sans", sans-serif' : '500 13px "Source Sans", sans-serif';
+    const w = ctx.measureText(note.title).width + 8;
+    const h = active ? 22 : 18;
+    const dx = active ? 17 : 10;
+    const openRight = p.x < width * 0.6;
+    for (const [right, above] of [[openRight, true], [!openRight, true], [openRight, false], [!openRight, false]]) {
+      const x = right ? p.x + dx : p.x - dx - w;
+      const y = above ? p.y - h - 3 : p.y + 3;
+      if (x < 4 || y < 57 || x + w > width - 4 || y + h > height - 44) continue;
+      if (placed.some(rect => x < rect.x + rect.w && x + w > rect.x && y < rect.y + rect.h && y + h > rect.y)) continue;
+      ctx.lineWidth = 3.5;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#090c15e8';
+      ctx.strokeText(note.title, x + 4, y + h - 5);
+      ctx.fillStyle = active ? '#fff0db' : '#e6d8cc';
+      ctx.fillText(note.title, x + 4, y + h - 5);
+      placed.push({ x, y, w, h });
+      return;
+    }
+  }
 
   function paint(time) {
     frame = 0;
-    let path, progress;
+    const reveal = revealStarted === null ? 1 : clamp((time - revealStarted) / 690);
+    if (reveal >= 1) revealStarted = null;
+    const progress = flight ? clamp((time - flight.started) / flight.duration) : 1;
     if (flight) {
-      progress = Math.max(0, Math.min(1, (time - flight.started) / flight.duration));
-      const t = progress * progress * (3 - 2 * progress);
+      const t = smooth(clamp(progress / 0.82));
       camera = {
-        x: lerp(flight.from.x, flight.target.x, t), y: lerp(flight.from.y, flight.target.y, t),
-        zoom: lerp(flight.from.zoom, flight.target.zoom, t) - Math.sin(Math.PI * t) * 0.08
+        x: lerp(flight.from.x, flight.target.x, t),
+        y: lerp(flight.from.y, flight.target.y, t),
+        zoom: lerp(flight.from.zoom, flight.target.zoom, t) - Math.sin(Math.PI * t) * 0.10
       };
-      path = flight.path;
-      if (progress >= 1) flight = null;
     }
     const { a, b, e, d, cx, cy } = projection();
     const radius = 1.44;
+    // Texture coordinates describe the galaxy plane; note lights float
+    // just over it, with their depth changing as the visitor tilts it.
     const unit = 2 * radius / disk.width;
     disk.style.transform = 'matrix(' + [a * unit, b * unit, e * unit, d * unit,
       cx - (a + e) * radius, cy - (b + d) * radius].join(',') + ')';
     if (ctx) {
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
       ctx.clearRect(0, 0, width, height);
-      ctx.fillStyle = '#8595bc67';
+      ctx.fillStyle = '#b3c5dd78';
       for (const speck of field)
         ctx.fillRect(speck.x * width, speck.y * height, speck.size, speck.size);
       const points = new Map(visibleNotes.map(note => [note, {
-        x: cx + note.x * a + note.y * e, y: cy + note.x * b + note.y * d
+        index: note.index,
+        light: note.index < core.length || reveal === 1 ? 1 :
+          smooth(clamp((reveal * 1.9 - Math.hypot(note.x, note.y) * 0.64) * 1.8)),
+        x: cx + note.x * a + note.y * e,
+        y: cy + note.x * b + note.y * d - Math.min(width, height) * (1 - incline) * (note.index % 5) * 0.012
       }]));
-      hitPoints = [];
+      const current = points.get(selected);
+      const spread = smooth(clamp((progress - 0.46) / 0.54));
+      const neighbours = [...selected.adjacent].filter(note => points.has(note));
       for (const [from, to] of edges) {
-        const p = points.get(from), q = points.get(to);
-        if (!p || !q) continue;
-        const highlight = from === selected || to === selected;
-        if (!highlight && (from.index >= core.length || to.index >= core.length)) continue;
-        if (Math.max(p.x, q.x) < 0 || Math.min(p.x, q.x) > width ||
-            Math.max(p.y, q.y) < 0 || Math.min(p.y, q.y) > height) continue;
-        ctx.strokeStyle = highlight ? '#ffedce87' : '#c6d9ff27';
-        ctx.lineWidth = highlight ? 1.2 : 0.65;
+        if (from === selected || to === selected || from.index >= core.length || to.index >= core.length) continue;
+        thread(points.get(from), points.get(to), 1, '#b09fce43', 0.8);
+      }
+      for (const note of neighbours) {
+        const end = points.get(note);
+        ctx.globalAlpha = end.light;
+        thread(current, end, 1, '#dbc7b139', 0.8);
+        if (spread > 0) {
+          const head = thread(current, end, spread, '#ffcda895', 1.25);
+          if (spread < 1) flare(head.x, head.y, 7, '#ffc897');
+        }
+      }
+      ctx.globalAlpha = 1;
+      if (flight && flight.path.length > 1 && progress < 0.57) {
+        const steps = flight.path.length - 1;
+        const distance = Math.min(steps - 0.00001, progress / 0.57 * steps);
+        const leg = Math.floor(distance);
+        const p = points.get(flight.path[leg]), q = points.get(flight.path[leg + 1]);
+        const head = thread(p, q, distance - leg, '#fff0c6', 1.85);
+        flare(head.x, head.y, 13, '#ffd6a2');
+      }
+      hitPoints = [];
+      for (const [note, p] of points) {
+        if (p.x < -12 || p.x > width + 12 || p.y < -12 || p.y > height + 12) continue;
+        if (p.light > 0.5) hitPoints.push({ note, ...p });
+        ctx.globalAlpha = p.light;
+        const lit = selected.adjacent.has(note) ? spread : 0;
+        star(note, p, note === selected ? 0.6 + 0.4 * spread : lit);
+      }
+      ctx.globalAlpha = 1;
+      if (spread < 1 && spread > 0) {
         ctx.beginPath();
-        ctx.moveTo(p.x, p.y);
-        ctx.lineTo(q.x, q.y);
+        ctx.arc(current.x, current.y, 5 + 31 * spread, 0, 2 * Math.PI);
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = 'rgba(255,212,168,' + (1 - spread) * 0.70 + ')';
         ctx.stroke();
       }
-      for (const [note, p] of points) {
-        if (p.x < -10 || p.x > width + 10 || p.y < -10 || p.y > height + 10) continue;
-        hitPoints.push({ note, ...p });
-        drawStar(note, p);
+      const placed = [];
+      label(selected, current, placed);
+      if (spread > 0.90) {
+        for (const n of neighbours.slice(0, width < 490 ? 2 : 3)) {
+          if (points.get(n).light > 0.9) label(n, points.get(n), placed);
+        }
       }
-      if (flight && path.length > 1) drawFlight(path, points, progress);
-      const current = points.get(selected);
-      drawSelection(current);
     }
-    if (flight) schedule();
-  }
-
-  function circle(x, y, radius, color, stroke = false) {
-    ctx.beginPath();
-    ctx.arc(x, y, radius, 0, 2 * Math.PI);
-    if (stroke) {
-      ctx.strokeStyle = color;
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = color;
-      ctx.fill();
-    }
-  }
-
-  function drawStar(note, p) {
-    const isCore = note.index < core.length;
-    const r = isCore ? 3.4 : 2.1;
-    circle(p.x, p.y, r + (isCore ? 6 : 3), note.color + '27');
-    circle(p.x, p.y, r + 2, '#101426b8');
-    ctx.lineWidth = 0.9;
-    circle(p.x, p.y, r + 2, note.color + (isCore ? 'aa' : '70'), true);
-    circle(p.x, p.y, r, note.color);
-    if (isCore) {
-      ctx.fillStyle = note.color + 'a6';
-      ctx.fillRect(p.x - 0.5, p.y - 7, 1, 14);
-      ctx.fillRect(p.x - 7, p.y - 0.5, 14, 1);
-      circle(p.x, p.y, 1.6, '#fff7e2');
-    }
-  }
-
-  function drawFlight(path, points, progress) {
-    const position = Math.min(progress * (path.length - 1), path.length - 1 - 0.00001);
-    const leg = Math.floor(position);
-    const p = points.get(path[leg]), q = points.get(path[leg + 1]);
-    const x = lerp(p.x, q.x, position - leg), y = lerp(p.y, q.y, position - leg);
-    ctx.strokeStyle = '#fff2c3';
-    ctx.lineWidth = 1.7;
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(x, y);
-    ctx.stroke();
-    circle(x, y, 6.5, '#ffe9b23c');
-    circle(x, y, 2.5, '#fff4d5');
-  }
-
-  function drawSelection(p) {
-    ctx.lineWidth = 1.4;
-    circle(p.x, p.y, 11, '#fff2d6', true);
-    ctx.font = '600 13px system-ui, sans-serif';
-    const labelWidth = ctx.measureText(selected.title).width + 16;
-    const x = Math.min(Math.max(6, p.x + 16), width - labelWidth - 6);
-    const y = Math.min(Math.max(16, p.y - 10), height - 16);
-    ctx.fillStyle = '#0a0e1be6';
-    ctx.fillRect(x, y - 13, labelWidth, 23);
-    ctx.fillStyle = '#fff1d6';
-    ctx.fillText(selected.title, x + 8, y + 3);
+    if (progress >= 1) flight = null;
+    if (flight || revealStarted !== null) schedule();
   }
 
   canvas.addEventListener('pointerdown', event => {
@@ -355,6 +417,7 @@
   function finishFlight() {
     if (flight) camera = flight.target;
     flight = null;
+    revealStarted = null;
   }
   motion.addEventListener('change', () => {
     animate.checked = !motion.matches;
@@ -372,6 +435,7 @@
   });
   refreshOptions();
   refreshReader();
+  document.fonts.ready.then(schedule);
   new ResizeObserver(resize).observe(sky);
   resize();
 })();
