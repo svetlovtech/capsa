@@ -18,9 +18,9 @@ import (
 
 // logged is the truth the statistics are held against: the whole log,
 // listed by nid and added up as QueryStats does it.
-func logged(t *testing.T, r *Repo) []QueryStats {
+func logged(ctx context.Context, t *testing.T, r *Repo) []QueryStats {
 	t.Helper()
-	entries, err := r.RecentQueries(t.Context(), 1000)
+	entries, err := r.RecentQueries(ctx, 1000)
 	require.NoError(t, err)
 	byTool := map[string]*QueryStats{}
 	for _, e := range entries {
@@ -86,7 +86,7 @@ func TestQueryLogFoldKeepsTheStatisticsTrue(t *testing.T) {
 		t.Helper()
 		got, err := r.QueryStats(ctx)
 		require.NoError(t, err)
-		require.Equal(t, logged(t, r), got, step)
+		require.Equal(t, logged(ctx, t, r), got, step)
 	}
 	agrees("an empty log")
 
@@ -108,7 +108,7 @@ func TestQueryLogFoldKeepsTheStatisticsTrue(t *testing.T) {
 	// which stays whole — until a page takes nothing.
 	later := time.Now().Add(time.Hour)
 	var taken int
-	for pages := 0; pages < 10; pages++ {
+	for range 10 {
 		n, err := r.FoldQueryLog(ctx, 3, later)
 		require.NoError(t, err)
 		if n == 0 {
