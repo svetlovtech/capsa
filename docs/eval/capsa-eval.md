@@ -7,7 +7,7 @@ the hand-assembled measurements behind [helixdb.md](helixdb.md): one command, on
 per arm, one comparison.
 
 ```
-capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector|fts [--rerank MODEL|none] [--arm fusion-abs|rrf-60|w-06|maxmin-03[+cut-05]] [--no-import] [-o DIR] [--raw PATH] [--split FILE.json] [--gate FILE.json]
+capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector|fts [--rerank MODEL|none] [--arm ARM[,ARM…]] [--no-import] [-o DIR] [--raw PATH] [--split FILE.json] [--gate FILE[,FILE…]]
 capsa eval score --questions SET.json HITS.json [-o FILE.json] [--split FILE.json]
 capsa eval compare BEFORE.json [AFTER.json] [--json] [--max-drop-r5 N | --split FILE.json [--gate FILE.json]]
 ```
@@ -44,7 +44,9 @@ the words, with the service running as a server with none — the pass costs not
 fallback, and `arm.modes` records it. The command sets no other knob. `--arm NAME[+cut-05]` asks the two legs
 of one question and ranks their chunks by a fusion with no model in it ([arms_fusion.md](arms_fusion.md)): it
 goes with the vectors' door, takes no `--rerank` model, and records `arm.fusion` and `answer` — the mean hits
-and bytes of an answer.
+and bytes of an answer. `--arm` takes a list apart by commas: every arm is asked in one process — a question's
+vector is made once — the import is the first arm's alone, each arm is written under `-o`'s directory of its
+name, and `--gate` takes as many files as arms.
 
 ## The JSON (schema 1)
 

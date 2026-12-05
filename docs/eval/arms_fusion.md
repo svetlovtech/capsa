@@ -73,16 +73,23 @@ the legs' scores.
 ## The recipe
 
 Per set, one directory of outputs per arm, on one server and one import: the vector arm with the import, then
-`--no-import` for every other arm, each with `--raw` for the graded nDCG@10 and `--split` for the columns.
+`--no-import` for every other arm, each with `--raw` for the graded nDCG@10 and `--split` for the columns. The
+fusions are asked as **one list in one process**: a question's vector is made once — the provider's query cache
+answers every arm after the first — so a set costs one pass of the embeddings, not one per arm; the import is the
+first arm's alone, each arm is written under `-o`'s directory of its name, and `--gate` takes as many files as
+arms.
 
 ```bash
 capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector --split docs/eval/splits/SET.json -o out/vector --raw out/vector.json
 capsa eval run --slug NAME --no-import --questions SET.json --mode fts --split docs/eval/splits/SET.json -o out/fts --raw out/fts.json
-capsa eval run --slug NAME --no-import --questions SET.json --arm rrf-60 --split docs/eval/splits/SET.json -o out/rrf-60 --raw out/rrf-60.json
+capsa eval run --slug NAME --no-import --questions SET.json --arm rrf-60,w-06,maxmin-03,rrf-60+cut-05,w-06+cut-05,maxmin-03+cut-05 --split docs/eval/splits/SET.json -o out/fused --raw out/fused
 capsa eval run --slug NAME --no-import --questions SET.json --arm rrf-60+cut-05 --split docs/eval/splits/SET.json --gate docs/eval/gates/cx2-rrf-60+cut-05.json -o out/rrf-60-cut --raw out/rrf-60-cut.json
 capsa eval compare out/vector/last.json out/rrf-60-cut/last.json --split docs/eval/splits/SET.json --gate docs/eval/gates/cx2-rrf-60+cut-05.json
 python3 scripts/public_benchmark.py score …   # the graded nDCG@10 of a kept answer
 ```
+
+Both legs are asked with `SkipRerank`, by name: on a server with no reranker the vector leg's hits are the
+`--mode vector` run's and the word leg's the `--mode fts` run's.
 
 LoCoMo is asked pooled and per conversation ([locomo.md](locomo.md)); the gate files are LoCoMo's — a BEIR
 set is compared with `--split` alone, and its nDCG@10 is read from the kept answers.

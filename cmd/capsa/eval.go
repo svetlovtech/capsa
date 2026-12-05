@@ -228,12 +228,12 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			case limit < 1 || limit > 50:
 				return usagef("--limit is 1 to 50")
 			}
-			var fused *eval.Fusion
-			if arm != "" {
-				parsed, err := eval.ParseArm(arm)
-				if err != nil {
-					return usagef("%s", strings.TrimPrefix(err.Error(), "capsa eval: "))
-				}
+			// `--arm` takes one fusion or a list of them, apart by commas.
+			fused, err := parseArms(arm)
+			if err != nil {
+				return usagef("%s", strings.TrimPrefix(strings.TrimPrefix(err.Error(), "--arm: "), "capsa eval: "))
+			}
+			if len(fused) > 0 {
 				// The legs are asked of a service with a provider, as
 				// the vector arm's is, and no reranker orders them:
 				// the fusion is without a model.
@@ -243,10 +243,15 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 				if rerank != "" && rerank != noRerank {
 					return usagef("--arm fuses the two legs as the search ranked them: it takes no --rerank model")
 				}
-				fused = &parsed
 			}
 			if rerank != "" && rerank != noRerank && c.cfg.RerankBaseURL == "" {
 				return errors.New("eval run: --rerank names a model of the rerank endpoint, and CAPSA_RERANK_BASE_URL is empty")
+			}
+			// The gate files are read before the configuration is asked: with
+			// a list of arms there are as many as arms.
+			gates, err := loadGates(gate, len(fused))
+			if err != nil {
+				return err
 			}
 			if mode == eval.ModeVector && c.cfg.EmbeddingsBaseURL == "" {
 				return fmt.Errorf("eval run: a vector arm needs an embeddings endpoint (CAPSA_EMBEDDINGS_BASE_URL); --mode %s measures the word search", eval.ModeFTS)
@@ -262,53 +267,80 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("eval run: %w", err)
 			}
-			g, err := loadGate(gate)
-			if err != nil {
-				return fmt.Errorf("eval run: %w", err)
-			}
-			if g != nil && sp != nil && g.Set != sp.Set {
-				return usagef("--gate is written for the set %s and --split is %s's", g.Set, sp.Set)
+			for _, g := range gates {
+				if g != nil && sp != nil && g.Set != sp.Set {
+					return usagef("--gate is written for the set %s and --split is %s's", g.Set, sp.Set)
+				}
 			}
 			recorded := recordedConfiguration(&c.cfg)
 			svc, err := c.evalArmService(mode, rerank)
 			if err != nil {
 				return err
 			}
-			// The model is recorded as it was asked; the service gets it as
-			// given, and a search's answer names it in the service's own word.
 			asked := rerank
-			if asked == noRerank || fused != nil {
+			if asked == noRerank || len(fused) > 0 {
 				asked = ""
 			}
-			rep, err := eval.Run(cmd.Context(), svc, &eval.Options{
-				Corpus: corpus, Questions: set, Slug: slug, Mode: mode, Limit: limit, NoImport: noImport, Wrap: wrap,
-				Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded, Split: sp, Gate: g, Arm: fused,
-				// The indexing step of `capsa import`: the chunks the import
-				// left pending are embedded before a question is asked. The
-				// word search waits for no vector: its note is not printed.
-				IndexStep: func(ctx context.Context) (eval.IndexStep, error) {
-					step, err := embedPending(ctx, svc, false)
-					if step.Note != "" && mode == eval.ModeVector {
-						fmt.Fprintln(os.Stderr, step.Note)
+			// Every arm in this one process: a question's vector is made
+			// once — the provider's query cache answers the arms after the
+			// first — and the import is the first arm's alone. A list writes
+			// each arm under --out's own directory of its name.
+			several := len(fused) > 1
+			reps := make([]*eval.Report, 0, max(len(fused), 1))
+			for i := range max(len(fused), 1) {
+				var a *eval.Fusion
+				var g *eval.Gate
+				if len(fused) > 0 {
+					a, g = &fused[i], gates[i]
+				} else if len(gates) > 0 {
+					g = gates[0]
+				}
+				rep, err := eval.Run(cmd.Context(), svc, &eval.Options{
+					Corpus: corpus, Questions: set, Slug: slug, Mode: mode, Limit: limit, NoImport: noImport || i > 0, Wrap: wrap,
+					Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded, Split: sp, Gate: g, Arm: a,
+					// The indexing step of `capsa import`: the chunks the import
+					// left pending are embedded before a question is asked. The
+					// word search waits for no vector: its note is not printed.
+					IndexStep: func(ctx context.Context) (eval.IndexStep, error) {
+						step, err := embedPending(ctx, svc, false)
+						if step.Note != "" && mode == eval.ModeVector {
+							fmt.Fprintln(os.Stderr, step.Note)
+						}
+						noteRefused(os.Stderr, step.IndexResult)
+						return eval.IndexStep{Embedded: step.Embedded, Failed: step.Failed}, err
+					},
+				})
+				if err != nil {
+					if a == nil {
+						return fmt.Errorf("eval run: %w", err)
 					}
-					noteRefused(os.Stderr, step.IndexResult)
-					return eval.IndexStep{Embedded: step.Embedded, Failed: step.Failed}, err
-				},
-			})
-			if err != nil {
-				return fmt.Errorf("eval run: %w", err)
-			}
-			if out != "" {
-				if _, err := eval.Write(out, rep); err != nil {
-					return fmt.Errorf("eval run: write the report: %w", err)
+					return fmt.Errorf("eval run --arm %s: %w", a, err)
+				}
+				reps = append(reps, rep)
+				if out != "" {
+					dir := out
+					if several {
+						dir = filepath.Join(out, a.String())
+					}
+					if _, err := eval.Write(dir, rep); err != nil {
+						return fmt.Errorf("eval run: write the report: %w", err)
+					}
+				}
+				if raw != "" {
+					path := raw
+					if several {
+						path = filepath.Join(raw, a.String()+".json")
+					}
+					if err := eval.WriteRaw(path, rep); err != nil {
+						return fmt.Errorf("eval run: write the answers: %w", err)
+					}
 				}
 			}
-			if raw != "" {
-				if err := eval.WriteRaw(raw, rep); err != nil {
-					return fmt.Errorf("eval run: write the answers: %w", err)
-				}
+			if len(reps) == 1 {
+				printJSON(reps[0])
+			} else {
+				printJSON(reps)
 			}
-			printJSON(rep)
 			return nil
 		},
 	}
@@ -322,11 +354,53 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.StringVarP(&out, "out", "o", "", "write <UTC time>-<mode>.json and last.json under this directory")
 	f.BoolVar(&noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
 	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
-	f.StringVar(&arm, "arm", "", "a fusion of the two legs, no model in it: "+strings.Join(eval.Arms, "|")+", each with +"+eval.Cut05+" (docs/eval/arms_fusion.md); the vectors and the words are both asked")
-	f.StringVar(&gate, "gate", "", "the gate file the run is judged by (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its SHA-256 is recorded in the run's JSON")
+	f.StringVar(&arm, "arm", "", "a fusion of the two legs, no model in it: "+strings.Join(eval.Arms, "|")+", each with +"+eval.Cut05+", or several apart by commas, asked in one process (docs/eval/arms_fusion.md); the vectors and the words are both asked")
+	f.StringVar(&gate, "gate", "", "the gate file the run is judged by (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its SHA-256 is recorded in the run's JSON; with a list of arms, as many files as arms, apart by commas")
 	f.BoolVarP(&wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
 	f.StringVar(&raw, "raw", "", "also write the answers (the paths: private) in the runner's shape to this file, 0600")
 	return cmd
+}
+
+// parseArms reads what `--arm` takes: nothing, one fusion, or a list of them
+// apart by commas. A list is asked in one process — a question's vector is
+// made once, and the provider's query cache answers every arm after the
+// first — so the import is the first arm's alone.
+func parseArms(s string) ([]eval.Fusion, error) {
+	if s == "" {
+		return nil, nil
+	}
+	names := strings.Split(s, ",")
+	arms := make([]eval.Fusion, 0, len(names))
+	for _, name := range names {
+		a, err := eval.ParseArm(strings.TrimSpace(name))
+		if err != nil {
+			return nil, fmt.Errorf("--arm: %w", err)
+		}
+		arms = append(arms, a)
+	}
+	return arms, nil
+}
+
+// loadGates reads --gate against the n arms `--arm` named: one file, or with
+// a list as many as arms — apart by commas, aligned with them, an empty one
+// naming none. The slice is n long, 1 with no arm.
+func loadGates(gate string, n int) ([]*eval.Gate, error) {
+	out := make([]*eval.Gate, max(n, 1))
+	if gate == "" {
+		return out, nil
+	}
+	parts := strings.Split(gate, ",")
+	if n > 1 && len(parts) != n || n <= 1 && len(parts) > 1 {
+		return nil, usagef("--gate takes one file, or with a list of arms as many as arms, apart by commas")
+	}
+	for i, part := range parts {
+		g, err := loadGate(strings.TrimSpace(part))
+		if err != nil {
+			return nil, fmt.Errorf("eval run: %w", err)
+		}
+		out[i] = g
+	}
+	return out, nil
 }
 
 // evalArmService opens the service of an arm over a configuration of the

@@ -43,15 +43,23 @@ func TestEvalRunUsageErrors(t *testing.T) {
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60+cut-05+cut-05"},
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--mode", "fts", "--arm", "rrf-60"},
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "w-06", "--rerank", "a-model"},
+		// A list of arms takes as many gate files as arms, apart by commas;
+		// every arm of it is one of the four.
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60,w-06", "--gate", "one.json"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60,vector"},
 	} {
 		code, out := runArgs(t, tc...)
 		assert.Equal(t, 2, code, "%s: %s", strings.Join(tc, " "), out.stderr)
 	}
 	// A fusion with everything as it should be fails on the configuration —
-	// no embeddings endpoint — and not on the flag.
+	// no embeddings endpoint — and not on the flag; a list of them too.
 	code, out := runArgs(t, "eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60+cut-05")
 	assert.Equal(t, 1, code, "%s", out.stderr)
 	assert.NotContains(t, out.stderr, "--arm")
+	code, out = runArgs(t, "eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60,w-06+cut-05", "--gate", ",")
+	assert.Equal(t, 1, code, "%s", out.stderr)
+	assert.NotContains(t, out.stderr, "--arm")
+	assert.NotContains(t, out.stderr, "--gate")
 }
 
 // evalQuestions is a made-up question set of two: one answerable, one
