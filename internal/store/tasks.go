@@ -616,6 +616,108 @@ func (r *Repo) FillTaskRanks(ctx context.Context) (filled int, err error) {
 	}
 }
 
+// ActionTaskReorder is the audit action of a reorder: the board's order
+// moved a task — identifiers and numbers only.
+const ActionTaskReorder = "task.reorder"
+
+// SetTaskRank is the reorder: a Task's place in the board's order is one
+// guarded set of the property — no version, no content, no transition
+// (P3g; journal 027). One request: the set, then its audit row — last,
+// under the same lane, so a refused reorder writes no row. The lane is the
+// task at that bundle and path, under journal 021's rule of a put
+// (lease.go, exceptLeaseOf): the holder reorders freely, a lease of
+// ANOTHER token — ran out or not — refuses the reorder with an error that
+// is ErrLeaseHeld and names the holder and the end (LeaseHeldError).
+// Anything else — an unknown id, a concept that is not a task, another
+// bundle's or path's — is ErrNotFound. The row's detail carries the task's
+// id and the rank, and what audit.Extra adds — a count, a path.
+func (r *Repo) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID string, audit AuditRow, b *Bundle, path string) error {
+	const op = "set task rank"
+	if b == nil || path == "" {
+		return fmt.Errorf("%w: the audit row names the bundle and the task's path", ErrInvalidTaskNote)
+	}
+	w := newWrite("set_task_rank")
+	token := w.Str("token", tokenID)
+	w.Bind("t", taskNode(conceptID))
+	w.When("ok", "t", Of("t",
+		helix.PredEq("type", okf.TaskType),
+		helix.PredEq("bundle", w.Str("bundle", b.Slug)),
+		helix.PredEq("path", w.Str("path", path)),
+		exceptLeaseOf(token),
+	))
+	w.Set("s", "ok", "ok", helix.Props{helix.Prop(taskRank, w.I64("rank", rank))})
+	// The lease that refused the lane, read in the same request, so the
+	// refusal names the holder and the end.
+	w.Bind("held", taskNode(conceptID).
+		Where(helix.PredAnd(helix.PredEq("type", okf.TaskType), leaseOfAnother(token))).
+		ValueMap(leaseHolder, leaseUntil))
+	audit.Action = ActionTaskReorder
+	detail := map[string]any{"task": conceptID, "rank": rank, "changed": true}
+	for k, v := range audit.Extra {
+		detail[k] = v
+	}
+	w.CounterIf("s", helixdb.AuditCounter)
+	w.AuditIf("s", audit, b, path, detail)
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	if ans.Has("ok") {
+		return nil
+	}
+	if held, ok, err := ans.Row("held"); err != nil {
+		return fmt.Errorf("%s: the lease that refused it: %w", op, err)
+	} else if ok {
+		if err := held.Err(); err != nil {
+			return fmt.Errorf("%s: the lease that refused it: %w", op, err)
+		}
+		return &LeaseHeldError{Holder: held.Str(leaseHolder), Until: held.Time(leaseUntil)}
+	}
+	return fmt.Errorf("%s: no task %d at that bundle and path, or it is the holder's: %w", op, conceptID, ErrNotFound)
+}
+
+// TaskRank is one task of a column with the rank it moves to: the id, the
+// rank that was read and the one it takes.
+type TaskRank struct {
+	ID      int64
+	Path    string
+	Was     *int64 // the rank read; nil when the task had none
+	Becomes int64
+}
+
+// RenumberTaskRanks gives each task of a column the rank it takes — the
+// board's order kept, its numbers spread by 10 000 (P3g): bookkeeping, as
+// the fill at the start is, and no audit row: no content, no transition. A
+// sequence of requests (doc.go), all but the last unawaited, each guarded
+// by the rank that was read — a reorder that landed meanwhile on a task is
+// never overwritten, and a task that has no rank yet is written only while
+// it has none. Returns how many were written.
+func (r *Repo) RenumberTaskRanks(ctx context.Context, ranks []TaskRank) (written int, err error) {
+	const op = "renumber task ranks"
+	for i, tr := range ranks {
+		var opts []SendOption
+		if i < len(ranks)-1 {
+			opts = append(opts, Unawaited())
+		}
+		w := newWrite("renumber_task_rank")
+		w.Bind("t", taskNode(tr.ID))
+		guard := helix.PredNot(helix.PredHasKey(taskRank))
+		if tr.Was != nil {
+			guard = helix.PredEq(taskRank, w.I64("was", *tr.Was))
+		}
+		w.When("s", "t", Of("t", helix.PredEq("type", okf.TaskType), guard))
+		w.Set("r", "s", "s", helix.Props{helix.Prop(taskRank, w.I64("rank", tr.Becomes))})
+		ans, err := r.Send(ctx, w, opts...)
+		if err != nil {
+			return written, fmt.Errorf("%s: %w", op, err)
+		}
+		if ans.Has("s") {
+			written++
+		}
+	}
+	return written, nil
+}
+
 // staleCandidate is one task the janitor read: in_progress with a lease that
 // ran out (token named — the one to clear) or with none at all; and, for
 // the hygiene, a task of another status with a lease that ran out.

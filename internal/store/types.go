@@ -266,6 +266,9 @@ type ConceptContent struct {
 	ID      int64  `db:"id"`
 	Path    string `db:"path"`
 	Content string `db:"content"`
+	// Rank is a Task's place in the board's order (P3g) — what an export
+	// writes back as `x-capsa-rank`; nil for a concept that is not a task.
+	Rank *int64 `db:"rank"`
 }
 
 // Filter narrows a search.
@@ -504,6 +507,9 @@ type TypedConcept struct {
 	Version     int       `db:"version"`
 	UpdatedAt   time.Time `db:"updated_at"`
 	Frontmatter []byte    `db:"frontmatter"`
+	// Rank is a Task's place in the board's order (P3g); nil for a concept
+	// of another type and for a task written before the rank existed.
+	Rank *int64 `db:"rank"`
 }
 
 // DependencyEdge is one depends_on edge with the status of its target: what

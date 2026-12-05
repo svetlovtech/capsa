@@ -1,0 +1,182 @@
+package service
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+func ptr64(v int64) *int64 { return &v }
+
+// stored is a concept read straight from the store of the bundle slug.
+func stored(t *testing.T, f serviceFixture, slug, conceptPath string) *store.Concept {
+	t.Helper()
+	b, err := f.svc.bundle(t.Context(), slug)
+	require.NoError(t, err)
+	c, err := f.repo.GetConcept(t.Context(), b.ID, conceptPath)
+	require.NoError(t, err)
+	return c
+}
+
+// A task made on each path — task_create, memory_put and an import — has
+// its rank from the same write (ruling of 2026-12-05): the creation's
+// instant. Two readings of one clock in one request: within a millisecond
+// of each other, not always the same one.
+func TestTaskRankGivenOnEveryPath(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	ctx := t.Context()
+	creationInstant := func(c *store.Concept) {
+		require.NotNil(t, c.Rank)
+		assert.LessOrEqual(t, diff64(*c.Rank, store.Millis(c.CreatedAt)), int64(2), "the rank is the creation's instant, in milliseconds")
+	}
+
+	created, err := f.svc.TaskCreate(ctx, writer, f.slug, TaskInput{Title: "Deploy the thing"})
+	require.NoError(t, err)
+	creationInstant(stored(t, f, f.slug, created.Path))
+
+	put, _, err := f.svc.PutConcept(ctx, writer, f.slug, "tasks/put.md", "---\ntype: Task\ntitle: Put\n---\nDo it.\n")
+	require.NoError(t, err)
+	creationInstant(stored(t, f, f.slug, put.Path))
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "imported.md"), []byte("---\ntype: Task\ntitle: Imported\n---\nDo it too.\n"), 0o600))
+	_, err = f.svc.ImportBundle(ctx, "import", root, f.slug+"-import", false, false)
+	require.NoError(t, err)
+	creationInstant(stored(t, f, f.slug+"-import", "imported.md"))
+}
+
+func diff64(a, b int64) int64 {
+	if a < b {
+		return b - a
+	}
+	return a - b
+}
+
+// The reorder moves a task in the board's order, and the queue follows: an
+// absolute rank, a place before another task, and the renumber when the
+// neighbours leave no integer between them (ruling of 2026-12-05).
+func TestReorderTask(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	reader := token(t, f.svc, store.ScopeRead)
+	ctx := t.Context()
+	var p [3]string
+	for i, title := range []string{"Alpha", "Bravo", "Charlie"} {
+		v, err := f.svc.TaskCreate(ctx, writer, f.slug, TaskInput{Title: title})
+		require.NoError(t, err)
+		p[i] = v.Path
+	}
+	rank := func(path string) int64 { return *stored(t, f, f.slug, path).Rank }
+	version := func(path string) int { return stored(t, f, f.slug, path).Version }
+	take := func() string {
+		got, err := f.svc.ClaimNextTask(ctx, writer, f.slug, "", "w")
+		require.NoError(t, err)
+		require.NotNil(t, got, "a task is ready")
+		claimed := got.Path
+		_, err = f.svc.ReleaseTask(ctx, writer, f.slug, claimed, "")
+		require.NoError(t, err)
+		return claimed
+	}
+
+	for i, r := range []int64{100, 200, 300} {
+		res, err := f.svc.ReorderTask(ctx, writer, f.slug, p[i], ReorderInput{Rank: ptr64(r)})
+		require.NoError(t, err)
+		assert.Equal(t, ReorderResult{Rank: r}, *res, "a rank given is taken as it is")
+	}
+	before := version(p[2])
+	_, err := f.svc.ReorderTask(ctx, writer, f.slug, p[2], ReorderInput{Rank: ptr64(50)})
+	require.NoError(t, err)
+	assert.Equal(t, before, version(p[2]), "no version is written")
+	assert.Equal(t, p[2], take(), "the board's first is the queue's first")
+	assert.Equal(t, p[0], take())
+
+	// Before a task with nothing before it: a rankStep under it.
+	res, err := f.svc.ReorderTask(ctx, writer, f.slug, p[1], ReorderInput{Before: &p[2]})
+	require.NoError(t, err)
+	assert.Equal(t, rank(p[2])-10_000, res.Rank)
+	assert.Zero(t, res.Renumbered)
+
+	// Neighbours with no integer between them: the column is renumbered in
+	// its order first, and the reorder lands between them.
+	for path, r := range map[string]int64{p[0]: 10, p[1]: 20, p[2]: 11} {
+		_, err = f.svc.ReorderTask(ctx, writer, f.slug, path, ReorderInput{Rank: ptr64(r)})
+		require.NoError(t, err)
+	}
+	res, err = f.svc.ReorderTask(ctx, writer, f.slug, p[1], ReorderInput{Before: &p[2]})
+	require.NoError(t, err)
+	assert.Equal(t, 3, res.Renumbered, "the column was renumbered: Alpha, Charlie, Bravo")
+	assert.Equal(t, []int64{10_000, 15_000, 20_000}, []int64{rank(p[0]), rank(p[1]), rank(p[2])})
+	row := mustAudit(t, f.repo, store.ActionTaskReorder, p[1])
+	assert.Contains(t, string(row.Detail), `"renumbered":3`)
+	assert.Contains(t, string(row.Detail), `"rank":15000`)
+	assert.NotContains(t, string(row.Detail), "Bravo", "identifiers only")
+
+	// The listing carries the rank.
+	tasks, _, err := f.svc.ListTasks(ctx, reader, f.slug, TaskFilter{})
+	require.NoError(t, err)
+	ranks := map[string]int64{}
+	for _, v := range tasks {
+		ranks[v.Path] = v.Rank
+	}
+	assert.Equal(t, map[string]int64{p[0]: 10_000, p[1]: 15_000, p[2]: 20_000}, ranks)
+
+	// Exactly one of rank and before.
+	_, err = f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{})
+	assert.ErrorIs(t, err, ErrInvalidTask)
+	_, err = f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{Rank: ptr64(1), Before: &p[1]})
+	assert.ErrorIs(t, err, ErrInvalidTask)
+	other := "tasks/nobody.md"
+	_, err = f.svc.ReorderTask(ctx, writer, f.slug, p[0], ReorderInput{Before: &other})
+	assert.ErrorIs(t, err, ErrInvalidTask, "a task outside the column is no place")
+
+	// A lease of another token refuses the reorder; the holder's passes.
+	claimer := token(t, f.svc, store.ScopeWrite)
+	claimed, err := f.svc.ClaimNextTask(ctx, claimer, f.slug, "", "w")
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	_, err = f.svc.ReorderTask(ctx, writer, f.slug, claimed.Path, ReorderInput{Rank: ptr64(1)})
+	assert.ErrorIs(t, err, store.ErrLeaseHeld)
+	_, err = f.svc.ReorderTask(ctx, claimer, f.slug, claimed.Path, ReorderInput{Rank: ptr64(1)})
+	require.NoError(t, err)
+}
+
+// The rank travels as x-capsa-rank — on every task, also one whose rank is
+// the default — so a round trip keeps the board's order (P3g).
+func TestExportImportKeepsTheRank(t *testing.T) {
+	f := newServiceFixture(t)
+	writer := token(t, f.svc, store.ScopeWrite)
+	ctx := t.Context()
+	ranked, err := f.svc.TaskCreate(ctx, writer, f.slug, TaskInput{Title: "Ranked"})
+	require.NoError(t, err)
+	defaulted, err := f.svc.TaskCreate(ctx, writer, f.slug, TaskInput{Title: "Defaulted"})
+	require.NoError(t, err)
+	_, err = f.svc.ReorderTask(ctx, writer, f.slug, ranked.Path, ReorderInput{Rank: ptr64(5)})
+	require.NoError(t, err)
+
+	dir := filepath.Join(t.TempDir(), "out")
+	_, err = f.svc.ExportBundle(ctx, f.slug, dir)
+	require.NoError(t, err)
+	for _, path := range []string{ranked.Path, defaulted.Path} {
+		b, err := os.ReadFile(filepath.Join(dir, path+".md"))
+		require.NoError(t, err)
+		assert.Contains(t, string(b), "x-capsa-rank: ", "the key is written on every task")
+	}
+
+	_, err = f.svc.ImportBundle(ctx, "import", dir, f.slug+"-back", false, false)
+	require.NoError(t, err)
+	got, err := f.svc.ClaimNextTask(ctx, writer, f.slug+"-back", "", "w")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, ranked.Path, got.Path, "the board's order survives the round trip")
+	back := stored(t, f, f.slug+"-back", defaulted.Path)
+	require.NotNil(t, back.Rank)
+	assert.Equal(t, *stored(t, f, f.slug, defaulted.Path).Rank, *back.Rank, "a default rank is carried as it was")
+	_ = errors.Is
+}

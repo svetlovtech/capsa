@@ -63,6 +63,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("POST", "/bundles/{slug}/tasks/release", h.releaseTask)
 	route("POST", "/bundles/{slug}/tasks/cancel", h.cancelTask)
 	route("POST", "/bundles/{slug}/tasks/reopen", h.reopenTask)
+	route("POST", "/bundles/{slug}/tasks/reorder", h.reorderTask)
 	// The journal of a task: the task's path is in the query and in the
 	// body, as the transitions' — a task's path cannot be followed by a
 	// literal.
@@ -622,6 +623,33 @@ func (h *Handler) reopenTask(w http.ResponseWriter, r *http.Request) {
 	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
 		return h.svc.ReopenTask(ctx, tok, slug, path, "")
 	})
+}
+
+// reorderTask moves a task in the board's order (P3g): the body names the
+// task's path and the rank it takes, or the path and the task it goes
+// before. The admin API alone arranges the queue: agents honour it. Answers
+// the rank and how many tasks of the column were renumbered to make room.
+func (h *Handler) reorderTask(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	var req struct {
+		Path   string  `json:"path"`
+		Rank   *int64  `json:"rank"`
+		Before *string `json:"before"`
+	}
+	if err := httpx.ReadJSON(r, &req); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	if req.Path == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "the body needs the task's path")
+		return
+	}
+	out, err := h.svc.ReorderTask(r.Context(), actorToken(r), slug, req.Path, service.ReorderInput{Rank: req.Rank, Before: req.Before})
+	respond(w, out, err)
 }
 
 func (h *Handler) listSkills(w http.ResponseWriter, r *http.Request) {
