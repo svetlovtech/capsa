@@ -31,18 +31,28 @@ had an empty answer-bearing paragraph list.
 
 ## Results
 
-The initial normalised BM25 arm completed on capsa
-[`f98e05e`](https://github.com/svetlovtech/capsa/commit/f98e05efe21c288099b6294b638e6f7de71098e9).
-The plain BM25 job reached its 45-minute runner limit. The
-[four-arm run](https://github.com/svetlovtech/capsa/actions/runs/47572033697)
+The [four-arm run](https://github.com/svetlovtech/capsa/actions/runs/47572033697)
 on [`d6bad8d`](https://github.com/svetlovtech/capsa/commit/d6bad8ddd5c83a6152b4e3bb033b0caa5c14c228)
-uses a fresh HelixDB graph and the Compose recipe's 5 ms WAL flush interval
-for each arm. Its measurements are in progress.
+started on 2026-12-06 at 00:35 MSK (2026-12-05 at 21:35 UTC). Each arm
+starts from a fresh HelixDB v0.0.21 graph with the Compose recipe's 5 ms WAL
+flush interval. The completed normalised BM25 run imported all 56,952
+paragraphs as 67,357 searchable chunks. Both BM25 arms ran all 2,138
+questions. The two vector arms are still running.
 
 | Arm | R@5 | R@10 | MRR@10 |
 | --- | ---: | ---: | ---: |
 | Random | 0.01494% | 0.02987% | 0.00008751 |
-| [BM25 with Russian normalisation, initial run](https://github.com/svetlovtech/capsa/actions/runs/47568832336/job/145826702008) | 52.2% | 63.0% | 0.366 |
+| [BM25](https://github.com/svetlovtech/capsa/actions/runs/47572033697/job/145836823496) | 40.1% | 50.3% | 0.286 |
+| [BM25 with Russian normalisation](https://github.com/svetlovtech/capsa/actions/runs/47572033697/job/145836823174) | 52.2% | 63.0% | 0.366 |
+
+Russian normalisation increased R@5 by 12.1 percentage points, R@10 by 12.7
+percentage points, and MRR@10 by 0.080 on this dataset.
+
+The earlier normalised BM25 run on
+[`f98e05e`](https://github.com/svetlovtech/capsa/commit/f98e05efe21c288099b6294b638e6f7de71098e9)
+at HelixDB's default WAL flush interval reported the same scores. Its plain
+BM25 job reached the original 45-minute runner limit.
+[Initial measurement](https://github.com/svetlovtech/capsa/actions/runs/47568832336)
 
 ## Protocol
 
