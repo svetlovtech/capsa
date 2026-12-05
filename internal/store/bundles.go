@@ -101,7 +101,10 @@ func bundleRow(row *Row) (*Bundle, error) {
 // when nothing is there, an update lane otherwise. Two first writers of one
 // slug are decided by the unique index: the loser's create is refused with
 // nothing committed, and the request is sent once more — into the update lane.
-func (r *Repo) UpsertBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage) (*Bundle, error) {
+// Awaited, like any request sent alone, unless an option says otherwise: an
+// import refreshes a stored bundle's metadata Unawaited, under the audit row
+// that ends it.
+func (r *Repo) UpsertBundle(ctx context.Context, slug, title, description, version string, settings json.RawMessage, opts ...SendOption) (*Bundle, error) {
 	b := DraftBundle(slug, title, description, version, settings)
 	for range 2 {
 		w := newWrite("upsert_bundle")
@@ -111,7 +114,7 @@ func (r *Repo) UpsertBundle(ctx context.Context, slug, title, description, versi
 		w.Set("u", "c", "c", f.refresh())
 		w.Project("made", "n", "created_at", "updated_at")
 		w.Project("kept", "u", "id", "created_at", "updated_at")
-		ans, err := r.Send(ctx, w)
+		ans, err := r.Send(ctx, w, opts...)
 		taken, lost := errors.AsType[*UniqueViolationError](err)
 		switch {
 		case err == nil:
