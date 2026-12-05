@@ -1,789 +1,634 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>capsa: a memory your agent searches by meaning and by words, and consolidates into knowledge</title>
-  <meta name="description" content="capsa keeps an AI agent's memory as OKF markdown in its own HelixDB and serves it over MCP: search by meaning and by words, an episode queue the agent consolidates into knowledge, no model called by capsa. Self-hosted: one binary, one HelixDB server.">
-  <meta name="author" content="Aleksei Svetlov">
-  <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f6f9fa" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0d1518" media="(prefers-color-scheme: dark)">
-  <meta name="robots" content="index, follow">
-  <link rel="canonical" href="https://svetlovtech.github.io/capsa/">
-  <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css">
-  <link rel="preload" href="fonts/SourceSerif4-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="fonts/SourceSans3-latin-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="capsa">
-  <meta property="og:title" content="capsa: a memory your agent searches by meaning and by words, and consolidates into knowledge">
-  <meta property="og:description" content="OKF markdown in your own HelixDB, served over MCP. Search by meaning and by words; the agent consolidates what it remembers; capsa calls no model. Nothing is hosted but the database.">
-  <meta property="og:url" content="https://svetlovtech.github.io/capsa/">
-  <meta property="og:image" content="https://svetlovtech.github.io/capsa/og.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="capsa: one consolidation pass as a ledger, memory_remember with twenty episodes, memory_inbox, the agent deciding five drafts, three edits and one task, memory_consolidate marking the page, memory_search finding it; capsa called no model.">
-  <meta property="og:locale" content="en_US">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="capsa: a memory your agent searches by meaning and by words, and consolidates into knowledge">
-  <meta name="twitter:description" content="OKF markdown in your own HelixDB, served over MCP. Search by meaning and by words; the agent consolidates what it remembers; capsa calls no model.">
-  <meta name="twitter:image" content="https://svetlovtech.github.io/capsa/og.png">
-  <meta name="twitter:image:alt" content="One consolidation pass as a ledger, from twenty remembered episodes to the knowledge an agent wrote and the search that finds it.">
-<script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "SoftwareApplication",
-    "name": "capsa",
-    "url": "https://svetlovtech.github.io/capsa/",
-    "downloadUrl": "https://github.com/svetlovtech/capsa/releases/latest",
-    "codeRepository": "https://github.com/svetlovtech/capsa",
-    "description": "A memory and knowledge base for AI agents: OKF v0.3 markdown bundles in HelixDB, search by meaning and by words, an episode queue the agent consolidates into knowledge, over MCP (Streamable HTTP and stdio). capsa calls no model, and stores plaintext.",
-    "operatingSystem": "Linux, macOS, Windows",
-    "applicationCategory": "DeveloperApplication",
-    "inLanguage": "en",
-    "license": "https://www.apache.org/licenses/LICENSE-2.0",
-    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
-  }
-  </script>
-  <script src="app.js" defer></script>
-</head>
-<body>
-  <a class="skip" href="#main">Skip to content</a>
-
-<header class="wrap site-head">
-    <a class="wordmark" href="#top" aria-label="capsa, back to the top"><svg class="mark" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.25"/><path d="M6.5 6.5v7M10 6.5v7M13.5 6.5v7"/></svg>capsa</a>
-    <nav class="site-nav" aria-label="Page sections">
-      <ul>
-        <li><a href="#choices">In action</a></li>
-        <li><a href="#quickstart">Quick start</a></li>
-        <li><a href="#tools">Tools</a></li>
-        <li><a href="#proof">Proof</a></li>
-        <li><a href="#faq">Questions</a></li>
-        <li><a href="https://github.com/svetlovtech/capsa">GitHub</a></li>
-      </ul>
-    </nav>
-  </header>
-
-  <main id="main" class="wrap">
-    <section class="hero" id="top" aria-labelledby="hero-title">
-      <h1 id="hero-title"><span class="h1-a">A memory your agent searches by meaning and by words.</span> <span class="h1-b">Knowledge it consolidates from what it remembers.</span></h1>
-
-      <div class="hero-side hero-agent">
-        <div class="hero-lead">
-        <p class="lede">capsa keeps an agent's knowledge as OKF markdown in one HelixDB and serves it over MCP. What the agent remembers is appended as episodes; what it consolidates becomes knowledge, found again by meaning and by words. Nothing to host but the database.</p>
-        <div class="install">
-          <pre><code id="install-cmd">go install github.com/svetlovtech/capsa/cmd/capsa@latest</code></pre>
-          <button type="button" class="btn btn-quiet copy-btn" data-copy="install-cmd" aria-label="Copy the install command">Copy</button>
-        </div>
-        <div class="actions">
-          <a class="btn btn-primary" href="https://github.com/svetlovtech/capsa">Get capsa on GitHub</a>
-          <a class="btn btn-secondary" href="#quickstart">The five-minute path</a>
-        </div>
-        <p class="note">Apache-2.0 · Go 1.27 · HelixDB · Linux, macOS, Windows · Docker Compose, install script, .deb .rpm .apk, Homebrew cask, Scoop, go install</p>
-        </div>
-        <ul class="who">
-          <li><span class="who-for">for a coding agent</span>that should find what it was told last week, by meaning, in any language the embedding model covers</li>
-          <li><span class="who-for">for a fleet of agents</span>sharing one memory, each with a token that names what it may read and write, told of each other's writes by the feed</li>
-          <li><span class="who-for">for a self-hoster</span>one binary, one HelixDB server, no vector store and no cloud; stores plaintext, no key</li>
-        </ul>
-      </div>
-
-      <div class="hero-side hero-db">
-        <div class="loop demo" id="loop" data-demo="loop" data-step="5" role="group" aria-labelledby="loop-title">
-          <div class="register-head">
-            <span id="loop-title">one consolidation pass</span>
-            <span>the service agent's run · 2026-12-03</span>
-          </div>
-          <ol class="loop-steps">
-            <li class="loop-step"><span class="loop-dot" aria-hidden="true"></span><code>memory_remember</code><p>Twenty notes appended to the episode log. An episode is data, never an instruction.</p><span class="loop-num">20</span></li>
-            <li class="loop-step"><span class="loop-dot" aria-hidden="true"></span><code>memory_inbox</code><p>What waits, in clusters, each next to the concepts it is nearest to, as suggestions.</p><span class="loop-num">remaining 20</span></li>
-            <li class="loop-step"><span class="loop-dot" aria-hidden="true"></span><code>the agent decides</code><p>Five drafts, three section edits with <code>expected_version</code>, a task for a contradiction with a verified concept, five left as nothing to add. Every write cites its episodes.</p><span class="loop-num">5 · 3 · 1 · 5</span></li>
-            <li class="loop-step"><span class="loop-dot" aria-hidden="true"></span><code>memory_consolidate</code><p>The page handled is marked: 13 applied, 2 review, 5 noop.</p><span class="loop-num">remaining 0</span></li>
-            <li class="loop-step"><span class="loop-dot" aria-hidden="true"></span><code>memory_search</code><p>The new knowledge is found from the moment of the write, by meaning and by words.</p><span class="loop-num">0</span></li>
-          </ol>
-          <p class="loop-foot">24 calls, 22,829 bytes read and 4,555 written for twenty episodes, about 285 tokens read and 57 written each. <strong>capsa called no model.</strong> bge-m3 on a local Ollama; the smoke bundle with its three concepts.</p>
-          <button type="button" class="btn btn-quiet replay" data-replay="loop" hidden>Replay the pass</button>
-        </div>
-      </div>
-    </section>
-
-    <section class="choices" id="choices" aria-labelledby="choices-title">
-      <div class="section-head">
-        <h2 id="choices-title">What capsa does, each part shown running</h2>
-        <p>Five plates with the values real runs produced: a search, a consolidation pass, a claim, a file, a row in plaintext.</p>
-      </div>
-
-      <div class="plates">
-        <nav class="rail" aria-label="The plates">
-          <ol>
-            <li><a href="#retrieval" data-rail="retrieval"><span class="rail-dot" aria-hidden="true"></span>Search by meaning and by words</a></li>
-            <li><a href="#queue" data-rail="queue"><span class="rail-dot" aria-hidden="true"></span>The queue</a></li>
-            <li><a href="#tasks" data-rail="tasks"><span class="rail-dot" aria-hidden="true"></span>Work an agent can run</a></li>
-            <li><a href="#okf" data-rail="okf"><span class="rail-dot" aria-hidden="true"></span>Plain markdown</a></li>
-            <li><a href="#sealed" data-rail="sealed"><span class="rail-dot" aria-hidden="true"></span>Plaintext, and what protects it</a></li>
-          </ol>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>capsa · A memory for your next chat</title>
+    <meta
+      name="description"
+      content="Keep project decisions in readable files on your own computer or server. Start a new chat and let your connected assistant find the original note."
+    />
+    <meta name="author" content="Aleksei Svetlov" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#112e33" />
+    <link rel="canonical" href="https://svetlovtech.github.io/capsa/" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="preload" href="fonts/SourceSerif4-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link
+      rel="preload"
+      href="fonts/SourceSans3-latin-cyrillic.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="preload" as="image" href="archive.webp" type="image/webp" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="galaxy.css" />
+    <link rel="stylesheet" href="flow.css" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="capsa" />
+    <meta property="og:title" content="capsa · A memory for your next chat" />
+    <meta
+      property="og:description"
+      content="Save a project decision once. Let your connected assistant find the original note in your next chat."
+    />
+    <meta property="og:url" content="https://svetlovtech.github.io/capsa/" />
+    <meta property="og:image" content="https://svetlovtech.github.io/capsa/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="A sculptural archive of metal and translucent index leaves beside the capsa wordmark."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="capsa · A memory for your next chat" />
+    <meta
+      name="twitter:description"
+      content="Look up a saved decision in a new chat and open the note it came from."
+    />
+    <meta name="twitter:image" content="https://svetlovtech.github.io/capsa/og.png" />
+    <meta
+      name="twitter:image:alt"
+      content="A sculptural archive of metal and translucent index leaves beside the capsa wordmark."
+    />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "capsa",
+        "url": "https://svetlovtech.github.io/capsa/",
+        "codeRepository": "https://github.com/svetlovtech/capsa",
+        "description": "Self-hosted memory and knowledge for AI agents over MCP. Stores plaintext OKF Markdown in HelixDB.",
+        "operatingSystem": "Linux, macOS, Windows",
+        "applicationCategory": "DeveloperApplication",
+        "license": "https://www.apache.org/licenses/LICENSE-2.0",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
+    <script src="app.js" defer></script>
+    <script src="galaxy.js" defer></script>
+    <script src="flow.js" defer></script>
+  </head>
+  <body id="top">
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="cover">
+      <header class="wrap mast">
+        <a class="wordmark" href="#top" aria-label="capsa home"
+          ><img class="brand-mark" src="mark.svg" alt="" width="32" height="32" />capsa</a
+        >
+        <nav aria-label="Page sections">
+          <a href="#choices">How it works</a><a href="#galaxy">Explore</a
+          ><a href="#quickstart">Quick start</a>
         </nav>
-
-        <div class="plate-list">
-<article class="plate" id="retrieval" aria-labelledby="retrieval-title">
-            <div class="plate-head">
-              <h3 id="retrieval-title">Search by meaning, and by words, with no LLM in the path</h3>
-              <p>One <code>memory_search</code>, from the query to the answer: an embedding, a vector search, a lexical re-score, a diversity rule. No model call, no tokens. With no embedding provider the same question is answered on whole words, in any script, by the engine's own BM25 index. The optional cross-encoder is a branch you can switch on; the LLM is a box that is not there.</p>
+        <a class="repo-link" href="https://github.com/svetlovtech/capsa"
+          >GitHub<span class="out" aria-hidden="true"></span
+        ></a>
+      </header>
+    </div>
+    <main id="main">
+      <div class="cover">
+        <section class="wrap hero" aria-labelledby="title">
+          <div class="pitch">
+            <h1 id="title">Pick up where your last chat <em>ended.</em></h1>
+            <p>
+              When you start a new chat, your connected assistant can look up what you already decided and
+              show you the original note. capsa keeps those notes as readable text on your own computer or
+              server.
+            </p>
+            <div class="actions">
+              <a class="button" href="#quickstart">Get capsa<span class="down" aria-hidden="true"></span></a
+              ><a
+                class="cover-link"
+                href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md"
+                >Read the setup guide</a
+              >
             </div>
-            <figure class="figure demo" id="path" data-demo="path" data-step="6">
-              <figcaption class="figure-bar"><span>memory_search</span><span>bge-m3 on a local Ollama · the smoke bundle, no key · one answer of 2,351 bytes</span></figcaption>
-              <div class="line" aria-hidden="true">
-                <span class="rail-line"></span>
-                <span class="track"><span class="pulse"></span></span>
-                <ol class="nodes">
-                  <li><span class="node"></span><span class="st-name">query</span></li>
-                  <li><span class="node"></span><span class="st-name">embed</span></li>
-                  <li><span class="node"></span><span class="st-name">vector scan</span></li>
-                  <li><span class="node"></span><span class="st-name">key-term boost</span></li>
-                  <li><span class="node"></span><span class="st-name">diversify</span></li>
-                  <li><span class="node"></span><span class="st-name">answer</span></li>
-                </ol>
-              </div>
-              <ol class="panels">
-                <li class="panel st-0"><span class="st-name">query</span><span class="st-data">"how does a deployed instance register with the fleet"</span></li>
-                <li class="panel st-1"><span class="st-name">embed</span><span class="st-data">[0.011676629, -0.04905674, -0.022522246, …] <span class="muted">1024 numbers</span></span></li>
-                <li class="panel st-2"><span class="st-name">vector scan <span class="muted">· cosine over the stored vectors</span></span><span class="st-data"><span class="kv"><span>deploys</span><b>0.5565</b></span><span class="kv"><span>harbor-lighthouse</span><b>0.5535</b></span><span class="kv"><span>telemetry-pipeline</span><b>0.4257</b></span></span></li>
-                <li class="panel st-3"><span class="st-name">key-term boost <span class="muted">· +0.02 per term of 4+ characters, cap +0.06</span></span><span class="st-data"><span class="kv"><span>harbor-lighthouse <span class="up">↑ 5 terms</span></span><b>0.6135</b></span><span class="kv"><span>deploys <span class="muted">2 terms</span></span><b>0.5965</b></span><span class="kv"><span>telemetry-pipeline <span class="muted">2 terms</span></span><b>0.4657</b></span></span></li>
-                <li class="panel st-4"><span class="st-name">diversify</span><span class="st-data">at most 2 chunks per concept in the top 5 <span class="muted">· nothing to spread here</span></span></li>
-                <li class="panel st-5"><span class="st-name">answer</span><span class="st-data">{ "mode": "vector", "hits": [ … 3 ], "low_confidence": false }</span></li>
-              </ol>
-              <div class="lane">
-                <div class="branch branch-three">
-                  <div class="branch-box fts"><span class="st-name">no embedding provider <span class="chip">fallback</span></span><span class="st-data">BM25 on the engine's own index over each chunk's text: whole words, no prefixes, in any script. <code>mode: fts</code>, and the scores are not cosine. A floor, not a method to choose; its recall on this store is not measured yet. Nothing closes the lane: there is no key.</span></div>
-                <div class="branch-box optional"><span class="st-name">cross-encoder <span class="chip">optional</span></span><span class="st-data"><code>CAPSA_RERANK_BASE_URL</code>, off by default: it re-orders the top 20 and the mode becomes <code>vector+rerank</code>. A failing reranker falls back to the order above.</span></div>
-                  <div class="branch-box absent"><span class="st-name">LLM reranker</span><span class="st-data">would sit here: +2 p.p. R@5 for 5–30 s per query. Not in the path.</span></div>
-                </div>
-              </div>
-              <div class="figure-foot answer">
-                <h4>The first hit, as the agent reads it</h4>
-                <pre><code>{
-  "path": "concepts/harbor-lighthouse",
-  "type": "Service",
-  "title": "Harbor Lighthouse",
-  "status": "stable",
-  "trust_tier": "human-reviewed",
-  "heading": "Harbor Lighthouse",
-  "text": "The lighthouse is the beacon service of the Harbor monitoring stack. Every
-deployed instance registers with the lighthouse once a minute, …",
-  "score": 0.613495,
-  "version": 1
-}</code></pre>
-                <p class="small">The vector scan put <em>deploys</em> first by 0.003; the key-term boost moved <em>harbor-lighthouse</em> to the top. Identifiers and numbers stay findable whatever the model makes of them. Trimmed from a real answer. With <code>fields: ["path", "score", "heading"]</code> the same three hits come back in 288 bytes instead of 2,351: the search-then-get pattern.</p>
-              </div>
-              <details class="demo-text">
-                <summary>The path in words</summary>
-                <ol>
-                  <li>The query is embedded: 1024 numbers.</li>
-                  <li>An exact cosine scan over the chunks returns the candidates nearest to it.</li>
-                  <li>The cross-encoder, when one is configured, re-orders the top 20. Here none is.</li>
-                  <li>Each chunk that literally contains a query term of four or more characters gains 0.02, capped at 0.06.</li>
-                  <li>At most two chunks per concept among the first five results.</li>
-                  <li>The answer is JSON with the mode, the hits and an advisory <code>low_confidence</code>.</li>
-                </ol>
-              </details>
-              <button type="button" class="btn btn-quiet replay" data-replay="path" hidden>Replay</button>
-            </figure>
-          </article>
-          <article class="plate" id="queue" aria-labelledby="queue-title">
-            <div class="plate-head">
-              <h3 id="queue-title">capsa proposes; the agent decides</h3>
-              <p>What an agent remembers is appended as episodes and nothing searches them. <code>memory_inbox</code> lists what waits in clusters, each next to the concepts it is nearest to, as suggestions, not decisions; the agent writes the knowledge, every write citing its episodes; <code>memory_consolidate</code> marks the page. No model is called by capsa, a consolidation never deprecates a concept and never edits a human-reviewed one.</p>
-            </div>
-            <figure class="figure demo" id="inbox" data-demo="inbox" data-step="7" role="group" aria-labelledby="inbox-title">
-              <figcaption class="figure-bar"><span id="inbox-title">memory_inbox · bundle harbor</span><span>remaining 20 · mode vector · oldest first</span></figcaption>
-              <p class="cluster-example">A cluster as the inbox returns it, from the end-to-end check recorded in <code>docs/mcp.md</code> §6b: three notes about a rollback in one cluster, <code>suggest: update</code>, their candidate <code>concepts/deploys</code> at 0.85. <span class="muted">The suggestion is a heuristic, labelled as one; the candidates are the bundle's current knowledge, never a task.</span></p>
-              <ol class="queue">
-                <li class="q-row q-new"><span class="q-ids">4 · 5</span>
-                  <p class="q-eps">The harbor keeper is on vacation until 2026-12-20… · Harbor keeper away: the deputy signs rolloffs…</p>
-                  <span class="q-call"><code>memory_put</code> expected_version: 0 · derived_from: [4, 5]</span>
-                  <span class="q-write"><b>concepts/harbor-keeper-absence</b> <span class="chip chip-ok">draft</span> v1</span>
-                  <span class="q-out o-applied">applied</span></li>
-                <li class="q-row q-new"><span class="q-ids">6 · 7</span>
-                  <p class="q-eps">Quay is a new Harbor service: it stores build artifacts with a 30-day retention. · Quay retention: artifacts older than 30 days are purged nightly…</p>
-                  <span class="q-call"><code>memory_put</code> expected_version: 0 · derived_from: [6, 7]</span>
-                  <span class="q-write"><b>concepts/quay</b> <span class="chip chip-ok">draft</span> v1</span>
-                  <span class="q-out o-applied">applied</span></li>
-                <li class="q-row q-edit"><span class="q-ids">8 · 9</span>
-                  <p class="q-eps">The telemetry pipeline now batches spans for 30 seconds before flushing; it used to flush every 5 seconds…</p>
-                  <span class="q-call"><code>memory_edit</code> one section · expected_version: the stored one · derived_from</span>
-                  <span class="q-write"><b>concepts/telemetry-pipeline</b> v1 → v3</span>
-                  <span class="q-out o-applied">applied</span></li>
-                <li class="q-row q-edit"><span class="q-ids">10 · 11</span>
-                  <p class="q-eps">Deploys go fleet-wide at once now; the canary step is skipped… · Canary is no longer used in Harbor rollouts…</p>
-                  <span class="q-call"><code>memory_edit</code> one section · expected_version: the stored one · derived_from</span>
-                  <span class="q-write"><b>concepts/deploys</b> v1 → v2</span>
-                  <span class="q-out o-applied">applied</span></li>
-                <li class="q-row q-review"><span class="q-ids">12 · 13</span>
-                  <p class="q-eps">The lighthouse registers instances every 5 minutes now, not once a minute. · …alice has not confirmed it.</p>
-                  <span class="q-call">candidate <code>concepts/harbor-lighthouse</code> is <b>human-reviewed</b>: no edit. <code>memory_put</code> a draft that conflicts with it, then <code>task_create</code> a review task</span>
-                  <span class="q-write"><b>concepts/lighthouse-heartbeat</b> <span class="chip chip-ok">draft</span> v1 · a task, open</span>
-                  <span class="q-out o-review">review</span></li>
-                <li class="q-row q-noop"><span class="q-ids">14 – 18</span>
-                  <p class="q-eps">Session started at 09:12… · a reminder for a demo · Quay keeps build artifacts for 30 days… (the draft says it already)</p>
-                  <span class="q-call">nothing written: session events, and what a concept says already</span>
-                  <span class="q-write">—</span>
-                  <span class="q-out o-noop">noop</span></li>
-                <li class="q-row q-new"><span class="q-ids">19 · 20</span>
-                  <p class="q-eps">The registry drops instances that have not checked in for 90 days. · Instance registry retention…</p>
-                  <span class="q-call"><code>memory_put</code> expected_version: 0 · derived_from: [19, 20]</span>
-                  <span class="q-write"><b>concepts/registry-retention</b> <span class="chip chip-ok">draft</span> v1</span>
-                  <span class="q-out o-applied">applied</span></li>
-              </ol>
-              <div class="q-mark">
-                <div><code>memory_consolidate</code> <span>applied 13 · review 2 · noop 5</span> <b>remaining 0</b></div>
-                <div class="q-feed"><code>memory_changes</code> <span>since the pass began: 5 <code>concept.put</code>, 3 <code>concept.edit</code>, 1 <code>task.create</code>, each with its path and version. Identifiers only, never content.</span></div>
-              </div>
-              <div class="figure-foot">
-                <div>
-                  <h4>The run, quoted</h4>
-                  <p class="small">The service agent's pass by hand, 2026-12-03: bge-m3 on a local Ollama, a scratch database sealed with a throwaway key, on the store capsa had before HelixDB (the pass was not made again on the graph), twenty episodes over the smoke bundle. 24 calls; 22,829 bytes read and 4,555 written; five drafts, three edits, one task; 0 model calls by capsa. Every episode's outcome and the concept that cites it are the console's after the run. Seven of the eight clusters are listed, episodes 4–20; the first, a draft from three notes about one container, is left out.</p>
-                </div>
-                <div>
-                  <h4>The rules that held</h4>
-                  <p class="small">Every write went in with <code>derived_from</code> and came out as a version with its audit row. The two notes that contradict a person's verification became a draft and a task, never an edit; nothing was deprecated; the drafts are searchable from the moment of the write, each saying <code>status: draft</code>.</p>
-                </div>
-              </div>
-              <details class="demo-text">
-                <summary>The pass in words</summary>
-                <ol>
-                  <li><code>memory_remember</code> appended twenty notes to the bundle's episode log; nothing searches them.</li>
-                  <li><code>memory_inbox</code> listed them oldest first, in clusters, each cluster with its nearest concepts as suggestions and <code>remaining: 20</code>.</li>
-                  <li>The agent read each cluster and decided: new knowledge became a draft with <code>memory_put</code>, <code>expected_version: 0</code> and <code>derived_from</code>; a changed fact became one section edit with <code>memory_edit</code> and the stored version.</li>
-                  <li>Two notes contradicted <code>concepts/harbor-lighthouse</code>, which a person verified: no edit, a draft linked to it and a review task.</li>
-                  <li>Session events, and a note a new concept already said, were left as <code>noop</code>.</li>
-                  <li><code>memory_consolidate</code> marked the page, one call per outcome: 13 applied, 2 review, 5 noop; <code>remaining</code> fell to 0.</li>
-                  <li><code>memory_changes</code> shows the nine writes to every other agent.</li>
-                </ol>
-              </details>
-              <button type="button" class="btn btn-quiet replay" data-replay="inbox" hidden>Replay</button>
-            </figure>
-          </article>
-
-<article class="plate" id="tasks" aria-labelledby="tasks-title">
-            <div class="plate-head">
-              <h3 id="tasks-title">Work an agent can run</h3>
-              <p>A task is a concept of <code>type: Task</code> whose life is the OKF <code>status</code> field: open, in_progress, done. Two agents race for one claim; exactly one wins, with a lease. A lease that runs out is free again, so a task never stays in progress because a worker died. And when several agents share one memory, a change feed and a version check keep them from talking past each other.</p>
-            </div>
-            <figure class="figure demo" id="race" data-demo="race" data-step="6" role="group" aria-labelledby="race-title">
-              <figcaption class="figure-bar"><span id="race-title">tasks/deploy-the-release</span><span>lease 900 s (CAPSA_TASK_LEASE_SECONDS) · two workers</span></figcaption>
-              <div class="race">
-                <div class="worker worker-a"><span class="w-name">worker-a</span><code>task_claim</code></div>
-                <div class="task">
-                  <div class="task-status"><span class="status s-open">open</span><span class="status s-progress">in_progress</span><span class="status s-done">done</span></div>
-                  <div class="task-holder"><span class="holder none">no lease</span><span class="holder a">lease: worker-a</span><span class="holder b">lease: worker-b</span></div>
-                  <div class="lease" aria-hidden="true"><span class="lease-fill"></span></div>
-                  <div class="task-actor"><span class="actor janitor">lease expired: back to open, actor <code>process:lease-janitor</code></span><span class="actor complete">a new version per transition: open → in_progress → done</span></div>
-                </div>
-                <div class="worker worker-b"><span class="w-name">worker-b</span><code>task_claim</code></div>
-                <span class="runner runner-a" aria-hidden="true"></span>
-                <span class="runner runner-b" aria-hidden="true"></span>
-                <span class="runner runner-b2" aria-hidden="true"></span>
-              </div>
-              <ol class="eventlog">
-                <li class="ev ev-0"><span class="ev-who">worker-a</span><code>task_claim</code><span class="ev-out ok">in_progress · lease 900 s</span></li>
-                <li class="ev ev-1"><span class="ev-who">worker-b</span><code>task_claim</code><span class="ev-out no">Error: the task is claimed (409)</span></li>
-                <li class="ev ev-2"><span class="ev-who">lease-janitor</span><span class="ev-out">the lease ran out: open again, a new version</span></li>
-                <li class="ev ev-3"><span class="ev-who">worker-b</span><code>task_claim</code><span class="ev-out ok">in_progress · lease 900 s</span></li>
-                <li class="ev ev-4"><span class="ev-who">worker-b</span><code>task_update</code><span class="ev-out ok">done</span></li>
-              </ol>
-              <details class="demo-text">
-                <summary>The race in words</summary>
-                <ol>
-                  <li>Two workers call <code>task_claim</code> on the same open task at the same moment.</li>
-                  <li>The claim is one statement, an upsert that writes only when the lease has run out or was never taken. The database serializes the two: worker-a takes the lease, worker-b is refused.</li>
-                  <li>worker-a dies. Its lease runs out; the janitor, at start and on every worker pass, returns the task to open as a new version.</li>
-                  <li>worker-b claims it and completes it. Each transition is a version: the history is the task's life.</li>
-                </ol>
-              </details>
-              <button type="button" class="btn btn-quiet replay" data-replay="race" hidden>Replay</button>
-            </figure>
-            <div class="sub-plate">
-              <h4>Several agents, one memory</h4>
-              <p class="muted">A change feed tells the others what moved; the version check keeps a stale write from overwriting a fresh one.</p>
-              <figure class="figure demo" id="feed" data-demo="feed" data-step="6" role="group" aria-labelledby="feed-title">
-                <figcaption class="figure-bar"><span id="feed-title">concepts/harbor-lighthouse</span><span>three agents · one memory</span></figcaption>
-                <div class="feed-stage">
-                  <ol class="agents">
-                    <li class="agent ag-a" data-agent="a"><span class="ag-name">agent-a</span><code class="ag-call">memory_put</code><span class="ag-holds"><span class="holds-label">holds</span><b class="v v1">v1</b><b class="v v2">v2</b></span></li>
-                    <li class="agent ag-b" data-agent="b"><span class="ag-name">agent-b</span><code class="ag-call">memory_changes</code><span class="ag-holds">holds <b class="v v1">v1</b><b class="v v2">v2</b></span></li>
-                    <li class="agent ag-c" data-agent="c"><span class="ag-name">agent-c</span><code class="ag-call">memory_edit</code><span class="ag-holds"><span class="holds-label">holds</span><b class="v v1">v1</b><b class="v v2">v2</b></span><span class="ag-refused">refused: expected_version 1, stored 2 (409)</span></li>
-                  </ol>
-                  <div class="memory">
-                    <span class="mem-name">capsa</span>
-                    <span class="mem-path">concepts/harbor-lighthouse</span>
-                    <span class="mem-version"><b class="v v1">version 1</b><b class="v v2">version 2</b></span>
-                    <ol class="feed-lines">
-                      <li><span class="where">concept.put</span><span class="ver">smoke/concepts/harbor-lighthouse</span><span class="kind">v2</span></li>
-                    </ol>
-                    <p class="feed-note">the feed, asked with <code>since</code>: one line per change, its kind, its path and its version. Never the content.</p>
+          </div>
+          <div class="shelf">
+            <figure class="specimen">
+              <div class="archive-stage" data-scene="idle">
+                <div class="case case-body">
+                  <div class="case-picture">
+                    <img
+                      src="archive.webp"
+                      width="1280"
+                      height="960"
+                      fetchpriority="high"
+                      alt="Metal archive holding three translucent index leaves."
+                    />
                   </div>
-                  <span class="runner feed-a" aria-hidden="true"></span>
-                  <span class="runner feed-b" aria-hidden="true"></span>
-                  <span class="runner feed-b2" aria-hidden="true"></span>
-                  <span class="runner feed-c" aria-hidden="true"></span>
-                  <span class="runner feed-c2" aria-hidden="true"></span>
                 </div>
-                <ol class="eventlog">
-                  <li class="ev ev-0"><span class="ev-who">agent-a</span><code>memory_put</code><span class="ev-out ok">stored: version 1 → 2</span></li>
-                  <li class="ev ev-1"><span class="ev-who">agent-b</span><code>memory_changes</code><span class="ev-out">1 change: concept.put smoke/concepts/harbor-lighthouse v2</span></li>
-                  <li class="ev ev-2"><span class="ev-who">agent-b</span><code>memory_get</code><span class="ev-out ok">refetched that concept only: v2</span></li>
-                  <li class="ev ev-3"><span class="ev-who">agent-c</span><code>memory_edit</code><span class="ev-out no">refused: version conflict (409). capsa keeps version 2</span></li>
-                  <li class="ev ev-4"><span class="ev-who">agent-c</span><code>memory_changes</code><span class="ev-out">1 change: concept.put smoke/concepts/harbor-lighthouse v2</span></li>
-                  <li class="ev ev-5"><span class="ev-who">agent-c</span><code>memory_get</code><span class="ev-out ok">refetched that concept only: v2</span></li>
-                </ol>
-                <details class="demo-text">
-                  <summary>The sequence in words</summary>
-                  <ol>
-                    <li>Three agents hold version 1 of the same concept.</li>
-                    <li>agent-a writes a change: capsa stores version 2; version 1 stays in the history.</li>
-                    <li>agent-b asks the feed what changed since its cursor and gets one line: the path and the new version. It refetches that concept and nothing else.</li>
-                    <li>agent-c, still on version 1, sends an edit with <code>expected_version: 1</code>. capsa answers 409 and changes nothing: the first write is not overwritten.</li>
-                    <li>agent-c reads the feed, refetches, and edits against version 2.</li>
-                  </ol>
-                </details>
-                <button type="button" class="btn btn-quiet replay" data-replay="feed" hidden>Replay</button>
-              </figure>
-            </div>
-          </article>
-<article class="plate" id="okf" aria-labelledby="okf-title">
-            <div class="plate-head">
-              <h3 id="okf-title">Knowledge as plain markdown</h3>
-              <p>A knowledge base is a directory of typed markdown files with YAML frontmatter and links. Readable by agents, diffable by people, exportable 1:1 from the database. capsa is a consumer of the format, not a lock-in, and <code>capsa lint</code> tells an agent what a consumer will make of a file before it is stored.</p>
-            </div>
-            <figure class="figure demo" id="roundtrip" data-demo="roundtrip" data-step="4">
-              <figcaption class="figure-bar"><span>concepts/harbor-lighthouse.md</span><span>OKF v0.3 · the file testdata/smoke imports</span></figcaption>
-              <div class="roundtrip">
-                <pre class="okf-file"><code><span class="fm">---
-type: <span class="k">Service</span>
-title: <span class="k">Harbor Lighthouse</span>
-description: <span class="k">"The beacon service of the Harbor stack that keeps
-  the registry of every deployed instance."</span>
-status: <span class="k">stable</span>
-tags: [<span class="k">harbor</span>, <span class="k">beacon</span>]
-generated:
-  by: <span class="k">process:smoke-fixture</span>
-  at: <span class="k">2026-11-01T10:00:00Z</span>
-verified:
-  - by: <span class="k">human:alice</span>
-    at: <span class="k">2026-11-02T10:00:00Z</span>
----</span>
-
-<span class="h"># Harbor Lighthouse</span>
-
-The lighthouse is the beacon service of the Harbor
-monitoring stack. Every deployed instance registers
-with the lighthouse once a minute, …
-
-<span class="h">## Registration</span>
-
-An instance sends a `beacon` request with its name,
-region and build. …</code></pre>
-                <div class="io">
-                  <div class="io-step in"><span class="io-dir" aria-hidden="true"></span><code>capsa import --dir testdata/smoke --slug smoke</code><span class="io-out">{"concepts": 3, "created": 3, "edges": 4, "pending_chunks": 0}</span></div>
-                  <div class="io-step out"><span class="io-dir" aria-hidden="true"></span><code>capsa export --slug smoke --dir /tmp/kb</code><span class="io-out">3 concepts back byte for byte, files 0600; index.md regenerated</span></div>
+                <div class="paper-trail" aria-hidden="true"><i></i><i></i><i></i></div>
+                <div class="case case-lip" aria-hidden="true">
+                  <div class="case-picture"><img src="archive.webp" width="1280" height="960" alt="" /></div>
                 </div>
-                <div class="lint">
-                  <div class="lint-bar"><span>$ capsa lint --dir testdata/lint/messy</span><span class="lint-verdict">7 files checked: <b class="e">3 errors</b>, <b class="w">11 warnings</b>, <b class="i">5 info</b>. The bundle is not conformant.</span></div>
-                  <ol class="lint-lines">
-                    <li class="e"><span class="where">concepts/broken.md:2</span><span class="msg">the frontmatter does not parse as YAML (§4)</span></li>
-                    <li class="e"><span class="where">log.md:3</span><span class="msg">the date heading "May 1" is not an ISO 8601 YYYY-MM-DD date (§9)</span></li>
-                    <li class="e"><span class="where">sub/index.md:1</span><span class="msg">an index.md below the bundle root has no frontmatter (§8)</span></li>
-                    <li class="w"><span class="where">concepts/deploy.md:3</span><span class="msg">status "Active" is not draft, stable or deprecated; capsa excludes the concept (§5.4)</span></li>
-                    <li class="w"><span class="where">concepts/deploy.md:4</span><span class="msg">tags is a scalar, not a YAML list: capsa reads it as ONE tag (§4.1)</span></li>
-                    <li class="w"><span class="where">concepts/deploy.md:11</span><span class="msg">a [[wikilink]] is not a link in OKF and never becomes an edge (§6.1)</span></li>
-                    <li class="w"><span class="where">index.md:2</span><span class="msg">okf_version is a number, not a quoted string: 0.10 would read as 0.1 (§8.1)</span></li>
-                    <li class="i"><span class="where">concepts/deploy.md:2</span><span class="msg">no title: capsa shows the filename in listings (§4.1)</span></li>
-                    <li class="i"><span class="where">index.md:7</span><span class="msg">the index entry for "concepts/deploy.md" has no description (§8)</span></li>
-                    <li class="muted"><span class="msg">… 9 more warnings and infos. 46 rules: 6 errors, 26 warnings, 14 infos.</span></li>
-                  </ol>
+                <div class="file-reader" id="sample-files">
+                  <article class="file cover-file" id="file-guide-cover" aria-labelledby="name-guide-cover">
+                    <div class="file-meta"><span>Weekends on foot</span><span>Saved note</span></div>
+                    <h2 id="name-guide-cover">Our cover choice</h2>
+                    <div class="file-excerpt">
+                      <img
+                        class="cover-thumb"
+                        src="guide-cover.webp"
+                        alt="The green guide cover with its mountain photograph"
+                        width="400"
+                        height="600"
+                      />
+                      <p>
+                        We chose <mark>the green cover</mark> with the mountain photograph. Set the title in
+                        white above the ridgeline.
+                      </p>
+                    </div>
+                    <a class="file-path" href="example/guide-cover.md"
+                      >Read the saved note<span class="out" aria-hidden="true"></span
+                    ></a>
+                  </article>
+                  <article class="file" id="file-print-run" aria-labelledby="name-print-run">
+                    <div class="file-meta"><span>Weekends on foot</span><span>Saved note</span></div>
+                    <h2 id="name-print-run">The first print run</h2>
+                    <div class="file-excerpt">
+                      <p>
+                        Order <mark>250 copies</mark> for the first print run. Keep 20 of them for the people
+                        who helped make the guide.
+                      </p>
+                    </div>
+                    <a class="file-path" href="example/print-run.md"
+                      >Read the saved note<span class="out" aria-hidden="true"></span
+                    ></a>
+                  </article>
+                  <article class="file" id="file-proof-deadline" aria-labelledby="name-proof-deadline">
+                    <div class="file-meta"><span>Weekends on foot</span><span>Saved note</span></div>
+                    <h2 id="name-proof-deadline">The proof deadline</h2>
+                    <div class="file-excerpt">
+                      <p>
+                        Send the proof to the printer by <mark>Friday at noon</mark>. Maya will check the map
+                        labels on Thursday.
+                      </p>
+                    </div>
+                    <a class="file-path" href="example/proof-deadline.md"
+                      >Read the saved note<span class="out" aria-hidden="true"></span
+                    ></a>
+                  </article>
                 </div>
               </div>
-              <details class="demo-text">
-                <summary>The demonstration in words</summary>
-                <ol>
-                  <li><code>capsa import</code> stores every markdown file with a type under the directory; unchanged files are left alone on the next run.</li>
-                  <li><code>capsa export</code> writes each concept back exactly as stored and regenerates the index.</li>
-                  <li><code>capsa lint</code> checks a directory or a stored bundle against 46 rules. Errors are non-conformance only; a conformant bundle lints to zero errors however ugly it is. <code>--fix</code> offers three deterministic fixes and writes nothing until <code>--yes</code>.</li>
-                </ol>
-              </details>
-              <button type="button" class="btn btn-quiet replay" data-replay="roundtrip" hidden>Replay</button>
+              <figcaption class="sample-caption">
+                <div class="sample-source">
+                  <span>Try it with a sample project</span><span>Weekends on foot</span>
+                </div>
+                <div class="sample-controls" hidden>
+                  <fieldset>
+                    <legend>Ask about the hiking guide</legend>
+                    <button
+                      type="button"
+                      data-query="Which cover did we choose?"
+                      aria-controls="file-guide-cover"
+                      aria-pressed="false"
+                    >
+                      Which cover?
+                    </button>
+                    <button
+                      type="button"
+                      data-query="How many copies are we printing?"
+                      aria-controls="file-print-run"
+                      aria-pressed="false"
+                    >
+                      How many copies?
+                    </button>
+                    <button
+                      type="button"
+                      data-query="When does the proof go to the printer?"
+                      aria-controls="file-proof-deadline"
+                      aria-pressed="false"
+                    >
+                      When is it due?
+                    </button>
+                  </fieldset>
+                  <button
+                    type="button"
+                    class="reset-sample"
+                    aria-label="Close the sample and return to the archive"
+                    hidden
+                  >
+                    Close
+                  </button>
+                </div>
+                <span class="sr-only" role="status" aria-live="polite" data-sample-status></span>
+              </figcaption>
             </figure>
-          </article>
-          <article class="plate" id="sealed" aria-labelledby="sealed-title">
-            <div class="plate-head">
-              <h3 id="sealed-title">Plaintext, and what protects it</h3>
-              <p>capsa stores plaintext, and that is the only path: every tool works and search keeps its word fallback, and there is no key and no encryption to choose. The protection is the one HelixDB server's boundary, which has no authentication of its own beyond an optional API key: the server on loopback or behind a proxy, its data directory on an encrypted volume, encrypted backups.</p>
-            </div>
-            <figure class="figure" id="seal" role="group" aria-labelledby="seal-title">
-              <figcaption class="figure-bar"><span id="seal-title">Concept node · bundle harbor · concepts/harbor-lighthouse</span><span>as the one HelixDB server holds it · no key</span></figcaption>
-              <div class="register register-inset">
-                <dl class="fields">
-                  <div class="field"><dt>path</dt><dd class="open">concepts/harbor-lighthouse</dd></div>
-                  <div class="field"><dt>type</dt><dd class="open">Service</dd></div>
-                  <div class="field"><dt>status</dt><dd class="open">stable</dd></div>
-                  <div class="field"><dt>title</dt><dd class="open">Harbor Lighthouse</dd></div>
-                  <div class="field"><dt>description</dt><dd class="open">The beacon service of the Harbor stack that keeps the registry of every deployed instance.</dd></div>
-                  <div class="field"><dt>content</dt><dd class="open">---<br>type: Service<br>title: Harbor Lighthouse<br>… the whole file, 941 bytes, verbatim</dd></div>
-                  <div class="field"><dt>embedding</dt><dd class="open">[-0.0032043457, -0.019302368, -0.013221741, -0.008163452, …] <span class="why">1024 floats, stored in the clear; the model that made them is recorded with every vector, and a vector another model made is not ranked until it is made again</span></dd></div>
-                </dl>
-                <div class="register-reads">
-                  <span class="label">the agent reads, over MCP</span>
-                  <p>Harbor Lighthouse. The beacon service of the Harbor stack that keeps the registry of every deployed instance.</p>
-                </div>
-              </div>
-              <div class="figure-foot">
-                <div>
-                  <h4>What stands between it and the world</h4>
-                  <p class="small">The one HelixDB server, and nothing inside capsa. It has no authentication of its own, so it listens on loopback or a private network, or behind an authenticating proxy whose bearer key is <code>CAPSA_HELIX_API_KEY</code>; its data directory sits on an encrypted volume; the backups are encrypted by the operator, or they are the whole knowledge base in the clear. The README has the recipe, each setting's source named.</p>
-                </div>
-                <div>
-                  <h4>What there is none of</h4>
-                  <p class="small">No key, and no setting that takes one: <code>CAPSA_CONTENT_KEY</code> is read by nothing. A database of capsa 0.2.x or 0.1.0 does not carry over to the graph except through files: <code>capsa export</code> there, on that version's binary, <code>capsa import</code> here; episodes, tokens, the audit log and the query log have no export.</p>
-                </div>
-              </div>
-              <details class="demo-text">
-                <summary>The plate in words</summary>
-                <ol>
-                  <li>The concept is held in plaintext: the title, the description and the whole file, as the agent reads them.</li>
-                  <li>The vector is a function of the text and is stored in the clear, with the model that made it: a vector another model made is not ranked until <code>capsa index</code> makes it again.</li>
-                  <li>Paths, types, tags and statuses are plaintext as well: a filter runs on them, and so does the word search, on every chunk's words, from the chunk's write.</li>
-                  <li>Nothing is sealed on the way in, so there is no mode to choose and no key to lose: the protection is the server's boundary, in the README's "The database's protection" section.</li>
-                </ol>
-              </details>
-            </figure>
-          </article>
+          </div>
+        </section>
+        <div class="spec-band">
+          <div class="wrap"><span>Readable project notes</span><span>Open source</span></div>
         </div>
       </div>
-    </section>
-
-    <section class="section" id="quickstart" aria-labelledby="qs-title">
-      <div class="section-head">
-        <h2 id="qs-title">Five minutes to a memory your agent can search</h2>
-        <p>Get the binary three ways. Then one HelixDB server, an embeddings endpoint for search by meaning, one token. No key: capsa stores plaintext.</p>
-      </div>
-      <div class="section-body">
-<div class="tabs">
-          <div class="tablist" role="tablist" aria-label="Ways to install capsa">
-            <button type="button" class="tab" role="tab" id="tab-compose" aria-controls="panel-compose" aria-selected="true">Docker Compose</button>
-            <button type="button" class="tab" role="tab" id="tab-binary" aria-controls="panel-binary" aria-selected="false" tabindex="-1">Binary</button>
-            <button type="button" class="tab" role="tab" id="tab-go" aria-controls="panel-go" aria-selected="false" tabindex="-1">go install</button>
+      <div class="wrap page">
+        <section class="flow-section" id="choices" aria-labelledby="work-title">
+          <div class="flow-heading">
+            <h2 id="work-title">How capsa works.</h2>
+            <div class="flow-switch" role="group" aria-label="Memory workflow" hidden>
+              <button
+                type="button"
+                data-flow-choice="search"
+                aria-controls="route-search"
+                aria-pressed="true"
+              >
+                Find an answer
+              </button>
+              <button type="button" data-flow-choice="remember" aria-controls="queue" aria-pressed="false">
+                Save a note
+              </button>
+            </div>
           </div>
-          <div class="tabpanel" role="tabpanel" id="panel-compose" aria-labelledby="tab-compose">
-            <p class="panel-title">HelixDB and capsa, on 127.0.0.1:6969 and 127.0.0.1:8116</p>
-            <div class="code"><pre><code>git clone https://github.com/svetlovtech/capsa.git <span class="k">&amp;&amp;</span> cd capsa
-docker compose up -d
-docker compose exec capsa /capsa token create --name admin --scopes admin --client opencode</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the Docker Compose commands">Copy</button></div>
-            <p>Settings go in a <code>.env</code> next to the compose file: <code>CAPSA_EMBEDDINGS_BASE_URL</code> for search by meaning (without one, search runs on words), <code>CAPSA_EMBEDDINGS_API_KEY</code> for a hosted provider. The CLI runs inside the container as <code>docker compose exec capsa /capsa …</code>.</p>
+          <svg class="flow-symbols" width="0" height="0" aria-hidden="true" focusable="false">
+            <defs>
+              <symbol id="flow-icon-agent" viewBox="0 0 68 64">
+                <path class="sheet" d="m12 18 31-7 14 7v28l-31 7-14-7Z" />
+                <path d="m12 18 14 7 31-7m-31 7v28" />
+                <path class="lit" d="m18 28 5 3-5 3m12 9 12-3" />
+                <path d="m32 29 18-4m-18 9 12-3" />
+              </symbol>
+              <symbol id="flow-icon-capsa" viewBox="0 0 68 64">
+                <path class="sheet" d="m10 30 31-10 18 8v16L28 55l-18-8Z" />
+                <path d="m10 30 18 9 31-11M28 39v16" />
+                <path class="slip" d="m15 27 24-8v6l-24 8Z" />
+                <path class="slip" d="m23 23 21-7v10l-21 7Z" />
+                <path class="lit" d="m29 18 20-7v16l-20 7Z" />
+                <path d="m33 22 11-4" />
+              </symbol>
+              <symbol id="flow-icon-database" viewBox="0 0 68 64">
+                <path class="sheet" d="M13 19c0-5 9-9 21-9s22 4 22 9v26c0 5-10 9-22 9s-21-4-21-9Z" />
+                <ellipse cx="34.5" cy="19" rx="21.5" ry="9" />
+                <path d="M13 30c0 5 9 9 21 9s22-4 22-9m-43 8c0 5 9 9 21 9s22-4 22-9" />
+                <path class="lit" d="M20 30.4c3 .9 6 1.5 9 1.8" />
+              </symbol>
+              <symbol id="flow-icon-result" viewBox="0 0 68 64">
+                <path class="sheet" d="m13 44 29-8 14 7-30 9Z" />
+                <path class="sheet" d="m13 36 29-8 14 7-30 9Z" />
+                <path class="slip" d="m13 27 29-8 14 7-30 9Z" />
+                <path class="lit" d="m13 18 29-8 14 7-30 9Z" />
+                <path d="m21 18 17-5m-10 8 12-4" />
+              </symbol>
+              <symbol id="flow-icon-embedding" viewBox="0 0 68 64">
+                <path class="sheet" d="m13 24 23-12 20 8v18L32 51l-19-9Z" />
+                <path d="m13 24 19 9 24-13m-24 13v18" />
+                <path class="lit" d="m22 23 4 2m1-6 4 2m1-6 4 2m-11 10 4 2m1-6 4 2m1-6 4 2" />
+              </symbol>
+              <symbol id="flow-icon-episode" viewBox="0 0 68 64">
+                <path class="sheet" d="m12 17 25-8 16 7v29l-30 9-11-7Z" />
+                <path d="m12 17 11 7 30-8m-30 8v30" />
+                <path class="lit" d="m28 31 17-5m-17 11 14-4m-14 10 11-3" />
+              </symbol>
+              <symbol id="flow-icon-inbox" viewBox="0 0 68 64">
+                <path class="sheet" d="m9 34 19-20 17-5 14 22-5 17-28 9-17-9Z" />
+                <path d="m9 34 16 8 8-3 4 3 11-4 1-5 10-2m-34 11 1 15" />
+                <path class="lit" d="m23 28 20-6m-16-2 12-4" />
+              </symbol>
+              <symbol id="flow-icon-review" viewBox="0 0 68 64">
+                <path class="sheet" d="m10 31 25-9 17 7-25 10Z" />
+                <path class="sheet" d="m10 31 17 8v14l-17-8Zm17 8 25-10v14l-25 10Z" />
+                <path class="lit" d="m26 29 2-7 17-13 5 6-18 13Z" />
+                <path d="m28 22 5 6m8-16 5 6" />
+              </symbol>
+            </defs>
+          </svg>
+          <article class="flow-panel" id="route-search" aria-labelledby="route-search-title">
+            <div class="flow-toolbar">
+              <h3 id="route-search-title">Find a design decision</h3>
+              <div class="flow-mode" role="group" aria-label="Search method" hidden>
+                <button type="button" data-flow-mode="words" aria-pressed="true">By words</button
+                ><button type="button" data-flow-mode="meaning" aria-pressed="false">By meaning</button>
+              </div>
+              <button type="button" class="flow-play" hidden>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8a6.5 6.5 0 1 1 .4 5M4 3v5h5" /></svg
+                >Replay
+              </button>
+            </div>
+            <ol class="flow-stops">
+              <li class="flow-stop" data-detail="memory_search · query = which cover did we choose?">
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-agent"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Ask a question</strong><span>“Which cover did we choose?”</span></span
+                >
+              </li>
+              <li class="flow-stop" data-detail="MCP · authenticate token · enforce read scope">
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-capsa"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Check access</strong
+                  ><span>capsa checks which notes your assistant can read.</span></span
+                >
+              </li>
+              <li
+                class="flow-stop"
+                data-flow-optional
+                hidden
+                data-detail="Optional embeddings endpoint · query text → vector"
+              >
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false">
+                    <use href="#flow-icon-embedding"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Match by meaning</strong
+                  ><span>An optional model turns the question into numbers.</span></span
+                >
+              </li>
+              <li
+                class="flow-stop"
+                data-vector-detail="HelixDB · nearest chunks for this embedding model"
+                data-detail="HelixDB · BM25 over indexed chunk text"
+              >
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false">
+                    <use href="#flow-icon-database"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Find the decision</strong
+                  ><span
+                    ><span data-facet="words"
+                      >Your library checks saved passages for words in the question.</span
+                    ><span data-facet="meaning" hidden
+                      >Your library finds passages with a related meaning.</span
+                    ></span
+                  ></span
+                >
+              </li>
+              <li class="flow-stop" data-detail="Example result · guide-cover.md">
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-result"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Read the source</strong
+                  ><span>The matching file records a green cover with a mountain photo.</span></span
+                >
+              </li>
+            </ol>
+            <noscript
+              ><p class="flow-fallback">
+                For semantic search an embeddings endpoint returns a query vector to capsa, which searches the
+                HelixDB vector index.
+              </p></noscript
+            >
+            <div class="flow-readout">
+              <span class="flow-readout-label">Example trace</span
+              ><output>memory_search · query = which cover did we choose?</output
+              ><a href="https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md"
+                >Technical details<span class="out" aria-hidden="true"></span
+              ></a>
+            </div>
+          </article>
+          <article class="flow-panel" id="queue" aria-labelledby="route-remember-title">
+            <div class="flow-toolbar">
+              <h3 id="route-remember-title">Save a design decision</h3>
+              <button type="button" class="flow-play" hidden>
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 8a6.5 6.5 0 1 1 .4 5M4 3v5h5" /></svg
+                >Replay
+              </button>
+            </div>
+            <ol class="flow-stops">
+              <li class="flow-stop" data-detail="memory_remember · append an episode">
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false">
+                    <use href="#flow-icon-episode"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Save the note</strong
+                  ><span>“We picked the green cover with the mountain photo.”</span></span
+                >
+              </li>
+              <li class="flow-stop" data-detail="memory_inbox · episodes and suggested concepts">
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-inbox"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Review the notes</strong
+                  ><span>Pending notes appear beside related files.</span></span
+                >
+              </li>
+              <li class="flow-stop" data-detail="memory_put / memory_edit · derived_from">
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-review"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Update the file</strong
+                  ><span>The agent decides to add the cover choice and cites the note.</span></span
+                >
+              </li>
+              <li class="flow-stop" data-detail="memory_consolidate · mark reviewed episodes">
+                <span class="flow-glyph" aria-hidden="true"
+                  ><svg viewBox="0 0 68 64" focusable="false"><use href="#flow-icon-result"></use></svg></span
+                ><span class="flow-caption"
+                  ><strong>Find it next time</strong
+                  ><span>The decision is searchable. The agent marks the note as handled.</span></span
+                >
+              </li>
+            </ol>
+            <div class="flow-readout">
+              <span class="flow-readout-label">Example trace</span
+              ><output>memory_remember · append an episode</output
+              ><a href="https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md"
+                >Technical details<span class="out" aria-hidden="true"></span
+              ></a>
+            </div>
+          </article>
+        </section>
+        <section id="galaxy" class="galaxy-section" aria-labelledby="galaxy-title">
+          <h2 id="galaxy-title">Explore a galaxy of shared knowledge.</h2>
+          <p>Each star is a saved note. Follow a link to see how one decision connects to the next.</p>
+          <div data-knowledge-galaxy></div>
+          <noscript><a href="galaxy/trail-guide.md">Read the sample guide notes</a></noscript>
+        </section>
+        <section class="spread" id="quickstart" aria-labelledby="start-title">
+          <div class="intro">
+            <h2 id="start-title">Set up your memory.</h2>
+            <p>
+              You need Docker with Compose and Git on the computer that will hold your notes. These commands
+              start the memory server, import the three example decisions and print the connection
+              instructions for Claude Code.
+            </p>
+            <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md"
+              >Open the setup guide<span class="out" aria-hidden="true"></span
+            ></a>
           </div>
-          <div class="tabpanel" role="tabpanel" id="panel-binary" aria-labelledby="tab-binary">
-            <p class="panel-title">A release archive, a Linux package, Scoop or Homebrew</p>
-            <dl class="ways">
-              <div><dt>Linux, macOS (script)</dt><dd><div class="code"><pre><code>curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh | sh</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the install script command">Copy</button></div></dd></div>
-              <div><dt>Debian, Ubuntu</dt><dd><div class="code"><pre><code>sudo apt install ./capsa_&lt;version&gt;_linux_amd64.deb</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the apt command">Copy</button></div></dd></div>
-              <div><dt>RHEL, Fedora</dt><dd><div class="code"><pre><code>sudo dnf install ./capsa_&lt;version&gt;_linux_amd64.rpm</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the dnf command">Copy</button></div></dd></div>
-              <div><dt>Alpine</dt><dd><div class="code"><pre><code>sudo apk add --allow-untrusted ./capsa_&lt;version&gt;_linux_amd64.apk</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the apk command">Copy</button></div></dd></div>
-              <div><dt>Windows</dt><dd><div class="code"><pre><code>scoop bucket add capsa https://github.com/svetlovtech/capsa
-scoop install capsa/capsa</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the Scoop commands">Copy</button></div></dd></div>
-              <div><dt>macOS</dt><dd><div class="code"><pre><code>brew install --cask https://raw.githubusercontent.com/svetlovtech/capsa/main/Casks/capsa.rb</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the Homebrew command">Copy</button></div></dd></div>
+          <div class="commands">
+            <div class="shell">
+              <div class="shell-bar">
+                <span>Terminal · Docker Compose</span
+                ><button type="button" data-copy="compose" aria-live="polite" hidden>Copy commands</button>
+              </div>
+              <pre tabindex="0"><code id="compose">git clone https://github.com/svetlovtech/capsa.git
+cd capsa
+docker compose up -d --build --wait
+docker compose exec capsa /capsa ready
+docker compose cp site/example capsa:/tmp/guide
+docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
+docker compose exec capsa /capsa token create --name agent --scopes read,write --client claude-code</code></pre>
+            </div>
+            <p>
+              Use the printed client configuration to connect to <code>http://127.0.0.1:8116/mcp</code>. Start
+              a new chat and ask your connected assistant, “Which cover did we choose for the guide?” It can
+              now search the imported notes.
+            </p>
+            <details>
+              <summary>Use a local embedding model</summary>
+              <p>
+                With Ollama running on the host, pull <code>bge-m3</code>, then set these values in the
+                clone’s <code>.env</code>. Recreate the capsa container with
+                <code>docker compose up -d</code> and run
+                <code>docker compose exec capsa /capsa index</code> to embed pending chunks.
+              </p>
+              <pre><code>CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
+CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
+            </details>
+          </div>
+        </section>
+        <section class="spread" id="proof" aria-labelledby="proof-title">
+          <div class="intro" id="retrieval">
+            <h2 id="proof-title">What does a search find?</h2>
+            <p>
+              On a private set of 75 questions, 70 had an answer in the corpus. The bars show how often a
+              relevant file appeared in the first five results for those 70.
+            </p>
+            <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/helixdb.md"
+              >Read the measurement<span class="out" aria-hidden="true"></span
+            ></a>
+          </div>
+          <figure class="chart">
+            <figcaption><strong>Recall at five</strong><span>HelixDB · 5 Dec 2026</span></figcaption>
+            <dl class="bars">
+              <div>
+                <dt>Word search <small>BM25</small></dt>
+                <dd>
+                  <meter min="0" max="100" value="59" aria-label="Word search recall">59%</meter><b>59%</b>
+                </dd>
+              </div>
+              <div>
+                <dt>Vector search <small>Qwen3-Embedding-8B</small></dt>
+                <dd>
+                  <meter min="0" max="100" value="80" aria-label="Vector search recall">80%</meter><b>80%</b>
+                </dd>
+              </div>
+              <div>
+                <dt>Vector search with reranking <small>rerank-3-lite</small></dt>
+                <dd>
+                  <meter min="0" max="100" value="90" aria-label="Reranked vector search recall">90%</meter
+                  ><b>90%</b>
+                </dd>
+              </div>
             </dl>
-            <p>Each release also carries <code>capsa_&lt;version&gt;_&lt;os&gt;_&lt;arch&gt;.tar.gz</code> for linux, darwin and windows on amd64 and arm64, with an SBOM and <code>checksums.txt</code>; the image is <code>ghcr.io/svetlovtech/capsa:latest</code>. The install script checks the checksum before it installs. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/releases.md">The distribution matrix</a>.</p>
-          </div>
-          <div class="tabpanel" role="tabpanel" id="panel-go" aria-labelledby="tab-go">
-            <p class="panel-title">From source, with Go 1.27</p>
-            <div class="code"><pre><code>go install github.com/svetlovtech/capsa/cmd/capsa@latest</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the go install command">Copy</button></div>
-            <p>The binary lands in <code>$(go env GOPATH)/bin</code>. Every later step is the same.</p>
-          </div>
-        </div>
-
-        <div class="terminal"
-        <div class="terminal" id="terminal">
-          <div class="term-bar"><span>the five-minute path · capsa stores plaintext</span><button type="button" class="btn btn-quiet term-skip" data-skip="terminal" hidden>Skip typing</button></div>
-          <pre class="term" id="term-path"><code><span class="ln c"># 1. a HelixDB server (docker compose up -d helix runs one on 127.0.0.1:6969).
-#    --fix builds a missing index of the graph. capsa stores plaintext.</span>
-<span class="ln cmd"><span class="p">$</span> export CAPSA_HELIX_URL=http://127.0.0.1:6969</span>
-<span class="ln cmd"><span class="p">$</span> capsa doctor --fix</span>
-<span class="ln out">{"url": "http://127.0.0.1:6969", "mode": "writer", "storage": "open", "indexes_built": [], "checks": [{"name": "server", "status": "ok", "detail": "reached and ready"}, {"name": "mode", "status": "ok", "detail": "writer"}, {"name": "indexes", "status": "ok", …}, {"name": "storage", "status": "ok", …}], "ready": true}</span>
-<span class="ln c"># 2. an embeddings endpoint, for search by meaning (Ollama, local; bge-m3 takes no
-#    query instruction). Without one, search runs on words: BM25, the engine's own index.</span>
-<span class="ln cmd"><span class="p">$</span> export CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1
-<span class="p">$</span> export CAPSA_EMBEDDINGS_MODEL=bge-m3 CAPSA_EMBEDDINGS_QUERY_INSTRUCTION=</span>
-<span class="ln c"># 3. the server, then a token; --client prints the client's entry for it</span>
-<span class="ln cmd"><span class="p">$</span> capsa serve <span class="k">&amp;</span></span>
-<span class="ln cmd"><span class="p">$</span> capsa token create --name agent --scopes read,write --client opencode</span>
-<span class="ln out">{"name": "agent", "scopes": ["read", "write"], "token": "mem_…", "note": "shown once; store it now",
- "client_config": {"client": "opencode", "transport": "http", "url": "http://127.0.0.1:8116/mcp",
-   "command": "opencode mcp add capsa --url http://127.0.0.1:8116/mcp --header 'Authorization=Bearer mem_…'", …}}</span>
-<span class="ln c"># 4. knowledge in, as plain markdown, and a search by meaning</span>
-<span class="ln cmd"><span class="p">$</span> capsa import --dir testdata/smoke --slug smoke</span>
-<span class="ln out">{"concepts": 3, "created": 3, "updated": 0, "unchanged": 0, "removed": 0, "edges": 4, "pending_chunks": 0,
- "lint": {"errors": 0, "warnings": 0}, "embedded": 3}</span>
-<span class="ln c"># 5. a second machine: the shared settings as one 0600 file, then the check there</span>
-<span class="ln cmd"><span class="p">$</span> capsa config export --out capsa.env</span>
-<span class="ln out">{"path": "capsa.env", "format": "env", "redacted": false, "mode": "0600", "written": ["CAPSA_HELIX_URL", …],
- "note": "use it with ENV_FILE set to the file …, then run `capsa config check` the same way on the other machine"}</span>
-<span class="ln cmd"><span class="p">$</span> ENV_FILE=capsa.env capsa config check</span>
-<span class="ln out">{"ok": true, "database": {"url": "http://127.0.0.1:6969", "reachable": true}, "indexes_built": [],
- "warnings": ["…"], "embeddings": {"base_url": "http://127.0.0.1:11434/v1", "model": "bge-m3", "dim": 1024, …}}</span></code></pre>
-        </div>
-        <p class="note term-note">Every command ran as written against a scratch database on 2026-12-03; the outputs are trimmed with <code>…</code>. <button type="button" class="btn btn-quiet copy-btn" data-copy-target="term-path" aria-label="Copy the five-minute path">Copy the five-minute path</button></p>
-
-<details class="clients">
-          <summary>Connect an MCP client, or let the CLI print the entry</summary>
-          <div class="client">
-            <h3>Claude Code</h3>
-            <div class="code"><pre><code>claude mcp add --transport http capsa \
-  http://127.0.0.1:8116/mcp \
-  --header "Authorization: Bearer mem_…"</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the Claude Code command">Copy</button></div>
-          </div>
-          <div class="client">
-            <h3>Claude Desktop · Cursor · Windsurf · Cline</h3>
-            <div class="code"><pre><code>{
-  "mcpServers": {
-    "capsa": {
-      "type": "http",
-      "url": "http://127.0.0.1:8116/mcp",
-      "headers": { "Authorization": "Bearer mem_…" }
-    }
-  }
-}</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the mcpServers entry">Copy</button></div>
-          </div>
-          <div class="client wide">
-            <h3>OpenCode</h3>
-            <div class="code"><pre><code>{
-  "mcp": {
-    "servers": {
-      "capsa": {
-        "type": "remote",
-        "url": "http://127.0.0.1:8116/mcp",
-        "oauth": false,
-        "headers": { "Authorization": "Bearer {env:CAPSA_TOKEN}" }
-      }
-    }
-  }
-}</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the OpenCode entry">Copy</button></div>
-            <p class="note"><code>oauth: false</code> because capsa takes a static bearer token; <code>{env:CAPSA_TOKEN}</code> because OpenCode does not expand <code>$CAPSA_TOKEN</code>.</p>
-          </div>
-          <div class="client wide">
-            <h3>On the same host as the database: stdio, as one token</h3>
-            <div class="code"><pre><code>{
-  "mcp": {
-    "servers": {
-      "capsa": {
-        "type": "local",
-        "command": ["/usr/local/bin/capsa", "mcp"],
-        "environment": {
-          "CAPSA_HELIX_URL": "http://127.0.0.1:6969",
-          "CAPSA_TOKEN": "{env:CAPSA_TOKEN}"
-        }
-      }
-    }
-  }
-}</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the stdio entry">Copy</button></div>
-            <p class="note"><code>capsa mcp</code> runs the same tools over stdin and stdout. Every call is made as the one token in <code>CAPSA_TOKEN</code>: the server never runs with more rights than a token grants.</p>
-          </div>
-        </details>
-        <p class="prose">Then, in the agent's words: <q>search the memory before you guess.</q> The whole configuration, every setting and the agent-assisted install are in the <a href="https://github.com/svetlovtech/capsa#readme">README</a> and <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-setup/SKILL.md">skills/capsa-setup</a>; the consolidation procedure is <a href="https://github.com/svetlovtech/capsa/blob/main/skills/capsa-consolidate/SKILL.md">skills/capsa-consolidate</a>.</p>
-      </div>
-    </section>
-
-    <section class="section full" id="tools" aria-labelledby="tools-title">
-      <div class="section-head">
-        <h2 id="tools-title">Twenty tools over MCP, in five groups</h2>
-        <p>MCP revision 2026-07-28: Streamable HTTP at <code>/mcp</code> with a bearer token, or stdio with <code>capsa mcp</code> as one token. Every answer is one object, compact JSON, never larger than a byte budget. Paths are OKF concept ids: the bundle-relative file path without <code>.md</code>.</p>
-      </div>
-      <div class="section-body">
-        <div class="filter" role="group" aria-label="Show tools by group" hidden>
-          <button type="button" class="chip-btn" data-group="all" aria-pressed="true">all 20</button>
-          <button type="button" class="chip-btn" data-group="memory" aria-pressed="false">memory 9</button>
-          <button type="button" class="chip-btn" data-group="consolidate" aria-pressed="false">consolidate 2</button>
-          <button type="button" class="chip-btn" data-group="lint" aria-pressed="false">lint 1</button>
-          <button type="button" class="chip-btn" data-group="tasks" aria-pressed="false">tasks 4</button>
-          <button type="button" class="chip-btn" data-group="skills" aria-pressed="false">skills 4</button>
-        </div>
-        <div class="table-wrap">
-          <table class="tools">
-            <thead>
-              <tr><th scope="col">Tool</th><th scope="col">Group · scope</th><th scope="col">Parameters</th><th scope="col">Does</th></tr>
-            </thead>
-            <tbody>
-              <tr data-group="memory" data-scope="read"><td class="mono">memory_search</td><td class="mono small">memory · <span class="scope">read</span></td><td class="mono small">query · bundle · type · tags[] · limit · include_deprecated · fields[]</td><td>Search by meaning; with no embedding provider, the same call is answered on words and word prefixes, in any script. <code>fields</code> projects each hit to the named keys, before the byte budget: <code>path</code> and <code>score</code> is the search-then-get pattern. Does not search the episode log.</td></tr>
-              <tr data-group="memory" data-scope="read"><td class="mono">memory_get</td><td class="mono small">memory · <span class="scope">read</span></td><td class="mono small">bundle · path · offset · limit</td><td>One concept: its whole file, status, trust tier, staleness, version and the concepts linked to and from it. A file over the byte budget comes back as a window.</td></tr>
-              <tr data-group="memory" data-scope="read"><td class="mono">memory_list</td><td class="mono small">memory · <span class="scope">read</span></td><td class="mono small">bundle · prefix · include_deprecated · limit · cursor · fields[]</td><td>A bundle’s concepts, a page at a time, optionally under a path prefix. Tasks are left out: they are not current knowledge.</td></tr>
-              <tr data-group="memory" data-scope="read"><td class="mono">memory_changes</td><td class="mono small">memory · <span class="scope">read</span></td><td class="mono small">since · limit · bundle</td><td>The feed over the audit log, oldest first: kind, actor, bundle, path and version of every write. <code>since</code> absent is a baseline at the head, so a client hears only what comes next. Identifiers only, never content.</td></tr>
-              <tr data-group="memory" data-scope="write"><td class="mono">memory_edit</td><td class="mono small">memory · <span class="scope">write</span></td><td class="mono small">bundle · path · section · content · append · delete · rename · expected_version · derived_from[]</td><td>Edits one section of a concept: replace it, append a new section, delete it with its subsections, rename it. A stale <code>expected_version</code> is a conflict naming both versions; a task is refused, the task tools write it.</td></tr>
-              <tr data-group="memory" data-scope="write"><td class="mono">memory_put</td><td class="mono small">memory · <span class="scope">write</span></td><td class="mono small">bundle · path · content · expected_version · derived_from[]</td><td>Writes a concept as a whole file. <code>expected_version</code> absent is no check, <code>0</code> creates only, <code>n</code> must match; a retried write of what is stored is a no-op, <code>changed: false</code>. <code>derived_from</code> cites the episodes it consolidates.</td></tr>
-              <tr data-group="memory" data-scope="write"><td class="mono">memory_deprecate</td><td class="mono small">memory · <span class="scope">write</span></td><td class="mono small">bundle · path · superseded_by · expected_version</td><td>Retires a concept, optionally superseded by another, as a new version. Nothing is deleted, and a consolidation never calls it.</td></tr>
-              <tr data-group="memory" data-scope="write"><td class="mono">memory_remember</td><td class="mono small">memory · <span class="scope">write</span></td><td class="mono small">bundle · text</td><td>Appends a raw note to the episode log. Not searched: <code>memory_inbox</code> lists what waits, and the agent consolidates it.</td></tr>
-              <tr data-group="consolidate" data-scope="read"><td class="mono">memory_inbox</td><td class="mono small">consolidate · <span class="scope">read</span></td><td class="mono small">bundle · limit · cursor, or episode · offset · limit_bytes</td><td>The queue: unconsolidated episodes, oldest first, in clusters, each with its nearest concepts as suggestions, not decisions. <code>remaining</code> and <code>oldest_at</code> are the trigger’s numbers. Reads only.</td></tr>
-              <tr data-group="consolidate" data-scope="write"><td class="mono">memory_consolidate</td><td class="mono small">consolidate · <span class="scope">write</span></td><td class="mono small">bundle · episodes · outcome · paths · task</td><td>Marks episodes consolidated: <code>applied</code> names the concepts written, <code>review</code> the task that holds them, <code>noop</code> neither. Changes no concept and deletes nothing; a retried mark is safe.</td></tr>
-              <tr data-group="lint" data-scope="read"><td class="mono">okf_lint</td><td class="mono small">lint · <span class="scope">read</span></td><td class="mono small">bundle or content · path · fix</td><td>Checks a stored bundle, one concept or a draft against the 46 rules. <code>fix: "apply"</code> needs the write scope and stores the deterministic fixes; it never refuses a concept.</td></tr>
-              <tr data-group="tasks" data-scope="read"><td class="mono">task_list</td><td class="mono small">tasks · <span class="scope">read</span></td><td class="mono small">bundle · status · prefix · limit · cursor</td><td>Tasks with the tasks they depend on, the ones they block, whether each is ready, and its live lease.</td></tr>
-              <tr data-group="tasks" data-scope="write"><td class="mono">task_claim</td><td class="mono small">tasks · <span class="scope">write</span></td><td class="mono small">bundle · path or next · prefix · holder</td><td>Takes the lease of a ready task, or of the next ready one under a prefix, and writes in_progress as a new version. On a task this token already holds it renews the lease. Two agents racing get exactly one winner; <code>task: null</code> when nothing is ready.</td></tr>
-              <tr data-group="tasks" data-scope="write"><td class="mono">task_create</td><td class="mono small">tasks · <span class="scope">write</span></td><td class="mono small">bundle · title · description · path · depends_on[] · body</td><td>A new task, <code>type: Task</code>, status open, its dependencies in <code>x-capsa-depends-on</code>. Does not claim it.</td></tr>
-              <tr data-group="tasks" data-scope="write"><td class="mono">task_update</td><td class="mono small">tasks · <span class="scope">write</span></td><td class="mono small">bundle · path · action · reason</td><td>Moves a claimed task on: <code>complete</code>, <code>fail</code> with a reason, or <code>release</code> back to open. Only the holder may; each transition is a version.</td></tr>
-              <tr data-group="skills" data-scope="read"><td class="mono">skill_list</td><td class="mono small">skills · <span class="scope">read</span></td><td class="mono small">bundle</td><td>The current skills of a bundle, by name, with the one sentence that says when to use each.</td></tr>
-              <tr data-group="skills" data-scope="read"><td class="mono">skill_get</td><td class="mono small">skills · <span class="scope">read</span></td><td class="mono small">bundle · name · file · offset · limit</td><td>A skill: its instruction text and its files, each with its <code>sha256</code>; with <code>file</code>, that file’s text, windowed by the byte budget.</td></tr>
-              <tr data-group="skills" data-scope="skills"><td class="mono">skill_put</td><td class="mono small">skills · <span class="scope">skills</span></td><td class="mono small">bundle · name · description · body · files[] · expected_version</td><td>Writes a skill and its files in one transaction. <code>expected_version</code>: absent no check, <code>0</code> the skill must not exist, <code>n</code> the stored version. Needs the <code>skills</code> scope, which <code>write</code> does not imply: an agent must not rewrite the skills it runs under.</td></tr>
-              <tr data-group="skills" data-scope="skills"><td class="mono">skill_deprecate</td><td class="mono small">skills · <span class="scope">skills</span></td><td class="mono small">bundle · name · superseded_by</td><td>Retires a skill. It leaves <code>skill_list</code> and stays readable.</td></tr>
-              <tr data-group="memory" data-scope="any"><td class="mono">memory_whoami</td><td class="mono small">memory · <span class="scope">any</span></td><td class="mono small">none</td><td>The token’s name, scopes and bundles, the server’s version and the hash of the catalog it was shown.</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="note"><code>CAPSA_TOOLS</code> names the groups a server exposes; <code>memory</code> is always on. A token sees its scopes' tools and no others: <code>read</code> the readers, <code>write</code> the writers, <code>skills</code> the two skill writers (which <code>write</code> does not imply), <code>admin</code> the REST API and the admin page at /admin/. A tool the scopes leave out is refused with the scope it needs.</p>
-      </div>
-    </section>
-
-    <section class="section full" id="proof" aria-labelledby="proof-title">
-      <div class="section-head">
-        <h2 id="proof-title">Measured, blind, on a real corpus</h2>
-        <p>75 questions over a real OKF bundle of 899 files, written by a separate agent that knew nothing of the retrieval methods. 70 answerable, 5 not. Every figure below was measured on 2026-12-03, on the store capsa had before HelixDB; on the graph the same questions are not measured yet.</p>
-      </div>
-      <div class="section-body">
-        <div class="bars demo" id="bars" data-demo="bars" data-step="4">
-          <ol>
-            <li><span class="bar-label">the word search as it was before the graph <span class="chip">a floor</span></span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">24 %</span></li>
-            <li><span class="bar-label">grep, literal</span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">37 %</span></li>
-            <li><span class="bar-label">vectors, <span class="mono">bge-m3</span> (local)</span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">91 %</span></li>
-            <li class="lead"><span class="bar-label">vectors, <span class="mono">qwen3-embedding-8b</span> <span class="chip chip-ok">default</span></span><span class="bar" aria-hidden="true"><i></i></span><span class="bar-value">93 %</span></li>
-          </ol>
-          <p class="bar-caption">R@5, strict gold set: a hit is the gold file among the first five. Vectors and grep from <code>docs/eval/models_strict.md</code>; the word search from <code>docs/eval/fts_neutral.md</code> — all on the store capsa had before HelixDB, where that search sat under grep: no language is named in the code, and the price is paid here, in the last resort. The product's word search is BM25 on the engine's own index today, not measured on the graph yet; the vector bars are what those two models did on that store.</p>
-          <button type="button" class="btn btn-quiet replay" data-replay="bars" hidden>Replay</button>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <caption>Strict gold set, 70 answerable questions, all measured before the graph on 2026-12-03. File-level recall: a hit is the gold file in the top-k. The vectors and grep: <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/models_strict.md">docs/eval/models_strict.md</a>. The fallback (2026-12-03): <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/fts_neutral.md">docs/eval/fts_neutral.md</a>, measured through <code>memory_search</code> with no embedding provider; the 69 % an earlier report gave for full-text over chunks was a spike with its own loader and a stop list for two languages, never the product. <strong>The caveat:</strong> the question set is not published because it references private documents.</caption>
-            <thead>
-              <tr>
-                <th scope="col">Method</th>
-                <th scope="col" class="num">R@1</th><th scope="col" class="num">R@3</th><th scope="col" class="num">R@5</th><th scope="col" class="num">R@10</th>
-                <th scope="col" class="num">MRR@10</th><th scope="col" class="num">KB read to an answer</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr><td>The word search before the graph: words and word prefixes, no embedding provider — a search the product no longer has <span class="chip">a floor</span></td><td class="num">9%</td><td class="num">16%</td><td class="num">24%</td><td class="num">29%</td><td class="num">0.142</td><td class="num">—</td></tr>
-              <tr><td>grep, literal</td><td class="num">6%</td><td class="num">29%</td><td class="num">37%</td><td class="num">61%</td><td class="num">0.224</td><td class="num">420.7</td></tr>
-              <tr><td>vectors, <span class="mono">bge-m3</span> on a local Ollama</td><td class="num">60%</td><td class="num">86%</td><td class="num">91%</td><td class="num">96%</td><td class="num">0.727</td><td class="num">3.3</td></tr>
-              <tr><td>vectors, <span class="mono">qwen3-embedding-8b</span> <span class="chip chip-ok">default</span></td><td class="num">70%</td><td class="num">89%</td><td class="num">93%</td><td class="num">97%</td><td class="num">0.804</td><td class="num">2.2</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="note">On paraphrased questions the default finds the file 87% of the time, grep 33%. An agent reads 2 to 3 KB to an answer instead of 400. Ten models compared with paired confidence intervals in <a href="https://github.com/svetlovtech/capsa/tree/main/docs/eval">docs/eval</a>; embedding the whole corpus costs about $0.01. No model abstains on cosine, which is why <code>low_confidence</code> is advisory and the agent reads the chunks. The fallback's KB was not measured.</p>
-
-        <div class="security">
-          <h3>The security model in ten lines</h3>
-          <p class="muted">The short form; the threat model, the exact column lists and how to report a vulnerability are in <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md">SECURITY.md</a>.</p>
-
-          <figure class="flow" role="group" aria-labelledby="flow-title">
-            <figcaption id="flow-title" class="figure-bar"><span>the boundary</span><span>what crosses it, and in which form</span></figcaption>
-            <div class="flow-grid">
-              <div class="bnode bnode-a"><h4>Agent</h4><p>Claude Code, Cursor, OpenCode, any MCP client. A bearer token with a scope.</p><span class="mono">memory_search</span></div>
-              <div class="arrow" aria-hidden="true"><span>MCP, bearer token</span></div>
-              <div class="bnode bnode-c"><h4>capsa</h4><p>One binary. Stores what it is given as plaintext and reads it back the same way: there is no key and no setting for one.</p><span class="mono">plaintext · no key, no setting</span></div>
-              <div class="arrow" aria-hidden="true"><span>graph requests</span></div>
-              <div class="bnode bnode-p"><h4>Your HelixDB server</h4><p>The whole state: concepts, chunks, vectors, tokens, logs, the episode queue. Nothing else to run.</p><span class="mono">plaintext, no key · CAPSA_HELIX_URL</span></div>
-              <div class="bnode bnode-e"><h4>Embedding provider <span class="chip chip-wax">sees plaintext</span></h4><p>Every chunk when it is indexed, every query, and every episode waiting in the queue. <code>CAPSA_EMBEDDINGS_BASE_URL</code>: Ollama or TEI on your host keeps the text there.</p></div>
-            </div>
-            <div class="edge">
-              <span><span class="edge-line" aria-hidden="true"></span>Token-gated; the text in plaintext.</span>
-              <span><span class="edge-line dashed" aria-hidden="true"></span>Plaintext leaves capsa for one thing: the embedding provider.</span>
-            </div>
+            <p>
+              898 concepts, 5,758 chunks. Each question went through <code>memory_search</code> over MCP. All
+              three methods returned results for the five questions with no known answer.
+            </p>
           </figure>
-
-          <ol>
-            <li>One position. capsa stores plaintext and is as safe as your HelixDB server and its host: the server on loopback or a private network, never exposed (it has no authentication of its own), an authenticating proxy where it must leave the host, an encrypted volume for its data directory, <strong>encrypted backups</strong>, and TLS to it when they are not on one host. There is no other path.</li>
-            <li>Plaintext hides nothing of the shape of the knowledge base: paths, types, tags, statuses and bundle titles are stored as they are, and <code>incidents/2026-04-churn</code> says a lot on its own.</li>
-            <li>Nor the vectors (a function of the text, stored plaintext) or <code>content_hash</code> (confirms a guess).</li>
-            <li>The capsa process works with plaintext in memory; anyone who can run code as that user reads the knowledge and reaches the server as capsa.</li>
-            <li>The embeddings provider sees every text in plaintext: every chunk, every query and every episode waiting in the queue. A local model keeps them on your host; a hosted one does not, and a <code>deny</code> data-collection setting is a request to the providers, not a guarantee.</li>
-            <li>capsa calls no model. A search is an embedding and a sort, or the database's own words; the queue is capsa's clustering next to the agent's decisions. The only model calls are the agent's own.</li>
-            <li>A consolidation never deprecates a concept and never edits a human-reviewed one: a contradiction with a verified concept becomes a draft and a review task, and every new concept is a draft that says so.</li>
-            <li>Anyone with a valid token reads plaintext: tokens are the access control. Scopes are <code>read</code>, <code>write</code>, <code>skills</code> and <code>admin</code>, with a bundle restriction that holds in every search mode and on every read and write.</li>
-            <li>The server speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; there is no rate limiting.</li>
-          </ol>
-        </div>
-
-<div class="badges" aria-label="Badges">
-          <a class="badge" href="https://github.com/svetlovtech/capsa/actions/workflows/ci.yml"><span class="b-key">CI</span><span class="b-val v-pine">GitHub Actions</span></a>
-          <a class="badge" href="https://github.com/svetlovtech/capsa/releases"><span class="b-key">release</span><span class="b-val v-pine">GitHub Releases</span></a>
-          <a class="badge" href="https://github.com/svetlovtech/capsa/blob/main/LICENSE"><span class="b-key">license</span><span class="b-val v-pine">Apache-2.0</span></a>
-          <a class="badge" href="https://pkg.go.dev/github.com/svetlovtech/capsa"><span class="b-key">go reference</span><span class="b-val v-pine">pkg.go.dev</span></a>
-          <a class="badge" href="https://github.com/svetlovtech/capsa/pkgs/container/capsa"><span class="b-key">ghcr.io</span><span class="b-val">svetlovtech/capsa:latest</span></a>
-          <a class="badge" href="https://modelcontextprotocol.io/specification/2026-07-28"><span class="b-key">MCP</span><span class="b-val">2026-07-28</span></a>
-          <a class="badge" href="https://github.com/svetlovtech/capsa/blob/main/CONTRIBUTING.md"><span class="b-key">PRs</span><span class="b-val v-pine">welcome</span></a>
-        </div>
-        <p class="note">Badges drawn here as text, not fetched: this page makes no external request. The README carries the live ones.</p>
+        </section>
+        <section class="spread" id="tools" aria-labelledby="tools-title">
+          <div class="intro">
+            <h2 id="tools-title">Inside the MCP catalog.</h2>
+            <p>
+              One binary serves tools for knowledge, notes, tasks, skills and linting. Each agent sees the
+              groups its server enables and the tools its token permits.
+            </p>
+            <a href="https://github.com/svetlovtech/capsa/blob/main/docs/mcp.md#6-the-tools"
+              >See inputs and outputs<span class="out" aria-hidden="true"></span
+            ></a>
+          </div>
+          <div class="catalog">
+            <details id="okf">
+              <summary>Memory<span>9 tools</span></summary>
+              <p>Search and read Markdown, write with a version check and follow the change feed.</p>
+              <ul>
+                <li><code>memory_search</code></li>
+                <li><code>memory_get</code></li>
+                <li><code>memory_list</code></li>
+                <li><code>memory_put</code></li>
+                <li><code>memory_edit</code></li>
+                <li><code>memory_deprecate</code></li>
+                <li><code>memory_remember</code></li>
+                <li><code>memory_changes</code></li>
+                <li><code>memory_whoami</code></li>
+              </ul>
+            </details>
+            <details id="consolidation">
+              <summary>Consolidation<span>2 tools</span></summary>
+              <p>Review queued observations and record which ones have been handled.</p>
+              <ul>
+                <li><code>memory_inbox</code></li>
+                <li><code>memory_consolidate</code></li>
+              </ul>
+            </details>
+            <details id="tasks">
+              <summary>Tasks<span>4 tools</span></summary>
+              <p>List ready work, create tasks and hold a lease while working on one.</p>
+              <ul>
+                <li><code>task_list</code></li>
+                <li><code>task_create</code></li>
+                <li><code>task_claim</code></li>
+                <li><code>task_update</code></li>
+              </ul>
+            </details>
+            <details id="skills">
+              <summary>Skills<span>4 tools</span></summary>
+              <p>Read or publish a skill and its files. Publishing requires the skills scope.</p>
+              <ul>
+                <li><code>skill_list</code></li>
+                <li><code>skill_get</code></li>
+                <li><code>skill_put</code></li>
+                <li><code>skill_deprecate</code></li>
+              </ul>
+            </details>
+            <details id="lint">
+              <summary>Lint<span>1 tool</span></summary>
+              <p>Check a concept or bundle against OKF rules. Applying fixes requires write access.</p>
+              <ul>
+                <li><code>okf_lint</code></li>
+              </ul>
+            </details>
+          </div>
+        </section>
+        <section class="spread last" id="faq" aria-labelledby="faq-title">
+          <div class="intro"><h2 id="faq-title">Before you connect.</h2></div>
+          <div class="questions">
+            <details id="sealed">
+              <summary>Where does the data live?</summary>
+              <p>
+                Your HelixDB holds the knowledge, vectors and episode queue in plaintext. Keep the server on
+                loopback or behind a trusted proxy and protect its data volume and backups.
+                <a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md"
+                  >Read the security model</a
+                >.
+              </p>
+            </details>
+            <details>
+              <summary>What does the model provider see?</summary>
+              <p>
+                Word search runs on the graph alone. For semantic search, the embeddings endpoint sees indexed
+                chunks and search queries, and embeds waiting episodes. An optional reranker receives
+                candidate text. Run the providers locally to keep that traffic on your machine. capsa calls no
+                generative model.
+              </p>
+            </details>
+            <details>
+              <summary>Can I use my own Markdown files?</summary>
+              <p>
+                <code>capsa import --wrap</code> wraps ordinary Markdown as concepts. With an OKF bundle,
+                capsa reads its frontmatter and links directly. <code>capsa export</code> writes the stored
+                concepts back as Markdown.
+              </p>
+            </details>
+            <details>
+              <summary>Which clients can connect?</summary>
+              <p>
+                Use an MCP client over Streamable HTTP or stdio. The CLI can print entries for Claude Code,
+                Claude Desktop, Cursor, Codex and OpenCode.
+                <a href="https://github.com/svetlovtech/capsa#readme">Find the client instructions</a>.
+              </p>
+            </details>
+          </div>
+        </section>
       </div>
-    </section>
-
-    <section class="section faq" id="faq" aria-labelledby="faq-title">
-      <div class="section-head">
-        <h2 id="faq-title">Questions</h2>
-        <p>The seven asked most, answered plainly.</p>
-      </div>
-      <div class="section-body">
-        <details>
-          <summary>Does capsa call a model?</summary>
-          <p>No. A search is an embedding and a sort, or, with no embedding provider, the engine's own BM25 over the words of each chunk, in any script: a floor, not a method to choose, and its recall on this store is not measured yet. The queue is capsa's clustering next to the agent's decisions; the writes are the agent's. The only model calls are the agent's own. Search by meaning does need an OpenAI-compatible <code>/embeddings</code> endpoint, local or hosted; without one, search runs on words.</p>
-        </details>
-        <details>
-          <summary>Is encryption mandatory?</summary>
-          <p>No: there is no encryption to choose. capsa stores plaintext, and that is the only path it has; protect the one HelixDB server instead, which has no authentication of its own beyond an optional API key: keep it on loopback or behind a proxy you trust, put its data directory on an encrypted volume, and encrypt the backups. A copy of its data directory is the whole knowledge base in the clear, so a backup without a cipher is the knowledge base to whoever holds it.</p>
-        </details>
-        <details>
-          <summary>Who consolidates what the agent remembers?</summary>
-          <p>The agent. <code>memory_remember</code> appends notes to a log nothing searches; <code>memory_inbox</code> lists what waits in clusters, with the nearest concepts as suggestions; the agent writes the knowledge, each write citing its episodes with <code>derived_from</code>; <code>memory_consolidate</code> marks the page. A consolidation never deprecates a concept and never edits a human-reviewed one: a contradiction with a verified concept becomes a draft and a review task. capsa calls no model in any of it.</p>
-        </details>
-        <details>
-          <summary>Does the embeddings provider see my text?</summary>
-          <p>Yes, in plaintext: every chunk when it is indexed, every query when an agent searches, and every episode waiting in the queue. The database sees ciphertext only when you set a key. Ollama or Text Embeddings Inference on the same host keeps the text on that host; a hosted provider does not, and a <code>deny</code> data-collection setting is a request to the providers, not a guarantee.</p>
-        </details>
-        <details>
-          <summary>Which embedding providers work?</summary>
-          <p>Any OpenAI-compatible <code>/embeddings</code> endpoint that produces 1024 dimensions: OpenRouter (the default model, <code>qwen/qwen3-embedding-8b</code>), Ollama (<code>bge-m3</code>, <code>qwen3-embedding:0.6b</code>), Text Embeddings Inference, vLLM, OpenAI (<code>text-embedding-3-small</code> or <code>-large</code> at <code>dimensions: 1024</code>). Another size is refused with a clear message. A second endpoint with the same model can be named as a fallback.</p>
-        </details>
-        <details>
-          <summary>Which MCP clients work?</summary>
-          <p>Any client that speaks Streamable HTTP or stdio: Claude Code, Claude Desktop, Cursor, OpenCode, Codex. The whole configuration is a URL, <code>http://127.0.0.1:8116/mcp</code>, and a bearer header, or the <code>capsa mcp</code> process on the same host; <code>capsa token create --client &lt;name&gt;</code> prints the entry for it.</p>
-        </details>
-        <details>
-          <summary>Can my knowledge leave capsa?</summary>
-          <p>Yes, as the same markdown it came in. <code>capsa export</code> writes a bundle back as an OKF directory, each concept exactly as stored, readable by any other OKF consumer. The files are plaintext: treat the directory as you treat the key.</p>
-        </details>
-      </div>
-    </section>
-
-    <section class="closing" aria-labelledby="closing-title">
-      <h2 id="closing-title">Nothing is hosted but the database.</h2>
-      <div>
-        <p>One Go binary that builds a missing index of its graph at start, one HelixDB server, and a token per agent. Import a directory of markdown, point an agent at it, let it remember and consolidate, and read the query log to see whether the memory is used.</p>
-        <div class="actions">
-          <a class="btn btn-primary" href="https://github.com/svetlovtech/capsa">Get capsa on GitHub</a>
-          <a class="btn btn-secondary" href="https://github.com/svetlovtech/capsa#readme">Read the README</a>
-          <a class="btn btn-secondary" href="https://github.com/svetlovtech/capsa/releases/latest">Releases</a>
-        </div>
-      </div>
-    </section>
-  </main>
-
-<footer class="wrap">
-    <ul>
-      <li><a href="https://github.com/svetlovtech/capsa">GitHub</a></li>
-      <li><a href="https://github.com/svetlovtech/capsa#readme">README</a></li>
-      <li><a href="https://github.com/svetlovtech/capsa/blob/main/SECURITY.md">Security</a></li>
-      <li><a href="https://github.com/svetlovtech/capsa/blob/main/docs/design.md">Design</a></li>
-      <li><a href="https://github.com/svetlovtech/capsa/blob/main/docs/journal/README.md">Journal</a></li>
-      <li><a href="https://github.com/svetlovtech/capsa/blob/main/LICENSE">Apache-2.0</a></li>
-    </ul>
-    <p>© 2026 Aleksei Svetlov. Type: Source Serif 4 and Source Sans 3, Adobe, under the SIL Open Font License (<a href="fonts/OFL.txt">OFL.txt</a>).</p>
-  </footer>
-</body>
+    </main>
+    <footer class="wrap">
+      <a class="wordmark" href="#top"
+        ><img class="brand-mark" src="mark.svg" alt="" width="32" height="32" />capsa</a
+      ><a href="https://github.com/svetlovtech/capsa/blob/main/LICENSE">Apache-2.0</a
+      ><a href="https://github.com/svetlovtech/capsa">GitHub<span class="out" aria-hidden="true"></span></a>
+    </footer>
+  </body>
 </html>
