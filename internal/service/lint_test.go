@@ -1,7 +1,6 @@
 package service
 
 import (
-	"context"
 	"strconv"
 	"strings"
 	"testing"
@@ -406,23 +405,27 @@ func TestFixBundleMixedBundle(t *testing.T) {
 }
 
 // A fix run whose write fails midway leaves the concepts before it as
-// complete versions, rebuilds their links, and says where it stopped. The
-// failure is a constraint that refuses the audit row of one concept's write:
-// with the row in the write's transaction, that write does not happen.
+// complete versions, relinks what landed, and says where it stopped. The
+// failure is the door's (there is no CHECK constraint on the graph): a
+// request whose body carries both the audit action and one concept's marker
+// word is refused before it leaves — that concept's write commits nothing.
 func TestFixBundleStopsWhereAWriteFails(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
 	owner := token(t, svc, store.ScopeWrite)
-	for _, path := range []string{"notes/a", "notes/b", "notes/c"} {
-		_, _, err := svc.PutConcept(t.Context(), owner, f.slug, path, "---\ntype: Note\n---\n# "+path+"\n\nText of "+path+", linking [b](/notes/b.md).\n")
+	const stop = "STOPFIX-4b7d"
+	for path, content := range map[string]string{
+		"notes/a": "---\ntype: Note\n---\n# notes/a\n\nText of notes/a, linking [b](/notes/b.md).\n",
+		"notes/b": "---\ntype: Note\n---\n# notes/b\n\nText of notes/b " + stop + ", linking nothing.\n",
+		"notes/c": "---\ntype: Note\n---\n# notes/c\n\nText of notes/c.\n",
+	} {
+		_, _, err := svc.PutConcept(t.Context(), owner, f.slug, path, content)
 		require.NoError(t, err)
 	}
-	_, err := f.pool.Exec(context.Background(), `ALTER TABLE memory_audit_log ADD CONSTRAINT refuse_b
-		CHECK (NOT (action = 'concept.put' AND path = 'notes/b')) NOT VALID`)
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = f.pool.Exec(context.Background(), `ALTER TABLE memory_audit_log DROP CONSTRAINT refuse_b`)
-	})
+	// The fault: the fix of notes/b writes its content back with the marker
+	// word in it and its own row under it. The dry run is a read and passes;
+	// only the applying write of b is taken.
+	f.gun.refuse([]string{"concept.put", stop})
 
 	_, fixed, err := svc.FixBundle(t.Context(), owner, f.slug, true)
 	require.Error(t, err)
