@@ -29,7 +29,7 @@ var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_AD
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
 	"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS",
-	"CAPSA_EMBEDDINGS_RECIPE", "CAPSA_FTS_NORM", "CAPSA_SEARCH_HYBRID",
+	"CAPSA_EMBEDDINGS_RECIPE", "CAPSA_FTS_NORM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
@@ -76,7 +76,6 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
 	assert.Equal(t, "127.0.0.1:8116", cfg.HTTPAddr, "loopback unless told otherwise")
-	assert.False(t, cfg.SearchHybrid, "the hybrid search is off by default")
 	assert.Equal(t, "info", cfg.LogLevel)
 	assert.Equal(t, "text", cfg.LogFormat)
 	assert.Equal(t, defaultEmbeddingsModel, cfg.EmbeddingsModel)
@@ -98,11 +97,9 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("CAPSA_EMBEDDINGS_DOC_PREFIX", "passage: ")
 	t.Setenv("CAPSA_EMBEDDINGS_INPUT_TYPE", "false")
 	t.Setenv("CAPSA_EMBEDDINGS_DATA_COLLECTION", "deny")
-	t.Setenv("CAPSA_SEARCH_HYBRID", "1")
 	t.Setenv("CAPSA_INDEX_INTERVAL_SECONDS", "30")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
-	assert.True(t, cfg.SearchHybrid, "on when set")
 	assert.Equal(t, "passage: ", cfg.EmbeddingsDocPrefix)
 	// An explicitly empty instruction stays empty: bge-m3 wants none.
 	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
@@ -147,7 +144,6 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		{"a negative dimension", map[string]string{"CAPSA_EMBEDDINGS_DIM": "-512"}, "must be from 64 to 4096"},
 		{"a dimension that is not a number", map[string]string{"CAPSA_EMBEDDINGS_DIM": "x"}, "must be an integer"},
 		{"an input type that is not a boolean", map[string]string{"CAPSA_EMBEDDINGS_INPUT_TYPE": "x"}, "must be a boolean"},
-		{"a hybrid flag that is not a boolean", map[string]string{"CAPSA_SEARCH_HYBRID": "auto"}, "CAPSA_SEARCH_HYBRID must be a boolean"},
 		{"a data collection that is not deny", map[string]string{"CAPSA_EMBEDDINGS_DATA_COLLECTION": "allow"}, `must be "deny" or empty`},
 		{"a fallback URL that is not http(s)", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://x/v1", "CAPSA_EMBEDDINGS_FALLBACK_URL": "tei:8080"}, "CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL"},
 		{"a fallback key without a URL", map[string]string{"CAPSA_EMBEDDINGS_BASE_URL": "http://x/v1", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY": "k"}, "CAPSA_EMBEDDINGS_FALLBACK_URL is not"},

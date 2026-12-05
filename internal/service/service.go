@@ -72,13 +72,6 @@ type Config struct {
 	// a write left without it (NormalisedWordsPass). Off, nothing of the
 	// normalisation is on any path.
 	NormalisedWords bool
-	// SearchHybrid is the hybrid search (CAPSA_SEARCH_HYBRID=1): with an
-	// embeddings provider, one vector search and one word search are fused
-	// by reciprocal rank (searchHybrid) and `mode` is "hybrid". Off, the
-	// vector order answers alone, as it always did (rule 7: hybrid ranking
-	// is never the default); with no provider the word search answers either
-	// way.
-	SearchHybrid bool
 }
 
 // The embedding recipes — what text a chunk is embedded as. RecipeV1 is the

@@ -142,11 +142,6 @@ type Config struct {
 	// property. Off, the word search reads a chunk's `text` as the engine
 	// tokenises it.
 	FTSNorm bool
-	// SearchHybrid is the hybrid search (CAPSA_SEARCH_HYBRID=1): a vector
-	// search and a word search under one filter, fused in the service by
-	// reciprocal rank. Off, the vector order answers and the word search is
-	// the fallback.
-	SearchHybrid bool
 	// IndexInterval is how often the worker embeds chunks left pending and
 	// releases the task leases that ran out.
 	IndexInterval time.Duration
@@ -262,11 +257,6 @@ func LoadConfig(envFile string) (Config, error) {
 	if v := os.Getenv("CAPSA_FTS_NORM"); v != "" {
 		if cfg.FTSNorm, err = strconv.ParseBool(v); err != nil {
 			return cfg, fmt.Errorf("CAPSA_FTS_NORM must be a boolean, got %q", v)
-		}
-	}
-	if v := os.Getenv("CAPSA_SEARCH_HYBRID"); v != "" {
-		if cfg.SearchHybrid, err = strconv.ParseBool(v); err != nil {
-			return cfg, fmt.Errorf("CAPSA_SEARCH_HYBRID must be a boolean, got %q", v)
 		}
 	}
 	if cfg.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
@@ -558,7 +548,6 @@ func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *s
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
-		SearchHybrid:         c.SearchHybrid,
 	}), nil
 }
 
