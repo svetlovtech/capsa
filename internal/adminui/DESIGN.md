@@ -382,8 +382,22 @@ token, so such a token could not enter the console at all.
    `h1`, every button named; no storage, no console error. It found three
    defects, fixed: Ctrl+S was not carried (the browser's Save dialog opened),
    the body was mounted without its contents, and the editor followed a route
-   change. **Not driven yet: a live instance** (a server, a login), and the
-   old viewer's 36 checks are not mapped onto this screen — the next run's.
+   change. **Against a live instance** (the binary of the branch, a
+   throwaway engine, a login; the content seeded through the admin API before
+   the browser opens): **53 checks, 0 failures** — the login form and the
+   sign-in, then the same way: the catalogue, the reader (the chunker's own
+   count, every chunk pending without an embeddings endpoint), the versions,
+   the restore, the editor's save, a real 409 and its two ways out, a file
+   the product refuses, the leave guard, a new concept, a lease the claim
+   made, a skill, the four widths, the AA gate on 123 texts in each mode. It
+   found one defect the stub hid: the screen read `GET /api/admin/bundles` as
+   an envelope, where the route answers the list itself — the bundles screen
+   said «No bundle yet» on a live instance; fixed, and the stub answers the
+   list too. The old viewer's 36 checks (item 1) are mapped in the report of
+   the step that built this screen: the viewer's own are here, the rest —
+   the gate, the strip, bundles made and deleted, the search, the tokens,
+   the aggregates, the audit, the restricted token, sign-out — are each
+   screen's own drive.
 
 ## Slop audit (2026-12-03)
 
