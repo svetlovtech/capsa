@@ -1,4 +1,3 @@
-const motion = matchMedia("(prefers-reduced-motion: no-preference)");
 const launchGalaxy = document.querySelector(".launch-galaxy");
 const galaxyDialog = document.querySelector("#galaxy-dialog");
 if (launchGalaxy && typeof galaxyDialog?.showModal === "function") {
@@ -46,34 +45,9 @@ if (launchGalaxy && typeof galaxyDialog?.showModal === "function") {
   });
   window.addEventListener("pagehide", leaveGalaxy);
 }
-const questions = document.querySelector(".recall-questions");
-const replies = Array.from(document.querySelectorAll(".recall-answer article"));
-if (questions && replies.length) {
-  const choices = Array.from(questions.querySelectorAll("button"));
-  function recall(choice, animate) {
-    const id = choice.getAttribute("aria-controls");
-    for (const button of choices) button.setAttribute("aria-pressed", String(button === choice));
-    for (const answer of replies) {
-      answer.hidden = answer.id !== id;
-      answer.getAnimations().forEach((animation) => animation.cancel());
-      if (!answer.hidden && animate && motion.matches) {
-        answer.animate(
-          [
-            { opacity: 0.35, transform: "translateX(-8px)" },
-            { opacity: 1, transform: "none" },
-          ],
-          { duration: 300, easing: "cubic-bezier(.2,.7,.3,1)" },
-        );
-      }
-    }
-  }
-  choices.forEach((choice) => choice.addEventListener("click", () => recall(choice, true)));
-  recall(choices[0], false);
-  questions.hidden = false;
-}
 
-const copy = document.querySelector("[data-copy]");
-if (copy && navigator.clipboard?.writeText) {
+document.querySelectorAll("[data-copy]").forEach((copy) => {
+  if (!navigator.clipboard?.writeText) return;
   const label = copy.textContent;
   let reset;
   copy.hidden = false;
@@ -95,4 +69,4 @@ if (copy && navigator.clipboard?.writeText) {
       copy.textContent = label;
     }, 2400);
   });
-}
+});

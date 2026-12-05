@@ -1,14 +1,20 @@
 # The capsa landing page
 
-The opening shows how a new chat can pick up yesterday's project decision. Visitors can ask three questions about a pocket hiking guide, see the answers and open the original Markdown. The installation instructions follow the example. The optional playground and technical material come later.
+The opening shows how a new chat can pick up yesterday's project decision. Visitors can see the answer and open the original Markdown, explore search, then choose assisted or manual setup. The optional playground and technical material come later.
 
-## Follow a question
+## A decision across two chats
 
-The opening follows a question about the front of the guide. A vector enters a folded field of notes, a nearby group lights up, and a graph link leads from the mountain photograph to the saved cover decision. Each chapter changes the headline and artwork together during native scrolling. The visitor can reverse direction or jump straight to the example or installation. Short viewports and reduced motion show the complete map in the normal page flow. The illustration depicts an example search. The benchmark section carries the measurements.
+The opening follows a sample decision from a save request in yesterday’s chat to an answer in a new chat today. Between the conversations, an ivory slip represents the note capsa keeps. The slip and the answer both open the original Markdown. Native radio buttons switch among the cover, first print run and proof deadline, including without JavaScript. A short animation carries the decision into the note and the note into the reply. The complete example is readable at rest and with reduced motion. Everything follows the normal page flow.
 
-The capsa mark folds two warm planes around a blue bookmark to form a C. Blue identifies the question in the opening artwork, and apricot leads to the source. Source Sans carries controls and Source Serif gives the recalled words a distinct voice. The share image and repository cover use the same vector field. Fonts, scripts and artwork are self-hosted.
+The capsa mark folds two warm planes around a blue bookmark to form a C. Blue marks the chat and apricot leads to the reply. Source Sans carries controls and Source Serif gives the saved decision and recalled words a distinct voice. The share image and repository cover show the same saved guide decision. Fonts, scripts and artwork are self-hosted.
 
-Further down the page, readers can try three everyday questions. A moving light crosses a contour map to a note about the meeting place, paper or chapter tabs, then reveals its text and source.
+The search illustration starts with a collection of passages. A question brings a matching note into focus. The assistant can follow a link in that note to read a second detail. The hiking guide supplies the examples. The performance figures come from the separate [HelixDB evaluation](../docs/eval/helixdb.md).
+
+## Why choose capsa
+
+The copy explains what changes for someone doing project work. Two connected assistants can share a decision, word search is available from the first saved note, and the project can be exported as Markdown. The setup section gives coding-assistant users a request to copy and command-line users an example to run.
+
+The design follows the homepage guidance to explain the purpose, reveal content through examples and offer a clear next action. Reviewed on 6 December 2026. [Nielsen Norman Group](https://www.nngroup.com/articles/homepage-design-principles/)
 
 ## The optional knowledge galaxy
 
