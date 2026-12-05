@@ -308,6 +308,10 @@ type Hit struct {
 	// Score is the cosine similarity for a vector search and the BM25 score
 	// for a word search (SearchFTS); the two are not comparable.
 	Score float32
+	// EmbeddingModel is the model recorded with the chunk's vector — "" for
+	// a chunk with no vector and for one made before the model was kept.
+	// The vector itself is never read here.
+	EmbeddingModel string
 }
 
 // AuditEntry is one audit row. ID is the row's `seq`, the number the audit

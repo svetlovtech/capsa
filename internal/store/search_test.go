@@ -64,15 +64,30 @@ func TestSearchVectorRanksTheConfiguredModelsChunks(t *testing.T) {
 	require.Len(t, hits, 5, "every chunk of the model's and of no recorded model; pending and another model's are left out")
 	assert.Equal(t, []string{"second chunk", "joy chunk", "legacy chunk", "chat chunk", "lab chunk"}, texts(hits))
 	assert.Equal(t, Hit{ConceptID: chat, BundleID: kb.ID, BundleSlug: "kb", Path: "services/chat", Type: "Playbook", Title: "chat",
-		Description: "the bridge", Status: "stable", Ord: 1, Heading: "chat", Text: "second chunk", Version: 1, Score: 1}, hits[0])
+		Description: "the bridge", Status: "stable", Ord: 1, Heading: "chat", Text: "second chunk", Version: 1, Score: 1, EmbeddingModel: "m"}, hits[0])
 	assert.InDelta(t, 0.0, hits[3].Score, 1e-6, "orthogonal: a cosine of zero")
 	assert.Nil(t, hits[3].StaleAfter)
+	assert.Equal(t, "m", hits[0].EmbeddingModel, "a hit names the model that made its vector")
+	assert.Empty(t, hits[2].EmbeddingModel, "one made before the model was recorded is ranked, and names no model")
+
+	// The word leg ranks no vector: every chunk is a hit, and each names the
+	// model of its vector — none for a chunk without one.
+	words, err := r.SearchFTS(ctx, "chunk", &Filter{}, 10)
+	require.NoError(t, err)
+	models := map[string]string{}
+	for _, h := range words {
+		models[h.Text] = h.EmbeddingModel
+	}
+	assert.Equal(t, map[string]string{
+		"chat chunk": "m", "second chunk": "m", "joy chunk": "m", "lab chunk": "m", "other chunk": "other",
+		"pending chunk": "", "legacy chunk": "",
+	}, models)
 
 	hits, err = r.SearchVector(ctx, q, &Filter{BundleID: ops.ID, EmbeddingModel: "m"}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	assert.Equal(t, Hit{ConceptID: lab, BundleID: ops.ID, BundleSlug: "ops", Path: "hosts/dev-lab", Type: "", Status: "stable",
-		Text: "lab chunk", Version: 1}, hits[0], "the one bundle asked for; its uuid is the concept's own property")
+		Text: "lab chunk", Version: 1, EmbeddingModel: "m"}, hits[0], "the one bundle asked for; its uuid is the concept's own property")
 	hits, err = r.SearchVector(ctx, q, &Filter{EmbeddingModel: "m"}, 2)
 	require.NoError(t, err)
 	assert.Len(t, hits, 2, "the limit is the candidate pool's width")

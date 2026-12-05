@@ -77,6 +77,14 @@ type Hit struct {
 	Ord         int      `json:"-"`
 	Source      string   `json:"-"`
 	SearchScore *float32 `json:"-"`
+	// EmbeddingModel is the model recorded with the chunk's vector ("" for
+	// none recorded) and Pending says it is not the configured identity's —
+	// no vector, another model's or one of no recorded model: the index pass
+	// makes it again. The two explain a hit's place in the word leg — a
+	// chunk found by its words while its vector waits. The admin route's
+	// alone; the vector itself is read nowhere.
+	EmbeddingModel string `json:"-"`
+	Pending        bool   `json:"-"`
 }
 
 // Result is a search's answer. Mode is "vector", or "fts" when no embedding
@@ -205,6 +213,10 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if strings.TrimSuffix(mode, "+rerank") == "vector" {
 		source = ModeVector
 	}
+	// identity is the configured model's: a chunk whose vector another
+	// identity made — or none, or an unrecorded one — is pending. Without a
+	// provider nothing is pending: there is no identity to make it again.
+	identity := s.chunkIdentity()
 	for i := range hits {
 		h := &hits[i]
 		var search *float32
@@ -213,14 +225,16 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		}
 		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
 			Description: h.Description, Status: h.Status, TrustTier: h.TrustTier,
-			Stale:       h.StaleMalformed || (h.StaleAfter != nil && !start.Before(*h.StaleAfter)),
-			Heading:     h.Heading,
-			Text:        h.Text,
-			Score:       h.Score,
-			Version:     h.Version,
-			Ord:         h.Ord,
-			Source:      source,
-			SearchScore: search,
+			Stale:          h.StaleMalformed || (h.StaleAfter != nil && !start.Before(*h.StaleAfter)),
+			Heading:        h.Heading,
+			Text:           h.Text,
+			Score:          h.Score,
+			Version:        h.Version,
+			Ord:            h.Ord,
+			Source:         source,
+			SearchScore:    search,
+			EmbeddingModel: h.EmbeddingModel,
+			Pending:        identity != "" && h.EmbeddingModel != identity,
 		})
 	}
 	res.LowConfidence = mode == "vector" && lowConfidence(hits)
