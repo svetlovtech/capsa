@@ -31,16 +31,19 @@ services:
   helix:
     # HelixDB's image, pinned to the version capsa is tested on (the same tag
     # as internal/testdb's default). The graph is kept on a named volume —
-    # in memory without one, lost at every stop — and telemetry is off: it is
+    # in memory without one, lost at every stop — mounted where the image has
+    # its own directory, /var/lib/helix, owned by the image's user (65532): a
+    # fresh volume mounted anywhere else is root's, and the server cannot
+    # create a directory in it. Telemetry is off: it is
     # on by default, and connects to telemetry.helix-db.com after the first
     # queries. The server listens on 8080 inside the network and is
     # published on loopback only: it has no authentication of its own.
     image: ghcr.io/helixdb/helixdb:v0.0.21
     environment:
-      - HELIX_DATA_DIR=/data
+      - HELIX_DATA_DIR=/var/lib/helix
       - HELIX_TELEMETRY_LEVEL=off
     volumes:
-      - helixdata:/data
+      - helixdata:/var/lib/helix
     ports:
       - "127.0.0.1:${CAPSA_HELIX_PORT:-6969}:8080"
     ulimits:
