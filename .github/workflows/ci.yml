@@ -284,7 +284,7 @@ jobs:
         run: |
           shellcheck --version | sed -n '2p'
           shellcheck -S style scripts/*.sh
-          echo "shellcheck: $(ls scripts/*.sh | wc -l) scripts, no finding"
+          echo "shellcheck: $(find scripts -name '*.sh' | wc -l) scripts, no finding"
 
   # -------------------------------------------------------------------------
   # PR hygiene, two checks in one job (AGENTS.md rules 10 and 9): the title
