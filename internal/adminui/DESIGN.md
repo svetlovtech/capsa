@@ -282,7 +282,9 @@ system Chrome, no browser download), twice:
    sign-out asks once in the dialog; a 401 on a route returns to the form; no
    console errors beyond the provoked 401s. Against a live instance of the
    login's routes — the login, the password's hash, the cookie and the session
-   the product's — the same checks and three more: **45 checks, 0 failures**
+   the product's; the bundle of the shell and the routes of the login were two
+   branches that day, joined by a loopback proxy until they are merged — the
+   same checks and three more: **45 checks, 0 failures**
    (the cookie is HttpOnly with `Path=/`, the only one, and the script cannot
    read it; a session ended from outside the page makes the page's next
    request return to the form). The drive found the heading taking focus from
