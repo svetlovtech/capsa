@@ -331,6 +331,7 @@ Cobra: flags take two dashes, with a one-letter shorthand where listed. Every co
 | `capsa config show` | `--json`/`-j` (default false) | Prints every `CAPSA_*` the server reads with the value in effect: a table, or one JSON document. Secrets are `set` or `empty` (`CAPSA_HELIX_API_KEY`, `CAPSA_EMBEDDINGS_API_KEY`, `CAPSA_EMBEDDINGS_FALLBACK_API_KEY`, `CAPSA_RERANK_API_KEY`), and `CAPSA_HELIX_URL` is masked wherever capsa quotes it — an address may carry a password. Needs a configuration that loads; talks to no server. |
 | `capsa config export` | `--out`/`-o` (the file; mode `0600`), `--redact`/`-r` (default false), `--format`/`-f` (`env`, the default; `json`), `--force` | Writes the **shared** settings — what must be the same for the same store to behave the same — as one env file for another machine: the HelixDB server's address and key, the embeddings block, the reranker block, `CAPSA_TOOLS`, `CAPSA_MCP_MAX_RESULT_BYTES`, `CAPSA_TASK_LEASE_SECONDS`, `CAPSA_INDEX_INTERVAL_SECONDS`; `CAPSA_INSTRUCTIONS_FILE` commented out when set. Left out, and named in the header as the machine's own: `CAPSA_HTTP_ADDR`, `CAPSA_LOG_LEVEL`, `CAPSA_LOG_FORMAT`, `READINESS_ADDR`. The file holds secrets in clear, so without `--redact` `--out` is required and an existing file is refused unless `--force`; with `--redact` the placeholders (`<set>`, `<empty>`, `<password>`) may go to stdout. stdout carries one JSON document: the path, the keys written, the keys redacted, the keys left out. |
 | `capsa config check` | none | On the other machine, with `ENV_FILE` naming the export: reaches the server, sees it ready and its indexes built, and answers one document — the server reached, the indexes built there, the embedding model this machine would use — with a warning on every run to compare the embeddings block with the export of the machine that indexed it (the model itself is recorded per chunk, and a wrong one is made again; the instruction and the prefix are not recorded, and another instruction changes the vectors silently). Exit 1 when the server could not be reached or is not ready. |
+| `capsa eval` | `run`, `score`, `compare` | Measures retrieval through the product and sets one run against another with a gate on a drop — [Measure](#measure). |
 | `capsa version`, `capsa --version` | none | Print the version. |
 
 ## Configuration
@@ -504,6 +505,16 @@ What it means:
 - **Nothing abstains on a score.** The top-1 similarity of an unanswerable question overlaps that of an answerable one (0.679 against 0.676 in the first experiment's notes), and the word search always answers: each of the five unanswerable questions got an answer from every arm. `low_confidence` is advisory, and the tool tells the agent to read the chunks.
 
 On the first experiment's corpus, and on that one only: the lenient gold set ([docs/eval/models_strict_lenient.md](docs/eval/models_strict_lenient.md)) — grep 50 % R@5, `bge-m3` 94 %, the default 96 %; a multimodal candidate that also embeds images, [docs/eval/models_pplx_v2.md](docs/eval/models_pplx_v2.md), 90 % and MRR 0.784; and the full comparison of ten models (cost and time per full indexation, paired wins/ties/losses with confidence intervals), where embedding the whole corpus costs about $0.01. `bge-m3` has no number on `agentops-okf` (about 1.5 hours on this machine's CPU; not run).
+
+## Measure
+
+`capsa eval` measures retrieval through the product — the call `memory_search` makes, in process — and scores it by the definitions of [docs/eval/recompute_agentops.py](docs/eval/recompute_agentops.py): file-level R@1/3/5/10, MRR@10 and R@5 by category.
+
+- `capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector|fts [--rerank MODEL|none] [--no-import] [-o DIR]` imports the corpus under the slug, asks every question and scores the answers: `<UTC time>-<mode>.json` and `last.json` under `--out` — aggregates and ids only (the arm with its configuration, the import's counts and wall, the metrics, the rank of the gold per question id, p50/p95 of a search). The answers themselves are written only with `--raw FILE` (mode `0600`).
+- `capsa eval score --questions SET.json HITS.json [-o FILE.json]` scores a kept answer in the runner's shape (what `--raw` writes) into the same document.
+- `capsa eval compare BEFORE.json [AFTER.json] [--json] [--max-drop-r5 N]` sets one document against another — every metric with its difference, R@5 by category, the paired counts at R@1, R@5 and R@10 — and exits 1 when R@5 or MRR@10 dropped by more than N questions: 1 by default, the noise of a second import; 0 for a gate on one import. `AFTER` defaults to `last.json` beside `BEFORE`.
+
+A question set is a JSON list of `{id, question, category, gold}` and it references private documents: it is passed by path and never written to the tree — the set behind the tables above is not published. `score` and `compare` read files alone: no server, no configuration.
 
 ## Architecture
 
