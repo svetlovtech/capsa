@@ -35,7 +35,7 @@ import (
 //	------------|------------|--------
 //	`Bundle`    | `id` (uuid), `slug`, `title`, `description`, `okf_version`, `settings` (JSON string), `created_at`, `updated_at` (i64 ms) | `slug` unique; `id` eq
 //	`Concept`   | `$id` = the concept id; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `path`, `key` = `slug + "/" + path`, `type`, `title`, `description`, `tags`[] (the export's), `status`, `stale_after`? (i64 ms), `stale_malformed`, `superseded_by`, `trust_tier`, `frontmatter` (JSON string), `body`, `content`, `content_hash`, `version` (i64), `created_by`, `created_at`, `updated_at` (i64 ms), `link_paths`[] (the bundle-relative paths its links name); for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` (i64 ms) — absent when nobody holds it | `key` unique AND range asc (the listing: one bound, cut to the bundle's prefix); `bundle_id` eq; `type` eq; `status` eq; `id` eq
-//	`Chunk`     | `$id`; an edge from its concept; `ord` (i64), `heading`, `text`, `embedding`? (f32[]), `embedding_model`?, `pending` (bool: no vector yet, or one another known model made — it keeps that vector until it is made again) | `text` BM25; `embedding` vector cosine (dim = the model's); `pending` eq; `embedding_model` eq
+//	`Chunk`     | `$id`; an edge from its concept; `ord` (i64), `heading`, `text`, `embedding`? (f32[]), `embedding_model`?, `pending` (bool: no vector yet, or one another known model made — it keeps that vector until it is made again), `queued`? (a string, only while pending: the concept's `key`, a space, the ordinal in six digits — the indexer's page walks it; gone with the flag) | `text` BM25; `embedding` vector cosine (dim = the model's); `pending` eq; `embedding_model` eq; `queued` range asc
 //	`Version`   | `$id`; an edge from its concept; `version` (i64), `content`, `content_hash`, `actor`, `created_at` (i64 ms) | —
 //	`SkillFile` | `$id`; an edge from its skill; `path`, `media_type`, `size`, `sha256`, `content`, `created_at` (i64 ms) | —
 //	`Episode`   | `$id`; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `content`, `actor`, `happened_at` (i64 ms), `seq` (f64 from the episode counter: the episode's id and the queue's order), `pending` (bool: not consolidated), `consolidated_at`? (i64 ms), `outcome`, `embedded` (bool), `embedding`?, `embedding_model`? | `bundle_id` eq; `pending` eq; `embedded` eq; `seq` range asc AND eq; `embedding_model` eq; `embedding` vector cosine
@@ -45,6 +45,16 @@ import (
 //	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed, `episode` numbers the episodes from 1 | `name` unique
 //	`Meta`      | `name`, `value` (strings) — `embedding_model`: the model the store was last indexed with | `name` unique
 //	`Tag`       | `name` | `name` unique — a concept's tags are `HAS_TAG` edges to these nodes (a search filters by tag through them: the engine has no membership predicate over an array); `Concept.tags` stays for the export
+//
+// `Chunk.queued` is the indexer's cursor (the queue's step H1e): the page of
+// pending chunks walks its range, with `pending = true` beside it. A page on
+// `$id` walked the `pending` index from its first row at every depth —
+// measured 2026-12-05: 4.5 s a label-wide page over 20,000 chunks — and
+// `/v2/diagnostics` named `Chunk.$id (node range)`; an index on `$id` is
+// refused by the engine as a cursor (it lists nothing once it is built), so
+// the cursor is a property of the store's own. A chunk written before the
+// property has none and is not listed until its concept is written again
+// (no backfill: the port is unreleased, AGENTS.md §4).
 //
 // Two indexes of the table are not in the list the plan made for Audit:
 // `action` and `changed`. The change feed filters on both beside its range,
@@ -123,6 +133,7 @@ const (
 	IdxChunkText             = "chunk.text"      // BM25: the word search
 	IdxChunkTextNorm         = "chunk.text_norm" // BM25: the word search's opt-in normalisation (CAPSA_FTS_NORM=1)
 	IdxChunkPending          = "chunk.pending"
+	IdxChunkQueued           = "chunk.queued"          // the indexer's page: the pending chunks in the concept's key order
 	IdxChunkEmbeddingModel   = "chunk.embedding_model" // the model-switch pass finds the old model's chunks
 	IdxEpisodeBundleID       = "episode.bundle_id"
 	IdxEpisodePending        = "episode.pending"
@@ -204,6 +215,7 @@ func Indexes(dim uint) []Index {
 		eqIndex(IdxConceptStatus, LabelConcept, "status"),
 		newIndex(IdxChunkText, LabelChunk, "text", helix.NodeTextIndex(LabelChunk, "text"), false),
 		eqIndex(IdxChunkPending, LabelChunk, "pending"),
+		rangeIndex(IdxChunkQueued, LabelChunk, "queued"),
 		eqIndex(IdxChunkEmbeddingModel, LabelChunk, "embedding_model"),
 		eqIndex(IdxEpisodeBundleID, LabelEpisode, "bundle_id"),
 		eqIndex(IdxEpisodePending, LabelEpisode, "pending"),
