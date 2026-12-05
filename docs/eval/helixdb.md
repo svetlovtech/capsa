@@ -28,8 +28,8 @@ this one was measured on the store the graph replaced.
 | + `rerank-3-lite`, the best chunk of 20 concepts — `hx-rr3`, 03:40–03:44, `vector+rerank` | 64% | 89% | **90%** | 90% | 0.761 | 63 / 87 / **89** / 89 %, 0.746 (the same) |
 | the word search: BM25 on the engine's index, no embeddings endpoint — `hx-fts`, 03:44, `fts` | 30% | 50% | **59%** | 67% | 0.419 | 29 / 47 / **56** / 60 %, 0.390 ([fts_bm25.md](fts_bm25.md)) |
 
-**No arm is worse than PostgreSQL's.** At R@5 the vectors find the same 56 of
-the 70 answerable questions, the reranked arm one more (63 against 62) and the
+**No arm finds less than PostgreSQL did.** At R@5 the vectors find the same 56
+of the 70 answerable questions, the reranked arm one more (63 against 62) and the
 word search two more (41 against 39). The five unanswerable questions got an
 answer from every arm (5 of 5), as on PostgreSQL. The scorer reproduces each
 run's own figures, rank for rank.
