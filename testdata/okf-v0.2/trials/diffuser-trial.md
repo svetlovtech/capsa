@@ -20,4 +20,4 @@ bm:
 
 ## Relations
 
-- compares [Glazed tile](../bench/glazed-tile.md) (surface finish)
+- compares [Glazed tile](/bench/glazed-tile.md) (surface finish)

@@ -20,4 +20,4 @@ bm:
 
 ## Relations
 
-- requires [Canvas hood](../bench/canvas-hood.md) (shielding the dial)
+- requires [Canvas hood](/bench/canvas-hood.md) (shielding the dial)

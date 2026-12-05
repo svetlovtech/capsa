@@ -10,3 +10,5 @@ tags: [equipment]
 ## Observations
 
 - [construction] A charcoal canvas sleeve fits around the dial. The seam faces down.
+
+Use the [glazed tile](glazed-tile.md) to compare the reflection with the sleeve in place.
