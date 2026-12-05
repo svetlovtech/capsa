@@ -142,6 +142,7 @@
 
 ### Changed
 
+- The README reads for a buyer and an operator: **the price in four units** beside a competitor's billing page (the write, the search, the operations, the repeat — and the consolidation pass at 52 USD per 1,000 episodes, the agent's bill); **who it is for** and four honest refusals; **a copy of the data** for the compose volume — the archive, the restore, what a copy holds and what it does not — checked by a search after a round of copy, delete and restore; **this documentation as a bundle** (`capsa import --dir docs --slug capsa-docs --wrap`, R@5 100 % by vectors and 90 % by words on ten questions). `docs/backup.md` was not needed: the recipe is a section of the README.
 - **`CAPSA_EMBEDDINGS_RECIPE` is `v2` by default**: a chunk is embedded as the concept's title before its text. Measured on the graph through the product (2026-12-05, [docs/eval/presets.md](docs/eval/presets.md)): R@5 88.6 % against 80.0 %, MRR@10 0.749 against 0.641, R@1 64.3 % against 51.4 %, one question lost of 70. A stored installation runs `capsa index` once — until then its vectors are another identity's and are not ranked, and `capsa doctor` names the count; `v1` stays configurable.
 - Hardened both Compose services, made capsa's root filesystem read-only and added a doctor warning for public HTTP HelixDB addresses. See the [TLS, encrypted S3 and recovery recipes](docs/hardening.md).
 
