@@ -94,7 +94,7 @@ Whoever merges does it with `git merge`, one branch at a time, resolves the conf
 
 These are the rules the tests enforce. Breaking one of them is a bug even when the tests pass.
 
-1. **Never log content, query text or secrets.** Log lines carry identifiers (bundle slug, concept path, token name, key id) and counts.
+1. **Never log content, query text or secrets.** Log lines carry identifiers (bundle slug, concept path, token name) and counts.
 2. **All content reads and writes go through `internal/store`.** It is the only package that reads or writes a node's content — a concept's body, a chunk's text, a skill's files, an episode; the service asks it and never speaks to the graph itself.
 3. **Every search mode applies the token's bundle restriction.** `store.Filter.BundleIDs` is the one filter both the vector and the full-text search share; `TestTokenBundleRestrictionHoldsInEverySearchMode` fails when a mode forgets it.
 4. **Destructive mass operations default to a dry run or require `--yes`.** `capsa lint --fix` is the model: without `--yes` nothing is written and a file that would change makes it exit 1; `capsa export` refuses a non-empty directory without `--yes`.

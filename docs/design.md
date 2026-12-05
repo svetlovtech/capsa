@@ -447,7 +447,7 @@ flowchart LR
   console["the admin console<br/>/admin/ (static files)"] --> api
   mcp --> svc["internal/service<br/>the domain logic; it never speaks to the graph"]
   api --> svc
-  cli["the capsa CLI<br/>import, lint, decrypt, token"] --> svc
+  cli["the capsa CLI<br/>import, lint, eval, token"] --> svc
   subgraph boundary["the content boundary: the only code that reads and writes content"]
     store["internal/store<br/>every request to the graph; every content property's read and write"]
   end

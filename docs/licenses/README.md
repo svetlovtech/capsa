@@ -11,15 +11,16 @@ The landing page under `site/` self-hosts two families of Adobe as `.woff2`:
 `site/fonts/SourceSerif4-latin.woff2` and
 `site/fonts/SourceSans3-latin-cyrillic.woff2`. Both are licensed under the SIL
 Open Font License 1.1, which asks (condition 2) that every copy carries the
-copyright notice and the licence. They do, twice: next to the fonts
-(`site/fonts/OFL-SourceSerif4.txt`, `site/fonts/OFL-SourceSans3.txt`, which the
-Pages workflow publishes with them) and here, as the repository's record.
+copyright notice and the licence. They do: next to the fonts
+(`site/fonts/OFL.txt`, one file carrying both families' copyright lines and the
+licence text, which the Pages workflow publishes with them) and here, as the
+repository's record.
 
 | File | What | Source, read on 2026-12-03 |
 | --- | --- | --- |
 | [`OFL-1.1.txt`](OFL-1.1.txt) | The official SIL Open Font License 1.1, with SIL's example header | <https://openfontlicense.org/documents/OFL.txt> (4,599 bytes) |
-| [`OFL-SourceSerif4.txt`](OFL-SourceSerif4.txt) | The notice and licence that travel with `SourceSerif4-latin.woff2`; a byte-for-byte copy of `site/fonts/OFL-SourceSerif4.txt` | <https://github.com/adobe-fonts/source-serif>, `release` branch, `LICENSE.md` |
-| [`OFL-SourceSans3.txt`](OFL-SourceSans3.txt) | The same for `SourceSans3-latin-cyrillic.woff2`; a byte-for-byte copy (CRLF line endings) of `site/fonts/OFL-SourceSans3.txt` | <https://github.com/adobe-fonts/source-sans>, `release` branch, `LICENSE.md` |
+| [`OFL-SourceSerif4.txt`](OFL-SourceSerif4.txt) | Adobe's upstream `LICENSE.md` for Source Serif 4 — the repository's record of the licence the family ships under | <https://github.com/adobe-fonts/source-serif>, `release` branch, `LICENSE.md` |
+| [`OFL-SourceSans3.txt`](OFL-SourceSans3.txt) | The same for Source Sans 3 (CRLF line endings) | <https://github.com/adobe-fonts/source-sans>, `release` branch, `LICENSE.md` |
 
 What the verification on 2026-12-03 found:
 
@@ -58,26 +59,32 @@ under a module. It exits non-zero on a licence it does not recognise and on a
 `NOTICE` file be reproduced with a derivative work when there is one; the
 script is how the repository knows when there is.
 
-What it found on 2026-12-03, on the tree of `main` after the MCP server moved
-to the official SDK (22 modules):
+What it finds today, on this tree (2026-12-05, 16 modules):
 
-| Bundled | Modules | Licences | NOTICE |
-| --- | --- | --- | --- |
-| direct | `github.com/golang-migrate/migrate/v4`, `github.com/jackc/pgx/v5`, `github.com/joho/godotenv` | MIT | none |
-| direct | `github.com/spf13/cobra` | Apache-2.0 | none |
-| direct | `github.com/modelcontextprotocol/go-sdk` (the MCP SDK) | Apache-2.0 and MIT | none |
-| direct | `go.yaml.in/yaml/v3` | MIT and Apache-2.0, by file | one |
-| direct, tests only | `github.com/stretchr/testify` | MIT | — |
-| direct, not yet linked | `github.com/helixdb/helix-db/sdks/go` (the HelixDB client) | Apache-2.0 | none |
-| indirect | 15 modules (`golang.org/x/sync`, `golang.org/x/text`, `golang.org/x/oauth2`, `github.com/spf13/pflag`, `github.com/google/jsonschema-go`, `github.com/segmentio/encoding`, …) | MIT, BSD-3-Clause, Apache-2.0 | none |
+| Bundled | Module | Version | Licence | NOTICE |
+| --- | --- | --- | --- | --- |
+| direct | `github.com/google/jsonschema-go` | v0.4.3 | MIT | none |
+| direct | `github.com/helixdb/helix-db/sdks/go` (the HelixDB client) | v0.5.0 | Apache-2.0 | none |
+| direct | `github.com/joho/godotenv` | v1.5.1 | MIT | none |
+| direct | `github.com/modelcontextprotocol/go-sdk` (the MCP SDK) | v1.9.0 | Apache-2.0 and MIT | none |
+| direct | `github.com/spf13/cobra` | v1.10.2 | Apache-2.0 | none |
+| direct | `go.yaml.in/yaml/v3` | v3.0.6 | Apache-2.0 and MIT, by file | one (reproduced) |
+| direct, tests only | `github.com/stretchr/testify` | v1.12.1 | MIT | — |
+| indirect | `github.com/inconshreveable/mousetrap` | v1.1.0 | Apache-2.0 | none |
+| indirect | `github.com/segmentio/asm` | v1.1.3 | MIT | none |
+| indirect | `github.com/segmentio/encoding` | v0.5.4 | MIT | none |
+| indirect | `github.com/spf13/pflag` | v1.0.9 | BSD-3-Clause | none |
+| indirect | `github.com/yosida95/uritemplate/v3` | v3.0.2 | BSD-3-Clause | none |
+| indirect | `golang.org/x/oauth2` | v0.36.0 | BSD-3-Clause | none |
+| indirect | `golang.org/x/sync` | v0.22.0 | BSD-3-Clause | none |
+| indirect | `golang.org/x/sys` | v0.47.0 | BSD-3-Clause | none |
+| indirect | `golang.org/x/time` | v0.15.0 | BSD-3-Clause | none |
 
 The HelixDB client came with `internal/helixdb` on 2026-12-04 ([journal 026](../journal/026-2026-12-04-the-storage-is-helixdb-and-capsa-stays-in-go.md)),
-v0.5.0, zero dependencies of its own. The table above is what the script
-found on 2026-12-03, the day before the port. Read again on 2026-12-05, on
-the tree of `feat/helix-wiring` with the store on the graph, it lists
-**16 modules**: the client linked (Apache-2.0, no NOTICE), the database
-driver and the migration tool of the store before it gone with their
-indirect modules, every licence known and the one NOTICE reproduced.
+v0.5.0, zero dependencies of its own; the database driver and the migration
+tool of the store before it are gone with their indirect modules, and the
+table above is what the script lists on the tree that has the store on the
+graph.
 
 The one NOTICE file is `go.yaml.in/yaml/v3`'s. That module is not a dual
 licence: its `LICENSE` splits by file — the files ported from libyaml are under

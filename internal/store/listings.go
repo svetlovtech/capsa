@@ -11,14 +11,14 @@ import (
 // ConceptSummary is a listing entry: what memory_list and the admin listing
 // show of a concept. BundleID is its bundle's uuid.
 type ConceptSummary struct {
-	BundleID    string    `db:"bundle_id" json:"bundle_id"`
-	Path        string    `db:"path" json:"path"`
-	Type        string    `db:"type" json:"type"`
-	Title       string    `db:"title" json:"title"`
-	Description string    `db:"description" json:"description"`
-	Status      string    `db:"status" json:"status"`
-	Version     int       `db:"version" json:"version"`
-	UpdatedAt   time.Time `db:"updated_at" json:"updated_at"`
+	BundleID    string    `json:"bundle_id"`
+	Path        string    `json:"path"`
+	Type        string    `json:"type"`
+	Title       string    `json:"title"`
+	Description string    `json:"description"`
+	Status      string    `json:"status"`
+	Version     int       `json:"version"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // How many rows a request of a listing carries while the listing has no

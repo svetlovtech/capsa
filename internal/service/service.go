@@ -454,11 +454,12 @@ func (s *Service) DeleteBundle(ctx context.Context, actor, slug string) error {
 // The audit policy of the service, decided with the change feed in mind (the
 // feed reads the audit log): a write commits with its audit row or not at
 // all. Every write that changes knowledge records its row in its own
-// transaction — a concept write (store.WriteOptions.Audit), an episode, a
-// token, a bundle, an import (store.InTx), a task transition (the status
-// write's row is the transition's) — so the row is there whenever the write
-// is, and a row that cannot be written takes the write back: the caller is
-// told, and nothing half-landed.
+// request — a concept write (store.WriteOptions.Audit), an episode, a
+// token, a bundle, a task transition (the status write's row is the
+// transition's); an import is a sequence of such requests, and its row says
+// whether it completed — so the row is there whenever the write is, and a
+// row that cannot be written takes the write back: the caller is told, and
+// nothing half-landed.
 //
 // audit is for the one row that is not the record of a change but a note
 // about a run whose every change already has its own row: the summary of a

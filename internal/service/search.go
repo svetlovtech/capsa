@@ -100,10 +100,9 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	switch s.embed {
 	case nil:
 		// The words alone answer: the word search index has every chunk
-		// (database.ensureSearchIndex, at every start), and the reason names
-		// what is off. (Until 0.2.0 a second case was flagged here — a
-		// repository holding a key, whose sealed rows had no vector to find;
-		// no process but `capsa decrypt` holds one now.)
+		// (helixdb.Ensure, at every start), and the reason names what is
+		// off. (Until 0.2.0 a second case was flagged here — a repository
+		// holding a key, whose sealed rows had no vector to find.)
 		mode, fallback = "fts", "no embedding provider configured"
 	default:
 		vecs, e := s.embed.Embed(ctx, []string{text}, embed.Query)

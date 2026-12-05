@@ -43,46 +43,46 @@ func validVector(v []float32, dim int) bool {
 // `id` of its node — what a token's restriction and a search's filter name;
 // Slug is its name in every concept's key.
 type Bundle struct {
-	ID          string `db:"id" json:"id"`
-	Slug        string `db:"slug" json:"slug"`
-	Title       string `db:"title" json:"title"`
-	Description string `db:"description" json:"description"`
-	OKFVersion  string `db:"okf_version" json:"okf_version"`
+	ID          string `json:"id"`
+	Slug        string `json:"slug"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	OKFVersion  string `json:"okf_version"`
 	// Settings records how the bundle is indexed (embedding provider, model).
-	Settings  json.RawMessage `db:"settings" json:"settings"`
-	CreatedAt time.Time       `db:"created_at" json:"created_at"`
-	UpdatedAt time.Time       `db:"updated_at" json:"updated_at"`
+	Settings  json.RawMessage `json:"settings"`
+	CreatedAt time.Time       `json:"created_at"`
+	UpdatedAt time.Time       `json:"updated_at"`
 }
 
 // BundleWithCount is a bundle with its number of concepts.
 type BundleWithCount struct {
 	Bundle
-	Concepts int64 `db:"concepts" json:"concepts"`
+	Concepts int64 `json:"concepts"`
 }
 
 // Concept is one stored OKF concept. ID is the concept node's `$id`; BundleID
 // its bundle's uuid.
 type Concept struct {
-	ID             int64      `db:"id"`
-	BundleID       string     `db:"bundle_id"`
-	Path           string     `db:"path"`
-	Type           string     `db:"type"`
-	Title          string     `db:"title"`
-	Description    string     `db:"description"`
-	Tags           []string   `db:"tags"`
-	Status         string     `db:"status"`
-	StaleAfter     *time.Time `db:"stale_after"`
-	StaleMalformed bool       `db:"stale_malformed"`
-	SupersededBy   string     `db:"superseded_by"`
-	TrustTier      string     `db:"trust_tier"`
-	Frontmatter    []byte     `db:"frontmatter"`
-	Body           string     `db:"body"`
-	Content        string     `db:"content"`
-	ContentHash    string     `db:"content_hash"`
-	Version        int        `db:"version"`
-	CreatedBy      string     `db:"created_by"`
-	CreatedAt      time.Time  `db:"created_at"`
-	UpdatedAt      time.Time  `db:"updated_at"`
+	ID             int64
+	BundleID       string
+	Path           string
+	Type           string
+	Title          string
+	Description    string
+	Tags           []string
+	Status         string
+	StaleAfter     *time.Time
+	StaleMalformed bool
+	SupersededBy   string
+	TrustTier      string
+	Frontmatter    []byte
+	Body           string
+	Content        string
+	ContentHash    string
+	Version        int
+	CreatedBy      string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // UpsertConceptResult tells what a concept write did.
@@ -190,11 +190,11 @@ type AuditRow struct {
 
 // Version is one stored version of a concept.
 type Version struct {
-	Version     int       `db:"version" json:"version"`
-	Content     string    `db:"content" json:"content"`
-	ContentHash string    `db:"content_hash" json:"content_hash"`
-	Actor       string    `db:"actor" json:"actor"`
-	CreatedAt   time.Time `db:"created_at" json:"created_at"`
+	Version     int       `json:"version"`
+	Content     string    `json:"content"`
+	ContentHash string    `json:"content_hash"`
+	Actor       string    `json:"actor"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // ChunkInput is a chunk to store; its embedding comes later.
@@ -207,19 +207,19 @@ type ChunkInput struct {
 // PendingChunk is a stored chunk without an embedding, or with one another
 // model made.
 type PendingChunk struct {
-	ConceptID int64 `db:"concept_id"`
-	Ord       int   `db:"ord"`
+	ConceptID int64
+	Ord       int
 	// Path is the concept's: what a log line may name when a chunk stays
 	// pending — the chunk's text never reaches one.
-	Path    string `db:"path"`
-	Heading string `db:"heading"`
-	Text    string `db:"text"`
+	Path    string
+	Heading string
+	Text    string
 	// Version is the concept's version the chunk was cut from: the vector
 	// is stored under it, and only while it is still the concept's.
-	Version int `db:"version"`
+	Version int
 	// Title is the concept's: the embedding recipe v2 puts it before the
 	// chunk's text (Service.chunkInput), so the listing carries it.
-	Title string `db:"title"`
+	Title string
 }
 
 // ChunkKey is a chunk's place in the listing of pending chunks: its
@@ -240,25 +240,25 @@ type EdgeInput struct {
 
 // Neighbor is a concept one edge away.
 type Neighbor struct {
-	Path string `db:"path" json:"path"`
-	Kind string `db:"kind" json:"kind"`
-	Out  bool   `db:"out" json:"out"`
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+	Out  bool   `json:"out"`
 }
 
 // Episode is one remembered episode of a bundle, as a listing shows it.
 type Episode struct {
-	ID         int64     `db:"id" json:"id"`
-	Content    string    `db:"content" json:"content"`
-	Actor      string    `db:"actor" json:"actor"`
-	HappenedAt time.Time `db:"happened_at" json:"happened_at"`
+	ID         int64     `json:"id"`
+	Content    string    `json:"content"`
+	Actor      string    `json:"actor"`
+	HappenedAt time.Time `json:"happened_at"`
 }
 
 // ConceptContent is a concept's identity plus its whole file, what the
 // service needs to recompute the links of a bundle.
 type ConceptContent struct {
-	ID      int64  `db:"id"`
-	Path    string `db:"path"`
-	Content string `db:"content"`
+	ID      int64
+	Path    string
+	Content string
 }
 
 // Filter narrows a search.
@@ -290,35 +290,35 @@ type Filter struct {
 
 // Hit is one chunk a search returned.
 type Hit struct {
-	ConceptID      int64      `db:"concept_id"`
-	BundleID       string     `db:"bundle_id"`
-	BundleSlug     string     `db:"bundle_slug"`
-	Path           string     `db:"path"`
-	Type           string     `db:"type"`
-	Title          string     `db:"title"`
-	Description    string     `db:"description"`
-	Status         string     `db:"status"`
-	TrustTier      string     `db:"trust_tier"`
-	StaleAfter     *time.Time `db:"stale_after"`
-	StaleMalformed bool       `db:"stale_malformed"`
-	Ord            int        `db:"ord"`
-	Heading        string     `db:"heading"`
-	Text           string     `db:"text"`
-	Version        int        `db:"version"`
+	ConceptID      int64
+	BundleID       string
+	BundleSlug     string
+	Path           string
+	Type           string
+	Title          string
+	Description    string
+	Status         string
+	TrustTier      string
+	StaleAfter     *time.Time
+	StaleMalformed bool
+	Ord            int
+	Heading        string
+	Text           string
+	Version        int
 	// Score is the cosine similarity for a vector search and the BM25 score
 	// for a word search (SearchFTS); the two are not comparable.
-	Score float32 `db:"score"`
+	Score float32
 }
 
 // AuditEntry is one audit row. ID is the row's `seq`, the number the audit
 // counter gave it: distinct, without a gap, in commit order.
 type AuditEntry struct {
-	ID        int64           `db:"id" json:"id"`
-	Actor     string          `db:"actor" json:"actor"`
-	Action    string          `db:"action" json:"action"`
-	Path      string          `db:"path" json:"path"`
-	Detail    json.RawMessage `db:"detail" json:"detail"`
-	CreatedAt time.Time       `db:"created_at" json:"created_at"`
+	ID        int64           `json:"id"`
+	Actor     string          `json:"actor"`
+	Action    string          `json:"action"`
+	Path      string          `json:"path"`
+	Detail    json.RawMessage `json:"detail"`
+	CreatedAt time.Time       `json:"created_at"`
 }
 
 // Change is one thing that happened to the knowledge: a row of the audit
@@ -327,50 +327,50 @@ type AuditEntry struct {
 type Change struct {
 	// Cursor is the audit row's seq: monotonic, and the cursor a client
 	// resumes after.
-	Cursor int64 `db:"cursor" json:"cursor"`
+	Cursor int64 `json:"cursor"`
 	// At is when the change was written.
-	At time.Time `db:"at" json:"at"`
+	At time.Time `json:"at"`
 	// Kind is the action: concept.put, concept.edit, concept.deprecate,
 	// concept.delete, task.create, task.claim, task.complete, task.fail,
 	// task.release, skill.put, skill.replace_files, bundle.import,
 	// bundle.import_skills, bundle.delete, episode.consolidate.
-	Kind string `db:"kind" json:"kind"`
+	Kind string `json:"kind"`
 	// Actor is whose write it was — a token's name, an identifier, never
 	// content — so that a client can skip its own. Empty for a row that
 	// names nobody.
-	Actor string `db:"actor" json:"actor,omitempty"`
+	Actor string `json:"actor,omitempty"`
 	// Bundle is the bundle's slug — of a deleted bundle, the slug its row
 	// carries.
-	Bundle string `db:"bundle" json:"bundle"`
+	Bundle string `json:"bundle"`
 	// Path is the concept's path — of a deleted concept too; empty for a
 	// change of a whole bundle (its import, its deletion).
-	Path string `db:"path" json:"path,omitempty"`
+	Path string `json:"path,omitempty"`
 	// Version is the concept's version after the change; for a delete, the
 	// version it had; 0 for a bundle-wide change.
-	Version int `db:"version" json:"version,omitempty"`
+	Version int `json:"version,omitempty"`
 }
 
 // QueryLogEntry is one logged search.
 type QueryLogEntry struct {
-	ID        int64     `db:"id" json:"id"`
-	Tool      string    `db:"tool" json:"tool"`
-	Query     string    `db:"query" json:"query"`
-	Mode      string    `db:"mode" json:"mode"`
-	LatencyMs int       `db:"latency_ms" json:"latency_ms"`
-	Results   int       `db:"results" json:"results"`
-	TopScore  *float32  `db:"top_score" json:"top_score"`
-	CreatedAt time.Time `db:"created_at" json:"created_at"`
+	ID        int64     `json:"id"`
+	Tool      string    `json:"tool"`
+	Query     string    `json:"query"`
+	Mode      string    `json:"mode"`
+	LatencyMs int       `json:"latency_ms"`
+	Results   int       `json:"results"`
+	TopScore  *float32  `json:"top_score"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // QueryStats aggregates the query log: calls, vector/fts split, latency and
 // result count averages, per tool. It answers "do the agents use it?".
 type QueryStats struct {
-	Tool         string     `db:"tool" json:"tool"`
-	Calls        int64      `db:"calls" json:"calls"`
-	VectorCalls  int64      `db:"vector_calls" json:"vector_calls"`
-	AvgLatencyMs float64    `db:"avg_latency_ms" json:"avg_latency_ms"`
-	AvgResults   float64    `db:"avg_results" json:"avg_results"`
-	LastUsedAt   *time.Time `db:"last_used_at" json:"last_used_at"`
+	Tool         string     `json:"tool"`
+	Calls        int64      `json:"calls"`
+	VectorCalls  int64      `json:"vector_calls"`
+	AvgLatencyMs float64    `json:"avg_latency_ms"`
+	AvgResults   float64    `json:"avg_results"`
+	LastUsedAt   *time.Time `json:"last_used_at"`
 }
 
 // Scopes a token can carry.
@@ -388,19 +388,19 @@ const (
 // Token is an agent's bearer token. The plaintext exists only at creation.
 // BundleIDs is nil for every bundle — and AllBundles is read from that.
 type Token struct {
-	ID   string `db:"id" json:"id"`
-	Name string `db:"name" json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
 	// TokenHash is never serialized: it is what an attacker would need to
 	// forge a token, and no API has a reason to show it.
-	TokenHash string   `db:"token_hash" json:"-"`
-	Prefix    string   `db:"prefix" json:"prefix"`
-	Scopes    []string `db:"scopes" json:"scopes"`
+	TokenHash string   `json:"-"`
+	Prefix    string   `json:"prefix"`
+	Scopes    []string `json:"scopes"`
 	// BundleIDs restricts the token to these bundles; nil means all of them.
-	BundleIDs  []string   `db:"bundle_ids" json:"bundle_ids,omitempty"`
-	AllBundles bool       `db:"-" json:"all_bundles"`
-	CreatedAt  time.Time  `db:"created_at" json:"created_at"`
-	LastUsedAt *time.Time `db:"last_used_at" json:"last_used_at,omitempty"`
-	RevokedAt  *time.Time `db:"revoked_at" json:"revoked_at,omitempty"`
+	BundleIDs  []string   `json:"bundle_ids,omitempty"`
+	AllBundles bool       `json:"all_bundles"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
 }
 
 // HasScope reports whether the token carries the scope.
@@ -417,31 +417,31 @@ func (t *Token) AllowsBundle(bundleID string) bool {
 // TaskLease is who holds a task and until when: the four properties of the
 // lease on the task's own node.
 type TaskLease struct {
-	ConceptID  int64     `db:"concept_id"`
-	TokenID    string    `db:"token_id"`
-	Holder     string    `db:"holder"`
-	ClaimedAt  time.Time `db:"claimed_at"`
-	LeaseUntil time.Time `db:"lease_until"`
+	ConceptID  int64
+	TokenID    string
+	Holder     string
+	ClaimedAt  time.Time
+	LeaseUntil time.Time
 	// Live reports whether the lease had not run out when it was read.
-	Live bool `db:"live"`
+	Live bool
 }
 
 // ClaimedTaskRow is a lease with what the claim's status write is made
 // conditional on: the task's path and its version at the claim.
 type ClaimedTaskRow struct {
 	TaskLease
-	Path string `db:"path"`
+	Path string
 	// Version is the task's version when the lease was taken.
-	Version int `db:"version"`
+	Version int
 }
 
 // HeldTask is a task a live lease sits on, with the file that is stored:
 // what an import reads to leave the task alone — its graph is rebuilt from
 // the stored file, not from the directory's — and to name it.
 type HeldTask struct {
-	ID      int64  `db:"id"`
-	Path    string `db:"path"`
-	Content string `db:"content"`
+	ID      int64
+	Path    string
+	Content string
 }
 
 // StaleTask is an in_progress task whose lease the janitor took away: no
@@ -476,57 +476,57 @@ type TypedQuery struct {
 // included on purpose: a task's status is its lifecycle, not its currency,
 // and the default listing (ListConcepts) is where that rule lives.
 type TypedConcept struct {
-	ID          int64     `db:"id"`
-	Path        string    `db:"path"`
-	Type        string    `db:"type"`
-	Title       string    `db:"title"`
-	Description string    `db:"description"`
-	Status      string    `db:"status"`
-	Version     int       `db:"version"`
-	UpdatedAt   time.Time `db:"updated_at"`
-	Frontmatter []byte    `db:"frontmatter"`
+	ID          int64
+	Path        string
+	Type        string
+	Title       string
+	Description string
+	Status      string
+	Version     int
+	UpdatedAt   time.Time
+	Frontmatter []byte
 }
 
 // DependencyEdge is one depends_on edge with the status of its target: what
 // tells a blocked task from a ready one.
 type DependencyEdge struct {
-	SrcPath   string `db:"src_path"`
-	DstPath   string `db:"dst_path"`
-	DstStatus string `db:"dst_status"`
+	SrcPath   string
+	DstPath   string
+	DstStatus string
 }
 
 // QueueEpisode is an episode of the consolidation queue: a waiting episode
 // with its content opened and, once the worker or the first inbox read has
 // given it one, its backlog vector (nil until then).
 type QueueEpisode struct {
-	ID         int64     `db:"id" json:"id"`
-	BundleID   string    `db:"bundle_id" json:"-"`
-	Content    string    `db:"content" json:"content"`
-	Actor      string    `db:"actor" json:"actor"`
-	HappenedAt time.Time `db:"happened_at" json:"happened_at"`
-	Vector     []float32 `db:"vector" json:"-"`
+	ID         int64     `json:"id"`
+	BundleID   string    `json:"-"`
+	Content    string    `json:"content"`
+	Actor      string    `json:"actor"`
+	HappenedAt time.Time `json:"happened_at"`
+	Vector     []float32 `json:"-"`
 	// Model is the model that made the vector, "" when there is none.
-	Model string `db:"model" json:"-"`
+	Model string `json:"-"`
 }
 
 // EpisodeRef is an episode near another one in the queue, with the cosine
 // between their backlog vectors.
 type EpisodeRef struct {
-	ID    int64   `db:"id" json:"id"`
-	Score float32 `db:"score" json:"score"`
+	ID    int64   `json:"id"`
+	Score float32 `json:"score"`
 }
 
 // EpisodeState is one episode of the log as the console lists it: its
 // content opened, when and how it left the queue, and the concepts of the
 // bundle that cite it.
 type EpisodeState struct {
-	ID             int64      `db:"id" json:"id"`
-	Content        string     `db:"content" json:"content"`
-	Actor          string     `db:"actor" json:"actor"`
-	HappenedAt     time.Time  `db:"happened_at" json:"happened_at"`
-	ConsolidatedAt *time.Time `db:"consolidated_at" json:"consolidated_at,omitempty"`
-	Outcome        string     `db:"outcome" json:"outcome,omitempty"`
-	CitedBy        []string   `db:"cited_by" json:"cited_by"`
+	ID             int64      `json:"id"`
+	Content        string     `json:"content"`
+	Actor          string     `json:"actor"`
+	HappenedAt     time.Time  `json:"happened_at"`
+	ConsolidatedAt *time.Time `json:"consolidated_at,omitempty"`
+	Outcome        string     `json:"outcome,omitempty"`
+	CitedBy        []string   `json:"cited_by"`
 }
 
 // SkillFileInput is a skill file to store. The size and the hash are the
@@ -539,35 +539,35 @@ type SkillFileInput struct {
 
 // SkillFileInfo is one file of a skill as a listing shows it: no content.
 type SkillFileInfo struct {
-	ID        int64     `db:"id" json:"id"`
-	Path      string    `db:"path" json:"path"`
-	MediaType string    `db:"media_type" json:"media_type"`
-	Size      int       `db:"size" json:"size"`
-	SHA256    string    `db:"sha256" json:"sha256"`
-	CreatedAt time.Time `db:"created_at" json:"created_at"`
+	ID        int64     `json:"id"`
+	Path      string    `json:"path"`
+	MediaType string    `json:"media_type"`
+	Size      int       `json:"size"`
+	SHA256    string    `json:"sha256"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // SkillFile is one file of a skill with its content, read. ConceptID is the
 // skill it belongs to.
 type SkillFile struct {
 	SkillFileInfo
-	ConceptID int64  `db:"concept_id" json:"concept_id"`
-	Content   string `db:"content" json:"content"`
+	ConceptID int64  `json:"concept_id"`
+	Content   string `json:"content"`
 }
 
 // SkillFileContent is a skill file with its content and the path of the
 // skill (the concept) it belongs to: what an export writes back as folders.
 type SkillFileContent struct {
-	ConceptPath string `db:"concept_path" json:"concept_path"`
+	ConceptPath string `json:"concept_path"`
 	SkillFile
 }
 
 // SkillConcept is a Skill concept of a bundle: its id, its path and its
 // whole file — the SKILL.md of a skill, wherever it is stored.
 type SkillConcept struct {
-	ID      int64  `db:"id" json:"id"`
-	Path    string `db:"path" json:"path"`
-	Content string `db:"content" json:"content"`
+	ID      int64  `json:"id"`
+	Path    string `json:"path"`
+	Content string `json:"content"`
 }
 
 // SkillFilesAudit is the audit row a write of a skill's files records; the

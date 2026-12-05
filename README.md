@@ -508,7 +508,7 @@ On the first experiment's corpus, and on that one only: the lenient gold set ([d
 
 ## Measure
 
-`capsa eval` measures retrieval through the product — the call `memory_search` makes, in process — and scores it by the definitions of [docs/eval/recompute_agentops.py](docs/eval/recompute_agentops.py): file-level R@1/3/5/10, MRR@10 and R@5 by category.
+`capsa eval` measures retrieval through the product — the call `memory_search` makes, in process — and scores it by the definitions of [docs/eval/recompute_agentops.py](docs/eval/recompute_agentops.py): file-level R@1/3/5/10, MRR@10 and R@5 by category. The method, the JSON and the gate: [docs/eval/capsa-eval.md](docs/eval/capsa-eval.md).
 
 - `capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector|fts [--rerank MODEL|none] [--no-import] [-o DIR]` imports the corpus under the slug, asks every question and scores the answers: `<UTC time>-<mode>.json` and `last.json` under `--out` — aggregates and ids only (the arm with its configuration, the import's counts and wall, the metrics, the rank of the gold per question id, p50/p95 of a search). The answers themselves are written only with `--raw FILE` (mode `0600`).
 - `capsa eval score --questions SET.json HITS.json [-o FILE.json]` scores a kept answer in the runner's shape (what `--raw` writes) into the same document.

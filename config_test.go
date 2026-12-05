@@ -503,8 +503,8 @@ func lowestLevel(logger *slog.Logger) slog.Level {
 }
 
 // NewProvider builds the configured provider or nothing; NewRepo a
-// repository that holds no key — capsa stores plaintext, and a repository
-// with a key is `capsa decrypt`'s alone.
+// repository that holds no key — capsa stores plaintext, and no setting
+// takes one.
 func TestConstructors(t *testing.T) {
 	cfg := &Config{HelixURL: "http://127.0.0.1:6969"}
 	p, err := cfg.NewProvider()

@@ -148,17 +148,6 @@ func seedChunks(t *testing.T, client *helixdb.Client, slug, title string, first,
 
 // The word search is BM25 over one index — the installation's, not a
 // bundle's — so the bundle restriction of a token is what keeps another
-// bundle's rows out of an answer, exactly as in the vector search: one
-// filterSQL, both modes. Three thousand chunks carrying the query's words in
-// another bundle: a token of the first bundle sees only its rows, a token of
-// the decoys sees decoys, and neither needs the request to name a bundle.
-// What the decoys do change is the score: the words grew common in the
-// installation, and BM25 weighs them less. The statistics are the index's
-// ([journal 023](../../docs/journal/023-2026-12-04-word-search-is-bm25-through-pg-search.md)):
-// an installation whose bundles share vocabulary ranks each bundle a little
-// flatter, and that is BM25 working as designed.
-// The word search is BM25 over one index — the installation's, not a
-// bundle's — so the bundle restriction of a token is what keeps another
 // bundle's rows out of an answer, exactly as in the vector search. Three
 // thousand chunks carrying the query's words in another bundle: a token of
 // the first bundle sees only its rows, a token of the decoys sees decoys,
