@@ -1,0 +1,185 @@
+# The embedding models on the graph: the line-up of a day through the product
+
+> **Which store, which corpus (2026-12-05).** Every row of the first table was measured on
+> HelixDB v0.0.21, through the product, on `agentops-okf` (898 concepts, 5,758 chunks) and its
+> 75 questions. The reports of the line-ups before the graph — [models_strict.md](models_strict.md)
+> (nine models, the first experiment's corpus), [models_pplx_v2.md](models_pplx_v2.md),
+> [rerank.md](rerank.md) — were measured on the store the graph replaced, two of them on another
+> corpus: **no row of theirs stands beside a row of this page** ([agentops_okf.md](agentops_okf.md)).
+
+**The question.** Which embedding model should capsa ship as its default, and which should the
+README name as the alternatives — on the graph, through the product? The line-up was read on
+2026-12-03/04; `qwen3-embedding-8b` won it and is the default. Until this page no model but the
+default had been measured on the graph.
+
+**The answer.** The default stays. On the same 75 questions, in one run, no other model served
+that day found as much at any cut: the default's 88.6 % at R@5 is 2.9 points over the nearest
+(`google/gemini-embedding-2`, at twenty times its price) and 4.3 over the nearest that costs
+twice (`perplexity/pplx-embed-v2-context-0.6b`); `bge-m3`, the open reference, found 82.9 %.
+The rule of the step is under "The rule, applied".
+
+## 1. The method
+
+- **One server a model.** One graph cannot hold the vectors of two models, so every arm had an
+  in-memory `helix-server` of its own on its own port and its own import; both were gone before
+  the next arm began. The binary is the step's base commit; the recipe is `v2` (the default).
+- **Through the product.** `capsa eval run --mode vector`: the import of the corpus with its
+  vectors, then one `memory_search` a question, `limit: 50`, no reranker, the words only as the
+  fallback. The scorer is [recompute_agentops.py](recompute_agentops.py)'s, in Go.
+- **The before-arm is of the same run.** `D` — the default — was measured first, in the same
+  chain as the others, so every paired count is between two imports of one run.
+- **1024 wide for every model.** The shipped width: the same memory a vector, one width for
+  every row. `dimensions` is advertised by no model in the catalogue, and answered by all seven
+  when asked (one synthetic request a model before its arm). A native-width arm is not measured.
+- **What a model gets of its own.** Nothing beyond what the product sets for the family of the
+  default: the query instruction is the product's own for the `qwen3-embedding` family and none
+  for any other model, no document prefix, and `CAPSA_EMBEDDINGS_INPUT_TYPE` on, so every request
+  says `query` or `document`. That is what each measured model's card asks for, bar the prefixes
+  and task types under "What the product cannot say for a model".
+- **Tokens and price are counted at the endpoint.** A counting proxy on loopback stood between
+  the product and OpenRouter — the product made every call — and kept each response's `usage`
+  (`prompt_tokens`, `cost`), which the product itself drops. A pass's USD is that `cost` summed;
+  the key's balance was read before and after every arm, and the two agree to a percent. A list
+  price is the catalogue's per 1M input tokens, read 2026-12-05. Latency is the service's
+  `latency_ms` of the 75 calls, the provider's call included — so it is the hosted endpoint's
+  as much as the search's.
+
+## 2. Quality on the graph — one run, 2026-12-05, 21:17–21:55 UTC
+
+Recipe `v2`, 1024 wide, no reranker; R@5 by file, MRR over ranks 1 to 10; paired at R@5 against
+`D` over the 70 answerable questions (W: the model alone finds it, T: both, L: the default
+alone — six questions neither arm of any pair finds at R@5).
+
+| model, as the endpoint spells it | R@1 | R@3 | R@5 | R@10 | MRR@10 | W / T / L of 70 at R@5, against `D` | the run |
+|---|---|---|---|---|---|---|---|
+| `qwen/qwen3-embedding-8b` — `D`, the default | **62.9** | **87.1** | **88.6** | **94.3** | **0.739** | — | this run |
+| `google/gemini-embedding-2` | 58.6 | 81.4 | 85.7 | 91.4 | 0.707 | 3 / 57 / 5 | the same |
+| `perplexity/pplx-embed-v2-context-0.6b` | 58.6 | 78.6 | 84.3 | 92.9 | 0.701 | 1 / 58 / 4 | the same |
+| `baai/bge-m3` | 55.7 | 75.7 | 82.9 | 90.0 | 0.668 | 2 / 56 / 6 | the same |
+| `qwen/qwen3-embedding-4b` | 55.7 | 78.6 | 80.0 | 90.0 | 0.672 | 0 / 56 / 6 | the same |
+| `mongodb/voyage-4-lite` | 54.3 | 71.4 | 78.6 | 88.6 | 0.652 | 0 / 55 / 7 | the same |
+
+`D` reproduces run A of [presets.md](presets.md) at R@5 and R@10 to the digit (88.6, 94.3) and
+differs at R@1, R@3 and MRR by one question (62.9 against 64.3, 0.739 against 0.749): the noise
+of a second import. The five unanswerable questions returned a result on every arm
+(`negative_returned` 5 of 5): no model tells them apart, and the cut of a vector search is not
+where an answer is refused.
+
+**Left out, and named.** `openai/text-embedding-3-large` (0.13 a 1M) — its pass was embedded and
+paid (5,758 chunks, 2.00M tokens, 0.25 USD at the balance) and its 75 questions were answered by
+the word search: the endpoint refused every query's embedding with «Key limit exceeded (daily
+limit)». Its figures that day are the words' (58.6 % at R@5, MRR 0.419 — the row of
+[helixdb.md](helixdb.md)), not the model's: not a row. `google/gemini-embedding-001` (0.15 a 1M,
+Borda 5 of 511 on the multilingual board) was not reached before the same limit. Both wait for
+another day of the key. `nvidia/nemotron-3.5-embed-8b:free` is served by no endpoint under the
+key's data policy (404, «0 endpoints out of 1 requested are available matching your guardrail
+restrictions and data policy») and `qwen/qwen3-embedding-0.6b` is not served at all.
+
+## 3. Latency and price on the graph — the same run
+
+| model | a search, p50 / p95 | the import, s | tokens, the pass / the 75 queries | USD, the pass / the 75 queries | list price, USD per 1M tokens | the key's balance, USD |
+|---|---|---|---|---|---|---|
+| `qwen/qwen3-embedding-8b` — `D` | 891 ms / 1 827 ms | 350 | 1.899M / 3 915 | 0.0205 / 0.00004 | 0.01 | 0.0205 |
+| `google/gemini-embedding-2` | 879 ms / 1 009 ms | 232 | 1.764M / 2 597 | 0.3528 / 0.00052 | 0.20 | 0.3535 |
+| `perplexity/pplx-embed-v2-context-0.6b` | **679 ms / 913 ms** | **165** | 1.741M / 2 174 | 0.0348 / 0.00004 | 0.02 | 0.0351 |
+| `baai/bge-m3` | 869 ms / 1 217 ms | 254 | 1.636M / 2 166 | 0.0164 / 0.00002 | 0.01 | 0.0164 |
+| `qwen/qwen3-embedding-4b` | 1 276 ms / 3 331 ms | 337 | 1.899M / 3 915 | 0.0380 / 0.00008 | 0.02 | 0.0383 |
+| `mongodb/voyage-4-lite` | 751 ms / 888 ms | 212 | 1.887M / 2 340 | 0.0377 / 0.00005 | 0.02 | 0.0398 |
+| `openai/text-embedding-3-large` — the pass only, not a row | — | 202 | 2.001M / — | 0.2601 / — | 0.13 | 0.2539 |
+
+**How to read it.** A token count is the provider's tokeniser's, so the pass is 1.64M to 2.00M
+tokens for the same 5,758 chunks — not the 1.16M the first experiment's tokeniser counted on its
+own corpus. The import's seconds are the pass's (the whole process ran 221 to 455 s, the 75
+questions included). The default's pass cost 0.0108 USD per 1M tokens written against a list
+price of 0.010: the first time the price per 1M written is measured for a preset. The query's
+embedding, from the 75 calls' own `cost`: 0.0005 USD per 1 000 searches for the default, 0.0003
+for `bge-m3`, 0.0006 for `pplx-embed-v2-context-0.6b`, 0.0006 for `voyage-4-lite`, 0.0010 for
+`qwen3-embedding-4b` and 0.0069 for `gemini-embedding-2`. The whole chain — seven passes and six
+sets of questions — cost 0.76 USD at the balance, under one daily limit of the key (section 5).
+
+`pplx-embed-v2-context-0.6b` is the fastest arm of the day on both counts — 165 s for the pass
+and 679 ms at p50 for a search — and loses four questions at R@5. A search's p95 is the hosted
+provider's: the default's 1.8 s and `qwen3-embedding-4b`'s 3.3 s are one slow call in seventy-five.
+
+## 4. The line-up, read for the day (2026-12-05, 20:55–21:07 UTC)
+
+**The catalogue.** `https://openrouter.ai/api/v1/embeddings/models` — 43 models;
+`/api/v1/models?output_modalities=embeddings` — 48; `/api/v1/models` lists none, `?category=embeddings`
+answers 400 and `/embeddings` 404. `supported_parameters` is `[]` for all 48, so `dimensions` is
+advertised by no model — and answered by every one asked here.
+
+| model, the catalogue's id | price, USD per 1M input tokens | native width; takes one | MTEB(Multilingual, v2.1), Borda rank of 511 | MTEB(rus, v1.1), of 259 | the page, read the same day |
+|---|---|---|---|---|---|
+| `qwen/qwen3-embedding-8b` (the default) | 0.01 | 4096; yes | 4 | 5 | [openrouter.ai/qwen/qwen3-embedding-8b](https://openrouter.ai/qwen/qwen3-embedding-8b) |
+| `google/gemini-embedding-2` | 0.20 | 3072; 128–3072 | 196 (`-preview`, 28 of 121 tasks scored) | — | [openrouter.ai/google/gemini-embedding-2](https://openrouter.ai/google/gemini-embedding-2), [Google's embeddings page](https://aistudio.google.com/docs/embeddings) |
+| `perplexity/pplx-embed-v2-context-0.6b` | 0.02 | 1024; no | absent | absent | [the maker's card](https://huggingface.co/perplexity-ai/pplx-embed-v2-context-0.6b) |
+| `baai/bge-m3` | 0.01 | 1024; no | 48 | 34 | [openrouter.ai/baai/bge-m3](https://openrouter.ai/baai/bge-m3) |
+| `qwen/qwen3-embedding-4b` | 0.02 | 2560; yes | 6 | 9 | [openrouter.ai/qwen/qwen3-embedding-4b](https://openrouter.ai/qwen/qwen3-embedding-4b) |
+| `mongodb/voyage-4-lite` | 0.02 | 1024 default; 256–2048; yes | 422 (2 of 121 tasks scored) | — | [openrouter.ai/mongodb/voyage-4-lite](https://openrouter.ai/mongodb/voyage-4-lite) |
+| `openai/text-embedding-3-large` — not a row | 0.13 | 3072; yes | 45 (118 of 121) | — | [openrouter.ai/openai/text-embedding-3-large](https://openrouter.ai/openai/text-embedding-3-large) |
+| `google/gemini-embedding-001` — not measured | 0.15 | 3072; 128–3072 | 5 | 168 (5 of 23 tasks scored) | [openrouter.ai/google/gemini-embedding-001](https://openrouter.ai/google/gemini-embedding-001) |
+
+The board is the MTEB leaderboard's (`mteb-leaderboard-backend.hf.space/v1`), read for the day.
+**Two Perplexity models are in the earlier reports, never one row:** `pplx-embed-v1-0.6b` (0.004
+a 1M, no prefix at all, 1024 with MRL; Borda 245 of 511) is the `or:pplx-0.6b` of
+[models_strict.md](models_strict.md), and `pplx-embed-v2-context-0.6b` (0.02 a 1M, `input_type`
+required, images too) is the `or:pplx-v2-ctx` of [models_pplx_v2.md](models_pplx_v2.md). Both are
+served; the second is measured here as the candidate for a visual bundle; the first is not
+measured. **Of the newer or higher than these,** by the board and under 1 USD a 1M tokens, the
+candidates were `gemini-embedding-001` (5), `text-embedding-3-large` (45) and `gemini-embedding-2`;
+the board's top 10 holds no other model the endpoint serves (its first two, `harrier-oss-v1-27b` and
+`KaLM-Embedding-Gemma3-12B-2511`, are not served at all). The makers' pages name neither BEIR set of
+section 6; the board does, for three of these models — its own SciFact / NFCorpus numbers are there.
+
+## 5. What the product cannot say for a model (written down, not built)
+
+1. **It counts neither tokens nor cost**: `internal/embed` drops the endpoint's `usage`. The proxy
+   of section 1 is how this page counts them; a user cannot.
+2. **Every request carries `dimensions` and `input_type: query|document`**, and nothing else of a
+   model's recipe: no `task_type` (Gemini's), no prefix token (pplx v2's own `[Q] ` / `[D] `), no
+   `output_dtype`. A model with Cohere's vocabulary (`search_query` / `search_document`) cannot be
+   told the kind; none was measured. pplx v2's `input_type` reaches it through the setting; its
+   prefixes do not.
+3. **A model's own query instruction is the product's only for the `qwen3-embedding` family**;
+   `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` is one string for every other model, set by hand.
+
+A per-model recipe the configuration lacks is a finding of this page, not a change.
+
+## 6. The public sets — not measured yet
+
+BEIR SciFact and NFCorpus, as [public_benchmark.md](public_benchmark.md) runs them, for the
+default, `bge-m3` and the best of the others (`gemini-embedding-2`): the run is written and costs
+about 0.6 USD — more than the key had left that day (0.76 of its 1 USD daily limit went to this page's
+chain). Until it is run, this page says nothing of the models on a public set, and no published
+number is set beside a row here. What waits to be set beside ours: the BEIR paper's BM25 (nDCG@10
+0.325 on NFCorpus, 0.665 on SciFact — [public_benchmark.md](public_benchmark.md)) and the board's
+own nDCG@10 on the same sets for three of these models — SciFact / NFCorpus: Qwen3-Embedding-8B
+78.46 / 41.45, Qwen3-Embedding-4B 78.33 / 41.10, bge-m3 64.37 / 31.41 (read 2026-12-05).
+
+## 7. The rule, applied
+
+The default moves only for a model that gains three questions at R@5 or 0.03 of MRR over the
+default on the same questions, at a price not above twice the default's. **No model gains one
+question.** The largest gain of the day is `gemini-embedding-2`'s three found and five lost — a
+net loss of two at R@5 and 0.032 of MRR — at twenty times the price. The nearest within the
+price rule, `pplx-embed-v2-context-0.6b` at twice the price, loses four at R@5 and 0.038 of MRR.
+So the default stays, and nothing in `config.go`, `.env.example` or the skill changes: a stored
+installation keeps its vectors.
+
+## 8. What is still not measured
+
+- The public sets of section 6; `gemini-embedding-001`; `text-embedding-3-large`'s questions.
+- Any model at its native width (the default at 4096, `qwen3-embedding-4b` at 2560), and any at
+  512 — the shipped width of `cheap` ([presets.md](presets.md)).
+- `pplx-embed-v1-0.6b` (0.004 a 1M): served, cheap, on the board at 245 of 511 — not measured.
+- A second day of the same arms: every paired count here is one import against one import.
+
+## Reproducing
+
+An arm: an in-memory HelixDB of its own; `CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_DIM=1024`,
+`CAPSA_EMBEDDINGS_INPUT_TYPE=true`, `CAPSA_EMBEDDINGS_RECIPE=v2`, no reranker; `capsa eval run
+--corpus <the bundle's own directory> --questions <the set> --slug agentops-okf --mode vector
+--out <a directory>`. The scan root is the bundle's own directory — the gold carries the bundle's
+prefix, and a root one level up scores 0.0. `capsa eval compare D/last.json <arm>/last.json
+--json` gives the paired counts. The corpus and the questions are private material and are not
+in the tree; the question set is described in [design.md](../design.md) §4.
