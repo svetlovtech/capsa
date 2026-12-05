@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
+	"path/filepath"
 	"runtime/debug"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -25,7 +29,107 @@ func newEvalCmd(c *cli) *cobra.Command {
 		Short: "Measure retrieval through the product",
 		Args:  cobra.NoArgs,
 	}
-	cmd.AddCommand(newEvalRunCmd(c))
+	cmd.AddCommand(newEvalRunCmd(c), newEvalScoreCmd(c), newEvalCompareCmd(c))
+	return cmd
+}
+
+// newEvalScoreCmd is `capsa eval score`: a kept answer in the runner's shape
+// — evalrun.py's, `capsa eval run --raw`'s — is scored over a question set
+// by the same definitions, and becomes the document a comparison reads: how
+// the answers of a run before the command enter one. No server, no token.
+func newEvalScoreCmd(_ *cli) *cobra.Command {
+	var questions, out string
+	cmd := &cobra.Command{
+		Use:   "score HITS.json",
+		Short: "Score a kept answer over a question set",
+		Args:  cobra.ExactArgs(1),
+		// Files alone: no configuration is read, as `capsa lint --dir` reads
+		// none.
+		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
+		RunE: func(_ *cobra.Command, args []string) error {
+			if questions == "" {
+				return usagef("eval score needs --questions")
+			}
+			set, err := eval.LoadQuestions(questions)
+			if err != nil {
+				return fmt.Errorf("eval score: %w", err)
+			}
+			hits, err := eval.LoadArm(args[0])
+			if err != nil {
+				return fmt.Errorf("eval score: %w", err)
+			}
+			doc, err := eval.ScoreKept(set, hits, filepath.Base(args[0]), time.Now().UTC())
+			if err != nil {
+				return fmt.Errorf("eval score: %w", err)
+			}
+			if out != "" {
+				if err := eval.WriteScored(out, doc); err != nil {
+					return fmt.Errorf("eval score: %w", err)
+				}
+			}
+			printJSON(doc)
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&questions, "questions", "", "the question set: a JSON list of {id, question, category, gold}")
+	f.StringVarP(&out, "out", "o", "", "also write the document to this file")
+	return cmd
+}
+
+// newEvalCompareCmd is `capsa eval compare`: one scored document against
+// another, after against before — a run's JSON, a scored hit list — every
+// metric with its difference, R@5 by category and the paired counts at R@1,
+// R@5 and R@10. The gate: exit 1 when R@5 or MRR@10 dropped by more than
+// --max-drop-r5 questions; 0 for a gate on one import. AFTER defaults to the
+// last run under BEFORE's directory.
+func newEvalCompareCmd(_ *cli) *cobra.Command {
+	var asJSON bool
+	var maxDrop float64
+	cmd := &cobra.Command{
+		Use:   "compare BEFORE.json [AFTER.json]",
+		Short: "One scored document against another, with a gate",
+		Args:  cobra.RangeArgs(1, 2),
+		// Files alone: no configuration is read, as `capsa lint --dir` reads
+		// none.
+		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
+		RunE: func(_ *cobra.Command, args []string) error {
+			if maxDrop < 0 || math.IsNaN(maxDrop) || math.IsInf(maxDrop, 0) {
+				return usagef("--max-drop-r5 is a number of questions, 0 or more")
+			}
+			before := args[0]
+			// AFTER defaults to the last run under BEFORE's directory.
+			after := filepath.Join(filepath.Dir(before), eval.LastFile)
+			if len(args) == 2 {
+				after = args[1]
+			}
+			a, err := eval.LoadScored(before)
+			if err != nil {
+				return fmt.Errorf("eval compare: %w", err)
+			}
+			b, err := eval.LoadScored(after)
+			if err != nil {
+				return fmt.Errorf("eval compare: %w", err)
+			}
+			cmp, err := eval.Compare(a, b, filepath.Base(before), filepath.Base(after))
+			if err != nil {
+				return fmt.Errorf("eval compare: %w", err)
+			}
+			cmp.Gate(maxDrop)
+			if asJSON {
+				printJSON(cmp)
+			} else if _, err := fmt.Fprint(os.Stdout, cmp.Text()); err != nil {
+				return fmt.Errorf("eval compare: write the comparison: %w", err)
+			}
+			if cmp.Regression {
+				return fmt.Errorf("eval compare: %s", strings.TrimSuffix(cmp.Verdict(), "\n"))
+			}
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.BoolVar(&asJSON, "json", false, "the comparison as one JSON document")
+	f.Float64Var(&maxDrop, "max-drop-r5", eval.DefaultMaxDrop, "the most a run may drop, in questions (0: a gate on one import)")
 	return cmd
 }
 
