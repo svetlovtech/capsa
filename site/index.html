@@ -334,14 +334,16 @@ docker compose exec capsa /capsa token create --name guide-agent --scopes read,w
             </details>
             <details>
               <summary>Use a local embedding model</summary>
+              <!-- Docker host addressing and Compose service names checked 2026-12-06 against docs.docker.com/compose/how-tos/networking/. -->
               <p>
-                With Ollama running on the host, pull <code>bge-m3</code>, then set these values in the
+                For Docker Desktop with Ollama on the host, run <code>ollama pull bge-m3</code>, then set these values in the
                 clone’s <code>.env</code>. Recreate the capsa container with
                 <code>docker compose up -d</code> and run
                 <code>docker compose exec capsa /capsa index</code> to embed pending chunks.
               </p>
               <pre><code>CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
 CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
+              <p>On Linux Engine, use an address reachable from the capsa container. An Ollama service named <code>ollama</code> on the same Compose network is available at <code>http://ollama:11434/v1</code>.</p>
             </details>
           </div>
         </section>
