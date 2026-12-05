@@ -221,8 +221,8 @@ type skillFolderOnDisk struct {
 // opt-in, as for a bundle. The actor is the CLI's; the command has no token.
 //
 // Not atomic, as a bundle's import is not (journal 028): one request a
-// skill — its SKILL.md, chunks, links and files inside it — and one awaited
-// write at the end, the import's row. A run that fails leaves what it
+// skill, unawaited — its SKILL.md, chunks, links and files inside it — and
+// one awaited write at the end, the import's row. A run that fails leaves what it
 // stored; when it changed anything the row carries complete:false with the
 // counts, the error says how many skills are stored, and the same command
 // finishes the work. The prune runs only after every write succeeded. An
@@ -283,10 +283,11 @@ func (s *Service) ImportSkills(ctx context.Context, actor, dir, slug string, pru
 		// One request a skill: the SKILL.md, its chunks and links, and its
 		// files — replaced only when the set differs, which the store reads
 		// by each file's hash — and no row, as ever: the import has one.
-		res, err := s.repo.UpsertConceptIn(ctx, s.conceptRow(b.ID, c), b, actor, store.WriteOptions{
+		// Unawaited: the sequence's last request, that row, makes them durable.
+		res, err := s.repo.UpsertConceptInSeq(ctx, s.conceptRow(b.ID, c), b, actor, store.WriteOptions{
 			Chunks: chunkInputs(c.Body), Links: linkInputs(c), DerivedFrom: derivedFromOf(c.Frontmatter),
 			Files: &store.SkillFileSet{Files: inputs},
-		})
+		}, store.Unawaited())
 		if errors.Is(err, store.ErrRequestTooLarge) {
 			return fail(fmt.Errorf("%w: skill folder %s: its files are too large for one request", ErrInvalidSkillFile, f.Dir))
 		}
@@ -315,10 +316,12 @@ func (s *Service) ImportSkills(ctx context.Context, actor, dir, slug string, pru
 	}
 	if prune {
 		gone, err := s.repo.DeleteSkillsNotIn(ctx, b.ID, paths, nil)
+		// gone comes with an error midway: what it deleted stands, and the
+		// failed run's row must speak for it.
+		st.Removed = int(gone)
 		if err != nil {
 			return fail(fmt.Errorf("import skills: %w", err))
 		}
-		st.Removed = int(gone)
 	}
 	if _, err := s.relinkBundle(ctx, slug); err != nil {
 		return fail(err)
