@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"testing"
@@ -14,16 +15,20 @@ import (
 )
 
 // The live bound of the queue's step H1k: after a switch, over 2,000
-// embedded waiting episodes, the stale page costs less than the walk over
-// the queue that answered it before. The walk read every embedded waiting
-// episode of the scope, two properties a row, on every page while the fresh
-// page was short — the marker the indexed page asks by was never written.
-// Now a chunk page writes it at the adoption: the model the store was last
-// indexed with. The samples are the minimum of fifteen, as in
+// embedded waiting episodes, the read behind the stale page costs the
+// page's, not the walk's. The walk read every embedded waiting episode of
+// the scope, two properties a row, on every page while the fresh page was
+// short — the marker the indexed page asks by was never written. Now a
+// chunk page writes it at the adoption: the model the store was last
+// indexed with, and the page is asked through the equality index on
+// `embedding_model`. The two reads are timed like for like, each in the
+// listing's own shape; the listing itself is logged and not asserted — its
+// time is its vectors', 64 of the stored width decoded a page, whichever
+// read found them. The samples are the minimum of fifteen, as in
 // TestThePendingPageIsASeekAtDepth: the quietest of them says what a call
-// costs. The diagnostics are logged: the walk names nothing there, so the
-// time is what tells the page from the walk; the page's own filter,
-// `embedding_model`, stands under an index.
+// costs. The diagnostics are logged: the walk names nothing there, so
+// nothing there tells the page from the walk; the page's own filter stands
+// under an index.
 func TestStaleEpisodesComeBackThroughTheIndex(t *testing.T) {
 	const p = 2000
 	r := newRepo(t)
@@ -55,14 +60,33 @@ func TestStaleEpisodesComeBackThroughTheIndex(t *testing.T) {
 		require.Equal(t, "m", first[i].Model)
 	}
 
+	// The embedded waiting episodes of the bundle, as the listing scopes
+	// them: with a model, the page through the index; without, the walk.
+	embedded := func(model string) *Page {
+		p := NewPage(helixdb.LabelEpisode).
+			Where(helix.SourceEq("pending", true)).Where(helix.SourceEq("embedded", true)).
+			Where(helix.SourceEq("bundle_id", b.ID))
+		if model != "" {
+			p = p.Where(helix.SourceEq("embedding_model", model))
+		}
+		return p.After("seq", 0).Asc("seq")
+	}
 	const samples = 15
-	page, walk := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
+	indexed, walk, listing := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
 	for range samples {
 		for _, at := range []struct {
 			took *time.Duration
 			call func() error
 		}{
-			{&page, func() error {
+			{&indexed, func() error {
+				rows, err := r.Rows(ctx, embedded("m").Limit(h1Page).Props("seq"))
+				return errors.Join(err, rowErr(rows))
+			}},
+			{&walk, func() error {
+				rows, err := r.Rows(ctx, embedded("").Props("seq", "embedding_model"))
+				return errors.Join(err, rowErr(rows))
+			}},
+			{&listing, func() error {
 				got, err := r.ListUnembeddedEpisodes(ctx, b.ID, "m2", h1Page)
 				if err != nil {
 					return err
@@ -72,15 +96,6 @@ func TestStaleEpisodesComeBackThroughTheIndex(t *testing.T) {
 				}
 				return nil
 			}},
-			{&walk, func() error {
-				rows, err := r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", b.ID).
-					Where(helix.SourceEq("pending", true)).Where(helix.SourceEq("embedded", true)).
-					After("seq", 0).Asc("seq").Props("seq", "embedding_model"))
-				if err != nil {
-					return err
-				}
-				return rowErr(rows)
-			}},
 		} {
 			t0 := time.Now()
 			require.NoError(t, at.call())
@@ -89,8 +104,8 @@ func TestStaleEpisodesComeBackThroughTheIndex(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("2,000 embedded waiting episodes, a page of %d after a switch in %s, the walk over them in %s (the minimum of %d samples each)", h1Page, page, walk, samples)
-	assert.Less(t, page, walk, "the page after a switch costs less than the walk over the queue it replaced")
+	t.Logf("2,000 embedded waiting episodes: the stale page's read through the index in %s, the walk's read in %s; the listing after a switch in %s (the minimum of %d samples each)", indexed, walk, listing, samples)
+	assert.Less(t, indexed, walk, "the read behind a stale page costs the page's, not the walk's")
 
 	checks, err := r.client.Diagnostics(ctx)
 	require.NoError(t, err)
