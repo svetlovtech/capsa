@@ -293,11 +293,33 @@ func (r *Repo) UpsertConceptIf(ctx context.Context, c *Concept, actor string, o 
 // nothing stands under b's slug, the request creates the bundle itself, with
 // b's id and metadata, and hangs the concept in it. A refused write leaves
 // no empty bundle behind. A bundle that another request made meanwhile under
-// the same slug is the one written into.
+// the same slug is the one written into — that is the draft's case, a bundle
+// no request has stored yet (CreatedAt is zero, as in the service's
+// bundleForWrite). A bundle the caller read as stored is written into as it
+// is: no request asks whether it stands.
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (r *Repo) UpsertConceptIn(ctx context.Context, c *Concept, b *Bundle, actor string, o WriteOptions) (UpsertConceptResult, error) {
-	return r.writeConcept(ctx, c, b, true, actor, o)
+	return r.writeConcept(ctx, c, b, b.CreatedAt.IsZero(), actor, o)
+}
+
+// GetConceptOf is GetConcept for a caller that has the bundle: the concept
+// by its key alone, one indexed lookup — the bundle's node is not read again
+// to learn the slug the caller holds. A path that is not there answers
+// ErrNotFound.
+func (r *Repo) GetConceptOf(ctx context.Context, b *Bundle, path string) (*Concept, error) {
+	rows, err := r.Lookup(ctx, helixdb.LabelConcept, "key", b.Slug+"/"+path, conceptProps...)
+	if err != nil {
+		return nil, opErr("get concept", err)
+	}
+	if len(rows) == 0 {
+		return nil, ErrNotFound
+	}
+	c, err := conceptOf(&rows[0])
+	if err != nil {
+		return nil, fmt.Errorf("get concept: %w", err)
+	}
+	return c, nil
 }
 
 // writeRounds bounds the read–decide–write: a lane that went stale because
