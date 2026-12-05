@@ -36,10 +36,22 @@ func TestEvalRunUsageErrors(t *testing.T) {
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--limit", "0"},
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--limit", "51"},
 		{"eval", "run", "--no-import", "--questions", "q.json"},
+		// A fusion is one of the four arms, with its one switch at most
+		// once; it goes with the vectors' door and takes no reranker.
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "vector"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60+cut-06"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60+cut-05+cut-05"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--mode", "fts", "--arm", "rrf-60"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "w-06", "--rerank", "a-model"},
 	} {
 		code, out := runArgs(t, tc...)
 		assert.Equal(t, 2, code, "%s: %s", strings.Join(tc, " "), out.stderr)
 	}
+	// A fusion with everything as it should be fails on the configuration —
+	// no embeddings endpoint — and not on the flag.
+	code, out := runArgs(t, "eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60+cut-05")
+	assert.Equal(t, 1, code, "%s", out.stderr)
+	assert.NotContains(t, out.stderr, "--arm")
 }
 
 // evalQuestions is a made-up question set of two: one answerable, one

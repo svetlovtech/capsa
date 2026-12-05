@@ -208,7 +208,7 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 // server's own settings: the command sets none, and its JSON records the
 // configuration it ran under (secrets masked).
 func newEvalRunCmd(c *cli) *cobra.Command {
-	var corpus, questions, slug, mode, rerank, out, raw, split, gate string
+	var corpus, questions, slug, mode, rerank, out, raw, split, gate, arm string
 	var limit int
 	var noImport bool
 	mode, wrap, limit := eval.ModeVector, true, eval.DefaultLimit
@@ -227,6 +227,23 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 				return usagef("--mode is %s or %s", eval.ModeVector, eval.ModeFTS)
 			case limit < 1 || limit > 50:
 				return usagef("--limit is 1 to 50")
+			}
+			var fused *eval.Fusion
+			if arm != "" {
+				parsed, err := eval.ParseArm(arm)
+				if err != nil {
+					return usagef("%s", strings.TrimPrefix(err.Error(), "capsa eval: "))
+				}
+				// The legs are asked of a service with a provider, as
+				// the vector arm's is, and no reranker orders them:
+				// the fusion is without a model.
+				if mode != eval.ModeVector {
+					return usagef("--arm asks the vectors and the words: it goes with --mode %s", eval.ModeVector)
+				}
+				if rerank != "" && rerank != noRerank {
+					return usagef("--arm fuses the two legs as the search ranked them: it takes no --rerank model")
+				}
+				fused = &parsed
 			}
 			if rerank != "" && rerank != noRerank && c.cfg.RerankBaseURL == "" {
 				return errors.New("eval run: --rerank names a model of the rerank endpoint, and CAPSA_RERANK_BASE_URL is empty")
@@ -260,12 +277,12 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			// The model is recorded as it was asked; the service gets it as
 			// given, and a search's answer names it in the service's own word.
 			asked := rerank
-			if asked == noRerank {
+			if asked == noRerank || fused != nil {
 				asked = ""
 			}
 			rep, err := eval.Run(cmd.Context(), svc, &eval.Options{
 				Corpus: corpus, Questions: set, Slug: slug, Mode: mode, Limit: limit, NoImport: noImport, Wrap: wrap,
-				Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded, Split: sp, Gate: g,
+				Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded, Split: sp, Gate: g, Arm: fused,
 				// The indexing step of `capsa import`: the chunks the import
 				// left pending are embedded before a question is asked. The
 				// word search waits for no vector: its note is not printed.
@@ -305,6 +322,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.StringVarP(&out, "out", "o", "", "write <UTC time>-<mode>.json and last.json under this directory")
 	f.BoolVar(&noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
 	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
+	f.StringVar(&arm, "arm", "", "a fusion of the two legs, no model in it: "+strings.Join(eval.Arms, "|")+", each with +"+eval.Cut05+" (docs/eval/arms_fusion.md); the vectors and the words are both asked")
 	f.StringVar(&gate, "gate", "", "the gate file the run is judged by (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its SHA-256 is recorded in the run's JSON")
 	f.BoolVarP(&wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
 	f.StringVar(&raw, "raw", "", "also write the answers (the paths: private) in the runner's shape to this file, 0600")
