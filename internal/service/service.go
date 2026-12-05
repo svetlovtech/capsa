@@ -62,6 +62,29 @@ type Config struct {
 	// it — a prefix of its episodes in id order — before a transport's own
 	// budget sees it.
 	InboxPageBytes int
+	// EmbeddingsRecipe is what text a chunk is embedded as: RecipeV2 (the
+	// concept's title before the chunk's text) or RecipeV1 ("" is v1: the
+	// breadcrumb and the text). It is part of a vector's identity
+	// (Service.chunkIdentity): a recipe switch makes every chunk again.
+	EmbeddingsRecipe string
+}
+
+// The embedding recipes — what text a chunk is embedded as. RecipeV1 is the
+// input as it always was, the chunk's breadcrumb and its text
+// (okf.Chunk.Input); RecipeV2 puts the concept's title before the chunk's
+// text, in EmbeddingGemma's titled form (`title: … | text: …`). A query has
+// no title: its text is the same under both.
+const (
+	RecipeV1 = "v1"
+	RecipeV2 = "v2"
+)
+
+// recipe is the configured embedding recipe, the default applied.
+func (c Config) recipe() string {
+	if c.EmbeddingsRecipe == RecipeV2 {
+		return RecipeV2
+	}
+	return RecipeV1
 }
 
 // defaultRerankCandidates is what the benchmark settled on: the reranker
@@ -164,7 +187,7 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list bundles: %w", err)
 	}
-	model := s.embedName()
+	model := s.chunkIdentity()
 	out := make([]BundleInfo, 0, len(rows))
 	for i := range rows {
 		r := &rows[i]
@@ -187,13 +210,39 @@ func (s *Service) embedName() string {
 	return s.embed.Name()
 }
 
+// chunkIdentity is what a chunk's vector is recorded with and ranked by:
+// the model's name, and under recipe v2 the recipe after it (`<model>@v2`).
+// The identity of a stored vector is the model AND the recipe — a vector is
+// ranked only when the configured identity made it, and is made again while
+// another did — so a recipe switch is like a model switch: every vector is
+// made again at the next index pass, and v1 keeps the bare model name, so
+// every graph already stored stays valid. "" without a provider.
+func (s *Service) chunkIdentity() string {
+	name := s.embedName()
+	if s.cfg.recipe() == RecipeV2 && name != "" {
+		return name + "@" + RecipeV2
+	}
+	return name
+}
+
+// chunkInput is the text a chunk is embedded as — the one function both
+// indexers, a write's and the pass's, take it from. v1: the breadcrumb and
+// the text, as before. v2: the concept's title before the chunk's text, in
+// EmbeddingGemma's titled form.
+func (s *Service) chunkInput(p store.PendingChunk) string {
+	if s.cfg.recipe() == RecipeV2 {
+		return "title: " + p.Title + " | text: " + p.Text
+	}
+	return okf.Chunk{Heading: p.Heading, Text: p.Text}.Input()
+}
+
 // StaleEmbeddings is how many chunks of the whole installation carry a
 // vector the configured model did not make — another model's (not ranked),
 // or of no recorded model (ranked as if the configured model made it) —
 // waiting to be made again by the worker or `capsa index`. Zero without a
 // provider.
 func (s *Service) StaleEmbeddings(ctx context.Context) (int, error) {
-	n, err := s.repo.CountStaleEmbeddings(ctx, "", s.embedName())
+	n, err := s.repo.CountStaleEmbeddings(ctx, "", s.chunkIdentity())
 	if err != nil {
 		return 0, fmt.Errorf("stale embeddings: %w", err)
 	}
@@ -661,7 +710,7 @@ func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *
 		return fail(err)
 	}
 	st.Edges = edges
-	pending, err := s.repo.CountPendingChunks(ctx, bundle.ID, s.embedName())
+	pending, err := s.repo.CountPendingChunks(ctx, bundle.ID, s.chunkIdentity())
 	if err != nil {
 		return fail(fmt.Errorf("import bundle: %w", err))
 	}
@@ -1439,14 +1488,14 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	// This concept's pending chunks and no others: the whole installation's
 	// listing used to be read and opened here, on every put, for the chunks
 	// of one concept to be picked out of it.
-	pending, err := s.repo.ListPendingChunksOf(ctx, conceptID, s.embed.Name())
+	pending, err := s.repo.ListPendingChunksOf(ctx, conceptID, s.chunkIdentity())
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
 	var ords []int
 	var texts []string
 	for _, p := range pending {
-		ords, texts = append(ords, p.Ord), append(texts, okf.Chunk{Heading: p.Heading, Text: p.Text}.Input())
+		ords, texts = append(ords, p.Ord), append(texts, s.chunkInput(p))
 	}
 	if len(ords) == 0 {
 		return nil
@@ -1455,7 +1504,7 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	if err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
-	if _, err := s.repo.SetChunkEmbeddings(ctx, conceptID, pending[0].Version, s.embed.Name(), ords, vecs); err != nil {
+	if _, err := s.repo.SetChunkEmbeddings(ctx, conceptID, pending[0].Version, s.chunkIdentity(), ords, vecs); err != nil {
 		return fmt.Errorf("index concept: %w", err)
 	}
 	return nil

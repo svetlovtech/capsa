@@ -136,7 +136,8 @@ func (r *Repo) ListPendingChunks(ctx context.Context, limit int, model string) (
 
 // ListPendingChunksAfter is ListPendingChunks from after key on, in the
 // listing's order — the chunk nodes' own `$id`, which a write gives in the
-// order it made them. A pass over the chunks resumes after the last one it
+// order it made them. Every chunk comes with its concept's path, version and
+// title. A pass over the chunks resumes after the last one it
 // took, so a chunk the provider refused — still pending — is left behind
 // the pass and tried again by the next. The key names a chunk by its concept
 // and ordinal; one lookup translates it, and a concept that is gone (its
@@ -163,7 +164,7 @@ func (r *Repo) ListPendingChunksAfter(ctx context.Context, limit int, model stri
 	// the chunk's order — the one concept a chunk has. (A value_map'd
 	// variable is a scalar stream: the nodes are bound once, on their own.)
 	q.VarAs("kr", helix.G().N(helix.NodeVar("k")).ValueMap("$id", "ord", "heading", "text"))
-	q.VarAs("cn", helix.G().N(helix.NodeVar("k")).In(helixdb.EdgeHasChunk).ValueMap("$id", "path", "version"))
+	q.VarAs("cn", helix.G().N(helix.NodeVar("k")).In(helixdb.EdgeHasChunk).ValueMap("$id", "path", "version", "title"))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("kr", "cn"), &out); err != nil {
 		return nil, opErr("list pending chunks", err)
@@ -179,7 +180,7 @@ func (r *Repo) ListPendingChunksOf(ctx context.Context, conceptID int64, model s
 	q := helix.ReadQuery("pending_chunks_of")
 	ids := q.ParamArray("ids", []int64{conceptID}, helix.ParamTypeI64())
 	m := q.ParamString("model", model)
-	q.VarAs("cn", helix.G().N(helix.NodeParam(ids.Name)).ValueMap("$id", "path", "version"))
+	q.VarAs("cn", helix.G().N(helix.NodeParam(ids.Name)).ValueMap("$id", "path", "version", "title"))
 	q.VarAs("k", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeHasChunk).
 		Where(pendingFor(model, m)).OrderBy("ord", helix.OrderAsc).ValueMap("ord", "heading", "text"))
 	var out map[string]json.RawMessage
@@ -223,6 +224,7 @@ func pendingOf(out map[string]json.RawMessage, chunks, concepts string, one bool
 		list[i] = PendingChunk{
 			ConceptID: c.ID(), Ord: k[i].Int("ord"), Path: c.Str("path"),
 			Heading: k[i].Str("heading"), Text: k[i].Str("text"), Version: c.Int("version"),
+			Title:   c.Str("title"),
 		}
 		errs = append(errs, k[i].Err())
 	}

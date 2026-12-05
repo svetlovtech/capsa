@@ -332,7 +332,7 @@ func (s *Service) ImportSkills(ctx context.Context, actor, dir, slug string, pru
 	if _, err := s.relinkBundle(ctx, slug); err != nil {
 		return fail(err)
 	}
-	pending, err := s.repo.CountPendingChunks(ctx, b.ID, s.embedName())
+	pending, err := s.repo.CountPendingChunks(ctx, b.ID, s.chunkIdentity())
 	if err != nil {
 		return fail(fmt.Errorf("import skills: %w", err))
 	}
