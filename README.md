@@ -643,8 +643,8 @@ All routes are under `/api/admin` and need a bearer token with the `admin` scope
 | `GET /api/admin/bundles/{slug}/skills/{name...}` | none | The skill: its file, status and version. |
 | `PUT /api/admin/bundles/{slug}/skills/{name...}` | `{"description", "body", "expected_version"?}` | The skill after the write; a version conflict is 409. |
 | `POST /api/admin/bundles/{slug}/skills/deprecate` | `{"name": …, "superseded_by"?}` | The skill after the transition. |
-| `GET /api/admin/search` | `?q=` (required), `?bundle=`, `?limit=` (1–50) | The `memory_search` answer: `{mode, hits[], low_confidence, fallback_reason?, reranker?}`, with the admin token as the caller, so its bundle restriction holds. Logged in the query log like any search. |
-| `GET /api/admin/status` | none | `{"embeddings": bool, "episodes_waiting": K, "stale_embeddings": S}`: whether vector search is available, how many episodes wait and how many chunks carry a vector of another model. |
+| `GET /api/admin/search` | `?q=` (required), `?bundle=`, `?limit=` (1–50), `?mode=vector\|word` (empty: the server's choice), `?rerank=on\|off` | The `memory_search` answer — `{mode, hits[], low_confidence, fallback_reason?, reranker?, latency_ms}`; a hit carries `score`, `source` (`vector` or `word`), `ord` and `search_score` (the source's score beside the reranker's, when one ran) — with the admin token as the caller, so its bundle restriction holds on every leg. Logged in the query log like any search. |
+| `GET /api/admin/status` | none | `{"embeddings": bool, "episodes_waiting": K, "stale_embeddings": S, "reranker"?: name}`: whether vector search is available, how many episodes wait, how many chunks carry a vector of another model, and which reranker is configured (absent when none). |
 | `GET /api/admin/tokens` | none | `{"tokens": [...]}`: name, prefix, scopes, bundles, last use, revoked at. Never the hash. |
 | `POST /api/admin/tokens` | `{"name", "scopes": ["read"], "bundles": ["a","b"]}` | 201 with the plaintext, shown once. |
 | `DELETE /api/admin/tokens/{id}` | none | `{"revoked": "id"}`. |

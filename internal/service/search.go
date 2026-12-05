@@ -23,6 +23,15 @@ import (
 // ErrInvalidQuery marks an empty search.
 var ErrInvalidQuery = errors.New("capsa: query is empty")
 
+// ErrInvalidMode marks a mode that names no leg of the search.
+var ErrInvalidMode = errors.New("capsa: unknown search mode (vector or word)")
+
+// The legs a search has; Query.Mode names one, or "" for the server's choice.
+const (
+	ModeVector = "vector"
+	ModeWord   = "word"
+)
+
 // Query is one search.
 type Query struct {
 	Text string `json:"text"`
@@ -35,6 +44,15 @@ type Query struct {
 	IncludeNotCurrent bool `json:"include_deprecated"`
 	// Limit is 0 for DefaultLimit.
 	Limit int `json:"limit"`
+	// Mode is the leg the caller asks for: "" is the server's choice — the
+	// vector search when a provider answers, the word search otherwise;
+	// "vector" and "word" name one. The tools send "" alone: the console's
+	// playground is the one caller that names a leg, to set the legs side by
+	// side. A vector asked for without a provider is answered by the words,
+	// and Fallback says so.
+	Mode string `json:"mode,omitempty"`
+	// SkipRerank leaves a configured reranker out of this one search.
+	SkipRerank bool `json:"skip_rerank,omitempty"`
 }
 
 // Hit is one result.
@@ -51,6 +69,14 @@ type Hit struct {
 	Text        string  `json:"text"`
 	Score       float32 `json:"score"`
 	Version     int     `json:"version"`
+	// Ord is the chunk's place in its concept, from 0; Source is the leg
+	// that placed the hit ("vector" or "word"); SearchScore is the source's
+	// score before a reranker ordered the hits. The three explain a hit to a
+	// person and are the admin route's alone (internal/api): memory_search
+	// answers none of them — `json:"-"` keeps the tool's answer as it was.
+	Ord         int      `json:"-"`
+	Source      string   `json:"-"`
+	SearchScore *float32 `json:"-"`
 }
 
 // Result is a search's answer. Mode is "vector", or "fts" when no embedding
@@ -65,6 +91,11 @@ type Result struct {
 	// skipped.
 	Fallback string `json:"fallback_reason,omitempty"`
 	Reranker string `json:"reranker,omitempty"`
+	// LatencyMs is how long the search took, from its start to the answer:
+	// the legs, the reranker included; the query log's row is written after.
+	// It is the admin route's alone (`json:"-"`): the tool's answer is as it
+	// was.
+	LatencyMs int `json:"-"`
 }
 
 // Search ranks the chunks of the allowed bundles against the query. Every
@@ -76,6 +107,9 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		return nil, ErrInvalidQuery
 	}
 	limit := s.answerLimit(q.Limit)
+	if q.Mode != "" && q.Mode != ModeVector && q.Mode != ModeWord {
+		return nil, ErrInvalidMode
+	}
 	// A token restricted to some bundles searches only those, whether or not
 	// the request names a bundle: the restriction belongs to the one filter
 	// both search modes share, not to the branch that resolves a bundle name.
@@ -97,8 +131,12 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		mode     = "vector"
 		fallback string
 	)
-	switch s.embed {
-	case nil:
+	switch {
+	case q.Mode == ModeWord:
+		// The caller asked for the words: not a fallback, so no reason is
+		// named. The word search needs no vector, with a provider or without.
+		mode = "fts"
+	case s.embed == nil:
 		// The words alone answer: the word search index has every chunk
 		// (helixdb.Ensure, at every start), and the reason names what is
 		// off. (Until 0.2.0 a second case was flagged here — a repository
@@ -132,7 +170,15 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	// The reranker sees the best candidates before anything is cut to the
 	// limit; when it fails, the cheap lexical pass stands and the answer
 	// says so.
-	if s.cfg.Reranker != nil && len(hits) > 1 {
+	//
+	// The source's scores are kept by the chunk they belong to — a concept
+	// and the chunk's place in it — so a reranked hit shows both.
+	var before map[[2]int64]float32
+	if s.cfg.Reranker != nil && len(hits) > 1 && !q.SkipRerank {
+		before = make(map[[2]int64]float32, len(hits))
+		for i := range hits {
+			before[[2]int64{hits[i].ConceptID, int64(hits[i].Ord)}] = hits[i].Score
+		}
 		reranked, rerr := s.rerank(ctx, text, hits, limit)
 		if rerr != nil {
 			fallback = "reranker failed: " + shortErr(rerr)
@@ -155,14 +201,30 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		}
 	}
 	res := &Result{Mode: mode, Hits: make([]Hit, 0, len(hits)), Fallback: fallback, Reranker: s.cfg.RerankerName()}
+	source := ModeWord
+	if strings.TrimSuffix(mode, "+rerank") == "vector" {
+		source = ModeVector
+	}
 	for i := range hits {
 		h := &hits[i]
+		var search *float32
+		if sc, ok := before[[2]int64{h.ConceptID, int64(h.Ord)}]; ok {
+			search = &sc
+		}
 		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
 			Description: h.Description, Status: h.Status, TrustTier: h.TrustTier,
-			Stale:   h.StaleMalformed || (h.StaleAfter != nil && !start.Before(*h.StaleAfter)),
-			Heading: h.Heading, Text: h.Text, Score: h.Score, Version: h.Version})
+			Stale:       h.StaleMalformed || (h.StaleAfter != nil && !start.Before(*h.StaleAfter)),
+			Heading:     h.Heading,
+			Text:        h.Text,
+			Score:       h.Score,
+			Version:     h.Version,
+			Ord:         h.Ord,
+			Source:      source,
+			SearchScore: search,
+		})
 	}
 	res.LowConfidence = mode == "vector" && lowConfidence(hits)
+	res.LatencyMs = int(time.Since(start).Milliseconds())
 
 	var top *float32
 	if len(hits) > 0 {

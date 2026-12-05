@@ -1,7 +1,10 @@
 package api
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
@@ -192,6 +197,135 @@ func hitPaths(hits any) []string {
 		out = append(out, m["bundle"].(string)+"/"+m["path"].(string))
 	}
 	return out
+}
+
+// stubReranker stands in for a cross-encoder: every text scores by its place,
+// the first highest; fail makes it answer an error.
+type stubReranker struct{ fail bool }
+
+func (s *stubReranker) Name() string { return "stub-reranker" }
+
+func (s *stubReranker) Rerank(_ context.Context, _ string, texts []string) ([]rerank.Score, error) {
+	if s.fail {
+		return nil, errors.New("stub is down")
+	}
+	out := make([]rerank.Score, len(texts))
+	for i := range texts {
+		out[i] = rerank.Score{Index: i, Value: float32(len(texts)-i) / 10}
+	}
+	return out, nil
+}
+
+// The playground's route: a leg may be named, the reranker left out, and the
+// answer says what placed each hit, the score before the reranker and how
+// long the search took; the token's bundle restriction holds on a named leg
+// as on the server's choice. No log line carries the query — not even the
+// warning of a reranker that failed, which names the error alone.
+func TestAdminSearchPlayground(t *testing.T) {
+	var logs bytes.Buffer
+	rr := &stubReranker{}
+	svc := service.New(store.New(testdb.New(t)), embed.NewFake(1024), slog.New(slog.NewTextHandler(&logs, nil)), service.Config{Reranker: rr, RerankCandidates: 20})
+	handler := NewHandler(svc)
+	h := http.NewServeMux()
+	handler.Register(h)
+	admin, _, err := svc.CreateToken(t.Context(), "test", "admin", []string{store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	tok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	for _, c := range []struct{ slug, path, body string }{
+		{"ops", "howto/deploy", "Деплой canary first"},
+		{"beta", "howto/deploy", "canary in beta too"},
+		{"ops", "howto/rollback", "Rollback only"},
+	} {
+		_, _, err := svc.PutConcept(t.Context(), tok, c.slug, c.path, "---\ntype: How-to\n---\n"+c.body+"\n")
+		require.NoError(t, err)
+	}
+	// A restricted token names bundles that exist.
+	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-only", []string{store.ScopeAdmin}, []string{"ops"})
+	require.NoError(t, err)
+
+	hits := func(res map[string]any) []map[string]any {
+		list, _ := res["hits"].([]any)
+		out := make([]map[string]any, 0, len(list))
+		for _, h := range list {
+			m, _ := h.(map[string]any)
+			out = append(out, m)
+		}
+		return out
+	}
+	search := func(query string) map[string]any {
+		r := call(t, h, "GET", "/api/admin/search?q=canary"+query, admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		res := r.obj()
+		assert.GreaterOrEqual(t, res["latency_ms"], float64(0), "every answer says how long it took")
+		return res
+	}
+
+	// The server's choice: the vectors, then the reranker — each hit keeps
+	// the score of its source beside the reranker's.
+	res := search("")
+	assert.Equal(t, "vector+rerank", res["mode"], "the fake provider answers and the reranker ranks")
+	assert.Equal(t, "stub-reranker", res["reranker"])
+	assert.Empty(t, res["fallback_reason"], "a chosen leg is not a fallback")
+	require.NotEmpty(t, hits(res))
+	for _, hit := range hits(res) {
+		assert.Equal(t, "vector", hit["source"])
+		assert.Contains(t, hit, "search_score", "the vector's score stays beside the reranker's")
+		assert.NotContains(t, hit, "embedding", "never a vector in the answer")
+	}
+
+	// Rerank off: the vector's own order, and no second score.
+	res = search("&rerank=off")
+	assert.Equal(t, "vector", res["mode"])
+	for _, hit := range hits(res) {
+		assert.Equal(t, "vector", hit["source"])
+		assert.NotContains(t, hit, "search_score")
+	}
+
+	// The word leg, named: BM25's answer with no vector built, and no
+	// fallback reason — the caller asked for it. With the reranker on it is
+	// reranked like the vector leg, and keeps its BM25 score beside.
+	res = search("&mode=word")
+	assert.Equal(t, "fts+rerank", res["mode"])
+	assert.NotContains(t, res, "fallback_reason")
+	require.NotEmpty(t, hits(res))
+	for _, hit := range hits(res) {
+		assert.Equal(t, "word", hit["source"])
+		assert.Contains(t, hit, "search_score", "the BM25 score stays beside the reranker's")
+	}
+	res = search("&mode=word&rerank=off")
+	assert.Equal(t, "fts", res["mode"])
+
+	// The restriction holds on a named leg that resolves no bundle.
+	res = search("&mode=word&rerank=off")
+	assert.Equal(t, "fts", res["mode"])
+	_ = res
+	r := call(t, h, "GET", "/api/admin/search?q=canary&mode=word", restricted, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	require.NotEmpty(t, hits(r.obj()))
+	for _, hit := range hits(r.obj()) {
+		assert.Equal(t, "ops", hit["bundle"], "a restricted token sees its bundles alone")
+	}
+
+	// What the route refuses: a leg that is not one, a rerank that is not
+	// on or off.
+	for _, query := range []string{"&mode=hybrid", "&rerank=maybe"} {
+		assert.Equal(t, http.StatusBadRequest, call(t, h, "GET", "/api/admin/search?q=canary"+query, admin, "").status, query)
+	}
+
+	// A reranker that fails leaves the vector's order and says why.
+	rr.fail = true
+	res = search("&mode=vector")
+	assert.Equal(t, "vector", res["mode"])
+	assert.Equal(t, "reranker failed: rerank stub-reranker: stub is down", res["fallback_reason"])
+
+	// The console reads whether the server has a reranker from /status.
+	r = call(t, h, "GET", "/api/admin/status", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "stub-reranker", r.obj()["reranker"])
+
+	assert.Contains(t, logs.String(), "stub is down", "the reranker's failure is logged")
+	assert.NotContains(t, logs.String(), "canary", "the query never reaches a log line")
 }
 
 // The search preview answers what memory_search answers, with the admin token
