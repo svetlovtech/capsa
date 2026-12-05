@@ -5,6 +5,28 @@ SciFact asks for abstracts that support or refute a scientific claim. Each run
 imports the full corpus into its own empty HelixDB. Only queries in the BEIR
 test judgments are scored. The test judgments never enter the searchable corpus.
 
+## Results on 2026-12-05
+
+With the local MiniLM model, the first five results contained a relevant
+document for 64.4% of NFCorpus questions and 75.3% of SciFact claims. On the
+same splits, word search reached 61.6% and 72.7%, respectively.
+
+| Test split | capsa search | R@5 | R@10 | MRR@10 | capsa nDCG@10 | Published BM25 nDCG@10 | Run |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| NFCorpus · 323 questions | Word | 61.6% | 68.1% | 0.497 | 0.29745 | 0.325 | [Output](https://github.com/svetlovtech/capsa/actions/runs/47534480485/job/145718751870) |
+| NFCorpus · 323 questions | Vector | 64.4% | 70.6% | 0.522 | 0.32486 | 0.325 | [Output](https://github.com/svetlovtech/capsa/actions/runs/47534480485/job/145718751634) |
+| SciFact · 300 claims | Word | 72.7% | 79.0% | 0.605 | 0.64156 | 0.665 | [Output](https://github.com/svetlovtech/capsa/actions/runs/47534480485/job/145718751817) |
+| SciFact · 300 claims | Vector | 75.3% | 81.3% | 0.635 | 0.67097 | 0.665 | [Output](https://github.com/svetlovtech/capsa/actions/runs/47534480485/job/145718751864) |
+
+All four jobs used Ubuntu 24.04 runners, checkout `149dc4abe0ed0687f0bc15f3cffd7b4e598823c5`
+and HelixDB v0.0.21, image digest
+`sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3`.
+Ollama 0.40.21 served `all-minilm:22m` locally on CPU at 384 dimensions, model
+digest `1b226e2802dbb772b5fc32a58f103ca1804ef7501331012de126ab22f67475ef`.
+All 5,897 NFCorpus chunks and all 7,608 SciFact chunks were indexed in their
+vector arms. Every test query used its requested search mode. The hosted
+default model was outside this public, key-free run. [Run and per-arm artifacts](https://github.com/svetlovtech/capsa/actions/runs/47534480485)
+
 ## Reproduce
 
 Use a Linux Docker host, Git, Go (the toolchain in `go.mod`), curl and Python
@@ -21,7 +43,7 @@ For the local CPU vector runs, start Ollama in a separate terminal or container.
 The commands below use its OpenAI-compatible endpoint on loopback.
 
 ```bash
-docker run -d --name capsa-beir-ollama -p 127.0.0.1:11434:11434 ollama/ollama:0.40.21
+docker run --rm -d --name capsa-beir-ollama -p 127.0.0.1:11434:11434 ollama/ollama:0.40.21
 docker exec capsa-beir-ollama ollama pull all-minilm:22m
 export CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1
 export CAPSA_EMBEDDINGS_MODEL=all-minilm:22m CAPSA_EMBEDDINGS_DIM=384
