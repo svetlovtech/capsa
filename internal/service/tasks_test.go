@@ -625,10 +625,9 @@ func TestTaskBundleRestriction(t *testing.T) {
 
 // withoutRank takes the rank line out of an exported task and gives the rank
 // it named: a task is exported exactly as stored but for that one line.
-func withoutRank(t *testing.T, text string) (string, int64) {
+func withoutRank(t *testing.T, text string) (body string, rank int64) {
 	t.Helper()
 	var rest strings.Builder
-	var rank int64
 	lines := 0
 	for _, line := range strings.SplitAfter(text, "\n") {
 		if v, ok := strings.CutPrefix(line, okf.RankKey+": "); ok {

@@ -94,7 +94,7 @@ func TestReorderTask(t *testing.T) {
 	}
 
 	for i, r := range []int64{100, 200, 300} {
-		res, err := f.svc.ReorderTask(ctx, writer, f.slug, p[i], ReorderInput{Rank: new(int64(r))})
+		res, err := f.svc.ReorderTask(ctx, writer, f.slug, p[i], ReorderInput{Rank: new(r)})
 		require.NoError(t, err)
 		assert.Equal(t, ReorderResult{Rank: r}, *res, "a rank given is taken as it is")
 	}
@@ -114,7 +114,7 @@ func TestReorderTask(t *testing.T) {
 	// Neighbours with no integer between them: the column is renumbered in
 	// its order first, and the reorder lands between them.
 	for path, r := range map[string]int64{p[0]: 10, p[1]: 20, p[2]: 11} {
-		_, err = f.svc.ReorderTask(ctx, writer, f.slug, path, ReorderInput{Rank: new(int64(r))})
+		_, err = f.svc.ReorderTask(ctx, writer, f.slug, path, ReorderInput{Rank: new(r)})
 		require.NoError(t, err)
 	}
 	res, err = f.svc.ReorderTask(ctx, writer, f.slug, p[1], ReorderInput{Before: &p[2]})
