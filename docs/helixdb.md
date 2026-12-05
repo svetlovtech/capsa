@@ -113,11 +113,34 @@ traversal from the bundle node sorts the whole bundle on every page.
 ```
 1  c    lookup: the concept under the key
 2  n|u  create, only when c is empty | update, only the row at the expected version
-3  d    Drop() the old chunks of u (a node goes with its relationships)
-4      for_each chunks: a node per row, an edge from the lane's node to it
-5  ctr  the counter, +1 — only when a lane was taken
-6  a    the audit row, from the counter's new value — only when a lane was taken
+3      for_each chunks: a node per row, an edge from the lane's node to it — the create
+        lane; on the update lane, a row that no stored chunk answers
+3' m   the update lane, when the new chunking is not the stored one: the stored chunks
+        nobody keeps are marked (ord = -1); a row with a stored twin takes ONE of them
+        by its heading and text and keeps it as it stands — vector, model, flag; the
+        marked ones no row took are dropped, last
+4  ctr  the counter, +1 — only when a lane was taken
+5  a    the audit row, from the counter's new value — only when a lane was taken
 ```
+
+**No vector crosses a write.** The write's read asks a chunk for its ordinal,
+heading and text — never its vector — and the client sets the new chunking
+against the stored one:
+
+- the chunking that is the stored one (every chunk under its ordinal, with its
+  heading and its text): the request carries no chunk row, marks no node and
+  drops none — every node stays, with its vector;
+- a row on the ordinal of a stored chunk that keeps its heading and text is not
+  sent; the others are: one with a stored twin elsewhere takes that node (the
+  match is the request's own: `ord = -1 AND heading AND text`, the first one
+  left), one with none is a new pending node; what no row took is dropped.
+
+The match is a scan of the concept's chunks a row, so a chunking that moves
+every chunk of a large concept pays it for each row; the common edit (a text
+changed, a section added) names its own rows alone. An indexed match (a
+fingerprint property on `Chunk` with an equality index) is what closes a full
+move; it is a change of the schema and is not built. The times of a write on
+this shape are not measured yet on the graph; none is written here.
 
 Measured through the Go SDK on the image (2026-12-04):
 
@@ -147,6 +170,14 @@ Measured through the Go SDK on the image (2026-12-04):
 - **A request body is at most 16 MiB**, and a write batch above 1,435 steps
   (5,975 entries) exhausts the planner's budget (`internal_planner_error`,
   issue #1361, open on 2026-12-03) — an import is many requests.
+- **The largest concept is the body's, not the chunks'.** No number of chunks
+  is an edge: a `for_each` is one step whatever its rows, and a concept of
+  8,000 new chunks is written in one request — 879 ms, a body of 997 KB
+  (2026-12-05, in memory). The edge is `Repo.Send`'s: above **15 MiB** of body
+  it answers `ErrRequestTooLarge` before anything is sent, a typed error and
+  nothing written. The body carries the file (its content and its body) and
+  its chunks' texts, no vector; a request over MCP is refused earlier, at its
+  own 4 MiB.
 - **Edges in batches.** 20,000 edges in one Cypher statement: `resource_limit`
   "query live buffers exceed the memory budget", nothing written; 2,000 per
   statement is fine.
