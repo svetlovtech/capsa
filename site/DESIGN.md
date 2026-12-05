@@ -167,11 +167,12 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
   the pass.
 - The plates, beside the sticky rail, in this order: search by meaning and
   by words; the queue; work an agent can run (the race, the feed); plain
-  markdown; encryption is a choice. The last plate holds the register of the
-  first pass: the row sealing as the plate comes into view, and under it the
-  choice, the same value as the database holds it without a key
-  (`title: Harbor Lighthouse`, the default) and with one (`enc1:38c2a197:…`),
-  then `capsa encrypt --yes` and the order that turns sealing off.
+  markdown; plaintext, and what protects it. The last plate holds the register of
+  the first pass as the graph holds it — every property open, the vector with
+  the model that made it — and under it two notes: what stands between it and
+  the world (the server's boundary) and what there is none of (no key, no
+  setting). No demonstration plays in it: there is nothing to seal, so there is
+  nothing to replay.
 - Signature layout move: the five plates beside a sticky rail. The rail
   (13rem) lists them and marks the one in view with a wax dot
   (`aria-current`); the plates keep the figure wide. From 70rem the rail
