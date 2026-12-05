@@ -483,8 +483,11 @@ docker compose exec capsa /capsa token create --name admin --scopes admin --clie
           </div>
           <div class="tabpanel" role="tabpanel" id="panel-image" aria-labelledby="tab-image">
             <p class="panel-title">The image that follows main</p>
-            <div class="code"><pre><code>docker pull ghcr.io/svetlovtech/capsa:edge</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the docker pull command">Copy</button></div>
-            <p>The distroless image the Release workflow publishes from every push to <code>main</code>. It needs a HelixDB server, named by <code>CAPSA_HELIX_URL</code>, and a token, minted with the CLI inside it. The <code>latest</code> tag is still the last release, <code>v0.1.0</code>, which predates the build on HelixDB.</p>
+            <div class="code"><pre><code>docker network create capsa
+docker run -d --name helix --network capsa -v helixdata:/var/lib/helix -e HELIX_DATA_DIR=/var/lib/helix -e HELIX_TELEMETRY_LEVEL=off ghcr.io/helixdb/helixdb:v0.0.21
+docker run -d --name capsa --network capsa -p 127.0.0.1:8116:8116 -e CAPSA_HELIX_URL=http://helix:8080 ghcr.io/svetlovtech/capsa:edge
+docker exec capsa /capsa doctor</code></pre><button type="button" class="btn btn-quiet copy-btn" data-copy-prev="pre" aria-label="Copy the container commands">Copy</button></div>
+            <p>The distroless image the Release workflow publishes from every push to <code>main</code>. Its CLI runs inside it as <code>docker exec capsa /capsa …</code>, where the first token is minted. The server and capsa share one Docker network — a server on the host's loopback is not reachable from a container — and the embeddings settings go in as <code>-e</code>. Run as written on 2026-12-05: <code>doctor</code> answered ready and <code>tools/list</code> answered from the host. The <code>latest</code> tag is still the last release, <code>v0.1.0</code>, which predates the build on HelixDB.</p>
           </div>
           <div class="tabpanel" role="tabpanel" id="panel-go" aria-labelledby="tab-go">
             <p class="panel-title">From source, with Go 1.27</p>
@@ -669,8 +672,8 @@ docker compose exec capsa /capsa token create --name admin --scopes admin --clie
         <div class="security">
           <h3>What a search costs, in three lines</h3>
           <ol>
-            <li><strong>No model is called per query.</strong> A search is one embeddings call for the query's vector (a repeated query reuses a cached one) and a sort over the graph's index. With a local endpoint nothing leaves the host and nothing is billed.</li>
-            <li>The optional reranker is the one call that bills per query: about $0.00014 with <code>rerank-3-lite</code> (<a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/rerank.md">docs/eval/rerank.md</a>, 2026-12-04, on the store before the graph).</li>
+            <li><strong>No generation model is called per query.</strong> A search is one embeddings call for the query's vector (a repeated query reuses a cached one) and a sort over the graph's index. With a local endpoint nothing leaves the host and nothing is billed; with a hosted one the query's embedding is — 0.003 to 0.033 USD per 1,000 queries for the default model, in two runs that differ ten times (<a href="https://github.com/svetlovtech/capsa/blob/main/docs/design.md">docs/design.md</a>).</li>
+            <li>The optional reranker adds its call: about $0.00014 a query with <code>rerank-3-lite</code> (<a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/rerank.md">docs/eval/rerank.md</a>, 2026-12-04, on the store before the graph).</li>
             <li>Embedding the benchmark's 5,758 chunks once cost 0.006 to 0.033 USD through a hosted provider (<code>docs/eval/helixdb.md</code>). A local embeddings endpoint keeps every text on the host; a hosted one sees every chunk, every waiting episode and every query in plaintext.</li>
           </ol>
         </div>
