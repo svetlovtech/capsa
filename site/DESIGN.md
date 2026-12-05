@@ -1,17 +1,21 @@
 # The capsa landing page
 
-A visitor arrives with a familiar problem. Their new AI chat cannot see the decision they made yesterday. The opening demonstrates the outcome with three questions from one illustrated field guide. Installation is the primary action. The knowledge galaxy and original Markdown files supply the evidence. Protocol details, deployment and measured retrieval results follow.
+The opening shows how a new chat can pick up yesterday's project decision. Visitors can ask three questions about a pocket hiking guide, see the answers and open the original Markdown. The installation instructions follow the example. The optional playground and technical material come later.
 
-## The optical thread
+## Send and recall
 
-The cover uses an original macro illustration of optical fibers folding around a single opening. The warm ends of the filaments identify the active memory throughout the site. The mark repeats three open curves and is drawn to work at favicon size. A near-black background lets readers follow illuminated edges. Source Sans carries the instructions and display copy, with Source Serif for the remembered words. Fonts, media and scripts are self-hosted.
+An incoming light pulse passes through a faceted memory core and emerges on the far side. The input, the illuminated facets and the outgoing signal run in sequence. The hero draws from a small set of native vector shapes. It plays once on entry and can be replayed. It pauses while outside the viewport or in a background tab. Reduced motion shows the completed optical diagram. The copy and installation link are immediately usable.
 
-## Following a note
+The warm signal color ties the illustration to the three-curve capsa mark. Source Sans carries instructions and controls. Source Serif gives the remembered words a distinct voice. The share image and repository cover use a still from the same scene. Fonts, scripts and artwork are self-hosted.
 
-A star represents one of the seventeen real sample files. Every line corresponds to a link in the guide. Selecting a star, a neighboring note, the next stop or a picker option moves the camera and traces a path over those links. Back retraces the visitor's choices. Direct manipulation rotates the map. The map paints its particle disk once and reuses it as the camera moves. Shared notes and transitions work locally in the browser.
+## The optional knowledge galaxy
 
-On a narrow screen the map controls sit directly below the sky, above the note. Reduced motion and Pause show the selected note without a flight. The note picker and connection buttons provide keyboard access. Static example answers and the linked guide remain readable with scripts off.
+The landing page shows a static three-note invitation. Only **Launch galaxy** creates the player document and loads its renderer, star map and notes. The game opens with 17 core notes. **Show all 72 notes** adds the rest of the sample guide on request. Each star represents an actual Markdown file, and each connecting line corresponds to a link. **Browse the notes** opens the same material as ordinary documents.
+
+The spiral disk is an original generated illustration of asymmetric arms, star clusters and dust lanes. A compressed WebP supplies the detail. The camera projects it into the same plane as the notes, so dragging or following a connection moves them together. The scene draws on interaction, then settles. Closing the playground removes the iframe, its event handlers and canvas. A fresh launch starts with the core map.
+
+Desktop and mobile use the same guide and controls. A native note picker and links offer a keyboard route through the graph. The host keeps the close button in reach above the player. Reduced motion jumps directly to the chosen note. The standalone player has its own return link.
 
 ## Installation and evidence
 
-The quick start imports the three demonstrated decisions into capsa. The sample guide is a demonstration. Performance and retrieval claims identify their test set and cite the public reports. GitHub Pages serves the site directly from this directory. The share image uses the same optical illustration, lettering and mark as the page.
+The quick start imports the three demonstrated decisions into capsa. The illustrated guide is sample content. Retrieval claims identify their test sets and link to the public reports. GitHub Pages publishes this directory as a static site.
