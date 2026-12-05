@@ -93,10 +93,14 @@ container first.
 
 Release assets are named `capsa_<version>_<os>_<arch>.tar.gz` (`.zip` on
 Windows): linux amd64/arm64, darwin amd64/arm64 (Apple silicon is arm64),
-windows amd64/arm64. Take the latest from
-`https://github.com/svetlovtech/capsa/releases/latest`, verify it against
-`checksums.txt`, unpack into a directory on `PATH`. With Go 1.27 installed,
-`go install github.com/svetlovtech/capsa/cmd/capsa@latest` works too.
+windows amd64/arm64. **The latest release today is `v0.1.0` (2026-12-02), and
+it predates the build on HelixDB** — the one the README describes: do not
+install it for that product. That build is `main`: with Go 1.27 installed,
+`go install github.com/svetlovtech/capsa/cmd/capsa@main` (it reports its
+version as `dev`), the image `ghcr.io/svetlovtech/capsa:edge`, or a clone and
+`docker compose up -d` (path A). The archive of the next release will be at
+`https://github.com/svetlovtech/capsa/releases/latest`: verify it against
+`checksums.txt` and unpack it into a directory on `PATH`.
 
 The shorter ways, when the user's system has them. Check the right column
 before you promise a row: the assets of the latest release at
@@ -104,7 +108,7 @@ before you promise a row: the assets of the latest release at
 
 | System | Install | Available |
 | --- | --- | --- |
-| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` (downloads the latest archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`; `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`) | from the release that pushes it — the script is in the tree, and its URL answered 404 on 2026-12-03 (0.1.0 was the latest release) |
+| Linux, macOS | `curl -fsSL https://raw.githubusercontent.com/svetlovtech/capsa/main/scripts/install.sh \| sh` (downloads the latest archive, checks `checksums.txt`, installs to `/usr/local/bin` or `~/.local/bin`; `--version vX.Y.Z`, `--prefix DIR`, `--dry-run`) | its URL answered 200 on 2026-12-05, but by default it installs `releases/latest` — `v0.1.0`, the build before HelixDB: offer it with `--version` only once the next release is out |
 | Debian, Ubuntu | `sudo apt install ./capsa_<version>_linux_amd64.deb` from the release | from the first release with Linux packages — 0.1.0 has archives only |
 | RHEL, Fedora | `sudo dnf install ./capsa_<version>_linux_amd64.rpm` | the same |
 | Alpine | `sudo apk add --allow-untrusted ./capsa_<version>_linux_amd64.apk` | the same |
