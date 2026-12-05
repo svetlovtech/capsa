@@ -314,12 +314,19 @@ func lastTwo(p string) string {
 }
 
 // The cache is where the binary was copied to, once: the file is there
-// already, and nothing is copied again.
+// already, and nothing is copied again. With HELIX_BIN the harness starts
+// the server from the given binary and the cache is never consulted (start):
+// the test then asserts that — the given binary is what runs, and no copy
+// out of the image is made.
 func TestCachedBinaryIsCopiedOnce(t *testing.T) {
 	shared, err := sharedServer()
 	require.NoError(t, err)
 	if shared.bin == "" {
 		t.Skip("the binary's server was adopted (HELIX_URL) or runs in a container: no binary was copied")
+	}
+	if given := os.Getenv("HELIX_BIN"); given != "" {
+		require.Equal(t, given, shared.bin, "with HELIX_BIN the server runs the given binary, not a copy out of the image")
+		return
 	}
 	path, err := cached(context.Background())
 	require.NoError(t, err)
