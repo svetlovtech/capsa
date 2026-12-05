@@ -196,7 +196,7 @@ jobs:
       # nothing on the Dockerfile that day). The default threshold: any
       # finding fails, and the SARIF still goes to the Security tab.
       - name: hadolint (the Dockerfile)
-        uses: hadolint/hadolint-action@v3
+        uses: hadolint/hadolint-action@v3.5.0
         with:
           dockerfile: Dockerfile
           format: sarif
@@ -230,7 +230,7 @@ jobs:
       # on 2026-12-05 (the newest tag v0.36.0; it installs its own pinned
       # Trivy, v0.70.0).
       - name: "Trivy (the gate: a fix exists)"
-        uses: aquasecurity/trivy-action@v0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: capsa:scan
           scanners: os
@@ -241,7 +241,7 @@ jobs:
       # The same scan with the unfixed ones in it, to the Security tab.
       - name: "Trivy (the report: the unfixed ones too)"
         if: always() && steps.build.outcome == 'success'
-        uses: aquasecurity/trivy-action@v0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: capsa:scan
           scanners: os

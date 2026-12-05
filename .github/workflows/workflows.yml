@@ -40,10 +40,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # v1: looked up at https://github.com/rhysd/actionlint/releases on
-      # 2026-12-05 (v1.7.12). A green run prints nothing and exits 0; a
-      # finding is a file:line with the expression and what is wrong in it.
-      - uses: rhysd/actionlint@v1
+      # The tool's repository publishes no floating tag (v1.7.12, v1.7.11, …)
+      # and is not an action: the image is pinned by its version tag on Docker
+      # Hub, looked up on 2026-12-05 (1.7.12; digest sha256:b1934ee5f1c5). A
+      # green run prints nothing and exits 0; a finding is a file:line with the
+      # expression and what is wrong in it.
+      - uses: docker://rhysd/actionlint:1.7.12
 
   zizmor:
     name: zizmor (report-only)
@@ -61,7 +63,7 @@ jobs:
       # run, and the gate is actionlint above.
       - name: zizmor
         continue-on-error: true
-        uses: zizmorcore/zizmor-action@v0
+        uses: zizmorcore/zizmor-action@v0.9.2
         with:
           inputs: .github/workflows
           online-audits: false
