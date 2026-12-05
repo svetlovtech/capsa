@@ -104,15 +104,28 @@ func leaseAnswer(ans *Answer, op string) (ClaimedTaskRow, bool, error) {
 // unknown id, or a concept that is not a task, is claimed=false too. The
 // dependencies are not checked here: that is the caller's read before.
 func (r *Repo) ClaimTask(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration) (TaskLease, bool, error) {
-	got, ok, err := r.claim(ctx, conceptID, tokenID, holder, lease)
+	got, ok, err := r.ClaimTaskRow(ctx, conceptID, tokenID, holder, lease)
 	if err != nil || !ok {
 		return TaskLease{}, false, err
 	}
 	return got.TaskLease, true, nil
 }
 
-// claim is ClaimTask with what the queue needs beside the lease: the task's
-// path and version, as the claim's own request read them.
+// ClaimTaskRow is ClaimTask with what a holder needs beside the lease: the
+// task's path and version, and the head of its journal (ClaimedTaskRow.Notes)
+// — all read by the claim's own request, so a claim sends no request more
+// for them.
+func (r *Repo) ClaimTaskRow(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
+	return r.claim(ctx, conceptID, tokenID, holder, lease)
+}
+
+// claimNotes is how many of the newest notes a claim reads back: what
+// task_claim shows is cut by the tool's byte budget, not here.
+const claimNotes = 10
+
+// claim is ClaimTaskRow: the task's path and version, as the claim's own
+// request read them, and the journal's head — the newest notes behind the
+// task it just took, read in the same request as the lease's read-back.
 func (r *Repo) claim(ctx context.Context, conceptID int64, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
 	w := newWrite("claim_task")
 	w.Bind("t", taskNode(conceptID))
@@ -124,11 +137,22 @@ func (r *Repo) claim(ctx context.Context, conceptID int64, tokenID, holder strin
 		helix.Prop(leaseUntil, until(w, lease)),
 	})
 	w.When("got", "free", helix.G().N(helix.NodeVar("free")).ValueMap(leaseProps...))
+	// The journal's head rides the read-back (task_notes.go): under the lane,
+	// so a claim that lost answers nothing of it, and in this request, so
+	// a claim sends no request more for it. One bound, as a page's.
+	w.When("notes", "free", headOf("free", claimNotes).ValueMap(noteProps...))
 	ans, err := r.Send(ctx, w)
 	if err != nil {
 		return ClaimedTaskRow{}, false, fmt.Errorf("claim task: %w", err)
 	}
-	return leaseAnswer(ans, "claim task")
+	got, ok, err := leaseAnswer(ans, "claim task")
+	if err != nil || !ok {
+		return ClaimedTaskRow{}, false, err
+	}
+	if got.Notes, err = ans.Notes("notes"); err != nil {
+		return ClaimedTaskRow{}, false, fmt.Errorf("claim task: the journal's head: %w", err)
+	}
+	return got, true, nil
 }
 
 // RenewTaskLease extends a live lease held by the token to now + lease. A
