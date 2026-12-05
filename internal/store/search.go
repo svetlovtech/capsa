@@ -142,6 +142,7 @@ func (r *Repo) search(ctx context.Context, f *Filter, limit int, m searchMode, o
 			helix.ProjectNamedBinding("hit", "ord", "ord"),
 			helix.ProjectNamedBinding("hit", "heading", "heading"),
 			helix.ProjectNamedBinding("hit", "text", "text"),
+			helix.ProjectNamedBinding("hit", "embedding_model", "embedding_model"),
 			helix.ProjectCurrentBinding("$id", "concept_id"),
 			helix.ProjectCurrentBinding("path", "path"),
 			helix.ProjectCurrentBinding("type", "type"),
@@ -250,6 +251,7 @@ func hitOf(row *Row) (Hit, error) {
 		Text:           present.Str("text"),
 		Version:        present.Int("version"),
 		Score:          present.Float32("score"),
+		EmbeddingModel: present.Str("embedding_model"),
 	}
 	return h, errors.Join(row.Err(), present.Err())
 }

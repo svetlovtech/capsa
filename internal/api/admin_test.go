@@ -272,6 +272,8 @@ func TestAdminSearchPlayground(t *testing.T) {
 		assert.Equal(t, "vector", hit["source"])
 		assert.Contains(t, hit, "search_score", "the vector's score stays beside the reranker's")
 		assert.NotContains(t, hit, "embedding", "never a vector in the answer")
+		assert.Equal(t, "fake", hit["embedding_model"], "the hit names the model that made its vector")
+		assert.Equal(t, false, hit["pending"], "a vector leg ranks the configured model's chunks alone")
 	}
 
 	// Rerank off: the vector's own order, and no second score.

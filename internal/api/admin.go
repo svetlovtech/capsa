@@ -217,7 +217,8 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	}
 	view := searchView{Result: *out, Hits: make([]hitView, len(out.Hits)), LatencyMs: out.LatencyMs}
 	for i := range out.Hits {
-		view.Hits[i] = hitView{Hit: out.Hits[i], Ord: out.Hits[i].Ord, Source: out.Hits[i].Source, SearchScore: out.Hits[i].SearchScore}
+		view.Hits[i] = hitView{Hit: out.Hits[i], Ord: out.Hits[i].Ord, Source: out.Hits[i].Source, SearchScore: out.Hits[i].SearchScore,
+			EmbeddingModel: out.Hits[i].EmbeddingModel, Pending: out.Hits[i].Pending}
 	}
 	respond(w, view, nil)
 }
@@ -233,12 +234,17 @@ type searchView struct {
 	LatencyMs int       `json:"latency_ms"`
 }
 
-// hitView is a hit with what explains it.
+// hitView is a hit with what explains it: its place in the concept, the leg
+// that placed it, the source's score under the reranker's, and the model
+// that made the chunk's vector — pending while it is not the configured
+// identity's. Never the vector.
 type hitView struct {
 	service.Hit
-	Ord         int      `json:"ord"`
-	Source      string   `json:"source"`
-	SearchScore *float32 `json:"search_score,omitempty"`
+	Ord            int      `json:"ord"`
+	Source         string   `json:"source"`
+	SearchScore    *float32 `json:"search_score,omitempty"`
+	EmbeddingModel string   `json:"embedding_model,omitempty"`
+	Pending        bool     `json:"pending"`
 }
 
 // statusView is the installation's configuration state as the console shows

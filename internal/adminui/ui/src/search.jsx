@@ -42,6 +42,10 @@ function Hit({ hit, place, onMore }) {
           <span>
             {hit.type} · {hit.status} · {hit.trust_tier} · v{hit.version} · chunk {hit.ord}
           </span>
+          <span>
+            {hit.embedding_model ? `vector by ${hit.embedding_model}` : 'no vector model recorded'}
+            {hit.pending ? ' · pending' : ''}
+          </span>
           <a className="hit-open" href="/admin/legacy/">
             Open in the reader
           </a>

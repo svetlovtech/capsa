@@ -155,9 +155,11 @@ latency, and says when the answer is a fallback or is flagged low confidence.
 **The hit's margin is the signature move**: the place, the score in tabular
 figures, the vector's score in small under the reranker's, the source as a
 chip with a text label. The body is the heading, the text as the agent reads
-it (line breaks kept) and the path, with «more like this chunk» re-running the
-search on the hit's text. Until the content browser has its screen a hit links
-the old page, not the concept. Under the tables: the newest rows of the query
+it (line breaks kept), the model that made the chunk's vector — «pending»
+while the index pass owes it another — and the path, with «more like this
+chunk» re-running the search on the hit's text. Until the content browser has
+its screen a hit links the old page, not the concept. Under the tables: the
+newest rows of the query
 log — mode, latency, count — filtered by tool and mode (the log keeps no
 bundle), and a row runs its query again from what the page holds. The query is
 content: it lives in the page's memory alone, never in a URL or a storage.
@@ -308,6 +310,21 @@ system Chrome, no browser download), twice:
    request return to the form). The drive found the heading taking focus from
    the form's first field (a passive effect after `autoFocus`): fixed in
    `View`.
+6. **The search playground (2026-12-05).** The same Chrome over the built
+   bundle against a stub of the routes the screen reads (`/me`, `/status`,
+   `/bundles`, `/search`, `/queries`): **39 checks, 0 failures**. The route;
+   one leg — the head with the mode, the reranker and the latency, the
+   source chip with a text label, both scores, the text's line break,
+   tabular figures, the model that made the hit's vector; two legs — one
+   table each, a hit keeping its place in both, a pending vector named;
+   «more like this chunk»; the empty answer, the fallback, low confidence;
+   the history's rows, filter and re-run; the four widths without a sideways
+   scroll; dark mode; one `h1`, no skipped heading, every button named; no
+   storage, no console error; and the AA contrast gate — every text of the
+   screen's main area over its effective background, 4.5:1 (3:1 for large
+   text), 71 texts in each mode. It found a hidden column header escaping
+   the history's scroll wrapper (the page 929 px wide at 768): a visible
+   header now. Not run yet: the drive against a live instance.
 
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
