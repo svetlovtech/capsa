@@ -25,6 +25,7 @@
     <link rel="stylesheet" href="signal.css" />
     <link rel="stylesheet" href="playground.css" />
     <link rel="stylesheet" href="flow.css" />
+    <link rel="stylesheet" href="semantic.css" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="capsa" />
     <meta property="og:title" content="capsa · A memory for your next chat" />
@@ -68,6 +69,7 @@
     <script src="app.js" defer></script>
     <script src="signal.js" defer></script>
     <script src="flow.js" defer></script>
+    <script src="semantic.js" defer></script>
   </head>
   <body id="top">
     <a class="skip" href="#main">Skip to content</a>
@@ -248,6 +250,59 @@ docker compose exec capsa /capsa token create --name agent --scopes read,write -
 CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
             </details>
           </div>
+        </section>
+        <section class="meaning" id="meaning" aria-labelledby="meaning-title">
+          <div class="meaning-copy">
+            <h2 id="meaning-title">Ask in your <em>own words.</em></h2>
+            <p>Search by meaning can find a note even when you remember it in different words. Follow a question through this sample hiking guide.</p>
+            <div class="meaning-queries" role="group" aria-label="Try a question" hidden>
+              <button type="button" data-search="meeting" aria-pressed="true">Where do we gather?</button>
+              <button type="button" data-search="tabs" aria-pressed="false">How do I find my chapter?</button>
+              <button type="button" data-search="paper" aria-pressed="false">Can I scribble in my guide?</button>
+            </div>
+            <noscript><p>“Where do we gather?” finds the saved meeting place.</p></noscript>
+          </div>
+          <figure class="meaning-map">
+            <svg viewBox="0 0 544 300" fill="none" aria-hidden="true" focusable="false">
+              <defs>
+                <radialGradient id="meaning-light"><stop stop-color="white"/><stop offset=".38" stop-color="#e5e5e5"/><stop offset=".73" stop-color="#6d6d6d"/><stop offset="1" stop-color="black"/></radialGradient>
+                <mask id="meaning-focus" maskUnits="userSpaceOnUse" x="0" y="0" width="544" height="300">
+                  <ellipse class="meaning-light" cx="149" cy="87" rx="133" ry="94" fill="url(#meaning-light)"/>
+                </mask>
+              </defs>
+              <use href="semantic-terrain.svg#landscape"></use>
+              <g mask="url(#meaning-focus)" color="#efae82"><use href="semantic-terrain.svg#refraction"></use></g>
+              <g class="meaning-route" data-route="tabs">
+                <path class="meaning-line" pathLength="1" d="M77 252C119 244 123 208 167 213S237 190 249 159S285 127 273 96Q262 71 264 52"/>
+                <g transform="translate(264 52)">
+                  <ellipse class="meaning-ripple" rx="29" ry="10" transform="rotate(-9)"/>
+                  <circle class="meaning-dot" r="3.2"/><text class="meaning-label" x="0" y="-16">Chapter tabs</text>
+                </g>
+              </g>
+              <g class="meaning-route" data-route="paper">
+                <path class="meaning-line" pathLength="1" d="M77 252C115 247 132 222 177 228S270 253 305 222S340 204 366 196S395 156 415 141"/>
+                <g transform="translate(415 141)">
+                  <ellipse class="meaning-ripple" rx="31" ry="11" transform="rotate(-9)"/>
+                  <circle class="meaning-dot" r="3.2"/><text class="meaning-label" x="14" y="-12">Paper choice</text>
+                </g>
+              </g>
+              <g class="meaning-route is-match" data-route="meeting">
+                <path class="meaning-line" pathLength="1" d="M77 252C115 242 111 216 136 207S171 186 157 160S136 120 149 87"/>
+                <g transform="translate(149 87)">
+                  <ellipse class="meaning-ripple" rx="34" ry="10" transform="rotate(-9)"/>
+                  <circle class="meaning-dot" r="3.2"/><text class="meaning-label" x="-12" y="-13" text-anchor="end">Meeting place</text>
+                </g>
+              </g>
+              <g class="meaning-origin" transform="translate(77 252)">
+                <path d="M0 -5 5 0 0 5 -5 0Z"/><text class="meaning-label" x="0" y="24">Your question</text>
+              </g>
+            </svg>
+            <figcaption aria-live="polite" aria-atomic="true">
+              <div data-answer="meeting"><a href="galaxy/trailhead.md">Meeting place <span aria-hidden="true">↗</span></a><p>“The example walk starts beside the old station clock.”</p></div>
+              <div data-answer="tabs" hidden><a href="galaxy/edge-tabs.md">Chapter tabs <span aria-hidden="true">↗</span></a><p>“Cut a ridge, wave and leaf into the three chapter tabs.”</p></div>
+              <div data-answer="paper" hidden><a href="galaxy/paper-stock.md">Paper choice <span aria-hidden="true">↗</span></a><p>“It takes pencil notes and keeps the field maps readable in daylight.”</p></div>
+            </figcaption>
+          </figure>
         </section>
         <section class="flow-section" id="choices" aria-labelledby="work-title">
           <div class="flow-heading">
