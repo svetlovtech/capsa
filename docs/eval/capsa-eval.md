@@ -20,7 +20,12 @@ documents, so it is passed by path and never written to the tree.
 1. **The import.** The corpus directory is imported under `--slug` (the default is
    `eval-<the directory's name>`), with `--wrap` on: the plain markdown becomes concepts, as
    `capsa import --wrap` does. A failed import leaves what it wrote and the error says how far
-   it came. `--no-import` asks the questions of what is stored already.
+   it came. `--no-import` asks the questions of what is stored already. **`--corpus` is the
+   directory the question set was made against**: a gold file is matched as the tool spells a
+   concept of that directory (its path under it, no bundle, no `.md`), so a directory above it
+   gives every concept a leading folder — no gold is found and every arm scores 0, at the
+   import's cost. That is how the first real run went (2026-12-05, 11:11 UTC): a correct
+   import of 898 concepts and four arms at 0.
 2. **The indexing step.** The chunks left pending are embedded, as `capsa import` does.
 3. **The questions.** One `Search` a question, in process — no server, no token: the call
    `memory_search` makes, no bundle named, `limit` 50 (`-l`, 1 to 50).
