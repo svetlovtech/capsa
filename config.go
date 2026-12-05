@@ -142,14 +142,6 @@ type Config struct {
 	// property. Off, the word search reads a chunk's `text` as the engine
 	// tokenises it.
 	FTSNorm bool
-	// RankTrust, RankFresh and RankType are the ranking signals without a
-	// model (CAPSA_RANK_TRUST, CAPSA_RANK_FRESH, CAPSA_RANK_TYPE), each off by
-	// default: on, they re-order a search's hits before the cut — a higher
-	// trust tier within a band of the score, a stale concept below every
-	// fresh one, a type's order from the bundle's settings.
-	RankTrust bool
-	RankFresh bool
-	RankType  bool
 	// IndexInterval is how often the worker embeds chunks left pending and
 	// releases the task leases that ran out.
 	IndexInterval time.Duration
@@ -265,16 +257,6 @@ func LoadConfig(envFile string) (Config, error) {
 	if v := os.Getenv("CAPSA_FTS_NORM"); v != "" {
 		if cfg.FTSNorm, err = strconv.ParseBool(v); err != nil {
 			return cfg, fmt.Errorf("CAPSA_FTS_NORM must be a boolean, got %q", v)
-		}
-	}
-	for _, sw := range []struct {
-		name string
-		to   *bool
-	}{{"CAPSA_RANK_TRUST", &cfg.RankTrust}, {"CAPSA_RANK_FRESH", &cfg.RankFresh}, {"CAPSA_RANK_TYPE", &cfg.RankType}} {
-		if v := os.Getenv(sw.name); v != "" {
-			if *sw.to, err = strconv.ParseBool(v); err != nil {
-				return cfg, fmt.Errorf("%s must be a boolean, got %q", sw.name, v)
-			}
 		}
 	}
 	if cfg.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
@@ -566,9 +548,6 @@ func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *s
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
 		EmbeddingsTitleFirst: c.EmbeddingsRecipe == service.RecipeV2,
 		NormalisedWords:      c.FTSNorm,
-		RankTrust:            c.RankTrust,
-		RankFresh:            c.RankFresh,
-		RankType:             c.RankType,
 	}), nil
 }
 
