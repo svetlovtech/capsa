@@ -178,6 +178,8 @@ capsa import --dir ~/skills --slug kb --skills   # a directory of Agent Skills, 
 capsa export --slug kb --dir /tmp/kb             # the same files back, plus a generated index.md
 ```
 
+Links in the generated index encode paths as OKF URI references. The concept filenames and contents keep their original bytes.
+
 `status` absent means `stable`; `draft` and `stable` are current knowledge and searchable, `deprecated` is kept for links and history. The trust tier comes from `verified` events (`human:` verifiers make `human-reviewed`, anything else `machine-confirmed`); a `verified` event that is added or changed takes the `admin` scope. Links between concepts become a graph that `memory_get` returns as neighbours. Unknown keys and types are kept as written. Plain markdown without frontmatter comes in with `--wrap`. A bundle goes in as files and comes back out as the same files: what the graph keeps is a projection — parsed properties to filter on, chunks to search, the edges between concepts, and the file verbatim to export.
 
 ### From Basic Memory

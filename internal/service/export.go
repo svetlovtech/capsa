@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path"
 	"slices"
@@ -69,12 +70,23 @@ func writeBundle(dir string, b *store.Bundle, rows []store.ConceptContent) error
 		byPath[r.Path] = r
 	}
 	for _, p := range paths {
-		fmt.Fprintf(&sb, "- [%s](%s.md)\n", indexLinkText(byPath[p]), p)
+		fmt.Fprintf(&sb, "- [%s](%s)\n", indexLinkText(byPath[p]), indexLinkTarget(p+".md"))
 	}
 	if err := root.WriteFile("index.md", []byte(sb.String()), 0o600); err != nil {
 		return fmt.Errorf("write index.md: %w", err)
 	}
 	return nil
+}
+
+// indexLinkTarget escapes raw file names for a relative OKF URI reference.
+// Escape each segment separately so the slashes still mark directories.
+func indexLinkTarget(file string) string {
+	segments := strings.Split(file, "/")
+	for i, segment := range segments {
+		// QueryEscape escapes reserved characters. URI paths spell a space %20.
+		segments[i] = strings.ReplaceAll(url.QueryEscape(segment), "+", "%20")
+	}
+	return strings.Join(segments, "/")
 }
 
 // indexBrackets keeps a title from breaking its own link: a bracket in the
