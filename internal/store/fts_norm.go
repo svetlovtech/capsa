@@ -240,8 +240,8 @@ func (r *Repo) FillTextNorm(ctx context.Context, after int64, limit int, opts ..
 		return 0, after, opErr("fill normalised words", err)
 	}
 	if len(rows) == 0 {
-		// Nothing is left: an empty request is not one to the engine
-		// ("planner error: batch batch requires at least 1 entry(s), got 0").
+		// Nothing is left: an empty request is not one to the engine — its
+		// planner refuses a batch with no entry in it.
 		return 0, after, nil
 	}
 	w := newWrite("fill_chunk_text_norm")
