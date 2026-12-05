@@ -239,6 +239,11 @@ func (r *Repo) FillTextNorm(ctx context.Context, after int64, limit int, opts ..
 	if err != nil {
 		return 0, after, opErr("fill normalised words", err)
 	}
+	if len(rows) == 0 {
+		// Nothing is left: an empty request is not one to the engine
+		// ("planner error: batch batch requires at least 1 entry(s), got 0").
+		return 0, after, nil
+	}
 	w := newWrite("fill_chunk_text_norm")
 	for i := range rows {
 		n := strconv.Itoa(i)
