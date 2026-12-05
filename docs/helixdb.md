@@ -142,32 +142,44 @@ fingerprint property on `Chunk` with an equality index) is what closes a full
 move; it is a change of the schema and is not built.
 
 **The times on this shape** (`BenchmarkH1UsagePreread`, 2026-12-05, in
-memory, a vector on every chunk, p50 / p95 ms; one run):
+memory, a vector on every chunk, p50 / p95 ms; one run, after the create lane
+was left out):
 
-| chunks | the stored chunking | the common edit | every chunk moved |
+| chunks | the stored chunking, no version expected | under an expected version | the common edit |
 |---|---|---|---|
-| 3 | 10.0 / 17.0 | 12.9 / 20.3 | 13.6 / 17.6 |
-| 300 | 32.7 / 37.1 | 48.6 / 59.3 | 724.7 / 858.4 |
-| 1,000 | 59.2 / 72.9 | 108.9 / 132.2 | 8,995.9 / 9,634.7 |
-| 8,000 | 408.1 / 456.0 | 2,309.5 / 2,427.6 | — |
+| 3 | 7.6 / 9.6 | 7.9 / 10.2 | 14.3 / 16.6 |
+| 300 | 16.3 / 22.5 | 14.6 / 17.4 | 27.2 / 33.4 |
+| 1,000 | 24.8 / 28.0 | 24.5 / 28.5 | 73.5 / 76.5 |
+
+The same benchmark, the run before the create lane was left out — every
+chunk moved sends no row on that lane and is not touched by the change:
+13.6 / 17.6 at 3 chunks, 724.7 / 858.4 at 300 and 8,995.9 / 9,634.7 at
+1,000. Its other sizes are an upper bound for the two first shapes, the
+create lane's rows included: the stored chunking 19.2 / 23.1 at 100 chunks,
+124.9 / 169.6 at 2,000, 204.1 / 232.3 at 4,000 and 408.1 / 456.0 at 8,000;
+the common edit 24.1 / 29.9, 284.1 / 343.1, 743.2 / 750.3 and
+2,309.5 / 2,427.6.
 
 Before, the stored chunking at 300 chunks answered 1.27 MB and took
 519.9 / 600.8. The bytes are gone; the time is not the chunks' alone:
 
-- **The rows still travel when no version is expected.** The create lane
-  stands beside the update one and its rows go with it — 48 KB at 300 chunks
-  and 134 KB at 1,000, against 9 KB under an expected version — and the
-  engine walks them under the refused lane. At 300 chunks the write's own
-  request takes 9.2 ms with them and 6.2 without; the whole write 23.4 and
-  17.7 ms (three chunks: 10.1 and 8.3). With 1,000 rows the client spends
-  about 31 ms between the three requests, 7.6 ms without a row.
-- **The pre-read** is 0.7 ms at three chunks, 3.7 at 300 and 10.3 at 1,000 —
-  about 10 µs a chunk for its ordinal, heading and text.
+- **The create lane is carried only when the read found nothing.** With no
+  version expected the request used to carry it beside the update one —
+  refused, and the engine walked its rows: every row of the stored chunking,
+  48 KB at 300 chunks and 134 KB at 1,000. The write's own request took
+  9.2 ms with them and 6.2 without, the whole write 23.4 and 17.7 ms. The
+  stored chunking now sends 8.4 KB at 300 chunks, with or without a version;
+  a concept removed between the read and the write is read again and made
+  then, one round more.
+- **The pre-read** is 0.7 ms at three chunks, 4.2 at 300 and 10.0 at 1,000 —
+  about 12 µs a chunk for its ordinal, heading and text. A write of 300
+  chunks stands at about twice one of three — 2.14 with no version expected,
+  1.85 under one, in this run — and this read is the margin: the same index
+  that closes a full move closes it.
 - **A full move is the scan squared**: 725 ms at 300 chunks, 9.0 s at 1,000.
 - **The common edit** marks with the kept list and drops, two walks of the
-  concept's chunks: 16 ms over the stored chunking at 300 chunks, 50 at
-  1,000 — and about 3.3 times more a doubling of the chunks from 1,000 on:
-  1.9 s more at 8,000.
+  concept's chunks: 11 ms over the stored chunking at 300 chunks, 49 at
+  1,000.
 
 Measured through the Go SDK on the image (2026-12-04):
 
