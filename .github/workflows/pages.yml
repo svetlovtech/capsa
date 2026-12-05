@@ -92,3 +92,45 @@ jobs:
           path: resources-*.md
           if-no-files-found: error
 
+  public:
+    if: inputs.suite == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: [nfcorpus, scifact]
+        mode: [fts, vector]
+    env:
+      DATASET: ${{ matrix.dataset }}
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Rebuild test split from the verified upstream archive
+        run: python3 scripts/public_benchmark.py prepare --out "$RUNNER_TEMP/beir" --dataset "$DATASET"
+      - name: Run local embeddings
+        if: matrix.mode == 'vector'
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama:0.40.21
+          for i in {1..120}; do if curl -fsS http://127.0.0.1:11434/api/version; then break; fi; sleep 1; done
+          docker exec ollama ollama pull all-minilm:22m
+          curl -fsS http://127.0.0.1:11434/api/tags | jq '.models[]|{name,digest}'
+      - name: Run capsa eval
+        env:
+          CAPSA_EMBEDDINGS_BASE_URL: http://127.0.0.1:11434/v1
+          CAPSA_EMBEDDINGS_MODEL: all-minilm:22m
+          CAPSA_EMBEDDINGS_DIM: 384
+        run: bash scripts/public-benchmark.sh "$DATASET" "$MODE" "$RUNNER_TEMP/beir" "$RUNNER_TEMP/result"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: beir-${{ matrix.dataset }}-${{ matrix.mode }}
+          path: ${{ runner.temp }}/result/
+          if-no-files-found: error
+
