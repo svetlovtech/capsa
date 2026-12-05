@@ -4,15 +4,16 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
@@ -25,12 +26,11 @@ type credential struct {
 	token     *store.Token
 }
 
-// newService is the service over a scratch database. The pool comes back too,
-// so that a test can take the token store away.
-func newService(t *testing.T) (*service.Service, *pgxpool.Pool) {
+// newService is the service over an empty graph on the test binary's server.
+func newService(t *testing.T) *service.Service {
 	t.Helper()
-	pool := testdb.New(t)
-	return service.New(store.New(pool), embed.NewFake(1024), slog.New(slog.DiscardHandler), service.Config{}), pool
+	client := testdb.New(t)
+	return service.New(store.New(client), embed.NewFake(1024), slog.New(slog.DiscardHandler), service.Config{})
 }
 
 // mint issues a token of the scopes on the service.
@@ -73,7 +73,7 @@ func assertRefusal(t *testing.T, rec *httptest.ResponseRecorder, status int, wan
 }
 
 func TestWrapRejects(t *testing.T) {
-	svc, _ := newService(t)
+	svc := newService(t)
 	reader := mint(t, svc, "reader", store.ScopeRead)
 	revoked := mint(t, svc, "revoked", store.ScopeRead, store.ScopeWrite)
 	require.NoError(t, svc.RevokeToken(t.Context(), "admin", revoked.token.ID))
@@ -107,7 +107,7 @@ func TestWrapRejects(t *testing.T) {
 }
 
 func TestWrapAccepts(t *testing.T) {
-	svc, _ := newService(t)
+	svc := newService(t)
 	writer := mint(t, svc, "writer", store.ScopeRead, store.ScopeWrite)
 	auditor := mint(t, svc, "auditor", store.ScopeAdmin)
 
@@ -141,17 +141,31 @@ func TestWrapAccepts(t *testing.T) {
 }
 
 // A token store that fails answers 503, not 403: "invalid token" made agents
-// re-issue tokens that were perfectly good.
+// re-issue tokens that were perfectly good. The store fails behind a client
+// of a server nothing runs: a closed client would still answer.
 func TestWrapStoreUnavailable(t *testing.T) {
-	svc, pool := newService(t)
+	svc := newService(t)
 	writer := mint(t, svc, "writer", store.ScopeWrite)
-	pool.Close() // the test's own cleanup closes it again, which is a no-op
+	dead := service.New(store.New(closedClient(t)), embed.NewFake(1024), slog.New(slog.DiscardHandler), service.Config{})
 
 	var reached bool
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
-	rec := call(t, Wrap(svc, store.ScopeWrite, next), "Bearer "+writer.plaintext)
+	rec := call(t, Wrap(dead, store.ScopeWrite, next), "Bearer "+writer.plaintext)
 	assert.False(t, reached)
 	assertRefusal(t, rec, http.StatusServiceUnavailable, "Token storage is unavailable, try again later")
+}
+
+// closedClient is a client of a server nothing listens on: every request to
+// it is refused at once.
+func closedClient(t *testing.T) *helixdb.Client {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	c, err := helixdb.New("http://" + l.Addr().String())
+	require.NoError(t, err)
+	require.NoError(t, l.Close())
+	t.Cleanup(func() { _ = c.Close() })
+	return c
 }
 
 func TestWithTokenFrom(t *testing.T) {

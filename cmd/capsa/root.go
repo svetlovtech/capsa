@@ -3,19 +3,16 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/spf13/cobra"
 
 	"github.com/svetlovtech/capsa"
-	"github.com/svetlovtech/capsa/internal/database"
+	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/service"
-	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // cli carries what every command needs: the configuration and the logger,
@@ -25,7 +22,9 @@ type cli struct {
 	cfg    capsa.Config
 	logger *slog.Logger
 	svc    *service.Service
-	pool   *pgxpool.Pool
+	// client is the connection to the HelixDB server of the lazily opened
+	// service.
+	client *helixdb.Client
 }
 
 // newRootCmd builds the command tree.
@@ -33,11 +32,11 @@ func newRootCmd() *cobra.Command {
 	c := &cli{}
 	root := &cobra.Command{
 		Use:   "capsa",
-		Short: "A memory and knowledge base for AI agents over PostgreSQL",
-		Long: "capsa keeps OKF knowledge bundles in PostgreSQL with pgvector and pg_search, and serves\n" +
+		Short: "A memory and knowledge base for AI agents over HelixDB",
+		Long: "capsa keeps OKF knowledge bundles in HelixDB, and serves\n" +
 			"them to agents over MCP, searched by meaning and by words and consolidated by the agent.\n" +
-			"Nothing is hosted but the database: the binary creates and migrates its own schema.\n" +
-			"It stores plaintext. A database that capsa 0.1.0 sealed is opened by `capsa decrypt`.",
+			"Nothing is hosted but the database: the binary builds the indexes of its graph at every start.\n" +
+			"It stores plaintext.",
 		Version:       version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -57,86 +56,64 @@ func newRootCmd() *cobra.Command {
 	}
 	root.AddCommand(
 		newServeCmd(c), newReadyCmd(c), newDoctorCmd(c), newTokenCmd(c), newImportCmd(c), newExportCmd(c),
-		newIndexCmd(c), newStatsCmd(c), newVersionCmd(), newDecryptCmd(c),
+		newIndexCmd(c), newStatsCmd(c), newVersionCmd(),
 		newLintCmd(c), newMCPCmd(c), newConfigCmd(c),
 	)
 	return root
 }
 
 // load reads the configuration and builds the logger. ENV_FILE names the env
-// file; .env in the working directory otherwise, when it exists. A content
-// key in the environment stops every command but decrypt — the one command
-// that reads it — with the way out in the message: capsa stores plaintext,
-// and no setting of the server takes a key any more.
-func (c *cli) load(name string) error {
+// file; .env in the working directory otherwise, when it exists.
+func (c *cli) load(_ string) error {
 	cfg, err := capsa.LoadConfig(os.Getenv("ENV_FILE"))
 	if err != nil {
 		return fmt.Errorf("configuration: %w", err)
 	}
 	c.cfg, c.logger = cfg, cfg.NewLogger()
-	// LoadConfig has read the env file into the environment, so a key there
-	// is seen here like an exported one.
-	if name != "decrypt" && contentKeyConfigured() {
-		return errContentKeySet
-	}
 	return nil
 }
 
-// errContentKeySet refuses a command run with a content key configured.
-var errContentKeySet = errors.New(contentKeyEnvName + " is set: capsa stores plaintext and seals nothing, and the key is no longer a setting. " +
-	"To leave a database that capsa 0.1.0 sealed, run `capsa decrypt --yes` with the key that sealed it — the one command that reads the key — " +
-	"then remove " + contentKeyEnvName + " and " + contentKeyFileEnvName + " from the environment and run this command again")
-
-// service opens the database, applies the migrations (so an import works
-// before the server has ever started) and wires the service with the
-// configured embeddings provider. It is opened once per process.
+// service opens the connection to the HelixDB server, builds the indexes of
+// the graph that are missing (so an import works before the server has ever
+// started) and wires the service with the configured embeddings provider.
+// It is opened once per process.
 func (c *cli) service() (*service.Service, error) {
-	return c.openService(nil)
-}
-
-// openService is service with the repository's key: nil for every command —
-// capsa stores plaintext — and the key that sealed a 0.1.0 database for
-// `capsa decrypt` alone.
-func (c *cli) openService(box *store.Box) (*service.Service, error) {
 	if c.svc != nil {
 		return c.svc, nil
 	}
 	ctx := context.Background()
-	pool, err := database.OpenWithVector(ctx, c.cfg.DatabaseURL, c.cfg.VectorEFSearch)
+	client, err := c.cfg.NewClient()
 	if err != nil {
 		return nil, fmt.Errorf("open the database: %w", err)
 	}
-	svc, err := c.wire(ctx, pool, box)
+	svc, err := c.wire(ctx, client)
 	if err != nil {
-		pool.Close()
+		_ = client.Close()
 		return nil, err
 	}
-	c.pool, c.svc = pool, svc
+	c.client, c.svc = client, svc
 	return svc, nil
 }
 
-func (c *cli) wire(ctx context.Context, pool *pgxpool.Pool, box *store.Box) (*service.Service, error) {
-	if err := database.MigrateUp(ctx, c.cfg.DatabaseURL, c.logger); err != nil {
-		return nil, fmt.Errorf("migrate the database: %w", err)
-	}
+func (c *cli) wire(ctx context.Context, client *helixdb.Client) (*service.Service, error) {
 	provider, err := c.cfg.NewProvider()
 	if err != nil {
 		return nil, fmt.Errorf("embeddings configuration: %w", err)
 	}
-	repo, err := c.cfg.NewRepo(ctx, pool)
+	repo, err := c.cfg.NewRepo(ctx, client)
 	if err != nil {
-		// What NewRepo refuses is the database's to refuse — the pg_search
-		// extension, the word search's — and the error is the doctor's own.
+		// What NewRepo refuses is the server's to refuse — an index that
+		// exists with another definition, a build the server blocks — and
+		// the error is the doctor's own.
 		return nil, fmt.Errorf("configuration: %w", err)
 	}
-	repo.SetBox(box)
 	return c.cfg.NewService(repo, provider, c.logger) //nolint:wrapcheck // its one error is the reranker's, worded with the setting's name already
 }
 
-// close releases the database of a lazily opened service.
+// close releases the connection of a lazily opened service.
 func (c *cli) close() {
-	if c.pool != nil {
-		c.pool.Close()
+	if c.client != nil {
+		_ = c.client.Close()
 	}
 }
 

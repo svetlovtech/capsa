@@ -19,8 +19,8 @@ import (
 // (storing the bundle without its fixes again, straight through the
 // repository) is not timed.
 func BenchmarkFixBundle1000(b *testing.B) {
-	pool := testdb.New(b)
-	svc := New(store.New(pool), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
+	client := testdb.New(b)
+	svc := New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := &store.Token{Name: "bench", Scopes: []string{store.ScopeWrite, store.ScopeSkills}}
 	bundle, err := svc.CreateBundle(context.Background(), "bench", "bench", "", "")
 	if err != nil {

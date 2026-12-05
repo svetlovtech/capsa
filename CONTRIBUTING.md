@@ -5,13 +5,13 @@ Thanks for your interest. This guide gets you from a clone to a passing PR in un
 ## Prerequisites
 
 - **Go 1.27** (the module pins `go 1.27.0`, toolchain `go1.27.4`; a newer toolchain downloads itself).
-- **PostgreSQL 15 or newer with pgvector 0.7.0 or newer and pg_search 0.27 or newer (ParadeDB).** pgvector stores the `halfvec(1024)` the schema keeps (it arrived in 0.7.0); pg_search is what search by words runs on. The easiest way is Docker — ParadeDB's image carries both and preloads pg_search:
+- **A HelixDB server** — v0.0.21 is what capsa is tested on. capsa stores plaintext: the graph holds the knowledge in the clear, so run one on loopback and give it no data you would not show. Usually there is nothing to install: the test harness (`internal/testdb`) copies the server binary out of the image once, into `os.UserCacheDir()/capsa/`, and starts one server per test binary. `HELIX_BIN` names a binary you already have and `HELIX_URL` a server that already runs; on a system where that Linux binary cannot run, the harness starts one container per test binary instead. To start one by hand:
 
   ```bash
-  docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres paradedb/paradedb:0.27.1-pg17
+  docker run -d --rm -p 127.0.0.1:6969:8080 -e HELIX_TELEMETRY_LEVEL=off ghcr.io/helixdb/helixdb:v0.0.21
   ```
 
-  On a cluster you already run, ParadeDB's packages for PostgreSQL 15+ are on its GitHub Releases (Debian 12/13, Ubuntu 24.04/26.04, RHEL 9/10, macOS 15/26), and pg_search must be in `shared_preload_libraries` before the server restarts — the same list the README's install rows and the setup skill carry (docs.paradedb.com, read 2026-12-04).
+  The image's telemetry is on by default: the line above turns it off. A server named by `HELIX_URL` must keep its graph in memory — no `HELIX_DATA_DIR` on a volume — because the harness empties it before every test, and it refuses one on a volume.
 
 - **golangci-lint v2** — the lint gate. The configuration is `.golangci.yml` at the repo root.
 
@@ -26,16 +26,16 @@ go vet ./...
 
 ## Running the tests
 
-The tests that touch the database need the instance above. Without `DB_PORT` they skip; with `DB_PORT` set and PostgreSQL not answering, they fail.
+The tests that touch the store need the server above. Without `HELIX_URL` or `HELIX_BIN` they skip, and the message names the ways to give them one — a skip is not a pass. With one, every test gets an empty graph with every index of the schema built.
 
 ```bash
-DB_PORT=5432 DB_USER=postgres DB_PASSWORD=postgres go test -race -shuffle=on -count=1 ./...
-make cover DB_PORT=5432 DB_PASSWORD=postgres   # the same, with a profile: the coverage per package and the total
+go test -race -shuffle=on -count=1 ./...
+make cover   # the same, with a profile: the coverage per package and the total
 ```
 
-CI runs the suite with `-race -shuffle=on`, gates the total coverage at 70 % and uploads the profile to Codecov; `make coverage-gate` is that gate in one command. The tree covers 90.9 % of the statements (measured 2026-12-03); the gate is a floor, not a target.
+CI copies the server out of the pinned image into `HELIX_BIN`, fails the job when neither `HELIX_BIN` nor `HELIX_URL` is set, and runs the suite with `-race -shuffle=on`; it gates the total coverage at 70 % and uploads the profile to Codecov — `make coverage-gate` is that gate in one command. The gate is a floor, not a target.
 
-The word search needs the server to stay on custom plans for its statements; capsa sets that on every connection it opens (`internal/database`, `searchPlanMode`), and the tests' pools come from the same door — a pool made by hand around it may plan generically, and under a generic plan pg_search 0.27.1 fails (`pdb.score` is evaluated by no ParadeDB scan). `DB_HOST` (default `127.0.0.1`), `DB_NAME` (default `postgres`) and `DB_SSLMODE` (default `disable`) can be overridden the same way. Every database test gets a fresh scratch database (`capsa_<timestamp>`), migrates it the way the binary does, and drops it at the end — you need a role that may `CREATE DATABASE` and create both extensions — `CREATE EXTENSION vector` and `CREATE EXTENSION pg_search CASCADE` — which `postgres` is on the ParadeDB image. The scratch databases come from `internal/testdb`: `testdb.New(t)` (migrated, with a pool) or `testdb.Create(t)` (empty, a DSN — for a test that applies the migrations itself).
+The scratch graphs come from `internal/testdb`: `store.New(testdb.New(t))`. One server serves a whole test binary and its graph is emptied before every test, so the tests of a package that use it never call `t.Parallel()`, and every such package carries `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`, which stops the server at the end; without it the server's working directory stays behind. `testdb.Another(t, …)` gives a test a second server.
 
 Lint and format:
 
@@ -60,7 +60,7 @@ The rule that keeps parallel branches mergeable is ownership: the plan (or the b
 Whoever merges does it with `git merge`, one branch at a time, resolves the conflicts in the shared files (the `[Unreleased]` list of the CHANGELOG first of all), and then — [journal 013](docs/journal/013-2026-12-03-what-five-clean-branches-did-to-each-other.md):
 
 - **Builds and vets before anything else.** Git reports a conflict when two branches change the same lines; it reports nothing when two branches add a function of the same name to two files of one package, and that is a compile error.
-- **Runs every gate after each merge** — build, vet, fmt, lint, the suite with the database, smoke — and calls a merge done only when they are green on the merged tree, not when its last conflict is resolved.
+- **Runs every gate after each merge** — build, vet, fmt, lint, the suite with a server, smoke — and calls a merge done only when they are green on the merged tree, not when its last conflict is resolved.
 - **Removes a worktree only when its agent's run has ended**: its final report is in, or the session list says it is idle. A clean tree proves nothing about a running agent.
 
 ## The journal
@@ -71,21 +71,21 @@ Whoever merges does it with `git merge`, one branch at a time, resolves the conf
 
 - **Formatting** is `gofmt` and `goimports`, through `golangci-lint fmt`. Don't hand-format.
 - **Lint** is `golangci-lint run ./...` with `.golangci.yml`: 44 linters, among them `errcheck`, `govet`, `staticcheck`, `errorlint`, `wrapcheck`, `gosec`, `gocritic`, `revive` (21 rules) and `modernize`, each clean on the whole tree. A `//nolint` must name the linter and carry a reason (`//nolint:gosec // G304: ...`); `nolintlint` enforces it.
-- **Tests** run with `-race`. Use [testify](https://github.com/stretchr/testify) (`require` to set up, `assert` to check) and table-driven tests (`map[string]struct{name, ...}` with `t.Run`). Tests that need the database call `testdb.New(t)`; tests that need an embedding provider use the deterministic fake in `internal/embed/fake.go`, never the network. A test that depends on timing, the network or random data is a bug: rewrite it against an in-memory or deterministic double.
+- **Tests** run with `-race`. Use [testify](https://github.com/stretchr/testify) (`require` to set up, `assert` to check) and table-driven tests (`map[string]struct{name, ...}` with `t.Run`). Tests that need the store call `testdb.New(t)` — an empty graph on a HelixDB; tests that need an embedding provider use the deterministic fake in `internal/embed/fake.go`, never the network. A test that depends on timing, the network or random data is a bug: rewrite it against an in-memory or deterministic double.
 - **Errors** are wrapped at package boundaries (`fmt.Errorf("op: %w", err)`) and sentinel errors stay reachable through `errors.Is`. Prefer `errors.AsType` over `errors.As` where the type is known.
 - **Doc comments** start with the name and say why, when and what can go wrong — not what the signature already shows.
 - **CLI flags** are Cobra long flags with a one-letter shorthand where one makes sense (`StringVarP`/`BoolVarP`: `--name`/`-n`, `--yes`/`-y`). Commands are thin: parse flags, call `internal/service`, print JSON with `printJSON`; return errors rather than calling `os.Exit`, so exit codes (0 / 1 / 2 for a usage error) come from one place.
-- **SQL** is explicit and parameterized; output columns carry the `AS name` alias `pgx.RowToStructByName` needs.
+- **The store's requests** are built with the official HelixDB SDK and never written as wire forms by hand: `internal/helixdb` is the door to the server, and every request's shape lives in `internal/store` ([docs/helixdb.md](docs/helixdb.md), AGENTS.md "Change search" and "Add a write path").
 
 ### Rules that are specific to this repo
 
 These are the rules the tests enforce. Breaking one of them is a bug even when the tests pass.
 
 1. **Never log content, query text or secrets.** Log lines carry identifiers (bundle slug, concept path, token name, key id) and counts.
-2. **All content reads and writes go through `internal/store`.** It is the only package that reads a content column as text and the only one that opens a value capsa 0.1.0 sealed; the service layer only ever sees plaintext. A query elsewhere that reads a sealed legacy column returns ciphertext and will not fail loudly.
+2. **All content reads and writes go through `internal/store`.** It is the only package that reads or writes a node's content — a concept's body, a chunk's text, a skill's files, an episode; the service asks it and never speaks to the graph itself.
 3. **Every search mode applies the token's bundle restriction.** `store.Filter.BundleIDs` is the one filter both the vector and the full-text search share; `TestTokenBundleRestrictionHoldsInEverySearchMode` fails when a mode forgets it.
-4. **Destructive mass operations default to `--dry-run` or require `--yes`.** `capsa decrypt` is the model: without `--yes` it only counts and exits non-zero.
-5. **A new content column is known to the count and to `capsa decrypt`, and covered by `TestDecryptForgetsNoColumn`.** Add its column to `contentColumns` in `internal/store/crypt_check.go` and its values to the walk of `rewriteContent` (`crypt_rewrite.go`) and to the test's fixture (`sealAs010`); the test reads the columns from the database's catalogue and fails by name on the list that forgot one.
+4. **Destructive mass operations default to a dry run or require `--yes`.** `capsa lint --fix` is the model: without `--yes` nothing is written and a file that would change makes it exit 1; `capsa export` refuses a non-empty directory without `--yes`.
+5. **capsa stores plaintext, and no write seals anything.** A property that holds content is stored as it came; there is no key and no setting that takes one ([journal 020](docs/journal/020-2026-12-03-encryption-is-removed.md)). Say so wherever a text first mentions storage, and never log a body, a chunk text or a query.
 6. **A new dependency passes `scripts/thirdparty.sh`.** The script reads the licence at the module's root and fails on one it does not know or on a `NOTICE` file not carried under `docs/licenses/notices/`; a licence it has never seen gets a signature in the script, and the module's notice travels in the release's `THIRD-PARTY.md`.
 7. **Writing a Skill needs the `skills` scope.** `write` does not imply it and neither does `admin`; the rule lives in `service.PutConcept`, so every path that writes a concept goes through it.
 8. **The change feed is the audit log.** A write commits with its audit row or not at all: a write whose audit row is dropped is a change no agent can see, since the change feed (`memory_changes`) is built on that log.
@@ -100,7 +100,7 @@ Reference an issue with a closing keyword (`closes #12`, `fixes #34`) so the iss
 
 1. Fork, branch from `main` (`feat/short-name`), commit, push.
 2. Open the PR against `svetlovtech/capsa:main`. Describe what changes for the user, not what the diff contains.
-3. CI (`.github/workflows/ci.yml`) must be green: fmt, lint, vet, the licences of the bundled modules, `go test -race -shuffle=on` against `paradedb/paradedb:0.27.1-pg17` with the coverage gate, govulncheck, the GoReleaser config, a build of every release target, and the smoke test. A red test step is the failing test itself; read its output.
+3. CI (`.github/workflows/ci.yml`) must be green: fmt, lint, vet, the licences of the bundled modules, `go test -race -shuffle=on` with a HelixDB server copied out of the pinned image, the coverage gate, govulncheck, the GoReleaser config, a build of every release target, and the smoke test. A red test step is the failing test itself; read its output.
 4. Keep the PR to one change. A refactor and a feature in one PR are two PRs.
 5. Update `CHANGELOG.md` under `[Unreleased]` for anything a user would notice, and the README when a flag, a variable or a tool changes.
 

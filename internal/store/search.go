@@ -49,10 +49,9 @@ func (r *Repo) SearchVector(ctx context.Context, query []float32, f *Filter, lim
 // terms — `_` and `-` split an identifier, an apostrophe splits a word, a
 // run of Han or kana characters is one term — with no stemming and no
 // prefix; the terms are ORed; the heading is not matched; the statistics
-// are the installation's. (PostgreSQL's pg_search kept `backend_runet_ip`
-// whole and split Han text a character; neither is reproduced.) The text is
-// a parameter: no syntax of ours reaches a query parser. A query with no
-// letter or digit is asked of nothing: an empty answer.
+// are the installation's. The text is a parameter: no syntax of ours
+// reaches a query parser. A query with no letter or digit is asked of
+// nothing: an empty answer.
 func (r *Repo) SearchFTS(ctx context.Context, text string, f *Filter, limit int) ([]Hit, error) {
 	if !hasTerm(text) {
 		return nil, nil

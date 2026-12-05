@@ -110,6 +110,7 @@ func TestConceptWriteTakesOneOfItsLanes(t *testing.T) {
 
 	got, err := r.GetConcept(ctx, b.ID, "a")
 	require.NoError(t, err)
+	assert.Equal(t, "a", got.Path, "the path comes back with the concept — the service writes by it")
 	assert.Equal(t, 2, got.Version)
 	assert.Equal(t, "deprecated", got.Status)
 	assert.Equal(t, "/services/joy.md", got.SupersededBy)
@@ -338,14 +339,16 @@ func TestConcurrentWritesOfOneKey(t *testing.T) {
 }
 
 // seedEpisode stores a bare Episode node — what a CITES edge starts from —
-// and gives its `$id`.
-func seedEpisode(t *testing.T, r *Repo) int64 {
+// and answers the seq it was planted with: the lane binds by the bundle and
+// the seq, never by the engine's node id, and this fixture keeps the two
+// apart on purpose.
+func seedEpisode(t *testing.T, r *Repo, b *Bundle, seq int64) int64 {
 	t.Helper()
 	w := newWrite("seed_episode")
-	w.Bind("e", helix.G().AddN(helixdb.LabelEpisode, helix.Props{helix.Prop("bundle_id", helix.ExprVal("x"))}))
-	id, ok := mustSend(t, r, w).ID("e")
-	require.True(t, ok)
-	return id
+	w.Bind("e", helix.G().AddN(helixdb.LabelEpisode, helix.Props{
+		helix.Prop("bundle_id", helix.ExprVal(b.ID)), helix.Prop("seq", helix.ExprVal(seq))}))
+	mustSend(t, r, w)
+	return seq
 }
 
 // A skill's files travel with the write: the same set writes nothing, a
@@ -405,13 +408,32 @@ func TestTheFilesLaneAndTheCitations(t *testing.T) {
 	assert.Equal(t, false, auditDetail(t, &rows[0])["changed"], "the skill's text did not")
 
 	// The citations: the episodes a write cites, replaced by the next write.
-	one, two := seedEpisode(t, r), seedEpisode(t, r)
+	// The seqs are chosen apart from the engine's node ids on purpose: the
+	// lane binds by bundle and seq, so a seq that only resembles an id must
+	// still find its episode.
+	one, two := seedEpisode(t, r, b, 101), seedEpisode(t, r, b, 202)
+	cited := func(ids ...int64) map[int64][]string {
+		t.Helper()
+		got, err := r.CitedBy(ctx, b.ID, ids)
+		require.NoError(t, err)
+		return got
+	}
 	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites one"), "agent", WriteOptions{DerivedFrom: []int64{one, 9999}})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeCites), "an episode that is not there is no edge, and no dangling one")
+	assert.Equal(t, map[int64][]string{one: {"c"}}, cited(one, two, 9999))
+	// A write that says nothing about episodes (nil) leaves the edges.
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites one, changed"), "agent", WriteOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeCites), "nil leaves the citations")
 	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites two"), "agent", WriteOptions{DerivedFrom: []int64{two}})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeCites), "replaced, not added to")
+	assert.Equal(t, map[int64][]string{two: {"c"}}, cited(one, two))
+	// An empty set is the file dropping the key: the edges go with it.
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "c", "cites none"), "agent", WriteOptions{DerivedFrom: []int64{}})
+	require.NoError(t, err)
+	assert.Equal(t, int64(0), countEdges(ctx, t, r, helixdb.EdgeCites), "an empty set empties the citations")
 
 	// An Extra that does not marshal: refused before anything is sent.
 	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "z", "z"), "agent",

@@ -1,10 +1,10 @@
 package store
 
 // The types the service and the transports exchange with the store, frozen
-// for the port's parallel round: names and fields as the PostgreSQL store
-// had them. The `db` tags are that store's, inert here — a node's properties
-// are read through decode.go — and go when nothing needs them to remember
-// it. A time is a time.Time at millisecond precision, UTC: the graph keeps
+// for the port's parallel round: the names and fields the service already
+// used. The `db` tags are inert here — a node's properties are read
+// through decode.go — and go when nothing needs them to remember it.
+// A time is a time.Time at millisecond precision, UTC: the graph keeps
 // an instant as an i64 of milliseconds since the epoch (decode.go).
 
 import (
@@ -108,15 +108,15 @@ type SkillsAudit struct {
 // superseded_by, depends_on — named by the target's bundle-relative path; a
 // target that is not stored is not an edge.
 type LinkInput struct {
-	Kind string
-	Path string
+	Kind string `json:"kind"`
+	Path string `json:"path"`
 }
 
 // SkillFileSet is a skill's files as a write carries them: they replace the
 // skill's files in the same request as the skill. An empty set removes every
 // file.
 type SkillFileSet struct {
-	Files []SkillFileInput
+	Files []SkillFileInput `json:"files"`
 }
 
 // WriteOptions is what a concept write is made conditional on, and what it
