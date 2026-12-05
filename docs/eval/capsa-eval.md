@@ -79,6 +79,29 @@ or two questions); 0 for a gate on one import. `--json` is the comparison as one
 Two documents that scored different answerable questions are refused. Both commands read
 files alone: no server, no configuration.
 
+## The split — dev and holdout (written 2026-12-05)
+
+Every public number of capsa was measured on the whole question set, and every recipe was chosen
+after looking at it. The files under [splits/](splits/) say, before any run, which column a question
+is in — 20 % dev, the rest holdout, stratified over the category and, on LoCoMo, the conversation:
+
+| file | the set | dev | holdout | answerable, dev · holdout |
+|---|---|---|---|---|
+| [locomo.json](splits/locomo.json) | the 1,981 questions `scripts/locomo.py` makes (1,535 answerable, 446 negatives; ten conversations) | 393 | 1,588 | 304 · 1,231 |
+| [nfcorpus.json](splits/nfcorpus.json) | NFCorpus, 323 test questions | 65 | 258 | 65 · 258 |
+| [scifact.json](splits/scifact.json) | SciFact, 300 test questions | 60 | 240 | 60 · 240 |
+
+- The per-conversation and the pooled LoCoMo measurement ask the same questions: one split is theirs.
+- Neither BEIR set is too small for both columns, and the holdout's resolution is said: one
+  answerable question is 0.08 points of R@5 on LoCoMo, 0.4 on NFCorpus and on SciFact — a move under
+  that is not a move.
+- A file holds **ids only** — never a question's text — and the seed, 42. Within a stratum the first
+  round(0.2 · n) of its n questions, in an order keyed by the seed and the id, are dev; the rest are
+  holdout. The maker is [`scripts/eval_split.py`](../../scripts/eval_split.py): it reads what the
+  question sets' own makers wrote and changes neither; a file is made once and committed, and another
+  seed goes under `--out` — never over a committed one. [`scripts/test_eval_split.py`](../../scripts/test_eval_split.py)
+  holds the maker's rules and the committed files (each set's size and dev count).
+
 ## What a number is worth
 
 - An arm is compared with the arm measured beside it, in one run. The paired counts need both
