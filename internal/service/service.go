@@ -602,7 +602,7 @@ func (s *Service) importBundle(ctx context.Context, actor string, src *os.Root, 
 		// carries none that are) and no row of its own, as ever. Unawaited:
 		// the sequence's last request, the import's row, makes them durable.
 		res, err := s.repo.UpsertConceptInSeq(ctx, row, bundle, actor, store.WriteOptions{
-			AnyLeaseRefuses: true, Chunks: chunkInputs(c.Body), Links: linkInputs(c), DerivedFrom: derivedFromOf(c.Frontmatter),
+			AnyLeaseRefuses: true, Chunks: chunkInputs(c.Body), Links: linkInputs(c), DerivedFrom: citedEpisodes(c),
 		}, store.Unawaited())
 		switch {
 		case errors.Is(err, store.ErrLeaseHeld):
@@ -819,6 +819,19 @@ func chunkInputs(body string) []store.ChunkInput {
 		out = append(out, store.ChunkInput{Ord: c.Ord, Heading: c.Heading, Text: c.Text})
 	}
 	return out
+}
+
+// citedEpisodes is the episodes a concept's file cites (x-capsa-derived-from): an
+// empty set, never nil, when it cites none. A write replaces the CITES
+// edges with what the file says now — a put that drops the key empties
+// them, as ReplaceEpisodeSources once did. The service hands the set; the
+// store (concepts.go, the cites lane) drops the old edges under a non-empty
+// one only today, so an empty one leaves them until that guard is widened.
+func citedEpisodes(c *okf.Concept) []int64 {
+	if ids := derivedFromOf(c.Frontmatter); ids != nil {
+		return ids
+	}
+	return []int64{}
 }
 
 // linkInputs is what a concept's file says its own links are: the kinds
@@ -1210,7 +1223,7 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.
 // row. The detail carries identifiers only.
 func storeWrite(tok *store.Token, o writeOptions, c *okf.Concept, stored *store.Concept, files *store.SkillFileSet) store.WriteOptions {
 	so := o.storeOptions(tok)
-	so.Chunks, so.Links, so.DerivedFrom, so.Files = chunkInputs(c.Body), linkInputs(c), derivedFromOf(c.Frontmatter), files
+	so.Chunks, so.Links, so.DerivedFrom, so.Files = chunkInputs(c.Body), linkInputs(c), citedEpisodes(c), files
 	if !o.versionChecked {
 		// The version the pre-read saw, create-only when it saw nothing: the
 		// decisions above were made on it, and a write over another writer's
