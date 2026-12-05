@@ -438,7 +438,7 @@ func (h *Handler) claimNextTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	task, err := h.svc.ClaimNextTask(entryCaller(r), actorToken(r), slug, req.Prefix, req.Holder)
+	task, err := h.svc.ClaimNextTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req.Prefix, req.Holder)
 	respond(w, map[string]any{"task": task}, err)
 }
 
@@ -478,7 +478,7 @@ func (h *Handler) claimTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	task, err := h.svc.ClaimTask(entryCaller(r), actorToken(r), slug, req.Path, req.Holder)
+	task, err := h.svc.ClaimTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req.Path, req.Holder)
 	respond(w, task, err)
 }
 
@@ -553,7 +553,7 @@ func (h *Handler) renewTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	task, err := h.svc.RenewTask(entryCaller(r), actorToken(r), slug, req.Path, req.Holder)
+	task, err := h.svc.RenewTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req.Path, req.Holder)
 	respond(w, task, err)
 }
 
@@ -687,11 +687,11 @@ func actorToken(r *http.Request) *store.Token {
 	return &tok
 }
 
-// entryCaller is the context a task route hands the service: the request's,
-// naming the entry as the lease's harness (P3c) — a claim through the admin
-// API is held from admin-api; the session and the machine stay unknown.
-func entryCaller(r *http.Request) context.Context {
-	return service.WithCaller(r.Context(), service.Caller{Harness: "admin-api"})
+// entryCaller is what a task route names as who is calling (P3c): the entry
+// itself — a claim through the admin API is held from admin-api; the session
+// and the machine stay unknown. The route puts it on the request's context.
+func entryCaller() service.Caller {
+	return service.Caller{Harness: "admin-api"}
 }
 
 // wholeInstallation writes the refusal for the routes that show every
