@@ -327,8 +327,8 @@ v0.0.13–v0.0.21.
   process's start, not the import's requests. At 100 ms the
   `CREATE INDEX IF NOT EXISTS` checks of a start (`Config.NewRepo` →
   `helixdb.EnsureWith`; 31 then, 33 today) wait on the server's flush cycle
-  when a process wrote just before: the first, one about the tenth and one
-  about the eleventh each wait a flush — 220–311 ms for the checks of one
+  when a process wrote just before: two or three of the first eleven wait
+  a flush — 79–92 ms or 100 ms each — 219–311 ms for the checks of one
   start, against 31–45 ms at 1 ms and at 5 — and sent unawaited they gained
   nothing. None carries `x-helix-await-durable`: the server's default awaits
   a write, and a check is one to the server. **A start at the recipe's
