@@ -52,13 +52,11 @@ func TestSixCreatorsOfOneLoginLeaveOneUser(t *testing.T) {
 	results := make(chan error, creators)
 	var wg sync.WaitGroup
 	for range creators {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			_, err := r.CreateUser(t.Context(), "ada", hashOfAda, nil)
 			results <- err
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()
@@ -298,9 +296,8 @@ func TestJanitorsPageIsBoundedByLimit(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	ada := mustUser(t, r, "ada", hashOfAda)
-	var ranOut []string
 	for i := range 7 {
-		ranOut = append(ranOut, mustSession(t, r, ada, 10+i, -time.Minute).ID)
+		mustSession(t, r, ada, 10+i, -time.Minute)
 	}
 	live := mustSession(t, r, ada, 30, sessionTTL)
 	assert.Equal(t, 0, mustExpire(t, r, 0), "no limit, no work")
