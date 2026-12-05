@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	helix "github.com/helixdb/helix-db/sdks/go"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
@@ -125,6 +126,20 @@ func h1Store(ctx context.Context, r *Repo, page []PendingChunk) error {
 	return nil
 }
 
+// h1Unadopt puts the marker of the adoption to another model, as a switch
+// of the configured model leaves it: the next listing adopts its model
+// again, walking every concept.
+func h1Unadopt(ctx context.Context, r *Repo) error {
+	w := newWrite("adopt_embedding_model")
+	name := w.Str("name", embeddingModelMarker)
+	m := w.Str("model", "none")
+	w.Lookup("mk", helixdb.LabelMeta, "name", embeddingModelMarker)
+	w.Unless("new_marker", "mk", helix.G().AddN(helixdb.LabelMeta, helix.Props{helix.Prop("name", name), helix.Prop("model", m)}))
+	w.Set("set_marker", "mk", "mk", helix.Props{helix.Prop("model", m)})
+	_, err := r.Send(ctx, w)
+	return err
+}
+
 // h1Seed writes p pending chunks — concepts of h1Concept chunks, by the
 // store's own write — into a bundle of its own, and gives the bundle's id.
 func h1Seed(b *testing.B, r *Repo, p int) string {
@@ -191,7 +206,7 @@ func BenchmarkH1EmbedLanes(b *testing.B) {
 // last full page and past the end; the whole listing walked read-only, page
 // by page; one pass as the service runs it, the vectors of each page stored
 // before the next is listed; the steady state, a few chunks pending among
-// them all; the model-adopt pass's label-wide page; and the server's
+// them all; the model-adopt pass over the concepts; and the server's
 // diagnostics for its queries.
 func BenchmarkH1PendingPage(b *testing.B) {
 	for _, p := range []int{2000, 20000} {
@@ -262,18 +277,13 @@ func BenchmarkH1PendingPage(b *testing.B) {
 			})
 			b.Logf("P=%d: the steady state, %d chunks pending among them all: the first page p50 %.1f ms, p95 %.1f ms", p, (h1Page/h1Concept+1)*h1Concept, p50, p95)
 
-			// The model-adopt pass's page: label-wide on `$id`, read with
-			// no chunk passing its filter (every vector names the model,
-			// so none is stale) — a walk to the end of the label.
-			for _, after := range []int64{0, 1} {
-				page := NewPage(helixdb.LabelChunk).After("$id", after).Asc("$id").Limit(adoptFlags).Props("$id")
-				page.Where(staleFor(page.q.ParamString("stale_model", "none")))
-				p50, p95, _ := h1Time(b, nil, func() error {
-					_, err := r.Rows(ctx, page)
-					return err
-				})
-				b.Logf("P=%d: the adopt page from $id > %d, nothing passing: p50 %.1f ms, p95 %.1f ms", p, after, p50, p95)
-			}
+			// The model-adopt pass over the concepts: the marker names another
+			// model, so every page of concepts is walked to the end of the
+			// label on the `key` range, and no chunk is stale (every vector
+			// names the model) — the walk alone, without a chunk to flag.
+			var reset float64
+			p50, p95, reset = h1Time(b, func() error { return h1Unadopt(ctx, r) }, func() error { return r.adoptModel(ctx, "m") })
+			b.Logf("P=%d: the adopt pass over the concepts, nothing stale: p50 %.1f ms, p95 %.1f ms (the marker put to another model before each sample: p50 %.1f ms)", p, p50, p95, reset)
 			checks, err := c.Diagnostics(ctx)
 			if err != nil {
 				b.Fatal(err)
