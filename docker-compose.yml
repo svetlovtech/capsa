@@ -45,6 +45,16 @@ services:
     environment:
       - HELIX_DATA_DIR=/var/lib/helix
       - HELIX_TELEMETRY_LEVEL=off
+      # How often the server flushes its write-ahead log (the engine's
+      # default is 100 ms). An awaited write — every put, every claim, an
+      # import's audit row — returns at the next flush, so the interval is
+      # what a write costs beyond its own work. Measured 2026-12-05 on a
+      # durable server, p50 / p95: a put 70.3 / 80.1 ms at 100 ms and 22.3 /
+      # 28.9 at 5. The flush's price: a quarter more of the server's CPU
+      # under a sustained load of writes, and 1.8 % of a core idle against
+      # 0.4 (docs/helixdb.md, section 6). capsa sets it here and nowhere
+      # else: a server it does not start is the operator's to configure.
+      - HELIX_WAL_FLUSH_INTERVAL_MS=5
     volumes:
       - helixdata:/var/lib/helix
     ports:

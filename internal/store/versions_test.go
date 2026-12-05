@@ -35,3 +35,50 @@ func TestListVersionsIsNewestFirst(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, versions, "a concept that is not there has none")
 }
+
+// A page of a concept's versions: newest first, below a bound, with the size
+// of what each wrote and not what it wrote; and one version opened whole.
+func TestListVersionsPageAndGetVersion(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	res, err := r.UpsertConcept(ctx, concept(b.ID, "a", "one"), "import")
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "a", "two"), "editor", WriteOptions{ExpectedVersion: 1})
+	require.NoError(t, err)
+	_, err = r.UpsertConceptIf(ctx, concept(b.ID, "a", "three"), "admin:owner", WriteOptions{ExpectedVersion: 2})
+	require.NoError(t, err)
+
+	all, err := r.ListVersionsPage(ctx, res.ID, 0, 0)
+	require.NoError(t, err)
+	require.Len(t, all, 3)
+	three, two, one := concept(b.ID, "a", "three"), concept(b.ID, "a", "two"), concept(b.ID, "a", "one")
+	assert.Equal(t, []VersionSummary{
+		{Version: 3, Actor: "admin:owner", CreatedAt: all[0].CreatedAt, Size: len(three.Content), ContentHash: three.ContentHash},
+		{Version: 2, Actor: "editor", CreatedAt: all[1].CreatedAt, Size: len(two.Content), ContentHash: two.ContentHash},
+		{Version: 1, Actor: "import", CreatedAt: all[2].CreatedAt, Size: len(one.Content), ContentHash: one.ContentHash},
+	}, all)
+
+	// A limit cuts the page; the bound is the lowest version shown.
+	page, err := r.ListVersionsPage(ctx, res.ID, 0, 2)
+	require.NoError(t, err)
+	assert.Equal(t, []int{3, 2}, []int{page[0].Version, page[1].Version})
+	page, err = r.ListVersionsPage(ctx, res.ID, 2, 2)
+	require.NoError(t, err)
+	assert.Equal(t, []int{1}, []int{page[0].Version})
+	page, err = r.ListVersionsPage(ctx, res.ID, 1, 2)
+	require.NoError(t, err)
+	assert.Empty(t, page)
+
+	v, err := r.GetVersion(ctx, res.ID, 2)
+	require.NoError(t, err)
+	assert.Equal(t, Version{Version: 2, Content: two.Content, ContentHash: two.ContentHash, Actor: "editor", CreatedAt: all[1].CreatedAt}, *v)
+	_, err = r.GetVersion(ctx, res.ID, 9)
+	assert.ErrorIs(t, err, ErrNotFound, "a version the concept never had")
+
+	none, err := r.ListVersionsPage(ctx, 9999, 0, 0)
+	require.NoError(t, err)
+	assert.Empty(t, none, "a concept that is not there has none")
+	_, err = r.GetVersion(ctx, 9999, 1)
+	assert.ErrorIs(t, err, ErrNotFound)
+}

@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -103,10 +105,11 @@ func (r *Repo) mustPendingOf(t *testing.T, conceptID int64, model string) []Pend
 	return list
 }
 
-// The indexer's page: a keyset on the chunk nodes' own `$id`, its cursor
-// translated from (concept, ord) by one lookup — and the concept behind each
-// listed chunk is that chunk's.
-func TestPendingChunksWalkTheInstallationByID(t *testing.T) {
+// The indexer's page: a keyset on `queued` — the concept's key and the
+// ordinal — its cursor translated from (concept, ord) by one lookup, and the
+// concepts in the order of their keys; the concept behind each listed chunk
+// is that chunk's.
+func TestPendingChunksWalkTheInstallationInKeyOrder(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
@@ -138,6 +141,11 @@ func TestPendingChunksWalkTheInstallationByID(t *testing.T) {
 		}
 	}
 	assert.Len(t, all, 5, "three chunks of a, two of b, across two bundles")
+	for i, c := range all {
+		t.Logf("listed %d: %s ord %d (concept %d)", i, c.Path, c.Ord, c.ConceptID)
+	}
+	// The order is the keys': kb/a's three chunks, then other/b's two.
+	assert.Equal(t, []string{"a", "a", "a", "b", "b"}, pendingPaths(all))
 
 	// A cursor whose concept is gone — its chunks were replaced — is the
 	// beginning of the listing.
@@ -307,4 +315,60 @@ func TestCountAnswersANumber(t *testing.T) {
 	n, err := countOf(out["n"])
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), n)
+}
+
+// fingerprint is a chunk's hash as the listing makes it: the heading, a NUL,
+// the text.
+func fingerprint(heading, text string) string {
+	sum := sha256.Sum256([]byte(heading + "\x00" + text))
+	return hex.EncodeToString(sum[:])
+}
+
+// The chunks of one concept: in ordinal order, after a bound, each with the
+// size and the hash of its text and the state of its vector — pending by the
+// exact rule — and never the text nor the vector.
+func TestListChunksOf(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kb")
+	res := putConcept(t, r, b, "a", "first", "second", "third")
+	n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{1}, [][]float32{unit(1)})
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+
+	chunks, err := r.ListChunksOf(ctx, res.ID, -1, 0, "m")
+	require.NoError(t, err)
+	assert.Equal(t, []ChunkSummary{
+		{Ord: 0, Heading: "a", Size: 5, Hash: fingerprint("a", "first"), Pending: true},
+		{Ord: 1, Heading: "a", Size: 6, Hash: fingerprint("a", "second"), EmbeddingModel: "m"},
+		{Ord: 2, Heading: "a", Size: 5, Hash: fingerprint("a", "third"), Pending: true},
+	}, chunks)
+
+	// With no model named every vector is as good as any other's: only a
+	// missing one is pending.
+	chunks, err = r.ListChunksOf(ctx, res.ID, -1, 0, "")
+	require.NoError(t, err)
+	assert.Equal(t, []bool{true, false, true}, []bool{chunks[0].Pending, chunks[1].Pending, chunks[2].Pending})
+
+	// A bound and a limit cut the page; the pending rule holds inside it.
+	chunks, err = r.ListChunksOf(ctx, res.ID, 0, 1, "m")
+	require.NoError(t, err)
+	assert.Equal(t, []int{1}, []int{chunks[0].Ord})
+	assert.False(t, chunks[0].Pending)
+	chunks, err = r.ListChunksOf(ctx, res.ID, 0, 0, "m")
+	require.NoError(t, err)
+	assert.Equal(t, []int{1, 2}, []int{chunks[0].Ord, chunks[1].Ord})
+
+	chunks, err = r.ListChunksOf(ctx, 9999, -1, 0, "m")
+	require.NoError(t, err)
+	assert.Empty(t, chunks, "a concept that is not there has none")
+}
+
+// pendingPaths is the concept's path of each listed chunk, in the listing's order.
+func pendingPaths(list []PendingChunk) []string {
+	out := make([]string, len(list))
+	for i := range list {
+		out[i] = list[i].Path
+	}
+	return out
 }

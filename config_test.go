@@ -503,8 +503,8 @@ func lowestLevel(logger *slog.Logger) slog.Level {
 }
 
 // NewProvider builds the configured provider or nothing; NewRepo a
-// repository that holds no key — capsa stores plaintext, and a repository
-// with a key is `capsa decrypt`'s alone.
+// repository that holds no key — capsa stores plaintext, and no setting
+// takes one.
 func TestConstructors(t *testing.T) {
 	cfg := &Config{HelixURL: "http://127.0.0.1:6969"}
 	p, err := cfg.NewProvider()
@@ -829,4 +829,23 @@ func TestNewRepoEnsuresTheIndexes(t *testing.T) {
 	}
 	_, err = withProvider.NewRepo(t.Context(), client)
 	require.NoError(t, err)
+}
+
+// The shipped recipe is v2 — the concept's title before the chunk's text: on
+// the graph 88.6 % R@5 against 80.0 % for v1, MRR 0.749 against 0.641, one
+// question lost of 70 (docs/eval/presets.md). v1 stays a setting away, and the
+// identity of a vector follows it.
+func TestTheShippedRecipeIsV2(t *testing.T) {
+	clearEnv(t)
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "v2", cfg.EmbeddingsRecipe, "unset is v2")
+	assert.Equal(t, defaultEmbeddingsModel+"@v2", cfg.VectorIdentity())
+
+	t.Setenv("CAPSA_EMBEDDINGS_RECIPE", "v1")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "v1", cfg.EmbeddingsRecipe)
+	assert.Equal(t, defaultEmbeddingsModel, cfg.VectorIdentity(), "v1 at 1024 keeps the bare name: a stored graph stays valid")
 }

@@ -142,7 +142,7 @@ by what the host has:
   docker cp "$cid":/bin/helix-server ~/.local/bin/helix-server && docker rm "$cid"
   mkdir -p ~/.local/share/helix
   HELIX_HTTP_ADDR=127.0.0.1:6969 HELIX_GRPC_ADDR=127.0.0.1:8081 \
-  HELIX_DATA_DIR="$HOME/.local/share/helix" \
+  HELIX_DATA_DIR="$HOME/.local/share/helix" HELIX_WAL_FLUSH_INTERVAL_MS=5 \
   HELIX_TELEMETRY_LEVEL=off DO_NOT_TRACK=1 ~/.local/bin/helix-server
   ```
 
@@ -153,7 +153,13 @@ by what the host has:
   interface by default — `0.0.0.0:8080` and `0.0.0.0:8081` — and the server has
   no authentication and no TLS of its own, so any machine that reaches the port
   reads and writes everything. `HELIX_DATA_DIR`: without it the graph is in
-  memory and lost at the stop — `capsa doctor` warns. The last two variables
+  memory and lost at the stop — `capsa doctor` warns. `HELIX_WAL_FLUSH_INTERVAL_MS`:
+  how often the server flushes its write-ahead log, 100 ms by default — and an
+  awaited write (every put, every claim) returns at the next flush. The compose
+  file sets 5; set it on a server you run yourself (measured 2026-12-05, one
+  durable server: a put 70.3 ms p50 at 100 and 22.3 at 5, the server's CPU a
+  quarter more under a sustained load of writes, 1.8 % of a core idle against
+  0.4; `docs/helixdb.md`, section 6). The last two variables
   turn the server's usage telemetry off (it is `basic` by default). Stop a
   server by its pid, never by a pattern: a `pkill -f` of it ends the shell that
   runs the command.
@@ -219,6 +225,7 @@ Description=HelixDB — the database capsa talks to
 Environment=HELIX_HTTP_ADDR=127.0.0.1:6969
 Environment=HELIX_GRPC_ADDR=127.0.0.1:8081
 Environment=HELIX_DATA_DIR=%h/.local/share/helix
+Environment=HELIX_WAL_FLUSH_INTERVAL_MS=5
 Environment=HELIX_TELEMETRY_LEVEL=off
 Environment=DO_NOT_TRACK=1
 ExecStart=%h/.local/bin/helix-server
@@ -276,7 +283,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | no | `30`: how long one embeddings request gets, in seconds (at least 1). A batch that runs out of it is split in halves down to one text, so a slow local model embeds a few chunks at a time; raise it for a slow model |
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | no | `deny` with OpenRouter: asks its providers not to keep the text (a request, not a guarantee); leave empty for any other endpoint |
 | `CAPSA_EMBEDDINGS_DIM` | no | `1024` by default, or the model's own width from 64 to 4096: the vector indexes and every stored vector take it, and a vector's identity carries it beside the model and the recipe (`<model>@512`; the bare name is 1024). Set it before the first import on a fresh server: a change of width on a graph that already holds vectors is not supported yet (the README says why) |
-| `CAPSA_EMBEDDINGS_RECIPE` | no | `v1` by default (the breadcrumb and the chunk's text); `v2` embeds the concept's title before each chunk's text. A vector's identity is the model and the recipe, so switching it is this changed and `capsa index` run, like a model switch |
+| `CAPSA_EMBEDDINGS_RECIPE` | no | `v2` by default (the concept's title before each chunk's text); `v1` is the breadcrumb and the chunk's text. A vector's identity is the model and the recipe, so switching it is this changed and `capsa index` run, like a model switch; an installation stored under `v1` runs `capsa index` once after the upgrade |
 | `CAPSA_FTS_NORM` | no | `0` by default: the word search is the engine's own (a word matched whole). `1` stores each chunk's normalised words — a Russian word as its stem — under an index of their own, and the word search reads it; chunks stored before it was turned on need `capsa index` once. |
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
@@ -308,9 +315,11 @@ grep embedding` must say 1024. After the first import with embeddings on,
 with `"mode": "vector"`.
 
 **Reranker — optional, the second stage of search; off by default, and only
-when the user asks for it.** The cross-encoder stage has no benchmark report
-under `docs/eval`: expect no measured gain, and the provider sees the query
-and the candidate texts in plaintext. Any rerank endpoint; the request shape
+when the user asks for it.** The cross-encoder stage is measured in
+`docs/eval/rerank.md` and on the graph in `docs/eval/helixdb.md`: with
+`rerank-3-lite` the vectors go from 80.0 % to 90.0 % R@5 on the benchmark,
+and the provider sees the query and the candidate texts in plaintext.
+Any rerank endpoint; the request shape
 is inferred from the host unless `CAPSA_RERANK_API` says otherwise:
 
 | provider | `CAPSA_RERANK_BASE_URL` | `CAPSA_RERANK_MODEL` | notes |
@@ -506,14 +515,18 @@ tools (20 for every scope, 10 for `read`); with `CAPSA_TOOLS=memory`, 9 for
 in a Code Mode client: 23 936 B for that `read,write` token with every
 group, 26 190 B with every scope, 11 001 B for a memory-only `read,write`
 token (measured 2026-12-03), which is the reason to set `CAPSA_TOOLS`. The
+server's own instructions — what every client reads with `server/discover`
+— name the queue of remembered notes (`memory_inbox`, a write with
+`derived_from`, `memory_consolidate`), `fields` for a large bundle, and the
+search by words when no embeddings provider is set (`docs/mcp.md` §1). The
 tools the user will see:
 
 | tool | does | scope |
 |---|---|---|
 | `memory_search` | find concepts by meaning — or by words, when no embeddings provider answers (`mode: fts`); `bundle`, `type`, `tags`, `limit`, `include_deprecated`, `fields` (the keys each hit carries: `path`, `score` is the search-then-get pattern) | read |
 | `memory_get` | one concept by `bundle` + `path`, with content, frontmatter and neighbours; `offset`, `limit` when the byte budget cut it | read |
-| `memory_list` | concepts of a bundle by `prefix`, pages of 100 behind a cursor; `fields` as on the search | read |
-| `memory_put` | store or replace a concept from a markdown document (needs `type:` in the frontmatter); `expected_version` (absent: no check, `0`: create only, `n`: must match); `derived_from` names the episodes it consolidates | write |
+| `memory_list` | concepts of a bundle by `prefix`, pages of 100 behind a cursor — a page of over 50 rows carries five keys a row (`slim: true`; the whole row by `fields` or `limit`); `fields` as on the search | read |
+| `memory_store` | store or replace a concept from a markdown document (needs `type:` in the frontmatter); `expected_version` (absent: no check, `0`: create only, `n`: must match); `derived_from` names the episodes it consolidates; `memory_put` until 2026-12-05, a name that answers one release with a hint | write |
 | `memory_edit` | replace, append, delete or rename one section of a concept by its heading, with `expected_version`; the frontmatter is left as it is; a task is refused | write |
 | `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path; `expected_version` | write |
 | `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; not searched; an agent consolidates the queue | write |
@@ -683,13 +696,13 @@ names that machine's env file.
 | `capsa lint --fix --yes`, `okf_lint` with `fix: apply` or the admin lint route stop with `fix <path>: the task is held by another token: <path> is held by <holder> until …` | a task of the bundle is claimed: a claimed task is its holder's to write, and the fix writes as a token — or, from the CLI, with none, which holds no lease | by design; the fixes before it stand. The fix lands when the lease ends or is released, or run it as the holder |
 | `capsa import` logs `import left claimed tasks alone` and its document shows `"claimed_left": N` | N tasks of the bundle are claimed and the directory's files for them differ — a claim rewrites the status, so an unchanged directory counts too | by design; everything else was imported and the exit is 0. Import again once the tasks are free |
 | `capsa lint` prints `error [OKF-E…]` | the bundle is not conformant to OKF v0.3 | read `path:line`; `capsa lint --rules` says what each rule means; `docs/lint.md` has the table |
-| `memory_put` answers `writing a Skill needs the "skills" scope` | the token has `write` but not `skills` | by design; `capsa token create ... --scopes read,write,skills` for a client that may change skills |
-| `memory_put` answers `... exists, at version N; memory_get it, then put with expected_version N — or another path` | `expected_version: 0` (create only) on a path that is taken | `memory_get` it and put with its version, or choose another path |
-| `memory_put` or `memory_edit` answers `... is at version 4, not 3` | a version conflict: the concept moved on since it was read | `memory_get` it, re-apply the change, write with the new version; nothing was changed |
-| `memory_put` answers `the task is held by another token: <path> is held by <holder> until …` | the path is a task another token has claimed: while a lease is live, no write changes the task but its holder's | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s), or claim it yourself when it is free |
+| `memory_store` answers `writing a Skill needs the "skills" scope` | the token has `write` but not `skills` | by design; `capsa token create ... --scopes read,write,skills` for a client that may change skills |
+| `memory_store` answers `... exists, at version N; memory_get it, then put with expected_version N — or another path` | `expected_version: 0` (create only) on a path that is taken | `memory_get` it and put with its version, or choose another path |
+| `memory_store` or `memory_edit` answers `... is at version 4, not 3` | a version conflict: the concept moved on since it was read | `memory_get` it, re-apply the change, write with the new version; nothing was changed |
+| `memory_store` answers `the task is held by another token: <path> is held by <holder> until …` | the path is a task another token has claimed: while a lease is live, no write changes the task but its holder's | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s), or claim it yourself when it is free |
 | `memory_edit` answers `... is a task: its body is written by the task tools` | a section edit on a `type: Task` | `task_update` (with a claim) or `task_create` write a task; `memory_edit` never does |
-| `memory_put` or `memory_edit` with `derived_from` answers `a human-reviewed concept is not rewritten by a write that cites episodes: <path>; write the new claim as a draft beside it ...` | the write would change a concept a person verified | write a new draft linked to it and a review task (`memory_consolidate` with `outcome: review`), as the answer says |
-| `memory_put` answers `a verified event is added or changed, and only an "admin" token writes one` | the file carries a `verified` event that is new or changed, and the token is not an admin | by design: a person's badge is an admin's to write; drop the event from the file |
+| `memory_store` or `memory_edit` with `derived_from` answers `a human-reviewed concept is not rewritten by a write that cites episodes: <path>; write the new claim as a draft beside it ...` | the write would change a concept a person verified | write a new draft linked to it and a review task (`memory_consolidate` with `outcome: review`), as the answer says |
+| `memory_store` answers `a verified event is added or changed, and only an "admin" token writes one` | the file carries a `verified` event that is new or changed, and the token is not an admin | by design: a person's badge is an admin's to write; drop the event from the file |
 | `task_claim` answers `task is claimed by another holder` | another token holds a live lease | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s), or claim the next ready task |
 | `task_update` answers `task is not claimed by this token` | the lease ran out and the server returned the task to `open`, or another token holds it | claim it again, then update |
 | `memory_changes` answers `{"changes": [], "next_cursor": N}` on the first call | `since` was absent: a baseline at the head, nothing replayed — not an error | store `next_cursor` and ask again with `since: N`; `since: 0` for the whole history |

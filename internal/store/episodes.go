@@ -31,11 +31,6 @@ import (
 	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
-// metaEmbeddingModel is the Meta node that names the model the store was
-// last indexed with. The store reads it as a hint and writes it on request;
-// what it means is the service's (W1a).
-const metaEmbeddingModel = "embedding_model"
-
 const (
 	// episodeVectorChunk is how many backlog vectors one request stores: the
 	// planner's budget is about 1,435 steps, and an episode costs about ten.
@@ -170,8 +165,10 @@ func (r *Repo) ListEpisodeQueue(ctx context.Context, bundleID string, after int6
 // those without a vector first: what the embedding pass embeds, which after
 // a model switch is the whole queue again (journal 016, rule 7). bundleID
 // "" is every bundle's. "Another model" has no index, so the question is
-// answered by two counts first — index-only — and only a queue that holds
-// such vectors is walked.
+// answered by two counts first — index-only — and a queue that holds such
+// vectors is asked for the model the store was last indexed with, through
+// the equality index on `embedding_model`; only what that page leaves is
+// walked (staleEpisodeSeqs).
 func (r *Repo) ListUnembeddedEpisodes(ctx context.Context, bundleID, model string, limit int) ([]QueueEpisode, error) {
 	if limit <= 0 {
 		return nil, nil
@@ -186,8 +183,10 @@ func (r *Repo) ListUnembeddedEpisodes(ctx context.Context, bundleID, model strin
 	q.VarAs("waiting", helix.G().NWithLabelWhere(helixdb.LabelEpisode, embedded).Count())
 	q.VarAs("fresh", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(embedded,
 		helix.SourceEq("embedding_model", q.ParamString("_model", model)))).Count())
+	// The marker of the adoption, read in the same request: the model the
+	// store was last indexed with is one of its two properties.
 	q.VarAs("meta", helix.G().NWithLabelWhere(helixdb.LabelMeta,
-		helix.SourceEq("name", helix.ExprVal(metaEmbeddingModel))).Limit(one).ValueMap("value"))
+		helix.SourceEq("name", helix.ExprVal(embeddingModelMarker))).Limit(one).ValueMap("model", "replaced"))
 	// A bound from the low end makes the page an index-ordered read: it
 	// stops at its limit whatever the queue holds.
 	q.VarAs("rows", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(waiting,
@@ -248,10 +247,13 @@ func (r *Repo) ListUnembeddedEpisodes(ctx context.Context, bundleID, model strin
 // staleEpisodeSeqs are up to need waiting episodes whose vector a model
 // other than model made, in id order, of the bundle's scope ("" every
 // bundle). total is how many such episodes there are. The model the store
-// was last indexed with (meta's row) is asked first, through the equality
-// index on embedding_model; when it names fewer than there are, the rest are
-// found by a walk over the embedded waiting episodes that reads two
-// properties a row.
+// was last indexed with (meta's row: the marker of the adoption) is asked
+// first, through the equality index on embedding_model; when it names fewer
+// than there are, the rest are found by a walk over the embedded waiting
+// episodes that reads two properties a row — the fallback, not the page:
+// every adoption writes the marker (adoptModel), so after a switch the page
+// is the index's from the first listing. A graph that never adopted a model
+// has no marker: its stale page is the walk's.
 func (r *Repo) staleEpisodeSeqs(ctx context.Context, bundleID, model string, meta json.RawMessage, need int, total int64) ([]int64, error) {
 	embedded := func() *Page {
 		p := NewPage(helixdb.LabelEpisode).
@@ -266,9 +268,13 @@ func (r *Repo) staleEpisodeSeqs(ctx context.Context, bundleID, model string, met
 		return nil, fmt.Errorf("the model the store was last indexed with: %w", err)
 	}
 	var seqs []int64
-	if len(metaRows) == 1 && metaRows[0].Str("value") != "" && metaRows[0].Str("value") != model {
+	last := ""
+	if len(metaRows) == 1 {
+		last = lastIndexedModel(metaRows[0], model)
+	}
+	if last != "" && last != model {
 		rows, err := r.Rows(ctx, embedded().
-			Where(helix.SourceEq("embedding_model", metaRows[0].Str("value"))).
+			Where(helix.SourceEq("embedding_model", last)).
 			After("seq", 0).Asc("seq").Limit(need).Props("seq"))
 		if err != nil {
 			return nil, err
@@ -307,6 +313,19 @@ func (r *Repo) staleEpisodeSeqs(ctx context.Context, bundleID, model string, met
 	}
 	slices.Sort(seqs)
 	return seqs[:min(len(seqs), need)], nil
+}
+
+// lastIndexedModel is the model the store was last indexed with, as the
+// marker of the adoption names it for the episodes (embeddingModelMarker,
+// written by adoptModel): the model the marker names while it is not the
+// one asked for — the installation was not adopted to that model yet, and
+// what stands is the one before it — and, once it was, the one that
+// adoption replaced. The caller keeps out a marker that is not there.
+func lastIndexedModel(marker Row, model string) string {
+	if marker.Str("model") != model {
+		return marker.Str("model")
+	}
+	return marker.Str("replaced")
 }
 
 // SetEpisodeEmbeddings stores the backlog vector of each episode, with the
@@ -692,34 +711,6 @@ func (r *Repo) ListEpisodeStates(ctx context.Context, bundleID string, limit int
 		out[i] = s
 	}
 	return out, nil
-}
-
-// metaEmbeddingModelOf reads the model the store was last indexed with: "",
-// until it was written.
-func (r *Repo) metaEmbeddingModelOf(ctx context.Context) (string, error) {
-	row, found, err := r.One(ctx, helixdb.LabelMeta, "name", metaEmbeddingModel, "value")
-	if err != nil {
-		return "", opErr("embedding model", err)
-	}
-	if !found {
-		return "", nil
-	}
-	return row.Str("value"), row.Err()
-}
-
-// setMetaEmbeddingModel records the model the store was last indexed with.
-func (r *Repo) setMetaEmbeddingModel(ctx context.Context, model string) error {
-	w := newWrite("embedding_model")
-	name := w.Str("_name", metaEmbeddingModel)
-	w.Lookup("m", helixdb.LabelMeta, "name", name)
-	w.Create("c", "m", helixdb.LabelMeta, helix.Props{
-		helix.Prop("name", name), helix.Prop("value", w.Str("_value", model)),
-	})
-	w.When("s", "m", helix.G().N(helix.NodeVar("m")).SetProperty("value", w.Str("_set", model)))
-	if _, err := r.Send(ctx, w); err != nil {
-		return fmt.Errorf("embedding model: %w", err)
-	}
-	return nil
 }
 
 // queueEpisodes decodes the rows of a queue page.

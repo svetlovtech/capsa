@@ -202,9 +202,7 @@ func TestTokenCreateClientHTTP(t *testing.T) {
 // Over stdio, the entry runs the capsa of this machine and hands it the env
 // file in use by absolute path, with the token: no secret of the
 // configuration reaches the client's configuration. An env file that sets
-// CAPSA_TOKEN is refused before a token is minted. (A content key in that
-// file would be refused outright: it is no setting, and only `capsa decrypt`
-// reads it.)
+// CAPSA_TOKEN is refused before a token is minted.
 func TestTokenCreateClientStdio(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)

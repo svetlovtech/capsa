@@ -20,7 +20,9 @@ before the first edit; it is the short list. The long explanations are in
   the shape of an answer, the catalog per scope and per group, the byte
   budget, every tool, what is pending — is [docs/mcp.md](docs/mcp.md).
 - **UI and landing-page work** (`internal/adminui/`, `site/`): load the
-  `frontend-design-deslop` skill.
+  `frontend-design-deslop` skill. The console is a React application: a
+  change to `internal/adminui/ui/` is followed by `npm run build` there and a
+  commit of `internal/adminui/static/` (§3, the row of `internal/adminui/`).
 - **Store work on HelixDB** (`internal/helixdb`, `internal/store` on the
   graph): read [docs/helixdb.md](docs/helixdb.md) first — what was read and
   measured on the image, with dates. A page is a native read with one bound,
@@ -58,8 +60,9 @@ before the first edit; it is the short list. The long explanations are in
     Han or kana characters is one term), no stemming, no prefix, the terms
     ORed, the heading not matched, ranked over the one filter both modes
     share. It names no language and it is a fallback. **Its recall on the
-    graph is not measured yet**: no number is written until it is, and every
-    report under `docs/eval/` was measured on the store the graph replaced.
+    graph is 58.6 % R@5 and MRR@10 0.419** — through the product, 75 questions,
+    2026-12-05 ([`docs/eval/helixdb.md`](docs/eval/helixdb.md)); the reports under
+    `docs/eval/` before that one were measured on the store the graph replaced.
   - Two concept types carry a meaning in the domain layer: `type: Task` (a
     lifecycle in the OKF `status` field, dependencies in `x-capsa-depends-on`,
     a lease on every claim) and `type: Skill` (the instruction text an agent
@@ -178,14 +181,14 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `internal/store/episodes.go` | The `Episode` nodes' queue: the waiting episodes, their backlog vectors and the models that made them. The `CITES` edges are written by the concept write (`WriteOptions.DerivedFrom`) and only read here. | The backlog vector is temporary — removed at the mark — and none of it is content. |
 | `internal/store/skill_files.go` | A skill's files (`SkillFile` nodes behind a `HAS_FILE` edge): written in the skill's own request (`WriteOptions.Files`), `ListSkillFiles`, `GetSkillFile`. | A file's content is content: never logged; the request body is measured before it is sent (15 MiB at most — a skill never splits across requests). |
 | `internal/store/tasks.go` | The lease is four properties of a `Task` concept: the atomic claim (`ClaimTask`, one guarded request — the lane: an open task with no live lease, or one that ran out, on the server's clock), the queue (`ClaimNextReadyTask`), `RenewTaskLease`, `ReleaseTaskLease`, the janitor's `ExpireTaskLeases` (bounded by `limit` a call); `ListHeldTasks`; `ListConceptsByType` for the task and skill listings. | The server's clock decides when a lease has run out. A zombie task (in progress, no lease) is returned to every replica that reads it, and only the service's expected-version write lets one land. |
-| `internal/adminui/` | The admin console at `/admin/` (embedded static files; the design notes are `internal/adminui/DESIGN.md`). | No inline scripts or styles (CSP); render API strings with `textContent`. |
+| `internal/adminui/` | The admin console at `/admin/`: a React application — the sources in `ui/`, the committed bundle in `static/` (what the binary embeds), the old page in `legacy/` at `/admin/legacy/` until each of its sections has a screen; the design notes are `internal/adminui/DESIGN.md`. | The page is built with `npm run build` in `ui/` (Vite; Node v22): it writes `static/` and the hash of `ui/` beside it, and a test fails on a bundle that does not match its sources — so `go build` and CI need no Node, only a change to the page does. The CSP is what it was: no inline script, no inline style (React's styles go through the CSSOM, never a `style` attribute), no CDN, no source map; API strings are text nodes. |
 | `internal/testdb/` | The tests' HelixDB: `New(t)` (a client of an empty graph with every index built), `Another(t, …)` (a second server), `Main(m)` — every package that uses it carries `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`. | One server per test binary, its graph emptied before every test: never `t.Parallel()` with it. Without `HELIX_URL`, `HELIX_BIN` or Docker a test skips — a skip is not a pass. |
 | `config.go` | Every `CAPSA_*` setting: `Config`, `LoadConfig`, `Validate`, provider constructors, and `Config.NewClient()` with `Config.NewRepo(ctx, client)` — the door every process passes (`serve`, `mcp`, `import`, `index`…): the graph's indexes, built when missing, refused when one exists with another definition. | `queryInstructionOf` gives an unset `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` what the named model needs. The word search sets nothing: the tokeniser and the ranking are the engine's. `Config.NewService` builds the service for the server and for `capsa mcp` alike. |
 | `server.go` | `Server`: routes (`/healthz`, `/readyz`, `/mcp`, `/api/admin`, `/admin/`), the relink pass at start (every bundle's links are made again once — a path created while the server was down gets its edges), the worker (the lease janitor always; the pending chunks and the waiting episodes when there is an embeddings provider). | |
 | `okf/` | **Public** package: the OKF v0.3 consumer (bundle scan, concept parsing, links, trust tier, the heading chunker), the Task and Skill vocabulary (`tasks.go`), and the linter (`lint.go`, `lint_file.go`, `fix.go`). | Importable by other projects; may import nothing from `internal/`. An exported name is a commitment. |
 | `skills/capsa-setup/` | The setup skill for agents. | Keep it in step with the CLI and the settings; every command in it must run. |
 | `testdata/smoke/` | Three fictional OKF concepts for the smoke test. | |
-| `docs/` | `design.md`, `lint.md` (the linter and its rule table), `tasks-skills.md` (the Task and Skill model, the scopes rule, what is wired), `skills.md` (a skill as a folder and its files), `releases.md` (the distribution chain), `eval/` (benchmark reports), `licenses/` (the licence texts that travel with the tree), `journal/` (the decisions and the cases behind them: `journal/README.md`). | An entry in `journal/` for every decision worth re-reading (rule 11); numbers are never renumbered. A number in a document is measured, and the report or the run is named. |
+| `docs/` | `design.md`, `helixdb.md` (what was read and measured on the engine's image, with dates), `lint.md` (the linter and its rule table), `tasks-skills.md` (the Task and Skill model, the scopes rule, what is wired), `skills.md` (a skill as a folder and its files), `releases.md` (the distribution chain), `eval/` (benchmark reports), `licenses/` (the licence texts that travel with the tree), `journal/` (the decisions and the cases behind them: `journal/README.md`). | An entry in `journal/` for every decision worth re-reading (rule 11); numbers are never renumbered. A number in a document is measured, and the report or the run is named. |
 | `site/` | The landing page, published to svetlovtech.github.io/capsa by `.github/workflows/pages.yml`. | No inline scripts or styles. The fonts under `site/fonts/` are SIL OFL 1.1; their licence is in `docs/licenses/`. |
 | `.goreleaser.yml`, `.github/workflows/release.yml`, `server.json` | The release chain: archives, Linux packages, the Scoop manifest and the Homebrew cask (committed back by GoReleaser), the GHCR image, the MCP Registry entry. `docs/releases.md` is the narrative. | One product name, one pitch line, the same asset names everywhere (the README's install table, the skill, the release notes). |
 
@@ -253,7 +256,8 @@ to 409, and a 413 or 422 through `httpx.StatusCodeOf` — a service error it doe
 know answers 500, so add it there when you add the method. Test in `admin_test.go`
 (`adminAPI`, `call`), the restricted token included
 (`TestAdminTokenBundleRestriction`); README "Admin page and admin API";
-`internal/adminui/static/app.js` if the page should show it.
+`internal/adminui/ui/src/` — then `npm run build` in `internal/adminui/ui` and a
+commit of `internal/adminui/static/` — if the page should show it.
 
 **Change the schema.** The graph has no migration ledger: a label, a property or an
 index is added to the contract in the package comment of `internal/helixdb/schema.go`
@@ -281,11 +285,15 @@ chunk only when the configured model made its vector. Measure before
 you claim: `docs/eval/` is the benchmark and the protocol — through the product
 (`memory_search`), as `fts_bm25.md` is, not through a spike's own loader — and on one
 corpus: `docs/eval/agentops_okf.md` says which report measured which, and no table mixes them.
-**Every report there today was measured on the store the graph replaced**: a number
+**The graph's figures are in `docs/eval/helixdb.md`** — measured 2026-12-05: the
+vectors 80.0 % R@5, 90.0 % with `rerank-3-lite`, the word search 58.6 % — and every
+report before it was measured on the store the graph replaced: a number
 for the graph is written only after it is measured on it. `capsa eval run` asks the
 questions through the service — the call `memory_search` makes, in process — and
 writes the JSON that `capsa eval compare` sets against the last run, exiting 1 on a
-drop (README, "Measure").
+drop (README, "Measure"). The presets — quality × price × latency on the graph,
+the shipped values and what is still not measured — are [docs/eval/presets.md](docs/eval/presets.md):
+its rows are measured on the graph, each with its run, and the rows before the graph stand apart.
 
 **Add a CLI command.** One file in `cmd/capsa/`, `newXCmd(c *cli)`, registered in
 `newRootCmd` (`root.go`). Usage errors through `usagef` (exit 2); the server
@@ -463,9 +471,11 @@ minutes away from its first write.
   a secret of the configuration. The token is in the process's environment, which every child
   process reads — a stdio server gets the least token that suffices.
 - **The vector indexes are the engine's**, built at every start with the provider's
-  width and none without a provider. Their recall on the graph is **not measured
-  yet**: the figures of the store before it (an exact scan under 100,000 chunks, 93 %
-  of the exact top-10 past them) are history, not a promise about the graph, and
+  width and none without a provider. Their recall on the graph is **measured at one
+  scale** — 5,758 chunks: 80.0 % R@5, the same 56 of the 70 answerable questions as
+  the exact scan found (`docs/eval/helixdb.md`, 2026-12-05); another scale is not
+  measured. The figures of the store before it (an exact scan under 100,000 chunks,
+  93 % of the exact top-10 past them) are history, not a promise about the graph, and
   `CAPSA_VECTOR_EF_SEARCH` is no setting.
 - A vector with no recorded model (made before the model was kept per chunk) **keeps being
   ranked**; it is pending, and `capsa stats` counts it as `stale_embeddings` until `capsa index` has made it
@@ -592,8 +602,8 @@ what follows the release is listed as *next*.
     moved it onto the graph, where it is the engine's own index over a chunk's
     text. The numbers on record — 56 % R@5 through the product against the
     `tsvector` search's 24 % (`docs/eval/fts_bm25.md`) — were measured before
-    the graph; **the word search's recall on the graph is not measured yet**,
-    and no number is written until it is. Not built, and measured against
+    the graph; **on the graph it finds 58.6 % R@5 and MRR@10 0.419** (2026-12-05,
+    `docs/eval/helixdb.md`). Not built, and measured against
     before the graph: a hybrid with the vectors (a chunk-level RRF at 80 %
     against the vector order's 75.7 % on the default model — `docs/eval/rerank.md`)
     and matching the heading (57 % against 56 % — one question).

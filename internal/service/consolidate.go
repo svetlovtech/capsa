@@ -321,6 +321,9 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 			page.Truncated, page.NextCursor = true, episodes[kept-1].ID
 		}
 	}
+	// The touch records use, not knowledge, and is never awaited: the page
+	// does not wait for a flush of the write-ahead log (a search's two
+	// writes are the same exception; store/doc.go, "A sequence of requests").
 	_ = s.repo.TouchToken(ctx, tok.ID)
 	return page, nil
 }
