@@ -132,11 +132,11 @@ func TestCatalogTable(t *testing.T) {
 const maxDescriptionWords = 50
 
 var catalogCeilings = map[string]int{
-	"all":                27200, // 26 577 with twenty tools: the task tools say when, +387, 2026-12-04
+	"all":                28000, // 27 657 with twenty-one tools: task_note and the journal's head on task_claim, +1 080, 2026-12-05 (26 577 with twenty)
 	"memory":             11500, // 11 001 (9 tools): derived_from on the two writes, +401
 	"memory+consolidate": 16000, // 15 435 (11 tools)
 	"memory+lint":        13200, // 12 653
-	"memory+tasks":       16200, // 15 634 (13 tools): the task tools say when, +387, 2026-12-04
+	"memory+tasks":       17100, // 16 714 (14 tools): task_note and the journal's head on task_claim, +1 080, 2026-12-05 (15 634 with 13)
 	"memory+skills":      16450, // 15 858
 }
 
@@ -145,7 +145,7 @@ var catalogCeilings = map[string]int{
 func everyTool() []*gomcp.Tool {
 	return []*gomcp.Tool{searchTool, getTool, listTool, putTool, deprecateTool, rememberTool, whoamiTool, editTool, changesTool,
 		inboxTool, consolidateTool,
-		lintTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, skillListTool, skillGetTool, skillPutTool, skillDeprecateTool}
+		lintTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, taskNoteTool, skillListTool, skillGetTool, skillPutTool, skillDeprecateTool}
 }
 
 func TestCatalogRatchet(t *testing.T) {
