@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.svetlovtech/capsa",
   "title": "capsa",
-  "description": "A memory and knowledge base for AI agents: OKF markdown in PostgreSQL with pgvector, searched by meaning and by words, consolidated by the agent, served over MCP.",
+  "description": "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP.",
   "version": "0.2.0",
   "websiteUrl": "https://svetlovtech.github.io/capsa/",
   "repository": {
@@ -28,8 +28,8 @@
       },
       "environmentVariables": [
         {
-          "name": "CAPSA_DATABASE_URL",
-          "description": "postgres://… — the database capsa owns. It needs the pgvector and pg_search extensions (PostgreSQL 15+ with pgvector 0.7+ and pg_search 0.27+, ParadeDB); the binary migrates the schema itself.",
+          "name": "CAPSA_HELIX_URL",
+          "description": "http://host:6969 — the HelixDB server capsa owns (v0.0.21 is what capsa is tested on); the binary builds the graph's indexes at every start.",
           "isRequired": true,
           "isSecret": true,
           "format": "string"
@@ -43,7 +43,7 @@
         },
         {
           "name": "CAPSA_EMBEDDINGS_BASE_URL",
-          "description": "An OpenAI-compatible embeddings endpoint (Ollama, TEI, vLLM, OpenRouter, OpenAI). Without it search is by words only — BM25 through pg_search, a fallback.",
+          "description": "An OpenAI-compatible embeddings endpoint (Ollama, TEI, vLLM, OpenRouter, OpenAI). Without it search is by words only — BM25 over the stored chunks, a fallback.",
           "isRequired": false,
           "format": "string"
         },
