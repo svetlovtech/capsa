@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Failure, Loading, View } from './ui.jsx'
+import { browseTo } from './reader.jsx'
 
 // The search playground: the query an agent sent, run leg by leg — the
 // vectors and the words — with every hit's score, its source and the search's
@@ -46,9 +47,9 @@ function Hit({ hit, place, onMore }) {
             {hit.embedding_model ? `vector by ${hit.embedding_model}` : 'no vector model recorded'}
             {hit.pending ? ' · pending' : ''}
           </span>
-          <a className="hit-open" href="/admin/legacy/">
+          <Link className="link hit-open" to={browseTo(hit.bundle, hit.path) + `#chunk-${hit.ord}`}>
             Open in the reader
-          </a>
+          </Link>
           <button type="button" className="btn btn-quiet btn-sm" onClick={() => onMore(hit.text)}>
             {icon('refresh')}More like this chunk
           </button>

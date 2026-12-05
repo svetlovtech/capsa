@@ -30,6 +30,14 @@ export function useRoute() {
 
 export const NavContext = createContext(() => {})
 
+// A screen with unsaved work — the editor — registers a guard while its text
+// is dirty; every link of the console asks through it before the route
+// changes. The browser's own confirm, as the old page asked.
+let leaveGuard = null
+export function setLeaveGuard(fn) {
+  leaveGuard = fn
+}
+
 // Link is a link first — it works without the router's JavaScript path — and
 // a route change under the normal click. A modified click is the browser's.
 export function Link({ to, children, ...rest }) {
@@ -40,6 +48,7 @@ export function Link({ to, children, ...rest }) {
       onClick={(event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
+        if (leaveGuard && !leaveGuard()) return
         navigate(to)
       }}
       {...rest}

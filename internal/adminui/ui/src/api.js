@@ -55,5 +55,6 @@ async function request(method, url, body, { session = true } = {}) {
 
 export const api = {
   get: (url) => request('GET', url),
+  put: (url, body) => request('PUT', url, body),
   post: (url, body, options) => request('POST', url, body, options),
 }
