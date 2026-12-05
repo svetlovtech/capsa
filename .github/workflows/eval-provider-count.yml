@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/eval-provider-count.yml
+      - scripts/eval_runtime.py
       - scripts/no_model.py
       - scripts/public_benchmark.py
   workflow_dispatch:

@@ -11,7 +11,7 @@ import shutil
 import tempfile
 from urllib.request import urlopen
 
-from no_model import ROOT, helix, run
+from eval_runtime import ROOT, helix, run
 
 
 # Authors' JSON release, read 2026-12-05. The paragraph IDs are the same

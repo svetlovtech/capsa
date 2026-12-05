@@ -4,31 +4,31 @@ import argparse
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from hashlib import shake_256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
-import re
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
-import time
-from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from eval_runtime import ROOT, helix, run, wait_ready
 from public_benchmark import DATASETS, prepare
 
 
-ROOT = Path(__file__).resolve().parents[1]
 REVISION = "2026-07-28"  # The revision scripts/smoke.sh exercises.
 PHASES = ("startup", "import", "query", "mcp_get")
 
 
 def route_kind(path):
-    route = set(path.lower().split("/"))
-    if route & {"completions", "completion", "chat", "responses", "messages", "generate", "generatecontent"}:
+    route = {part.rsplit(":", 1)[-1] for part in path.lower().split("/")}
+    if route & {"completions", "completion", "chat", "responses", "messages", "generate",
+                "generatecontent", "streamgeneratecontent"}:
         return "generative"
     if "rerank" in route:
         return "reranker"
@@ -106,45 +106,14 @@ class ProviderHandler(BaseHTTPRequestHandler):
         except (KeyError, TypeError, ValueError):
             self.reply(400, {"error": "expected embedding input strings"})
             return
-        vector = [1] + [0] * (self.server.dim - 1)
-        self.reply(200, {"data": [{"index": i, "embedding": vector} for i in range(len(inputs))]})
+        embeddings = []
+        for i, value in enumerate(inputs):
+            # Fixed by input, with varied directions to avoid an all-tied vector index.
+            vector = [byte - 127.5 for byte in shake_256(value.encode()).digest(self.server.dim)]
+            embeddings.append({"index": i, "embedding": vector})
+        self.reply(200, {"data": embeddings})
 
     do_POST = do_GET = do_HEAD = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = handle_request
-
-
-def run(*args, env=None):
-    return subprocess.check_output(args, cwd=ROOT, env=env, text=True, encoding="utf-8").strip()
-
-
-def wait_ready(url, process=None):
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        if process is not None and process.poll() is not None:
-            raise RuntimeError("capsa serve exited before /readyz")
-        try:
-            with urlopen(f"{url}/readyz", timeout=2) as response:
-                if response.status == 200:
-                    return
-        except (OSError, URLError):
-            pass
-        time.sleep(0.25)
-    raise RuntimeError("the server did not answer /readyz within 60 seconds")
-
-
-@contextmanager
-def helix():
-    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    image = re.search(r"^\s*image:\s*(ghcr\.io/helixdb/helixdb:\S+)", compose, re.M)[1]
-    container = run("docker", "run", "-d", "-p", "127.0.0.1::8080",
-                    "-e", "HELIX_TELEMETRY_LEVEL=off", image)
-    try:
-        address = run("docker", "port", container, "8080/tcp").splitlines()[0]
-        url = f"http://{address}"
-        wait_ready(url)
-        digest = run("docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image)
-        yield url, digest
-    finally:
-        run("docker", "rm", "-f", container)
 
 
 @contextmanager
@@ -208,6 +177,7 @@ def measure(args, scratch, provider, report):
         env.update(ENV_FILE=str(scratch / "no.env"), CAPSA_HELIX_URL=url,
                    CAPSA_EMBEDDINGS_BASE_URL=provider.url, CAPSA_EMBEDDINGS_MODEL="counting-vector",
                    CAPSA_EMBEDDINGS_DIM=str(provider.dim), CAPSA_LOG_LEVEL="warn")
+        print(f"Importing {dataset}", file=sys.stderr, flush=True)
         provider.start_phase("import")
         imported = json.loads(run(binary, "import", "--dir", data / "corpus", "--slug", dataset,
                                   "--wrap", env=env))
@@ -216,6 +186,7 @@ def measure(args, scratch, provider, report):
                 or imported.get("failed") or imported["pending_chunks"]):
             raise RuntimeError("import did not store and embed the full corpus")
 
+        print(f"Searching {DATASETS[dataset][2]} test questions", file=sys.stderr, flush=True)
         provider.start_phase("query")
         result = json.loads(run(binary, "eval", "run", "--corpus", data / "corpus", "--slug", dataset,
                                 "--questions", data / "questions.json", "--no-import", "--mode", "vector",
@@ -226,6 +197,7 @@ def measure(args, scratch, provider, report):
                 or result["corpus"]["pending_chunks"] or not report["commit"]):
             raise RuntimeError("the run fell back, left pending chunks or has no binary commit")
 
+        print("Starting the MCP server for twenty reads", file=sys.stderr, flush=True)
         provider.start_phase("startup")
         token = json.loads(run(binary, "token", "create", "--name", "counting-read", "--scopes", "read",
                                "--bundles", dataset, env=env))["token"]
