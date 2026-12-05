@@ -30,8 +30,8 @@ capsa lint --rules                    # id, severity, spec section, description
 ```
 
 Exit status: **0** without errors; **1** with errors, with warnings under
-`--strict`, or when a `--fix` dry run would change something (the
-`capsa decrypt` rule: a script notices that nothing was written); **2** for a
+`--strict`, or when a `--fix` dry run would change something (so a
+script notices that nothing was written); **2** for a
 usage error (no target, both targets, an unknown format, `--yes` without
 `--fix`, `--fix` with `--format sarif`).
 

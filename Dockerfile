@@ -59,7 +59,7 @@ COPY THIRD-PARTY.md* /usr/share/doc/capsa/
 COPY --from=build /capsa /capsa
 ENV CAPSA_HTTP_ADDR=:8116
 EXPOSE 8116
-# `capsa ready` probes /readyz on the loopback; it needs CAPSA_DATABASE_URL set
+# `capsa ready` probes /readyz on the loopback; it needs CAPSA_HELIX_URL set
 # like the server does (the configuration is validated before any command).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["/capsa", "ready"]
