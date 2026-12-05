@@ -94,5 +94,10 @@ through a tunnel.
 The owner's words, in Context. The store it all stands on: `internal/helixdb`
 (commit 59d78e4). The task tools' first step — the sentence in the
 instructions, the open work by default, `derived_from` on a task — in the
-commit after this entry. The console, the login and the board: in the commits
-that carry them, until this line is replaced by their names.
+commit after this entry. **The console's shell** — the React bundle committed
+and embedded, its hash checked by a test; the policy on the built files; the
+login form as the gate; the old page at `/admin/legacy/` — in the commit
+`cd85f74` (`internal/adminui/`, with the drive of its step: 42 checks against
+a stub of the login's routes; against a live instance it runs when the login
+is merged into the same branch). The login and the board: in the commits that
+carry them, until this line is replaced by their names.
