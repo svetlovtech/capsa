@@ -1,5 +1,10 @@
 # Every arm on one corpus: agentops-okf
 
+> **Which store (2026-12-05).** Every row of this page was measured on the store the graph
+> replaced, except the page's own HelixDB row under "Word search in other engines". The product's
+> three arms on the graph — vectors 51 / 74 / 80 / 86 %, with `rerank-3-lite` 64 / 89 / 90 / 90 %,
+> the word search 30 / 50 / 59 / 67 % — are in [helixdb.md](helixdb.md).
+
 The reports under `docs/eval/` measured their arms on **two corpora**, and
 for a while one table in the README put them side by side as if they were
 one: the vectors and grep came from the repository-docs corpus of the first
@@ -103,8 +108,13 @@ through the product:
   recomputed.
 - **The multimodal candidate** of [models_pplx_v2.md](models_pplx_v2.md): the
   other corpus's.
-- Local embedding models on this corpus (Ollama on the box): measured after
-  this page's date; the rows go to [rerank.md](rerank.md) when they are in.
+- **Two local embedding models on this corpus** — Ollama on the box, CPU only,
+  the harness, the concept's title before the chunk's text, measured
+  2026-12-04 before the graph: `embeddinggemma-2:270m` 40.0 / 64.3 / 72.9 /
+  82.9 %, MRR 0.543, 84.3 % with `rerank-3-lite`; `leoipulsar/harrier-0.6b`
+  38.6 / 61.4 / 70.0 / 77.1 %, 0.523, 78.6 % reranked — the runs
+  `gemma270-ctitle` and `harrier06-ctitle` ([rerank.md](rerank.md), "Two
+  local models"). On the input as it is the local models have no complete run.
 
 ## Reproducing
 

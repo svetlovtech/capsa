@@ -1,5 +1,9 @@
 # Full-text fallback without a language: four arms on the 75 questions
 
+> **Which store (2026-12-05).** Nothing in this report was measured on the graph: HelixDB was
+> measured on the other corpus, `agentops-okf`, and its three arms are in
+> [helixdb.md](helixdb.md). Every row below is the store's that the graph replaced.
+
 > **Which corpus, which questions (2026-12-04).** This report is on
 > `agentops-okf` — the 899 files, 5,758 chunks — and its 75 merged questions.
 > So are [fts_bm25.md](fts_bm25.md) and the vector rows of

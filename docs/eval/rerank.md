@@ -1,5 +1,9 @@
 # The reranker judges documents, not chunks: the product on the 75 questions
 
+> **Which store (2026-12-05).** This report was measured on the store the graph replaced. The
+> same three arms of the product on HelixDB — no arm finds less — and the cost of one call are
+> in [helixdb.md](helixdb.md).
+
 Measured 2026-12-04 through `memory_search` over `/mcp`, on the `agentops-okf`
 corpus of [agentops_okf.md](agentops_okf.md) — the 899 files imported with
 `capsa import --wrap`, **5,758 chunks**, and its 75 questions (70 answerable, 5
@@ -122,6 +126,34 @@ unless a model is named.
 What the table says: the chunking and the input are **not** where this corpus's
 missing questions are — not at R@5, not on more than one model, not without
 re-embedding every bundle. The reranker's candidates were.
+
+## Two local models, on the box's CPU
+
+Measured 2026-12-04 by the same harness, over the product's 5,758 chunks and
+its 75 questions, with the input of the row above that moved every model —
+the concept's title before the chunk's text (`ctitle`; EmbeddingGemma's titled
+form, `title: … | text: …`). Ollama on the box, CPU only, no API for the
+vectors; the runs `gemma270-ctitle` (13:37–15:15 UTC) and `harrier06-ctitle`
+(15:15–19:23 UTC) of that day's chain, each kept as a `summary.json` beside
+its hit lists — the owner's material, like the questions. **Before the graph.**
+
+| arm — the run | R@1 | R@3 | R@5 | R@10 | MRR@10 | + `rerank-3-lite`, 20 concepts |
+|---|---|---|---|---|---|---|
+| `embeddinggemma-2:270m`, 768 dimensions — `gemma270-ctitle` | 40.0 % | 64.3 % | 72.9 % | 82.9 % | 0.543 | 62.9 / 84.3 / 84.3 / 84.3 %, 0.731 |
+| `leoipulsar/harrier-0.6b`, 1024 dimensions — `harrier06-ctitle` | 38.6 % | 61.4 % | 70.0 % | 77.1 % | 0.523 | 55.7 / 78.6 / 78.6 / 80.0 %, 0.666 |
+
+With the concept's title before the text the default model gives 82.9 % and
+87 % reranked under the new rule (the table above): the two local models find
+10 and 13 points less at R@5 before the reranker, 3 and 8 after it. What the
+pass costs: the 5,758 chunks embedded in 5,830 s
+and 14,858 s (90 batches of 64; a batch 64 s and 156 s at the median), a
+query's embedding 112 ms and 359 ms at the median (206 ms and 1,845 ms at
+p95) — the query's wait is the local model's price — and the reranker 0.0102
+and 0.0096 USD for the 75 questions. A third arm, `gemma270-title` (the
+breadcrumb for the title, EmbeddingGemma's form of the input as it is), stopped
+in its embedding pass — 38 of the 90 batches in 2,316 s, exit 1 — and has no
+figure; the two arms on the input as it is (`gemma270-plain`, `harrier06`)
+left with an error too.
 
 ## Cost and latency
 
