@@ -16,6 +16,23 @@ A quality search with the least effort and the lowest possible cost — the owne
 
 Two consequences. **OKF is the format:** a knowledge base is a directory of typed markdown — readable by agents, diffable by people, exportable 1:1 with `capsa export` — and capsa is a consumer of it, not a lock-in. **No LLM is inside:** an agent decides what becomes knowledge; capsa lists the queue, records the decision, and calls no model to make it.
 
+**Nothing smaller is inside either.** A write chunks, embeds and indexes: there is not even a named-entity recognition on it, where the nearest neighbours have one — cognee extracts a graph with a local GLiNER model when no LLM key is configured, and mem0 offers spaCy's entity extraction as an extra (both read in their READMEs on 2026-12-05). And the form is not capsa's invention or capsa's alone: memU, which began with a model extracting the memories, now keeps «the judgment and synthesis stay inside the agent» — its server makes no LLM calls (its README, read 2026-12-05). What a note becomes is the reading agent's decision; the entities are the ones its links name.
+
+## Who it is for
+
+Three readers get the whole of it:
+
+- **A team of coding agents** — OpenCode, Claude Code — over a base of markdown that exists already: runbooks, decisions, conventions. They share one search, tasks with a lease (two agents never take one task), skills under a scope of their own, and a change feed no write skips ([tasks, skills and the episode queue](#tasks-skills-and-the-episode-queue)).
+- **The owner of a closed corpus** — Russian or English — whose text may reach neither a vendor nor a model's provider: a local embeddings endpoint keeps every text on the host and bills nothing, and the word search answers with no model at all. The weak side, said plainly: the 80 % and the 90 % were measured with a hosted model, and the local `bge-m3` has not been run on that corpus.
+- **A builder who wants a memory that behaves like a wiki agents edit and a person confirms**: a version check on every write, an audit row or no write, `human-reviewed` as a lock no derived write opens, and a linter of 46 rules.
+
+It is not for everyone, and these are honest refusals:
+
+- **A personal assistant's memory out of the box** — user profiles, forgetting, questions about when: mem0, Supermemory, Honcho and Zep are built for that. capsa keeps what an agent writes and decides nothing.
+- **Documents that are not text**: PDF, OCR, connectors to a drive or a mailbox, SSO, a support contract. Markdown goes in; PDF and OCR are a non-goal.
+- **An installation that cannot carry its own safety.** The engine is at 0.0.x, with no authentication, no backup of its own and no encryption: [a copy of the data](#a-copy-of-the-data) is the operator's to take, and the server's protection is the operator's to configure.
+- **A proven answer quality on a memory benchmark today.** What is measured through the product is retrieval — file-level recall, on a private corpus and in public on two sets of BEIR and on LoCoMo ([docs/eval/](docs/eval/)) — never how well a conversation is answered.
+
 ## Get it
 
 **Status (2026-12-05).** `main` is the build on HelixDB — the one this README describes. The build has no release yet: the one release there was, `v0.1.0` of 2026-12-02, ran on a store that is gone, and it was removed on 2026-12-05 with its tag. `releases/latest` and the `latest` tag on GHCR give nothing until the next release; `go install …@latest` still finds `v0.1.0` in the Go module proxy, which keeps what it has fetched — `go.mod` retracts it, and `@main` is this build (the image that follows `main` is tagged `edge`). The next release has no number fixed. What gives the HelixDB build today, each run on 2026-12-05:
@@ -249,6 +266,17 @@ Also at the store, on a server keeping its graph in memory (the same report): a 
 
 `best` is the highest recall measured, whatever it costs; `cheap` is the least expensive arm within three questions of it — one question under it, with no reranker to pay. **The values capsa ships with are `cheap`'s.** The recipe is `v2` since this change: a stored installation runs `capsa index` once — until then every stored vector is another identity's and is not ranked, and `capsa doctor` names the count; `CAPSA_EMBEDDINGS_RECIPE=v1` keeps the vectors it has. The width is 1024 today and 512 is the chosen one: until it moves, `cheap` is `CAPSA_EMBEDDINGS_DIM=512`. A graph that already holds 1024-wide vectors cannot take a 512-wide index, so it keeps `CAPSA_EMBEDDINGS_DIM=1024` (the page says why). What the narrower width moves: a vector is half the bytes — 11.8 MB for the benchmark's 5,758 chunks against 23.6 MB — and the store's search answers 28 % faster at p50; the [resource benchmark](docs/eval/resources.md) ran at 1024. Measured for no preset: the price per 1M tokens written (an import of those chunks cost 0.006–0.033 USD) and the latency of `v2`.
 
+**The price in four units.** The units a buyer can set beside a billing page. capsa's column is its own client's usage, each figure with its run; the other is what Supermemory's billing page says it meters, read on 2026-12-05 — its claim, not a measurement ([supermemory.ai/docs/overview/billing](https://supermemory.ai/docs/overview/billing)). List prices, USD.
+
+| The unit | capsa, measured | Supermemory, as its page bills |
+| --- | --- | --- |
+| 1M tokens written | **0.010–0.040**: the embeddings' bill and nothing else — 218 tokens a chunk under recipe `v1`, 1.26 M for the benchmark's 5,758 chunks, 0.0126 at the cheapest route (2026-12-05, through one hosted router: 0.010 USD per 1M on three providers, 0.040 on a fourth). **0** with a local endpoint. | **5** for text, **10** for rich content — a model reads the document and extracts the memories; **1** and **2** on its «SuperRAG» path, which only chunks, embeds and indexes. |
+| 1,000 searches | **0.003–0.033** in two runs that differ ten times for a reason not measured ([docs/design.md](docs/design.md)); **0.0005** is the arithmetic of a measured query — 52 tokens at 0.010 USD per 1M (2026-12-05). **0** with a local endpoint. | **5** |
+| 1,000 operations | A rerank is opt-in: **0.14** with `rerank-3-lite` ([docs/eval/rerank.md](docs/eval/rerank.md), 2026-12-04, on the store before the graph). A consolidation pass is the agent's bill, not capsa's: **52** per 1,000 episodes at list price — one completed pass, Claude Code on sonnet-4-5 over the 29 episodes of a conversation of LoCoMo 10, 389 s and 56 calls for 1.52 USD (2026-12-05) — and what that pass bought the search was not shown. | **0.10**: an instant extraction, a query rewrite, a rerank, an aggregation. |
+| The same write again | **0**: an unchanged concept is not written and nothing is embedded — the 58 files of this documentation imported a second time: 58 unchanged, 0 embedded (2026-12-05). | **0** for an identical document under the same `id`; a new `id` is a new document, billed whole. |
+
+The path without a model is a fifth of the price there — 1 USD against 5 per 1M tokens — and the only path here. A search is priced alike: Supermemory's 0.005 USD per 1,000 sits inside capsa's spread. The difference is in the write, and in what a write does there.
+
 ## Security
 
 capsa stores plaintext, and **is as safe as the one HelixDB server that holds it.** The concepts, their chunks and vectors, the episodes, the tokens' hashes and the two logs are that server's data, in the clear: anyone who can reach the server reads everything. The encryption in play is the disk's and the backups'. [SECURITY.md](SECURITY.md) has the threat model, the exact property lists and how to report a vulnerability.
@@ -265,6 +293,28 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 - **Telemetry off** (`HELIX_TELEMETRY_LEVEL=off`, as the compose file has it).
 
 [Run the hardening recipes](docs/hardening.md) to configure an authenticating TLS proxy, check a versioned and encrypted S3 bucket, and restore an encrypted backup into a fresh server — each one run as written on 2026-12-05, with what it printed.
+
+### A copy of the data
+
+The engine has no backup of its own. **A copy of the server's data directory is the knowledge base** — everything the one server holds: the concepts with their chunks and vectors, the episodes, the tokens and the two logs. `capsa export` carries the concepts alone; an episode, a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata` of the `helix` service (`<project>_helixdata` to Docker — `docker volume ls` names it). A copy is the stopped writer and one archive:
+
+```bash
+docker compose stop helix        # everything the server holds is on the volume once it has stopped
+docker run --rm -v <project>_helixdata:/data -v "$PWD":/backup alpine tar -C /data -czf /backup/helixdata.tgz .
+docker compose start helix       # the archive is the knowledge base in the clear: keep it encrypted
+```
+
+A restore is the same stop, the volume emptied with the archive unpacked into it, and the start:
+
+```bash
+docker compose stop helix
+docker run --rm -v <project>_helixdata:/data -v "$PWD":/backup alpine sh -c 'cd /data && find . -mindepth 1 -delete && tar -xzf /backup/helixdata.tgz'
+docker compose start helix && capsa stats    # the bundles are back; then search for something you know is in there
+```
+
+**A copy does not hold the configuration.** The embeddings endpoint, the model, the reranker and the tokens' secrets are capsa's settings, not the server's data. And **a restored copy answers by meaning only under the model its vectors were made with**: a chunk records that model, a vector of another known model is never ranked, and it waits as pending until `capsa index` makes it again — the word search needs no model and answers at once. [The hardened recipe](docs/hardening.md) does the same with an encrypted archive and a fresh volume.
+
+Run on 2026-12-05, in two halves. The archive-and-restore lines, with a scratch volume in place of `<project>_helixdata`: 392 files back identical, the owner of every one kept. The round on the pinned server, run as a process with its data directory named — not through compose: a public bundle of 58 files imported, its ten questions answered and kept, the server stopped and its data copied, the bundle deleted over the admin API, the server stopped again and the copy put in place of its data. `capsa stats` gave the bundle back with its 536 chunks indexed and its token counted; the ten questions answered the same, and `capsa eval compare` against the kept answers exited 0 with no rank changed — by vectors and by words.
 
 That is the whole of it: no key, nothing to rotate — and every backup is the knowledge base in the clear unless its cipher is on.
 
@@ -377,6 +427,10 @@ Cobra: flags take two dashes, with a one-letter shorthand where listed. Every co
 - `capsa eval compare BEFORE.json [AFTER.json] [--json] [--max-drop-r5 N]` sets one scored document against another and exits 1 when R@5 or MRR@10 dropped by more than N questions (1 by default; 0 for a gate on one import). `AFTER` defaults to `last.json` beside `BEFORE`.
 
 `score` and `compare` read files alone: no server, no configuration.
+
+### Search this documentation through capsa
+
+The same search runs over these pages. `capsa import --dir docs --slug capsa-docs --wrap` stores the 58 markdown files under `docs/` as a bundle, and an agent whose token sees that bundle asks `memory_search` about capsa instead of paging through the README. Measured once through `capsa eval run` (2026-12-05), on ten questions written for this paragraph, each with one gold page: by vectors **R@5 100 %** — R@1 70 %, MRR@10 0.85: seven gold pages first and three second — with `Qwen/Qwen3-Embedding-8B`, 1024 wide, recipe `v2`, a hosted endpoint; by words, with no model, **R@5 90 %** — R@1 60 %, MRR@10 0.75. Ten questions say the page was found for these ten; they do not say how the search does on a question nobody wrote for it.
 
 ## Admin page and admin API
 
