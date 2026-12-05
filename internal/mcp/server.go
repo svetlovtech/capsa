@@ -327,6 +327,7 @@ func addTool[In, Out any](order *[]string, sdk *gomcp.Server, t *gomcp.Tool, h g
 	if t.OutputSchema == nil {
 		if schema, err := jsonschema.For[Out](nil); err == nil {
 			slimOutput(schema)
+			arraysOf(schema)
 			t.OutputSchema = schema
 		}
 	}
@@ -353,6 +354,28 @@ func slimOutput(s *jsonschema.Schema) {
 	}
 	if s.Items != nil {
 		slimOutput(s.Items)
+	}
+}
+
+// neverNilLists are the output lists the service always answers as a list —
+// empty, never nil (docs/mcp.md §2).
+var neverNilLists = map[string]bool{"hits": true, "concepts": true, "tasks": true, "skills": true, "findings": true, "depends_on": true}
+
+// arraysOf types a never-nil list as an array, recursively.
+func arraysOf(s *jsonschema.Schema) {
+	for name, child := range s.Properties {
+		if neverNilLists[name] && slices.Equal(child.Types, []string{"null", "array"}) {
+			child.Types, child.Type = nil, "array"
+		}
+		arraysOf(child)
+	}
+	if s.Items != nil {
+		arraysOf(s.Items)
+	}
+	for _, group := range [][]*jsonschema.Schema{s.PrefixItems, s.ItemsArray, s.AnyOf, s.OneOf, s.AllOf} {
+		for _, child := range group {
+			arraysOf(child)
+		}
 	}
 }
 
