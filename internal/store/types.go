@@ -415,11 +415,19 @@ func (t *Token) AllowsBundle(bundleID string) bool {
 }
 
 // TaskLease is who holds a task and until when: the four properties of the
-// lease on the task's own node.
+// lease on the task's own node — and the three that name where the holder
+// works from (Claimant). An empty one is unknown: the property is absent on
+// the node.
 type TaskLease struct {
-	ConceptID  int64     `db:"concept_id"`
-	TokenID    string    `db:"token_id"`
-	Holder     string    `db:"holder"`
+	ConceptID int64  `db:"concept_id"`
+	TokenID   string `db:"token_id"`
+	Holder    string `db:"holder"`
+	// Session, Harness and Machine identify the holder's session, harness
+	// and machine when a source named them: identifiers shown in listings,
+	// never content (rule 1).
+	Session    string    `db:"session"`
+	Harness    string    `db:"harness"`
+	Machine    string    `db:"machine"`
 	ClaimedAt  time.Time `db:"claimed_at"`
 	LeaseUntil time.Time `db:"lease_until"`
 	// Live reports whether the lease had not run out when it was read.
