@@ -190,12 +190,16 @@ func TestPageOfAndLookups(t *testing.T) {
 	assert.False(t, found)
 	assert.Nil(t, row)
 
-	row, found, err = r.One(ctx, helixdb.LabelConcept, "$id", id, "key", "version")
+	// By the node's own id — through the id parameter (OneByID): a lookup
+	// with `$id` is a page on a property no index covers, and the engine's
+	// diagnostics name it.
+	row, found, err = r.OneByID(ctx, id, "key", "version")
 	require.NoError(t, err)
 	require.True(t, found, "a lookup by the node's own id")
 	assert.Equal(t, "kb/notes/a", row.Str("key"))
 	assert.Equal(t, int64(3), row.Int64("version"))
 	require.NoError(t, row.Err())
+	assert.Empty(t, engineNames(ctx, t, r.client, "Concept.$id"), "a node is read back through the id parameter, not by a page on $id")
 
 	slug, err := r.bundleSlug(ctx, b.ID)
 	require.NoError(t, err)
