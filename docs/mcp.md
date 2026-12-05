@@ -382,6 +382,60 @@ read token (three tools) and **7 078 B / 1 699 t** for a read + write token
 tokens for that token, 38 % fewer than `memory` alone (11 429 / 2 739). A
 group set per token needs the store to carry it on the Token; it is not built.
 
+## 3a. The exact bytes, kept
+
+The tables above are a measurement's record. The catalog's bytes are also
+**kept**: [`internal/mcp/testdata/catalog_bytes.json`](../internal/mcp/testdata/catalog_bytes.json)
+holds the instructions and, for every group set and scope profile, `tools/list`
+as a client receives it over HTTP — the result's JSON, byte for byte.
+`TestCatalogKeptBytes` asks a server again and compares: one added word fails
+the test until the file is edited, and a pull request's diff is the number — a
+cell's `bytes`, on a line of its own. A deliberate change of the catalog
+rewrites it with `CAPSA_CATALOG_KEEP=1 go test -run TestCatalogKeptBytes
+./internal/mcp/`; the ceilings of `TestCatalogRatchet` stay above as the
+second net. This table is held to the file by `TestCatalogBytesDocument`:
+
+| Group set | Scope profile | Tools | Bytes |
+| --- | --- | --- | --- |
+| `all` | `read` | 10 | 15 416 |
+| `all` | `write` | 18 | 24 867 |
+| `all` | `all` | 20 | 27 218 |
+| `memory` | `read` | 5 | 6 811 |
+| `memory` | `write` | 9 | 11 424 |
+| `memory` | `all` | 9 | 11 424 |
+| `memory+consolidate` | `read` | 6 | 9 773 |
+| `memory+consolidate` | `write` | 11 | 15 870 |
+| `memory+consolidate` | `all` | 11 | 15 870 |
+| `memory+lint` | `read` | 6 | 8 492 |
+| `memory+lint` | `write` | 10 | 13 105 |
+| `memory+lint` | `all` | 10 | 13 105 |
+| `memory+tasks` | `read` | 6 | 8 170 |
+| `memory+tasks` | `write` | 13 | 16 137 |
+| `memory+tasks` | `all` | 13 | 16 137 |
+| `memory+skills` | `read` | 7 | 9 414 |
+| `memory+skills` | `write` | 11 | 14 027 |
+| `memory+skills` | `all` | 13 | 16 378 |
+| `core` | `read` | 3 | 4 089 |
+| `core` | `write` | 5 | 7 212 |
+| `core` | `all` | 5 | 7 212 |
+| — | `instructions` | — | 843 |
+
+A group set is a value of `CAPSA_TOOLS` (`all` is every group, `memory` is
+memory alone, `+` adds a group); a scope profile is `read`, `write` (read and
+write) or `all` (every scope). **The core profile** is no configuration's
+answer: its cell is the wire's own entries of the core tools in the wire's
+own envelope. Every cell carries that envelope — `resultType`, `_meta` with
+the server's `serverInfo`, the cache hints — so the cells are the bytes for
+the version string `test`, and a version of another length moves each by as
+many bytes. **The tables above measure otherwise**: the listing over the
+SDK's in-memory transport, re-encoded by the test with `<`, `>` and `&`
+escaped (six bytes for one) and the core profile's entries in an empty
+envelope. So a write token's number there is 5 bytes above its line here for
+each of the five tools whose text carries such a character (`memory_edit`,
+two task tools and two skill tools): at the most 15 (`all` and
+`memory,tasks` for `write`); a read token's is the same; and the core
+profile's is 139 above — 3 950 and 7 078 against 4 089 and 7 212.
+
 ## 4. The byte budget
 
 No tool answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (default 32 KiB;
