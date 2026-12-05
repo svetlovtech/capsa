@@ -270,7 +270,8 @@ the traversal (`bundle_id is_in …`), tags go through `HAS_TAG` edges.
 `TestTokenBundleRestrictionHoldsInEverySearchMode`
 and the default exclusion of non-current concepts are not negotiable. The word search
 names no language: its tokeniser and its ranking are the engine's (§0), and a
-language's rule never enters the code. Each search is one read request; its error
+language's rule never enters the code — the opt-in `CAPSA_FTS_NORM` (§0) is the one
+exception, off the path by default. Each search is one read request; its error
 carries the server's code, never its message (rule 1). The vector search ranks a
 chunk only when the configured model made its vector. Measure before
 you claim: `docs/eval/` is the benchmark and the protocol — through the product
