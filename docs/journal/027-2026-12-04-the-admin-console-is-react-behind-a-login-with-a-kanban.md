@@ -102,5 +102,16 @@ node's own id); its head rides a claim's own request, so a claim sends no
 request more, and a renewal carries none; the count on `task_list` is one
 read of the edges that leave the page's tasks, counted in the store
 (`internal/store/task_notes.go`, `internal/service/tasks.go`,
-`internal/mcp/tasks.go`, `internal/api/admin.go`). The console, the login and the board: in the commits
-that carry them, until this line is replaced by their names.
+`internal/mcp/tasks.go`, `internal/api/admin.go`). Who holds a task (P3c,
+2026-12-05): the lease carries a session, a harness and a machine beside the
+holder — **the owner's choice was open**, and three defaults were taken: no
+hint is kept from one request to the next (capsa's server is stateless), so
+the harness is the client's `clientInfo` where the request carries it — the
+handshake over stdio, the `_meta` over HTTP under 2026-07-28 — and
+`unknown` where it does not; `CAPSA_SESSION`, `CAPSA_HARNESS` and
+`CAPSA_MACHINE` are not settings (they name a caller, as the headers do, and
+`capsa mcp` alone reads them); and a value the transport gives wins over the
+parameters of `task_claim`, which fill what it left empty
+(`docs/mcp.md` §6, "Who holds a lease"). The console, the login and the
+board: in the commits that carry them, until this line is replaced by their
+names.

@@ -446,7 +446,9 @@ lease names a session, a harness and a machine beside its holder. Three
 headers do it, each an identifier of at most 100 characters, all optional:
 `X-Capsa-Session`, `X-Capsa-Harness`, `X-Capsa-Machine`. A header is static
 in a client's configuration, so it suits a machine or a harness that the
-client's own name (`clientInfo`, which capsa reads by itself) does not say;
+client's own name (`clientInfo`, which capsa reads by itself over stdio and
+on an HTTP request that carries it — OpenCode 2.4.1 carries none on a
+`tools/call`, so name the harness in the header there) does not say;
 a value per session is the harness's own variable expansion to send, or the
 agent passes `session` to `task_claim` when its shell showed the id.
 
