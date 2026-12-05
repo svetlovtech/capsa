@@ -48,8 +48,7 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 		"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS"} {
 		assert.Equal(t, "${"+k+":-}", env[k], "%s passes through, and an unset value is off, not a default written here", k)
 	}
-	// The content key is no setting: `capsa decrypt` reads it alone, and
-	// every other command refuses while it is set.
+	// No setting takes a key: capsa stores plaintext, and nothing reads one.
 	assert.NotContains(t, env, "CAPSA_CONTENT_KEY")
 	assert.NotContains(t, env, "CAPSA_CONTENT_KEY_FILE")
 	// The instruction is the one setting an empty value does not mean the

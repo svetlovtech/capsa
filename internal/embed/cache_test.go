@@ -248,8 +248,7 @@ func TestFP16(t *testing.T) {
 	// A NaN stays a NaN, its payload's top bits kept.
 	assert.True(t, math.IsNaN(float64(fp16ToFloat32(float32ToFP16(float32(math.NaN()))))))
 	// Random normal vectors: the round trip is within half a unit in the
-	// last place (2^-11 relative), which is all fp16 promises — and all the
-	// search ever had, its query being cast to halfvec.
+	// last place (2^-11 relative), which is all fp16 promises.
 	rng := rand.New(rand.NewSource(7))
 	for range 10_000 {
 		v := float32(rng.NormFloat64()) * float32(math.Pow(2, float64(rng.Intn(60)-30)))

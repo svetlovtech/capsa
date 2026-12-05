@@ -204,8 +204,7 @@ func fromFP16(v []uint16) []float32 {
 }
 
 // float32ToFP16 rounds a float32 to the nearest binary16, ties to even; a
-// magnitude too large for binary16 is an infinity, one too small a zero —
-// what a halfvec column does with the same value.
+// magnitude too large for binary16 is an infinity, one too small a zero.
 func float32ToFP16(f float32) uint16 {
 	b := math.Float32bits(f)
 	sign := uint16(b>>16) & 0x8000
