@@ -28,7 +28,11 @@ import (
 // chunks: nothing here ranges over `Chunk.$id`.
 
 // embeddingModelMarker is the Meta node whose `model` is the one the
-// installation's chunks were last adopted to.
+// installation's chunks were last adopted to, and whose `replaced` is the
+// one that adoption replaced — the model the store was last indexed with.
+// The episodes' queue reads the same row: after a switch its stale page is
+// asked through the equality index on `embedding_model` by that model
+// (lastIndexedModel).
 const embeddingModelMarker = "embedding-model"
 
 // adoptFlags is how many stale chunks one request flags, and embedBatch how
@@ -285,7 +289,9 @@ func (r *Repo) queuedAt(ctx context.Context, after ChunkKey) (string, error) {
 
 // adoptModel makes the flag `pending` true for every chunk whose stored
 // vector the model did not make, when the installation was last adopted to
-// another model — and writes the marker last, awaited. The vector is kept
+// another model — and writes the marker last, awaited: the model, and beside
+// it the one this adoption replaced (`replaced`), which the episodes' queue
+// is asked by after a switch (lastIndexedModel). The vector is kept
 // (never ranked for the model, overwritten when made again), and the chunk
 // takes its place in the indexer's page: `queued`, set beside the flag. The
 // walk is over the concepts, a page of them on the `key` range at a time,
@@ -340,12 +346,21 @@ func (r *Repo) adoptModel(ctx context.Context, model string) error {
 			return opErr(op, err)
 		}
 	}
+	prev := ""
+	if found {
+		prev = row.Str("model")
+	}
 	w := newWrite("adopt_embedding_model")
 	name := w.Str("name", embeddingModelMarker)
 	m := w.Str("model", model)
+	// Beside the model, the one this adoption replaced ("" when none was
+	// adopted before): the episodes' queue is asked by it after a switch.
+	was := w.Str("replaced", prev)
 	w.Lookup("mk", helixdb.LabelMeta, "name", embeddingModelMarker)
-	w.Unless("new_marker", "mk", helix.G().AddN(helixdb.LabelMeta, helix.Props{helix.Prop("name", name), helix.Prop("model", m)}))
-	w.Set("set_marker", "mk", "mk", helix.Props{helix.Prop("model", m)})
+	w.Unless("new_marker", "mk", helix.G().AddN(helixdb.LabelMeta, helix.Props{
+		helix.Prop("name", name), helix.Prop("model", m), helix.Prop("replaced", was),
+	}))
+	w.Set("set_marker", "mk", "mk", helix.Props{helix.Prop("model", m), helix.Prop("replaced", was)})
 	if _, err := r.Send(ctx, w); err != nil {
 		return opErr(op, err)
 	}

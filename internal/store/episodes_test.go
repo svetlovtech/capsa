@@ -347,9 +347,10 @@ func TestEpisodeIdsAreTheCounters(t *testing.T) {
 }
 
 // A model switch makes the whole queue pending again (journal 016, rule 7):
-// the vectors of the last model are found through Meta's name, the others
-// by a walk over the waiting ones; those with no vector come first; a
-// marked episode is in neither list.
+// the vectors of the model the store was last indexed with — the marker of
+// the adoption names it — are found through the index, the others by a walk
+// over the waiting ones; those with no vector come first; a marked episode
+// is in neither list.
 func TestEpisodeUnembeddedAfterAModelSwitch(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
@@ -367,18 +368,26 @@ func TestEpisodeUnembeddedAfterAModelSwitch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, unembedded, "the steady state: nothing waits for its own model")
 
-	// The switch, with no Meta: the walk finds them.
+	// The switch before any adoption — no marker is there: the walk finds them.
 	unembedded, err = r.ListUnembeddedEpisodes(ctx, b.ID, "model-b", 2)
 	require.NoError(t, err)
 	assert.Equal(t, all[:2], idsOf(unembedded), "in id order, as many as asked")
 	assert.Equal(t, "model-a", unembedded[0].Model)
 	assert.Len(t, unembedded[0].Vector, VectorDim)
 
-	// Meta names the model the store was last indexed with: an indexed page.
-	require.NoError(t, r.setMetaEmbeddingModel(ctx, "model-a"))
-	model, err := r.metaEmbeddingModelOf(ctx)
+	// The installation adopted model-a before the switch — a chunk page with
+	// it writes the marker of the adoption — and not model-b yet: the marker
+	// still names model-a, the model the store was last indexed with, and the
+	// stale episodes come back through the index.
+	_, err = r.ListPendingChunksAfter(ctx, 1, "model-a", ChunkKey{})
 	require.NoError(t, err)
-	assert.Equal(t, "model-a", model)
+	unembedded, err = r.ListUnembeddedEpisodes(ctx, b.ID, "model-b", 10)
+	require.NoError(t, err)
+	assert.Equal(t, all, idsOf(unembedded))
+	// The chunk page after the switch adopts model-b: the marker names the
+	// model it replaced — the same page, through the index.
+	_, err = r.ListPendingChunksAfter(ctx, 1, "model-b", ChunkKey{})
+	require.NoError(t, err)
 	unembedded, err = r.ListUnembeddedEpisodes(ctx, b.ID, "model-b", 10)
 	require.NoError(t, err)
 	assert.Equal(t, all, idsOf(unembedded))
@@ -521,10 +530,9 @@ func TestEpisodeMethodsAgainstADownServer(t *testing.T) {
 			_, _, err := r.MarkEpisodesConsolidated(ctx, "b", []int64{1}, "noop", audit)
 			return err
 		},
-		"CitedBy":             func() error { _, err := r.CitedBy(ctx, "b", []int64{1}); return err },
-		"EpisodeIDsOfBundle":  func() error { _, err := r.EpisodeIDsOfBundle(ctx, "b", []int64{1}); return err },
-		"ListEpisodeStates":   func() error { _, err := r.ListEpisodeStates(ctx, "b", 1); return err },
-		"the embedding model": func() error { return r.setMetaEmbeddingModel(ctx, "m") },
+		"CitedBy":            func() error { _, err := r.CitedBy(ctx, "b", []int64{1}); return err },
+		"EpisodeIDsOfBundle": func() error { _, err := r.EpisodeIDsOfBundle(ctx, "b", []int64{1}); return err },
+		"ListEpisodeStates":  func() error { _, err := r.ListEpisodeStates(ctx, "b", 1); return err },
 	} {
 		t.Run(name, func(t *testing.T) {
 			require.Error(t, call())
