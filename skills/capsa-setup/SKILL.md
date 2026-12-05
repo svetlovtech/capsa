@@ -173,6 +173,7 @@ behind an authenticating proxy where it must leave the host, with its data
 directory on an encrypted volume and backups whose cipher is on. The README's
 "The database's protection" section has the recipe, each setting's source
 named.
+
 **Embeddings without Docker: Ollama as a native app** (ollama.com — macOS,
 Windows, Linux). Pull a 1024-dimension model so it matches the stored vectors:
 
