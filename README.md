@@ -275,7 +275,7 @@ Also at the store, on a server keeping its graph in memory (the same report): a 
 | 1,000 operations | A rerank is opt-in: **0.14** with `rerank-3-lite` ([docs/eval/rerank.md](docs/eval/rerank.md), 2026-12-04, on the store before the graph). A consolidation pass is the agent's bill, not capsa's: **52** per 1,000 episodes at list price — one completed pass, Claude Code on sonnet-4-5 over the 29 episodes of a conversation of LoCoMo 10, 389 s and 56 calls for 1.52 USD (2026-12-05) — and what that pass bought the search was not shown. | **0.10**: an instant extraction, a query rewrite, a rerank, an aggregation. |
 | The same write again | **0**: an unchanged concept is not written and nothing is embedded — the 58 files of this documentation imported a second time: 58 unchanged, 0 embedded (2026-12-05). | **0** for an identical document under the same `id`; a new `id` is a new document, billed whole. |
 
-The path without a model is a fifth of the price there — 1 USD against 5 per 1M tokens — and the only path here. A search is priced alike: Supermemory's 0.005 USD per 1,000 sits inside capsa's spread. The difference is in the write, and in what a write does there.
+The path without a model is a fifth of the price there — 1 USD against 5 per 1M tokens — and the only path here. A search is priced alike: Supermemory's 0.005 USD per 1,000 sits inside capsa's spread. The difference is in the write, and in what a write does there. **The comparison is honest for a write and says nothing of the rest:** what their memory path does to a document — facts, a profile, a graph — nobody does here at any price of capsa's; an agent that wants it does it in its own context, for its own tokens (the row of the operations).
 
 ## Security
 
