@@ -76,9 +76,9 @@ var contentTypes = map[string]string{
 }
 
 // Handler returns the console. The server mounts it under /admin/ and strips
-// the prefix: "/" and any path without a dot — the application's routes,
-// /search, /board/<slug>… — answer index.html, so a link to a screen survives
-// a reload; "/assets/<file>" is an asset, named with a hash of its content and
+// the prefix. Extensionless routes and /browse/<slug>/<concept path> answer
+// index.html, so a document link survives a reload even with dots in its path.
+// "/assets/<file>" is an asset, named with a hash of its content and
 // cached as immutable; "/favicon.svg" the icon; anything else 404. Only GET
 // and HEAD are served. index.html is revalidated on every load.
 func Handler() http.Handler {
@@ -99,8 +99,8 @@ func Handler() http.Handler {
 		case name == "assets":
 			http.Error(w, "not found", http.StatusNotFound)
 			return
-		case !strings.Contains(name, "."):
-			// A route of the application: the page, and the History API does the rest.
+		case !strings.Contains(name, ".") || (strings.HasPrefix(name, "browse/") && strings.Count(name, "/") >= 2):
+			// A concept path belongs to the router. Its data comes from the admin API.
 			file, cache = "index.html", "no-cache"
 		default:
 			http.Error(w, "not found", http.StatusNotFound)
