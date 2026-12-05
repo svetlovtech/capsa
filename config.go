@@ -428,16 +428,22 @@ func (c *Config) VectorWidth() uint {
 }
 
 // maskURL is a URL with its password replaced by ***, for an error, a log
-// line or a report: the address may carry one. A URL that does not parse is
-// not echoed at all.
+// line or a report: the address may carry one. The rest of the address is
+// written as it was given; a URL that does not parse is not echoed at all.
 func maskURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return "(not a URL)"
 	}
-	if _, ok := u.User.Password(); ok {
-		u.User = url.UserPassword(u.User.Username(), "***")
+	if _, ok := u.User.Password(); !ok {
+		return raw
 	}
+	if i := strings.Index(raw, u.User.String()); i >= 0 {
+		return raw[:i] + url.User(u.User.Username()).String() + ":***" + raw[i+len(u.User.String()):]
+	}
+	// The password was percent-encoded in the address: the masked form is
+	// written as a URL encodes it, and still says nothing of the password.
+	u.User = url.UserPassword(u.User.Username(), "***")
 	return u.String()
 }
 
