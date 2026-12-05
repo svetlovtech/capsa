@@ -6,6 +6,21 @@ use separate Docker networks for the client and database on one disposable
 Linux host. Only Caddy joins both networks. Use an encrypted filesystem for
 the database volume, object-store cache and any temporary sensitive files.
 
+## Observed on 2026-12-05
+
+The [Ubuntu 24.04 rehearsal](https://github.com/svetlovtech/capsa/actions/runs/47547393235/job/145759009131)
+used the image digests in the setup below and a freshly built capsa image
+with ID `sha256:b8ee544aef4e6bcff4703a02209cf2e994410299e5f4c37f4880a366cfead398`.
+
+| Check | Observed output |
+| --- | --- |
+| Request with no bearer, then with the wrong bearer | `HTTP 401` for each |
+| Authorized doctor through TLS, directory writer and S3 writer | `.ready` was `true` for both |
+| New server after an encrypted cold backup | `cmp` exited 0 for the full stats reports. The restored bundle was `{"slug":"example","concepts":3}`. |
+| Bucket versioning and default encryption | `Enabled` and `AES256` |
+| Data object written by HelixDB | `{"encryption":"AES256","versioned":true}` |
+| Compose with both capability sets dropped, privilege escalation disabled and a read-only capsa root | Docker copied a bundle to `/tmp/guide`. The import counted three concepts and the doctor returned ready. |
+
 ## Put a TLS proxy in front of the writer
 
 Start in a fresh capsa checkout with Bash, Docker, curl, jq, OpenSSL and age
@@ -163,7 +178,8 @@ jq -n '{identities:[{name:"exercise",credentials:[{accessKey:env.AWS_ACCESS_KEY_
 chmod 644 s3.json
 docker run -d --name "$name-objects" --network "$dbnet" --network-alias objects \
   -v "$lab/s3.json:/config/s3.json:ro" -v "$name-objects:/data" -e WEED_S3_SSE_KEK \
-  "$store_image" mini -dir=/data -s3.config=/config/s3.json -master.telemetry=false +  -admin.ui=false -webdav=false -s3.port.iceberg=0 -s3.port.lance=0
+  "$store_image" mini -dir=/data -s3.config=/config/s3.json -master.telemetry=false \
+  -admin.ui=false -webdav=false -s3.port.iceberg=0 -s3.port.lance=0
 s3() {
   docker run --rm --network "$dbnet" -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
     -e AWS_DEFAULT_REGION "$aws_image" --endpoint-url http://objects:8333 s3api "$@"
@@ -190,9 +206,12 @@ capsa doctor | jq -e '.ready'
 capsa import --dir /bundle --slug example | jq -e '.concepts == 3'
 capsa stats | jq -ce '.bundles[] | select(.slug == "example" and .concepts == 3) | {slug,concepts}'
 docker stop --time 120 "$writer"
-key=$(s3 list-object-versions --bucket "$bucket" | jq -er '.Versions[] | select(.IsLatest) | .Key' | sed -n '1p')
-s3 head-object --bucket "$bucket" --key "$key" | jq -ce \
-  'select(.ServerSideEncryption == "AES256" and (.VersionId | type == "string" and length > 0)) |
+object=$(s3 list-object-versions --bucket "$bucket" | jq -ce \
+  'first(.Versions[] | select(.IsLatest and (.VersionId | strings | length > 0) and .VersionId != "null"))')
+key=$(jq -r .Key <<< "$object")
+version=$(jq -r .VersionId <<< "$object")
+s3 head-object --bucket "$bucket" --key "$key" --version-id "$version" | jq -ce --arg version "$version" \
+  'select(.ServerSideEncryption == "AES256" and .VersionId == $version) |
    {encryption:.ServerSideEncryption, versioned:true}'
 ~~~
 
