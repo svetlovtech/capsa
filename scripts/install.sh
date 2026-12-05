@@ -88,7 +88,7 @@ esac
 # --- version -----------------------------------------------------------------
 if [ -z "$VERSION" ]; then
   VERSION="$(fetch "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-  [ -n "$VERSION" ] || fail "could not read the latest release tag from GitHub (rate limit? pass --version)"
+  [ -n "$VERSION" ] || fail "could not read the latest release tag from GitHub (no release yet, or a rate limit: pass --version)"
 fi
 ver="${VERSION#v}"
 

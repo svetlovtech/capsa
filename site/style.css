@@ -422,6 +422,22 @@ footer a:hover {
   background: var(--soft);
   padding: clamp(1.25rem, 2.6vw, 2.3rem);
 }
+.chart details { margin-top: 1rem; }
+.measure-scroll { overflow-x: auto; }
+.measure-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .94rem;
+  font-variant-numeric: tabular-nums;
+}
+.measure-scroll caption { text-align: left; color: var(--sub); margin-block: .4rem .8rem; }
+.measure-scroll th, .measure-scroll td {
+  padding: .45rem .5rem;
+  border-bottom: 1px solid var(--rule);
+  text-align: right;
+  white-space: nowrap;
+}
+.measure-scroll th:first-child { text-align: left; padding-left: 0; }
 .chart figcaption,
 .shell-bar,
 footer {
