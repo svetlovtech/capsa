@@ -96,8 +96,12 @@ func TestNormWords(t *testing.T) {
 // chunks are written — and the engine takes it (measured 2026-12-05 on
 // v0.0.21: created, nothing refused; `capsa doctor` with CAPSA_FTS_NORM=1 on
 // an empty graph answers ready, "31 of the graph's 31 indexes built").
+// The index is dropped first: the harness empties the graph of nodes at
+// every test, an index is not a node, and an earlier test of this binary
+// may have built it — under -shuffle the order is theirs to decide.
 func TestNormalisedIndexOnAnEmptyGraph(t *testing.T) {
 	c := testdb.New(t)
+	require.NoError(t, c.Drop(t.Context(), helixdb.NormalisedIndex()))
 	built, err := c.EnsureWith(t.Context(), testdb.DefaultDim, helixdb.NormalisedIndex())
 	require.NoError(t, err)
 	assert.Equal(t, []string{helixdb.IdxChunkTextNorm}, built)
