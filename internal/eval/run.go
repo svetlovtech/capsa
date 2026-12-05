@@ -142,7 +142,8 @@ type IndexStep struct {
 // Options are what a run is asked.
 type Options struct {
 	// Corpus is the bundle's directory: imported under Slug, unless
-	// NoImport asks for the bundle to be there already.
+	// NoImport asks for the bundle to be there already — then it is
+	// optional, and "" counts no files.
 	Corpus    string
 	Questions []Question
 	Slug      string
@@ -192,11 +193,16 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	if opts.Limit == 0 {
 		rep.Arm.Limit = DefaultLimit
 	}
-	b, err := okf.ScanBundle(opts.Corpus)
-	if err != nil {
-		return nil, fmt.Errorf("the corpus: %w", err)
+	// With NoImport and no directory there is nothing to scan: the bundle is
+	// Slug's, and Files stays 0 — nothing was counted.
+	rep.Corpus = Corpus{Slug: opts.Slug}
+	if opts.Corpus != "" || !opts.NoImport {
+		b, err := okf.ScanBundle(opts.Corpus)
+		if err != nil {
+			return nil, fmt.Errorf("the corpus: %w", err)
+		}
+		rep.Corpus.Files = len(b.Concepts) + len(b.NonConcepts)
 	}
-	rep.Corpus = Corpus{Slug: opts.Slug, Files: len(b.Concepts) + len(b.NonConcepts)}
 	if !opts.NoImport {
 		start := time.Now()
 		st, err := svc.ImportBundle(ctx, opts.Actor, opts.Corpus, opts.Slug, false, opts.Wrap)
