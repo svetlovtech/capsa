@@ -29,7 +29,7 @@ var settings = []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_AD
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
 	"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_TIMEOUT_SECONDS",
-	"CAPSA_EMBEDDINGS_RECIPE", "CAPSA_FTS_NORM", "CAPSA_RANK_TRUST", "CAPSA_RANK_FRESH", "CAPSA_RANK_TYPE",
+	"CAPSA_EMBEDDINGS_RECIPE", "CAPSA_FTS_NORM",
 	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE", "CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS"}
@@ -372,28 +372,6 @@ func TestEnvExampleListsOnlyWhatTheServerReads(t *testing.T) {
 	require.NoError(t, os.WriteFile(env, bytes.ReplaceAll(raw, []byte("CAPSA_HELIX_URL=\n"), []byte("CAPSA_HELIX_URL=http://127.0.0.1:6969\n")), 0o600))
 	_, err = LoadConfig(env)
 	require.NoError(t, err, "the template as shipped loads and validates once the server is set")
-}
-
-// The ranking signals are three switches read like CAPSA_FTS_NORM: off unless
-// set, a boolean when set, and a value that is not one is refused by name.
-func TestRankSwitchesConfig(t *testing.T) {
-	withDatabase(t)
-	cfg, err := LoadConfig("")
-	require.NoError(t, err)
-	assert.False(t, cfg.RankTrust || cfg.RankFresh || cfg.RankType, "off by default")
-
-	withDatabase(t)
-	t.Setenv("CAPSA_RANK_TRUST", "1")
-	t.Setenv("CAPSA_RANK_FRESH", "true")
-	t.Setenv("CAPSA_RANK_TYPE", "0")
-	cfg, err = LoadConfig("")
-	require.NoError(t, err)
-	assert.True(t, cfg.RankTrust)
-	assert.True(t, cfg.RankFresh)
-	assert.False(t, cfg.RankType)
-	for _, sw := range []string{"CAPSA_RANK_TRUST", "CAPSA_RANK_FRESH", "CAPSA_RANK_TYPE"} {
-		assert.Contains(t, refusal(t, map[string]string{sw: "maybe"}), sw+" must be a boolean")
-	}
 }
 
 // Reranking is off until an endpoint is set; the request shape follows the

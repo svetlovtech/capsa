@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -19,7 +18,6 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/okf"
 )
 
 // ErrInvalidQuery marks an empty search.
@@ -136,7 +134,7 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	// limit; when it fails, the cheap lexical pass stands and the answer
 	// says so.
 	if s.cfg.Reranker != nil && len(hits) > 1 {
-		reranked, rerr := s.rerank(ctx, text, hits)
+		reranked, rerr := s.rerank(ctx, text, hits, limit)
 		if rerr != nil {
 			fallback = "reranker failed: " + shortErr(rerr)
 			s.logger.Warn("capsa: reranker failed, keeping the search order", "error", rerr)
@@ -144,23 +142,25 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 			mode, hits = mode+"+rerank", reranked
 		}
 	}
-	if !strings.HasSuffix(mode, "+rerank") && mode == "vector" {
-		// The provider's order, with the lexical tweaks on top of it.
-		hits = lexOrder(hits, Terms(text))
+	if !strings.HasSuffix(mode, "+rerank") {
+		if mode == "vector" {
+			// The provider's order, with the lexical tweaks on top of it.
+			hits = lexRerank(hits, Terms(text), limit)
+		} else {
+			// BM25 is a ranking by the words themselves: the key-term boost
+			// is a vector-mode correction on a cosine's scale (+0.02 a
+			// term), and on a BM25 score it would reorder by hand what the
+			// score already weighs. The diversity rule is all that is
+			// applied here.
+			hits = diversify(hits, limit)
+		}
 	}
-	// In the word search BM25 is a ranking by the words themselves: the
-	// key-term boost is a vector-mode correction on a cosine's scale (+0.02 a
-	// term), and on a BM25 score it would reorder by hand what the score
-	// already weighs. The signals without a model and the diversity rule are
-	// all that is applied to that order, to the reranker's and to this one.
-	hits = s.rankSignals(ctx, hits, start)
-	hits = diversify(hits, limit)
 	res := &Result{Mode: mode, Hits: make([]Hit, 0, len(hits)), Fallback: fallback, Reranker: s.cfg.RerankerName()}
 	for i := range hits {
 		h := &hits[i]
 		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
 			Description: h.Description, Status: h.Status, TrustTier: h.TrustTier,
-			Stale:   staleAt(h, start),
+			Stale:   h.StaleMalformed || (h.StaleAfter != nil && !start.Before(*h.StaleAfter)),
 			Heading: h.Heading, Text: h.Text, Score: h.Score, Version: h.Version})
 	}
 	res.LowConfidence = mode == "vector" && lowConfidence(hits)
@@ -222,181 +222,42 @@ const (
 	diversityWindow = 5
 )
 
-// lexOrder applies the cheap, measured tweak on top of the provider's order
+// lexRerank applies the cheap, measured tweaks on top of the provider's order
 // (the vector search): a small boost for chunks that literally contain query
 // terms (identifiers and numbers stay findable whatever the model makes of
-// them). The cut to the limit — and the per-concept diversity rule with it —
-// is made after the ranking signals, in Search (rankSignals).
-func lexOrder(hits []store.Hit, terms []string) []store.Hit {
+// them), then at most two chunks per concept among the first results, so one
+// long document cannot fill the whole answer.
+func lexRerank(hits []store.Hit, terms []string, limit int) []store.Hit {
 	long := make([]string, 0, len(terms))
 	for _, t := range terms {
 		if utf8.RuneCountInString(t) >= 4 {
 			long = append(long, t)
 		}
 	}
-	if len(long) == 0 {
-		return hits
-	}
-	boosted := slices.Clone(hits)
-	for i := range boosted {
-		text := strings.ToLower(boosted[i].Heading + " " + boosted[i].Text)
-		boost := 0.0
-		for _, t := range long {
-			if strings.Contains(text, t) {
-				boost += keyBoostPerTerm
+	if len(long) > 0 {
+		boosted := slices.Clone(hits)
+		for i := range boosted {
+			text := strings.ToLower(boosted[i].Heading + " " + boosted[i].Text)
+			boost := 0.0
+			for _, t := range long {
+				if strings.Contains(text, t) {
+					boost += keyBoostPerTerm
+				}
 			}
+			boosted[i].Score += float32(min(boost, keyBoostMax))
 		}
-		boosted[i].Score += float32(min(boost, keyBoostMax))
+		slices.SortStableFunc(boosted, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
+		hits = boosted
 	}
-	slices.SortStableFunc(boosted, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
-	return boosted
-}
-
-// staleAt says whether a hit is stale at a time: its `stale_after` did not
-// parse, or has passed.
-func staleAt(h *store.Hit, now time.Time) bool {
-	return h.StaleMalformed || (h.StaleAfter != nil && !now.Before(*h.StaleAfter))
-}
-
-// rankBand is how far above a hit a less preferred neighbour may sit and
-// still go below it (rankSignals): a signal re-orders neighbours, it never
-// promotes a far hit. It is absolute on the score's own scale — a cosine for
-// the vectors, the reranker's unit after it — and three times the key boost
-// of one term (keyBoostPerTerm): under it two candidates read as equally
-// close (lowConfidence).
-const rankBand = 0.03
-
-// rankSignals re-orders a search's hits before the cut, without a model, as
-// the switches ask (CAPSA_RANK_TRUST, CAPSA_RANK_FRESH, CAPSA_RANK_TYPE); all
-// off, the order is the search's own. On: a hit rises, in the search's order,
-// past the hits before it that it is preferred to — a higher trust tier, then
-// a type earlier in its bundle's `rank_types` — while their score is less than
-// rankBand above its own (an insertion pass: stable between equals, a bounded
-// number of swaps a hit, no comparator that would not order strictly); then a
-// stale concept goes below every fresh one of the search. A bundle whose
-// settings cannot be read orders nothing.
-func (s *Service) rankSignals(ctx context.Context, hits []store.Hit, now time.Time) []store.Hit {
-	trust := s.cfg.RankTrust
-	types := s.cfg.RankType
-	if len(hits) < 2 || !(trust || types || s.cfg.RankFresh) {
-		return hits
-	}
-	var orders map[string]typeOrder
-	if types {
-		orders = s.typeOrders(ctx, hits)
-	}
-	return signalOrder(hits, now, signalConfig{trust: trust, types: types, fresh: s.cfg.RankFresh}, orders)
-}
-
-// signalConfig is the switches of one re-order.
-type signalConfig struct {
-	trust, types, fresh bool
-}
-
-// signalOrder is rankSignals over resolved input: the bundles' type orders by
-// bundle id (a bundle absent from the map orders nothing).
-func signalOrder(hits []store.Hit, now time.Time, cfg signalConfig, orders map[string]typeOrder) []store.Hit {
-	out := slices.Clone(hits)
-	if cfg.trust || cfg.types {
-		for i := 1; i < len(out); i++ {
-			for j := i; j > 0 && preferred(out[j], out[j-1], cfg, orders) && out[j-1].Score-out[j].Score < rankBand; j-- {
-				out[j-1], out[j] = out[j], out[j-1]
-			}
-		}
-	}
-	if cfg.fresh {
-		fresh := make([]store.Hit, 0, len(out))
-		stale := make([]store.Hit, 0)
-		for i := range out {
-			if staleAt(&out[i], now) {
-				stale = append(stale, out[i])
-			} else {
-				fresh = append(fresh, out[i])
-			}
-		}
-		out = append(fresh, stale...)
-	}
-	return out
-}
-
-// preferred says whether a is preferred to b: the trust tier first, then the
-// type's place in a's and b's bundles' orders.
-func preferred(a, b store.Hit, cfg signalConfig, orders map[string]typeOrder) bool {
-	if cfg.trust {
-		if ta, tb := trustRank(a.TrustTier), trustRank(b.TrustTier); ta != tb {
-			return ta > tb
-		}
-	}
-	return cfg.types && orders[a.BundleID].rank(a.Type) > orders[b.BundleID].rank(b.Type)
-}
-
-// trustRank orders the OKF trust tiers: human-reviewed above
-// machine-confirmed above the rest.
-func trustRank(tier string) int {
-	switch tier {
-	case okf.TrustHumanReviewed:
-		return 2
-	case okf.TrustMachineConfirmed:
-		return 1
-	default:
-		return 0
-	}
-}
-
-// typeOrder is a bundle's `rank_types`: a type's place, the most preferred
-// first; a type not listed ranks below every listed one.
-type typeOrder map[string]int
-
-// typeOrderOf reads `rank_types` out of a bundle's settings; without the key,
-// or unreadable, the order is empty and ranks nothing.
-func typeOrderOf(settings json.RawMessage) typeOrder {
-	var doc struct {
-		RankTypes []string `json:"rank_types"`
-	}
-	if err := json.Unmarshal(settings, &doc); err != nil {
-		return nil
-	}
-	order := make(typeOrder, len(doc.RankTypes))
-	for i, t := range doc.RankTypes {
-		if _, seen := order[t]; !seen {
-			order[t] = len(doc.RankTypes) - i
-		}
-	}
-	return order
-}
-
-// rank is a type's place in the order; 0 for a type not listed and for no
-// order at all.
-func (o typeOrder) rank(t string) int { return o[t] }
-
-// typeOrders reads, once a search, the type order of every bundle its hits
-// come from. A bundle that cannot be read is left out: its hits keep the
-// search's order.
-func (s *Service) typeOrders(ctx context.Context, hits []store.Hit) map[string]typeOrder {
-	orders := make(map[string]typeOrder)
-	seen := make(map[string]bool, len(hits))
-	for i := range hits {
-		slug := hits[i].BundleSlug
-		if slug == "" || seen[slug] {
-			continue
-		}
-		seen[slug] = true
-		b, err := s.bundle(ctx, slug)
-		if err != nil {
-			s.logger.Warn("capsa: ranking by type: a bundle's settings were not read", "bundle", slug, "error", err)
-			continue
-		}
-		orders[b.ID] = typeOrderOf(b.Settings)
-	}
-	return orders
+	return diversify(hits, limit)
 }
 
 // rerank lets the configured reranker order the candidates: the best chunk of
 // each of the first RerankCandidates concepts goes to it with its heading
 // (onePerConcept), its scores replace the search's, hits under RerankMinScore
-// are dropped, and the cut to the limit is made in Search after the ranking
-// signals, with the per-concept diversity rule.
-func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit) ([]store.Hit, error) {
+// are dropped, and the per-concept diversity rule still applies to the final
+// order.
+func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit, limit int) ([]store.Hit, error) {
 	cand := onePerConcept(hits, s.cfg.RerankCandidates)
 	n := len(cand)
 	texts := make([]string, n)
@@ -411,7 +272,7 @@ func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit) ([
 	if err != nil {
 		return nil, fmt.Errorf("rerank %s: %w", s.cfg.Reranker.Name(), err)
 	}
-	out := make([]store.Hit, 0, len(scores))
+	out := make([]store.Hit, 0, min(limit, len(scores)))
 	for _, sc := range scores {
 		if sc.Index < 0 || sc.Index >= n || sc.Value < s.cfg.RerankMinScore || math.IsNaN(float64(sc.Value)) {
 			continue
@@ -421,7 +282,7 @@ func (s *Service) rerank(ctx context.Context, query string, hits []store.Hit) ([
 		out = append(out, h)
 	}
 	slices.SortStableFunc(out, func(a, b store.Hit) int { return cmp.Compare(b.Score, a.Score) })
-	return out, nil
+	return diversify(out, limit), nil
 }
 
 // onePerConcept keeps, of a search's chunks in their order, the best chunk of
