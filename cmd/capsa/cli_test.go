@@ -12,20 +12,19 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // settings are every environment variable the CLI reads. A test that does
-// not set one wants it unset: the developer's shell must not leak in. The
-// content key is still among them — `capsa decrypt` reads it, and every
-// other command refuses while it is set — though it is no longer a setting.
+// not set one wants it unset: the developer's shell must not leak in.
 var settings = []string{
 	"ENV_FILE", "READINESS_ADDR",
-	"CAPSA_DATABASE_URL", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
+	"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
 	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION", "CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
 	"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS",
-	"CAPSA_VECTOR_EF_SEARCH", "CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS", "CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE",
+	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
 	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE",
 	"CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS", "CAPSA_TOKEN",
@@ -87,16 +86,17 @@ func runArgs(t *testing.T, args ...string) (int, captured) {
 	return code, read()
 }
 
-// scratch makes a scratch database for the test and names it in
-// CAPSA_DATABASE_URL: what the commands of the CLI run against.
+// scratch points the CLI at the test binary's HelixDB server: an empty
+// graph, the schema's indexes built — what the commands of the CLI run
+// against.
 func scratch(t *testing.T) string {
 	t.Helper()
-	dsn := testdb.Create(t)
-	t.Setenv("CAPSA_DATABASE_URL", dsn)
-	return dsn
+	client := testdb.New(t)
+	t.Setenv("CAPSA_HELIX_URL", client.URL())
+	return client.URL()
 }
 
-// loadedCLI is a cli of a scratch database with its configuration loaded,
+// loadedCLI is a cli of the harness's server with its configuration loaded,
 // for the tests that call the helpers directly.
 func loadedCLI(t *testing.T) *cli {
 	t.Helper()
@@ -118,10 +118,31 @@ func closedPort(t *testing.T) string {
 	return addr
 }
 
-// refusingDSN is a database URL on a closed local port.
-func refusingDSN(t *testing.T) string {
+// refusingURL is a server address on a closed local port. It may carry a
+// password: an address is masked everywhere it is echoed.
+func refusingURL(t *testing.T) string {
 	t.Helper()
-	return "postgres://nobody:nothing@" + closedPort(t) + "/none?sslmode=disable"
+	return "http://nobody:nothing@" + closedPort(t)
+}
+
+// closedServer is a client of a server nothing runs: a request to it is
+// refused at once. Where a closed pool stood, the tests now point at a
+// closed port.
+func closedServer(t *testing.T) *helixdb.Client {
+	t.Helper()
+	c, err := helixdb.New("http://" + closedPort(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// anotherServer is a second server of the test's own, with an empty graph:
+// where a scratch database stood beside another, this is it.
+func anotherServer(t *testing.T) string {
+	t.Helper()
+	client := testdb.Another(t)
+	t.Setenv("CAPSA_HELIX_URL", client.URL())
+	return client.URL()
 }
 
 // mustJSON decodes the JSON object a command printed on stdout.

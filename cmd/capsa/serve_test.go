@@ -67,7 +67,7 @@ func TestReadyCommand(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("READINESS_ADDR", srv.URL+"/readyz")
-	t.Setenv("CAPSA_DATABASE_URL", "postgres://u:p@db:5432/capsa") // the configuration is validated before any command
+	t.Setenv("CAPSA_HELIX_URL", "http://127.0.0.1:6969") // the configuration is validated before any command
 
 	code, out := runArgs(t, "ready")
 	require.Equal(t, exitOK, code, out.stderr)

@@ -227,9 +227,9 @@ func TestImportEmbedsIntoOneDocument(t *testing.T) {
 }
 
 func TestEmbedPending(t *testing.T) {
-	pool := testdb.New(t)
+	client := testdb.New(t)
 	logger := slog.New(slog.DiscardHandler)
-	plain := service.New(store.New(pool), nil, logger, service.Config{})
+	plain := service.New(store.New(client), nil, logger, service.Config{})
 
 	// Without an endpoint an import reports and goes on; the index command fails.
 	read := capsys(t)
@@ -247,7 +247,7 @@ func TestEmbedPending(t *testing.T) {
 	// embedPending embeds them, batch by batch, and says so on stderr as it
 	// goes: the service's own log line, one a batch.
 	fake := embed.NewFake(1024)
-	svc := service.New(store.New(pool), fake, slog.New(slog.NewTextHandler(stderr{}, nil)), service.Config{})
+	svc := service.New(store.New(client), fake, slog.New(slog.NewTextHandler(stderr{}, nil)), service.Config{})
 	dir := longBundle(t)
 	st, err := svc.ImportBundle(t.Context(), "test", dir, "kb", false, false)
 	require.NoError(t, err)
@@ -271,25 +271,28 @@ func TestEmbedPending(t *testing.T) {
 	// is taken for down.
 	_, err = svc.ImportBundle(t.Context(), "test", dir, "again", false, false)
 	require.NoError(t, err)
-	down := service.New(store.New(pool), &flaky{Provider: fake, failAt: 2}, logger, service.Config{})
+	down := service.New(store.New(client), &flaky{Provider: fake, failAt: 2}, logger, service.Config{})
 	step, err = embedPending(t.Context(), down, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "index pending chunks: ")
 	assert.Equal(t, 128, step.Embedded, "what was embedded before the failure is in the step")
 
 	// `capsa index` is where the absence of an endpoint is an error: the
-	// document of what was done is printed before the exit.
+	// document of what was done is printed before the exit. A second server
+	// of the test's own: an empty graph, so nothing is pending at all.
 	clearSettings(t)
-	t.Setenv("CAPSA_DATABASE_URL", testdb.Create(t))
+	anotherServer(t)
 	code, out := runArgs(t, "index")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL)")
 	assert.Contains(t, out.stderr, "chunks are pending")
 	assert.EqualValues(t, 0, oneJSONDocument(t, out)["embedded"], "the document is printed before the exit")
 
-	// A closed database: nothing to count.
-	pool.Close()
-	assert.Equal(t, -1, pendingOf(t.Context(), plain, "kb"))
+	// A server that is gone: nothing to count. (A closed client of the
+	// harness's server would go on answering: its Close releases idle
+	// connections, where a closed pool refused every query.)
+	gone := service.New(store.New(closedServer(t)), nil, logger, service.Config{})
+	assert.Equal(t, -1, pendingOf(t.Context(), gone, "kb"))
 }
 
 // A provider that answers the first batches and refuses the next: the
@@ -455,8 +458,8 @@ func TestImportExportSkillsCommands(t *testing.T) {
 // directory the task came from already differs from the store.
 func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	clearSettings(t)
-	pool := testdb.New(t)
-	t.Setenv("CAPSA_DATABASE_URL", pool.Config().ConnString())
+	client := testdb.New(t)
+	t.Setenv("CAPSA_HELIX_URL", client.URL())
 	root := t.TempDir()
 	task := "---\ntype: Task\ntitle: Held\nstatus: open\n---\n# Held\n\nDo it.\n"
 	write := func(rel, content string) {
@@ -470,7 +473,7 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	assert.EqualValues(t, 0, oneJSONDocument(t, out)["claimed_left"], "nothing is claimed yet")
 
 	// A worker claims the task through the service the CLI runs on.
-	svc := service.New(store.New(pool), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	worker, err := svc.Authenticate(t.Context(), plain)
