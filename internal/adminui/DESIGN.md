@@ -71,14 +71,13 @@ lighter than the surface, off-white text.
 ## Components beyond the stock set
 
 **Status strip.** A `dl` of nine figures in three rows of three: status,
-version, content (plaintext, empty, restricted — and "sealed by capsa
-0.1.0", the state a database 0.1.0 left is in until `capsa decrypt` has
-opened it), search
+version, content (plaintext — capsa seals nothing, so the chip is the same
+on every installation; unknown, or restricted for a bundle-restricted
+token), search
 (vector or full-text only), bundles, concepts, pending chunks, episodes
 waiting, tokens — the two backlogs side by side in the last row. A state is
-a chip plus a line of explanation under it ("42 values, stored in the
-clear: as safe as this PostgreSQL", "3 memory_remember notes no agent
-consolidated yet"); the
+a chip plus a line of explanation under it ("stored in the clear: capsa
+seals nothing", "3 memory_remember notes no agent consolidated yet"); the
 colour never carries the meaning alone. Episodes waiting is
 whole-installation data (`/status`), so a bundle-restricted token sees the
 same dash as for content and search; its bundle's own count is the Episodes
@@ -175,7 +174,7 @@ Headless Chrome, driven over the DevTools protocol (`puppeteer-core` with the
 system Chrome, no browser download), twice:
 
 1. **Against a live instance.** `go build` the binary, point it at a scratch
-   pgvector database with an Ollama `bge-m3` endpoint, seed two bundles (one
+   HelixDB server with an Ollama `bge-m3` endpoint, seed two bundles (one
    with a deprecated concept and an episode) and three tokens (admin, a
    bundle-restricted admin, an agent), then drive the page at
    `http://127.0.0.1:<port>/admin/`: the gate, Browse and its strip, create

@@ -267,8 +267,7 @@ func (r *Repo) read(ctx context.Context, req helix.Request, out any) error {
 }
 
 // newUUID is an id for what keeps a uuid string — a bundle, a token: version
-// 4, lower-case, 8-4-4-4-12, the form PostgreSQL's gen_random_uuid gave and
-// every API still hands out.
+// 4, lower-case, 8-4-4-4-12 — the form every API hands out.
 func newUUID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:]) // crypto/rand: since Go 1.24 it never fails; it crashes the program if it would
