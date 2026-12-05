@@ -113,7 +113,7 @@ Reference an issue with a closing keyword (`closes #12`, `fixes #34`) so the iss
 
 1. Fork, branch from `main` (`feat/short-name`), commit, push.
 2. Open the PR against `svetlovtech/capsa:main`. Describe what changes for the user, not what the diff contains.
-3. CI (`.github/workflows/ci.yml`) must be green: fmt, lint, vet, the licences of the bundled modules, `go test -race -shuffle=on` with a HelixDB server copied out of the pinned image, the coverage gate, govulncheck, the GoReleaser config, a build of every release target, and the smoke test. A red test step is the failing test itself; read its output.
+3. CI (`.github/workflows/ci.yml`) must be green: fmt, lint, vet, the licences of the bundled modules, `go test -race -shuffle=on` with a HelixDB server copied out of the pinned image, the coverage gate, govulncheck, the GoReleaser config, a build of every release target, and the smoke test; a change under `.github/` passes actionlint and zizmor (the `Workflows` workflow): an action is pinned to its commit, as every `uses:` of an action here is (the one image is by its version tag). A red test step is the failing test itself; read its output.
 4. Keep the PR to one change. A refactor and a feature in one PR are two PRs.
 5. Update `CHANGELOG.md` under `[Unreleased]` for anything a user would notice, and the README when a flag, a variable or a tool changes.
 
