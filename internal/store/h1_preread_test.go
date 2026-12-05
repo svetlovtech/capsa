@@ -128,7 +128,7 @@ func TestTheStoredChunkingSendsNoRow(t *testing.T) {
 	n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0, 1, 2}, [][]float32{unit(1), unit(2), unit(3)})
 	require.NoError(t, err)
 	require.Equal(t, 3, n)
-	before := chunkNodes(t, r, "kb/a")
+	before := chunkNodes(t, r)
 	require.Len(t, before, 3)
 
 	same := func(body string, v int) {
@@ -142,7 +142,7 @@ func TestTheStoredChunkingSendsNoRow(t *testing.T) {
 	assert.Equal(t, 3, reqs, "the bundle's lookup, the read, the write")
 	assert.Zero(t, vecs, "no vector crossed the wire, either way")
 	assert.Zero(t, wire.rows, "and no chunk row")
-	after := chunkNodes(t, r, "kb/a")
+	after := chunkNodes(t, r)
 	require.Len(t, after, 3)
 	assert.Equal(t, nodeIdsOf(before), nodeIdsOf(after), "every node stays")
 	for i := range after {
@@ -162,7 +162,7 @@ func TestTheStoredChunkingSendsNoRow(t *testing.T) {
 	assert.Equal(t, 3, reqs)
 	assert.Zero(t, vecs)
 	assert.Equal(t, 2, wire.rows, "the two rows that are no stored chunk")
-	c := byText(chunkNodes(t, r, "kb/a"))
+	c := byText(chunkNodes(t, r))
 	require.Len(t, c, 4)
 	assert.Equal(t, before[0].ID(), c["one"].ID(), "a row that stays is the node it was")
 	assert.Equal(t, unit(1), c["one"].Vec("embedding"))
@@ -176,8 +176,8 @@ func TestTheStoredChunkingSendsNoRow(t *testing.T) {
 
 	// A stored text under another ordinal takes its node along: `three`
 	// moves to the front, and the rest stay.
-	kept := chunkNodes(t, r, "kb/a")
-	slices.SortFunc(kept, func(a, b Row) int { return int(a.Int("ord") - b.Int("ord")) })
+	kept := chunkNodes(t, r)
+	slices.SortFunc(kept, func(a, b Row) int { return a.Int("ord") - b.Int("ord") })
 	wire.reset()
 	_, err = r.UpsertConceptIf(ctx, concept(kb.ID, "a", "a, edited anew"), "agent", WriteOptions{ExpectedVersion: 3, Chunks: []ChunkInput{
 		{Ord: 0, Heading: "a", Text: "three"}, {Ord: 1, Heading: "a", Text: "one"},
@@ -186,7 +186,7 @@ func TestTheStoredChunkingSendsNoRow(t *testing.T) {
 	reqs, vecs = wire.counts()
 	assert.Equal(t, 3, reqs)
 	assert.Zero(t, vecs)
-	c = byText(chunkNodes(t, r, "kb/a"))
+	c = byText(chunkNodes(t, r))
 	require.Len(t, c, 4)
 	assert.Equal(t, before[2].ID(), c["three"].ID(), "the node it was, under its new ordinal")
 	assert.Equal(t, 0, c["three"].Int("ord"))
@@ -197,16 +197,16 @@ func TestTheStoredChunkingSendsNoRow(t *testing.T) {
 
 // chunkNodes is a concept's chunk nodes as they stand — their ids, in the
 // order of their ords.
-func chunkNodes(t *testing.T, r *Repo, key string) []Row {
+func chunkNodes(t *testing.T, r *Repo) []Row {
 	t.Helper()
 	q := helix.ReadQuery("test_chunks")
-	q.VarAs("k", helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq("key", helix.ExprVal(key))).
+	q.VarAs("k", helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq("key", helix.ExprVal("kb/a"))).
 		Out(helixdb.EdgeHasChunk).ValueMap("$id", "ord", "text", "embedding", "embedding_model", "pending", "queued"))
 	var out map[string]json.RawMessage
 	require.NoError(t, r.read(t.Context(), q.Returning("k"), &out))
 	rows, err := Rows(out["k"])
 	require.NoError(t, err)
-	slices.SortFunc(rows, func(a, b Row) int { return int(a.Int("ord") - b.Int("ord")) })
+	slices.SortFunc(rows, func(a, b Row) int { return a.Int("ord") - b.Int("ord") })
 	return rows
 }
 
@@ -238,7 +238,7 @@ func TestAWriteMovesNoVectorAndKeepsTheChunkNodes(t *testing.T) {
 	n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0, 1, 2}, [][]float32{unit(1), unit(2), unit(3)})
 	require.NoError(t, err)
 	require.Equal(t, 3, n)
-	before := chunkNodes(t, r, "kb/a")
+	before := chunkNodes(t, r)
 	require.Len(t, before, 3)
 
 	// A write's read carries each chunk's ordinal, heading and text, and
@@ -262,7 +262,7 @@ func TestAWriteMovesNoVectorAndKeepsTheChunkNodes(t *testing.T) {
 	assert.Equal(t, 3, reqs, "the bundle's lookup, the read, the write")
 	assert.Zero(t, vecs, "no vector crossed the wire, either way")
 
-	after := chunkNodes(t, r, "kb/a")
+	after := chunkNodes(t, r)
 	require.Len(t, after, 3)
 	c := byText(after)
 	assert.Equal(t, before[0].ID(), c["same"].ID(), "a chunk that did not change is the node it was")
@@ -299,7 +299,7 @@ func TestAWriteMovesNoVectorAndKeepsTheChunkNodes(t *testing.T) {
 		{Ord: 0, Heading: "a", Text: "moved"}, {Ord: 1, Heading: "a", Text: "same"}, {Ord: 2, Heading: "a", Text: "fresh"}}})
 	require.NoError(t, err)
 	assert.Equal(t, 3, moved.Version)
-	c = byText(chunkNodes(t, r, "kb/a"))
+	c = byText(chunkNodes(t, r))
 	require.Len(t, c, 3)
 	assert.Equal(t, 2, c["fresh"].Int("ord"))
 	assert.True(t, c["fresh"].Bool("pending"), "still to be made again")
@@ -329,14 +329,14 @@ func TestARowTakesOneStoredChunkOnce(t *testing.T) {
 	n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0, 1}, [][]float32{unit(1), unit(2)})
 	require.NoError(t, err)
 	require.Equal(t, 2, n)
-	before := chunkNodes(t, r, "kb/a")
+	before := chunkNodes(t, r)
 	require.Len(t, before, 3)
 
 	// `three` goes; `two` stands twice.
 	_, err = r.UpsertConceptIf(ctx, concept(kb.ID, "a", "a, edited"), "agent", WriteOptions{Chunks: []ChunkInput{
 		{Ord: 0, Heading: "a", Text: "one"}, {Ord: 1, Heading: "a", Text: "two"}, {Ord: 2, Heading: "a", Text: "two"}}})
 	require.NoError(t, err)
-	rows := chunkNodes(t, r, "kb/a")
+	rows := chunkNodes(t, r)
 	require.Len(t, rows, 3)
 	assert.Equal(t, before[0].ID(), rows[0].ID(), "`one` is the node it was")
 	kept, fresh := rows[1], rows[2]

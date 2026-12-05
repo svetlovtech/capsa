@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -19,8 +20,9 @@ import (
 
 // Three sizes at the edge, measured for step H1l: the listing of the bundles
 // (1, 40 and 400 bundles of three concepts; one bundle of 5,000 concepts),
-// a write's own pre-read over a concept of 3, 100 and 300 chunks that carry
-// vectors, and a concept of 500 … 8,000 chunks against the planner's budget.
+// a write over a concept of 3 … 8,000 chunks that carry vectors, in the
+// shapes its chunking can take against the stored one, and a concept of
+// 500 … 8,000 chunks against the planner's budget.
 // Every request is seen by a transport of the benchmark's own — its name,
 // the bytes of its body and of its answer — so a count is a fact of the
 // requests and not a time on a shared host. A benchmark is not a test:
@@ -28,16 +30,18 @@ import (
 //
 //	go test ./internal/store/ -run '^$' -bench H1UsageBundles -benchtime 1x -v
 //	go test ./internal/store/ -run '^$' -bench H1UsagePreread -benchtime 1x -v
+//	go test ./internal/store/ -run '^$' -bench 'H1UsagePreread/N=(300|1000)/' -benchtime 1x -v   (some sizes and shapes alone)
 //	go test ./internal/store/ -run '^$' -bench H1UsageChunkRows -benchtime 1x -v
 //
 // Each on a server of its own (a fresh test binary): a graph of 20,000
 // chunks cannot be emptied by one statement (`query live buffers exceed the
 // memory budget`), and the first leaves one behind.
 
-// wireReq is one request as it left and as it was answered.
+// wireReq is one request as it left, as it was answered, and how long it took.
 type wireReq struct {
 	name       string
 	sent, back int
+	took       time.Duration
 }
 
 // wireTransport notes every request that leaves: its name (a shape, never a
@@ -50,6 +54,7 @@ type wireTransport struct {
 }
 
 func (w *wireTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t0 := time.Now()
 	seen := wireReq{}
 	if req.Body != nil {
 		body, err := io.ReadAll(req.Body)
@@ -68,7 +73,7 @@ func (w *wireTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	res.Body = io.NopCloser(bytes.NewReader(back))
-	seen.back = len(back)
+	seen.back, seen.took = len(back), time.Since(t0)
 	w.mu.Lock()
 	w.seen = append(w.seen, seen)
 	w.mu.Unlock()
@@ -96,6 +101,25 @@ func wireLine(seen []wireReq, name string) (n, sent, back, largest int) {
 		}
 	}
 	return n, sent, back, largest
+}
+
+// wireP50s answers, over calls of per requests each, the p50 time of each
+// place among a call's requests — in milliseconds — and the requests' names.
+func wireP50s(seen []wireReq, per int) (names []string, p50s []float64) {
+	if per <= 0 || len(seen) < per {
+		return nil, nil
+	}
+	calls := len(seen) / per
+	for i := range per {
+		took := make([]time.Duration, calls)
+		for c := range calls {
+			took[c] = seen[c*per+i].took
+		}
+		slices.Sort(took)
+		names = append(names, seen[i].name)
+		p50s = append(p50s, float64(took[calls/2])/float64(time.Millisecond))
+	}
+	return names, p50s
 }
 
 // wiredRepo is a second door to the harness's server, behind the transport
@@ -169,12 +193,27 @@ func BenchmarkH1UsageBundles(b *testing.B) {
 	}
 }
 
-// BenchmarkH1UsagePreread is a write that changes a concept and keeps every
-// chunk's text — so the pre-read sees each chunk's vector and the write sends
-// it back — on 3, 100 and 300 chunks that carry a vector of the stored
-// width. A write is three requests — the bundle's lookup, the pre-read, the
-// write — and the bytes are what they answer and send, a call; the pre-read's
-// own answer is named apart.
+// BenchmarkH1UsagePreread is a write over a concept whose chunks carry a
+// vector of the stored width — three requests a write: the bundle's lookup,
+// the pre-read and the write — on 3, 100, 300, 1,000, 2,000, 4,000 and 8,000
+// chunks, in three shapes of the new chunking against the stored one:
+//
+//   - stored: the body changes and the chunking is the stored one. No node is
+//     marked or dropped. The rows still travel — for the create lane, which
+//     stands while no version is expected — under the refused lane. Before the
+//     step the pre-read answered every chunk's vector and the write sent it
+//     back.
+//   - expected: the stored chunking under an expected version. No create lane,
+//     no row at all: what a write costs once nothing walks the rows.
+//   - edit: the common edit — a text in the middle changes and a section
+//     comes at the end. Two rows; the rest stays.
+//   - moved: every chunk one ordinal on and a new one at the top. A row
+//     takes its node by a match inside the request, a scan a row — so it is
+//     run at 3, 100, 300 and 1,000 alone.
+//
+// The bytes are what the three answer and send, a call; the pre-read's own
+// answer is named apart, and so is each request's own time: what a write
+// spends on the pre-read and on the request itself.
 func BenchmarkH1UsagePreread(b *testing.B) {
 	ctx := context.Background()
 	r, wire := wiredRepo(b, testdb.New(b))
@@ -182,30 +221,92 @@ func BenchmarkH1UsagePreread(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	for _, n := range []int{3, 100, 300} {
+	type shape struct {
+		name string
+		// expected: the write names the version it stands on, so no create
+		// lane stands and no row is sent.
+		expected bool
+		of       func(take int) []ChunkInput
+	}
+	for _, n := range []int{3, 100, 300, 1000, 2000, 4000, 8000} {
 		path := fmt.Sprintf("notes/c%d", n)
-		res, err := r.UpsertConceptIf(ctx, concept(bun.ID, path, path), "bench", WriteOptions{Chunks: h1Chunks(path, n)})
-		if err != nil {
-			b.Fatal(err)
+		base := h1Chunks(path, n)
+		// The concept and its vectors are made by the first shape that runs,
+		// so a `-bench` filter on the sizes spares the rest: the vectors of
+		// every size here are minutes on the engine's vector index.
+		var res UpsertConceptResult
+		at := 0 // the concept's version, as the last write of any shape left it
+		ready := false
+		setup := func(b *testing.B) {
+			b.Helper()
+			if ready {
+				return
+			}
+			var err error
+			res, err = r.UpsertConceptIf(ctx, concept(bun.ID, path, path), "bench", WriteOptions{Chunks: base})
+			if err != nil {
+				b.Fatal(err)
+			}
+			stored, err := r.SetChunkEmbeddings(ctx, res.ID, res.Version, "m", ordsOf(n), unitsOf(n))
+			if err != nil || stored != n {
+				b.Fatalf("stored %d vectors of %d: %v", stored, n, err)
+			}
+			at, ready = res.Version, true
 		}
-		stored, err := r.SetChunkEmbeddings(ctx, res.ID, res.Version, "m", ordsOf(n), unitsOf(n))
-		if err != nil || stored != n {
-			b.Fatalf("stored %d vectors of %d: %v", stored, n, err)
+		shapes := []shape{
+			{"stored", false, func(int) []ChunkInput { return base }},
+			{"expected", true, func(int) []ChunkInput { return base }},
+			{"edit", false, func(take int) []ChunkInput {
+				in := append([]ChunkInput(nil), base...)
+				in[n/2].Text = fmt.Sprintf("the text of chunk %d in %s, edited %d", n/2, path, take)
+				return append(in, ChunkInput{Ord: n, Heading: path, Text: fmt.Sprintf("the section added in %s, %d", path, take)})
+			}},
 		}
-		wire.take()
-		take, calls := 0, 0
-		p50, p95, _ := h1Time(b, nil, func() error {
-			take++
-			calls++
-			_, err := r.UpsertConceptIf(ctx, concept(bun.ID, path, fmt.Sprintf("%s, take %d", path, take)), "bench", WriteOptions{Chunks: h1Chunks(path, n)})
-			return err
-		})
-		seen := wire.take()
-		readN, _, readBack, readMost := wireLine(seen, "concept_read")
-		_, sent, _, _ := wireLine(seen, "")
-		// readBack is all three answers of a write; readMost is the pre-read's own.
-		b.Logf("%d chunks with vectors: a write's three requests answer %d bytes (the pre-read's own: %d) and send %d; p50 %.1f ms, p95 %.1f ms (%d requests a write)",
-			n, readBack/calls, readMost, sent/calls, p50, p95, readN/calls)
+		if n <= 1000 {
+			// One ordinal on for every chunk — down on an odd take, up on an
+			// even one — so every call is a full move against the last.
+			shapes = append(shapes, shape{"moved", false, func(take int) []ChunkInput {
+				in := make([]ChunkInput, n)
+				for i := range in {
+					ord := (i + 1) % n
+					if take%2 == 1 {
+						ord = (i - 1 + n) % n
+					}
+					in[i] = ChunkInput{Ord: ord, Heading: path, Text: base[i].Text}
+				}
+				return in
+			}})
+		}
+		for _, sh := range shapes {
+			b.Run(fmt.Sprintf("N=%d/%s", n, sh.name), func(b *testing.B) {
+				setup(b)
+				wire.take()
+				take, calls := 0, 0
+				p50, p95, _ := h1Time(b, nil, func() error {
+					take++
+					calls++
+					o := WriteOptions{Chunks: sh.of(take)}
+					if sh.expected {
+						o.ExpectedVersion = at
+					}
+					out, err := r.UpsertConceptIf(ctx, concept(bun.ID, path, fmt.Sprintf("%s, take %d", path, take)), "bench", o)
+					if err == nil {
+						at = out.Version
+					}
+					return err
+				})
+				seen := wire.take()
+				readN, _, readBack, readMost := wireLine(seen, "concept_read")
+				_, sent, _, _ := wireLine(seen, "")
+				// readBack is all three answers of a write; readMost is the pre-read's own.
+				b.Logf("%d chunks with vectors, %s: a write's three requests answer %d bytes (the pre-read's own: %d) and send %d; p50 %.1f ms, p95 %.1f ms (%d requests a write)",
+					n, sh.name, readBack/calls, readMost, sent/calls, p50, p95, readN/calls)
+				if names, own := wireP50s(seen, readN/calls); len(own) == 3 {
+					b.Logf("%d chunks with vectors, %s: each request's own p50 — %s %.1f ms, %s %.1f ms, %s %.1f ms",
+						n, sh.name, names[0], own[0], names[1], own[1], names[2], own[2])
+				}
+			})
+		}
 	}
 }
 
