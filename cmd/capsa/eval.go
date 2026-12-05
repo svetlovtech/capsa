@@ -92,7 +92,11 @@ func loadSplit(path string) (*eval.Split, error) {
 	if path == "" {
 		return nil, nil
 	}
-	return eval.LoadSplit(path)
+	sp, err := eval.LoadSplit(path)
+	if err != nil {
+		return nil, fmt.Errorf("--split: %w", err)
+	}
+	return sp, nil
 }
 
 // newEvalCompareCmd is `capsa eval compare`: one scored document against
