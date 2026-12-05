@@ -42,7 +42,6 @@ func (r *recorder) sent() []string {
 // server configured with v1 does not rank it and makes it again — with v1's
 // text, under v1's identity — at its next pass, as after a model switch.
 func TestRecipeIsPartOfTheVectorsIdentity(t *testing.T) {
-
 	rec := &recorder{Provider: embed.NewFake(1024)}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	f := newServiceFixtureIn(t, "kb", Config{})
