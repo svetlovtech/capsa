@@ -12,14 +12,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-// Categories are the question set's categories, in the order a table names
-// them: CATEGORIES of recompute_agentops.py. A category outside them counts
-// in the recall of the whole set and is named by none of the rows.
+// Categories preserves the original report order for the agentops set.
+// Additional categories in the input follow in lexical order.
 var Categories = []string{"exact", "morph", "paraphrase", "xling", "multi", "current"}
 
 // Question is one of a question set. Gold holds the files that answer it —
@@ -61,7 +62,7 @@ type Metrics struct {
 	R10        float64 `json:"R@10"`
 	MRR10      float64 `json:"MRR@10"`
 	// ByCategory is R@5 of every category that has an answerable question,
-	// in the order of Categories.
+	// in the original category order, followed by any additional named categories.
 	ByCategory []CategoryScore `json:"R@5_by_category"`
 	// NegativesReturned is how many of the negatives got an answer.
 	NegativesReturned int `json:"negative_returned"`
@@ -145,16 +146,21 @@ func Score(qs []Question, arm map[string]Hits) (*Result, error) {
 	}
 	m.R1, m.R3, m.R5, m.R10 = recall(ranks, 1), recall(ranks, 3), recall(ranks, 5), recall(ranks, 10)
 	m.MRR10 = rounded(reciprocal/float64(m.Answerable), 3)
+	grouped := make(map[string][]int)
+	for _, q := range answerable {
+		if q.Category != "" {
+			grouped[q.Category] = append(grouped[q.Category], s.Ranks[q.ID])
+		}
+	}
 	for _, c := range Categories {
-		var of []int
-		for _, q := range answerable {
-			if q.Category == c {
-				of = append(of, s.Ranks[q.ID])
-			}
-		}
-		if len(of) > 0 {
+		if of := grouped[c]; len(of) > 0 {
 			m.ByCategory = append(m.ByCategory, CategoryScore{Category: c, R5: recall(of, 5), N: len(of)})
+			delete(grouped, c)
 		}
+	}
+	for _, c := range slices.Sorted(maps.Keys(grouped)) {
+		of := grouped[c]
+		m.ByCategory = append(m.ByCategory, CategoryScore{Category: c, R5: recall(of, 5), N: len(of)})
 	}
 	for _, q := range qs {
 		if len(q.Gold) == 0 && len(distinct(arm[q.ID].Paths)) > 0 {
