@@ -228,8 +228,8 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 31)
-	require.Len(t, withVectors, 33)
+	require.Len(t, plain, 32)
+	require.Len(t, withVectors, 34)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
