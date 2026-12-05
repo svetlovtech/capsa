@@ -181,8 +181,8 @@ func reachReason(err error) string {
 
 // firstLine keeps the first line of a text.
 func firstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
+	if line, _, found := strings.Cut(s, "\n"); found {
+		return line
 	}
 	return s
 }

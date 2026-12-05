@@ -54,7 +54,7 @@ func serve(parent context.Context, c *cli) error {
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	if err := waitReady(ctx, client); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
@@ -112,7 +112,7 @@ func waitReady(ctx context.Context, client *helixdb.Client) error {
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("serve: %w", ctx.Err())
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
