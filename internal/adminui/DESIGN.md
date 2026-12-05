@@ -1,8 +1,41 @@
 # capsa admin: design notes
 
-The console's design system in one place. `static/style.css` is its
+The console's design system in one place. `ui/src/styles.css` is its
 projection; when they drift, this file wins. The landing page under `site/`
 is a sibling voice (same words, same ink) with its own `site/DESIGN.md`.
+
+## How it is built
+
+The console is a React application. The sources are under `ui/` — `src/` in
+the dependency order `api.js` (every request to the admin API), `router.jsx`
+(the History API; a route is the path under `/admin`), `icons.jsx`, `ui.jsx`
+(the shared pieces below), then a file per screen (`login.jsx`, `shell.jsx`,
+`app.jsx`) — and `styles.css` carries the tokens. `npm run build` there
+(Vite, Node v22) writes `static/`: `index.html`, `assets/` (one script and
+one stylesheet, each named with a hash of its content) and the icon. That
+directory is committed and embedded, with the hash of `ui/` beside it;
+`ui_test.go` recomputes the hash and reads the built files, so `go build` and
+CI need no Node, a forgotten build cannot pass, and the policy is checked on
+what the browser is served — never on a development server, which injects
+styles. The licences of the packages in the bundle (react, react-dom,
+scheduler — MIT) travel at the top of the script: `scripts/finish.mjs` writes
+them after the build, the minifier dropping a package's `@license` comment.
+
+**The policy is what it was.** No inline script and no inline style: the
+stylesheet is a file the page links, and React's styles go through the
+CSSOM. A `<style>` is never written (React can hoist one when a page asks
+for `precedence`; the sources never do), API strings are text nodes, nothing
+is loaded from another origin, and no source map travels in the binary.
+
+**The gate is the login.** The first screen is the form (`POST
+/api/admin/login`); `GET /api/admin/me` says whether a session is open, and a
+401 on any route returns to the form, which keeps the route it came from.
+No token is pasted or kept: nothing sensitive — a token, a session, a query —
+reaches a storage or a URL.
+
+**The old page** — one page without a framework — is under `legacy/`,
+served unchanged at `/admin/legacy/` and linked from the shell until each of
+its sections has a screen. Its own notes below stay true of it until then.
 
 ## What it is
 
@@ -104,12 +137,53 @@ the history). Leaving an edited concept (another concept, another section,
 the tab) asks through the browser's own confirm; the editor's Cancel and the
 conflict actions ask in the console's dialog only.
 
-**Search preview.** The same query, bundle and limit an agent would send;
+**Search preview** (the old page). The same query, bundle and limit an agent would send;
 the answer head names the mode (vector, fts, vector+rerank, the reranker),
 and says when the answer came from a fallback or is flagged low confidence.
 A hit is its score in tabular figures in the margin, the chunk text exactly
 as the agent reads it (line breaks kept), its heading, type, status, trust
 tier and version, and a path that opens the concept in the viewer.
+
+**The search playground** (the React screen at `/admin/search`, 2026-12-05).
+For the developer of agents — «why did the search return this». The query box;
+under it the legs chosen — vector and word — side by side, with the limit, the
+bundle and the reranker on or off (offered only when `/status` names one).
+**One table per leg, never merged and never sorted across**: the scores of the
+legs are not comparable, and a hit in two legs keeps its place in each. A
+table's head names the mode the server answered with, the reranker and the
+latency, and says when the answer is a fallback or is flagged low confidence.
+**The hit's margin is the signature move**: the place, the score in tabular
+figures, the vector's score in small under the reranker's, the source as a
+chip with a text label. The body is the heading, the text as the agent reads
+it (line breaks kept), the model that made the chunk's vector — «pending»
+while the index pass owes it another — and the path, with «more like this
+chunk» re-running the search on the hit's text. A hit opens the concept in
+the content browser, at its chunk (`#chunk-<ord>`). Under the tables: the
+newest rows of the query
+log — mode, latency, count — filtered by tool and mode (the log keeps no
+bundle), and a row runs its query again from what the page holds. The query is
+content: it lives in the page's memory alone, never in a URL or a storage.
+**What the agent gets** sits under each table, closed: its line names the count
+of bytes, and the open form is the same answer as `memory_search` shapes it —
+the tool's keys alone, none of the explanation's — before the tool's byte
+budget. Every state has a way forward: a leg before its first search says to
+type a query and press Search; an empty answer says to try the other leg or
+other words, and the word leg adds that a word is matched whole.
+
+**The queue's groups (the React screen at `/admin/queue`).** A bundle's queue
+is the agent's inbox as `memory_inbox` answers it: the waiting episodes in
+groups by likeness, a group between rules — never a card. Its title is the
+group's number, its count and its suggestion as a chip with the word
+«heuristic» beside it (the suggestion is never a decision: the agent
+decides); its episodes are buttons (the number, who remembered it, when, how
+long) that open the episode whole in a dialog; its candidates follow best
+first, each with its score in the margin and a link into the content browser
+carrying the best chunk's heading and an excerpt. Without an embeddings
+endpoint the page is mode `time` — the episodes in the order they came, one
+list, no candidates — and an alert says so. The head of the screen carries
+how many wait and since when (the oldest); one line says the console
+consolidates nothing. The episode log and the mark bar follow below it, as
+they are.
 
 **Episode log and the mark bar.** The Episodes zone lists the newest notes
 with their place — `waiting` in the consolidation queue, or the outcome
@@ -136,8 +210,8 @@ not open", lists the rest, as the API's `include_deprecated` does. In the
 reader a task in progress carries a `Lease` fact (how it ends: the server
 returns the task to open when the lease runs out) and a skill its `Skill
 name`, the address `skill_get` and `skill_put` take. Both are read off the
-concept view and its frontmatter; the lease itself is in no admin answer
-yet, so it is not shown as data.
+concept view and its frontmatter; the lease is data since the content browser: `GET …/lease/{path...}` answers who
+  holds it, since when and until when — never the token's id.
 
 **Tokens form.** The four scopes as checkboxes in the order `read`,
 `write`, `skills`, `admin`, with one line of help: none checked means
@@ -147,9 +221,16 @@ it and it does not imply `write`.
 ## Rules for changes
 
 - No inline script or style: the Content-Security-Policy has no
-  `unsafe-inline`. Icons are the `<symbol>` sprite in `index.html`, one
-  16px grid, one 1.5px stroke, round caps; `ui_test.go` checks that every
-  icon the script names is defined.
+  `unsafe-inline`. Icons are `ui/src/icons.jsx`: one 16px grid, one 1.5px
+  stroke, round caps; `ui_test.go` checks that every icon the pages name is
+  defined, and that the built page and the bundle carry no style tag, no
+  style attribute, no event handler and no script URL.
+- A change to `ui/` is followed by `npm run build` there and a commit of
+  `static/`; the bundle's hash fails the test otherwise.
+- The navigation is by task, not by the API: Search, Browse, Board, Queue,
+  State, Logs, Tokens — seven sections in `ui/src/shell.jsx`, a route each.
+  A screen is added there (`SCREENS`); until it is, its section says so and
+  links the old page.
 - API strings reach the DOM through `textContent` (and the node builder,
   which only creates text nodes); `ui_test.go` guards it. Read fields under
   both key shapes with `pick(obj, 'Path', 'path')`: the API mixes `json`
@@ -229,6 +310,47 @@ system Chrome, no browser download), twice:
    the outcome had a line of help under it): the help moved to a row of its
    own, and the three controls share a top edge (68, 68, 68).
 
+5. **The React shell (2026-12-05).** Headless Chrome over the **built**
+   bundle, served as capsa serves it — the same Content-Security-Policy —
+   twice. Against a stub of the login's three routes: 42 checks, 0 failures.
+   Without JavaScript one notice; the form first; a wrong password (one
+   answer, the focus back on the password); the keyboard order; the shell and
+   its seven sections; the route is the URL, `aria-current`, the focus on the
+   view's heading, one primary button, the link to the old page; a reload
+   keeps the route; an unknown route has a way home; 1440 / 1024 / 768 / 390
+   without the page scrolling sideways (the shell and the form); no skipped
+   heading, one `h1`, every button named; dark mode and reduced motion; the
+   sign-out asks once in the dialog; a 401 on a route returns to the form; no
+   console errors beyond the provoked 401s. Against a live instance of the
+   login's routes — the login, the password's hash, the cookie and the session
+   the product's; the bundle of the shell and the routes of the login were two
+   branches that day, joined by a loopback proxy until they are merged — the
+   same checks and three more: **45 checks, 0 failures**
+   (the cookie is HttpOnly with `Path=/`, the only one, and the script cannot
+   read it; a session ended from outside the page makes the page's next
+   request return to the form). The drive found the heading taking focus from
+   the form's first field (a passive effect after `autoFocus`): fixed in
+   `View`.
+6. **The search playground (2026-12-05).** The same Chrome over the built
+   bundle against a stub of the routes the screen reads (`/me`, `/status`,
+   `/bundles`, `/search`, `/queries`): **52 checks, 0 failures**. The route;
+   the leg before its first search says what to do; one leg — the head with
+   the mode, the reranker and the latency, the source chip with a text
+   label, both scores, the text's line break, tabular figures, the model
+   that made the hit's vector, «what the agent gets» (the bytes on the
+   closed form, the tool's shape inside and none of the explanation's keys,
+   the form wraps, a keyboard opens it); two legs — one table each, a hit
+   keeping its place in both, a pending vector named; «more like this
+   chunk»; the empty answer and what to try next, the fallback, low
+   confidence; the history's rows, filter and re-run; the four widths
+   without a sideways scroll; dark mode; one `h1`, no skipped heading,
+   every button named; no storage, no console error; and the AA contrast
+   gate — every text of the screen's main area over its effective
+   background, the raw form open, 4.5:1 (3:1 for large text), 93 texts in
+   each mode. It found a hidden column header escaping
+   the history's scroll wrapper (the page 929 px wide at 768): a visible
+   header now. Not run yet: the drive against a live instance.
+
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
 empty state ran together without a space; the concept zone widened a 390px
@@ -239,6 +361,29 @@ stored version" confirmed twice, the second time through the leave guard
 that a dismissed dialog turned into a silent no-op. The gate used to validate
 a token against `/stats`, which answers 403 to a bundle-restricted admin
 token, so such a token could not enter the console at all.
+
+7. **The content browser (2026-12-05).** The same Chrome over the built
+   bundle against a stub of the routes the screen reads (`/me`, `/bundles`,
+   the catalogue, a concept, its chunks, versions and lease; a write with
+   `expected_version` answering 409 as the API does): **53 checks, 0
+   failures**. The bundles; the catalogue — the current ones with the
+   deprecated left out, «Include not current», the prefix filter asking the
+   API, an empty filter with its way out, a sort in place; a concept read —
+   the facts, the contents, a nested list, a fenced block with its language,
+   a quote, a link to a concept opened in the reader, no level skipped, the
+   chunks without their text and their next page, Raw file, the frontmatter
+   list; a version beside the current one and restored through the editor's
+   path; the editor — a save by Ctrl+S, a real 409 (the concept changed under
+   the editor through the API) with its two ways out each asking once, a
+   refused write keeping its text, the leave guard dismissed and accepted; a
+   new concept, the route following it; a task's lease without the token's
+   id, a skill's name; a 404 with a way forward; the four widths without a
+   sideways scroll; the AA contrast gate on 132 texts in each mode; one
+   `h1`, every button named; no storage, no console error. It found three
+   defects, fixed: Ctrl+S was not carried (the browser's Save dialog opened),
+   the body was mounted without its contents, and the editor followed a route
+   change. **Not driven yet: a live instance** (a server, a login), and the
+   old viewer's 36 checks are not mapped onto this screen — the next run's.
 
 ## Slop audit (2026-12-03)
 

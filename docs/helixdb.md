@@ -113,11 +113,73 @@ traversal from the bundle node sorts the whole bundle on every page.
 ```
 1  c    lookup: the concept under the key
 2  n|u  create, only when c is empty | update, only the row at the expected version
-3  d    Drop() the old chunks of u (a node goes with its relationships)
-4      for_each chunks: a node per row, an edge from the lane's node to it
-5  ctr  the counter, +1 — only when a lane was taken
-6  a    the audit row, from the counter's new value — only when a lane was taken
+3      for_each chunks: a node per row, an edge from the lane's node to it — the create
+        lane; on the update lane, a row that no stored chunk answers
+3' m   the update lane, when the new chunking is not the stored one: the stored chunks
+        nobody keeps are marked (ord = -1); a row with a stored twin takes ONE of them
+        by its heading and text and keeps it as it stands — vector, model, flag; the
+        marked ones no row took are dropped, last
+4  ctr  the counter, +1 — only when a lane was taken
+5  a    the audit row, from the counter's new value — only when a lane was taken
 ```
+
+**No vector crosses a write.** The write's read asks a chunk for its ordinal,
+heading and text — never its vector — and the client sets the new chunking
+against the stored one:
+
+- the chunking that is the stored one (every chunk under its ordinal, with its
+  heading and its text): the request carries no chunk row, marks no node and
+  drops none — every node stays, with its vector;
+- a row on the ordinal of a stored chunk that keeps its heading and text is not
+  sent; the others are: one with a stored twin elsewhere takes that node (the
+  match is the request's own: `ord = -1 AND heading AND text`, the first one
+  left), one with none is a new pending node; what no row took is dropped.
+
+The match is a scan of the concept's chunks a row, so a chunking that moves
+every chunk of a large concept pays it for each row; the common edit (a text
+changed, a section added) names its own rows alone. An indexed match (a
+fingerprint property on `Chunk` with an equality index) is what closes a full
+move; it is a change of the schema and is not built.
+
+**The times on this shape** (`BenchmarkH1UsagePreread`, 2026-12-05, in
+memory, a vector on every chunk, p50 / p95 ms; one run, after the create lane
+was left out):
+
+| chunks | the stored chunking, no version expected | under an expected version | the common edit |
+|---|---|---|---|
+| 3 | 7.6 / 9.6 | 7.9 / 10.2 | 14.3 / 16.6 |
+| 300 | 16.3 / 22.5 | 14.6 / 17.4 | 27.2 / 33.4 |
+| 1,000 | 24.8 / 28.0 | 24.5 / 28.5 | 73.5 / 76.5 |
+
+The same benchmark, the run before the create lane was left out — every
+chunk moved sends no row on that lane and is not touched by the change:
+13.6 / 17.6 at 3 chunks, 724.7 / 858.4 at 300 and 8,995.9 / 9,634.7 at
+1,000. Its other sizes are an upper bound for the two first shapes, the
+create lane's rows included: the stored chunking 19.2 / 23.1 at 100 chunks,
+124.9 / 169.6 at 2,000, 204.1 / 232.3 at 4,000 and 408.1 / 456.0 at 8,000;
+the common edit 24.1 / 29.9, 284.1 / 343.1, 743.2 / 750.3 and
+2,309.5 / 2,427.6.
+
+Before, the stored chunking at 300 chunks answered 1.27 MB and took
+519.9 / 600.8. The bytes are gone; the time is not the chunks' alone:
+
+- **The create lane is carried only when the read found nothing.** With no
+  version expected the request used to carry it beside the update one —
+  refused, and the engine walked its rows: every row of the stored chunking,
+  48 KB at 300 chunks and 134 KB at 1,000. The write's own request took
+  9.2 ms with them and 6.2 without, the whole write 23.4 and 17.7 ms. The
+  stored chunking now sends 8.4 KB at 300 chunks, with or without a version;
+  a concept removed between the read and the write is read again and made
+  then, one round more.
+- **The pre-read** is 0.7 ms at three chunks, 4.2 at 300 and 10.0 at 1,000 —
+  about 12 µs a chunk for its ordinal, heading and text. A write of 300
+  chunks stands at about twice one of three — 2.14 with no version expected,
+  1.85 under one, in this run — and this read is the margin: the same index
+  that closes a full move closes it.
+- **A full move is the scan squared**: 725 ms at 300 chunks, 9.0 s at 1,000.
+- **The common edit** marks with the kept list and drops, two walks of the
+  concept's chunks: 11 ms over the stored chunking at 300 chunks, 49 at
+  1,000.
 
 Measured through the Go SDK on the image (2026-12-04):
 
@@ -147,6 +209,14 @@ Measured through the Go SDK on the image (2026-12-04):
 - **A request body is at most 16 MiB**, and a write batch above 1,435 steps
   (5,975 entries) exhausts the planner's budget (`internal_planner_error`,
   issue #1361, open on 2026-12-03) — an import is many requests.
+- **The largest concept is the body's, not the chunks'.** No number of chunks
+  is an edge: a `for_each` is one step whatever its rows, and a concept of
+  8,000 new chunks is written in one request — 879 ms, a body of 997 KB
+  (2026-12-05, in memory). The edge is `Repo.Send`'s: above **15 MiB** of body
+  it answers `ErrRequestTooLarge` before anything is sent, a typed error and
+  nothing written. The body carries the file (its content and its body) and
+  its chunks' texts, no vector; a request over MCP is refused earlier, at its
+  own 4 MiB.
 - **Edges in batches.** 20,000 edges in one Cypher statement: `resource_limit`
   "query live buffers exceed the memory budget", nothing written; 2,000 per
   statement is fine.
@@ -223,6 +293,84 @@ v0.0.13–v0.0.21.
   upload loses the writes since it, a suffix of the write order (250–298 of
   300 lost, killed at once). **One awaited write makes the earlier
   non-awaited ones durable** (12 of 12 and 10 of 10 runs).
+- **A sequence ends with one awaited write — an import's is its audit
+  row.** Counted through the product on 2026-12-05: `capsa import` of a
+  bundle that does not exist yet, three concepts, `--index=false`, the
+  binary behind a proxy that notes `X-Helix-Await-Durable` on every
+  request. 51 requests: **31 index checks**, the process's start, then the
+  import's **20 — 13 reads and 7 writes, 6 of them unawaited and the row
+  awaited**.
+
+  | Step of the import | Reads | Writes |
+  |---|---|---|
+  | The bundle by its slug: not there, so a draft; nothing is written for it | 1 | — |
+  | A concept, three times: the bundle by its slug (the draft may stand by now), the concept by its key, then one request — the row, its chunks and its links; the first creates the bundle's node | 6 | 3, unawaited |
+  | The draft, read back once a concept created it | 1 | — |
+  | The tasks a live lease holds: the bundle's slug by its id, then a page | 2 | — |
+  | The relink pass: the bundle's sources with their files, then one request a source | 1 | 3, unawaited |
+  | The pending chunks, counted | 1 | — |
+  | The audit row `bundle.import`: the bundle's slug by its id, then the row with the counter | 1 | 1, **awaited** |
+
+  Before, the relink pass's last request was awaited too — two awaited
+  writes for a new bundle — and so was the metadata refresh of a bundle
+  that exists. Measured through the CLI the same day — 40 imports, each
+  its own new bundle, a fresh in-memory server of v0.0.21 a run; p50 / p95
+  in ms:
+
+  | `HELIX_WAL_FLUSH_INTERVAL_MS` | before | after |
+  |---|---|---|
+  | 1 | 101 / 136 | 89 / 122 |
+  | 100 — the engine's default | 383 / 579 | **283 / 385** |
+
+  One flush less. The difference between the two intervals is 194 ms at
+  p50, where the one awaited write is about one interval: the rest is the
+  process's start, not the import's requests. At 100 ms the
+  `CREATE INDEX IF NOT EXISTS` checks of a start (`Config.NewRepo` →
+  `helixdb.EnsureWith`; 31 then, 33 today) wait on the server's flush cycle
+  when a process wrote just before: two or three of the first eleven wait
+  a flush — 79–92 ms or 100 ms each — 219–311 ms for the checks of one
+  start, against 31–45 ms at 1 ms and at 5 — and sent unawaited they gained
+  nothing. None carries `x-helix-await-durable`: the server's default awaits
+  a write, and a check is one to the server. **A start at the recipe's
+  interval** — measured 2026-12-05 on `049b6c6`, a durable server of v0.0.21
+  (`HELIX_DATA_DIR` on an ext4 volume), 40 starts of `capsa stats` through
+  the CLI, p50 / p95 in ms:
+
+  | `HELIX_WAL_FLUSH_INTERVAL_MS` | a start after a write | a start on a quiet server |
+  |---|---|---|
+  | 1 | 40.2 / 50.6 | 32.0 / 43.2 |
+  | **5 — the recipe's** | **40.7 / 51.7** | 38.0 / 50.2 |
+  | 100 — the engine's default | **233.7 / 322.8** | 33.2 / 47.0 |
+
+  The recipe is the remedy, and nothing was built in the client for it: at
+  5 ms a start costs what it costs at 1 ms — about 36 ms of 33 round trips,
+  a millisecond each (`TestEnsureSendsTheChecksOfAStart` pins the count: a
+  thirty-fourth check is a decision, not an accident).
+- **The interval the recipe names is 5 ms.** An awaited write — every put,
+  every claim, an import's audit row — returns at the next flush, so the
+  interval is what a write costs beyond its own work; the engine's default
+  is 100. `docker-compose.yml` sets `HELIX_WAL_FLUSH_INTERVAL_MS=5` on the
+  server it starts, and an operator who runs `helix-server` as a plain
+  process sets it on the server
+  ([skills/capsa-setup/SKILL.md](../skills/capsa-setup/SKILL.md), path C):
+  capsa does not set an engine's variable on a server it does not start.
+  Measured 2026-12-05 on one durable server of v0.0.21 (`HELIX_DATA_DIR` on
+  an ext4 volume of one Linux host, through `/mcp`, p50 / p95 in ms):
+
+  | `HELIX_WAL_FLUSH_INTERVAL_MS` | a put | the server's CPU a put¹ | idle, 5 s | the WAL in 60 s |
+  |---|---|---|---|---|
+  | 1 | 19.9 / 25.9 | 38.5 ms | 170 ms | +16.3 MiB |
+  | **5 — the recipe's** | 22.3 / 28.9 | 38.1 ms | 90 ms | +15.6 MiB |
+  | 10 | 23.7 / 36.2 | 37.2 ms | 60 ms | +15.4 MiB |
+  | 20 | 35.8 / 43.4 | 36.8 ms | 40 ms | +14.7 MiB |
+  | 100 — the engine's default | 70.3 / 80.1 | 30.1 ms | 20 ms | +7.6 MiB |
+
+  ¹ A put every 100 ms, each its own concept: the server's CPU (utime +
+  stime) over the window, divided by the puts that fitted it. Another disk
+  was not measured. A search is not in the table: it waits for no flush —
+  its two writes record use and go unawaited ([journal
+  035](journal/035-2026-12-05-a-write-that-records-use-is-never-awaited.md))
+  — 13.8 / 21.4 at 5 ms and 13.3 / 19.1 at 100, the same day.
 - **Without the header a success means durable** — on a volume
   (`HELIX_DATA_DIR`) or S3-compatible storage, GCS or Azure. In memory, the
   default, everything is lost at the stop.
@@ -248,6 +396,37 @@ v0.0.13–v0.0.21.
 - **`GET /v2/diagnostics`** names a filter that scans without an index and a
   dropped generation that waits for compaction; `helix doctor --url <URL>`
   is the same report from the CLI, exit 1 on a failure.
+- **The query log: counters for the statistics, a retention for the rows**
+  (measured 2026-12-05, `BenchmarkH1QueryLog`, `BenchmarkH1SearchRows`,
+  `BenchmarkH1StatsAfterFold` and `BenchmarkH1Prune` in the tree). Every
+  search writes one `QueryLog` row — a thousand searches of the product, a
+  thousand rows — at about 1 ms unawaited and about 3.3 MiB of the server's
+  memory a thousand rows: 1,000 searches a day are 1.2 GiB a year, and
+  nothing gave a row back before the retention. An aggregate over the label
+  is linear, 16.4 µs a row (1.6 s at 100,000), so the statistics are
+  counters: a fold takes a page of rows after a watermark into a counter a
+  tool, off the search's path (`Service.FoldQueryLog`, the janitor's door;
+  `Stats` folds a small page before it reads), and `QueryStats` reads the
+  counters and the unfolded tail, walked to its end in pages — a backlog
+  before the fold is true in the statistics, and costs a page a thousand
+  rows of it: `Stats` is 4.8 / 7.1 ms p50 / p95 at 100,000 folded rows and
+  5.3 s with none folded (`BenchmarkH1StatsAfterFold`); the fold clears
+  100,000 in 90 pages, 74 ms a page. The rows are the retention's:
+  `Repo.PruneQueryLog` deletes the folded rows older than a bound — one
+  bound on `at`, a page of 1,000 in one request — and
+  `Service.PruneQueryLog` is the janitor's pass, ten pages at most; a row
+  no fold counted is never deleted, and the statistics do not move when the
+  rows go (the counters hold them). A delete's page costs more than a
+  read's, and more as the label is large (`BenchmarkH1Prune`, a server of
+  the run's own): 56 ms behind 1,000 rows, 64.5 / 78.7 ms p50 / p95 behind
+  10,000 (9 pages in 0.6 s), 204.8 / 319.7 ms behind 100,000 (90 pages in
+  18.5 s) — ten pages a pass are about 2 s there. **A delete gives no
+  memory back at once**: the server's resident set was 160 MiB before a
+  prune of 9,000 rows and 207 after, 327 before 90,000 and 436 after — what
+  compaction gives back, and when, is not measured, so a retention bounds
+  the log's growth and is no cure for a server already large. The
+  janitor's ticker and the setting of the retention's days (30 proposed)
+  are not built yet: until they are, nothing folds or prunes but `Stats`.
 
 ## 7. Known issues that touch capsa (GitHub, read 2026-12-03)
 
@@ -264,7 +443,10 @@ v0.0.13–v0.0.21.
 - The product's own numbers on this store: the 80 % R@5 of the vectors and
   the 56 % of the word search are PostgreSQL's, through `memory_search`. The
   baseline is re-measured through the product before any of it is quoted for
-  HelixDB (journal 026).
+  HelixDB (journal 026). **Measured 2026-12-05**, through the product on the
+  graph: the vectors 80.0 % R@5 and MRR@10 0.641, 90.0 % / 0.761 with
+  `rerank-3-lite`, the word search 58.6 % / 0.419 —
+  [`eval/helixdb.md`](eval/helixdb.md).
 - A second bundle's weight in BM25: with one tenant partition per bundle the
   term statistics are the bundle's; on the corpus of one bundle there is
   nothing to compare.

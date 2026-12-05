@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
@@ -256,7 +257,7 @@ func TestIndexesKnowTheirProperty(t *testing.T) {
 			"%s is not named after %s.%s", ix.Name, ix.Label(), ix.Property())
 	}
 	require.Equal(t, IdxConceptKey, indexNamed(IdxConceptKey).Name)
-	for name, unique := range map[string]bool{IdxConceptKey: true, IdxConceptKeyRange: false, IdxTokenHash: true, IdxAuditSeq: false, IdxCounterName: true, IdxChunkText: false} {
+	for name, unique := range map[string]bool{IdxConceptKey: true, IdxConceptKeyRange: false, IdxTokenHash: true, IdxAuditSeq: false, IdxCounterName: true, IdxCounterNameRange: false, IdxChunkText: false} {
 		require.Equal(t, unique, indexNamed(name).Unique(), name)
 	}
 	require.Len(t, VectorIndexes(8), 2)
@@ -298,4 +299,79 @@ func indexNamed(name string) Index {
 		}
 	}
 	return Index{}
+}
+
+// TestEnsureSendsTheChecksOfAStart: what every process sends at its start, on a
+// store that holds every index. The count is pinned, not read back from
+// Indexes: a thirty-fourth check is a decision, not an accident — each is a
+// round trip of about a millisecond, and at the engine's default interval of
+// 100 ms two or three of them wait a flush when a start follows a write
+// (measured 2026-12-05: 234 ms p50, against 41 at the recipe's 5 ms). None carries
+// x-helix-await-durable: the server's default awaits a write, and a check is
+// one to the server.
+func TestEnsureSendsTheChecksOfAStart(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		dim    uint
+		optIn  []Index
+		checks int
+	}{
+		{name: "without a provider", checks: 33},
+		{name: "with a provider: the two vector indexes beside", dim: 3, checks: 35},
+		{name: "with the opt-in index last", optIn: []Index{NormalisedIndex()}, checks: 34},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var queries []string
+			var bad []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				mu.Lock()
+				defer mu.Unlock()
+				switch {
+				case err != nil:
+					bad = append(bad, "unreadable")
+				case r.Header.Get("X-Helix-Await-Durable") != "":
+					bad = append(bad, "x-helix-await-durable")
+				case !strings.Contains(string(body), `"request_type":"write"`) ||
+					!strings.Contains(string(body), `"if_not_exists":true`):
+					bad = append(bad, "not a CREATE IF NOT EXISTS")
+				}
+				queries = append(queries, between(body, `"query_name":"`, `"`))
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"index": {"kind": "already_active", "index_id": "1", "generation": "1"}}`))
+			}))
+			t.Cleanup(srv.Close)
+			c, err := New(srv.URL)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = c.Close() })
+
+			built, err := c.EnsureWith(context.Background(), tc.dim, tc.optIn...)
+			require.NoError(t, err)
+			require.Empty(t, built, "nothing is built on a store that holds every index")
+			mu.Lock()
+			defer mu.Unlock()
+			require.Empty(t, bad)
+			require.Len(t, queries, tc.checks)
+			// One request an index, in the order of Indexes, the opt-in last.
+			var want []string
+			for _, ix := range Indexes(tc.dim) {
+				want = append(want, "create_index_"+strings.ReplaceAll(ix.Name, ".", "_"))
+			}
+			for _, ix := range tc.optIn {
+				want = append(want, "create_index_"+strings.ReplaceAll(ix.Name, ".", "_"))
+			}
+			require.Equal(t, want, queries)
+		})
+	}
+}
+
+// between is the part of body after the first mark and before the quote that
+// ends it: "" when the mark is not there.
+func between(body []byte, mark, end string) string {
+	_, rest, found := strings.Cut(string(body), mark)
+	if !found {
+		return ""
+	}
+	return strings.SplitN(rest, end, 2)[0]
 }

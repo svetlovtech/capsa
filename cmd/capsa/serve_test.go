@@ -87,7 +87,7 @@ func TestReadyCommand(t *testing.T) {
 // ends `capsa serve` with exit 1.
 func TestServeCommandFailsOnItsAddress(t *testing.T) {
 	clearSettings(t)
-	scratch(t) // the migrations run first, against a real database
+	scratch(t) // the graph's indexes are ensured first
 	t.Setenv("CAPSA_HTTP_ADDR", "bogus")
 	code, out := runArgs(t, "serve")
 	assert.Equal(t, exitFail, code)

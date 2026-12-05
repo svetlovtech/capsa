@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -466,4 +467,30 @@ func All(label string, preds ...helix.SourcePredicate) *helix.Traversal {
 	default:
 		return helix.G().NWithLabelWhere(label, helix.SourceAnd(preds...))
 	}
+}
+
+// H1f: a concept read back by its node id — a page on `$id` walks the label
+// (the node's own id is no indexed property). OneByID reads the one node of
+// an id through the id parameter, the lookup of docs/helixdb.md §3: found is
+// false when the id is not there, and props is what the row carries — `$id`
+// when none is named. A read: no lane, no audit.
+func (r *Repo) OneByID(ctx context.Context, id int64, props ...string) (*Row, bool, error) {
+	q := helix.ReadQuery("node_by_id")
+	ids := q.ParamArray("ids", []int64{id}, helix.ParamTypeI64())
+	if len(props) == 0 {
+		props = []string{"$id"}
+	}
+	q.VarAs("row", ByID(ids).ValueMap(props...))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("row"), &out); err != nil {
+		return nil, false, err
+	}
+	rows, err := Rows(out["row"])
+	if err != nil {
+		return nil, false, fmt.Errorf("the node by id: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, false, nil
+	}
+	return &rows[0], true, nil
 }

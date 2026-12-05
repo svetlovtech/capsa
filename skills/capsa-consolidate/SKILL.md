@@ -97,8 +97,10 @@ wrote: mark them then, write nothing.
 
 The page comes back `mode: "time"`: the episodes in id order, one cluster
 each, no candidates. Search for the concepts yourself (`memory_search` per
-episode), or leave the queue until an endpoint is set. With content sealed
-there is no full-text search, so the endpoint is needed either way.
+episode), or leave the queue until an endpoint is set. Nothing is sealed, and
+`memory_search` answers by words with no provider — the word search, a
+fallback — so the search works either way; the endpoint brings search by
+meaning and the page's clusters and candidates.
 
 ## Check by hand
 

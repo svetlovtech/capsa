@@ -9,9 +9,13 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
@@ -43,7 +47,20 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("GET", "/bundles/{slug}/concepts", h.listConcepts)
 	route("GET", "/bundles/{slug}/concepts/{path...}", h.getConcept)
 	route("PUT", "/bundles/{slug}/concepts/{path...}", h.putConcept)
+	// A concept's versions and chunks are named by the path after the kind:
+	// the mux cannot follow a {path...} wildcard with a literal, so
+	// …/concepts/{path...}/versions is no pattern it takes. One version is
+	// the singular, its number before the path: …/versions/{n}/{path...}
+	// would take every two-segment path of the list.
+	route("GET", "/bundles/{slug}/versions/{path...}", h.listVersions)
+	route("GET", "/bundles/{slug}/version/{n}/{path...}", h.getVersion)
+	route("GET", "/bundles/{slug}/chunks/{path...}", h.listChunks)
+	route("GET", "/bundles/{slug}/lease/{path...}", h.getLease)
 	route("GET", "/bundles/{slug}/episodes", h.listEpisodes)
+	// The queue as the agent's inbox (the literal wins over the id below
+	// it), then one waiting episode by its id.
+	route("GET", "/bundles/{slug}/episodes/inbox", h.inbox)
+	route("GET", "/bundles/{slug}/episodes/{id}", h.inboxEpisode)
 	route("POST", "/bundles/{slug}/episodes/consolidate", h.consolidateEpisodes)
 	route("GET", "/search", h.search)
 	route("GET", "/status", h.status)
@@ -186,18 +203,133 @@ func (h *Handler) putConcept(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// listVersions lists a concept's versions, newest first: the number, the
+// actor, the time and the size of each, never the content — one version is
+// getVersion. before is the lowest version the last page showed; limit 0 is
+// the default page. A bundle outside the token's restriction, or a concept
+// that is not there, answers 404, through the service.
+func (h *Handler) listVersions(w http.ResponseWriter, r *http.Request) {
+	out, err := h.svc.ConceptVersions(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"),
+		max(httpx.QueryInt(r, "before", 0), 0), httpx.QueryInt(r, "limit", 0))
+	respond(w, out, err)
+}
+
+// getVersion answers one version of a concept as it was written. A number
+// that is no version answers 404, like a concept that is not there.
+func (h *Handler) getVersion(w http.ResponseWriter, r *http.Request) {
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || n < 1 {
+		respond(w, nil, fmt.Errorf("%w: version %q", store.ErrNotFound, r.PathValue("n")))
+		return
+	}
+	out, err := h.svc.ConceptVersion(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"), n)
+	respond(w, out, err)
+}
+
+// listChunks lists a concept's chunks in ordinal order: the place, the
+// heading, the size of the text, a hash of it and the state of its vector.
+// after is the last ordinal the previous page showed (absent: from the
+// first); limit 0 is the default page.
+func (h *Handler) listChunks(w http.ResponseWriter, r *http.Request) {
+	after := -1
+	if r.URL.Query().Has("after") {
+		after = httpx.QueryInt(r, "after", -1)
+	}
+	out, err := h.svc.ConceptChunks(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"),
+		after, httpx.QueryInt(r, "limit", 0))
+	respond(w, out, err)
+}
+
+// getLease answers the lease on a task as data: the holder's name, since
+// when, until when, and whether it still runs — {"lease": null} when none
+// sits on it. A concept that is not a task answers 404. Never the token's
+// id: the audit's rule for a lease is the answer's.
+func (h *Handler) getLease(w http.ResponseWriter, r *http.Request) {
+	fact, err := h.svc.ConceptLease(r.Context(), adminToken(r), r.PathValue("slug"), r.PathValue("path"))
+	respond(w, leaseView{Lease: fact}, err)
+}
+
+// leaseView is the lease route's answer: the fact, or null for none.
+type leaseView struct {
+	Lease *service.LeaseFact `json:"lease"`
+}
+
 // search runs a search the way memory_search does, with the admin token as
 // the caller: its bundle restriction holds in both search modes through the
 // one filter they share, whether or not the request names a bundle. The
 // service logs the search like any other, as a memory_search call.
 func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	// rerank: "" and "on" leave the order to the server — a configured
+	// reranker ranks; "off" leaves it out of this one search.
+	var skip bool
+	switch q.Get("rerank") {
+	case "", "on":
+	case "off":
+		skip = true
+	default:
+		httpx.WriteError(w, http.StatusBadRequest, "rerank: on or off")
+		return
+	}
+	// mode names the leg — vector or word; empty is the server's choice.
 	out, err := h.svc.Search(r.Context(), adminToken(r), &service.Query{
-		Text:   q.Get("q"),
-		Bundle: q.Get("bundle"),
-		Limit:  httpx.QueryInt(r, "limit", 0),
+		Text:       q.Get("q"),
+		Bundle:     q.Get("bundle"),
+		Limit:      httpx.QueryInt(r, "limit", 0),
+		Mode:       q.Get("mode"),
+		SkipRerank: skip,
 	})
-	respond(w, out, err)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	// The agent's answer: the service's Result is what memory_search
+	// marshals (its explanation is `json:"-"`), before the tool's byte
+	// budget fits it. A client's library orders the keys its own way;
+	// TestSearchAnswerBytes pins the document and the count of bytes against
+	// /mcp on an answer that is under the budget.
+	agent, err := json.Marshal(out)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	view := searchView{Result: *out, Hits: make([]hitView, len(out.Hits)), LatencyMs: out.LatencyMs,
+		AgentAnswer: string(agent), AgentBytes: len(agent)}
+	for i := range out.Hits {
+		view.Hits[i] = hitView{Hit: out.Hits[i], Ord: out.Hits[i].Ord, Source: out.Hits[i].Source, SearchScore: out.Hits[i].SearchScore,
+			EmbeddingModel: out.Hits[i].EmbeddingModel, Pending: out.Hits[i].Pending}
+	}
+	respond(w, view, nil)
+}
+
+// searchView is the search answer as the playground reads it: what
+// memory_search answers — the mode, the hits, the flags — and beside it what
+// explains the answer: how long it took and, on each hit, its place in the
+// concept, the leg that placed it and the source's score under the
+// reranker's. AgentAnswer is the same answer as memory_search shapes it —
+// the object the tool builds, a JSON string, before the byte budget
+// (CAPSA_MCP_MAX_RESULT_BYTES) shortens a longer one — and AgentBytes its
+// length: the playground shows what the agent gets. The tool's own answer
+// carries none of the explanation.
+type searchView struct {
+	service.Result
+	Hits        []hitView `json:"hits"`
+	LatencyMs   int       `json:"latency_ms"`
+	AgentAnswer string    `json:"agent_answer"`
+	AgentBytes  int       `json:"agent_bytes"`
+}
+
+// hitView is a hit with what explains it: its place in the concept, the leg
+// that placed it, the source's score under the reranker's, and the model
+// that made the chunk's vector — pending while it is not the configured
+// identity's. Never the vector.
+type hitView struct {
+	service.Hit
+	Ord            int      `json:"ord"`
+	Source         string   `json:"source"`
+	SearchScore    *float32 `json:"search_score,omitempty"`
+	EmbeddingModel string   `json:"embedding_model,omitempty"`
+	Pending        bool     `json:"pending"`
 }
 
 // statusView is the installation's configuration state as the console shows
@@ -213,10 +345,58 @@ type statusView struct {
 	// made than the configured one: not ranked until `capsa index` has made
 	// them again.
 	StaleEmbeddings int `json:"stale_embeddings"`
+	// Reranker is the configured reranker's name, "" when there is none: the
+	// console offers "rerank on" only when the server has one.
+	Reranker string `json:"reranker,omitempty"`
+	// ChunksIndexed is how many chunks carry a vector of the configured
+	// identity, ChunksTotal every chunk: the progress of the indexing.
+	ChunksIndexed int64 `json:"chunks_indexed"`
+	ChunksTotal   int64 `json:"chunks_total"`
+	// Bundles is the indexing of each bundle, by slug: its concepts, its
+	// chunks, the indexed and the pending ones. ChunksIndexed and ChunksTotal
+	// are these rows' counts added up.
+	Bundles []service.IndexingRow `json:"bundles"`
+	// Memory is capsa's own process — the heap in use and the resident size,
+	// in bytes. capsa reads no state from the engine; its memory is the
+	// engine's own to report.
+	Memory memoryView `json:"memory"`
 }
 
-// status reports whether vector search is available, how many episodes wait
-// and how many chunks carry a stale vector. It is whole-installation data.
+// memoryView is the process's memory as two numbers: never a path.
+type memoryView struct {
+	HeapInUse uint64 `json:"heap_in_use_bytes"`
+	Resident  uint64 `json:"resident_bytes"`
+}
+
+// processMemory reads the heap in use and the resident size (VmRSS of
+// /proc/self/status, in bytes; zero where there is no /proc).
+func processMemory() memoryView {
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	view := memoryView{HeapInUse: ms.HeapInuse}
+	data, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return view
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if !strings.HasPrefix(line, "VmRSS:") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 {
+			if kb, err := strconv.ParseUint(fields[1], 10, 64); err == nil {
+				view.Resident = kb * 1024
+			}
+		}
+	}
+	return view
+}
+
+// status reports whether vector search is available, how many episodes wait,
+// how many chunks carry a stale vector, the indexing — the chunks with a
+// vector of the configured identity over all of them, and a row a bundle —
+// and the process's memory. It is whole-installation data: a bundle-restricted
+// token reads a bundle's row on /bundles, which shows it its bundles alone.
 // capsa stores plaintext and nothing seals: there is no content state to
 // report.
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
@@ -233,7 +413,13 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), EpisodesWaiting: waiting, StaleEmbeddings: stale}, nil)
+	rows, indexed, total, err := h.svc.Indexing(r.Context())
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), EpisodesWaiting: waiting, StaleEmbeddings: stale, Reranker: h.svc.RerankerName(),
+		ChunksIndexed: indexed, ChunksTotal: total, Bundles: rows, Memory: processMemory()}, nil)
 }
 
 // listEpisodes is the bundle's episode log as the console lists it: the
@@ -707,7 +893,8 @@ func respond(w http.ResponseWriter, v any, err error) {
 		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
 		errors.Is(err, service.ErrTaskNotReady), errors.Is(err, service.ErrInvalidSkill),
 		errors.Is(err, service.ErrNotASkill), errors.Is(err, service.ErrInvalidInbox),
-		errors.Is(err, service.ErrInvalidConsolidation), errors.Is(err, service.ErrInvalidDerivedFrom):
+		errors.Is(err, service.ErrInvalidConsolidation), errors.Is(err, service.ErrInvalidDerivedFrom),
+		errors.Is(err, service.ErrInvalidMode):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),

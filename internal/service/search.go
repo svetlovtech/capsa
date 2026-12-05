@@ -23,6 +23,15 @@ import (
 // ErrInvalidQuery marks an empty search.
 var ErrInvalidQuery = errors.New("capsa: query is empty")
 
+// ErrInvalidMode marks a mode that names no leg of the search.
+var ErrInvalidMode = errors.New("capsa: unknown search mode (vector or word)")
+
+// The legs a search has; Query.Mode names one, or "" for the server's choice.
+const (
+	ModeVector = "vector"
+	ModeWord   = "word"
+)
+
 // Query is one search.
 type Query struct {
 	Text string `json:"text"`
@@ -35,6 +44,15 @@ type Query struct {
 	IncludeNotCurrent bool `json:"include_deprecated"`
 	// Limit is 0 for DefaultLimit.
 	Limit int `json:"limit"`
+	// Mode is the leg the caller asks for: "" is the server's choice — the
+	// vector search when a provider answers, the word search otherwise;
+	// "vector" and "word" name one. The tools send "" alone: the console's
+	// playground is the one caller that names a leg, to set the legs side by
+	// side. A vector asked for without a provider is answered by the words,
+	// and Fallback says so.
+	Mode string `json:"mode,omitempty"`
+	// SkipRerank leaves a configured reranker out of this one search.
+	SkipRerank bool `json:"skip_rerank,omitempty"`
 }
 
 // Hit is one result.
@@ -51,6 +69,22 @@ type Hit struct {
 	Text        string  `json:"text"`
 	Score       float32 `json:"score"`
 	Version     int     `json:"version"`
+	// Ord is the chunk's place in its concept, from 0; Source is the leg
+	// that placed the hit ("vector" or "word"); SearchScore is the source's
+	// score before a reranker ordered the hits. The three explain a hit to a
+	// person and are the admin route's alone (internal/api): memory_search
+	// answers none of them — `json:"-"` keeps the tool's answer as it was.
+	Ord         int      `json:"-"`
+	Source      string   `json:"-"`
+	SearchScore *float32 `json:"-"`
+	// EmbeddingModel is the model recorded with the chunk's vector ("" for
+	// none recorded) and Pending says it is not the configured identity's —
+	// no vector, another model's or one of no recorded model: the index pass
+	// makes it again. The two explain a hit's place in the word leg — a
+	// chunk found by its words while its vector waits. The admin route's
+	// alone; the vector itself is read nowhere.
+	EmbeddingModel string `json:"-"`
+	Pending        bool   `json:"-"`
 }
 
 // Result is a search's answer. Mode is "vector", or "fts" when no embedding
@@ -65,6 +99,11 @@ type Result struct {
 	// skipped.
 	Fallback string `json:"fallback_reason,omitempty"`
 	Reranker string `json:"reranker,omitempty"`
+	// LatencyMs is how long the search took, from its start to the answer:
+	// the legs, the reranker included; the query log's row is written after.
+	// It is the admin route's alone (`json:"-"`): the tool's answer is as it
+	// was.
+	LatencyMs int `json:"-"`
 }
 
 // Search ranks the chunks of the allowed bundles against the query. Every
@@ -76,6 +115,9 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		return nil, ErrInvalidQuery
 	}
 	limit := s.answerLimit(q.Limit)
+	if q.Mode != "" && q.Mode != ModeVector && q.Mode != ModeWord {
+		return nil, ErrInvalidMode
+	}
 	// A token restricted to some bundles searches only those, whether or not
 	// the request names a bundle: the restriction belongs to the one filter
 	// both search modes share, not to the branch that resolves a bundle name.
@@ -97,13 +139,16 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		mode     = "vector"
 		fallback string
 	)
-	switch s.embed {
-	case nil:
+	switch {
+	case q.Mode == ModeWord:
+		// The caller asked for the words: not a fallback, so no reason is
+		// named. The word search needs no vector, with a provider or without.
+		mode = "fts"
+	case s.embed == nil:
 		// The words alone answer: the word search index has every chunk
-		// (database.ensureSearchIndex, at every start), and the reason names
-		// what is off. (Until 0.2.0 a second case was flagged here — a
-		// repository holding a key, whose sealed rows had no vector to find;
-		// no process but `capsa decrypt` holds one now.)
+		// (helixdb.Ensure, at every start), and the reason names what is
+		// off. (Until 0.2.0 a second case was flagged here — a repository
+		// holding a key, whose sealed rows had no vector to find.)
 		mode, fallback = "fts", "no embedding provider configured"
 	default:
 		vecs, e := s.embed.Embed(ctx, []string{text}, embed.Query)
@@ -133,7 +178,15 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	// The reranker sees the best candidates before anything is cut to the
 	// limit; when it fails, the cheap lexical pass stands and the answer
 	// says so.
-	if s.cfg.Reranker != nil && len(hits) > 1 {
+	//
+	// The source's scores are kept by the chunk they belong to — a concept
+	// and the chunk's place in it — so a reranked hit shows both.
+	var before map[[2]int64]float32
+	if s.cfg.Reranker != nil && len(hits) > 1 && !q.SkipRerank {
+		before = make(map[[2]int64]float32, len(hits))
+		for i := range hits {
+			before[[2]int64{hits[i].ConceptID, int64(hits[i].Ord)}] = hits[i].Score
+		}
 		reranked, rerr := s.rerank(ctx, text, hits, limit)
 		if rerr != nil {
 			fallback = "reranker failed: " + shortErr(rerr)
@@ -156,22 +209,48 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 		}
 	}
 	res := &Result{Mode: mode, Hits: make([]Hit, 0, len(hits)), Fallback: fallback, Reranker: s.cfg.RerankerName()}
+	source := ModeWord
+	if strings.TrimSuffix(mode, "+rerank") == "vector" {
+		source = ModeVector
+	}
+	// identity is the configured model's: a chunk whose vector another
+	// identity made — or none, or an unrecorded one — is pending. Without a
+	// provider nothing is pending: there is no identity to make it again.
+	identity := s.chunkIdentity()
 	for i := range hits {
 		h := &hits[i]
+		var search *float32
+		if sc, ok := before[[2]int64{h.ConceptID, int64(h.Ord)}]; ok {
+			search = &sc
+		}
 		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
 			Description: h.Description, Status: h.Status, TrustTier: h.TrustTier,
-			Stale:   h.StaleMalformed || (h.StaleAfter != nil && !start.Before(*h.StaleAfter)),
-			Heading: h.Heading, Text: h.Text, Score: h.Score, Version: h.Version})
+			Stale:          h.StaleMalformed || (h.StaleAfter != nil && !start.Before(*h.StaleAfter)),
+			Heading:        h.Heading,
+			Text:           h.Text,
+			Score:          h.Score,
+			Version:        h.Version,
+			Ord:            h.Ord,
+			Source:         source,
+			SearchScore:    search,
+			EmbeddingModel: h.EmbeddingModel,
+			Pending:        identity != "" && h.EmbeddingModel != identity,
+		})
 	}
 	res.LowConfidence = mode == "vector" && lowConfidence(hits)
+	res.LatencyMs = int(time.Since(start).Milliseconds())
 
 	var top *float32
 	if len(hits) > 0 {
 		top = &hits[0].Score
 	}
-	// Two writes end a search: the row of the query log goes unawaited, and
-	// the token's touch — awaited — makes it durable with it. A request sent
-	// alone is never unawaited; these two always go together.
+	// Two writes end a search, and both record use — a row of the query
+	// log and the token's `last_used_at` — so neither is awaited: a flush
+	// of the write-ahead log on every search cost 78.5 ms p50 against 12.9
+	// (2026-12-05, a durable server at the engine's default interval). The
+	// answer is final; the record is in the log's buffer when the call
+	// returns (store/doc.go, "A sequence of requests"). Nothing reads
+	// either back to decide anything.
 	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top, store.Unawaited())
 	_ = s.repo.TouchToken(ctx, tok.ID)
 	return res, nil
@@ -626,9 +705,9 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 
 // NormalisedWordsPass is one pass over the chunks that have no `text_norm`
 // — written while the word search's normalisation was off (CAPSA_FTS_NORM=1
-// turns it on), and so invisible to the normalised search — page by page
-// in `$id` order until the end of them: `capsa index`'s, before the vectors.
-// It answers how many it made. With the setting off it does nothing: no
+// turns it on), and so invisible to the normalised search — page by page,
+// the concepts in key order (page of them at a time), until the end of them:
+// `capsa index`'s, before the vectors. It answers how many it made. With the setting off it does nothing: no
 // property is written. The error is nil unless the pass ended before the
 // end — the caller's context over, or a store failure — and then the count
 // is what it had made. Every page's write is awaited, as any request: the
@@ -640,14 +719,14 @@ func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error
 	if page <= 0 {
 		page = 256
 	}
-	total, after := 0, int64(0)
+	total, after := 0, ""
 	for {
-		made, last, err := s.repo.FillTextNorm(ctx, after, page)
+		made, last, more, err := s.repo.FillTextNorm(ctx, after, page)
 		total += made
 		if err != nil {
 			return total, fmt.Errorf("fill the chunks' normalised words: %w", err)
 		}
-		if made < page {
+		if !more {
 			return total, nil
 		}
 		after = last
@@ -763,14 +842,22 @@ type Stats struct {
 	// (ranked as if the configured model made it) — waiting to be made again
 	// by the worker or `capsa index`. Zero without a provider.
 	StaleEmbeddings int `json:"stale_embeddings"`
+	// Resends is what this process's write sender counted: the requests it
+	// took, the sends that followed a transaction conflict (another writer
+	// grew the audit counter first), and the writes that ended in ErrConflict.
+	// A counter of the process — the server's own through the admin API, a
+	// command's own through `capsa stats` — never of the graph.
+	Resends store.ResendStats `json:"resends"`
 }
 
-// Stats returns the aggregates.
+// Stats returns the aggregates. It folds a small page of the query log
+// first (foldQueryLogAt), so the statistics are read off the counters.
 func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	bundles, err := s.ListBundles(ctx)
 	if err != nil {
 		return nil, err
 	}
+	s.foldQueryLogAt(ctx, time.Now())
 	queries, err := s.repo.QueryStats(ctx)
 	if err != nil {
 		return nil, wrap("query stats", err)
@@ -783,7 +870,73 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale}, nil
+	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale, Resends: s.repo.Resends()}, nil
+}
+
+// Stats' fold of the query log: a page of statsFoldRows rows while a page
+// comes back full, at most statsFoldPages. The janitor's pass folds the
+// log's bulk (store.QueryLogFoldPage a pass); this one keeps the fold
+// moving between two passes. It does not make a backlog cheap: the
+// statistics walk every unfolded row — Stats is 5.3 s over 100,000 of them
+// and 4.8 ms once they are folded (2026-12-05,
+// BenchmarkH1StatsAfterFold) — so the janitor's pass is what clears one. A
+// page of this size is 12.6 / 16.6 ms p50 / p95 behind 10,000 rows
+// (BenchmarkH1FoldSmall): its requests more than its rows.
+const (
+	statsFoldRows  = 100
+	statsFoldPages = 5
+)
+
+// FoldQueryLog folds at most limit rows of the query log into its counters
+// and returns how many it took — the janitor's pass. Rows younger than the
+// store's grace stay for the next page, and a page that landed already is
+// 0 rows and no error.
+func (s *Service) FoldQueryLog(ctx context.Context, limit int) (int, error) {
+	n, err := s.repo.FoldQueryLog(ctx, limit, time.Now())
+	if err != nil {
+		return 0, wrap("the query log's fold", err)
+	}
+	return n, nil
+}
+
+// prunePages bounds a pass of the retention: pages of
+// store.QueryLogPrunePage rows while one comes back full, at most this
+// many — ten thousand rows a pass.
+const prunePages = 10
+
+// PruneQueryLog deletes the query log's rows older than before — folded
+// rows only, the store's rule — and returns how many it deleted: the
+// janitor's retention. A pass takes at most prunePages pages; the rest is
+// the next pass's.
+func (s *Service) PruneQueryLog(ctx context.Context, before time.Time) (int, error) {
+	deleted := 0
+	for range prunePages {
+		n, err := s.repo.PruneQueryLog(ctx, before, store.QueryLogPrunePage)
+		if err != nil {
+			return deleted, wrap("the query log's prune", err)
+		}
+		deleted += n
+		if n < store.QueryLogPrunePage {
+			break
+		}
+	}
+	return deleted, nil
+}
+
+// foldQueryLogAt is Stats' fold, on the clock it is given. It never fails
+// Stats: with nothing folded the statistics are read off the unfolded tail,
+// and a fold that fails is logged — by the error, which carries a code.
+func (s *Service) foldQueryLogAt(ctx context.Context, now time.Time) {
+	for page := range statsFoldPages {
+		n, err := s.repo.FoldQueryLog(ctx, statsFoldRows, now)
+		if err != nil {
+			s.logger.Warn("capsa: the query log's fold failed", "page", page, "error", err)
+			return
+		}
+		if n < statsFoldRows {
+			return
+		}
+	}
 }
 
 // RecentQueries returns the newest logged searches (the admin log view).

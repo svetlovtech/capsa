@@ -3,7 +3,9 @@
 > **Which store (2026-12-05).** Every row of this page was measured on the store the graph
 > replaced, except the page's own HelixDB row under "Word search in other engines". The product's
 > three arms on the graph — vectors 51 / 74 / 80 / 86 %, with `rerank-3-lite` 64 / 89 / 90 / 90 %,
-> the word search 30 / 50 / 59 / 67 % — are in [helixdb.md](helixdb.md).
+> the word search 30 / 50 / 59 / 67 % — are in [helixdb.md](helixdb.md). The arms measured on the graph after
+> that run — the embedding recipe `v2`, the widths 512 and 256, the word search's normalisation — and the
+> presets built from them are in [presets.md](presets.md), each with its run.
 
 The reports under `docs/eval/` measured their arms on **two corpora**, and
 for a while one table in the README put them side by side as if they were

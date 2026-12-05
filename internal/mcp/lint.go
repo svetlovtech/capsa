@@ -61,10 +61,10 @@ func (s *Server) lint(ctx context.Context, _ *gomcp.CallToolRequest, in lintInpu
 			return invalid("okf_lint", "give content (a draft) or bundle (a stored bundle), not both"), out, nil
 		}
 		if fixing {
-			return invalid("okf_lint", "a draft cannot be fixed here: fix works on a stored bundle (write the fixed text with memory_put)"), out, nil
+			return invalid("okf_lint", "a draft cannot be fixed here: fix works on a stored bundle (write the fixed text with memory_store)"), out, nil
 		}
 		if in.Path == "" {
-			return invalid("okf_lint", "a draft needs path: the concept id memory_put would store it under"), out, nil
+			return invalid("okf_lint", "a draft needs path: the concept id memory_store would store it under"), out, nil
 		}
 		findings := s.svc.LintContent(in.Path, in.Content, okf.LintOptions{})
 		if findings == nil {

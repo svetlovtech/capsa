@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"testing"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
@@ -12,21 +13,35 @@ import (
 
 // Five tasks, one lease state each: free, live (another token's), ran out
 // (another token's), mine and live, mine and ran out. Every predicate of
-// lease.go is read against them, on the server's clock.
-func seededTasks(t *testing.T, r *Repo) {
+// lease.go is read against them, on the server's clock. The tasks are given
+// in key order.
+func seededTasks(t *testing.T, r *Repo) []seededTask {
 	t.Helper()
 	b := seedBundle(t, r, "kb")
-	tasks := map[string]int64{}
+	tasks := make([]seededTask, 0, 5)
+	byPath := map[string]int64{}
 	for _, path := range []string{"free", "live", "mine", "mine-old", "ranout"} {
-		tasks[path], _ = seedTask(t, r, b, path)
+		byPath[path], _ = seedTask(t, r, b, path)
+		tasks = append(tasks, seededTask{path: path, id: byPath[path]})
 	}
-	lease(t, r, tasks["live"], "other", 60_000)
-	lease(t, r, tasks["ranout"], "other", -60_000) // into the past: no sleep, no timing
-	lease(t, r, tasks["mine"], "me", 60_000)
-	lease(t, r, tasks["mine-old"], "me", -60_000)
+	lease(t, r, byPath["live"], "other", 60_000)
+	lease(t, r, byPath["ranout"], "other", -60_000) // into the past: no sleep, no timing
+	lease(t, r, byPath["mine"], "me", 60_000)
+	lease(t, r, byPath["mine-old"], "me", -60_000)
+	return tasks
 }
 
-// matching is the paths of the tasks of the label a predicate keeps.
+// seededTask is one of seededTasks: the path of a task and its node's id.
+type seededTask struct {
+	path string
+	id   int64
+}
+
+// matching is the paths of the tasks of the label a predicate keeps — the
+// predicate laid over the label's rows. It is the shape of the reads that
+// go through `type` and `status`; an equality with a lease's token is never
+// laid over the label (keptOnNodes): the engine's diagnostics name it as a
+// filter without an index, and the store sends it on looked-up nodes.
 func matching(t *testing.T, r *Repo, pred helix.Predicate) []string {
 	t.Helper()
 	rows, err := r.Rows(t.Context(), NewPage(helixdb.LabelConcept).Eq("type", "Task").Where(pred).Asc("key").Limit(0).Props("path"))
@@ -38,6 +53,28 @@ func matching(t *testing.T, r *Repo, pred helix.Predicate) []string {
 	return out
 }
 
+// keptOnNodes is the paths, in the tasks' order, of those a predicate keeps
+// when each is looked up by its id and the predicate is read on that node:
+// the store's shape for an equality with a lease's token (a renewal's
+// `When`, the janitor's clear, GetTaskLease) — never over the label's rows.
+func keptOnNodes(t *testing.T, r *Repo, tasks []seededTask, pred helix.Predicate) []string {
+	t.Helper()
+	var kept []string
+	for _, task := range tasks {
+		q := helix.ReadQuery("lease_kept")
+		ids := q.ParamArray("ids", []int64{task.id}, helix.ParamTypeI64())
+		q.VarAs("rows", ByID(ids, pred).ValueMap("path"))
+		var out map[string]json.RawMessage
+		require.NoError(t, r.read(t.Context(), q.Returning("rows"), &out))
+		rows, err := Rows(out["rows"])
+		require.NoError(t, err)
+		if len(rows) > 0 {
+			kept = append(kept, rows[0].Str("path"))
+		}
+	}
+	return kept
+}
+
 // A claim's view says which tasks a claim, a renewal or the janitor may
 // touch; a write's view (journal 021) says which a changed write may land
 // on. The two "free"s look alike and mean different things: a task whose
@@ -45,16 +82,16 @@ func matching(t *testing.T, r *Repo, pred helix.Predicate) []string {
 // still its holder's own for that holder's write.
 func TestLeasePredicates(t *testing.T) {
 	r := newRepo(t)
-	seededTasks(t, r)
+	tasks := seededTasks(t, r)
 
 	t.Run("a claim's view", func(t *testing.T) {
 		assert.Equal(t, []string{"free", "mine-old", "ranout"}, matching(t, r, leaseFree()), "no lease, or one that ran out: a claim takes it")
 		assert.Equal(t, []string{"live", "mine"}, matching(t, r, leaseLive()), "a lease that has not run out")
 		assert.Equal(t, []string{"live", "ranout"}, matching(t, r, leaseOfAnother("me")), "another token's, ran out or not")
 		assert.Equal(t, []string{"live", "mine", "mine-old", "ranout"}, matching(t, r, leaseOfAnother("nobody")), "every lease is somebody else's")
-		assert.Equal(t, []string{"mine"}, matching(t, r, leaseHeldBy("me")), "the holder's own, while live: a renewal's")
-		assert.Equal(t, []string{"live"}, matching(t, r, leaseHeldBy("other")))
-		assert.Empty(t, matching(t, r, leaseHeldBy("nobody")))
+		assert.Equal(t, []string{"mine"}, keptOnNodes(t, r, tasks, leaseHeldBy("me")), "the holder's own, while live: a renewal's")
+		assert.Equal(t, []string{"live"}, keptOnNodes(t, r, tasks, leaseHeldBy("other")))
+		assert.Empty(t, keptOnNodes(t, r, tasks, leaseHeldBy("nobody")))
 		assert.Equal(t, []string{"mine-old", "ranout"}, matching(t, r, leaseRanOut()), "the janitor's")
 	})
 	t.Run("a write's view", func(t *testing.T) {
@@ -82,6 +119,24 @@ func TestLeaseGuardChoosesTheRule(t *testing.T) {
 	assert.Len(t, laneGuard(WriteOptions{ExceptLeaseOf: "tok"}, version), 2)
 }
 
+// touchedPaths is the paths, in key order, of the tasks the last write
+// marked: the tasks are read through the index on `type`, and `touched` is
+// judged here. An equality with `touched` laid over the label is a filter
+// without an index, which the engine's diagnostics name; the suite leaves
+// none behind.
+func touchedPaths(t *testing.T, r *Repo) []string {
+	t.Helper()
+	rows, err := r.Rows(t.Context(), NewPage(helixdb.LabelConcept).Eq("type", "Task").Asc("key").Limit(0).Props("path", "touched"))
+	require.NoError(t, err)
+	var out []string
+	for i := range rows {
+		if rows[i].Bool("touched") {
+			out = append(out, rows[i].Str("path"))
+		}
+	}
+	return out
+}
+
 // The rule sits on the lane, and the lane decides what is written: a set
 // under `u` lands on the tasks the rule lets through and on no other. The
 // token may be a parameter: a write names the calling token's id.
@@ -96,7 +151,7 @@ func TestALaneCarriesTheLeaseRule(t *testing.T) {
 		w.When("u", "tasks", Of("tasks", rule))
 		w.Set("s", "u", "u", helix.Props{helix.Prop("touched", helix.ExprVal(true))})
 		mustSend(t, r, w)
-		return matching(t, r, helix.PredEq("touched", true))
+		return touchedPaths(t, r)
 	}
 	untouch := func() {
 		w := newWrite("clear")
@@ -117,6 +172,6 @@ func TestALaneCarriesTheLeaseRule(t *testing.T) {
 	w.When("u", "tasks", Of("tasks", append(rule, exceptLeaseOf(tok))...))
 	w.Set("s", "u", "u", helix.Props{helix.Prop("touched", helix.ExprVal(true))})
 	mustSend(t, r, w)
-	assert.Equal(t, []string{"free", "mine", "mine-old"}, matching(t, r, helix.PredEq("touched", true)), "a literal and a parameter are one rule")
-	_ = ctx
+	assert.Equal(t, []string{"free", "mine", "mine-old"}, touchedPaths(t, r), "a literal and a parameter are one rule")
+	assert.Empty(t, engineNames(ctx, t, r.client, "Concept.touched"), "the marked tasks are read through the index on type, not by a filter on touched")
 }

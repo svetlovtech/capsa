@@ -101,10 +101,15 @@
 //  9. A conflict commits nothing, and the whole request is sent again. The
 //     write sender (repo.go) resends on `transaction_conflict` — 409, a
 //     bounded number of times with backoff — and answers `ErrConflict` when
-//     the server keeps saying it. Nothing else is sent again: a
+//     the server keeps saying it: nothing was written, and the same request
+//     can be sent again. Nothing else is sent again: a
 //     `unique_constraint_violation` is an unguarded create, a caller's bug
 //     (a `UniqueViolationError` names the index); an unknown outcome (408, a
-//     fenced 503) may have committed. A variable a value_map projected is a
+//     fenced 503) may have committed. A resend leaves nothing in the graph,
+//     so the sender counts it itself (`Repo.Resends`: the requests, the
+//     resends, the exhausted — per process, never a property of a request;
+//     `capsa stats` and the admin API's stats read it). A variable a
+//     value_map projected is a
 //     scalar stream: never read it as nodes later in the request — a lookup
 //     is a node stream, and its projection is a variable of its own.
 //
@@ -133,7 +138,15 @@
 // So a sequence is sent with `Unawaited()` and ends with ONE awaited write —
 // the last request of a sequence is always awaited (the import's audit row).
 // The mode is a per-call option of the write sender, never a flag of the
-// package: a request sent alone is awaited.
+// package: a request sent alone is awaited. One exception: *a write that
+// records use — a query-log row, a token's touch — is never awaited.* It is
+// not knowledge: a search answers what the store holds and records that it
+// was asked, and the record is in the write-ahead log's buffer when the
+// call returns, durable at the next flush — one interval later at most, or
+// with any awaited write of any caller before it. What reads it is
+// statistics (`QueryStats`, the console's listings); no tool and no write
+// path does. A sequence's knowledge is durable before its caller is told
+// so, as before (journal 028).
 //
 // # The size of one request
 //

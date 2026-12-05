@@ -228,8 +228,8 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 31)
-	require.Len(t, withVectors, 33)
+	require.Len(t, plain, 33)
+	require.Len(t, withVectors, 35)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
@@ -242,10 +242,10 @@ func TestIndexes(t *testing.T) {
 	}
 	for _, name := range []string{
 		IdxBundleSlug, IdxBundleID, IdxConceptKey, IdxConceptKeyRange, IdxConceptID, IdxConceptBundleID, IdxConceptType, IdxConceptStatus,
-		IdxChunkText, IdxChunkPending, IdxChunkEmbeddingModel,
+		IdxChunkText, IdxChunkPending, IdxChunkQueued, IdxChunkEmbeddingModel,
 		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel,
 		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
-		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxCounterName,
+		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxCounterName, IdxCounterNameRange,
 		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogMode, IdxQueryLogNid,
 	} {
 		require.True(t, contains(plain, name), "%s is in the schema", name)
