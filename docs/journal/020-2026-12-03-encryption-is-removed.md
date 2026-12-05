@@ -49,7 +49,7 @@ confirms a guess at a cosine near 1.
 **What it cost.** No search by words: a sealed row's full-text vector was
 NULL by rule (AGENTS.md's rule 6), which made the embeddings endpoint a hard
 dependency. A key to lose: a lost key was a lost database. A second path on
-every read and write — on `main` (`ab21df3`) 13 call sites sealed and 32
+every read and write — on `main` (`8c5bbda`) 13 call sites sealed and 32
 opened, in nine files — and every content path tested twice: 38 test
 functions in 14 files set a key to run a path again sealed.
 
@@ -100,7 +100,7 @@ its own pass.
 
 ## Evidence
 
-Counts on `main` = `ab21df3` (2026-12-03): `git grep -nE '\.seal\(|\.SealJSON\('`
+Counts on `main` = `8c5bbda` (2026-12-03): `git grep -nE '\.seal\(|\.SealJSON\('`
 over the non-test Go files gives 13 — `internal/store/store.go` 9,
 `skill_files.go` 1, `log.go` 1, `crypt_rewrite.go` 2 — and
 `git grep -nE '\.open\(|\.OpenJSON\('` gives 32; the 38 test functions are

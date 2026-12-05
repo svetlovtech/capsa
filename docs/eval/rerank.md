@@ -10,7 +10,7 @@ corpus of [agentops_okf.md](agentops_okf.md) — the 899 files imported with
 negative) — with vectors **the product made itself**: its default embeddings
 model (`qwen/qwen3-embedding-8b`, 1024 dimensions) through OpenRouter, at the
 import. Two binaries ran on one scratch database on the ParadeDB image
-(`paradedb/paradedb:0.27.1-pg17`): `main` at `22f7ec8`, and the branch that
+(`paradedb/paradedb:0.27.1-pg17`): `main` at `7a40029`, and the branch that
 changes what the reranker is given
 ([journal 024](../journal/024-2026-12-04-the-reranker-judges-documents.md)).
 The rerankers are OpenRouter's, on their `generic` request shape. Every answer

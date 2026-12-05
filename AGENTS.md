@@ -32,6 +32,11 @@ before the first edit; it is the short list. The long explanations are in
   spec revision, a provider's API, a GitHub action's major — is looked up
   (web search, the official page) and the lookup date is written next to the
   claim. It is never recalled from memory; a year-old number is a wrong number.
+- **A GitHub Action is pinned to its commit**, with its release beside it —
+  `uses: owner/action@<commit> # vX.Y.Z` — and every `actions/checkout` sets
+  `persist-credentials: false`: no workflow pushes with the checkout's token.
+  Dependabot moves a pin when a release comes. A new `uses:` is written pinned,
+  and the `Workflows` workflow (actionlint and zizmor) is red on one that is not.
 - Six facts about the model that code and docs must agree on:
   - `memory_remember` is an **append-only episode log**. `memory_search` does not
     search it. It is a queue: `memory_inbox` lists what waits, next to the
@@ -494,7 +499,8 @@ Before you report a change: `golangci-lint fmt ./...` → `golangci-lint run ./.
 when `go.mod` changed; README, `.env.example` and the skill updated; a CHANGELOG
 line; a Conventional Commit. CI (`.github/workflows/ci.yml`) runs the same list:
 fmt, lint, vet, the suite with a server under `-race -shuffle`, the coverage gate
-and the upload, build, smoke, the licences.
+and the upload, build, smoke, the licences; a change under `.github/workflows/`
+or in `dependabot.yml` passes the `Workflows` workflow too (actionlint, zizmor).
 
 ## 8. Roadmap — in this order
 

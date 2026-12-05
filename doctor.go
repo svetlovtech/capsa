@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
+	"net/url"
 	"strings"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
@@ -72,6 +74,7 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 		// Masked: the address may carry a password, and the report is
 		// printed and logged.
 		r.URL = maskURL(client.URL())
+		r.checkTransport(client.URL())
 	}
 	if fix {
 		logger.Debug("capsa: doctor --fix: nothing to fix by hand — a missing index is built as at every start")
@@ -149,6 +152,33 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 		}
 	}
 	return r, nil
+}
+
+// checkTransport only inspects the configured address. It never resolves a name
+// or prints the URL, which can contain credentials.
+func (r *Report) checkTransport(rawURL string) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Hostname() == "" {
+		return // the client's URL validator reports invalid configuration
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	addr, err := netip.ParseAddr(host)
+	if u.Scheme == "https" {
+		r.add("transport", StatusOK, "HTTPS configured for HelixDB", "")
+		return
+	}
+	if err == nil {
+		addr = addr.Unmap()
+		if addr.IsLoopback() || addr.IsPrivate() {
+			r.add("transport", StatusOK, "HTTP to a loopback or private IP address", "")
+			return
+		}
+	} else if !strings.Contains(host, ".") {
+		r.add("transport", StatusOK, "HTTP to a single-label service name", "")
+		return
+	}
+	r.add("transport", StatusWarn, "plain HTTP to a potentially public HelixDB address",
+		"put HelixDB behind an authenticating TLS proxy and set CAPSA_HELIX_URL to its https:// address")
 }
 
 // DoctorOption changes what the doctor examines.

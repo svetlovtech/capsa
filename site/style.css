@@ -82,7 +82,6 @@
   --color-term: #101e1b;
   --color-term-fg: #ebf4f2;
   --color-term-muted: #aabcb8;
-  --color-term-wax: #f98f84;
   --color-term-accent: #9becc1;
   --color-term-rule: #253733;
   --color-term-rule-strong: #364d48;
@@ -115,7 +114,6 @@
     --color-term: oklch(0.22 0.02 180);
     --color-term-fg: oklch(0.96 0.01 180);
     --color-term-muted: oklch(0.78 0.02 180);
-    --color-term-wax: oklch(0.76 0.13 27);
     --color-term-accent: oklch(0.88 0.10 160);
     --color-term-rule: oklch(0.32 0.025 180);
     --color-term-rule-strong: oklch(0.40 0.03 180);
@@ -143,7 +141,6 @@
     --color-term: #05100e;
     --color-term-fg: #ebf4f2;
     --color-term-muted: #a4b5b1;
-    --color-term-wax: #f98f84;
     --color-term-accent: #9becc1;
     --color-term-rule: #1a2a26;
     --color-term-rule-strong: #2a3d38;
@@ -172,7 +169,6 @@
       --color-term: oklch(0.16 0.018 180);
       --color-term-fg: oklch(0.96 0.01 180);
       --color-term-muted: oklch(0.76 0.02 180);
-      --color-term-wax: oklch(0.76 0.13 27);
       --color-term-accent: oklch(0.88 0.10 160);
       --color-term-rule: oklch(0.24 0.02 180);
       --color-term-rule-strong: oklch(0.32 0.025 180);
@@ -655,10 +651,6 @@ a:hover {
   color: var(--color-term-muted);
 }
 
-.keyid {
-  color: var(--color-term-wax);
-}
-
 .register-reads {
   padding: var(--s-2) var(--s-3);
 }
@@ -676,94 +668,9 @@ a:hover {
   max-width: 44ch;
 }
 
-/* The choice, under the sealed row: the same value as it is stored without
-   a key and with one, and the two commands that change the whole database. */
-.choice {
-  padding: var(--s-2) var(--s-3);
-  border-top: 1px solid var(--color-term-rule);
-  display: grid;
-  gap: var(--s-1);
-}
-
-.choice-title,
-.choice-how {
-  color: var(--color-term-muted);
-}
-
-.choice-how code {
-  background: var(--color-term-rule);
-  border-color: var(--color-term-rule-strong);
-  color: var(--color-term-fg);
-  font-size: 0.9em;
-}
-
-.choice-row {
-  display: grid;
-  grid-template-columns: 11rem minmax(0, 1fr);
-  gap: var(--s-2);
-  align-items: baseline;
-}
-
-.choice-key {
-  color: var(--color-term-muted);
-}
-
-.choice-key em {
-  font-style: normal;
-  color: var(--color-term-fg);
-}
-
-.choice-row code {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--color-term-fg);
-  overflow-wrap: anywhere;
-}
-
-.choice-row + .choice-row code {
-  color: var(--color-term-wax);
-}
-
-.register .replay {
-  margin: 0 var(--s-3) var(--s-3);
-  background: transparent;
-  border-color: var(--color-term-rule-strong);
-  color: var(--color-term-fg);
-}
-
-.register .replay:hover {
-  background: var(--color-term-rule);
-}
-
-/* Step rules of the hero seal: the final state is the markup; a step puts
-   the cover back on the fields not yet sealed. */
 /* The register inside the encryption plate: no radius of its own. */
 .register-inset {
   border-radius: 0;
-}
-
-html.motion #seal .sealable .plain {
-  transition: transform 700ms var(--ease-in-out);
-}
-
-html.motion #seal .sealable .seal {
-  transition: opacity var(--duration-slow) var(--ease-out), transform var(--duration-slow) var(--ease-out);
-}
-
-html.motion #seal[data-step="0"] .sealable .plain,
-html.motion #seal[data-step="1"] .sealable[data-seal="2"] .plain,
-html.motion #seal[data-step="1"] .sealable[data-seal="3"] .plain,
-html.motion #seal[data-step="2"] .sealable[data-seal="3"] .plain {
-  transform: none;
-}
-
-html.motion #seal[data-step="0"] .sealable .seal,
-html.motion #seal[data-step="1"] .sealable[data-seal="2"] .seal,
-html.motion #seal[data-step="1"] .sealable[data-seal="3"] .seal,
-html.motion #seal[data-step="2"] .sealable[data-seal="3"] .seal {
-  opacity: 0;
-  transform: translateY(4px);
 }
 
 /* ---------- the hero's loop: one consolidation pass ---------- */
@@ -2847,11 +2754,11 @@ td.mono {
   overflow: hidden;
 }
 
-/* Each bar's length is its recall at 5: the fallback from docs/eval/fts_neutral.md, the others from docs/eval/models_strict.md (both 2026-12-03). */
-.bars li:nth-child(1) .bar i { --v: 0.24; }
-.bars li:nth-child(2) .bar i { --v: 0.37; }
-.bars li:nth-child(3) .bar i { --v: 0.91; }
-.bars li:nth-child(4) .bar i { --v: 0.93; }
+/* Each bar's length is its recall at 5 on the graph: the word search 58.6 %, the vectors 80.0 %, with
+   the cross-encoder rerank-3-lite 90.0 % (docs/eval/helixdb.md, 2026-12-05). */
+.bars li:nth-child(1) .bar i { --v: 0.59; }
+.bars li:nth-child(2) .bar i { --v: 0.80; }
+.bars li:nth-child(3) .bar i { --v: 0.90; }
 
 .bars .bar i {
   display: block;
@@ -2889,8 +2796,7 @@ html.motion .bars .bar i {
 
 html.motion #bars[data-step="0"] .bar i,
 html.motion #bars[data-step="1"] li:nth-child(n + 2) .bar i,
-html.motion #bars[data-step="2"] li:nth-child(n + 3) .bar i,
-html.motion #bars[data-step="3"] li:nth-child(n + 4) .bar i {
+html.motion #bars[data-step="2"] li:nth-child(n + 3) .bar i {
   transform: scaleX(0);
 }
 
@@ -3337,8 +3243,8 @@ footer a:hover {
   }
 }
 
-/* A phone: the longest cipher and the parameter lists wait for a wider
-   screen; the title and the description still seal, the "does" stays. */
+/* A phone: the parameter lists wait for a wider screen; the title and
+   the description stay, and the "does" stays. */
 @media (max-width: 40rem) {
   .tools th:nth-child(3),
   .tools td:nth-child(3) {
@@ -3389,15 +3295,6 @@ footer a:hover {
     width: min(100% - 2 * var(--s-2), var(--wrap));
   }
 
-  .hero .field.sealable[data-seal="3"] {
-    display: none;
-  }
-
-  .choice-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
-  }
-
   .install {
     flex-direction: column;
     align-items: stretch;
@@ -3413,10 +3310,6 @@ footer a:hover {
 
   .fields dd {
     padding-top: 0;
-  }
-
-  .sealable dd {
-    padding-top: var(--s-2);
   }
 
   .bound-row {

@@ -20,7 +20,7 @@
 > the backfill passes are no more, so the arms below cannot be re-run. The
 > report stays as the record of what the product answered until then.
 
-Measured 2026-12-03 on capsa `feat/fts-neutral` at `183b4f4` (the arm without the cut: the same
+Measured 2026-12-03 on capsa `feat/fts-neutral` at `5e64f85` (the arm without the cut: the same
 tree with the cut removed, a scratch build). PostgreSQL 16 with pgvector 0.8.7, `en_US.utf8`
 (libc), on the box. No embeddings provider: every answer of every arm is the fallback
 (`mode: fts`), taken through `memory_search` over `/mcp` with `limit: 50`.
@@ -34,7 +34,7 @@ MRR@10 counts ranks 1 to 10.
 
 | arm | R@1 | R@3 | R@5 | R@10 | MRR@10 | paired R@5 W/T/L against `before` |
 |---|---|---|---|---|---|---|
-| `before`: the configuration `main` built its vectors with, on `main` b37dfcc | 10% | 21% | **31%** | 41% | 0.184 | — |
+| `before`: the configuration `main` built its vectors with, on `main` c4a0dd7 | 10% | 21% | **31%** | 41% | 0.184 | — |
 | `fts-simple`: every word whole, as a prefix, no cut | 3% | 10% | **20%** | 26% | 0.093 | 2 / 58 / 10 |
 | `fts-simple-cut5`: the default of this change | 9% | 16% | **24%** | 29% | 0.142 | 1 / 63 / 6 |
 | the override: `CAPSA_FTS_CONFIG` set to the configuration `before` used | 10% | 21% | **30%** | 41% | 0.182 | 0 / 69 / 1 |

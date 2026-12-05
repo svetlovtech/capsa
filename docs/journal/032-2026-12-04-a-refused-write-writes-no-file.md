@@ -47,5 +47,5 @@ otherwise, with the test that pins it and a line in its report.
 `TestALeaseGuardsAChangedSkillsFilesNeverAnUnchangedOnes` (a lease of another
 token: the same files written, a changed SKILL.md refused, the holder's own
 write taken), `TestSkillFileReplaced` (the `[]` row). Commits on
-`feat/helix-skills`: `aa8754b`, `718ef8a`, `d47e6d6` (the guard); merged at
-`b8e4c18`. Measured: with the lane unguarded both pins fail.
+`feat/helix-skills`: `4664761`, `b7fefbc`, `19840bf` (the guard); merged at
+`87c5f67`. Measured: with the lane unguarded both pins fail.

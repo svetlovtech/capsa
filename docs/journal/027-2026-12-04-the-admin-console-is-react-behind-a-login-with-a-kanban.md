@@ -92,7 +92,7 @@ through a tunnel.
 ## Evidence
 
 The owner's words, in Context. The store it all stands on: `internal/helixdb`
-(commit 59d78e4). The task tools' first step — the sentence in the
+(commit e7d5a6f). The task tools' first step — the sentence in the
 instructions, the open work by default, `derived_from` on a task — in the
 commit after this entry. **The console's shell** — the React bundle committed
 and embedded, its hash checked by a test; the policy on the built files; the

@@ -55,7 +55,7 @@ two languages; it appears once, in a footnote that says so. The h1 keeps
 more than the last resort.
 
 **The page's own runs.** The terminal types the five-minute path in the
-plaintext mode with outputs a scratch database produced on `main@1335b73`
+plaintext mode with outputs a scratch database produced on `main@9faf096`
 (`doctor --fix`, `token create --client opencode`, `import`, `config export
 --out`, `ENV_FILE=… config check`); the search plate's answer carries the
 titles a plaintext run returns, and the sizes with and without `fields`. The

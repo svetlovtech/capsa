@@ -4,7 +4,7 @@
 
 Journal 004 gave a task its lease and the janitor its order; journal 010 put
 the guard in the write itself, for a transition (`ExceptLeaseOf` in the
-`UPDATE`); `8ca0efe` extended it to `PutConcept`, after a token put
+`UPDATE`); `afc8fdc` extended it to `PutConcept`, after a token put
 `status: done` over a task its holder was still working on. The rule read *no
 write path changes a claimed task but its holder's*, and the documentation
 pass of 2026-12-03 checked it door by door: `okf_lint` with `fix: apply` and
@@ -68,7 +68,7 @@ holder's `in_progress`, where `okf_lint` answered "the task is held by another
 token". Root cause: the CLI writes as `systemToken`, which has no id;
 `ExceptLeaseOf` was empty, and the repository adds the guard clause only for
 a rule that is set — the guard was not weakened, it was absent. Fix
-(`790a683`): `writeConcept` gives a writer with no token the token-less rule.
+(`a60982a`): `writeConcept` gives a writer with no token the token-less rule.
 Evidence: `TestLintFixLeavesAClaimedTaskAlone` and
 `TestFixBundleAsLeavesAClaimedTaskAlone`; with the old guard both store the fix.
 
@@ -83,7 +83,7 @@ form), and the prune had no notion of a lease. Found while fixing: the edge
 rebuild took the directory's parsed concepts, so a left-alone task's links
 would come from the file just refused, and a task kept by `--prune` would
 leave the graph, incoming edges too (`okf.Bundle.Edges` links only its list).
-Fix (`cbc7e5e`): the guard on every file; the delete that keeps and
+Fix (`e8e8ee6`): the guard on every file; the delete that keeps and
 counts; `ListHeldTasks` and `storedGraph`, which put the stored file in the
 graph. Evidence: `TestImportLeavesAClaimedTaskAlone` (a changed file, a lease
 that ran out, `--prune`, the graph, the rows),
@@ -113,7 +113,7 @@ lease that ran out is not written.
 
 ## Evidence
 
-- Commits: `790a683` (the CLI; merged in `9073b7f`), `cbc7e5e` (the import)
-  and `d7c6792` (the unchanged directory) on `fix/write-doors` from `a695bfb`.
+- Commits: `a60982a` (the CLI; merged in `e3ec695`), `e8e8ee6` (the import)
+  and `7f3a102` (the unchanged directory) on `fix/write-doors` from `0774394`.
 - `store.go` (`leaseGuard`, `DeleteConceptsNotIn`), `tasks.go`
   (`ListHeldTasks`), `service.go` (`writeConcept`, `importInTx`, `storedGraph`).
