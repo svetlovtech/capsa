@@ -215,7 +215,8 @@ log "doctor: ready, $(jq '[.checks[] | select(.status == "ok")] | length' <<<"$o
 # 3. Server
 # ---------------------------------------------------------------------------
 step 3 "serve, then ready"
-export CAPSA_HTTP_ADDR="127.0.0.1:$(free_port)"
+CAPSA_HTTP_ADDR="127.0.0.1:$(free_port)"
+export CAPSA_HTTP_ADDR
 BASE="http://$CAPSA_HTTP_ADDR"
 "$CAPSA_BIN" serve >"$SMOKE_TMP/serve.out" 2>"$SMOKE_TMP/serve.err" &
 SERVER_PID=$!

@@ -1,8 +1,9 @@
 # CI: lint (fmt, vet, golangci-lint), tests with a coverage gate (the profile
 # goes to Codecov), govulncheck, the licences of the bundled modules, a
 # cross-platform build matrix, the GoReleaser config and an end-to-end smoke
-# test — the definition of done of AGENTS.md §7. Runs on every push to main
-# and every pull request; a newer push cancels the older run.
+# test — the definition of done of AGENTS.md §7 — and shellcheck over the
+# shell scripts. Runs on every push to main and every pull request; a newer
+# push cancels the older run.
 name: CI
 
 on:
@@ -261,3 +262,24 @@ jobs:
         env:
           CAPSA_BIN: /tmp/capsa
         run: scripts/smoke.sh
+
+  # -------------------------------------------------------------------------
+  # The shell scripts, with the shellcheck of the runner (preinstalled on
+  # ubuntu-latest), at every severity: scripts/install.sh is what a user runs,
+  # so a finding there is fixed, never suppressed; a suppression in another
+  # script names the code and the reason on its line.
+  # -------------------------------------------------------------------------
+  scripts:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: shellcheck
+        run: |
+          shellcheck --version | sed -n '2p'
+          shellcheck -S style scripts/*.sh
+          echo "shellcheck: $(ls scripts/*.sh | wc -l) scripts, no finding"
