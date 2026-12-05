@@ -787,3 +787,37 @@ func TestAdminEpisodes(t *testing.T) {
 	require.Len(t, log.Episodes, 2)
 	assert.Equal(t, "noop", log.Episodes[0].Outcome, "newest first: the second note was marked")
 }
+
+// A claim through the admin API names its entry (P3c): the lease's harness
+// is admin-api, a session and a machine unknown, and the answer carries when
+// the lease was taken; the listing's lease says the same.
+func TestAdminTaskClaimNamesTheEntry(t *testing.T) {
+	_, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, `{"title":"First"}`).status)
+
+	r := call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim-next", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	task := r.obj()["task"].(map[string]any)
+	assert.Equal(t, "admin-api", task["harness"])
+	assert.Equal(t, "unknown", task["session"])
+	assert.Equal(t, "unknown", task["machine"])
+	assert.Contains(t, task, "claimed_at")
+	assert.Contains(t, task, "lease_expires_at")
+
+	// A claim on the held task meets the conflict, as TestAdminTasks pins;
+	// the renewal is its own route and keeps the three.
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/claim", admin, `{"path":"tasks/first"}`)
+	assert.Equal(t, http.StatusConflict, r.status, r.raw)
+	r = call(t, h, "POST", "/api/admin/bundles/ops/tasks/renew", admin, `{"path":"tasks/first"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "admin-api", r.obj()["harness"], "the renewal keeps the identity")
+
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks?status=in_progress", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	lease := r.obj()["tasks"].([]any)[0].(map[string]any)["lease"].(map[string]any)
+	assert.Equal(t, "admin-api", lease["harness"])
+	assert.Equal(t, "unknown", lease["session"])
+	assert.Contains(t, lease, "claimed_at")
+	assert.Contains(t, lease, "expires_at")
+}

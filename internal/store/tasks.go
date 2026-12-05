@@ -44,11 +44,12 @@ var leaseProps = []string{"$id", "path", "version", leaseToken, leaseHolder, lea
 // in a view — never guessed. The `@` is the transport's own form of a
 // harness, `clientInfo.name@version`: the planner's grammar left it out and
 // refused the one example the plan gives (P3c's report, Defaults taken).
+// It is a claim's input, never JSON: every field opts out of the shape rule.
 type Claimant struct {
-	Holder  string
-	Session string
-	Harness string
-	Machine string
+	Holder  string `json:"-"`
+	Session string `json:"-"`
+	Harness string `json:"-"`
+	Machine string `json:"-"`
 }
 
 // ErrBadClaimant refuses an identifier of a claim outside its grammar.
