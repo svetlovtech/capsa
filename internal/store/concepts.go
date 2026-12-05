@@ -970,7 +970,7 @@ func (r *Repo) DeleteConceptsNotIn(ctx context.Context, bundleID string, paths [
 				kept++
 				break
 			}
-			fresh, found, err := r.One(ctx, helixdb.LabelConcept, "$id", c.id, "path", "version")
+			fresh, found, err := r.OneByID(ctx, c.id, "path", "version")
 			if err != nil {
 				return gone, kept, opErr(op, err)
 			}
