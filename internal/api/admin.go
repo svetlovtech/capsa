@@ -39,7 +39,7 @@ func NewHandler(svc *service.Service) *Handler { return &Handler{svc: svc} }
 // Register mounts the admin routes on the mux, each behind the admin scope.
 func (h *Handler) Register(mux *http.ServeMux) {
 	route := func(method, pattern string, next http.HandlerFunc) {
-		mux.Handle(method+" "+Prefix+pattern, bearer.Wrap(h.svc, store.ScopeAdmin, next))
+		mux.Handle(method+" "+Prefix+pattern, bearer.WrapAdmin(h.svc, store.ScopeAdmin, next))
 	}
 	route("GET", "/bundles", h.listBundles)
 	route("POST", "/bundles", h.createBundle)
@@ -67,6 +67,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("GET", "/bundles/{slug}/lint", h.lintBundle)
 	route("POST", "/bundles/{slug}/lint/fix", h.lintFix)
 	route("GET", "/bundles/{slug}/tasks", h.listTasks)
+	route("GET", "/bundles/{slug}/tasks/board", h.taskBoard)
+	route("POST", "/bundles/{slug}/tasks/move", h.taskMove)
 	route("POST", "/bundles/{slug}/tasks", h.createTask)
 	// A transition names its action in the path and the task in the body: the
 	// mux cannot follow a {...} wildcard with a literal, so a task's path
@@ -77,6 +79,14 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("POST", "/bundles/{slug}/tasks/complete", h.completeTask)
 	route("POST", "/bundles/{slug}/tasks/fail", h.failTask)
 	route("POST", "/bundles/{slug}/tasks/release", h.releaseTask)
+	route("POST", "/bundles/{slug}/tasks/cancel", h.cancelTask)
+	route("POST", "/bundles/{slug}/tasks/reopen", h.reopenTask)
+	route("POST", "/bundles/{slug}/tasks/reorder", h.reorderTask)
+	// The journal of a task: the task's path is in the query and in the
+	// body, as the transitions' — a task's path cannot be followed by a
+	// literal.
+	route("GET", "/bundles/{slug}/tasks/notes", h.listTaskNotes)
+	route("POST", "/bundles/{slug}/tasks/notes", h.addTaskNote)
 	route("GET", "/bundles/{slug}/skills", h.listSkills)
 	route("GET", "/bundles/{slug}/skills/{name...}", h.getSkill)
 	route("PUT", "/bundles/{slug}/skills/{name...}", h.putSkill)
@@ -87,6 +97,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("GET", "/stats", h.stats)
 	route("GET", "/queries", h.queries)
 	route("GET", "/audit", h.audit)
+	h.registerLogin(mux) // the login's three routes, outside the bearer
 }
 
 func (h *Handler) listBundles(w http.ResponseWriter, r *http.Request) {
@@ -618,7 +629,7 @@ func (h *Handler) claimNextTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	task, err := h.svc.ClaimNextTask(r.Context(), actorToken(r), slug, req.Prefix, req.Holder)
+	task, err := h.svc.ClaimNextTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req.Prefix, req.Holder)
 	respond(w, map[string]any{"task": task}, err)
 }
 
@@ -628,6 +639,8 @@ type taskRef struct {
 	Path   string `json:"path"`
 	Holder string `json:"holder"`
 	Reason string `json:"reason"`
+	// Text is the note the journal's route appends: where a worker stopped.
+	Text string `json:"text"`
 }
 
 // taskOf reads the body of a transition; the task's path is required.
@@ -656,8 +669,69 @@ func (h *Handler) claimTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	task, err := h.svc.ClaimTask(r.Context(), actorToken(r), slug, req.Path, req.Holder)
+	task, err := h.svc.ClaimTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req.Path, req.Holder)
 	respond(w, task, err)
+}
+
+// listTaskNotes reads a page of a task's journal, newest first: where the
+// workers before stopped. A note is a node behind the task — the owner's
+// choice was open, and that is the default taken (the store's,
+// task_notes.go). The page is limit rows (store.TaskNotePage) after the
+// note before (0: the head); next_before is the id of the page's last note
+// when more follow, absent on the last page.
+func (h *Handler) listTaskNotes(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	path := q.Get("path")
+	if path == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "the query needs the task's path")
+		return
+	}
+	var before int64
+	if v := q.Get("before"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			httpx.WriteError(w, http.StatusBadRequest, "before is the id of a note: a whole number")
+			return
+		}
+		before = n
+	}
+	notes, next, err := h.svc.TaskNotesPage(r.Context(), adminToken(r), r.PathValue("slug"), path,
+		service.TaskNotesInput{Before: before, Limit: httpx.QueryInt(r, "limit", 0)})
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	if notes == nil {
+		notes = []store.TaskNote{} // an empty journal is a list, not null
+	}
+	if next > 0 {
+		respond(w, map[string]any{"notes": notes, "next_before": next}, nil)
+		return
+	}
+	respond(w, map[string]any{"notes": notes}, nil)
+}
+
+// addTaskNote appends a note to a task's journal under the admin actor: 201
+// with the note's id and the time the server wrote it. The lease rule holds
+// as on every write of a task (journal 021): the admin token holds no lease
+// here unless it claimed the task itself, so a live lease of another token
+// refuses the note (409) naming the holder and the end.
+func (h *Handler) addTaskNote(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	req, ok := taskOf(w, r)
+	if !ok {
+		return
+	}
+	note, err := h.svc.NoteTask(r.Context(), actorToken(r), slug, req.Path, req.Text)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"bundle": slug, "path": req.Path, "note": note})
 }
 
 func (h *Handler) renewTask(w http.ResponseWriter, r *http.Request) {
@@ -670,7 +744,7 @@ func (h *Handler) renewTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	task, err := h.svc.RenewTask(r.Context(), actorToken(r), slug, req.Path, req.Holder)
+	task, err := h.svc.RenewTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req.Path, req.Holder)
 	respond(w, task, err)
 }
 
@@ -722,6 +796,48 @@ func (h *Handler) releaseTask(w http.ResponseWriter, r *http.Request) {
 	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
 		return h.svc.ReleaseTask(ctx, tok, slug, path, "")
 	})
+}
+
+// cancelTask and reopenTask are the board's two transitions (journal 027):
+// an open task is cancelled and a closed one reopened by any admin token; a
+// claimed one is cancelled by the token that holds it.
+func (h *Handler) cancelTask(w http.ResponseWriter, r *http.Request) {
+	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
+		return h.svc.CancelTask(ctx, tok, slug, path, "")
+	})
+}
+
+func (h *Handler) reopenTask(w http.ResponseWriter, r *http.Request) {
+	h.transition(w, r, func(ctx context.Context, tok *store.Token, slug, path string) (*service.ConceptView, error) {
+		return h.svc.ReopenTask(ctx, tok, slug, path, "")
+	})
+}
+
+// reorderTask moves a task in the board's order (P3g): the body names the
+// task's path and the rank it takes, or the path and the task it goes
+// before. The admin API alone arranges the queue: agents honour it. Answers
+// the rank and how many tasks of the column were renumbered to make room.
+func (h *Handler) reorderTask(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	var req struct {
+		Path   string  `json:"path"`
+		Rank   *int64  `json:"rank"`
+		Before *string `json:"before"`
+	}
+	if err := httpx.ReadJSON(r, &req); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	if req.Path == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "the body needs the task's path")
+		return
+	}
+	out, err := h.svc.ReorderTask(r.Context(), actorToken(r), slug, req.Path, service.ReorderInput{Rank: req.Rank, Before: req.Before})
+	respond(w, out, err)
 }
 
 func (h *Handler) listSkills(w http.ResponseWriter, r *http.Request) {
@@ -804,6 +920,13 @@ func actorToken(r *http.Request) *store.Token {
 	return &tok
 }
 
+// entryCaller is what a task route names as who is calling (P3c): the entry
+// itself — a claim through the admin API is held from admin-api; the session
+// and the machine stay unknown. The route puts it on the request's context.
+func entryCaller() service.Caller {
+	return service.Caller{Harness: "admin-api"}
+}
+
 // wholeInstallation writes the refusal for the routes that show every
 // bundle's data when the admin token is restricted to some bundles.
 func wholeInstallation(w http.ResponseWriter, r *http.Request) bool {
@@ -879,6 +1002,14 @@ func respond(w http.ResponseWriter, v any, err error) {
 		httpx.WriteJSON(w, http.StatusOK, v)
 		return
 	}
+	httpx.WriteError(w, errorStatus(err), err.Error())
+}
+
+// errorStatus is the HTTP status of a service's error: ErrNoBundle and
+// ErrNotFound 404, ErrForbidden 403, the invalid ones 400, the conflicts
+// 409 — ErrLeaseHeld is a task write refused by another token's live lease —
+// and 500 for one this package does not know, so add it here with the method.
+func errorStatus(err error) int {
 	status := http.StatusInternalServerError
 	if code, ok := httpx.StatusCodeOf(err); ok {
 		status = code // 413 for an oversized body, 422 for a malformed one
@@ -898,11 +1029,12 @@ func respond(w http.ResponseWriter, v any, err error) {
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
+		errors.Is(err, store.ErrLeaseHeld),
 		errors.Is(err, service.ErrVersionConflict), errors.Is(err, service.ErrHumanReviewed):
 		status = http.StatusConflict
 	}
 	if status == http.StatusInternalServerError && strings.Contains(err.Error(), "unique constraint") {
 		status = http.StatusConflict
 	}
-	httpx.WriteError(w, status, err.Error())
+	return status
 }

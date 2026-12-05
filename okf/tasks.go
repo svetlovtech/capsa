@@ -64,6 +64,30 @@ func (c *Concept) TaskStatus() string {
 // it from this key.
 const DependsOnKey = "x-capsa-depends-on"
 
+// RankKey is the extension key that holds a task's place in the board's
+// order (journal 027), as capsa writes it on an export: an integer, the
+// lowest first. A task whose file carries none takes its creation time as
+// its rank — creation order is the order of a board nobody arranged.
+const RankKey = "x-capsa-rank"
+
+// TaskRank returns the rank a Task's file names by RankKey: an integer, or
+// nil when the key is absent or its value is not an integer (a float, a
+// string, a list: the linter warns, and the write leaves the stored rank
+// alone). A concept of another type carries none.
+func (c *Concept) TaskRank() *int64 {
+	if c.Type != TaskType {
+		return nil
+	}
+	switch v := c.Frontmatter[RankKey].(type) {
+	case int:
+		r := int64(v)
+		return &r
+	case int64:
+		return &v
+	}
+	return nil
+}
+
 // DependsOn returns the dependencies named by DependsOnKey: concept ids,
 // normalized, in the order written and without repeats. A missing key, a
 // null, an empty list and a scalar that is not a string yield none (§11.2

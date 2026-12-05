@@ -35,7 +35,8 @@ import (
 )
 
 // Defaults. The embeddings model is the one that won the retrieval benchmark
-// of docs/eval, 1024 dimensions through MRL; a local endpoint sets its own.
+// of docs/eval, asked for 512 dimensions through MRL (the benchmark's width
+// was 1024); a local endpoint sets its own.
 const (
 	defaultEmbeddingsModel     = "qwen/qwen3-embedding-8b"
 	defaultEmbeddingsInputType = true
@@ -57,11 +58,11 @@ const (
 	maxEmbeddingsDim = 4096
 )
 
-// VectorDim is the shipped width of an embedding vector: 1024, what the
+// VectorDim is the shipped width of an embedding vector: 512, what the
 // provider is asked for when CAPSA_EMBEDDINGS_DIM is unset. The width of a
 // graph is the configured model's — the two vector indexes are built at it
 // — and a change of it is a change of model: every vector is made again by
-// `capsa index`.
+// `capsa index`, at another width than 1024 and the shipped one.
 const VectorDim = store.VectorDim
 
 // queryInstructionOf is the instruction the queries sent to a model need
@@ -474,7 +475,8 @@ func (c *Config) VectorWidth() uint {
 
 // VectorIdentity is what a vector the configured provider makes is recorded
 // with and ranked by (service.VectorIdentity): the model's name, the recipe
-// under v2 and the width when it is not the shipped 1024. "" without a
+// under v2 and the width at any other width than 1024 and the shipped one.
+// "" without a
 // provider. It is the doctor's word for the vectors that wait.
 func (c *Config) VectorIdentity() string {
 	return service.VectorIdentity(c.EmbeddingsModel, c.EmbeddingsRecipe == service.RecipeV2, c.width())
@@ -482,7 +484,7 @@ func (c *Config) VectorIdentity() string {
 
 // width is the width of the configured provider's vectors:
 // CAPSA_EMBEDDINGS_DIM, or the shipped VectorDim when it is unset — the
-// request asks for 1024 and the answer must be that wide.
+// request asks for it and the answer must be that wide.
 func (c *Config) width() int {
 	if c.EmbeddingsDim <= 0 {
 		return VectorDim
