@@ -34,13 +34,14 @@ def wait_ready(url, process=None):
 def helix():
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     image = re.search(r"^\s*image:\s*(ghcr\.io/helixdb/helixdb:\S+)", compose, re.M)[1]
+    flush = re.search(r"^\s*- HELIX_WAL_FLUSH_INTERVAL_MS=(\d+)", compose, re.M)[1]
     container = run("docker", "run", "-d", "-p", "127.0.0.1::8080",
-                    "-e", "HELIX_TELEMETRY_LEVEL=off", image)
+                    "-e", "HELIX_TELEMETRY_LEVEL=off", "-e", f"HELIX_WAL_FLUSH_INTERVAL_MS={flush}", image)
     try:
         address = run("docker", "port", container, "8080/tcp").splitlines()[0]
         url = f"http://{address}"
         wait_ready(url)
         digest = run("docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image)
-        yield url, digest
+        yield url, digest, int(flush)
     finally:
         run("docker", "rm", "-f", container)
