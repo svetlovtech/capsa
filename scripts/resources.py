@@ -257,6 +257,8 @@ def measure(args):
     if installed.get("bundles"):
         raise ValueError("use a disposable installation with no existing bundles")
     tools = client.call("tools/list", {}, "tools/list")["tools"]
+    # The server's idle timeout may elapse during the quiet window and import.
+    client.conn.close()
     if not set(TOOLS).issubset(item["name"] for item in tools):
         raise ValueError("the token needs read and write scopes and the memory and tasks tool groups")
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
