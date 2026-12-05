@@ -879,6 +879,8 @@ func deleteConceptWrite(b *Bundle, id int64, version int, path string, audit *Au
 	w.DropChildren("chunks", "k", "k", helixdb.EdgeHasChunk)
 	w.DropChildren("versions", "k", "k", helixdb.EdgeHasVersion)
 	w.DropChildren("files", "k", "k", helixdb.EdgeHasFile)
+	// A task's journal goes with it: its notes hang behind HAS_NOTE.
+	w.DropChildren("notes", "k", "k", helixdb.EdgeHasNote)
 	if audit != nil {
 		// Before the node's own drop: a lane is EMPTY once its nodes are
 		// dropped (measured on v0.0.21), so a row after it would never be

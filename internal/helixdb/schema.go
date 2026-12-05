@@ -45,6 +45,13 @@ import (
 //	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed, `episode` numbers the episodes from 1 | `name` unique
 //	`Meta`      | `name`, `value` (strings) — `embedding_model`: the model the store was last indexed with | `name` unique
 //	`Tag`       | `name` | `name` unique — a concept's tags are `HAS_TAG` edges to these nodes (a search filters by tag through them: the engine has no membership predicate over an array); `Concept.tags` stays for the export
+//	`TaskNote`  | `$id`; an edge from its task; `at` (i64 ms, the server's clock), `actor` (the token's id, as an audit row names it), `text` (1–2,000 characters), `nid` (the node's own id, set by the entry after the create — the journal's order: no counter) | — (read through the traversal from the task, never as a label scan)
+//
+// A task's notes are separate nodes behind the task's node — **the owner's
+// choice was open**: PLAN §3 recommended «a node behind the task», nobody
+// chose, so P3b (2026-12-05) took the recommendation as a default, and the
+// owner may overturn it with one word. A note is not OKF content: it is not
+// a property of the task, not a part of its body, and never enters a file.
 //
 // Two indexes of the table are not in the list the plan made for Audit:
 // `action` and `changed`. The change feed filters on both beside its range,
@@ -56,11 +63,12 @@ import (
 // Edges: `HAS_CONCEPT` (Bundle → Concept), `HAS_CHUNK` (Concept → Chunk),
 // `HAS_VERSION` (Concept → Version), `HAS_FILE` (Concept → SkillFile),
 // `HAS_EPISODE` (Bundle → Episode), `CITES` (Episode → Concept), `LINKS`
-// (Concept → Concept, `kind` a property of the edge) and `HAS_TAG`
-// (Concept → Tag).
+// (Concept → Concept, `kind` a property of the edge), `HAS_TAG`
+// (Concept → Tag) and `HAS_NOTE` (Concept → TaskNote: a task's journal —
+// the note's choice was open, see the table).
 //
 // Not in the graph until the console track decides it: the nodes of a user
-// and of a session (journal 027), and a task's notes.
+// and of a session (journal 027).
 const (
 	LabelBundle    = "Bundle"
 	LabelConcept   = "Concept"
@@ -74,12 +82,15 @@ const (
 	LabelQueryLog  = "QueryLog"
 	LabelCounter   = "Counter"
 	LabelMeta      = "Meta"
+	// LabelTaskNote is a task's journal: one note a worker left behind the
+	// task, reached through HAS_NOTE from the task's node.
+	LabelTaskNote = "TaskNote"
 )
 
 // Labels lists every label, for a store that is emptied or counted.
 var Labels = []string{
 	LabelBundle, LabelConcept, LabelChunk, LabelVersion, LabelSkillFile, LabelEpisode,
-	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelMeta,
+	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelMeta, LabelTaskNote,
 }
 
 // The edge types of the graph: what hangs under a node hangs behind an edge.
@@ -95,6 +106,8 @@ const (
 	EdgeCites      = "CITES"
 	EdgeLinks      = "LINKS"
 	EdgeHasTag     = "HAS_TAG"
+	// EdgeHasNote leads from a task to a note of its journal (TaskNote).
+	EdgeHasNote = "HAS_NOTE"
 )
 
 // The names of the graph's counters. A counter is one node of the label
