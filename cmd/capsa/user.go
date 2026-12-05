@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -215,7 +216,7 @@ func readPassword(fromStdin bool) (string, error) {
 		}
 		return strings.TrimRight(line, "\r\n"), nil
 	}
-	fd := int(os.Stdin.Fd()) //nolint:gosec // a file descriptor is a small integer
+	fd := int(os.Stdin.Fd())
 	notTerminal := func(err error) error {
 		return fmt.Errorf("the password cannot be read from the terminal (%w): run the command in a terminal, or pass --password-stdin", err)
 	}
@@ -231,7 +232,7 @@ func readPassword(fromStdin bool) (string, error) {
 	if err != nil {
 		return "", notTerminal(err)
 	}
-	if string(first) != string(again) {
+	if !bytes.Equal(first, again) {
 		return "", errors.New("the two passwords differ; nothing was written")
 	}
 	return string(first), nil
