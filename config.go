@@ -2,10 +2,10 @@
 // routes (the MCP endpoint, the admin API, health) and the indexing worker.
 //
 // capsa is a memory and knowledge base for AI agents: OKF v0.3 bundles in
-// PostgreSQL + pgvector and pg_search, search by meaning and by words over
-// MCP, bearer tokens with scopes, and an audit and query log. Nothing is
-// hosted but the database: the binary carries its schema and talks to any
-// PostgreSQL with the two extensions. It stores plaintext; the database's
+// HelixDB, search by meaning and by words over MCP, bearer tokens with
+// scopes, and an audit and query log. Nothing is hosted but the database:
+// the binary carries its schema — the indexes it builds at every start — and
+// talks to one HelixDB server. It stores plaintext; the database's
 // protection is the operator's (SECURITY.md).
 //
 // Settings come from the environment with the CAPSA_ prefix, or from an env
@@ -24,11 +24,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 
-	"github.com/svetlovtech/capsa/internal/database"
 	"github.com/svetlovtech/capsa/internal/embed"
+	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/rerank"
 	"github.com/svetlovtech/capsa/internal/service"
@@ -39,7 +38,7 @@ import (
 // of docs/eval, 1024 dimensions through MRL; a local endpoint sets its own.
 const (
 	defaultEmbeddingsModel     = "qwen/qwen3-embedding-8b"
-	defaultEmbeddingsDim       = store.VectorDim
+	defaultEmbeddingsDim       = VectorDim
 	defaultEmbeddingsInputType = true
 	defaultHTTPAddr            = "127.0.0.1:8116"
 	defaultIndexInterval       = 2 * time.Minute
@@ -54,6 +53,12 @@ const (
 	// time the provider would read as the default.
 	maxTimeoutSeconds = math.MaxInt64 / int64(time.Second)
 )
+
+// VectorDim is the width of every stored embedding vector — the one width
+// the two vector indexes are built at. Another model with another width
+// takes those two indexes dropped and every vector made again: not a
+// migration, and nothing capsa does on its own.
+const VectorDim = store.VectorDim
 
 // queryInstructionOf is the instruction the queries sent to a model need
 // when the setting is left to capsa: the Qwen3 embedding instruction for a
@@ -70,10 +75,12 @@ func queryInstructionOf(model string) string {
 
 // Config is every setting of the server.
 type Config struct {
-	// DatabaseURL is the PostgreSQL connection string of the capsa database
-	// (CAPSA_DATABASE_URL). The database needs the pgvector and pg_search
-	// extensions.
-	DatabaseURL string
+	// HelixURL is the HelixDB server capsa talks to (CAPSA_HELIX_URL):
+	// http(s)://host[:port]. HelixAPIKey is the bearer key of an
+	// authenticating proxy in front of it (CAPSA_HELIX_API_KEY); empty for a
+	// server reached directly — a self-hosted HelixDB has no authentication.
+	HelixURL    string
+	HelixAPIKey string
 	// HTTPAddr is where the server listens (CAPSA_HTTP_ADDR). Loopback by
 	// default: expose it deliberately, behind TLS.
 	HTTPAddr string
@@ -116,14 +123,6 @@ type Config struct {
 	// where it cannot embed sixty-four; and a request that goes nowhere
 	// holds a write this long. Journal 022 is the record.
 	EmbeddingsTimeout time.Duration
-	// VectorEFSearch is hnsw.ef_search on every pooled connection: how many
-	// candidates the vector index walks per search (CAPSA_VECTOR_EF_SEARCH;
-	// default 100, minimum 1). More is a better recall at a slower search.
-	// It matters once the index exists — database.VectorIndexMinRows chunks
-	// or more; below that every search is an exact scan. Zero in a Config
-	// built by hand is the default (Validate); the setting itself refuses a
-	// zero (LoadConfig).
-	VectorEFSearch int
 	// IndexInterval is how often the worker embeds chunks left pending and
 	// releases the task leases that ran out.
 	IndexInterval time.Duration
@@ -180,7 +179,8 @@ func LoadConfig(envFile string) (Config, error) {
 	}
 	model := envOr("CAPSA_EMBEDDINGS_MODEL", defaultEmbeddingsModel)
 	cfg := Config{
-		DatabaseURL:                strings.TrimSpace(os.Getenv("CAPSA_DATABASE_URL")),
+		HelixURL:                   strings.TrimSpace(os.Getenv("CAPSA_HELIX_URL")),
+		HelixAPIKey:                strings.TrimSpace(os.Getenv("CAPSA_HELIX_API_KEY")),
 		HTTPAddr:                   envOr("CAPSA_HTTP_ADDR", defaultHTTPAddr),
 		LogLevel:                   envOr("CAPSA_LOG_LEVEL", "info"),
 		LogFormat:                  envOr("CAPSA_LOG_FORMAT", "text"),
@@ -194,7 +194,6 @@ func LoadConfig(envFile string) (Config, error) {
 		EmbeddingsFallbackURL:      strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_URL")),
 		EmbeddingsFallbackAPIKey:   os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY"),
 		EmbeddingsTimeout:          embed.DefaultTimeout,
-		VectorEFSearch:             database.DefaultVectorEFSearch,
 		IndexInterval:              defaultIndexInterval,
 		TaskLease:                  defaultTaskLease,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
@@ -234,14 +233,6 @@ func LoadConfig(envFile string) (Config, error) {
 		if cfg.EmbeddingsInputType, err = strconv.ParseBool(v); err != nil {
 			return cfg, fmt.Errorf("CAPSA_EMBEDDINGS_INPUT_TYPE must be a boolean, got %q", v)
 		}
-	}
-	// A width of zero candidates is not a default but a mistake, and is
-	// refused as such; empty is the default.
-	if cfg.VectorEFSearch, err = intEnv("CAPSA_VECTOR_EF_SEARCH", database.DefaultVectorEFSearch); err != nil {
-		return cfg, err
-	}
-	if cfg.VectorEFSearch < 1 {
-		return cfg, fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", cfg.VectorEFSearch)
 	}
 	if cfg.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
 		return cfg, err
@@ -291,11 +282,14 @@ func durationEnv(name string, fallback time.Duration) (time.Duration, error) {
 
 // Validate refuses a configuration the server cannot run with.
 func (c *Config) Validate() error {
-	if c.DatabaseURL == "" {
-		return errors.New("CAPSA_DATABASE_URL is required (postgres://user:password@host:5432/capsa?sslmode=...)")
+	if c.HelixURL == "" {
+		return errors.New("CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)")
 	}
-	if c.EmbeddingsDim != 0 && c.EmbeddingsDim != store.VectorDim {
-		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be %d (the stored vector size); %d needs a migration first", store.VectorDim, c.EmbeddingsDim)
+	if err := httpURL(c.HelixURL); err != nil {
+		return fmt.Errorf("CAPSA_HELIX_URL must be an http(s) URL with a host, got %q", maskURL(c.HelixURL))
+	}
+	if c.EmbeddingsDim != 0 && c.EmbeddingsDim != VectorDim {
+		return fmt.Errorf("CAPSA_EMBEDDINGS_DIM must be %d (the width of the vector indexes); %d takes the two vector indexes dropped and every vector made again", VectorDim, c.EmbeddingsDim)
 	}
 	if c.EmbeddingsBaseURL != "" {
 		if err := httpURL(c.EmbeddingsBaseURL); err != nil {
@@ -322,9 +316,6 @@ func (c *Config) Validate() error {
 		if err := httpURL(c.EmbeddingsFallbackURL); err != nil {
 			return fmt.Errorf("CAPSA_EMBEDDINGS_FALLBACK_URL must be an http(s) URL, got %q", c.EmbeddingsFallbackURL)
 		}
-	}
-	if c.VectorEFSearch < 0 {
-		return fmt.Errorf("CAPSA_VECTOR_EF_SEARCH must be 1 or more, got %d", c.VectorEFSearch)
 	}
 	// Empty means the default: a Config built by hand needs neither.
 	switch c.LogLevel {
@@ -392,24 +383,62 @@ func (c *Config) NewReranker() (rerank.Provider, error) {
 	return p, nil
 }
 
-// NewRepo returns the repository over the pool. It holds no key: capsa
-// stores plaintext, and a repository with a key is `capsa decrypt`'s alone
-// (cmd/capsa/rewrite.go).
-//
-// The word search needs pg_search created in *this* database, and the check
-// is made here, at the first connection every process makes — serve, mcp,
-// import, index — rather than at the first search, where it would surface as
-// an operator error in a handler. MigrateUp has created the extension
-// already wherever it could (the door every process passes before this
-// one); what reaches this check without it is a pool opened around it, and
-// the error says what the doctor says.
-func (c *Config) NewRepo(ctx context.Context, db *pgxpool.Pool) (*store.Repo, error) {
-	if db != nil {
-		if err := database.RequireSearchExtension(ctx, db); err != nil {
-			return nil, err //nolint:wrapcheck // the error is the doctor's own message ("pg_search …": what is missing and the fix); a prefix here hid it
+// NewClient opens the connection to the configured HelixDB server. Nothing
+// is sent: Reach and Ensure are the first calls (NewRepo, the doctor).
+func (c *Config) NewClient() (*helixdb.Client, error) {
+	var opts []helixdb.Option
+	if c.HelixAPIKey != "" {
+		opts = append(opts, helixdb.WithAPIKey(c.HelixAPIKey))
+	}
+	client, err := helixdb.New(c.HelixURL, opts...)
+	if err != nil {
+		// The client's error quotes the address as it was given, and the
+		// address may carry a password: capsa's word is the masked one.
+		return nil, fmt.Errorf("CAPSA_HELIX_URL: %w (%s)", helixdb.ErrInvalidURL, maskURL(c.HelixURL))
+	}
+	return client, nil
+}
+
+// NewRepo returns the repository over the client, once the graph has its
+// indexes: the check every process makes at its start — serve, mcp, import,
+// index — rather than at the first request, where it would surface as an
+// error in a handler. A missing index is built here; one that exists with
+// another definition, or a build the server blocks, is refused with the
+// doctor's own words (a *helixdb.DefinitionConflictError, an
+// *helixdb.IndexBuildError). dim is the provider's width, 0 without a
+// provider. A nil client keeps today's meaning: a Config built by hand in a
+// test, whose repository is built over the harness's client by the test.
+func (c *Config) NewRepo(ctx context.Context, client *helixdb.Client) (*store.Repo, error) {
+	if client != nil {
+		if _, err := client.Ensure(ctx, c.VectorWidth()); err != nil {
+			return nil, err //nolint:wrapcheck // the error is the doctor's own ("index …: …": what is missing and the fix); a prefix here hid it
 		}
 	}
-	return store.New(db), nil
+	return store.New(client), nil
+}
+
+// VectorWidth is the width the vector indexes are built at: the configured
+// provider's, and none without a provider — the two indexes exist only once
+// a width is known.
+func (c *Config) VectorWidth() uint {
+	if c.EmbeddingsBaseURL == "" || c.EmbeddingsDim <= 0 {
+		return 0
+	}
+	return uint(c.EmbeddingsDim)
+}
+
+// maskURL is a URL with its password replaced by ***, for an error, a log
+// line or a report: the address may carry one. A URL that does not parse is
+// not echoed at all.
+func maskURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(not a URL)"
+	}
+	if _, ok := u.User.Password(); ok {
+		u.User = url.UserPassword(u.User.Username(), "***")
+	}
+	return u.String()
 }
 
 // NewLogger builds the process logger from the configured level and format.
@@ -452,14 +481,14 @@ func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *s
 }
 
 // NewProvider builds the embeddings provider: nil (no vector search) when no
-// base URL is configured. A zero dimension means the stored vector size.
+// base URL is configured. A zero dimension means the index's width (VectorDim).
 func (c *Config) NewProvider() (embed.Provider, error) {
 	if c.EmbeddingsBaseURL == "" {
 		return nil, nil
 	}
 	dim := c.EmbeddingsDim
 	if dim == 0 {
-		dim = store.VectorDim
+		dim = VectorDim
 	}
 	cfg := &embed.OpenAIConfig{
 		BaseURL:     c.EmbeddingsBaseURL,
