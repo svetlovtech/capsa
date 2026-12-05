@@ -58,7 +58,8 @@ func TestTaskRankGivenOnEveryPath(t *testing.T) {
 	stats, err := f.svc.ImportBundle(ctx, "import", root, f.slug+"-import", false, false)
 	require.NoError(t, err)
 	require.NotZero(t, stats.Concepts, "the file was imported")
-	creationInstant(storedConcept(t, f, f.slug+"-import", "imported.md"))
+	// A concept's path is its file's without `.md` (okf.ConceptID).
+	creationInstant(storedConcept(t, f, f.slug+"-import", "imported"))
 }
 
 func diff64(a, b int64) int64 {
