@@ -417,7 +417,7 @@ capsa user disable NAME       # closes the door: the user's sessions are deleted
 capsa user enable NAME        # opens it again
 ```
 
-The first user cannot come from the API either: `capsa user add --login NAME` makes it, and `capsa doctor` warns while no user exists. The page at `/admin/` keeps its token gate until the new console is built ([journal 027](docs/journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md)): today the login's door is the API's three routes above, and the console in the browser tab takes the admin token as before.
+The first user cannot come from the API either: `capsa user add --login NAME` makes it, and `capsa doctor` warns while no user exists. The console at `/admin/` opens on this login — no token is pasted or stored in the browser tab — and a 401 on any route returns to it ([above](#admin-page-and-admin-api)); the decision and its record are in [journal 027](docs/journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md).
 
 **The tunnel or the proxy.** A tunnel to the loopback port needs nothing more: the browser's requests arrive from loopback. A reverse proxy on the same host must pass `Host` unchanged — the origin check compares the `Origin` the browser sends with the `Host` capsa receives — and should set `X-Forwarded-Proto: https` when the browser reaches it over TLS, which is what makes the cookie `Secure`. Behind a proxy every browser is **one peer** for the throttle: four failures inside a minute from anyone who reaches it close the login for everybody through it for the rest of the minute.
 
