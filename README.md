@@ -118,29 +118,29 @@ One `memory_search`, from the query to the answer. No LLM anywhere on the path; 
 flowchart LR
   Q["query"] --> E["embed the query"]
   E --> V["vector search over the graph's chunk index<br/>the engine's own; the model that made each vector is checked"]
-  V --> K["key-term boost: +0.02 per term, cap +0.06"]
-  K --> D["at most 2 chunks per concept in the top 5"]
-  D --> R{"reranker configured?"}
+  E -. "no provider, or it failed" .-> F["the word search, mode fts<br/>BM25 on the engine's own index: the query's words, any of them"]
+  V --> R{"reranker configured?"}
+  F --> R
   R -- yes --> X["cross-encoder re-orders 20 concepts, one chunk each"]
-  R -- no --> A
-  X --> A["answer: JSON"]
-  E -. "no provider, or it failed" .-> F["word search fallback, mode fts<br/>BM25 on the engine's own index: the query's words, any of them"]
-  F --> A
+  R -- no --> K["key-term boost, vectors only: +0.02 per term, cap +0.06"]
+  X --> D
+  K --> D["at most 2 chunks per concept in the top 5"]
+  D --> A["answer: JSON"]
 ```
 
-The filter — bundle, type, tags, current concepts only and the token's bundle restriction — is one prefilter both modes share. In vector mode only the chunks whose vector the configured model made are ranked (the model is recorded per chunk; another model's vector is pending until `capsa index` makes it again). The word search matches a word whole, with no stemming and no prefix, on an index of the whole installation; a question in one language does not find an answer written in another.
+A configured reranker is asked first, on the hits of either mode, before anything is cut: its order replaces the search's. Without one the vectors keep their order under a key-term boost, and both modes take the per-concept cap. The filter — bundle, type, tags, current concepts only and the token's bundle restriction — is one prefilter both modes share. In vector mode only the chunks whose vector the configured model made are ranked (the model is recorded per chunk; another model's vector is pending until `capsa index` makes it again). The word search matches a word whole, with no stemming and no prefix, on an index of the whole installation; a question in one language does not find an answer written in another.
 
 The answer is JSON: `mode`, `hits` — each with `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score` and `version` — `low_confidence` (advisory: nothing abstains on a score), and `fallback_reason` when the fallback answered. `fields` projects each hit: `["path", "score"]` is the search-then-get pattern — search, then `memory_get` the concepts wanted. A search is logged (query text, mode, latency, result count, top score). The contract — every input schema, every answer's shape, the byte budget — is [docs/mcp.md](docs/mcp.md).
 
-An answer by words — no embeddings endpoint — over the three concepts of `testdata/smoke`, captured on 2026-12-05 on HelixDB v0.0.21. The texts are trimmed; the keys and their order are the tool's:
+An answer by words — no embeddings endpoint — over the three concepts of `testdata/smoke`, captured on 2026-12-05 on HelixDB v0.0.21. The first hit's text is trimmed and the other two are cut to some of their keys (`…`); every key and its order is the tool's:
 
 ```json
 {
   "fallback_reason": "no embedding provider configured",
   "hits": [
     {"bundle": "smoke", "description": "The beacon service of the Harbor stack that keeps the registry of every deployed instance.", "heading": "Harbor Lighthouse", "path": "concepts/harbor-lighthouse", "score": 3.7625396, "stale": false, "status": "stable", "text": "The lighthouse is the beacon service of the Harbor monitoring stack. …", "title": "Harbor Lighthouse", "trust_tier": "human-reviewed", "type": "Service", "version": 1},
-    {"bundle": "smoke", "path": "concepts/deploys", "score": 1.7179081, "status": "stable", "title": "Deploys", "type": "Convention", "version": 1},
-    {"bundle": "smoke", "path": "concepts/telemetry-pipeline", "score": 1.0080558, "status": "draft", "title": "Telemetry pipeline", "type": "Playbook", "version": 1}
+    {"bundle": "smoke", "path": "concepts/deploys", "score": 1.7179081, "status": "stable", "title": "Deploys", "type": "Convention", "version": 1, …},
+    {"bundle": "smoke", "path": "concepts/telemetry-pipeline", "score": 1.0080558, "status": "draft", "title": "Telemetry pipeline", "type": "Playbook", "version": 1, …}
   ],
   "low_confidence": false,
   "mode": "fts"
@@ -345,7 +345,7 @@ Cobra: flags take two dashes, with a one-letter shorthand where listed. Every co
 
 `capsa eval` measures retrieval through the product — the call `memory_search` makes, in process — and scores it by the definitions of [docs/eval/recompute_agentops.py](docs/eval/recompute_agentops.py): file-level R@1/3/5/10, MRR@10 and R@5 by category. A question set is a JSON list of `{id, question, category, gold}` that references private documents: it is passed by path and never written to the tree.
 
-- `capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector\|fts [--rerank MODEL\|none] [--no-import] [-o DIR]` imports the corpus, asks every question and writes `<UTC time>-<mode>.json` and `last.json` under `--out` — aggregates and ids only; the answers only with `--raw FILE`, mode `0600`.
+- `capsa eval run --corpus DIR --questions SET.json [--slug NAME] [--mode vector\|fts] [--limit N] [--rerank MODEL\|none] [--no-import] [-o DIR]` imports the corpus (under the slug, `eval-<the directory's name>` when none is named; `--wrap`/`-w` as for an import), asks every question (`--limit` hits each, 50 by default) and writes `<UTC time>-<mode>.json` and `last.json` under `--out` — aggregates and ids only; the answers only with `--raw FILE`, mode `0600`.
 - `capsa eval score --questions SET.json HITS.json [-o FILE.json]` scores a kept answer in the runner's shape into the same document.
 - `capsa eval compare BEFORE.json [AFTER.json] [--json] [--max-drop-r5 N]` sets one scored document against another and exits 1 when R@5 or MRR@10 dropped by more than N questions (1 by default; 0 for a gate on one import). `AFTER` defaults to `last.json` beside `BEFORE`.
 
