@@ -512,7 +512,7 @@ func TestMemoryTools(t *testing.T) {
 
 	// Service errors are isError answers: the text names the tool and the
 	// cause, and never a transport failure.
-	assert.Equal(t, "Error: memory_get: get concept: capsa: not found", f.endpoint(t, f.plain["reader"]).fails("memory_get", `{"bundle":"ops","path":"ghost"}`))
+	assert.Equal(t, "Error: memory_get: not found: ops/ghost; memory_search or memory_list shows the paths of ops", f.endpoint(t, f.plain["reader"]).fails("memory_get", `{"bundle":"ops","path":"ghost"}`))
 	assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"bad","content":"---\ntitle: no type\n---\n"}`), "Error: memory_put: capsa: not a concept")
 	assert.Contains(t, e.fails("memory_search", `{"query":"x","bundle":"ghost"}`), "Error: memory_search: capsa: bundle not found: ghost")
 	// A foreign bundle reads as unknown: no difference between the two.
@@ -1150,7 +1150,7 @@ func TestSkillTools(t *testing.T) {
 	// A write creates its bundle on first use, as memory_put does.
 	assert.Equal(t, true, skill.must("skill_put", `{"bundle":"fresh","name":"x","description":"d","body":"b"}`)["created"])
 	assert.Contains(t, skill.fails("skill_get", `{"bundle":"ghost","name":"x"}`), "bundle not found: ghost")
-	assert.Contains(t, skill.fails("skill_get", `{"bundle":"ops","name":"ghost"}`), "Error: skill_get: capsa: not found")
+	assert.Contains(t, skill.fails("skill_get", `{"bundle":"ops","name":"ghost"}`), "Error: skill_get: not found: ops/ghost")
 }
 
 // memory_whoami carries the server's version and a hash of what decides
