@@ -60,8 +60,9 @@ before the first edit; it is the short list. The long explanations are in
     Han or kana characters is one term), no stemming, no prefix, the terms
     ORed, the heading not matched, ranked over the one filter both modes
     share. It names no language and it is a fallback. **Its recall on the
-    graph is not measured yet**: no number is written until it is, and every
-    report under `docs/eval/` was measured on the store the graph replaced.
+    graph is 58.6 % R@5 and MRR@10 0.419** — through the product, 75 questions,
+    2026-12-05 ([`docs/eval/helixdb.md`](docs/eval/helixdb.md)); the reports under
+    `docs/eval/` before that one were measured on the store the graph replaced.
   - Two concept types carry a meaning in the domain layer: `type: Task` (a
     lifecycle in the OKF `status` field, dependencies in `x-capsa-depends-on`,
     a lease on every claim) and `type: Skill` (the instruction text an agent
@@ -187,7 +188,7 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 | `okf/` | **Public** package: the OKF v0.3 consumer (bundle scan, concept parsing, links, trust tier, the heading chunker), the Task and Skill vocabulary (`tasks.go`), and the linter (`lint.go`, `lint_file.go`, `fix.go`). | Importable by other projects; may import nothing from `internal/`. An exported name is a commitment. |
 | `skills/capsa-setup/` | The setup skill for agents. | Keep it in step with the CLI and the settings; every command in it must run. |
 | `testdata/smoke/` | Three fictional OKF concepts for the smoke test. | |
-| `docs/` | `design.md`, `lint.md` (the linter and its rule table), `tasks-skills.md` (the Task and Skill model, the scopes rule, what is wired), `skills.md` (a skill as a folder and its files), `releases.md` (the distribution chain), `eval/` (benchmark reports), `licenses/` (the licence texts that travel with the tree), `journal/` (the decisions and the cases behind them: `journal/README.md`). | An entry in `journal/` for every decision worth re-reading (rule 11); numbers are never renumbered. A number in a document is measured, and the report or the run is named. |
+| `docs/` | `design.md`, `helixdb.md` (what was read and measured on the engine's image, with dates), `lint.md` (the linter and its rule table), `tasks-skills.md` (the Task and Skill model, the scopes rule, what is wired), `skills.md` (a skill as a folder and its files), `releases.md` (the distribution chain), `eval/` (benchmark reports), `licenses/` (the licence texts that travel with the tree), `journal/` (the decisions and the cases behind them: `journal/README.md`). | An entry in `journal/` for every decision worth re-reading (rule 11); numbers are never renumbered. A number in a document is measured, and the report or the run is named. |
 | `site/` | The landing page, published to svetlovtech.github.io/capsa by `.github/workflows/pages.yml`. | No inline scripts or styles. The fonts under `site/fonts/` are SIL OFL 1.1; their licence is in `docs/licenses/`. |
 | `.goreleaser.yml`, `.github/workflows/release.yml`, `server.json` | The release chain: archives, Linux packages, the Scoop manifest and the Homebrew cask (committed back by GoReleaser), the GHCR image, the MCP Registry entry. `docs/releases.md` is the narrative. | One product name, one pitch line, the same asset names everywhere (the README's install table, the skill, the release notes). |
 
@@ -284,7 +285,9 @@ chunk only when the configured model made its vector. Measure before
 you claim: `docs/eval/` is the benchmark and the protocol — through the product
 (`memory_search`), as `fts_bm25.md` is, not through a spike's own loader — and on one
 corpus: `docs/eval/agentops_okf.md` says which report measured which, and no table mixes them.
-**Every report there today was measured on the store the graph replaced**: a number
+**The graph's figures are in `docs/eval/helixdb.md`** — measured 2026-12-05: the
+vectors 80.0 % R@5, 90.0 % with `rerank-3-lite`, the word search 58.6 % — and every
+report before it was measured on the store the graph replaced: a number
 for the graph is written only after it is measured on it. `capsa eval run` asks the
 questions through the service — the call `memory_search` makes, in process — and
 writes the JSON that `capsa eval compare` sets against the last run, exiting 1 on a
@@ -466,9 +469,11 @@ minutes away from its first write.
   a secret of the configuration. The token is in the process's environment, which every child
   process reads — a stdio server gets the least token that suffices.
 - **The vector indexes are the engine's**, built at every start with the provider's
-  width and none without a provider. Their recall on the graph is **not measured
-  yet**: the figures of the store before it (an exact scan under 100,000 chunks, 93 %
-  of the exact top-10 past them) are history, not a promise about the graph, and
+  width and none without a provider. Their recall on the graph is **measured at one
+  scale** — 5,758 chunks: 80.0 % R@5, the same 56 of the 70 answerable questions as
+  the exact scan found (`docs/eval/helixdb.md`, 2026-12-05); another scale is not
+  measured. The figures of the store before it (an exact scan under 100,000 chunks,
+  93 % of the exact top-10 past them) are history, not a promise about the graph, and
   `CAPSA_VECTOR_EF_SEARCH` is no setting.
 - A vector with no recorded model (made before the model was kept per chunk) **keeps being
   ranked**; it is pending, and `capsa stats` counts it as `stale_embeddings` until `capsa index` has made it
@@ -595,8 +600,8 @@ what follows the release is listed as *next*.
     moved it onto the graph, where it is the engine's own index over a chunk's
     text. The numbers on record — 56 % R@5 through the product against the
     `tsvector` search's 24 % (`docs/eval/fts_bm25.md`) — were measured before
-    the graph; **the word search's recall on the graph is not measured yet**,
-    and no number is written until it is. Not built, and measured against
+    the graph; **on the graph it finds 58.6 % R@5 and MRR@10 0.419** (2026-12-05,
+    `docs/eval/helixdb.md`). Not built, and measured against
     before the graph: a hybrid with the vectors (a chunk-level RRF at 80 %
     against the vector order's 75.7 % on the default model — `docs/eval/rerank.md`)
     and matching the heading (57 % against 56 % — one question).
