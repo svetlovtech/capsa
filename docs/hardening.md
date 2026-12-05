@@ -21,11 +21,11 @@ fixture=$(realpath testdata/smoke)
 lab=$(mktemp -d)
 name="capsa-$(openssl rand -hex 5)"
 dbnet="$name-db"; front="$name-client"; writer="$name-writer"; proxy="$name-proxy"
-helix_image=ghcr.io/helixdb/helixdb:v0.0.21
-caddy_image=caddy:2.10.2-alpine
-tar_image=busybox:1.37.0
-store_image=ghcr.io/chrislusf/seaweedfs:4.56
-aws_image=amazon/aws-cli:2.32.0
+helix_image=ghcr.io/helixdb/helixdb:v0.0.21@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3
+caddy_image=caddy:2.10.2-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d
+tar_image=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+store_image=ghcr.io/chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
+aws_image=amazon/aws-cli:2.32.0@sha256:bb82c6ce5c78cd8aad48d0003ab097c858cda14f9ce389c2345c50cce0104efd
 client_image="$name-client:local"
 docker build -q -t "$client_image" .
 for image in "$helix_image" "$caddy_image" "$tar_image" "$store_image" "$aws_image"; do
@@ -44,6 +44,7 @@ chmod 644 tls.crt
 cat > Caddyfile <<'CADDY'
 {
   admin off
+  persist_config off
   auto_https disable_redirects
 }
 https://db.example.test:8443 {
@@ -157,9 +158,12 @@ export AWS_DEFAULT_REGION=us-east-1
 bucket="$name-graph"
 jq -n '{identities:[{name:"exercise",credentials:[{accessKey:env.AWS_ACCESS_KEY_ID,
   secretKey:env.AWS_SECRET_ACCESS_KEY}],actions:["Admin","Read","List","Tagging","Write"]}]}' > s3.json
+# The parent directory is 0700. The one file mounted into the container
+# must also be readable by the unprivileged SeaweedFS process.
+chmod 644 s3.json
 docker run -d --name "$name-objects" --network "$dbnet" --network-alias objects \
   -v "$lab/s3.json:/config/s3.json:ro" -v "$name-objects:/data" -e WEED_S3_SSE_KEK \
-  "$store_image" mini -dir=/data -s3.config=/config/s3.json -master.telemetry=false -admin.ui=false
+  "$store_image" mini -dir=/data -s3.config=/config/s3.json -master.telemetry=false +  -admin.ui=false -webdav=false -s3.port.iceberg=0 -s3.port.lance=0
 s3() {
   docker run --rm --network "$dbnet" -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
     -e AWS_DEFAULT_REGION "$aws_image" --endpoint-url http://objects:8333 s3api "$@"
