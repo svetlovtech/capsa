@@ -193,9 +193,9 @@ func lines(names []string) string {
 	return b.String()
 }
 
-// The three heaviest calls, as the service sends them today (2026-12-05; the
-// bearer gate's lookup of the token is one request more, and not the
-// service's). What each one decides is in run/reports/H1d.md.
+// The three heaviest calls, as the service sends them after the cuts of step
+// H1d (2026-12-05; the bearer gate's lookup of the token is one request more,
+// and not the service's). What each one decides is in run/reports/H1d.md.
 func TestRequestsPerCall(t *testing.T) {
 	svc, tr := newNameService(t)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills)
@@ -210,12 +210,7 @@ func TestRequestsPerCall(t *testing.T) {
 		t.Logf("task_create: %d requests%s", len(got), lines(got))
 		require.Equal(t, []string{
 			"page Bundle by slug (8 props)",  // the service resolves the bundle
-			"page Bundle by id (1 props)",    // GetConcept looks its slug up
-			"page Concept by key (20 props)", // the exists check
-			"page Bundle by slug (8 props)",  // bundleForWrite: the same bundle
-			"page Bundle by id (1 props)",    // decideConcept's pre-read: the slug again
-			"page Concept by key (20 props)", // decideConcept's pre-read: the same concept
-			"page Bundle by slug (1 props)",  // the store's draft lookup
+			"page Concept by key (20 props)", // the exists check, by its key
 			"concept_read",                   // the plan's read
 			"write upsert_concept",
 			"page Concept by key+key (5 props)", // the relink of a created path
@@ -230,10 +225,8 @@ func TestRequestsPerCall(t *testing.T) {
 		got := tr.take()
 		t.Logf("memory_put: %d requests%s", len(got), lines(got))
 		require.Equal(t, []string{
-			"page Bundle by slug (8 props)",
-			"page Bundle by id (1 props)",
-			"page Concept by key (20 props)",
-			"page Bundle by slug (1 props)",
+			"page Bundle by slug (8 props)",  // bundleForWrite: exists, the token may write
+			"page Concept by key (20 props)", // the pre-read
 			"concept_read",
 			"write upsert_concept",
 			"page Concept by key+key (5 props)",
@@ -249,19 +242,13 @@ func TestRequestsPerCall(t *testing.T) {
 		got := tr.take()
 		t.Logf("task_claim: %d requests%s", len(got), lines(got))
 		require.Equal(t, []string{
-			"page Bundle by slug (8 props)",
-			"page Bundle by id (1 props)",
+			"page Bundle by slug (8 props)",                           // the service resolves the bundle
 			"page Concept by key+bundle_id+type+status+key (2 props)", // the candidates
-			"depends_on",
-			"write claim_task",
-			"page Bundle by id (1 props)", // claimed reads the task: the slug again
-			"page Concept by key (20 props)",
-			"page Bundle by slug (8 props)",  // bundleForWrite: the same bundle
-			"page Bundle by id (1 props)",    // decideConcept's pre-read
-			"page Concept by key (20 props)", // the same concept, read again
-			"page Bundle by slug (1 props)",  // the store's draft lookup
-			"concept_read",
-			"write upsert_concept", // the status in_progress: the second awaited write
+			"depends_on",                     // ready or blocked
+			"write claim_task (unawaited)",   // the lease: durable with the status write below
+			"page Concept by key (20 props)", // claimed reads the task: still claimable
+			"concept_read",                   // the plan's read
+			"write upsert_concept",           // the status in_progress: the claim's one awaited write
 			"neighbors",
 		}, got)
 	})

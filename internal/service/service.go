@@ -1206,19 +1206,31 @@ const writeAttempts = 4
 // a checked write answers the conflict at once, as the caller asked.
 //
 // The bundle is a stored one or a draft the request creates: a refused
-// write leaves no empty bundle behind.
+// write leaves no empty bundle behind. A caller that resolved the bundle and
+// read the path hands both (inBundle, justRead): the bundle is not looked up
+// again, and the first round decides on what it saw — a stored bundle's
+// pre-read and its slug are round trips for nothing otherwise (step H1d).
 func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions, files *store.SkillFileSet) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
-	var res store.UpsertConceptResult
-	b, err := s.bundleForWrite(ctx, tok, slug)
-	if err != nil {
-		return nil, nil, res, err
-	}
 	var (
-		row    *store.Concept
-		stored *store.Concept
+		res      store.UpsertConceptResult
+		b        *store.Bundle
+		row      *store.Concept
+		stored   *store.Concept
+		err      error
+		known    *store.Concept // the caller's read: the first round alone
+		knownNow bool
 	)
+	if r := o.resolved; r != nil {
+		b, known, knownNow = r.bundle, r.stored, r.read
+	}
+	if b == nil {
+		if b, err = s.bundleForWrite(ctx, tok, slug); err != nil {
+			return nil, nil, res, err
+		}
+	}
 	for range writeAttempts {
-		c, row, stored, err = s.decideConcept(ctx, tok, b, p, c, o)
+		c, row, stored, err = s.decideConcept(ctx, tok, b, p, c, o, known, knownNow)
+		known, knownNow = nil, false
 		if err != nil {
 			return nil, nil, res, err
 		}
@@ -1252,9 +1264,18 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 // there is one; nil for a new path — and judges it: the type rule, the trust
 // rule, the episodes it cites. It answers the concept to store (the
 // generation rule may have restamped the file), the row to write and what
-// the write met.
-func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, o writeOptions) (next *okf.Concept, row, stored *store.Concept, err error) {
-	stored, err = s.repo.GetConcept(ctx, b.ID, p)
+// the write met. What the caller read a moment ago (known, when knownNow) is
+// the read: of a stored bundle the concept is read by its key alone, and of
+// a draft — whose id no request knows — by the bundle, as before.
+func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, o writeOptions, known *store.Concept, knownNow bool) (next *okf.Concept, row, stored *store.Concept, err error) {
+	switch {
+	case knownNow:
+		stored = known
+	case fresh(b):
+		stored, err = s.repo.GetConcept(ctx, b.ID, p)
+	default:
+		stored, err = s.repo.GetConceptOf(ctx, b, p)
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, store.ErrNotFound):
