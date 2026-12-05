@@ -11,6 +11,9 @@ For multi-hop questions the order changed. The reranked vector search found
 evidence for **82.3%**, compared with **70.9%** for word search.
 [Original runs and ranked paths](https://github.com/svetlovtech/capsa/actions/runs/47546593578)
 
+The same eight arms over dev and over holdout — a committed split of the questions — are in
+[holdout.md](holdout.md): the holdout's R@5 moves by more than one question in six of the eight.
+
 ## Measured results
 
 All eight arms ran on 2026-12-05 with capsa commit

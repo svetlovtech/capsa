@@ -29,6 +29,10 @@ to 10. A question counts once whatever the chunking under it; the vectors'
 rows are the experiment's over its own chunks, the product's rows are over the
 5,758.
 
+**No split.** The question set is private and its 70 answerable questions are too few for dev and holdout:
+every figure on this page is one of the whole set, as the two public runs were before
+[their two columns](holdout.md).
+
 ## The arms
 
 | arm | R@1 | R@3 | R@5 | R@10 | MRR@10 | how | when |
