@@ -4,14 +4,14 @@
 
 [![ghcr.io/svetlovtech/capsa:latest](https://img.shields.io/badge/ghcr.io-svetlovtech%2Fcapsa%3Alatest-333333?logo=docker&labelColor=555)](https://github.com/svetlovtech/capsa/pkgs/container/capsa) [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-333333)](https://modelcontextprotocol.io/specification/2026-07-28/) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-00675a)](CONTRIBUTING.md)
 
-**capsa** is a memory and knowledge base for AI agents over your own PostgreSQL. It stores [OKF](https://okf.md) (Open Knowledge Format) markdown bundles that an agent **searches by meaning and by words**, reads whole, writes under a version check, remembers raw notes into, and consolidates into knowledge — all over MCP (Streamable HTTP at `/mcp`, or stdio through `capsa mcp`). capsa calls no model: a search is an embedding and a sort, and a consolidation is the agent's decision over a queue capsa proposes. It stores plaintext, as safe as your PostgreSQL — there is no encryption setting ([where it went](#where-encryption-went)). Nothing is hosted but the database: the binary carries its schema and talks to any PostgreSQL with pgvector and pg_search. Landing page: [svetlovtech.github.io/capsa](https://svetlovtech.github.io/capsa/).
+**capsa** is a memory and knowledge base for AI agents over your own HelixDB. It stores [OKF](https://okf.md) (Open Knowledge Format) markdown bundles that an agent **searches by meaning and by words**, reads whole, writes under a version check, remembers raw notes into, and consolidates into knowledge — all over MCP (Streamable HTTP at `/mcp`, or stdio through `capsa mcp`). capsa calls no model: a search is an embedding and a sort, and a consolidation is the agent's decision over a queue capsa proposes. It stores plaintext, as safe as the one HelixDB server that holds it — there is no encryption setting ([where it went](#where-encryption-went)). Nothing is hosted but the database: the binary builds a missing index of its graph at start and talks to one HelixDB server, named by `CAPSA_HELIX_URL`. Landing page: [svetlovtech.github.io/capsa](https://svetlovtech.github.io/capsa/).
 
 ## Why capsa
 
 Four choices, each of which is a decision rather than a feature checkbox:
 
-- **Plaintext, and as safe as your PostgreSQL.** PostgreSQL holds the knowledge in the clear, and capsa's safety is the database's — which is a lot, once it is hardened: loopback or a Unix socket, SCRAM, a dedicated role, an encrypted volume, encrypted backups ([the recipe](#the-databases-protection)). Every feature works on it, search by words included, and there is no key to lose. capsa 0.1.0 could seal the text per value; the option was removed in 0.2.0 ([where encryption went](#where-encryption-went)). The [security model](#security-model-in-ten-lines) says exactly what the position gives.
-- **Postgres only.** No Qdrant, no Redis, no object store. One database to back up, one thing to operate; the vectors sit beside the rows the filters need, and so does the word search's index — BM25 through pg_search, an extension in the same PostgreSQL. Migrations are embedded and applied at start.
+- **Plaintext, and as safe as your HelixDB server.** The graph holds the knowledge in the clear, and capsa's safety is the server's and its host's — a server on loopback or behind a proxy you trust, a data directory on an encrypted volume, encrypted backups, telemetry off ([the recipe](#the-databases-protection)). Every feature works on it, search by words included, and there is no key to lose. capsa 0.1.0 could seal the text per value; the option was removed in 0.2.0 ([where encryption went](#where-encryption-went)). The [security model](#security-model-in-ten-lines) says exactly what the position gives.
+- **One server.** No Qdrant, no Redis, no object store. One database to back up, one thing to operate; the vectors sit on the chunks the filters need, and so does the word search's index — the engine's own BM25. There are no migrations: a missing index of the graph is built at start.
 - **OKF is the format.** A knowledge base is a directory of typed markdown files with YAML frontmatter and links: readable by agents, diffable by people, exportable 1:1 from the database with `capsa export`. capsa is a consumer of the format, not a lock-in.
 - **No LLM in capsa.** A search is an embedding, a cosine scan and a sort: no model call per query, no tokens, milliseconds. A remembered note becomes knowledge when an agent decides it does — capsa lists the queue and the nearest concepts, and records the decision; it never calls a model to make it. Point `CAPSA_EMBEDDINGS_BASE_URL` at a local Ollama or TEI and the text never leaves your host; point it at OpenRouter for the best-measured model. An optional cross-encoder reranker is a second stage you can switch on.
 
@@ -20,23 +20,23 @@ Four choices, each of which is a decision rather than a feature checkbox:
 | Way | Command | What you get |
 | --- | --- | --- |
 | GitHub Releases | [releases/latest](https://github.com/svetlovtech/capsa/releases/latest): `capsa_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows), linux/darwin/windows amd64+arm64, an SBOM per archive and `checksums.txt` | The binary, `LICENSE` and `README.md`; unpack into a directory on `PATH` |
-| Docker Compose | `git clone https://github.com/svetlovtech/capsa.git && cd capsa && docker compose up -d` | PostgreSQL (ParadeDB's image: pg_search and pgvector) + capsa on `http://127.0.0.1:8116`, built from the clone; the CLI as `docker compose exec capsa /capsa <command>`. The embeddings endpoint, key, model, query instruction and timeout, the fallback endpoint, the reranker settings, the tool groups and the vector index's width reach the container from a `.env` next to the compose file. An Ollama on the host is `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` with `CAPSA_EMBEDDINGS_MODEL=bge-m3` in that file. capsa stores plaintext. |
+| Docker Compose | `git clone https://github.com/svetlovtech/capsa.git && cd capsa && docker compose up -d` | HelixDB (`ghcr.io/helixdb/helixdb:v0.0.21`, its graph on a named volume) + capsa on `http://127.0.0.1:8116`, built from the clone; the CLI as `docker compose exec capsa /capsa <command>`. The embeddings endpoint, key, model, query instruction and timeout, the fallback endpoint, the reranker settings and the tool groups reach the container from a `.env` next to the compose file. An Ollama on the host is `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` with `CAPSA_EMBEDDINGS_MODEL=bge-m3` in that file. capsa stores plaintext. |
 | `go install` | `go install github.com/svetlovtech/capsa/cmd/capsa@latest` (Go 1.27) | The binary in `$(go env GOPATH)/bin` |
-| Container image | `docker pull ghcr.io/svetlovtech/capsa:latest` | The distroless image; it needs a database with pgvector and pg_search |
+| Container image | `docker pull ghcr.io/svetlovtech/capsa:latest` | The distroless image; it needs a HelixDB server, named by `CAPSA_HELIX_URL` |
 
 Linux packages (`.deb`, `.rpm`, `.apk`), a Scoop manifest, a Homebrew cask and an install script are built by the release chain as of the next release; [docs/releases.md](docs/releases.md) has every system, the asset names and what a release contains. From that release every archive also carries `THIRD-PARTY.md`, the licences and notices of the modules the binary is built from.
 
-You need **PostgreSQL 15+ with pgvector 0.7+ and pg_search 0.27+ (ParadeDB)**: pgvector stores the vectors (`halfvec` arrived in 0.7.0), and pg_search is what search by words runs on. The easy way is ParadeDB's image, `paradedb/paradedb:0.27.1-pg17` (tags for PostgreSQL 15 to 18), which has both installed and pg_search preloaded. On a server you already run, ParadeDB's packages for PostgreSQL 15+ are on its [GitHub Releases](https://github.com/paradedb/paradedb/releases) (Debian 12/13, Ubuntu 24.04/26.04, RHEL 9/10, macOS 15/26), and `pg_search` must be in `shared_preload_libraries` before the server restarts ([docs.paradedb.com](https://www.paradedb.com/docs/operate/deploy/self-hosted/extension), read 2026-12-04). Neither extension is "trusted": a superuser creates them once per database (`capsa doctor --fix` does that when the role may), and `capsa doctor` tells you what is missing and how to fix it, by platform. On pgvector 0.8.0 or newer the vector search also turns on the iterative scan, which keeps a search filtered to a small bundle filling its page.
+You need **a HelixDB server — v0.0.21 is what capsa is tested on**. The easy way is its image, `ghcr.io/helixdb/helixdb:v0.0.21`, on a loopback port; `docker compose up -d` runs one beside capsa, its graph on a volume. A server has no authentication of its own: keep it on loopback or behind a proxy you trust, and turn its telemetry off (`HELIX_TELEMETRY_LEVEL=off`). Give it a `HELIX_DATA_DIR` or it keeps its graph in memory and loses it at every stop. `capsa doctor` tells you whether the server is reached and ready, whether its indexes are built, and whether it keeps its data in memory only.
 
-**Licence note.** pg_search Community is AGPL-3.0 (ParadeDB's README, read 2026-12-04). It is a separate program installed into the database: capsa is Apache-2.0, speaks SQL to it, and neither links nor ships it — the ParadeDB image is referenced by name in `docker-compose.yml` and in CI, and pulled by whoever runs them.
+**Licence note.** The HelixDB server is a separate program: capsa links its Go client (Apache-2.0, [docs/licenses/README.md](docs/licenses/README.md)) and neither links nor ships the server — its image is referenced by name in `docker-compose.yml` and in CI, and pulled by whoever runs them.
 
 Bare `capsa` prints help. The server is `capsa serve`.
 
 ### The five-minute path
 
 ```bash
-# 1. a database with pgvector and pg_search (paradedb/paradedb:0.27.1-pg17 has both). --fix creates the extensions when the role may
-export CAPSA_DATABASE_URL='postgres://capsa:capsa@127.0.0.1:5432/capsa?sslmode=disable'
+# 1. a HelixDB server (docker compose up -d helix runs one on 127.0.0.1:6969). --fix builds a missing index
+export CAPSA_HELIX_URL=http://127.0.0.1:6969
 capsa doctor --fix
 
 # 2. an embeddings endpoint: what search by meaning runs on. Local, no key (Ollama):
@@ -44,7 +44,7 @@ export CAPSA_EMBEDDINGS_BASE_URL=http://127.0.0.1:11434/v1 CAPSA_EMBEDDINGS_MODE
 #    Or hosted, with the default model:
 # export CAPSA_EMBEDDINGS_BASE_URL=https://openrouter.ai/api/v1 CAPSA_EMBEDDINGS_API_KEY=sk-or-…
 
-# 3. the server: migrations first, then /mcp, /api/admin, /admin/, /healthz, /readyz
+# 3. the server: the graph's indexes first, then /mcp, /api/admin, /admin/, /healthz, /readyz
 capsa serve &
 
 # 4. a token for an agent; the plaintext is shown once
@@ -55,9 +55,9 @@ capsa import --dir testdata/smoke --slug smoke     # a tiny OKF bundle to try; -
 capsa stats                                       # pending_chunks should be 0
 ```
 
-This run stores plaintext — the only way capsa stores ([where encryption went](#where-encryption-went)); what protects it is the database's ([the recipe](#the-databases-protection)). Without an embeddings endpoint the server starts too, and search falls back to the words alone — BM25 through pg_search: a fallback, not a peer. On the benchmark corpus it finds 56 % of the answers in the top five, where the vectors find 87 % ([Retrieval quality](#retrieval-quality)). Chunks left pending wait for an endpoint; with one, a chunk the model cannot take does not hold the others back — each pass embeds what it can, leaves that chunk pending and tries it again on the next, counting it as `failed`.
+This run stores plaintext — the only way capsa stores ([where encryption went](#where-encryption-went)); what protects it is the server's ([the recipe](#the-databases-protection)). Without an embeddings endpoint the server starts too, and search falls back to the words alone — BM25, the engine's own index: a fallback, not a peer. **Its recall on the graph is not measured yet**; the numbers under [Retrieval quality](#retrieval-quality) were measured on the store the graph replaced. Chunks left pending wait for an endpoint; with one, a chunk the model cannot take does not hold the others back — each pass embeds what it can, leaves that chunk pending and tries it again on the next, counting it as `failed`.
 
-Every setting can also live in a `.env` file in the working directory (copy `.env.example`); **the file wins over the environment.** Hand the whole setup to the agent that will use the memory with [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md): preflight, three install paths (Docker Compose, binary, fully native with PostgreSQL and Ollama on the host and a service unit), tokens, clients, import, the hand-over to another machine, troubleshooting.
+Every setting can also live in a `.env` file in the working directory (copy `.env.example`); **the file wins over the environment.** Hand the whole setup to the agent that will use the memory with [skills/capsa-setup/SKILL.md](skills/capsa-setup/SKILL.md): preflight, three install paths (Docker Compose, binary, fully native with a HelixDB server and Ollama on the host and a service unit), tokens, clients, import, the hand-over to another machine, troubleshooting.
 
 ### Connect an MCP client
 
