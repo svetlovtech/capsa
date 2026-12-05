@@ -24,7 +24,7 @@ func runArgsStdin(t *testing.T, in string, args ...string) (int, captured) {
 	prev := os.Stdin
 	os.Stdin = r
 	t.Cleanup(func() { _ = r.Close() })
-	_, err = io.WriteString(w, in)
+	_, err = w.WriteString(in)
 	require.NoError(t, err)
 	require.NoError(t, w.Close())
 	code, out := runArgs(t, args...)
