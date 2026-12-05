@@ -23,27 +23,23 @@ import (
 
 var recentQueriesRe = regexp.MustCompile(`in ([\d,]+) recent queries`)
 
-// recentQueries is the engine's counter of the queries it ran.
+// recentQueries is the engine's counter of the queries it ran, or -1 when
+// the diagnostics do not carry it: once another test left the checks of
+// missing indexes or unbounded scans in their warning state, their text
+// names the scans and no longer the counter. The count is a measurement to
+// print, never an assertion — the report gives its runs.
 func recentQueries(t *testing.T, f serviceFixture) int {
 	t.Helper()
 	checks, err := f.client.Diagnostics(t.Context())
 	require.NoError(t, err)
 	for _, c := range checks {
-		if c.ID != "queries.unbounded_scans" {
-			continue // the check whose detail carries the counter
-		}
 		if m := recentQueriesRe.FindStringSubmatch(c.Summary + " " + c.Detail); m != nil {
 			n, err := strconv.Atoi(strings.ReplaceAll(m[1], ",", ""))
 			require.NoError(t, err)
 			return n
 		}
 	}
-	var ids []string
-	for _, c := range checks {
-		ids = append(ids, c.ID+": "+c.Summary)
-	}
-	t.Fatalf("the diagnostics count no queries: %s", strings.Join(ids, " | "))
-	return 0
+	return -1
 }
 
 // seedTaskNative writes an open task the way a concept write does, in one
@@ -132,6 +128,10 @@ func TestClaimNextRequestsMeasured(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, claimed)
 			after := recentQueries(t, f)
+			if before < 0 || after < 0 {
+				t.Logf("MEASURE requests of one task_claim next on %s: not counted here (the diagnostics name scans, not the counter); it took %s", c.name, claimed.Path)
+				return
+			}
 			t.Logf("MEASURE requests of one task_claim next on %s: %d (counter %d → %d); it took %s", c.name, after-before, before, after, claimed.Path)
 		})
 	}
@@ -179,7 +179,10 @@ func TestClaimNextRequestsMeasured(t *testing.T) {
 	}
 
 	// What the server says of its queries once the boards were read: the
-	// lines of the `queries` checks, printed for the report.
+	// lines of the `queries` checks, printed for the report. The diagnostics
+	// remember the queries of the whole test binary: run after other tests,
+	// they name those tests' scans too — the report's line is from a run of
+	// this test alone.
 	f := newServiceFixture(t)
 	checks, err := f.client.Diagnostics(t.Context())
 	require.NoError(t, err)

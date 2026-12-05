@@ -228,8 +228,8 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 31)
-	require.Len(t, withVectors, 33)
+	require.Len(t, plain, 32) // +1: concept.rank, the task queue's order (P3g)
+	require.Len(t, withVectors, 34)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
@@ -241,7 +241,7 @@ func TestIndexes(t *testing.T) {
 		require.True(t, contains(withVectors, name))
 	}
 	for _, name := range []string{
-		IdxBundleSlug, IdxBundleID, IdxConceptKey, IdxConceptKeyRange, IdxConceptID, IdxConceptBundleID, IdxConceptType, IdxConceptStatus,
+		IdxBundleSlug, IdxBundleID, IdxConceptKey, IdxConceptKeyRange, IdxConceptID, IdxConceptBundleID, IdxConceptType, IdxConceptStatus, IdxConceptRank,
 		IdxChunkText, IdxChunkPending, IdxChunkEmbeddingModel,
 		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel,
 		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
