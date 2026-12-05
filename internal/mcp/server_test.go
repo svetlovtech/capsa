@@ -1121,6 +1121,16 @@ func TestTaskTools(t *testing.T) {
 	assert.Equal(t, last["note"].(map[string]any)["id"], notes[0].(map[string]any)["id"], "newest first")
 	assert.Equal(t, "the last word", notes[0].(map[string]any)["text"])
 	assert.Equal(t, f.token(t, "writer").ID, notes[0].(map[string]any)["actor"], "a note names the token by its id, as an audit row does")
+	// The listing counts the journal per task: the tasks without one say 0.
+	listed := reader.must("task_list", `{"bundle":"ops","status":"all"}`)["tasks"].([]any)
+	for _, row := range listed {
+		task := row.(map[string]any)
+		if task["path"] == "tasks/third" {
+			assert.Equal(t, float64(13), task["notes"], "twelve notes and the last word")
+		} else {
+			assert.Equal(t, float64(0), task["notes"], "%s has no journal", task["path"])
+		}
+	}
 
 	// Pages: a cursor walks the listing and is bound to it.
 	for i := range 25 {

@@ -104,6 +104,10 @@ type TaskView struct {
 	// lease: what ClaimNextTask hands out.
 	Ready bool       `json:"ready"`
 	Lease *LeaseView `json:"lease,omitempty"`
+	// Notes is how many notes the task's journal carries — where the
+	// workers before stopped. A count, never the notes: task_claim's answer
+	// carries the newest, the admin API a page.
+	Notes int `json:"notes"`
 }
 
 // ClaimedTask is a task together with the lease that holds it. The view is
@@ -719,10 +723,14 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 			live[l.ConceptID] = l
 		}
 	}
+	counts, err := s.repo.CountTaskNotes(ctx, ids)
+	if err != nil {
+		return nil, "", wrap("count task notes", err)
+	}
 	views := make([]TaskView, 0, len(rows))
 	for i := range rows {
 		r := &rows[i]
-		v := TaskView{Path: r.Path, Title: r.Title, Status: okf.TaskStatusOf(r.Status), Version: r.Version, DependsOn: []string{}}
+		v := TaskView{Path: r.Path, Title: r.Title, Status: okf.TaskStatusOf(r.Status), Version: r.Version, DependsOn: []string{}, Notes: counts[r.ID]}
 		for _, d := range deps {
 			if d.SrcPath != r.Path {
 				continue
