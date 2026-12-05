@@ -99,14 +99,18 @@ func TestConceptWriteTakesOneOfItsLanes(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rd.chunks, 2)
 	assert.Equal(t, "third", rd.chunks[1].text)
-	versions, err := r.Rows(ctx, NewPage(helixdb.LabelVersion).Props("version", "actor", "content_hash"))
+	// The versions are read from the concept — the store's own read. A page
+	// over the label reads every Version node, which the engine's diagnostics
+	// name; the suite leaves none behind.
+	versions, err := r.ListVersions(ctx, res.ID)
 	require.NoError(t, err)
 	require.Len(t, versions, 2)
 	actors := map[int]string{}
 	for i := range versions {
-		actors[versions[i].Int("version")] = versions[i].Str("actor")
+		actors[versions[i].Version] = versions[i].Actor
 	}
 	assert.Equal(t, map[int]string{1: "import", 2: "agent"}, actors, "each version node is the write that made it")
+	assert.Empty(t, engineNames(ctx, t, r.client, "every Version node"), "no page of the suite reads every Version node")
 
 	got, err := r.GetConcept(ctx, b.ID, "a")
 	require.NoError(t, err)
