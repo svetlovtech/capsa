@@ -11,10 +11,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The concept write: read–decide–write in one request (doc.go, rule 5).
@@ -64,11 +66,14 @@ type conceptRead struct {
 	hash    string
 	chunks  []storedChunk
 	files   []storedFile
+	// createdAt is the node's when it carries one: a concept rewritten
+	// into a Task takes it as its default rank (tasks.go, P3g).
+	createdAt *time.Time
 }
 
 var conceptProps = []string{"$id", "bundle_id", "path", "type", "title", "description", "tags", "status", "stale_after",
 	"stale_malformed", "superseded_by", "trust_tier", "frontmatter", "body", "content", "content_hash",
-	"version", "created_by", "created_at", "updated_at"}
+	"version", "created_by", "created_at", "updated_at", taskRank}
 
 // readConcept is the read of a write: the concept under the key, its chunks
 // and its files, in one snapshot. A concept that is not there is a zero read,
@@ -78,7 +83,7 @@ func (r *Repo) readConcept(ctx context.Context, key string) (rd conceptRead, err
 		return helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq("key", helix.ExprVal(key)))
 	}
 	q := helix.ReadQuery("concept_read")
-	q.VarAs("cn", at().ValueMap("$id", "version", "content_hash"))
+	q.VarAs("cn", at().ValueMap("$id", "version", "content_hash", "created_at"))
 	q.VarAs("k", at().Out(helixdb.EdgeHasChunk).ValueMap("heading", "text", "embedding", "embedding_model", "pending"))
 	q.VarAs("sf", at().Out(helixdb.EdgeHasFile).ValueMap("path", "sha256"))
 	var out map[string]json.RawMessage
@@ -94,6 +99,10 @@ func (r *Repo) readConcept(ctx context.Context, key string) (rd conceptRead, err
 	}
 	if len(rows) == 1 {
 		rd.found, rd.version, rd.hash = true, rows[0].Int("version"), rows[0].Str("content_hash")
+		if rows[0].Has("created_at") {
+			at := rows[0].Time("created_at")
+			rd.createdAt = &at
+		}
 		if err := rows[0].Err(); err != nil {
 			return rd, fmt.Errorf("get concept: %w", err)
 		}
@@ -128,6 +137,10 @@ func conceptOf(row *Row) (*Concept, error) {
 		TrustTier: row.Str("trust_tier"), Frontmatter: []byte(row.Str("frontmatter")), Body: row.Str("body"), Content: row.Str("content"),
 		ContentHash: row.Str("content_hash"), Version: row.Int("version"), CreatedBy: row.Str("created_by"),
 		CreatedAt: row.Time("created_at"), UpdatedAt: row.Time("updated_at"),
+	}
+	if row.Has(taskRank) {
+		rank := row.Int64(taskRank)
+		c.Rank = &rank
 	}
 	return c, row.Err()
 }
@@ -178,6 +191,9 @@ type conceptPlan struct {
 	// word search's opt-in normalisation on, every chunk row carries its
 	// `text_norm` (fts_norm.go).
 	normalise bool
+	// createdAt is the stored node's when it carries one: a concept
+	// rewritten into a Task takes it as its default rank (P3g).
+	createdAt *time.Time
 }
 
 // filePlan is a write's skill files: the rows the request writes and whether
@@ -200,7 +216,7 @@ type filePlan struct {
 //
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func plan(c *Concept, o WriteOptions, rd conceptRead, slug string, normalise bool) (*conceptPlan, error) {
-	p := &conceptPlan{normalise: normalise}
+	p := &conceptPlan{normalise: normalise, createdAt: rd.createdAt}
 	if rd.found {
 		p.read = rd.version
 	}
@@ -691,6 +707,14 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	}
 	sets = append(sets, taskRankProps(c, w, false)...) // only a rank the file names
 	w.Set("set", "uch", "uch", sets, removes...)
+	if c.Type == okf.TaskType && c.Rank == nil && p.createdAt != nil {
+		// A concept rewritten into a Task gets its default rank in the same
+		// write — the creation's instant, as the create lane gives it
+		// (tasks.go, P3g): a task without a rank is on no page of the queue.
+		// Guarded by "no rank yet": one set meanwhile — a reorder's — stays.
+		w.When("ur", "set", Of("set", helix.PredNot(helix.PredHasKey(taskRank))))
+		w.Set("rk", "ur", "ur", helix.Props{helix.Prop(taskRank, w.I64("rank", Millis(*p.createdAt)))})
+	}
 	under("uch")
 	if o.Audit != nil {
 		w.CounterIf("uch", helixdb.AuditCounter)

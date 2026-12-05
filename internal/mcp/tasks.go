@@ -27,8 +27,9 @@ var (
 	}
 	taskListTool = &gomcp.Tool{
 		Name: "task_list",
-		Description: "See a bundle's open tasks in path order: ready ones task_claim takes, blocked ones with blocked_by; " +
-			"other statuses with status (all for every one). Tasks are work, not knowledge: memory_search never shows them. Follow next_cursor.",
+		Description: "See a bundle's open tasks in path order, each with rank — the board's order task_claim next follows, lowest first: " +
+			"ready ones task_claim takes, blocked ones with blocked_by; other statuses with status (all for every one). " +
+			"Tasks are work, not knowledge: memory_search never shows them. Follow next_cursor.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(taskListSchema),
 	}
