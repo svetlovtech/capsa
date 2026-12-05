@@ -13,9 +13,9 @@ import (
 )
 
 // board is one read of the board, decoded: the columns by their status.
-func board(t *testing.T, h http.Handler, admin, slug string) map[string]map[string]any {
+func board(t *testing.T, h http.Handler, admin string) map[string]map[string]any {
 	t.Helper()
-	r := call(t, h, "GET", "/api/admin/bundles/"+slug+"/tasks/board", admin, "")
+	r := call(t, h, "GET", "/api/admin/bundles/ops/tasks/board", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	return columnsOf(t, r.obj()["columns"])
 }
@@ -27,8 +27,9 @@ func columnsOf(t *testing.T, raw any) map[string]map[string]any {
 	out := map[string]map[string]any{}
 	for _, c := range raw.([]any) {
 		m := c.(map[string]any)
-		var paths []string
-		for _, card := range m["cards"].([]any) {
+		shown := m["cards"].([]any)
+		paths := make([]string, 0, len(shown))
+		for _, card := range shown {
 			paths = append(paths, card.(map[string]any)["path"].(string))
 		}
 		out[m["status"].(string)] = map[string]any{"count": m["count"], "paths": paths, "more": m["more"], "cards": m["cards"]}
@@ -64,8 +65,9 @@ func TestAdminTaskBoard(t *testing.T) {
 	r := call(t, h, "GET", "/api/admin/bundles/ops/tasks/board", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	cols := columnsOf(t, r.obj()["columns"])
-	var statuses []string
-	for _, c := range r.obj()["columns"].([]any) {
+	listed := r.obj()["columns"].([]any)
+	statuses := make([]string, 0, len(listed))
+	for _, c := range listed {
 		statuses = append(statuses, c.(map[string]any)["status"].(string))
 	}
 	assert.Equal(t, []string{"open", "in_progress", "done", "failed", "cancelled"}, statuses, "the five columns, in order")
@@ -121,7 +123,7 @@ func TestAdminTaskMove(t *testing.T) {
 	r = move(`{"path":"tasks/a","to":"in_progress"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, "in_progress", r.obj()["status"])
-	cols := board(t, h, admin, "ops")
+	cols := board(t, h, admin)
 	assert.Equal(t, []string{"tasks/b", "tasks/c"}, cols["open"]["paths"])
 	assert.Equal(t, "tasks/c", nextOf(t, h, admin, "ops"))
 	a := cardOf(t, cols["in_progress"], "tasks/a")
@@ -147,7 +149,7 @@ func TestAdminTaskMove(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), agent, "ops", "tasks/c", "")
 	require.NoError(t, err)
-	cols = board(t, h, admin, "ops")
+	cols = board(t, h, admin)
 	assert.Equal(t, []string{"tasks/a", "tasks/c"}, cols["in_progress"]["paths"])
 	assert.Equal(t, "worker", cardOf(t, cols["in_progress"], "tasks/c")["lease"].(map[string]any)["holder"])
 	r = move(`{"path":"tasks/c","to":"done"}`)
@@ -162,7 +164,7 @@ func TestAdminTaskMove(t *testing.T) {
 	// The session's own card completes; the blocked one becomes ready.
 	r = move(`{"path":"tasks/a","to":"done"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	cols = board(t, h, admin, "ops")
+	cols = board(t, h, admin)
 	assert.Equal(t, []string{"tasks/b"}, cols["open"]["paths"])
 	assert.Equal(t, true, cardOf(t, cols["open"], "tasks/b")["ready"])
 	assert.Equal(t, "tasks/b", nextOf(t, h, admin, "ops"))
@@ -187,7 +189,7 @@ func TestAdminTaskMove(t *testing.T) {
 	r = move(`{"path":"tasks/a","to":"in_progress"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, "in_progress", r.obj()["status"])
-	cols = board(t, h, admin, "ops")
+	cols = board(t, h, admin)
 	assert.Equal(t, []string{"tasks/a", "tasks/c"}, cols["in_progress"]["paths"])
 	assert.True(t, strings.HasPrefix(cardOf(t, cols["in_progress"], "tasks/a")["lease"].(map[string]any)["holder"].(string), "admin:"), "the session holds it again")
 	assert.Empty(t, cols["done"]["paths"])

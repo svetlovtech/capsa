@@ -85,10 +85,11 @@ func (s *Service) TaskBoard(ctx context.Context, tok *store.Token, slug string, 
 	for i, st := range boardStatuses {
 		at[st] = i
 	}
-	for _, r := range rows {
+	for i := range rows {
+		r := &rows[i]
 		titles[r.Path] = r.Title
 		if ci, ok := at[okf.TaskStatusOf(r.Status)]; ok {
-			cols[ci] = append(cols[ci], r) // a status outside the vocabulary is no column
+			cols[ci] = append(cols[ci], *r) // a status outside the vocabulary is no column
 		}
 	}
 	board := &TaskBoard{Bundle: b.Slug, Total: len(rows), Columns: make([]BoardColumn, len(boardStatuses))}
@@ -102,17 +103,18 @@ func (s *Service) TaskBoard(ctx context.Context, tok *store.Token, slug string, 
 	if err != nil {
 		return nil, err
 	}
-	for i, v := range views {
-		ci := at[v.Status]
+	for i := range views {
+		ci := at[views[i].Status]
 		card := BoardCard{TaskView: views[i], WaitsFor: []BoardDep{}}
-		for _, p := range v.BlockedBy {
+		for _, p := range views[i].BlockedBy {
 			card.WaitsFor = append(card.WaitsFor, BoardDep{Path: p, Title: titles[p]})
 		}
 		board.Columns[ci].Cards = append(board.Columns[ci].Cards, card)
 	}
-	for _, c := range board.Columns[0].Cards {
-		if c.Ready {
-			board.Next = c.Path
+	first := board.Columns[0].Cards
+	for i := range first {
+		if first[i].Ready {
+			board.Next = first[i].Path
 			break
 		}
 	}
