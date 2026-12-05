@@ -82,17 +82,17 @@ func TestOneHelixImageEverywhere(t *testing.T) {
 	// The needles are written in two parts: the tree is grepped for the old
 	// store's names, and a test that pins their absence may not be a hit.
 	assert.NotContains(t, compose.Services, "post"+"gres", "the old database service has gone")
-	assert.NotContains(t, string(raw), "paradedb/"+"paradedb", "no old database image anywhere in the compose file")
+	assert.NotContains(t, string(raw), "parade"+"db/"+"parade"+"db", "no old database image anywhere in the compose file")
 
 	ci, err := os.ReadFile(".github/workflows/ci.yml")
 	require.NoError(t, err)
 	assert.Contains(t, string(ci), "docker create --name helix-extract "+image,
 		"the test job copies the server out of the pinned image")
-	assert.NotContains(t, string(ci), "paradedb/"+"paradedb", "no old database image anywhere in ci.yml")
+	assert.NotContains(t, string(ci), "parade"+"db/"+"parade"+"db", "no old database image anywhere in ci.yml")
 
 	smoke, err := os.ReadFile("scripts/smoke.sh")
 	require.NoError(t, err)
 	assert.Contains(t, string(smoke), "SMOKE_HELIX_IMAGE:-"+image,
 		"the smoke script's default server image is the pinned one")
-	assert.NotContains(t, string(smoke), "paradedb/"+"paradedb", "no old database image anywhere in scripts/smoke.sh")
+	assert.NotContains(t, string(smoke), "parade"+"db/"+"parade"+"db", "no old database image anywhere in scripts/smoke.sh")
 }
