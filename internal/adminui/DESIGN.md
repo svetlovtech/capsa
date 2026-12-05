@@ -185,6 +185,8 @@ how many wait and since when (the oldest); one line says the console
 consolidates nothing. The episode log and the mark bar follow below it, as
 they are.
 
+**The board (the React screen at `/admin/board`).** Five columns under a rule each — open, in progress, done, failed, cancelled — never a card grid: a card is a row between rules, **its place in the margin** in tabular figures (the ledger's figure, as the playground's score), the title in the serif, the facts in the monospace; the first ready card of Open carries an ink rule at its left edge and the chip «Next for task_claim». **Keyboard first**: the grip at a card's left edge takes the arrows — up and down reorder the card in its column, left and right take it where a transition exists — and a live region names the column and the place; the pointer drags second, and nothing is animated, so nothing moves under `prefers-reduced-motion`. **A refused move is an alert**, not a silent return: the card's title, the column it stayed in, the server's reason and who holds it until when. «Updated 3 s ago» in place of a pulsing dot; a failed poll is a line with its reason and «Try again». One primary button a view («New task»); cancel and fail ask once in the dialog, reopen and a reorder do not.
+
 **Episode log and the mark bar.** The Episodes zone lists the newest notes
 with their place — `waiting` in the consolidation queue, or the outcome
 that took them out (`applied`, `noop`, `review`) — and `Cited by`, the
