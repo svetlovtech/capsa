@@ -170,7 +170,10 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if len(hits) > 0 {
 		top = &hits[0].Score
 	}
-	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top)
+	// Two writes end a search: the row of the query log goes unawaited, and
+	// the token's touch — awaited — makes it durable with it. A request sent
+	// alone is never unawaited; these two always go together.
+	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top, store.Unawaited())
 	_ = s.repo.TouchToken(ctx, tok.ID)
 	return res, nil
 }
