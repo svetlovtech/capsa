@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -260,6 +261,14 @@ func (s *Server) taskUpdate(ctx context.Context, _ *gomcp.CallToolRequest, in ta
 		return invalid("task_update", "unknown action %q", in.Action), out, nil
 	}
 	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrTaskNotClaimed):
+			// No lease of this token is on the task — never claimed, or
+			// released: the way in is the claim.
+			return fail("task_update", fmt.Errorf("%s/%s is not claimed by this token; task_claim it first", in.Bundle, in.Path)), out, nil
+		case errors.Is(err, store.ErrNotFound):
+			return notFound("task_update", in.Bundle, in.Path, "task_list shows the tasks of "+in.Bundle, err), out, nil
+		}
 		return fail("task_update", err), out, nil
 	}
 	out = taskUpdateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version}

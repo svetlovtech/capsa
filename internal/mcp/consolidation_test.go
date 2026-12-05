@@ -336,7 +336,7 @@ func TestConsolidationGroup(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
 		"reader": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "skill_list", "skill_get", "memory_whoami"},
-		"writer": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
+		"writer": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
 			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "memory_whoami"},
 	} {
 		t.Run(profile, func(t *testing.T) {
@@ -372,7 +372,7 @@ func TestConsolidationGroup(t *testing.T) {
 	// With it alone, memory is still there.
 	only := New(f.svc, Options{Version: "test", Groups: []string{GroupConsolidate}})
 	oe := &endpoint{t: t, url: served(t, only), token: f.plain["admin"]}
-	assert.Equal(t, []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_put", "memory_deprecate", "memory_remember",
+	assert.Equal(t, []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
 		"memory_inbox", "memory_consolidate", "memory_whoami"}, mustNames(t, oe))
 	// Every group: twenty, in the house order.
 	assert.Equal(t, 20, len(mustNames(t, f.endpoint(t, f.plain["admin"]))))
@@ -386,7 +386,7 @@ func TestDerivedFrom(t *testing.T) {
 	first := f.remember(t, "ops", "The rollback script verifies the row counts after it runs.")
 	second := f.remember(t, "ops", "A note that cites the same concept later.")
 	file := "---\ntype: How-to\ntitle: Rollback\n---\n# Rollback\n\nRun the rollback script.\n"
-	r := e.must("memory_put", `{"bundle":"ops","path":"runbooks/rollback","content":`+js(file)+`,"expected_version":0,"derived_from":[`+id(first)+`]}`)
+	r := e.must("memory_store", `{"bundle":"ops","path":"runbooks/rollback","content":`+js(file)+`,"expected_version":0,"derived_from":[`+id(first)+`]}`)
 	assert.Equal(t, float64(1), r["version"])
 	content := e.must("memory_get", `{"bundle":"ops","path":"runbooks/rollback"}`)["content"].(string)
 	assert.Contains(t, content, "x-capsa-derived-from: ["+id(first)+"]", "the key in the file")
@@ -407,10 +407,10 @@ func TestDerivedFrom(t *testing.T) {
 	// refuses an empty list, a zero and too many.
 	f.put(t, "beta", "x", "---\ntype: Note\n---\nX.\n")
 	other := f.remember(t, "beta", "A note of another bundle.")
-	assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"runbooks/other","content":`+js(file)+`,"derived_from":[`+id(other)+`]}`), "Error: memory_put:")
-	assert.Equal(t, "Error: memory_get: get concept: capsa: not found", e.fails("memory_get", `{"bundle":"ops","path":"runbooks/other"}`))
+	assert.Contains(t, e.fails("memory_store", `{"bundle":"ops","path":"runbooks/other","content":`+js(file)+`,"derived_from":[`+id(other)+`]}`), "Error: memory_store:")
+	assert.Equal(t, "Error: memory_get: not found: ops/runbooks/other; memory_search or memory_list shows the paths of ops", e.fails("memory_get", `{"bundle":"ops","path":"runbooks/other"}`))
 	for _, ids := range []string{`[]`, `[0]`, `[` + strings.TrimSuffix(strings.Repeat("1,", 201), ",") + `]`} {
-		assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"runbooks/x","content":`+js(file)+`,"derived_from":`+ids+`}`), "derived_from", ids)
+		assert.Contains(t, e.fails("memory_store", `{"bundle":"ops","path":"runbooks/x","content":`+js(file)+`,"derived_from":`+ids+`}`), "derived_from", ids)
 	}
 
 	// A task cites its episodes the same way: work that came out of a note.
