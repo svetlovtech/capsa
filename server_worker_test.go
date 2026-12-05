@@ -51,16 +51,20 @@ func (h logSignal) waitLog(t *testing.T, s string) {
 // — at start, so a restart frees what ran out while the server was down, and
 // then at every interval, so a worker that goes silent loses its task.
 func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
-	pool := testdb.New(t)
-	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", IndexInterval: 40 * time.Millisecond}, nil)
+	client := testdb.New(t)
+	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 40 * time.Millisecond}, nil)
 	logs := logSignal(make(chan string, 16))
-	require.NoError(t, srv.Start(context.Background(), pool, slog.New(logs)))
-	assert.False(t, srv.svc.HasEmbeddings(), "full-text only: the worker used to return at once here")
+	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
+	assert.False(t, srv.svc.HasEmbeddings(), "word-search only: the worker used to return at once here")
 	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
+	// A claim stores `lease_until` as epoch millis; the test moves it into
+	// the past with the engine's own clock — the server's clock decides a
+	// lease's end, so the fixture borrows it — a number, as a claim writes.
 	expire := func(conceptPath string) {
-		_, err := pool.Exec(t.Context(), `UPDATE memory_task_leases SET lease_until = now() - interval '1 hour'
-			WHERE concept_id = (SELECT id FROM memory_concepts WHERE path = $1)`, conceptPath)
+		_, err := client.Cypher(t.Context(), "test_expire_lease",
+			"MATCH (c:Concept {key: $key}) SET c.lease_until = timestamp() - 3600000",
+			map[string]any{"key": "kb/" + conceptPath})
 		require.NoError(t, err)
 	}
 
@@ -99,10 +103,10 @@ func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
 // read the inbox is clustered by the first read after the next tick. The log
 // line says how many, never a note.
 func TestWorkerEmbedsWaitingEpisodes(t *testing.T) {
-	pool := testdb.New(t)
-	srv := NewServer(&Config{DatabaseURL: "postgres://u:p@db:5432/capsa", IndexInterval: 40 * time.Millisecond}, embed.NewFake(1024))
+	client := testdb.New(t)
+	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 40 * time.Millisecond}, embed.NewFake(1024))
 	logs := logSignal(make(chan string, 64))
-	require.NoError(t, srv.Start(context.Background(), pool, slog.New(logs)))
+	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
 	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	const note = "ЗаметкаCANARY-5177c2-worker: the worker must never log a note"
@@ -124,9 +128,16 @@ func TestWorkerEmbedsWaitingEpisodes(t *testing.T) {
 		}
 	}
 drained:
-	var vector bool
-	require.NoError(t, pool.QueryRow(t.Context(), `SELECT embedding IS NOT NULL FROM memory_episodes WHERE id = $1`, id).Scan(&vector))
-	assert.True(t, vector, "the pass gave the episode its backlog vector")
+	// The backlog vector is the store's to read: the queue carries it once
+	// the pass gave it one (nil until then).
+	repo := store.New(client)
+	b, err := repo.GetBundle(t.Context(), "kb")
+	require.NoError(t, err)
+	queue, err := repo.ListEpisodeQueue(t.Context(), b.ID, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, queue, 1)
+	assert.Equal(t, id, queue[0].ID, "the episode of the note that was remembered")
+	require.NotNil(t, queue[0].Vector, "the pass gave the episode its backlog vector")
 	page, err := srv.svc.Inbox(t.Context(), tok, "kb", 0, 0)
 	require.NoError(t, err)
 	assert.Equal(t, "vector", page.Mode)
