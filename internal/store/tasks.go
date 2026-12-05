@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -407,21 +408,56 @@ const candidatePage = 50
 // a task without a status, which the parser reads as stable, is open.
 var queueStatuses = []string{okf.TaskOpen, okf.StatusStable}
 
-// ClaimNextReadyTask claims the first ready task of the bundle in path
-// order: open, every dependency done, no live lease. prefix limits the
-// candidates to a path prefix ("" is the whole bundle); an unknown bundle
-// is nothing ready.
+// taskRank is the property of a Task's place in the board's order — an i64
+// under a range index — and the queue's sort key (P3g; journal 027).
+const taskRank = "rank"
+
+// taskRankProps is what a concept write sets as a Task's rank (P3g): the
+// file's x-capsa-rank when it names an integer, and — at the creation of a
+// task whose file names none — the request's clock, the instant of
+// `created_at`: where nobody ordered anything, the board is in creation
+// order, the oldest ready first. An update whose file names no rank keeps
+// the stored one: the order of the board is not a content write's to drop.
+// A concept of another type gets nothing.
+func taskRankProps(c *Concept, w *writeBatch, creating bool) helix.Props {
+	switch {
+	case c.Type != okf.TaskType:
+		return nil
+	case creating && c.Rank != nil:
+		// A name a lane: both lanes are built in one request when no
+		// expected version is given, and a parameter declared twice is
+		// refused whole ("rank: helix: duplicate parameter").
+		return helix.Props{helix.Prop(taskRank, w.I64("rank", *c.Rank))}
+	case c.Rank != nil:
+		return helix.Props{helix.Prop(taskRank, w.I64("rank_u", *c.Rank))}
+	case creating:
+		return helix.Props{helix.Prop(taskRank, now())}
+	}
+	return nil
+}
+
+// ClaimNextReadyTask claims the first ready task of the bundle in the
+// board's order — the lowest rank first (P3g; journal 027: the board's order
+// is the agents' queue): open, every dependency done, no live lease. prefix
+// limits the candidates to a path prefix ("" is the whole bundle); an
+// unknown bundle is nothing ready.
 //
 // There is no skip-locked here: the queue is a page of candidates and then
 // the guarded claims (journal 029). The candidates are the bundle's open
-// tasks in key order — a native page, cut at the prefix — and "ready" is
-// judged in Go from the depends_on edges; each candidate in order goes
-// through the claim's own request. A claim that lost a race (the lane
-// empty) moves to the next candidate; a lost page to the next page. Two
+// tasks under the prefix — a native page in the rank index's order — and
+// "ready" is judged in Go from the depends_on edges; each candidate in
+// order goes through the claim's own request. A claim that lost a race (the
+// lane empty) moves to the next candidate. A full page is followed by the
+// next one, which reads `rank >= ` its last row's rank — an inclusive bound,
+// so a tie on the boundary comes back and is not skipped: the rows shown
+// already are dropped here, and inside a page a tie is in path order. Two
 // workers pulling at once get two different tasks, never the same one; and
 // no two ever hold one task, whoever lost the race. What this is not is one
 // statement: a dependency reopened between the page and the claim is not
-// seen, and a caller that must be exact checks again after the claim.
+// seen, and a caller that must be exact checks again after the claim. And a
+// page cannot tell apart more tasks than it holds at one rank: when a whole
+// page at one rank was shown already, the next page starts past that rank —
+// the tasks behind such a page wait for ranks of their own (a reorder).
 func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID, holder string, lease time.Duration) (ClaimedTaskRow, bool, error) {
 	return r.ClaimNextReadyTaskBy(ctx, bundleID, prefix, tokenID, Claimant{Holder: holder}, lease)
 }
@@ -440,47 +476,54 @@ func (r *Repo) ClaimNextReadyTaskBy(ctx context.Context, bundleID, prefix, token
 	if err != nil {
 		return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
 	}
-	// The listing of a bundle is a keyset on its prefixed key: one bound,
-	// the page cut where the prefix ends (doc.go). The first bound includes
-	// the boundary — the prefix may name one task whole — and every resume
-	// goes on past the last candidate's key.
-	lower := slug + "/" + prefix
-	after := lower
+	// The page: the bundle's open tasks whose key starts with the prefix —
+	// the filters beside the range, as every listing's are — in the rank
+	// index's order. The first page has no bound (the lowest rank first);
+	// a resume reads from the last row's rank.
+	keyPrefix := slug + "/" + prefix
+	shown := map[int64]bool{}
+	var after int64
 	first := true
 	for {
-		page := NewPage(helixdb.LabelConcept)
+		page := NewPage(helixdb.LabelConcept).Where(helix.SourceAnd(
+			helix.SourceEq("bundle_id", bundleID),
+			helix.SourceEq("type", okf.TaskType),
+			helix.SourceIsIn("status", queueStatuses),
+			helix.SourceStartsWith("key", keyPrefix),
+		)).Asc(taskRank).Limit(candidatePage).Props("$id", "key", taskRank)
 		if first {
-			page = page.From("key", lower)
 			first = false
 		} else {
-			page = page.After("key", after)
+			page = page.From(taskRank, after)
 		}
-		rows, err := r.Rows(ctx, page.
-			Where(helix.SourceAnd(
-				helix.SourceEq("bundle_id", bundleID),
-				helix.SourceEq("type", okf.TaskType),
-				helix.SourceIsIn("status", queueStatuses),
-			)).
-			Asc("key").Limit(candidatePage).Props("$id", "key"))
+		rows, err := r.Rows(ctx, page)
 		if err != nil {
 			return ClaimedTaskRow{}, false, opErr(op, err)
 		}
 		type candidate struct {
-			id  int64
-			key string
+			id   int64
+			key  string
+			rank int64
 		}
 		var candidates []candidate
 		for i := range rows {
-			// The first key outside the prefix ends the listing.
-			if !strings.HasPrefix(rows[i].Str("key"), lower) {
-				rows = rows[:i]
-				break
-			}
 			if err := rows[i].Err(); err != nil {
 				return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
 			}
-			candidates = append(candidates, candidate{id: rows[i].ID(), key: rows[i].Str("key")})
+			if shown[rows[i].ID()] {
+				continue // the inclusive bound brought back a tie that was shown
+			}
+			shown[rows[i].ID()] = true
+			candidates = append(candidates, candidate{id: rows[i].ID(), key: rows[i].Str("key"), rank: rows[i].Int64(taskRank)})
 		}
+		// The engine's order inside a tie is not promised: a page makes it
+		// one — by rank, then by path.
+		slices.SortFunc(candidates, func(a, b candidate) int {
+			if c := cmp.Compare(a.rank, b.rank); c != 0 {
+				return c
+			}
+			return strings.Compare(a.key, b.key)
+		})
 		if len(candidates) > 0 {
 			ids := make([]int64, len(candidates))
 			for i, c := range candidates {
@@ -505,13 +548,178 @@ func (r *Repo) ClaimNextReadyTaskBy(ctx context.Context, bundleID, prefix, token
 					return got, ok, err // taken — or a conflict that outlived the retry, an error and never "nothing ready"
 				}
 			}
-			after = candidates[len(candidates)-1].key
 		}
-		// A short page, or one the prefix cut: the listing is done.
+		// A short page: the listing is done.
 		if len(rows) < candidatePage {
 			return ClaimedTaskRow{}, false, nil
 		}
+		after = rows[len(rows)-1].Int64(taskRank)
+		if len(candidates) == 0 {
+			after++ // a whole page at one rank, every row of it shown: on past it
+		}
 	}
+}
+
+// rankFillPage is how many tasks without a rank one page of the fill reads.
+const rankFillPage = 100
+
+// FillTaskRanks gives every task of the installation that has no rank its
+// `created_at`, in milliseconds (P3g) — the tasks written before the rank
+// existed, for the concept write gives a new task its own — so the board is
+// in creation order where nobody arranged it. By pages, in key order, as
+// the relink pass goes; each write is guarded by "no rank yet", so a rank
+// set meanwhile — a file's, a reorder's — is never overwritten, and a
+// second pass finds nothing. A sequence of requests (doc.go): all but the
+// last unawaited. A task without `created_at` is left as it is. No audit
+// row: as the relink pass, this writes no content and no transition — it
+// gives the board the order it already had. Returns how many were written.
+func (r *Repo) FillTaskRanks(ctx context.Context) (filled int, err error) {
+	const op = "fill task ranks"
+	after := ""
+	for {
+		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("type", okf.TaskType).
+			After("key", after).Asc("key").Limit(rankFillPage).
+			Where(helix.SourceNot(helix.PredHasKey(taskRank))).
+			Props("$id", "key", "created_at"))
+		if err != nil {
+			return filled, opErr(op, err)
+		}
+		type todo struct {
+			id int64
+			at time.Time
+		}
+		var todos []todo
+		for i := range rows {
+			if err := rows[i].Err(); err != nil {
+				return filled, fmt.Errorf("%s: %w", op, err)
+			}
+			if rows[i].Has("created_at") {
+				todos = append(todos, todo{id: rows[i].ID(), at: rows[i].Time("created_at")})
+			}
+		}
+		last := len(rows) < rankFillPage
+		for i, td := range todos {
+			var opts []SendOption
+			if !last || i < len(todos)-1 {
+				opts = append(opts, Unawaited())
+			}
+			w := newWrite("fill_task_rank")
+			w.Bind("t", taskNode(td.id))
+			w.When("s", "t", Of("t", helix.PredNot(helix.PredHasKey(taskRank))))
+			w.Set("r", "s", "s", helix.Props{helix.Prop(taskRank, w.I64("rank", Millis(td.at)))})
+			ans, err := r.Send(ctx, w, opts...)
+			if err != nil {
+				return filled, fmt.Errorf("%s: %w", op, err)
+			}
+			if ans.Has("s") {
+				filled++
+			}
+		}
+		if last {
+			return filled, nil
+		}
+		after = rows[len(rows)-1].Str("key")
+	}
+}
+
+// ActionTaskReorder is the audit action of a reorder: the board's order
+// moved a task — identifiers and numbers only.
+const ActionTaskReorder = "task.reorder"
+
+// SetTaskRank is the reorder: a Task's place in the board's order is one
+// guarded set of the property — no version, no content, no transition
+// (P3g; journal 027). One request: the set, then its audit row — last,
+// under the same lane, so a refused reorder writes no row. The lane is the
+// task at that bundle and path, under journal 021's rule of a put
+// (lease.go, exceptLeaseOf): the holder reorders freely, a lease of
+// ANOTHER token — ran out or not — refuses the reorder with an error that
+// is ErrLeaseHeld and names the holder and the end (LeaseHeldError).
+// Anything else — an unknown id, a concept that is not a task, another
+// bundle's or path's — is ErrNotFound. The row's detail carries the task's
+// id and the rank, and what audit.Extra adds — a count, a path.
+func (r *Repo) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID string, audit AuditRow, b *Bundle, path string) error {
+	const op = "set task rank"
+	if b == nil || path == "" {
+		return fmt.Errorf("%w: the audit row names the bundle and the task's path", ErrInvalidTaskNote)
+	}
+	w := newWrite("set_task_rank")
+	token := w.Str("token", tokenID)
+	w.Bind("t", taskNode(conceptID))
+	w.When("ok", "t", Of("t",
+		helix.PredEq("type", okf.TaskType),
+		helix.PredEq("bundle", w.Str("bundle", b.Slug)),
+		helix.PredEq("path", w.Str("path", path)),
+		exceptLeaseOf(token),
+	))
+	w.Set("s", "ok", "ok", helix.Props{helix.Prop(taskRank, w.I64("rank", rank))})
+	// The lease that refused the lane, read in the same request, so the
+	// refusal names the holder and the end.
+	w.Bind("held", taskNode(conceptID).
+		Where(helix.PredAnd(helix.PredEq("type", okf.TaskType), leaseOfAnother(token))).
+		ValueMap(leaseHolder, leaseUntil))
+	audit.Action = ActionTaskReorder
+	detail := map[string]any{"task": conceptID, "rank": rank, "changed": true}
+	maps.Copy(detail, audit.Extra)
+	w.CounterIf("s", helixdb.AuditCounter)
+	w.AuditIf("s", audit, b, path, detail)
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	if ans.Has("ok") {
+		return nil
+	}
+	if held, ok, err := ans.Row("held"); err != nil {
+		return fmt.Errorf("%s: the lease that refused it: %w", op, err)
+	} else if ok {
+		if err := held.Err(); err != nil {
+			return fmt.Errorf("%s: the lease that refused it: %w", op, err)
+		}
+		return &LeaseHeldError{Holder: held.Str(leaseHolder), Until: held.Time(leaseUntil)}
+	}
+	return fmt.Errorf("%s: no task %d at that bundle and path, or it is the holder's: %w", op, conceptID, ErrNotFound)
+}
+
+// TaskRank is one task of a column with the rank it moves to: the id, the
+// rank that was read and the one it takes.
+type TaskRank struct {
+	ID      int64
+	Path    string
+	Was     *int64 // the rank read; nil when the task had none
+	Becomes int64
+}
+
+// RenumberTaskRanks gives each task of a column the rank it takes — the
+// board's order kept, its numbers spread by 10 000 (P3g): bookkeeping, as
+// the fill at the start is, and no audit row: no content, no transition. A
+// sequence of requests (doc.go), all but the last unawaited, each guarded
+// by the rank that was read — a reorder that landed meanwhile on a task is
+// never overwritten, and a task that has no rank yet is written only while
+// it has none. Returns how many were written.
+func (r *Repo) RenumberTaskRanks(ctx context.Context, ranks []TaskRank) (written int, err error) {
+	const op = "renumber task ranks"
+	for i, tr := range ranks {
+		var opts []SendOption
+		if i < len(ranks)-1 {
+			opts = append(opts, Unawaited())
+		}
+		w := newWrite("renumber_task_rank")
+		w.Bind("t", taskNode(tr.ID))
+		guard := helix.PredNot(helix.PredHasKey(taskRank))
+		if tr.Was != nil {
+			guard = helix.PredEq(taskRank, w.I64("was", *tr.Was))
+		}
+		w.When("s", "t", Of("t", helix.PredEq("type", okf.TaskType), guard))
+		w.Set("r", "s", "s", helix.Props{helix.Prop(taskRank, w.I64("rank", tr.Becomes))})
+		ans, err := r.Send(ctx, w, opts...)
+		if err != nil {
+			return written, fmt.Errorf("%s: %w", op, err)
+		}
+		if ans.Has("s") {
+			written++
+		}
+	}
+	return written, nil
 }
 
 // staleCandidate is one task the janitor read: in_progress with a lease that

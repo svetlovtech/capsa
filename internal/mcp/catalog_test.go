@@ -132,11 +132,11 @@ func TestCatalogTable(t *testing.T) {
 const maxDescriptionWords = 50
 
 var catalogCeilings = map[string]int{
-	"all":                28800, // 28 426 with twenty-one tools: a lease names a session, a harness and a machine (P3c), +742 over 27 684 — task_list's lease, task_claim's answer and its three parameters, 2026-12-05
+	"all":                28800, // 28 543 with twenty-one tools: a lease names a session, a harness and a machine (P3c), +742 over 27 684 — task_list's lease, task_claim's answer and its three parameters; then task_update's cancel and reopen (P3g), +117, 2026-12-05
 	"memory":             11500, // 11 001 (9 tools): derived_from on the two writes, +401
 	"memory+consolidate": 16000, // 15 435 (11 tools)
 	"memory+lint":        13200, // 12 653
-	"memory+tasks":       17600, // 17 483 (14 tools): a lease names a session, a harness and a machine (P3c), +769 over 16 714, 2026-12-05
+	"memory+tasks":       17750, // 17 702 (14 tools), 2026-12-05: rank on task_list (P3g) — 27 B on its output schema and a clause of 75 B in its description, +102 over 17 600, and no byte was found to cut inside the tasks tools (named for MCP1e, which cuts the catalog); before it: 17 600 — a lease names a session, a harness and a machine (P3c), +769 over 16 714; then task_update's cancel and reopen (P3g), +117
 	"memory+skills":      16450, // 15 858
 }
 

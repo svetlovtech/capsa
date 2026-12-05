@@ -1084,6 +1084,16 @@ func TestTaskTools(t *testing.T) {
 	assert.Len(t, reader.must("task_list", `{"bundle":"ops","status":"all"}`)["tasks"].([]any), 3)
 	assert.Contains(t, reader.fails("task_claim", `{"bundle":"ops","next":true}`), `no "write" scope`)
 
+	// Cancel and reopen (journal 027): any writer cancels an open task and
+	// reopens a closed one — a new version each; the reader does neither.
+	cancelled := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"cancel"}`)
+	assert.Equal(t, "cancelled", cancelled["status"])
+	assert.Equal(t, float64(released["version"].(float64)+1), cancelled["version"])
+	assert.Contains(t, reader.fails("task_update", `{"bundle":"ops","path":"tasks/third","action":"reopen"}`), `no "write" scope`)
+	reopened := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"reopen"}`)
+	assert.Equal(t, "open", reopened["status"])
+	assert.Equal(t, float64(released["version"].(float64)+2), reopened["version"])
+
 	// The journal (P3b): a note is a node behind the task; the holder's
 	// lands, a fresh claim's answer carries the newest back, a read-scope
 	// token cannot leave one, another token's is refused with the holder
@@ -1155,6 +1165,30 @@ func TestTaskTools(t *testing.T) {
 	}
 	assert.Len(t, seen, 28, "every task came through the pages")
 	assert.Contains(t, e.fails("task_list", `{"bundle":"ops","status":"done","cursor":`+js(cursor)+`}`), "another listing")
+}
+
+// The listing carries the board's order (P3g): every task answers a numeric
+// rank, and a task created later ranks after an earlier one — a new task
+// takes its creation instant where nobody arranged it. The reorder itself is
+// the admin API's alone.
+func TestTaskListCarriesRank(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+
+	e.must("task_create", `{"bundle":"ops","title":"First","body":"1."}`)
+	e.must("task_create", `{"bundle":"ops","title":"Second","body":"2."}`)
+
+	tasks := e.must("task_list", `{"bundle":"ops"}`)["tasks"].([]any)
+	require.Len(t, tasks, 2)
+	ranks := map[string]float64{}
+	for _, item := range tasks {
+		m := item.(map[string]any)
+		rank, ok := m["rank"].(float64)
+		require.True(t, ok, "%s: rank is a number, got %v", m["path"], m["rank"])
+		assert.Positive(t, rank, "%s carries a rank from its creation", m["path"])
+		ranks[m["path"].(string)] = rank
+	}
+	assert.Greater(t, ranks["tasks/second"], ranks["tasks/first"], "created later, ranked later")
 }
 
 // ---------------------------------------------------------------------------
@@ -1578,7 +1612,8 @@ func TestMemoryChanges(t *testing.T) {
 	assert.GreaterOrEqual(t, ahead["next_cursor"].(float64), last)
 	assert.Less(t, ahead["next_cursor"].(float64), last+1000)
 
-	// The feed says what the write was: the fifteen kinds are the service's;
+	// The feed says what the write was: the eighteen kinds are the service's —
+	// seventeen through the tools, the reorder's through the admin API;
 	// a skill with files is two rows, the files' the lower id.
 	se := f.endpoint(t, f.plain["skill"])
 	se.must("skill_put", `{"bundle":"ops","name":"feed","description":"d","body":"b","files":[{"path":"a.md","content":"A"}]}`)

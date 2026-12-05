@@ -271,6 +271,14 @@ func TestLintRules(t *testing.T) {
 		{name: "task depends on a task", files: map[string]string{"t.md": concept("type: Task\nx-capsa-depends-on: [u, tasks/v]\n", "# T\n"),
 			"u.md": concept(strings.Replace(cleanFM, "type: Playbook", "type: Task", 1), "# T\n"), "tasks/v.md": concept(strings.Replace(cleanFM, "type: Playbook", "type: Task", 1), "# T\n")},
 			want: bare("t"), noWant: []string{"CAPSA-W003"}},
+		{name: "task rank that is not an integer", files: map[string]string{"t.md": concept(strings.Replace(cleanFM, "type: Playbook", "type: Task", 1)+"x-capsa-rank: five\n", "# T\n")},
+			want: []string{"t.md:8:CAPSA-W004"}},
+		{name: "task rank that is an integer", files: map[string]string{"t.md": concept(strings.Replace(cleanFM, "type: Playbook", "type: Task", 1)+"x-capsa-rank: 5\n", "# T\n")},
+			want: nil, noWant: []string{"CAPSA-W004"}},
+		{name: "task without a rank", files: map[string]string{"t.md": concept(strings.Replace(cleanFM, "type: Playbook", "type: Task", 1), "# T\n")},
+			want: nil, noWant: []string{"CAPSA-W004"}},
+		{name: "a rank on a concept that is not a task", files: map[string]string{"t.md": concept(cleanFM+"x-capsa-rank: five\n", "# T\n")},
+			want: nil, noWant: []string{"CAPSA-W004"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -293,6 +301,9 @@ func TestLintRules(t *testing.T) {
 				assert.False(t, hasRule(rep, id), "%s must not fire", id)
 			}
 			for _, f := range rep.Findings {
+				if r, ok := RuleByID(f.Rule); ok {
+					assert.Equal(t, r.Severity, f.Severity, "%s: the finding carries the severity of its rule", f.Rule)
+				}
 				if want, ok := tc.fix[key(&f)]; ok {
 					assert.Equal(t, want, f.Fix, "fix of %s", key(&f))
 				}
@@ -433,7 +444,7 @@ func TestScanBundleLenient(t *testing.T) {
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 46)
+	require.Len(t, rules, 47)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)

@@ -58,6 +58,17 @@ The body is the work: what to do, in which order, what "done" means.
 - **Ready** means: status `open`, every dependency `done`, and no live lease.
   Only `done` satisfies a dependency; a `failed` or `cancelled` one blocks
   its dependents until an agent replans (cancels them, or re-creates the work).
+- **Cancel and reopen** ([journal 027](journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md),
+  2026-12-05): `cancel` takes an `open` task to `cancelled` by any token
+  with `write` — no lease is involved — and a claimed one by its holder
+  alone, as a close without an outcome, the lease released with it;
+  `reopen` takes `done`, `failed` or `cancelled` back to `open`, by any
+  token with `write`. Each is one version with its own audit row
+  (`task.cancel`, `task.reopen`), as every transition is. A reopened task
+  is work again: the queue hands it out once it is ready. A reopen touches
+  no lease: one left on a closed task is the janitor's hygiene (§1, "The
+  janitor"), and until it is cleared another token's write is refused as
+  every put's is (§3).
 
 ### The lease
 
@@ -100,11 +111,33 @@ Two agents race for a task; exactly one wins. A task never stays
   out — sets the seven properties together, and reads them back. Concurrent
   callers have exactly one winner; the others answer claimed=false and
   nothing was written for them. A lease that ran out is free.
-- **The queue** (`ClaimNextTask`) reads a page of open tasks in path order,
-  judges "ready" from the `depends_on` edges, and takes the candidates in
-  order, one claim request each — a claim that lost a race moves to the
-  next candidate. Two workers pulling at once get two different tasks,
-  never the same one.
+- **The queue** (`ClaimNextTask`) reads a page of open tasks in **the
+  board's order**, judges "ready" from the `depends_on` edges, and takes the
+  candidates in order, one claim request each — a claim that lost a race
+  moves to the next candidate. Two workers pulling at once get two different
+  tasks, never the same one.
+- **The board's order is the queue** ([journal 027](journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md),
+  2026-12-05): `task_claim next` hands out the **lowest `rank` first** —
+  what a person sees first on the board is what an agent is given first.
+  A rank is an integer on the task (`rank`, under a range index): the
+  file's `x-capsa-rank` when it carries one, and otherwise the instant of
+  its creation — so a board nobody arranged is in creation order, the
+  oldest ready first. A task written before the rank existed gets its
+  creation time from a pass at the server's start (idempotent, by pages,
+  no audit row: it changes no content and no transition). A tie inside a
+  page is in path order; a tie on a page's boundary is not skipped (the
+  next page reads from the last rank, inclusive, and drops what it showed).
+  One limit: a page holds fifty, and cannot tell apart more tasks than
+  that at one rank — a whole page of one rank that it showed is stepped
+  past, and the tasks behind it wait for the claim's `in_progress` to take
+  the first ones off the page, or for ranks of their own. `task_list` and
+  the admin listing carry each task's `rank` (the listing is still in path
+  order). The board sets the order through the admin API alone (§5,
+  `POST …/tasks/reorder`): agents only honour it. `capsa export` writes
+  every task's rank as `x-capsa-rank` — the default too — and `capsa import`
+  reads it back, so the order survives a round trip through files (§6); the
+  linter's `CAPSA-W004` warns on a rank that is not an integer (a write
+  leaves the stored rank alone and gives its default).
 - **Length**: `CAPSA_TASK_LEASE_SECONDS` (default 900). The server's clock
   decides when a lease has run out and when a new one does.
 - **The claim is a version.** After the lease is taken, `status: in_progress`
@@ -114,8 +147,9 @@ Two agents race for a task; exactly one wins. A task never stays
 - **Renewal** extends a *live* lease and writes no version. A lease that ran
   out is not renewed — the holder claims again like anyone else — which is
   what keeps a renewal from racing a fresh claim.
-- **Who may**: renew, complete, fail and release are the lease's token's
-  alone. Another token gets `ErrForbidden` even in the same bundle. A lease
+- **Who may**: renew, complete, fail, the cancel of a claimed task and
+  release are the lease's token's alone. Another token gets `ErrForbidden`
+  even in the same bundle. A lease
   that ran out still names its holder until someone else takes the task or
   the janitor releases it: work that is done can still be recorded.
 - **The janitor** (`ReleaseExpiredTasks`) runs in the server's worker at start
@@ -211,12 +245,16 @@ write into one is `ErrForbidden`).
 |---|---|
 | `TaskCreate(ctx, tok, slug, in TaskInput, opts ...WriteOption) (*ConceptView, error)` | A new task: `type Task`, `status open`, dependencies in `x-capsa-depends-on`. `in.Path` empty → `tasks/<slug of the title>`. `ErrExists` when the path is taken; `store.ErrNotFound` when a dependency is not a task of the bundle, or when a cited episode is not an episode of the bundle. `opts` are the write's: `DerivedFrom` cites the episodes the task came from, as on any write (2026-12-04). |
 | `ClaimTask(ctx, tok, slug, path, holder string) (*ClaimedTask, error)` | Takes the lease of an open (or lease-less `in_progress`) ready task and writes `in_progress` as a new version. The lease names who is calling from the context: `WithCaller(ctx, Caller{Session, Harness, Machine})` — the transport's, the entry's — and `ClaimedTask` and `LeaseView` (`task_list`'s `lease`) answer `{holder, session, harness, machine, claimed_at, expires_at}`, `unknown` where no source named one. |
-| `ClaimNextTask(ctx, tok, slug, prefix, holder string) (*ClaimedTask, error)` | The queue: one ready task in path order under the prefix; `nil, nil` when nothing is ready. |
+| `ClaimNextTask(ctx, tok, slug, prefix, holder string) (*ClaimedTask, error)` | The queue: one ready task in the board's order — the lowest `rank` first (§1) — under the prefix; `nil, nil` when nothing is ready. |
+| `FillTaskRanks(ctx) (int, error)` | The pass at the server's start: every task without a `rank` gets its creation time; idempotent, no row. Returns how many were written. |
 | `RenewTask(ctx, tok, slug, path, _ string) (*ClaimedTask, error)` | Extends a live lease; no version. |
 | `CompleteTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status done`, a new version, the lease released. |
 | `FailTask(ctx, tok, slug, path, _, reason string) (*ConceptView, error)` | `status failed` with the reason under `## Outcome` in the body. |
 | `ReleaseTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | An `in_progress` task goes back to `open`; the lease is released. |
-| `ListTasks(ctx, tok, slug, in TaskFilter) ([]TaskView, string, error)` | A page of tasks with `depends_on`, `blocked_by`, `ready`, `notes` (the count of the journal) and the live lease; the cursor for the next page. `in.Status` empty is the open work (2026-12-04), a status is that one, `all` is every one. |
+| `CancelTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status cancelled`, a new version. An `open` task, by any token with `write`; an `in_progress` one by the token that holds its lease — the lease is released after the write — and by nobody while another token holds it. Any other status: `ErrInvalidTask`. |
+| `ReopenTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | From `done`, `failed` or `cancelled` to `open`, a new version, by any token with `write`. From `open` or `in_progress`: `ErrInvalidTask`. |
+| `ReorderTask(ctx, tok, slug, path string, in ReorderInput) (*ReorderResult, error)` | The board's order: `in.Rank` moves the task to that rank, `in.Before` puts it before another task of the same status in that bundle — exactly one of them, else `ErrInvalidTask`. One guarded set of the property: no version, no content, an audit row `task.reorder` with identifiers and the rank. When the two neighbours leave no integer between them (or a task of the column has no rank), the column is renumbered by 10 000 in its order first — bookkeeping, no row of the feed for a renumbered task — and the row carries `renumbered: N`. A lease of another token on the task: `ErrLeaseHeld`. |
+| `ListTasks(ctx, tok, slug, in TaskFilter) ([]TaskView, string, error)` | A page of tasks with `rank`, `depends_on`, `blocked_by`, `ready`, `notes` (the count of the journal) and the live lease; the cursor for the next page. `in.Status` empty is the open work (2026-12-04), a status is that one, `all` is every one. |
 | `ReleaseExpiredTasks(ctx) (int, error)` | The janitor; no token — it is the process's. |
 | `ListSkills(ctx, tok, slug) ([]SkillSummary, error)` | The current skills, by name. |
 | `GetSkill(ctx, tok, slug, name string) (*ConceptView, error)` | By name, or by path. |
@@ -226,9 +264,9 @@ write into one is `ErrForbidden`).
 
 The holder of a lease is the token's name unless the caller passes one (at
 most 100 characters: it is an identifier, stored like every structural property and shown in
-listings). `RenewTask`, `CompleteTask`, `FailTask` and `ReleaseTask` accept a
-holder argument for symmetry with the claim and ignore it — the token is the
-authority.
+listings). `RenewTask`, `CompleteTask`, `FailTask`, `CancelTask`, `ReleaseTask` and
+`ReopenTask` accept a holder argument for symmetry with the claim and
+ignore it — the token is the authority.
 
 **The lease invariant.** *No write path changes a claimed task but its
 holder's* ([journal 021](journal/021-2026-12-04-the-lease-invariants-doors.md)).
@@ -292,8 +330,9 @@ arrays, `notes` the count of the task's journal, `lease` only when one is live. 
 `SkillSummary` is `{path, name, description, version, updated_at}`.
 
 **Audit.** `task.create`, `task.claim`, `task.complete`, `task.fail`,
-`task.release` (the janitor's too, actor `process:lease-janitor`, detail
-`reason: lease_expired`) and `skill.put`. **One row per transition**: the status
+`task.cancel`, `task.release` (the janitor's too, actor
+`process:lease-janitor`, detail `reason: lease_expired`), `task.reopen`
+(detail `from`: the status the task comes back from) and `skill.put`. **One row per transition**: the status
 write's row *is* the transition's, written in the same request as its last
 entry, so the feed never shows a transition without its version. A renewal
 is not a transition and writes none. The detail holds identifiers and versions, never a title, a
@@ -306,9 +345,9 @@ Registered on `main` since 2026-12-03 (`internal/mcp/tasks.go`, `skills.go`), ov
 | tool | scope | parameters | output |
 |---|---|---|---|
 | `task_create` | `write` | `bundle`, `title` (required), `description?`, `path?` (default `tasks/<slug of the title>`), `depends_on?[]`, `body?`, `derived_from?[]` (1–200 episode ids the task comes from) | `{bundle, path, title, status, version}` |
-| `task_list` | `read` | `bundle` (required), `status?` (default `open`: the work that waits; `in_progress`, `done`, `failed`, `cancelled` or `all`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` — `notes` on a task is the count of its journal (§1), one read for the page's tasks |
-| `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it); `holder?` (at most 100 characters), `session?`, `harness?`, `machine?` (identifiers of at most 100 characters: they fill what the transport left empty — §1) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at, notes?[]} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error. `notes` is the newest notes of the journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal. A claim sends no request more for it: the head of the journal is read back inside the claim's own request. |
-| `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason?` (with `fail`: stored under `## Outcome`) | `{bundle, path, status, version}` |
+| `task_list` | `read` | `bundle` (required), `status?` (default `open`: the work that waits; `in_progress`, `done`, `failed`, `cancelled` or `all`), `prefix?`, `limit?` (1–200, default 50), `cursor?` | `{tasks: TaskView[], next_cursor?}` — each task carries its `rank` (an integer: the board's order, the lowest first — the queue's order), `notes` is the count of its journal (§1), one read for the page's tasks |
+| `task_claim` | `write` | `bundle` (required), and `path` (that task) or `next: true` with `prefix?` (the next ready task under it, in the board's order: the lowest `rank` first — §1); `holder?` (at most 100 characters), `session?`, `harness?`, `machine?` (identifiers of at most 100 characters: they fill what the transport left empty — §1) | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at, notes?[]} \| null, renewed?}` — what a worker needs, the work in a window of the byte budget; `task: null` when nothing is ready, which is not an error. `notes` is the newest notes of the journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal. A claim sends no request more for it: the head of the journal is read back inside the claim's own request. |
+| `task_update` | `write` | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `release` \| `reopen`, `reason?` (with `fail`: stored under `## Outcome`) | `{bundle, path, status, version}`. A claimed task is closed, cancelled or released by its holder alone; `cancel` of an open task and `reopen` of a closed one (`done`, `failed`, `cancelled`) are any writer's with `write` — each a new version. |
 | `task_note` | `write` | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal (§1); the lease rule of §3 applies; the audit row is `task.note`, identifiers only |
 | `skill_list` | `read` | `bundle` (required) | `{skills: SkillSummary[], truncated?, skills_total?}`, in name order; a deprecated skill is left out |
 | `skill_get` | `read` | `bundle`, `name` (required; a concept id works for a skill stored under another path), `file`, `offset`, `limit` | the skill as a concept (the shape of `memory_get`): `content` is its file, and `files: [{path, media_type, size, sha256}]` its other files; with `file`, `content` is that file's text, windowed, and `file: {path, media_type, size, sha256}` names it |
@@ -322,7 +361,8 @@ A description says what a tool does *not* do (AGENTS.md §4). For these:
 error when nothing is ready; `memory_put` of a Skill needs the `skills` scope
 and is refused with `write` alone; `skill_put` is refused when
 `expected_version` is not the stored version, and `0` means the skill must not
-exist yet. `task_claim` tells the agent
+exist yet; `task_update` closes, cancels or releases a claimed task for its
+holder alone, and cancels an open one or reopens a closed one for any writer. `task_claim` tells the agent
 the lease length and that it must renew or finish before `lease_expires_at`.
 
 `memory_put` stays behind `write`; the service refuses a Skill from a token
@@ -348,6 +388,9 @@ POST /api/admin/bundles/{slug}/tasks/renew          {"path"}                  �
 POST /api/admin/bundles/{slug}/tasks/complete       {"path"}                  → the task
 POST /api/admin/bundles/{slug}/tasks/fail           {"path", "reason?"}      → the task
 POST /api/admin/bundles/{slug}/tasks/release        {"path"}                  → the task
+POST /api/admin/bundles/{slug}/tasks/cancel          {"path"}                  → the task
+POST /api/admin/bundles/{slug}/tasks/reopen          {"path"}                  → the task
+POST /api/admin/bundles/{slug}/tasks/reorder  {"path", "rank"} | {"path", "before": path} → {rank, renumbered}; another token's lease is 409
 GET  /api/admin/bundles/{slug}/tasks/notes   ?path&limit&before         → {notes[{id, at, actor, text}], next_before?}: newest first, a keyset page on id, 50 a page
 POST /api/admin/bundles/{slug}/tasks/notes   {"path", "text"}           → 201 {bundle, path, note{id, at}}; another token's lease is 409
 GET  /api/admin/bundles/{slug}/skills                          → {skills}
@@ -358,11 +401,29 @@ POST /api/admin/bundles/{slug}/skills/deprecate     {"name", "superseded_by?"} �
 
 A transition names its action in the path and the task in the body: Go's
 `ServeMux` cannot follow a `{...}` wildcard with a literal, so a task's path
-cannot be followed by `/claim`. `respond` maps the service's errors: the
+cannot be followed by `/claim`. `cancel` and `reopen` are the board's two
+transitions ([journal 027](journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md)):
+an open task is cancelled and a closed one reopened by any admin token, a
+claimed one by the token that holds it (another's: 403, the holder named).
+`respond` maps the service's errors: the
 invalid ones and `ErrNotATask`, `ErrNotASkill`, `ErrTaskNotReady` to 400;
 `ErrExists`, `ErrTaskClaimed`, `ErrTaskNotClaimed`, `ErrLeaseExpired` and
 `ErrVersionConflict` to 409. `skill_put` through the admin API needs an
 admin token that also carries `skills`: `admin` does not imply it.
+
+The reorder route is how the board sets the order the agents' queue
+follows — and the only door: no tool of an agent moves a task. `rank` is an
+absolute place, `before` names a task of the same status in that bundle
+(exactly one of them: 400 otherwise; a task outside the column: 400). The
+reorder is one guarded set of the property: **no version is written and no
+content is read**, so it is never a conflict for a writer holding an older
+`version`. When the neighbours leave no integer between them, or a task of
+the column has no rank, the column is renumbered by 10 000 in its current
+order in the same call — bookkeeping, as the fill at the start: no row for a
+renumbered task, and `renumbered` in the answer is their count. The row
+`task.reorder` carries the task's id, the path and the rank. While a lease of
+another token sits on the task the reorder is refused with 409, the holder
+named; the holder's own passes.
 
 The notes routes are the task's journal (§1) as the admin sees it: `path`
 is required (400), an unknown bundle or task answers 404, and the GET page
@@ -373,7 +434,7 @@ for them; a task's delete drops its notes in the same request.
 
 ## 6. The CLI
 
-- On `main`: `capsa token create --scopes read,write,skills` — the `skills` scope is accepted and named in the help; `CAPSA_TASK_LEASE_SECONDS` in `.env.example`, the README and the setup skill; `capsa lint` checks a Task's status and dependencies and a Skill's name and description (`CAPSA-E001`, `CAPSA-W001`…`CAPSA-W003` of [lint.md](lint.md)).
+- On `main`: `capsa token create --scopes read,write,skills` — the `skills` scope is accepted and named in the help; `CAPSA_TASK_LEASE_SECONDS` in `.env.example`, the README and the setup skill; `capsa lint` checks a Task's status and dependencies and a Skill's name and description (`CAPSA-E001`, `CAPSA-W001`…`CAPSA-W004` of [lint.md](lint.md); `CAPSA-W004` warns on an `x-capsa-rank` that is not an integer). `capsa export` writes a Task's rank as `x-capsa-rank` — on every task, also one whose rank is the default — and `capsa import` reads it back, so the board's order survives a round trip through files. A file written without the key gains the line the first time it is exported — an import of that export writes the task once more, its version moving and its rank kept; from then on the round trip changes nothing.
 - `capsa import --dir <skills-root> --slug SLUG --skills` (`-k`) wraps a directory of Agent Skills (`<name>/SKILL.md` and its files) into Skill concepts under `skills/<name>`, the files with them, one request a skill — the import is not atomic: a run that fails leaves what it wrote, its row says `complete: false`, and the same command finishes the work; `capsa export --slug SLUG --dir DIR --skills` writes the folders back, byte for byte, into an empty directory — a non-empty one is refused without `--yes` ([skills.md](skills.md)). Such a directory imported as a plain bundle also lists and reads correctly (`skill_list` shows `legacy/SKILL` as the name `legacy`); the files come only with `--skills`.
 - The CLI's fixer writes as the process (`systemToken`: every scope, and a Skill is fixed again), and nothing is written until every fix is known to apply. For a claimed task it is under the same rule as `okf_lint` with `fix: apply` and the admin lint route: a fix that would change it is refused with the holder named, the fixes before it stand, and the run stops there (exit 1), until the task is free. Until 2026-12-03 the CLI was a hole in the invariant — its token has no id, and the guard was skipped for it — closed in `writeConcept`: a writer with no token holds no lease, so a live lease refuses its write.
 - `capsa import` is under the same rule. It used to write through `UpsertConcept` with no guard, so a changed task file overwrote a claimed task and `--prune` deleted one. Now a file that differs from a task a live lease sits on is not written (the guard is the write's own, `AnyLeaseRefuses`, on every file), `--prune` keeps the task (`DeleteConceptsNotIn` looks at the lease in its own request and says how many it kept), and the graph takes the stored file for it (`ListHeldTasks`, the relink that follows the stored file). The stats carry `claimed_left`, stderr names the paths, and the import exits 0. An expired lease is written; an unchanged file is the no-op it always was (2026-12-04).
