@@ -18,7 +18,6 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/store"
-	"github.com/svetlovtech/capsa/okf"
 )
 
 // ErrInvalidQuery marks an empty search.
@@ -112,10 +111,10 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 			mode, fallback = "fts", "embedding provider failed: "+shortErr(e)
 			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", e)
 		} else {
-			// Chunks this model made, and those of no recorded model, are the
-			// candidates: a vector another model left is refused, never mixed
-			// (Filter.EmbeddingModel).
-			filter.EmbeddingModel = s.embed.Name()
+			// Chunks this identity — the model and the recipe — made, and
+			// those of no recorded model, are the candidates: a vector another
+			// left is refused, never mixed (Filter.EmbeddingModel).
+			filter.EmbeddingModel = s.chunkIdentity()
 			hits, err = s.repo.SearchVector(ctx, vecs[0], &filter, s.candidateWidth(limit))
 			err = wrap("vector search", err)
 		}
@@ -634,7 +633,7 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 	if batch <= 0 {
 		batch = 256
 	}
-	pending, err := s.repo.ListPendingChunksAfter(ctx, batch, s.embed.Name(), after)
+	pending, err := s.repo.ListPendingChunksAfter(ctx, batch, s.chunkIdentity(), after)
 	if err != nil {
 		return indexStep{}, wrap("list pending chunks", err)
 	}
@@ -646,7 +645,7 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 	step.last = store.ChunkKey{ConceptID: last.ConceptID, Ord: last.Ord}
 	texts := make([]string, len(pending))
 	for i := range pending {
-		texts[i] = okf.Chunk{Heading: pending[i].Heading, Text: pending[i].Text}.Input()
+		texts[i] = s.chunkInput(pending[i])
 	}
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
 	if batchErr == nil {
@@ -714,7 +713,7 @@ func (s *Service) storeVectors(ctx context.Context, pending []store.PendingChunk
 	}
 	n := 0
 	for conceptID, ords := range byConcept {
-		stored, err := s.repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], s.embed.Name(), ords, vecsBy[conceptID])
+		stored, err := s.repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], s.chunkIdentity(), ords, vecsBy[conceptID])
 		if err != nil {
 			return n, fmt.Errorf("store embeddings: %w", err)
 		}

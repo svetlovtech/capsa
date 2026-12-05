@@ -123,6 +123,11 @@ type Config struct {
 	// where it cannot embed sixty-four; and a request that goes nowhere
 	// holds a write this long. Journal 022 is the record.
 	EmbeddingsTimeout time.Duration
+	// EmbeddingsRecipe is what text a chunk is embedded as: service.RecipeV1
+	// (the default, also when empty) the breadcrumb and the text;
+	// service.RecipeV2 the concept's title before the chunk's text. A vector's
+	// identity is the model and the recipe: a switch makes every vector again.
+	EmbeddingsRecipe string
 	// IndexInterval is how often the worker embeds chunks left pending and
 	// releases the task leases that ran out.
 	IndexInterval time.Duration
@@ -194,6 +199,7 @@ func LoadConfig(envFile string) (Config, error) {
 		EmbeddingsFallbackURL:      strings.TrimSpace(os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_URL")),
 		EmbeddingsFallbackAPIKey:   os.Getenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY"),
 		EmbeddingsTimeout:          embed.DefaultTimeout,
+		EmbeddingsRecipe:           envOr("CAPSA_EMBEDDINGS_RECIPE", service.RecipeV1),
 		IndexInterval:              defaultIndexInterval,
 		TaskLease:                  defaultTaskLease,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
@@ -305,6 +311,9 @@ func (c *Config) Validate() error {
 	// Zero is the default: a Config built by hand needs no timeout.
 	if c.EmbeddingsTimeout < 0 {
 		return fmt.Errorf("CAPSA_EMBEDDINGS_TIMEOUT_SECONDS must be at least 1, got %d", int(c.EmbeddingsTimeout.Seconds()))
+	}
+	if c.EmbeddingsRecipe != "" && c.EmbeddingsRecipe != service.RecipeV1 && c.EmbeddingsRecipe != service.RecipeV2 {
+		return fmt.Errorf("CAPSA_EMBEDDINGS_RECIPE must be %q or %q, got %q", service.RecipeV1, service.RecipeV2, c.EmbeddingsRecipe)
 	}
 	if c.EmbeddingsFallbackURL != "" || c.EmbeddingsFallbackAPIKey != "" {
 		if c.EmbeddingsBaseURL == "" {
@@ -483,6 +492,7 @@ func (c *Config) NewService(repo *store.Repo, provider embed.Provider, logger *s
 	}
 	return service.New(repo, provider, logger, service.Config{
 		Reranker: reranker, RerankCandidates: c.RerankCandidates, RerankMinScore: c.RerankMinScore, TaskLease: c.TaskLease,
+		EmbeddingsRecipe: c.EmbeddingsRecipe,
 	}), nil
 }
 
