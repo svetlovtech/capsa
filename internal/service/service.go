@@ -72,6 +72,15 @@ type Config struct {
 	// a write left without it (NormalisedWordsPass). Off, nothing of the
 	// normalisation is on any path.
 	NormalisedWords bool
+	// RankTrust, RankFresh and RankType are the ranking signals without a
+	// model (CAPSA_RANK_TRUST, CAPSA_RANK_FRESH, CAPSA_RANK_TYPE), each off
+	// by default: on, they re-order a search's hits before the cut
+	// (rankSignals) — a higher trust tier within a band of the score, a stale
+	// concept below every fresh one, a type's order from the bundle's
+	// settings (`rank_types`).
+	RankTrust bool
+	RankFresh bool
+	RankType  bool
 }
 
 // The embedding recipes — what text a chunk is embedded as. RecipeV1 is the

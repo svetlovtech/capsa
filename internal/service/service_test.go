@@ -656,10 +656,10 @@ func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 	assert.Greater(t, res.Hits[0].Score, float32(0))
 
 	// Key boost: a chunk with the literal term beats an equal neighbour.
-	hits := lexRerank([]store.Hit{
+	hits := diversify(lexOrder([]store.Hit{
 		{ConceptID: 1, Text: "про это", Score: 0.5},
 		{ConceptID: 2, Text: "про runet-ip", Score: 0.5},
-	}, []string{"runet-ip"}, 5)
+	}), 5)
 	require.Len(t, hits, 2)
 	assert.Equal(t, int64(2), hits[0].ConceptID)
 	assert.InDelta(t, 0.52, hits[0].Score, 1e-6)
@@ -673,7 +673,7 @@ func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 	for i := range 3 {
 		many = append(many, store.Hit{ConceptID: 2, Score: float32(3 - i)})
 	}
-	hits = lexRerank(many, nil, 5)
+	hits = diversify(lexOrder(many, nil), 5)
 	require.Len(t, hits, 4, "two of concept 1, two of concept 2; the rest of both are held back in the window")
 	assert.Equal(t, []int64{1, 1, 2, 2}, []int64{hits[0].ConceptID, hits[1].ConceptID, hits[2].ConceptID, hits[3].ConceptID})
 
