@@ -3,8 +3,9 @@
 # cross-platform build matrix, the GoReleaser config and an end-to-end smoke
 # test — the definition of done of AGENTS.md §7 — shellcheck over the shell
 # scripts, the hygiene of a pull request, the links of the documentation, the
-# registry entry against its schema and the fuzzing of okf. Runs on every
-# push to main and every pull request; a newer push cancels the older run.
+# registry entry against its schema, the fuzzing of okf and the build on the
+# latest stable Go. Runs on every push to main and every pull request; a
+# newer push cancels the older run.
 name: CI
 
 on:
@@ -471,3 +472,29 @@ jobs:
           path: okf/testdata/fuzz/
           if-no-files-found: ignore
           retention-days: 14
+
+  # -------------------------------------------------------------------------
+  # The next Go: the same build and vet on the newest stable release of the
+  # day, whatever go.mod names — go.mod keeps its version. A Go release that
+  # breaks the build or adds a vet check is seen here first.
+  # -------------------------------------------------------------------------
+  next-go:
+    name: Build on the latest stable Go
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          # `stable` is the newest stable release on the day of the run:
+          # go1.27.4 on 2026-12-05 (go.dev/dl), which go.mod names today.
+          go-version: stable
+          cache: true
+
+      - name: Build and vet
+        run: |
+          go version
+          go build ./... && go vet ./...
