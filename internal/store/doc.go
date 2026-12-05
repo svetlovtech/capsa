@@ -133,7 +133,15 @@
 // So a sequence is sent with `Unawaited()` and ends with ONE awaited write —
 // the last request of a sequence is always awaited (the import's audit row).
 // The mode is a per-call option of the write sender, never a flag of the
-// package: a request sent alone is awaited.
+// package: a request sent alone is awaited. One exception: *a write that
+// records use — a query-log row, a token's touch — is never awaited.* It is
+// not knowledge: a search answers what the store holds and records that it
+// was asked, and the record is in the write-ahead log's buffer when the
+// call returns, durable at the next flush — one interval later at most, or
+// with any awaited write of any caller before it. What reads it is
+// statistics (`QueryStats`, the console's listings); no tool and no write
+// path does. A sequence's knowledge is durable before its caller is told
+// so, as before (journal 028).
 //
 // # The size of one request
 //
