@@ -55,7 +55,7 @@ type Hit struct {
 }
 
 // Result is a search's answer. Mode is "vector", or "fts" when no embedding
-// provider answered and the word search (BM25, through pg_search) answered
+// provider answered and the word search (BM25, over the chunks' words) answered
 // instead, with "+rerank" appended when a reranker ordered the candidates.
 // The scores of the modes are not comparable.
 type Result struct {
@@ -170,7 +170,10 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 	if len(hits) > 0 {
 		top = &hits[0].Score
 	}
-	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top)
+	// Two writes end a search: the row of the query log goes unawaited, and
+	// the token's touch — awaited — makes it durable with it. A request sent
+	// alone is never unawaited; these two always go together.
+	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top, store.Unawaited())
 	_ = s.repo.TouchToken(ctx, tok.ID)
 	return res, nil
 }
@@ -387,6 +390,19 @@ func (s *Service) Remember(ctx context.Context, tok *store.Token, slug, text str
 	b, err := s.bundleForWrite(ctx, tok, slug)
 	if err != nil {
 		return 0, err
+	}
+	if fresh(b) {
+		// The episode hangs under its bundle: a bundle that is not there is
+		// stored first, one request of its own — what the concept write does
+		// in its own. A refused episode leaves the empty bundle, as a refused
+		// concept leaves the one its request created.
+		if _, err := s.repo.UpsertBundle(ctx, slug, "", "", "0.3", s.bundleSettings()); err != nil {
+			return 0, fmt.Errorf("ensure bundle %s: %w", slug, err)
+		}
+		b, err = s.bundle(ctx, slug)
+		if err != nil {
+			return 0, err
+		}
 	}
 	// The row is written in the episode's transaction.
 	id, err := s.repo.InsertEpisode(ctx, b.ID, text, tok.Name, &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: "episode.remember"})
@@ -745,23 +761,6 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 func (s *Service) RecentQueries(ctx context.Context, limit int) ([]store.QueryLogEntry, error) {
 	queries, err := s.repo.RecentQueries(ctx, min(max(limit, 1), 1000))
 	return queries, wrap("recent queries", err)
-}
-
-// CheckContent is the startup self-check, through the service: a sealed
-// value — what a 0.1.0 database holds — is refused with the way out, and
-// nothing else is. (DecryptAll and ProveContentKey, the command's own, are
-// in legacy.go.)
-func (s *Service) CheckContent(ctx context.Context) (store.ContentCounts, error) {
-	c, err := s.repo.CheckContent(ctx)
-	return c, wrap("content check", err)
-}
-
-// ContentCounts reports how many stored content values are sealed — by 0.1.0
-// — and how many are plaintext: what `capsa decrypt` would open, and what
-// the console's status shows.
-func (s *Service) ContentCounts(ctx context.Context) (store.ContentCounts, error) {
-	c, err := s.repo.CountContent(ctx)
-	return c, wrap("count content", err)
 }
 
 // RecentAudit returns the newest audit rows.

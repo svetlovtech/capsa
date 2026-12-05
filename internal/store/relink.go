@@ -17,11 +17,11 @@ import (
 // the version its file was read at, and the file — the caller parses the
 // links from it.
 type RelinkSource struct {
-	ID      int64
-	Key     string
-	Path    string
-	Version int
-	Content string
+	ID      int64  `json:"id"`
+	Key     string `json:"key"`
+	Path    string `json:"path"`
+	Version int    `json:"version"`
+	Content string `json:"content"`
 }
 
 // The properties of a relink's rows: a candidate's link paths, and a

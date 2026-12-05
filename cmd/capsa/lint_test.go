@@ -285,8 +285,8 @@ func readFixture(t *testing.T, root, p string) string {
 // --slug lints a stored bundle through the service: an import reports what
 // the linter found, a dry run changes nothing, --yes stores new versions.
 func TestLintStoredBundle(t *testing.T) {
-	pool := testdb.New(t)
-	t.Setenv("CAPSA_DATABASE_URL", pool.Config().ConnString())
+	client := testdb.New(t)
+	t.Setenv("CAPSA_HELIX_URL", client.URL())
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
 
@@ -335,8 +335,8 @@ func TestLintStoredBundle(t *testing.T) {
 // Once the task is free, the fix lands.
 func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	clearSettings(t)
-	pool := testdb.New(t)
-	t.Setenv("CAPSA_DATABASE_URL", pool.Config().ConnString())
+	client := testdb.New(t)
+	t.Setenv("CAPSA_HELIX_URL", client.URL())
 	t.Setenv("ENV_FILE", filepath.Join(t.TempDir(), "none.env"))
 
 	root := t.TempDir()
@@ -351,7 +351,7 @@ func TestLintFixLeavesAClaimedTaskAlone(t *testing.T) {
 	require.NoError(t, err)
 
 	// A worker claims the task through the service the CLI runs on.
-	svc := service.New(store.New(pool), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	plain, _, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	worker, err := svc.Authenticate(t.Context(), plain)

@@ -204,7 +204,7 @@ func TestSearchFTSNamesNoLanguage(t *testing.T) {
 
 // A word is matched whole, as the index tokenises it: no prefix, no
 // stemming; the heading is not matched; camelCase is not split; `_`, `-` and
-// an apostrophe separate terms where pg_search kept an identifier whole.
+// an apostrophe separate terms.
 func TestSearchFTSMatchesWordsAsTheIndexTokenises(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
@@ -214,8 +214,8 @@ func TestSearchFTSMatchesWordsAsTheIndexTokenises(t *testing.T) {
 	seedChunk(t, r, hosts, &chunkSpec{heading: "Hosts", text: "Порт 8115 занят сервисом runet-ip, контейнер backend_runet_ip."})
 	seedChunk(t, r, ssh, &chunkSpec{heading: "Recovery", text: "Restoring the service: deployWithAnsible, всё деплоится ansible'ом."})
 
-	// An identifier splits at `_` and at `-`: PostgreSQL's `backend_runet_ip`,
-	// one token under pg_search, is three terms here.
+	// An identifier splits at `_` and at `-`: `backend_runet_ip` is three
+	// terms.
 	for query, want := range map[string]int{
 		"backend_runet_ip": 1, "backend": 1, "runet": 1, "runet-ip": 1, "ip": 1, "8115": 1,
 		"backen": 0, "por": 0, // whole words: no prefix
@@ -266,8 +266,7 @@ func TestSearchFTSRanksByBM25(t *testing.T) {
 	assert.Equal(t, []string{"b", "a"}, hitPaths(hits), "both words of the query rank above one of them twice")
 
 	// The statistics are the installation's — every bundle's words weigh a
-	// bundle's hits — as they were under pg_search: a known property, not a
-	// bug of this store.
+	// bundle's hits: a known property, not a bug of this store.
 	full, err := r.SearchFTS(ctx, "ansible deploy", &Filter{}, 10)
 	require.NoError(t, err)
 	require.Len(t, full, 3)

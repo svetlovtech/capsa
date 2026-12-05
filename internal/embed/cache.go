@@ -32,15 +32,16 @@ const DefaultQueryCacheEntries = 4096
 //
 // Every answer is in fp16, the first one too: a vector is rounded before it
 // is returned and again when it is read back, so a query's answer is the
-// same the first time and every time after — and the search, which casts
-// its query to a halfvec, could not have told the difference.
+// same the first time and every time after — and the search, which widens
+// each coordinate to the f32 the graph's index takes, could not have told
+// the difference.
 //
 // The key is the model's name, the query's kind and the normalised text —
 // trimmed, white space collapsed, case kept (the model sees the text as
 // sent); not Unicode-normalised, which would need a dependency the module
-// does not take. The vectors are kept in fp16: the search hands its query to
-// PostgreSQL as a halfvec, which is fp16, so the search never had more
-// precision than this, and fp16 holds twice the entries in the RAM.
+// does not take. The vectors are kept in fp16: it holds twice the entries
+// in the RAM, and an fp16 value widens to f32 exactly, so the graph's
+// index is asked with the vector the cache holds.
 type Cached struct {
 	p      Provider
 	n      int

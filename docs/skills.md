@@ -31,8 +31,8 @@ capsa does with it. The Task and Skill model it extends is in
   `files` argument leaves them alone.
 - **`skill_put` without `files`, `memory_put` of a Skill and
   `skill_deprecate` never touch the files.** A deprecated skill keeps them
-  and stays readable. A deleted skill takes its files with it (a foreign
-  key, `ON DELETE CASCADE`).
+  and stays readable. A deleted skill takes its files with it: the delete's
+  own request drops them with the concept.
 
 The limits, as constants in `okf/skill_folder.go` and in the schema of
 `skill_put`:
@@ -78,26 +78,20 @@ and the bounds the format puts on a field (`description` 1 024 characters,
 skill folder (`.env.example`, `.gitignore`) is a file like any other; a
 dot-directory of a skills root is not looked into.
 
-## 3. Stored in plaintext; what a 0.1.0 row would look like
+## 3. Stored in plaintext
 
-A file's content is a content column like any other, and it is stored in
-plaintext: capsa has no encryption ([journal 020](journal/020-2026-12-03-encryption-is-removed.md)).
-The column arrived with migration `000004`, after capsa 0.1.0, so no released
-version ever sealed a file. Should a row carry the form 0.1.0 wrote —
-`enc1:<key-id>:<base64>`, with the associated data
-`memory:skill_file:<concept-id>:<path>:content`, a natural key known before
-the insert and bound to its row — `capsa decrypt` reads it: its walk covers
-every content column, and `TestDecryptForgetsNoColumn` holds it to that.
-Nothing writes that form.
+A file's content is a content property of a `SkillFile` node, behind a
+`HAS_FILE` edge from its skill: content, stored in plaintext, as written,
+read and written only in `internal/store`, never logged — capsa seals
+nothing and no key exists
+([journal 020](journal/020-2026-12-03-encryption-is-removed.md)). The skill
+files came after capsa 0.1.0, so no released version ever sealed one, and
+nothing here reads the form that release sealed.
 
-Because the column is one of the content columns, everything that holds for
-them holds for a file:
+Everything that holds for content holds for a file:
 
-- `capsa decrypt --yes` opens a value of that form and rewrites nothing else.
-- The startup check counts the table with the rest: one value of that form,
-  and the server refuses to start until the decrypt has opened it.
-- `sha256` is a fingerprint of the content, like `content_hash`: it confirms
-  a guess. So are `path`, `media_type` and `size`.
+- `sha256` is a fingerprint of the content, like a concept's `content_hash`:
+  it confirms a guess. So are `path`, `media_type` and `size`.
 - The embedding provider never sees a file (files are not embedded); a
   reader's token does, as it does the concept.
 
@@ -105,33 +99,41 @@ them holds for a file:
 
 `PutSkillWithFiles` (and `skill_put` with `files`) goes in this order:
 
-1. **Every file is checked** — pure validation, before anything is read from
-   the database. A bad file answers here, and the concept does not change:
+1. **Every file is checked** — pure validation, before anything is read or
+   written. A bad file answers here, and the concept does not change:
    `TestPutSkillWithFilesRefusesABadFile` writes a changed body with a bad
    file and asserts the version, the content and the files are as they were.
-2. **One transaction** (`store.InTx`): the bundle's row lock, then the
-   skill's; the checks the ordinary write makes under those locks (the name,
-   the expected version, the scope on the type a write replaces); the
-   concept, its chunks and the bundle's edges through the same
-   `writeConcept` every concept write uses; the files, written inside that
-   transaction (`skillFilesInTx`, in the mode the foreign key takes anyway,
-   `FOR KEY SHARE`, so a write cannot deadlock with the mass rewrite). The
-   audit rows follow: the files' `skill.replace_files`, with the count of
-   files, then the skill's `skill.put` as the write's last statement — two
-   rows, the files' the lower id, so a reader of the change feed takes a page
-   and never assumes an order within one write. An unchanged set writes
-   nothing: not rewritten, not audited.
+2. **One request** — the store's files lane of the ordinary concept write.
+   The checks that needed a read happen ahead of it (the name, the scope on
+   the type a write replaces); the write's own conditions — the expected
+   version, the lease rule — sit in the lane's predicate, and a conflicting
+   write is sent again whole. The concept, its chunks and the bundle's
+   edges go through the same `writeConcept` every concept write uses, and
+   the files ride inside it, each a `SkillFile` node behind a `HAS_FILE`
+   edge, the old ones dropped through the lane's own relationships; the
+   request body is measured before it is sent — a skill never splits
+   across requests. The audit rows follow: the files' `skill.replace_files`
+   — its detail the fingerprints, each file's path and content hash in
+   path order, and the paths that were removed — then the skill's
+   `skill.put` as the write's last entry — two rows, the files' the lower
+   id, so a reader of the change feed takes a page and never assumes an
+   order within one write. An unchanged set — the same paths, each with
+   the sha256 of the new content — writes nothing: not rewritten, not
+   audited.
 
-They were two commits — the concept, then the files — and a database failure
+They were two commits — the concept, then the files — and a failure
 between them left the new `SKILL.md` with the previous files, asking for the
-same call again. One transaction now: a refused file or a failed write leaves
+same call again. One request now: a refused file or a failed write leaves
 the skill exactly as it was.
 
 A directory import (`ImportSkills`) reads **every** folder and checks every
 name before anything is written: one bad file in the last folder refuses the
 import, and not even an empty bundle is left behind. The concepts are then
-written in one transaction, as `capsa import` writes a bundle's, under the
-bundle's lock.
+written one request a skill — the SKILL.md, its chunks, its links and its
+files inside it — as `capsa import` writes a bundle's: a sequence of
+requests, not atomic. A run that fails leaves what it stored, its row says
+`complete: false`, and the same command finishes the work; the prune runs
+only after every write succeeded.
 
 ## 5. The service API
 
@@ -142,7 +144,7 @@ the `read` scope (the transports check `read`; the service does not).
 
 | Method | What |
 | --- | --- |
-| `PutSkillWithFiles(ctx, tok, slug, name, description, body string, files []SkillFileInput, expectedVersion int, opts ...WriteOption) (*ConceptView, bool, error)` | `PutSkill` with the skill's files: `files` is the whole set after the write (an empty slice removes them all), and the concept and the files are **one transaction** (§4). `expectedVersion` is `PutSkill`'s: absent is no check, `MustNotExist()` creates only, another value must match. The view is the concept's; the bool is `created`. |
+| `PutSkillWithFiles(ctx, tok, slug, name, description, body string, files []SkillFileInput, expectedVersion int, opts ...WriteOption) (*ConceptView, bool, error)` | `PutSkill` with the skill's files: `files` is the whole set after the write (an empty slice removes them all), and the concept and the files are **one request** (§4). `expectedVersion` is `PutSkill`'s: absent is no check, `MustNotExist()` creates only, another value must match. The view is the concept's; the bool is `created`. |
 | `ListSkillFiles(ctx, tok, slug, name string) ([]SkillFileInfo, error)` | The skill's files without their content, in path order; by name or by path. An empty list for a skill without files. |
 | `GetSkillFile(ctx, tok, slug, name, file string) (*SkillFile, error)` | One file with its content. A path that cannot be a file's is `ErrInvalidSkillFile`; a file the skill does not hold is `store.ErrNotFound`. |
 | `ImportSkills(ctx, actor, dir, slug string, prune bool) (*SkillImportStats, error)` | The CLI's: every subdirectory with a `SKILL.md` becomes a skill. No token — the actor is the command's. |
@@ -153,7 +155,7 @@ the `read` scope (the transports check `read`; the service does not).
 `content`. `sha256` is a fingerprint of the file's plaintext, stored beside
 the stored `content` — what `skill_get` answers in `files[]` and as `file`
 with `file`: it lets a client verify a download byte for byte, and it
-confirms a guess to anyone who holds the database, like `content_hash`
+confirms a guess to anyone who holds the graph, like `content_hash`
 (SECURITY.md, "The fingerprints"). `SkillImportStats` is `{skills, created, updated, unchanged,
 removed, files, pending_chunks}`. The media type is capsa's own table, from
 the extension (`text/markdown`, `text/x-sh`, `application/json`, …), and

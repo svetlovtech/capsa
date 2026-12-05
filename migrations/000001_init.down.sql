@@ -1,9 +1,0 @@
-DROP TABLE IF EXISTS memory_query_log;
-DROP TABLE IF EXISTS memory_audit_log;
-DROP TABLE IF EXISTS memory_tokens;
-DROP TABLE IF EXISTS memory_episodes;
-DROP TABLE IF EXISTS memory_edges;
-DROP TABLE IF EXISTS memory_chunks;
-DROP TABLE IF EXISTS memory_concept_versions;
-DROP TABLE IF EXISTS memory_concepts;
-DROP TABLE IF EXISTS memory_bundles;

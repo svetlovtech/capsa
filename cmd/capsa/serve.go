@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/svetlovtech/capsa"
-	"github.com/svetlovtech/capsa/internal/database"
+	"github.com/svetlovtech/capsa/internal/helixdb"
 )
 
 // Timeouts of the server: a slow header is a stuck client, an idle keep-alive
@@ -27,10 +27,14 @@ const (
 	readHeaderTimeout = 10 * time.Second
 	idleTimeout       = 2 * time.Minute
 	shutdownTimeout   = 10 * time.Second
+	// serverWaitTimeout bounds how long `capsa serve` waits for the HelixDB
+	// server to be ready: the compose file starts the two together, and a
+	// server on a volume takes a moment to open its storage.
+	serverWaitTimeout = 30 * time.Second
 )
 
-// newServeCmd is `capsa serve`: migrations first, then the HTTP routes and
-// the indexing worker, until SIGINT or SIGTERM.
+// newServeCmd is `capsa serve`: the indexes first, then the HTTP routes and
+// the worker, until SIGINT or SIGTERM.
 func newServeCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "serve",
@@ -46,16 +50,16 @@ func serve(parent context.Context, c *cli) error {
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := database.OpenWithVector(ctx, c.cfg.DatabaseURL, c.cfg.VectorEFSearch)
+	client, err := c.cfg.NewClient()
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
-	defer pool.Close()
-	if err := database.MigrateUp(ctx, c.cfg.DatabaseURL, c.logger); err != nil {
+	defer func() { _ = client.Close() }()
+	if err := waitReady(ctx, client); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
 	srv := capsa.NewServer(&c.cfg, nil)
-	if err := srv.Start(ctx, pool, c.logger); err != nil {
+	if err := srv.Start(ctx, client, c.logger); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
 
@@ -88,6 +92,30 @@ func serve(parent context.Context, c *cli) error {
 	<-workerDone
 	c.logger.InfoContext(ctx, "capsa: stopped")
 	return nil
+}
+
+// waitReady waits for the HelixDB server to answer ready, for at most
+// serverWaitTimeout; a server that is ready at once costs one request. The
+// server's own words are not echoed: its address may carry a password.
+func waitReady(ctx context.Context, client *helixdb.Client) error {
+	deadline := time.Now().Add(serverWaitTimeout)
+	for {
+		h, err := client.Reach(ctx)
+		if err == nil && h.Ready && h.Storage == "open" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				return errors.New("the HelixDB server did not answer in " + serverWaitTimeout.String() + ": check CAPSA_HELIX_URL and that the server runs")
+			}
+			return errors.New("the HelixDB server is not ready in " + serverWaitTimeout.String() + ": read its /v2/diagnostics")
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("serve: %w", ctx.Err())
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
 
 // newReadyCmd is `capsa ready`: probe /readyz of a running server and exit

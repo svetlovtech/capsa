@@ -323,7 +323,7 @@ func sameFiles(stored []storedFile, prints []map[string]string) bool {
 // skillFilesDetail is what the audit row of a files write says: the set the
 // skill holds afterwards — each file's path and content hash, in path order,
 // `[]` for none — and the paths that were removed, sorted. Fingerprints,
-// never a byte. The `skillFilesDetail` of the PostgreSQL store, unchanged.
+// never a byte. Unchanged from the store that stood before the graph.
 func skillFilesDetail(olds []string, prints []map[string]string) map[string]any {
 	kept := make(map[string]bool, len(prints))
 	for _, pr := range prints {

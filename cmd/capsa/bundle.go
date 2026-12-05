@@ -36,9 +36,15 @@ func newImportCmd(c *cli) *cobra.Command {
 			// One indented JSON document on stdout, whatever happened: the
 			// import's stats and its indexing step in it. Diagnostics go to
 			// stderr, so a script reads stdout as one answer.
+			// An import is not atomic: a run that fails leaves what it wrote,
+			// and its stats come back with the error — printed here, with the
+			// error, as one document; the next run finishes the work.
 			if skills {
 				st, err := svc.ImportSkills(cmd.Context(), "cli", dir, slug, prune)
 				if err != nil {
+					if st != nil {
+						printJSON(skillsImportReport{SkillImportStats: *st, Error: err.Error()})
+					}
 					return fmt.Errorf("import: %w", err)
 				}
 				report := skillsImportReport{SkillImportStats: *st}
@@ -52,6 +58,9 @@ func newImportCmd(c *cli) *cobra.Command {
 			}
 			st, err := svc.ImportBundle(cmd.Context(), "cli", dir, slug, prune, wrap)
 			if err != nil {
+				if st != nil {
+					printJSON(importReport{ImportStats: *st, Error: err.Error()})
+				}
 				return fmt.Errorf("import: %w", err)
 			}
 			report := importReport{ImportStats: *st}
@@ -79,12 +88,17 @@ func newImportCmd(c *cli) *cobra.Command {
 type importReport struct {
 	service.ImportStats
 	service.IndexResult
+	// Error is set when the run stopped: what was stored stands, and the
+	// stats say how far it came.
+	Error string `json:"error,omitempty"`
 }
 
 // skillsImportReport is importReport for `capsa import --skills`.
 type skillsImportReport struct {
 	service.SkillImportStats
 	service.IndexResult
+	// Error is set when the run stopped: what was stored stands.
+	Error string `json:"error,omitempty"`
 }
 
 // embedAfterImport is the indexing step of `capsa import`: it embeds the
@@ -165,9 +179,8 @@ func newExportCmd(c *cli) *cobra.Command {
 // newIndexCmd is `capsa index`: embed every pending chunk — one a write left,
 // or one whose vector another model made. One document answers on stdout
 // whatever happened, printed before any failure, so a script reads one
-// answer. (Until the word search moved to pg_search the command rebuilt the
-// stored full-text vectors first, and answered `rebuilt`; a chunk's words are
-// in the index from its write now, and there is nothing to rebuild.)
+// answer. A chunk's words are in the word search index from its write:
+// there is nothing to rebuild here.
 func newIndexCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
 		Use:   "index",

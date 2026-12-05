@@ -1,6 +1,6 @@
-// Package testdb gives the tests a HelixDB where a PostgreSQL pool used to
-// be: an empty graph on a server of the test's own, with every index of the
-// schema built — `store.New(testdb.New(t))`.
+// Package testdb gives the tests a HelixDB: an empty graph on a server of
+// the test's own, with every index of the schema built —
+// `store.New(testdb.New(t))`.
 //
 // One server serves a whole test binary. It is started at the first New and
 // stopped by Main — every test binary that uses this package has

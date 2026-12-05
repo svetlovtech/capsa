@@ -56,7 +56,7 @@ func (s *Service) ListSkills(ctx context.Context, tok *store.Token, slug string)
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	rows, err := s.repo.ListConceptsByType(ctx, b.ID, okf.SkillType, store.TypedQuery{Statuses: []string{okf.StatusDraft, okf.StatusStable}})
+	rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.SkillType, store.TypedQuery{Statuses: []string{okf.StatusDraft, okf.StatusStable}})
 	if err != nil {
 		return nil, wrap("list skills", err)
 	}
@@ -112,7 +112,7 @@ func (s *Service) findSkill(ctx context.Context, b *store.Bundle, name string) (
 	}
 	c, err := s.repo.GetConcept(ctx, b.ID, p)
 	if errors.Is(err, store.ErrNotFound) && okf.ValidSkillName(name) {
-		if c, err = s.skillByName(ctx, b.ID, name); err != nil {
+		if c, err = s.skillByName(ctx, b, name); err != nil {
 			return nil, err
 		}
 	}
@@ -130,14 +130,14 @@ func (s *Service) findSkill(ctx context.Context, b *store.Bundle, name string) (
 
 // skillByName finds a skill by its frontmatter name when it is not under
 // skills/<name>: a bundle imported from files that were written elsewhere.
-func (s *Service) skillByName(ctx context.Context, bundleID, name string) (*store.Concept, error) {
-	rows, err := s.repo.ListConceptsByType(ctx, bundleID, okf.SkillType, store.TypedQuery{Limit: allSkillsLimit})
+func (s *Service) skillByName(ctx context.Context, b *store.Bundle, name string) (*store.Concept, error) {
+	rows, err := s.repo.ListConceptsByType(ctx, b.Slug, okf.SkillType, store.TypedQuery{Limit: allSkillsLimit})
 	if err != nil {
 		return nil, wrap("list skills", err)
 	}
 	for i := range rows {
 		if skillName(rows[i].Path, rows[i].Frontmatter) == name {
-			c, err := s.repo.GetConcept(ctx, bundleID, rows[i].Path)
+			c, err := s.repo.GetConcept(ctx, b.ID, rows[i].Path)
 			return c, wrap("get skill", err)
 		}
 	}
@@ -215,7 +215,7 @@ func (s *Service) prepareSkill(ctx context.Context, tok *store.Token, slug, name
 		return nil, fmt.Errorf("%w: %s is a %s", ErrExists, p, existing.Type)
 	}
 	if created {
-		if err := s.nameTaken(ctx, s.repo, b.ID, name, p); err != nil {
+		if err := s.nameTaken(ctx, s.repo, b.Slug, name, p); err != nil {
 			return nil, err
 		}
 	}
@@ -238,8 +238,8 @@ func (s *Service) prepareSkill(ctx context.Context, tok *store.Token, slug, name
 
 // nameTaken refuses a second skill with the name under another path: the
 // name is unique inside the bundle.
-func (s *Service) nameTaken(ctx context.Context, repo *store.Repo, bundleID, name, conceptPath string) error {
-	rows, err := repo.ListConceptsByType(ctx, bundleID, okf.SkillType, store.TypedQuery{Limit: allSkillsLimit})
+func (s *Service) nameTaken(ctx context.Context, repo *store.Repo, slug, name, conceptPath string) error {
+	rows, err := repo.ListConceptsByType(ctx, slug, okf.SkillType, store.TypedQuery{Limit: allSkillsLimit})
 	if err != nil {
 		return wrap("list skills", err)
 	}
