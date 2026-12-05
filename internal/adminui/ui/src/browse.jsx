@@ -8,7 +8,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { api, ApiError } from './api.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
-import { Body, Frontmatter, browseTo, derivedFrom, frontmatterValue, splitFile, statusKind, statusWord } from './reader.jsx'
+import { Frontmatter, Reader, browseTo, derivedFrom, frontmatterValue, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View } from './ui.jsx'
 import './browse.css'
 
@@ -216,7 +216,17 @@ function Editor({ slug, initial, onSaved, onClosed }) {
   }
 
   return (
-    <form className="editor" noValidate onSubmit={submit}>
+    <form
+      className="editor"
+      noValidate
+      onSubmit={submit}
+      onKeyDown={(event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key === 's') {
+          event.preventDefault()
+          event.currentTarget.requestSubmit()
+        }
+      }}
+    >
       <p className="doc-path mono">{isNew ? `in ${slug}` : path}</p>
       <h2 className="doc-title" tabIndex={-1}>
         {isNew ? 'New concept' : 'Edit'}
@@ -567,7 +577,7 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
       </header>
       {notice && <Alert tone="info">{notice}</Alert>}
       <Facts view={view} lease={lease.data} leaseError={lease.error} />
-      {mode === 'raw' ? <pre className="raw mono">{view.content}</pre> : <Body body={file.body} slug={slug} path={view.path} />}
+      {mode === 'raw' ? <pre className="raw mono">{view.content}</pre> : <Reader body={file.body} slug={slug} path={view.path} />}
       {mode === 'read' && file.frontmatter.trim() && <Frontmatter raw={file.frontmatter} />}
       <Chunks slug={slug} path={view.path} />
       <Versions slug={slug} view={view} onSaved={onSaved} />
@@ -636,10 +646,24 @@ function Catalogue({ slug, current, refreshKey }) {
       {!q.error && !q.data && <Loading what="the catalogue" />}
       {q.data && rows.length === 0 && (
         <p className="state">
-          {(q.data.concepts || []).length === 0
-            ? 'This bundle has no concept yet. New concept is the way in.'
-            : 'Nothing matches these filters. Clear them, or include the concepts that are not current.'}
+          {prefix || type || status
+            ? 'Nothing matches these filters. Include the concepts that are not current, or clear them.'
+            : 'This bundle has no concept yet. New concept is the way in.'}
         </p>
+      )}
+      {q.data && rows.length === 0 && (prefix || type || status) && (
+        <button
+          type="button"
+          className="btn btn-quiet"
+          onClick={() => {
+            setTyped('')
+            setPrefix('')
+            setType('')
+            setStatus('')
+          }}
+        >
+          Clear the filters
+        </button>
       )}
       {rows.length > 0 && (
         <table className="table catalogue-table">
@@ -687,7 +711,9 @@ function Catalogue({ slug, current, refreshKey }) {
 // refreshKey, and its line is kept here: a new concept changes the route.
 function Bundle({ slug, path }) {
   const navigate = useContext(NavContext)
-  const [editing, setEditing] = useState(false)
+  // editAt is the path the editor is open on ('' a new concept); a route
+  // change ends it — the editor never follows a concept it was not opened on.
+  const [editAt, setEditAt] = useState(null)
   const [refreshKey, setRefreshKey] = useState(0)
   const [notice, setNotice] = useState(null)
   // onSaved is called with the path a write stored and its line.
@@ -697,8 +723,8 @@ function Bundle({ slug, path }) {
     if (saved && saved !== path) navigate(browseTo(slug, saved))
   }
   let main
-  if (editing && !path)
-    main = <Editor slug={slug} initial={null} onSaved={onSaved} onClosed={() => setEditing(false)} />
+  if (editAt === '' && !path)
+    main = <Editor slug={slug} initial={null} onSaved={onSaved} onClosed={() => setEditAt(null)} />
   else if (path)
     main = (
       <ConceptPane
@@ -706,10 +732,10 @@ function Bundle({ slug, path }) {
         slug={slug}
         path={path}
         refreshKey={refreshKey}
-        editing={editing}
+        editing={editAt === path}
         notice={notice}
-        onEdit={() => setEditing(true)}
-        onEditEnd={() => setEditing(false)}
+        onEdit={() => setEditAt(path)}
+        onEditEnd={() => setEditAt(null)}
         onSaved={onSaved}
       />
     )
@@ -718,7 +744,7 @@ function Bundle({ slug, path }) {
       <div className="doc-placeholder">
         <h2>Nothing open</h2>
         <p className="lede">Choose a concept in the catalogue, or write a new one.</p>
-        <button type="button" className="btn btn-primary" onClick={() => setEditing(true)}>
+        <button type="button" className="btn btn-primary" onClick={() => setEditAt('')}>
           New concept
         </button>
       </div>
