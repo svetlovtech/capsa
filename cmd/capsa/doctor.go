@@ -25,7 +25,7 @@ func newDoctorCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("doctor: %w", err)
 			}
-			defer client.Close()
+			defer func() { _ = client.Close() }()
 			report, err := capsa.Doctor(cmd.Context(), client, c.cfg.VectorWidth(), fix, c.logger)
 			if err != nil {
 				return fmt.Errorf("doctor: %w", err)
