@@ -62,9 +62,9 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
     read_only: true
-    # A disposable staging area for CLI imports and exports.
-    tmpfs:
-      - /tmp:rw,nosuid,nodev,noexec,mode=1777,size=256m
+    # Docker can copy into this writable volume with the root read-only.
+    volumes:
+      - staging:/tmp
     # Runs as the distroless nonroot user (65532).
     depends_on:
       # Start order only: the image has no shell, so it carries no
@@ -117,3 +117,9 @@ services:
 
 volumes:
   helixdata:
+  staging:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=256m,mode=1777,nosuid,nodev,noexec
