@@ -136,9 +136,10 @@ func (s *Service) bundleForTaskWrite(ctx context.Context, tok *store.Token, slug
 	return b, allowed(tok, b)
 }
 
-// task returns the concept at path, which must be a Task.
+// task returns the concept at path, which must be a Task. The bundle is the
+// caller's: the concept is read by its key, alone.
 func (s *Service) task(ctx context.Context, b *store.Bundle, conceptPath string) (*store.Concept, error) {
-	c, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
+	c, err := s.repo.GetConceptOf(ctx, b, NormalizePath(conceptPath))
 	if err != nil {
 		return nil, wrap("get task", err)
 	}
@@ -190,15 +191,18 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 	if err := s.dependenciesExist(ctx, b.ID, deps); err != nil {
 		return nil, err
 	}
-	if _, err := s.repo.GetConcept(ctx, b.ID, p); err == nil {
+	if _, err := s.repo.GetConceptOf(ctx, b, p); err == nil {
 		return nil, fmt.Errorf("%w: %s", ErrExists, p)
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, wrap("create task", err)
 	}
 	// The write's own audit row is the transition's: one row, in the write's
-	// transaction (as for every task transition).
+	// transaction (as for every task transition). The bundle is resolved
+	// and the path was just read as free: the write is told both, and asks
+	// neither again — its own condition (MustNotExist) still refuses a path
+	// another request made meanwhile.
 	v, _, err := s.PutConcept(ctx, tok, slug, p, taskFile(title, in.Description, deps, in.Body),
-		append([]WriteOption{auditAs("task.create", map[string]any{"depends_on": deps})}, opts...)...)
+		append([]WriteOption{auditAs("task.create", map[string]any{"depends_on": deps}), inBundle(b), justRead(nil)}, opts...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +275,11 @@ func (s *Service) ClaimTask(ctx context.Context, tok *store.Token, slug, concept
 	if err != nil {
 		return nil, err
 	}
-	got, ok, err := s.repo.ClaimTask(ctx, c.ID, tok.ID, holder, s.lease())
+	// The lease is the first request of a sequence whose awaited write is the
+	// status in_progress (claimed), or the release of a claim undone: sent
+	// Unawaited, the lease is durable with that write, and the claim waits
+	// one flush of the write-ahead log where it waited two.
+	got, ok, err := s.repo.ClaimTask(ctx, c.ID, tok.ID, holder, s.lease(), store.Unawaited())
 	if err != nil {
 		return nil, wrap("claim task", err)
 	}
@@ -301,7 +309,7 @@ func (s *Service) ClaimNextTask(ctx context.Context, tok *store.Token, slug, pre
 	if err != nil {
 		return nil, err
 	}
-	got, ok, err := s.repo.ClaimNextReadyTask(ctx, b.ID, prefix, tok.ID, holder, s.lease())
+	got, ok, err := s.repo.ClaimNextReadyTaskIn(ctx, b, prefix, tok.ID, holder, s.lease(), store.Unawaited())
 	if err != nil {
 		return nil, wrap("claim next task", err)
 	}
@@ -372,7 +380,7 @@ func (s *Service) claimed(ctx context.Context, tok *store.Token, b *store.Bundle
 		return nil, fmt.Errorf("%w: %s is %s, not claimable any more", ErrTaskNotReady, c.Path, st)
 	}
 	v, err := s.writeTask(ctx, tok, b.Slug, c, okf.TaskInProgress, nil, holdingLease(tok.ID), ExpectVersion(expected),
-		auditAs("task.claim", map[string]any{"holder": lease.Holder, "lease_until": lease.LeaseUntil}))
+		inBundle(b), justRead(c), auditAs("task.claim", map[string]any{"holder": lease.Holder, "lease_until": lease.LeaseUntil}))
 	if err != nil {
 		s.undoClaim(ctx, c.ID, c.Path, tok)
 		return nil, err
