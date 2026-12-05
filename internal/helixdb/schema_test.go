@@ -305,8 +305,8 @@ func indexNamed(name string) Index {
 // store that holds every index. The count is pinned, not read back from
 // Indexes: a thirty-fourth check is a decision, not an accident — each is a
 // round trip of about a millisecond, and at the engine's default interval of
-// 100 ms a start that follows a write waited three flushes in them (measured
-// 2026-12-05: 234 ms p50, against 41 at the recipe's 5 ms). None carries
+// 100 ms two or three of them wait a flush when a start follows a write
+// (measured 2026-12-05: 234 ms p50, against 41 at the recipe's 5 ms). None carries
 // x-helix-await-durable: the server's default awaits a write, and a check is
 // one to the server.
 func TestEnsureSendsTheChecksOfAStart(t *testing.T) {
