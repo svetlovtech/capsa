@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
@@ -182,8 +183,10 @@ func (r *Repo) GetUserByLogin(ctx context.Context, login string) (*User, error) 
 }
 
 // ListUsers returns every user in login order — a native page on the
-// login's index, one bound from the low end, so a user is found without
-// reading the label. Disabled users are included.
+// login's range index, one bound from the low end. (The login's unique index
+// serves an equality alone: a range over it is a scan of the label, named by
+// the server's diagnostics — measured on v0.0.21, P3d's report.) Disabled
+// users are included.
 func (r *Repo) ListUsers(ctx context.Context) ([]User, error) {
 	const op = "list users"
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelUser).After("login", "").Asc("login").Props(userProps...))
@@ -407,22 +410,30 @@ func (r *Repo) DeleteUserSessions(ctx context.Context, userID string, audit *Aud
 }
 
 // ExpireSessions is the janitor's step: up to limit sessions whose
-// `expires_at` has passed — on the server's clock, in the request — are
-// removed, the ones that ran out first first. It is ONE request: the page
-// is read and dropped on the same snapshot, so a session is never read and
-// then gone, and nothing is deleted that has not run out. It answers how
-// many went. No audit row: a session is not content, and its end is not a
-// decision.
+// `expires_at` has passed are removed, the ones that ran out first first,
+// and it answers how many went. It is ONE request on one snapshot: the page
+// is the limit sessions that end first — read through the range index, by a
+// bound that is a parameter, the only bound the engine serves from it (a
+// bound of the request's clock is a scan of the label: measured on v0.0.21,
+// P3d's report) — and the lane keeps of them those that ran out on the
+// SERVER's clock, as a lease is judged. So nothing is deleted before its
+// end whatever clock the caller keeps, and a live session is never taken:
+// the sessions that ran out sort before every live one. No audit row: a
+// session is not content, and its end is not a decision.
 func (r *Repo) ExpireSessions(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
 	const op = "expire sessions"
 	w := newWrite("expire_sessions")
-	w.Bind("old", helix.G().NWithLabelWhere(helixdb.LabelSession, helix.SourceLt("expires_at", now())).
+	// Any session ends before the end of time: the bound excludes nothing,
+	// and the limit stops the read.
+	w.Bind("old", helix.G().NWithLabelWhere(helixdb.LabelSession,
+		helix.SourceLt("expires_at", w.I64("_bound", math.MaxInt64))).
 		OrderBy("expires_at", helix.OrderAsc).Limit(w.I64("_limit", int64(limit))))
-	w.Project("was", "old", "$id")
-	w.DropNodes("gone", "old", "old")
+	w.When("stale", "old", Of("old", helix.PredLte("expires_at", now())))
+	w.Project("was", "stale", "$id")
+	w.DropNodes("gone", "stale", "stale")
 	ans, err := r.Send(ctx, w)
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", op, err)

@@ -228,8 +228,8 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 31)
-	require.Len(t, withVectors, 33)
+	require.Len(t, plain, 37)
+	require.Len(t, withVectors, 39)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
@@ -247,18 +247,17 @@ func TestIndexes(t *testing.T) {
 		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
 		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxCounterName,
 		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogMode, IdxQueryLogNid,
+		IdxUserLogin, IdxUserLoginRange, IdxUserID, IdxSessionHash, IdxSessionUserID, IdxSessionExpiresAt,
 	} {
 		require.True(t, contains(plain, name), "%s is in the schema", name)
 	}
 	for _, name := range []string{IdxTokenHash, IdxTokenName, IdxConceptKey, IdxAuditSeq, IdxChunkText, IdxTagName} {
 		require.True(t, contains(plain, name))
 	}
-	// A label without a user or a session until the console track, and no
-	// index of theirs left behind.
-	for _, label := range Labels {
-		require.NotEqual(t, "User", label)
-		require.NotEqual(t, "Session", label)
-	}
+	// The console's login is on the graph since P3d: its two labels are
+	// the store's, and each of its reads has its index (users.go).
+	require.Contains(t, Labels, LabelUser)
+	require.Contains(t, Labels, LabelSession)
 	// A lookup has its index: by a name, by an id, by the model that made
 	// a vector; and the bundle's slug has none — the restriction speaks in ids.
 	for _, tc := range []struct{ label, property, name string }{
@@ -266,13 +265,15 @@ func TestIndexes(t *testing.T) {
 		{LabelConcept, "bundle_id", IdxConceptBundleID}, {LabelEpisode, "bundle_id", IdxEpisodeBundleID},
 		{LabelChunk, "embedding_model", IdxChunkEmbeddingModel}, {LabelEpisode, "embedding_model", IdxEpisodeEmbeddingModel},
 		{LabelEpisode, "seq", IdxEpisodeSeq}, {LabelQueryLog, "nid", IdxQueryLogNid}, {LabelQueryLog, "mode", IdxQueryLogMode},
+		{LabelUser, "login", IdxUserLogin}, // the unique one is named where two are built
+		{LabelSession, "expires_at", IdxSessionExpiresAt},
 	} {
 		ix, ok := IndexOf(tc.label, tc.property)
 		require.True(t, ok, "%s.%s", tc.label, tc.property)
 		require.Equal(t, tc.name, ix.Name)
 	}
 	for _, tc := range []struct{ label, property string }{
-		{"User", "login"}, {LabelConcept, "bundle"}, {LabelEpisode, "bundle"}, {LabelAudit, "bundle"}, {LabelConcept, "path"},
+		{LabelConcept, "bundle"}, {LabelEpisode, "bundle"}, {LabelAudit, "bundle"}, {LabelConcept, "path"},
 	} {
 		_, ok := IndexOf(tc.label, tc.property)
 		require.False(t, ok, "%s.%s has no index", tc.label, tc.property)

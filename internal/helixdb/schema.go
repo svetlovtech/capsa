@@ -46,7 +46,7 @@ import (
 //	`Meta`      | `name`, `value` (strings) — `embedding_model`: the model the store was last indexed with | `name` unique
 //	`Tag`       | `name` | `name` unique — a concept's tags are `HAS_TAG` edges to these nodes (a search filters by tag through them: the engine has no membership predicate over an array); `Concept.tags` stays for the export
 //	`TaskNote`  | `$id`; an edge from its task; `at` (i64 ms, the server's clock), `actor` (the token's id, as an audit row names it), `text` (1–2,000 characters), `nid` (the node's own id, set by the entry after the create — the journal's order: no counter) | — (read through the traversal from the task, never as a label scan)
-//	`User`      | `id` (uuid), `login`, `password_hash` (the string the service made of a password — `pbkdf2-sha256$600000$<salt>$<dk>`, base64: held, never read), `created_at` (i64 ms), `disabled_at`? (i64 ms — absent while the user may log in) | `login` unique; `id` eq
+//	`User`      | `id` (uuid), `login`, `password_hash` (the string the service made of a password — `pbkdf2-sha256$600000$<salt>$<dk>`, base64: held, never read), `created_at` (i64 ms), `disabled_at`? (i64 ms — absent while the user may log in) | `login` unique AND range asc (the listing: one bound from the low end — the unique index alone serves no range, measured 2026-12-05); `id` eq
 //	`Session`   | `id` (uuid); an edge from its user; `user_id` (uuid), `hash` (the SHA-256 hex of a token of capsa's own: never the token), `created_at` (i64 ms), `expires_at` (the server's timestamp plus the ttl, as a lease's end: made by the server's add, an f64 there), `last_seen_at`? (i64 ms) | `hash` unique; `user_id` eq; `expires_at` range (the janitor's page: one bound, the server's clock)
 //
 // A task's notes are separate nodes behind the task's node — **the owner's
@@ -168,12 +168,13 @@ const (
 	IdxAuditChanged          = "audit.changed" // the feed hides a write that changed nothing
 	IdxCounterName           = "counter.name"  // unique: the counters
 	IdxQueryLogAt            = "query_log.at"
-	IdxQueryLogTool          = "query_log.tool" // the statistics by tool
-	IdxQueryLogMode          = "query_log.mode" // the statistics' split by mode (the reads family)
-	IdxQueryLogNid           = "query_log.nid"  // the newest queries, in a unique order
-	IdxUserLogin             = "user.login"     // unique: nobody logs in under another's name
-	IdxUserID                = "user.id"        // a session names its user
-	IdxSessionHash           = "session.hash"   // unique: the SHA-256 of the token the holder sent
+	IdxQueryLogTool          = "query_log.tool"   // the statistics by tool
+	IdxQueryLogMode          = "query_log.mode"   // the statistics' split by mode (the reads family)
+	IdxQueryLogNid           = "query_log.nid"    // the newest queries, in a unique order
+	IdxUserLogin             = "user.login"       // unique: nobody logs in under another's name
+	IdxUserLoginRange        = "user.login.range" // the listing, in login order: one bound
+	IdxUserID                = "user.id"          // a session names its user
+	IdxSessionHash           = "session.hash"     // unique: the SHA-256 of the token the holder sent
 	IdxSessionUserID         = "session.user_id"
 	IdxSessionExpiresAt      = "session.expires_at" // the janitor's page: the sessions that ran out
 	IdxChunkVector           = "chunk.embedding"
@@ -258,6 +259,7 @@ func Indexes(dim uint) []Index {
 		eqIndex(IdxQueryLogMode, LabelQueryLog, "mode"),
 		rangeIndex(IdxQueryLogNid, LabelQueryLog, "nid"),
 		uniqueIndex(IdxUserLogin, LabelUser, "login"),
+		rangeIndex(IdxUserLoginRange, LabelUser, "login"),
 		eqIndex(IdxUserID, LabelUser, "id"),
 		uniqueIndex(IdxSessionHash, LabelSession, "hash"),
 		eqIndex(IdxSessionUserID, LabelSession, "user_id"),
