@@ -25,9 +25,10 @@ jobs:
       contents: read
       issues: write
     steps:
-      # The repository pins actions to their major. Checked 2026-12-05:
+      # The v7 release used elsewhere in the repository, pinned to the commit
+      # verified on 2026-12-05 for this issue-writing job:
       # https://github.com/actions/checkout/releases/tag/v7.0.1
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Compare the image with the Compose pin
