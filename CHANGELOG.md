@@ -139,6 +139,7 @@
 - [`docs/licenses/`](docs/licenses/README.md): the SIL Open Font License 1.1 and the notices of the landing page's two fonts, verified against Adobe's repositories on 2026-12-03.
 - The Docker image declares the Open Containers labels (title, description, source, licenses, version), so a plain `docker build` describes the image the way the GHCR image does.
 - `make cover`: the test suite with a coverage profile, then the coverage of every package and the total. CI uploads the profile to Codecov after the coverage gate (an upload that fails is not a red build).
+- **The catalog's exact bytes are kept** — [`internal/mcp/testdata/catalog_bytes.json`](internal/mcp/testdata/catalog_bytes.json) holds the instructions and `tools/list` as a client receives it over HTTP, byte for byte, for every `CAPSA_TOOLS` group set, every scope profile and the core profile. `TestCatalogKeptBytes` asks the server again and compares, so one added word is a line in a pull request — a cell's `bytes` — until the file is deliberately rewritten (`CAPSA_CATALOG_KEEP=1`); [docs/mcp.md](docs/mcp.md) §3a carries each profile's bytes, held to the file by a test. A second pair of tests pins what a budget of 1 024 bytes makes of a hit whose title, description and heading alone are over it: no hits, and the answer says so — `truncated` and `hits_dropped` — without naming the concept it left out.
 
 ### Changed
 
