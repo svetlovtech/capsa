@@ -111,11 +111,29 @@ Two agents race for a task; exactly one wins. A task never stays
   out — sets the seven properties together, and reads them back. Concurrent
   callers have exactly one winner; the others answer claimed=false and
   nothing was written for them. A lease that ran out is free.
-- **The queue** (`ClaimNextTask`) reads a page of open tasks in path order,
-  judges "ready" from the `depends_on` edges, and takes the candidates in
-  order, one claim request each — a claim that lost a race moves to the
-  next candidate. Two workers pulling at once get two different tasks,
-  never the same one.
+- **The queue** (`ClaimNextTask`) reads a page of open tasks in **the
+  board's order**, judges "ready" from the `depends_on` edges, and takes the
+  candidates in order, one claim request each — a claim that lost a race
+  moves to the next candidate. Two workers pulling at once get two different
+  tasks, never the same one.
+- **The board's order is the queue** ([journal 027](journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md),
+  2026-12-05): `task_claim next` hands out the **lowest `rank` first** —
+  what a person sees first on the board is what an agent is given first.
+  A rank is an integer on the task (`rank`, under a range index): the
+  file's `x-capsa-rank` when it carries one, and otherwise the instant of
+  its creation — so a board nobody arranged is in creation order, the
+  oldest ready first. A task written before the rank existed gets its
+  creation time from a pass at the server's start (idempotent, by pages,
+  no audit row: it changes no content and no transition). A tie inside a
+  page is in path order; a tie on a page's boundary is not skipped (the
+  next page reads from the last rank, inclusive, and drops what it showed).
+  One limit: a page holds fifty, and cannot tell apart more tasks than
+  that at one rank — a whole page of one rank that it showed is stepped
+  past, and the tasks behind it wait for the claim's `in_progress` to take
+  the first ones off the page, or for ranks of their own. `task_list` is
+  still in path order; the reorder from the board, the export and import of
+  `x-capsa-rank` and the linter's warning on a rank that is not an integer
+  are **not built yet** (P3g continues).
 - **Length**: `CAPSA_TASK_LEASE_SECONDS` (default 900). The server's clock
   decides when a lease has run out and when a new one does.
 - **The claim is a version.** After the lease is taken, `status: in_progress`
@@ -223,7 +241,8 @@ write into one is `ErrForbidden`).
 |---|---|
 | `TaskCreate(ctx, tok, slug, in TaskInput, opts ...WriteOption) (*ConceptView, error)` | A new task: `type Task`, `status open`, dependencies in `x-capsa-depends-on`. `in.Path` empty → `tasks/<slug of the title>`. `ErrExists` when the path is taken; `store.ErrNotFound` when a dependency is not a task of the bundle, or when a cited episode is not an episode of the bundle. `opts` are the write's: `DerivedFrom` cites the episodes the task came from, as on any write (2026-12-04). |
 | `ClaimTask(ctx, tok, slug, path, holder string) (*ClaimedTask, error)` | Takes the lease of an open (or lease-less `in_progress`) ready task and writes `in_progress` as a new version. The lease names who is calling from the context: `WithCaller(ctx, Caller{Session, Harness, Machine})` — the transport's, the entry's — and `ClaimedTask` and `LeaseView` (`task_list`'s `lease`) answer `{holder, session, harness, machine, claimed_at, expires_at}`, `unknown` where no source named one. |
-| `ClaimNextTask(ctx, tok, slug, prefix, holder string) (*ClaimedTask, error)` | The queue: one ready task in path order under the prefix; `nil, nil` when nothing is ready. |
+| `ClaimNextTask(ctx, tok, slug, prefix, holder string) (*ClaimedTask, error)` | The queue: one ready task in the board's order — the lowest `rank` first (§1) — under the prefix; `nil, nil` when nothing is ready. |
+| `FillTaskRanks(ctx) (int, error)` | The pass at the server's start: every task without a `rank` gets its creation time; idempotent, no row. Returns how many were written. |
 | `RenewTask(ctx, tok, slug, path, _ string) (*ClaimedTask, error)` | Extends a live lease; no version. |
 | `CompleteTask(ctx, tok, slug, path, _ string) (*ConceptView, error)` | `status done`, a new version, the lease released. |
 | `FailTask(ctx, tok, slug, path, _, reason string) (*ConceptView, error)` | `status failed` with the reason under `## Outcome` in the body. |
