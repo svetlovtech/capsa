@@ -156,6 +156,14 @@ one place. A kept document scored by `score` carries no gate: a gate judges a ru
   [helixdb.md](helixdb.md), measured over `/mcp`.
 - The in-process run reads the service's answer; over a transport the byte budget can drop
   hits from an answer whose metadata alone exceeds it.
+- The README's «Quality and cost» quotes the reports under `docs/eval/`, and the tree keeps no
+  JSON of a run: a report is what a public number rests on. `TestReadmeQuotesTheEvalReports`
+  (`cmd/capsa/eval_test.go`) reads each quoted figure in the README and in its report, as each
+  writes it — a decimal rounded as the README prints it — and fails on one changed on a side
+  alone. [`scripts/readme_figures.py`](../../scripts/readme_figures.py) is the census: every
+  figure of the section with the reports that carry it (seven are read; a price and a date are
+  not a report's to hold), and exit 1 on one none does. A figure the README holds is the
+  report's: the first census found one it was not — HelixDB's peak of 830.6 MiB, written 830.
 
 X1's configuration, to reproduce it: an in-memory server of HelixDB v0.0.21, the 899 files
 with `--wrap` (898 concepts, 5,758 chunks, 534 edges), `Qwen/Qwen3-Embedding-8B` of 1024
