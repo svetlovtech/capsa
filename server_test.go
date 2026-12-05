@@ -120,7 +120,10 @@ func TestServerWiresEverything(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, outside(http.MethodPost, path, ""))
 	}
 	assert.Equal(t, http.StatusNotFound, outside(http.MethodGet, "/api/admin/me", ""))
-	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/static/app.js", "").Code, "the console's files, from loopback")
+	// The console is the React shell: its page answers any path under /admin/ that
+	// is no file; the old page's app.js is its own (above, under /admin/legacy).
+	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/", "").Code, "the console's page, from loopback")
+	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/favicon.svg", "").Code, "the console's files, from loopback")
 	reader, _, err := srv.svc.CreateToken(context.Background(), "test", "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, get(http.MethodGet, "/api/admin/bundles", reader).Code, "a read token does not open the admin API")
