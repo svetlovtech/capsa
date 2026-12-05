@@ -604,7 +604,7 @@ a:hover {
   padding-left: 0;
 }
 
-/* The register: a row of memory_concepts as the database holds it. */
+/* The register: a Concept node as the graph holds it. */
 .register {
   background: var(--color-term);
   color: var(--color-term-fg);
@@ -657,52 +657,6 @@ a:hover {
 
 .keyid {
   color: var(--color-term-wax);
-}
-
-/* A sealable value: the cipher is what the row holds; the plaintext is a
-   cover over it that slides away to the right, its leading edge a wax head. */
-.sealable dd {
-  position: relative;
-  overflow: hidden;
-}
-
-.sealable .cipher {
-  display: block;
-  color: var(--color-term-wax);
-}
-
-.sealable .plain {
-  position: absolute;
-  inset: 0;
-  display: block;
-  padding: var(--s-2) var(--s-3);
-  background: var(--color-term);
-  color: var(--color-term-fg);
-  white-space: pre-line;
-  transform: translateX(101%);
-}
-
-.sealable .plain::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 2px;
-  background: var(--color-term-wax);
-}
-
-.seal {
-  display: inline-block;
-  margin-left: 0.5em;
-  padding: 0 0.5em;
-  background: var(--color-term-wax);
-  color: var(--color-term);
-  border-radius: var(--radius-sm);
-  font-size: 0.85em;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  vertical-align: 0.1em;
 }
 
 .register-reads {
