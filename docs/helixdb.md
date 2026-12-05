@@ -324,13 +324,28 @@ v0.0.13–v0.0.21.
 
   One flush less. The difference between the two intervals is 194 ms at
   p50, where the one awaited write is about one interval: the rest is the
-  process's start, not the import's requests. At 100 ms the 31
-  `CREATE INDEX IF NOT EXISTS` checks (`Config.NewRepo` →
-  `helixdb.EnsureWith`) wait on the server's flush cycle — the first of
-  them and one or two later ones: 243–272 ms for a start, against 19–28 at
-  1 ms (a first start after `capsa doctor`: about 20) — and sent unawaited
-  they gained nothing. They are the queue's step H1m: measured at the
-  recipe's interval and decided there.
+  process's start, not the import's requests. At 100 ms the
+  `CREATE INDEX IF NOT EXISTS` checks of a start (`Config.NewRepo` →
+  `helixdb.EnsureWith`; 31 then, 33 today) wait on the server's flush cycle
+  when a process wrote just before: the first, one about the tenth and one
+  about the eleventh each wait a flush — 220–311 ms for the checks of one
+  start, against 31–45 ms at 1 ms and at 5 — and sent unawaited they gained
+  nothing. None carries `x-helix-await-durable`: the server's default awaits
+  a write, and a check is one to the server. **A start at the recipe's
+  interval** — measured 2026-12-05 on `049b6c6`, a durable server of v0.0.21
+  (`HELIX_DATA_DIR` on an ext4 volume), 40 starts of `capsa stats` through
+  the CLI, p50 / p95 in ms:
+
+  | `HELIX_WAL_FLUSH_INTERVAL_MS` | a start after a write | a start on a quiet server |
+  |---|---|---|
+  | 1 | 40.2 / 50.6 | 32.0 / 43.2 |
+  | **5 — the recipe's** | **40.7 / 51.7** | 38.0 / 50.2 |
+  | 100 — the engine's default | **233.7 / 322.8** | 33.2 / 47.0 |
+
+  The recipe is the remedy, and nothing was built in the client for it: at
+  5 ms a start costs what it costs at 1 ms — about 36 ms of 33 round trips,
+  a millisecond each (`TestEnsureSendsTheChecksOfAStart` pins the count: a
+  thirty-fourth check is a decision, not an accident).
 - **The interval the recipe names is 5 ms.** An awaited write — every put,
   every claim, an import's audit row — returns at the next flush, so the
   interval is what a write costs beyond its own work; the engine's default
