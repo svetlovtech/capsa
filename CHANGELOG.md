@@ -2,6 +2,8 @@
 
 ### Added
 
+- A [LoCoMo retrieval benchmark](docs/eval/locomo.md) measures session retrieval with audited evidence, split by conversation and pooled. Evaluation reports include custom categories from the question set.
+
 - A weekly [HelixDB image watch](.github/workflows/helix-watch.yml) tracks newer stable server images in one upgrade issue with the pin locations and verification checklist.
 - CodeRabbit reviews draft pull requests too (`reviews.auto_review.drafts` in `.coderabbit.yaml`): a draft was left without a review.
 - **`CAPSA_EMBEDDINGS_RECIPE=v2`, opt-in (the default stays `v1`)** — a chunk is embedded as the concept's title before its text, in EmbeddingGemma's titled form. A vector's identity is the model **and** the recipe (`<model>@v2` under v2; `v1` keeps the bare model's name, so every graph already stored stays valid): switching the recipe makes every vector again at the next index pass, and the old ones are not ranked meanwhile.

@@ -120,7 +120,7 @@ type Report struct {
 	Answerable int     `json:"answerable"`
 	Negative   int     `json:"negative"`
 	Metrics    Figures `json:"metrics"`
-	// ByCategory is R@5 per category, in the order of Categories.
+	// ByCategory is R@5 for the question set's named answerable categories.
 	ByCategory []CategoryScore `json:"by_category"`
 	Rank       map[string]int  `json:"rank"`
 	// SearchP50Ms and SearchP95Ms are a search's wall through the service —
