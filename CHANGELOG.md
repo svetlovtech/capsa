@@ -176,6 +176,7 @@
 
 ### Removed
 
+- The release `v0.1.0` and its tag, removed on 2026-12-05: it ran on a store that is gone. `go.mod` retracts the version — the Go module proxy keeps what it has fetched. There is no release of the build on HelixDB until the next one.
 - `capsa decrypt` and the content-key settings (`CAPSA_CONTENT_KEY`, `CAPSA_CONTENT_KEY_FILE`): capsa stores plaintext and nothing reads a value 0.1.0 sealed.
 - `CAPSA_DATABASE_URL`, the embedded migrations and `CAPSA_VECTOR_EF_SEARCH`.
 

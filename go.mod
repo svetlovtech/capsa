@@ -4,6 +4,11 @@ go 1.27.0
 
 toolchain go1.27.4
 
+// v0.1.0 (2026-12-02) ran on a store that is gone and carried a document that
+// was removed from the repository; its release and its tag were removed on
+// 2026-12-05. The Go module proxy keeps what it has fetched, so it is retracted.
+retract v0.1.0
+
 require (
 	github.com/google/jsonschema-go v0.4.3
 	github.com/helixdb/helix-db/sdks/go v0.5.0
