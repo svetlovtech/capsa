@@ -15,6 +15,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // changesTool is memory_changes: the feed of what changed, for a client that
@@ -336,6 +337,11 @@ type putOutput struct {
 	// again, a retried write whose answer was lost: a success, not a
 	// conflict.
 	Changed bool `json:"changed"`
+	// Lint counts what the linter found in what was stored — errors and
+	// warnings, as an import counts them — and is absent when it found
+	// neither: a clean write answers as it always did. A warning costs
+	// the write nothing; okf_lint shows the findings.
+	Lint *service.LintCounts `json:"lint,omitempty"`
 }
 
 // editInput mirrors the service's Edit field by field, in snake_case.
@@ -363,6 +369,9 @@ type editOutput struct {
 	Changed bool   `json:"changed"`
 	// Op is what was done: replace, append, delete or rename.
 	Op string `json:"op"`
+	// Lint is as on memory_put: what the linter found in the file as the
+	// edit left it, absent when nothing.
+	Lint *service.LintCounts `json:"lint,omitempty"`
 }
 
 type deprecateInput struct {
@@ -506,7 +515,7 @@ func (s *Server) get(ctx context.Context, _ *gomcp.CallToolRequest, in getInput)
 	}
 	v, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path)
 	if err != nil {
-		return fail("memory_get", err), out, nil
+		return orFail(notFound("memory_get", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), "memory_get", err), out, nil
 	}
 	if in.Offset > len(v.Content) {
 		return invalid("memory_get", "offset %d is past the end of the file (%d bytes)", in.Offset, len(v.Content)), out, nil
@@ -642,6 +651,7 @@ func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput)
 		return fail("memory_put", s.conflict(in.Path, err)), out, nil
 	}
 	out = putOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Created: created, Status: v.Status, TrustTier: v.TrustTier, Changed: v.Changed}
+	out.Lint = s.lintCounts(v)
 	return nil, out, nil
 }
 
@@ -657,7 +667,7 @@ func (s *Server) deprecate(ctx context.Context, _ *gomcp.CallToolRequest, in dep
 	}
 	v, err := s.svc.DeprecateConcept(ctx, tok, in.Bundle, in.Path, in.SupersededBy, opts...)
 	if err != nil {
-		return fail("memory_deprecate", s.conflict(in.Path, err)), out, nil
+		return orFail(notFound("memory_deprecate", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), "memory_deprecate", s.conflict(in.Path, err)), out, nil
 	}
 	out = deprecateOutput{Bundle: v.Bundle, Path: v.Path, Status: v.Status, SupersededBy: v.SupersededBy, Version: v.Version, Changed: v.Changed}
 	return nil, out, nil
@@ -698,10 +708,13 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 	switch {
 	case errors.Is(err, service.ErrTaskBody):
 		return invalid("memory_edit", "%s is a task: its body is written by the task tools (task_update; task_create), not memory_edit", in.Path), out, nil
+	case errors.Is(err, store.ErrNotFound):
+		return notFound("memory_edit", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), out, nil
 	case err != nil:
 		return fail("memory_edit", s.conflict(in.Path, err)), out, nil
 	}
 	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed}
+	out.Lint = s.lintCounts(v)
 	switch {
 	case in.Append:
 		out.Op = "append"
@@ -822,8 +835,14 @@ func (s *Server) require(ctx context.Context, scope string) (*store.Token, *gomc
 }
 
 // fail is the isError answer for a service error: its text names the tool and
-// the cause, and nothing else — no transport failure, no partial result.
+// the cause, and nothing else — no transport failure, no partial result. A
+// bundle that is unknown, or one the token may not read (the two answer
+// alike, rule 3), ends with where a slug comes from: the one reading that
+// lists them.
 func fail(tool string, err error) *gomcp.CallToolResult {
+	if errors.Is(err, service.ErrNoBundle) {
+		err = fmt.Errorf("%w; memory_whoami lists the bundles this token may read", err)
+	}
 	res := &gomcp.CallToolResult{}
 	res.SetError(err)
 	text := "Error: " + err.Error()
@@ -832,6 +851,46 @@ func fail(tool string, err error) *gomcp.CallToolResult {
 	}
 	res.Content = []gomcp.Content{&gomcp.TextContent{Text: text}}
 	return res
+}
+
+// notFound words a not-found error the way a wrong call needs (MCP1a: it said
+// neither what was looked for nor the next step): the bundle and the path
+// asked — the path as it was looked up, without .md — and where a path comes
+// from, in hint. A slug and a path only: never content. Any other error is
+// nil, and orFail answers it as it is.
+func notFound(tool, slug, rawPath, hint string, err error) *gomcp.CallToolResult {
+	if !errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	return fail(tool, fmt.Errorf("not found: %s/%s; %s", slug, service.NormalizePath(rawPath), hint))
+}
+
+// orFail is the not-found answer when there is one, else the error's own.
+func orFail(res *gomcp.CallToolResult, tool string, err error) *gomcp.CallToolResult {
+	if res != nil {
+		return res
+	}
+	return fail(tool, err)
+}
+
+// lintCounts is what the linter found in what a write stored, as an import
+// counts it: the rules of the one file, without the bundle; errors and
+// warnings, never the infos. Nil when there are neither, so the answer of a
+// clean write carries nothing.
+func (s *Server) lintCounts(v *service.ConceptView) *service.LintCounts {
+	var c service.LintCounts
+	for _, f := range s.svc.LintContent(v.Path, v.Content, okf.LintOptions{}) {
+		switch f.Severity {
+		case okf.SeverityError:
+			c.Errors++
+		case okf.SeverityWarning:
+			c.Warnings++
+		}
+	}
+	if c.Errors == 0 && c.Warnings == 0 {
+		return nil
+	}
+	return &c
 }
 
 // invalid is the isError answer for arguments the schema could not refuse:

@@ -408,7 +408,7 @@ func TestDerivedFrom(t *testing.T) {
 	f.put(t, "beta", "x", "---\ntype: Note\n---\nX.\n")
 	other := f.remember(t, "beta", "A note of another bundle.")
 	assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"runbooks/other","content":`+js(file)+`,"derived_from":[`+id(other)+`]}`), "Error: memory_put:")
-	assert.Equal(t, "Error: memory_get: get concept: capsa: not found", e.fails("memory_get", `{"bundle":"ops","path":"runbooks/other"}`))
+	assert.Equal(t, "Error: memory_get: not found: ops/runbooks/other; memory_search or memory_list shows the paths of ops", e.fails("memory_get", `{"bundle":"ops","path":"runbooks/other"}`))
 	for _, ids := range []string{`[]`, `[0]`, `[` + strings.TrimSuffix(strings.Repeat("1,", 201), ",") + `]`} {
 		assert.Contains(t, e.fails("memory_put", `{"bundle":"ops","path":"runbooks/x","content":`+js(file)+`,"derived_from":`+ids+`}`), "derived_from", ids)
 	}

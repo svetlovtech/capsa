@@ -18,7 +18,7 @@ const searchSchema = `{
     "bundle": {"type": "string", "description": "Omit: every bundle this token may read"},
     "type": {"type": "string", "description": "An OKF type, e.g. Service"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, default 8"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, 1 to 50; default 8"},
     "include_deprecated": {"type": "boolean"},
     "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each hit; absent: every key. path and score is the search-then-get pattern"}
   },
@@ -44,7 +44,7 @@ const listSchema = `{
     "bundle": {"type": "string"},
     "prefix": {"type": "string", "description": "A path prefix, e.g. services/"},
     "include_deprecated": {"type": "boolean"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Per page, default 100"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Rows per page, 1 to 500; default 100"},
     "cursor": {"type": "string", "description": "The previous page's next_cursor"},
     "fields": {"type": "array", "items": {"type": "string", "enum": ["bundle_id", "path", "type", "title", "description", "status", "version", "updated_at"]}, "uniqueItems": true, "minItems": 1, "description": "Only these keys of each row; absent: every key"}
   },
@@ -98,7 +98,7 @@ const changesSchema = `{
   "type": "object",
   "properties": {
     "since": {"type": "integer", "minimum": 0, "description": "The last page's next_cursor; 0 is the beginning; absent: a baseline at the head (no changes, next_cursor = the head)"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Per page, default 100"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Changes per page, 1 to 500; default 100"},
     "bundle": {"type": "string", "description": "Only the changes of this bundle slug"}
   },
   "additionalProperties": false
@@ -161,7 +161,7 @@ const taskListSchema = `{
     "bundle": {"type": "string"},
     "status": {"type": "string", "enum": ["open", "in_progress", "done", "failed", "cancelled", "all"], "description": "Default: open"},
     "prefix": {"type": "string", "description": "A path prefix"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Per page, default 50"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 200, "description": "Tasks per page, 1 to 200; default 50"},
     "cursor": {"type": "string", "description": "The previous page's next_cursor"}
   },
   "required": ["bundle"],
@@ -263,7 +263,7 @@ const inboxSchema = `{
   "type": "object",
   "properties": {
     "bundle": {"type": "string"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Episodes per page, default 50"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Episodes per page, 1 to 100; default 50"},
     "cursor": {"type": "string", "description": "The previous page's next_cursor"},
     "episode": {"type": "integer", "minimum": 1, "description": "One episode by its id instead of a page: the rest of a truncated one"},
     "offset": {"type": "integer", "minimum": 0, "description": "With episode: where the text starts (a truncated episode's next_offset)"},
