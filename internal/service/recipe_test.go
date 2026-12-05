@@ -35,27 +35,24 @@ func (r *recorder) sent() []string {
 	return append([]string(nil), r.texts...)
 }
 
-// A vector's identity is the model AND the recipe, and the default is v1: a
+// The default is v1, and a vector's identity is the model AND the recipe: a
 // chunk is embedded as its breadcrumb and its text, and recorded with the
 // bare model's name — every graph already stored stays valid. Under v2 a
 // chunk is embedded as `title: … | text: …` and recorded as `<model>@v2`: a
 // server configured with v1 does not rank it and makes it again — with v1's
 // text, under v1's identity — at its next pass, as after a model switch.
 func TestRecipeIsPartOfTheVectorsIdentity(t *testing.T) {
-	assert.Equal(t, RecipeV1, Config{}.recipe(), "the default is v1")
-	assert.Equal(t, RecipeV2, Config{EmbeddingsRecipe: RecipeV2}.recipe())
-	assert.Equal(t, RecipeV1, Config{EmbeddingsRecipe: "v3"}.recipe(), "a name that is not v2 is v1")
 
 	rec := &recorder{Provider: embed.NewFake(1024)}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	f := newServiceFixtureIn(t, "kb", Config{})
 	repo, v1 := f.repo, f.svc
 	v1.embed = rec
-	assert.Equal(t, "fake", v1.chunkIdentity(), "v1 keeps the bare model's name")
-	v2 := New(repo, rec, logger, Config{EmbeddingsRecipe: RecipeV2})
+	assert.Equal(t, "fake", v1.chunkIdentity(), "the default is v1: the bare model's name, so a stored graph stays valid")
+	v2 := New(repo, rec, logger, Config{EmbeddingsTitleFirst: true})
 	assert.Equal(t, "fake@v2", v2.chunkIdentity())
-	assert.Equal(t, "title: Shipping | text: ship it", v2.chunkInput(store.PendingChunk{Heading: "Deploy", Text: "ship it", Title: "Shipping"}))
-	assert.Equal(t, "Deploy\nship it", v1.chunkInput(store.PendingChunk{Heading: "Deploy", Text: "ship it", Title: "Shipping"}))
+	assert.Equal(t, "title: Shipping | text: ship it", v2.chunkInput(&store.PendingChunk{Heading: "Deploy", Text: "ship it", Title: "Shipping"}))
+	assert.Equal(t, "Deploy\nship it", v1.chunkInput(&store.PendingChunk{Heading: "Deploy", Text: "ship it", Title: "Shipping"}))
 
 	writer := token(t, v1, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()

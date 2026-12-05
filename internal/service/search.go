@@ -541,7 +541,7 @@ type IndexResult struct {
 }
 
 // refuse counts a chunk the provider would not take.
-func (r *IndexResult) refuse(c store.PendingChunk, err error) {
+func (r *IndexResult) refuse(c *store.PendingChunk, err error) {
 	r.Failed++
 	if r.First == nil {
 		r.First = err
@@ -645,7 +645,7 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 	step.last = store.ChunkKey{ConceptID: last.ConceptID, Ord: last.Ord}
 	texts := make([]string, len(pending))
 	for i := range pending {
-		texts[i] = s.chunkInput(pending[i])
+		texts[i] = s.chunkInput(&pending[i])
 	}
 	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
 	if batchErr == nil {
@@ -662,7 +662,7 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 		// This is the steady state of a chunk the model cannot take, once all
 		// the others have their vectors — every pass finds it, alone, and
 		// refuses it once, not twice.
-		step.result.refuse(pending[0], batchErr)
+		step.result.refuse(&pending[0], batchErr)
 		return step, fmt.Errorf("embed pending chunks: %w", batchErr)
 	}
 	// The batch failed and the caller has time: one chunk at a time. A
@@ -677,7 +677,7 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 			return step, fmt.Errorf("embed pending chunks: %w", ctx.Err())
 		}
 		if err != nil {
-			step.result.refuse(pending[i], err)
+			step.result.refuse(&pending[i], err)
 			continue
 		}
 		n, err := s.storeVectors(ctx, pending[i:i+1], one)

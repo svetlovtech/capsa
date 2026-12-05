@@ -62,11 +62,11 @@ type Config struct {
 	// it — a prefix of its episodes in id order — before a transport's own
 	// budget sees it.
 	InboxPageBytes int
-	// EmbeddingsRecipe is what text a chunk is embedded as: RecipeV2 (the
-	// concept's title before the chunk's text) or RecipeV1 ("" is v1: the
-	// breadcrumb and the text). It is part of a vector's identity
-	// (Service.chunkIdentity): a recipe switch makes every chunk again.
-	EmbeddingsRecipe string
+	// EmbeddingsTitleFirst is the embedding recipe v2 — the concept's title
+	// before the chunk's text — and false is recipe v1, the breadcrumb and the
+	// text (CAPSA_EMBEDDINGS_RECIPE names it in the configuration). It is part of a vector's identity (Service.chunkIdentity): a
+	// recipe switch makes every chunk again.
+	EmbeddingsTitleFirst bool
 }
 
 // The embedding recipes — what text a chunk is embedded as. RecipeV1 is the
@@ -78,14 +78,6 @@ const (
 	RecipeV1 = "v1"
 	RecipeV2 = "v2"
 )
-
-// recipe is the configured embedding recipe, the default applied.
-func (c Config) recipe() string {
-	if c.EmbeddingsRecipe == RecipeV2 {
-		return RecipeV2
-	}
-	return RecipeV1
-}
 
 // defaultRerankCandidates is what the benchmark settled on: the reranker
 // sees the best chunk of each of the first 20 concepts, fewer cost several
@@ -219,7 +211,7 @@ func (s *Service) embedName() string {
 // every graph already stored stays valid. "" without a provider.
 func (s *Service) chunkIdentity() string {
 	name := s.embedName()
-	if s.cfg.recipe() == RecipeV2 && name != "" {
+	if s.cfg.EmbeddingsTitleFirst && name != "" {
 		return name + "@" + RecipeV2
 	}
 	return name
@@ -229,8 +221,8 @@ func (s *Service) chunkIdentity() string {
 // indexers, a write's and the pass's, take it from. v1: the breadcrumb and
 // the text, as before. v2: the concept's title before the chunk's text, in
 // EmbeddingGemma's titled form.
-func (s *Service) chunkInput(p store.PendingChunk) string {
-	if s.cfg.recipe() == RecipeV2 {
+func (s *Service) chunkInput(p *store.PendingChunk) string {
+	if s.cfg.EmbeddingsTitleFirst {
 		return "title: " + p.Title + " | text: " + p.Text
 	}
 	return okf.Chunk{Heading: p.Heading, Text: p.Text}.Input()
@@ -1494,8 +1486,8 @@ func (s *Service) indexConcept(ctx context.Context, conceptID int64) error {
 	}
 	var ords []int
 	var texts []string
-	for _, p := range pending {
-		ords, texts = append(ords, p.Ord), append(texts, s.chunkInput(p))
+	for i := range pending {
+		ords, texts = append(ords, pending[i].Ord), append(texts, s.chunkInput(&pending[i]))
 	}
 	if len(ords) == 0 {
 		return nil
