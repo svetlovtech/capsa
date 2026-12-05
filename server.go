@@ -10,6 +10,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/adminui"
 	"github.com/svetlovtech/capsa/internal/api"
+	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/httpx"
@@ -121,10 +122,14 @@ func (s *Server) routes() {
 		Version: Version, Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
 	}).Handler())
 	api.NewHandler(s.svc).Register(mux)
-	// The admin page is static and open; the data behind it is not: every
-	// /api/admin call it makes needs the admin token the user enters.
-	mux.Handle("GET /admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
-	mux.Handle("GET /admin/", http.StripPrefix("/admin", adminui.Handler()))
+	// The console answers a loopback peer alone (journal 027, 3): 404 from
+	// any other, as the three routes of its login. Access from outside is
+	// the operator's tunnel or proxy, which stands on loopback. The page is
+	// static and open; the data behind it is not: every /api/admin call it
+	// makes carries a session's cookie or the admin token the user enters.
+	console := bearer.LoopbackOnly(http.StripPrefix("/admin", adminui.Handler()))
+	mux.Handle("GET /admin", bearer.LoopbackOnly(http.RedirectHandler("/admin/", http.StatusMovedPermanently)))
+	mux.Handle("GET /admin/", console)
 	s.mux = mux
 }
 
@@ -137,11 +142,11 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) Service() *service.Service { return s.svc }
 
 // RunWorker does the server's periodic work every IndexInterval until ctx
-// is done: the task leases that ran out are released, always, and the chunks
-// a write or an import left pending are embedded when there is a provider.
-// The first pass runs at start, so a restart releases what ran out while the
-// server was down without waiting an interval, and relinks every bundle
-// once (relinkOnce). Nothing is rebuilt here: a chunk's words are in the
+// is done: the task leases and the sessions that ran out are removed,
+// always, and the chunks a write or an import left pending are embedded when
+// there is a provider. The first pass runs at start, so a restart releases
+// what ran out while the server was down without waiting an interval, and
+// relinks every bundle once (relinkOnce). Nothing is rebuilt here: a chunk's words are in the
 // word search index from its write.
 func (s *Server) RunWorker(ctx context.Context) error {
 	// A hand-built Config may leave the interval at zero: then the start pass
@@ -154,6 +159,7 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	}
 	for first := true; ; first = false {
 		s.releaseExpiredTasks(ctx)
+		s.expireSessions(ctx)
 		if first {
 			s.relinkOnce(ctx)
 		}
@@ -195,6 +201,22 @@ func (s *Server) releaseExpiredTasks(ctx context.Context) {
 	}
 	if n > 0 {
 		s.logger.Info("capsa: tasks released whose lease ran out", "count", n)
+	}
+}
+
+// expireSessions is one pass of the session janitor, beside the lease one:
+// a session whose end passed is removed, and the cookie that carried it is
+// a dead one from then on. It needs no embeddings provider.
+func (s *Server) expireSessions(ctx context.Context) {
+	n, err := s.svc.ExpireSessions(ctx)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.logger.Warn("capsa: expiring sessions", "error", err)
+		}
+		return
+	}
+	if n > 0 {
+		s.logger.Info("capsa: sessions removed whose end passed", "count", n)
 	}
 }
 
