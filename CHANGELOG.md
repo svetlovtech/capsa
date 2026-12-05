@@ -117,6 +117,7 @@
 
 ### Changed
 
+- **`CAPSA_EMBEDDINGS_DIM` is the width of the configured model's vectors, from 64 to 4096** (the default stays `1024`, what the provider is asked for when it is unset): the two vector indexes and every stored vector take it — never a constant — and a vector's identity is the model, the recipe **and** the width (`<model>@512`; at 1024 the bare name, so a graph already stored stays valid), so a vector of another width is never ranked with the configured one and `capsa index` makes it again. `capsa doctor` counts the vectors another model, recipe or width made and names `capsa index`. **Not supported yet: a change of width on a graph that holds vectors** — on HelixDB v0.0.21 the index is not built over vectors of another width and the blocked build cannot be dropped, and no path of capsa clears the old vectors first.
 **The storage is HelixDB**
 
 - **capsa keeps its knowledge in HelixDB** — a graph database with a vector index and BM25 over the chunks' text — on one server named by `CAPSA_HELIX_URL` (`CAPSA_HELIX_API_KEY` for an authenticating proxy in front of it; v0.0.21 is what capsa is tested on). The store, the indexes, the tokens, the leases and the two logs are the graph's ([journals 026, 028](docs/journal/README.md)); the graph's contract is the package comment of `internal/helixdb/schema.go`. capsa stores plaintext: nothing seals a value.

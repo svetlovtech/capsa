@@ -14,15 +14,19 @@ import (
 	"time"
 )
 
-// VectorDim is the stored embedding size — the width of the two vector
-// indexes, chunk.embedding and episode.embedding. A provider with another
-// dimension needs the indexes dropped and every vector made again.
+// VectorDim is the shipped width of an embedding vector — 1024, what the
+// provider is asked for when CAPSA_EMBEDDINGS_DIM is unset, and what New
+// gives a repository. The width of a graph is the configured model's
+// (NewDim): the two vector indexes, chunk.embedding and episode.embedding,
+// are built at it, and a vector of another width is never stored, searched
+// or ranked there.
 const VectorDim = 1024
 
-// validVector reports whether v can be stored and compared: the stored width,
-// finite components, not all zero (a zero vector has no cosine).
-func validVector(v []float32) bool {
-	if len(v) != VectorDim {
+// validVector reports whether v can be stored and compared at the width dim:
+// exactly that wide, finite components, not all zero (a zero vector has no
+// cosine). A store without a width (0: no provider) takes no vector.
+func validVector(v []float32, dim int) bool {
+	if len(v) != dim || dim <= 0 {
 		return false
 	}
 	var norm float64

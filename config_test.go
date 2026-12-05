@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/mcp"
+	"github.com/svetlovtech/capsa/internal/store"
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
@@ -140,7 +142,9 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 		env  map[string]string
 		want string
 	}{
-		{"a dimension that needs a migration", map[string]string{"CAPSA_EMBEDDINGS_DIM": "7"}, "must be 1024"},
+		{"a dimension too narrow", map[string]string{"CAPSA_EMBEDDINGS_DIM": "63"}, "must be from 64 to 4096"},
+		{"a dimension too wide", map[string]string{"CAPSA_EMBEDDINGS_DIM": "4097"}, "must be from 64 to 4096"},
+		{"a negative dimension", map[string]string{"CAPSA_EMBEDDINGS_DIM": "-512"}, "must be from 64 to 4096"},
 		{"a dimension that is not a number", map[string]string{"CAPSA_EMBEDDINGS_DIM": "x"}, "must be an integer"},
 		{"an input type that is not a boolean", map[string]string{"CAPSA_EMBEDDINGS_INPUT_TYPE": "x"}, "must be a boolean"},
 		{"a hybrid flag that is not a boolean", map[string]string{"CAPSA_SEARCH_HYBRID": "auto"}, "CAPSA_SEARCH_HYBRID must be a boolean"},
@@ -448,7 +452,10 @@ func TestValidate(t *testing.T) {
 		{name: "no server", cfg: Config{}, want: "CAPSA_HELIX_URL is required"},
 		{name: "a server address that is not http(s)", cfg: Config{HelixURL: "db:6969"}, want: "CAPSA_HELIX_URL must be an http(s) URL with a host"},
 		{name: "a zero dimension is the stored one", cfg: Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "http://x", EmbeddingsModel: "m"}},
-		{name: "another dimension", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 7}, want: "takes the two vector indexes dropped"},
+		{name: "the narrowest dimension", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 64}},
+		{name: "the widest dimension", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 4096}},
+		{name: "a dimension under the range", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 7}, want: "CAPSA_EMBEDDINGS_DIM must be from 64 to 4096"},
+		{name: "a dimension over the range", cfg: Config{HelixURL: "http://db:6969", EmbeddingsDim: 4097}, want: "CAPSA_EMBEDDINGS_DIM must be from 64 to 4096"},
 		{name: "a base URL that is not http(s)", cfg: Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "tei:8080"}, want: "http(s) URL"},
 		{name: "an API key without a model", cfg: Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "http://x", EmbeddingsAPIKey: "k"}, want: "CAPSA_EMBEDDINGS_MODEL is required"},
 		{name: "an unknown rerank API", cfg: Config{HelixURL: "http://db:6969", RerankBaseURL: "https://x", RerankAPI: "nope"}, want: "unknown rerank API"},
@@ -514,10 +521,13 @@ func TestConstructors(t *testing.T) {
 	require.NotNil(t, p)
 	assert.Equal(t, "bge-m3", p.Name())
 	assert.Equal(t, VectorDim, p.Dim(), "a zero dimension is the stored one")
-	cfg.EmbeddingsDim = 7
+	cfg.EmbeddingsDim = 512
 	p, err = cfg.NewProvider()
 	require.NoError(t, err)
-	assert.Equal(t, 7, p.Dim(), "unless it is set (Validate is what refuses it)")
+	assert.Equal(t, 512, p.Dim(), "unless it is set: the width is the configured model's")
+	assert.Equal(t, uint(512), cfg.VectorWidth(), "and the vector indexes are built at it")
+	cfg.EmbeddingsBaseURL = ""
+	assert.Zero(t, cfg.VectorWidth(), "without a provider no vector index is built, whatever the setting says")
 
 	// A nil client keeps the hand-built configuration's meaning: no index is
 	// asked of any server, and the repository comes back over it — the
@@ -656,6 +666,105 @@ func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
 	cfg, err := LoadConfig(env)
 	require.NoError(t, err)
 	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction, "with the default model, the instruction the template spells")
+}
+
+// The width is the configured model's. CAPSA_EMBEDDINGS_DIM takes 64 to
+// 4096; the provider is asked for that width, the vector indexes are built
+// at it — never at a constant — and the repository takes it from the
+// configuration. Unset is the shipped 1024.
+func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
+	withDatabase(t)
+	for _, dim := range []string{"64", "512", "768", "4096"} {
+		t.Setenv("CAPSA_EMBEDDINGS_DIM", dim)
+		t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:8080/v1")
+		cfg, err := LoadConfig("")
+		require.NoError(t, err)
+		n, err := strconv.Atoi(dim)
+		require.NoError(t, err)
+		assert.Equal(t, n, cfg.EmbeddingsDim)
+		p, err := cfg.NewProvider()
+		require.NoError(t, err)
+		require.NotNil(t, p)
+		assert.Equal(t, n, p.Dim(), "the request asks for the configured width")
+		assert.Equal(t, uint(n), cfg.VectorWidth(), "and the indexes are built at it")
+	}
+
+	// The index's dimension is the configured one, on a server with no
+	// vector index to start from: a configuration of 512 builds the two at
+	// 512, and one of 1024 is then refused — the index exists with another
+	// definition — until they are dropped and built again at 1024.
+	client := testdb.NewDim(t, 0)
+	narrow := helixdb.VectorIndexes(512)
+	defer func() {
+		// Best effort, on a context of the cleanup's own: the server is left
+		// with no vector index, as the harness remembers it.
+		ctx := context.Background()
+		for _, vix := range helixdb.VectorIndexes(1024) {
+			_ = client.Drop(ctx, vix)
+		}
+	}()
+	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "m", EmbeddingsDim: 512}
+	repo, err := cfg.NewRepo(t.Context(), client)
+	require.NoError(t, err)
+	assert.NotNil(t, repo)
+	_, err = client.Ensure(t.Context(), 512)
+	require.NoError(t, err, "the vector indexes are at the configured width")
+	var conflict *helixdb.DefinitionConflictError
+	_, err = client.Ensure(t.Context(), VectorDim)
+	require.ErrorAs(t, err, &conflict, "not at the shipped width")
+	assert.Equal(t, helixdb.IdxChunkVector, conflict.Index)
+	built, err := client.Ensure(t.Context(), 0)
+	require.NoError(t, err)
+	assert.Empty(t, built, "every other index was built; the vector ones are the configured width's")
+
+	// Unset, the shipped width: 1024.
+	cfg.EmbeddingsDim = 0
+	assert.Equal(t, uint(VectorDim), cfg.VectorWidth())
+	for _, vix := range narrow {
+		require.NoError(t, client.Drop(t.Context(), vix))
+	}
+	_, err = cfg.NewRepo(t.Context(), client)
+	require.NoError(t, err)
+	_, err = client.Ensure(t.Context(), VectorDim)
+	require.NoError(t, err)
+}
+
+// The doctor counts the stored vectors another identity made — another
+// model's, recipe's or width's — and names `capsa index` while they wait: a
+// warning, never a failure, and no check without an identity.
+func TestDoctorCountsTheVectorsThatWait(t *testing.T) {
+	client := testdb.New(t)
+	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "fake"}
+	repo, err := cfg.NewRepo(t.Context(), client)
+	require.NoError(t, err)
+	svc, err := cfg.NewService(repo, embed.NewFake(1024), slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	_, writer, err := svc.CreateToken(t.Context(), "agent", "a", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "a", "---\ntype: Note\n---\nalpha beta\n")
+	require.NoError(t, err)
+	check := func(opts ...DoctorOption) Check {
+		report, err := Doctor(t.Context(), client, uint(VectorDim), false, nil, opts...)
+		require.NoError(t, err)
+		require.True(t, report.Ready, "a warning leaves it ready")
+		for _, c := range report.Checks {
+			if c.Name == "vectors" {
+				return c
+			}
+		}
+		return Check{Name: "none"}
+	}
+	assert.Equal(t, "none", check().Name, "no identity: no vectors check")
+	ok := check(WithVectorIdentity(cfg.VectorIdentity()))
+	assert.Equal(t, StatusOK, ok.Status, "the configured model's own vectors: %v", ok)
+	assert.Equal(t, "fake", cfg.VectorIdentity(), "at the shipped width the identity is the bare name")
+	waiting := check(WithVectorIdentity("another-model"))
+	assert.Equal(t, StatusWarn, waiting.Status)
+	assert.Contains(t, waiting.Detail, "1 chunks carry a vector")
+	assert.Contains(t, waiting.Fix, "capsa index")
+	narrow := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: "http://x/v1", EmbeddingsModel: "fake", EmbeddingsDim: 512}
+	assert.Equal(t, "fake@512", narrow.VectorIdentity(), "another width is another identity")
+	assert.Equal(t, StatusWarn, check(WithVectorIdentity(narrow.VectorIdentity())).Status)
 }
 
 // NewRepo ensures the graph's indexes as every process does at its start:

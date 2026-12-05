@@ -63,15 +63,22 @@ func (s *Server) Start(ctx context.Context, client *helixdb.Client, logger *slog
 			return err
 		}
 	}
-	if provider != nil && provider.Dim() != VectorDim {
-		return fmt.Errorf("embeddings provider %s has %d dimensions; the vector indexes have %d", provider.Name(), provider.Dim(), VectorDim)
+	// The provider's vectors are the configured width (CAPSA_EMBEDDINGS_DIM,
+	// the shipped 1024 when unset): the store takes it from the provider —
+	// the one a test injected too — and the indexes are built at it.
+	width := s.cfg.VectorWidth()
+	if provider != nil && provider.Dim() != s.cfg.width() {
+		return fmt.Errorf("embeddings provider %s has %d dimensions; the vector indexes have %d", provider.Name(), provider.Dim(), s.cfg.width())
+	}
+	if provider != nil {
+		width = uint(provider.Dim())
 	}
 	if provider == nil {
 		logger.Warn("capsa: CAPSA_EMBEDDINGS_BASE_URL is empty; searching by words only")
 	}
 	s.embed = provider
 
-	repo, err := s.cfg.NewRepo(ctx, client)
+	repo, err := s.cfg.NewRepoAt(ctx, client, width)
 	if err != nil {
 		// The indexes are the server's to have: the error is the doctor's
 		// own message, as the CLI's is (cli.wire).

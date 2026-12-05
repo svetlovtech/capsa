@@ -16,11 +16,16 @@ import (
 
 // Repo is capsa's store on one HelixDB server: one client, and the policy
 // that sends a conflicting write again. It holds no state of its own — every
-// request is a whole transaction — and is safe from several goroutines.
+// request is a whole transaction — and is safe from several goroutines. The
+// width of its vectors is fixed when it is built (NewDim).
 type Repo struct {
 	client *helixdb.Client
 	retry  helixdb.RetryPolicy
 	norm   bool // the word search's opt-in normalisation: SetNormalisedWords
+	// dim is the width of every vector the repository stores, searches and
+	// ranks: the configured model's, the one the server's vector indexes
+	// are built at (Config.NewRepo). 0: no provider, and no vector.
+	dim int
 }
 
 // writeRetry is how often a write is sent again while the server answers a
@@ -32,9 +37,20 @@ type Repo struct {
 // pause of 1 ms doubling to 25 ms is about 0.9 s in the worst case.
 var writeRetry = helixdb.RetryPolicy{Attempts: 32, Base: time.Millisecond, Max: 25 * time.Millisecond}
 
-// New returns a repository over the server's client.
+// New returns a repository over the server's client whose vectors are
+// VectorDim wide — the shipped width, what the provider is asked for when
+// CAPSA_EMBEDDINGS_DIM is unset.
 func New(c *helixdb.Client) *Repo {
-	return &Repo{client: c, retry: writeRetry}
+	return NewDim(c, VectorDim)
+}
+
+// NewDim is New with the vectors dim wide: the configured model's width,
+// which the server's two vector indexes are built at. A vector of another
+// width is refused before anything is sent, and never ranked. dim 0 is no
+// width — an installation without an embeddings provider, where no vector is
+// stored or searched.
+func NewDim(c *helixdb.Client, dim uint) *Repo {
+	return &Repo{client: c, retry: writeRetry, dim: int(dim)}
 }
 
 // ErrNotFound is returned for a missing row.
