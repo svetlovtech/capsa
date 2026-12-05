@@ -16,7 +16,7 @@ const searchSchema = `{
   "properties": {
     "query": {"type": "string", "minLength": 1, "description": "Any language the embedding model covers"},
     "bundle": {"type": "string", "description": "Omit: every bundle this token may read"},
-    "type": {"type": "string", "description": "An OKF type, e.g. Service"},
+    "type": {"type": "string", "description": "An OKF type, e.g. Service; case-sensitive"},
     "tags": {"type": "array", "items": {"type": "string"}, "description": "Any of these tags"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "Chunks, 1 to 50; default 8"},
     "include_deprecated": {"type": "boolean"},
@@ -131,7 +131,7 @@ const editSchema = `{
 const lintSchema = `{
   "type": "object",
   "properties": {
-    "bundle": {"type": "string", "description": "A stored bundle"},
+    "bundle": {"type": "string", "description": "A stored bundle; never together with content"},
     "path": {"type": "string", "description": "With bundle: that concept only; with content: the draft's id"},
     "content": {"type": "string", "description": "A draft file; one file's rules only"},
     "fix": {"type": "string", "enum": ["none", "dry_run", "apply"], "description": "dry_run shows the safe fixes; apply stores them (write scope, a whole bundle)"}
@@ -145,7 +145,7 @@ const taskCreateSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "title": {"type": "string", "minLength": 1, "description": "One line"},
-    "description": {"type": "string", "description": "One sentence"},
+    "description": {"type": "string", "description": "One sentence: what it is; the work goes in body"},
     "path": {"type": "string", "description": "Omit: tasks/<slug of the title>"},
     "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Tasks to finish first, by id"},
     "body": {"type": "string", "description": "The work, as markdown"},
