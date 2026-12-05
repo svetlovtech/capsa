@@ -260,6 +260,16 @@ for `read,write` (19; was 25 430) and 28 426 B for every scope (21; was
 for `read`: `task_claim` is 2 209 B (its input 1 008, its output 754) and
 `task_list` 1 484 B (its output 653).
 
+After `cancel` and `reopen` on `task_update` and `rank` on `task_list` —
+the same measurement, taken on 2026-12-05: every group 15 397 B for `read`
+(10 tools; was 15 295), 26 391 B for `read,write` (19; was 26 172) and
+28 645 B for every scope (21; was 28 426); `memory,tasks` 8 190 B (6; was
+8 088) and 17 702 B (14; was 17 483); the other group sets as above. +219 B
+for every scope and +102 B for `read`: the two actions and the rank. A
+description of `task_update` that named the status each action takes (+30 B)
+was measured with real agents the same day and taken back — no refused call
+the fewer (the report of step P3f) — so it is not in these numbers.
+
 ## 4. The byte budget
 
 No tool answer is larger than `CAPSA_MCP_MAX_RESULT_BYTES` (default 32 KiB;
