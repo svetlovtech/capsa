@@ -157,8 +157,8 @@ figures, the vector's score in small under the reranker's, the source as a
 chip with a text label. The body is the heading, the text as the agent reads
 it (line breaks kept), the model that made the chunk's vector — «pending»
 while the index pass owes it another — and the path, with «more like this
-chunk» re-running the search on the hit's text. Until the content browser has
-its screen a hit links the old page, not the concept. Under the tables: the
+chunk» re-running the search on the hit's text. A hit opens the concept in
+the content browser, at its chunk (`#chunk-<ord>`). Under the tables: the
 newest rows of the query
 log — mode, latency, count — filtered by tool and mode (the log keeps no
 bundle), and a row runs its query again from what the page holds. The query is
@@ -195,8 +195,8 @@ not open", lists the rest, as the API's `include_deprecated` does. In the
 reader a task in progress carries a `Lease` fact (how it ends: the server
 returns the task to open when the lease runs out) and a skill its `Skill
 name`, the address `skill_get` and `skill_put` take. Both are read off the
-concept view and its frontmatter; the lease itself is in no admin answer
-yet, so it is not shown as data.
+concept view and its frontmatter; the lease is data since the content browser: `GET …/lease/{path...}` answers who
+  holds it, since when and until when — never the token's id.
 
 **Tokens form.** The four scopes as checkboxes in the order `read`,
 `write`, `skills`, `admin`, with one line of help: none checked means
@@ -346,6 +346,29 @@ stored version" confirmed twice, the second time through the leave guard
 that a dismissed dialog turned into a silent no-op. The gate used to validate
 a token against `/stats`, which answers 403 to a bundle-restricted admin
 token, so such a token could not enter the console at all.
+
+7. **The content browser (2026-12-05).** The same Chrome over the built
+   bundle against a stub of the routes the screen reads (`/me`, `/bundles`,
+   the catalogue, a concept, its chunks, versions and lease; a write with
+   `expected_version` answering 409 as the API does): **53 checks, 0
+   failures**. The bundles; the catalogue — the current ones with the
+   deprecated left out, «Include not current», the prefix filter asking the
+   API, an empty filter with its way out, a sort in place; a concept read —
+   the facts, the contents, a nested list, a fenced block with its language,
+   a quote, a link to a concept opened in the reader, no level skipped, the
+   chunks without their text and their next page, Raw file, the frontmatter
+   list; a version beside the current one and restored through the editor's
+   path; the editor — a save by Ctrl+S, a real 409 (the concept changed under
+   the editor through the API) with its two ways out each asking once, a
+   refused write keeping its text, the leave guard dismissed and accepted; a
+   new concept, the route following it; a task's lease without the token's
+   id, a skill's name; a 404 with a way forward; the four widths without a
+   sideways scroll; the AA contrast gate on 132 texts in each mode; one
+   `h1`, every button named; no storage, no console error. It found three
+   defects, fixed: Ctrl+S was not carried (the browser's Save dialog opened),
+   the body was mounted without its contents, and the editor followed a route
+   change. **Not driven yet: a live instance** (a server, a login), and the
+   old viewer's 36 checks are not mapped onto this screen — the next run's.
 
 ## Slop audit (2026-12-03)
 
