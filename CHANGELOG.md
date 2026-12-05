@@ -2,6 +2,7 @@
 
 ### Added
 
+- A weekly [HelixDB image watch](.github/workflows/helix-watch.yml) tracks newer stable server images in one upgrade issue with the pin locations and verification checklist.
 - CodeRabbit reviews draft pull requests too (`reviews.auto_review.drafts` in `.coderabbit.yaml`): a draft was left without a review.
 - **`CAPSA_EMBEDDINGS_RECIPE=v2`, opt-in (the default stays `v1`)** — a chunk is embedded as the concept's title before its text, in EmbeddingGemma's titled form. A vector's identity is the model **and** the recipe (`<model>@v2` under v2; `v1` keeps the bare model's name, so every graph already stored stays valid): switching the recipe makes every vector again at the next index pass, and the old ones are not ranked meanwhile.
 - **`CAPSA_FTS_NORM=1`, opt-in (the default stays `0`)** — the word search's Russian normalisation: a chunk's heading and text are stored normalised (lower case, `ё` → `е`, a Russian word reduced to its stem by a stemmer of the product's own in `internal/store`, an identifier as it is) as `text_norm` under a BM25 index of its own, built at the start only with the setting on, and `mode: fts` reads that property with the query made the same way. Chunks stored before it was turned on get their `text_norm` from `capsa index`.
