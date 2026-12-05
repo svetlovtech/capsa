@@ -312,7 +312,7 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
      bge-m3; `testdata/smoke`): the cosines and key-term boosts of the search
      plate, whose caption says when and on what store. The last plate shows
      a node in the clear today; nothing sealed is quoted.
-  3. The scratch run of the evening (2026-12-03; main@1335b73; no key; bge-m3;
+  3. The scratch run of the evening (2026-12-03; main@9faf096; no key; bge-m3;
      `testdata/smoke`; database dropped, token deleted): the search answer
      with its titles (2,351 bytes; 288 with `fields`). The terminal's outputs
      are of 2026-12-05: every command ran against a scratch server of
