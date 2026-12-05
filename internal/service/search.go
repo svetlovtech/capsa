@@ -796,12 +796,14 @@ type Stats struct {
 	StaleEmbeddings int `json:"stale_embeddings"`
 }
 
-// Stats returns the aggregates.
+// Stats returns the aggregates. It folds a small page of the query log
+// first (foldQueryLog), so the statistics are read off the counters.
 func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 	bundles, err := s.ListBundles(ctx)
 	if err != nil {
 		return nil, err
 	}
+	s.foldQueryLog(ctx, time.Now())
 	queries, err := s.repo.QueryStats(ctx)
 	if err != nil {
 		return nil, wrap("query stats", err)
@@ -815,6 +817,45 @@ func (s *Service) Stats(ctx context.Context) (*Stats, error) {
 		return nil, err
 	}
 	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale}, nil
+}
+
+// Stats' fold of the query log: a page of statsFoldRows rows while a page
+// comes back full, at most statsFoldPages. The janitor's pass folds the
+// log's bulk (store.QueryLogFoldPage a pass); this one keeps the fold
+// moving between two passes without making the console's status wait on the
+// log. A page costs its rows, about 50 µs each at 1,000 rows a page
+// (2026-12-05); a page of this size is not measured yet.
+const (
+	statsFoldRows  = 100
+	statsFoldPages = 5
+)
+
+// FoldQueryLog folds at most limit rows of the query log into its counters
+// and returns how many it took — the janitor's pass. Rows younger than the
+// store's grace stay for the next page, and a page that landed already is
+// 0 rows and no error.
+func (s *Service) FoldQueryLog(ctx context.Context, limit int) (int, error) {
+	n, err := s.repo.FoldQueryLog(ctx, limit, time.Now())
+	if err != nil {
+		return 0, wrap("the query log's fold", err)
+	}
+	return n, nil
+}
+
+// foldQueryLog is Stats' fold, on the clock it is given. It never fails
+// Stats: with nothing folded the statistics are read off the unfolded tail,
+// and a fold that fails is logged — by the error, which carries a code.
+func (s *Service) foldQueryLog(ctx context.Context, now time.Time) {
+	for page := 0; page < statsFoldPages; page++ {
+		n, err := s.repo.FoldQueryLog(ctx, statsFoldRows, now)
+		if err != nil {
+			s.logger.Warn("capsa: the query log's fold failed", "page", page, "error", err)
+			return
+		}
+		if n < statsFoldRows {
+			return
+		}
+	}
 }
 
 // RecentQueries returns the newest logged searches (the admin log view).
