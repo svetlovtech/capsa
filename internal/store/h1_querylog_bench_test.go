@@ -568,7 +568,7 @@ func h1FoldEnsure(ctx context.Context, r *Repo, tools []string) error {
 		tn := w.Str(fmt.Sprintf("n%d", i), h1FoldPrefix+tool)
 		w.Lookup(node, helixdb.LabelCounter, "name", tn)
 		props := make(helix.Props, 0, 1+len(h1FoldSums))
-	props = append(props, helix.Prop("name", tn))
+		props = append(props, helix.Prop("name", tn))
 		for _, prop := range h1FoldSums {
 			props = append(props, helix.Prop(prop, helix.F64(0)))
 		}
