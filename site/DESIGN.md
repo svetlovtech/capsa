@@ -34,7 +34,7 @@ Journal entry 011 records the decisions of the redesign of 2026-12-03.
     beside the plaintext row, and the `sealed` stamp that lands on a value.
 - Aesthetic essence: ledger, ink, queue.
 - Single-minded proposition: the agent remembers, capsa proposes, the agent
-  decides, and the knowledge is found again, on your own PostgreSQL.
+  decides, and the knowledge is found again, on your own HelixDB.
 - The direction (journal 018 and 019): the owner's words of 2026-12-03,
   "let's maybe not encrypt, then full-text search over the content is
   available too". Sealing is a secondary feature, a choice, off by default,
