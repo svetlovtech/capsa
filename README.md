@@ -132,6 +132,23 @@ The filter — bundle, type, tags, current concepts only and the token's bundle 
 
 The answer is JSON: `mode`, `hits` — each with `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score` and `version` — `low_confidence` (advisory: nothing abstains on a score), and `fallback_reason` when the fallback answered. `fields` projects each hit: `["path", "score"]` is the search-then-get pattern — search, then `memory_get` the concepts wanted. A search is logged (query text, mode, latency, result count, top score). The contract — every input schema, every answer's shape, the byte budget — is [docs/mcp.md](docs/mcp.md).
 
+An answer by words — no embeddings endpoint — over the three concepts of `testdata/smoke`, captured on 2026-12-05 on HelixDB v0.0.21. The texts are trimmed; the keys and their order are the tool's:
+
+```json
+{
+  "fallback_reason": "no embedding provider configured",
+  "hits": [
+    {"bundle": "smoke", "description": "The beacon service of the Harbor stack that keeps the registry of every deployed instance.", "heading": "Harbor Lighthouse", "path": "concepts/harbor-lighthouse", "score": 3.7625396, "stale": false, "status": "stable", "text": "The lighthouse is the beacon service of the Harbor monitoring stack. …", "title": "Harbor Lighthouse", "trust_tier": "human-reviewed", "type": "Service", "version": 1},
+    {"bundle": "smoke", "path": "concepts/deploys", "score": 1.7179081, "status": "stable", "title": "Deploys", "type": "Convention", "version": 1},
+    {"bundle": "smoke", "path": "concepts/telemetry-pipeline", "score": 1.0080558, "status": "draft", "title": "Telemetry pipeline", "type": "Playbook", "version": 1}
+  ],
+  "low_confidence": false,
+  "mode": "fts"
+}
+```
+
+The same search with `fields: ["path", "score"]` is 258 bytes of JSON.
+
 ## OKF in 15 lines
 
 A concept is a markdown file with YAML frontmatter. Only `type` is required; the rest is what capsa reads into filters and the reader. This file imports as the concept `harbor-lighthouse` of its bundle:
