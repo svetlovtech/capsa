@@ -128,7 +128,7 @@ served; the second is measured here as the candidate for a visual bundle; the fi
 measured. **Of the newer or higher than these,** by the board and under 1 USD a 1M tokens, the
 candidates were `gemini-embedding-001` (5), `text-embedding-3-large` (45) and `gemini-embedding-2`;
 the board's top 10 holds no other model the endpoint serves (its first two, `harrier-oss-v1-27b` and
-`KaLM-Embedding-Gemma3-12B-2511`, are not served at all). The makers' pages name neither BEIR set of
+`KaLM-Embedding-Gemma3-12B-2511`, are not in the catalogue). The makers' pages name neither BEIR set of
 section 6; the board does, for three of these models — its own SciFact / NFCorpus numbers are there.
 
 ## 5. What the product cannot say for a model (written down, not built)
