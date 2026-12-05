@@ -2,9 +2,13 @@
 
 ### Added
 
+- A [LoCoMo retrieval benchmark](docs/eval/locomo.md) measures session retrieval with audited evidence, split by conversation and pooled. Evaluation reports include custom categories from the question set.
+
 - A weekly [HelixDB image watch](.github/workflows/helix-watch.yml) tracks newer stable server images in one upgrade issue with the pin locations and verification checklist.
 - CodeRabbit reviews draft pull requests too (`reviews.auto_review.drafts` in `.coderabbit.yaml`): a draft was left without a review.
+- [Import a Basic Memory OKF v0.2 export](README.md#from-basic-memory). A five-concept fixture covers linting, search, cross-folder links and a byte-for-byte round trip of the concepts.
 - **`CAPSA_EMBEDDINGS_RECIPE=v2`, opt-in (the default stays `v1`)** — a chunk is embedded as the concept's title before its text, in EmbeddingGemma's titled form. A vector's identity is the model **and** the recipe (`<model>@v2` under v2; `v1` keeps the bare model's name, so every graph already stored stays valid): switching the recipe makes every vector again at the next index pass, and the old ones are not ranked meanwhile.
+- A reproducible [resource benchmark](docs/eval/resources.md) samples capsa and HelixDB through import, mixed MCP traffic and recovery on two synthetic corpora.
 - **`CAPSA_FTS_NORM=1`, opt-in (the default stays `0`)** — the word search's Russian normalisation: a chunk's heading and text are stored normalised (lower case, `ё` → `е`, a Russian word reduced to its stem by a stemmer of the product's own in `internal/store`, an identifier as it is) as `text_norm` under a BM25 index of its own, built at the start only with the setting on, and `mode: fts` reads that property with the query made the same way. Chunks stored before it was turned on get their `text_norm` from `capsa index`.
 - **`capsa eval run`** — one command that measures: a corpus directory is imported under `--slug` (default `eval-<the directory's name>`; `--no-import` asks the questions of what is stored), a question set (a JSON list; private material, never in the tree) is asked of the service's search — the call `memory_search` makes, in process: no server, no token — and the answers are scored by the definitions of [docs/eval/recompute_agentops.py](docs/eval/recompute_agentops.py), now in Go (`internal/eval`): R@1/3/5/10, MRR@10, R@5 by category and the negatives, with the rank of the gold file per question id, written as `<UTC time>-<mode>.json` and `last.json` under `--out` — aggregates and ids only; the answers themselves only with `--raw`, `0600`. `--mode vector|fts` asks the configured embeddings model or the words; `--rerank MODEL` names the reranker of the run (`none`: none); every other knob is the server's own setting, and the JSON records the configuration it ran under with its secrets masked. On X1's three kept answers the scorer gives X1's three rows, to the digit ([docs/eval/helixdb.md](docs/eval/helixdb.md)).
 - A reproducible [public retrieval benchmark](docs/eval/public_benchmark.md) imports BEIR NFCorpus and SciFact, runs the product's word and vector search, and compares document rankings with the published BM25 baseline.
@@ -123,6 +127,9 @@
 
 ### Changed
 
+- Hardened both Compose services, made capsa's root filesystem read-only and added a doctor warning for public HTTP HelixDB addresses. See the [TLS, encrypted S3 and recovery recipes](docs/hardening.md).
+
+- The commits the journals, the reports and the design notes name carry the hashes they have since the history was rewritten (2026-12-05): 96 references in 26 documents point at the commits again.
 - Every GitHub Action of the workflows is pinned to its commit, with its release beside it; a checkout keeps no credential on the runner and a job of a release's shape reads no cache. The `Workflows` workflow's zizmor is a gate now: it counted 65 unpinned actions, 24 checkouts that kept their token and 4 such caches before.
 - Dependabot's pull requests carry one label, `dependencies`, a major update comes alone — fourteen days after its release for a Go module, seven for the rest; the first version of the file named four labels that did not exist, which Dependabot ignores.
 - **Tests come in four kinds — unit, with the test server, live, and over private material — and each says its kind by what it calls** (AGENTS.md §5 rule 8, README, CONTRIBUTING). The twelve `TestLive*` of `internal/helixdb` need a running server (`HELIX_URL`) and skipped on every runner; CI runs them in a `Live tests` job of their own and fails on a skip.

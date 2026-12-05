@@ -23,9 +23,17 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 			// container unless the host sets it (docker compose v2.40.3,
 			// 2026-12-03), which is what the query instruction needs.
 			Environment []string `yaml:"environment"`
+			CapDrop     []string `yaml:"cap_drop"`
+			SecurityOpt []string `yaml:"security_opt"`
+			ReadOnly    bool     `yaml:"read_only"`
 		} `yaml:"services"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	for _, name := range []string{"helix", "capsa"} {
+		assert.Contains(t, doc.Services[name].CapDrop, "ALL", name)
+		assert.Contains(t, doc.Services[name].SecurityOpt, "no-new-privileges:true", name)
+	}
+	assert.True(t, doc.Services["capsa"].ReadOnly)
 	entries := doc.Services["capsa"].Environment
 	require.NotEmpty(t, entries)
 	env, bare := map[string]string{}, map[string]bool{}
