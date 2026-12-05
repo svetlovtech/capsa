@@ -252,56 +252,98 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
         </section>
         <section class="meaning" id="meaning" aria-labelledby="meaning-title">
           <div class="meaning-copy">
-            <h2 id="meaning-title">Ask in your <em>own words.</em></h2>
-            <p>Search by meaning can find a note even when you remember it in different words. Follow a question through this sample hiking guide.</p>
-            <div class="meaning-queries" role="group" aria-label="Try a question" hidden>
-              <button type="button" data-search="meeting" aria-pressed="true">Where do we gather?</button>
-              <button type="button" data-search="tabs" aria-pressed="false">How do I find my chapter?</button>
-              <button type="button" data-search="paper" aria-pressed="false">Can I scribble in my guide?</button>
+            <h2 id="meaning-title">A whole archive. <em>One answer.</em></h2>
+            <p>Ask the sample hiking guide in your own words. capsa finds passages with a similar meaning. Your assistant can follow a saved link for one more detail.</p>
+            <div class="meaning-queries" role="group" aria-label="Try a question from the sample hiking guide" hidden>
+              <button type="button" data-search="gate" aria-pressed="true" aria-controls="meaning-results">Which gate are we looking for?</button>
+              <button type="button" data-search="meeting" aria-pressed="false" aria-controls="meaning-results">Where do we gather?</button>
+              <button type="button" data-search="tabs" aria-pressed="false" aria-controls="meaning-results">How do I find my chapter?</button>
             </div>
-            <noscript><p>“Where do we gather?” finds the saved meeting place.</p></noscript>
+            <noscript><p>The sample guide answers “Which gate are we looking for?”</p></noscript>
           </div>
           <figure class="meaning-map">
-            <svg viewBox="0 0 544 300" fill="none" aria-hidden="true" focusable="false">
-              <defs>
-                <radialGradient id="meaning-light"><stop stop-color="white"/><stop offset=".38" stop-color="#e5e5e5"/><stop offset=".73" stop-color="#6d6d6d"/><stop offset="1" stop-color="black"/></radialGradient>
-                <mask id="meaning-focus" maskUnits="userSpaceOnUse" x="0" y="0" width="544" height="300">
-                  <ellipse class="meaning-light" cx="149" cy="87" rx="133" ry="94" fill="url(#meaning-light)"/>
-                </mask>
-              </defs>
-              <use href="semantic-terrain.svg#landscape"></use>
-              <g mask="url(#meaning-focus)" color="#efae82"><use href="semantic-terrain.svg#refraction"></use></g>
-              <g class="meaning-route" data-route="tabs">
-                <path class="meaning-line" pathLength="1" d="M77 252C119 244 123 208 167 213S237 190 249 159S285 127 273 96Q262 71 264 52"/>
-                <g transform="translate(264 52)">
-                  <ellipse class="meaning-ripple" rx="29" ry="10" transform="rotate(-9)"/>
-                  <circle class="meaning-dot" r="3.2"/><text class="meaning-label" x="0" y="-16">Chapter tabs</text>
+            <div class="meaning-chart">
+              <svg viewBox="0 0 680 287" preserveAspectRatio="none" fill="none" aria-hidden="true" focusable="false">
+                <defs>
+                  <radialGradient id="meaning-glow"><stop stop-color="#f5a389" stop-opacity=".25"/><stop offset="1" stop-color="#f5a389" stop-opacity="0"/></radialGradient>
+                  <radialGradient id="meaning-sweep"><stop stop-color="white"/><stop offset=".4" stop-color="white" stop-opacity=".85"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+                  <mask id="meaning-focus" maskUnits="userSpaceOnUse" x="0" y="0" width="544" height="300">
+                    <ellipse class="meaning-light" cx="150" cy="99" rx="110" ry="70" fill="url(#meaning-sweep)"/>
+                  </mask>
+                  <g id="meaning-candidates">
+                    <ellipse class="meaning-lens" rx="41" ry="17" transform="rotate(-14)"/>
+                    <path class="meaning-candidate" d="m-21 -2 3 -2 3 2 -3 2z M18 -9l3 -2 3 2 -3 2z"/>
+                    <circle r="4" fill="#ffe0ad" stroke="#fff1d7" stroke-width="1.2"/>
+                  </g>
+                  <g id="meaning-page">
+                    <path d="M-11-15H4l8 8v22h-23z" stroke-linejoin="round"/>
+                    <path d="M4-15v8h8M-6 0h12M-6 5h9" fill="none" stroke-linejoin="round"/>
+                  </g>
+                </defs>
+                <g class="meaning-library" transform="translate(-3 8) scale(.85 .89)">
+                  <use href="semantic-terrain.svg#landscape"/>
+                  <use class="meaning-marks" href="semantic-terrain.svg#passages"/>
+                  <g mask="url(#meaning-focus)">
+                    <use href="semantic-terrain.svg#passages" color="#ffd59b"/>
+                  </g>
                 </g>
-              </g>
-              <g class="meaning-route" data-route="paper">
-                <path class="meaning-line" pathLength="1" d="M77 252C115 247 132 222 177 228S270 253 305 222S340 204 366 196S395 156 415 141"/>
-                <g transform="translate(415 141)">
-                  <ellipse class="meaning-ripple" rx="31" ry="11" transform="rotate(-9)"/>
-                  <circle class="meaning-dot" r="3.2"/><text class="meaning-label" x="14" y="-12">Paper choice</text>
+                <g class="meaning-route is-match" data-route="gate" data-field-x="150" data-field-y="99">
+                  <path class="meaning-rejected" d="M109 94C175 65 297 48 408 83 M142 89C201 67 271 166 397 176"/>
+                  <path class="meaning-line" pathLength="1" d="M125 96C212 71 268 149 354 130S451 118 489 128"/>
+                  <use href="#meaning-candidates" transform="translate(125 96)"/>
                 </g>
-              </g>
-              <g class="meaning-route is-match" data-route="meeting">
-                <path class="meaning-line" pathLength="1" d="M77 252C115 242 111 216 136 207S171 186 157 160S136 120 149 87"/>
-                <g transform="translate(149 87)">
-                  <ellipse class="meaning-ripple" rx="34" ry="10" transform="rotate(-9)"/>
-                  <circle class="meaning-dot" r="3.2"/><text class="meaning-label" x="-12" y="-13" text-anchor="end">Meeting place</text>
+                <g class="meaning-route" data-route="tabs" data-field-x="264" data-field-y="57">
+                  <path class="meaning-rejected" d="M205 56C276 17 340 50 408 83 M239 48C304 42 303 165 397 176"/>
+                  <path class="meaning-line" pathLength="1" d="M221 59C287 30 318 105 379 96S455 111 489 128"/>
+                  <use href="#meaning-candidates" transform="translate(221 59)"/>
                 </g>
-              </g>
-              <g class="meaning-origin" transform="translate(77 252)">
-                <path d="M0 -5 5 0 0 5 -5 0Z"/><text class="meaning-label" x="0" y="24">Your question</text>
-              </g>
-            </svg>
-            <figcaption aria-live="polite" aria-atomic="true">
-              <div data-answer="meeting"><a href="galaxy/trailhead.md">Meeting place <span aria-hidden="true">↗</span></a><p>“The example walk starts beside the old station clock.”</p></div>
-              <div data-answer="tabs" hidden><a href="galaxy/edge-tabs.md">Chapter tabs <span aria-hidden="true">↗</span></a><p>“Cut a ridge, wave and leaf into the three chapter tabs.”</p></div>
-              <div data-answer="paper" hidden><a href="galaxy/paper-stock.md">Paper choice <span aria-hidden="true">↗</span></a><p>“It takes pencil notes and keeps the field maps readable in daylight.”</p></div>
+                <g class="meaning-route" data-route="meeting" data-field-x="386" data-field-y="160">
+                  <path class="meaning-rejected" d="M308 147C349 126 365 93 408 83 M342 139C361 142 366 164 397 176"/>
+                  <path class="meaning-line" pathLength="1" d="M325 150C368 134 383 160 422 145S460 129 489 128"/>
+                  <use href="#meaning-candidates" transform="translate(325 150)"/>
+                </g>
+                <g class="meaning-discard" stroke="currentColor">
+                  <circle cx="408" cy="83" r="3"/><circle cx="397" cy="176" r="3"/>
+                </g>
+                <g class="meaning-edges">
+                  <path d="M489 128Q514 165 553 195L616 214M553 195l35-22M594 62l45 11"/>
+                  <circle cx="553" cy="195" r="4"/><circle cx="616" cy="214" r="3"/>
+                  <circle cx="588" cy="173" r="2.5"/><circle cx="639" cy="73" r="2.5"/>
+                </g>
+                <path class="meaning-branch" pathLength="1" d="M489 128C536 132 540 68 594 62"/>
+                <g class="meaning-extracted" transform="translate(489 128)">
+                  <circle r="49" fill="url(#meaning-glow)"/>
+                  <circle r="25" fill="#29212a" stroke="#c39384" stroke-width=".8"/>
+                  <use href="#meaning-page" fill="#372b30" stroke="#ffe1b8" stroke-width="1.6"/>
+                </g>
+                <g class="meaning-neighbor" transform="translate(594 62)">
+                  <circle r="16" fill="#182823" stroke="#9de4ce" stroke-width="1"/>
+                  <use href="#meaning-page" transform="scale(.57)" fill="#20352e" stroke="#b4efdb" stroke-width="2.2"/>
+                </g>
+              </svg>
+              <ul class="meaning-key" aria-label="Reading the illustration">
+                <li><i class="meaning-key-library" aria-hidden="true"></i>Saved passages</li>
+                  <li class="meaning-key-focus">Similar passages</li>
+                <li><i class="meaning-key-match" aria-hidden="true"></i>Closest note</li>
+                <li><i class="meaning-key-linked" aria-hidden="true"></i>Linked detail</li>
+              </ul>
+            </div>
+            <figcaption id="meaning-results" aria-live="polite" aria-atomic="true">
+              <div data-answer="meeting" class="meaning-answer" hidden>
+                <div><a href="galaxy/trailhead.md">Meeting place</a><p>Meet beside the old station clock.</p></div>
+                <div><a href="galaxy/meeting-photo.md">Station photograph</a><p>The photo shows the clock beside the station entrance.</p></div>
+              </div>
+              <div data-answer="tabs" class="meaning-answer" hidden>
+                <div><a href="galaxy/edge-tabs.md">Chapter tabs</a><p>Feel for the ridge, wave or leaf on the edge.</p></div>
+                <div><a href="galaxy/cut-test.md">Tab cutting test</a><p>Round off the small points so they won’t catch on a pocket.</p></div>
+              </div>
+              <div data-answer="gate" class="meaning-answer">
+                <div><a href="galaxy/orchard-gate.md">The orchard gate</a><p>Find the gate with an oval plate numbered eight.</p></div>
+                <div><a href="galaxy/gate-plate.md">Enamel gate plate</a><p>The plate is cream with a blue rim.</p></div>
+              </div>
             </figcaption>
           </figure>
+          <p class="meaning-benchmark">In a separate test, capsa searched <strong>5,758 passages</strong> across 898 notes. Median search time by meaning was <strong>829 ms</strong> over 75 questions. <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/helixdb.md">See the measurements</a>.</p>
         </section>
         <section class="flow-section" id="choices" aria-labelledby="work-title">
           <div class="flow-heading">
