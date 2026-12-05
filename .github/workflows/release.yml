@@ -35,14 +35,18 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          # No cache in a release: a build that ships reads none a pull request
+          # may have written (zizmor's cache-poisoning).
+          cache: false
 
-      - uses: goreleaser/goreleaser-action@v7
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           install-only: true
           version: latest
@@ -62,23 +66,26 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          # No cache in a release: a build that ships reads none a pull request
+          # may have written (zizmor's cache-poisoning).
+          cache: false
 
       # The sboms section of .goreleaser.yml catalogs the archives with syft.
       - name: Install syft
-        uses: anchore/sbom-action/download-syft@v0
+        uses: anchore/sbom-action/download-syft@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
         with:
           syft-version: latest
 
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v7
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: latest
@@ -103,29 +110,33 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The image carries the licences and notices of every module the binary
       # bundles (scripts/thirdparty.sh --notices); the Dockerfile copies the
       # file when it exists. The script fails here on a licence it does not
       # know, before anything is pushed.
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          # No cache in a release: a build that ships reads none a pull request
+          # may have written (zizmor's cache-poisoning).
+          cache: false
 
       - name: Third-party notices
         run: scripts/thirdparty.sh --notices > THIRD-PARTY.md
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -133,7 +144,7 @@ jobs:
 
       - name: Docker metadata
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/svetlovtech/capsa
           flavor: |
@@ -150,7 +161,7 @@ jobs:
             io.modelcontextprotocol.server.name=io.github.svetlovtech/capsa
 
       - name: Build and push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -186,17 +197,19 @@ jobs:
       actions: read
       security-events: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # v3: looked up at https://github.com/hadolint/hadolint-action/releases
       # on 2026-12-05 (the newest tag v3.5.0; its hadolint 2.15.1 found
       # nothing on the Dockerfile that day). The default threshold: any
       # finding fails, and the SARIF still goes to the Security tab.
       - name: hadolint (the Dockerfile)
-        uses: hadolint/hadolint-action@v3.5.0
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
         with:
           dockerfile: Dockerfile
           format: sarif
@@ -206,7 +219,7 @@ jobs:
       # on 2026-12-05 (the newest tag v4.39.5).
       - name: hadolint to the Security tab
         if: always()
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: hadolint-results.sarif
           category: hadolint-dockerfile
@@ -215,7 +228,7 @@ jobs:
       # never pushed; the provenance and the SBOM are that job's.
       - name: Build the image (linux/amd64, never pushed)
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64
@@ -230,7 +243,7 @@ jobs:
       # on 2026-12-05 (the newest tag v0.36.0; it installs its own pinned
       # Trivy, v0.70.0).
       - name: "Trivy (the gate: a fix exists)"
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: capsa:scan
           # The action's --scanners takes vuln|misconfig|secret|license — `os`
@@ -245,7 +258,7 @@ jobs:
       # The same scan with the unfixed ones in it, to the Security tab.
       - name: "Trivy (the report: the unfixed ones too)"
         if: always() && steps.build.outcome == 'success'
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: capsa:scan
           scanners: vuln
@@ -259,7 +272,7 @@ jobs:
 
       - name: Trivy to the Security tab
         if: always() && steps.build.outcome == 'success'
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-results.sarif
           category: trivy-image
@@ -285,7 +298,9 @@ jobs:
       # Pinned deliberately; verify the Sigstore bundle before running it.
       MCP_PUBLISHER_VERSION: v1.8.21
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Stamp the release version into server.json
         run: |
@@ -300,7 +315,7 @@ jobs:
           cat server.json
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Download and verify mcp-publisher
         run: |
