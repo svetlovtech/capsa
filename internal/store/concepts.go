@@ -211,9 +211,16 @@ func plan(c *Concept, o WriteOptions, rd conceptRead, slug string) (*conceptPlan
 		if s, ok := byText[ch.Heading+"\x00"+ch.Text]; ok {
 			p.vchunks = append(p.vchunks, map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, "text": ch.Text,
 				"embedding": s.vector, "model": s.model, "pending": s.pending})
+			if o.normalise {
+				p.vchunks[len(p.vchunks)-1][PropTextNorm] = normChunkText(ch.Heading, ch.Text)
+			}
 			continue
 		}
-		p.chunks = append(p.chunks, map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, "text": ch.Text})
+		row := map[string]any{"ord": int64(ch.Ord), "heading": ch.Heading, "text": ch.Text}
+		if o.normalise {
+			row[PropTextNorm] = normChunkText(ch.Heading, ch.Text)
+		}
+		p.chunks = append(p.chunks, row)
 	}
 	// Links: one per (kind, target), each with the key its target is looked
 	// up by; a target of another bundle is never found, so never an edge.
@@ -292,6 +299,7 @@ const writeRounds = 4
 
 //nolint:gocritic // hugeParam: a WriteOptions travels by value everywhere, as the frozen signatures take it
 func (r *Repo) writeConcept(ctx context.Context, c *Concept, b *Bundle, draft bool, actor string, o WriteOptions, opts ...SendOption) (UpsertConceptResult, error) {
+	o.normalise = r.norm
 	var last int
 	for range writeRounds {
 		if draft {
@@ -450,16 +458,21 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 			helix.Prop("actor", who), helix.Prop("created_at", helix.ExprTimestamp()),
 		}))
 		w.Edge("version_edge_"+lane, "version_"+lane, lane, helixdb.EdgeHasVersion, "version_"+lane, nil)
-		w.Children("chunk_rows", lane, helixdb.LabelChunk, helixdb.EdgeHasChunk, helix.Props{
+		chunkProps := helix.Props{
 			helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")),
 			helix.Prop("text", helix.ExprParam("text")), helix.Prop("pending", helix.ExprVal(true)),
-		})
+		}
+		if o.normalise {
+			chunkProps = append(chunkProps, normProp(o.normalise)...)
+		}
+		w.Children("chunk_rows", lane, helixdb.LabelChunk, helixdb.EdgeHasChunk, chunkProps)
+		vchunkProps := append(helix.Props{
+			helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")),
+			helix.Prop("text", helix.ExprParam("text")), helix.Prop("embedding", helix.ExprParam("embedding")),
+			helix.Prop("embedding_model", helix.ExprParam("model")), helix.Prop("pending", helix.ExprParam("pending")),
+		}, normProp(o.normalise)...)
 		w.Each("vchunk_rows", func(bd *writeBody) {
-			bd.Bind("_child", helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelChunk, helix.Props{
-				helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")),
-				helix.Prop("text", helix.ExprParam("text")), helix.Prop("embedding", helix.ExprParam("embedding")),
-				helix.Prop("embedding_model", helix.ExprParam("model")), helix.Prop("pending", helix.ExprParam("pending")),
-			}))
+			bd.Bind("_child", helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelChunk, vchunkProps))
 			bd.Bind("_edge", helix.G().N(helix.NodeVar(lane)).AddE(helixdb.EdgeHasChunk, helix.NodeVar("_child"), nil))
 		})
 		//
@@ -531,11 +544,19 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	obj := func(fields map[string]helix.QueryParamType) helix.QueryParamType {
 		return helix.ParamTypeObjectFields(fields)
 	}
-	w.Rows("chunk_rows", p.chunks, obj(map[string]helix.QueryParamType{
-		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString()}))
-	w.Rows("vchunk_rows", p.vchunks, obj(map[string]helix.QueryParamType{
+	chunkFields := map[string]helix.QueryParamType{
+		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString()}
+	if o.normalise {
+		chunkFields[PropTextNorm] = helix.ParamTypeString()
+	}
+	w.Rows("chunk_rows", p.chunks, obj(chunkFields))
+	vchunkFields := map[string]helix.QueryParamType{
 		"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString(),
-		"embedding": helix.ParamTypeArray(helix.ParamTypeF32()), "model": helix.ParamTypeString(), "pending": helix.ParamTypeBool()}))
+		"embedding": helix.ParamTypeArray(helix.ParamTypeF32()), "model": helix.ParamTypeString(), "pending": helix.ParamTypeBool()}
+	if o.normalise {
+		vchunkFields[PropTextNorm] = helix.ParamTypeString()
+	}
+	w.Rows("vchunk_rows", p.vchunks, obj(vchunkFields))
 	w.Rows("link_rows", p.links, obj(map[string]helix.QueryParamType{"key": helix.ParamTypeString(), "kind": helix.ParamTypeString()}))
 	w.Rows("tag_rows", p.tags, obj(map[string]helix.QueryParamType{"name": helix.ParamTypeString()}))
 	w.Rows("cite_rows", p.cites, obj(map[string]helix.QueryParamType{"ids": helix.ParamTypeArray(helix.ParamTypeI64())}))
@@ -860,4 +881,13 @@ func deleteConceptWrite(b *Bundle, id int64, version int, path string, audit *Au
 	}
 	w.DropNodes("gone", "k", "k")
 	return w
+}
+
+// normProp is the one property a chunk's node carries only under the word
+// search's opt-in normalisation (fts_norm.go): its `text_norm`.
+func normProp(on bool) helix.Props {
+	if !on {
+		return nil
+	}
+	return helix.Props{helix.Prop(PropTextNorm, helix.ExprParam(PropTextNorm))}
 }

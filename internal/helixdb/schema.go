@@ -120,7 +120,8 @@ const (
 	IdxConceptBundleID       = "concept.bundle_id"
 	IdxConceptType           = "concept.type"
 	IdxConceptStatus         = "concept.status"
-	IdxChunkText             = "chunk.text" // BM25: the word search
+	IdxChunkText             = "chunk.text"      // BM25: the word search
+	IdxChunkTextNorm         = "chunk.text_norm" // BM25: the word search's opt-in normalisation (CAPSA_FTS_NORM=1)
 	IdxChunkPending          = "chunk.pending"
 	IdxChunkEmbeddingModel   = "chunk.embedding_model" // the model-switch pass finds the old model's chunks
 	IdxEpisodeBundleID       = "episode.bundle_id"
@@ -247,6 +248,17 @@ func rangeIndex(name, label, property string) Index {
 	return newIndex(name, label, property, helix.NodeRangeIndex(label, property), false)
 }
 
+// NormalisedIndex is the word search's opt-in index (CAPSA_FTS_NORM=1):
+// BM25 over a chunk's `text_norm`, the normalised heading and text a write
+// stores with the setting on (store.Repo.NormalisedWords). It is not among
+// Indexes: an installation with the setting off neither builds it nor
+// reads it, and one that turns it on builds it at its next start
+// (Config.NewRepo, through EnsureWith). A chunk's `text` keeps its own
+// index either way.
+func NormalisedIndex() Index {
+	return newIndex(IdxChunkTextNorm, LabelChunk, "text_norm", helix.NodeTextIndex(LabelChunk, "text_norm"), false)
+}
+
 // IndexOf names the index built over a label's property: the one that can
 // refuse a value when there are several, and the unique ones first. ok is
 // false for a property the graph has no index on.
@@ -287,7 +299,14 @@ const pollInterval = 100 * time.Millisecond
 //
 // dim is the width of the embedding vectors, as in Indexes.
 func (c *Client) Ensure(ctx context.Context, dim uint) (built []string, err error) {
-	for _, ix := range Indexes(dim) {
+	return c.EnsureWith(ctx, dim)
+}
+
+// EnsureWith is Ensure with the opt-in indexes beside the graph's: the
+// normalised word search's (NormalisedIndex) when the configuration has it
+// on. They are created after the others, and answer as they do.
+func (c *Client) EnsureWith(ctx context.Context, dim uint, optIn ...Index) (built []string, err error) {
+	for _, ix := range append(Indexes(dim), optIn...) {
 		did, err := c.ensureIndex(ctx, ix)
 		if err != nil {
 			return built, fmt.Errorf("index %s: %w", ix.Name, err)

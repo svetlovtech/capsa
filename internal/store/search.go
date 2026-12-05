@@ -56,7 +56,12 @@ func (r *Repo) SearchFTS(ctx context.Context, text string, f *Filter, limit int)
 	if !hasTerm(text) {
 		return nil, nil
 	}
-	return r.search(ctx, f, limit, wordsMode(text), "word search")
+	if r.norm {
+		// The opt-in normalisation (CAPSA_FTS_NORM=1): the chunks' `text_norm`
+		// is ranked, the query made by the same normaliser (fts_norm.go).
+		return r.search(ctx, f, limit, wordsMode(normWords(text), PropTextNorm), "word search")
+	}
+	return r.search(ctx, f, limit, wordsMode(text, "text"), "word search")
 }
 
 // searchMode is how one search ranks the candidate chunks: the property the
@@ -87,13 +92,14 @@ func vectorMode(model string, query []float32) searchMode {
 	}
 }
 
-// wordsMode is the word search: every chunk is a candidate, ranked by its
-// text.
-func wordsMode(text string) searchMode {
+// wordsMode is the word search: every chunk is a candidate, ranked by the
+// property named — a chunk's `text`, or its `text_norm` under the opt-in
+// normalisation.
+func wordsMode(text, prop string) searchMode {
 	return searchMode{
 		score: "$score",
 		rank: func(chunks *helix.Traversal, q *helix.ReadQueryBuilder, k helix.ParamRef) *helix.Traversal {
-			return chunks.TextSearchNodesWithin(helixdb.LabelChunk, "text", q.ParamString("q", text), k)
+			return chunks.TextSearchNodesWithin(helixdb.LabelChunk, prop, q.ParamString("q", text), k)
 		},
 	}
 }

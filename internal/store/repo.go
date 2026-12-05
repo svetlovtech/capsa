@@ -20,6 +20,7 @@ import (
 type Repo struct {
 	client *helixdb.Client
 	retry  helixdb.RetryPolicy
+	norm   bool // the word search's opt-in normalisation: SetNormalisedWords
 }
 
 // writeRetry is how often a write is sent again while the server answers a
@@ -295,3 +296,12 @@ func (r *Repo) bundleSlug(ctx context.Context, bundleID string) (string, error) 
 	}
 	return row.Str("slug"), row.Err()
 }
+
+// SetNormalisedWords turns the word search's opt-in normalisation
+// (CAPSA_FTS_NORM=1) on or off: on, a write stores a chunk's `text_norm`,
+// and the word search reads that property, the query normalised the same
+// way (fts_norm.go). It is called when the repository is built, before the
+// first request: a repository is safe from several goroutines, this is not.
+// The index the search reads is built by Config.NewRepo beside the others
+// (helixdb.NormalisedIndex).
+func (r *Repo) SetNormalisedWords(on bool) { r.norm = on }
