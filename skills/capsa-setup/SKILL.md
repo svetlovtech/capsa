@@ -315,9 +315,11 @@ grep embedding` must say 1024. After the first import with embeddings on,
 with `"mode": "vector"`.
 
 **Reranker — optional, the second stage of search; off by default, and only
-when the user asks for it.** The cross-encoder stage has no benchmark report
-under `docs/eval`: expect no measured gain, and the provider sees the query
-and the candidate texts in plaintext. Any rerank endpoint; the request shape
+when the user asks for it.** The cross-encoder stage is measured in
+`docs/eval/rerank.md` and on the graph in `docs/eval/helixdb.md`: with
+`rerank-3-lite` the vectors go from 80.0 % to 90.0 % R@5 on the benchmark,
+and the provider sees the query and the candidate texts in plaintext.
+Any rerank endpoint; the request shape
 is inferred from the host unless `CAPSA_RERANK_API` says otherwise:
 
 | provider | `CAPSA_RERANK_BASE_URL` | `CAPSA_RERANK_MODEL` | notes |
