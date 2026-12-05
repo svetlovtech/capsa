@@ -559,8 +559,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, "admin", e.must("memory_whoami", `{}`)["name"])
 		})
 	}
-	// Nothing given: every group, twenty tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 20)
+	// Nothing given: every group, twenty-one tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 21)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -1774,7 +1774,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 18, "the writer's tools")
+			require.Len(t, tools.Tools, 19, "the writer's tools")
 			assert.Equal(t, "memory_search", tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: "memory_get", Arguments: map[string]any{"bundle": "ops", "path": "hosts/contabo-main"}})
 			require.NoError(t, err)
