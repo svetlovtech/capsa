@@ -7,7 +7,7 @@ the hand-assembled measurements behind [helixdb.md](helixdb.md): one command, on
 per arm, one comparison.
 
 ```
-capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector|fts [--rerank MODEL|none] [--no-import] [-o DIR] [--raw PATH] [--split FILE.json] [--gate FILE.json]
+capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector|fts [--rerank MODEL|none] [--arm fusion-abs|rrf-60|w-06|maxmin-03[+cut-05]] [--no-import] [-o DIR] [--raw PATH] [--split FILE.json] [--gate FILE.json]
 capsa eval score --questions SET.json HITS.json [-o FILE.json] [--split FILE.json]
 capsa eval compare BEFORE.json [AFTER.json] [--json] [--max-drop-r5 N | --split FILE.json [--gate FILE.json]]
 ```
@@ -41,7 +41,10 @@ documents, so it is passed by path and never written to the tree.
 the words, with the service running as a server with none — the pass costs nothing.
 `--rerank MODEL` names the reranker of the run's process only, on `CAPSA_RERANK_BASE_URL`
 (`none`: no reranker; unset: as configured); a provider failing mid-run is the product's
-fallback, and `arm.modes` records it. The command sets no other knob.
+fallback, and `arm.modes` records it. The command sets no other knob. `--arm NAME[+cut-05]` asks the two legs
+of one question and ranks their chunks by a fusion with no model in it ([arms_fusion.md](arms_fusion.md)): it
+goes with the vectors' door, takes no `--rerank` model, and records `arm.fusion` and `answer` — the mean hits
+and bytes of an answer.
 
 ## The JSON (schema 1)
 
