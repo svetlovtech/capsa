@@ -374,6 +374,28 @@ func TestEnvExampleListsOnlyWhatTheServerReads(t *testing.T) {
 	require.NoError(t, err, "the template as shipped loads and validates once the server is set")
 }
 
+// The ranking signals are three switches read like CAPSA_FTS_NORM: off unless
+// set, a boolean when set, and a value that is not one is refused by name.
+func TestRankSwitchesConfig(t *testing.T) {
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.False(t, cfg.RankTrust || cfg.RankFresh || cfg.RankType, "off by default")
+
+	withDatabase(t)
+	t.Setenv("CAPSA_RANK_TRUST", "1")
+	t.Setenv("CAPSA_RANK_FRESH", "true")
+	t.Setenv("CAPSA_RANK_TYPE", "0")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.True(t, cfg.RankTrust)
+	assert.True(t, cfg.RankFresh)
+	assert.False(t, cfg.RankType)
+	for _, sw := range []string{"CAPSA_RANK_TRUST", "CAPSA_RANK_FRESH", "CAPSA_RANK_TYPE"} {
+		assert.Contains(t, refusal(t, map[string]string{sw: "maybe"}), sw+" must be a boolean")
+	}
+}
+
 // Reranking is off until an endpoint is set; the request shape follows the
 // host unless said otherwise; a floor is a number from 0 to 1.
 func TestRerankConfig(t *testing.T) {
