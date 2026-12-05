@@ -537,7 +537,7 @@ tools the user will see:
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
 | `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?`, `derived_from?[]` (episodes it comes from) | write |
-| `task_list` | a bundle's open tasks by default (`status` for another one, `all` for every): status, dependencies, `ready`, the live lease | read |
+| `task_list` | a bundle's open tasks by default (`status` for another one, `all` for every): status, `rank` (the board's order, the lowest first), dependencies, `ready`, the live lease | read |
 | `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one — the board's order, the lowest `rank` first — with `next: true` and `prefix?` | write |
 | `task_update` | `action: complete`, `fail`, `cancel` or `release` on a task the token holds (`reason?` with `fail`); `cancel` on an open task and `reopen` on a closed one (`done`, `failed`, `cancelled`) by any writer | write |
 | `task_note` | a note in the task's journal — where a worker says where it stopped; a node behind the task — the owner's choice was open; this is the default taken; `bundle`, `path`, `text` (1–2 000 characters after trimming); the lease rule holds: the holder notes freely, another token's lease refuses, a task with no lease takes a note from any token; `capsa export` writes none and `capsa import` prunes nothing for them | write |
@@ -571,7 +571,10 @@ directories, and `docker compose exec capsa /capsa import --dir ~/notes/kb`
 fails with `open bundle root: ... no such file or directory`. Two types mean
 more: `type: Task` (a lifecycle in `status`:
 open, in_progress, done, failed, cancelled; dependencies in
-`x-capsa-depends-on`) and `type: Skill` (`name`, `description`; the body is
+`x-capsa-depends-on`; `x-capsa-rank` — an integer — is its place in the
+board's order, the order `task_claim next` follows; a task without one takes
+its creation time, and only the admin route `POST …/tasks/reorder` moves a
+task (`rank`, or `before` another task's path)) and `type: Skill` (`name`, `description`; the body is
 the instruction text). A skill is a folder: `<name>/SKILL.md` and the files
 it needs travel together (UTF-8 text, at most 64 KiB a file and 64 files a
 skill) — so `capsa import --dir <skills-root> --slug SLUG --skills` brings a
@@ -579,7 +582,7 @@ directory of Agent Skills in, and `capsa export --slug SLUG --dir DIR
 --skills` writes the folders back (`docs/skills.md`).
 
 ```bash
-capsa lint --dir ~/notes/kb                       # 46 rules against OKF v0.3; an error means not conformant
+capsa lint --dir ~/notes/kb                       # 47 rules against OKF v0.3; an error means not conformant
 capsa import --dir ~/notes/kb --slug kb            # --prune drops concepts deleted from the directory
 capsa stats                                       # concepts stored; pending = chunks still waiting for an embedding
 capsa index                                       # embeds pending chunks (needs an embeddings endpoint)
