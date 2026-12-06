@@ -117,17 +117,24 @@ func catalogSum(tools *gomcp.ListToolsResult) (sum catalogSizes) {
 }
 
 // groupSets are the configurations the catalog is measured under: every
-// group, memory alone (the floor: it is always on), and memory with one more.
+// group, memory alone (the floor: it is always on), memory with one more,
+// and core — the tools every agent needs, a name a group list holds. own is
+// a token's tool groups that name the same set on a server of every group:
+// the token's narrowing against the installation's — the tables' last
+// column, which must be the installation's own bytes. Nil: no list of the
+// token's own (every group is what a token without the field sees).
 var groupSets = []struct {
 	name   string
 	groups []string
+	own    []string
 }{
-	{"all", nil},
-	{"memory", []string{GroupMemory}},
-	{"memory+consolidate", []string{GroupMemory, GroupConsolidate}},
-	{"memory+lint", []string{GroupMemory, GroupLint}},
-	{"memory+tasks", []string{GroupMemory, GroupTasks}},
-	{"memory+skills", []string{GroupMemory, GroupSkills}},
+	{"all", nil, nil},
+	{"memory", []string{GroupMemory}, []string{GroupMemory}},
+	{"memory+consolidate", []string{GroupMemory, GroupConsolidate}, []string{GroupMemory, GroupConsolidate}},
+	{"memory+lint", []string{GroupMemory, GroupLint}, []string{GroupMemory, GroupLint}},
+	{"memory+tasks", []string{GroupMemory, GroupTasks}, []string{GroupMemory, GroupTasks}},
+	{"memory+skills", []string{GroupMemory, GroupSkills}, []string{GroupMemory, GroupSkills}},
+	{"core", []string{GroupCore}, []string{GroupCore}},
 }
 
 // catalogBytes is the size of a group set's tools/list result, compact.
@@ -137,6 +144,23 @@ func catalogBytes(t *testing.T, groups []string) (tools *gomcp.ListToolsResult, 
 	raw, err := json.Marshal(tools)
 	require.NoError(t, err)
 	return tools, instructions, len(raw)
+}
+
+// listedBytes is a profile's tools/list as the tables measure it: the
+// listing over the SDK's in-memory transport, re-encoded by the test.
+func listedBytes(t *testing.T, tok *store.Token, groups []string) int {
+	t.Helper()
+	tools, _ := listedTools(t, tok, groups)
+	raw, err := json.Marshal(tools)
+	require.NoError(t, err)
+	return len(raw)
+}
+
+// withGroups is the profile's token with tool groups of its own.
+func (p scopeProfile) withGroups(own []string) *store.Token {
+	tok := p.token()
+	tok.ToolGroups = slices.Clone(own)
+	return tok
 }
 
 // TestCatalogTable prints, with -v, what the catalog costs: the server's
@@ -175,26 +199,37 @@ func TestCatalogTable(t *testing.T) {
 	// tokenizer outside the test.
 	dump := os.Getenv("CAPSA_CATALOG_DUMP")
 	for _, set := range groupSets {
-		cells := make([]string, 0, 3)
-		for _, p := range scopeProfiles {
+		cells := make([]string, 3)
+		for i, p := range scopeProfiles {
 			tools, _ := listedTools(t, p.token(), set.groups)
 			raw, err := json.Marshal(tools)
 			require.NoError(t, err)
 			if dump != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(dump, set.name+"."+p.name+".json"), raw, 0o644))
 			}
-			cells = append(cells, fmt.Sprintf("%6d, ~%5d (%2d)", len(raw), estTokens(len(raw)), len(tools.Tools)))
+			cells[i] = fmt.Sprintf("%6d, ~%5d (%2d)", len(raw), estTokens(len(raw)), len(tools.Tools))
 		}
 		fmt.Printf("  %-20s %s\n", set.name, strings.Join(cells, " | "))
+		// The same set as a token's own groups, on a server of every group:
+		// the installation's narrowing and the token's are one catalog.
+		if set.own != nil {
+			own := make([]string, 3)
+			for i, p := range scopeProfiles {
+				size := listedBytes(t, p.withGroups(set.own), nil)
+				own[i] = fmt.Sprintf("%6d", size)
+				assert.Equal(t, size, listedBytes(t, p.token(), set.groups), "%s/%s: a token given %v on a server of every group is shown what CAPSA_TOOLS=%s shows", set.name, p.name, set.own, set.name)
+			}
+			fmt.Printf("  %-20s %s  (a token's groups)\n", "  as "+set.name, strings.Join(own, " | "))
+		}
 	}
 
 	// The core profile — search, get, put, edit and whoami: what one agent
-	// needs to read and write memory — is no group today (a group set is the
-	// installation's, CAPSA_TOOLS). It is measured as the listing of every
-	// group with the other tools left out, per scope profile: the number a
-	// per-token group set would be worth (docs/mcp.md §3).
+	// needs to read and write memory — in the measure docs/mcp.md §3 quotes:
+	// the entries of every group's listing with the other tools left out, in
+	// an empty envelope (139 B under the wire's: §3a). As a group list it is
+	// `core`, above — on the server's side and on the token's.
 	core := coreTools
-	fmt.Printf("\ncatalog: the core profile (%s) — read | read+write | all\n", strings.Join(core, ", "))
+	fmt.Printf("\ncatalog: the core profile (%s), an empty envelope — read | read+write | all\n", strings.Join(core, ", "))
 	coreCells := make([]string, 0, 3)
 	for _, p := range scopeProfiles {
 		all, _ := listedTools(t, p.token(), nil)
@@ -235,6 +270,7 @@ var catalogCeilings = map[string]catalogCeiling{
 	"memory+lint":        {13200, 2340, 5210, 4100, 810},    // 13 104 (10 tools): descriptions 2 268, input 5 054, output 3 978, annotations 777
 	"memory+tasks":       {18730, 3330, 7540, 5320, 1150},   // 18 181 (14 tools), 2026-12-05, the merge of the task tools: descriptions 3 227, input 7 311, output 5 165, annotations 1 115 — task_note joined and task_list carries the holder and the rank, task_update cancel and reopen (P3b, P3c, P3g); the total moved with them, by the parts' rule
 	"memory+skills":      {16450, 2810, 6430, 5310, 1030},   // 16 387 (13 tools): descriptions 2 726, input 6 236, output 5 149, annotations 995
+	"core":               {7440, 1190, 2940, 2310, 390},     // 7 217 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-06 — the core profile as a group list; the parts are its measured bytes plus 3 %
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -444,9 +480,10 @@ func (f catalogKeptFile) cell(set, profile string) *catalogCell {
 	return nil
 }
 
-// catalogCell is one profile's tools/list: Bytes is the length of ToolsList,
-// the core profile's is every group's listing with the other tools left out
-// — the wire's own envelope and entries: no configuration answers it.
+// catalogCell is one profile's tools/list: Bytes is the length of ToolsList.
+// The core cells are what CAPSA_TOOLS=core answers a token without groups
+// of its own — the bytes a token given core is shown on a server of every
+// group (catalogLive asserts the two are one).
 type catalogCell struct {
 	Set       string          `json:"set"`
 	Profile   string          `json:"profile"`
@@ -520,47 +557,27 @@ func catalogLive(t *testing.T, f *fixture) catalogKeptFile {
 	}
 	count := func(raw []byte) int { return len(names(raw)) }
 	live := catalogKeptFile{}
-	var core []catalogCell
+	// The core profile is a group list now: the file's core cells are the
+	// server's answer to CAPSA_TOOLS=core, and a token given core on a
+	// server of every group is shown the same bytes — asserted here, where
+	// the cells were once the wire's entries spliced into its envelope.
+	own := map[string]string{} // a scope profile → a token given core
+	for _, p := range scopeProfiles {
+		var err error
+		own[p.name], _, err = f.svc.CreateTokenWithGroups(t.Context(), "test", "core-"+p.fixture, p.scopes, nil, []string{GroupCore})
+		require.NoError(t, err)
+	}
+	every := New(f.svc, Options{Version: "test"})
 	for _, set := range groupSets {
 		srv := New(f.svc, Options{Version: "test", Groups: set.groups})
 		for _, p := range scopeProfiles {
 			raw := listing(srv, f.plain[p.fixture])
+			if set.name == "core" {
+				require.Equal(t, listing(every, own[p.name]), raw, "%s: a token given core and CAPSA_TOOLS=core are one catalog on the wire", p.name)
+			}
 			live.Cells = append(live.Cells, catalogCell{Set: set.name, Profile: p.name, Tools: count(raw), Bytes: len(raw), ToolsList: raw})
-			if set.name != "all" {
-				continue
-			}
-			// The core profile: every group's listing with the other tools
-			// left out — the wire's own envelope and the wire's own entries.
-			head := bytes.Index(raw, []byte(`"tools":[`))
-			require.Positive(t, head, "the result's tools array is found")
-			head += len(`"tools":[`)
-			tail := bytes.LastIndexByte(raw, ']')
-			require.Greater(t, tail, head)
-			var list struct {
-				Tools []json.RawMessage `json:"tools"`
-			}
-			require.NoError(t, json.Unmarshal(raw, &list))
-			var entries [][]byte
-			var want []string
-			for _, entry := range list.Tools {
-				var tool struct {
-					Name string `json:"name"`
-				}
-				require.NoError(t, json.Unmarshal(entry, &tool))
-				if slices.Contains(coreTools, tool.Name) {
-					entries = append(entries, entry)
-					want = append(want, tool.Name)
-				}
-			}
-			coreBytes := append([]byte(nil), raw[:head]...)
-			coreBytes = append(coreBytes, bytes.Join(entries, []byte(","))...)
-			coreBytes = append(coreBytes, raw[tail:]...)
-			require.Equal(t, want, names(coreBytes), "the spliced core listing is the wire's entries of the core tools")
-			require.Positive(t, len(entries), "a profile lists a core tool")
-			core = append(core, catalogCell{Set: "core", Profile: p.name, Tools: len(entries), Bytes: len(coreBytes), ToolsList: coreBytes})
 		}
 	}
-	live.Cells = append(live.Cells, core...)
 	// The instructions are server/discover's answer (docs/mcp.md §1).
 	_, env := f.endpoint(t, f.plain["reader"]).rpc("server/discover", "")
 	require.False(t, env.Result.IsError, "server/discover answers")
@@ -651,8 +668,9 @@ func TestCatalogKeptBytes(t *testing.T) {
 	// `&` as six bytes where the wire carries one. So a table's number and a
 	// ceiling speak of the kept file's within that — the same for a read
 	// token, whose catalog carries none of the three. (The core profile's
-	// cell is the wire's envelope around the wire's entries, where the table
-	// wraps an empty one: docs/mcp.md §3a says the difference.)
+	// cell is the wire's answer to CAPSA_TOOLS=core, a token's given core:
+	// the same within escaping — where the table of docs/mcp.md §3 measured
+	// the entries alone, in an empty envelope.)
 	escaped := func(raw []byte) int {
 		return 5 * (bytes.Count(raw, []byte(`\u0026`)) + bytes.Count(raw, []byte(`\u003c`)) + bytes.Count(raw, []byte(`\u003e`)))
 	}
@@ -664,6 +682,14 @@ func TestCatalogKeptBytes(t *testing.T) {
 			cell := live.cell(set.name, p.name)
 			require.NotNil(t, cell)
 			assert.Equal(t, len(raw)-escaped(raw), cell.Bytes, "%s/%s: the table's bytes are the wire's once escaping is undone", set.name, p.name)
+			// A token's own groups name the same catalog: the wire's bytes
+			// of every group's listing met with them are the installation's.
+			if set.own != nil {
+				tools, _ := listedTools(t, p.withGroups(set.own), nil)
+				raw, err := json.Marshal(tools)
+				require.NoError(t, err)
+				assert.Equal(t, cell.Bytes, len(raw)-escaped(raw), "%s/%s: a token given %v is shown what the installation's groups show", set.name, p.name, set.own)
+			}
 		}
 	}
 }
@@ -685,59 +711,69 @@ func docsSection(t *testing.T, prefix string) []string {
 }
 
 // docRow is a line of the table in docs/mcp.md §3a — a group set, a scope
-// profile, its tools and its bytes — and ok false for any other line: the
-// header, the rule, prose. A number is read without its separator; an em
-// dash is none (-1).
-func docRow(line string) (set, profile string, tools, size int, ok bool) {
+// profile, its tools, its bytes and its bytes as a token's own groups — and
+// ok false for any other line: the header, the rule, prose. A number is read
+// without its separator; an em dash is none (-1); a line of four cells has
+// no column of a token's groups (own is -1).
+func docRow(line string) (set, profile string, tools, size, own int, ok bool) {
 	line = strings.TrimSpace(line)
 	if !strings.HasPrefix(line, "|") || !strings.HasSuffix(line, "|") {
-		return "", "", 0, 0, false
+		return "", "", 0, 0, 0, false
 	}
 	cells := strings.Split(strings.Trim(line, "|"), "|")
-	if len(cells) != 4 {
-		return "", "", 0, 0, false
+	if len(cells) != 4 && len(cells) != 5 {
+		return "", "", 0, 0, 0, false
+	}
+	own = -1
+	if len(cells) == 5 {
+		own = number(cells[4])
 	}
 	text := strings.TrimSpace
 	set, profile = text(cells[0]), text(cells[1])
 	if set != "—" && !strings.HasPrefix(set, "`") {
-		return "", "", 0, 0, false
+		return "", "", 0, 0, 0, false
 	}
-	number := func(s string) int {
-		n, err := strconv.Atoi(strings.Map(func(r rune) rune {
-			if r >= '0' && r <= '9' {
-				return r
-			}
-			return -1
-		}, s))
-		if err != nil {
-			return -1
+	return strings.Trim(set, "`"), strings.Trim(profile, "`"), number(text(cells[2])), number(text(cells[3])), own, true
+}
+
+// number reads a table cell's number, without its separator; an em dash or
+// a word is none (-1).
+func number(s string) int {
+	n, err := strconv.Atoi(strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
 		}
-		return n
+		return -1
+	}, s))
+	if err != nil {
+		return -1
 	}
-	return strings.Trim(set, "`"), strings.Trim(profile, "`"), number(text(cells[2])), number(text(cells[3])), true
+	return n
 }
 
 // TestCatalogBytesDocument holds docs/mcp.md §3a to the kept file: a line a
 // profile with its bytes, read from the file — as config_test.go holds
-// .env.example to the settings.
+// .env.example to the settings. A line's last column is the same catalog as
+// a token's own groups: the file's bytes, which the wire answers to a token
+// so given (TestCatalogKeptBytes).
 func TestCatalogBytesDocument(t *testing.T) {
 	kept := readKept(t)
-	lines := map[[2]string][2]int{}
+	lines := map[[2]string][3]int{}
 	for _, line := range docsSection(t, "## 3a.") {
-		set, profile, tools, size, ok := docRow(line)
+		set, profile, tools, size, own, ok := docRow(line)
 		if !ok {
 			continue
 		}
 		key := [2]string{set, profile}
 		_, twice := lines[key]
 		assert.False(t, twice, "%s §3a: %s/%s is one line", docsFile, set, profile)
-		lines[key] = [2]int{tools, size}
+		lines[key] = [3]int{tools, size, own}
 	}
 	for _, c := range kept.Cells {
 		key := [2]string{c.Set, c.Profile}
 		line, ok := lines[key]
 		require.True(t, ok, "%s §3a has a line for %s/%s", docsFile, c.Set, c.Profile)
-		assert.Equal(t, [2]int{c.Tools, c.Bytes}, line, "%s §3a: the line of %s/%s is the kept file's", docsFile, c.Set, c.Profile)
+		assert.Equal(t, [3]int{c.Tools, c.Bytes, c.Bytes}, line, "%s §3a: the line of %s/%s is the kept file's, and a token given the set is shown the same bytes", docsFile, c.Set, c.Profile)
 		delete(lines, key)
 	}
 	line, ok := lines[[2]string{"—", "instructions"}]

@@ -429,36 +429,40 @@ rewrites it with `CAPSA_CATALOG_KEEP=1 go test -run TestCatalogKeptBytes
 ./internal/mcp/`; the ceilings of `TestCatalogRatchet` stay above as the
 second net. This table is held to the file by `TestCatalogBytesDocument`:
 
-| Group set | Scope profile | Tools | Bytes |
-| --- | --- | --- | --- |
-| `all` | `read` | 10 | 15 687 |
-| `all` | `write` | 19 | 26 923 |
-| `all` | `all` | 21 | 29 274 |
-| `memory` | `read` | 5 | 6 811 |
-| `memory` | `write` | 9 | 11 424 |
-| `memory` | `all` | 9 | 11 424 |
-| `memory+consolidate` | `read` | 6 | 9 800 |
-| `memory+consolidate` | `write` | 11 | 15 897 |
-| `memory+consolidate` | `all` | 11 | 15 897 |
-| `memory+lint` | `read` | 6 | 8 492 |
-| `memory+lint` | `write` | 10 | 13 105 |
-| `memory+lint` | `all` | 10 | 13 105 |
-| `memory+tasks` | `read` | 6 | 8 414 |
-| `memory+tasks` | `write` | 14 | 18 166 |
-| `memory+tasks` | `all` | 14 | 18 166 |
-| `memory+skills` | `read` | 7 | 9 414 |
-| `memory+skills` | `write` | 11 | 14 027 |
-| `memory+skills` | `all` | 13 | 16 378 |
-| `core` | `read` | 3 | 4 089 |
-| `core` | `write` | 5 | 7 212 |
-| `core` | `all` | 5 | 7 212 |
+| Group set | Scope profile | Tools | Bytes | A token's groups |
+| --- | --- | --- | --- | --- | --- |
+| `all` | `read` | 10 | 15 687 | 15 687 |
+| `all` | `write` | 19 | 26 923 | 26 923 |
+| `all` | `all` | 21 | 29 274 | 29 274 |
+| `memory` | `read` | 5 | 6 811 | 6 811 |
+| `memory` | `write` | 9 | 11 424 | 11 424 |
+| `memory` | `all` | 9 | 11 424 | 11 424 |
+| `memory+consolidate` | `read` | 6 | 9 800 | 9 800 |
+| `memory+consolidate` | `write` | 11 | 15 897 | 15 897 |
+| `memory+consolidate` | `all` | 11 | 15 897 | 15 897 |
+| `memory+lint` | `read` | 6 | 8 492 | 8 492 |
+| `memory+lint` | `write` | 10 | 13 105 | 13 105 |
+| `memory+lint` | `all` | 10 | 13 105 | 13 105 |
+| `memory+tasks` | `read` | 6 | 8 414 | 8 414 |
+| `memory+tasks` | `write` | 14 | 18 166 | 18 166 |
+| `memory+tasks` | `all` | 14 | 18 166 | 18 166 |
+| `memory+skills` | `read` | 7 | 9 414 | 9 414 |
+| `memory+skills` | `write` | 11 | 14 027 | 14 027 |
+| `memory+skills` | `all` | 13 | 16 378 | 16 378 |
+| `core` | `read` | 3 | 4 089 | 4 089 |
+| `core` | `write` | 5 | 7 212 | 7 212 |
+| `core` | `all` | 5 | 7 212 | 7 212 |
 | — | `instructions` | — | 843 |
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `memory` is
 memory alone, `+` adds a group); a scope profile is `read`, `write` (read and
-write) or `all` (every scope). **The core profile** is no configuration's
-answer: its cell is the wire's own entries of the core tools in the wire's
-own envelope. Every cell carries that envelope — `resultType`, `_meta` with
+write) or `all` (every scope). **The core profile** is `core`, a
+group list's name (2026-12-06): its cells are the wire's answer to
+`CAPSA_TOOLS=core`. **The last column** is the same set as a token's own
+groups (`token create --tools`), on a server of every group — the catalog a
+token is shown is the installation's groups met with its own (§3), and the
+bytes are the installation's: `TestCatalogKeptBytes` asks both and holds
+them equal, cell for cell. Every cell carries that envelope — `resultType`, `_meta` with
 the server's `serverInfo`, the cache hints — so the cells are the bytes for
 the version string `test`, and a version of another length moves each by as
 many bytes. **The tables above measure otherwise**: the listing over the
