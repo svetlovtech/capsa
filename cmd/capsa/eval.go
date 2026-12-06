@@ -210,7 +210,7 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 // two arms beside the product's — no memory, the full context — and no
 // search (docs/eval/locomo.md, "The two baselines").
 func newEvalRunCmd(c *cli) *cobra.Command {
-	var corpus, questions, slug, mode, rerank, out, raw, split, gate, arm, baseline string
+	var corpus, questions, slug, mode, rerank, out, raw, split, gate, arm, prior, baseline string
 	var limit, contextTokens int
 	var noImport bool
 	mode, wrap, limit := eval.ModeVector, true, eval.DefaultLimit
@@ -231,8 +231,8 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			if base != "" {
 				changed := cmd.Flags().Changed
 				switch {
-				case arm != "" || rerank != "" && rerank != noRerank || changed("mode") || changed("limit"):
-					return usagef("--baseline asks no search: it takes no --mode, --limit, --rerank model or --arm")
+				case arm != "" || prior != "" || rerank != "" && rerank != noRerank || changed("mode") || changed("limit"):
+					return usagef("--baseline asks no search: it takes no --mode, --limit, --rerank model, --arm or --prior")
 				case changed("context-tokens") && base != eval.BaselineFull:
 					return usagef("--context-tokens is the full-context arm's window")
 				case base == eval.BaselineFull && contextTokens < 1:
@@ -272,9 +272,25 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			if rerank != "" && rerank != noRerank && c.cfg.RerankBaseURL == "" {
 				return errors.New("eval run: --rerank names a model of the rerank endpoint, and CAPSA_RERANK_BASE_URL is empty")
 			}
+			// `--prior` takes one prior or a list of them, apart by commas: a
+			// second ranking over the door's own answer (arms_priors.go). Use
+			// and age are fed by the dev half, so they need the split — said
+			// before the import costs anything.
+			priors, err := parsePriors(prior)
+			if err != nil {
+				return usagef("%s", strings.TrimPrefix(strings.TrimPrefix(err.Error(), "--prior: "), "capsa eval: "))
+			}
+			for _, p := range priors {
+				if p.NeedsSplit() && p.Lambda > 0 && split == "" {
+					return usagef("--prior %s is fed by the dev half of the questions: name the split with --split", p)
+				}
+			}
+			if len(fused) > 0 && len(priors) > 0 {
+				return usagef("--prior ranks the door's own answer: it takes no --arm")
+			}
 			// The gate files are read before the configuration is asked: with
-			// a list of arms there are as many as arms.
-			gates, err := loadGates(gate, len(fused))
+			// a list of arms or of priors there are as many as of them.
+			gates, err := loadGates(gate, max(len(fused), len(priors)))
 			if err != nil {
 				return err
 			}
@@ -317,24 +333,33 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			if asked == noRerank || len(fused) > 0 {
 				asked = ""
 			}
+			if len(fused) > 0 && len(priors) > 0 {
+				return usagef("--prior ranks the door's own answer: it takes no --arm")
+			}
 			// Every arm in this one process: a question's vector is made
 			// once — the provider's query cache answers the arms after the
 			// first — and the import is the first arm's alone. A list writes
 			// each arm under --out's own directory of its name.
-			several := len(fused) > 1
-			reps := make([]*eval.Report, 0, max(len(fused), 1))
-			for i := range max(len(fused), 1) {
+			several := len(fused) > 1 || len(priors) > 1
+			reps := make([]*eval.Report, 0, max(len(fused), len(priors)))
+			for i := range max(max(len(fused), len(priors)), 1) {
 				var a *eval.Fusion
+				var p *eval.Prior
 				var g *eval.Gate
-				if len(fused) > 0 {
+				switch {
+				case len(fused) > 0:
 					a, g = &fused[i], gates[i]
-				} else if len(gates) > 0 {
-					g = gates[0]
+				case len(priors) > 0:
+					p, g = priors[i], gates[i]
+				default:
+					if len(gates) > 0 {
+						g = gates[0]
+					}
 				}
 				rep, err := eval.Run(cmd.Context(), svc, &eval.Options{
 					Corpus: corpus, Questions: set, Slug: slug, Mode: mode, Limit: limit, NoImport: noImport || i > 0, Wrap: wrap,
 					Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded, Split: sp, Gate: g, Arm: a,
-					Baseline: base, ContextTokens: contextTokens,
+					Prior: p, Baseline: base, ContextTokens: contextTokens,
 					// The indexing step of `capsa import`: the chunks the import
 					// left pending are embedded before a question is asked. The
 					// word search waits for no vector: its note is not printed.
@@ -348,16 +373,25 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 					},
 				})
 				if err != nil {
-					if a == nil {
-						return fmt.Errorf("eval run: %w", err)
+					switch {
+					case a != nil:
+						return fmt.Errorf("eval run --arm %s: %w", a, err)
+					case p != nil:
+						return fmt.Errorf("eval run --prior %s: %w", p, err)
 					}
-					return fmt.Errorf("eval run --arm %s: %w", a, err)
+					return fmt.Errorf("eval run: %w", err)
 				}
 				reps = append(reps, rep)
+				name := ""
+				if a != nil {
+					name = a.String()
+				} else if p != nil {
+					name = p.String()
+				}
 				if out != "" {
 					dir := out
 					if several {
-						dir = filepath.Join(out, a.String())
+						dir = filepath.Join(out, name)
 					}
 					if _, err := eval.Write(dir, rep); err != nil {
 						return fmt.Errorf("eval run: write the report: %w", err)
@@ -371,7 +405,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 						if err := os.MkdirAll(raw, 0o750); err != nil {
 							return fmt.Errorf("eval run: the answers' directory: %w", err)
 						}
-						path = filepath.Join(raw, a.String()+".json")
+						path = filepath.Join(raw, name+".json")
 					}
 					if err := eval.WriteRaw(path, rep); err != nil {
 						return fmt.Errorf("eval run: write the answers: %w", err)
@@ -397,7 +431,8 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.BoolVar(&noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
 	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
 	f.StringVar(&arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process (docs/eval/arms_fusion.md, docs/eval/arms_ppr.md); the fusions ask the vectors and the words")
-	f.StringVar(&gate, "gate", "", "the gate file the run is judged by (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its SHA-256 is recorded in the run's JSON; with a list of arms, as many files as arms, apart by commas")
+	f.StringVar(&gate, "gate", "", "the gate file the run is judged by (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its SHA-256 is recorded in the run's JSON; with a list of arms or of priors, as many files as of them, apart by commas")
+	f.StringVar(&prior, "prior", "", "a second ranking over the door's own answer, no model in it: "+strings.Join(eval.Priors, "|")+", each with a dash and λ of the grid (00, 05, 10, 20), or several apart by commas, asked in one process (docs/eval/arms_priors.md); use and age are fed by the dev half of the questions")
 	f.BoolVarP(&wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
 	f.StringVar(&baseline, "baseline", "", "a baseline beside the product's arm, no search asked: "+strings.Join(eval.Baselines, "|")+" (docs/eval/locomo.md, \"The two baselines\")")
 	f.IntVar(&contextTokens, "context-tokens", 0, "with --baseline "+eval.BaselineFull+": the answering model's context window, in tokens — the concepts are taken longest first until it is full")
@@ -432,6 +467,16 @@ func parseArms(s string) ([]eval.Fusion, error) {
 		arms = append(arms, a)
 	}
 	return arms, nil
+}
+
+// parsePriors reads what `--prior` takes: nothing, one prior, or a list of
+// them apart by commas — asked in one process, as `--arm`'s are.
+func parsePriors(s string) ([]*eval.Prior, error) {
+	priors, err := eval.ParsePriors(s)
+	if err != nil {
+		return nil, fmt.Errorf("--prior: %w", err)
+	}
+	return priors, nil
 }
 
 // loadGates reads --gate against the n arms `--arm` named: one file, or with
