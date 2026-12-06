@@ -631,5 +631,5 @@ what follows the release is listed as *next*.
     the graph; **on the graph it finds 58.6 % R@5 and MRR@10 0.419** (2026-12-05,
     `docs/eval/helixdb.md`). Not built, and measured against
     before the graph: a hybrid with the vectors (a chunk-level RRF at 80 %
-    against the vector order's 75.7 % on the default model — `docs/eval/rerank.md`)
+    against the vector order's 75.7 % on the default model of that day, `qwen3-embedding-8b` — `docs/eval/rerank.md`)
     and matching the heading (57 % against 56 % — one question).

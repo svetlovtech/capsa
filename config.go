@@ -34,11 +34,15 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// Defaults. The embeddings model is the one that won the retrieval benchmark
-// of docs/eval, asked for 512 dimensions through MRL (the benchmark's width
-// was 1024); a local endpoint sets its own.
+// Defaults. The embeddings model is pplx-embed-v2 at its own width — the
+// owner's decision of 2026-12-06 (docs/journal/040), against the rule of a
+// default: open weights under MIT, the same vectors from a host of one's own
+// and from the hosted service, the fastest of the line-up, about a cent a
+// million tokens, for four questions of 70 under the former default,
+// qwen/qwen3-embedding-8b, which stays a setting away. A local endpoint sets
+// its own.
 const (
-	defaultEmbeddingsModel     = "qwen/qwen3-embedding-8b"
+	defaultEmbeddingsModel     = "perplexity/pplx-embed-v2-context-0.6b"
 	defaultEmbeddingsInputType = true
 	defaultHTTPAddr            = "127.0.0.1:8116"
 	defaultIndexInterval       = 2 * time.Minute
@@ -58,11 +62,11 @@ const (
 	maxEmbeddingsDim = 4096
 )
 
-// VectorDim is the shipped width of an embedding vector: 512, what the
-// provider is asked for when CAPSA_EMBEDDINGS_DIM is unset. The width of a
-// graph is the configured model's — the two vector indexes are built at it
-// — and a change of it is a change of model: every vector is made again by
-// `capsa index`, at another width than 1024 and the shipped one.
+// VectorDim is the shipped width of an embedding vector: 1024, the default
+// model's own, what the provider is asked for when CAPSA_EMBEDDINGS_DIM is
+// unset. The width of a graph is the configured model's — the two vector
+// indexes are built at it — and a change of it is a change of model: every
+// vector is made again by `capsa index`, at another width than the shipped one.
 const VectorDim = store.VectorDim
 
 // queryInstructionOf is the instruction the queries sent to a model need

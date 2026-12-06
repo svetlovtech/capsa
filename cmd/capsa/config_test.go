@@ -448,7 +448,7 @@ func TestConfigCheck(t *testing.T) {
 	assert.NotContains(t, got, "schema_version", "the graph has no schema version to name")
 	assert.Empty(t, got["indexes_built"], "the harness built them: nothing left to build")
 	assert.Contains(t, warningsOf(t, got), "storage:", "the throwaway server keeps its data in memory, and the check says so")
-	assert.Equal(t, map[string]any{"base_url": "", "model": "qwen/qwen3-embedding-8b", "dim": float64(capsa.VectorDim), "api_key": "empty",
+	assert.Equal(t, map[string]any{"base_url": "", "model": "perplexity/pplx-embed-v2-context-0.6b", "dim": float64(capsa.VectorDim), "api_key": "empty",
 		"vector_search": false}, got["embeddings"])
 	// The diagnostics' query-shape warnings depend on the server's lifetime,
 	// not on this test's graph: only the two that are always there are named.

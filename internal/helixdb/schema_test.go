@@ -146,6 +146,8 @@ func TestEnsureReportsAnotherDefinition(t *testing.T) {
 	var e *DefinitionConflictError
 	require.ErrorAs(t, err, &e)
 	require.Equal(t, IdxBundleSlug, e.Index)
+	require.Contains(t, e.Error(), "CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b CAPSA_EMBEDDINGS_DIM=512", "the message names the two variables that keep a graph")
+	require.Contains(t, e.Error(), "capsa import", "and the fresh graph")
 }
 
 func TestDropWaitsForTheRemoval(t *testing.T) {
