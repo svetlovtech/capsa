@@ -40,8 +40,8 @@ const skillType = "Skill"
 // of the concept, so one read carries it.
 var (
 	summaryProps = []string{"$id", "key", "path", "type", "title", "description", "status", "version", "updated_at", "bundle_id"}
-	typedProps   = []string{"$id", "key", "path", "type", "title", "description", "status", "version", "updated_at", "frontmatter"}
-	contentProps = []string{"$id", "key", "path", "content"}
+	typedProps   = []string{"$id", "key", "path", "type", "title", "description", "status", "version", "updated_at", "frontmatter", taskRank}
+	contentProps = []string{"$id", "key", "path", "content", taskRank}
 )
 
 // ListConcepts lists every concept of the bundle under a path prefix, in path
@@ -252,6 +252,10 @@ func typedOf(row *Row) (TypedConcept, error) {
 		Version:     row.Int("version"),
 		UpdatedAt:   row.Time("updated_at"),
 	}
+	if row.Has(taskRank) {
+		rank := row.Int64(taskRank)
+		c.Rank = &rank
+	}
 	if row.Has("frontmatter") {
 		c.Frontmatter = []byte(row.Str("frontmatter"))
 	}
@@ -261,6 +265,10 @@ func typedOf(row *Row) (TypedConcept, error) {
 // contentOf is a concept's identity and its whole file.
 func contentOf(row *Row) (ConceptContent, error) {
 	c := ConceptContent{ID: row.ID(), Path: row.Str("path"), Content: row.Str("content")}
+	if row.Has(taskRank) {
+		rank := row.Int64(taskRank)
+		c.Rank = &rank
+	}
 	return c, row.Err()
 }
 

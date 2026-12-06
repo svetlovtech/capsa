@@ -210,7 +210,7 @@ func TestRequestsPerCall(t *testing.T) {
 		t.Logf("task_create: %d requests%s", len(got), lines(got))
 		require.Equal(t, []string{
 			"page Bundle by slug (8 props)",  // the service resolves the bundle
-			"page Concept by key (20 props)", // the exists check, by its key
+			"page Concept by key (21 props)", // the exists check, by its key; the page asks rank too (P3g)
 			"concept_read",                   // the plan's read
 			"write upsert_concept",
 			"page Concept by key+key (5 props)", // the relink of a created path
@@ -226,7 +226,7 @@ func TestRequestsPerCall(t *testing.T) {
 		t.Logf("memory_put: %d requests%s", len(got), lines(got))
 		require.Equal(t, []string{
 			"page Bundle by slug (8 props)",  // bundleForWrite: exists, the token may write
-			"page Concept by key (20 props)", // the pre-read
+			"page Concept by key (21 props)", // the pre-read
 			"concept_read",
 			"write upsert_concept",
 			"page Concept by key+key (5 props)",
@@ -242,11 +242,11 @@ func TestRequestsPerCall(t *testing.T) {
 		got := tr.take()
 		t.Logf("task_claim: %d requests%s", len(got), lines(got))
 		require.Equal(t, []string{
-			"page Bundle by slug (8 props)",                           // the service resolves the bundle
-			"page Concept by key+bundle_id+type+status+key (2 props)", // the candidates
+			"page Bundle by slug (8 props)",                            // the service resolves the bundle
+			"page Concept by bundle_id+type+status+key+rank (3 props)", // the candidates: the board's page, in the rank's order (P3g)
 			"depends_on",                     // ready or blocked
 			"write claim_task (unawaited)",   // the lease: durable with the status write below
-			"page Concept by key (20 props)", // claimed reads the task: still claimable
+			"page Concept by key (21 props)", // claimed reads the task: still claimable
 			"concept_read",                   // the plan's read
 			"write upsert_concept",           // the status in_progress: the claim's one awaited write
 			"neighbors",

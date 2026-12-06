@@ -175,7 +175,10 @@ const taskClaimSchema = `{
     "path": {"type": "string", "description": "This task (renews when this token holds it)"},
     "next": {"type": "boolean", "description": "The next ready task under prefix, instead of path"},
     "prefix": {"type": "string", "description": "A path prefix"},
-    "holder": {"type": "string", "maxLength": 100, "description": "A lease name; default the token's name"}
+    "holder": {"type": "string", "maxLength": 100, "description": "A lease name; default the token's name"},
+    "session": {"type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9._@:-]{1,100}$", "description": "Your session's id, if your shell showed it (OPENCODE_SESSION_ID); else leave out"},
+    "harness": {"type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9._@:-]{1,100}$", "description": "The agent you run as, if you know it; the client's own name wins"},
+    "machine": {"type": "string", "maxLength": 100, "pattern": "^[A-Za-z0-9._@:-]{1,100}$", "description": "This machine's name, if your shell showed it (hostname); else leave out"}
   },
   "required": ["bundle"],
   "oneOf": [{"required": ["path"]}, {"required": ["next"]}],
@@ -187,10 +190,21 @@ const taskUpdateSchema = `{
   "properties": {
     "bundle": {"type": "string"},
     "path": {"type": "string"},
-    "action": {"type": "string", "enum": ["complete", "fail", "release"]},
+    "action": {"type": "string", "enum": ["complete", "fail", "cancel", "release", "reopen"]},
     "reason": {"type": "string", "description": "With fail: why (stored under ## Outcome)"}
   },
   "required": ["bundle", "path", "action"],
+  "additionalProperties": false
+}`
+
+const taskNoteSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string"},
+    "path": {"type": "string"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "Where you stopped, for the next holder: 1 to 2000 characters after trimming"}
+  },
+  "required": ["bundle", "path", "text"],
   "additionalProperties": false
 }`
 

@@ -24,9 +24,9 @@ func TestValidVector(t *testing.T) {
 	short := make([]float32, VectorDim-1)
 	short[0] = 1
 	assert.False(t, validVector(short, VectorDim), "another width than the index's")
-	assert.False(t, validVector(unit, 512), "the shipped width is not a store's that is 512 wide")
-	narrow := unitAt(512, 1)
-	assert.True(t, validVector(narrow, 512), "a vector of the configured width")
+	assert.False(t, validVector(unit, 256), "the shipped width is not a store's that is 256 wide")
+	narrow := unitAt(256, 1)
+	assert.True(t, validVector(narrow, 256), "a vector of the configured width")
 	assert.True(t, validVector(unitAt(64, 0), 64), "the narrowest width a setting takes")
 	assert.False(t, validVector(narrow, 0), "no width: no provider, no vector")
 	assert.False(t, validVector(good, 0))
