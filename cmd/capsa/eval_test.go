@@ -511,7 +511,11 @@ var quoted = []struct{ readme, report, says string }{
 	{"89 %", "rerank.md", "(89 %)"},
 	{"56 %", "fts_bm25.md", "56 % R@5"},
 	{"1 434 ms", "presets.md", "1 434 ms / 9.5 s"},
-	{"88.6 % / 0.749 at 1024 wide", "presets.md", "88.6 % / 0.749 at 1024 wide"},
+	// The `cheap` row is the default model's since 2026-12-06 (the owner's decision,
+	// journal 040): its three figures against presets.md's row, as PX1 wrote both.
+	{"84.3 % / 0.701", "presets.md", "84.3 % / 0.701 — `pplx-embed-v2`"},
+	{"0.68 s / 0.91 s", "presets.md", "0.68 s / 0.91 s for `pplx-embed-v2`"},
+	{"0.04", "presets.md", "0.04 for `pplx-embed-v2`"},
 	{"90.0 % / 0.761", "presets.md", "90.0 % / 0.761"},
 	{"11.8 MB", "presets.md", "A 512-wide vector is 11.8 MB"},
 	{"23.6 MB", "presets.md", "against 23.6 MB"},
