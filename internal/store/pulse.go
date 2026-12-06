@@ -103,13 +103,17 @@ func pulseQueriesPage(before int64, asked int) *Page {
 // given bundles only: none given, every row; given, a row that searched one
 // of them and never a row that searched every bundle — the restriction is
 // cut in Go, here where the log's `bundle` has no equality index. Newest
-// first. The walk ends at the first row older than since, or at atRows rows
-// — then cut is true and the rows answered are the newest.
+// first. The walk ends at the first row older than since, or when it has
+// read atRows rows — a row of another bundle is read and not kept, and is
+// of that number: the bound is on what is read, so a sparse restriction
+// costs the walk no more requests than a dense one. Then cut is true and the
+// rows answered are the newest.
 func (r *Repo) QueryTicks(ctx context.Context, since time.Time, bundleIDs []string, atRows int) (out []QueryTick, cut bool, err error) {
 	out = []QueryTick{}
 	var before int64
-	for len(out) < atRows {
-		asked := min(PulsePage, atRows-len(out))
+	read := 0 // every row the walk read, kept or not
+	for len(out) < atRows && read < atRows {
+		asked := min(PulsePage, atRows-read)
 		rows, err := r.Rows(ctx, pulseQueriesPage(before, asked))
 		if err != nil {
 			return nil, false, opErr("the pulse's queries", err)
@@ -123,6 +127,7 @@ func (r *Repo) QueryTicks(ctx context.Context, since time.Time, bundleIDs []stri
 				return nil, false, fmt.Errorf("the pulse's queries: %w", err)
 			}
 			before = rows[i].Int64("nid")
+			read++
 			if t.At.Before(since) {
 				return out, false, nil // the first row older than the window
 			}
@@ -135,5 +140,5 @@ func (r *Repo) QueryTicks(ctx context.Context, since time.Time, bundleIDs []stri
 			break // the log's end
 		}
 	}
-	return out, len(out) >= atRows, nil
+	return out, len(out) >= atRows || read >= atRows, nil
 }
