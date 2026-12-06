@@ -66,7 +66,7 @@ hosted runs of the query's embedding. The reranker cost about
 at 0.00014 a query, and on `v2` its window is not separable from another
 step's import. **The price per 1M
 tokens written** is measured since this page's first version, for the default
-of that day only, `qwen3-embedding-8b` — and, in the same page, for `pplx-embed-v2` since it is the default: 0.020 — by [models.md](models.md): 0.0108 USD per 1M written (a pass of 1.90M tokens, 0.0205 USD,
+of that day only, `qwen3-embedding-8b` — and, in the same page, for [`pplx-embed-v2`](https://huggingface.co/perplexity-ai/pplx-embed-v2-context-0.6b) — open weights under MIT, 1024 wide, [hosted at OpenRouter](https://openrouter.ai/perplexity/pplx-embed-v2-context-0.6b) — since it is the default: 0.020 — by [models.md](models.md): 0.0108 USD per 1M written (a pass of 1.90M tokens, 0.0205 USD,
 the endpoint's own `usage.cost` counted at a proxy, which the product drops). Before that no run
 counted an import's tokens, and what each row had was the price of one import of this corpus, in
 the last column. A hosted model's two runs of the same import differ five times

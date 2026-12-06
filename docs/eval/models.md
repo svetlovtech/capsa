@@ -179,9 +179,9 @@ documents, not chunks); "the board" is the MTEB leaderboard's own nDCG@10 for th
 
 | set — questions, documents, chunks | model | nDCG@10 | R@5 | R@10 | MRR@10 | BM25, published | the board's own | a search, p50 / p95 | the import, s | tokens, the pass / the queries | USD, the pass / the queries |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| NFCorpus — 323, 3 633, 5 897 | `qwen/qwen3-embedding-8b` — `D`, the default | **0.411** | **71.8** | **77.4** | **0.621** | 0.325 | 0.4145 (Qwen3-Embedding-8B) | 1 043 ms / 4 299 ms | 681 | 1.344M / 8 065 | 0.0143 / 0.00008 |
+| NFCorpus — 323, 3 633, 5 897 | `qwen/qwen3-embedding-8b` — `D`, the default until 2026-12-06 | **0.411** | **71.8** | **77.4** | **0.621** | 0.325 | 0.4145 (Qwen3-Embedding-8B) | 1 043 ms / 4 299 ms | 681 | 1.344M / 8 065 | 0.0143 / 0.00008 |
 | NFCorpus | `baai/bge-m3` | 0.333 | 65.0 | 70.9 | 0.544 | 0.325 | 0.3141 (bge-m3) | 949 ms / 1 229 ms | 559 | 1.478M / 2 585 | 0.0148 / 0.00003 |
-| SciFact — 300, 5 183, 7 608 | `qwen/qwen3-embedding-8b` — `D`, the default | **0.767** | **85.0** | **90.0** | **0.736** | 0.665 | 0.7846 (Qwen3-Embedding-8B) | 1 089 ms / 2 967 ms | 1 126 | 1.769M / 11 909 | 0.0190 / 0.00013 |
+| SciFact — 300, 5 183, 7 608 | `qwen/qwen3-embedding-8b` — `D`, the default until 2026-12-06 | **0.767** | **85.0** | **90.0** | **0.736** | 0.665 | 0.7846 (Qwen3-Embedding-8B) | 1 089 ms / 2 967 ms | 1 126 | 1.769M / 11 909 | 0.0190 / 0.00013 |
 | SciFact | `baai/bge-m3` | 0.607 | 68.7 | 74.3 | 0.579 | 0.665 | 0.6437 (bge-m3) | 1 120 ms / 2 226 ms | 775 | 2.014M / 7 602 | 0.0201 / 0.00008 |
 
 **Beside BM25.** The default is over the published baseline on both sets: 8.6 points of nDCG@10 on
@@ -212,7 +212,45 @@ default's token count), more than the key had left of its day with every other s
 launch of its own, or left out by a ruling. No other model was run on a public set, and none under
 recipe `v2`.
 
-## 7. The rule, applied
+## 7. The width of the default model: 512 against 1024
+
+The owner asked on 2026-12-06 whether `pplx-embed-v2` should run narrower. The API answers
+`dimensions` 512 or 1024 only — 768, 384, 256 and 128 → HTTP 400, «Output dimensions must be one of
+[512, 1024]» (read on 2026-12-06) — and the card gives the model 1024 wide. The method is section
+2's: the shipped binary 0.2.0, recipe `v2` (the default), no reranker, `limit: 50`, a server of
+its own a width (`ghcr.io/helixdb/helixdb:v0.0.21`), the same 75 questions over the same bundle.
+The arm of 1024 reproduces section 2's row to the digit (58.6 / 78.6 / 84.3 / 92.9 / 0.701), so
+the two arms stand beside that table. One run, 2026-12-06, 19:30–19:37 UTC; the figures are
+fractions of the 70 answerable questions and, in parentheses, their count; paired by question at
+each cut against 1024 (W: 512 alone finds it, T: both, L: 1024 alone); p is the two-sided exact
+binomial on the discordant pairs.
+
+| width | R@1 | R@3 | R@5 | R@10 | MRR@10 | W / T / L of 70, against 1024, at each cut | p, two-sided | a search, p50 / p95 |
+|---|---|---|---|---|---|---|---|---|
+| 1024 | **58.6** (41) | **78.6** (55) | **84.3** (59) | **92.9** (65) | **0.701** | — | — | 587 / 764 ms |
+| 512 | 48.6 (34) | 74.3 (52) | 81.4 (57) | 88.6 (62) | 0.633 | 0 / 34 / 7 at R@1; 1 / 51 / 4 at R@3; 1 / 56 / 3 at R@5; 0 / 62 / 3 at R@10 | 0.016; 0.375; 0.625; 0.250 | 474 / 615 ms |
+
+MRR@10 is 0.065 lower at 512; a bootstrap over the questions (20,000 resamples, the seed
+20261206) gives a 95 % interval of [−0.110, −0.027]. R@5 is 2.9 points lower at 512, its
+interval [−8.6, +2.9]: **seventy questions cannot tell two points of R@5 apart.** Of the questions both
+find, the gold sits higher under 512 in 4, lower in 15, at the same rank in 47. The five
+unanswerable questions returned a result on both arms (5 of 5). Every question was answered in
+vector mode (75, no fallback); 0 chunks failed, 0 are pending. Both arms embedded the same 5,833
+vectors and 1,742,892 prompt tokens — 0.0349 USD each at 0.02 a 1M: the price is the same a token.
+A search is about a fifth faster at 512, 587 against 474 ms at p50 — the hosted endpoint's time,
+mostly.
+
+**Read so.** 512 is not better on any cut and is worse where an agent reads first — the first
+place (10 points, seven questions, none won back) and MRR. At R@5 the loss, two questions net, is
+inside the noise of 70 questions; the direction is the same on every cut. What 512 gives: a
+search about a fifth faster and a vector half as wide. **1024 is the recommended width — the
+shipped default**, by the owner's word of 2026-12-06; it is the model's own width on its card.
+
+**Not measured here.** A reranker over either width; another recipe; the local weights; a second
+import (the noise of a re-run is one question at a cut, as section 2 says of the default); the
+default model on the public sets — section 6's two rows of the default are `qwen3-embedding-8b`'s.
+
+## 8. The rule, applied
 
 The default moves only for a model that gains three questions at R@5 or 0.03 of MRR over the
 default on the same questions, at a price not above twice `qwen3-embedding-8b`'s. **No model gains one
@@ -232,7 +270,7 @@ installation keeps its graph — under the two variables, or on a fresh graph
 and an import — and the former default's vectors are another identity's under
 the new one: `capsa index`, or `CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b`.
 
-## 8. What is still not measured
+## 9. What is still not measured
 
 - `gemini-embedding-2` on the public sets (section 6) and `text-embedding-3-large`'s questions;
   any public set under recipe `v2`.
