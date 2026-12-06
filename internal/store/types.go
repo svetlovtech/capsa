@@ -557,6 +557,13 @@ type QueueEpisode struct {
 	Model string `json:"-"`
 }
 
+// EpisodeWordHit is one waiting episode that words found, with the BM25
+// score the engine gave it (SearchEpisodeWords).
+type EpisodeWordHit struct {
+	QueueEpisode
+	Score float32 `json:"-"`
+}
+
 // EpisodeRef is an episode near another one in the queue, with the cosine
 // between their backlog vectors.
 type EpisodeRef struct {
