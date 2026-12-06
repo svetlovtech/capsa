@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,6 +81,33 @@ func TestCLIService(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "embeddings configuration: embeddings provider:")
 	})
+}
+
+// Every command of the root is listed once, and the help prints each once:
+// `capsa --help` listed `lint`, `mcp` and `config` twice (the acceptance
+// test of 2026-12-06) — the three were added to the root on two lines.
+func TestRootListsEachCommandOnce(t *testing.T) {
+	clearSettings(t)
+	seen := map[string]bool{}
+	for _, c := range newRootCmd().Commands() {
+		assert.False(t, seen[c.Name()], "the command %q is added to the root twice", c.Name())
+		seen[c.Name()] = true
+	}
+	for _, name := range []string{"lint", "mcp", "config", "user", "eval"} {
+		assert.True(t, seen[name], "%s is a command of the root", name)
+	}
+
+	code, out := runArgs(t, "--help")
+	require.Equal(t, exitOK, code, out.stderr)
+	for _, name := range []string{"lint", "mcp", "config", "user"} {
+		var printed int
+		for line := range strings.SplitSeq(out.stdout, "\n") {
+			if fields := strings.Fields(line); len(fields) > 1 && fields[0] == name {
+				printed++
+			}
+		}
+		assert.Equal(t, 1, printed, "%s is printed %d times in the help:\n%s", name, printed, out.stdout)
+	}
 }
 
 func TestSplit(t *testing.T) {
