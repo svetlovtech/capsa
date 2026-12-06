@@ -2,19 +2,43 @@
 
 ### Changed
 
+- **adminui** — The first screen is **Today**: before a section is chosen it says whether capsa is answering and how the search stands (its legs, the chunks with a
+  vector, the notes that wait), lists the newest eight changes with a way into what each changed, and each bundle's newest remembered notes with their
+  first line — the first place in the console where an episode's text can be read without a click. Every stamp is an age. The nine sections follow with
+  the task each answers (`internal/adminui/DESIGN.md`, "The first screen is Today").
+- **adminui** — The design notes are written by the user's tasks: the seven tasks and where each goes, nine
+  sections become seven (the rail names the task, the route keeps its name), a wireframe and the states — empty,
+  loading, an error, long — of every screen, one cause and one remedy on a figure that is wrong, an age on every
+  stamp, the narrow screen, and what of the workspace rebuild is taken, screen by screen
+  (`internal/adminui/DESIGN.md`, "By the user's tasks"). The screens after Today are not built: they are lanes.
+
 - **docs** — The README, SECURITY.md, CONTRIBUTING.md, AGENTS.md and the setup skill tell the present: the history of 0.1.0 — what it sealed, the encryption
   removed, the store replaced, the retraction — leaves them for the records (this file, the journal, the eval pages), and what a reader must know before
   putting data in stays said once. 1024 is the recommended width of the default model (`docs/eval/models.md` §7), and the model's card and its hosted route
   are linked where it is named as the default ([`docs/journal/041`](docs/journal/041-2026-12-06-the-front-door-tells-the-present.md)).
+- **docs** — The front door offers one configuration: the shipped values — the default model at 1024 wide under recipe `v2`, nothing
+  to set — are recommended in one sentence, once, and the README, the setup skill and the env template no longer offer another model,
+  another width or another recipe as a way to get more; an installation stored under other values is told how it opens (`capsa index`
+  makes its vectors again). Every measured result stays where it was. The default model has its own public numbers beside the former
+  default's — nDCG@10 0.379 on NFCorpus and 0.755 on SciFact — and the width of 1024 is recommended on three corpora
+  ([`docs/eval/models.md`](docs/eval/models.md) §6–7; [`docs/journal/041`](docs/journal/041-2026-12-06-the-front-door-tells-the-present.md)).
 
 ### Fixed
 
+- **docs** — `scripts/readme_figures.py` reads `docs/eval/models.md` and journal 040 beside its seven reports and names the figures of
+  «Quality and cost» that no page of the tree measured: it exits 0 again, where fifteen figures were carried by none of its reports since
+  the default changed.
 - **release** — The MCP Registry entry's OCI package carries its version in the `identifier` alone and no `version`
   field of its own: the registry refused 0.2.0's publish on that field while the schema and `mcp-publisher validate`
   accepted it. `scripts/server-json.py` refuses the field (the `registry-entry` job of CI,
   `scripts/test_server_json.py`), the release's stamp removes it, and the Release workflow takes a dispatch with a
   tag — the registry job alone, reading `main`'s `server.json` — so an entry is published without a new tag
   ([`docs/releases.md`](docs/releases.md)).
+
+### Removed
+
+- **refactor** — The code no path of the product reached, with the tests that reached it alone: `Server.Service`, `bearer.WithToken`,
+  `store.PageOf` and `store.Decode`; `okf.ValidateSkillFile` stays for an importer of the package, deprecated in favour of `ValidateSkillFiles`.
 
 ## [0.2.0] - 2026-12-06
 

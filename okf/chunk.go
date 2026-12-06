@@ -50,7 +50,7 @@ func ChunkBody(body string, opt ChunkOptions) []Chunk {
 	sections := SplitSections(strings.ReplaceAll(body, "\r\n", "\n"))
 	pieces := make([]section, 0, len(sections.secs))
 	for _, s := range sections.secs {
-		pieces = append(pieces, splitLong(s, opt.Max)...)
+		pieces = append(pieces, splitLong(&s, opt.Max)...)
 	}
 	var out []Chunk
 	var text, heading string
@@ -95,7 +95,7 @@ type section struct {
 	headingLen   int
 }
 
-func (s section) headingLine() string {
+func (s *section) headingLine() string {
 	return strings.Repeat("#", s.level) + " " + s.title
 }
 
@@ -351,9 +351,9 @@ func (o *Outline) DocumentLevel() int {
 
 // splitLong cuts a section that exceeds max at paragraph boundaries outside
 // code fences; one oversized paragraph is cut at line boundaries.
-func splitLong(s section, maxSize int) []section {
+func splitLong(s *section, maxSize int) []section {
 	if len(s.text) <= maxSize {
-		return []section{s}
+		return []section{*s}
 	}
 	var out []section
 	var text string
@@ -378,9 +378,10 @@ func splitLong(s section, maxSize int) []section {
 	return out
 }
 
-func (s section) with(text string, continuation bool) section {
-	s.text, s.continuation = text, continuation
-	return s
+func (s *section) with(text string, continuation bool) section {
+	c := *s
+	c.text, c.continuation = text, continuation
+	return c
 }
 
 // paragraphs splits text at blank lines outside code fences; a fenced block

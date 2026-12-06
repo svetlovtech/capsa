@@ -59,7 +59,6 @@ func TestServerWiresEverything(t *testing.T) {
 	srv := NewServer(&Config{HelixURL: urlLocalHelix, IndexInterval: 50 * time.Millisecond, EmbeddingsModel: providerFake}, fake)
 	require.NoError(t, srv.Start(context.Background(), client, quietLogger()))
 	assert.True(t, srv.svc.HasEmbeddings())
-	assert.Same(t, srv.svc, srv.Service(), "the CLI subcommands work through the service")
 
 	// Routes: health open, the admin API behind the admin scope, MCP at /mcp.
 	// Every request is made from loopback — httptest's own peer is not, and
@@ -216,7 +215,6 @@ func TestServerStartRefusals(t *testing.T) {
 
 	fresh := NewServer(&Config{}, nil)
 	assert.Nil(t, fresh.Handler(), "no routes before Start")
-	assert.Nil(t, fresh.Service())
 }
 
 // A reranker that is configured is said at startup with its name and how
