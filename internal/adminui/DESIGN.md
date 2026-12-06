@@ -190,6 +190,21 @@ they are.
 
 **The board (the React screen at `/admin/board`).** Five columns under a rule each — open, in progress, done, failed, cancelled — never a card grid: a card is a row between rules, **its place in the margin** in tabular figures (the ledger's figure, as the playground's score), the title in the serif, the facts in the monospace; the first ready card of Open carries an ink rule at its left edge and the chip «Next for task_claim». **Keyboard first**: the grip at a card's left edge takes the arrows — up and down reorder the card in its column, left and right take it where a transition exists — and a live region names the column and the place; the pointer drags second, and nothing is animated, so nothing moves under `prefers-reduced-motion`. **A refused move is an alert**, not a silent return: the card's title, the column it stayed in, the server's reason and who holds it until when. «Updated 3 s ago» in place of a pulsing dot; a failed poll is a line with its reason and «Try again». One primary button a view («New task»); cancel and fail ask once in the dialog, reopen and a reorder do not.
 
+**Tokens and bundles (the React screen at `/admin/tokens`, 2026-12-06).** Two tables under one
+heading, and the two forms on the side. The tokens: a row a token — the name, the prefix, the
+scopes as chips (each carrying the tools it opens), the bundles or «all», created, **last used**
+(the time and its age, «never» when no request carried it), active or revoked — and the revoke
+behind the dialog: one question, the safe answer focused. The minting form is the old page's,
+carried as it was (DESIGN.md, "Tokens form"). **The minted token is one dialog that cannot be
+opened again**: the plaintext is a prop of that dialog alone and is dropped when it closes — a
+read-only field, selected whole at a focus, a copy, the line that it is shown once; no storage
+of the browser sees a token or a session id. The bundles: the slug (a link into the content
+browser), the title, the concepts, chunks indexed of all, the episodes waiting, created — a
+bundle is made on the side and deleted behind the dialog, which says how many concepts, chunks
+and waiting episodes go with it; one line names the import's way (the files are the portable
+copy). The bundles' slugs are what the minting form offers, and the tokens' bundles are shown
+by slug: the API names a bundle by its id, and the screen reads the slug off `/bundles`.
+
 **Episode log and the mark bar.** The Episodes zone lists the newest notes
 with their place — `waiting` in the consolidation queue, or the outcome
 that took them out (`applied`, `noop`, `review`) — and `Cited by`, the
@@ -448,6 +463,12 @@ token, so such a token could not enter the console at all.
    the gate, the strip, bundles made and deleted, the search, the tokens,
    the aggregates, the audit, the restricted token, sign-out — are each
    screen's own drive.
+
+10. **Tokens and bundles (2026-12-06).** Not run yet: the screen is built and its bundle is
+committed; the drive against a live instance (a token minted with the four scopes and a bundle
+restriction, the dialog and its copy; a `last_used_at` after a search made with the token; a
+revoke refused once and done; a bundle created, a refused delete, a bundle deleted; the four
+widths, dark mode, the a11y gate) and the measure of `/tokens` and `/bundles` are the next run's.
 
 ## Slop audit (2026-12-03)
 
