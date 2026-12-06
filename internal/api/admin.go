@@ -69,6 +69,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("GET", "/bundles/{slug}/tasks", h.listTasks)
 	route("GET", "/bundles/{slug}/tasks/board", h.taskBoard)
 	route("POST", "/bundles/{slug}/tasks/move", h.taskMove)
+	route("GET", "/bundles/{slug}/tasks/edit", h.taskForm)
+	route("POST", "/bundles/{slug}/tasks/edit", h.taskEdit)
 	route("POST", "/bundles/{slug}/tasks", h.createTask)
 	// A transition names its action in the path and the task in the body: the
 	// mux cannot follow a {...} wildcard with a literal, so a task's path

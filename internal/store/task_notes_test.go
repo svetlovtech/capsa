@@ -248,6 +248,25 @@ func TestListTaskNotes(t *testing.T) {
 	noRequest, err := r.CountTaskNotes(ctx, nil)
 	require.NoError(t, err)
 	assert.Nil(t, noRequest)
+
+	// The heads are the count and the newest note of each task — one note a
+	// task, whatever the journal carries — absent when it has none.
+	counts, heads, err := r.TaskNoteHeads(ctx, []int64{task, bare, task + 1_000})
+	require.NoError(t, err)
+	assert.Equal(t, map[int64]int{task: 5}, counts)
+	require.Len(t, heads, 1, "one note a task")
+	head := heads[task]
+	assert.Equal(t, ids[4], head.ID, "the newest, as it is stored")
+	assert.Equal(t, me, head.Actor)
+	assert.Equal(t, "note 5", head.Text)
+	assert.False(t, head.At.IsZero())
+	_, heads, err = r.TaskNoteHeads(ctx, []int64{bare})
+	require.NoError(t, err)
+	assert.Empty(t, heads)
+	counts, heads, err = r.TaskNoteHeads(ctx, nil)
+	require.NoError(t, err)
+	assert.Nil(t, counts)
+	assert.Nil(t, heads)
 }
 
 // A task's delete drops its notes in the same request: the import's prune
