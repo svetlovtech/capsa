@@ -285,7 +285,12 @@ spike of [journal 026](journal/026-2026-12-04-the-storage-is-helixdb-and-capsa-s
   `backend_runet_ip` is found by `backend`; there is no stemming; **a run of
   Han or kana characters is one term, so Chinese and Japanese are not
   searchable by word**; camelCase is not split. A string-array property is
-  one document. Terms are ORed; there is no phrase, prefix or fuzzy match.
+  one document. Terms are ORed; there is no phrase, prefix or fuzzy match. A
+  second text index is on `Episode.content` (2026-12-06): `memory_inbox` with
+  `q` finds the waiting episodes by their words through it — BM25 on the same
+  tokeniser, `pending` inside the request, the score read through a named
+  binding (a `ValueMap` names no `$score`). It is built at every start like
+  every index, and `capsa doctor` names it when it builds it.
 - **The vector index** has one dimension and one metric; stored as `f32`; a
   record without the property is not indexed, and a wrong dimension, a NaN,
   a zero or a null fails the write. A pending chunk has no `embedding`
