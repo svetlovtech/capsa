@@ -25,6 +25,17 @@
   tag — the registry job alone, reading `main`'s `server.json` — so an entry is published without a new tag
   ([`docs/releases.md`](docs/releases.md)).
 
+### Removed
+
+- **skills** — Skills leave capsa whole: the four MCP tools (`skill_list`, `skill_get`, `skill_put`,
+  `skill_deprecate`) and their group, the `skills` scope, the `type: Skill` model and its lint rules, the skill
+  files, the four admin routes and the `--skills` flags of `capsa import` and `capsa export`
+  ([#163](https://github.com/svetlovtech/capsa/issues/163)). A stored `type: Skill` concept stays in the graph as
+  an ordinary concept — read, searched, listed, exported and edited like any other — and nothing drops the files
+  stored beside it: to keep a skill's files, run 0.2.0's `capsa export --skills` before the upgrade. `okf` loses
+  the Skill vocabulary of `tasks.go` and the folder parser of `skill_folder.go`, and the Skill rules leave the
+  linter's registry with their ids retired in `docs/lint.md`, never to be used again.
+
 ## [0.2.0] - 2026-12-06
 
 The first release of the build on HelixDB — the one the README describes. **In short, by lane** — what a reader of

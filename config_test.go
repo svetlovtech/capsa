@@ -319,11 +319,11 @@ func TestToolGroupsConfig(t *testing.T) {
 		"one group":  {"memory", []string{"memory"}},
 		"padded":     {" memory , lint ", []string{"lint", "memory"}},
 		"duplicate":  {"lint,lint", []string{"lint", "memory"}},
-		"two groups": {"tasks,skills", []string{"memory", "skills", "tasks"}},
+		"two groups": {"tasks,lint", []string{"lint", "memory", "tasks"}},
 		// The consolidation queue is a group of its own: on by default, out
 		// of the catalog for an installation whose agents never consolidate.
 		"the queue alone":   {" consolidate ,memory", []string{"consolidate", "memory"}},
-		"without the queue": {"memory,tasks,skills,lint", []string{"lint", "memory", "skills", "tasks"}},
+		"without the queue": {"memory,tasks,lint", []string{"lint", "memory", "tasks"}},
 		"empty":             {",", mcp.AllGroups},
 	} {
 		t.Run(name, func(t *testing.T) {

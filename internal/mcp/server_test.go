@@ -3,8 +3,6 @@ package mcp
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,8 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -51,8 +47,7 @@ func newFixture(t *testing.T) *fixture {
 	for name, scopes := range map[string][]string{
 		"reader": {store.ScopeRead},
 		"writer": {store.ScopeRead, store.ScopeWrite},
-		"skill":  {store.ScopeRead, store.ScopeSkills},
-		"admin":  {store.ScopeRead, store.ScopeWrite, store.ScopeSkills, store.ScopeAdmin},
+		"admin":  {store.ScopeRead, store.ScopeWrite, store.ScopeAdmin},
 	} {
 		plain, _, err := svc.CreateToken(t.Context(), "test", name, scopes, nil)
 		require.NoError(t, err)
@@ -67,21 +62,6 @@ func (f *fixture) token(t *testing.T, name string) *store.Token {
 	tok, err := f.svc.Authenticate(t.Context(), f.plain[name])
 	require.NoError(t, err)
 	return tok
-}
-
-// putFiles stores a skill's files through the service, as skill_put would.
-func (f *fixture) putFiles(t *testing.T, slug, name, path, content string) {
-	t.Helper()
-	v, err := f.svc.GetSkill(t.Context(), f.token(t, "skill"), slug, name)
-	require.NoError(t, err)
-	_, _, err = f.svc.PutSkillWithFiles(t.Context(), f.token(t, "skill"), slug, name, v.Description, body(v.Content), []service.SkillFileInput{{Path: path, Content: content}}, v.Version)
-	require.NoError(t, err)
-}
-
-// body is the text after the frontmatter of a skill file.
-func body(content string) string {
-	_, rest, _ := strings.Cut(content, "\n---\n")
-	return rest
 }
 
 // put stores a concept through the service, as an agent's memory_store would.
@@ -277,7 +257,7 @@ var bare = map[string]bool{
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
 	"memory_search": true, "memory_get": true, "memory_list": true, "memory_changes": true, "memory_inbox": true,
-	"task_list": true, "skill_list": true, "skill_get": true, "memory_whoami": true,
+	"task_list": true, "memory_whoami": true,
 }
 
 // A token sees exactly the tools its scopes allow, in the house order, each
@@ -285,12 +265,11 @@ var readTools = map[string]bool{
 func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
-		"reader": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "skill_list", "skill_get", "memory_whoami"},
+		"reader": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "memory_whoami"},
 		"writer": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
-			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "task_note", "skill_list", "skill_get", "memory_whoami"},
-		"skill": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
+			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "task_note", "memory_whoami"},
 		"admin": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
-			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "task_note", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
+			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "task_note", "memory_whoami"},
 	} {
 		t.Run(profile, func(t *testing.T) {
 			e := f.endpoint(t, f.plain[profile])
@@ -323,15 +302,6 @@ func TestToolsListPerScope(t *testing.T) {
 			assert.Equal(t, env.Result.Tools, again.Result.Tools)
 		})
 	}
-	// A token with the skills scope alone sees the skill tools and nothing else.
-	plain, _, err := f.svc.CreateToken(t.Context(), "test", "skills-only", []string{store.ScopeSkills}, nil)
-	require.NoError(t, err)
-	_, env := f.endpoint(t, plain).rpc("tools/list", "")
-	names := make([]string, 0, len(env.Result.Tools))
-	for _, tool := range env.Result.Tools {
-		names = append(names, tool.Name)
-	}
-	assert.Equal(t, []string{"skill_put", "skill_deprecate", "memory_whoami"}, names)
 }
 
 // A tool the token's scopes leave out is refused when called by name, and
@@ -340,7 +310,7 @@ func TestUnlistedToolIsRefused(t *testing.T) {
 	f := newFixture(t)
 	reader := f.endpoint(t, f.plain["reader"])
 	assert.Contains(t, reader.fails("memory_store", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
-	assert.Contains(t, reader.fails("skill_put", `{"bundle":"ops","name":"x","description":"d","body":"b"}`), `no "skills" scope`)
+	assert.Contains(t, reader.fails("task_create", `{"bundle":"ops","path":"tasks/x","title":"t"}`), `no "write" scope`)
 	// A tool that does not exist is the SDK's protocol error, as everywhere.
 	status, unknown := reader.rpc("tools/call", `{"name":"no_such_tool","arguments":{}}`)
 	assert.Equal(t, http.StatusBadRequest, status)
@@ -366,7 +336,6 @@ func TestSchemas(t *testing.T) {
 		"search": searchSchema, "get": getSchema, "list": listSchema, "remember": rememberSchema, "put": putSchema,
 		"deprecate": deprecateSchema, "whoami": whoamiSchema, "edit": editSchema, "lint": lintSchema,
 		"task_create": taskCreateSchema, "task_list": taskListSchema, "task_claim": taskClaimSchema, "task_update": taskUpdateSchema, "task_note": taskNoteSchema,
-		"skill_list": skillListSchema, "skill_get": skillGetSchema, "skill_put": skillPutSchema, "skill_deprecate": skillDeprecateSchema,
 		"changes": changesSchema, "inbox": inboxSchema, "consolidate": consolidateSchema,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -567,15 +536,13 @@ func TestToolGroups(t *testing.T) {
 		"core":        {"core", []string{"memory_search", "memory_get", "memory_edit", "memory_store", "memory_whoami"}},
 		"tasks": {"tasks", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
 			"task_list", "task_claim", "task_create", "task_update", "task_note", "memory_whoami"}},
-		"skills": {"skills", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
-			"skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := New(f.svc, Options{Version: "test", Groups: strings.Split(c.env, ",")})
 			e := &endpoint{t: t, url: served(t, srv), token: f.plain["admin"]}
 			assert.Equal(t, c.want, mustNames(t, e))
 			// A disabled group's tool is an unknown tool on this server.
-			for _, tool := range []string{"okf_lint", "task_list", "skill_get", "memory_inbox", "memory_consolidate"} {
+			for _, tool := range []string{"okf_lint", "task_list", "memory_inbox", "memory_consolidate"} {
 				if slices.Contains(c.want, tool) {
 					continue
 				}
@@ -588,8 +555,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, "admin", e.must("memory_whoami", `{}`)["name"])
 		})
 	}
-	// Nothing given: every group, twenty-one tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 21)
+	// Nothing given: every group, seventeen tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 17)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -1274,50 +1241,6 @@ func TestTaskListCarriesRank(t *testing.T) {
 	assert.Greater(t, ranks["tasks/second"], ranks["tasks/first"], "created later, ranked later")
 }
 
-// ---------------------------------------------------------------------------
-// Skills
-// ---------------------------------------------------------------------------
-
-func TestSkillTools(t *testing.T) {
-	f := newFixture(t)
-	skill := f.endpoint(t, f.plain["skill"])
-	writer := f.endpoint(t, f.plain["writer"])
-
-	put := skill.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy a release","body":"1. Tag the commit\n"}`)
-	assert.Equal(t, "skills/deploy", put["path"])
-	assert.Equal(t, true, put["created"])
-	assert.Equal(t, float64(1), put["version"])
-	upd := skill.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag\n2. Push\n","expected_version":1}`)
-	assert.Equal(t, false, upd["created"])
-	assert.Equal(t, float64(2), upd["version"])
-	assert.Contains(t, skill.fails("skill_put", `{"bundle":"ops","name":"deploy","description":"x","body":"y","expected_version":1}`), "Error: skill_put: capsa: version conflict")
-	assert.Contains(t, skill.fails("skill_put", `{"bundle":"ops","name":"Bad Name","description":"x","body":"y"}`), "validating")
-
-	list := skill.must("skill_list", `{"bundle":"ops"}`)
-	skills := list["skills"].([]any)
-	require.Len(t, skills, 1)
-	assert.Equal(t, "deploy", skills[0].(map[string]any)["name"])
-	get := skill.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
-	assert.Equal(t, "skills/deploy", get["path"])
-	assert.Equal(t, "---\ntype: Skill\nname: deploy\ntitle: deploy\ndescription: How to deploy\n---\n\n1. Tag\n2. Push\n", get["content"],
-		"the skill's file: the frontmatter and the instruction text")
-
-	dep := skill.must("skill_deprecate", `{"bundle":"ops","name":"deploy","superseded_by":"release"}`)
-	assert.Equal(t, "deprecated", dep["status"])
-	assert.Equal(t, "/release.md", dep["superseded_by"])
-	assert.Empty(t, skill.must("skill_list", `{"bundle":"ops"}`)["skills"], "a deprecated skill leaves the list")
-	assert.Equal(t, "/release.md", skill.must("skill_get", `{"bundle":"ops","name":"deploy"}`)["superseded_by"], "and stays readable")
-
-	// The write scope alone neither lists nor writes the skill tools; the
-	// service refuses a Skill through memory_store all the same.
-	assert.Contains(t, writer.fails("skill_put", `{"bundle":"ops","name":"x","description":"d","body":"b"}`), `no "skills" scope`)
-	assert.Contains(t, writer.fails("memory_store", `{"bundle":"ops","path":"skills/x","content":"---\ntype: Skill\nname: x\n---\nb\n"}`), `writing a Skill needs the "skills" scope`)
-	// A write creates its bundle on first use, as memory_store does.
-	assert.Equal(t, true, skill.must("skill_put", `{"bundle":"fresh","name":"x","description":"d","body":"b"}`)["created"])
-	assert.Contains(t, skill.fails("skill_get", `{"bundle":"ghost","name":"x"}`), "bundle not found: ghost")
-	assert.Contains(t, skill.fails("skill_get", `{"bundle":"ops","name":"ghost"}`), "Error: skill_get: not found: ops/ghost")
-}
-
 // memory_whoami carries the server's version and a hash of what decides
 // the catalog, so a client can tell a new catalog (CAPSA_TOOLS edited, an
 // upgrade, new instructions) from the one it cached — without a tools/list.
@@ -1374,105 +1297,6 @@ func keysOf(m map[string]any) []string {
 func (f *fixture) served(t *testing.T, srv *Server, token string) *endpoint {
 	t.Helper()
 	return &endpoint{t: t, url: served(t, srv), token: token}
-}
-
-// A skill is a folder: skill_put takes its files as a set (omitted leaves
-// them, [] removes them), skill_get lists them and reads one — windowed by
-// the byte budget like a concept, with its sha256. A refused file names its
-// path and changes nothing of the skill.
-func TestSkillFiles(t *testing.T) {
-	f := newFixture(t)
-	e := f.endpoint(t, f.plain["skill"])
-	e.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag the commit."}`)
-	ref := "# API\n\nPOST /deploy {ref}\n"
-	script := "echo deploy\n"
-
-	put := e.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag the commit.","expected_version":1,`+
-		`"files":[{"path":"reference/api.md","content":`+js(ref)+`},{"path":"scripts/deploy.sh","content":`+js(script)+`}]}`)
-	assert.Equal(t, float64(2), put["files"], "the set is written")
-	assert.Equal(t, float64(1), put["version"], "the SKILL.md is unchanged: a files-only write moves no version")
-
-	// The listing: paths in order, sizes, sha256 — never a content.
-	get := e.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
-	require.NotNil(t, get["files"], "the files are listed")
-	files := get["files"].([]any)
-	require.Len(t, files, 2)
-	assert.Equal(t, "reference/api.md", files[0].(map[string]any)["path"])
-	assert.Equal(t, "text/markdown", files[0].(map[string]any)["media_type"])
-	assert.Equal(t, float64(len(ref)), files[0].(map[string]any)["size"])
-	assert.Equal(t, sha(ref), files[0].(map[string]any)["sha256"])
-	assert.NotContains(t, files[0].(map[string]any), "content")
-	assert.Equal(t, "scripts/deploy.sh", files[1].(map[string]any)["path"])
-	assert.Contains(t, get["content"], "1. Tag the commit.", "content is still the skill's own text")
-
-	// One file: its text, windowed, and the reference that names it.
-	file := e.must("skill_get", `{"bundle":"ops","name":"deploy","file":"reference/api.md"}`)
-	assert.Equal(t, ref, file["content"])
-	assert.Equal(t, "skills/deploy", file["path"], "the skill's fields are the skill's")
-	assert.Equal(t, float64(1), file["version"], "the skill's version: a file has none of its own")
-	assert.Equal(t, map[string]any{"path": "reference/api.md", "media_type": "text/markdown", "size": float64(len(ref)), "sha256": sha(ref)}, file["file"])
-	assert.NotContains(t, file, "files", "one file: no list")
-	part := e.must("skill_get", `{"bundle":"ops","name":"deploy","file":"scripts/deploy.sh","limit":4}`)
-	assert.Equal(t, "echo", part["content"])
-	assert.Equal(t, true, part["truncated"])
-	assert.Equal(t, float64(4), part["next_offset"])
-	assert.Equal(t, "Error: skill_get: offset 1000 is past the end of the file (12 bytes)", e.fails("skill_get", `{"bundle":"ops","name":"deploy","file":"scripts/deploy.sh","offset":1000}`))
-	assert.Contains(t, e.fails("skill_get", `{"bundle":"ops","name":"deploy","file":"reference/none.md"}`), "Error: skill_get: skill file reference/none.md of skills/deploy: get skill file: capsa: not found")
-	assert.Contains(t, e.fails("skill_get", `{"bundle":"ops","name":"deploy","file":"../x"}`), "invalid skill file")
-
-	// A skill_put without files leaves them; with [] they go.
-	get = e.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
-	assert.Len(t, get["files"].([]any), 2, "the files are still there")
-	kept := e.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag the commit.\n2. Push the tag."}`)
-	assert.Equal(t, float64(2), kept["version"], "a changed text is a new version")
-	assert.NotContains(t, kept, "files_count", "no files given: the answer does not count them")
-	get = e.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
-	assert.Len(t, get["files"].([]any), 2, "omitted files leave them")
-	removed := e.must("skill_put", `{"bundle":"ops","name":"deploy","description":"How to deploy","body":"1. Tag the commit.\n2. Push the tag.","expected_version":2,"files":[]}`)
-	assert.Equal(t, float64(0), removed["files"], "[] removes them")
-	assert.NotContains(t, e.must("skill_get", `{"bundle":"ops","name":"deploy"}`), "files", "no files: no list")
-	assert.Equal(t, float64(2), removed["version"], "a files-only change moves no version")
-
-	// A refused file names its path and changes nothing: not the version,
-	// not the text, not the files. (The service validates before writing.)
-	f.putFiles(t, "ops", "deploy", "reference/api.md", ref)
-	for name, c := range map[string]struct{ content, path, want string }{
-		"not text":  {"ok\x00no", "reference/bin.md", "reference/bin.md: not text"},
-		"too large": {strings.Repeat("a", 64<<10+1), "reference/big.md", "reference/big.md: 65537 bytes"},
-		"bad path":  {"x", "../escape.md", "../escape.md"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			args := `{"bundle":"ops","name":"deploy","description":"Changed!","body":"Changed!","files":[{"path":` + js(c.path) + `,"content":` + js(c.content) + `}]}`
-			text := e.fails("skill_put", args)
-			assert.Contains(t, text, "Error: skill_put: capsa: invalid skill file", text)
-			assert.Contains(t, text, c.want, text)
-			assert.NotContains(t, text, strings.ReplaceAll(c.content, "\x00", ""), "the content never reaches the error")
-			get := e.must("skill_get", `{"bundle":"ops","name":"deploy"}`)
-			assert.Equal(t, float64(2), get["version"], "the version did not move")
-			assert.Contains(t, get["content"], "Push the tag", "the text did not change")
-			assert.Len(t, get["files"].([]any), 1, "the files did not change")
-		})
-	}
-	assert.Contains(t, e.fails("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b","files":[{"path":"reference/api.md","content":"x"}],"expected_version":1}`), "version conflict")
-
-	// The scope and the schema.
-	assert.Contains(t, f.endpoint(t, f.plain["writer"]).fails("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b","files":[]}`), `no "skills" scope`)
-	assert.Contains(t, e.fails("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b","files":[{"path":"a.md"}]}`), "content")
-	assert.Contains(t, e.fails("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b","files":[{"path":"a.md","content":"x","extra":1}]}`), "unexpected additional properties")
-	_, env := e.rpc("tools/list", "")
-	for _, tool := range env.Result.Tools {
-		if tool.Name == "skill_get" {
-			props := tool.OutputSchema["properties"].(map[string]any)
-			assert.Equal(t, map[string]any{"path": map[string]any{"type": "string"}, "media_type": map[string]any{"type": "string"}, "size": map[string]any{"type": "integer"}, "sha256": map[string]any{"type": "string"}},
-				props["file"].(map[string]any)["properties"])
-		}
-	}
-}
-
-// sha is the hex sha256 of a text, as a file's answer carries it.
-func sha(text string) string {
-	sum := sha256.Sum256([]byte(text))
-	return hex.EncodeToString(sum[:])
 }
 
 // memory_edit replaces, appends, deletes or renames one section by its
@@ -1696,18 +1520,7 @@ func TestMemoryChanges(t *testing.T) {
 	assert.Less(t, ahead["next_cursor"].(float64), last+1000)
 
 	// The feed says what the write was: the eighteen kinds are the service's —
-	// seventeen through the tools, the reorder's through the admin API;
-	// a skill with files is two rows, the files' the lower id.
-	se := f.endpoint(t, f.plain["skill"])
-	se.must("skill_put", `{"bundle":"ops","name":"feed","description":"d","body":"b","files":[{"path":"a.md","content":"A"}]}`)
-	skillRows := se.must("memory_changes", `{"since":`+jsonNumber(last)+`}`)["changes"].([]any)
-	var skillKinds []string
-	for _, r := range skillRows {
-		if m := r.(map[string]any); m["path"] == "skills/feed" {
-			skillKinds = append(skillKinds, m["kind"].(string))
-		}
-	}
-	assert.Equal(t, []string{"skill.replace_files", "skill.put"}, skillKinds, "the files' row first, the skill's last: a page, not an order within one write")
+	// seventeen through the tools, the reorder's through the admin API.
 }
 
 // jsonNumber is an integer as JSON: a cursor from a decoded answer (a
@@ -1798,88 +1611,6 @@ func TestDeprecateChanged(t *testing.T) {
 	assert.Equal(t, float64(2), d["version"])
 }
 
-// A skill with its files is one transaction. A request cancelled while the
-// write is still running leaves neither the new SKILL.md nor half the files:
-// either the whole write is there or nothing of it is.
-func TestSkillFilesAtomic(t *testing.T) {
-	repo := store.New(testdb.New(t))
-	blocking := &blockingProvider{Provider: embed.NewFake(store.VectorDim), started: make(chan struct{})}
-	svc := service.New(repo, blocking, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	f := &fixture{svc: svc, plain: map[string]string{}}
-	f.srv = New(svc, Options{Version: "test"})
-	plain, tok, err := svc.CreateToken(t.Context(), "test", "skill", []string{store.ScopeRead, store.ScopeSkills}, nil)
-	require.NoError(t, err)
-	_, _, err = svc.PutSkill(t.Context(), tok, "ops", "deploy", "How to deploy", "1. Tag the commit.", 0)
-	require.NoError(t, err)
-	srv := httptest.NewServer(f.srv.Handler())
-	t.Cleanup(srv.Close)
-
-	call := func(ctx context.Context, args string) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"skill_put","arguments":`+args+
-			`,"_meta":{"io.modelcontextprotocol/protocolVersion":"`+revision+`","io.modelcontextprotocol/clientInfo":{"name":"t","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}`))
-		require.NoError(t, err)
-		req.Header.Set("Authorization", "Bearer "+plain)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		req.Header.Set("Mcp-Method", "tools/call")
-		req.Header.Set("Mcp-Name", "skill_put")
-		req.Header.Set("MCP-Protocol-Version", revision)
-		resp, err := http.DefaultClient.Do(req)
-		if err == nil {
-			_, _ = io.Copy(io.Discard, resp.Body)
-			_ = resp.Body.Close()
-		}
-	}
-	args := func(body string) string {
-		return `{"bundle":"ops","name":"deploy","description":"How to deploy","body":` + js(body) + `,"files":[{"path":"reference/api.md","content":"# API"},{"path":"scripts/deploy.sh","content":"echo deploy"}]}`
-	}
-
-	// Cancelled while the embedding runs — after the write's transaction:
-	// the write is whole, the SKILL.md and both files.
-	blocking.armed.Store(true)
-	ctx, cancel := context.WithCancel(t.Context())
-	go func() {
-		<-blocking.started
-		cancel()
-	}()
-	call(ctx, args("1. Tag the commit.\n2. Push the tag."))
-	cancel()
-	v, err := svc.GetSkill(t.Context(), tok, "ops", "deploy")
-	require.NoError(t, err)
-	assert.Contains(t, v.Content, "2. Push the tag.", "the new SKILL.md is there")
-	files, err := svc.ListSkillFiles(t.Context(), tok, "ops", "deploy")
-	require.NoError(t, err)
-	require.Len(t, files, 2, "and so are both files: nothing half-written")
-
-	// Cancelled before the write starts: nothing of it.
-	ctx2, cancel2 := context.WithCancel(t.Context())
-	cancel2()
-	call(ctx2, args("1. Tag the commit.\n3. Something else."))
-	v, err = svc.GetSkill(t.Context(), tok, "ops", "deploy")
-	require.NoError(t, err)
-	assert.Contains(t, v.Content, "2. Push the tag.", "unchanged by the cancelled request")
-	assert.NotContains(t, v.Content, "Something else")
-}
-
-// blockingProvider is an embeddings provider that answers like the fake
-// until it is armed, then never answers: it signals that it was called and
-// waits for the context to end.
-type blockingProvider struct {
-	embed.Provider
-	armed   atomic.Bool
-	started chan struct{}
-	once    sync.Once
-}
-
-func (b *blockingProvider) Embed(ctx context.Context, texts []string, kind embed.Kind) ([][]float32, error) {
-	if !b.armed.Load() {
-		return b.Provider.Embed(ctx, texts, kind)
-	}
-	b.once.Do(func() { close(b.started) })
-	<-ctx.Done()
-	return nil, ctx.Err()
-}
-
 // ---------------------------------------------------------------------------
 // stdio, and the client library
 // ---------------------------------------------------------------------------
@@ -1902,16 +1633,15 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 19, "the writer's tools")
+			require.Len(t, tools.Tools, 17, "the writer's tools")
 			assert.Equal(t, "memory_search", tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: "memory_get", Arguments: map[string]any{"bundle": "ops", "path": "hosts/contabo-main"}})
 			require.NoError(t, err)
 			require.False(t, res.IsError)
 			text := res.Content[0].(*gomcp.TextContent).Text
 			assert.Contains(t, text, `"content":"---\ntype: Host`)
-			res, err = cs.CallTool(ctx, &gomcp.CallToolParams{Name: "skill_put", Arguments: map[string]any{"bundle": "ops", "name": "x", "description": "d", "body": "b"}})
-			require.NoError(t, err)
-			assert.True(t, res.IsError, "an unlisted tool is refused when called")
+			_, err = cs.CallTool(ctx, &gomcp.CallToolParams{Name: "memory_grep", Arguments: map[string]any{}})
+			require.ErrorContains(t, err, "unknown tool", "a tool of a group the server does not hold is not callable")
 			require.NoError(t, cs.Close())
 			cancel()
 			require.NoError(t, <-done)
