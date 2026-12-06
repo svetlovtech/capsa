@@ -399,8 +399,11 @@ export default function LogsScreen() {
     }
   }, [])
 
-  // The first page is two requests: the baseline names the head, then the
-  // PAGE rows before it — so the past is shown once and a poll replays none of it.
+  // The first page is one request: the newest PAGE rows of the page's own
+  // filter, newest first — read backwards under the filter, so a bundle shows
+  // its newest changes whatever other bundles wrote after them. Its next is
+  // the head of the whole log, where the poll resumes: the past is shown once
+  // and a poll replays none of it.
   useEffect(() => {
     let alive = true
     setRows(null)
@@ -414,11 +417,10 @@ export default function LogsScreen() {
       .catch(() => alive && setBundles([]))
     ;(async () => {
       try {
-        const base = await api.get('/api/admin/changes')
-        const page = await api.get(feedURL(Math.max((base?.next ?? 0) - PAGE, 0)))
+        const page = await api.get(`/api/admin/changes?newest&limit=${PAGE}${bundle ? `&bundle=${enc(bundle)}` : ''}`)
         if (!alive) return
         cursor.current = page?.next ?? 0
-        setRows((page?.changes || []).slice().reverse())
+        setRows(Array.isArray(page?.changes) ? page.changes : [])
         setUpdatedAt(Date.now())
       } catch (err) {
         if (alive) setError(err)
