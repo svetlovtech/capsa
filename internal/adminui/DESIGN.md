@@ -11,6 +11,63 @@ the tab, at `/admin/legacy/` — is removed with its mount, its files and its
 tests; a bookmark of it opens the application. What it carried is each
 screen's now, and "Checking the page" says which drive holds each check.
 
+## By the user's tasks — the direction (2026-12-06)
+
+The review of the console as its user walked it (nine frictions, ordered by
+their cost; the first screen built in this step) takes one direction: **a
+screen is a user's task, and the first screen answers before a section is
+chosen.** The seven tasks the console is walked against, and where each goes:
+
+| the task | today | the design |
+|---|---|---|
+| (a) what did my agent remember this week | Queue: buttons without text, six dialogs; no window of time | **Notes** (the Queue): the episode log is the list — the text on the row, a window (a day, a week, a month), an actor; the tick on the same row |
+| (b) find the note about X | Search finds concepts; episodes only by eye | Search keeps to concepts (the agent's tool); Notes gets a filter over the episode log's text, in the page |
+| (c) is the search any good for Y | Search | unchanged |
+| (d) what waits, triage it | Queue | unchanged in shape; the mark on the row |
+| (e) who holds which task | Board → a bundle | **Tasks**: one board over every bundle first, a bundle's board under it |
+| (f) a token, the least scope | Tokens | unchanged; a preset a line («reads only», «reads and writes») |
+| (g) is it healthy; what did the last query cost | State; Logs | **Today's sentence** (built) and State; the last query is the first row of Activity's «What was asked» |
+
+**What merges, what splits.** Nine sections become seven: **Today** (built),
+**Search**, **Memory** (Browse; Map is a bundle's second view, beside the
+catalogue, no longer a section), **Tasks** (the Board), **Notes** (the Queue),
+**Activity** (Logs; Pulse's three figures — who writes, when, what came back
+empty — are its head, and its two listings go), **System** (State and Tokens:
+the figures, the indexing, the tokens, the bundles). Nothing is deleted: each
+row of a merged screen keeps its route, so a bookmark still opens.
+
+**One cause, one remedy.** State's three «Issue» lines for one fact (no
+embeddings provider) become one: the cause on the figure it belongs to (the
+search's legs), the remedy once; a waiting note is never an issue.
+
+**Time.** Every stamp is an age with the UTC in its title (Today's `When`),
+and one format on every screen: the browser's zone in the title, never the
+body — a person back after weeks reads «3 weeks ago», not a date to subtract.
+
+**The narrow screen.** Under 760px the bar of nine is a menu (one control, the
+current section named); the board is a list by status, a card a row; a table
+that scrolls says so.
+
+**The dead ends.** A route with the file's extension opens the concept
+(`…/print-run.md` is `…/print-run`); a token's name already taken is a 409
+with its reason, in the form; tasks are in the catalogue by default.
+
+**What of #122 is taken.** `feat/admin-workspace` (open) is the starting
+point, not a rival; nothing is written into its branch.
+
+| #122's part | here |
+|---|---|
+| the workspace overview (the index, the bundles, the episodes waiting, the five latest audit rows) | **taken, re-made**: Today (`home.jsx`) carries the idea — the health, the newest changes, the newest notes — and none of its code |
+| bundle management (one dialog; a deletion by typing the slug) | half on main (the forms on Tokens, the counts in the dialog); the typed slug is to take in System |
+| the sign-in by token (its journal 036) | **not taken**: a token in a page's memory is against the direction of journal 027 (the login, the cookie alone); a deployment without a user makes one (`capsa user add`) |
+| `IndexStack`, the artwork of the index | not taken: the ink ledger draws no decoration |
+| `Timestamp` (the locale's format in a `<time>`) | taken further: the age, the stamp in the title |
+| `useRead` (one resource hook) | to take in a refactor: every screen has its own today |
+
+The wireframe of each screen and the states, screen by screen, are the next
+pass of this file; the lanes follow the review's order — the first screen
+(built), Notes, one cause on State, the dead ends, time, the narrow screen.
+
 ## How it is built
 
 The sources are under `ui/`: `main.jsx` (the entry), then `api.js` (every
