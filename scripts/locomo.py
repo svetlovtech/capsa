@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""Prepare the audited LoCoMo sessions and score a retrieval arm (Python 3.11+)."""
+"""Prepare the audited LoCoMo sessions, score a retrieval arm and judge answer quality (Python 3.11+)."""
 import argparse
 from collections import Counter
+import concurrent.futures
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
+import random
 import re
 import subprocess
 import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
 from urllib.request import urlopen
 from zipfile import ZipFile
 
@@ -177,6 +184,309 @@ def summarize(args):
         write_json(args.out / f"{category}.json", json.loads(result.stdout))
 
 
+def estimate(text):
+    """What a text is taken to cost a model: its bytes over four, rounded up — capsa eval's estimate."""
+    return (len(text.encode("utf-8")) + 3) // 4
+
+
+def sessions_of(paths, n):
+    """The first n distinct sessions of a ranked path list: capsa's arm's context."""
+    seen = []
+    for path in paths:
+        if path not in seen:
+            seen.append(path)
+            if len(seen) == n:
+                break
+    return seen
+
+
+def window_of(docs, window):
+    """The full context: longest first until the window is full; the first that does not fit ends it."""
+    ordered = sorted(docs, key=lambda p: (-estimate(docs[p]), p))
+    kept, used = [], 0
+    for path in ordered:
+        tokens = estimate(docs[path])
+        if used + tokens > window:
+            break
+        kept.append(path)
+        used += tokens
+    return kept, used
+
+
+def stratified(questions, n, rng):
+    """n questions over the answerable categories, each in its share of the whole, seeded."""
+    by = {}
+    for q in questions:
+        if q["gold"]:
+            by.setdefault(q["category"], []).append(q)
+    total = sum(len(v) for v in by.values())
+    picked, left = [], n
+    cats = sorted(by)
+    for i, category in enumerate(cats):
+        k = n * len(by[category]) // total if i < len(cats) - 1 else left
+        k = min(k, len(by[category]))
+        picked += rng.sample(by[category], k)
+        left -= k
+    return sorted(picked, key=lambda q: q["id"])
+
+
+def verdict_of(text):
+    """CORRECT or WRONG from a judge's reply; None when it says neither — or both."""
+    word = re.sub(r"[^a-z]", "", text.lower())
+    has_correct, has_wrong = "correct" in word, "wrong" in word
+    return None if has_correct == has_wrong else has_correct
+
+
+def context_of(arm, question, docs, raw, sessions, window):
+    """The sessions an arm gives the answering model: none, the ranking's first ones, or the window."""
+    cid = question["conversation"]
+    if arm == "no-memory":
+        return []
+    if arm == "capsa":
+        return sessions_of(raw[question["id"]]["paths"], sessions)
+    if arm == "full-context":
+        return window_of(
+            {p: t for p, t in docs.items() if p.startswith(cid + "/")}, window
+        )[0]
+    raise ValueError(f"unknown arm: {arm}")
+
+
+ANSWER_PROMPT = (
+    "You answer a question about two people's past conversations. Use only the context"
+    " when it is given; the date of each session is in its heading. Answer in one short sentence."
+)
+JUDGE_PROMPT = (
+    "You grade a model's answer to a question against the reference answer. Label the answer"
+    " CORRECT when it agrees with the reference in meaning, otherwise WRONG. Reply with"
+    " that one word and nothing else."
+)
+
+
+class JudgeError(Exception):
+    """A call the model did not answer: the HTTP code or the reason, never a body."""
+
+
+def chat(args, messages):
+    """One chat completion: the text, the model's own token counts and its cost when the API names it."""
+    request = urllib.request.Request(
+        args.base_url.rstrip("/") + "/chat/completions",
+        data=json.dumps(
+            {"model": args.model, "messages": messages, "temperature": 0}
+        ).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + os.environ["OPENAI_API_KEY"],
+        },
+    )
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=180) as response:
+                answer = json.loads(response.read())
+        except urllib.error.HTTPError as error:
+            if attempt < 2 and error.code in (408, 429, 500, 502, 503, 504):
+                time.sleep(2 * (attempt + 1))
+                continue
+            raise JudgeError(f"http {error.code}") from None
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            if attempt < 2:
+                time.sleep(2 * (attempt + 1))
+                continue
+            raise JudgeError(type(error).__name__) from None
+        usage = answer.get("usage") or {}
+        return (
+            answer["choices"][0]["message"]["content"],
+            usage.get("prompt_tokens") or 0,
+            usage.get("completion_tokens") or 0,
+            usage.get("cost"),
+        )
+    raise JudgeError("no answer")
+
+
+def judge(args):
+    """Answer each question from an arm's sessions and grade the answer: two calls a question an arm.
+
+    The judge is a generative model, called here and only here — never capsa. What is written is the
+    verdict and the model's token counts: no question, answer or session text reaches the document.
+    """
+    rng, questions, docs = random.Random(args.seed), [], {}
+    for group in sorted(args.prepared.glob("groups/*/")):
+        for path in sorted((group / "corpus").rglob("*.md")):
+            docs[path.relative_to(group / "corpus").with_suffix("").as_posix()] = (
+                path.read_text(encoding="utf-8")
+            )
+        questions += [
+            dict(q, conversation=group.name)
+            for q in read_json(group / "questions.json")
+        ]
+    sample = stratified(questions, args.sample, rng)
+    raw = {}
+    for path in args.raw:
+        raw.update(read_json(path)["raw"])
+    if any(q["id"] not in raw for q in sample):
+        raise ValueError(
+            "a sampled question has no ranked paths: pass every conversation's raw file"
+        )
+    with ZipFile(args.zip) as archive:
+        release = json.loads(archive.read(f"locomo-{REV}/data/locomo10.json"))
+    reference = {
+        f"locomo_{i}_qa{n}": row["answer"]
+        for i, s in enumerate(release)
+        for n, row in enumerate(s["qa"])
+        if row.get("answer")
+    }
+    arms, rows = args.arms.split(","), []
+    spent, lock = [0.0], threading.Lock()
+
+    def one(question, arm):
+        row = {
+            "id": question["id"],
+            "category": question["category"],
+            "conversation": question["conversation"],
+            "arm": arm,
+            "correct": None,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "context_tokens": 0,
+        }
+        try:
+            paths = context_of(
+                arm, question, docs, raw, args.sessions, args.context_tokens
+            )
+            row["sessions"], row["context_tokens"] = (
+                len(paths),
+                sum(estimate(docs[p]) for p in paths),
+            )
+            if args.dry_run:
+                return row
+            context = "\n\n".join(docs[p] for p in paths)
+            question_text = (
+                f"Context:\n{context}\n\nQuestion: {question['question']}"
+                if context
+                else question["question"]
+            )
+            with lock:
+                over = spent[0] >= args.max_usd
+            if over:
+                row["error"] = "budget"
+                return row
+            answer, row["prompt_tokens"], row["completion_tokens"], cost = chat(
+                args,
+                [
+                    {"role": "system", "content": ANSWER_PROMPT},
+                    {"role": "user", "content": question_text},
+                ],
+            )
+            graded, p, c, cost2 = chat(
+                args,
+                [
+                    {"role": "system", "content": JUDGE_PROMPT},
+                    {
+                        "role": "user",
+                        "content": f"Question: {question['question']}\nReference answer: {reference[question['id']]}\nModel's answer: {answer}",
+                    },
+                ],
+            )
+            row["judge_prompt_tokens"], row["judge_completion_tokens"] = p, c
+            row["correct"] = verdict_of(graded)
+            with lock:
+                spent[0] += ((cost or 0) + (cost2 or 0)) or (
+                    (row["prompt_tokens"] + p) * args.price_in
+                    + (row["completion_tokens"] + c) * args.price_out
+                ) / 1e6
+        except JudgeError as error:
+            row["error"] = str(error)
+        return row
+
+    def total(key):
+        return sum(r.get(key, 0) for r in rows)
+
+    if args.dry_run:
+        rows = [one(q, a) for q in sample for a in arms]
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            for i, row in enumerate(
+                pool.map(lambda qa: one(*qa), [(q, a) for q in sample for a in arms])
+            ):
+                rows.append(row)
+                if i % 25 == 0:
+                    write_json(args.out, document(arms, rows, total, args, True))
+    document_out = document(arms, rows, total, args, args.dry_run)
+    if args.dry_run:
+        print(json.dumps(document_out, indent=2))
+    else:
+        write_json(args.out, document_out)
+
+
+def document(arms, rows, total, args, partial):
+    """The judge's record: the arms' figures, the model, the prices and the date; under it the verdicts."""
+    summary = {}
+    for arm in arms:
+        mine = [r for r in rows if r["arm"] == arm]
+        n, judged = len(mine), sum(r["correct"] is not None for r in mine)
+
+        def quality(subset):
+            graded = sum(r["correct"] is not None for r in subset)
+            return (
+                round(100 * sum(bool(r["correct"]) for r in subset) / graded, 1)
+                if graded
+                else None
+            )
+
+        summary[arm] = {
+            "n": n,
+            "quality": quality(mine),
+            "unjudged": n - judged,
+            "errors": sum("error" in r for r in mine),
+            "context_tokens": round(sum(r["context_tokens"] for r in mine) / n)
+            if n
+            else 0,
+            "prompt_tokens": round(
+                (
+                    sum(r["prompt_tokens"] for r in mine)
+                    + sum(r.get("judge_prompt_tokens", 0) for r in mine)
+                )
+                / n
+            )
+            if n
+            else 0,
+            "completion_tokens": round(
+                (
+                    sum(r["completion_tokens"] for r in mine)
+                    + sum(r.get("judge_completion_tokens", 0) for r in mine)
+                )
+                / n
+            )
+            if n
+            else 0,
+            "by_category": {
+                c: {"n": len(s), "quality": quality(s)}
+                for c in sorted({r["category"] for r in mine})
+                for s in [[r for r in mine if r["category"] == c]]
+            },
+        }
+    return {
+        "schema": 1,
+        "partial": partial,
+        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "model": args.model,
+        "base_url": args.base_url,
+        "seed": args.seed,
+        "sessions": args.sessions,
+        "context_tokens": args.context_tokens,
+        "price_per_million_usd": [args.price_in, args.price_out],
+        "dry_run": args.dry_run,
+        "usd_by_price": round(
+            (total("prompt_tokens") + total("judge_prompt_tokens"))
+            * args.price_in
+            / 1e6
+            + (total("completion_tokens") + total("judge_completion_tokens"))
+            * args.price_out
+            / 1e6,
+            4,
+        ),
+        "arms": summary,
+        "rows": rows,
+    }
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -192,5 +502,22 @@ if __name__ == "__main__":
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--capsa", default="capsa")
     p.add_argument("inputs", type=Path, nargs="+")
+    p = sub.add_parser("judge", help="answer quality: two generative calls a question an arm — the harness's, never capsa's")
+    p.add_argument("--prepared", type=Path, required=True, help="the prepared LoCoMo: groups/<conversation>/")
+    p.add_argument("--raw", type=Path, action="append", required=True, help="capsa eval's raw.json, one a conversation run")
+    p.add_argument("--zip", type=Path, required=True, help="the release ZIP: the reference answers")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--arms", default="no-memory,capsa,full-context")
+    p.add_argument("--sessions", type=int, default=5, help="capsa's arm: the first distinct sessions of its ranking")
+    p.add_argument("--context-tokens", type=int, default=16000, help="the full context's window, by the estimate")
+    p.add_argument("--sample", type=int, default=200, help="questions, over the answerable categories in their shares")
+    p.add_argument("--seed", type=int, default=2026)
+    p.add_argument("--model", default="z-ai/glm-5.3-flash")
+    p.add_argument("--base-url", default="https://openrouter.ai/api/v1")
+    p.add_argument("--price-in", type=float, default=0.15, help="USD a million prompt tokens, read the day of the run")
+    p.add_argument("--price-out", type=float, default=0.5, help="USD a million completion tokens, the same day")
+    p.add_argument("--max-usd", type=float, default=1.0, help="no call is made once the spend by the prices reaches it")
+    p.add_argument("--jobs", type=int, default=8)
+    p.add_argument("--dry-run", action="store_true", help="the tokens and the price by the estimate; no call")
     args = parser.parse_args()
-    {"prepare": prepare, "grep": grep, "summarize": summarize}[args.action](args)
+    {"prepare": prepare, "grep": grep, "summarize": summarize, "judge": judge}[args.action](args)
