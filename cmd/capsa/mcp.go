@@ -57,7 +57,7 @@ func runMCP(cmd *cobra.Command, c *cli) error {
 		return fmt.Errorf("mcp: %w", err)
 	}
 	srv := mcp.New(svc, mcp.Options{
-		Version: version, Instructions: instructions, MaxResultBytes: c.cfg.MaxResultBytes, Groups: c.cfg.Tools, Logger: c.logger,
+		Version: buildVersion(), Instructions: instructions, MaxResultBytes: c.cfg.MaxResultBytes, Groups: c.cfg.Tools, Logger: c.logger,
 	})
 	// A signal ends the server cleanly; the client's exit ends it too.
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)

@@ -143,8 +143,9 @@ windows amd64/arm64. **There is no release of the build on HelixDB today** —
 the one the README describes: the one release there was, `v0.1.0` of
 2026-12-02, ran on a store that is gone and was removed on 2026-12-05 with its
 tag. That build is `main`: with Go 1.27 installed,
-`go install github.com/svetlovtech/capsa/cmd/capsa@main` (it reports its
-version as `dev`), the image `ghcr.io/svetlovtech/capsa:edge`, or a clone and
+`go install github.com/svetlovtech/capsa/cmd/capsa@main` (`capsa version` prints
+the module's version from the build info — a pseudo-version for `@main`;
+`dev` from a build with `-buildvcs=false`), the image `ghcr.io/svetlovtech/capsa:edge`, or a clone and
 `docker compose up -d` (path A). The archive of the next release will be at
 `https://github.com/svetlovtech/capsa/releases/latest`: verify it against
 `checksums.txt` and unpack it into a directory on `PATH`.

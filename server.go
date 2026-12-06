@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/adminui"
@@ -18,9 +20,42 @@ import (
 	"github.com/svetlovtech/capsa/internal/service"
 )
 
-// Version is the release the binary was built from (set with -ldflags
-// "-X main.version=..." at release time).
+// Version is the release the binary was built from. GoReleaser sets it with
+// -ldflags "-X github.com/svetlovtech/capsa.Version=..."; a build that sets
+// nothing — a `go install` at a tag, a build of a checkout by hand — keeps
+// `dev`, and every place that answers a version goes through BuildVersion.
 var Version = "dev"
+
+// BuildVersion is the version this binary says it is: Version when a release
+// build set it, and otherwise what the build info says of the main module —
+// `0.2.0` from `go install github.com/svetlovtech/capsa/cmd/capsa@v0.2.0` —
+// or `dev` when neither does (VersionOf). /healthz and the MCP server's
+// implementation answer it.
+func BuildVersion() string {
+	info, _ := debug.ReadBuildInfo() // nil when the binary carries no build info
+	return VersionOf(Version, info)
+}
+
+// VersionOf is the one rule of a version's text: `set` — what a build set
+// with -ldflags — whenever it is not the `dev` default; else the main
+// module's version of the build info without its leading `v`, a tag's
+// (`v0.2.0`) or a pseudo-version's (`v0.2.1-0.20261206…`) — a build of
+// a clone names its commit that way. `(devel)` — a build with
+// `-buildvcs=false` — an empty version and no build info are `dev`.
+func VersionOf(set string, info *debug.BuildInfo) string {
+	if set != "dev" {
+		return set
+	}
+	main := ""
+	if info != nil {
+		main = info.Main.Version
+	}
+	// A module version starts with `v` and goes on: `(devel)` and "" do not.
+	if v, ok := strings.CutPrefix(main, "v"); ok && v != "" {
+		return v
+	}
+	return "dev"
+}
 
 // Server is one capsa process over one HelixDB server: the MCP endpoint
 // (/mcp), the admin API (/api/admin), the health routes and the worker.
@@ -106,7 +141,7 @@ func (s *Server) Start(ctx context.Context, client *helixdb.Client, logger *slog
 func (s *Server) routes() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "capsa", "version": Version})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ok", "service": "capsa", "version": BuildVersion()})
 	})
 	// Ready is the HelixDB server's own readiness: reached, its storage
 	// open. A process whose indexes were built at its start needs nothing
@@ -119,7 +154,7 @@ func (s *Server) routes() {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"status": "ready"})
 	})
 	mux.Handle("/mcp", mcp.New(s.svc, mcp.Options{
-		Version: Version, Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
+		Version: BuildVersion(), Instructions: s.instructions, MaxResultBytes: s.cfg.MaxResultBytes, Groups: s.cfg.Tools, Logger: s.logger,
 	}).Handler())
 	api.NewHandler(s.svc).Register(mux)
 	// The console answers a loopback peer alone (journal 027, 3): 404 from
