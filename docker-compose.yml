@@ -96,6 +96,13 @@ services:
       #   CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
       #   CAPSA_EMBEDDINGS_MODEL=bge-m3
       - CAPSA_EMBEDDINGS_MODEL=${CAPSA_EMBEDDINGS_MODEL:-qwen/qwen3-embedding-8b}
+      # The rest of the vectors' identity beside the model: the recipe and
+      # the width. Bare names (see the header): unset, each keeps capsa's
+      # default (v2, 512); set on the host or in .env, it reaches the
+      # container — a restored copy answers by meaning only under the
+      # identity its vectors were made with.
+      - CAPSA_EMBEDDINGS_RECIPE
+      - CAPSA_EMBEDDINGS_DIM
       # What one embeddings request gets (30 s by default); a batch that
       # runs out of it is split in halves, down to one text.
       - CAPSA_EMBEDDINGS_TIMEOUT_SECONDS=${CAPSA_EMBEDDINGS_TIMEOUT_SECONDS:-}
