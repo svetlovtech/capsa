@@ -44,11 +44,11 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	require.NoError(t, err)
 	const marker = "AUDIT-6f0c2b1e-content-never-in-a-log-line"
 
-	gun.refuse([]string{"concept.put"}, []string{auditConceptEdit}, []string{"concept.deprecate"},
+	gun.refuse([]string{auditConceptPut}, []string{auditConceptEdit}, []string{"concept.deprecate"},
 		[]string{auditSkillPut}, []string{"episode.remember"}, []string{"episode.consolidate"},
 		[]string{"bundle.create"}, []string{auditBundleDelete}, []string{"bundle.import"},
 		[]string{"token.create"}, []string{"token.revoke"},
-		[]string{"task.create"}, []string{auditTaskClaim}, []string{"task.complete"}, []string{"task.fail"}, []string{"task.release"})
+		[]string{auditTaskCreate}, []string{auditTaskClaim}, []string{auditTaskComplete}, []string{auditTaskFail}, []string{auditTaskRelease})
 
 	// Concepts, skills, edits, episodes.
 	_, created, err := svc.PutConcept(t.Context(), writer, "kb", "notes/x", "---\ntype: Note\n---\n"+marker+"\n")
@@ -138,7 +138,7 @@ func TestAuditFailureOfALintRunSummaryIsLogged(t *testing.T) {
 	require.NoError(t, err, "the run stands: each concept has its row in its own write")
 	require.Len(t, fixed, 1)
 	assert.Equal(t, 2, mustGet(t, svc, writer, "kb", "notes/bare").Version)
-	assert.NotNil(t, auditOf(auditEntries(t, repo), "concept.put", "notes/bare"), "the change's own row")
+	assert.NotNil(t, auditOf(auditEntries(t, repo), auditConceptPut, "notes/bare"), "the change's own row")
 	assert.Nil(t, auditOf(auditEntries(t, repo), "bundle.lint_fix", ""), "the summary is not there")
 	assert.Contains(t, logs.String(), "action=bundle.lint_fix", "and the failure is logged")
 	assert.NotContains(t, logs.String(), marker, "content never reaches a log line")
@@ -179,13 +179,13 @@ func TestAuditRowsAreWritten(t *testing.T) {
 	for _, a := range audit {
 		actions[a.Action]++
 	}
-	assert.Equal(t, map[string]int{"token.create": 2, "concept.put": 2, "episode.remember": 1, "bundle.create": 1,
+	assert.Equal(t, map[string]int{"token.create": 2, auditConceptPut: 2, "episode.remember": 1, "bundle.create": 1,
 		auditBundleDelete: 1, "bundle.import": 1, "bundle.lint_fix": 1, "token.revoke": 1,
-		"task.create": 1, auditTaskClaim: 1, "task.complete": 1}, actions,
+		auditTaskCreate: 1, auditTaskClaim: 1, auditTaskComplete: 1}, actions,
 		"one row per write, named for what the write is: the lint fix is its concept.put plus the run's summary")
 	assert.NotContains(t, logs.String(), "audit row not written")
 	assert.Equal(t, "cli:lint", mustAudit(t, svc.repo, "bundle.lint_fix", "").Actor)
-	assert.EqualValues(t, 3, mustKey(t, mustAudit(t, svc.repo, "task.complete", "tasks/t").Detail, "version"),
+	assert.EqualValues(t, 3, mustKey(t, mustAudit(t, svc.repo, auditTaskComplete, "tasks/t").Detail, "version"),
 		"a transition's row carries the version after it")
 	assert.Equal(t, "made", mustKey(t, mustAudit(t, svc.repo, auditBundleDelete, "made").Detail, "slug"),
 		"a deleted bundle's row names it: the bundle row is gone")

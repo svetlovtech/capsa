@@ -38,7 +38,7 @@ func TestLintStoredBundle(t *testing.T) {
 	svc, _ := newService(t, nil)
 	root := writeFiles(t, map[string]string{
 		fileNameIndex:      "---\nokf_version: \"0.3\"\n---\n# KB\n- [chat](services/chat.md)\n",
-		"log.md":           "# Log\n\n## May 1\n",
+		fileNameLog:        fixtureLintLog,
 		"README.md":        "# not stored\n",
 		"services/chat.md": "---\ntype: Service\ntitle: chat\ndescription: The bridge\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\nstatus: Active\n---\n# chat\n\nSee [joy](joy.md) and [gone](/nope.md).\n",
 		"services/joy.md":  "---\ntype: Service\ntitle: joy\ndescription: The other\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n---\n# joy\n",
@@ -286,14 +286,14 @@ func TestImportReportsLintCounts(t *testing.T) {
 	assert.Equal(t, LintCounts{}, st.Lint)
 
 	ugly := writeFiles(t, map[string]string{
-		"log.md":    "# Log\n\n## May 1\n",
+		fileNameLog: fixtureLintLog,
 		"broken.md": "---\ntype: [oops\n---\n",
 		"status.md": "---\ntype: x\ntitle: S\ndescription: S\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\nstatus: Archived\n---\n# S\n",
 	})
 	_, err = svc.ImportBundle(t.Context(), "import", ugly, "ugly", false, false)
 	require.Error(t, err, "a file that does not parse still stops the import: that is not the linter's call")
 	ugly = writeFiles(t, map[string]string{
-		"log.md":    "# Log\n\n## May 1\n",
+		fileNameLog: fixtureLintLog,
 		"status.md": "---\ntype: x\ntitle: S\ndescription: S\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\nstatus: Archived\n---\n# S\n",
 	})
 	st, err = svc.ImportBundle(t.Context(), "import", ugly, "ugly", false, false)

@@ -37,7 +37,7 @@ func graphFixture(t *testing.T, svc *Service, slug string) {
 		_, _, err := svc.PutConcept(t.Context(), writer, slug, path, graphFile(title, links...))
 		require.NoError(t, err, path)
 	}
-	put("notes/b", "B")
+	put(notePathB, "B")
 	put("notes/c", "C")
 	put("notes/hub", "Hub", "b", "c")
 	put(notePathA, "A", "hub")
@@ -89,7 +89,7 @@ func TestGraphIsABundlesStarsAndLines(t *testing.T) {
 	assert.Equal(t, 1, hub.Version)
 	assert.False(t, hub.UpdatedAt.IsZero())
 	assert.Equal(t, 1, stars[notePathA].LinksOut)
-	assert.Equal(t, 1, stars["notes/b"].LinksIn)
+	assert.Equal(t, 1, stars[notePathB].LinksIn)
 	assert.Equal(t, 0, stars["notes/d"].Degree)
 
 	// The lines are in path order too, by their ends — not in the order the
@@ -130,7 +130,7 @@ func TestGraphRanksByDegreeWhenCut(t *testing.T) {
 	for _, n := range g.Nodes {
 		paths = append(paths, n.Path)
 	}
-	assert.Equal(t, []string{"notes/hub", notePathA, "notes/b", "notes/c"}, paths)
+	assert.Equal(t, []string{"notes/hub", notePathA, notePathB, "notes/c"}, paths)
 	assert.Len(t, g.Links, 3, "every line is within the view")
 	assert.Equal(t, 0, g.Islands)
 
@@ -183,7 +183,7 @@ func TestGraphRanksByTheLinksItDraws(t *testing.T) {
 		_, _, err := svc.PutConcept(t.Context(), writer, "ops", path, file)
 		require.NoError(t, err, path)
 	}
-	put("notes/b", graphFile("B"))
+	put(notePathB, graphFile("B"))
 	put("notes/z", graphFile("Z"))
 	put("tasks/do", "---\ntype: Task\ntitle: Ship\nstatus: open\n---\n# Ship\n\nDo it, see [z](../notes/z.md).\n")
 	reader := &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeRead}}
@@ -200,7 +200,7 @@ func TestGraphRanksByTheLinksItDraws(t *testing.T) {
 	// and the path decides. The store's own counts would have kept z.
 	g, err = svc.Graph(t.Context(), reader, "ops", GraphOptions{Limit: 1})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"notes/b"}, starPaths(g))
+	assert.Equal(t, []string{notePathB}, starPaths(g))
 	assert.Equal(t, 1, g.LeftOut)
 }
 
@@ -215,14 +215,14 @@ func TestGraphLeavesAnUnknownStatusOut(t *testing.T) {
 		require.NoError(t, err, path)
 	}
 	put(notePathA, "---\ntype: Note\ntitle: A\nstatus: archived\n---\n# A\n\nThe body of a.\n")
-	put("notes/b", graphFile("B", "a"))
+	put(notePathB, graphFile("B", "a"))
 	put("notes/d", "---\ntype: Note\ntitle: D\nstatus: draft\n---\n# D\n\nThe body of d.\n")
 	put("notes/g", "---\ntype: Note\ntitle: G\nstatus: deprecated\nsuperseded_by: notes/b\n---\n# G\n\nThe body of g.\n")
 
 	// Whole, and cut to two of the three: a is in neither, and its link to
 	// b lifts b over nobody — a is not a star, so the rank of b is zero and
 	// the path decides.
-	want := []string{"notes/b", "notes/d", "notes/g"}
+	want := []string{notePathB, "notes/d", "notes/g"}
 	for _, limit := range []int{0, 2} {
 		g, err := svc.Graph(t.Context(), &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeRead}}, "ops", GraphOptions{Limit: limit})
 		require.NoError(t, err)
@@ -234,10 +234,10 @@ func TestGraphLeavesAnUnknownStatusOut(t *testing.T) {
 		assert.Equal(t, 0, g.Tasks, "limit %d", limit)
 		assert.Equal(t, 3-keep, g.LeftOut, "limit %d", limit)
 		assert.Equal(t, want[:keep], starPaths(g), "limit %d: in path order, nobody being linked", limit)
-		assert.Equal(t, 0, byPath(g)["notes/b"].Degree, "limit %d", limit)
+		assert.Equal(t, 0, byPath(g)[notePathB].Degree, "limit %d", limit)
 		assert.Empty(t, g.Links, "limit %d: no link has two drawn ends", limit)
 	}
 	g, err := svc.Graph(t.Context(), &store.Token{Name: fixtureTest, Scopes: []string{store.ScopeRead}}, "ops", GraphOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, 1, byPath(g)["notes/b"].Stubs, "b's link to a ends in a stub")
+	assert.Equal(t, 1, byPath(g)[notePathB].Stubs, "b's link to a ends in a stub")
 }

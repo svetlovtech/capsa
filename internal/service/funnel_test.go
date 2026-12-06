@@ -48,7 +48,7 @@ func TestQueueFunnelCountsInsideTheTokensBundles(t *testing.T) {
 	assert.Equal(t, "kb", fun.Bundle)
 	assert.Equal(t, 1, fun.Waiting, "the episode still waiting")
 	require.NotNil(t, fun.OldestAt)
-	assert.Equal(t, []AgeCount{{Age: "under_a_day", Count: 1}, {Age: fixtureDayToWeek}, {Age: "week_to_month"}, {Age: "over_a_month"}}, fun.Ages)
+	assert.Equal(t, []AgeCount{{Age: fixtureUnderADay, Count: 1}, {Age: fixtureDayToWeek}, {Age: fixtureWeekToMonth}, {Age: fixtureOverAMonth}}, fun.Ages)
 	assert.Equal(t, map[string]int{OutcomeApplied: 1, OutcomeReview: 1}, fun.Outcomes, "the other bundle's noop is in no count")
 	assert.Equal(t, 2, fun.Marks)
 	assert.Len(t, fun.Days, DefaultFunnelDays)
@@ -65,8 +65,8 @@ func TestQueueFunnelCountsInsideTheTokensBundles(t *testing.T) {
 		days, window, marks int
 		want                []AgeCount
 	}{
-		{3, 7, 2, []AgeCount{{Age: "under_a_day"}, {Age: fixtureDayToWeek, Count: 1}, {Age: "week_to_month"}, {Age: "over_a_month"}}},
-		{40, 30, 0, []AgeCount{{Age: "under_a_day"}, {Age: fixtureDayToWeek}, {Age: "week_to_month"}, {Age: "over_a_month", Count: 1}}},
+		{3, 7, 2, []AgeCount{{Age: fixtureUnderADay}, {Age: fixtureDayToWeek, Count: 1}, {Age: fixtureWeekToMonth}, {Age: fixtureOverAMonth}}},
+		{40, 30, 0, []AgeCount{{Age: fixtureUnderADay}, {Age: fixtureDayToWeek}, {Age: fixtureWeekToMonth}, {Age: fixtureOverAMonth, Count: 1}}},
 	} {
 		fun, err := svc.QueueFunnel(ctx, restricted, "kb", c.window, now.AddDate(0, 0, c.days))
 		require.NoError(t, err)

@@ -27,7 +27,7 @@ func kinds(page *ChangePage) []string {
 func TestChangesBaseline(t *testing.T) {
 	svc, _ := newService(t, nil)
 	writer := token(t, svc, store.ScopeWrite)
-	for _, slug := range []string{fixtureAlpha, "beta"} {
+	for _, slug := range []string{fixtureAlpha, fixtureBeta} {
 		_, _, err := svc.PutConcept(t.Context(), writer, slug, notePathA, "---\ntype: Note\n---\n"+slug+"\n")
 		require.NoError(t, err)
 	}
@@ -70,8 +70,8 @@ func TestRecentChangesIsTheBundlesOwnWindow(t *testing.T) {
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, fixtureAlpha, notePathA, "---\ntype: Note\n---\nalpha\n")
 	require.NoError(t, err)
-	for _, path := range []string{"notes/1", notePath2, "notes/3"} {
-		_, _, err := svc.PutConcept(t.Context(), writer, "beta", path, "---\ntype: Note\n---\n"+path+"\n")
+	for _, path := range []string{"notes/1", notePath2, notePath3} {
+		_, _, err := svc.PutConcept(t.Context(), writer, fixtureBeta, path, "---\ntype: Note\n---\n"+path+"\n")
 		require.NoError(t, err)
 	}
 	paths := func(page *ChangePage) []string {
@@ -94,24 +94,24 @@ func TestRecentChangesIsTheBundlesOwnWindow(t *testing.T) {
 	page, err = svc.RecentChanges(t.Context(), writer, "", 2)
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 2)
-	assert.Equal(t, []string{"notes/3", notePath2}, paths(page), "newest first")
+	assert.Equal(t, []string{notePath3, notePath2}, paths(page), "newest first")
 	assert.True(t, page.HasMore, "older changes wait")
 	assert.Equal(t, base.Next, page.Next)
 
-	page, err = svc.RecentChanges(t.Context(), writer, "beta", 0)
+	page, err = svc.RecentChanges(t.Context(), writer, fixtureBeta, 0)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"notes/3", notePath2, "notes/1"}, paths(page))
+	assert.Equal(t, []string{notePath3, notePath2, "notes/1"}, paths(page))
 	assert.False(t, page.HasMore)
 
 	_, err = svc.RecentChanges(t.Context(), writer, "ghost", 0)
 	require.ErrorIs(t, err, ErrNoBundle, "a bundle that is not there is not found, as on the feed")
 
-	_, _, err = svc.PutConcept(t.Context(), writer, fixtureAlpha, "notes/b", "---\ntype: Note\n---\nb\n")
+	_, _, err = svc.PutConcept(t.Context(), writer, fixtureAlpha, notePathB, "---\ntype: Note\n---\nb\n")
 	require.NoError(t, err)
 	next, err := svc.Changes(t.Context(), writer, &page.Next, fixtureAlpha, 10)
 	require.NoError(t, err)
 	require.Len(t, next.Changes, 1, "a poll from the newest page's cursor hears of what came after it, and of nothing shown")
-	assert.Equal(t, "notes/b", next.Changes[0].Path)
+	assert.Equal(t, notePathB, next.Changes[0].Path)
 }
 
 // The feed shows what changed the knowledge, in order, with the version
@@ -164,8 +164,8 @@ func TestChangesShowsWhatChanged(t *testing.T) {
 	page, err = svc.Changes(t.Context(), writer, new(int64(0)), "", 0)
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 10)
-	assert.Equal(t, []string{"concept.put", "concept.put", auditConceptEdit, "concept.deprecate", "skill.put",
-		"task.create", auditTaskClaim, "task.complete", "concept.put", "concept.put"}, kinds(page))
+	assert.Equal(t, []string{auditConceptPut, auditConceptPut, auditConceptEdit, "concept.deprecate", "skill.put",
+		auditTaskCreate, auditTaskClaim, auditTaskComplete, auditConceptPut, auditConceptPut}, kinds(page))
 	var versions []int
 	cursors := make([]int64, 0, len(page.Changes))
 	for _, c := range page.Changes {
@@ -239,7 +239,7 @@ func TestChangesRestrictionAndScope(t *testing.T) {
 	writer := token(t, svc, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, fixtureAlpha, notePathA, "---\ntype: Note\n---\nalpha\n")
 	require.NoError(t, err)
-	_, _, err = svc.PutConcept(t.Context(), writer, "beta", "notes/b", "---\ntype: Note\n---\nbeta\n")
+	_, _, err = svc.PutConcept(t.Context(), writer, fixtureBeta, notePathB, "---\ntype: Note\n---\nbeta\n")
 	require.NoError(t, err)
 	_, restricted, err := svc.CreateToken(t.Context(), fixtureAdmin, "alpha-only", []string{store.ScopeRead}, []string{fixtureAlpha})
 	require.NoError(t, err)
@@ -263,17 +263,17 @@ func TestChangesRestrictionAndScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 1)
 	assert.Equal(t, fixtureAlpha, page.Changes[0].Bundle)
-	_, err = svc.Changes(t.Context(), restricted, new(int64(0)), "beta", 0)
+	_, err = svc.Changes(t.Context(), restricted, new(int64(0)), fixtureBeta, 0)
 	require.ErrorIs(t, err, ErrNoBundle, "a foreign bundle named is not found")
 	_, err = svc.Changes(t.Context(), restricted, new(int64(0)), "ghost", 0)
 	require.ErrorIs(t, err, ErrNoBundle)
 
 	// The unrestricted token narrows to any bundle; and with no bundle
 	// named it sees both.
-	page, err = svc.Changes(t.Context(), writer, new(int64(0)), "beta", 0)
+	page, err = svc.Changes(t.Context(), writer, new(int64(0)), fixtureBeta, 0)
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 1)
-	assert.Equal(t, "beta", page.Changes[0].Bundle)
+	assert.Equal(t, fixtureBeta, page.Changes[0].Bundle)
 	page, err = svc.Changes(t.Context(), writer, new(int64(0)), "", 0)
 	require.NoError(t, err)
 	assert.Len(t, page.Changes, 2)

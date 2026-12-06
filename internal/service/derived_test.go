@@ -66,7 +66,7 @@ func TestMergeDerivedFromIsALineEdit(t *testing.T) {
 			"\ufeff---\ntype: Note\n---\nbody\n", []int64{7},
 			"\ufeff---\ntype: Note\nx-capsa-derived-from: [7]\n---\nbody\n"},
 		"a flow list gains at the end, in order": {
-			"---\ntype: Note\nx-capsa-derived-from: [7, 3]\n---\nbody\n", []int64{9, 3, 5},
+			fixtureDerivedFlow, []int64{9, 3, 5},
 			"---\ntype: Note\nx-capsa-derived-from: [7, 3, 9, 5]\n---\nbody\n"},
 		"a comment after a flow list stays": {
 			"---\ntype: Note\nx-capsa-derived-from: [7]  # anne's note\n---\nbody\n", []int64{9},
@@ -78,8 +78,8 @@ func TestMergeDerivedFromIsALineEdit(t *testing.T) {
 			"---\r\ntype: Note\r\nx-capsa-derived-from:\r\n    - 7\r\n---\r\nbody\r\n", []int64{9},
 			"---\r\ntype: Note\r\nx-capsa-derived-from:\r\n    - 7\r\n    - 9\r\n---\r\nbody\r\n"},
 		"already there: the file is returned as it is": {
-			"---\ntype: Note\nx-capsa-derived-from: [7, 3]\n---\nbody\n", []int64{3, 7, 7},
-			"---\ntype: Note\nx-capsa-derived-from: [7, 3]\n---\nbody\n"},
+			fixtureDerivedFlow, []int64{3, 7, 7},
+			fixtureDerivedFlow},
 		"a scalar becomes a list": {
 			"---\ntype: Note\nx-capsa-derived-from: 7\n---\nbody\n", []int64{9},
 			"---\ntype: Note\nx-capsa-derived-from: [7, 9]\n---\nbody\n"},

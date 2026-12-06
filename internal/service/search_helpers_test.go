@@ -27,7 +27,7 @@ func TestLexRerankCountsRunes(t *testing.T) {
 	assert.InDelta(t, 0.52, hits[0].Score, 1e-6)
 	hits = lexRerank([]store.Hit{{ConceptID: 1, Text: fixtureOther, Score: 0.5}, {ConceptID: 2, Text: "про ыыы", Score: 0.5}}, []string{"ыыы"}, 5)
 	assert.Equal(t, int64(1), hits[0].ConceptID, "three runes: no boost, the order stands")
-	assert.Equal(t, float32(0.5), hits[1].Score)
+	assert.InDelta(t, 0.5, hits[1].Score, 0)
 	assert.Empty(t, lexRerank(nil, nil, 5))
 	assert.Empty(t, lexRerank(hits, nil, 0), "a limit of zero is zero")
 }
