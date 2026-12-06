@@ -249,8 +249,8 @@ function QueryLog() {
     }
   }
 
-  if (error) return <Failure error={error} onRetry={() => setRevision(revision + 1)} />
-  if (!rows) return <Loading what="the query log" />
+  // The filters stay while a page is read: a select that vanished under the
+  // pointer would lose the focus and the choice.
   return (
     <>
       <div className="filters">
@@ -277,12 +277,14 @@ function QueryLog() {
           </select>
         </label>
         <span className="help">
-          The newest {count(rows.length)} searches{tool || mode ? ' of this filter' : ''}. The log keeps no bundle.
+          The newest {count(rows?.length)} searches{tool || mode ? ' of this filter' : ''}. The log keeps no bundle.
         </span>
       </div>
-      {rows.length === 0 ? (
+      {error && <Failure error={error} onRetry={() => setRevision(revision + 1)} />}
+      {!rows && !error && <Loading what="the query log" />}
+      {rows && rows.length === 0 ? (
         <p className="state">No search in the log matches.</p>
-      ) : (
+      ) : rows ? (
         <div className="table-wrap">
           <table className="table">
             <thead>
@@ -317,7 +319,7 @@ function QueryLog() {
             </tbody>
           </table>
         </div>
-      )}
+      ) : null}
       {moreError && <Failure error={moreError} onRetry={more} />}
       {hasMore && (
         <p className="logs-more">
