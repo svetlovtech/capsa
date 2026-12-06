@@ -34,7 +34,7 @@ func TestTokenCommands(t *testing.T) {
 	code, out = runArgs(t, "token", "create", "--name", "never", "--tools", "nope")
 	assert.Equal(t, exitUsage, code, "a name that is no group's is a usage error")
 	assert.Contains(t, out.stderr, "--tools is a comma-separated list of")
-	code, out = runArgs(t, "token", "revoke", "--name", "never")
+	code, _ = runArgs(t, "token", "revoke", "--name", "never")
 	assert.Equal(t, exitFail, code, "a refused list mints no token")
 
 	tests := []struct {

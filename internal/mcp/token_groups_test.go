@@ -17,19 +17,17 @@ import (
 // unless the list narrows it to core, and core is within memory.
 func TestParseGroupsHoldsCore(t *testing.T) {
 	for in, want := range map[string][]string{
-		"":             AllGroups,
-		"tasks":        {"memory", "tasks"},
-		"core":         {"core"},
-		" core , CORE": nil,
+		"":      AllGroups,
+		"tasks": {"memory", "tasks"},
+		"core":  {"core"},
 	} {
 		got, err := ParseGroups(in)
-		if want == nil {
-			assert.ErrorContains(t, err, `unknown tool group "CORE"`, "%q", in)
-			continue
-		}
 		require.NoError(t, err, "%q", in)
 		assert.Equal(t, want, got, "%q", in)
 	}
+	// A name is trimmed, and exact: in capitals it is no group's.
+	_, err := ParseGroups(" core , CORE")
+	assert.ErrorContains(t, err, `unknown tool group "CORE"`)
 	got, err := ParseGroups("memory, core")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"core", "memory"}, got, "both are kept as written: the meet reads core within memory")
