@@ -91,6 +91,30 @@ func TestAdminTaskBoard(t *testing.T) {
 	assert.False(t, hasLease, "a card nobody holds carries no lease")
 	assert.NotContains(t, r.raw, "content", "the board carries no body")
 
+	// The journal on the card: the count and the newest note, as it is
+	// stored — the older ones are the journal's page, not the card's; a
+	// card without a note carries none.
+	var newest map[string]any
+	for _, text := range []string{"first note", "the newest note"} {
+		n := call(t, h, "POST", "/api/admin/bundles/ops/tasks/notes", admin, fmt.Sprintf(`{"path":"tasks/b","text":%q}`, text))
+		require.Equal(t, http.StatusCreated, n.status, n.raw)
+		newest = n.obj()["note"].(map[string]any)
+	}
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/board", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	open = columnsOf(t, r.obj()["columns"])["open"]
+	b = cardOf(t, open, "tasks/b")
+	assert.Equal(t, float64(2), b["notes"])
+	note := b["last_note"].(map[string]any)
+	assert.Equal(t, "the newest note", note["text"])
+	assert.Equal(t, newest["id"], note["id"], "the newest, not the first")
+	assert.Equal(t, newest["at"], note["at"])
+	assert.Equal(t, newest["actor"], note["actor"])
+	_, hasNote := cardOf(t, open, "tasks/c")["last_note"]
+	assert.False(t, hasNote, "a card without a note carries none")
+	assert.NotContains(t, r.raw, "first note", "the older notes are the journal's page")
+	assert.NotContains(t, r.raw, "content", "the board carries no body")
+
 	// A page: one card a column, and Open says it has more.
 	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/board?limit=1", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -249,8 +273,141 @@ func TestAdminTaskBoardBundleRestriction(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/beta/tasks/board", restricted, "").status)
 	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/beta/tasks/move", restricted, `{"path":"tasks/a","to":"done"}`).status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/beta/tasks/edit?path=tasks/a", restricted, "").status)
+	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/beta/tasks/edit", restricted, `{"path":"tasks/a","title":"X"}`).status)
 	r := call(t, h, "GET", "/api/admin/bundles/ops/tasks/board", restricted, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, "ops", r.obj()["bundle"])
 	assert.Equal(t, float64(0), r.obj()["total"])
+}
+
+// The card's editor: the form reads the task's fields and the version it read
+// them at; the save changes the fields given — an absent one stays — and the
+// type, the status and the rank stay as written. One audit row, concept.edit,
+// names the fields and never their text. A card another token holds is
+// refused with the holder (journal 021), and a version that moved is a
+// conflict, never an overwrite.
+func TestAdminTaskEdit(t *testing.T) {
+	svc, h, admin := adminAPI(t)
+	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
+	for _, body := range []string{
+		`{"title":"First","path":"tasks/a"}`,
+		`{"title":"Second","path":"tasks/b","description":"second","body":"Do it","depends_on":["tasks/a"]}`,
+	} {
+		require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles/ops/tasks", admin, body).status, body)
+	}
+	form := func() map[string]any {
+		r := call(t, h, "GET", "/api/admin/bundles/ops/tasks/edit?path=tasks/b", admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		return r.obj()
+	}
+	edit := func(body string) resp {
+		return call(t, h, "POST", "/api/admin/bundles/ops/tasks/edit", admin, body)
+	}
+
+	// The form: the fields as stored and the version the save sends back.
+	f := form()
+	assert.Equal(t, "tasks/b", f["path"])
+	assert.Equal(t, "Second", f["title"])
+	assert.Equal(t, "second", f["description"])
+	assert.Equal(t, "Do it", f["body"])
+	assert.Equal(t, []any{"tasks/a"}, f["depends_on"])
+	assert.Equal(t, "open", f["status"])
+	assert.Equal(t, float64(1), f["version"])
+
+	// The whole form: a title with a colon, the dependencies removed, a body.
+	r := edit(`{"path":"tasks/b","title":"Second: revised","description":"the second","depends_on":[],"body":"Do it again","expected_version":1}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "Second: revised", r.obj()["title"])
+	assert.Equal(t, "tasks/b", r.obj()["path"], "the path is the task's id: it does not follow the title")
+	assert.Equal(t, "open", r.obj()["status"])
+	assert.Equal(t, float64(2), r.obj()["version"])
+	assert.Equal(t, true, r.obj()["changed"])
+	f = form()
+	assert.Equal(t, "the second", f["description"])
+	assert.Equal(t, "Do it again", f["body"])
+	assert.Equal(t, []any{}, f["depends_on"], "no dependency: an empty list, not null")
+	cols := board(t, h, admin)
+	assert.Equal(t, true, cardOf(t, cols["open"], "tasks/b")["ready"], "nothing to wait for any more")
+	r = call(t, h, "GET", "/api/admin/bundles/ops/concepts/tasks/b", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	content := r.obj()["content"].(string)
+	assert.Contains(t, content, "type: Task\n")
+	assert.Contains(t, content, "status: open\n", "the status stays as written")
+	assert.NotContains(t, content, "x-capsa-depends-on", "the dependency block is gone, its items with it")
+
+	// The row names the fields and the task, never the text.
+	r = call(t, h, "GET", "/api/admin/audit?limit=5", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	rows := r.obj()["audit"].([]any)
+	require.NotEmpty(t, rows)
+	last := rows[0].(map[string]any)
+	assert.Equal(t, "concept.edit", last["action"])
+	assert.Equal(t, "tasks/b", last["path"])
+	assert.NotContains(t, r.raw, "Do it again")
+	assert.NotContains(t, r.raw, "revised")
+
+	// The session claims the card on the board and puts it first: an edit of
+	// its title leaves the status and the rank as they are, and the body.
+	require.Equal(t, http.StatusOK, call(t, h, "POST", "/api/admin/bundles/ops/tasks/move", admin, `{"path":"tasks/b","to":"in_progress"}`).status)
+	require.Equal(t, http.StatusOK, call(t, h, "POST", "/api/admin/bundles/ops/tasks/reorder", admin, `{"path":"tasks/b","rank":7}`).status)
+	r = edit(`{"path":"tasks/b","title":"Third time"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, "in_progress", r.obj()["status"], "a claimed task stays claimed by a session that holds it")
+	f = form()
+	assert.Equal(t, "Third time", f["title"])
+	assert.Equal(t, "Do it again", f["body"], "an absent field stays as it is")
+	assert.Equal(t, "the second", f["description"])
+	cols = board(t, h, admin)
+	assert.Equal(t, float64(7), cardOf(t, cols["in_progress"], "tasks/b")["rank"])
+	assert.Equal(t, "in_progress", cardOf(t, cols["in_progress"], "tasks/b")["status"])
+
+	// The same text again: a success that changes nothing.
+	r = edit(`{"path":"tasks/b","title":"Third time"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Equal(t, false, r.obj()["changed"])
+	assert.Equal(t, float64(4), r.obj()["version"])
+
+	// A version that moved: a conflict, and the task is as it was.
+	r = edit(`{"path":"tasks/b","body":"over someone","expected_version":2}`)
+	assert.Equal(t, http.StatusConflict, r.status, r.raw)
+	assert.Equal(t, "Do it again", form()["body"])
+
+	// An agent holds the first task: the session's edit is refused, the holder
+	// named, and nothing is written.
+	_, agent, err := svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	_, err = svc.ClaimTask(t.Context(), agent, "ops", "tasks/a", "")
+	require.NoError(t, err)
+	r = edit(`{"path":"tasks/a","title":"Not mine to write"}`)
+	assert.Equal(t, http.StatusForbidden, r.status, r.raw)
+	assert.Contains(t, r.obj()["detail"], "held by another token (worker)")
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/edit?path=tasks/a", admin, "")
+	assert.Equal(t, "First", r.obj()["title"])
+
+	for name, c := range map[string]struct {
+		path, body, detail string
+		want               int
+	}{
+		"no path":               {"/api/admin/bundles/ops/tasks/edit", `{"title":"X"}`, "the body needs the task's path", http.StatusBadRequest},
+		"no field":              {"/api/admin/bundles/ops/tasks/edit", `{"path":"tasks/a"}`, "names no field", http.StatusBadRequest},
+		"an empty title":        {"/api/admin/bundles/ops/tasks/edit", `{"path":"tasks/a","title":"  "}`, "a task needs a title", http.StatusBadRequest},
+		"unknown task":          {"/api/admin/bundles/ops/tasks/edit", `{"path":"tasks/ghost","title":"X"}`, "not found", http.StatusNotFound},
+		"unknown bundle":        {"/api/admin/bundles/ghost/tasks/edit", `{"path":"tasks/a","title":"X"}`, "not found", http.StatusNotFound},
+		"an unknown dependency": {"/api/admin/bundles/ops/tasks/edit", `{"path":"tasks/a","depends_on":["tasks/ghost"]}`, "is not a task of the bundle", http.StatusNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := call(t, h, "POST", c.path, admin, c.body)
+			assert.Equal(t, c.want, r.status, r.raw)
+			assert.Contains(t, r.obj()["detail"], c.detail)
+		})
+	}
+	// A dependency again: written as taskFile writes it, at the key's column.
+	r = edit(`{"path":"tasks/b","depends_on":["tasks/a"]}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	r = call(t, h, "GET", "/api/admin/bundles/ops/concepts/tasks/b", admin, "")
+	assert.Contains(t, r.obj()["content"], "x-capsa-depends-on:\n- tasks/a\n")
+
+	assert.Equal(t, http.StatusBadRequest, call(t, h, "GET", "/api/admin/bundles/ops/tasks/edit", admin, "").status, "the form needs the path")
+	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/ops/tasks/edit?path=tasks/ghost", admin, "").status)
 }
