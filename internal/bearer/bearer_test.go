@@ -19,6 +19,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
+const (
+	detailMissingAuth  = "Missing or invalid Authorization header"
+	detailInvalidToken = "Invalid or inactive bearer token"
+)
+
 // credential is a token and its plaintext, as CreateToken hands them out: the
 // plaintext exists only there.
 type credential struct {
@@ -85,14 +90,14 @@ func TestWrapRejects(t *testing.T) {
 		wantStatus int
 		wantDetail string
 	}{
-		{"no header", store.ScopeWrite, "", http.StatusUnauthorized, "Missing or invalid Authorization header"},
-		{"another scheme", store.ScopeWrite, "Basic dXNlcjpwYXNzd29yZA==", http.StatusUnauthorized, "Missing or invalid Authorization header"},
-		{"bearer without the space", store.ScopeWrite, "Bearer" + reader.plaintext, http.StatusUnauthorized, "Missing or invalid Authorization header"},
-		{"bearer without a token", store.ScopeWrite, "Bearer ", http.StatusForbidden, "Invalid or inactive bearer token"},
-		{"unknown token", store.ScopeWrite, "Bearer mem_never-issued", http.StatusForbidden, "Invalid or inactive bearer token"},
-		{"revoked token", store.ScopeWrite, "Bearer " + revoked.plaintext, http.StatusForbidden, "Invalid or inactive bearer token"},
-		{"revoked token, no scope asked", "", "Bearer " + revoked.plaintext, http.StatusForbidden, "Invalid or inactive bearer token"},
-		{"unknown token, no scope asked", "", "Bearer mem_never-issued", http.StatusForbidden, "Invalid or inactive bearer token"},
+		{"no header", store.ScopeWrite, "", http.StatusUnauthorized, detailMissingAuth},
+		{"another scheme", store.ScopeWrite, "Basic dXNlcjpwYXNzd29yZA==", http.StatusUnauthorized, detailMissingAuth},
+		{"bearer without the space", store.ScopeWrite, "Bearer" + reader.plaintext, http.StatusUnauthorized, detailMissingAuth},
+		{"bearer without a token", store.ScopeWrite, "Bearer ", http.StatusForbidden, detailInvalidToken},
+		{"unknown token", store.ScopeWrite, "Bearer mem_never-issued", http.StatusForbidden, detailInvalidToken},
+		{"revoked token", store.ScopeWrite, "Bearer " + revoked.plaintext, http.StatusForbidden, detailInvalidToken},
+		{"revoked token, no scope asked", "", "Bearer " + revoked.plaintext, http.StatusForbidden, detailInvalidToken},
+		{"unknown token, no scope asked", "", "Bearer mem_never-issued", http.StatusForbidden, detailInvalidToken},
 		{"token without the scope", store.ScopeWrite, "Bearer " + reader.plaintext, http.StatusForbidden, `this token (reader) has no "write" scope`},
 	}
 	for _, tt := range tests {

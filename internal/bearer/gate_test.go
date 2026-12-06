@@ -24,8 +24,12 @@ import (
 // cookie.
 
 const (
-	testPassword = "a password long enough"
-	sameSite     = "Sec-Fetch-Site"
+	testPassword   = "a password long enough"
+	sameSite       = "Sec-Fetch-Site"
+	sameSiteOrigin = "same-origin"
+	headerCookie   = "Cookie"
+	hostConsole    = "127.0.0.1:8116"
+	peerBrowser    = "127.0.0.1:4000"
 )
 
 // openSession makes a user and opens a session: the token its cookie carries.
@@ -53,7 +57,7 @@ func send(t *testing.T, h http.Handler, host, peer string, headers map[string]st
 
 // theCookie is the headers of a browser request carrying a session's token.
 func theCookie(token string) map[string]string {
-	return map[string]string{"Cookie": SessionCookie + "=" + token, sameSite: "same-origin"}
+	return map[string]string{headerCookie: SessionCookie + "=" + token, sameSite: sameSiteOrigin}
 }
 
 func TestWrapAdminAdmitsASession(t *testing.T) {
@@ -69,9 +73,9 @@ func TestWrapAdminAdmitsASession(t *testing.T) {
 		peer    string
 		headers map[string]string
 	}{
-		{"the browser names the site", "127.0.0.1:4000", theCookie(token)},
-		{"an address typed: no site", "127.0.0.1:4000", joined(theCookie(token), sameSite, "none")},
-		{"no fetch header: the origin is the console's host", "127.0.0.1:4000", originOnly(token, "http://127.0.0.1:8116")},
+		{"the browser names the site", peerBrowser, theCookie(token)},
+		{"an address typed: no site", peerBrowser, joined(theCookie(token), sameSite, "none")},
+		{"no fetch header: the origin is the console's host", peerBrowser, originOnly(token, "http://127.0.0.1:8116")},
 		{"another address of the loopback range", "127.9.9.9:1", theCookie(token)},
 		{"IPv6 loopback", "[::1]:4000", theCookie(token)},
 		{"IPv4 mapped in IPv6", "[::ffff:127.0.0.1]:4000", theCookie(token)},
@@ -79,7 +83,7 @@ func TestWrapAdminAdmitsASession(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got = nil
-			rec := send(t, h, "127.0.0.1:8116", tt.peer, tt.headers)
+			rec := send(t, h, hostConsole, tt.peer, tt.headers)
 			require.Equal(t, http.StatusOK, rec.Code, "admitted: %s", rec.Body.String())
 			require.NotNil(t, got, "the token is in the context")
 			assert.NotEmpty(t, got.ID, "the session's id: a task it claims is held by that session")
@@ -92,7 +96,7 @@ func TestWrapAdminAdmitsASession(t *testing.T) {
 
 	// The host is compared without regard to case.
 	got = nil
-	rec := send(t, h, "console.example:8116", "127.0.0.1:4000", originOnly(token, "http://CONSOLE.example:8116"))
+	rec := send(t, h, "console.example:8116", peerBrowser, originOnly(token, "http://CONSOLE.example:8116"))
 	assert.Equal(t, http.StatusOK, rec.Code)
 	require.NotNil(t, got)
 
@@ -100,13 +104,13 @@ func TestWrapAdminAdmitsASession(t *testing.T) {
 	strict := WrapAdmin(svc, store.ScopeSkills, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("a session has no skills scope")
 	}))
-	assertRefusal(t, send(t, strict, "127.0.0.1:8116", "127.0.0.1:4000", theCookie(token)), http.StatusForbidden,
+	assertRefusal(t, send(t, strict, hostConsole, peerBrowser, theCookie(token)), http.StatusForbidden,
 		`this token (`+got.Name+`) has no "skills" scope`)
 }
 
 // originOnly carries the cookie with an Origin header and no fetch header.
 func originOnly(token, origin string) map[string]string {
-	return joined(map[string]string{"Cookie": SessionCookie + "=" + token, "Origin": origin})
+	return joined(map[string]string{headerCookie: SessionCookie + "=" + token, "Origin": origin})
 }
 
 func TestWrapAdminRefusesForeignOrigins(t *testing.T) {
@@ -120,19 +124,19 @@ func TestWrapAdminRefusesForeignOrigins(t *testing.T) {
 		host    string
 		headers map[string]string
 	}{
-		{"cross-site", "127.0.0.1:8116", joined(theCookie(token), sameSite, "cross-site")},
+		{"cross-site", hostConsole, joined(theCookie(token), sameSite, "cross-site")},
 		{"a sibling on the same site", "capsa.example.com", joined(theCookie(token), sameSite, "same-site")},
-		{"a foreign origin", "127.0.0.1:8116", originOnly(token, "https://evil.example")},
-		{"the console's host on another port", "127.0.0.1:8116", originOnly(token, "http://127.0.0.1:9999")},
+		{"a foreign origin", hostConsole, originOnly(token, "https://evil.example")},
+		{"the console's host on another port", hostConsole, originOnly(token, "http://127.0.0.1:9999")},
 		{"the host as a prefix of another", "capsa.example.com", originOnly(token, "https://capsa.example.com.evil.example")},
-		{"a sandboxed origin: null", "127.0.0.1:8116", originOnly(token, "null")},
-		{"not a URL", "127.0.0.1:8116", originOnly(token, "::")},
-		{"no origin at all: not a browser", "127.0.0.1:8116", map[string]string{"Cookie": SessionCookie + "=" + token}},
+		{"a sandboxed origin: null", hostConsole, originOnly(token, "null")},
+		{"not a URL", hostConsole, originOnly(token, "::")},
+		{"no origin at all: not a browser", hostConsole, map[string]string{headerCookie: SessionCookie + "=" + token}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			reached = false
-			rec := send(t, h, tt.host, "127.0.0.1:4000", tt.headers)
+			rec := send(t, h, tt.host, peerBrowser, tt.headers)
 			assert.False(t, reached)
 			assertRefusal(t, rec, http.StatusForbidden, "a session cookie is accepted from the console's own origin only")
 			assert.Empty(t, rec.Header().Values("Set-Cookie"), "the session is untouched")
@@ -141,7 +145,7 @@ func TestWrapAdminRefusesForeignOrigins(t *testing.T) {
 
 	// Untouched: the same session is still admitted from the console's origin.
 	reached = false
-	assert.Equal(t, http.StatusOK, send(t, h, "127.0.0.1:8116", "127.0.0.1:4000", theCookie(token)).Code)
+	assert.Equal(t, http.StatusOK, send(t, h, hostConsole, peerBrowser, theCookie(token)).Code)
 	assert.True(t, reached)
 }
 
@@ -151,13 +155,13 @@ func TestWrapAdminRefusesAPeerThatIsNotLoopback(t *testing.T) {
 	var reached bool
 	h := WrapAdmin(svc, store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	for _, peer := range []string{"192.0.2.1:1234", "[2001:db8::1]:443", "::ffff:192.0.2.1:1", "", "@", "/run/capsa.sock"} {
-		rec := send(t, h, "127.0.0.1:8116", peer, theCookie(token))
+		rec := send(t, h, hostConsole, peer, theCookie(token))
 		assert.False(t, reached, peer)
 		assertRefusal(t, rec, http.StatusUnauthorized, "a session cookie is accepted from loopback only")
 		assert.Empty(t, rec.Header().Values("Set-Cookie"), "nothing is cleared for a foreign peer", peer)
 	}
 	// The session is untouched there too.
-	assert.Equal(t, http.StatusOK, send(t, h, "127.0.0.1:8116", "127.0.0.1:4000", theCookie(token)).Code)
+	assert.Equal(t, http.StatusOK, send(t, h, hostConsole, peerBrowser, theCookie(token)).Code)
 }
 
 func TestWrapAdminEndsADeadSession(t *testing.T) {
@@ -199,7 +203,7 @@ func TestWrapAdminEndsADeadSession(t *testing.T) {
 				require.NoError(t, err)
 			}
 			reached = false
-			rec := send(t, h, "127.0.0.1:8116", "127.0.0.1:4000", theCookie(step.cook))
+			rec := send(t, h, hostConsole, peerBrowser, theCookie(step.cook))
 			assert.False(t, reached)
 			assertRefusal(t, rec, http.StatusUnauthorized, "no session, or the session ran out")
 			require.Len(t, rec.Header().Values("Set-Cookie"), 1, "the dead session's cookie is cleared")
@@ -209,8 +213,8 @@ func TestWrapAdminEndsADeadSession(t *testing.T) {
 
 	// An empty cookie is no credential: Wrap's own 401, and nothing written.
 	reached = false
-	rec := send(t, h, "127.0.0.1:8116", "127.0.0.1:4000", map[string]string{"Cookie": SessionCookie + "=", sameSite: "same-origin"})
-	assertRefusal(t, rec, http.StatusUnauthorized, "Missing or invalid Authorization header")
+	rec := send(t, h, hostConsole, peerBrowser, map[string]string{headerCookie: SessionCookie + "=", sameSite: sameSiteOrigin})
+	assertRefusal(t, rec, http.StatusUnauthorized, detailMissingAuth)
 	assert.Empty(t, rec.Header().Values("Set-Cookie"))
 	assert.False(t, reached)
 }
@@ -230,17 +234,17 @@ func TestWrapAdminKeepsTheBearer(t *testing.T) {
 	headers := joined(map[string]string{
 		"Authorization": "Bearer " + admin.plaintext, sameSite: "cross-site",
 		"Origin": "https://evil.example",
-	}, "Cookie", SessionCookie+"="+token)
-	assert.Equal(t, http.StatusOK, send(t, h, "127.0.0.1:8116", "192.0.2.1:1234", headers).Code)
+	}, headerCookie, SessionCookie+"="+token)
+	assert.Equal(t, http.StatusOK, send(t, h, hostConsole, "192.0.2.1:1234", headers).Code)
 	assert.True(t, reached)
 
 	// A session is not a bearer: Wrap's refusal, and the session lives on.
 	reached = false
-	rec := send(t, h, "127.0.0.1:8116", "127.0.0.1:4000", map[string]string{"Authorization": "Bearer " + token, sameSite: "same-origin"})
+	rec := send(t, h, hostConsole, peerBrowser, map[string]string{"Authorization": "Bearer " + token, sameSite: sameSiteOrigin})
 	assert.False(t, reached)
-	assertRefusal(t, rec, http.StatusForbidden, "Invalid or inactive bearer token")
+	assertRefusal(t, rec, http.StatusForbidden, detailInvalidToken)
 	cookie := WrapAdmin(svc, store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
-	assert.Equal(t, http.StatusOK, send(t, cookie, "127.0.0.1:8116", "127.0.0.1:4000", theCookie(token)).Code)
+	assert.Equal(t, http.StatusOK, send(t, cookie, hostConsole, peerBrowser, theCookie(token)).Code)
 	assert.True(t, reached, "the session lives on")
 }
 
@@ -250,7 +254,7 @@ func TestWrapAdminStoreUnavailable(t *testing.T) {
 	h := WrapAdmin(dead, store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("an unavailable store admits nothing")
 	}))
-	rec := send(t, h, "127.0.0.1:8116", "127.0.0.1:4000", theCookie(token))
+	rec := send(t, h, hostConsole, peerBrowser, theCookie(token))
 	assertRefusal(t, rec, http.StatusServiceUnavailable, "Session storage is unavailable, try again later")
 	assert.Empty(t, rec.Header().Values("Set-Cookie"), "a store that failed does not end the session")
 }
@@ -263,26 +267,26 @@ func TestWrapNeverReadsACookie(t *testing.T) {
 	token := openSession(t, svc, "alice")
 	var reached bool
 	h := Wrap(svc, "", http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
-	rec := send(t, h, "127.0.0.1:8116", "127.0.0.1:4000", theCookie(token))
+	rec := send(t, h, hostConsole, peerBrowser, theCookie(token))
 	assert.False(t, reached)
-	assertRefusal(t, rec, http.StatusUnauthorized, "Missing or invalid Authorization header")
+	assertRefusal(t, rec, http.StatusUnauthorized, detailMissingAuth)
 
 	h = WrapAdmin(svc, store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
-	assert.Equal(t, http.StatusOK, send(t, h, "127.0.0.1:8116", "127.0.0.1:4000", theCookie(token)).Code)
+	assert.Equal(t, http.StatusOK, send(t, h, hostConsole, peerBrowser, theCookie(token)).Code)
 	assert.True(t, reached)
 }
 
 func TestLoopbackOnly(t *testing.T) {
 	var reached bool
 	h := LoopbackOnly(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
-	for _, peer := range []string{"127.0.0.1:4000", "127.9.9.9:1", "[::1]:1", "[::ffff:127.0.0.1]:1"} {
+	for _, peer := range []string{peerBrowser, "127.9.9.9:1", "[::1]:1", "[::ffff:127.0.0.1]:1"} {
 		reached = false
-		assert.Equal(t, http.StatusOK, send(t, h, "127.0.0.1:8116", peer, nil).Code, peer)
+		assert.Equal(t, http.StatusOK, send(t, h, hostConsole, peer, nil).Code, peer)
 		assert.True(t, reached, peer)
 	}
 	for _, peer := range []string{"192.0.2.1:1234", "[2001:db8::1]:2", "", "@", "/run/capsa.sock"} {
 		reached = false
-		rec := send(t, h, "127.0.0.1:8116", peer, nil)
+		rec := send(t, h, hostConsole, peer, nil)
 		assert.Equal(t, http.StatusNotFound, rec.Code, peer)
 		assert.False(t, reached, peer)
 	}
