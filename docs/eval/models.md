@@ -187,19 +187,20 @@ documents, not chunks); "the board" is the MTEB leaderboard's own nDCG@10 for th
 | SciFact | `baai/bge-m3` | 0.607 | 68.7 | 74.3 | 0.579 | 0.665 | 0.6437 (bge-m3) | 1 120 ms / 2 226 ms | 775 | 2.014M / 7 602 | 0.0201 / 0.00008 |
 | SciFact | `perplexity/pplx-embed-v2-context-0.6b` — the default since 2026-12-06 | 0.755 | 82.7 | 87.3 | 0.726 | 0.665 | absent from the board (section 4) | 894 ms / 1 138 ms | — | 1.779M, the arm | 0.0356, the arm |
 
-**Beside BM25.** The default is over the published baseline on both sets: 8.6 points of nDCG@10 on
-NFCorpus (0.411 against 0.325 — a quarter over) and 10.2 on SciFact (0.767 against 0.665). `bge-m3`
+**Beside BM25.** The former default is over the published baseline on both sets: 8.6 points of
+nDCG@10 on NFCorpus (0.411 against 0.325 — a quarter over) and 10.2 on SciFact (0.767 against
+0.665); so is the default since 2026-12-06 — 5.4 and 9.0 points (0.379 and 0.755). `bge-m3`
 is 0.8 over it on NFCorpus and 5.8 under on SciFact (0.607): the open reference does not clear BM25
-there. **Beside the board.** The default is where its own number is on NFCorpus (0.3 under, 0.411
+there. **Beside the board.** The former default is where its own number is on NFCorpus (0.3 under, 0.411
 against 0.4145) and 1.8 under on SciFact (0.767 against 0.785); `bge-m3` is 1.9 over its own on
 NFCorpus (0.333 against 0.314) and 3.6 under on SciFact (0.607 against 0.644). The board's is the
 model on its task; ours is the model through the product at 1024 wide (the default cut from 4096),
 over chunks whose hits collapse to a document. **The two sets rank the two models as the private
-corpus does:** the default over `bge-m3` by 7.9 and 16.0 points of nDCG@10, by 6.8 and 16.3 of R@5.
+corpus does:** the former default over `bge-m3` by 7.9 and 16.0 points of nDCG@10, by 6.8 and 16.3 of R@5.
 
 **Beside the benchmark page's rows** ([public_benchmark.md](public_benchmark.md), 2026-12-05,
 another run — set beside these, not paired): the word search's 0.297 and 0.642, and
-`all-minilm:22m` 384 wide at 0.325 and 0.671. The default is 8.7 and 9.6 points of nDCG@10 over the
+`all-minilm:22m` 384 wide at 0.325 and 0.671. The former default is 8.7 and 9.6 points of nDCG@10 over the
 small local model; `bge-m3` is 0.8 over it on NFCorpus and 6.4 under on SciFact.
 
 **What the four arms cost.** 0.068 USD at the key's balance (0.0143 + 0.0191 + 0.0148 + 0.0202) —
