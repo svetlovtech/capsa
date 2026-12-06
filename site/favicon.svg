@@ -1,6 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <!-- capsa: a scroll-case seen from the side, three scrolls in a round case. Pine on paper, readable in a light or dark tab. -->
-  <rect width="32" height="32" rx="7" fill="#0f7a78"/>
-  <circle cx="16" cy="16" r="10.5" fill="none" stroke="#f4f8f7" stroke-width="1.8"/>
-  <path d="M11.5 11.5v9M16 11.5v9M20.5 11.5v9" fill="none" stroke="#f4f8f7" stroke-width="1.8" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 56" role="img" aria-label="capsa">
+  <rect width="56" height="56" rx="11" fill="#101119"/>
+  <g transform="translate(4 3.5)">
+    <path fill="#ffe3c5" d="M4 21c.6-1.3 1.2-2.2 2-3l6-7c4-4 7-6 13-6h20l-9 9h-7c-3 0-5 1-7 3l-8 9-10 5z"/>
+    <path fill="#a4bceb" d="m18 34 13-13h12L29 35z"/>
+    <path fill="#ffac86" d="m4 21 10 5 9 7 23-2-7 9c-2 3-6 4-11 4h-4c-6 0-11-2-15-5l-6-5c-1-5-1-9 1-13z"/>
+  </g>
 </svg>
