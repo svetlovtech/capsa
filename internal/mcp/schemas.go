@@ -110,6 +110,23 @@ const whoamiSchema = `{
   "additionalProperties": false
 }`
 
+// grepSchema is memory_grep's input: a bundle, a needle as written, and how
+// its lines are shown. The bounds are the service's: 256 characters in a
+// needle, five lines of context, a hundred lines a page.
+const grepSchema = `{
+  "type": "object",
+  "properties": {
+    "bundle": {"type": "string", "description": "The bundle's slug"},
+    "needle": {"type": "string", "minLength": 1, "maxLength": 256, "description": "The string to find exactly as written, on one line — never a pattern: a.b, ( and * match themselves"},
+    "ignore_case": {"type": "boolean", "description": "Fold the case of both sides; default true"},
+    "context": {"type": "integer", "minimum": 0, "maximum": 5, "description": "Lines before and after each match; default 2"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Lines per page, 1 to 100; default 20"},
+    "cursor": {"type": "string", "description": "The last page's next_cursor; absent: from the start"}
+  },
+  "required": ["bundle", "needle"],
+  "additionalProperties": false
+}`
+
 // editSchema is memory_edit's input: the service's Edit model field by field.
 // The tool is registered once the service has EditConcept.
 const editSchema = `{

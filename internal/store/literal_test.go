@@ -114,6 +114,15 @@ func TestPlaceLiteralCountsFromTheConceptsContent(t *testing.T) {
 	placeLiteral(matches, chunks, "k", content, body)
 	assert.Equal(t, []int{5, 6, 1}, []int{matches[0].Line, matches[1].Line, matches[2].Line}, "the frontmatter's three lines are counted, then the body's; a text the body lacks keeps its chunk's line")
 
+	// Two lines of one chunk are both placed: a chunk is looked for once.
+	both, _, _ := cutLiteral(chunks[:1], LiteralQuery{Needle: "second"}, LiteralPos{}, 9)
+	both = append(both, func() LiteralMatch {
+		first, _, _ := cutLiteral(chunks[:1], LiteralQuery{Needle: "first"}, LiteralPos{}, 9)
+		return first[0]
+	}())
+	placeLiteral(both, chunks, "k", content, body)
+	assert.Equal(t, []int{5, 4}, []int{both[0].Line, both[1].Line}, "the second line of the chunk and then its first")
+
 	// A body that is not the content's: the chunk's place in the body alone.
 	matches = build()
 	placeLiteral(matches, chunks, "k", "other", body)
