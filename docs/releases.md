@@ -83,5 +83,6 @@ and `release.footer`: what the release is, what to read before running it, and
 the install table. Its `changelog` is disabled: the generator lists the commits
 since the previous release, and `v0.1.0` was removed with its tag, so there is
 none to count from. `goreleaser release --snapshot --clean --skip=publish`
-builds everything and writes nothing. CHANGELOG.md stays the record a reader
+builds everything into `dist/` and publishes nothing. CHANGELOG.md stays the
+record a reader
 trusts; the notes are written for one release, and the next one rewrites them.
