@@ -340,12 +340,14 @@ func TestConfigExportRedacted(t *testing.T) {
 	m := configured(t)
 	code, out := runArgs(t, "config", "export", "--redact")
 	require.Equal(t, exitOK, code, out.stderr)
-	assert.Contains(t, out.stdout, "# Redacted: <set>, <empty> and <password> stand for the secrets")
+	assert.Contains(t, out.stdout, "# Redacted: <set> and <password> stand for the secrets")
 	assert.NotContains(t, out.stdout, "CAPSA_CONTENT_KEY")
 	assert.Contains(t, out.stdout, "CAPSA_EMBEDDINGS_API_KEY=\"<set>\"\n")
 	assert.Contains(t, out.stdout, `CAPSA_HELIX_URL="http://u:<password>@127.0.0.1:5440/db?x=1"`)
 	assert.Contains(t, out.stdout, "CAPSA_EMBEDDINGS_MODEL=\"bge-m3\"\n", "what is not a secret is written as it is")
-	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", len(keysOf(shared)), 5))
+	assert.NotContains(t, out.stdout, "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "a secret nobody set is not written: <empty> read back as a key")
+	assert.NotContains(t, out.stdout, "<empty>")
+	assert.Contains(t, out.stderr, fmt.Sprintf("%d keys to stdout, %d redacted", len(keysOf(shared))-1, 4))
 	assertAbsent(t, m, out.stdout, out.stderr)
 
 	path := filepath.Join(t.TempDir(), "shared.env")
@@ -353,7 +355,8 @@ func TestConfigExportRedacted(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.Equal(t, true, got["redacted"])
-	assert.Equal(t, []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_RERANK_API_KEY"}, namesOf(t, got["redacted_keys"]))
+	assert.Equal(t, []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_RERANK_API_KEY"}, namesOf(t, got["redacted_keys"]))
+	assert.NotContains(t, namesOf(t, got["written"]), "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "written names what the file holds")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assertAbsent(t, m, string(raw))
@@ -372,6 +375,51 @@ func TestConfigExportRedacted(t *testing.T) {
 	assert.True(t, doc.Export.Redacted)
 	assert.NotContains(t, doc.Settings, "CAPSA_CONTENT_KEY")
 	assertAbsent(t, m, string(raw), out.stdout)
+}
+
+// A redacted export is used as it is written: of an installation with no
+// fallback key nothing is written for it, the file loads, and `config check`
+// passes on it (the acceptance test of 2026-12-06 found `<empty>` read back
+// as a key, and the check refusing the file). A key that is set is `<set>`,
+// and the check on the other machine names it as the one to fill.
+func TestConfigExportRedactedLoads(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	path := filepath.Join(t.TempDir(), "shared.env")
+	code, out := runArgs(t, "config", "export", "--redact", "--out", path)
+	require.Equal(t, exitOK, code, out.stderr)
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "CAPSA_EMBEDDINGS_FALLBACK_API_KEY")
+
+	t.Setenv("ENV_FILE", path)
+	code, out = runArgs(t, "config", "check")
+	require.Equal(t, exitOK, code, out.stderr)
+	got := mustJSON(t, out)
+	assert.Equal(t, true, got["ok"])
+	assert.Equal(t, map[string]any{"url": maskDSN(os.Getenv("CAPSA_HELIX_URL")), "reachable": true}, got["database"])
+	assert.NotContains(t, warningsOf(t, got), "placeholder", "nothing is left to fill")
+
+	// A key that is set travels as <set>: the check names it. The fallback
+	// needs a first endpoint beside it.
+	key := "MARKER-fallback-api-key"
+	t.Setenv("ENV_FILE", "")
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:9997/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_URL", "http://127.0.0.1:9998/v1")
+	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY", key)
+	code, out = runArgs(t, "config", "export", "--redact", "--out", path, "--force")
+	require.Equal(t, exitOK, code, out.stderr)
+	raw, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `CAPSA_EMBEDDINGS_FALLBACK_API_KEY="<set>"`)
+	assert.NotContains(t, string(raw)+out.stdout+out.stderr, key, "the key itself never leaves the machine")
+
+	t.Setenv("ENV_FILE", path)
+	code, out = runArgs(t, "config", "check")
+	require.Equal(t, exitOK, code, out.stderr)
+	got = mustJSON(t, out)
+	assert.Contains(t, warningsOf(t, got), placeholderWarning("CAPSA_EMBEDDINGS_FALLBACK_API_KEY"))
+	assert.NotContains(t, out.stdout+out.stderr, key)
 }
 
 // envQuote is read back exactly by the loader's parser, whatever the value

@@ -491,17 +491,17 @@ func (c *Client) waitOperation(ctx context.Context, ix Index, id string) error {
 
 // DefinitionConflictError: the index exists with another definition — a
 // vector index of another width, or unique where this binary wants it plain.
-// The server refuses to build over it (`index_definition_conflict`); it must
-// be dropped first, and what it indexed is made again. The message names the
-// way out that drops nothing: the two variables that keep a graph as it was
-// built, or a fresh graph and an import.
+// The server refuses to build over it (`index_definition_conflict`). The
+// message leads with the way out that drops nothing — the two variables that
+// open a graph as it was built, or a fresh graph and an import — and says
+// last that a dropped index is a person's decision.
 type DefinitionConflictError struct {
 	Index string
 	Err   error
 }
 
 func (e *DefinitionConflictError) Error() string {
-	return fmt.Sprintf("helixdb: the index %s exists with another definition and must be dropped before it is built again. A graph built by another model or at another width keeps what it has under the model and the width it was built with — a 512-wide graph of qwen/qwen3-embedding-8b opens under CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b CAPSA_EMBEDDINGS_DIM=512, and `capsa index` makes its vectors again — or it starts again on a fresh graph and `capsa import`", e.Index)
+	return fmt.Sprintf("helixdb: the index %s exists with another definition: the graph opens under the model and the width it was built with — set CAPSA_EMBEDDINGS_MODEL and CAPSA_EMBEDDINGS_DIM to them (a 512-wide graph of qwen/qwen3-embedding-8b opens under CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b CAPSA_EMBEDDINGS_DIM=512, and `capsa index` makes its vectors again), or start again on a fresh graph and `capsa import`; the server refuses to build over the index as it stands — a dropped index is a person's decision, and what it indexed is made again", e.Index)
 }
 
 func (e *DefinitionConflictError) Unwrap() error { return e.Err }

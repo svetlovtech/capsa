@@ -258,12 +258,33 @@ const (
 )
 
 // Placeholders of a redacted export, in angle brackets: a server handed one
-// refuses to start rather than running with a wrong key or none at all.
+// refuses to start rather than running with a wrong key or none at all. A
+// secret nobody set is not written at all — the file loads as it is, and the
+// other machine has no key to put back.
 const (
 	placeholderSet      = "<set>"
-	placeholderEmpty    = "<empty>"
 	placeholderPassword = "<password>"
 )
+
+// placeholderWarning is what `capsa config check` says of a setting whose
+// value in effect is a redacted export's placeholder: the file was used as it
+// was written, and this is the one to fill.
+func placeholderWarning(name string) string {
+	return name + " holds a redacted export's placeholder: put the real value back before use"
+}
+
+// placeholders names the settings whose value in effect is a placeholder of a
+// redacted export: a secret that was `<set>`, an address with `<password>`.
+func placeholders(c *capsa.Config) []string {
+	var names []string
+	for _, k := range configSettings {
+		v := k.value(c)
+		if (k.secret && v == placeholderSet) || (k.dsn && strings.Contains(v, ":"+placeholderPassword+"@")) {
+			names = append(names, k.name)
+		}
+	}
+	return names
+}
 
 // exportSummary is what `config export` prints on stdout once the file is
 // written.
@@ -334,7 +355,7 @@ func newConfigExportCmd(c *cli) *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&out, "out", "o", "", "the file to write (mode 0600; an existing one is refused unless --force)")
 	cmd.Flags().StringVarP(&format, "format", "f", exportEnv, "env (an env file) or json")
-	cmd.Flags().BoolVarP(&redact, "redact", "r", false, "write <set> and <empty> instead of the secrets; without --out the file goes to stdout")
+	cmd.Flags().BoolVarP(&redact, "redact", "r", false, "write <set> instead of a secret that is set — one that is not set is not written; without --out the file goes to stdout")
 	cmd.Flags().BoolVar(&force, "force", false, "replace an existing --out file")
 	return cmd
 }
@@ -349,7 +370,7 @@ func renderExport(c *capsa.Config, format string, redact bool, madeAt time.Time)
 	} else {
 		note += "it holds secrets in clear — never commit it"
 	}
-	sum := exportSummary{Format: format, Redacted: redact, Written: keysOf(shared), LeftOut: leftOutKeys(),
+	sum := exportSummary{Format: format, Redacted: redact, LeftOut: leftOutKeys(),
 		RedactedKeys: []string{}, Commented: []string{}, Note: note}
 	// A value that is the default is written too: an explicit value travels,
 	// and a default can change between versions.
@@ -359,7 +380,11 @@ func renderExport(c *capsa.Config, format string, redact bool, madeAt time.Time)
 		case local:
 			// The machine's own: left out, and named so in the header.
 		case shared:
-			v, placeholder := exportValue(k, c, redact)
+			v, placeholder, written := exportValue(k, c, redact)
+			if !written {
+				continue
+			}
+			sum.Written = append(sum.Written, k.name)
 			values[k.name] = v
 			if placeholder {
 				sum.RedactedKeys = append(sum.RedactedKeys, k.name)
@@ -378,21 +403,24 @@ func renderExport(c *capsa.Config, format string, redact bool, madeAt time.Time)
 	return text, sum, err
 }
 
-// exportValue is a shared setting's value in an export, and whether it is a
-// placeholder: under --redact a secret is <set> or <empty> and a database
-// password is <password>.
-func exportValue(k setting, c *capsa.Config, redact bool) (string, bool) {
+// exportValue is a shared setting's value in an export, whether it is a
+// placeholder, and whether it is written at all: under --redact a secret
+// that is set is <set>, a database password is <password>, and a secret
+// nobody set is not written — `<empty>` read back as a key, and the other
+// machine's check refused the file for a key beside no endpoint.
+func exportValue(k setting, c *capsa.Config, redact bool) (value string, placeholder, written bool) {
 	v := k.value(c)
 	switch {
 	case redact && k.secret:
 		if v == "" {
-			return placeholderEmpty, true
+			return "", false, false
 		}
-		return placeholderSet, true
+		return placeholderSet, true, true
 	case redact && k.dsn:
-		return redactDSN(v)
+		out, changed := redactDSN(v)
+		return out, changed, true
 	}
-	return v, false
+	return v, false, true
 }
 
 // renderEnv is the env file: a header that says what it is, then the shared
@@ -411,8 +439,8 @@ func renderEnv(values map[string]string, sum *exportSummary, madeAt time.Time) (
 		"Made by capsa " + buildVersion() + " on " + madeAt.Format(time.RFC3339) + ".",
 	}
 	if sum.Redacted {
-		header = append(header, "Redacted: "+placeholderSet+", "+placeholderEmpty+" and "+placeholderPassword+" stand for the secrets —",
-			"put the real values back before use.")
+		header = append(header, "Redacted: "+placeholderSet+" and "+placeholderPassword+" stand for the secrets —",
+			"put the real values back before use; a secret that was not set is not written.")
 	} else {
 		header = append(header, "It holds the database password and the API keys in clear:",
 			"never commit it; keep it readable by its owner alone (0600).")
@@ -460,9 +488,13 @@ type exportAbout struct {
 }
 
 func renderJSONExport(values map[string]string, sum *exportSummary, madeAt time.Time) (string, exportSummary, error) {
+	warning := "holds the database password and the API keys in clear: never commit it"
+	if sum.Redacted {
+		warning = "redacted: the placeholders stand for the secrets — put the real values back before use"
+	}
 	doc := jsonExport{
 		Export: exportAbout{Version: buildVersion(), MadeAt: madeAt.Format(time.RFC3339), Redacted: sum.Redacted, LeftOut: sum.LeftOut,
-			Warning: "holds the database password and the API keys in clear: never commit it"},
+			Warning: warning},
 		Settings: map[string]string{},
 	}
 	for _, k := range configSettings {
@@ -604,6 +636,11 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 				Database: checkDatabase{URL: maskDSN(c.cfg.HelixURL)},
 				Embeddings: checkEmbeddings{BaseURL: c.cfg.EmbeddingsBaseURL, Model: c.cfg.EmbeddingsModel, Dim: c.cfg.EmbeddingsDim,
 					APIKey: "empty", VectorSearch: c.cfg.EmbeddingsBaseURL != ""},
+			}
+			// A redacted export used as it was written: each placeholder is
+			// named here as the one to fill, whatever the server answers.
+			for _, name := range placeholders(&c.cfg) {
+				r.Warnings = append(r.Warnings, placeholderWarning(name))
 			}
 			if c.cfg.EmbeddingsAPIKey != "" {
 				r.Embeddings.APIKey = "set"
