@@ -781,17 +781,19 @@ export default function Browse({ route }) {
 // Bundles are the installation's bundles, each one screen.
 function Bundles() {
   const q = useFetch('/api/admin/bundles')
+  // The route answers the list itself, not an envelope around it.
+  const list = Array.isArray(q.data) ? q.data : []
   return (
       <View title="Browse">
         <p className="lede">One bundle is one screen: its catalogue and what is in it.</p>
         {q.error && <Failure error={q.error} onRetry={q.reload} />}
         {!q.error && !q.data && <Loading what="the bundles" />}
-        {q.data && (q.data.bundles || []).length === 0 && (
+        {q.data && list.length === 0 && (
           <p className="state">No bundle yet. One is made behind a token that may — through memory_put, or the admin API's POST /bundles.</p>
         )}
-        {q.data && (q.data.bundles || []).length > 0 && (
+        {q.data && list.length > 0 && (
           <ul className="contents">
-            {q.data.bundles.map((b) => (
+            {list.map((b) => (
               <li key={b.slug}>
                 <Link to={`/browse/${enc(b.slug)}`}>
                   <span className="mono">{b.slug}</span>

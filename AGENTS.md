@@ -110,11 +110,16 @@ sees is the configured tool groups (`CAPSA_TOOLS`) intersected with its
 scopes; no answer is larger than a byte budget. It stores plaintext — there is no
 encryption setting (journal 020); the binary builds a missing index of its
 graph at start ([journals 026, 028](docs/journal/README.md)). Nothing is hosted
-but the database. `capsa
+but the database. A person signs into the console with a login and a password:
+`capsa user add` makes a user, `POST /api/admin/login` answers a session in an
+`HttpOnly` cookie that **the admin API alone** reads — `/mcp` never reads a
+cookie, and a test pins it — and the console, its files and the routes of the
+login answer a loopback peer alone (404 from any other). `capsa
 lint` checks a bundle directory, or a stored bundle, against the OKF rules
 before an import stores it.
 
-Request flow: agent → `internal/bearer` (token → scope) → `internal/mcp` or
+Request flow: agent → `internal/bearer` (token → scope; on the admin API the
+session's cookie is admitted the same way) → `internal/mcp` or
 `internal/api` (handlers, no logic) → `internal/service` (domain logic; it never
 speaks to the graph) → `internal/store` (the only place that reads or writes
 content, and the only one that builds a request) → `internal/helixdb` (the
@@ -136,7 +141,7 @@ golangci-lint run ./...                     # the CI gate (.golangci.yml; run fr
 golangci-lint fmt ./...                     # gofmt + goimports
 make smoke                                  # end-to-end: build, doctor, serve, import, MCP search, export
 go run ./cmd/capsa lint --dir testdata/smoke # the linter over a directory; no server, exit 0
-go run ./cmd/capsa lint --rules              # the registry: 46 ids with their severity
+go run ./cmd/capsa lint --rules              # the registry: 47 ids with their severity
 CAPSA_TOKEN=mem_… go run ./cmd/capsa mcp      # the same tools over stdio, as that token (only the protocol on stdout)
 scripts/thirdparty.sh                        # every module the binary bundles, with its licence; non-zero on one it does not know
 ```
@@ -159,17 +164,17 @@ Every setting is a `CAPSA_*` variable; `.env.example` documents them all.
 
 | Path | What | Rules |
 |---|---|---|
-| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `token.go` (`token create`, `revoke`; `--client` prints a client's entry, over `--transport http\|stdio` — every shape looked up on 2026-12-03), `bundle.go` (`import`, `export` with `--skills`/`-k` and `--yes` on export, `index`, `stats`), `mcp.go` (`mcp`, the server over stdio as the token in `CAPSA_TOKEN`, reading the service's configuration like every command — an entry may name an env file through `ENV_FILE`). | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. Output is indented JSON on stdout (`printJSON`); diagnostics go to stderr. Commands never touch the graph: `c.service()`. |
+| `cmd/capsa/` | The Cobra CLI, one file per command: `main.go` (exit codes), `root.go` (config, lazy service), `serve.go` (`serve`, `ready`), `doctor.go`, `user.go` (`user add` — the password twice from the tty, or `--password-stdin`; it rides no flag and reaches no output —, `user list`, `passwd`, `disable`, `enable`; no token of its own, the audit actor `cli:user`), `token.go` (`token create`, `revoke`; `--client` prints a client's entry, over `--transport http\|stdio` — every shape looked up on 2026-12-03), `bundle.go` (`import`, `export` with `--skills`/`-k` and `--yes` on export, `index`, `stats`), `mcp.go` (`mcp`, the server over stdio as the token in `CAPSA_TOKEN`, reading the service's configuration like every command — an entry may name an env file through `ENV_FILE`). | Flags take two dashes plus a one-letter shorthand (`StringVarP`/`BoolVarP`). No `os.Exit` inside a command — return errors. Output is indented JSON on stdout (`printJSON`); diagnostics go to stderr. Commands never touch the graph: `c.service()`. |
 | `cmd/capsa/lint.go` | `capsa lint`: `--dir PATH` or `--slug SLUG`, `--format text\|json\|sarif` (SARIF 2.1.0 for code scanning), `--rules`, `--strict`, `--fix` with `--yes`. | Usage errors through `usagef` before any configuration is read. A directory needs no configuration; a stored bundle goes through `c.service()` and writes as `cli:lint`. `--fix` without `--yes` is a dry run that exits 1 when something would change. The fixes are line edits by `okf.ApplyFixes`; nothing is re-marshalled. |
 | `cmd/capsa/config.go` | `capsa config`: `show` (every setting in effect, secrets masked, no server), `export --out FILE [--redact] [--format env\|json] [--force]` (the shared settings as one `0600` env file for another machine), `check` (there: the server reached and ready, its indexes built). The shared keys live once in `configSettings`; a test binds them to `.env.example` and to a round trip through `LoadConfig`. | Usage errors through `usagef` before any configuration is read. Secrets never reach stdout: without `--redact`, `--out` is required. `CAPSA_HELIX_URL` is masked wherever capsa quotes it: an address may carry a password. |
-| `internal/api/` | Admin REST handlers under `/api/admin`. | Routes only; logic in `service`. |
-| `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)`. | MCP and admin API both go through it. Never authenticate elsewhere. |
+| `internal/api/` | Admin REST handlers under `/api/admin`, and the login's three routes (`login.go`: `POST /login`, `POST /logout`, `GET /me`). | Routes only; logic in `service`. The login's routes are outside the bearer: `bearer.LoopbackOnly`, and the login under the origin check too. |
+| `internal/bearer/` | The one auth gate: `Wrap(svc, scope, next)` — and `WrapAdmin` for the admin API alone (`gate.go`): a bearer as on `/mcp`, or the session's cookie through `Service.SessionToken`, from the console's own origin (`SameOrigin`) and from loopback (`Loopback`, the TCP peer — never a header) alone; `LoopbackOnly` (404 to any other peer), `SetSessionCookie`, `Peer`. | MCP and admin API both go through it. Never authenticate elsewhere. `/mcp` keeps `Wrap` and reads no cookie — `internal/mcp/cookie_test.go` pins it. A bearer is exempt from the origin check; a session carries the `admin` scope alone and no bundle restriction. |
 | `internal/helixdb/` | The door to one HelixDB server: `Client.Exec` (an operation-tree request), `Client.Cypher` (one statement), `RetryPolicy` (a conflicting write — 409 — is sent again, a bounded number of times; an unknown outcome never is), `Ensure(ctx, dim)` (the graph's indexes: a missing one is built at every process's start; one that exists with another definition is refused) and `Indexes(dim)`. The graph's contract — every label, property and index — is the package comment of `schema.go`, the one place a label or an index is defined. | It speaks to the server and nothing else: the shape of the graph and every request live in `internal/store`. Nothing is sent that was not measured first ([docs/helixdb.md](docs/helixdb.md)). |
 | `internal/embed/` | `Provider` interface (`Embed`, `Dim`, `Name`), the OpenAI-compatible client (batches of 64 texts, `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` a request — 30 s by default, a batch that runs out of it split in halves down to one text — three attempts on what can change), `cache.go` (`NewCached`: the query vectors, 4 096 entries, keyed by the model's name — it holds vectors, never answers), `failover.go` (the same-model mirror, asked once when the first fails in a way that can change), `NewFake(dim)` for tests. | The fallback is sent the first endpoint's model name, dimensions and prefixes, under its own key: a mirror of another model shows as vectors of the wrong identity, which the per-chunk record refuses and makes again. |
 | `internal/httpx/` | JSON/error writers (`{"detail": ...}`), `StatusError`, query parsers. | |
 | `internal/mcp/` | The MCP server: `schemas.go` (every input schema, JSON: `additionalProperties: false`, every property described), one file per tool family — `tools.go` (memory, with `memory_edit`, `memory_changes` and the `fields` projection), `consolidation.go` and `consolidation_handlers.go` (the queue: `memory_inbox`, `memory_consolidate`), `tasks.go`, `skills.go`, `lint.go` — each with its tool, its typed input and output structs and its handler; `budget.go` (the byte budget: a window, a marker, a cut page); `cursor.go` (opaque, carrying its listing's filters); `server.go` (one SDK server per scope set, the five groups, the scope check, the house order of `tools/list`). | An output struct is the tool's output schema — the SDK derives it. [docs/mcp.md](docs/mcp.md) is the contract; §4 is the recipe. |
 | `internal/rerank/` | The optional cross-encoder stage: `generic` / `voyage` / `cohere` request shapes, `APIForHost`. | Off unless `CAPSA_RERANK_BASE_URL` is set; a failure falls back to the search order. |
-| `internal/service/` | Domain logic: import/export, put/deprecate, `Search` (vector → reranker → `lexRerank` → `diversify`; the word search as the fallback: BM25's order and `diversify`, no key-term boost), tokens, indexing, logs. `mayPutType` is the scopes rule of the Skill type — judged on the concept a write replaces as well as on the new file. | It never speaks to the graph: every request goes through `internal/store`. The reranker is given the best chunk of each of the first `RerankCandidates` concepts (`onePerConcept`), never the first chunks: the answer is of files ([journal 024](docs/journal/024-2026-12-04-the-reranker-judges-documents.md)). |
+| `internal/service/` | Domain logic: import/export, put/deprecate, `Search` (vector → reranker → `lexRerank` → `diversify`; the word search as the fallback: BM25's order and `diversify`, no key-term boost), tokens, indexing, logs, and `users.go` — the console's login: PBKDF2-HMAC-SHA256 at 600,000, the throttle (per login and per peer, in memory, an injectable clock), `Login`, `SessionToken` (ONE read), `Logout`, `ExpireSessions`, and `AddUser` with its company for the command line. `mayPutType` is the scopes rule of the Skill type — judged on the concept a write replaces as well as on the new file. | It never speaks to the graph: every request goes through `internal/store`. The reranker is given the best chunk of each of the first `RerankCandidates` concepts (`onePerConcept`), never the first chunks: the answer is of files ([journal 024](docs/journal/024-2026-12-04-the-reranker-judges-documents.md)). |
 | `internal/service/edit.go` | The expected version of a write (`ExpectVersion`, `MustNotExist`, `ErrVersionConflict`, `StoredVersion`), the section edits (`EditConcept` with `Edit{Section, Content, Append, Delete, Rename}`), `derived_from` (`DerivedFrom`, `ErrHumanReviewed`). | `expected_version` means one thing everywhere: absent is no check, `0` creates only, `n` must match. A retried write of unchanged content is a no-op success, never a conflict. A section edit refuses every Task (`ErrTaskBody`); a write that cites episodes refuses a `human-reviewed` concept. |
 | `internal/service/changes.go` | The change feed: `Changes(ctx, tok, since *int64, bundle, limit)` over the audit log — `Change{cursor, at, kind, actor, bundle, path, version}`, `ChangePage{changes, next, has_more}`. | Identifiers and versions only. An absent `since` is a baseline at the head; `0` is the beginning. The token's bundle restriction holds as on every read. |
 | `internal/service/consolidate.go` | The queue: `Inbox` (the waiting episodes after a cursor, grouped by the likeness of their backlog vectors, each group with its candidates; `mode: time` without a provider), `InboxEpisode`, `Consolidate` (the mark: `applied \| noop \| review`, idempotent, all-or-nothing), `EmbedEpisodes` (the worker's pass). | capsa proposes, the agent decides: no tool here writes a concept and no model is called. The audit row `episode.consolidate` carries identifiers only. |
@@ -242,7 +247,11 @@ that ran out before the write, which then runs under the same rule
 
 **Add an admin API route.** The logic as a `service` method first; then
 `internal/api/admin.go` `Register` → `route(method, path, handler)` (wrapped with the
-admin scope automatically). Respect the token's bundle restriction, which the code
+admin scope automatically, through `bearer.WrapAdmin`: a bearer, or the session's
+cookie). The login's three routes (`login.go`: `login`, `logout`, `me`) are the
+one exception: outside the bearer, inside `bearer.LoopbackOnly`, and the login
+under the origin check (`fromConsoleOrigin`) too — a new route of the console is
+not. Respect the token's bundle restriction, which the code
 draws in three places: a **read** of a bundle goes through the service (`visible`:
 a foreign bundle answers 404 like an unknown one); a **write** into a bundle starts
 with `existingBundle(r, slug)` (404 for an unknown bundle — the admin API never
@@ -308,7 +317,12 @@ read from its root, and exits non-zero on a licence it does not recognise or a
 `docs/licenses/notices/<module>/` (`docs/licenses/README.md` has the inventory
 and the method). A licence the script has never seen gets a signature in the
 script; a `NOTICE` file fails CI until the copy exists — the release ships
-`docs/licenses/notices/**` and a generated `THIRD-PARTY.md`.
+`docs/licenses/notices/**` and a generated `THIRD-PARTY.md`. The HelixDB
+image's tag is the container's line (v0.0.N), not the engine's version: when
+the tag moves, the release whose notes name it («Default the CLI to Docker
+v0.0.N») is looked up, and the engine's version in the person-facing texts
+(the README, CONTRIBUTING, the env template, the Dockerfile's comment,
+`server.json`, the setup skill, the landing) moves in the same pull request.
 
 **Run parallel agents.** One worktree and one branch per agent, cut from the
 same commit of `main` (`git worktree add ../capsa-x -b feat/x main`). The
@@ -458,6 +472,18 @@ minutes away from its first write.
 - A `read`-scope token gets 401/403 from anything that writes; the admin API needs the
   `admin` scope, and a bundle-restricted admin token sees only its bundles — the
   routes of the whole installation answer 403 (SECURITY.md, "Tokens").
+- On the admin API four answers look alike and differ. **401**: no credentials, a
+  session that ran out or belongs to a disabled user (its cookie is cleared), or a
+  session cookie from outside loopback. **403**: a token without the scope, or a
+  session cookie from another origin (`Sec-Fetch-Site` is neither `same-origin` nor
+  `none`, and `Origin`'s host is not `Host`) — the session is left untouched, and the
+  login route itself is under that check. **404**: `/admin/`, its files and the
+  login's routes to a peer that is not loopback. **429**: a login throttled — four
+  failures of one login or one peer inside a minute, `Retry-After: 60`, the password
+  not hashed. A bearer is exempt from the origin check, and `/mcp` reads no cookie:
+  a request to `/mcp` with a cookie and no bearer is 401. Behind the operator's
+  proxy every browser is one peer to the throttle (a trusted-proxy setting is the
+  owner's to rule on).
 - `write` does not imply `skills` and neither does `admin`: a write of a `type: Skill`
   concept without the `skills` scope is refused in `service.PutConcept`, whatever
   path it takes (`memory_put`, `memory_deprecate`, the admin editor).
@@ -552,7 +578,7 @@ what follows the release is listed as *next*.
    (`internal/service/skills.go`), the separate `skills` scope, the tools
    `skill_list`, `skill_get`, `skill_put`, `skill_deprecate`, and the admin
    routes; and a skill as a folder (item 4).
-7. **The OKF linter** — done: 46 rules in `okf`, `capsa lint` with `--fix`, the
+7. **The OKF linter** — done: 47 rules in `okf`, `capsa lint` with `--fix`, the
    service's `LintBundle`/`FixBundle`, the `okf_lint` tool and the admin routes
    (`docs/lint.md`).
 8. **MCP revision 2026-07-28** — done on `main`: the official SDK

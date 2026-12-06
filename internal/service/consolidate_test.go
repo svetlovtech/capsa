@@ -53,7 +53,7 @@ type inboxFixture struct {
 func newInboxFixture(t *testing.T, cfg Config) *inboxFixture {
 	t.Helper()
 	client := testdb.New(t)
-	counting := &countingEmbedder{Fake: embed.NewFake(1024)}
+	counting := &countingEmbedder{Fake: embed.NewFake(store.VectorDim)}
 	repo := store.New(client)
 	return &inboxFixture{svc: New(repo, counting, slog.New(slog.DiscardHandler), cfg), repo: repo, client: client, embeds: counting}
 }
@@ -628,7 +628,7 @@ func TestEmbedEpisodes(t *testing.T) {
 
 	// A text the provider refuses: the others are embedded, it stays
 	// un-embedded, and the error says so.
-	picky := &countingEmbedder{Fake: embed.NewFake(1024), refuse: func(s string) bool { return strings.Contains(s, "POISON") }}
+	picky := &countingEmbedder{Fake: embed.NewFake(store.VectorDim), refuse: func(s string) bool { return strings.Contains(s, "POISON") }}
 	broken := newInboxFixture(t, Config{})
 	broken.svc = New(store.New(broken.client), picky, slog.New(slog.DiscardHandler), Config{})
 	bw := token(t, broken.svc, store.ScopeRead, store.ScopeWrite)
@@ -651,7 +651,7 @@ func TestEmbedEpisodes(t *testing.T) {
 	for i := range 2 * embedEpisodeProbe {
 		remember(t, broken.svc, bw, "kb", fmt.Sprintf("%s %d", harborMore, i))
 	}
-	down := &countingEmbedder{Fake: embed.NewFake(1024), down: true}
+	down := &countingEmbedder{Fake: embed.NewFake(store.VectorDim), down: true}
 	out := New(store.New(broken.client), down, slog.New(slog.DiscardHandler), Config{})
 	n, err = out.EmbedEpisodes(t.Context(), 256)
 	require.Error(t, err)
@@ -664,7 +664,7 @@ func TestEmbedEpisodes(t *testing.T) {
 	fresh := newInboxFixture(t, Config{})
 	fw := token(t, fresh.svc, store.ScopeRead, store.ScopeWrite)
 	remember(t, fresh.svc, fw, "kb", harborNote)
-	dead := New(store.New(fresh.client), &countingEmbedder{Fake: embed.NewFake(1024), down: true}, slog.New(slog.DiscardHandler), Config{})
+	dead := New(store.New(fresh.client), &countingEmbedder{Fake: embed.NewFake(store.VectorDim), down: true}, slog.New(slog.DiscardHandler), Config{})
 	page, err = dead.Inbox(t.Context(), fw, "kb", 0, 0)
 	require.NoError(t, err)
 	assert.Equal(t, "time", page.Mode, "nothing on the page has a vector: nothing to group by")
@@ -699,7 +699,7 @@ func TestInboxKeepsTheEmbeddingModel(t *testing.T) {
 
 	// The model changes: the queue is pending again, whole; a read embeds
 	// what it can and groups nothing on the old model's vectors.
-	other := &namedEmbedder{countingEmbedder: &countingEmbedder{Fake: embed.NewFake(1024)}, name: "another-model"}
+	other := &namedEmbedder{countingEmbedder: &countingEmbedder{Fake: embed.NewFake(store.VectorDim)}, name: "another-model"}
 	switched := New(store.New(f.client), other, slog.New(slog.DiscardHandler), Config{})
 	unembedded, err := f.repo.ListUnembeddedEpisodes(ctx, "", "another-model", 10)
 	require.NoError(t, err)
@@ -724,7 +724,7 @@ func TestInboxKeepsTheEmbeddingModel(t *testing.T) {
 	}
 	_, err = many.svc.EmbedEpisodes(ctx, 256)
 	require.NoError(t, err)
-	renamed := &namedEmbedder{countingEmbedder: &countingEmbedder{Fake: embed.NewFake(1024)}, name: "renamed"}
+	renamed := &namedEmbedder{countingEmbedder: &countingEmbedder{Fake: embed.NewFake(store.VectorDim)}, name: "renamed"}
 	over := New(store.New(many.client), renamed, slog.New(slog.DiscardHandler), Config{})
 	page, err = over.Inbox(ctx, mw, "kb", 0, 100)
 	require.NoError(t, err)

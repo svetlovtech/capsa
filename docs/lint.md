@@ -116,8 +116,9 @@ and fixing a fixed file changes nothing.
 | `CAPSA-W001` | warning | capsa: Skill | A Skill has no description: an agent cannot tell when to use it. | `description` from the first prose line |
 | `CAPSA-W002` | warning | capsa: Task | A Task status is not one of open, in_progress, done, failed, cancelled. |  |
 | `CAPSA-W003` | warning | capsa: Task | x-capsa-depends-on names a concept that is missing from the bundle, or one that is not a Task. |  |
+| `CAPSA-W004` | warning | capsa: Task | A Task's x-capsa-rank is not an integer. |  |
 
-46 rules: 6 errors, 26 warnings, 14 infos. `capsa lint --rules` prints the same
+47 rules: 6 errors, 27 warnings, 14 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
 reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task and
 Skill model of capsa: `type: Task` with `x-capsa-depends-on: [ids]` (concept
