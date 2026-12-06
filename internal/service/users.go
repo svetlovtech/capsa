@@ -82,11 +82,11 @@ func hashPassword(password string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", fmt.Errorf("password salt: %w", err)
 	}
-	return pbkdf2Encoded(password, salt, PasswordIterations, keyBytes)
+	return pbkdf2Encoded(password, salt, PasswordIterations)
 }
 
-func pbkdf2Encoded(password string, salt []byte, iter, length int) (string, error) {
-	key, err := pbkdf2.Key(sha256.New, password, salt, iter, length)
+func pbkdf2Encoded(password string, salt []byte, iter int) (string, error) {
+	key, err := pbkdf2.Key(sha256.New, password, salt, iter, keyBytes)
 	if err != nil {
 		return "", fmt.Errorf("password hash: %w", err)
 	}
@@ -103,7 +103,7 @@ var dummyHash = sync.OnceValue(func() string {
 	if _, err := rand.Read(salt); err != nil {
 		return ""
 	}
-	h, _ := pbkdf2Encoded("", salt, PasswordIterations, keyBytes)
+	h, _ := pbkdf2Encoded("", salt, PasswordIterations)
 	return h
 })
 
