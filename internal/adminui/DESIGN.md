@@ -277,6 +277,31 @@ is not promised at a glance past a few thousand concepts; what a larger
 bundle should ask for instead — a degree and a chunk count kept on the
 concept in its own write, so that the top of a ranking is one indexed page —
 is a decision to take, not a line of this console's yet.
+**The pulse (`/pulse`).** The change feed and the query log as a picture. The
+question above it: «is the memory alive — who writes, when, how much — and what
+do the queries fail to find?». The last 7, 30 or 90 days, in UTC. No request of
+its own while its two listings hold their rows: the page counts
+`/api/admin/audit` and `/api/admin/queries` (a page of 1,000 each) on the client
+and asks `GET /api/admin/pulse?days=` only when a listing is cut at its page or
+answers 403 to a bundle-restricted admin token — then the server counts, over
+the token's bundles alone. **What is drawn is identifiers and counters only:** a
+search's row carries its tool, mode, latency and count, never its text. The
+timeline is a lane a kind and a column a day, the count as the height on a
+square-root scale (one day of an import would flatten every other day on a
+linear one), who wrote in the line above. The heat map is weekday × hour: the
+count as the fill, the share that came back empty as the danger ink from the top
+of the cell — said in numbers too, without a click. Under it two lines, the
+latency's p50 and p95 an hour of the day, with the empty share as a mark on a
+right-hand scale of its own (0–100 %), not on the milliseconds'. A pointer over
+a cell names its numbers; a click on a day — or the Rows button of its row —
+filters the two listings through `?day=`, the page's own parameter, so the URL
+is the filter. Three tables carry the same numbers; two of them are closed until
+asked, and a keyboard opens them. **What it leaves out:** a write that changed
+nothing; a kind the feed does not carry; and an import's concepts — an import is
+one `bundle.import` row in the feed, so a day that received 898 concepts shows
+one change, not 898 (measured 2026-12-06: the timeline said 3 for a stand
+holding 904 new concepts). A lone hour of searches draws no line — two points
+make one — only the empty share's mark and the table's numbers.
 
 ## Rules for changes
 
@@ -460,6 +485,33 @@ system Chrome, no browser download), twice:
    **Not run:** the drive against a stub of the routes, the keyboard alone
    (the drive checks that the arrows, + and − do not throw), and the same
    numbers on a quiet host.
+10. **The pulse (2026-12-06).** The same Chrome, the same four widths, over the
+    built bundle against the live stand (the pinned image with the benchmark
+    corpus, the smoke test's bundles and 152 searches through `/mcp`, 61 of them
+    empty): **122 checks, 0 failures** — 30 at each width and the two of the
+    path a session cannot show (the listings answered 403, the counts from
+    `/pulse`, with the requests intercepted; the server's count equal to the
+    client's). The lede names the question; the timeline is a named image, a
+    lane a kind and thirty columns; the heat map is 7 × 24 and named; the empty
+    share is said without a click and inked from the top of a cell; a hover on
+    each chart names its numbers and asks nothing; a click on a day filters the
+    rows through `?day=` and the keyboard clears it; `?day=` in the URL opens
+    the page filtered; the tables carry the same numbers and the keyboard opens
+    the two closed ones; no query's text is on the page (the benchmark's 75
+    questions looked for by path); the page asks nothing beyond its two
+    listings, and the refresh the same two again; no sideways scroll at any
+    width, the tables open and the rows shown; the dark mode; no console or page
+    error. **The page is drawn 215–271 ms after the navigation** on a host at
+    load 3–6 with the suite beside it. The drive found three defects, fixed: the
+    two lines' path opened with `L` when the first search was not at hour 0 —
+    the browser refused it and drew nothing, with an error in the console on
+    every load; thirty days of the table stood between the two charts and kept
+    the heat map off the first screen — the table is closed until asked; and at
+    390 the timeline's labels ran into one another — every tenth day is named
+    there. **Not run:** the AA contrast gate on this screen, a listing cut at
+    its page against a live server (the 403 path stands for the server's count),
+    and a month of changes and searches spread over its days — the stand's all
+    fell on one day, so the timeline shows one column and the heat map one cell.
 
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an

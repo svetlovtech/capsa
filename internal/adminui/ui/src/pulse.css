@@ -276,3 +276,12 @@ circle.pulse-dot {
 .pulse-lists .table-wrap {
   min-width: 0;
 }
+
+/* A narrow page: the timeline's columns are 6 px apart, and a label every
+   five days ran into its neighbour (the drive at 390) — every tenth day and
+   the last are named; the rest are the table's. */
+@media (max-width: 639px) {
+  .pulse-timeline .pulse-axis:not(.pulse-axis-major):not(.pulse-axis-last) {
+    visibility: hidden;
+  }
+}
