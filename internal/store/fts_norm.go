@@ -17,13 +17,11 @@ import (
 // The word search's opt-in normalisation (CAPSA_FTS_NORM=1). The engine's
 // index tokenises without stemming and names no language, so a Russian
 // question in another case than the document finds it by the luck of an
-// exact form, and an identifier written in camelCase (memoryChanges) only
-// as a whole. With the setting on, a write stores a chunk's normalised
+// exact form. With the setting on, a write stores a chunk's normalised
 // heading and text as a second property, text_norm, under a BM25 index of
 // its own, and the word search asks of that property, the query made by the
-// same normaliser: a Russian word as its stem, an identifier as its whole
-// form and as its words. Nothing here calls a model, and with the setting off nothing of this is
-// on any path: the search reads `text` as it did.
+// same normaliser. Nothing here calls a model, and with the setting off
+// nothing of this is on any path: the search reads `text` as it did.
 
 // PropTextNorm is a chunk's normalised property: its heading and its text,
 // word by word, as normWords makes them. Its index is helixdb.IdxChunkTextNorm.
@@ -37,14 +35,11 @@ func normChunkText(heading, text string) string {
 }
 
 // normWords normalises a text as the index tokenises it: a term is a run of
-// letters or digits and everything else separates terms. An identifier
-// written in camelCase is cut where its words meet (cutIdentifier): its
-// whole form in lower case is kept, then its parts, lower-cased and left as
-// they are — an identifier is not stemmed. Any other term is lower-cased and its `ё` made
-// `е`; one of Cyrillic letters only is reduced to its stem (stemRU); any
-// other is left as it is — a Latin word is the engine's to split, so it is
-// found as with the setting off. The terms are joined by one space, which is
-// all the tokeniser needs.
+// letters or digits and everything else separates terms. A term is
+// lower-cased and its `ё` made `е`; one of Cyrillic letters only is reduced
+// to its stem (stemRU); any other is left as it is — a Latin identifier is
+// the engine's to split, so it is found as today. The terms are joined by
+// one space, which is all the tokeniser needs.
 func normWords(text string) string {
 	var b strings.Builder
 	b.Grow(len(text))
@@ -62,73 +57,20 @@ func normWords(text string) string {
 			}
 			end += size
 		}
-		if parts := cutIdentifier(text[:end]); parts != nil {
-			// The whole form beside the parts: a spelling of the identifier
-			// in lower case alone is not cut, and it must find the chunk as
-			// it did with the setting off.
-			writeTerm(&b, strings.ToLower(text[:end]))
-			for _, part := range parts {
-				writeTerm(&b, strings.ToLower(part))
-			}
-		} else {
-			writeTerm(&b, normTerm(text[:end]))
+		if b.Len() > 0 {
+			b.WriteByte(' ')
 		}
+		b.WriteString(normTerm(text[:end]))
 		text = text[end:]
 	}
 	return b.String()
-}
-
-// writeTerm appends a normalised term to the text, one space between terms.
-func writeTerm(b *strings.Builder, term string) {
-	if b.Len() > 0 {
-		b.WriteByte(' ')
-	}
-	b.WriteString(term)
 }
 
 // isTermRune reports whether a rune continues a term, as in the engine's
 // index: a letter or a digit.
 func isTermRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-// cutIdentifier cuts a term where an identifier is written in camelCase and
-// answers its parts in the term's own case, or nil when the term is not cut:
-// before an upper-case letter that follows a lower-case letter or a digit
-// (memoryChanges → memory, changes; bge3Small → bge3, small), and before
-// the word that ends a run of two capitals at least (HTTPServer → http,
-// server; IPv4 is not cut — one capital is no run). A capital that a digit
-// follows ends no run (UTF8String → utf8, string), and a term with no
-// upper-case letter but its first is not an identifier (BM25, backend,
-// Russian): it is one term.
-func cutIdentifier(term string) []string {
-	var cuts []int
-	for at := 0; at < len(term); {
-		r, size := utf8.DecodeRuneInString(term[at:])
-		if at > 0 && unicode.IsUpper(r) {
-			before, bs := utf8.DecodeLastRuneInString(term[:at])
-			first, _ := utf8.DecodeLastRuneInString(term[:at-bs])
-			after, _ := utf8.DecodeRuneInString(term[at+size:])
-			switch {
-			case unicode.IsLower(before) || unicode.IsDigit(before),
-				unicode.IsUpper(first) && unicode.IsUpper(before) && unicode.IsLower(after):
-				cuts = append(cuts, at)
-			}
-		}
-		at += size
-	}
-	if cuts == nil {
-		return nil
-	}
-	parts := make([]string, 0, len(cuts)+1)
-	start := 0
-	for _, c := range cuts {
-		parts = append(parts, term[start:c])
-		start = c
-	}
-	return append(parts, term[start:])
-}
-
-// normTerm normalises one term that is not an identifier cut by
-// cutIdentifier.
+// normTerm normalises one term.
 func normTerm(term string) string {
 	t := strings.ToLower(term)
 	cyrillic := true
