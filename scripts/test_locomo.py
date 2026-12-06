@@ -1,9 +1,19 @@
 """Regression tests for evidence alignment. Run python3 scripts/test_locomo.py."""
+import random
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 
-from locomo import make_questions, write_sessions
+from locomo import (
+    context_of,
+    estimate,
+    make_questions,
+    sessions_of,
+    stratified,
+    verdict_of,
+    window_of,
+    write_sessions,
+)
 
 
 class SessionEvidenceTest(TestCase):
@@ -40,5 +50,77 @@ class SessionEvidenceTest(TestCase):
             make_questions(sample, 0, turns, {"locomo_0_qa0": {"question": "Another question"}}, [])
 
 
+class JudgeArmTest(TestCase):
+    """The three arms' contexts, the sample and the judge's reading of a reply: no model, no network."""
+
+    def test_the_arms_contexts(self):
+        docs = {
+            "conv-1/session-01": "a" * 400,
+            "conv-1/session-02": "b" * 1200,
+            "conv-1/session-03": "c" * 800,
+            "conv-2/session-01": "d" * 4000,
+        }
+        self.assertEqual(
+            window_of({p: t for p, t in docs.items() if p.startswith("conv-1/")}, 500),
+            (["conv-1/session-02", "conv-1/session-03"], 500),
+        )
+        self.assertEqual(
+            window_of({p: t for p, t in docs.items() if p.startswith("conv-1/")}, 499),
+            (["conv-1/session-02"], 300),
+        )  # the first that does not fit ends it
+        self.assertEqual(
+            window_of(docs, 500), ([], 0)
+        )  # another conversation's longest is not this one's window
+        ranked = {
+            "locomo_0_qa0": {
+                "paths": ["conv-1/session-01", "conv-1/session-01", "conv-1/session-02"]
+            }
+        }
+        self.assertEqual(
+            sessions_of(ranked["locomo_0_qa0"]["paths"], 5),
+            ["conv-1/session-01", "conv-1/session-02"],
+        )
+        self.assertEqual(
+            sessions_of(ranked["locomo_0_qa0"]["paths"], 1), ["conv-1/session-01"]
+        )
+        q = {"id": "locomo_0_qa0", "conversation": "conv-1"}
+        self.assertEqual(context_of("no-memory", q, docs, ranked, 5, 500), [])
+        self.assertEqual(
+            context_of("capsa", q, docs, ranked, 5, 500),
+            ["conv-1/session-01", "conv-1/session-02"],
+        )
+        self.assertEqual(
+            context_of("full-context", q, docs, ranked, 5, 500),
+            ["conv-1/session-02", "conv-1/session-03"],
+        )
+        with self.assertRaisesRegex(ValueError, "unknown arm"):
+            context_of("grep", q, docs, ranked, 5, 500)
+
+    def test_the_sample_is_seeded_and_in_the_categories_shares(self):
+        questions = [
+            dict(id=f"q{i}", category=str(1 + i % 2), gold=["g"]) for i in range(100)
+        ]
+        questions += [dict(id="neg", category="5", gold=[])]
+        first = stratified(questions, 20, random.Random(2026))
+        self.assertEqual(first, stratified(questions, 20, random.Random(2026)))
+        self.assertEqual(len(first), 20)
+        self.assertEqual(sum(q["category"] == "1" for q in first), 10)
+        self.assertNotIn("neg", first)
+        self.assertEqual(
+            stratified(questions, 250, random.Random(1)),
+            sorted(questions[:100], key=lambda q: q["id"]),
+        )
+
+    def test_the_verdict_is_one_word(self):
+        self.assertIs(verdict_of("CORRECT"), True)
+        self.assertIs(verdict_of(" wrong."), False)
+        self.assertIs(verdict_of("I cannot decide"), None)
+        self.assertIs(verdict_of("neither correct nor wrong"), None)
+
+    def test_the_estimate_is_bytes_over_four(self):
+        self.assertEqual(estimate("abcd"), 1)
+        self.assertEqual(estimate("abc"), 1)
+        self.assertEqual(estimate(""), 0)
+        self.assertEqual(estimate("é" * 4), 2)
 if __name__ == "__main__":
     main()
