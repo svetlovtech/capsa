@@ -261,24 +261,50 @@ type IndexingRow struct {
 	Pending  int64  `json:"pending"`
 }
 
-// Indexing is the state of the indexing over every bundle — a row a bundle,
-// by slug — and the totals: every chunk, and those with a vector of the
-// configured identity among them, the strip's «chunks indexed of all». The
-// totals are the rows' own counts added up: the engine's groupCounts of the
-// listing's one request, never a scan and never a count of the whole label
-// (a bare Count() over the label answered 0 on a graph that held chunks —
-// not understood, so not asked; the report of step U1g has the numbers).
-func (s *Service) Indexing(ctx context.Context) (rows []IndexingRow, indexed, total int64, err error) {
+// IndexingRows is the indexing of each bundle, a row a bundle, by slug: the
+// listing's one request. Its groupCounts walk every chunk of the graph —
+// 75 ms at 1,003 chunks (the report of step U1g) — so a screen asks it on a
+// refresh, never on a poll.
+func (s *Service) IndexingRows(ctx context.Context) ([]IndexingRow, error) {
 	bundles, err := s.ListBundles(ctx)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, err
 	}
-	rows = make([]IndexingRow, 0, len(bundles))
+	rows := make([]IndexingRow, 0, len(bundles))
 	for i := range bundles {
 		b := &bundles[i]
 		rows = append(rows, IndexingRow{Slug: b.Slug, Concepts: b.Concepts, Chunks: b.Chunks, Indexed: b.Indexed, Pending: int64(b.Pending)})
-		total += b.Chunks
-		indexed += b.Indexed
+	}
+	return rows, nil
+}
+
+// IndexingTotals is the strip's «chunks indexed of all» without the rows:
+// every chunk, and those with a vector of the configured identity among
+// them — the total less the ones pending for it, the rule of the listing's
+// rows. Two counts over the label, a request each, for the poll: never a
+// count of the whole label beside a filtered one (two in one request once
+// came back under each other's names — not understood, so not asked; the
+// report of step U1g has the numbers), and never a counter a write keeps.
+func (s *Service) IndexingTotals(ctx context.Context) (indexed, total int64, err error) {
+	total, err = s.repo.CountChunks(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("indexing totals: %w", err)
+	}
+	pending, err := s.repo.CountPendingChunks(ctx, "", s.chunkIdentity())
+	if err != nil {
+		return 0, 0, fmt.Errorf("indexing totals: %w", err)
+	}
+	return total - int64(pending), total, nil
+}
+
+// Indexing is the rows with the totals added up off them.
+func (s *Service) Indexing(ctx context.Context) (rows []IndexingRow, indexed, total int64, err error) {
+	if rows, err = s.IndexingRows(ctx); err != nil {
+		return nil, 0, 0, err
+	}
+	for i := range rows {
+		total += rows[i].Chunks
+		indexed += rows[i].Indexed
 	}
 	return rows, indexed, total, nil
 }

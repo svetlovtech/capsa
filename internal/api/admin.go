@@ -364,9 +364,11 @@ type statusView struct {
 	ChunksIndexed int64 `json:"chunks_indexed"`
 	ChunksTotal   int64 `json:"chunks_total"`
 	// Bundles is the indexing of each bundle, by slug: its concepts, its
-	// chunks, the indexed and the pending ones. ChunksIndexed and ChunksTotal
-	// are these rows' counts added up.
-	Bundles []service.IndexingRow `json:"bundles"`
+	// chunks, the indexed and the pending ones — answered to `?rows=1`
+	// alone: the listing walks every chunk, and the poll asks the totals
+	// without it. ChunksIndexed and ChunksTotal are the same counts, and the
+	// rows add up to them.
+	Bundles []service.IndexingRow `json:"bundles,omitempty"`
 	// Memory is capsa's own process — the heap in use and the resident size,
 	// in bytes. capsa reads no state from the engine; its memory is the
 	// engine's own to report.
@@ -405,11 +407,13 @@ func processMemory() memoryView {
 
 // status reports whether vector search is available, how many episodes wait,
 // how many chunks carry a stale vector, the indexing — the chunks with a
-// vector of the configured identity over all of them, and a row a bundle —
-// and the process's memory. It is whole-installation data: a bundle-restricted
-// token reads a bundle's row on /bundles, which shows it its bundles alone.
-// capsa stores plaintext and nothing seals: there is no content state to
-// report.
+// vector of the configured identity over all of them — and the process's
+// memory. The screen polls it bare: two counts, no walk over the chunks.
+// `?rows=1` adds a row a bundle, the listing that walks every chunk (75 ms
+// at 1,003 chunks), which the screen asks on a mount and on a refresh alone.
+// It is whole-installation data: a bundle-restricted token reads a bundle's
+// row on /bundles, which shows it its bundles alone. capsa stores plaintext
+// and nothing seals: there is no content state to report.
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
 		return
@@ -424,13 +428,20 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	rows, indexed, total, err := h.svc.Indexing(r.Context())
+	indexed, total, err := h.svc.IndexingTotals(r.Context())
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
-	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), EpisodesWaiting: waiting, StaleEmbeddings: stale, Reranker: h.svc.RerankerName(),
-		ChunksIndexed: indexed, ChunksTotal: total, Bundles: rows, Memory: processMemory()}, nil)
+	view := statusView{Embeddings: h.svc.HasEmbeddings(), EpisodesWaiting: waiting, StaleEmbeddings: stale, Reranker: h.svc.RerankerName(),
+		ChunksIndexed: indexed, ChunksTotal: total, Memory: processMemory()}
+	if r.URL.Query().Get("rows") == "1" {
+		if view.Bundles, err = h.svc.IndexingRows(r.Context()); err != nil {
+			respond(w, nil, err)
+			return
+		}
+	}
+	respond(w, view, nil)
 }
 
 // listEpisodes is the bundle's episode log as the console lists it: the
