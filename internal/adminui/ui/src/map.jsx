@@ -791,7 +791,11 @@ function StarMap({ slug }) {
   )
 }
 
-export default function Map({ route }) {
+// MapScreen is the section's screen: /map (the bundles) or /map/<slug>. It is
+// not named `Map`: a top-level function is its module's own name, and every
+// `new Map(…)` of this file would then build the screen instead of the
+// collection — the map crashed on its first render until it took this name.
+export default function MapScreen({ route }) {
   const slug = route.split('/')[2]
   return slug ? <StarMap key={slug} slug={decodeURIComponent(slug)} /> : <MapHead />
 }
