@@ -122,6 +122,12 @@ services:
       # The profile: the model `embeddings` serves, the same entry of the
       # same variable (CAPSA_LOCAL_EMBEDDINGS_MODEL).
       - CAPSA_EMBEDDINGS_MODEL=${CAPSA_EMBEDDINGS_MODEL:-${COMPOSE_PROFILES:+${CAPSA_LOCAL_EMBEDDINGS_MODEL:-BAAI/bge-m3}}}
+      # The rest of the vectors' identity beside the model: the recipe and
+      # the width. The recipe is a bare name (see the header): unset, it
+      # keeps capsa's default (v2); set on the host or in .env, it reaches
+      # the container — a restored copy answers by meaning only under the
+      # identity its vectors were made with.
+      - CAPSA_EMBEDDINGS_RECIPE
       # The width of the model's vectors; unset is capsa's default (512). The
       # profile: the model's own width — asked for a narrower one, a model
       # without MRL is cut, not made.
