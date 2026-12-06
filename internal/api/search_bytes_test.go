@@ -34,7 +34,7 @@ import (
 // fictional concepts.
 func TestSearchAnswerBytes(t *testing.T) {
 	repo := store.New(testdb.New(t))
-	svc := service.New(repo, embed.NewFake(1024), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankCandidates: 20})
+	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{Reranker: &stubReranker{}, RerankCandidates: 20})
 	admin, _, err := svc.CreateToken(t.Context(), "test", "admin", []string{store.ScopeRead, store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	tok, err := svc.Authenticate(t.Context(), admin)

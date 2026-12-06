@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 func texts(hits []Hit) []string {
@@ -41,7 +43,7 @@ func sortedPaths(hits []Hit) []string {
 // another model's vector are not candidates. Equal scores come back as the
 // older concept's first, then in the chunk's place.
 func TestSearchVectorRanksTheConfiguredModelsChunks(t *testing.T) {
-	r := newRepo(t)
+	r := NewDim(testdb.NewDim(t, FirstVectorDim), FirstVectorDim) // a graph made before the model was recorded is 1024 wide
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
 	ops := seedBundle(t, r, "ops")
@@ -50,15 +52,15 @@ func TestSearchVectorRanksTheConfiguredModelsChunks(t *testing.T) {
 	lab := seedFull(t, r, ops, &conceptSpec{path: "hosts/dev-lab"})
 	legacy := seedFull(t, r, kb, &conceptSpec{path: "old/legacy"})
 	foreign := seedFull(t, r, kb, &conceptSpec{path: "other/model"})
-	seedChunk(t, r, chat, &chunkSpec{heading: "chat", text: "chat chunk", vec: unit(0), model: "m"})
-	seedChunk(t, r, chat, &chunkSpec{ord: 1, heading: "chat", text: "second chunk", vec: unit(7), model: "m"})
+	seedChunk(t, r, chat, &chunkSpec{heading: "chat", text: "chat chunk", vec: unitAt(FirstVectorDim, 0), model: "m"})
+	seedChunk(t, r, chat, &chunkSpec{ord: 1, heading: "chat", text: "second chunk", vec: unitAt(FirstVectorDim, 7), model: "m"})
 	seedChunk(t, r, chat, &chunkSpec{ord: 2, text: "pending chunk"})
-	seedChunk(t, r, joy, &chunkSpec{text: "joy chunk", vec: unit(7), model: "m"})
-	seedChunk(t, r, lab, &chunkSpec{text: "lab chunk", vec: unit(0), model: "m"})
-	seedChunk(t, r, legacy, &chunkSpec{text: "legacy chunk", vec: unit(7)}) // made before the model was recorded
-	seedChunk(t, r, foreign, &chunkSpec{text: "other chunk", vec: unit(7), model: "other"})
+	seedChunk(t, r, joy, &chunkSpec{text: "joy chunk", vec: unitAt(FirstVectorDim, 7), model: "m"})
+	seedChunk(t, r, lab, &chunkSpec{text: "lab chunk", vec: unitAt(FirstVectorDim, 0), model: "m"})
+	seedChunk(t, r, legacy, &chunkSpec{text: "legacy chunk", vec: unitAt(FirstVectorDim, 7)}) // made before the model was recorded
+	seedChunk(t, r, foreign, &chunkSpec{text: "other chunk", vec: unitAt(FirstVectorDim, 7), model: "other"})
 
-	q := unit(7)
+	q := unitAt(FirstVectorDim, 7)
 	hits, err := r.SearchVector(ctx, q, &Filter{EmbeddingModel: "m"}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 5, "every chunk of the model's and of no recorded model; pending and another model's are left out")
@@ -99,18 +101,14 @@ func TestSearchVectorRanksTheConfiguredModelsChunks(t *testing.T) {
 		_, err := r.SearchVector(ctx, bad, &Filter{EmbeddingModel: "m"}, 10)
 		assert.ErrorContains(t, err, "dimensions, want", name)
 	}
-	for name, bad := range map[string][]float32{"NaN": nan(), "zero": make([]float32, VectorDim)} {
+	nanWide := unitAt(FirstVectorDim, 0)
+	nanWide[0] = float32(math.NaN())
+	for name, bad := range map[string][]float32{"NaN": nanWide, "zero": make([]float32, FirstVectorDim)} {
 		_, err := r.SearchVector(ctx, bad, &Filter{EmbeddingModel: "m"}, 10)
 		assert.ErrorContains(t, err, "unusable", name)
 	}
 	_, err = r.SearchVector(ctx, q, &Filter{}, 10)
 	assert.ErrorContains(t, err, "needs the model", "a vector search without the model is refused: another model's chunks would be ranked beside it")
-}
-
-func nan() []float32 {
-	v := make([]float32, VectorDim)
-	v[0] = float32(math.NaN())
-	return v
 }
 
 // Every filter of Filter holds in both modes as a prefilter — the token's

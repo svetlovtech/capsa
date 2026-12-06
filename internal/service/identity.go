@@ -9,15 +9,15 @@ import (
 // VectorIdentity is what a stored vector is recorded with and ranked by —
 // the one rule, for a chunk's vector and for an episode's. It is the
 // model's name; under recipe v2 the recipe after it (`<model>@v2`); and the
-// width after that when it is not the shipped 1024 (`<model>@512`,
-// `<model>@v2@512`).
+// width after that at any other width (`<model>@768`, `<model>@v2@768`).
 //
 // The bare names are what every graph stored before the width was a setting
-// carries, and every vector in such a graph is 1024 wide — the only width
-// there was — so those graphs stay valid. At another width the identity is
-// another one: a vector of another width is never ranked with the configured
-// one, it is pending, and `capsa index` makes it again — a change of width
-// is a change of model. "" without a model.
+// carries, and every vector in such a graph is FirstVectorDim wide — the
+// only width there was — so those graphs stay valid whatever the shipped
+// width becomes; the shipped width (VectorDim) carries them too. At another
+// width the identity is another one: a vector of another width is never
+// ranked with the configured one, it is pending, and `capsa index` makes it
+// again — a change of width is a change of model. "" without a model.
 func VectorIdentity(model string, titleFirst bool, dim int) string {
 	if model == "" {
 		return ""
@@ -25,7 +25,7 @@ func VectorIdentity(model string, titleFirst bool, dim int) string {
 	if titleFirst {
 		model += "@" + RecipeV2
 	}
-	if dim > 0 && dim != store.VectorDim {
+	if dim > 0 && dim != store.VectorDim && dim != store.FirstVectorDim {
 		model += "@" + strconv.Itoa(dim)
 	}
 	return model
