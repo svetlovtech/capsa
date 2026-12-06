@@ -63,9 +63,9 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 	// The base URL passes through the same way, with the profile's value as
 	// the second default; the width is a bare entry now
 	// (TestComposeLocalEmbeddingsProfile).
-	for _, k := range []string{"CAPSA_RERANK_BASE_URL", "CAPSA_TOOLS",
-		"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
-		"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS"} {
+	for _, k := range []string{envRerankBaseURL, envTools,
+		envEmbeddingsFallbackURL, envEmbeddingsFallbackAPIKey, envEmbeddingsDataCollection,
+		envEmbeddingsTimeoutSeconds} {
 		assert.Equal(t, "${"+k+":-}", env[k], "%s passes through, and an unset value is off, not a default written here", k)
 	}
 	// No setting takes a key: capsa stores plaintext, and nothing reads one.
@@ -90,7 +90,7 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 	}
 	slices.Sort(bareNames)
 	assert.Equal(t, []string{
-		"CAPSA_EMBEDDINGS_DIM", "CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_RECIPE",
+		envEmbeddingsDim, "CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", envEmbeddingsRecipe,
 	}, bareNames, "no default here, not even an empty one")
 }
 
@@ -156,8 +156,8 @@ func TestComposeLocalEmbeddingsProfile(t *testing.T) {
 		name, value, _ := strings.Cut(entry, "=")
 		env[name] = value
 	}
-	assert.Equal(t, "${CAPSA_EMBEDDINGS_BASE_URL:-${COMPOSE_PROFILES:+http://embeddings:8080/v1}}", env["CAPSA_EMBEDDINGS_BASE_URL"])
-	assert.Contains(t, capsa.Environment, "CAPSA_EMBEDDINGS_DIM",
+	assert.Equal(t, "${CAPSA_EMBEDDINGS_BASE_URL:-${COMPOSE_PROFILES:+http://embeddings:8080/v1}}", env[envEmbeddingsBaseURL])
+	assert.Contains(t, capsa.Environment, envEmbeddingsDim,
 		"the width is a bare entry: no default written here, capsa's own (1024) is the model's")
 	assert.Equal(t, "${CAPSA_EMBEDDINGS_MODEL:-${COMPOSE_PROFILES:+${CAPSA_LOCAL_EMBEDDINGS_MODEL:-BAAI/bge-m3}}}", env["CAPSA_EMBEDDINGS_MODEL"])
 
@@ -179,7 +179,7 @@ func TestComposeLocalEmbeddingsProfile(t *testing.T) {
 	require.True(t, strings.HasPrefix(embeddings.Ports[0], published), "published on loopback: %s", embeddings.Ports[0])
 	servedPort := strings.TrimPrefix(embeddings.Ports[0], published)
 	assert.Contains(t, embeddings.Command, "--port "+servedPort, "the server listens where the port publishes it")
-	assert.Contains(t, env["CAPSA_EMBEDDINGS_BASE_URL"], "http://embeddings:"+servedPort+"/v1", "and where capsa asks")
+	assert.Contains(t, env[envEmbeddingsBaseURL], "http://embeddings:"+servedPort+"/v1", "and where capsa asks")
 	assert.Contains(t, embeddings.Command, "--max-client-batch-size 64")
 	assert.Regexp(t, `--max-batch-tokens [1-9][0-9]*\b`, embeddings.Command)
 	// The profile's model needs no query instruction of its own: unset, the
@@ -237,29 +237,29 @@ func TestComposeConfigResolvesTheEntries(t *testing.T) {
 	// The profile on, nothing else set: the local server, its model, and no
 	// width entry with a value.
 	env := composeConfig(t, "COMPOSE_PROFILES=local-embeddings")
-	require.NotNil(t, env["CAPSA_EMBEDDINGS_BASE_URL"])
-	assert.Equal(t, "http://embeddings:8080/v1", *env["CAPSA_EMBEDDINGS_BASE_URL"])
+	require.NotNil(t, env[envEmbeddingsBaseURL])
+	assert.Equal(t, "http://embeddings:8080/v1", *env[envEmbeddingsBaseURL])
 	require.NotNil(t, env["CAPSA_EMBEDDINGS_MODEL"])
 	assert.Equal(t, "BAAI/bge-m3", *env["CAPSA_EMBEDDINGS_MODEL"])
-	assert.Nil(t, env["CAPSA_EMBEDDINGS_DIM"], "no default written in the compose file")
+	assert.Nil(t, env[envEmbeddingsDim], "no default written in the compose file")
 
 	// The profile off, the operator's URL alone: the endpoint passes, no
 	// model and no width comes with it.
 	env = composeConfig(t, url)
-	require.NotNil(t, env["CAPSA_EMBEDDINGS_BASE_URL"])
-	assert.Equal(t, "https://example.test/v1", *env["CAPSA_EMBEDDINGS_BASE_URL"])
+	require.NotNil(t, env[envEmbeddingsBaseURL])
+	assert.Equal(t, "https://example.test/v1", *env[envEmbeddingsBaseURL])
 	require.NotNil(t, env["CAPSA_EMBEDDINGS_MODEL"])
 	assert.Empty(t, *env["CAPSA_EMBEDDINGS_MODEL"])
-	assert.Nil(t, env["CAPSA_EMBEDDINGS_DIM"])
+	assert.Nil(t, env[envEmbeddingsDim])
 
 	// A width of the operator's reaches the container, the profile off…
 	env = composeConfig(t, url, "CAPSA_EMBEDDINGS_DIM=768")
-	require.NotNil(t, env["CAPSA_EMBEDDINGS_DIM"])
-	assert.Equal(t, "768", *env["CAPSA_EMBEDDINGS_DIM"])
+	require.NotNil(t, env[envEmbeddingsDim])
+	assert.Equal(t, "768", *env[envEmbeddingsDim])
 	// …and on.
 	env = composeConfig(t, "COMPOSE_PROFILES=local-embeddings", url, "CAPSA_EMBEDDINGS_DIM=512")
-	require.NotNil(t, env["CAPSA_EMBEDDINGS_DIM"])
-	assert.Equal(t, "512", *env["CAPSA_EMBEDDINGS_DIM"])
+	require.NotNil(t, env[envEmbeddingsDim])
+	assert.Equal(t, "512", *env[envEmbeddingsDim])
 }
 
 // One HelixDB image everywhere it exists: the compose file's server, the CI
