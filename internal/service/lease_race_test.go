@@ -150,7 +150,7 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	assert.ErrorIs(t, err, ErrVersionConflict)
 	stored, expected, _ := StoredVersion(err)
 	assert.Equal(t, before.Version+1, stored)
-	assert.Equal(t, before.Version, expected)
+	assert.Equal(t, expected, before.Version)
 	_, has = f.lease(t, "tasks/changed")
 	assert.False(t, has, "the claim was undone; claim it again")
 	moved := f.get(t, "tasks/changed")

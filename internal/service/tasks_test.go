@@ -222,7 +222,7 @@ func TestTaskCreateAndList(t *testing.T) {
 	tasks, next, err := svc.ListTasks(t.Context(), reader, "kb", TaskFilter{})
 	require.NoError(t, err)
 	require.Len(t, tasks, 4)
-	assert.Equal(t, "", next)
+	assert.Empty(t, next)
 	byPath := map[string]TaskView{}
 	for _, tv := range tasks {
 		byPath[tv.Path] = tv
@@ -247,7 +247,7 @@ func TestTaskCreateAndList(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, tasks, 1)
 	assert.Equal(t, "work/b", tasks[0].Path)
-	assert.Equal(t, "", next)
+	assert.Empty(t, next)
 	tasks, _, err = svc.ListTasks(t.Context(), reader, "kb", TaskFilter{Status: okf.TaskDone})
 	require.NoError(t, err)
 	assert.Empty(t, tasks)
@@ -1002,7 +1002,7 @@ func TestTaskCancelAndReopen(t *testing.T) {
 	require.NoError(t, err)
 	claimed, err := svc.ClaimTask(t.Context(), worker, "kb", "tasks/cancel-mine", "")
 	require.NoError(t, err)
-	assert.Equal(t, claimed.Path, "tasks/cancel-mine")
+	assert.Equal(t, "tasks/cancel-mine", claimed.Path)
 	v, err := cancel(worker, "tasks/cancel-mine")
 	require.NoError(t, err)
 	row := mustAudit(t, f.repo, "task.cancel", "tasks/cancel-mine")
