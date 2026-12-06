@@ -583,7 +583,8 @@ function BundleBoard({ slug }) {
 
 // Card is one task on the board: its place in the margin, the grip that
 // takes the arrows, the title into the reader, the path, what it waits for,
-// the holder and the lease, the notes' count, and the menu — the editor,
+// the holder and the lease, the notes' count with the newest one — where the
+// worker before stopped, three lines of it — and the menu — the editor,
 // cancel, fail, reopen.
 function Card({ card, col, ci, place, slug, isNext, moving, over, drag, onKey, onMenu }) {
   const held = card.lease
@@ -634,8 +635,10 @@ function Card({ card, col, ci, place, slug, isNext, moving, over, drag, onKey, o
       {card.notes > 0 && (
         <span className="card-line">
           {count(card.notes)} note{card.notes === 1 ? '' : 's'}
+          {card.last_note && ` · newest ${when(card.last_note.at)}`}
         </span>
       )}
+      {card.last_note && <span className="card-note">{card.last_note.text}</span>}
       {isNext && <span className="chip chip-ok card-next">Next for task_claim</span>}
       <details className="card-menu">
         <summary className="btn btn-quiet btn-sm" aria-label={`More for ${card.title}`}>

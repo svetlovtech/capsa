@@ -238,6 +238,22 @@
   color: var(--color-fg);
 }
 
+/* The newest note of the journal on the card: three lines of it in the
+   foreground ink, the rest is the journal's page. */
+.card-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin-top: var(--space-1);
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--color-border);
+  font-size: var(--text-sm);
+  color: var(--color-fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* The menu: a quiet button in the row; open, its actions follow in place —
    nothing floats out of the column's scroll. */
 .card-menu {
