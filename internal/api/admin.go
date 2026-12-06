@@ -95,10 +95,6 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	// literal.
 	route("GET", "/bundles/{slug}/tasks/notes", h.listTaskNotes)
 	route("POST", "/bundles/{slug}/tasks/notes", h.addTaskNote)
-	route("GET", "/bundles/{slug}/skills", h.listSkills)
-	route("GET", "/bundles/{slug}/skills/{name...}", h.getSkill)
-	route("PUT", "/bundles/{slug}/skills/{name...}", h.putSkill)
-	route("POST", "/bundles/{slug}/skills/deprecate", h.deprecateSkill)
 	route("GET", "/tokens", h.listTokens)
 	route("POST", "/tokens", h.createToken)
 	route("DELETE", "/tokens/{id}", h.revokeToken)
@@ -118,9 +114,9 @@ func (h *Handler) listBundles(w http.ResponseWriter, r *http.Request) {
 	}
 	if tok := adminToken(r); tok != nil && len(tok.BundleIDs) > 0 {
 		visible := out[:0]
-		for _, b := range out {
-			if tok.AllowsBundle(b.ID) {
-				visible = append(visible, b)
+		for i := range out {
+			if tok.AllowsBundle(out[i].ID) {
+				visible = append(visible, out[i])
 			}
 		}
 		out = visible
@@ -540,7 +536,7 @@ func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---------------------------------------------------------------------------
-// Lint, tasks and skills: the other transport over the same service. The
+// Lint and tasks: the other transport over the same service. The
 // MCP tools are the contract; these routes answer the same shapes, so the
 // console and a script see what an agent sees. A read goes to the service,
 // which answers a bundle the token may not read as not found; a write does
@@ -850,78 +846,6 @@ func (h *Handler) reorderTask(w http.ResponseWriter, r *http.Request) {
 	respond(w, out, err)
 }
 
-func (h *Handler) listSkills(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
-	out, err := h.svc.ListSkills(r.Context(), adminToken(r), slug)
-	respond(w, map[string]any{"skills": out}, err)
-}
-
-func (h *Handler) getSkill(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
-	out, err := h.svc.GetSkill(r.Context(), adminToken(r), slug, r.PathValue("name"))
-	respond(w, out, err)
-}
-
-// putSkill stores a skill: 201 when created, 200 for a new version. The
-// token needs the skills scope as well as admin: admin does not imply it,
-// and the service refuses without it.
-func (h *Handler) putSkill(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
-	if err := h.existingBundle(r, slug); err != nil {
-		respond(w, nil, err)
-		return
-	}
-	var req struct {
-		Description     string `json:"description"`
-		Body            string `json:"body"`
-		ExpectedVersion int    `json:"expected_version"`
-	}
-	if err := httpx.ReadJSON(r, &req); err != nil {
-		respond(w, nil, err)
-		return
-	}
-	v, created, err := h.svc.PutSkill(r.Context(), actorToken(r), slug, r.PathValue("name"), req.Description, req.Body, req.ExpectedVersion)
-	if err != nil {
-		respond(w, nil, err)
-		return
-	}
-	status := http.StatusOK
-	if created {
-		status = http.StatusCreated
-	}
-	httpx.WriteJSON(w, status, map[string]any{
-		"bundle": v.Bundle, "path": v.Path, "name": r.PathValue("name"), "version": v.Version, "created": created,
-	})
-}
-
-func (h *Handler) deprecateSkill(w http.ResponseWriter, r *http.Request) {
-	slug := r.PathValue("slug")
-	if err := h.existingBundle(r, slug); err != nil {
-		respond(w, nil, err)
-		return
-	}
-	var req struct {
-		Name         string `json:"name"`
-		SupersededBy string `json:"superseded_by"`
-	}
-	if err := httpx.ReadJSON(r, &req); err != nil {
-		respond(w, nil, err)
-		return
-	}
-	if req.Name == "" {
-		httpx.WriteError(w, http.StatusBadRequest, "the body needs the skill's name")
-		return
-	}
-	v, err := h.svc.DeprecateSkill(r.Context(), actorToken(r), slug, req.Name, req.SupersededBy)
-	if err != nil {
-		respond(w, nil, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"bundle": v.Bundle, "path": v.Path, "status": v.Status, "superseded_by": v.SupersededBy, "version": v.Version,
-	})
-}
-
 // actorToken is the admin token under the name every write through the admin
 // API is audited and versioned with: "admin:<name>".
 func actorToken(r *http.Request) *store.Token {
@@ -958,7 +882,8 @@ func (h *Handler) allowed(r *http.Request, slug string) error {
 	if err != nil {
 		return fmt.Errorf("check the bundle restriction: %w", err)
 	}
-	for _, b := range bundles {
+	for i := range bundles {
+		b := &bundles[i]
 		if b.Slug == slug {
 			if tok.AllowsBundle(b.ID) {
 				return nil
@@ -984,8 +909,8 @@ func (h *Handler) existingBundle(r *http.Request, slug string) error {
 	if err != nil {
 		return fmt.Errorf("check the bundle restriction: %w", err)
 	}
-	for _, b := range bundles {
-		if b.Slug == slug {
+	for i := range bundles {
+		if bundles[i].Slug == slug {
 			return nil
 		}
 	}
