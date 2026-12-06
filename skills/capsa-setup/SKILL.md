@@ -94,7 +94,8 @@ It starts Text Embeddings Inference (Apache-2.0, `cpu-1.10.1`) with
 `BAAI/bge-m3` (MIT) on the CPU — published on `127.0.0.1:8081`, so a CLI on
 the host embeds with the same model — and points capsa at it: the model, its
 own width (1024: `CAPSA_EMBEDDINGS_DIM`), no key, no query instruction. A
-graph that holds vectors of another width — the default is 512 — does not
+graph that holds vectors of another width — the default is 1024 since 2026-12-06, the
+profile model's own — does not
 start under the profile: the index is refused and nothing is converted, so
 the profile is for a fresh graph, or one at 1024 (`CAPSA_EMBEDDINGS_DIM` in
 the table below). A hosted fallback endpoint or reranker — in the `.env` or
@@ -106,11 +107,13 @@ other work on it, 198 MB was left available at the trough. Measured
 2026-12-06 there (4 vCPU, under load): ready 121 s after `up`, the first
 vector search 345 s after it, a search after it 10 ms at the median. On the
 75-question benchmark it finds R@5 82.9 % through the product (the hosted
-default model: 88.6 % in the same run), and importing a corpus of 898
+model that was the default that day, `qwen/qwen3-embedding-8b`: 88.6 % in the same run), and importing a corpus of 898
 concepts took 2 h 12 min there: a local model costs no dollars and pays in
 time. Another
-model of that server: `CAPSA_LOCAL_EMBEDDINGS_MODEL` and
-`CAPSA_LOCAL_EMBEDDINGS_DIM` in the same `.env` — both services read them.
+model of that server: `CAPSA_LOCAL_EMBEDDINGS_MODEL` in the same `.env` —
+both services read it. The width is not the profile's to set: unset, it is
+capsa's default, 1024, which is `bge-m3`'s own; a model of another width sets
+`CAPSA_EMBEDDINGS_DIM` in the same `.env`.
 The operator's own `CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_MODEL` and
 `CAPSA_EMBEDDINGS_DIM` win over the profile's, each one by itself: the
 interpolation cannot make the model and the width follow the URL. So under
@@ -234,7 +237,7 @@ named.
 
 **Embeddings without Docker: Ollama as a native app** (ollama.com — macOS,
 Windows, Linux). Pull a model and check its native width: capsa asks the endpoint
-for `CAPSA_EMBEDDINGS_DIM` vectors (512 by default), and one that answers with
+for `CAPSA_EMBEDDINGS_DIM` vectors (1024 by default), and one that answers with
 the model's own width needs `CAPSA_EMBEDDINGS_DIM` set to it:
 
 ```bash
@@ -322,12 +325,12 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_LOG_FORMAT` | no | `text` for a terminal, `json` for a log pipeline |
 | `CAPSA_EMBEDDINGS_BASE_URL` | no | see below; empty = search on the words alone (the fallback) |
 | `CAPSA_EMBEDDINGS_API_KEY` | no | needed by a hosted provider, never by a local endpoint |
-| `CAPSA_EMBEDDINGS_MODEL` | no | `qwen/qwen3-embedding-8b` by default; recorded with every vector, so switching it is this changed and `capsa index` run |
+| `CAPSA_EMBEDDINGS_MODEL` | no | `perplexity/pplx-embed-v2-context-0.6b` by default (since 2026-12-06 — the owner's decision; the former default, `qwen/qwen3-embedding-8b`, finds four questions more of 70 on the benchmark and is a setting away: set it and run `capsa index`); recorded with every vector, so switching it is this changed and `capsa index` run |
 | `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` | no | unset: what the named model needs (`bge-m3` gets none, a Qwen3 embedding model gets Qwen's); an explicit value is sent as written |
 | `CAPSA_EMBEDDINGS_FALLBACK_URL`, `CAPSA_EMBEDDINGS_FALLBACK_API_KEY` | no | a second endpoint serving the same model, asked once when the first fails in a way that can change; it sees every text the first one does |
 | `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | no | `30`: how long one embeddings request gets, in seconds (at least 1). A batch that runs out of it is split in halves down to one text, so a slow local model embeds a few chunks at a time; raise it for a slow model |
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | no | `deny` with OpenRouter: asks its providers not to keep the text (a request, not a guarantee); leave empty for any other endpoint |
-| `CAPSA_EMBEDDINGS_DIM` | no | `512` by default, or the model's own width from 64 to 4096: the vector indexes and every stored vector take it, and a vector's identity carries it beside the model and the recipe (`<model>@768`; no width at 512 or at 1024). Set it before the first import on a fresh server: a change of width on a graph that already holds vectors is not supported yet (the README says why) |
+| `CAPSA_EMBEDDINGS_DIM` | no | `1024` by default — the default model's own width — or another from 64 to 4096: the vector indexes and every stored vector take it, and a vector's identity carries it beside the model and the recipe (`<model>@768`; no width at 1024). Set it before the first import on a fresh server. A graph that holds vectors cannot take an index of another definition: one built at another width or by another model keeps what it has under `CAPSA_EMBEDDINGS_MODEL` and `CAPSA_EMBEDDINGS_DIM` as it was built (a 512-wide graph of `qwen/qwen3-embedding-8b`: that model and `512`, then `capsa index`), or starts again on a fresh graph and `capsa import` — the refusal at the start names both |
 | `CAPSA_EMBEDDINGS_RECIPE` | no | `v2` by default (the concept's title before each chunk's text); `v1` is the breadcrumb and the chunk's text. A vector's identity is the model and the recipe, so switching it is this changed and `capsa index` run, like a model switch; an installation stored under `v1` runs `capsa index` once after the upgrade |
 | `CAPSA_FTS_NORM` | no | `0` by default: the word search is the engine's own (a word matched whole). `1` stores each chunk's normalised words — a Russian word as its stem — under an index of their own, and the word search reads it; chunks stored before it was turned on need `capsa index` once. |
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
@@ -339,7 +342,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_INSTRUCTIONS_FILE` | no | empty = the built-in instructions every client reads; a file must hold something (at most 16 KiB) |
 
 **Embeddings — any OpenAI-compatible `/embeddings` endpoint. Ask the user
-which, with these options (the stored vectors are 512-wide by default; the `dimensions`
+which, with these options (the stored vectors are 1024-wide by default; the `dimensions`
 parameter is sent, so MRL models like OpenAI's `text-embedding-3-*` and
 Qwen3 fit; a model with another size is refused, and the message says what another
 width would take — the two vector indexes dropped and every vector made
@@ -347,8 +350,8 @@ again):**
 
 | option | `CAPSA_EMBEDDINGS_BASE_URL` | `CAPSA_EMBEDDINGS_MODEL` | key | notes |
 |---|---|---|---|---|
-| OpenRouter — one key, every model | `https://openrouter.ai/api/v1` | `qwen/qwen3-embedding-8b` (default, the benchmark winner: strict R@5 93 %) or `perplexity/pplx-embed-v2-context-0.6b` (90 %; also embeds images) | `CAPSA_EMBEDDINGS_API_KEY` | $0.010 per 1M tokens for the default (OpenRouter's catalogue, 2026-12-03); the provider sees the text it embeds — `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` asks it not to keep the text; `CAPSA_EMBEDDINGS_INPUT_TYPE=true` (default) |
-| OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | key | `dimensions=512` is sent for you |
+| OpenRouter — one key, every model | `https://openrouter.ai/api/v1` | `perplexity/pplx-embed-v2-context-0.6b` (default since 2026-12-06: strict R@5 90 %; also embeds images; open weights under MIT, so a host of one's own serves the same model) or `qwen/qwen3-embedding-8b` (the default until 2026-12-06, the benchmark winner: strict R@5 93 %) | `CAPSA_EMBEDDINGS_API_KEY` | $0.010 per 1M tokens for `qwen/qwen3-embedding-8b` (OpenRouter's catalogue, 2026-12-03); about 0.02 for the default (2026-12-05, `docs/eval/models.md`); the provider sees the text it embeds — `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` asks it not to keep the text; `CAPSA_EMBEDDINGS_INPUT_TYPE=true` (default) |
+| OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | key | `dimensions=1024` is sent for you |
 | Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `bge-m3` (the measured local model: strict R@5 91 %) or `qwen3-embedding:0.6b` (1024 dims; not in the benchmark reports) | none | no query instruction to set; slow on a CPU (above) |
 | Text Embeddings Inference — private, fastest local | `http://127.0.0.1:8080/v1` | whatever TEI serves | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false` if the endpoint rejects the field |
 | vLLM — private | `http://127.0.0.1:8000/v1` | whatever vLLM serves | none | same |
@@ -356,7 +359,7 @@ again):**
 
 Check a local model's native width before committing to it: `ollama show <model> |
 grep embedding` says it (`bge-m3`: 1024). capsa asks for `CAPSA_EMBEDDINGS_DIM`
-(512 by default); an endpoint that answers with the model's own width whatever
+(1024 by default); an endpoint that answers with the model's own width whatever
 `dimensions` says is refused by name — then set `CAPSA_EMBEDDINGS_DIM` to that
 width before the first import. After the first import with embeddings on,
 `capsa stats` must show `pending_chunks: 0`; a search through MCP answers
@@ -786,7 +789,7 @@ names that machine's env file.
 | server log: `embedding provider failed, searching by words` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
 | the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
 | search answers `"mode": "vector"` though a reranker is configured, with a `fallback_reason` | the reranker failed (key, model name, endpoint down) | read the reason; `curl -X POST $CAPSA_RERANK_BASE_URL/rerank ...` by hand |
-| `embeddings API returned N dimensions, want 512` (or another width) | the endpoint answers with the model's own width and ignores `dimensions` (Ollama's `/v1/embeddings` is not verified to honour it) | before anything is stored, set `CAPSA_EMBEDDINGS_DIM` to the model's width (`1024` for `bge-m3` and `qwen3-embedding:0.6b`); on a graph that holds vectors another width takes the two vector indexes dropped and every vector made again — a person's decision, not a setup step |
+| `embeddings API returned N dimensions, want 1024` (or another width) | the endpoint answers with the model's own width and ignores `dimensions` (Ollama's `/v1/embeddings` is not verified to honour it) | before anything is stored, set `CAPSA_EMBEDDINGS_DIM` to the model's width (`1024` for `bge-m3` and `qwen3-embedding:0.6b`); on a graph that holds vectors another width takes the two vector indexes dropped and every vector made again — a person's decision, not a setup step |
 | `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export, `--since` and `--skills` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
 | `capsa export --since` exits 2: `--since is a cursor: ...` | the value is not the non-negative integer an earlier export printed as `cursor` | pass that `cursor`; a whole export prints one |
 | `capsa lint --fix` exits 1 | a dry run found something to change; nothing was written | `capsa lint --fix --yes` to write it |

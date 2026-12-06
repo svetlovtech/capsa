@@ -80,7 +80,7 @@ func TestLoadConfigDefaultsAndOverrides(t *testing.T) {
 	assert.Equal(t, "text", cfg.LogFormat)
 	assert.Equal(t, defaultEmbeddingsModel, cfg.EmbeddingsModel)
 	assert.Equal(t, VectorDim, cfg.EmbeddingsDim)
-	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction)
+	assert.Empty(t, cfg.EmbeddingsQueryInstruction, "the default model adds its own: none is sent")
 	assert.True(t, cfg.EmbeddingsInputType)
 	assert.Equal(t, 2*time.Minute, cfg.IndexInterval)
 	assert.Equal(t, 20, cfg.RerankCandidates)
@@ -545,7 +545,8 @@ func TestQueryInstructionFollowsTheModel(t *testing.T) {
 		explicit    bool
 		want        string
 	}{
-		"the default model":                 {model: "", want: qwenQueryInstruction},
+		"the default model":                 {model: "", want: ""},
+		"the former default":                {model: "qwen/qwen3-embedding-8b", want: qwenQueryInstruction},
 		"a Qwen3 embedding model":           {model: "qwen/qwen3-embedding-4b", want: qwenQueryInstruction},
 		"a Qwen3 embedding model, any case": {model: "Qwen/Qwen3-Embedding-4B", want: qwenQueryInstruction},
 		"a Qwen3 embedding model on Ollama": {model: "qwen3-embedding:0.6b", want: qwenQueryInstruction},
@@ -556,10 +557,10 @@ func TestQueryInstructionFollowsTheModel(t *testing.T) {
 		// An explicit value is taken as written — its last space is part of
 		// it (e5's prefix is `query: ` then the passage); it used to be
 		// trimmed, and the model saw `query:` glued to the query.
-		"bge-m3 with an explicit value":     {model: "bge-m3", instruction: "query: ", explicit: true, want: "query: "},
-		"the default's text, set by hand":   {model: "qwen/qwen3-embedding-8b", instruction: qwenQueryInstruction, explicit: true, want: qwenQueryInstruction},
-		"only a line break at its ends":     {model: "bge-m3", instruction: "\r\nquery: \n", explicit: true, want: "query: "},
-		"Qwen with an explicitly empty one": {model: "qwen/qwen3-embedding-8b", explicit: true, want: ""},
+		"bge-m3 with an explicit value":          {model: "bge-m3", instruction: "query: ", explicit: true, want: "query: "},
+		"the former default's text, set by hand": {model: "qwen/qwen3-embedding-8b", instruction: qwenQueryInstruction, explicit: true, want: qwenQueryInstruction},
+		"only a line break at its ends":          {model: "bge-m3", instruction: "\r\nquery: \n", explicit: true, want: "query: "},
+		"Qwen with an explicitly empty one":      {model: "qwen/qwen3-embedding-8b", explicit: true, want: ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			withDatabase(t)
@@ -621,7 +622,7 @@ func TestEmbeddingsFallback(t *testing.T) {
 	fo := failoverUnder(p)
 	require.NotNil(t, fo, "the fallback sits under the query cache")
 	assert.Equal(t, "mirror.example", fo.Host, "named by host: an identifier")
-	assert.Equal(t, "qwen/qwen3-embedding-8b", p.Name(), "the primary's model, the only one sent anywhere")
+	assert.Equal(t, defaultEmbeddingsModel, p.Name(), "the primary's model, the only one sent anywhere")
 
 	// A fallback with no first endpoint is refused.
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "")
@@ -652,16 +653,114 @@ func TestEnvExampleQueryInstructionMeansTheDefault(t *testing.T) {
 	values, err := godotenv.Parse(bytes.NewReader(raw))
 	require.NoError(t, err)
 	got := values["CAPSA_EMBEDDINGS_QUERY_INSTRUCTION"]
-	assert.Contains(t, got, "\nQuery:", "a newline, not a backslash and an n")
-	assert.NotContains(t, got, `\n`, "no literal backslash reaches the model")
+	assert.Empty(t, got, "the default model takes no instruction: the template's value is empty")
 	assert.Equal(t, queryInstructionOf(defaultEmbeddingsModel), got, "the template's value is the default, byte for byte")
-	// And through the loader, as an env file: the template loads with the
-	// default instruction, byte for byte, trailing space included.
+	// And through the loader, as an env file: the template loads with no
+	// instruction — the default model's own. The Qwen3 instruction the
+	// template spells in a comment is the former default's: a user who sets
+	// that model spells it.
+	assert.Contains(t, string(raw), `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION="Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "`, "the instruction a Qwen3 model needs is in the template, for a user who sets that model")
 	env := filepath.Join(t.TempDir(), ".env.template")
 	require.NoError(t, os.WriteFile(env, raw, 0o600))
 	cfg, err := LoadConfig(env)
 	require.NoError(t, err)
-	assert.Equal(t, qwenQueryInstruction, cfg.EmbeddingsQueryInstruction, "with the default model, the instruction the template spells")
+	assert.Empty(t, cfg.EmbeddingsQueryInstruction, "with the default model, no instruction")
+	assert.Equal(t, "perplexity/pplx-embed-v2-context-0.6b", cfg.EmbeddingsModel, "the template names the default model")
+	assert.Equal(t, 1024, cfg.EmbeddingsDim, "at its own width")
+}
+
+// The defaults of an unset configuration are the owner's decision of
+// 2026-12-06 (docs/journal/040), each pinned: the model, its own width, the
+// input_type field the measured row ran with, and no instruction and no
+// prefix — the model adds its own.
+func TestTheDefaultModelIsPplxEmbedV2(t *testing.T) {
+	clearEnv(t)
+	withDatabase(t)
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, "perplexity/pplx-embed-v2-context-0.6b", cfg.EmbeddingsModel)
+	assert.Equal(t, 1024, cfg.EmbeddingsDim, "the model's own width, the width its row was measured at")
+	// Without a provider there is no width: the two vector indexes exist
+	// only once one is set, and are built at the model's then.
+	assert.Equal(t, uint(0), cfg.VectorWidth(), "no provider, no width")
+	assert.Equal(t, store.FirstVectorDim, VectorDim, "the shipped width is the first one: the bare identities stay valid")
+	assert.True(t, cfg.EmbeddingsInputType, "input_type query/document on every request: the measured row ran with it")
+	assert.Empty(t, cfg.EmbeddingsQueryInstruction, "no instruction: the model adds its own")
+	assert.Empty(t, cfg.EmbeddingsDocPrefix, "no prefix: the model adds its own")
+	assert.Equal(t, "perplexity/pplx-embed-v2-context-0.6b@v2", cfg.VectorIdentity())
+
+	cfg.EmbeddingsBaseURL, cfg.EmbeddingsAPIKey = "https://openrouter.ai/api/v1", "k"
+	p, err := cfg.NewProvider()
+	require.NoError(t, err)
+	assert.Equal(t, 1024, p.Dim(), "the provider is asked for the model's own width")
+	assert.Equal(t, 1024, int(cfg.VectorWidth()), "and the vector indexes are built at it")
+}
+
+// An installation that ran the former default — its graph 512 wide — is
+// refused at its start under the new defaults: the index exists with another
+// definition. The refusal names the way out, and under the two variables it
+// names the same graph opens: nothing in it is dropped.
+func TestAGraphOfTheFormerDefaultIsRefusedAndNamesTheWayOut(t *testing.T) {
+	client := testdb.New(t)
+	for _, vix := range helixdb.VectorIndexes(VectorDim) {
+		require.NoError(t, client.Drop(t.Context(), vix))
+	}
+	t.Cleanup(func() {
+		// The shipped width back for the next test: on a context of the
+		// cleanup's own, best effort — the next test's Ensure builds them.
+		ctx := context.Background()
+		for _, vix := range helixdb.VectorIndexes(512) {
+			_ = client.Drop(ctx, vix)
+		}
+	})
+
+	// The graph as the former default built it: 512 wide.
+	former := &Config{HelixURL: client.URL(), EmbeddingsModel: "qwen/qwen3-embedding-8b", EmbeddingsDim: 512, EmbeddingsBaseURL: "http://x/v1"}
+	_, err := former.NewRepo(t.Context(), client)
+	require.NoError(t, err)
+
+	// The new binary, the two variables unset — and its provider, as an
+	// installation that embedded its chunks has: without one there is no
+	// width and no refusal —: refused at its start.
+	clearEnv(t)
+	withDatabase(t)
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://x/v1")
+	cfg, err := LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, uint(1024), cfg.VectorWidth(), "the provider's width is the new default's")
+	_, refused := cfg.NewRepo(t.Context(), client)
+	var conflict *helixdb.DefinitionConflictError
+	require.ErrorAs(t, refused, &conflict)
+	assert.Equal(t, helixdb.IdxChunkVector, conflict.Index)
+	assert.Contains(t, refused.Error(), "CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b CAPSA_EMBEDDINGS_DIM=512", "the two variables that keep what it has")
+	assert.Contains(t, refused.Error(), "capsa import", "or a fresh graph")
+
+	// The doctor says the same, and its fix is no drop.
+	report, err := Doctor(t.Context(), client, cfg.VectorWidth(), false, nil)
+	require.NoError(t, err)
+	for _, check := range report.Checks {
+		if check.Name == "indexes" {
+			assert.Equal(t, StatusFailed, check.Status)
+			assert.Equal(t, refused.Error(), check.Detail, "the refusal, as the start prints it")
+			assert.Contains(t, check.Fix, "CAPSA_EMBEDDINGS_MODEL", "the doctor's fix names the variables")
+			assert.Contains(t, check.Fix, "capsa import")
+		}
+	}
+
+	// Under the two variables the graph opens as it is.
+	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "qwen/qwen3-embedding-8b")
+	t.Setenv("CAPSA_EMBEDDINGS_DIM", "512")
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://x/v1")
+	cfg, err = LoadConfig("")
+	require.NoError(t, err)
+	assert.Equal(t, uint(512), cfg.VectorWidth(), "the width it was built at")
+	assert.Equal(t, "qwen/qwen3-embedding-8b@v2@512", cfg.VectorIdentity(), "the identity carries the width now: the bare vectors are pending, and `capsa index` makes them again")
+	repo, err := cfg.NewRepo(t.Context(), client)
+	require.NoError(t, err)
+	require.NotNil(t, repo)
+	built, err := client.Ensure(t.Context(), 512)
+	require.NoError(t, err)
+	assert.Empty(t, built, "nothing was dropped and built again")
 }
 
 // The width is the configured model's. CAPSA_EMBEDDINGS_DIM takes 64 to
@@ -709,6 +808,8 @@ func TestTheWidthOfTheVectorsIsTheConfiguredOnes(t *testing.T) {
 	_, err = client.Ensure(t.Context(), VectorDim)
 	require.ErrorAs(t, err, &conflict, "not at the shipped width")
 	assert.Equal(t, helixdb.IdxChunkVector, conflict.Index)
+	assert.Contains(t, err.Error(), "CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b CAPSA_EMBEDDINGS_DIM=512", "the refusal names the two variables that keep a graph")
+	assert.Contains(t, err.Error(), "capsa import", "and the fresh graph")
 	built, err := client.Ensure(t.Context(), 0)
 	require.NoError(t, err)
 	assert.Empty(t, built, "every other index was built; the vector ones are the configured width's")
