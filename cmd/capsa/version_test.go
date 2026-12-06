@@ -26,7 +26,7 @@ func TestVersionOf(t *testing.T) {
 		{"a tag, from a go install", "dev", info("v0.2.0"), "0.2.0"},
 		{"a pseudo-version, from a go install at a branch", "dev", info("v0.2.1-0.20261206175000-0123456789ab"), "0.2.1-0.20261206175000-0123456789ab"},
 		{"a pre-release tag", "dev", info("v0.3.0-rc1"), "0.3.0-rc1"},
-		{"(devel), a build of a checkout", "dev", info("(devel)"), "dev"},
+		{"(devel), a build with -buildvcs=false", "dev", info("(devel)"), "dev"},
 		{"an empty version", "dev", info(""), "dev"},
 		{"a lone v", "dev", info("v"), "dev"},
 		{"no build info", "dev", nil, "dev"},
@@ -41,11 +41,12 @@ func TestVersionOf(t *testing.T) {
 	}
 }
 
-// A test binary is built from a checkout, without -ldflags: both variables
-// are the `dev` default and the build info says `(devel)` or nothing, so
-// every place that prints or answers the version says `dev` — what a build
-// of a branch by hand says too.
-func TestABuildByHandSaysDev(t *testing.T) {
+// A test binary is linked without -ldflags and carries no module version
+// (a `go build` of a checkout is not like it: Go 1.27 stamps that one with
+// the commit's pseudo-version): both variables are the `dev` default, the
+// build info says `(devel)` or nothing, and every place that prints or
+// answers the version says `dev`.
+func TestATestBinarySaysDev(t *testing.T) {
 	require.Equal(t, "dev", version, "the test binary was linked without -X")
 	require.Equal(t, "dev", capsa.Version, "the test binary was linked without -X")
 	assert.Equal(t, "dev", buildVersion())
