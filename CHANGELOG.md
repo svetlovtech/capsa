@@ -66,7 +66,9 @@ and Fixed.
   measured on the graph are under [`docs/eval/`](docs/eval/).
 - **distribution** — Linux packages (`.deb`, `.rpm`, `.apk`), a Scoop manifest and a Homebrew cask with every release,
   `scripts/install.sh`, `server.json` to the MCP Registry; `scripts/thirdparty.sh` and a generated `THIRD-PARTY.md`.
-  The notes of the GitHub Release are the curated text of `.goreleaser.yml`, not the generated list of commits.
+  The notes of the GitHub Release are the curated text of `.goreleaser.yml`, not the generated list of commits. A binary
+  from `go install …@v0.2.0` prints `0.2.0` at `capsa version` — the main module's version of the build info, one rule
+  (`capsa.VersionOf`) for every place that prints or answers the version.
 - **docs** — [`docs/journal/`](docs/journal/README.md); the README written for the build on HelixDB, with the price and
   who it is for; `docs/mcp.md`, `docs/helixdb.md`, `docs/tasks-skills.md`, `docs/lint.md`, `docs/hardening.md`.
 
@@ -385,6 +387,7 @@ and Fixed.
 
 ### Fixed
 
+- `capsa version`, `capsa --version`, `/healthz` and the MCP server's `initialize` answer the main module's version of the build info when a build set none — `0.2.0` from `go install github.com/svetlovtech/capsa/cmd/capsa@v0.2.0`, a pseudo-version from `@main` — a build of a clone names its commit as a pseudo-version, and `dev` is what a build with `-buildvcs=false` says. One rule, `capsa.VersionOf`, for every place that prints or answers the version (the eval record, the SARIF log and the config export among them).
 - The `Live tests` job of CI counts the `TestLive` functions of every test file of `internal/helixdb`, whatever file they are in: the count read the one file they all lived in once, and a second file with a live test made the job report 13 of 12 and fail on a head where every live test had passed.
 - Every command of the README and of the setup skill was run as written on a scratch server (2026-12-06), and six sentences were wrong. `--client claude-desktop` does not print an HTTP entry: Claude Desktop documents local servers in its configuration file and takes a remote one as a connector in its settings, so it has the stdio form alone — the README and the skill said otherwise. The CLI table said 46 lint rules where `capsa lint --rules` prints 47. A question set's `gold` is a list of `<bundle>/<path>.md`, which the README's "Measure" did not say: a string is refused, and a path without the bundle prefix scores every question 0. The README's "An answer by words" names its query and is the capture of 2026-12-06 over `testdata/smoke` alone — BM25's scores belong to the index they were read on — and `capsa index` prints `failed` only when the provider refused some chunks.
 

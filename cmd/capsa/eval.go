@@ -183,7 +183,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			}
 			rep, err := eval.Run(cmd.Context(), svc, &eval.Options{
 				Corpus: corpus, Questions: set, Slug: slug, Mode: mode, Limit: limit, NoImport: noImport, Wrap: wrap,
-				Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded,
+				Actor: "cli:eval", Reranker: asked, Version: buildVersion(), Commit: buildCommit(), Configuration: recorded,
 				// The indexing step of `capsa import`: the chunks the import
 				// left pending are embedded before a question is asked. The
 				// word search waits for no vector: its note is not printed.
