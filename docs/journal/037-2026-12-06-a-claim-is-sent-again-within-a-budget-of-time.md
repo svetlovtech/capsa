@@ -85,12 +85,16 @@ Rejected:
 ## Consequence
 
 A claim under load waits up to 30 s instead of failing at 16 s, and the
-caller that cannot wait ends it with its context. The figure of 30 s is a
-default taken from one load measured once; the benchmark's stage read again
-after the change is what confirms or moves it (the report of step H1n). A
-budget is not the cure for every load: with four writers creating about
-1,700 nodes a second each, 2 of 16 claims outlived ten seconds — under a
-load like that the lane's read is what has to change.
+caller that cannot wait ends it with its context. The 30 s is a default
+taken from one load measured once. The benchmark's stage read again after
+the change (2026-12-06, 180 s, 32 clients, the word search; the report of
+step H1n): 2 of 1,454 claims outlived it — 69 and 70 sends in 30 s, nothing
+written — against 17 of 653 before it, each after 15–18 s, and the claims
+that landed took p50 0.64 s, p95 13.3 s, p99 21.1 s. A budget turns most of
+that load's conflicts into a wait, not all of them: with four writers
+creating about 1,700 nodes a second each, 2 of 16 claims outlived ten
+seconds, and under the benchmark two outlived thirty — under a load like
+that the lane's read is what has to change.
 
 ## Evidence
 
