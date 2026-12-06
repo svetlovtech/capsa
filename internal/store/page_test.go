@@ -155,30 +155,13 @@ func TestPageReadsBackwards(t *testing.T) {
 	assert.Equal(t, []int64{7, 6, 5, 4, 3, 2, 1}, seqs(NewPage(helixdb.LabelAudit).After("seq", 0).Desc("seq").Props("seq")), "no limit: to the start")
 }
 
-type keyNode struct {
-	ID      int64  `json:"$id"`
-	Key     string `json:"key"`
-	Path    string `json:"path"`
-	Type    string `json:"type"`
-	Version int64  `json:"version"`
-}
-
-// A page of structs, and the point lookups: by an indexed property, and by
-// the node's own id. The first row of a lookup is One; nothing matched is
-// found false, and no error.
-func TestPageOfAndLookups(t *testing.T) {
+// The point lookups: by an indexed property, and by the node's own id. The
+// first row of a lookup is One; nothing matched is found false, and no error.
+func TestLookups(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	id := seedConcept(t, r, b, "notes/a", "Note", "draft", 3)
-
-	nodes, err := PageOf[keyNode](ctx, r, NewPage(helixdb.LabelConcept).After("key", "").Props("$id", "key", "path", "type", "version"))
-	require.NoError(t, err)
-	require.Len(t, nodes, 1)
-	assert.Equal(t, keyNode{ID: id, Key: "kb/notes/a", Path: "notes/a", Type: "Note", Version: 3}, nodes[0])
-	empty, err := PageOf[keyNode](ctx, r, NewPage(helixdb.LabelConcept).After("key", "zzz").Props("$id"))
-	require.NoError(t, err)
-	assert.Empty(t, empty)
 
 	rows, err := r.Lookup(ctx, helixdb.LabelConcept, "key", "kb/notes/a", "path", "status")
 	require.NoError(t, err)

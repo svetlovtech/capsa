@@ -74,3 +74,29 @@ read on 2026-12-06. A third link is added nowhere.
 - `scripts/readme_figures.py` reads seven reports and not `models.md`: fifteen
   figures of «Quality and cost» were carried by none of the seven before this
   entry and are still. The census's list is another change's.
+
+**Added on 2026-12-06, after the merge of #159 — the front door offers one
+configuration.** The owner, on the README as it stood: «Кстати оставь только ppxl
+embed v2 1024 векторы. Остальные можешь почистить»; asked what may be cleaned,
+**the texts of the front door and the host, not the code**; then «Рещультаты других
+моделей не удаляй только». So:
+
+- **The recommendation is one** — the shipped values: the default model at 1024
+  wide under recipe `v2`, nothing to set — said in one sentence of the README
+  («The embedding model»), once. The README, the setup skill and the env template
+  no longer offer another model, another width or another recipe as a way to get
+  more: the presets table of the README says what each configuration measured and
+  no longer what to set.
+- **Every measured result stays** — the line-up, the public sets, the presets'
+  figures — in `docs/eval/` as they were and where the README quotes them.
+- **An installation stored under another model, width or recipe gets one
+  sentence**: it opens under the ones it was built with, and `capsa index` makes
+  its vectors again; the three settings are named as the way back in, and no
+  model is praised beside the default.
+
+The two consequences above are closed since. The default model has its own rows
+on the public sets — nDCG@10 0.379 on NFCorpus and 0.755 on SciFact at 1024 wide,
+0.369 and 0.756 at 512 — and the width of 1024 is recommended on three corpora
+([models.md](../eval/models.md) §6–7). And `scripts/readme_figures.py` reads
+`models.md` and journal 040 beside its seven reports, names the figures of «Quality
+and cost» that no page of the tree measured, and exits 0.
