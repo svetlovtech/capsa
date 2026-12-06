@@ -1,0 +1,44 @@
+/* Tokens and bundles: the tables of what each token may call and where,
+   the one dialog that shows a plaintext, and the forms on the side. */
+
+/* The plaintext in the minted dialog: the whole token on one line where the
+   width allows, selected whole at a focus. */
+.secret {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+/* Chips side by side, each whole: a scope, a bundle, never broken inside. */
+.chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* A chip that carries a count sits on the number's baseline. */
+.table .chip {
+  vertical-align: baseline;
+}
+
+/* The Actions column is named for a screen reader and takes the width of
+   its button. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.pane-side form + h2,
+.pane-side form + p + h2 {
+  margin-top: var(--space-5);
+}
+
+.pane-side .btn-primary {
+  margin-bottom: var(--space-2);
+}
