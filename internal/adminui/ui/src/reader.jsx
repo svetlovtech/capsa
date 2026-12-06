@@ -1,4 +1,4 @@
-// The reader's building blocks, carried from the old page (legacy/app.js):
+// The reader's building blocks, carried from the page as it was before:
 // a reading subset of CommonMark as DOM nodes, the frontmatter as a list, a
 // file split into its parts, and a task's lifecycle in words. Nothing here
 // reaches for an HTML sink — every string is a text node (the policy has no

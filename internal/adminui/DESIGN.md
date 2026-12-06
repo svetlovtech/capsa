@@ -33,9 +33,9 @@ is loaded from another origin, and no source map travels in the binary.
 No token is pasted or kept: nothing sensitive — a token, a session, a query —
 reaches a storage or a URL.
 
-**The old page** — one page without a framework — is under `legacy/`,
-served unchanged at `/admin/legacy/` and linked from the shell until each of
-its sections has a screen. Its own notes below stay true of it until then.
+**The page as it was before** — one page without a framework, behind a token
+pasted into the browser tab — is removed with its mount, `/admin/legacy/`:
+every section of it has a screen above. A bookmark of it opens the application.
 
 ## What it is
 
