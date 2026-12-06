@@ -335,8 +335,10 @@ func dateOf(svc *service.Service, tok *store.Token) func(context.Context, string
 	}
 }
 
-// dateLayouts are the ones a frontmatter date is read in.
-var dateLayouts = []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02"}
+// dateLayouts are the ones a frontmatter date is read in. The last is
+// LoCoMo's own, a session's time and date as its corpus writes them: the
+// first run of the age arm read none of them — its layouts stopped short.
+var dateLayouts = []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02", "3:04 pm on 2 January, 2006"}
 
 // conceptDate reads the date of a concept's content: the frontmatter's, as
 // the first line of its keys that parses says.
