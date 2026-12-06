@@ -136,7 +136,7 @@ function Timeline({ counts, day, onDay }) {
         <span className="pulse-lane-label" />
         <div className="pulse-cells">
           {counts.days.map((d, i) => (
-            <span key={d.day} className={`pulse-axis ${i % 5 === 0 ? '' : 'pulse-axis-quiet'}`}>
+            <span key={d.day} className={`pulse-axis ${i % 10 === 0 ? 'pulse-axis-major' : ''} ${i === counts.days.length - 1 ? 'pulse-axis-last' : ''} ${i % 5 === 0 ? '' : 'pulse-axis-quiet'}`}>
               {i % 5 === 0 || i === counts.days.length - 1 ? shortDay(d.day) : ''}
             </span>
           ))}
@@ -224,7 +224,22 @@ function Lines({ hours }) {
   const x = (h) => X0 + ((X1 - X0) * (h + 0.5)) / 24
   const y = (ms) => Y1 - ((Y1 - Y0) * ms) / top
   const yShare = (share) => Y1 - (Y1 - Y0) * share
-  const path = (pick) => hours.map((h, i) => (h.queries ? `${i ? 'L' : 'M'}${x(h.hour).toFixed(1)},${y(pick(h)).toFixed(1)}` : '')).join(' ')
+  // path is a line's d: a subpath opens at the first hour with a search and
+  // after every hour without one — the first search is rarely at hour 0, and
+  // a d that opens with L is refused by the browser (the drive found it).
+  const path = (pick) => {
+    let d = ''
+    let open = false
+    for (const h of hours) {
+      if (!h.queries) {
+        open = false
+        continue
+      }
+      d += `${open ? 'L' : 'M'}${x(h.hour).toFixed(1)},${y(pick(h)).toFixed(1)}`
+      open = true
+    }
+    return d
+  }
   return (
     <svg className="pulse-lines" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Latency and empty answers by hour of the day">
       <line className="pulse-grid" x1={X0} x2={X1} y1={Y1} y2={Y1} />
@@ -373,50 +388,55 @@ export default function PulseScreen() {
             )}
           </p>
           <Timeline counts={changes} day={day} onDay={setDay} />
-          <div className="table-wrap">
-            <table className="table pulse-days">
-              <caption>The same numbers: a day, its changes, and a column a kind</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Day</th>
-                  <th scope="col" className="num">
-                    Changes
-                  </th>
-                  {changes.kinds.map((k) => (
-                    <th key={k} scope="col" className="num">
-                      {k}
+          {/* Closed until asked, like the cells below: thirty days of zeros
+              between the two charts kept the heat map off the first screen. */}
+          <details className="pulse-cells-table">
+            <summary>The same numbers: a day, its changes, a column a kind — and its rows</summary>
+            <div className="table-wrap">
+              <table className="table pulse-days">
+                <caption>The same numbers: a day, its changes, and a column a kind</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Day</th>
+                    <th scope="col" className="num">
+                      Changes
                     </th>
-                  ))}
-                  <th scope="col">Rows</th>
-                </tr>
-              </thead>
-              <tbody>
-                {changes.days.map((d) => (
-                  <tr key={d.day} className={day === d.day ? 'pulse-row-on' : ''}>
-                    <th scope="row">
-                      <span className="mono">{d.day}</span>
-                    </th>
-                    <td className="num">{d.total}</td>
                     {changes.kinds.map((k) => (
-                      <td key={k} className="num">
-                        {d.kinds[k] || ''}
-                      </td>
+                      <th key={k} scope="col" className="num">
+                        {k}
+                      </th>
                     ))}
-                    <td>
-                      <button
-                        type="button"
-                        className="btn btn-quiet btn-sm"
-                        aria-pressed={day === d.day}
-                        onClick={() => setDay(day === d.day ? null : d.day)}
-                      >
-                        {day === d.day ? 'Clear' : 'Rows'}
-                      </button>
-                    </td>
+                    <th scope="col">Rows</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {changes.days.map((d) => (
+                    <tr key={d.day} className={day === d.day ? 'pulse-row-on' : ''}>
+                      <th scope="row">
+                        <span className="mono">{d.day}</span>
+                      </th>
+                      <td className="num">{d.total}</td>
+                      {changes.kinds.map((k) => (
+                        <td key={k} className="num">
+                          {d.kinds[k] || ''}
+                        </td>
+                      ))}
+                      <td>
+                        <button
+                          type="button"
+                          className="btn btn-quiet btn-sm"
+                          aria-pressed={day === d.day}
+                          onClick={() => setDay(day === d.day ? null : d.day)}
+                        >
+                          {day === d.day ? 'Clear' : 'Rows'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            </details>
         </section>
       )}
 
