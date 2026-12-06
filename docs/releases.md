@@ -12,6 +12,7 @@ flowchart LR
   img --> reg
   reg --> mcp[("the MCP Registry<br/>io.github.svetlovtech/capsa")]
   main["a push to main"] --> edge["the image job again"] --> ghcr2[("the same image, tag edge")]
+  main -.->|"a dispatch with the tag: the registry job alone"| reg
 ```
 
 ## What a release contains
@@ -62,6 +63,7 @@ git add CHANGELOG.md && git commit -m "docs: changelog for X.Y.Z"
 git tag -a vX.Y.Z -m "capsa X.Y.Z — one line about what is in it"
 git push origin main vX.Y.Z
 # 4. watch: GoReleaser (archives, packages, cask, manifest), the image, the registry
+#    the registry job failed and its cause is fixed on main: gh workflow run release.yml --ref main -f tag=vX.Y.Z
 gh run watch --workflow Release
 # 5. verify like a user: the script, a package, the image, the registry entry
 curl "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.svetlovtech/capsa"
@@ -75,10 +77,36 @@ hand — they are generated.
 
 `server.json` is the one hand-written file in the chain: the workflow stamps
 the version and the image tag into it before publishing, so the committed copy
-carries the version of the release it was written for. It describes the
+carries the version of the release it was written for. The version is stamped
+in two places — the entry's `version` and the tag of the package's
+`identifier` — and in no package `version`: an OCI package carries its version
+in the identifier alone, and the registry refuses a `version` field on it
+(«OCI packages must not have 'version' field - include version in 'identifier'
+instead» — the registry's own validator,
+`internal/validators/registries/oci.go` of its repository, read on
+2026-12-06). The schema accepts the field, so neither the schema nor
+`mcp-publisher validate` catches it: 0.2.0's publish failed on it after both
+had passed. `scripts/server-json.py` refuses the field: it validates the
+committed file on every CI run (the `registry-entry` job), and the release's
+stamp removes the field. The entry describes the
 package as the stdio server (`capsa mcp`, [`docs/mcp.md`](mcp.md) §7): the
 image's entry is `serve`, the registry entry runs `mcp` with
 `CAPSA_HELIX_URL` and `CAPSA_TOKEN` in the environment.
+
+**An entry published without a new tag.** When the registry job of a release
+fails and its cause is fixed on `main` afterwards, the tag's own `server.json`
+still carries the defect: a re-run of the job fails again. The Release
+workflow takes a dispatch with one input, the tag:
+
+```bash
+gh workflow run release.yml --ref main -f tag=v0.2.0
+```
+
+On a dispatch the registry job alone runs — nothing is built or pushed. It
+reads `main`, refuses unless `main`'s `server.json` says the version the input
+names (with or without its `v`), and publishes as the push of a tag does. On a
+push of a tag the job is as it was: after the archives and the image, from the
+tag's tree.
 
 The release notes are the curated text of `.goreleaser.yml` — `release.header`
 and `release.footer`: what the release is, what to read before running it, and

@@ -7,8 +7,12 @@
 The schema is the one in force, at the URL the workflow names — looked up
 the day it was written, for the registry's repository keeps a schema for
 every version. The entry must name that URL in its own `$schema`: the
-registry reads the version to validate against there. The version is one: the server's, every package's,
-and the tag of an OCI identifier — the release stamps the three together.
+registry reads the version to validate against there. The version is one:
+the server's and the tag of an OCI identifier — the release stamps the two
+together. An OCI package carries no `version` field of its own: the registry
+refuses one at publish time («OCI packages must not have 'version' field -
+include version in 'identifier' instead») and the schema does not, so this
+gate does; a package of another registry carries the server's version.
 
 The gate proves it can fail: an entry without its `name` must be refused.
 
@@ -97,20 +101,31 @@ def main():
     for i, pkg in enumerate(pkgs if isinstance(pkgs, list) else []):
         if not isinstance(pkg, dict):
             continue
-        if pkg.get("version") != version:
+        if pkg.get("registryType") == "oci":
+            # The registry refuses a `version` on an OCI package when it is
+            # published, and the schema takes it: 0.2.0's publish failed on
+            # that field after `mcp-publisher validate` had passed. The tag
+            # of the identifier is the package's version.
+            if "version" in pkg:
+                bad.append(
+                    (
+                        f"packages[{i}].version",
+                        "an OCI package carries no version field: the registry "
+                        "refuses it — the version is the tag of the identifier",
+                    )
+                )
+            if not str(pkg.get("identifier", "")).endswith(":" + str(version)):
+                bad.append(
+                    (
+                        f"packages[{i}].identifier",
+                        f"{pkg.get('identifier')!r} is not the image at tag {version!r}",
+                    )
+                )
+        elif pkg.get("version") != version:
             bad.append(
                 (
                     f"packages[{i}].version",
                     f"{pkg.get('version')!r} is not the server's version {version!r}",
-                )
-            )
-        if pkg.get("registryType") == "oci" and not str(
-            pkg.get("identifier", "")
-        ).endswith(":" + str(pkg.get("version"))):
-            bad.append(
-                (
-                    f"packages[{i}].identifier",
-                    f"{pkg.get('identifier')!r} is not the image at tag {pkg.get('version')!r}",
                 )
             )
 
