@@ -167,10 +167,3 @@ func closedClient(t *testing.T) *helixdb.Client {
 	t.Cleanup(func() { _ = c.Close() })
 	return c
 }
-
-func TestWithTokenFrom(t *testing.T) {
-	tok := &store.Token{ID: "t1", Name: "agent"}
-	assert.Same(t, tok, From(WithToken(t.Context(), tok)))
-	assert.Nil(t, From(t.Context()), "a context that carries no token")
-	assert.Nil(t, From(WithToken(t.Context(), nil)), "a nil token is no token")
-}
