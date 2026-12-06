@@ -56,9 +56,9 @@ func TestListBundlesCountsTheWaitingEpisodes(t *testing.T) {
 // kb2 is the listing's row of the bundle kb.
 func rowOf(t *testing.T, list []BundleWithCount) BundleWithCount {
 	t.Helper()
-	for _, b := range list {
-		if b.Slug == "kb" {
-			return b
+	for i := range list {
+		if list[i].Slug == "kb" {
+			return list[i]
 		}
 	}
 	t.Fatal("kb is not in the listing")
