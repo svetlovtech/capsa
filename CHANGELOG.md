@@ -113,6 +113,11 @@ and Fixed.
   re-embeds only the chunks that changed.
 - **console** — The drives against live instances found a defect on every screen, and each is fixed: the record below
   names them.
+- **cli, doctor, mcp** — What the release's acceptance test found (the README's five minutes by the letter, 2026-12-06),
+  ten defects of twelve: `capsa --help` listed `config`, `lint` and `mcp` twice; a redacted export loads — an unset
+  secret is not written; the refusal of an index of another definition leads with the way out, and `capsa doctor`
+  offers `capsa index` only while the indexes agree with the configuration; the create-only conflict of `memory_store`
+  names `memory_store`; an unknown JSON-RPC method is `-32601` under the revision; seven sentences of the README.
 
 ### Added
 
