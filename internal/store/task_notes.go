@@ -211,14 +211,15 @@ func (r *Repo) ListTaskNotes(ctx context.Context, conceptID, before int64, limit
 	return page, nil
 }
 
-// CountTaskNotes is how many notes each of the tasks conceptIDs carries, by
-// the task's id: one native read of the HAS_NOTE edges that leave them, each
-// with its `$from` (the shape ListDependsOn reads links in), counted here —
-// a counter would be a conflict under parallel writers (H1j). A task with
-// no note is absent from the answer. No ids, no request. The read is
-// bounded by the tasks it starts from; the journal itself is paged by
-// ListTaskNotes.
-func (r *Repo) CountTaskNotes(ctx context.Context, conceptIDs []int64) (map[int64]int, error) {
+// noteEdge is one HAS_NOTE edge as the edges read answers it: the task
+// (`$from`) and the note (`$to`).
+type noteEdge struct{ from, to int64 }
+
+// taskNoteEdges is one native read of the HAS_NOTE edges that leave the
+// tasks conceptIDs, each with its `$from` (the shape ListDependsOn reads
+// links in). No ids, no request; no edge, nil. The read is bounded by the
+// tasks it starts from; the journal itself is paged by ListTaskNotes.
+func (r *Repo) taskNoteEdges(ctx context.Context, conceptIDs []int64) ([]noteEdge, error) {
 	const op = "count task notes"
 	if len(conceptIDs) == 0 {
 		return nil, nil
@@ -234,12 +235,86 @@ func (r *Repo) CountTaskNotes(ctx context.Context, conceptIDs []int64) (map[int6
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
-	counts := make(map[int64]int, len(rows))
+	edges := make([]noteEdge, len(rows))
 	for i := range rows {
+		edges[i] = noteEdge{from: rows[i].Int64("$from"), to: rows[i].Int64("$to")}
 		if err := rows[i].Err(); err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
-		counts[rows[i].Int64("$from")]++
+	}
+	return edges, nil
+}
+
+// CountTaskNotes is how many notes each of the tasks conceptIDs carries, by
+// the task's id: the edges read (taskNoteEdges), counted here — a counter
+// would be a conflict under parallel writers (H1j). A task with no note is
+// absent from the answer. No ids, no request.
+func (r *Repo) CountTaskNotes(ctx context.Context, conceptIDs []int64) (map[int64]int, error) {
+	edges, err := r.taskNoteEdges(ctx, conceptIDs)
+	if err != nil || len(edges) == 0 {
+		return nil, err
+	}
+	counts := make(map[int64]int, len(edges))
+	for _, e := range edges {
+		counts[e.from]++
 	}
 	return counts, nil
+}
+
+// TaskNoteHeads is CountTaskNotes carrying each task's newest note: the
+// same edges read — a note's nid is its node's own id, so the greatest
+// `$to` behind a task is its newest note — and then one read of those
+// notes' nodes by their ids. Two requests, both bounded by the tasks they
+// start from: at most one note a task, whatever the journal carries. A task
+// with no note is absent from both answers; no ids, no request. It is the
+// board's read: a card shows the count and the newest note.
+func (r *Repo) TaskNoteHeads(ctx context.Context, conceptIDs []int64) (counts map[int64]int, heads map[int64]TaskNote, err error) {
+	const op = "task note heads"
+	edges, err := r.taskNoteEdges(ctx, conceptIDs)
+	if err != nil || len(edges) == 0 {
+		return nil, nil, err
+	}
+	counts = make(map[int64]int, len(edges))
+	newest := make(map[int64]int64)
+	for _, e := range edges {
+		counts[e.from]++
+		if n, ok := newest[e.from]; !ok || e.to > n {
+			newest[e.from] = e.to
+		}
+	}
+	// The notes to read, in the caller's order, each once.
+	var wanted []int64
+	seen := make(map[int64]bool, len(newest))
+	for _, id := range conceptIDs {
+		if _, ok := newest[id]; ok && !seen[id] {
+			seen[id] = true
+			wanted = append(wanted, newest[id])
+		}
+	}
+	q := helix.ReadQuery("task_note_heads")
+	ids := q.ParamArray("ids", wanted, helix.ParamTypeI64())
+	q.VarAs("notes", helix.G().N(helix.NodeParam(ids.Name)).ValueMap(noteProps...))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("notes"), &out); err != nil {
+		return nil, nil, opErr(op, err)
+	}
+	rows, err := Rows(out["notes"])
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", op, err)
+	}
+	notes, err := notesOfRows(rows)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", op, err)
+	}
+	byID := make(map[int64]TaskNote, len(notes))
+	for _, n := range notes {
+		byID[n.ID] = n
+	}
+	heads = make(map[int64]TaskNote, len(notes))
+	for task, n := range newest {
+		if note, ok := byID[n]; ok {
+			heads[task] = note
+		}
+	}
+	return counts, heads, nil
 }

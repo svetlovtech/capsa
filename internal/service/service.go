@@ -165,7 +165,7 @@ func (s *Service) HasEmbeddings() bool { return s.embed != nil }
 // Bundles
 // ---------------------------------------------------------------------------
 
-// BundleInfo is a bundle with its concept count.
+// BundleInfo is a bundle with its counts and when it was made.
 type BundleInfo struct {
 	ID          string `json:"id"`
 	Slug        string `json:"slug"`
@@ -181,14 +181,21 @@ type BundleInfo struct {
 	Pending int `json:"pending_chunks"`
 	// Chunks is every chunk of the bundle; Indexed those with a vector of the
 	// configured identity — «chunks indexed of all» is the pair.
-	Chunks   int64           `json:"chunks"`
-	Indexed  int64           `json:"indexed"`
-	Settings json.RawMessage `json:"settings"`
+	Chunks  int64 `json:"chunks"`
+	Indexed int64 `json:"indexed"`
+	// EpisodesWaiting is the bundle's queue: notes memory_remember wrote
+	// that no agent consolidated yet.
+	EpisodesWaiting int64           `json:"episodes_waiting"`
+	Settings        json.RawMessage `json:"settings"`
+	// CreatedAt is the server's time of bundle.create (or of the import
+	// that made it).
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // ListBundles returns every bundle with its counts. One request: the store's
-// listing answers the concepts and the pending chunks of every bundle
-// together — never a count a bundle, which was 1 + 2N requests for N bundles.
+// listing answers the concepts, the pending and the indexed chunks and the
+// waiting episodes of every bundle together — never a count a bundle, which
+// was 1 + 2N requests for N bundles.
 func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
 	if err != nil {
@@ -198,7 +205,8 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	for i := range rows {
 		r := &rows[i]
 		out = append(out, BundleInfo{ID: r.ID, Slug: r.Slug, Title: r.Title, Description: r.Description, OKFVersion: r.OKFVersion,
-			Concepts: r.Concepts, Pending: int(r.Pending), Chunks: r.Chunks, Indexed: r.Indexed, Settings: r.Settings})
+			Concepts: r.Concepts, Pending: int(r.Pending), Chunks: r.Chunks, Indexed: r.Indexed, EpisodesWaiting: r.Waiting,
+			Settings: r.Settings, CreatedAt: r.CreatedAt})
 	}
 	return out, nil
 }
@@ -261,24 +269,50 @@ type IndexingRow struct {
 	Pending  int64  `json:"pending"`
 }
 
-// Indexing is the state of the indexing over every bundle — a row a bundle,
-// by slug — and the totals: every chunk, and those with a vector of the
-// configured identity among them, the strip's «chunks indexed of all». The
-// totals are the rows' own counts added up: the engine's groupCounts of the
-// listing's one request, never a scan and never a count of the whole label
-// (a bare Count() over the label answered 0 on a graph that held chunks —
-// not understood, so not asked; the report of step U1g has the numbers).
-func (s *Service) Indexing(ctx context.Context) (rows []IndexingRow, indexed, total int64, err error) {
+// IndexingRows is the indexing of each bundle, a row a bundle, by slug: the
+// listing's one request. Its groupCounts walk every chunk of the graph —
+// 75 ms at 1,003 chunks (the report of step U1g) — so a screen asks it on a
+// refresh, never on a poll.
+func (s *Service) IndexingRows(ctx context.Context) ([]IndexingRow, error) {
 	bundles, err := s.ListBundles(ctx)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, err
 	}
-	rows = make([]IndexingRow, 0, len(bundles))
+	rows := make([]IndexingRow, 0, len(bundles))
 	for i := range bundles {
 		b := &bundles[i]
 		rows = append(rows, IndexingRow{Slug: b.Slug, Concepts: b.Concepts, Chunks: b.Chunks, Indexed: b.Indexed, Pending: int64(b.Pending)})
-		total += b.Chunks
-		indexed += b.Indexed
+	}
+	return rows, nil
+}
+
+// IndexingTotals is the strip's «chunks indexed of all» without the rows:
+// every chunk, and those with a vector of the configured identity among
+// them — the total less the ones pending for it, the rule of the listing's
+// rows. Two counts over the label, a request each, for the poll: never a
+// count of the whole label beside a filtered one (two in one request once
+// came back under each other's names — not understood, so not asked; the
+// report of step U1g has the numbers), and never a counter a write keeps.
+func (s *Service) IndexingTotals(ctx context.Context) (indexed, total int64, err error) {
+	total, err = s.repo.CountChunks(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("indexing totals: %w", err)
+	}
+	pending, err := s.repo.CountPendingChunks(ctx, "", s.chunkIdentity())
+	if err != nil {
+		return 0, 0, fmt.Errorf("indexing totals: %w", err)
+	}
+	return total - int64(pending), total, nil
+}
+
+// Indexing is the rows with the totals added up off them.
+func (s *Service) Indexing(ctx context.Context) (rows []IndexingRow, indexed, total int64, err error) {
+	if rows, err = s.IndexingRows(ctx); err != nil {
+		return nil, 0, 0, err
+	}
+	for i := range rows {
+		total += rows[i].Chunks
+		indexed += rows[i].Indexed
 	}
 	return rows, indexed, total, nil
 }
