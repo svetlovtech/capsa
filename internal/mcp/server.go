@@ -61,15 +61,23 @@ const (
 	// things an agent needed and was not told — the queue, `fields`, and a
 	// search by words without an embeddings provider — came in; what no
 	// scenario needed went (docs/mcp.md §1). TestCatalogRatchet holds the cap
-	// and the three sentences.
+	// and the five sentences.
+	//
+	// The last sentence is the stand's (2026-12-06, a stand of two agents):
+	// given a made-up key in a session, the text without it stored the key in
+	// a note in 2 of 6 session-runs on one agent and in 0 of 3 on the other;
+	// with it, in 0 of 9 — and it cost one byte (843 → 844): three sentences
+	// were shaved, none gone. A sentence on when to write, on the search and
+	// on a brief to read first did not fit the cap and is not in
+	// (docs/mcp.md §1).
 	DefaultInstructions = "capsa is a memory and knowledge base for AI agents: OKF markdown concepts in bundles, found by meaning, or by words when no embeddings provider is set. " +
 		"Search first (memory_search), then memory_get for a whole file; memory_list shows what a bundle holds; a large bundle: fields keeps a page or a search small. " +
-		"memory_store stores what must be found later — memory_remember only appends a raw note that search does not find. " +
+		"memory_store stores what must be found later — memory_remember only appends a note search does not find. " +
 		"That log is a queue no model clears: memory_inbox lists what waits, a write with derived_from consolidates it, memory_consolidate marks it handled. " +
 		"A cut answer says so: truncated with next_offset or next_cursor. " +
-		"To learn what changed, memory_changes since a cursor. " +
+		"For what changed, memory_changes since a cursor. " +
 		"Tasks are work, not knowledge (task_list, task_claim next, task_update); " +
-		"leave what you cannot finish, or what another agent can do, as a task_create."
+		"what you cannot finish, or what another agent can do, is a task_create. Never write secrets."
 	DefaultMaxResultBytes = 32 << 10
 	// cacheTTL is the ttlMs of server/discover and tools/list.
 	cacheTTL = 60 * 1000
