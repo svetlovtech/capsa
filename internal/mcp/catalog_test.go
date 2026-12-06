@@ -710,30 +710,40 @@ func docsSection(t *testing.T, prefix string) []string {
 	return lines[start:end]
 }
 
+// docCell is a line of the table in docs/mcp.md §3a as docRow reads it.
+type docCell struct {
+	set, profile string
+	tools, size  int
+	own          int // the bytes as a token's own groups; -1 on a line of four cells
+}
+
 // docRow is a line of the table in docs/mcp.md §3a — a group set, a scope
 // profile, its tools, its bytes and its bytes as a token's own groups — and
 // ok false for any other line: the header, the rule, prose. A number is read
 // without its separator; an em dash is none (-1); a line of four cells has
 // no column of a token's groups (own is -1).
-func docRow(line string) (set, profile string, tools, size, own int, ok bool) {
+func docRow(line string) (docCell, bool) {
+	none := docCell{tools: -1, size: -1, own: -1}
 	line = strings.TrimSpace(line)
 	if !strings.HasPrefix(line, "|") || !strings.HasSuffix(line, "|") {
-		return "", "", 0, 0, 0, false
+		return none, false
 	}
 	cells := strings.Split(strings.Trim(line, "|"), "|")
 	if len(cells) != 4 && len(cells) != 5 {
-		return "", "", 0, 0, 0, false
+		return none, false
 	}
-	own = -1
+	row := docCell{own: -1}
 	if len(cells) == 5 {
-		own = number(cells[4])
+		row.own = number(cells[4])
 	}
 	text := strings.TrimSpace
-	set, profile = text(cells[0]), text(cells[1])
-	if set != "—" && !strings.HasPrefix(set, "`") {
-		return "", "", 0, 0, 0, false
+	row.set, row.profile = text(cells[0]), text(cells[1])
+	if row.set != "—" && !strings.HasPrefix(row.set, "`") {
+		return none, false
 	}
-	return strings.Trim(set, "`"), strings.Trim(profile, "`"), number(text(cells[2])), number(text(cells[3])), own, true
+	row.set, row.profile = strings.Trim(row.set, "`"), strings.Trim(row.profile, "`")
+	row.tools, row.size = number(text(cells[2])), number(text(cells[3]))
+	return row, true
 }
 
 // number reads a table cell's number, without its separator; an em dash or
@@ -760,14 +770,14 @@ func TestCatalogBytesDocument(t *testing.T) {
 	kept := readKept(t)
 	lines := map[[2]string][3]int{}
 	for _, line := range docsSection(t, "## 3a.") {
-		set, profile, tools, size, own, ok := docRow(line)
+		row, ok := docRow(line)
 		if !ok {
 			continue
 		}
-		key := [2]string{set, profile}
+		key := [2]string{row.set, row.profile}
 		_, twice := lines[key]
-		assert.False(t, twice, "%s §3a: %s/%s is one line", docsFile, set, profile)
-		lines[key] = [3]int{tools, size, own}
+		assert.False(t, twice, "%s §3a: %s/%s is one line", docsFile, row.set, row.profile)
+		lines[key] = [3]int{row.tools, row.size, row.own}
 	}
 	for _, c := range kept.Cells {
 		key := [2]string{c.Set, c.Profile}
