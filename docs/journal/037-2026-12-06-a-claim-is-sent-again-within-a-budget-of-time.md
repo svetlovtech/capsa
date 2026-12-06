@@ -81,10 +81,6 @@ Rejected:
   the conflict is (measured: the index of the property the lane filters
   on), and it is a change to what the store's lane promises (a concept that
   is not a task is never claimed): the next decision, not this entry's.
-- *Jitter from the generator.* AGENTS.md rule 8: no randomness — a test
-  cannot reproduce a drawn sequence, and a claim's seed is the token's id.
-- *Removing the read-back of the claim.* The object is not named; a change
-  to what the claim answers is a change to what `task_claim` promises.
 
 ## Consequence
 
