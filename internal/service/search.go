@@ -509,8 +509,27 @@ func (s *Service) ListEpisodes(ctx context.Context, tok *store.Token, slug strin
 
 var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin, store.ScopeSkills}
 
-// CreateToken issues a bearer token and returns its plaintext once.
+// CreateToken issues a bearer token and returns its plaintext once: a token
+// of the installation's tool groups.
 func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, bundles []string) (string, *store.Token, error) {
+	return s.CreateTokenWithGroups(ctx, actor, name, scopes, bundles, nil)
+}
+
+// TokenGroups is every name a token's own tool groups may hold: the five
+// groups of CAPSA_TOOLS and `core`, the tools every agent needs
+// (docs/mcp.md §3). The MCP package cannot be imported here — it imports
+// this one — so a test there holds the two lists equal.
+var TokenGroups = []string{"memory", "consolidate", "tasks", "skills", "lint", "core"}
+
+// ErrInvalidToolGroup is a token's tool group that is no group's name.
+var ErrInvalidToolGroup = errors.New("invalid tool group")
+
+// CreateTokenWithGroups is CreateToken with the token's own tool groups
+// (Token.ToolGroups, `token create --tools`): the catalog the token is
+// shown is the installation's groups met with these. nil or empty is the
+// installation's. The names are trimmed, sorted, deduplicated and each must
+// be one of TokenGroups.
+func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string, scopes, bundles, tools []string) (string, *store.Token, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 100 {
 		return "", nil, fmt.Errorf("token name must be 1..100 characters, got %q", name)
@@ -524,6 +543,10 @@ func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, b
 		if !slices.Contains(allScopes, sc) {
 			return "", nil, fmt.Errorf("%w: %q", ErrInvalidScope, sc)
 		}
+	}
+	tools, err := normalizeToolGroups(tools)
+	if err != nil {
+		return "", nil, err
 	}
 	ids := make([]string, 0, len(bundles))
 	for _, slug := range bundles {
@@ -540,12 +563,38 @@ func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, b
 	plaintext := "mem_" + base64.RawURLEncoding.EncodeToString(raw)
 	// The row is written in the token's transaction; the plaintext exists
 	// once, so a token that could not be recorded is not minted at all.
-	tok, err := s.repo.CreateToken(ctx, name, hashToken(plaintext), plaintext[:12], scopes, ids,
-		&store.AuditRow{Actor: actor, Action: "token.create", Extra: map[string]any{"scopes": scopes, "bundles": ids}})
+	extra := map[string]any{"scopes": scopes, "bundles": ids}
+	if len(tools) > 0 {
+		extra["tools"] = tools // the audit detail carries identifiers, never a secret
+	}
+	tok, err := s.repo.CreateTokenWithGroups(ctx, name, hashToken(plaintext), plaintext[:12], scopes, ids, tools,
+		&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
 	if err != nil {
 		return "", nil, wrap("create token", err)
 	}
 	return plaintext, tok, nil
+}
+
+// normalizeToolGroups reads a token's tool groups as given: trimmed, the
+// empty names dropped, sorted and deduplicated; an empty list is none (nil).
+// A name that is no group's is ErrInvalidToolGroup.
+func normalizeToolGroups(tools []string) ([]string, error) {
+	var out []string
+	for _, name := range tools {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	for _, name := range out {
+		if !slices.Contains(TokenGroups, name) {
+			return nil, fmt.Errorf("%w: %q (%s)", ErrInvalidToolGroup, name, strings.Join(TokenGroups, ", "))
+		}
+	}
+	return out, nil
 }
 
 // Authenticate resolves a bearer token; an unknown token is store.ErrNotFound
