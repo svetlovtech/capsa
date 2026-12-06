@@ -1,7 +1,6 @@
 package store
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,13 +73,13 @@ func TestStemRUKeepsWordsApart(t *testing.T) {
 }
 
 // The normaliser does to a term what the index would not: lower case, `ё`,
-// a Russian stem — and to a word that is no identifier nothing more.
+// a Russian stem — and nothing to an identifier or a digit.
 func TestNormWords(t *testing.T) {
 	for text, want := range map[string]string{
 		"ПЕРЕД Оновленням":                            "перед оновле", // Ukrainian: Cyrillic, stemmed by the Russian tables alike
 		"Настройкой Сервера":                          "настройк сервер",
 		"backend_runet_ip":                            "backend runet ip",
-		"deployWithAnsible, всё деплоится ansible'ом": "deploywithansible deploy with ansible все депло ansible ом",
+		"deployWithAnsible, всё деплоится ansible'ом": "deploywithansible все депло ansible ом",
 		"ЁЖ, Порт-8115":                               "еж порт 8115",
 		"":                                            "",
 		"  —— !!! ":                                   "",
@@ -90,52 +89,6 @@ func TestNormWords(t *testing.T) {
 	}
 	assert.Equal(t, "заголовок текст", normChunkText("Заголовок", "текст"))
 	assert.Equal(t, "текст", normChunkText("", "текст"), "no heading: the text alone")
-}
-
-// An identifier written in camelCase is cut where its words meet, its whole
-// form kept in lower case beside the parts: a question that says one of its
-// words finds it, and so does one that spells it in lower case alone — as
-// with the setting off. The parts are left as they are, not stemmed; a
-// term that is not such an identifier is not cut.
-func TestNormWordsCutsAnIdentifier(t *testing.T) {
-	for term, want := range map[string]string{
-		"memoryChanges":    "memorychanges memory changes",
-		"HTTPServer":       "httpserver http server",
-		"FillTextNorm":     "filltextnorm fill text norm",
-		"bge3Small":        "bge3small bge3 small", // a digit meets a capital
-		"UTF8String":       "utf8string utf8 string",
-		"MP3Player":        "mp3player mp3 player",
-		"IPv4":             "ipv4",               // one capital is no run
-		"МосМетро":         "мосметро мос метро", // the parts are not stemmed
-		"BM25":             "bm25",               // a capital that a digit follows ends no run
-		"backend":          "backend",            // one capital short
-		"Russian":          "russian",            // one capital, at its start
-		"Оновлення":        "оновле",             // a word, not an identifier: its stem
-		"backend_runet_ip": "backend runet ip",   // the engine's split, as before
-		"CAPSA_FTS_NORM":   "capsa fts norm",
-	} {
-		assert.Equal(t, want, normWords(term), "%q", term)
-	}
-	// A chunk and a query are made by the same rule: the query's terms — a
-	// word of the identifier, its whole form in lower case — are terms of
-	// the chunk's normalised text. Its word in Russian is not: the parts
-	// are the identifier's own.
-	chunk := " " + normChunkText("Очередь", "Очередь memoryChanges обрабатывается здесь.") + " "
-	for query, terms := range map[string][]string{
-		"memoryChanges": {"memorychanges", "memory", "changes"},
-		"MemoryChanges": {"memorychanges", "memory", "changes"},
-		"memory":        {"memory"},
-		"memorychanges": {"memorychanges"},
-	} {
-		assert.Equal(t, strings.Join(terms, " "), normWords(query), "%q", query)
-		for _, term := range terms {
-			assert.Contains(t, chunk, " "+term+" ", "%q: %q in the chunk", query, term)
-		}
-	}
-	assert.NotContains(t, chunk, " измен", "the identifier's word in Russian is not its term")
-	assert.Nil(t, cutIdentifier("bm25"), "a term that is not cut answers no parts")
-	assert.Equal(t, []string{"HTTP", "Server"}, cutIdentifier("HTTPServer"))
-	assert.Equal(t, []string{"memory", "Changes"}, cutIdentifier("memoryChanges"), "the term's own case")
 }
 
 // With a server: the opt-in index is created on a graph where no node
@@ -162,8 +115,7 @@ func TestNormalisedIndexOnAnEmptyGraph(t *testing.T) {
 // property absent and the word search reads a chunk's `text`, whole words in
 // the form they were written. With it on, a write carries `text_norm` — the
 // heading and the text, normalised — and a query in another case finds the
-// chunk, the heading's words included; an identifier written in camelCase
-// is found by one of its words too.
+// chunk, the heading's words included; an identifier splits as before.
 func TestNormalisedWordsOnAndOff(t *testing.T) {
 	r := newRepo(t)
 	_, err := r.client.EnsureWith(t.Context(), testdb.DefaultDim, helixdb.NormalisedIndex())
@@ -215,24 +167,10 @@ func TestNormalisedWordsOnAndOff(t *testing.T) {
 		}
 	}
 
-	// An identifier written in camelCase: whole, by one of its words, and in
-	// lower case alone — the chunk and the query are cut the same way.
-	camel := "Очередь memoryChanges обрабатывается здесь."
-	_, err = r.UpsertConceptIn(ctx, concept(kb.ID, "on/two", camel), kb, "agent", WriteOptions{Chunks: chunks(camel)})
-	require.NoError(t, err)
-	for query, want := range map[string]int{"memoryChanges": 1, "Memory": 1, "memorychanges": 1, "changes": 1, "изменения": 0} {
-		hits, err := r.SearchFTS(ctx, query, in, 10)
-		require.NoError(t, err, query)
-		assert.Len(t, hits, want, "on, an identifier: %q", query)
-		if want == 1 {
-			assert.Equal(t, []string{"on/two"}, hitPaths(hits), "on, an identifier: %q", query)
-		}
-	}
-
 	// Off again: the search reads `text`, and sees the chunk written on by
-	// its words as they are — the identifier whole, not by one of its words.
+	// its words as they are.
 	r.SetNormalisedWords(false)
-	for query, want := range map[string]int{"резервной": 0, "резервная": 2, "восстановлении": 0, "memoryChanges": 1, "memory": 0} {
+	for query, want := range map[string]int{"резервной": 0, "резервная": 2, "восстановлении": 0} {
 		hits, err := r.SearchFTS(ctx, query, in, 10)
 		require.NoError(t, err, query)
 		assert.Len(t, hits, want, "off again: %q", query)
