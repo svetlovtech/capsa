@@ -223,6 +223,27 @@ func TestValidateSkillFilePath(t *testing.T) {
 	assert.NoError(t, ValidateSkillFilePath(strings.Repeat("a", MaxSkillFilePath)), "at the limit")
 }
 
+// ValidateSkillFile is deprecated and kept for an importer of the package:
+// it is the one file's check of ValidateSkillFiles, its message prefixed.
+func TestValidateSkillFile(t *testing.T) {
+	assert.NoError(t, ValidateSkillFile("a.txt", []byte("x")))
+	assert.NoError(t, ValidateSkillFile("a.txt", nil), "an empty file is a file")
+	for _, c := range []struct{ path, content, want string }{
+		{"../a.txt", "private body", "escapes"},
+		{"a.txt", string([]byte{0xff}) + "private body", "not text"},
+		{"a.txt", "private\x00body", "not text"},
+	} {
+		err := ValidateSkillFile(c.path, []byte(c.content))
+		require.Error(t, err, c.path)
+		assert.True(t, strings.HasPrefix(err.Error(), "okf: "), "prefixed once: %s", err)
+		assert.Contains(t, err.Error(), c.path, "the path is named")
+		assert.Contains(t, err.Error(), c.want)
+		assert.NotContains(t, err.Error(), c.content, "the content is not in the message")
+	}
+	one := ValidateSkillFiles([]SkillFile{{Path: "../a.txt", Content: []byte("x")}})
+	assert.Equal(t, one.Error(), ValidateSkillFile("../a.txt", []byte("x")).Error(), "the set of one answers the same")
+}
+
 func TestValidateSkillFiles(t *testing.T) {
 	assert.NoError(t, ValidateSkillFiles(nil))
 	assert.NoError(t, ValidateSkillFiles([]SkillFile{{Path: "a.txt", Content: []byte("x")}}))

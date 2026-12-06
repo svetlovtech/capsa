@@ -433,7 +433,7 @@ func (r *Repo) flagStale(ctx context.Context, batch []staleChunk, model string) 
 // no recorded model made. With no model named only a missing vector counts.
 // A status read: the exact rule on the chunks, and nothing is written.
 func (r *Repo) CountPendingChunks(ctx context.Context, bundleID, model string) (int, error) {
-	return r.countChunks(ctx, "count pending chunks", bundleID, model, false)
+	return r.countChunksWhere(ctx, "count pending chunks", bundleID, model, false)
 }
 
 // CountChunks returns how many chunks the graph holds, over every bundle:
@@ -465,13 +465,13 @@ func (r *Repo) CountStaleEmbeddings(ctx context.Context, bundleID, model string)
 	if model == "" {
 		return 0, nil
 	}
-	return r.countChunks(ctx, "count stale embeddings", bundleID, model, true)
+	return r.countChunksWhere(ctx, "count stale embeddings", bundleID, model, true)
 }
 
-// countChunks is the one count of the chunks under a bundle — of the whole
-// label when bundleID is "" — that are pending for the model, or whose
+// countChunksWhere is the one count of the chunks under a bundle — of the
+// whole label when bundleID is "" — that are pending for the model, or whose
 // vector is stale for it.
-func (r *Repo) countChunks(ctx context.Context, op, bundleID, model string, stale bool) (int, error) {
+func (r *Repo) countChunksWhere(ctx context.Context, op, bundleID, model string, stale bool) (int, error) {
 	q := helix.ReadQuery("count_chunks")
 	var t *helix.Traversal
 	if bundleID == "" {
