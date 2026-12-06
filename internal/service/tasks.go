@@ -195,7 +195,8 @@ type TaskView struct {
 	Lease *LeaseView `json:"lease,omitempty"`
 	// Notes is how many notes the task's journal carries — where the
 	// workers before stopped. A count, never the notes: task_claim's answer
-	// carries the newest, the admin API a page.
+	// carries the newest, the admin API a page, and the board's card the
+	// newest beside it (BoardCard.LastNote).
 	Notes int `json:"notes"`
 	// Rank is the task's place in the board's order — its `x-capsa-rank`:
 	// the lowest ready one is task_claim next's. 0 before a rank was given.
@@ -1004,17 +1005,26 @@ func (s *Service) ListTasks(ctx context.Context, tok *store.Token, slug string, 
 // source named (P3c) — and how many notes the journal carries (P3b). Three
 // reads, whatever the rows: the rows' ids in one bound each.
 func (s *Service) taskViews(ctx context.Context, b *store.Bundle, rows []store.TypedConcept) ([]TaskView, error) {
+	views, _, err := s.taskViewsWith(ctx, b, rows, false)
+	return views, err
+}
+
+// taskViewsWith is taskViews carrying the newest note of each row's journal
+// when heads is set: the board's cards show it beside the count
+// (service.TaskBoard), a listing shows the count alone. The notes come back
+// by the row's id; nil when heads is not set.
+func (s *Service) taskViewsWith(ctx context.Context, b *store.Bundle, rows []store.TypedConcept, heads bool) ([]TaskView, map[int64]store.TaskNote, error) {
 	ids := make([]int64, 0, len(rows))
 	for i := range rows {
 		ids = append(ids, rows[i].ID)
 	}
 	deps, err := s.repo.ListDependsOn(ctx, ids)
 	if err != nil {
-		return nil, wrap("list dependencies", err)
+		return nil, nil, wrap("list dependencies", err)
 	}
 	leases, err := s.repo.ListTaskLeases(ctx, b.ID)
 	if err != nil {
-		return nil, wrap("list task leases", err)
+		return nil, nil, wrap("list task leases", err)
 	}
 	live := map[int64]store.TaskLease{}
 	for _, l := range leases {
@@ -1022,9 +1032,15 @@ func (s *Service) taskViews(ctx context.Context, b *store.Bundle, rows []store.T
 			live[l.ConceptID] = l
 		}
 	}
-	counts, err := s.repo.CountTaskNotes(ctx, ids)
-	if err != nil {
-		return nil, wrap("count task notes", err)
+	var counts map[int64]int
+	var last map[int64]store.TaskNote
+	if heads {
+		counts, last, err = s.repo.TaskNoteHeads(ctx, ids)
+		if err != nil {
+			return nil, nil, wrap("task note heads", err)
+		}
+	} else if counts, err = s.repo.CountTaskNotes(ctx, ids); err != nil {
+		return nil, nil, wrap("count task notes", err)
 	}
 	views := make([]TaskView, 0, len(rows))
 	for i := range rows {
@@ -1050,7 +1066,7 @@ func (s *Service) taskViews(ctx context.Context, b *store.Bundle, rows []store.T
 		}
 		views = append(views, v)
 	}
-	return views, nil
+	return views, last, nil
 }
 
 // validateTaskFilter refuses a status outside the vocabulary and a prefix or

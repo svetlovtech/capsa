@@ -100,9 +100,11 @@
 //
 //  9. A conflict commits nothing, and the whole request is sent again. The
 //     write sender (repo.go) resends on `transaction_conflict` — 409, a
-//     bounded number of times with backoff — and answers `ErrConflict` when
-//     the server keeps saying it: nothing was written, and the same request
-//     can be sent again. Nothing else is sent again: a
+//     bounded number of times with backoff, thirty-two sends; a claim by
+//     time instead, while the context allows and 30 s has not run out
+//     (journal 037) — and answers `ErrConflict` when the server keeps
+//     saying it: nothing was written, and the same request can be sent
+//     again. Nothing else is sent again: a
 //     `unique_constraint_violation` is an unguarded create, a caller's bug
 //     (a `UniqueViolationError` names the index); an unknown outcome (408, a
 //     fenced 503) may have committed. A resend leaves nothing in the graph,

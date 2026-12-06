@@ -135,5 +135,29 @@ login form as the gate; the old page at `/admin/legacy/` — in the commit
 a stub of the login's routes, then 45 — 0 failures — against a live instance
 of them on 2026-12-05, the page of one branch and the routes of another
 through a loopback proxy until they are merged; `internal/adminui/DESIGN.md`,
-«Checking the page»). The board: in the commits that carry it, until this line is
-replaced by their names.
+«Checking the page»). The old page — its mount `/admin/legacy/`, its files
+and its tests — is removed in `3d1427a`, on the tree where all seven screens
+are joined (2026-12-06): a bookmark of the mount answers the application's
+page. With the removal: the catalogue's table scrolls inside its pane —
+at 390px it widened the page, a defect the drive of the removal found —
+in `6fb8f7f`; `internal/adminui/DESIGN.md` is rewritten for the application
+in `8c9947e` and `fa801ac` — the words, the tokens as the bundle has them
+in both modes, the navigation by the three users' tasks, a paragraph a
+screen, every drive with its count, and the slop audit of the built page,
+which leaves two findings open (the episode log's Content column at 390px
+has no least width; every checkbox is the browser's own blue); the landing
+page's dead `seal` registration is cut in `90d9069`. The board: the read and the move in `12b3099`, the
+screen in `0c53ab0` with the three defects of its drive against a stub fixed
+in `808188a` — 47 checks against the stub, then 52, 0 failures, against a
+live instance on 2026-12-06 (a login, four tasks created through the admin
+API, an agent over `/mcp`), the drive finding one defect more, the grip's
+dots under the 4.5:1 of AA, fixed in `03c793b`; its measures in `0ca1def`
+(`docs/design.md`). The card's editor (2026-12-06): the service and the
+routes in `665876c`, the screen in `b620934`
+(`internal/service/board.go`, `internal/api/board.go`,
+`internal/adminui/ui/src/board.jsx`) — one write, `PutConcept`'s, under
+journal 021's rule, its row `concept.edit`. The newest note on the card
+(2026-12-06): the store and the service in `f439687`, the screen in
+`c1e9320` — one bounded read more beside the count's, at most a note a
+card, as it is stored. Not built yet: the poll's move to the change feed's
+own route, which waits for the feed's screen.

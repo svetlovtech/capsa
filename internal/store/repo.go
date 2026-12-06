@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"sync/atomic"
 	"time"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
@@ -28,6 +30,12 @@ type Repo struct {
 	// ranks: the configured model's, the one the server's vector indexes
 	// are built at (Config.NewRepo). 0: no provider, and no vector.
 	dim int
+	// sent numbers the requests the repository has sent: a seed's other
+	// half (Send).
+	sent atomic.Uint64
+	// claimRetry is how a claim of this repository is sent again while the
+	// server answers a transaction conflict (tasks.go, claimRetry): by time.
+	claimRetry helixdb.RetryPolicy
 }
 
 // writeRetry is how often a write is sent again while the server answers a
@@ -56,7 +64,7 @@ func New(c *helixdb.Client) *Repo {
 // width — an installation without an embeddings provider, where no vector is
 // stored or searched.
 func NewDim(c *helixdb.Client, dim uint) *Repo {
-	return &Repo{client: c, retry: writeRetry, dim: int(dim)}
+	return &Repo{client: c, retry: writeRetry, claimRetry: claimRetry, dim: int(dim)}
 }
 
 // ErrNotFound is returned for a missing row.
@@ -112,16 +120,34 @@ var ErrLeaseHeld = errors.New("capsa: the task is held by another token")
 var ErrConflict = errors.New("capsa: the write kept conflicting")
 
 // ConflictError is ErrConflict with what happened: the request was sent
-// Attempts times and the server answered a conflict each time. Nothing of it
-// committed, so the same request can be sent again — a retryable answer,
-// and its text says so: it is what an agent reads.
+// Attempts times, for Span from its first send to the last answer, and the
+// server answered a conflict each time. Nothing of it committed, so the same
+// request can be sent again — a retryable answer, and its text says so: it
+// is what an agent reads.
 type ConflictError struct {
+	// Attempts is the sends in all, the first included: one more than the
+	// conflicts the engine answered.
 	Attempts int
-	Err      error
+	// Span is from the first send to the last answer — the rounded time,
+	// in the text.
+	Span time.Duration
+	// Object names what the request was about, as the sender's caller
+	// words it — an identifier, never content: "the claim of `tasks/x`".
+	// Empty: the text is the write's alone.
+	Object string
+	Err    error
 }
 
 func (e *ConflictError) Error() string {
-	return fmt.Sprintf("%v: %d sends, nothing written — it can be sent again; the last answering %v", ErrConflict, e.Attempts, e.Err)
+	span := ""
+	if e.Span > 0 {
+		span = fmt.Sprintf(" in %s", e.Span.Round(time.Millisecond))
+	}
+	if e.Object != "" {
+		return fmt.Sprintf("%v: the engine answered a transaction conflict to each of %d sends%s, %s — nothing written, it can be sent again; the last answering %v",
+			ErrConflict, e.Attempts, span, e.Object, e.Err)
+	}
+	return fmt.Sprintf("%v: %d sends%s, nothing written — it can be sent again; the last answering %v", ErrConflict, e.Attempts, span, e.Err)
 }
 
 func (e *ConflictError) Unwrap() error {
@@ -194,6 +220,23 @@ type SendOption func(*sendConfig)
 
 type sendConfig struct {
 	await bool
+	// retry replaces the repository's policy for this one request: a write
+	// that is sent again within a budget of time (RetryWithin).
+	retry *helixdb.RetryPolicy
+}
+
+// RetryWithin sends the request again under p — a policy with a Budget:
+// while the server answers a transaction conflict, the context allows and
+// the budget has not run out since the first send; the repository's count
+// of sends does not bound it. seed is what the jitter of the pauses derives
+// from: a token's id, so two clients do not meet again at one instant
+// (helixdb.Pause). For a write whose conflicts last as long as a load does,
+// not as long as a count of sends does: a claim (tasks.go, claimRetry).
+func RetryWithin(p helixdb.RetryPolicy, seed string) SendOption {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(seed))
+	p.Seed = h.Sum64()
+	return func(c *sendConfig) { c.retry = &p }
 }
 
 // Unawaited sends the request without waiting for the write-ahead log: about
@@ -211,7 +254,8 @@ func Unawaited() SendOption {
 // it or nothing. Before anything is sent the request is measured marshalled,
 // and above 15 MiB it answers ErrRequestTooLarge. While the server answers a
 // transaction conflict — which committed nothing — the whole request is sent
-// again, a bounded number of times; a conflict that outlives that answers a
+// again, a bounded number of times — by count, and for a request sent with
+// RetryWithin by time; a conflict that outlives either answers a
 // ConflictError (ErrConflict). A unique violation is a UniqueViolationError,
 // naming its index. The answer says, per lane, whether it wrote. Every send
 // is counted on the repository (Resends): the request once, each resend once,
@@ -236,8 +280,16 @@ func (r *Repo) Send(ctx context.Context, w *writeBatch, opts ...SendOption) (*An
 	// The write is counted before its first send: a snapshot never shows a
 	// resend without the write it belongs to.
 	r.resends.writes.Add(1)
+	// Two sends of one repository never share a jitter: the request's number
+	// in the process is in the seed.
+	policy := r.retry
+	if cfg.retry != nil {
+		policy = *cfg.retry
+	}
+	policy.Seed ^= r.sent.Add(1)
 	sends := 0 // this request's: the closure runs on this goroutine only
-	err = r.client.Retry(ctx, r.retry, func() error {
+	start := time.Now()
+	err = r.client.Retry(ctx, policy, func() error {
 		if sends > 0 {
 			r.resends.resends.Add(1) // a send that followed a conflict
 		}
@@ -247,7 +299,7 @@ func (r *Repo) Send(ctx context.Context, w *writeBatch, opts ...SendOption) (*An
 	if err != nil {
 		if helixdb.IsConflict(err) {
 			r.resends.exhausted.Add(1)
-			return nil, &ConflictError{Attempts: sends, Err: err}
+			return nil, &ConflictError{Attempts: sends, Span: time.Since(start), Err: err}
 		}
 		return nil, mapErr(err)
 	}
