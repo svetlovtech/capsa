@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -25,22 +24,32 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
+const (
+	slugEvaltest      = "evaltest"
+	nameTest          = "test"
+	goldLighthouse    = "evaltest/lighthouse.md"
+	conceptLighthouse = "lighthouse"
+	conceptOars       = "oars"
+	conceptLedger     = "ledger"
+	secretValue       = "set"
+)
+
 func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }
 
 // filesOfTheCorpus are three made-up concepts: their paths and their files.
 var filesOfTheCorpus = map[string]string{
-	"lighthouse": "---\ntype: Note\n---\n# The lighthouse\n\nThe lighthouse keeps its oars under the stair.\n",
-	"oars":       "---\ntype: Note\n---\n# The oars\n\nEvery oar is numbered, and the longest one is ash.\n",
-	"ledger":     "---\ntype: Note\n---\n# The ledger\n\nThe ledger of the harbour lists the ferries and their bells.\n",
+	conceptLighthouse: "---\ntype: Note\n---\n# The lighthouse\n\nThe lighthouse keeps its oars under the stair.\n",
+	conceptOars:       "---\ntype: Note\n---\n# The oars\n\nEvery oar is numbered, and the longest one is ash.\n",
+	conceptLedger:     "---\ntype: Note\n---\n# The ledger\n\nThe ledger of the harbour lists the ferries and their bells.\n",
 }
 
 // set is a made-up question set over the corpus: two answerable questions and
 // a negative. Its texts are distinctive enough that a document found carrying
 // one of them is caught.
 var set = []Question{
-	{ID: "q1", Question: "WHERE DOES THE LIGHTHOUSE KEEP ITS OARS", Category: "exact", Gold: []string{"evaltest/lighthouse.md"}},
-	{ID: "q2", Question: "which oar is the longest one", Category: "morph", Gold: []string{"evaltest/oars.md"}},
-	{ID: "n1", Question: "a question about a subject the corpus never mentions", Category: "negative"},
+	{ID: "q1", Question: "WHERE DOES THE LIGHTHOUSE KEEP ITS OARS", Category: categoryExact, Gold: []string{goldLighthouse}},
+	{ID: "q2", Question: "which oar is the longest one", Category: categoryMorph, Gold: []string{"evaltest/oars.md"}},
+	{ID: "n1", Question: "a question about a subject the corpus never mentions", Category: categoryNegative},
 }
 
 // corpusDir writes the files to a directory of the test's own.
@@ -67,9 +76,9 @@ func serviceOf(t *testing.T, withVectors bool) *service.Service {
 // stored seeds the bundle through the service, as an agent's writes would.
 func stored(t *testing.T, svc *service.Service) {
 	t.Helper()
-	writer := &store.Token{Name: "test", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
 	for path, body := range filesOfTheCorpus {
-		_, _, err := svc.PutConcept(t.Context(), writer, "evaltest", path, body)
+		_, _, err := svc.PutConcept(t.Context(), writer, slugEvaltest, path, body)
 		require.NoError(t, err)
 	}
 }
@@ -82,7 +91,7 @@ func mcpSearch(t *testing.T, url, token, query string) []string {
 		"name": "memory_search", "arguments": map[string]any{"query": query, "limit": DefaultLimit},
 		"_meta": map[string]any{
 			"io.modelcontextprotocol/protocolVersion":    "2026-07-28",
-			"io.modelcontextprotocol/clientInfo":         map[string]string{"name": "test", "version": "0"},
+			"io.modelcontextprotocol/clientInfo":         map[string]string{"name": nameTest, "version": "0"},
 			"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 		},
 	}})
@@ -147,15 +156,15 @@ func TestRunAsksWhatMemorySearchAnswers(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			svc := serviceOf(t, tc.vectors)
 			stored(t, svc)
-			plain, _, err := svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
+			plain, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 			require.NoError(t, err)
-			srv := httptest.NewServer(mcp.New(svc, mcp.Options{Version: "test", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
+			srv := httptest.NewServer(mcp.New(svc, mcp.Options{Version: nameTest, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler())
 			t.Cleanup(srv.Close)
 			want := map[string][]string{}
 			for _, q := range set {
 				want[q.ID] = mcpSearch(t, srv.URL+"/mcp", plain, q.Question)
 			}
-			rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: "evaltest", Mode: tc.mode, NoImport: true})
+			rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: slugEvaltest, Mode: tc.mode, NoImport: true})
 			require.NoError(t, err)
 			require.Len(t, rep.raw, len(set))
 			for id, paths := range want {
@@ -177,7 +186,7 @@ func TestRunAsksWhatMemorySearchAnswers(t *testing.T) {
 func TestRunImportsTheCorpusThenReadsIt(t *testing.T) {
 	svc := serviceOf(t, false)
 	dir := corpusDir(t)
-	rep, err := Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: "evaltest", Mode: ModeFTS, Wrap: true, Actor: "test"})
+	rep, err := Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: slugEvaltest, Mode: ModeFTS, Wrap: true, Actor: nameTest})
 	require.NoError(t, err)
 	assert.True(t, rep.Import.Ran)
 	assert.Equal(t, 3, rep.Import.Concepts)
@@ -186,7 +195,7 @@ func TestRunImportsTheCorpusThenReadsIt(t *testing.T) {
 	assert.Equal(t, Schema, rep.Schema)
 	assert.Equal(t, ModeFTS, rep.Arm.Mode)
 
-	again, err := Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: "evaltest", Mode: ModeFTS, NoImport: true})
+	again, err := Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: slugEvaltest, Mode: ModeFTS, NoImport: true})
 	require.NoError(t, err)
 	assert.False(t, again.Import.Ran)
 	assert.Equal(t, 0, again.Import.Created, "nothing was imported: no count")
@@ -196,7 +205,7 @@ func TestRunImportsTheCorpusThenReadsIt(t *testing.T) {
 
 	// The indexing step runs after the import, and its counts are the import's.
 	steps := 0
-	rep, err = Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: "evaltest", Mode: ModeFTS,
+	rep, err = Run(t.Context(), svc, &Options{Corpus: dir, Questions: set, Slug: slugEvaltest, Mode: ModeFTS,
 		IndexStep: func(_ context.Context) (IndexStep, error) { steps++; return IndexStep{Embedded: 7, Failed: 2}, nil }})
 	require.NoError(t, err)
 	assert.Equal(t, 1, steps)
@@ -211,8 +220,8 @@ func TestRunImportsTheCorpusThenReadsIt(t *testing.T) {
 func TestRunStopsAtAFailingSearch(t *testing.T) {
 	svc := serviceOf(t, false)
 	stored(t, svc)
-	_, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Slug: "evaltest", Mode: ModeFTS, NoImport: true,
-		Questions: append([]Question{{ID: "q0", Question: "   ", Gold: []string{"evaltest/lighthouse.md"}}}, set...)})
+	_, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Slug: slugEvaltest, Mode: ModeFTS, NoImport: true,
+		Questions: append([]Question{{ID: "q0", Question: "   ", Gold: []string{goldLighthouse}}}, set...)})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "question 1 of 4")
 }
@@ -223,8 +232,8 @@ func TestRunStopsAtAFailingSearch(t *testing.T) {
 func TestReportCarriesNoPrivateMaterial(t *testing.T) {
 	svc := serviceOf(t, true)
 	stored(t, svc)
-	rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: "evaltest", Mode: ModeVector, NoImport: true,
-		Reranker: "made/up-reranker", Version: "test", Commit: "0123abcd", Configuration: map[string]string{"CAPSA_EMBEDDINGS_MODEL": "made/model", "CAPSA_EMBEDDINGS_API_KEY": "set"}})
+	rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: slugEvaltest, Mode: ModeVector, NoImport: true,
+		Reranker: "made/up-reranker", Version: nameTest, Commit: "0123abcd", Configuration: map[string]string{"CAPSA_EMBEDDINGS_MODEL": "made/model", "CAPSA_EMBEDDINGS_API_KEY": secretValue}})
 	require.NoError(t, err)
 	require.NotEmpty(t, rep.raw["q1"].Paths, "the arm has paths to keep out")
 	raw, err := json.MarshalIndent(rep, "", "  ")
@@ -279,11 +288,11 @@ func TestReportCarriesNoPrivateMaterial(t *testing.T) {
 // The nearest rank: of the sorted samples, the first at or past the share.
 func TestPercentileIsTheNearestRank(t *testing.T) {
 	samples := []float64{50, 10, 40, 20, 30}
-	assert.Equal(t, 30.0, percentile(samples, 50), "the third of five")
-	assert.Equal(t, 50.0, percentile(samples, 95), "the fifth of five")
-	assert.Equal(t, 10.0, percentile(samples, 1), "the first")
-	assert.Equal(t, 50.0, percentile(samples[:1], 95), "the one there is")
-	assert.Equal(t, 0.0, percentile(nil, 50))
+	assert.InDelta(t, 30.0, percentile(samples, 50), 1e-9, "the third of five")
+	assert.InDelta(t, 50.0, percentile(samples, 95), 1e-9, "the fifth of five")
+	assert.InDelta(t, 10.0, percentile(samples, 1), 1e-9, "the first")
+	assert.InDelta(t, 50.0, percentile(samples[:1], 95), 1e-9, "the one there is")
+	assert.InDelta(t, 0.0, percentile(nil, 50), 1e-9)
 	assert.Equal(t, []float64{50, 10, 40, 20, 30}, samples, "the samples are not sorted in place")
 }
 
@@ -300,19 +309,19 @@ func TestSlugOfADirectory(t *testing.T) {
 func TestWallsAreFiguresOfOneDecimal(t *testing.T) {
 	svc := serviceOf(t, false)
 	stored(t, svc)
-	rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: "evaltest", Mode: ModeFTS, NoImport: true,
+	rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: slugEvaltest, Mode: ModeFTS, NoImport: true,
 		IndexStep: func(context.Context) (IndexStep, error) { time.Sleep(2 * time.Millisecond); return IndexStep{}, nil }})
 	require.NoError(t, err)
-	assert.Equal(t, round1(rep.SearchP50Ms), rep.SearchP50Ms)
-	assert.Equal(t, round1(rep.SearchP95Ms), rep.SearchP95Ms)
+	assert.InDelta(t, round1(rep.SearchP50Ms), rep.SearchP50Ms, 1e-9)
+	assert.InDelta(t, round1(rep.SearchP95Ms), rep.SearchP95Ms, 1e-9)
 	assert.GreaterOrEqual(t, rep.Import.WallSeconds, 0.0)
 }
 
 // A question that is not there is a refusal by its shape, never by its text.
 func TestErrorsNameNoQuestion(t *testing.T) {
 	svc := serviceOf(t, false)
-	_, err := Run(t.Context(), svc, &Options{Corpus: filepath.Join(t.TempDir(), "no-such-dir"), Slug: "evaltest", Mode: ModeFTS, Questions: set})
+	_, err := Run(t.Context(), svc, &Options{Corpus: filepath.Join(t.TempDir(), "no-such-dir"), Slug: slugEvaltest, Mode: ModeFTS, Questions: set})
 	require.Error(t, err)
-	assert.False(t, errors.Is(err, ErrNoBundle))
+	require.NotErrorIs(t, err, ErrNoBundle)
 	assert.NotContains(t, err.Error(), set[0].Question)
 }

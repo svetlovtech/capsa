@@ -10,6 +10,11 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
+const pathAOne = "a/one.md"
+const pathAThree = "a/three.md"
+const pathATwo = "a/two.md"
+const pathBOne = "b/one.md"
+
 // `--arm` takes the three shape arms, without the cut; the all arm alone is
 // one over the words, the others need the vectors' door.
 func TestParseArmTakesTheShapeArmsWithoutTheCut(t *testing.T) {
@@ -18,12 +23,12 @@ func TestParseArmTakesTheShapeArmsWithoutTheCut(t *testing.T) {
 		require.NoError(t, err, name)
 		assert.Equal(t, Fusion{Fusion: name}, a, name)
 		_, err = ParseArm(name + "+cut-05")
-		assert.ErrorIs(t, err, ErrUnknownArm, "%s takes no cut", name)
+		require.ErrorIs(t, err, ErrUnknownArm, "%s takes no cut", name)
 		_, err = ParseArm(name + "-x")
-		assert.ErrorIs(t, err, ErrUnknownArm, "%s with a suffix is no arm", name)
+		require.ErrorIs(t, err, ErrUnknownArm, "%s with a suffix is no arm", name)
 	}
 	_, err := ParseArm("cap-3")
-	assert.ErrorIs(t, err, ErrUnknownArm)
+	require.ErrorIs(t, err, ErrUnknownArm)
 	assert.True(t, IsShape(ArmKwMin) && !IsShape(ArmRRF60))
 	only := func(names ...string) []Fusion {
 		out := make([]Fusion, 0, len(names))
@@ -42,15 +47,15 @@ func TestParseArmTakesTheShapeArmsWithoutTheCut(t *testing.T) {
 // in the leg's order. None is dropped, and a cap of none is no cap.
 func TestCapTakesTwoAFolderThenTheRest(t *testing.T) {
 	hits := hitsOf([]string{"1", "2", "3", "4", "5"})
-	for i, p := range []string{"a/one.md", "a/two.md", "a/three.md", "b/one.md", "one.md", "b/two.md", "c/x/one.md"}[:5] {
+	for i, p := range []string{pathAOne, pathATwo, pathAThree, pathBOne, "one.md", "b/two.md", "c/x/one.md"}[:5] {
 		hits[i].Path = p
 	}
 	got := Cap(hits, CapPerFolder)
 	require.Len(t, got, len(hits))
-	assert.Equal(t, []string{"a/one.md", "a/two.md", "b/one.md", "one.md", "a/three.md"}, pathsOf(got))
-	assert.Equal(t, hits[0].Score, got[0].Score, "a hit is the leg's own, reordered")
+	assert.Equal(t, []string{pathAOne, pathATwo, pathBOne, "one.md", pathAThree}, pathsOf(got))
+	assert.InDelta(t, hits[0].Score, got[0].Score, 1e-9, "a hit is the leg's own, reordered")
 	assert.Equal(t, "a", folderOf("a/b.md"), "the path without its last segment")
-	assert.Equal(t, "", folderOf("b.md"))
+	assert.Empty(t, folderOf("b.md"))
 	assert.Nil(t, Cap(nil, 2))
 	assert.Equal(t, hits, Cap(hits, 0), "a cap under one is no cap")
 }
@@ -68,7 +73,7 @@ func TestAllKeepsTheChunksCarryingEveryTerm(t *testing.T) {
 	kept, ok = All(leg, "… —")
 	require.True(t, ok)
 	assert.Len(t, kept, 4, "a query of no term is every chunk's")
-	_, ok = All(nil, "oars")
+	_, ok = All(nil, conceptOars)
 	assert.False(t, ok)
 }
 
@@ -78,9 +83,9 @@ func TestAllKeepsTheChunksCarryingEveryTerm(t *testing.T) {
 func TestRareTermsAreTheFewestCandidates(t *testing.T) {
 	candidates := hitsOf([]string{"oars, the THE", "the lighthouse", "the its", "the"})
 	terms := rareTerms("WHERE the oars of the lighthouse its", candidates, 2)
-	assert.Equal(t, []string{"oars", "lighthouse"}, terms, "one candidate carries each, a tie in the query's order; `the` is carried by all, `where` and `of` by none")
-	assert.Equal(t, []string{"its", "lighthouse"}, rareTerms("its the lighthouse", candidates, 2), "one carries each of the two, four the third: a tie in the query's order")
-	assert.Equal(t, []string{"its", "oars"}, rareTerms("its oars of", candidates, 3), "the query has two the answer carries")
+	assert.Equal(t, []string{conceptOars, conceptLighthouse}, terms, "one candidate carries each, a tie in the query's order; `the` is carried by all, `where` and `of` by none")
+	assert.Equal(t, []string{"its", conceptLighthouse}, rareTerms("its the lighthouse", candidates, 2), "one carries each of the two, four the third: a tie in the query's order")
+	assert.Equal(t, []string{"its", conceptOars}, rareTerms("its oars of", candidates, 3), "the query has two the answer carries")
 	assert.Empty(t, rareTerms("…", candidates, 2))
 	assert.Empty(t, rareTerms("keel", candidates, 2), "a term no candidate carries is no rare word")
 }
@@ -107,12 +112,12 @@ func TestKwMinIsTheMinimumCosineOverTheKeywords(t *testing.T) {
 // recalls, never a term.
 func TestShapeFiguresAreAggregatesAlone(t *testing.T) {
 	arm := map[string]Hits{
-		"q1": {Paths: []string{"a/one.md", "a/two.md", "b/one.md"}},
-		"q2": {Paths: []string{"a/one.md", "a/two.md", "a/three.md", "a/four.md", "a/five.md", "b/one.md"}},
+		"q1": {Paths: []string{pathAOne, pathATwo, pathBOne}},
+		"q2": {Paths: []string{pathAOne, pathATwo, pathAThree, "a/four.md", "a/five.md", pathBOne}},
 		"n1": {},
 	}
 	f := shapeFigures(arm, nil)
-	assert.Equal(t, 50.0, f.Folders2Top5, "one of two answers holds two folders in its first five")
+	assert.InDelta(t, 50.0, f.Folders2Top5, 1e-9, "one of two answers holds two folders in its first five")
 	assert.Equal(t, 2, f.Answers)
 	assert.Nil(t, f.All)
 	assert.Nil(t, f.KwMin)
@@ -132,7 +137,7 @@ func TestShapeFiguresAreAggregatesAlone(t *testing.T) {
 	f = shapeFigures(arm, sh)
 	assert.Equal(t, &KwMinFigures{Keywords: 7, Failed: 2, None: 1}, f.KwMin)
 	assert.Nil(t, f.All)
-	assert.Equal(t, 0.0, shapeFigures(map[string]Hits{}, nil).Folders2Top5, "no answer: no share")
+	assert.InDelta(t, 0.0, shapeFigures(map[string]Hits{}, nil).Folders2Top5, 1e-9, "no answer: no share")
 }
 
 // Through the service, over the harness's server: each shape arm runs as the
@@ -148,13 +153,13 @@ func TestRunUnderTheShapeArmsCountsItsFigures(t *testing.T) {
 			svc := serviceOf(t, tc.vectors)
 			stored(t, svc)
 			sh := NewShape(tc.arm)
-			rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: "evaltest", Mode: tc.mode, NoImport: true,
+			rep, err := Run(t.Context(), svc, &Options{Corpus: corpusDir(t), Questions: set, Slug: slugEvaltest, Mode: tc.mode, NoImport: true,
 				Arm: &Fusion{Fusion: tc.arm}, Shape: sh})
 			require.NoError(t, err)
 			assert.Equal(t, tc.arm, rep.Arm.Fusion)
 			assert.Equal(t, 2, rep.Answerable)
 			require.NotNil(t, rep.Shape)
-			assert.Greater(t, rep.Shape.Answers, 0)
+			assert.Positive(t, rep.Shape.Answers)
 			assert.LessOrEqual(t, rep.Shape.Answers, 3)
 			switch tc.arm {
 			case ArmCap2:
@@ -165,7 +170,7 @@ func TestRunUnderTheShapeArmsCountsItsFigures(t *testing.T) {
 				require.NotNil(t, rep.Shape.KwMin)
 				assert.Equal(t, 0, sh.failed, "the fake embedder fails no keyword")
 				assert.Zero(t, rep.Shape.KwMin.Failed)
-				assert.Greater(t, rep.Shape.KwMin.Keywords, 0)
+				assert.Positive(t, rep.Shape.KwMin.Keywords)
 			case ArmAll:
 				require.NotNil(t, rep.Shape.All)
 				assert.Equal(t, 3, rep.Shape.All.Rare2.Questions)
@@ -176,7 +181,7 @@ func TestRunUnderTheShapeArmsCountsItsFigures(t *testing.T) {
 				// A query no term of which a candidate carries is not asked
 				// (the service refuses an empty one) and ends no run: it is
 				// counted. A set's run died on such a question before.
-				reader := &store.Token{Name: "test", Scopes: []string{store.ScopeRead}}
+				reader := &store.Token{Name: nameTest, Scopes: []string{store.ScopeRead}}
 				res, err := svc.Search(t.Context(), reader, &service.Query{Text: set[0].Question, Limit: 50, Mode: service.ModeWord, SkipRerank: true})
 				require.NoError(t, err)
 				sh2 := NewShape(ArmAll)
