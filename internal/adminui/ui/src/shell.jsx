@@ -8,9 +8,10 @@ import BrowseScreen from './browse.jsx'
 import StateScreen from './state.jsx'
 import BoardScreen from './board.jsx'
 import QueueScreen from './queue.jsx'
+import MapScreen from './map.jsx'
 
-// The navigation is by the three users' tasks, not by the API: seven
-// sections, each with a route of its own. A section whose screen is not
+// The navigation is by the three users' tasks, not by the API: a section
+// each, with a route of its own. A section whose screen is not
 // built yet says so and links the old page, which keeps it until then
 // (it stays at /admin/legacy/).
 export const SECTIONS = [
@@ -18,6 +19,7 @@ export const SECTIONS = [
   { path: '/browse', label: 'Browse', task: 'Is it healthy, what is in it: the bundles, a concept, its chunks and versions, the editor.' },
   { path: '/board', label: 'Board', task: 'Who holds which task, until when, and what is blocked by what.' },
   { path: '/queue', label: 'Queue', task: 'What waits to be consolidated, and with which candidates.' },
+  { path: '/map', label: 'Map', task: 'What is in a bundle at a glance: its concepts as stars, its links as lines, its islands.' },
   { path: '/state', label: 'State', task: 'The figures of the instance and the state of its indexing.' },
   { path: '/logs', label: 'Logs', task: 'The change feed, the audit rows and what the agents asked.' },
   { path: '/tokens', label: 'Tokens', task: 'Mint a token for an agent, revoke one; make or delete a bundle.' },
@@ -25,7 +27,7 @@ export const SECTIONS = [
 
 // SCREENS maps a section's path to its screen; a section without an entry is
 // pending. The screens arrive one step at a time.
-const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/board': BoardScreen, '/queue': QueueScreen, '/state': StateScreen }
+const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/board': BoardScreen, '/queue': QueueScreen, '/map': MapScreen, '/state': StateScreen }
 
 // sectionOf is the section a route belongs to: the section's own path, or a
 // screen's route under it (/browse/<slug>/<path…>). The nav marks the same.
@@ -36,7 +38,7 @@ export function sectionOf(route) {
 function Home() {
   return (
     <View title="capsa admin">
-      <p className="lede">One installation, seven sections by the task each answers.</p>
+      <p className="lede">One installation, {SECTIONS.length} sections by the task each answers.</p>
       <ul className="contents">
         {SECTIONS.map((section) => (
           <li key={section.path}>

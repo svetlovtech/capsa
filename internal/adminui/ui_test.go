@@ -89,6 +89,8 @@ func TestHandlerServesConsole(t *testing.T) {
 		// The application's routes: a path without a dot answers the page.
 		{"GET", "/search", http.StatusOK, "text/html", "no-cache"},
 		{"GET", "/board", http.StatusOK, "text/html", "no-cache"},
+		{"GET", "/map", http.StatusOK, "text/html", "no-cache"},
+		{"GET", "/map/ops", http.StatusOK, "text/html", "no-cache"},
 		{"GET", "/bundles/", http.StatusOK, "text/html", "no-cache"},
 		{"GET", "/" + script, http.StatusOK, "application/javascript", immutable},
 		{"GET", "/" + style, http.StatusOK, "text/css", immutable},
