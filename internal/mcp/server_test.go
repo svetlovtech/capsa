@@ -1511,8 +1511,8 @@ func TestMemoryChanges(t *testing.T) {
 	assert.GreaterOrEqual(t, ahead["next_cursor"].(float64), last)
 	assert.Less(t, ahead["next_cursor"].(float64), last+1000)
 
-	// The feed says what the write was: the eighteen kinds are the service's —
-	// seventeen through the tools, the reorder's through the admin API.
+	// The feed says what the write was: the fifteen kinds are the service's —
+	// fourteen through the tools, the reorder's through the admin API.
 }
 
 // jsonNumber is an integer as JSON: a cursor from a decoded answer (a

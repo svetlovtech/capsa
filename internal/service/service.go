@@ -1,7 +1,6 @@
 // Package service is capsa's domain logic: OKF bundles in and out, concepts
-// with their chunks and edges, tasks with their lease, skills, search with
-// its full-text fallback, agent tokens, and the audit trail behind every
-// write.
+// with their chunks and edges, tasks with their lease, search with its
+// full-text fallback, agent tokens, and the audit trail behind every write.
 package service
 
 import (
@@ -423,15 +422,10 @@ func visible(tok *store.Token, b *store.Bundle) error {
 // a route needs; a write through any other door — a new admin route, the
 // stdio server — is refused here as well, and refused before anything is
 // created. `admin` may write: the admin API stores concepts and moves tasks
-// through the service with its token. What `admin` does not imply is the
-// right to write a Skill — the type rule of mayPutType, which applies to
-// everyone. And `skills` alone grants nothing but Skills.
+// through the service with its token.
 func mayWrite(tok *store.Token) error {
-	switch {
-	case tok.HasScope(store.ScopeWrite), tok.HasScope(store.ScopeAdmin):
+	if tok.HasScope(store.ScopeWrite) || tok.HasScope(store.ScopeAdmin) {
 		return nil
-	case tok.HasScope(store.ScopeSkills):
-		return forbiddenByScope("the %q scope alone writes Skills only", store.ScopeSkills)
 	}
 	return forbiddenByScope("this token (%s) has no %q scope", tok.Name, store.ScopeWrite)
 }
@@ -455,41 +449,10 @@ func (e *scopeError) Error() string { return "capsa: " + e.reason }
 // Unwrap makes the refusal ErrForbidden to errors.Is.
 func (e *scopeError) Unwrap() error { return ErrForbidden }
 
-// mayPutType applies the scope rule of a concept type to a write. A Skill is
-// the text an agent runs under, so an agent must not be able to rewrite the
-// skills it runs under: writing one takes the `skills` scope, which `write`
-// does not imply and `admin` does not either. Every other type takes the
-// write scope (mayWrite).
-func mayPutType(tok *store.Token, typ string) error {
-	if typ == okf.SkillType {
-		if !tok.HasScope(store.ScopeSkills) {
-			return forbiddenByScope("writing a Skill needs the %q scope", store.ScopeSkills)
-		}
-		return nil
-	}
-	return mayWrite(tok)
-}
-
-// mayOverwriteType applies the scope rule of a concept type to the concept
-// a write replaces. mayPutType has judged the new file; a Skill is not
-// replaced by another type under `write` alone — that would be the scope
-// rule ("an agent must not be able to rewrite the skills it runs under")
-// defeated by deletion: the skill would be gone from skill_list while its
-// path served the Document to every search. stored is nil for a new concept.
-func mayOverwriteType(tok *store.Token, stored *store.Concept, newType string) error {
-	if stored == nil || stored.Type != okf.SkillType || newType == okf.SkillType {
-		return nil
-	}
-	if !tok.HasScope(store.ScopeSkills) {
-		return forbiddenByScope("%s is a Skill; replacing it with a %s needs the %q scope too", stored.Path, newType, store.ScopeSkills)
-	}
-	return nil
-}
-
 // systemToken stands in for a caller that is the process itself: the CLI,
-// which holds the database and may write anything, Skills included.
+// which holds the database and may write anything.
 func systemToken(name string) *store.Token {
-	return &store.Token{Name: name, Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin, store.ScopeSkills}}
+	return &store.Token{Name: name, Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
 }
 
 // CreateBundle makes an empty bundle.
@@ -1239,7 +1202,7 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 	if err != nil {
 		return nil, false, err
 	}
-	if err := mayPutType(tok, c.Type); err != nil {
+	if err := mayWrite(tok); err != nil {
 		return nil, false, err
 	}
 	// The episodes a write cites are merged into the file before it is
@@ -1247,7 +1210,7 @@ func (s *Service) PutConcept(ctx context.Context, tok *store.Token, slug, concep
 	if c, err = withDerivedFrom(p, content, c, o); err != nil {
 		return nil, false, err
 	}
-	b, row, res, err := s.writeConcept(ctx, tok, slug, p, c, o, nil)
+	b, row, res, err := s.writeConcept(ctx, tok, slug, p, c, o)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1261,9 +1224,9 @@ const writeAttempts = 4
 
 // writeConcept is a concept write on the store: a read, the decisions on
 // what it saw, and ONE request — the concept, its chunks, its links, the
-// episodes it cites, a skill's files (files, when the write carries them)
-// and the audit row, the request's last entry — so everything here lands
-// together or not at all, and a refused row takes the write back with it.
+// episodes it cites and the audit row, the request's last entry — so
+// everything here lands together or not at all, and a refused row takes
+// the write back with it.
 //
 // The read is not locked. It holds because the write carries the version it
 // saw: a write without an expected version passes the version its pre-read
@@ -1278,7 +1241,7 @@ const writeAttempts = 4
 // read the path hands both (inBundle, justRead): the bundle is not looked up
 // again, and the first round decides on what it saw — a stored bundle's
 // pre-read and its slug are round trips for nothing otherwise (step H1d).
-func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions, files *store.SkillFileSet) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
+func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
 	var (
 		res      store.UpsertConceptResult
 		b        *store.Bundle
@@ -1302,7 +1265,7 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		if err != nil {
 			return nil, nil, res, err
 		}
-		res, err = s.repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, o, c, stored, files))
+		res, err = s.repo.UpsertConceptIn(ctx, row, b, tok.Name, storeWrite(tok, o, c, stored))
 		if !errors.Is(err, store.ErrVersionConflict) || o.versionChecked {
 			break // the write's answer: a checked conflict, a lease, a failure — or the write itself
 		}
@@ -1314,8 +1277,6 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		return nil, nil, res, s.leaseHeldOn(ctx, stored, tok)
 	case errors.Is(err, store.ErrVersionConflict):
 		return nil, nil, res, err //nolint:wrapcheck // an answer of the write, worded already: a prefix would bury the conflict
-	case errors.Is(err, store.ErrRequestTooLarge) && files != nil:
-		return nil, nil, res, fmt.Errorf("%w: the skill's files are too large for one request", ErrInvalidSkillFile)
 	default:
 		return nil, nil, res, fmt.Errorf("put concept: %w", err)
 	}
@@ -1350,9 +1311,6 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.
 		stored = nil // a new path
 	default:
 		return nil, nil, nil, fmt.Errorf("put concept: %w", err)
-	}
-	if err := mayOverwriteType(tok, stored, c.Type); err != nil {
-		return nil, nil, nil, err
 	}
 	if err := mayVerify(tok, stored, c); err != nil {
 		return nil, nil, nil, err
@@ -1396,11 +1354,11 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.
 
 // storeWrite is the repository's view of the write: the caller's options,
 // what the write replaces in the same request — the chunks, the concept's
-// own links, the episodes its file cites, a skill's files — and the audit
-// row. The detail carries identifiers only.
-func storeWrite(tok *store.Token, o writeOptions, c *okf.Concept, stored *store.Concept, files *store.SkillFileSet) store.WriteOptions {
+// own links, the episodes its file cites — and the audit row. The detail
+// carries identifiers only.
+func storeWrite(tok *store.Token, o writeOptions, c *okf.Concept, stored *store.Concept) store.WriteOptions {
 	so := o.storeOptions(tok)
-	so.Chunks, so.Links, so.DerivedFrom, so.Files = chunkInputs(c.Body), linkInputs(c), citedEpisodes(c), files
+	so.Chunks, so.Links, so.DerivedFrom = chunkInputs(c.Body), linkInputs(c), citedEpisodes(c)
 	if !o.versionChecked {
 		// The version the pre-read saw, create-only when it saw nothing: the
 		// decisions above were made on it, and a write over another writer's

@@ -361,9 +361,8 @@ func newSessionToken() (string, error) {
 // admits: ONE read, on the server's clock — a session that ran out, or one
 // of a disabled user, is ErrNotFound and ErrUserDisabled as the store
 // answers, and an unknown token is ErrNotFound. The token carries the admin
-// scope alone and no bundle restriction (a default taken, P3e): `skills` is
-// not implied, as it is not for a token. Its id is the session's: a task a
-// session claims is held by that session.
+// scope alone and no bundle restriction (a default taken, P3e). Its id is
+// the session's: a task a session claims is held by that session.
 func (s *Service) SessionToken(ctx context.Context, token string) (*store.Token, error) {
 	const op = "session"
 	token = strings.TrimSpace(token)

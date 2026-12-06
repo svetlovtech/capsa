@@ -365,3 +365,24 @@ func (s *Service) changedSince(ctx context.Context, b *store.Bundle, since int64
 		}
 	}
 }
+
+// ErrDirNotEmpty is an export's refusal (the CLI: exit 1, rerun with --yes).
+var ErrDirNotEmpty = errors.New("capsa: directory is not empty")
+
+// exportDirState is the directory rule of every export: dir is written
+// only when it does not exist yet or is empty, unless overwrite is set.
+// Its refusal (ErrDirNotEmpty) is worded for the command that reports it.
+func exportDirState(dir string, overwrite bool) error {
+	entries, err := os.ReadDir(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%w", err) // the caller names the export
+	case len(entries) == 0:
+		return nil
+	case !overwrite:
+		return fmt.Errorf("%w: %s holds %d entries and nothing was written", ErrDirNotEmpty, dir, len(entries))
+	}
+	return nil
+}
