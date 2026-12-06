@@ -91,10 +91,8 @@ before the first edit; it is the short list. The long explanations are in
     pending too; `capsa stats` counts them as `stale_embeddings`. A model switch is
     `CAPSA_EMBEDDINGS_MODEL` changed and `capsa index` run, and nothing else.
   - **No write seals anything** (journal 020). capsa stores plaintext and no
-    setting takes a key: there is none to give. Nothing here reads a value
-    0.1.0 sealed — a database of capsa 0.2.x does not carry over
-    to the graph except through files (`capsa export` there, `capsa import`
-    here; episodes, tokens, the audit log and the query log have no export).
+    setting takes a key: there is none to give. Episodes, tokens, the audit
+    log and the query log have no export.
 
 ## 1. What capsa is (30 seconds)
 
@@ -348,7 +346,7 @@ minutes away from its first write.
 ## 5. Rules
 
 1. **Never log content, query text or secrets.** Log identifiers (slug, path, token
-   name) and counts. A token plaintext, the content key of a 0.1.0 database, concept bodies,
+   name) and counts. A token plaintext, concept bodies,
    chunk texts and search queries never reach a log line, an error or an HTTP body.
 2. **Content is read and written only in `internal/store`**, and it is the only
    package that speaks to the graph; the service and the transports never do.
@@ -360,8 +358,7 @@ minutes away from its first write.
    a file that would change makes it exit 1. `capsa import --prune` stays
    opt-in; `capsa export` refuses a non-empty directory without `--yes`.
 5. **No write seals anything.** capsa stores plaintext; there is no key and no
-   setting that takes one (journal 020). Nothing here reads the form 0.1.0
-   wrote.
+   setting that takes one (journal 020).
 6. **The word search index is there before any search.** A chunk is in it from
    its write, and every process finds the graph's indexes built at its start
    (`Config.NewRepo` through `helixdb.Ensure`);
@@ -423,11 +420,8 @@ minutes away from its first write.
   `.env.example` quotes the value on purpose: godotenv turns a `\n` into a newline only
   inside quotes.
 - **There is no encryption** (journals 018, 020 and 026). Say wherever a text
-  first mentions storage that capsa stores plaintext, and never describe what
-  0.1.0 had as more than it was: the text sealed, the structure and the vectors
-  in a dump plaintext, no search by words. The owner read the product as
-  mandatory on 2026-12-03 and removed it the same evening; on the graph nothing
-  reads a sealed value, and nothing takes a key.
+  first mentions storage that capsa stores plaintext, and that no key and no
+  setting takes one.
 - `capsa import` without an embeddings endpoint is not an error: chunks stay pending
   (`capsa stats`) until `CAPSA_EMBEDDINGS_BASE_URL` is set and `capsa index` runs. A
   local model on a CPU can be slower than the time an embeddings request gets
@@ -605,31 +599,25 @@ what follows the release is listed as *next*.
     second caller of the same service methods, and a write path that puts a generative
     model on the plaintext boundary: its paragraph goes into design.md §5,
     SECURITY.md and §0 **before any of its code**.
-11. **Encryption — removed in 0.2.0** ([journal 020](docs/journal/020-2026-12-03-encryption-is-removed.md)).
+11. **No encryption** (journal 020).
     capsa stores plaintext; the graph's protection is the documented one
     (a server on loopback or behind a proxy, an encrypted volume, encrypted
-    backups). Nothing here reads a value 0.1.0 sealed, and a database of
-    capsa 0.2.x carries over through files alone (`capsa export`
-    there, `capsa import` here). Sealed search is not
-    built either ([journal 018](docs/journal/018-2026-12-03-the-plaintext-mode-is-the-main-path.md)):
-    do not start an in-memory index over sealed vectors, a rotation of the
-    vectors or a keyed fingerprint without reversing those entries with a
-    measurement. If the requirement for text closed to a DBA returns, it returns
-    as a design with its own journal.
+    backups), and no key and no setting takes one. Sealed search is not built
+    either: what was measured against it is
+    [journal 018](docs/journal/018-2026-12-03-the-plaintext-mode-is-the-main-path.md),
+    and a return of the requirement for text closed to a DBA is a design with
+    its own journal.
 12. **v0.3, native loading**: Skills over MCP (`io.modelcontextprotocol/skills`) with
     the thin resource layer it needs, and `capsa skill install` into `.agents/skills/`.
     design.md §7's rejection of MCP resources is reversed *for the Skills extension
     only* when that work starts, with its journal entry. With it the embedding recipe v2
     (the title and the description in the vector), measured against the eval's arms.
-13. **Word search as BM25** — done: the owner's decision of 2026-12-04
-    ([journal 023](docs/journal/023-2026-12-04-word-search-is-bm25-through-pg-search.md))
-    took the word search from a `tsvector` column to BM25, and
-    [journal 026](docs/journal/026-2026-12-04-the-storage-is-helixdb-and-capsa-stays-in-go.md)
-    moved it onto the graph, where it is the engine's own index over a chunk's
+13. **Word search as BM25** — done: it is the engine's own index over a chunk's
     text. The numbers on record — 56 % R@5 through the product against the
     `tsvector` search's 24 % (`docs/eval/fts_bm25.md`) — were measured before
     the graph; **on the graph it finds 58.6 % R@5 and MRR@10 0.419** (2026-12-05,
-    `docs/eval/helixdb.md`). Not built, and measured against
-    before the graph: a hybrid with the vectors (a chunk-level RRF at 80 %
+    `docs/eval/helixdb.md`). Not built, and measured against before the graph:
+    a hybrid with the vectors
+    (a chunk-level RRF at 80 %
     against the vector order's 75.7 % on the default model of that day, `qwen3-embedding-8b` — `docs/eval/rerank.md`)
     and matching the heading (57 % against 56 % — one question).
