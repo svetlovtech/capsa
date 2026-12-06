@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // `--arm` takes the three shape arms, without the cut; the all arm alone is
@@ -171,6 +172,18 @@ func TestRunUnderTheShapeArmsCountsItsFigures(t *testing.T) {
 				assert.Equal(t, 3, rep.Shape.All.Rare3.Questions)
 				assert.Equal(t, 2, rep.Shape.All.Rare2.Answerable)
 				assert.LessOrEqual(t, rep.Shape.All.Rare2.HitsAll, rep.Shape.All.Rare2.HitsAny)
+
+				// A query no term of which a candidate carries is not asked
+				// (the service refuses an empty one) and ends no run: it is
+				// counted. A set's run died on such a question before.
+				reader := &store.Token{Name: "test", Scopes: []string{store.ScopeRead}}
+				res, err := svc.Search(t.Context(), reader, &service.Query{Text: set[0].Question, Limit: 50, Mode: service.ModeWord, SkipRerank: true})
+				require.NoError(t, err)
+				sh2 := NewShape(ArmAll)
+				err = sh2.rare(t.Context(), svc, reader, Question{ID: "none", Question: "zzqqxx wwvvkk"}, res.Hits, 50)
+				require.NoError(t, err, "a question without a rare word is no error")
+				assert.Equal(t, &RareFigures{WithoutWords: 1}, sh2.rareFigures[2])
+				assert.Equal(t, &RareFigures{WithoutWords: 1}, sh2.rareFigures[3])
 			}
 		})
 	}

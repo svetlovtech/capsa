@@ -112,6 +112,9 @@ type RareFigures struct {
 	Fallback   int     `json:"fallback"`
 	R5Any      float64 `json:"r5_any"`
 	R5All      float64 `json:"r5_all"`
+	// WithoutWords is the questions whose query left no rare word among
+	/// the candidates: nothing is asked, and they are in neither mean.
+	WithoutWords int `json:"without_words"`
 }
 
 // KwMinFigures is what the kw-min arm cost and did.
@@ -337,7 +340,21 @@ func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Toke
 		want[strings.TrimSuffix(rest, ".md")] = struct{}{}
 	}
 	for _, n := range RareCounts {
-		text := strings.Join(rareTerms(q.Question, candidates, n), " ")
+		words := rareTerms(q.Question, candidates, n)
+		f := sh.rareFigures[n]
+		if f == nil {
+			f = &RareFigures{}
+			sh.rareFigures[n] = f
+		}
+		if len(words) == 0 {
+			// Nothing to ask: a query whose terms none of the candidates
+			// carries (a question of stop words alone, or of another
+			// alphabet) is not searched — the service refuses an empty
+			// query — and ends no run.
+			f.WithoutWords++
+			continue
+		}
+		text := strings.Join(words, " ")
 		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: service.ModeWord, SkipRerank: true})
 		if err != nil {
 			return fmt.Errorf("the rare words' search: %w", err)
@@ -348,11 +365,6 @@ func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Toke
 		kept, ok := All(res.Hits, text)
 		if !ok {
 			kept = res.Hits
-		}
-		f := sh.rareFigures[n]
-		if f == nil {
-			f = &RareFigures{}
-			sh.rareFigures[n] = f
 		}
 		f.Questions++
 		f.HitsAny += float64(len(res.Hits))
