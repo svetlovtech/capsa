@@ -92,12 +92,15 @@ func TestServerWiresEverything(t *testing.T) {
 	assert.Equal(t, adminPage.Body.String(), route.Body.String())
 	assert.Equal(t, http.StatusNotFound, get(http.MethodGet, "/admin/nope.txt", "").Code)
 	assert.Equal(t, http.StatusMovedPermanently, get(http.MethodGet, "/admin", "").Code)
-	// The old page keeps its own mount until every section of it has a screen.
-	legacy := get(http.MethodGet, "/admin/legacy/", "")
-	assert.Equal(t, http.StatusOK, legacy.Code, "the old page is served under /admin/legacy/")
-	assert.Contains(t, legacy.Body.String(), "<title>capsa admin</title>")
-	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/legacy/static/app.js", "").Code)
-	assert.Equal(t, http.StatusMovedPermanently, get(http.MethodGet, "/admin/legacy", "").Code)
+	// The old page is removed with its mount: a bookmark of it answers the
+	// application's page (whose router says no screen lives there), and its
+	// script is a file that is not there.
+	for _, path := range []string{"/admin/legacy", "/admin/legacy/"} {
+		legacy := get(http.MethodGet, path, "")
+		assert.Equal(t, http.StatusOK, legacy.Code, "a bookmark of the old page answers the application: %s", path)
+		assert.Equal(t, adminPage.Body.String(), legacy.Body.String(), path)
+	}
+	assert.Equal(t, http.StatusNotFound, get(http.MethodGet, "/admin/legacy/static/app.js", "").Code)
 	// The console and the routes of its login answer a loopback peer alone:
 	// 404 from any other, with a session, with a bearer, with nothing. The
 	// bearer routes answer as they did.
@@ -121,7 +124,7 @@ func TestServerWiresEverything(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusNotFound, outside(http.MethodGet, "/api/admin/me", ""))
 	// The console is the React shell: its page answers any path under /admin/ that
-	// is no file; the old page's app.js is its own (above, under /admin/legacy).
+	// is no file.
 	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/", "").Code, "the console's page, from loopback")
 	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/favicon.svg", "").Code, "the console's files, from loopback")
 	reader, _, err := srv.svc.CreateToken(context.Background(), "test", "reader", []string{store.ScopeRead}, nil)
