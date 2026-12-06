@@ -21,6 +21,10 @@ that a person can see and undo.
 - The tools: `memory_inbox`, `memory_get`, `memory_put`, `memory_edit`,
   `task_create`, `memory_consolidate`, and `memory_list` to see the types a
   bundle already uses. Their parameters are in `docs/mcp.md`.
+- To find notes on a topic without walking the queue: `memory_inbox` with `q`
+  (1–200 characters of words) answers the waiting episodes that match, best
+  first with a score, in the page's groups — one page, no cursor; `truncated`
+  means the words found more: narrow them. Mark what you use as on any page.
 
 ## The pass
 
