@@ -142,7 +142,10 @@ host can cache the list and a prompt cache hits.
   scope`) — not "unknown tool": a model that calls a tool it was not shown
   learns why.
 - **Groups** (`CAPSA_TOOLS`): `memory`, `consolidate`, `tasks`, `skills`,
-  `lint`; empty is every group, `memory` is always on. A tool of a disabled
+  `lint`, and `core` — the tools every agent needs, a name a group list
+  holds; empty is every group, `memory` is always on. A token may carry
+  groups of its own (`token create --tools`), met with the installation's
+  (below). A tool of a disabled
   group is absent from both transports, and a call to it is answered as the
   revision answers an unknown tool (-32602). The consolidation queue is a
   group of its own, not part of `memory`: the design placed the two tools
@@ -183,9 +186,10 @@ host can cache the list and a prompt cache hits.
   `public`, which would let a client share one token's catalog with another's,
   so the server sets `private` explicitly. A minute, so that an edited
   `CAPSA_TOOLS` or an upgrade is seen within minutes of a reconnect (§6a).
-- **One SDK server per scope set**, built on first use and cached (at most
-  eight: read × write × skills). A stateless deployment builds nothing per
-  request.
+- **One SDK server per scope set and per catalog**, built on first use and
+  cached: at most eight scope sets (read × write × skills), and for each the
+  meets a token's own groups make with the installation's — 32 at most. A
+  stateless deployment builds nothing per request.
 
 Bytes of `tools/list` (the compact JSON of the result), measured on
 2026-12-03 with `go test -run TestCatalogTable -v ./internal/mcp/` and over
@@ -583,7 +587,7 @@ For one release the former name answers: the call is made as `memory_store`
 memory_store and is removed in the next release: call memory_store.» as a
 second text beside the answer. It is in no `tools/list`, and a token without
 the `write` scope is refused as by the new name.
-| `memory_whoami` | any | — | `{name, scopes, bundles (slugs), all_bundles, version, catalog_hash}` — §6a |
+| `memory_whoami` | any | — | `{name, scopes, bundles (slugs), all_bundles, version, catalog_hash}` — `catalog_hash` covers the server's version and instructions, its tool groups and the token's own (§3, §6a) |
 | `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; **absent: a baseline at the head** — no changes, `next_cursor` = the head, so a client that starts there hears only what comes next and replays nothing of the past), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, actor?, bundle, path?, version?}], next_cursor, has_more}`, oldest first; `next_cursor` is always there (a number), `has_more` whether another page follows; the last page ends at the head of the log, so a client that polls moves past the rows the feed does not show (a write that changed nothing, a token's); a cursor past the head comes back with the head. `actor` is the token's name, so a client can skip its own writes. The eighteen kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `skill.put`, `skill.replace_files`, `bundle.import`, `bundle.import_skills`, `bundle.delete`, `episode.consolidate`. A skill written with its files is two rows, the files' the lower id (the skill's row is the write's last statement): take a page, never assume an order within one write. `bundle` narrows to one the token may read; a foreign or unknown bundle answers as unknown. The byte budget cuts a page and the cursor follows the last row kept. Identifiers and versions only, never content; nothing is pushed. §6a. |
 | `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1), `derived_from[]` (1–200 episode ids) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is always said, false when the edit lands the text already there (no version is written). `section` is a heading's text (`Rollback`, or `Parent > Child` when the text appears twice; a bare name that matches more than one section is refused as ambiguous). `append` adds a **new section with that heading at the end of the body** — it does not add text to an existing section, and a heading that exists is refused; `delete` takes the subsections with it; `rename` keeps the text and refuses a heading that would duplicate one. Refused as arguments: a replace with no `content`, an `append` with none, a `delete` or `rename` that carries `content`, two operations at once. The frontmatter never moves (`memory_store`) — but for one key: with `derived_from` the edit writes `x-capsa-derived-from`, merged as on `memory_store`, with the same refusals. **A `type: Task` is refused**: "… is a task: its body is written by the task tools (task_update; task_create), not memory_edit". A stale `expected_version` is a conflict naming both versions. Annotations: `destructiveHint: false` (the house definition, §3), `idempotentHint: false` (§3). |
 
@@ -999,7 +1003,7 @@ environment names none.
 | --- | --- | --- |
 | `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file whose text replaces the server's built-in instructions (what capsa is, how to pick a tool, the queue of remembered notes, `fields`, and the search by words — §1). Read by every client through `server/discover` and the system prompt OpenCode builds from it. Must hold something; at most 16 KiB. |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | `32768` | The byte budget of an answer (§4). At least 1 024. |
-| `CAPSA_TOOLS` | *(empty: all)* | The tool groups exposed: `memory`, `consolidate`, `tasks`, `skills`, `lint`. `memory` is always on; an unknown name is refused at load. `consolidate` (`memory_inbox`, `memory_consolidate`) is on by default and out of the catalog for an installation whose agents never consolidate. |
+| `CAPSA_TOOLS` | *(empty: all)* | The tool groups exposed: `memory`, `consolidate`, `tasks`, `skills`, `lint`, and `core` — the five tools every agent needs (§3). `memory` is always on unless the list narrows it to `core`; an unknown name is refused at load. A token given groups of its own (`token create --tools`) is shown these met with its own. `consolidate` (`memory_inbox`, `memory_consolidate`) is on by default and out of the catalog for an installation whose agents never consolidate. |
 | `CAPSA_TOKEN` | — | Only for `capsa mcp`: the token every call is made with. |
 
 ## 9. What is registered, and what is not
