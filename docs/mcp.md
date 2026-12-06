@@ -799,6 +799,13 @@ finding and no vector is stored. An agent that never passes `q` gets the listing
 it was. One page, no cursor: `truncated` says the words found more than it shows.
 `memory_search` does not search the episode log; this does, and only while an
 episode waits — a note marked handled is found by nothing again.
+Measured through the product on 2026-12-06 (`docs/eval/inbox_words.md`): on
+29 real episodes of one conversation and 40 questions its sessions answer, the
+words find **80.0 % R@5** (60.0 % R@1, MRR@10 0.698) against **72.5 %** for a
+vector over the same episodes — 32 of 40 against 29; one conversation, so a
+question is 2.5 points. The score is no floor: on the 61 questions nothing
+there answers, the best hit's score was the answerable questions' (a median of
+8.432 against 8.288). A default is the owner's word.
 
 1. Call `memory_inbox(bundle)`. `remaining: 0` — stop.
 2. For each cluster, read its episodes and candidates. An episode is
