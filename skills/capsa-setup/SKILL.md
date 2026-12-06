@@ -61,12 +61,13 @@ on `127.0.0.1:6969` (`CAPSA_HELIX_PORT` overrides the port), for a CLI on the
 host. These settings reach the container from `~/capsa/.env`:
 the embeddings block (`CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY`,
 `CAPSA_EMBEDDINGS_MODEL`,
+`CAPSA_EMBEDDINGS_DIM`,
 `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, the fallback pair,
 `CAPSA_EMBEDDINGS_DATA_COLLECTION`; `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` only
 when the host sets it), the four `CAPSA_RERANK_*`,
 `CAPSA_TOOLS`,
 `CAPSA_TASK_LEASE_SECONDS` and `CAPSA_LOG_LEVEL` — and no other does
-(`CAPSA_EMBEDDINGS_DIM`, the document prefix, `CAPSA_RERANK_CANDIDATES` /
+(the document prefix, `CAPSA_RERANK_CANDIDATES` /
 `CAPSA_RERANK_MIN_SCORE`, `CAPSA_INDEX_INTERVAL_SECONDS`,
 `CAPSA_INSTRUCTIONS_FILE` and `CAPSA_MCP_MAX_RESULT_BYTES` keep the binary's
 defaults: one of those needs its own line in the compose file, or the binary
@@ -78,6 +79,47 @@ it), so a private, local setup is two lines in that file:
 CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
 CAPSA_EMBEDDINGS_MODEL=bge-m3
 ```
+
+A local model with no Ollama is the compose file's `local-embeddings`
+profile — opt-in, and named through `COMPOSE_PROFILES`: Compose's
+interpolation sees the variable and not `--profile`, and it is the
+interpolation that points capsa at the server (with the flag the server
+starts and capsa is not pointed at it).
+
+```bash
+COMPOSE_PROFILES=local-embeddings docker compose up -d
+```
+
+It starts Text Embeddings Inference (Apache-2.0, `cpu-1.10.1`) with
+`BAAI/bge-m3` (MIT) on the CPU — published on `127.0.0.1:8081`, so a CLI on
+the host embeds with the same model — and points capsa at it: the model, its
+own width (1024: `CAPSA_EMBEDDINGS_DIM`), no key, no query instruction. A
+graph that holds vectors of another width — the default is 512 — does not
+start under the profile: the index is refused and nothing is converted, so
+the profile is for a fresh graph, or one at 1024 (`CAPSA_EMBEDDINGS_DIM` in
+the table below). A hosted fallback endpoint or reranker — in the `.env` or
+in the shell's environment, which Compose reads first — stays active: text
+leaves the machine only as far as they send it. The
+first start pulls 240 MB and downloads the model (2.3 GB, kept on the volume
+`embeddings`), and the model holds 4.1 GB of memory: on a host of 7.7 GB with
+other work on it, 198 MB was left available at the trough. Measured
+2026-12-06 there (4 vCPU, under load): ready 121 s after `up`, the first
+vector search 345 s after it, a search after it 10 ms at the median. On the
+75-question benchmark it finds R@5 82.9 % through the product (the hosted
+default model: 88.6 % in the same run), and importing a corpus of 898
+concepts took 2 h 12 min there: a local model costs no dollars and pays in
+time. Another
+model of that server: `CAPSA_LOCAL_EMBEDDINGS_MODEL` and
+`CAPSA_LOCAL_EMBEDDINGS_DIM` in the same `.env` — both services read them.
+The operator's own `CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_MODEL` and
+`CAPSA_EMBEDDINGS_DIM` win over the profile's, each one by itself: the
+interpolation cannot make the model and the width follow the URL. So under
+the profile an endpoint of the operator's keeps its URL and is asked for the
+profile's model and width unless both are set too — `bge-m3`, 1024 wide —
+and a graph at another width is the graph that does not start. To move an
+installation with a hosted endpoint to the local model, take that endpoint's
+lines out of the file first — its URL, its key, its model, its width, its
+fallback: each one left there wins or stays active.
 
 The container stores plaintext; nothing in that file can change it.
 The rest of this skill uses `capsa ...` for the CLI: with compose that is
