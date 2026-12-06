@@ -3,6 +3,7 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { Dialog, Failure, View } from './ui.jsx'
+import Home from './home.jsx'
 import SearchScreen from './search.jsx'
 import BrowseScreen from './browse.jsx'
 import StateScreen from './state.jsx'
@@ -13,9 +14,10 @@ import PulseScreen from './pulse.jsx'
 import LogsScreen from './logs.jsx'
 import TokensScreen from './tokens.jsx'
 
-// The navigation is by the three users' tasks, not by the API: nine
-// sections, each with a route and a screen of its own. The page as it was
-// before — one page at /admin/legacy/ behind a pasted token — is gone.
+// The navigation is by the users' tasks, not by the API: nine sections, each
+// with a route and a screen of its own, under a first screen that answers
+// before a section is chosen (home.jsx). The page as it was before — one page
+// at /admin/legacy/ behind a pasted token — is gone.
 export const SECTIONS = [
   { path: '/search', label: 'Search', task: 'Run the query an agent sent and read each hit: its score, its source, its latency.' },
   { path: '/browse', label: 'Browse', task: 'Is it healthy, what is in it: the bundles, a concept, its chunks and versions, the editor.' },
@@ -35,22 +37,6 @@ const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/board': Bo
 // screen's route under it (/browse/<slug>/<path…>). The nav marks the same.
 export function sectionOf(route) {
   return SECTIONS.find((s) => s.path === route || route.startsWith(s.path + '/'))
-}
-
-function Home() {
-  return (
-    <View title="capsa admin">
-      <p className="lede">One installation, {SECTIONS.length} sections by the task each answers.</p>
-      <ul className="contents">
-        {SECTIONS.map((section) => (
-          <li key={section.path}>
-            <Link to={section.path}>{section.label}</Link>
-            <span>{section.task}</span>
-          </li>
-        ))}
-      </ul>
-    </View>
-  )
 }
 
 function NotFound({ route }) {
@@ -88,7 +74,7 @@ export function Shell({ login, onSignOut, route }) {
   }
 
   let content
-  if (route === '/') content = <Home />
+  if (route === '/') content = <Home sections={SECTIONS} />
   else if (Screen) content = <Screen route={route} />
   else content = <NotFound key="not-found" route={route} />
 
