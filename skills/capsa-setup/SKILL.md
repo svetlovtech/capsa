@@ -572,7 +572,7 @@ tools the user will see:
 | `memory_edit` | replace, append, delete or rename one section of a concept by its heading, with `expected_version`; the frontmatter is left as it is; a task is refused | write |
 | `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path; `expected_version` | write |
 | `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; not searched; an agent consolidates the queue | write |
-| `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; `cursor`, `limit`, or one `episode` with `offset` | read |
+| `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; `cursor`, `limit`, or `q` (the waiting episodes found by their words, best first, one page, no cursor), or one `episode` with `offset` | read |
 | `memory_consolidate` | mark episodes consolidated — `applied` with the `paths` written, `noop`, or `review` with a `task` — so the inbox stops listing them; changes no concept | write |
 | `memory_changes` | what changed since a cursor (the audit log's row id) — identifiers and versions only, no content; an absent `since` is a baseline at the head | read |
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
