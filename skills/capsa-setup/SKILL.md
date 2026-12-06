@@ -110,8 +110,15 @@ concepts took 2 h 12 min there: a local model costs no dollars and pays in
 time. Another
 model of that server: `CAPSA_LOCAL_EMBEDDINGS_MODEL` and
 `CAPSA_LOCAL_EMBEDDINGS_DIM` in the same `.env` — both services read them.
-The operator's own `CAPSA_EMBEDDINGS_BASE_URL` and `CAPSA_EMBEDDINGS_MODEL`
-win over the profile's either way.
+The operator's own `CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_MODEL` and
+`CAPSA_EMBEDDINGS_DIM` win over the profile's, each one by itself: the
+interpolation cannot make the model and the width follow the URL. So under
+the profile an endpoint of the operator's keeps its URL and is asked for the
+profile's model and width unless both are set too — `bge-m3`, 1024 wide —
+and a graph at another width is the graph that does not start. To move an
+installation with a hosted endpoint to the local model, take that endpoint's
+lines out of the file first — its URL, its key, its model, its width, its
+fallback: each one left there wins or stays active.
 
 The container stores plaintext; nothing in that file can change it.
 The rest of this skill uses `capsa ...` for the CLI: with compose that is
