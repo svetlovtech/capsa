@@ -48,60 +48,6 @@ func Rows(raw json.RawMessage) ([]Row, error) {
 	return rows, nil
 }
 
-// Decode fills dst — a pointer to a slice of structs — with the objects of a
-// value_map's answer: a field from the property of its `json` tag (`$id`
-// included), absent as the zero value. A number the server computed is read
-// into an integer field as the integer it is (`20.0` into 20). An instant is
-// an i64 of milliseconds: read it into an int64 and call TimeAt, or read the
-// row with Rows and Time.
-func Decode(raw json.RawMessage, dst any) error {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-		return nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var value any
-	if err := dec.Decode(&value); err != nil {
-		return fmt.Errorf("a value_map's answer: %w", err)
-	}
-	clean, err := json.Marshal(wholeNumbers(value))
-	if err != nil {
-		return fmt.Errorf("a value_map's answer: %w", err)
-	}
-	if err := json.Unmarshal(clean, dst); err != nil {
-		return fmt.Errorf("a value_map's answer into %T: %w", dst, err)
-	}
-	return nil
-}
-
-// wholeNumbers rewrites every number of the value that is whole — `20.0`,
-// `2e3` — as the integer it is, so encoding/json can read it into an int64.
-func wholeNumbers(value any) any {
-	switch v := value.(type) {
-	case map[string]any:
-		for key, item := range v {
-			v[key] = wholeNumbers(item)
-		}
-		return v
-	case []any:
-		for i, item := range v {
-			v[i] = wholeNumbers(item)
-		}
-		return v
-	case json.Number:
-		if _, err := v.Int64(); err == nil {
-			return v
-		}
-		if f, err := v.Float64(); err == nil && f == math.Trunc(f) && f >= math.MinInt64 && f < math.MaxInt64 {
-			return int64(f)
-		}
-		return v
-	default:
-		return value
-	}
-}
-
 // Err is the first property that could not be read, if one was.
 func (r *Row) Err() error {
 	if r == nil {
