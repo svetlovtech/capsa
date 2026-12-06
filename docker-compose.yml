@@ -158,18 +158,22 @@ services:
   # embeds with the same model (127.0.0.1:8081). It needs no key, and capsa
   # sends none it does not have.
   #
-  # Two flags against the image's defaults (its `--help`, 2026-12-06): capsa's
-  # embeddings client sends 64 texts in a request, and the server by default
-  # takes 32 at most; and the server warms up with a batch as large as
-  # `--max-batch-tokens` — 16,384 by default, a warm-up that was killed at a
-  # 4,000 MiB limit on the measuring host, where 4,096 tokens peaked at
-  # 4,126 MiB and became ready. The model is still the whole of it: 2.3 GB of
-  # weights on the volume, and the memory to hold them.
+  # Three flags against the image's defaults (its `--help`, 2026-12-06). The
+  # port: the image listens on 80 (its own `PORT`), so a `command` in its
+  # place names the port it listens on — capsa asks for 8080, and at 80 the
+  # server was up and never reached. The other two: capsa's embeddings client
+  # sends 64 texts in a request, and the server by default takes 32 at most;
+  # and the server warms up with a batch as large as `--max-batch-tokens` —
+  # 16,384 by default, a warm-up that was killed at a 4,000 MiB limit on the
+  # measuring host, where 4,096 tokens peaked at 4,126 MiB and became ready.
+  # The model is still the whole of it: 2.3 GB of weights on the volume, and
+  # the memory to hold them.
   embeddings:
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1
     profiles: ["local-embeddings"]
     command: >-
       --model-id ${CAPSA_LOCAL_EMBEDDINGS_MODEL:-BAAI/bge-m3}
+      --port 8080
       --max-batch-tokens 4096
       --max-client-batch-size 64
     security_opt:

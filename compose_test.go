@@ -154,6 +154,18 @@ func TestComposeLocalEmbeddingsProfile(t *testing.T) {
 	// Two flags the image's defaults need: capsa's client sends 64 texts in a
 	// request (internal/embed's default), and the server's warm-up batch is
 	// bounded — at the image's default it was killed at a 4,000 MiB limit.
+	// Three flags the image's defaults need. The image listens on 80: the
+	// server listens on the port that is published — a server listening
+	// where nothing asks is up and never reached. capsa's client sends 64
+	// texts in a request (internal/embed's default), and the server's warm-up
+	// batch is bounded — at the image's default it was killed at a 4,000 MiB
+	// limit.
+	const published = "127.0.0.1:${CAPSA_EMBEDDINGS_PORT:-8081}:"
+	require.Len(t, embeddings.Ports, 1)
+	require.True(t, strings.HasPrefix(embeddings.Ports[0], published), "published on loopback: %s", embeddings.Ports[0])
+	servedPort := strings.TrimPrefix(embeddings.Ports[0], published)
+	assert.Contains(t, embeddings.Command, "--port "+servedPort, "the server listens where the port publishes it")
+	assert.Contains(t, env["CAPSA_EMBEDDINGS_BASE_URL"], "http://embeddings:"+servedPort+"/v1", "and where capsa asks")
 	assert.Contains(t, embeddings.Command, "--max-client-batch-size 64")
 	assert.Regexp(t, `--max-batch-tokens [1-9][0-9]*\b`, embeddings.Command)
 	width, okWidth := profileDefault("CAPSA_LOCAL_EMBEDDINGS_DIM", env["CAPSA_EMBEDDINGS_DIM"])
