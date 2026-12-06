@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -130,30 +129,34 @@ func fullContext(ctx context.Context, svc *service.Service, slug string, window 
 	if _, err = svc.ExportBundle(ctx, slug, dir, false); err != nil {
 		return nil, c, fmt.Errorf("the full-context arm: %w", err)
 	}
+	// Every read below is the root's own, never a path opened again: the
+	// export is read back only through it.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, c, fmt.Errorf("the full-context arm's directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
 	type concept struct {
 		path         string
 		tokens, size int
 	}
 	var all []concept
 	// index.md is the export's own — a listing it regenerates, not a stored
-	// concept: it is not the corpus.
-	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	// concept: it is not the corpus. A path of the walk is slash-separated
+	// and relative to the root.
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
-		case d.IsDir() || p == filepath.Join(dir, "index.md"):
+		case d.IsDir() || p == "index.md":
 			return nil
 		}
-		content, err := os.ReadFile(p) // #nosec G703 -- the export this function wrote, read back
+		content, err := root.ReadFile(p)
 		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(dir, p)
-		if err != nil {
-			return err
+			return fmt.Errorf("the export read back: %w", err)
 		}
 		// As the tool spells a concept: its path without ".md".
-		all = append(all, concept{path: strings.TrimSuffix(filepath.ToSlash(rel), ".md"), tokens: EstimateTokens(string(content)), size: len(content)})
+		all = append(all, concept{path: strings.TrimSuffix(p, ".md"), tokens: EstimateTokens(string(content)), size: len(content)})
 		return nil
 	})
 	if err != nil {
