@@ -1,11 +1,18 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,10 +35,82 @@ func TestEvalRunUsageErrors(t *testing.T) {
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--mode", "hybrid"},
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--limit", "0"},
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--limit", "51"},
+		{"eval", "run", "--no-import", "--questions", "q.json"},
+		// A fusion is one of the four arms, with its one switch at most
+		// once; it goes with the vectors' door and takes no reranker.
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "vector"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60+cut-06"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60+cut-05+cut-05"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--mode", "fts", "--arm", "rrf-60"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--mode", "fts", "--arm", "cap-2"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "kw-min+cut-05"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "w-06", "--rerank", "a-model"},
+		// A list of arms takes as many gate files as arms, apart by commas;
+		// every arm of it is one of the four.
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60,w-06", "--gate", "one.json"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60,vector"},
+		// A baseline is one of the two; it asks no search, so it takes no
+		// door, no reranker and no fusion; the window is the full context's
+		// alone, and the full context does not run without it.
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--baseline", "none"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--baseline", "full-context"},
+		{"eval", "run", "--questions", "q.json", "--baseline", "full-context", "--context-tokens", "0"},
+		{"eval", "run", "--questions", "q.json", "--context-tokens", "8000"},
+		{"eval", "run", "--questions", "q.json", "--baseline", "no-memory", "--context-tokens", "8000"},
+		{"eval", "run", "--questions", "q.json", "--baseline", "no-memory", "--mode", "fts"},
+		{"eval", "run", "--questions", "q.json", "--baseline", "no-memory", "--limit", "5"},
+		{"eval", "run", "--questions", "q.json", "--baseline", "no-memory", "--rerank", "a-model"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--baseline", "full-context", "--context-tokens", "8000", "--arm", "rrf-60"},
 	} {
 		code, out := runArgs(t, tc...)
 		assert.Equal(t, 2, code, "%s: %s", strings.Join(tc, " "), out.stderr)
 	}
+	// A fusion with everything as it should be fails on the configuration —
+	// no embeddings endpoint — and not on the flag; a list of them too.
+	code, out := runArgs(t, "eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60+cut-05")
+	assert.Equal(t, 1, code, "%s", out.stderr)
+	assert.NotContains(t, out.stderr, "--arm")
+	code, out = runArgs(t, "eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60,w-06+cut-05", "--gate", ",")
+	assert.Equal(t, 1, code, "%s", out.stderr)
+	assert.NotContains(t, out.stderr, "--arm")
+	assert.NotContains(t, out.stderr, "--gate")
+}
+
+// No memory is the baseline that needs nothing: no corpus, no embeddings
+// endpoint, no vector — the question set alone — and its document says so.
+// The full context over a stored bundle reads it once and records its window.
+func TestEvalRunBaselines(t *testing.T) {
+	clearSettings(t)
+	url := scratch(t)
+	t.Setenv("CAPSA_HELIX_URL", url)
+	set := evalQuestions(t)
+	code, out := runArgs(t, "eval", "run", "--questions", set, "--baseline", "no-memory")
+	require.Equal(t, 0, code, out.stderr)
+	var no struct {
+		Arm      map[string]any `json:"arm"`
+		Baseline struct {
+			Name         string  `json:"name"`
+			Fits         float64 `json:"fits"`
+			AnswerTokens int     `json:"answer_tokens"`
+		} `json:"baseline"`
+		Import struct {
+			Ran bool `json:"ran"`
+		} `json:"import"`
+		SearchN int `json:"search_n"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out.stdout), &no))
+	require.Equal(t, "no-memory", no.Arm["mode"])
+	require.Equal(t, "no-memory", no.Baseline.Name)
+	require.Zero(t, no.Baseline.Fits)
+	require.Zero(t, no.Baseline.AnswerTokens)
+	require.False(t, no.Import.Ran)
+	require.Zero(t, no.SearchN)
+	require.NotContains(t, out.stdout, "WHERE DOES")
+
+	// The full context of a bundle that is not stored is the same error as
+	// any arm's: the bundle is not there.
+	code, out = runArgs(t, "eval", "run", "--no-import", "--slug", "nobody", "--questions", set, "--baseline", "full-context", "--context-tokens", "8000")
+	require.Equal(t, 1, code, out.stderr)
 }
 
 // evalQuestions is a made-up question set of two: one answerable, one
@@ -77,6 +156,58 @@ func TestEvalRunByWords(t *testing.T) {
 	answers, err := os.ReadFile(raw)
 	require.NoError(t, err)
 	assert.Contains(t, string(answers), `"raw"`, "the runner's shape")
+}
+
+// The all arm rides the words: `--mode fts` is its door, and its figures are
+// the run's — the rare-word queries counted, never written.
+func TestEvalRunByWordsUnderTheAllArm(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	code, printed := runArgs(t, "eval", "run", "--corpus", smoke, "--questions", evalQuestions(t), "--mode", "fts", "--arm", "all")
+	require.Equal(t, 0, code, printed.stderr)
+	doc := mustJSON(t, printed)
+	arm, ok := doc["arm"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "fts", arm["mode"])
+	assert.Equal(t, "all", arm["fusion"])
+	shape, ok := doc["shape"].(map[string]any)
+	require.True(t, ok)
+	all, ok := shape["all"].(map[string]any)
+	require.True(t, ok)
+	for _, n := range []string{"rare2", "rare3"} {
+		rare, ok := all[n].(map[string]any)
+		require.True(t, ok, n)
+		assert.EqualValues(t, 2, rare["questions"], n)
+		assert.EqualValues(t, 1, rare["answerable"], n)
+	}
+	assert.NotContains(t, printed.stdout, "WHERE DOES")
+}
+
+// With --no-import a stored bundle is asked by --slug alone: no --corpus is
+// demanded — the refusal ran before the flag was read — and nothing is
+// counted: the document says the bundle and no files.
+func TestEvalRunNoImportWithoutACorpus(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	set := evalQuestions(t)
+	code, first := runArgs(t, "eval", "run", "--corpus", smoke, "--slug", "kept", "--questions", set, "--mode", "fts")
+	require.Equal(t, 0, code, first.stderr)
+
+	code, again := runArgs(t, "eval", "run", "--no-import", "--slug", "kept", "--questions", set, "--mode", "fts")
+	require.Equal(t, 0, code, again.stderr)
+	doc := mustJSON(t, again)
+	corpus, ok := doc["corpus"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "kept", corpus["slug"])
+	assert.EqualValues(t, 0, corpus["files"])
+	assert.Equal(t, mustJSON(t, first)["rank"], doc["rank"], "the same bundle answers the same")
+	stored, ok := doc["import"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, false, stored["ran"])
 }
 
 // A vector arm needs an embeddings endpoint, and --rerank a rerank endpoint:
@@ -205,4 +336,255 @@ func TestEvalHelpIsShort(t *testing.T) {
 		total += n
 	}
 	assert.Less(t, total, 60, "the four helps together")
+}
+
+// With --split a document carries three columns — dev, holdout and the whole
+// set — and the gate of a comparison is on the holdout's: the question that
+// dropped is the gate's when it is a holdout question, and nothing to it when
+// it is a dev one. A document split as another set than the file's is refused.
+// Files alone: no server, no configuration.
+func TestEvalCompareGatesOnTheHoldout(t *testing.T) {
+	clearSettings(t)
+	set, before, after := evalKept(t)
+	scored := filepath.Join(t.TempDir(), "scored")
+	b, a := filepath.Join(scored, "before.json"), filepath.Join(scored, "after.json")
+	splitFile := func(name, set, dev, holdout string) string {
+		path := filepath.Join(t.TempDir(), name)
+		body := `{"schema":1,"set":"` + set + `","seed":42,"dev_share":0.2,"strata":["category"],"dev":[` + dev + `],"holdout":[` + holdout + `]}`
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+	devDropped := splitFile("dev.json", "made", `"q3"`, `"q1","q2","q4","q5","n1"`)
+	holdoutDropped := splitFile("holdout.json", "made", `"q1"`, `"q2","q3","q4","q5"`)
+	other := splitFile("other.json", "another", `"q1"`, `"q2","q3","q4","q5"`)
+
+	code, out := runArgs(t, "eval", "score", "--questions", set, before, "--out", b, "--split", devDropped)
+	require.Equal(t, 0, code, out.stderr)
+	cols, ok := mustJSON(t, out)["split"].(map[string]any)
+	require.True(t, ok, out.stdout)
+	assert.Equal(t, "made", cols["set"])
+	assert.EqualValues(t, 1, cols["dev"].(map[string]any)["answerable"])
+	assert.EqualValues(t, 4, cols["holdout"].(map[string]any)["answerable"])
+	assert.Equal(t, 100.0, cols["holdout"].(map[string]any)["R@5"])
+	assert.EqualValues(t, 5, cols["all"].(map[string]any)["answerable"])
+	// The whole set's figures are the document's own.
+	assert.Equal(t, mustJSON(t, out)["metrics"].(map[string]any)["R@5"], cols["all"].(map[string]any)["R@5"])
+
+	code, out = runArgs(t, "eval", "score", "--questions", set, after, "--out", a)
+	require.Equal(t, 0, code, out.stderr)
+
+	// The dropped question is a dev one: the holdout did not move.
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", devDropped, "--max-drop-r5", "0")
+	require.Equal(t, 0, code, out.stdout)
+	assert.Contains(t, out.stdout, "the gate is on the holdout — split made (seed 42, strata category)")
+	assert.Contains(t, out.stdout, "drop: R@5 0 questions")
+	assert.Contains(t, out.stdout, "no regression")
+
+	// The same two documents, the dropped question a holdout one: exit 1.
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", holdoutDropped, "--max-drop-r5", "0")
+	assert.Equal(t, 1, code, out.stdout)
+	assert.Contains(t, out.stderr, "eval compare: REGRESSION: R@5 dropped 1 questions and MRR@10 0.083; at most 0 allowed")
+
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", holdoutDropped, "--max-drop-r5", "1", "--json")
+	require.Equal(t, 0, code, out.stderr)
+	hold, ok := mustJSON(t, out)["holdout"].(map[string]any)
+	require.True(t, ok, out.stdout)
+	assert.Equal(t, "made (seed 42, strata category)", hold["split"])
+	assert.Equal(t, false, hold["regression"])
+
+	// The document was split as "made": a file naming another set is refused.
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", other)
+	assert.Equal(t, 1, code, out.stdout)
+	assert.Contains(t, out.stderr, "another set")
+}
+
+// A gate file written before the run judges the comparison: the after
+// document records the file's SHA-256, the verdict is the file's threshold on
+// its metric over the holdout, and the exit code is that verdict; a document
+// run under another content of the file is refused, and so is a gate without
+// a split or beside a threshold on the command line. Files alone: no server,
+// no configuration.
+func TestEvalCompareByAGateFile(t *testing.T) {
+	clearSettings(t)
+	set, before, after := evalKept(t)
+	dir := t.TempDir()
+	b, a := filepath.Join(dir, "before.json"), filepath.Join(dir, "after.json")
+	split := filepath.Join(dir, "split.json")
+	require.NoError(t, os.WriteFile(split, []byte(`{"schema":1,"set":"made","seed":42,"dev_share":0.2,"strata":["category"],"dev":["q1"],"holdout":["q2","q3","q4","q5"]}`), 0o600))
+	code, out := runArgs(t, "eval", "score", "--questions", set, before, "--out", b)
+	require.Equal(t, 0, code, out.stderr)
+	code, out = runArgs(t, "eval", "score", "--questions", set, after, "--out", a)
+	require.Equal(t, 0, code, out.stderr)
+
+	// A gate, and the after document as a run writes it under it: the arm
+	// and the record of the file as read at the start.
+	const decision = `"decision":"a pass: nothing changes; a fail: the arm is not proposed"`
+	gate := func(threshold string) (path, body string) {
+		body = `{"schema":1,"name":"the words hold","set":"made","metric":"R@5","arm":"fts","max_drop_questions":` + threshold + `,` + decision + `}`
+		path = filepath.Join(dir, "gate-"+threshold+".json")
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path, body
+	}
+	under := func(body string) {
+		raw, err := os.ReadFile(a)
+		require.NoError(t, err)
+		var doc map[string]any
+		require.NoError(t, json.Unmarshal(raw, &doc))
+		sum := sha256.Sum256([]byte(body))
+		doc["arm"] = map[string]any{"mode": "fts", "limit": 50}
+		var record map[string]any
+		require.NoError(t, json.Unmarshal([]byte(body), &record))
+		record["file"], record["sha256"] = "gate.json", hex.EncodeToString(sum[:])
+		doc["gate"] = record
+		raw, err = json.Marshal(doc)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(a, raw, 0o600))
+	}
+
+	// One question left the first five on the holdout: a regression at 0.
+	zero, body := gate("0")
+	under(body)
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", split, "--gate", zero)
+	assert.Equal(t, 1, code, out.stdout)
+	assert.Contains(t, out.stdout, "gate the words hold: REGRESSION — R@5 dropped 1 questions on the holdout, at most 0 allowed")
+	assert.Contains(t, out.stdout, "decision, written before the run: a pass: nothing changes; a fail: the arm is not proposed")
+	assert.Contains(t, out.stderr, "error: eval compare: gate the words hold: REGRESSION — R@5 dropped 1 questions on the holdout, at most 0 allowed\n")
+	assert.Contains(t, out.stderr, "decision, written before the run: a pass: nothing changes")
+
+	// The same documents under a gate that allows one: no regression.
+	one, body := gate("1")
+	under(body)
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", split, "--gate", one, "--json")
+	require.Equal(t, 0, code, out.stderr)
+	hold, ok := mustJSON(t, out)["holdout"].(map[string]any)
+	require.True(t, ok, out.stdout)
+	verdict, ok := hold["gate"].(map[string]any)
+	require.True(t, ok, out.stdout)
+	assert.Equal(t, "the words hold", verdict["name"])
+	assert.Equal(t, false, verdict["regression"])
+	assert.EqualValues(t, 1, verdict["max_drop_questions"])
+
+	// The file was edited after the run: its hash is another one now.
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", split, "--gate", zero)
+	assert.Equal(t, 1, code, out.stdout)
+	assert.Contains(t, out.stderr, "after.json records the hash of another content of it")
+
+	// A gate judges the holdout alone, and carries its own threshold.
+	code, out = runArgs(t, "eval", "compare", b, a, "--gate", one)
+	assert.Equal(t, 2, code, out.stdout)
+	assert.Contains(t, out.stderr, "--gate judges the holdout's column: name the split with --split")
+	code, out = runArgs(t, "eval", "compare", b, a, "--split", split, "--gate", one, "--max-drop-r5", "0")
+	assert.Equal(t, 2, code, out.stdout)
+	assert.Contains(t, out.stderr, "--gate carries its threshold")
+	// A gate for another set than the split's is refused by the run, before
+	// anything is asked of the store.
+	other := filepath.Join(dir, "other.json")
+	require.NoError(t, os.WriteFile(other, []byte(strings.Replace(body, `"set":"made"`, `"set":"another"`, 1)), 0o600))
+	// No store is asked: the address is one nothing listens on.
+	t.Setenv("CAPSA_HELIX_URL", "http://127.0.0.1:1")
+	code, out = runArgs(t, "eval", "run", "--questions", set, "--slug", "evaltest", "--no-import", "--mode", "fts", "--split", split, "--gate", other)
+	assert.Equal(t, 2, code, out.stdout)
+	assert.Contains(t, out.stderr, "--gate is written for the set another and --split is made's")
+}
+
+// quoted is a figure the README's «Quality and cost» takes from a report
+// under docs/eval/: how the README writes it, and the report. A price or a
+// competitor's claim is not a report's to hold, and is not here.
+var quoted = []struct{ readme, report, says string }{
+	{"| 30 % | 50 % | 59 % | 67 % | 0.419 |", "helixdb.md", "| 30% | 50% | **59%** | 67% | 0.419 |"},
+	{"| 51 % | 74 % | 80 % | 86 % | 0.641 |", "helixdb.md", "| 51% | 74% | **80%** | 86% | 0.641 |"},
+	{"| 64 % | 89 % | 90 % | 90 % | 0.761 |", "helixdb.md", "| 64% | 89% | **90%** | 90% | 0.761 |"},
+	{"61.6 % and 72.7 % by words", "public_benchmark.md", "word search reached 61.6% and 72.7%"},
+	{"64.4 % and 75.3 % by vectors", "public_benchmark.md", "64.4% of NFCorpus questions and 75.3% of SciFact claims"},
+	{"898 concepts", "helixdb.md", "898 concepts"},
+	{"5,758 chunks", "helixdb.md", "5,758 chunks"},
+	{"70 answerable", "helixdb.md", "70 answerable"},
+	{"55 ms", "helixdb.md", "the word search's 55 ms"},
+	{"293 ms", "helixdb.md", "The vector search is 293 ms"},
+	{"3.0 ms", "helixdb.md", "**3.0 ms**"},
+	{"101 ms", "helixdb.md", "the store's 101 ms"},
+	{"1.1 ms", "helixdb.md", "unawaited row 1.1 ms"},
+	{"829 ms", "helixdb.md", "the vector arm's 829 ms"},
+	{"46 s", "helixdb.md", "the slowest call took 46 s"},
+	{"116 ms", "helixdb.md", "the same search is 116 ms"},
+	{"80 %", "rerank.md", "is 80 % R@5"},
+	{"89 %", "rerank.md", "(89 %)"},
+	{"56 %", "fts_bm25.md", "56 % R@5"},
+	{"1 434 ms", "presets.md", "1 434 ms / 9.5 s"},
+	// The `cheap` row is the default model's since 2026-12-06 (the owner's decision,
+	// journal 040): its three figures against presets.md's row, as PX1 wrote both.
+	{"84.3 % / 0.701", "presets.md", "84.3 % / 0.701 — `pplx-embed-v2`"},
+	{"0.68 s / 0.91 s", "presets.md", "0.68 s / 0.91 s for `pplx-embed-v2`"},
+	{"0.04", "presets.md", "0.04 for `pplx-embed-v2`"},
+	{"90.0 % / 0.761", "presets.md", "90.0 % / 0.761"},
+	{"11.8 MB", "presets.md", "A 512-wide vector is 11.8 MB"},
+	{"23.6 MB", "presets.md", "against 23.6 MB"},
+	{"28 %", "presets.md", "(−28 %)"},
+	// The reports give these to more decimals than the README prints.
+	{"nDCG@10 0.297", "public_benchmark.md", "0.29745"},
+	{"on SciFact 0.642", "public_benchmark.md", "0.64156"},
+	{"reaches 0.325 and", "public_benchmark.md", "0.32486"},
+	{"0.671", "public_benchmark.md", "0.67097"},
+	// The resource benchmark: the README rounds, and writes seconds where the
+	// report writes milliseconds.
+	{"capsa 16 to 37 MiB", "resources.md", "16.2"},
+	{"HelixDB 68 to 831 MiB", "resources.md", "830.6"},
+	{"a search by words at p95", "resources.md", "Word | 37.2 | 522.5 | 1189.96"},
+}
+
+// decimalFigure is a number written with a decimal point.
+var decimalFigure = regexp.MustCompile(`\d+(?:[ ,]\d{3})*\.\d+`)
+
+// decimalsAgree holds that every decimal of the README's form is its report's
+// in order, rounded to the decimals the README prints — the report may carry
+// decimals the README does not quote.
+func decimalsAgree(t *testing.T, q struct{ readme, report, says string }) {
+	t.Helper()
+	a, b := decimalFigure.FindAllString(q.readme, -1), decimalFigure.FindAllString(q.says, -1)
+	require.GreaterOrEqual(t, len(b), len(a), "%s, which README.md's «Quality and cost» quotes", q.report)
+	for i := range a {
+		d := len(a[i]) - strings.IndexByte(a[i], '.') - 1
+		scale := math.Pow(10, float64(d))
+		want, err := strconv.ParseFloat(a[i], 64)
+		require.NoError(t, err)
+		got, err := strconv.ParseFloat(b[i], 64)
+		require.NoError(t, err)
+		assert.Equal(t, want, math.Round(got*scale)/scale,
+			"%s: the README prints %s, the report %s", q.report, a[i], b[i])
+	}
+}
+
+// The README's numbers are held by the reports they quote: each figure is
+// read in README.md and in its report, written as each writes it (spaces and
+// a report's emphasis aside) — a number changed on one side alone fails here
+// and names both. Files alone: no server, no configuration.
+func TestReadmeQuotesTheEvalReports(t *testing.T) {
+	readme := squashed(readmeBytes(t, "../../README.md"))
+	for _, q := range quoted {
+		report := squashed(readmeBytes(t, filepath.Join("..", "..", "docs", "eval", q.report)))
+		assert.Contains(t, readme, squashed(q.readme), "README.md, «Quality and cost», against %s", q.report)
+		assert.Contains(t, report, squashed(q.says), "%s, which README.md's «Quality and cost» quotes", q.report)
+		decimalsAgree(t, q)
+	}
+}
+
+// readmeBytes reads a document of the tree; it fails the test when it is not
+// where the repository keeps it.
+func readmeBytes(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(raw)
+}
+
+// squashed is a text as a figure is compared in it: no space of any kind, no
+// markdown emphasis.
+func squashed(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r), r == '*', r == ' ':
+			return -1
+		}
+		return r
+	}, s)
 }
