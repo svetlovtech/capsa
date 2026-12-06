@@ -96,12 +96,12 @@ func BenchmarkH1StatsAfterFold(b *testing.B) {
 	written := 0
 	for _, n := range h1hSizes() {
 		for ; written < n; written++ {
-			tool, mode := "memory_search", "fts"
+			tool, mode := "memory_search", ftsMode
 			if written%10 == 0 {
-				tool = "admin_search"
+				tool = toolAdminSearch
 			}
 			if written%3 == 0 {
-				mode = "vector"
+				mode = ModeVector
 			}
 			if err := repo.QueryLog(ctx, "", tool, "probe", "", mode, time.Duration(written%7)*time.Millisecond, written%4, nil, store.Unawaited()); err != nil {
 				b.Fatal(err)

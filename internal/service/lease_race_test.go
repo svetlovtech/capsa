@@ -25,38 +25,38 @@ func TestLeaseRaceHolderWritesAfterAClaimTookOver(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
 	worker, rival := token(t, svc, store.ScopeWrite), token(t, svc, store.ScopeWrite)
-	_, err := svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: "tasks/a", Title: "a"})
+	_, err := svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: taskPathA, Title: "a"})
 	require.NoError(t, err)
-	_, err = svc.ClaimTask(t.Context(), worker, f.slug, "tasks/a", "")
+	_, err = svc.ClaimTask(t.Context(), worker, f.slug, taskPathA, "")
 	require.NoError(t, err)
-	f.expire(t, "tasks/a")
+	f.expire(t, taskPathA)
 
 	// The holder's last check: the row is still its own, run out.
-	b, c, lease, err := svc.held(t.Context(), worker, f.slug, "tasks/a")
+	b, c, lease, err := svc.held(t.Context(), worker, f.slug, taskPathA)
 	require.NoError(t, err)
 	// Another token takes the lease over.
-	again, err := svc.ClaimTask(t.Context(), rival, f.slug, "tasks/a", "")
+	again, err := svc.ClaimTask(t.Context(), rival, f.slug, taskPathA, "")
 	require.NoError(t, err)
 	assert.Equal(t, rival.Name, again.Holder)
 
 	// The first holder completes: never over the other's claim.
 	_, err = svc.closeHeld(t.Context(), worker, b, c, &lease, okf.TaskDone, "", "task.complete")
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrForbidden)
+	require.ErrorIs(t, err, ErrForbidden)
 	assert.Contains(t, err.Error(), rival.Name, "the error says who holds it")
-	got := f.get(t, "tasks/a")
+	got := f.get(t, taskPathA)
 	assert.Equal(t, okf.TaskInProgress, got.Status)
 	assert.Equal(t, 2, got.Version, "done was not written")
-	row, has := f.lease(t, "tasks/a")
+	row, has := f.lease(t, taskPathA)
 	require.True(t, has)
 	assert.Equal(t, rival.ID, row.TokenID, "and the other's claim stands")
 	// Through the front door, the completion is refused too.
-	_, err = svc.CompleteTask(t.Context(), worker, f.slug, "tasks/a", "")
-	assert.ErrorIs(t, err, ErrForbidden)
+	_, err = svc.CompleteTask(t.Context(), worker, f.slug, taskPathA, "")
+	require.ErrorIs(t, err, ErrForbidden)
 	// The holder of the day completes it.
-	_, err = svc.CompleteTask(t.Context(), rival, f.slug, "tasks/a", "")
+	_, err = svc.CompleteTask(t.Context(), rival, f.slug, taskPathA, "")
 	require.NoError(t, err)
-	assert.Equal(t, okf.TaskDone, f.get(t, "tasks/a").Status)
+	assert.Equal(t, okf.TaskDone, f.get(t, taskPathA).Status)
 }
 
 // 2. The janitor released the lease, a token claims the task, the janitor
@@ -65,30 +65,30 @@ func TestLeaseRaceJanitorWritesAfterAFreshClaim(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
 	worker, rival := token(t, svc, store.ScopeWrite), token(t, svc, store.ScopeWrite)
-	_, err := svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: "tasks/a", Title: "a"})
+	_, err := svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: taskPathA, Title: "a"})
 	require.NoError(t, err)
-	_, err = svc.ClaimTask(t.Context(), worker, f.slug, "tasks/a", "")
+	_, err = svc.ClaimTask(t.Context(), worker, f.slug, taskPathA, "")
 	require.NoError(t, err)
-	f.expire(t, "tasks/a")
+	f.expire(t, taskPathA)
 
 	// The janitor's first step: the lease row goes, the task is returned.
 	stale, err := f.repo.ExpireTaskLeases(t.Context(), 10)
 	require.NoError(t, err)
 	require.Len(t, stale, 1)
 	// A token claims the task the janitor just released.
-	_, err = svc.ClaimTask(t.Context(), rival, f.slug, "tasks/a", "")
+	_, err = svc.ClaimTask(t.Context(), rival, f.slug, taskPathA, "")
 	require.NoError(t, err)
 	// The janitor's write.
 	ok, err := svc.releaseStale(t.Context(), stale[0])
 	require.NoError(t, err)
 	assert.False(t, ok, "the janitor did not write over the claim")
-	got := f.get(t, "tasks/a")
+	got := f.get(t, taskPathA)
 	assert.Equal(t, okf.TaskInProgress, got.Status)
 	assert.Equal(t, 2, got.Version)
-	row, has := f.lease(t, "tasks/a")
+	row, has := f.lease(t, taskPathA)
 	require.True(t, has)
 	assert.Equal(t, rival.ID, row.TokenID)
-	assert.Nil(t, auditOf(auditEntries(t, f.repo), "task.release", "tasks/a"), "nothing was released by the janitor")
+	assert.Nil(t, auditOf(auditEntries(t, f.repo), "task.release", taskPathA), "nothing was released by the janitor")
 }
 
 // 3. A token took the lease, and the task is not as the claim read it when
@@ -99,7 +99,7 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
 	worker, rival := token(t, svc, store.ScopeWrite), token(t, svc, store.ScopeWrite)
-	for _, path := range []string{"tasks/closed", "tasks/changed", "tasks/same"} {
+	for _, path := range []string{taskPathClosed, "tasks/changed", "tasks/same"} {
 		_, err := svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: path, Title: path})
 		require.NoError(t, err)
 		_, err = svc.ClaimTask(t.Context(), worker, f.slug, path, "")
@@ -112,22 +112,22 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	// Closed under the claim: the previous holder's result landed after the
 	// lease statement (written here as the row, since the holder's own write
 	// is refused once the row is another token's).
-	closed, ok, err := f.repo.ClaimTask(t.Context(), f.id(t, "tasks/closed"), rival.ID, rival.Name, time.Minute)
+	closed, ok, err := f.repo.ClaimTask(t.Context(), f.id(t, taskPathClosed), rival.ID, rival.Name, time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok)
-	c := f.get(t, "tasks/closed")
-	done, err := setFrontmatterKeys(c.Content, map[string]string{"status": okf.TaskDone})
+	c := f.get(t, taskPathClosed)
+	done, err := setFrontmatterKeys(c.Content, map[string]string{fixtureStatus: okf.TaskDone})
 	require.NoError(t, err)
-	_, err = f.repo.UpsertConcept(t.Context(), taskRow(b.ID, "tasks/closed", okf.TaskDone, done), "late")
+	_, err = f.repo.UpsertConcept(t.Context(), taskRow(b.ID, taskPathClosed, okf.TaskDone, done), "late")
 	require.NoError(t, err)
-	_, err = svc.claimed(t.Context(), rival, b, &store.ClaimedTaskRow{TaskLease: closed, Path: "tasks/closed"}, c.Version)
+	_, err = svc.claimed(t.Context(), rival, b, &store.ClaimedTaskRow{TaskLease: closed, Path: taskPathClosed}, c.Version)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrTaskNotReady)
+	require.ErrorIs(t, err, ErrTaskNotReady)
 	assert.Contains(t, err.Error(), "done")
-	_, has := f.lease(t, "tasks/closed")
+	_, has := f.lease(t, taskPathClosed)
 	assert.False(t, has, "the claim was undone")
 	for _, a := range auditEntries(t, f.repo) {
-		if a.Action == "task.claim" && a.Path == "tasks/closed" {
+		if a.Action == auditTaskClaim && a.Path == taskPathClosed {
 			assert.NotEqual(t, rival.Name, a.Actor, "no transition was recorded for the undone claim")
 		}
 	}
@@ -141,13 +141,13 @@ func TestLeaseRaceClaimIsUndoneWhenTheTaskMoved(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	before := f.get(t, "tasks/changed")
-	reopened, err := setFrontmatterKeys(before.Content, map[string]string{"status": okf.TaskOpen})
+	reopened, err := setFrontmatterKeys(before.Content, map[string]string{fixtureStatus: okf.TaskOpen})
 	require.NoError(t, err)
 	_, err = f.repo.UpsertConcept(t.Context(), taskRow(b.ID, "tasks/changed", okf.TaskOpen, reopened), "put")
 	require.NoError(t, err)
 	_, err = svc.claimed(t.Context(), rival, b, &store.ClaimedTaskRow{TaskLease: changed, Path: "tasks/changed"}, before.Version)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrVersionConflict)
+	require.ErrorIs(t, err, ErrVersionConflict)
 	stored, expected, _ := StoredVersion(err)
 	assert.Equal(t, before.Version+1, stored)
 	assert.Equal(t, expected, before.Version)
@@ -184,31 +184,31 @@ func TestLeaseRaceInPlainOrder(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
 	worker, rival := token(t, svc, store.ScopeWrite), token(t, svc, store.ScopeWrite)
-	_, err := svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: "tasks/a", Title: "a"})
+	_, err := svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: taskPathA, Title: "a"})
 	require.NoError(t, err)
-	_, err = svc.ClaimTask(t.Context(), worker, f.slug, "tasks/a", "")
+	_, err = svc.ClaimTask(t.Context(), worker, f.slug, taskPathA, "")
 	require.NoError(t, err)
-	_, err = svc.RenewTask(t.Context(), worker, f.slug, "tasks/a", "") // the holder's last renewal
+	_, err = svc.RenewTask(t.Context(), worker, f.slug, taskPathA, "") // the holder's last renewal
 	require.NoError(t, err)
-	f.expire(t, "tasks/a")
+	f.expire(t, taskPathA)
 
 	n, err := svc.ReleaseExpiredTasks(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
-	assert.Equal(t, 3, f.get(t, "tasks/a").Version)
-	_, err = svc.RenewTask(t.Context(), worker, f.slug, "tasks/a", "")
-	assert.ErrorIs(t, err, ErrTaskNotClaimed, "the janitor took the lease: renewing it is not possible")
+	assert.Equal(t, 3, f.get(t, taskPathA).Version)
+	_, err = svc.RenewTask(t.Context(), worker, f.slug, taskPathA, "")
+	require.ErrorIs(t, err, ErrTaskNotClaimed, "the janitor took the lease: renewing it is not possible")
 
-	_, err = svc.ClaimTask(t.Context(), rival, f.slug, "tasks/a", "")
+	_, err = svc.ClaimTask(t.Context(), rival, f.slug, taskPathA, "")
 	require.NoError(t, err)
-	_, err = svc.CompleteTask(t.Context(), worker, f.slug, "tasks/a", "")
+	_, err = svc.CompleteTask(t.Context(), worker, f.slug, taskPathA, "")
 	require.Error(t, err, "the first holder completes after the janitor and a second claim")
-	assert.ErrorIs(t, err, ErrForbidden)
-	assert.Equal(t, okf.TaskInProgress, f.get(t, "tasks/a").Status)
-	assert.Equal(t, 4, f.get(t, "tasks/a").Version)
-	_, err = svc.CompleteTask(t.Context(), rival, f.slug, "tasks/a", "")
+	require.ErrorIs(t, err, ErrForbidden)
+	assert.Equal(t, okf.TaskInProgress, f.get(t, taskPathA).Status)
+	assert.Equal(t, 4, f.get(t, taskPathA).Version)
+	_, err = svc.CompleteTask(t.Context(), rival, f.slug, taskPathA, "")
 	require.NoError(t, err)
-	assert.Len(t, f.versions(t, "tasks/a"), 5, "create, claim, janitor, claim, complete: one version per change")
+	assert.Len(t, f.versions(t, taskPathA), 5, "create, claim, janitor, claim, complete: one version per change")
 }
 
 // taskRow is the stored form of a task with a status, for a write made
@@ -228,50 +228,50 @@ func TestLeaseInvariantAHeldTaskIsWrittenByItsHolderOnly(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
 	holder, rival := token(t, svc, store.ScopeWrite), token(t, svc, store.ScopeWrite)
-	_, err := svc.TaskCreate(t.Context(), holder, f.slug, TaskInput{Path: "tasks/a", Title: "a", Body: "## Work\n\ndo it"})
+	_, err := svc.TaskCreate(t.Context(), holder, f.slug, TaskInput{Path: taskPathA, Title: "a", Body: "## Work\n\ndo it"})
 	require.NoError(t, err)
-	_, err = svc.ClaimTask(t.Context(), holder, f.slug, "tasks/a", "")
+	_, err = svc.ClaimTask(t.Context(), holder, f.slug, taskPathA, "")
 	require.NoError(t, err)
-	before := f.get(t, "tasks/a")
+	before := f.get(t, taskPathA)
 
 	// The zombie put: done, while the holder is still working.
-	done, err := setFrontmatterKeys(before.Content, map[string]string{"status": okf.TaskDone})
+	done, err := setFrontmatterKeys(before.Content, map[string]string{fixtureStatus: okf.TaskDone})
 	require.NoError(t, err)
-	_, _, err = svc.PutConcept(t.Context(), rival, f.slug, "tasks/a", done)
+	_, _, err = svc.PutConcept(t.Context(), rival, f.slug, taskPathA, done)
 	require.ErrorIs(t, err, store.ErrLeaseHeld)
 	assert.Contains(t, err.Error(), holder.Name, "the holder is named")
-	assert.Contains(t, err.Error(), "tasks/a")
+	assert.Contains(t, err.Error(), taskPathA)
 	// The same content: nothing changes, and nothing is refused.
-	v, created, err := svc.PutConcept(t.Context(), rival, f.slug, "tasks/a", before.Content)
+	v, created, err := svc.PutConcept(t.Context(), rival, f.slug, taskPathA, before.Content)
 	require.NoError(t, err)
 	assert.False(t, created)
 	assert.False(t, v.Changed)
 	// A Document over the task, and a deprecation: the task is a task still.
-	_, _, err = svc.PutConcept(t.Context(), rival, f.slug, "tasks/a", "---\ntype: Document\n---\nnot a task any more\n")
-	assert.ErrorIs(t, err, store.ErrLeaseHeld)
-	_, err = svc.DeprecateConcept(t.Context(), rival, f.slug, "tasks/a", "")
-	assert.ErrorIs(t, err, store.ErrLeaseHeld)
+	_, _, err = svc.PutConcept(t.Context(), rival, f.slug, taskPathA, "---\ntype: Document\n---\nnot a task any more\n")
+	require.ErrorIs(t, err, store.ErrLeaseHeld)
+	_, err = svc.DeprecateConcept(t.Context(), rival, f.slug, taskPathA, "")
+	require.ErrorIs(t, err, store.ErrLeaseHeld)
 	// A section edit: the body is the task tools', for the holder too.
 	for _, tok := range []*store.Token{rival, holder} {
-		_, _, err = svc.EditConcept(t.Context(), tok, f.slug, "tasks/a", &Edit{Section: "Work", Content: "x"})
+		_, _, err = svc.EditConcept(t.Context(), tok, f.slug, taskPathA, &Edit{Section: "Work", Content: "x"})
 		require.ErrorIs(t, err, ErrTaskBody, tok.Name)
-		assert.Contains(t, err.Error(), "tasks/a", "the path, and nothing of the body")
+		assert.Contains(t, err.Error(), taskPathA, "the path, and nothing of the body")
 	}
-	after := f.get(t, "tasks/a")
+	after := f.get(t, taskPathA)
 	assert.Equal(t, before.Version, after.Version, "nothing was written")
 	assert.Equal(t, okf.TaskInProgress, after.Status)
 
 	// The holder's own put lands.
-	_, _, err = svc.PutConcept(t.Context(), holder, f.slug, "tasks/a", before.Content+"\nprogress note\n")
+	_, _, err = svc.PutConcept(t.Context(), holder, f.slug, taskPathA, before.Content+"\nprogress note\n")
 	require.NoError(t, err)
-	assert.Equal(t, before.Version+1, f.get(t, "tasks/a").Version)
+	assert.Equal(t, before.Version+1, f.get(t, taskPathA).Version)
 	// Released: the task is anyone's to write.
-	_, err = svc.ReleaseTask(t.Context(), holder, f.slug, "tasks/a", "")
+	_, err = svc.ReleaseTask(t.Context(), holder, f.slug, taskPathA, "")
 	require.NoError(t, err)
-	released := f.get(t, "tasks/a")
-	done, err = setFrontmatterKeys(released.Content, map[string]string{"status": okf.TaskDone})
+	released := f.get(t, taskPathA)
+	done, err = setFrontmatterKeys(released.Content, map[string]string{fixtureStatus: okf.TaskDone})
 	require.NoError(t, err)
-	_, _, err = svc.PutConcept(t.Context(), rival, f.slug, "tasks/a", done)
+	_, _, err = svc.PutConcept(t.Context(), rival, f.slug, taskPathA, done)
 	require.NoError(t, err)
-	assert.Equal(t, okf.TaskDone, f.get(t, "tasks/a").Status)
+	assert.Equal(t, okf.TaskDone, f.get(t, taskPathA).Status)
 }

@@ -18,12 +18,12 @@ func TestTaskClaimNamesTheCaller(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
 	worker := token(t, svc, store.ScopeWrite)
-	for _, p := range []string{"tasks/a", "tasks/b", "tasks/c"} {
+	for _, p := range []string{taskPathA, "tasks/b", "tasks/c"} {
 		_, err := svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: p, Title: p, Body: "do " + p})
 		require.NoError(t, err)
 	}
 	who := Caller{Session: "ses_1", Harness: "opencode@2.4.1", Machine: "box-1"}
-	claimed, err := svc.ClaimTask(WithCaller(t.Context(), who), worker, f.slug, "tasks/a", "")
+	claimed, err := svc.ClaimTask(WithCaller(t.Context(), who), worker, f.slug, taskPathA, "")
 	require.NoError(t, err)
 	assert.Equal(t, "ses_1", claimed.Session)
 	assert.Equal(t, "opencode@2.4.1", claimed.Harness)
@@ -32,7 +32,7 @@ func TestTaskClaimNamesTheCaller(t *testing.T) {
 	assert.Equal(t, worker.Name, claimed.Holder)
 
 	// The audit row carries identifiers only: the holder and the three.
-	row := mustAudit(t, f.repo, "task.claim", "tasks/a")
+	row := mustAudit(t, f.repo, "task.claim", taskPathA)
 	assert.Equal(t, "ses_1", mustKey(t, row.Detail, "session"))
 	assert.Equal(t, "opencode@2.4.1", mustKey(t, row.Detail, "harness"))
 	assert.Equal(t, "box-1", mustKey(t, row.Detail, "machine"))
@@ -46,7 +46,7 @@ func TestTaskClaimNamesTheCaller(t *testing.T) {
 		ClaimedAt: claimed.ClaimedAt, ExpiresAt: claimed.LeaseExpiresAt}, *rows[0].Lease)
 
 	// A renewal keeps the three.
-	again, err := svc.RenewTask(WithCaller(t.Context(), who), worker, f.slug, "tasks/a", "")
+	again, err := svc.RenewTask(WithCaller(t.Context(), who), worker, f.slug, taskPathA, "")
 	require.NoError(t, err)
 	assert.Equal(t, "ses_1", again.Session)
 	assert.Equal(t, "opencode@2.4.1", again.Harness)
@@ -80,11 +80,11 @@ func TestTaskClaimNamesTheCaller(t *testing.T) {
 	assert.Equal(t, Unknown, bare.Machine)
 
 	// The release clears all seven: no lease is left on the task.
-	_, err = svc.ReleaseTask(t.Context(), worker, f.slug, "tasks/a", "")
+	_, err = svc.ReleaseTask(t.Context(), worker, f.slug, taskPathA, "")
 	require.NoError(t, err)
-	_, ok, err = f.repo.GetTaskLease(t.Context(), f.id(t, "tasks/a"))
+	_, ok, err = f.repo.GetTaskLease(t.Context(), f.id(t, taskPathA))
 	require.NoError(t, err)
 	assert.False(t, ok, "the release cleared the lease")
-	row = mustAudit(t, f.repo, "task.release", "tasks/a")
+	row = mustAudit(t, f.repo, "task.release", taskPathA)
 	assert.Equal(t, "ses_1", mustKey(t, row.Detail, "session"))
 }

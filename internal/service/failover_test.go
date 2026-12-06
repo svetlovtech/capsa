@@ -38,7 +38,7 @@ func newAnswering(t *testing.T, status int) *answering {
 		for i := range req.Input {
 			v := make([]float32, store.VectorDim)
 			v[i] = 1
-			data = append(data, map[string]any{"index": i, "embedding": v})
+			data = append(data, map[string]any{fixtureIndex: i, "embedding": v})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
 	}))

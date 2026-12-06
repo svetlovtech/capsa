@@ -49,7 +49,7 @@ func TestSearchHonoursTheLimitAskedFor(t *testing.T) {
 	}{
 		{1, 1}, {5, 5}, {50, 50}, {60, 50}, {0, 8}, {-3, 1},
 	} {
-		res, err := svc.Search(t.Context(), reader, &Query{Text: "деплой ansible", Bundle: "kb", Limit: tc.limit})
+		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb", Limit: tc.limit})
 		require.NoError(t, err)
 		assert.Equal(t, "vector", res.Mode)
 		assert.Len(t, res.Hits, tc.want, "limit %d", tc.limit)
@@ -58,7 +58,7 @@ func TestSearchHonoursTheLimitAskedFor(t *testing.T) {
 	// The full-text fallback honours it the same way.
 	fake.Err = errors.New("provider down")
 	for _, limit := range []int{1, 5, 50} {
-		res, err := svc.Search(t.Context(), reader, &Query{Text: "деплой ansible", Bundle: "kb", Limit: limit})
+		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb", Limit: limit})
 		require.NoError(t, err)
 		assert.Equal(t, "fts", res.Mode)
 		assert.Len(t, res.Hits, limit, "limit %d", limit)
@@ -75,7 +75,7 @@ func TestSearchLimitCutsOnlyTheAnswer(t *testing.T) {
 	seedMany(t, svc, 60)
 	reader := token(t, svc, store.ScopeRead)
 	for _, limit := range []int{1, 5} {
-		res, err := svc.Search(t.Context(), reader, &Query{Text: "деплой ansible", Bundle: "kb", Limit: limit})
+		res, err := svc.Search(t.Context(), reader, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb", Limit: limit})
 		require.NoError(t, err)
 		assert.Equal(t, "vector+rerank", res.Mode)
 		assert.Len(t, res.Hits, limit)
@@ -89,11 +89,11 @@ func TestSearchLimitCutsOnlyTheAnswer(t *testing.T) {
 	writer := token(t, plain, store.ScopeWrite)
 	body := strings.Repeat("Деплой идёт через ansible. ", 200)
 	require.Greater(t, len(chunkInputs(body)), 2, "a long body is several chunks")
-	for _, name := range []string{"alpha", "beta", "gamma"} {
+	for _, name := range []string{fixtureAlpha, "beta", "gamma"} {
 		_, _, err := plain.PutConcept(t.Context(), writer, "kb", name, "---\ntype: Note\ntitle: "+name+"\n---\n"+body)
 		require.NoError(t, err)
 	}
-	res, err := plain.Search(t.Context(), writer, &Query{Text: "деплой ansible", Bundle: "kb", Limit: 5})
+	res, err := plain.Search(t.Context(), writer, &Query{Text: fixtureDeployAnsibleRu, Bundle: "kb", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, res.Hits, 5)
 	perConcept := map[string]int{}
@@ -231,9 +231,9 @@ func (p *picky) Embed(ctx context.Context, texts []string, kind embed.Kind) ([][
 func poisonBundle(t *testing.T, svc *Service) *store.Bundle {
 	t.Helper()
 	root := writeFiles(t, map[string]string{
-		"a.md": "---\ntype: Note\ntitle: A\n---\n" + paragraph(t, "") + "\n" + paragraph(t, ""),
-		"b.md": "---\ntype: Note\ntitle: B\n---\n" + paragraph(t, "") + "\n" + paragraph(t, stopChunk) + "\n" + paragraph(t, ""),
-		"c.md": "---\ntype: Note\ntitle: C\n---\n" + paragraph(t, "") + "\n" + paragraph(t, ""),
+		fileNameA: "---\ntype: Note\ntitle: A\n---\n" + paragraph(t, "") + "\n" + paragraph(t, ""),
+		fileNameB: "---\ntype: Note\ntitle: B\n---\n" + paragraph(t, "") + "\n" + paragraph(t, stopChunk) + "\n" + paragraph(t, ""),
+		"c.md":    "---\ntype: Note\ntitle: C\n---\n" + paragraph(t, "") + "\n" + paragraph(t, ""),
 	})
 	st, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
@@ -300,8 +300,8 @@ func TestIndexPassGivesUpOnAProviderThatIsDown(t *testing.T) {
 	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
 	svc, repo := newService(t, picky)
 	root := writeFiles(t, map[string]string{
-		"a.md": "---\ntype: Note\ntitle: A\n---\n" + paragraph(t, "") + "\n" + paragraph(t, ""),
-		"b.md": "---\ntype: Note\ntitle: B\n---\n" + strings.Repeat(paragraph(t, "")+"\n", 12),
+		fileNameA: "---\ntype: Note\ntitle: A\n---\n" + paragraph(t, "") + "\n" + paragraph(t, ""),
+		fileNameB: "---\ntype: Note\ntitle: B\n---\n" + strings.Repeat(paragraph(t, "")+"\n", 12),
 	})
 	_, err := svc.ImportBundle(t.Context(), "import", root, "kb", false, false)
 	require.NoError(t, err)
@@ -314,7 +314,7 @@ func TestIndexPassGivesUpOnAProviderThatIsDown(t *testing.T) {
 	// counted and named beside the error.
 	pass, err := svc.IndexPass(t.Context(), 10)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, down)
+	require.ErrorIs(t, err, down)
 	assert.Contains(t, err.Error(), "embed pending chunks")
 	assert.Equal(t, IndexResult{Failed: indexProbe, First: down, FailedPaths: []string{"a", "b"}}, pass)
 	assert.Equal(t, append([]int{10}, slices.Repeat([]int{1}, indexProbe)...), picky.calls)

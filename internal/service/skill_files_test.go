@@ -41,9 +41,9 @@ func TestPutSkillWithFilesWritesListsReads(t *testing.T) {
 	ctx := t.Context()
 	sk := token(t, svc, store.ScopeSkills)
 	reader := token(t, svc, store.ScopeRead)
-	files := []SkillFileInput{skillFile("scripts/rollout.sh", rollout), skillFile("references/rollback.md", notes)}
+	files := []SkillFileInput{skillFile("scripts/rollout.sh", rollout), skillFile(refPathRollback, notes)}
 
-	v, created, err := svc.PutSkillWithFiles(ctx, sk, "kb", "deploy", skillDesc, skillBody, files, 0)
+	v, created, err := svc.PutSkillWithFiles(ctx, sk, "kb", fixtureDeploy, skillDesc, skillBody, files, 0)
 	require.NoError(t, err)
 	assert.True(t, created)
 	assert.Equal(t, 1, v.Version)
@@ -51,10 +51,10 @@ func TestPutSkillWithFilesWritesListsReads(t *testing.T) {
 	assert.Equal(t, "---\ntype: Skill\nname: deploy\ntitle: deploy\ndescription: "+yamlValue(skillDesc)+"\n---\n\n"+skillBody+"\n", v.Content,
 		"the SKILL.md is PutSkill's, files or no files")
 
-	list, err := svc.ListSkillFiles(ctx, reader, "kb", "deploy")
+	list, err := svc.ListSkillFiles(ctx, reader, "kb", fixtureDeploy)
 	require.NoError(t, err)
 	require.Len(t, list, 2)
-	assert.Equal(t, []string{"references/rollback.md", "scripts/rollout.sh"}, filepaths(list), "path order")
+	assert.Equal(t, []string{refPathRollback, "scripts/rollout.sh"}, filepaths(list), "path order")
 	assert.Equal(t, "text/markdown", list[0].MediaType)
 	assert.Equal(t, len(notes), list[0].Size)
 	assert.Equal(t, hash(notes), list[0].SHA256, "the hash is of the content")
@@ -62,7 +62,7 @@ func TestPutSkillWithFilesWritesListsReads(t *testing.T) {
 	assert.Contains(t, mustJSON(t, list), `"path":"scripts/rollout.sh","media_type":"text/x-sh","size":`+strconv.Itoa(len(rollout))+`,"sha256":"`+hash(rollout)+`"`,
 		"the listing is JSON with path, media type, size and hash")
 
-	got, err := svc.GetSkillFile(ctx, reader, "kb", "deploy", "scripts/rollout.sh")
+	got, err := svc.GetSkillFile(ctx, reader, "kb", fixtureDeploy, "scripts/rollout.sh")
 	require.NoError(t, err)
 	assert.Equal(t, rollout, got.Content)
 	assert.Equal(t, "text/x-sh", got.MediaType)
@@ -72,46 +72,46 @@ func TestPutSkillWithFilesWritesListsReads(t *testing.T) {
 	assert.Contains(t, mustJSON(t, got), `"content":"#!/bin/sh\nexec harbor rollout\n"}`, "and its content")
 
 	// By path, and with a .md; an unknown file; a path that cannot be one.
-	_, err = svc.GetSkillFile(ctx, reader, "kb", "skills/deploy.md", "references/rollback.md")
+	_, err = svc.GetSkillFile(ctx, reader, "kb", "skills/deploy.md", refPathRollback)
 	require.NoError(t, err)
-	_, err = svc.GetSkillFile(ctx, reader, "kb", "deploy", "scripts/missing.sh")
-	assert.ErrorIs(t, err, store.ErrNotFound)
-	for _, bad := range []string{"../x", "/etc/passwd", "a\\b", "scripts//x"} {
-		_, err = svc.GetSkillFile(ctx, reader, "kb", "deploy", bad)
-		assert.ErrorIs(t, err, ErrInvalidSkillFile, bad)
+	_, err = svc.GetSkillFile(ctx, reader, "kb", fixtureDeploy, "scripts/missing.sh")
+	require.ErrorIs(t, err, store.ErrNotFound)
+	for _, bad := range []string{fixtureDotDotX, "/etc/passwd", "a\\b", "scripts//x"} {
+		_, err = svc.GetSkillFile(ctx, reader, "kb", fixtureDeploy, bad)
+		require.ErrorIs(t, err, ErrInvalidSkillFile, bad)
 	}
 	_, err = svc.GetSkillFile(ctx, reader, "kb", "nope", "x")
-	assert.ErrorIs(t, err, store.ErrNotFound)
-	_, err = svc.ListSkillFiles(ctx, reader, "nope", "deploy")
-	assert.ErrorIs(t, err, ErrNoBundle)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = svc.ListSkillFiles(ctx, reader, "nope", fixtureDeploy)
+	require.ErrorIs(t, err, ErrNoBundle)
 
 	// The set is replaced as a whole; PutSkill alone leaves the files alone.
-	v2, created, err := svc.PutSkillWithFiles(ctx, sk, "kb", "deploy", skillDesc, skillBody+" More.", []SkillFileInput{skillFile("references/notes.md", "notes\n")}, 1)
+	v2, created, err := svc.PutSkillWithFiles(ctx, sk, "kb", fixtureDeploy, skillDesc, skillBody+" More.", []SkillFileInput{skillFile(refPathNotes, "notes\n")}, 1)
 	require.NoError(t, err)
 	assert.False(t, created)
 	assert.Equal(t, 2, v2.Version)
-	list, err = svc.ListSkillFiles(ctx, reader, "kb", "deploy")
+	list, err = svc.ListSkillFiles(ctx, reader, "kb", fixtureDeploy)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"references/notes.md"}, filepaths(list), "the previous set is gone with the write")
+	assert.Equal(t, []string{refPathNotes}, filepaths(list), "the previous set is gone with the write")
 	writtenAt := list[0].CreatedAt
-	v3, _, err := svc.PutSkill(ctx, sk, "kb", "deploy", skillDesc, skillBody+" More. Even more.", 0)
+	v3, _, err := svc.PutSkill(ctx, sk, "kb", fixtureDeploy, skillDesc, skillBody+" More. Even more.", 0)
 	require.NoError(t, err)
 	assert.Equal(t, 3, v3.Version)
-	list, err = svc.ListSkillFiles(ctx, reader, "kb", "deploy")
+	list, err = svc.ListSkillFiles(ctx, reader, "kb", fixtureDeploy)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"references/notes.md"}, filepaths(list), "PutSkill alone does not touch the files")
+	assert.Equal(t, []string{refPathNotes}, filepaths(list), "PutSkill alone does not touch the files")
 
 	// The same set again: nothing is written — not re-sealed — and no audit row.
-	_, _, err = svc.PutSkillWithFiles(ctx, sk, "kb", "deploy", skillDesc, skillBody+" More. Even more.", []SkillFileInput{skillFile("references/notes.md", "notes\n")}, 0)
+	_, _, err = svc.PutSkillWithFiles(ctx, sk, "kb", fixtureDeploy, skillDesc, skillBody+" More. Even more.", []SkillFileInput{skillFile(refPathNotes, "notes\n")}, 0)
 	require.NoError(t, err)
-	list, err = svc.ListSkillFiles(ctx, reader, "kb", "deploy")
+	list, err = svc.ListSkillFiles(ctx, reader, "kb", fixtureDeploy)
 	require.NoError(t, err)
 	assert.Equal(t, writtenAt, list[0].CreatedAt, "the file is the same row")
 
 	// An empty set removes them; the listing answers an empty list, not nil.
-	_, _, err = svc.PutSkillWithFiles(ctx, sk, "kb", "deploy", skillDesc, skillBody+" More. Even more.", []SkillFileInput{}, 0)
+	_, _, err = svc.PutSkillWithFiles(ctx, sk, "kb", fixtureDeploy, skillDesc, skillBody+" More. Even more.", []SkillFileInput{}, 0)
 	require.NoError(t, err)
-	list, err = svc.ListSkillFiles(ctx, reader, "kb", "deploy")
+	list, err = svc.ListSkillFiles(ctx, reader, "kb", fixtureDeploy)
 	require.NoError(t, err)
 	assert.Empty(t, list)
 	assert.Contains(t, mustJSON(t, list), `[]`)
@@ -119,31 +119,31 @@ func TestPutSkillWithFilesWritesListsReads(t *testing.T) {
 	// Every write of the files left its audit row; the unchanged set left none.
 	rows := 0
 	for _, a := range auditEntries(t, f.repo) {
-		if a.Action == "skill.replace_files" && a.Path == "skills/deploy" {
+		if a.Action == auditSkillReplaceFiles && a.Path == "skills/deploy" {
 			rows++
 			assert.Equal(t, sk.Name, a.Actor)
 		}
 	}
 	assert.Equal(t, 3, rows, "created, replaced, emptied")
-	newest := mustAudit(t, f.repo, "skill.replace_files", "skills/deploy")
+	newest := mustAudit(t, f.repo, auditSkillReplaceFiles, "skills/deploy")
 	assert.Equal(t, []any{}, mustKey(t, newest.Detail, "files"), "newest first: the empty set")
-	assert.Equal(t, []any{"references/notes.md"}, mustKey(t, newest.Detail, "removed"), "and the path that went")
+	assert.Equal(t, []any{refPathNotes}, mustKey(t, newest.Detail, "removed"), "and the path that went")
 
 	// A retry completes a write whose files did not land, without a second version.
-	stale, _, err := svc.PutSkill(ctx, sk, "kb", "deploy", skillDesc, "retry body", 0)
+	stale, _, err := svc.PutSkill(ctx, sk, "kb", fixtureDeploy, skillDesc, "retry body", 0)
 	require.NoError(t, err)
-	done, created, err := svc.PutSkillWithFiles(ctx, sk, "kb", "deploy", skillDesc, "retry body", files, 0)
+	done, created, err := svc.PutSkillWithFiles(ctx, sk, "kb", fixtureDeploy, skillDesc, "retry body", files, 0)
 	require.NoError(t, err)
 	assert.False(t, created)
 	assert.Equal(t, stale.Version, done.Version, "the SKILL.md was already there: no new version for the files")
-	list, err = svc.ListSkillFiles(ctx, reader, "kb", "deploy")
+	list, err = svc.ListSkillFiles(ctx, reader, "kb", fixtureDeploy)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"references/rollback.md", "scripts/rollout.sh"}, filepaths(list))
+	assert.Equal(t, []string{refPathRollback, "scripts/rollout.sh"}, filepaths(list))
 
 	// expected_version: a conflict changes nothing, the files included.
-	_, _, err = svc.PutSkillWithFiles(ctx, sk, "kb", "deploy", skillDesc, skillBody, []SkillFileInput{skillFile("other.txt", "x")}, 1)
-	assert.ErrorIs(t, err, ErrVersionConflict)
-	list, err = svc.ListSkillFiles(ctx, reader, "kb", "deploy")
+	_, _, err = svc.PutSkillWithFiles(ctx, sk, "kb", fixtureDeploy, skillDesc, skillBody, []SkillFileInput{skillFile("other.txt", "x")}, 1)
+	require.ErrorIs(t, err, ErrVersionConflict)
+	list, err = svc.ListSkillFiles(ctx, reader, "kb", fixtureDeploy)
 	require.NoError(t, err)
 	assert.Len(t, list, 2)
 
@@ -153,10 +153,10 @@ func TestPutSkillWithFilesWritesListsReads(t *testing.T) {
 	_, _, err = svc.PutConcept(ctx, writer, "kb", "skills/taken", "---\ntype: Note\n---\n")
 	require.NoError(t, err)
 	_, _, err = svc.PutSkillWithFiles(ctx, sk, "kb", "taken", skillDesc, skillBody, files, 0)
-	assert.ErrorIs(t, err, ErrExists)
+	require.ErrorIs(t, err, ErrExists)
 	_, _, err = svc.PutSkillWithFiles(ctx, sk, "kb", "Deploy", skillDesc, skillBody, files, 0)
-	assert.ErrorIs(t, err, ErrInvalidSkill)
-	_, _, err = svc.PutSkillWithFiles(ctx, sk, "kb", "deploy", "  ", skillBody, files, 0)
+	require.ErrorIs(t, err, ErrInvalidSkill)
+	_, _, err = svc.PutSkillWithFiles(ctx, sk, "kb", fixtureDeploy, "  ", skillBody, files, 0)
 	assert.ErrorIs(t, err, ErrInvalidSkill, "a description is required, files or no files")
 }
 
@@ -170,9 +170,9 @@ func TestPutSkillWithFilesRefusesABadFile(t *testing.T) {
 	reader := token(t, svc, store.ScopeRead)
 	ctx := t.Context()
 	const marker = "CANARY-7b3e9c21-refused-file"
-	before, _, err := svc.PutSkillWithFiles(ctx, sk, "kb", "deploy", skillDesc, skillBody, []SkillFileInput{skillFile("scripts/rollout.sh", "v1\n")}, 0)
+	before, _, err := svc.PutSkillWithFiles(ctx, sk, "kb", fixtureDeploy, skillDesc, skillBody, []SkillFileInput{skillFile("scripts/rollout.sh", "v1\n")}, 0)
 	require.NoError(t, err)
-	stored, err := svc.ListSkillFiles(ctx, reader, "kb", "deploy")
+	stored, err := svc.ListSkillFiles(ctx, reader, "kb", fixtureDeploy)
 	require.NoError(t, err)
 	rows, err := f.repo.RecentAudit(ctx, 1000)
 	require.NoError(t, err)
@@ -200,18 +200,18 @@ func TestPutSkillWithFilesRefusesABadFile(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := svc.PutSkillWithFiles(ctx, sk, "kb", "deploy", skillDesc, marker+" body", tc.files, 0)
+			_, _, err := svc.PutSkillWithFiles(ctx, sk, "kb", fixtureDeploy, skillDesc, marker+" body", tc.files, 0)
 			require.Error(t, err)
-			assert.ErrorIs(t, err, ErrInvalidSkillFile)
+			require.ErrorIs(t, err, ErrInvalidSkillFile)
 			assert.Contains(t, err.Error(), tc.path, "the path is in the error")
 			assert.NotContains(t, err.Error(), marker+" body", "the content never is")
 			assert.NotContains(t, err.Error(), "v2")
 
-			got, err := svc.GetSkill(ctx, reader, "kb", "deploy")
+			got, err := svc.GetSkill(ctx, reader, "kb", fixtureDeploy)
 			require.NoError(t, err)
 			assert.Equal(t, before.Version, got.Version, "the concept did not change")
 			assert.Equal(t, before.Content, got.Content)
-			list, err := svc.ListSkillFiles(ctx, reader, "kb", "deploy")
+			list, err := svc.ListSkillFiles(ctx, reader, "kb", fixtureDeploy)
 			require.NoError(t, err)
 			assert.Equal(t, stored, list, "and neither did the files")
 			rows, err := f.repo.RecentAudit(ctx, 1000)
@@ -220,8 +220,8 @@ func TestPutSkillWithFilesRefusesABadFile(t *testing.T) {
 		})
 	}
 	// A refused write of a new skill leaves no bundle behind.
-	_, _, err = svc.PutSkillWithFiles(ctx, sk, "fresh", "deploy", skillDesc, skillBody, []SkillFileInput{skillFile("a.png", "\x89PNG")}, 0)
-	assert.ErrorIs(t, err, ErrInvalidSkillFile)
+	_, _, err = svc.PutSkillWithFiles(ctx, sk, "fresh", fixtureDeploy, skillDesc, skillBody, []SkillFileInput{skillFile("a.png", "\x89PNG")}, 0)
+	require.ErrorIs(t, err, ErrInvalidSkillFile)
 	bundles, err := svc.ListBundles(ctx)
 	require.NoError(t, err)
 	assert.Len(t, bundles, 1, "kb only")
@@ -238,9 +238,9 @@ func TestSkillFileScopesAndBundles(t *testing.T) {
 		scopes []string
 		write  bool
 	}{
-		"read":         {[]string{store.ScopeRead}, false},
-		"write":        {[]string{store.ScopeWrite}, false},
-		"admin":        {[]string{store.ScopeAdmin}, false},
+		fixtureRead:    {[]string{store.ScopeRead}, false},
+		fixtureWrite:   {[]string{store.ScopeWrite}, false},
+		fixtureAdmin:   {[]string{store.ScopeAdmin}, false},
 		"skills":       {[]string{store.ScopeSkills}, true},
 		"read+skills":  {[]string{store.ScopeRead, store.ScopeSkills}, true},
 		"write+skills": {[]string{store.ScopeWrite, store.ScopeSkills}, true},
@@ -264,19 +264,19 @@ func TestSkillFileScopesAndBundles(t *testing.T) {
 
 	owner := token(t, svc, store.ScopeWrite, store.ScopeSkills)
 	ctx := t.Context()
-	for _, slug := range []string{"alpha", "beta"} {
+	for _, slug := range []string{fixtureAlpha, "beta"} {
 		_, _, err := svc.PutSkillWithFiles(ctx, owner, slug, "s", skillDesc, skillBody, files, 0)
 		require.NoError(t, err)
 	}
-	_, restricted, err := svc.CreateToken(ctx, "admin", "alpha-only", []string{store.ScopeRead, store.ScopeSkills}, []string{"alpha"})
+	_, restricted, err := svc.CreateToken(ctx, fixtureAdmin, "alpha-only", []string{store.ScopeRead, store.ScopeSkills}, []string{fixtureAlpha})
 	require.NoError(t, err)
 	for name, tc := range map[string]struct {
 		call func() error
 		want error
 	}{
-		"list": {func() error { _, err := svc.ListSkillFiles(ctx, restricted, "beta", "s"); return err }, ErrNoBundle},
-		"get":  {func() error { _, err := svc.GetSkillFile(ctx, restricted, "beta", "s", "a.txt"); return err }, ErrNoBundle},
-		"put": {func() error {
+		fixtureList: {func() error { _, err := svc.ListSkillFiles(ctx, restricted, "beta", "s"); return err }, ErrNoBundle},
+		fixtureGet:  {func() error { _, err := svc.GetSkillFile(ctx, restricted, "beta", "s", "a.txt"); return err }, ErrNoBundle},
+		fixturePut: {func() error {
 			_, _, err := svc.PutSkillWithFiles(ctx, restricted, "beta", "s", skillDesc, skillBody, files, 0)
 			return err
 		}, ErrForbidden},
@@ -290,7 +290,7 @@ func TestSkillFileScopesAndBundles(t *testing.T) {
 		})
 	}
 	// Its own bundle is open to it.
-	_, _, err = svc.PutSkillWithFiles(ctx, restricted, "alpha", "s", skillDesc, skillBody+" 2", files, 0)
+	_, _, err = svc.PutSkillWithFiles(ctx, restricted, fixtureAlpha, "s", skillDesc, skillBody+" 2", files, 0)
 	require.NoError(t, err)
 	bundles, err := svc.ListBundles(ctx)
 	require.NoError(t, err)
@@ -377,8 +377,8 @@ func TestSkillsRoundTrip(t *testing.T) {
 	skills, err := svc.ListSkills(ctx, reader, "harbor")
 	require.NoError(t, err)
 	require.Len(t, skills, 3)
-	assert.Equal(t, []string{"deploy", "release-notes", "triage"}, []string{skills[0].Name, skills[1].Name, skills[2].Name}, "path order, the name from the frontmatter else the folder")
-	for _, name := range []string{"deploy", "release-notes", "triage"} {
+	assert.Equal(t, []string{fixtureDeploy, "release-notes", "triage"}, []string{skills[0].Name, skills[1].Name, skills[2].Name}, "path order, the name from the frontmatter else the folder")
+	for _, name := range []string{fixtureDeploy, "release-notes", "triage"} {
 		got := mustGet(t, svc, reader, "harbor", "skills/"+name)
 		assert.Equal(t, stored(source[name+"/"+okf.SkillFileName]), got.Content, name)
 		assert.Equal(t, okf.SkillType, got.Type)
@@ -390,7 +390,7 @@ func TestSkillsRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"assets/.env.example", "assets/template.md", "references/deep/severity.md"}, filepaths(list))
 	audit := mustAudit(t, f.repo, "bundle.import_skills", src)
-	assert.Equal(t, float64(6), mustKey(t, audit.Detail, "files"), "the import is audited with its counts")
+	assert.EqualValues(t, 6, mustKey(t, audit.Detail, "files"), "the import is audited with its counts")
 
 	// Export: every file byte for byte; a SKILL.md without a type by one line.
 	out := filepath.Join(t.TempDir(), "harbor-skills")
@@ -410,7 +410,7 @@ func TestSkillsRoundTrip(t *testing.T) {
 	assert.Equal(t, source["deploy/"+okf.SkillFileName], exported["deploy/"+okf.SkillFileName], "byte-identical when it already had the type")
 	assert.NotContains(t, source["triage/"+okf.SkillFileName], "type: Skill")
 	assert.Contains(t, exported["triage/"+okf.SkillFileName], "---\ntype: Skill\nname: triage\n", "otherwise exactly one line more")
-	info, err := os.Stat(filepath.Join(out, "deploy", "scripts", "rollout.sh"))
+	info, err := os.Stat(filepath.Join(out, fixtureDeploy, "scripts", "rollout.sh"))
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "export is plaintext: files private to the owner")
 
@@ -425,7 +425,7 @@ func TestSkillsRoundTrip(t *testing.T) {
 	work := filepath.Join(t.TempDir(), "work")
 	copyTree(t, src, work)
 	require.NoError(t, os.WriteFile(filepath.Join(work, "triage", "assets", "template.md"), []byte("A changed template.\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(work, "deploy", "SKILL.md"), []byte(source["deploy/SKILL.md"]+"Tag twice.\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(work, fixtureDeploy, "SKILL.md"), []byte(source["deploy/SKILL.md"]+"Tag twice.\n"), 0o600))
 	require.NoError(t, os.RemoveAll(filepath.Join(work, "release-notes")))
 	st, err = svc.ImportSkills(ctx, "cli", work, "harbor", false)
 	require.NoError(t, err)
@@ -443,7 +443,7 @@ func TestSkillsRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, st.Removed)
 	_, err = svc.GetSkill(ctx, reader, "harbor", "release-notes")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, err, store.ErrNotFound)
 	skills, err = svc.ListSkills(ctx, reader, "harbor")
 	require.NoError(t, err)
 	assert.Len(t, skills, 2)
@@ -474,7 +474,7 @@ func TestImportSkillsRefuses(t *testing.T) {
 		return len(list)
 	}
 	_, err := svc.ImportSkills(ctx, "cli", src, "Bad Slug", false)
-	assert.ErrorIs(t, err, ErrInvalidPath)
+	require.ErrorIs(t, err, ErrInvalidPath)
 	_, err = svc.ImportSkills(ctx, "cli", filepath.Join(src, "missing"), "kb", false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "read skills directory")
@@ -507,7 +507,7 @@ func TestImportSkillsRefuses(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dup, "zz", okf.SkillFileName), []byte(tree(t, src)["triage/SKILL.md"]), 0o600))
 	_, err = svc.ImportSkills(ctx, "cli", dup, "kb", false)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrInvalidSkill)
+	require.ErrorIs(t, err, ErrInvalidSkill)
 	assert.Contains(t, err.Error(), "two skill folders hold a skill named triage: triage and zz")
 	reserved := filepath.Join(t.TempDir(), "reserved")
 	copyTree(t, src, reserved)
@@ -515,7 +515,7 @@ func TestImportSkillsRefuses(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(reserved, "log", okf.SkillFileName), []byte("---\ndescription: The harbor log.\n---\n"), 0o600))
 	_, err = svc.ImportSkills(ctx, "cli", reserved, "kb", false)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrInvalidSkill)
+	require.ErrorIs(t, err, ErrInvalidSkill)
 	assert.Contains(t, err.Error(), "skill folder log is named \"log\", a reserved filename")
 	assert.Zero(t, bundles())
 
@@ -530,10 +530,10 @@ func TestImportSkillsRefuses(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(more, "roll", okf.SkillFileName), []byte("---\nname: roll\ndescription: d\n---\n"), 0o600))
 	_, err = svc.ImportSkills(ctx, "cli", more, "kb", true)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrExists)
+	require.ErrorIs(t, err, ErrExists)
 	assert.Contains(t, err.Error(), "legacy/SKILL")
 	_, err = svc.GetConcept(ctx, owner, "kb", "skills/roll")
-	assert.ErrorIs(t, err, store.ErrNotFound, "nothing of the refused import was stored (the skill under the other path is still found by that name)")
+	require.ErrorIs(t, err, store.ErrNotFound, "nothing of the refused import was stored (the skill under the other path is still found by that name)")
 	// With prune, a refused import removes nothing either: the three skills
 	// of the fixture and the one under another path all stand.
 	skills, err := svc.ListSkills(ctx, owner, "kb")
@@ -546,7 +546,7 @@ func TestImportSkillsRefuses(t *testing.T) {
 func TestImportSkillsIntoAnExistingBundle(t *testing.T) {
 	svc := newServiceFixture(t).svc
 	ctx := t.Context()
-	_, err := svc.CreateBundle(ctx, "admin", "kb", "Runbooks", "How we run things")
+	_, err := svc.CreateBundle(ctx, fixtureAdmin, "kb", "Runbooks", "How we run things")
 	require.NoError(t, err)
 	st, err := svc.ImportSkills(ctx, "cli", skillsFixture(t), "kb", false)
 	require.NoError(t, err)
@@ -556,7 +556,7 @@ func TestImportSkillsIntoAnExistingBundle(t *testing.T) {
 	assert.Equal(t, "Runbooks", b.Title)
 	assert.Equal(t, "How we run things", b.Description)
 	_, err = svc.repo.GetBundle(ctx, "fresh")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, err, store.ErrNotFound)
 	_, err = svc.ImportSkills(ctx, "cli", skillsFixture(t), "fresh", false)
 	require.NoError(t, err)
 	b, err = svc.repo.GetBundle(ctx, "fresh")
@@ -598,7 +598,7 @@ func TestExportSkillsRefuses(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "keep me", string(keptBytes))
 	_, _, err = svc.ExportSkills(ctx, "nope", t.TempDir(), false)
-	assert.ErrorIs(t, err, ErrNoBundle)
+	require.ErrorIs(t, err, ErrNoBundle)
 	// A directory where a file stands in its place.
 	inTheWay := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(inTheWay, []byte("x"), 0o600))
@@ -614,7 +614,7 @@ func TestExportSkillsRefuses(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = svc.ExportSkills(ctx, "harbor", fresh, false)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrExists)
+	require.ErrorIs(t, err, ErrExists)
 	assert.Contains(t, err.Error(), "two skills are named deploy: skills/deploy and tools/y")
 	_, _, err = svc.PutConcept(ctx, owner, "harbor", "tools/y", "---\ntype: Skill\nname: y\ndescription: d\n---\n")
 	require.NoError(t, err, "renamed: the export passes that skill")
@@ -622,7 +622,7 @@ func TestExportSkillsRefuses(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = svc.ExportSkills(ctx, "harbor", fresh, false)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, ErrInvalidSkill)
+	require.ErrorIs(t, err, ErrInvalidSkill)
 	assert.Contains(t, err.Error(), "tools/x cannot be written as a folder")
 	_, err = os.Stat(fresh)
 	assert.True(t, os.IsNotExist(err), "nothing was written, not even the directory")
@@ -652,16 +652,16 @@ func TestExportSkillsRefuses(t *testing.T) {
 // first call would leave a version behind.
 func TestPutSkillWithFilesIsOneRequest(t *testing.T) {
 	svc, _, gun := faultService(t)
-	_, plain, err := svc.CreateToken(t.Context(), "admin", "agent", []string{store.ScopeSkills}, nil)
+	_, plain, err := svc.CreateToken(t.Context(), fixtureAdmin, "agent", []string{store.ScopeSkills}, nil)
 	require.NoError(t, err)
-	gun.refuse([]string{"skill.replace_files"})
-	_, _, err = svc.PutSkillWithFiles(t.Context(), plain, "kb", "deploy", skillDesc, skillBody, []SkillFileInput{skillFile("run.sh", "echo run\n")}, 0)
+	gun.refuse([]string{auditSkillReplaceFiles})
+	_, _, err = svc.PutSkillWithFiles(t.Context(), plain, "kb", fixtureDeploy, skillDesc, skillBody, []SkillFileInput{skillFile("run.sh", "echo run\n")}, 0)
 	require.Error(t, err, "the whole request is refused: the files' row is in it")
 	gun.allow()
-	_, _, err = svc.PutSkillWithFiles(t.Context(), plain, "kb", "deploy", skillDesc, skillBody, []SkillFileInput{skillFile("run.sh", "echo run\n")}, 0)
+	_, _, err = svc.PutSkillWithFiles(t.Context(), plain, "kb", fixtureDeploy, skillDesc, skillBody, []SkillFileInput{skillFile("run.sh", "echo run\n")}, 0)
 	require.NoError(t, err)
 	assert.Equal(t, 1, mustGet(t, svc, plain, "kb", "skills/deploy").Version, "the first call left no version behind")
-	files, ferr := svc.ListSkillFiles(t.Context(), plain, "kb", "deploy")
+	files, ferr := svc.ListSkillFiles(t.Context(), plain, "kb", fixtureDeploy)
 	require.NoError(t, ferr)
 	assert.Len(t, files, 1, "and the files came with the request that landed")
 }
@@ -674,15 +674,15 @@ func TestPutSkillWithFilesIsOneRequest(t *testing.T) {
 func TestSkillFilesAreInTheFeed(t *testing.T) {
 	svc, repo := newService(t, nil)
 	sk := token(t, svc, store.ScopeSkills, store.ScopeRead)
-	files := []SkillFileInput{skillFile("scripts/rollout.sh", rollout), skillFile("references/rollback.md", notes)}
-	_, _, err := svc.PutSkillWithFiles(t.Context(), sk, "kb", "deploy", skillDesc, skillBody, files, 0)
+	files := []SkillFileInput{skillFile("scripts/rollout.sh", rollout), skillFile(refPathRollback, notes)}
+	_, _, err := svc.PutSkillWithFiles(t.Context(), sk, "kb", fixtureDeploy, skillDesc, skillBody, files, 0)
 	require.NoError(t, err)
 	page, err := svc.Changes(t.Context(), sk, new(int64(0)), "", 0)
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 2)
 	// One transaction: the files' row and the skill's, the skill's last —
 	// it is the write's last statement — so the files' has the lower id.
-	assert.Equal(t, []string{"skill.replace_files", "skill.put"}, kinds(page))
+	assert.Equal(t, []string{auditSkillReplaceFiles, auditSkillPut}, kinds(page))
 	assert.Equal(t, "skills/deploy", page.Changes[0].Path)
 	assert.Equal(t, sk.Name, page.Changes[0].Actor)
 	var detail struct {
@@ -690,30 +690,30 @@ func TestSkillFilesAreInTheFeed(t *testing.T) {
 		Files   []store.SkillFileInfo `json:"files"`
 		Removed []string              `json:"removed"`
 	}
-	require.NoError(t, json.Unmarshal(mustAudit(t, repo, "skill.replace_files", "skills/deploy").Detail, &detail))
+	require.NoError(t, json.Unmarshal(mustAudit(t, repo, auditSkillReplaceFiles, "skills/deploy").Detail, &detail))
 	assert.True(t, detail.Changed)
-	assert.ElementsMatch(t, []store.SkillFileInfo{{Path: "scripts/rollout.sh", SHA256: hash(rollout)}, {Path: "references/rollback.md", SHA256: hash(notes)}},
+	assert.ElementsMatch(t, []store.SkillFileInfo{{Path: "scripts/rollout.sh", SHA256: hash(rollout)}, {Path: refPathRollback, SHA256: hash(notes)}},
 		[]store.SkillFileInfo{{Path: detail.Files[0].Path, SHA256: detail.Files[0].SHA256}, {Path: detail.Files[1].Path, SHA256: detail.Files[1].SHA256}})
 	assert.Empty(t, detail.Removed)
-	assert.NotContains(t, string(mustAudit(t, repo, "skill.replace_files", "skills/deploy").Detail), "harbor rollout", "never a byte of a file")
+	assert.NotContains(t, string(mustAudit(t, repo, auditSkillReplaceFiles, "skills/deploy").Detail), "harbor rollout", "never a byte of a file")
 	// A set with one file gone: the row names what went.
-	_, _, err = svc.PutSkillWithFiles(t.Context(), sk, "kb", "deploy", skillDesc, skillBody, files[:1], 0)
+	_, _, err = svc.PutSkillWithFiles(t.Context(), sk, "kb", fixtureDeploy, skillDesc, skillBody, files[:1], 0)
 	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(mustAudit(t, repo, "skill.replace_files", "skills/deploy").Detail, &detail))
-	assert.Equal(t, []string{"references/rollback.md"}, detail.Removed)
+	require.NoError(t, json.Unmarshal(mustAudit(t, repo, auditSkillReplaceFiles, "skills/deploy").Detail, &detail))
+	assert.Equal(t, []string{refPathRollback}, detail.Removed)
 	// The same set again: the files write no row of their own. (The put of
 	// the unchanged SKILL.md still records its no-op row, hidden from the feed.)
 	count := func() int {
 		n := 0
 		for _, a := range auditEntries(t, repo) {
-			if a.Action == "skill.replace_files" {
+			if a.Action == auditSkillReplaceFiles {
 				n++
 			}
 		}
 		return n
 	}
 	before := count()
-	_, _, err = svc.PutSkillWithFiles(t.Context(), sk, "kb", "deploy", skillDesc, skillBody, files[:1], 0)
+	_, _, err = svc.PutSkillWithFiles(t.Context(), sk, "kb", fixtureDeploy, skillDesc, skillBody, files[:1], 0)
 	require.NoError(t, err)
 	assert.Equal(t, before, count())
 

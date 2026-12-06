@@ -97,10 +97,10 @@ func TestNoWarningOnThePathsOfAWriteAndASearch(t *testing.T) {
 			return err
 		}},
 		{"a section edit", func() error {
-			_, _, err := svc.EditConcept(ctx, writer, "kb", path, &Edit{Section: "Notes", Content: "One more line.", Append: true})
+			_, _, err := svc.EditConcept(ctx, writer, "kb", path, &Edit{Section: fixtureNotes, Content: "One more line.", Append: true})
 			return err
 		}},
-		{"a search by words", func() error { return words(&Query{Text: "деплой ansible", Bundle: "kb"}) }},
+		{"a search by words", func() error { return words(&Query{Text: fixtureDeployAnsibleRu, Bundle: "kb"}) }},
 		{"a search by vector", func() error { return search(&Query{Text: "docker", Bundle: "kb"}, "vector") }},
 		{"a second concept, deprecated", func() error {
 			if _, _, err := svc.PutConcept(ctx, writer, "kb", "notes/old", notes("Старый путь.")); err != nil {

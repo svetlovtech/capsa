@@ -71,7 +71,7 @@ func TestAWriteThatKeepsConflictingIsARetryableAnswer(t *testing.T) {
 	require.Error(t, err)
 	assert.False(t, created)
 	require.ErrorIs(t, err, store.ErrConflict, "typed: the caller tells it from a version conflict")
-	assert.NotErrorIs(t, err, ErrVersionConflict)
+	require.NotErrorIs(t, err, ErrVersionConflict)
 	var ce *store.ConflictError
 	require.ErrorAs(t, err, &ce)
 	assert.Equal(t, 32, ce.Attempts, "the default policy: thirty-two sends")
@@ -82,9 +82,9 @@ func TestAWriteThatKeepsConflictingIsARetryableAnswer(t *testing.T) {
 	// either, so the read answers before it looks for the concept — and the
 	// count says what happened.
 	_, err = svc.GetConcept(t.Context(), writer, "kb", "notes/x")
-	assert.ErrorIs(t, err, ErrNoBundle, "no empty bundle is left behind by a refused write")
+	require.ErrorIs(t, err, ErrNoBundle, "no empty bundle is left behind by a refused write")
 	_, err = svc.bundle(t.Context(), "kb")
-	assert.ErrorIs(t, err, ErrNoBundle)
+	require.ErrorIs(t, err, ErrNoBundle)
 	counted := repo.Resends()
 	assert.Equal(t, int64(1), counted.Exhausted-before.Exhausted)
 	assert.Equal(t, int64(31), counted.Resends-before.Resends, "one resend after each of the first thirty-one conflicts")

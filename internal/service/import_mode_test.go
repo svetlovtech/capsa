@@ -41,7 +41,7 @@ type modeNote struct {
 	actions []string
 }
 
-var importActions = []string{"bundle.import", "bundle.import_skills"}
+var importActions = []string{auditBundleImport, "bundle.import_skills"}
 
 func (m *modeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	mode := req.Header.Get("X-Helix-Await-Durable")
@@ -110,29 +110,29 @@ func oneAwaited(t *testing.T, tr *modeTransport, action string, unawaited int) {
 func TestImportOfANewBundleAwaitsOneWrite(t *testing.T) {
 	svc, tr := newModeService(t)
 	root := writeFiles(t, map[string]string{
-		"a.md": "---\ntype: Note\ntitle: A\n---\n# A\n\nThe first concept links to [b](b.md).\n",
-		"b.md": "---\ntype: Note\ntitle: B\n---\n# B\n\nNo links.\n",
-		"c.md": "---\ntype: Note\ntitle: C\n---\n# C\n\nNo links either.\n",
+		fileNameA: "---\ntype: Note\ntitle: A\n---\n# A\n\nThe first concept links to [b](b.md).\n",
+		fileNameB: "---\ntype: Note\ntitle: B\n---\n# B\n\nNo links.\n",
+		"c.md":    "---\ntype: Note\ntitle: C\n---\n# C\n\nNo links either.\n",
 	})
 
 	// A new bundle: a concept a request, the bundle created by the first;
 	// then the relink pass, three requests; then the row.
 	_, err := svc.ImportBundle(t.Context(), "import", root, "new", false, false)
 	require.NoError(t, err)
-	oneAwaited(t, tr, "bundle.import", 3+3)
+	oneAwaited(t, tr, auditBundleImport, 3+3)
 
 	// The same directory again: nothing changes in the graph, and the run
 	// still ends with its row — the refresh, three writes that change
 	// nothing and the pass under it.
 	_, err = svc.ImportBundle(t.Context(), "import", root, "new", false, false)
 	require.NoError(t, err)
-	oneAwaited(t, tr, "bundle.import", 1+3+3)
+	oneAwaited(t, tr, auditBundleImport, 1+3+3)
 
 	// One file changes: the same shape.
-	require.NoError(t, writeFile(root, "a.md", "---\ntype: Note\ntitle: A\n---\n# A\n\nChanged, and still linking [b](b.md).\n"))
+	require.NoError(t, writeFile(root, fileNameA, "---\ntype: Note\ntitle: A\n---\n# A\n\nChanged, and still linking [b](b.md).\n"))
 	_, err = svc.ImportBundle(t.Context(), "import", root, "new", false, false)
 	require.NoError(t, err)
-	oneAwaited(t, tr, "bundle.import", 1+3+3)
+	oneAwaited(t, tr, auditBundleImport, 1+3+3)
 }
 
 func TestImportSkillsOfANewBundleAwaitsOneWrite(t *testing.T) {

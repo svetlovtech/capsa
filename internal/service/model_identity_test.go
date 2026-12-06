@@ -35,19 +35,19 @@ func TestAModelSwitchIsRefusedThenHealed(t *testing.T) {
 	svc, _ := newService(t, fake)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
-	for _, p := range []string{"deploy", "restore", "triage"} {
+	for _, p := range []string{fixtureDeploy, "restore", "triage"} {
 		_, _, err := svc.PutConcept(ctx, writer, "kb", p, "---\ntype: Playbook\n---\n# "+p+"\n\n"+p+" the "+p+" thing\n")
 		require.NoError(t, err)
 	}
-	res, err := svc.Search(ctx, writer, &Query{Text: "deploy the deploy thing", Bundle: "kb"})
+	res, err := svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb"})
 	require.NoError(t, err)
 	require.Equal(t, "vector", res.Mode)
 	require.NotEmpty(t, res.Hits)
-	assert.Equal(t, "deploy", res.Hits[0].Path, "found by the first model before the switch")
+	assert.Equal(t, fixtureDeploy, res.Hits[0].Path, "found by the first model before the switch")
 
 	// The switch: the provider now answers to another model's name.
-	svc.embed = &renamedProvider{Provider: fake, name: "other-model"}
-	res, err = svc.Search(ctx, writer, &Query{Text: "deploy the deploy thing", Bundle: "kb"})
+	svc.embed = &renamedProvider{Provider: fake, name: fixtureOtherModel}
+	res, err = svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb"})
 	require.NoError(t, err)
 	assert.Equal(t, "vector", res.Mode)
 	assert.Empty(t, res.Hits, "refused rather than mixed: no vector of the old model is ranked")
@@ -61,16 +61,16 @@ func TestAModelSwitchIsRefusedThenHealed(t *testing.T) {
 	require.Len(t, st.Bundles, 1)
 	assert.Equal(t, 3, st.Bundles[0].Pending, "and counts them as the new model's work")
 	fake.Err = errors.New("provider down")
-	res, err = svc.Search(ctx, writer, &Query{Text: "deploy the deploy thing", Bundle: "kb"})
+	res, err = svc.Search(ctx, writer, &Query{Text: fixtureDeploySentence, Bundle: "kb"})
 	require.NoError(t, err)
 	assert.Equal(t, "fts", res.Mode)
 	require.NotEmpty(t, res.Hits, "the full-text search does not care which model made a vector")
-	assert.Equal(t, "deploy", res.Hits[0].Path)
+	assert.Equal(t, fixtureDeploy, res.Hits[0].Path)
 	fake.Err = nil
 
 	// A write heals its own concept: the edited concept's chunks are made
 	// again with the new model, as a write embeds what is pending.
-	_, _, err = svc.EditConcept(ctx, writer, "kb", "deploy", &Edit{Section: "deploy", Content: "changed for the new model"})
+	_, _, err = svc.EditConcept(ctx, writer, "kb", fixtureDeploy, &Edit{Section: fixtureDeploy, Content: "changed for the new model"})
 	require.NoError(t, err)
 	stale, err = svc.StaleEmbeddings(ctx)
 	require.NoError(t, err)
@@ -78,7 +78,7 @@ func TestAModelSwitchIsRefusedThenHealed(t *testing.T) {
 	res, err = svc.Search(ctx, writer, &Query{Text: "changed for the new model", Bundle: "kb"})
 	require.NoError(t, err)
 	require.NotEmpty(t, res.Hits, "the healed concept is ranked again")
-	assert.Equal(t, "deploy", res.Hits[0].Path)
+	assert.Equal(t, fixtureDeploy, res.Hits[0].Path)
 
 	// The worker — or `capsa index` — heals the rest, in one pass.
 	n, err := svc.IndexPending(ctx, 100)
@@ -133,12 +133,12 @@ func TestALegacyVectorKeepsBeingRanked(t *testing.T) {
 		_, _, err := svc.PutConcept(ctx, writer, "kb", p, "---\ntype: Playbook\n---\n# "+p+"\n\n"+p+" the "+p+" thing\n")
 		require.NoError(t, err)
 	}
-	svc.embed = &renamedProvider{Provider: fake, name: "other-model"}
+	svc.embed = &renamedProvider{Provider: fake, name: fixtureOtherModel}
 	// The chunk of "legacy" loses its record — made before the model was
 	// kept: the property goes, the vector stays.
 	_, err := client.Cypher(ctx, "unrecord_model",
 		"MATCH (c:Concept {key: $key})-[:HAS_CHUNK]->(k:Chunk) REMOVE k.embedding_model",
-		map[string]any{"key": "kb/legacy"})
+		map[string]any{fixtureKey: "kb/legacy"})
 	require.NoError(t, err)
 	paths := func(q string) []string {
 		res, err := svc.Search(ctx, writer, &Query{Text: q, Bundle: "kb"})
