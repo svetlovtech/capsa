@@ -257,15 +257,6 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return usagef("%s", strings.TrimPrefix(strings.TrimPrefix(err.Error(), "--arm: "), "capsa eval: "))
 			}
-			// The gate files are read before the configuration is asked: with
-			// a list of arms there are as many as arms.
-			gates, err := loadGates(gate, len(fused))
-			if err != nil {
-				return err
-			}
-			if base == "" && mode == eval.ModeVector && c.cfg.EmbeddingsBaseURL == "" {
-				return fmt.Errorf("eval run: a vector arm needs an embeddings endpoint (CAPSA_EMBEDDINGS_BASE_URL); --mode %s measures the word search", eval.ModeFTS)
-			}
 			if len(fused) > 0 {
 				// The legs are asked of a service with a provider, as
 				// the vector arm's is, and no reranker orders them:
@@ -279,6 +270,15 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			}
 			if rerank != "" && rerank != noRerank && c.cfg.RerankBaseURL == "" {
 				return errors.New("eval run: --rerank names a model of the rerank endpoint, and CAPSA_RERANK_BASE_URL is empty")
+			}
+			// The gate files are read before the configuration is asked: with
+			// a list of arms there are as many as arms.
+			gates, err := loadGates(gate, len(fused))
+			if err != nil {
+				return err
+			}
+			if base == "" && mode == eval.ModeVector && c.cfg.EmbeddingsBaseURL == "" {
+				return fmt.Errorf("eval run: a vector arm needs an embeddings endpoint (CAPSA_EMBEDDINGS_BASE_URL); --mode %s measures the word search", eval.ModeFTS)
 			}
 			set, err := eval.LoadQuestions(questions)
 			if err != nil {

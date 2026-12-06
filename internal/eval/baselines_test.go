@@ -55,7 +55,8 @@ func TestBaselineFiguresShareWhoseGoldIsInTheAnswer(t *testing.T) {
 		{"nothing in the answer", nil, 0, 0},
 		{"one concept: q1 whole, q3 a half", []string{"lighthouse"}, 50, 25},
 		{"the ledger too: q3 whole, the oars still out", []string{"ledger", "lighthouse"}, 50, 50},
-		{"every gold, by the scorer's spelling", []string{"oars.md", "lighthouse", "ledger"}, 100, 100},
+		// The gold's ".md" is the scorer's to drop; the answer spells concepts without it.
+		{"every gold", []string{"oars", "lighthouse", "ledger"}, 100, 100},
 	} {
 		f := baselineFigures(BaselineFull, qs, nil, tc.paths)
 		require.Equal(t, BaselineFull, f.Name, tc.name)
@@ -133,9 +134,10 @@ func TestFullContextFillsLongestFirstUntilTheWindowIsFull(t *testing.T) {
 			longest = path
 		}
 	}
-	everything := 0
-	for path := range filesOfTheCorpus {
+	everything, bytes := 0, 0
+	for path, body := range filesOfTheCorpus {
 		everything += tokens[path]
+		bytes += len(body)
 	}
 
 	paths, c, err := fullContext(t.Context(), svc, "evaltest", everything)
@@ -150,7 +152,7 @@ func TestFullContextFillsLongestFirstUntilTheWindowIsFull(t *testing.T) {
 		}
 		require.Contains(t, filesOfTheCorpus, p)
 	}
-	require.Equal(t, Context{Tokens: everything, EstimatedTokens: everything, Concepts: len(filesOfTheCorpus), Of: len(filesOfTheCorpus)}, c)
+	require.Equal(t, Context{Tokens: everything, EstimatedTokens: everything, Bytes: bytes, Concepts: len(filesOfTheCorpus), Of: len(filesOfTheCorpus)}, c)
 
 	// The longest alone: the next one does not fit and ends the window.
 	paths, c, err = fullContext(t.Context(), svc, "evaltest", tokens[longest])
