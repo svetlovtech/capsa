@@ -182,7 +182,7 @@ release:
     - **The OKF linter** — `capsa lint`: 47 rules, a fix that writes only with `--yes`, SARIF for code scanning.
     - **MCP 2026-07-28**, over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), on the official Go SDK: twenty-one tools in five groups on by default, `memory_grep` (a literal search) in a sixth when opted in, a token's own tool groups (`token create --tools core`), a byte budget on every answer, `expected_version` on every write of a concept and `derived_from` on a write that cites episodes.
     - **A local profile** — the Compose profile `local-embeddings` runs an open embeddings model on the CPU: no key, and the text stays on the machine while every endpoint capsa is given is local. The presets `cheap` (the shipped values) and `best` are measured on the graph at 1024 dimensions — the width capsa ships with — and `local` is a proposal (`docs/eval/presets.md`).
-    - **Measured, not promised** — `capsa eval run | score | compare`, and every number in the README with its report and its date.
+    - **Measured, not promised** — `capsa eval run | score | compare`: a dev/holdout split of every public question set, a gate written before the run, and every number in the README with its report and its date, held by a test.
 
     **Read this before you run it.**
 
