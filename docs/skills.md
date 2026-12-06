@@ -29,7 +29,7 @@ capsa does with it. The Task and Skill model it extends is in
   the skill. The concept's versions keep each `SKILL.md`; nobody keeps an
   old file. A write with no files removes them all; `skill_put` without the
   `files` argument leaves them alone.
-- **`skill_put` without `files`, `memory_put` of a Skill and
+- **`skill_put` without `files`, `memory_store` of a Skill and
   `skill_deprecate` never touch the files.** A deprecated skill keeps them
   and stays readable. A deleted skill takes its files with it: the delete's
   own request drops them with the concept.

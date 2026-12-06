@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -131,9 +132,12 @@ func noteRefused(w io.Writer, r service.IndexResult) {
 }
 
 // newExportCmd is `capsa export`: write a bundle back as an OKF directory,
-// or, with --skills, its skills as folders.
+// or, with --skills, its skills as folders. With --since CURSOR — the
+// `cursor` of an earlier export — it writes only what the change feed
+// changed since, into the directory of that export, and prints the cursor to
+// continue from.
 func newExportCmd(c *cli) *cobra.Command {
-	var dir, slug string
+	var dir, slug, since string
 	var skills, yes bool
 	cmd := &cobra.Command{
 		Use:   "export",
@@ -143,11 +147,42 @@ func newExportCmd(c *cli) *cobra.Command {
 			if dir == "" || slug == "" {
 				return usagef("export needs --dir and --slug")
 			}
+			var from int64
+			if since != "" {
+				// A string flag on purpose: a value that is not a cursor is a
+				// usage error of capsa's (exit 2), worded as one.
+				n, err := strconv.ParseInt(since, 10, 64)
+				if err != nil || n < 0 {
+					return usagef("--since is a cursor: the non-negative integer an earlier export printed as \"cursor\"")
+				}
+				if skills {
+					return usagef("export takes --since or --skills, not both: the feed names concepts, and a skill is its files")
+				}
+				from = n
+			}
 			svc, err := c.service()
 			if err != nil {
 				return err
 			}
 			if !skills {
+				if since != "" {
+					d, err := svc.ExportBundleSince(cmd.Context(), slug, dir, from, yes)
+					if err != nil {
+						if errors.Is(err, service.ErrDirNotEmpty) {
+							return fmt.Errorf("export: %w; rerun with --yes to write into it", err)
+						}
+						return fmt.Errorf("export: %w", err)
+					}
+					printJSON(map[string]any{"slug": slug, "since": d.Since, "cursor": d.Cursor, "changed": d.Changed, "written": d.Written, "removed": d.Removed, "whole_bundle": d.Whole, "dir": dir})
+					return nil
+				}
+				// The head is read before the files: it is the cursor the
+				// next --since starts from, and nothing committed while the
+				// files are written is missed (service.FeedHead).
+				cursor, err := svc.FeedHead(cmd.Context())
+				if err != nil {
+					return fmt.Errorf("export: %w", err)
+				}
 				n, err := svc.ExportBundle(cmd.Context(), slug, dir, yes)
 				if err != nil {
 					if errors.Is(err, service.ErrDirNotEmpty) {
@@ -155,7 +190,7 @@ func newExportCmd(c *cli) *cobra.Command {
 					}
 					return fmt.Errorf("export: %w", err)
 				}
-				printJSON(map[string]any{"slug": slug, "concepts": n, "dir": dir})
+				printJSON(map[string]any{"slug": slug, "concepts": n, "cursor": cursor, "dir": dir})
 				return nil
 			}
 			n, files, err := svc.ExportSkills(cmd.Context(), slug, dir, yes)
@@ -173,6 +208,7 @@ func newExportCmd(c *cli) *cobra.Command {
 	cmd.Flags().StringVarP(&dir, "dir", "d", "", "output directory (empty, or not yet there, unless --yes)")
 	cmd.Flags().BoolVarP(&skills, "skills", "k", false, "write the bundle's skills back as folders: <name>/SKILL.md and its files, byte for byte")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "write into a directory that is not empty, replacing the files of the same name")
+	cmd.Flags().StringVarP(&since, "since", "c", "", "cursor of an earlier export: write only what the change feed changed since, into that directory (not with --skills)")
 	return cmd
 }
 
