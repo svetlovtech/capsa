@@ -386,8 +386,15 @@ system Chrome, no browser download), twice:
    AA contrast gate on 45 texts in each mode**. The gate found one defect,
    fixed: the grip's dots were 3.9:1 in light and 3.3:1 in dark
    (`--color-border-strong` — a control's edge, not a text's ink); they are
-   in the muted ink now. The card's editor (2026-12-06) is built and not in
-   a drive's count yet; not built yet: the newest note on the card.
+   in the muted ink now. **The card's editor (2026-12-06), in the live
+   drive: 64 checks, 0 failures** — «Edit» is the menu's first item; the
+   form opens with the task as it is stored and the title in the focus; the
+   save is audited `concept.edit` and the form reads back what was saved,
+   the status and the dependencies untouched; the agent's card answered 403
+   with the holder named, what was typed kept in the form, nothing written;
+   an edit made through the API while the page was open moved the card by
+   the poll with one read of the board. The AA gate: 50 texts in each mode.
+   Not built yet: the newest note on the card.
 
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
