@@ -62,27 +62,31 @@ tokens by the estimate:
 | 16,000 | 68.1% | 88.3% | 60.0% | 73.9% | 63.9% |
 | 32,000 | 100% | 100% | 100% | 100% | 100% |
 
-**The three arms, retrieval-only, pooled.** The product's line is the run of
-2026-12-05 above; five sessions of the corpus's average length are 4,280 tokens
-by the same estimate.
+**The three arms, retrieval-only, pooled.** The product's line is the word
+search run on the same day and commit with the benchmark's 50 chunk hits: its
+R@5 is the first five distinct sessions, and five sessions of the corpus's
+average length are 4,280 tokens by the same estimate. The run of 2026-12-05
+above gives the same arm 84.9% pooled and 87.5% per conversation. (`--limit 5`
+is not this shape — five chunk hits can be fewer than five sessions: 79.2%.)
 
 | Arm | Evidence session in the model's context | Tokens of context | Answer quality |
 | --- | ---: | ---: | --- |
-| capsa — the word search's first five | 84.9% | about 4,280 | not measured |
+| capsa — the word search's first five | 84.8% | about 4,280 | not measured |
 | No memory | 0% | 0 | not measured |
 | Full context — 128,000 | 57.8% | 127,423 | not measured |
 | Full context — the whole corpus | 100% | 232,849 | not measured |
 
-The full context is 27.1 points under the word search's five at 128,000 tokens
-— about thirty times the tokens — and the next window of the ladder, 262,144,
+The full context is 27.0 points under the word search's five at 128,000 tokens
+— about 30 times the tokens — and the next window of the ladder, 262,144,
 is the whole corpus. The categories part: at 128,000 the window holds the
 evidence of more multi-hop and open-domain questions than the word search's five
 (80.5% against 70.9%, 70.7% against 62.0%) and of far fewer temporal and
-single-hop ones (49.4% against 81.9%, 52.0% against 93.2%). A multi-hop
+single-hop ones (49.4% against 81.9%, 52.0% against 93.1%). A multi-hop
 question counts a hit on its first relevant session here, as everywhere on this
 page; to be answered it needs more than one. Per conversation the word search's
-five hold the evidence for 87.5% of the questions; a 32,000 window holds every
-session of every conversation, and a 16,000 one the evidence of 68.1%.
+five held the evidence for 84.8% of the questions on the same day; a 32,000
+window holds every session of every conversation, and a 16,000 one the evidence
+of 68.1%.
 
 ### The judge
 
