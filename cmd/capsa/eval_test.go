@@ -47,6 +47,18 @@ func TestEvalRunUsageErrors(t *testing.T) {
 		// every arm of it is one of the four.
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60,w-06", "--gate", "one.json"},
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60,vector"},
+		// A baseline is one of the two; it asks no search, so it takes no
+		// door, no reranker and no fusion; the window is the full context's
+		// alone, and the full context does not run without it.
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--baseline", "none"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--baseline", "full-context"},
+		{"eval", "run", "--questions", "q.json", "--baseline", "full-context", "--context-tokens", "0"},
+		{"eval", "run", "--questions", "q.json", "--context-tokens", "8000"},
+		{"eval", "run", "--questions", "q.json", "--baseline", "no-memory", "--context-tokens", "8000"},
+		{"eval", "run", "--questions", "q.json", "--baseline", "no-memory", "--mode", "fts"},
+		{"eval", "run", "--questions", "q.json", "--baseline", "no-memory", "--limit", "5"},
+		{"eval", "run", "--questions", "q.json", "--baseline", "no-memory", "--rerank", "a-model"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--baseline", "full-context", "--context-tokens", "8000", "--arm", "rrf-60"},
 	} {
 		code, out := runArgs(t, tc...)
 		assert.Equal(t, 2, code, "%s: %s", strings.Join(tc, " "), out.stderr)
@@ -60,6 +72,41 @@ func TestEvalRunUsageErrors(t *testing.T) {
 	assert.Equal(t, 1, code, "%s", out.stderr)
 	assert.NotContains(t, out.stderr, "--arm")
 	assert.NotContains(t, out.stderr, "--gate")
+}
+
+// No memory is the baseline that needs nothing: no corpus, no embeddings
+// endpoint, no vector — the question set alone — and its document says so.
+// The full context over a stored bundle reads it once and records its window.
+func TestEvalRunBaselines(t *testing.T) {
+	clearSettings(t)
+	url := scratch(t)
+	t.Setenv("CAPSA_HELIX_URL", url)
+	set := evalQuestions(t)
+	code, out := runArgs(t, "eval", "run", "--questions", set, "--baseline", "no-memory")
+	require.Equal(t, 0, code, out.stderr)
+	var no struct {
+		Arm      map[string]any `json:"arm"`
+		Baseline struct {
+			Name         string  `json:"name"`
+			Fits         float64 `json:"fits"`
+			AnswerTokens int     `json:"answer_tokens"`
+		} `json:"baseline"`
+		Import  struct{ Ran bool } `json:"import"`
+		SearchN int                `json:"search_n"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out.stdout), &no))
+	require.Equal(t, "no-memory", no.Arm["mode"])
+	require.Equal(t, "no-memory", no.Baseline.Name)
+	require.Zero(t, no.Baseline.Fits)
+	require.Zero(t, no.Baseline.AnswerTokens)
+	require.False(t, no.Import.Ran)
+	require.Zero(t, no.SearchN)
+	require.NotContains(t, out.stdout, "WHERE DOES")
+
+	// The full context of a bundle that is not stored is the same error as
+	// any arm's: the bundle is not there.
+	code, out = runArgs(t, "eval", "run", "--no-import", "--slug", "nobody", "--questions", set, "--baseline", "full-context", "--context-tokens", "8000")
+	require.Equal(t, 1, code, out.stderr)
 }
 
 // evalQuestions is a made-up question set of two: one answerable, one
