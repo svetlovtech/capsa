@@ -50,7 +50,7 @@ func TestErrorsSayWhatToDoNext(t *testing.T) {
 		{"a bundle the token may not read: as unknown", "memory_get", `{"bundle":"beta","path":"a"}`,
 			"Error: memory_get: capsa: bundle not found: beta; memory_whoami lists the bundles this token may read", f.endpoint(t, one)},
 		{"stays: a version conflict", "memory_store", `{"bundle":"ops","path":"notes/beacon","content":"---\ntype: Note\n---\nB.\n","expected_version":0}`,
-			"Error: memory_store: notes/beacon exists, at version 1; memory_get it, then put with expected_version 1 — or another path", writer},
+			"Error: memory_store: notes/beacon exists, at version 1; memory_get it, then memory_store it with expected_version 1 — or another path", writer},
 		{"stays: a token without the scope", "memory_store", `{"bundle":"ops","path":"notes/x","content":"---\ntype: Note\n---\nX.\n"}`,
 			`Error: this token (reader) has no "write" scope`, reader},
 	} {
