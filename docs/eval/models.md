@@ -12,8 +12,8 @@ README name as the alternatives — on the graph, through the product? The line-
 2026-12-03/04; `qwen3-embedding-8b` won it and is the default. Until this page no model but the
 default had been measured on the graph.
 
-**The answer.** The default stays. On the same 75 questions, in one run, no other model served
-that day found as much at any cut: the default's 88.6 % at R@5 is 2.9 points over the two nearest
+**The answer by the rule — and the owner decided otherwise the same day: the default is `pplx-embed-v2` since 2026-12-06 (the end of this page, journal 040).** On the same 75 questions, in one run, no other model served
+that day found as much at any cut: `qwen3-embedding-8b`'s 88.6 % at R@5 is 2.9 points over the two nearest
 (`google/gemini-embedding-2`, at twenty times its price, and `google/gemini-embedding-001`, at
 fifteen — measured the night after) and 4.3 over the nearest that costs
 twice (`perplexity/pplx-embed-v2-context-0.6b`); `bge-m3`, the open reference, found 82.9 %. On the two
@@ -215,14 +215,22 @@ recipe `v2`.
 ## 7. The rule, applied
 
 The default moves only for a model that gains three questions at R@5 or 0.03 of MRR over the
-default on the same questions, at a price not above twice the default's. **No model gains one
+default on the same questions, at a price not above twice `qwen3-embedding-8b`'s. **No model gains one
 question.** The largest gain of the day is `gemini-embedding-2`'s three found and five lost — a
 net loss of two at R@5 and 0.032 of MRR — at twenty times the price. The nearest within the
 price rule, `pplx-embed-v2-context-0.6b` at twice the price, loses four at R@5 and 0.038 of MRR.
 `gemini-embedding-001`, measured the night after, gains none either: two found and four lost,
 0.070 of MRR under — at fifteen times the price, outside the price rule besides.
-So the default stays, and nothing in `config.go`, `.env.example` or the skill changes: a stored
-installation keeps its vectors.
+So by the rule the default stayed — for a few hours. **The owner's word of
+2026-12-06 made `pplx-embed-v2` the default against this rule** ([journal
+040](../journal/040-2026-12-06-the-default-model-is-pplx-embed-v2.md)): four
+lost of 70 at R@5, 0.038 of MRR, for open weights under MIT (the same model on
+a host of one's own), the fastest arm of the line-up and about 0.02 USD a
+million tokens. `config.go`, `.env.example`, the README
+and the skill say so since, at the model's own width, 1024. A stored
+installation keeps its graph — under the two variables, or on a fresh graph
+and an import — and the former default's vectors are another identity's under
+the new one: `capsa index`, or `CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b`.
 
 ## 8. What is still not measured
 

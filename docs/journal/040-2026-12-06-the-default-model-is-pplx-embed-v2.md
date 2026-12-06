@@ -52,9 +52,7 @@ no reranker; [models.md](../eval/models.md), 2026-12-05):
 | `qwen/qwen3-embedding-8b` — the default until 2026-12-06 | **88.6 %** | **0.739** | — |
 | `perplexity/pplx-embed-v2-context-0.6b` — the default since | 84.3 % | 0.701 | 1 / 58 / 4 |
 
-One question won and four lost of 70. On the strict public set it is the other
-way: 10 of 10 against the former default's 9 of 10
-([models_strict.md](../eval/models_strict.md)).
+One question won and four lost of 70.
 
 **The rule of a default was not met, and the owner decided so.** The rule of
 `presets.md` §5 — a default moves when both R@5 and MRR are better — was
