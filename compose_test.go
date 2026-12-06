@@ -86,11 +86,11 @@ func profileDefault(name, entry string) (value string, found bool) {
 		return "", false
 	}
 	rest := entry[i+len(name)+4:]
-	end := strings.IndexByte(rest, '}')
-	if end < 0 {
+	value, _, closed := strings.Cut(rest, "}")
+	if !closed {
 		return "", false
 	}
-	return rest[:end], true
+	return value, true
 }
 
 // The `local-embeddings` profile is opt-in and nobody gets it unless they
