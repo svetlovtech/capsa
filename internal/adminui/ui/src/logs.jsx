@@ -23,6 +23,8 @@ const enc = encodeURIComponent
 const PAGE = 100
 const MAX_ROWS = 200
 const POLL_MS = 5000
+// AUDIT_PAGES is how many pages of the audit one poll reads on at most.
+const AUDIT_PAGES = 5
 
 // The kinds of the feed by what they change: a filter names a group or one kind.
 const KINDS = [
@@ -101,7 +103,8 @@ function LiveLine({ at, error, off, onRetry }) {
   if (error)
     return (
       <p className="logs-live logs-live-failed" role="status">
-        Not kept current since {since(at)}: capsa answered {error.status || 'nothing'}. <button type="button" className="btn btn-quiet btn-sm" onClick={onRetry}>Try again</button>
+        Not kept current since {since(at)}: capsa answered {error.status || 'nothing'}
+        {error.detail ? ` — ${error.detail}` : ''}. <button type="button" className="btn btn-quiet btn-sm" onClick={onRetry}>Try again</button>
       </p>
     )
   return <p className="logs-live">Updated {since(at)} ago · checked every {POLL_MS / 1000} s while this tab is shown</p>
@@ -181,8 +184,9 @@ function AuditRow({ row }) {
 
 // QueryLog is the query log: one page newest first, older rows on request,
 // filtered by tool and by mode on the route. The options are every tool and
-// mode the log has shown, so narrowing loses none.
-function QueryLog() {
+// mode the log has shown, so narrowing loses none. refresh is the screen's
+// generation: Refresh reads the first page again, the filter kept.
+function QueryLog({ refresh = 0 }) {
   const [rows, setRows] = useState(null) // null until read
   const [next, setNext] = useState(0)
   const [hasMore, setHasMore] = useState(false)
@@ -194,6 +198,10 @@ function QueryLog() {
   const [moreError, setMoreError] = useState(null)
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
+  // generation names the listing the reads belong to: a filter or a refresh
+  // starts another, and an answer of the one before is dropped — a page of
+  // «Older searches» read under the last filter appends nothing here.
+  const generation = useRef(0)
 
   const url = useCallback(
     (before) => {
@@ -215,9 +223,12 @@ function QueryLog() {
 
   useEffect(() => {
     let alive = true
+    generation.current += 1
     setRows(null)
     setError(null)
     setMoreError(null)
+    setBusy(false)
+    setHasMore(false)
     api.get(url(0)).then(
       (d) => {
         if (!alive) return
@@ -231,21 +242,23 @@ function QueryLog() {
     return () => {
       alive = false
     }
-  }, [url, revision, remember])
+  }, [url, refresh, revision, remember])
 
   async function more() {
+    const mine = generation.current
     setBusy(true)
     setMoreError(null)
     try {
       const d = await api.get(url(next))
+      if (mine !== generation.current) return
       setRows((old) => [...(old || []), ...(Array.isArray(d?.queries) ? d.queries : [])])
       setNext(d?.next ?? 0)
       setHasMore(Boolean(d?.has_more))
       remember(d?.queries || [])
     } catch (err) {
-      setMoreError(err)
+      if (mine === generation.current) setMoreError(err)
     } finally {
-      setBusy(false)
+      if (mine === generation.current) setBusy(false)
     }
   }
 
@@ -352,6 +365,10 @@ export default function LogsScreen() {
   const [auditError, setAuditError] = useState(null)
   const [auditOff, setAuditOff] = useState(false)
   const auditNext = useRef(0)
+  // auditGen names the last audit read started; auditPending says its page
+  // said more rows wait.
+  const auditGen = useRef(0)
+  const auditPending = useRef(false)
   const visible = useVisible()
 
   const feedURL = useCallback(
@@ -360,18 +377,25 @@ export default function LogsScreen() {
   )
 
   // readAudit reads the first page (the newest rows, newest first) or the
-  // rows after the cursor (oldest first on the route — reversed here).
+  // rows after the cursor (oldest first on the route — reversed here), and
+  // says whether more rows wait. An answer is applied only while its read is
+  // the last one started: of two refreshes that overlap, the newer stands.
   const readAudit = useCallback(async (first = false) => {
+    const mine = ++auditGen.current
     try {
       const page = await api.get(first ? `/api/admin/audit?limit=${PAGE}` : `/api/admin/audit?since=${auditNext.current}&limit=${PAGE}`)
+      if (mine !== auditGen.current) return false
       const list = Array.isArray(page?.audit) ? page.audit : []
       auditNext.current = page?.next ?? auditNext.current
       setAuditRows((old) => (first ? list : merge(list.slice().reverse(), old, (r) => r.id)))
       setAuditError(null)
       setAuditOff(false)
+      return Boolean(page?.has_more)
     } catch (err) {
+      if (mine !== auditGen.current) return false
       if (err.status === 403) setAuditOff(true)
       else setAuditError(err)
+      return false
     }
   }, [])
 
@@ -422,11 +446,23 @@ export default function LogsScreen() {
         cursor.current = page?.next ?? before
         if (fresh.length > 0) setRows((old) => merge(fresh, old, (r) => r.cursor))
         setUpdatedAt(Date.now())
-        if (cursor.current !== before && !auditOff) await readAudit(false)
+        // The feed's page skips what this session may not see, so its cursor
+        // can pass audit rows that were never read: the audit is read on
+        // while its own page says more wait, moved the feed or not — a few
+        // pages a poll, the rest at the next one.
+        if ((cursor.current !== before || auditPending.current) && !auditOff) {
+          for (let i = 0; i < AUDIT_PAGES && alive; i++) {
+            auditPending.current = await readAudit(false)
+            if (!auditPending.current) break
+          }
+        }
       } catch (err) {
         if (!alive) return
+        // A 403 or a 404 ends the polling, and the line says what capsa
+        // answered with a way forward: a bundle deleted under the screen is
+        // a failure to show, not Live being off.
         if (err.status === 403 || err.status === 404) setPollOff(true)
-        else setPollError(err)
+        setPollError(err)
       }
       if (alive) timer = setTimeout(tick, POLL_MS)
     }
@@ -456,7 +492,7 @@ export default function LogsScreen() {
             <input type="checkbox" role="switch" checked={live} onChange={(e) => setLive(e.target.checked)} />
             Live
           </label>
-          {updatedAt !== null && <LiveLine at={updatedAt} error={pollError} off={live === false || pollOff} onRetry={() => setRevision(revision + 1)} />}
+          {updatedAt !== null && <LiveLine at={updatedAt} error={pollError} off={live === false} onRetry={() => setRevision(revision + 1)} />}
         </div>
         <div className="filters">
           <KindPicker value={kind} rows={rows || []} onChange={setKind} />
@@ -545,7 +581,7 @@ export default function LogsScreen() {
 
       <section className="logs-section" aria-labelledby="queries-title">
         <h2 id="queries-title">What was asked</h2>
-        <QueryLog />
+        <QueryLog refresh={revision} />
       </section>
     </View>
   )
