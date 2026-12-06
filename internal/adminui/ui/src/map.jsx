@@ -333,10 +333,27 @@ function Switcher({ slug, bundles, error }) {
   )
 }
 
+// Ends is a star's lines read as text: the path at the far end of each, a
+// button that opens that star — the canvas is not the only way to the links.
+function Ends({ paths, onOpen }) {
+  return (
+    <ul className="map-ends">
+      {paths.map((p) => (
+        <li key={p}>
+          <button type="button" className="btn btn-quiet mono" onClick={() => onOpen(p)}>
+            {p}
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 // StarReader is the concept a click opened, in the reader the content
-// browser uses: one read of the concept, the star's own facts beside it. The
-// whole of it — the chunks, the versions, the editor — is Browse's.
-function StarReader({ slug, path, star, onClose }) {
+// browser uses: one read of the concept, the star's own facts beside it and
+// its lines as text. The whole of it — the chunks, the versions, the editor
+// — is Browse's.
+function StarReader({ slug, path, star, lines, onClose, onOpen }) {
   const [st, setSt] = useState({ data: null, error: null, tick: 0 })
   const heading = useRef(null)
   useEffect(() => {
@@ -355,7 +372,12 @@ function StarReader({ slug, path, star, onClose }) {
   }, [])
   const content = field(st.data, 'Content', 'content')
   const file = splitFile(typeof content === 'string' ? content : '')
-  const when = field(st.data, 'UpdatedAt', 'updated_at')
+  // The time is the star's: the concept's view carries a version and no
+  // updated_at. The version is the fetched file's — a writer may have saved a
+  // newer one between the map's read and this one.
+  const when = star.updated_at
+  const version = field(st.data, 'Version', 'version')
+  const newer = typeof version === 'number' && version !== star.version
   return (
     <aside className="map-reader" aria-labelledby="map-reader-title">
       <div className="map-reader-head">
@@ -381,11 +403,33 @@ function StarReader({ slug, path, star, onClose }) {
           {star.links_in} in · {star.links_out} out
           {star.stubs > 0 ? ` · ${star.stubs} out of the view` : ''}
         </dd>
+        {lines.to.length > 0 && (
+          <>
+            <dt>Links to</dt>
+            <dd>
+              <Ends paths={lines.to} onOpen={onOpen} />
+            </dd>
+          </>
+        )}
+        {lines.from.length > 0 && (
+          <>
+            <dt>Linked from</dt>
+            <dd>
+              <Ends paths={lines.from} onOpen={onOpen} />
+            </dd>
+          </>
+        )}
         <dt>Version</dt>
-        <dd>{star.version}</dd>
+        <dd>{version === undefined ? star.version : version}</dd>
         <dt>Updated</dt>
         <dd>{when ? withMillis(when) : '—'}</dd>
       </dl>
+      {newer && (
+        <p className="help">
+          The file is version <span className="num">{version}</span>; the map read version <span className="num">{star.version}</span>, and the
+          facts beside it are that one&apos;s.
+        </p>
+      )}
       {st.error && <Failure error={st.error} onRetry={() => setSt((s) => ({ ...s, tick: s.tick + 1 }))} />}
       {!st.data && !st.error && <Loading what="the concept" />}
       {st.data && (
@@ -419,7 +463,8 @@ function MapHead() {
       {bundles.error && <Failure error={bundles.error} onRetry={bundles.reload} />}
       {Array.isArray(bundles.data) && bundles.data.length === 0 && (
         <p className="state">
-          No bundle yet. <Link to="/browse">Browse</Link> makes one; its first concept is its first star.
+          No bundle yet. One is made behind a token that may — through memory_put, or the admin API&apos;s POST /bundles; its first concept is its
+          first star.
         </p>
       )}
       {Array.isArray(bundles.data) && bundles.data.length > 0 && (
@@ -469,6 +514,18 @@ function StarMap({ slug }) {
     }
     return out
   }, [nodes, links])
+  // A star's lines as text, for its reader: where they go and where they come
+  // from — the self-link, which the canvas does not draw, is in neither.
+  const lines = useMemo(() => {
+    const to = []
+    const from = []
+    for (const l of links) {
+      if (l.to === l.from) continue
+      if (l.from === selected) to.push(l.to)
+      if (l.to === selected) from.push(l.from)
+    }
+    return { to: to.sort(), from: from.sort() }
+  }, [links, selected])
   const match = useMemo(() => {
     const s = query.trim().toLowerCase()
     return nodes.map((n) => !s || String(n.title || '').toLowerCase().includes(s) || String(n.path || '').toLowerCase().includes(s))
@@ -609,13 +666,18 @@ function StarMap({ slug }) {
     const rect = e.currentTarget.getBoundingClientRect()
     return [e.clientX - rect.left, e.clientY - rect.top]
   }
+  // A drag belongs to the pointer that started it: a second touch, pressed
+  // over a star and released, neither ends the first one's drag nor selects —
+  // every handler but the first's own leaves the record alone.
   const down = (e) => {
     if (e.button !== 0) return
+    if (drag.current) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    drag.current = { x: e.clientX, y: e.clientY, tx: view.current.tx, ty: view.current.ty, moved: false }
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, tx: view.current.tx, ty: view.current.ty, moved: false }
   }
   const move = (e) => {
     const d = drag.current
+    if (d && d.id !== e.pointerId) return
     if (!d) {
       if (layout) {
         const [px, py] = pointOf(e)
@@ -635,8 +697,9 @@ function StarMap({ slug }) {
   }
   const up = (e) => {
     const d = drag.current
+    if (!d || d.id !== e.pointerId) return
     drag.current = null
-    if (!d || d.moved || !layout) return
+    if (d.moved || !layout) return
     const [px, py] = pointOf(e)
     const i = starAt(nodes, layout, view.current, px, py, match)
     // A click on empty space closes what a click opened.
@@ -645,6 +708,11 @@ function StarMap({ slug }) {
       setHovered(i)
       setSelected(nodes[i].path)
     }
+  }
+  // A pointer the browser cancels — or takes the capture from — ends its
+  // drag and selects nothing; a record left behind would refuse the next press.
+  const drop = (e) => {
+    if (drag.current && drag.current.id === e.pointerId) drag.current = null
   }
   const leave = () => {
     if (!drag.current) setHovered(-1)
@@ -726,7 +794,7 @@ function StarMap({ slug }) {
             ))}
           </ul>
           <p className="help">
-            <span className="num">{nodes.length}</span> stars · <span className="num">{links.length}</span> lines · <span className="num">{g.islands}</span> islands
+            <span className="num">{nodes.length}</span> stars · <span className="num">{ends.length}</span> lines · <span className="num">{g.islands}</span> islands
             {g.tasks > 0 ? ` · ${g.tasks} tasks are on the Board, not here` : ''}
             {g.truncated ? ` · the ${nodes.length} most linked of ${g.total}: ${g.left_out} are left out, and a link to one ends in a stub` : ''}
           </p>
@@ -736,10 +804,12 @@ function StarMap({ slug }) {
                 ref={canvasRef}
                 className="map-canvas"
                 tabIndex={0}
-                aria-label={`Map of ${slug}: ${nodes.length} concepts as stars and ${links.length} links as lines. The arrows move it, plus and minus zoom it; the list under it carries the same data.`}
+                aria-label={`Map of ${slug}: ${nodes.length} concepts as stars and ${ends.length} links as lines. The arrows move it, plus and minus zoom it; the list under it carries the same data.`}
                 onPointerDown={down}
                 onPointerMove={move}
                 onPointerUp={up}
+                onPointerCancel={drop}
+                onLostPointerCapture={drop}
                 onPointerLeave={leave}
                 onKeyDown={key}
               />
@@ -749,7 +819,9 @@ function StarMap({ slug }) {
                 </p>
               )}
             </div>
-            {star && <StarReader slug={slug} path={star.path} star={star} onClose={close} />}
+            {star && (
+              <StarReader key={star.path} slug={slug} path={star.path} star={star} lines={lines} onClose={close} onOpen={setSelected} />
+            )}
           </div>
           <p className="map-hover">{under ? `${under.title || under.path} — ${under.path}` : 'Hover a star for its title and path; click it to read the concept here, click empty space to close it. The wheel zooms, a drag moves the map.'}</p>
           <details className="map-list">
@@ -807,6 +879,14 @@ function StarMap({ slug }) {
 // `new Map(…)` of this file would then build the screen instead of the
 // collection — the map crashed on its first render until it took this name.
 export default function MapScreen({ route }) {
-  const slug = route.split('/')[2]
-  return slug ? <StarMap key={slug} slug={decodeURIComponent(slug)} /> : <MapHead />
+  const part = route.split('/')[2]
+  // A slug that does not decode — /map/%ZZ — is no bundle: the list is
+  // shown, and a throw in a render takes the console down with it.
+  let slug = ''
+  try {
+    slug = part ? decodeURIComponent(part) : ''
+  } catch {
+    slug = ''
+  }
+  return slug ? <StarMap key={slug} slug={slug} /> : <MapHead />
 }

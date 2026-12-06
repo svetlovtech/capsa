@@ -163,11 +163,18 @@
   background: var(--color-bg);
 }
 
-.map-canvas {
+/* The stars' tokens are defined once, on the canvas that draws them and on
+   the legend whose type swatch reads the chroma: the swatch is outside the
+   canvas, and a token of the canvas alone does not reach it. */
+.map-canvas,
+.map-legend {
   --star-chroma: 0.11;
   --star-stable-l: 0.6;
   --star-draft-l: 0.8;
   --star-gone-l: 0.66;
+}
+
+.map-canvas {
   display: block;
   width: 100%;
   height: clamp(320px, 62vh, 720px);
@@ -176,7 +183,8 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  .map-canvas {
+  .map-canvas,
+  .map-legend {
     --star-stable-l: 0.74;
     --star-draft-l: 0.52;
     --star-gone-l: 0.62;
@@ -226,7 +234,21 @@
   margin: 0;
   color: var(--color-muted);
   font-size: var(--text-sm);
-  overflow-wrap: anywhere;
+  /* A path breaks between its segments, never inside one: a segment wider
+     than the pane scrolls here, and the page does not. */
+  overflow-wrap: normal;
+  word-break: normal;
+  overflow-x: auto;
+}
+
+/* A star's lines as text: the path at each end, a button that opens it. */
+.map-ends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 /* A line of the frontmatter is one long token at times — a path, an id: in the
