@@ -80,8 +80,8 @@ the share of answers with two or more folders in their first five to ≥ 80 %.**
 Measured 2026-12-06 through the product, as the recipe above: `capsa eval run --arm …` on the tree of the arms' commit,
 MiniLM (384) by text-embeddings-inference, the reranker off, `limit` 50, one in-memory HelixDB a set — SciFact, NFCorpus
 and LoCoMo pooled, each with its import, its vector leg, its word leg, `cap-2,kw-min` as one list and `all` under
-`--mode fts`. **No arm is a candidate: none gains, `cap-2` and `kw-min` lose, `all` changes nothing.** One cell was
-measured again after its run died (NFCorpus `all`, below).
+`--mode fts`. **No arm is a candidate: none gains, `cap-2` and `kw-min` lose, `all` changes nothing.** (NFCorpus's `all`
+was measured twice: its first run died, the paragraph says why.)
 
 ### Every arm × corpus × split
 
@@ -99,7 +99,7 @@ the holdout's R@5 against the control in questions — the half the gate files j
 | | the word leg | 60.0 / 62.0 | 30.8 / 29.4 | — | 0.0 % |
 | | `cap-2` | 61.5 / 64.0 | 30.6 / 32.8 | 0 | 0.0 % |
 | | `kw-min` | 47.7 / 41.5 | 23.6 / 19.5 | 58 | 0.0 % |
-| | `all` | not yet measured — the run died on this set's 46th question | | | |
+| | `all` | 58.5 / 62.0 | 30.0 / 28.0 | 0 | 0.0 % |
 | LoCoMo pooled (1,535; 304 / 1,231) | the vector leg | 72.0 / 71.4 | 58.0 / 58.7 | — | 24.0 % |
 | | the word leg | 82.2 / 85.5 | 73.2 / 74.6 | — | 49.5 % |
 | | `cap-2` | 60.9 / 59.8 | 52.6 / 52.7 | 143 | 88.1 % |
@@ -107,7 +107,7 @@ the holdout's R@5 against the control in questions — the half the gate files j
 | | `all` | 81.2 / 85.0 | 71.9 / 73.8 | no file on LoCoMo | 47.0 % |
 
 Over a whole set, R@5: `cap-2` 74.7 / 63.5 / 60.0 against the vector leg's 74.7 / 63.5 / 71.5 (SciFact / NFCorpus /
-LoCoMo); `kw-min` 19.3 / 42.7 / 14.7 against the same leg; `all` 72.3 / — / 84.2 against the word leg's 72.7 / — / 84.9.
+LoCoMo); `kw-min` 19.3 / 42.7 / 14.7 against the same leg; `all` 72.3 / 61.3 / 84.2 against the word leg's 72.7 / 61.6 / 84.9.
 
 ### `cap-2` — nothing on a flat corpus, a loss where folders mean something
 
@@ -128,32 +128,35 @@ LoCoMo); `kw-min` 19.3 / 42.7 / 14.7 against the same leg; `all` 72.3 / — / 84
 - **The gate**: the switch's clause needs R@5 within one question on every set and the share at ≥ 80 %: the share is
   met (88.1 %), R@5 is 142 questions past it. Not a candidate, as a win or as a switch.
 
-### `all` — a real question has nothing to AND
+### `all` — little to AND, and no gain where there is something
 
-- On the questions as asked, an `all` list exists for **3 of 300** SciFact answers (the fallback 297) and **136 of
-  1,981** LoCoMo ones (1,845): a question carries a term that no chunk of the fifty has. So `all` is the `any` list
-  on 99 % and 93 % of the questions — and where it acts it costs, never gains: SciFact R@5 72.7 → 72.3 (the holdout's
-  one question under: 1 lost, 0 gained), nDCG@10 64.2 → 64.0; LoCoMo R@5 84.9 → 84.2, nDCG@10 74.3 → 73.4; multi-hop
-  70.9 → 69.5. On NFCorpus the word leg already answers 298 of 323 questions — 25 answers are empty before any AND.
+- On the questions as asked, an `all` list exists for **3 of 300** SciFact answers, **152 of the 298** non-empty
+  NFCorpus ones and **136 of 1,981** LoCoMo ones: a question carries a term that no chunk of the fifty has. So `all`
+  is the `any` list on 99 %, 53 % and 93 % of the questions — and where it acts it costs, never gains: SciFact R@5
+  72.7 → 72.3 (the holdout's one question under: 1 lost, 0 gained), nDCG@10 64.2 → 64.0; NFCorpus R@5 61.6 → 61.3
+  (the holdout unmoved: 1 lost, 1 gained), nDCG@10 29.7 → 28.4, the answer 36.0 → 27.2 hits a question; LoCoMo R@5
+  84.9 → 84.2, nDCG@10 74.3 → 73.4, multi-hop 70.9 → 69.5. On NFCorpus the word leg already answers 298 of 323
+  questions: the 25 empty answers are the rest of its fallbacks.
 - **The questions of two and three rare words** (asked apart, the gold the question's own; the answerable ones for R@5):
 
 | corpus | rare words | questions | fallback | mean hits, `any` → `all` | R@5, `any` → `all` |
 |---|---|---|---|---|---|
 | SciFact | two | 300 | 165 | 34.5 → 20.4 | 90.0 → 94.3 |
 | | three | 300 | 250 | 43.4 → 37.4 | 85.3 → 88.0 |
+| NFCorpus | two | 298 | 92 | 33.4 → 19.9 | 88.3 → 93.0 |
+| | three | 298 | 121 | 37.6 → 25.8 | 87.9 → 90.9 |
 | LoCoMo pooled | two | 1,981 (1,535 answerable) | 997 | 26.2 → 12.3 | 82.1 → 89.6 |
 | | three | 1,981 (1,535 answerable) | 1,466 | 39.9 → 30.0 | 81.8 → 85.1 |
 
   ANDing pays when the query is already the rare words alone — a shorter answer **and** a better one, +2.7 to +7.5
-  points — and on half to five sixths of even those queries nothing carries all. A caller who has chosen the words
+  points — and on a third to five sixths of even those queries nothing carries all. A caller who has chosen the words
   gains; `memory_search` receives a sentence, and on a sentence the mode is the `any` list or an empty answer.
-- **The gate**: nDCG@10 −0.2 on SciFact (0.0 dev, −0.2 holdout) — the «both BEIR sets» clause is closed on one of
-  them, whatever NFCorpus says; multi-hop R@5 −1.4 on LoCoMo. Not a candidate.
-- **NFCorpus `all` — measured again, not read yet.** The first run died on the set's 46th question: its terms were
-  none of them among the word leg's candidates, the rare words were none, and the arm asked the service an empty query,
-  which it refuses. The fix counts such a question (`shape.all.rareN.without_words`) and asks nothing; the stage is
-  run again from the fixed tree on a fresh import, `--mode fts` reading no vector. Its row is filled by the run that
-  reads it; the verdict above does not wait on it.
+- **The gate**: nDCG@10 −0.2 on SciFact and −1.3 on NFCorpus (−1.4 on its holdout) — the «both BEIR sets» clause is
+  closed on both; multi-hop R@5 −1.4 on LoCoMo. Not a candidate.
+- **NFCorpus `all` was measured twice.** The first run died on the set's 46th question: a question whose word answer
+  is empty has no candidates, its rare words were none, and the arm asked the service an empty query, which it refuses.
+  The fix counts such a question (`shape.all.rareN.without_words`: 25 here) and asks nothing; the stage ran again from
+  the fixed tree on a fresh import, `--mode fts` reading no vector (54 s, 5,897 chunks left without a vector).
 
 ### `kw-min` — keywords one by one lose most of what one embedding finds
 
@@ -182,7 +185,7 @@ LoCoMo); `kw-min` 19.3 / 42.7 / 14.7 against the same leg; `all` 72.3 / — / 84
 | `cx5-kw-min-scifact` | 129 under | **REGRESSION** |
 | `cx5-kw-min-nfcorpus` | 58 under | **REGRESSION** |
 | `cx5-all-scifact` | 1 under | within the file's bound; nDCG@10 −0.2: no gain, not a candidate |
-| `cx5-all-nfcorpus` | — | the run died; measured again — read by the next run |
+| `cx5-all-nfcorpus` | 0 under (R@10 −1.2) | within the file's bound; nDCG@10 −1.4 on the holdout: no gain, not a candidate |
 
 The Addendum's gate (an exact match is never buried) was **not measured** for `cap-2` and `kw-min`: neither passes the
 gate above, and the identifier questions are the private corpus's — another import, with its vectors. It stays open
