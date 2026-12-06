@@ -32,7 +32,12 @@ engine answered a transaction conflict to each of its 32 sends — nobody else
 touched that task. Nothing was written: the task stayed open, without a lease.
 A failed update is the follow-on of its cycle's failed claim (`task is not
 claimed by this token`), so the two counts are one failure and its echo. A
-claim is now sent again within a budget of time rather than a count of sends
+The cause, measured on one test server: the claim's lane filters the task on `type`
+and `status`, two properties on indexes, and a lookup on an index is a read of the
+claim's own transaction — so every other client's write that adds an entry to
+those indexes (a note stored, a task created) conflicts with a claim nobody else
+touched. The same lane on a property that is on no index conflicts with nothing.
+A claim is now sent again within a budget of time rather than a count of sends
 ([journal 037](../journal/037-2026-12-06-a-claim-is-sent-again-within-a-budget-of-time.md));
 the tables above were measured before that change, and the stage has not been
 run again since.

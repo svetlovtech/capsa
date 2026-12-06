@@ -25,9 +25,11 @@ request runs under serializable snapshot isolation, that a conflicting write
 is detected at commit, and that secondary lookups take part in the request's
 transaction (docs.helix-db.com, Guarantees; read 2026-12-06). Measured on
 one test server (2026-12-06, the report of step H1n): the object is **what
-the lane's predicate reads** — the same set without the lane never conflicts
-under the same writes, and the set alone, with no read-back, conflicts the
-most.
+the lane's predicate reads**: a lane on `type` alone or on `status` alone —
+two properties on indexes — conflicts with every write that adds an entry to
+that index elsewhere, and a lane on the lease rule or on `version`, which are
+on no index, conflicts with nothing; the same set without the lane never
+conflicts, and the set alone, with no read-back, conflicts the most.
 
 What went wrong was the bound's kind. A count of sends says nothing of how
 long the conflicts last: under load a send is slow, so the same thirty-two
@@ -76,9 +78,9 @@ Rejected:
 - *Removing the read-back of the claim.* Measured, and it is not the
   object: the set alone, with no read-back, conflicts the most.
 - *Taking the lane's predicate off the indexed properties.* That is where
-  the conflict is, and it is a change to what the store's lane promises (a
-  concept that is not a task is never claimed): the next decision, with the
-  split of the predicate measured beside it — not this entry's.
+  the conflict is (measured: the index of the property the lane filters
+  on), and it is a change to what the store's lane promises (a concept that
+  is not a task is never claimed): the next decision, not this entry's.
 - *Jitter from the generator.* AGENTS.md rule 8: no randomness — a test
   cannot reproduce a drawn sequence, and a claim's seed is the token's id.
 - *Removing the read-back of the claim.* The object is not named; a change
