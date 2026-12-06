@@ -14,13 +14,24 @@ import (
 	"time"
 )
 
-// VectorDim is the shipped width of an embedding vector — 1024, what the
-// provider is asked for when CAPSA_EMBEDDINGS_DIM is unset, and what New
-// gives a repository. The width of a graph is the configured model's
+// VectorDim is the shipped width of an embedding vector — 512 since
+// 2026-12-05 (1024, FirstVectorDim, before it) — what the provider is asked
+// for when CAPSA_EMBEDDINGS_DIM is unset, and what New gives a repository.
+// The width of a graph is the configured model's
 // (NewDim): the two vector indexes, chunk.embedding and episode.embedding,
 // are built at it, and a vector of another width is never stored, searched
 // or ranked there.
-const VectorDim = 1024
+const VectorDim = 512
+
+// FirstVectorDim is the width every graph had before the width was a
+// setting — 1024, the only width there was: the identities recorded there
+// carry none (`<model>`, `<model>@v2`), and a vector of no recorded model
+// is that wide. The bare identities are kept at it whatever the shipped
+// width becomes (VectorDim), so a graph stored at it stays valid — a graph
+// that holds its vectors cannot take a narrower index, and keeps
+// CAPSA_EMBEDDINGS_DIM=1024; the unrecorded vector is ranked there, and
+// only there.
+const FirstVectorDim = 1024
 
 // validVector reports whether v can be stored and compared at the width dim:
 // exactly that wide, finite components, not all zero (a zero vector has no
@@ -91,6 +102,13 @@ type Concept struct {
 	CreatedBy      string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	// Rank is a Task's place in the board's order — the file's
+	// `x-capsa-rank` when it carries an integer (okf.RankKey), and nil when
+	// it carries none: the write then gives a new task its `created_at` and
+	// leaves a stored one as it is (tasks.go, taskRankProps). The queue
+	// hands out the lowest rank first (P3g). A concept of another type
+	// carries none.
+	Rank *int64
 }
 
 // UpsertConceptResult tells what a concept write did.
@@ -267,6 +285,9 @@ type ConceptContent struct {
 	ID      int64
 	Path    string
 	Content string
+	// Rank is a Task's place in the board's order (P3g) — what an export
+	// writes back as `x-capsa-rank`; nil for a concept that is not a task.
+	Rank *int64
 }
 
 // Filter narrows a search.
@@ -427,11 +448,19 @@ func (t *Token) AllowsBundle(bundleID string) bool {
 }
 
 // TaskLease is who holds a task and until when: the four properties of the
-// lease on the task's own node.
+// lease on the task's own node — and the three that name where the holder
+// works from (Claimant). An empty one is unknown: the property is absent on
+// the node.
 type TaskLease struct {
-	ConceptID  int64
-	TokenID    string
-	Holder     string
+	ConceptID int64
+	TokenID   string
+	Holder    string
+	// Session, Harness and Machine identify the holder's session, harness
+	// and machine when a source named them: identifiers shown in listings,
+	// never content (rule 1).
+	Session    string
+	Harness    string
+	Machine    string
 	ClaimedAt  time.Time
 	LeaseUntil time.Time
 	// Live reports whether the lease had not run out when it was read.
@@ -445,6 +474,10 @@ type ClaimedTaskRow struct {
 	Path string
 	// Version is the task's version when the lease was taken.
 	Version int
+	// Notes is the head of the task's journal as the claim's own request
+	// read it back: the newest notes, at most ClaimNotes, newest first —
+	// nil when the task has none (the task journal, task_notes.go).
+	Notes []TaskNote
 }
 
 // HeldTask is a task a live lease sits on, with the file that is stored:
@@ -497,6 +530,9 @@ type TypedConcept struct {
 	Version     int
 	UpdatedAt   time.Time
 	Frontmatter []byte
+	// Rank is a Task's place in the board's order (P3g); nil for a concept
+	// of another type and for a task written before the rank existed.
+	Rank *int64
 }
 
 // DependencyEdge is one depends_on edge with the status of its target: what

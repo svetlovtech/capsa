@@ -55,16 +55,19 @@ func logging() (*slog.Logger, *bytes.Buffer) {
 func TestServerWiresEverything(t *testing.T) {
 	client := testdb.New(t)
 	repo := store.New(client)
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 50 * time.Millisecond, EmbeddingsModel: "fake"}, fake)
 	require.NoError(t, srv.Start(context.Background(), client, quietLogger()))
 	assert.True(t, srv.svc.HasEmbeddings())
 	assert.Same(t, srv.svc, srv.Service(), "the CLI subcommands work through the service")
 
 	// Routes: health open, the admin API behind the admin scope, MCP at /mcp.
+	// Every request is made from loopback — httptest's own peer is not, and
+	// the console answers a loopback peer alone (P3e).
 	get := func(method, path, token string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(method, path, http.NoBody)
+		req.RemoteAddr = "127.0.0.1:4000"
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -95,6 +98,32 @@ func TestServerWiresEverything(t *testing.T) {
 	assert.Contains(t, legacy.Body.String(), "<title>capsa admin</title>")
 	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/legacy/static/app.js", "").Code)
 	assert.Equal(t, http.StatusMovedPermanently, get(http.MethodGet, "/admin/legacy", "").Code)
+	// The console and the routes of its login answer a loopback peer alone:
+	// 404 from any other, with a session, with a bearer, with nothing. The
+	// bearer routes answer as they did.
+	outside := func(method, path, token string) int {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, http.NoBody) // the peer: 192.0.2.1
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		srv.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for _, path := range []string{"/admin", "/admin/", "/admin/static/app.js"} {
+		for _, token := range []string{"", "mem_whatever"} {
+			assert.Equal(t, http.StatusNotFound, outside(http.MethodGet, path, token), "%s %q", path, token)
+		}
+	}
+	for _, path := range []string{"/api/admin/login", "/api/admin/logout"} {
+		assert.Equal(t, http.StatusNotFound, outside(http.MethodPost, path, ""))
+	}
+	assert.Equal(t, http.StatusNotFound, outside(http.MethodGet, "/api/admin/me", ""))
+	// The console is the React shell: its page answers any path under /admin/ that
+	// is no file; the old page's app.js is its own (above, under /admin/legacy).
+	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/", "").Code, "the console's page, from loopback")
+	assert.Equal(t, http.StatusOK, get(http.MethodGet, "/admin/favicon.svg", "").Code, "the console's files, from loopback")
 	reader, _, err := srv.svc.CreateToken(context.Background(), "test", "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusForbidden, get(http.MethodGet, "/api/admin/bundles", reader).Code, "a read token does not open the admin API")
@@ -127,14 +156,14 @@ func TestServerWiresEverything(t *testing.T) {
 	// A bad configuration is reported at startup, not at the first request —
 	// with an injected provider too: Validate always runs, and a fake provider
 	// needs no embeddings URL, only the server the client is built over.
-	bad := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 63}, embed.NewFake(1024))
+	bad := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 63}, embed.NewFake(store.VectorDim))
 	err = bad.Start(context.Background(), client, quietLogger())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must be from 64 to 4096")
-	mismatch := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 512}, embed.NewFake(1024))
+	mismatch := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", EmbeddingsDim: 512}, embed.NewFake(768))
 	err = mismatch.Start(context.Background(), client, quietLogger())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "1024 dimensions")
+	assert.Contains(t, err.Error(), "768 dimensions")
 	assert.Contains(t, err.Error(), "512")
 }
 
@@ -163,7 +192,7 @@ func TestServerStartRefusals(t *testing.T) {
 		want string
 	}{
 		{"a provider that cannot be built", NewServer(&Config{HelixURL: "http://db:6969", EmbeddingsBaseURL: "http://x/v1"}, nil), "embeddings provider:"},
-		{"a reranker that cannot be built", NewServer(&Config{HelixURL: "http://db:6969", RerankBaseURL: "https://x/v1", RerankAPI: "nope"}, embed.NewFake(1024)), "unknown rerank API"},
+		{"a reranker that cannot be built", NewServer(&Config{HelixURL: "http://db:6969", RerankBaseURL: "https://x/v1", RerankAPI: "nope"}, embed.NewFake(store.VectorDim)), "unknown rerank API"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -192,7 +221,7 @@ func TestServerStartRefusals(t *testing.T) {
 func TestServerWithReranker(t *testing.T) {
 	client := testdb.New(t)
 	cfg := &Config{HelixURL: "http://127.0.0.1:6969", RerankBaseURL: "http://127.0.0.1:8080", RerankCandidates: 7}
-	srv := NewServer(cfg, embed.NewFake(1024))
+	srv := NewServer(cfg, embed.NewFake(store.VectorDim))
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), client, logger))
 	assert.Contains(t, logs.String(), "capsa: reranker on")
@@ -205,7 +234,7 @@ func TestServerWithReranker(t *testing.T) {
 // once it answers.
 func TestIndexOnce(t *testing.T) {
 	client := testdb.New(t)
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969"}, fake)
 	logger, logs := logging()
 	require.NoError(t, srv.Start(t.Context(), client, logger))
@@ -244,7 +273,7 @@ func TestIndexOnce(t *testing.T) {
 	// A chunk the provider cannot take does not hold the others back: the
 	// pass embeds the rest, leaves it pending, and names its concept.
 	logs.Reset()
-	picky := &picky{Fake: embed.NewFake(1024)}
+	picky := &picky{Fake: embed.NewFake(store.VectorDim)}
 	srv = NewServer(&Config{HelixURL: "http://127.0.0.1:6969"}, picky)
 	require.NoError(t, srv.Start(t.Context(), client, logger))
 	root = t.TempDir()

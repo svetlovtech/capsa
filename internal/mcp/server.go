@@ -90,6 +90,10 @@ type Server struct {
 	// fixed is the token every call is made with (stdio); nil over HTTP,
 	// where each request carries its own.
 	fixed *store.Token
+	// env is what the environment named of the caller when Serve ran: the
+	// three of a stdio server. The zero value over HTTP, where a request's
+	// headers name them instead.
+	env service.Caller
 
 	mu      sync.Mutex
 	servers map[scopes]*gomcp.Server
@@ -136,7 +140,12 @@ func (s *Server) Handler() http.Handler {
 	// foreign one with 403. The SDK applies none by default; the standard
 	// library's protection rejects browser cross-origin requests and lets
 	// requests without browser metadata (agents, curl) through.
-	return bearer.Wrap(s.svc, "", http.NewCrossOriginProtection().Handler(transport))
+	// the transport, which reads who is calling out of the request's three
+	// headers (caller.go).
+	gate := http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		transport.ServeHTTP(w, r.WithContext(service.WithCaller(r.Context(), headerCaller(r))))
+	}))
+	return bearer.Wrap(s.svc, "", gate)
 }
 
 // ServeStdio runs the same tools over stdio (newline-delimited JSON-RPC)
@@ -151,6 +160,7 @@ func (s *Server) Serve(ctx context.Context, tok *store.Token, t gomcp.Transport)
 	sdk := s.serverFor(tok)
 	s.mu.Lock()
 	s.fixed = tok
+	s.env = envCaller()
 	s.mu.Unlock()
 	if err := sdk.Run(ctx, t); err != nil && !errors.Is(err, context.Canceled) {
 		return fmt.Errorf("mcp over %T: %w", t, err)
@@ -314,6 +324,7 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes) (order []string, s
 	add(scWrite, store.ScopeWrite, GroupTasks, taskClaimTool.Name, func() { addTool(&order, sdk, taskClaimTool, s.taskClaim) })
 	add(scWrite, store.ScopeWrite, GroupTasks, taskCreateTool.Name, func() { addTool(&order, sdk, taskCreateTool, s.taskCreate) })
 	add(scWrite, store.ScopeWrite, GroupTasks, taskUpdateTool.Name, func() { addTool(&order, sdk, taskUpdateTool, s.taskUpdate) })
+	add(scWrite, store.ScopeWrite, GroupTasks, taskNoteTool.Name, func() { addTool(&order, sdk, taskNoteTool, s.taskNote) })
 	add(scRead, store.ScopeRead, GroupSkills, skillListTool.Name, func() { addTool(&order, sdk, skillListTool, s.skillList) })
 	add(scRead, store.ScopeRead, GroupSkills, skillGetTool.Name, func() { addTool(&order, sdk, skillGetTool, s.skillGet) })
 	add(scSkills, store.ScopeSkills, GroupSkills, skillPutTool.Name, func() { addTool(&order, sdk, skillPutTool, s.skillPut) })
