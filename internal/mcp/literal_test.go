@@ -85,7 +85,7 @@ func TestGrepFindsLinesAsWritten(t *testing.T) {
 	assert.Equal(t, "hosts/main", path, "the keys' order: main before old")
 	assert.Equal(t, 6, line, "the line's number in the file, the frontmatter's lines counted")
 	assert.Equal(t, "The port 8115 is taken by runet-ip.", text)
-	assert.Equal(t, []string{"Intro line."}, before, "two lines asked, one the chunk has")
+	assert.Equal(t, []string{"---", "Intro line."}, before, "two lines asked: the file's, the frontmatter's end among them")
 	assert.Equal(t, []string{"Plain.", "axb is not it"}, after)
 	path, _, text, _, _ = grepLine(ms[1])
 	assert.Equal(t, "hosts/old", path)
@@ -138,7 +138,7 @@ func TestGrepPagesBehindItsCursor(t *testing.T) {
 		}
 		args = `{"bundle":"ops","needle":"a.b","limit":1,"cursor":"` + next + `"}`
 	}
-	assert.Equal(t, []string{"9", "10"}, got, "the page inside a chunk continues behind its last line")
+	assert.Equal(t, []string{"9", "10"}, got, "the page inside a concept continues behind its last line")
 
 	// A cursor goes with its search: another needle is refused, and so is
 	// a string that is no cursor.
@@ -267,4 +267,35 @@ func indexOf(names []string, name string) int {
 		}
 	}
 	return -1
+}
+
+// The review's finding, through the product: the literal search reads the
+// stored file and never the chunks' text. A first heading is matched as the
+// line it is, a concept that is one heading is searched, and the
+// frontmatter's lines are too — with the file's own numbers and the file's
+// lines around.
+func TestGrepReadsTheStoredFile(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, "ops", "settings/unique", "---\ntype: Playbook\ntitle: Unique\n---\n# UniqueSetting\nOrdinary text under it.\n")
+	f.put(t, "ops", "settings/only", "---\ntype: Note\ntitle: Only\n---\n# OnlyHeading\n")
+	e := f.grepServer(t, f.plain["reader"])
+
+	for _, tc := range []struct {
+		needle, path, text string
+		line               int
+		before, after      []string
+	}{
+		{"UniqueSetting", "settings/unique", "# UniqueSetting", 5, []string{"title: Unique", "---"}, []string{"Ordinary text under it."}},
+		{"OnlyHeading", "settings/only", "# OnlyHeading", 5, []string{"title: Only", "---"}, nil},
+		{"Playbook", "settings/unique", "type: Playbook", 2, []string{"---"}, []string{"title: Unique", "---"}},
+	} {
+		ms := matchesOf(t, e.must("memory_grep", `{"bundle":"ops","needle":"`+tc.needle+`"}`))
+		require.Len(t, ms, 1, "%q: one line", tc.needle)
+		path, line, text, before, after := grepLine(ms[0])
+		assert.Equal(t, tc.path, path, "%q", tc.needle)
+		assert.Equal(t, tc.line, line, "%q: the file's number", tc.needle)
+		assert.Equal(t, tc.text, text, "%q", tc.needle)
+		assert.Equal(t, tc.before, before, "%q: the file's lines before it", tc.needle)
+		assert.Equal(t, tc.after, after, "%q: the file's lines after it", tc.needle)
+	}
 }

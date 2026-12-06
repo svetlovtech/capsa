@@ -26,10 +26,11 @@ type cursor struct {
 	// (the consolidation queue); empty for those two, whose shape predates it.
 	Listing string `json:"l,omitempty"`
 	// A literal search's position (memory_grep; Listing is "grep"): the
-	// chunk's place in the concept After names, and the count of its
-	// matching lines shown. Of binds the cursor to the search it was made
-	// for — the bundle, the needle and its folding, digested — so one sent
-	// with another is refused, not reinterpreted.
+	// concept After names and the count of its matching lines shown. Of
+	// binds the cursor to the search it was made for — the bundle, the
+	// needle and its folding, digested — so one sent with another is
+	// refused, not reinterpreted. Ord is not the literal search's: a line
+	// is placed by its concept alone.
 	Ord   int    `json:"n,omitempty"`
 	Lines int    `json:"c,omitempty"`
 	Of    string `json:"f,omitempty"`
