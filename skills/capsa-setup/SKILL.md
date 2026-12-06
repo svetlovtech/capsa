@@ -654,7 +654,11 @@ leaves every chunk pending. Re-importing is cheap: unchanged concepts (same
 content hash) are skipped, changed ones get a new version. To get the
 knowledge back out: `capsa export --slug kb --dir /tmp/kb` — the same
 files, plus a regenerated `index.md`, into an empty directory (a non-empty
-one is refused: `--yes` writes into it).
+one is refused: `--yes` writes into it). Its document prints `cursor`. To
+keep that folder in step afterwards: `capsa export --slug kb --dir /tmp/kb
+--since CURSOR --yes` (`-c`) — only what the change feed changed since the
+cursor is written, a file with the same bytes is left alone and a deleted
+concept's file is removed; the document prints the new `cursor`.
 The generated links percent-encode characters such as spaces and `#` in paths.
 
 A token limited to the new bundles is minted now, not before: `capsa token
@@ -739,7 +743,8 @@ names that machine's env file.
 | the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
 | search answers `"mode": "vector"` though a reranker is configured, with a `fallback_reason` | the reranker failed (key, model name, endpoint down) | read the reason; `curl -X POST $CAPSA_RERANK_BASE_URL/rerank ...` by hand |
 | `embeddings API returned N dimensions, want 512` (or another width) | the endpoint answers with the model's own width and ignores `dimensions` (Ollama's `/v1/embeddings` is not verified to honour it) | before anything is stored, set `CAPSA_EMBEDDINGS_DIM` to the model's width (`1024` for `bge-m3` and `qwen3-embedding:0.6b`); on a graph that holds vectors another width takes the two vector indexes dropped and every vector made again — a person's decision, not a setup step |
-| `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export and `--skills` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
+| `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export, `--since` and `--skills` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
+| `capsa export --since` exits 2: `--since is a cursor: ...` | the value is not the non-negative integer an earlier export printed as `cursor` | pass that `cursor`; a whole export prints one |
 | `capsa lint --fix` exits 1 | a dry run found something to change; nothing was written | `capsa lint --fix --yes` to write it |
 | `capsa lint --fix --yes`, `okf_lint` with `fix: apply` or the admin lint route stop with `fix <path>: the task is held by another token: <path> is held by <holder> until …` | a task of the bundle is claimed: a claimed task is its holder's to write, and the fix writes as a token — or, from the CLI, with none, which holds no lease | by design; the fixes before it stand. The fix lands when the lease ends or is released, or run it as the holder |
 | `capsa import` logs `import left claimed tasks alone` and its document shows `"claimed_left": N` | N tasks of the bundle are claimed and the directory's files for them differ — a claim rewrites the status, so an unchanged directory counts too | by design; everything else was imported and the exit is 0. Import again once the tasks are free |
