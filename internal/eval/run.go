@@ -52,6 +52,9 @@ type Arm struct {
 	// search's own word of it.
 	Reranker string `json:"reranker,omitempty"`
 	Limit    int    `json:"limit"`
+	// Prior, with `--prior`, is the prior as it names itself (`use-05`):
+	// each hit's score was re-ranked by it (arms_priors.go).
+	Prior string `json:"prior,omitempty"`
 	// Modes counts, over the questions, the mode each answer came in as the
 	// tool reports it (vector, vector+rerank, fts).
 	Modes map[string]int `json:"modes"`
@@ -143,6 +146,11 @@ type Report struct {
 	// Baseline is the run's when it is one of the two beside the product's
 	// (--baseline, baselines.go): nil for the product's own arm.
 	Baseline *BaselineFigures `json:"baseline,omitempty"`
+	// Prior is what the prior did (arms_priors.go): nil without one.
+	Prior *PriorFigures `json:"prior,omitempty"`
+	// NDCG10 is nDCG@10 over the whole set and over each column, for every
+	// arm alike (arms_priors.go).
+	NDCG10 *NDCGColumns `json:"ndcg10,omitempty"`
 
 	// raw is every answer — paths, private — for WriteRaw alone.
 	raw map[string]Hits
@@ -210,6 +218,10 @@ type Options struct {
 	// ContextTokens, with BaselineFull, is the context window the arm fills:
 	// the answering model's own, named by whoever runs the arm.
 	ContextTokens int
+	// Prior, when set, is a prior without a model over the door's own answer
+	// (arms_priors.go): every hit's score gets it and the order is made
+	// again. The counter is the run's memory alone. nil: none.
+	Prior *Prior
 }
 
 // ErrNoBundle is a bundle that `--no-import` asked for and the store does
@@ -234,6 +246,9 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	}
 	if opts.Arm != nil {
 		rep.Arm.Fusion = opts.Arm.String()
+	}
+	if opts.Prior != nil {
+		rep.Arm.Prior = opts.Prior.String()
 	}
 	// An arm that cannot score is refused before the import costs anything.
 	if opts.Arm != nil && opts.Arm.Fusion == ArmFusionAbs && opts.BM25Max == nil {
@@ -298,6 +313,13 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	}
 	// The process itself asks: every bundle, no token of the installation.
 	tok := &store.Token{Name: opts.Actor}
+	// A prior is fed first: the dev half's answers, for its counter or its
+	// clock. Use and age are refused without a split before the import costs.
+	if opts.Prior != nil {
+		if err := opts.Prior.prepare(ctx, svc, tok, opts); err != nil {
+			return nil, err
+		}
+	}
 	arm := make(map[string]Hits, len(opts.Questions))
 	walls := make([]float64, 0, len(opts.Questions))
 	hits, bytes := 0, 0
@@ -312,6 +334,11 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 				err = errors.New("the search failed")
 			}
 			return nil, fmt.Errorf("question %d of %d: %w", i+1, len(opts.Questions), err)
+		}
+		if opts.Prior != nil {
+			if err := opts.Prior.rerank(ctx, res.Hits); err != nil {
+				return nil, fmt.Errorf("question %d of %d: %w", i+1, len(opts.Questions), err)
+			}
 		}
 		hits, bytes = hits+len(res.Hits), bytes+answerBytes(res.Hits)
 		paths := make([]string, 0, len(res.Hits))
@@ -330,6 +357,10 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	}
 	rep.record(s, arm, walls)
 	rep.Answer = Answer{Hits: mean(float64(hits), len(walls)), Bytes: mean(float64(bytes), len(walls))}
+	rep.NDCG10 = ndcg10(opts.Questions, arm, opts.Split)
+	if opts.Prior != nil {
+		rep.Prior = opts.Prior.figures()
+	}
 	if opts.Split != nil {
 		rep.Split, err = opts.Split.Columns(s.Ranks, rep.Metrics, "")
 		if err != nil {
