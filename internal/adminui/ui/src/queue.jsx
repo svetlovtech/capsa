@@ -496,6 +496,7 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
   const days = Array.isArray(f.days) ? f.days : []
   const peakDay = Math.max(1, ...days.map((d) => d.total || 0))
   const window = `${count(days.length)} day${days.length === 1 ? '' : 's'}`
+  let namedMonth = null // the month of the last day the axis named
   return (
     <section className="funnel" aria-labelledby="queue-funnel-h">
       <h2 id="queue-funnel-h">What waits, how old — and what came out of it</h2>
@@ -558,23 +559,32 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
             role="img"
             aria-label={`What came out of the queue a day over the last ${window}, in UTC: ${count(cameOut)} episodes in all — ${OUTCOMES.map((o) => `${count(outcomes[o.value] || 0)} ${said[o.value]}`).join(', ')}`}
           >
-            {days.map((d, i) => (
-              <Fragment key={d.day}>
-                <span className="funnel-day">
-                  <span className="funnel-day-plot" style={{ '--h': `${(Math.sqrt((d.total || 0) / peakDay) * 100).toFixed(1)}%` }}>
-                    {STACK.map((name) => {
-                      const n = d.outcomes?.[name] || 0
-                      return n ? (
-                        <span key={name} className={`funnel-seg funnel-${name}`} style={{ flexGrow: n }} title={`${d.day}: ${count(n)} ${said[name]}`} onClick={() => onOutcome(name)} />
-                      ) : null
-                    })}
+            {days.map((d, i) => {
+              // Every fifth day and the last are named; the first and the
+              // first named day of a month carry the month, the rest the day
+              // alone — a column is narrower than a date.
+              const named = i % 5 === 0 || i === days.length - 1
+              const month = d.day.slice(5, 7)
+              const withMonth = named && month !== namedMonth
+              if (named) namedMonth = month
+              return (
+                <Fragment key={d.day}>
+                  <span className="funnel-day">
+                    <span className="funnel-day-plot" style={{ '--h': `${(Math.sqrt((d.total || 0) / peakDay) * 100).toFixed(1)}%` }}>
+                      {STACK.map((name) => {
+                        const n = d.outcomes?.[name] || 0
+                        return n ? (
+                          <span key={name} className={`funnel-seg funnel-${name}`} style={{ flexGrow: n }} title={`${d.day}: ${count(n)} ${said[name]}`} onClick={() => onOutcome(name)} />
+                        ) : null
+                      })}
+                    </span>
                   </span>
-                </span>
-                <span className="funnel-axis" aria-hidden="true">
-                  {i % 5 === 0 || i === days.length - 1 ? d.day.slice(5) : ''}
-                </span>
-              </Fragment>
-            ))}
+                  <span className="funnel-axis" aria-hidden="true">
+                    {named ? d.day.slice(withMonth ? 5 : 8) : ''}
+                  </span>
+                </Fragment>
+              )
+            })}
           </div>
           <div className="funnel-legend" role="group" aria-label="What came out, by outcome: a key keeps, in the episode log, the rows of that outcome">
             {OUTCOMES.map((o) => {
