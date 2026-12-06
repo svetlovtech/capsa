@@ -135,7 +135,10 @@ login form as the gate; the old page at `/admin/legacy/` — in the commit
 a stub of the login's routes, then 45 — 0 failures — against a live instance
 of them on 2026-12-05, the page of one branch and the routes of another
 through a loopback proxy until they are merged; `internal/adminui/DESIGN.md`,
-«Checking the page»). The board: the read and the move in `12b3099`, the
+«Checking the page»). The old page — its mount `/admin/legacy/`, its files
+and its tests — is removed in `3d1427a`, on the tree where all seven screens
+are joined (2026-12-06): a bookmark of the mount answers the application's
+page. The board: the read and the move in `12b3099`, the
 screen in `0c53ab0` with the three defects of its drive against a stub fixed
 in `808188a` — 47 checks against the stub, then 52, 0 failures, against a
 live instance on 2026-12-06 (a login, four tasks created through the admin
