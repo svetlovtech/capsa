@@ -13,11 +13,12 @@ and Fixed.
   process's start; a write is one request whose audit row is its last entry (a refused write writes no row); a page is
   a native read with one bound; `capsa doctor` says whether the server is reached and ready, and whether it keeps its
   graph in memory only.
-- **search** — A search by meaning and by words, and no model is called in either: the engine's vector index, and its
-  BM25 over a chunk's text with its own tokeniser — no language named, every chunk in the index from its write.
-  Measured on the graph through the product, 75 questions ([`docs/eval/helixdb.md`](docs/eval/helixdb.md),
-  2026-12-05): the vectors 80.0 % R@5, the words 58.6 %; 90.0 % with the cross-encoder `rerank-3-lite`, which is
-  opt-in (`CAPSA_RERANK_BASE_URL`) and judges the best chunk of each of the first twenty concepts.
+- **search** — A search by meaning and by words, and no LLM is called in either: the engine's vector index over the
+  query's embedding, and its BM25 over a chunk's text with its own tokeniser — no language named, every chunk in the
+  index from its write. Measured on the graph through the product, 75 questions, `Qwen/Qwen3-Embedding-8B` at 1024
+  dimensions ([`docs/eval/helixdb.md`](docs/eval/helixdb.md), 2026-12-05): the vectors 80.0 % R@5, the words 58.6 %;
+  90.0 % with the cross-encoder `rerank-3-lite` over recipe `v1` — opt-in (`CAPSA_RERANK_BASE_URL`), it judges the
+  best chunk of each of the first twenty concepts.
 - **search** — `CAPSA_EMBEDDINGS_RECIPE` (`v2`: the concept's title before the chunk's text — 88.6 % against 80.0 %
   R@5, [`docs/eval/presets.md`](docs/eval/presets.md)) and `CAPSA_EMBEDDINGS_DIM`; a vector's identity is the model,
   the recipe and the width, recorded per chunk — one of another identity is never ranked, and `capsa index` makes it
@@ -25,7 +26,7 @@ and Fixed.
   `CAPSA_FTS_NORM` (the Russian normalisation of the word search, opt-in).
 - **mcp** — The MCP server on the official Go SDK, revision 2026-07-28: a stateless core at `/mcp` and the same tools
   over stdio (`capsa mcp`). Twenty-one tools in five groups (`CAPSA_TOOLS`), an `outputSchema` a tool, a byte budget on
-  every answer (`CAPSA_MCP_MAX_RESULT_BYTES`), `expected_version` and `changed` on every write, `fields` on
+  every answer (`CAPSA_MCP_MAX_RESULT_BYTES`), `expected_version` and `changed` on every write of a concept, `fields` on
   `memory_search` and `memory_list`, `memory_edit` (a section edit), `memory_changes` (the change feed over the audit
   log, identifiers only), and `memory_inbox` by words (`q`) — 80.0 % R@5 against 72.5 % for a vector over the same
   episodes ([`docs/eval/inbox_words.md`](docs/eval/inbox_words.md)). `memory_put` is renamed `memory_store`; the old
