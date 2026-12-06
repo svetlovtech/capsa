@@ -165,7 +165,7 @@ func (s *Service) HasEmbeddings() bool { return s.embed != nil }
 // Bundles
 // ---------------------------------------------------------------------------
 
-// BundleInfo is a bundle with its concept count.
+// BundleInfo is a bundle with its counts and when it was made.
 type BundleInfo struct {
 	ID          string `json:"id"`
 	Slug        string `json:"slug"`
@@ -181,14 +181,21 @@ type BundleInfo struct {
 	Pending int `json:"pending_chunks"`
 	// Chunks is every chunk of the bundle; Indexed those with a vector of the
 	// configured identity — «chunks indexed of all» is the pair.
-	Chunks   int64           `json:"chunks"`
-	Indexed  int64           `json:"indexed"`
-	Settings json.RawMessage `json:"settings"`
+	Chunks  int64 `json:"chunks"`
+	Indexed int64 `json:"indexed"`
+	// EpisodesWaiting is the bundle's queue: notes memory_remember wrote
+	// that no agent consolidated yet.
+	EpisodesWaiting int64           `json:"episodes_waiting"`
+	Settings        json.RawMessage `json:"settings"`
+	// CreatedAt is the server's time of bundle.create (or of the import
+	// that made it).
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // ListBundles returns every bundle with its counts. One request: the store's
-// listing answers the concepts and the pending chunks of every bundle
-// together — never a count a bundle, which was 1 + 2N requests for N bundles.
+// listing answers the concepts, the pending and the indexed chunks and the
+// waiting episodes of every bundle together — never a count a bundle, which
+// was 1 + 2N requests for N bundles.
 func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	rows, err := s.repo.ListBundles(ctx, s.chunkIdentity())
 	if err != nil {
@@ -198,7 +205,8 @@ func (s *Service) ListBundles(ctx context.Context) ([]BundleInfo, error) {
 	for i := range rows {
 		r := &rows[i]
 		out = append(out, BundleInfo{ID: r.ID, Slug: r.Slug, Title: r.Title, Description: r.Description, OKFVersion: r.OKFVersion,
-			Concepts: r.Concepts, Pending: int(r.Pending), Chunks: r.Chunks, Indexed: r.Indexed, Settings: r.Settings})
+			Concepts: r.Concepts, Pending: int(r.Pending), Chunks: r.Chunks, Indexed: r.Indexed, EpisodesWaiting: r.Waiting,
+			Settings: r.Settings, CreatedAt: r.CreatedAt})
 	}
 	return out, nil
 }
