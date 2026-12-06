@@ -39,8 +39,9 @@ func BuildVersion() string {
 // VersionOf is the one rule of a version's text: `set` — what a build set
 // with -ldflags — whenever it is not the `dev` default; else the main
 // module's version of the build info without its leading `v`, a tag's
-// (`v0.2.0`) or a pseudo-version's (`v0.2.1-0.20261206…`). `(devel)` — a
-// build of a checkout — an empty version and no build info are `dev`.
+// (`v0.2.0`) or a pseudo-version's (`v0.2.1-0.20261206…`) — a build of
+// a clone names its commit that way. `(devel)` — a build with
+// `-buildvcs=false` — an empty version and no build info are `dev`.
 func VersionOf(set string, info *debug.BuildInfo) string {
 	if set != "dev" {
 		return set
