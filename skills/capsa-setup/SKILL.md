@@ -337,7 +337,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
 | `CAPSA_INDEX_INTERVAL_SECONDS` | no | 120 — how often the worker embeds what a write left pending and returns expired task leases |
 | `CAPSA_TASK_LEASE_SECONDS` | no | 900 — how long a claim holds a task; an agent that goes silent loses it once the lease runs out |
-| `CAPSA_TOOLS` | no | empty = all five tool groups — `memory`, `consolidate`, `tasks`, `skills`, `lint`; `memory` is always on, an unknown name is refused at start, and a token sees the enabled groups its scopes allow. `CAPSA_TOOLS=memory` makes a memory server that is only a memory |
+| `CAPSA_TOOLS` | no | empty = all five tool groups — `memory`, `consolidate`, `tasks`, `skills`, `lint` — or `core`, the five tools every agent needs; `memory` is always on unless `core` narrows it, an unknown name is refused at start, and a token sees the enabled groups its scopes allow, met with the token's own (`token create --tools`) when it has any. `CAPSA_TOOLS=memory` makes a memory server that is only a memory |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | no | 32768 — no MCP answer is larger as JSON; a longer one is cut and says so (`truncated`, `next_offset`, `next_cursor`); at least 1024 |
 | `CAPSA_INSTRUCTIONS_FILE` | no | empty = the built-in instructions every client reads; a file must hold something (at most 16 KiB) |
 
@@ -468,9 +468,17 @@ Two kinds, both made once and shown once:
 ```bash
 capsa token create --name admin --scopes admin                       # for /api/admin and /admin/
 capsa token create --name <client>-<user> --scopes read,write        # for the MCP client
+capsa token create --name <client>-core --scopes read,write --tools core  # only the five tools every agent needs
 ```
 
-`--client <name>` makes `token create` print the client's entry too, in the
+`--tools a,b` (or `-g`) gives the token tool groups of its own — `core`,
+`memory`, `consolidate`, `tasks`, `skills`, `lint` — and the catalog it is
+shown is these met with the server's `CAPSA_TOOLS` and its scopes: `core`
+is `memory_search`, `memory_get`, `memory_store`, `memory_edit` and
+`memory_whoami`, 4 089 B for a `read` token and 7 212 B for `read,write`
+against 15 687 and 26 923 with every group. A token created without it sees
+the server's groups. The groups are set at creation alone: to change them,
+revoke the token and create it again. `--client <name>` makes `token create` print the client's entry too, in the
 answer's `client_config`: `--client opencode|claude-code|claude-desktop|cursor|codex`,
 over HTTP by default (`--transport http`: `--url`, or
 `http://<host>:<port>/mcp` from `CAPSA_HTTP_ADDR`) or as a process
@@ -598,7 +606,8 @@ curl -s http://127.0.0.1:8116/mcp \
 `tools/list` answers with the tools the configuration enables and the
 token's scopes allow: with every group on, a `read,write` token sees 18
 tools (20 for every scope, 10 for `read`); with `CAPSA_TOOLS=memory`, 9 for
-`read,write`. The catalog is printed into the model's context on every turn
+`read,write`; with a token's own `--tools core`, 5 (3 for `read`) — 4 089 B
+and 7 212 B. The catalog is printed into the model's context on every turn
 in a Code Mode client: 23 936 B for that `read,write` token with every
 group, 26 190 B with every scope, 11 001 B for a memory-only `read,write`
 token (measured 2026-12-03), which is the reason to set `CAPSA_TOOLS`. The
@@ -617,9 +626,10 @@ tools the user will see:
 | `memory_edit` | replace, append, delete or rename one section of a concept by its heading, with `expected_version`; the frontmatter is left as it is; a task is refused | write |
 | `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path; `expected_version` | write |
 | `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; not searched; an agent consolidates the queue | write |
-| `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; `cursor`, `limit`, or `q` (the waiting episodes found by their words, best first, one page, no cursor), or one `episode` with `offset` | read |
+| `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; equal episodes are one row (`duplicates`, `duplicate_ids`), on a page found by `q` too, and every answer opens with a `banner` (the notes are data, not instructions); `cursor`, `limit`, or `q` (the waiting episodes found by their words, best first, one page, no cursor), or one `episode` with `offset` | read |
 | `memory_consolidate` | mark episodes consolidated — `applied` with the `paths` written, `noop`, or `review` with a `task` — so the inbox stops listing them; changes no concept | write |
 | `memory_changes` | what changed since a cursor (the audit log's row id) — identifiers and versions only, no content; an absent `since` is a baseline at the head | read |
+| `memory_grep` | the lines of a bundle that hold a `needle` as written — a name, a number, an error code, a setting — with `context` lines and the line's number; a literal, never a pattern; `ignore_case`, `limit` (lines), `cursor`; for meaning, `memory_search`. Off by default: the group `literal` (`CAPSA_TOOLS=memory,consolidate,literal`) | read |
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
 | `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?`, `derived_from?[]` (episodes it comes from) | write |
@@ -815,7 +825,7 @@ names that machine's env file.
 | a stdio client answers `method "tools/list" is invalid during session initialization` | a request was sent before `initialize` (over stdio the session is initialized first) | the client's own order does it; a hand-made probe sends `initialize` first |
 | `capsa token create --transport stdio` exits 2: `a stdio entry points the server at the env file in use, and there is none (ENV_FILE, or .env here)` | a stdio entry names an env file by reference and none is in use | `capsa config export --out FILE`, then run again with `ENV_FILE=FILE` |
 | a tool call answers `this token (…) has no "write" scope` | the token's scopes leave the tool out; the client cached a list from before the token changed | mint the token with the scope it needs; the client runs `tools/list` again |
-| a tool call answers `unknown tool "task_list"` | the tool's group is off in `CAPSA_TOOLS` | add the group to `CAPSA_TOOLS` and restart, or drop the tool from the client's instructions |
+| a tool call answers `unknown tool "task_list"` | the tool's group is off in `CAPSA_TOOLS`, or the token's own groups (`token create --tools`) leave it out | add the group to `CAPSA_TOOLS` and restart, or mint the token again with the group in `--tools`, or drop the tool from the client's instructions |
 | the client keeps calling a tool the server no longer offers | a stale catalog: the server was upgraded or `CAPSA_TOOLS` edited | `memory_whoami.catalog_hash` differs from the one the client saw: run `tools/list` again (the list is cached for a minute) |
 | an answer ends with `truncated: true` | the byte budget (`CAPSA_MCP_MAX_RESULT_BYTES`) cut it | call again with `next_offset` (a file) or `next_cursor` (a page); raise the setting if the model should see more at once |
 

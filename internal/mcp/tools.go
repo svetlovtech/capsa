@@ -421,9 +421,9 @@ type whoamiOutput struct {
 	// Version is the server's: a client tells an upgrade from it.
 	Version string `json:"version"`
 	// CatalogHash covers what decides the catalog this token is shown — the
-	// server's version, its instructions and its tool groups — for telling a
-	// changed catalog (CAPSA_TOOLS edited, an upgrade) from the one a client
-	// cached, without fetching tools/list again.
+	// server's version, its instructions, its tool groups and the token's
+	// own — for telling a changed catalog (CAPSA_TOOLS edited, an upgrade)
+	// from the one a client cached, without fetching tools/list again.
 	CatalogHash string `json:"catalog_hash"`
 }
 
@@ -798,7 +798,7 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 	}
 	out.Name, out.Scopes, out.AllBundles = tok.Name, tok.Scopes, tok.BundleIDs == nil
 	out.Bundles, out.Version = []string{}, s.opts.Version
-	out.CatalogHash = s.catalogHash()
+	out.CatalogHash = s.catalogHash(tok)
 	// A restricted token is shown slugs, which are what the tools take; the
 	// stored restriction is a list of ids.
 	bundles, err := s.svc.ListBundles(ctx)
@@ -814,10 +814,12 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 }
 
 // catalogHash is what decides the catalog a token is shown: the server's
-// version, its instructions and its tool groups. A token's scopes do not
-// change, so for one token the hash moves only between server starts.
-func (s *Server) catalogHash() string {
-	sum := sha256.Sum256([]byte(s.opts.Version + "\x00" + s.opts.Instructions + "\x00" + strings.Join(s.groups, ",")))
+// version, its instructions, its tool groups and the token's own — the groups
+// its catalog is met with. A token's scopes and groups do not change, so for
+// one token the hash moves only between server starts.
+func (s *Server) catalogHash(tok *store.Token) string {
+	met := strings.Join(s.groups.met(toolGroupsOf(tok)), ",")
+	sum := sha256.Sum256([]byte(s.opts.Version + "\x00" + s.opts.Instructions + "\x00" + strings.Join(s.groups, ",") + "\x00" + met))
 	return hex.EncodeToString(sum[:8])
 }
 

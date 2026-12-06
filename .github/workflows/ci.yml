@@ -198,8 +198,8 @@ jobs:
           exit 1
 
       # A skip is not a pass, and a pattern that matches nothing is not a
-      # run: the passed top-level tests are counted against the TestLive
-      # functions of the file.
+      # run: the passed top-level tests are counted against every TestLive
+      # function of the package, whatever file it is in.
       - name: The live tests
         run: |
           if ! go test -race -count=1 -json ./internal/helixdb/ -run '^TestLive' > live.json; then
@@ -213,7 +213,7 @@ jobs:
             jq -r '.Test' skipped.json
             exit 1
           fi
-          want="$(grep -c -E '^func TestLive' internal/helixdb/live_test.go)"
+          want="$(grep -h -c -E '^func TestLive' internal/helixdb/*_test.go | awk '{ s += $1 } END { print s + 0 }')"
           echo "live tests passed: $(wc -l < passed.txt) of $want defined"
           test "$(wc -l < passed.txt)" -eq "$want"
 

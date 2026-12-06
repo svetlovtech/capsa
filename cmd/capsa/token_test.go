@@ -24,8 +24,18 @@ func TestTokenCommands(t *testing.T) {
 	assert.Equal(t, "agent", got["name"])
 	assert.Equal(t, []any{"read", "write"}, got["scopes"], "the comma-separated list is split")
 	assert.Nil(t, got["bundles"], "no restriction")
+	assert.NotContains(t, got, "tools", "a token without --tools has the installation's groups: the field is absent")
 	assert.Contains(t, got["note"], "shown once")
 	assert.NotContains(t, got, "client_config", "only --client prints one")
+
+	code, out = runArgs(t, "token", "create", "--name", "lean", "--tools", "core, tasks")
+	require.Equal(t, exitOK, code, out.stderr)
+	assert.Equal(t, []any{"core", "tasks"}, mustJSON(t, out)["tools"], "the token's own groups: sorted, as the service keeps them")
+	code, out = runArgs(t, "token", "create", "--name", "never", "--tools", "nope")
+	assert.Equal(t, exitUsage, code, "a name that is no group's is a usage error")
+	assert.Contains(t, out.stderr, "--tools is a comma-separated list of")
+	code, _ = runArgs(t, "token", "revoke", "--name", "never")
+	assert.Equal(t, exitFail, code, "a refused list mints no token")
 
 	tests := []struct {
 		name string
