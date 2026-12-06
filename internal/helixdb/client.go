@@ -228,7 +228,7 @@ func Pause(p RetryPolicy, seed uint64, attempt int) time.Duration {
 	// which gosec cannot see.
 	binary.LittleEndian.PutUint64(b[:], uint64(attempt)) // #nosec G115 -- the attempt counts from one
 	_, _ = h.Write(b[:])
-	span := uint64(pause/4 + 1) // #nosec G115 -- the pause is above zero
+	span := uint64(pause/4 + 1)                  // #nosec G115 -- the pause is above zero
 	return pause + time.Duration(h.Sum64()%span) // #nosec G115 -- a remainder: below a quarter of the pause
 }
 
