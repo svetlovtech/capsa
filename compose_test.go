@@ -2,8 +2,11 @@ package capsa
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -57,8 +60,9 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 	// An unset value is off, not a default written there — for the reranker
 	// and the embeddings, and for the settings that only ever pass through:
 	// the tool groups, the fallback endpoint and the data-collection request.
-	// The base URL and the width pass through the same way, with the profile's
-	// value as the second default (TestComposeLocalEmbeddingsProfile).
+	// The base URL passes through the same way, with the profile's value as
+	// the second default; the width is a bare entry now
+	// (TestComposeLocalEmbeddingsProfile).
 	for _, k := range []string{"CAPSA_RERANK_BASE_URL", "CAPSA_TOOLS",
 		"CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "CAPSA_EMBEDDINGS_DATA_COLLECTION",
 		"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS"} {
@@ -74,9 +78,10 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 	// host's value — the .env beside the compose file included — and stays
 	// unset without one, so no default is written here twice, and a restored
 	// graph comes up under the identity its vectors were made with once the
-	// operator sets the recipe. The width is not bare: it carries the
-	// profile's value as its second default, because the profile's model has
-	// a width of its own (TestComposeLocalEmbeddingsProfile).
+	// operator sets the recipe. The width is bare the same way: capsa's
+	// default (1024 since 2026-12-06) is the profile model's own, and an
+	// operator's model of another width gets its value from the host or the
+	// .env (TestComposeLocalEmbeddingsProfile).
 	var bareNames []string
 	for k, isBare := range bare {
 		if isBare {
@@ -84,8 +89,9 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 		}
 	}
 	slices.Sort(bareNames)
-	assert.Equal(t, []string{"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_RECIPE"}, bareNames,
-		"no default here, not even an empty one")
+	assert.Equal(t, []string{
+		"CAPSA_EMBEDDINGS_DIM", "CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_RECIPE",
+	}, bareNames, "no default here, not even an empty one")
 }
 
 // profileDefault cuts the default out of `${NAME:-<default>}`; found is
@@ -151,11 +157,12 @@ func TestComposeLocalEmbeddingsProfile(t *testing.T) {
 		env[name] = value
 	}
 	assert.Equal(t, "${CAPSA_EMBEDDINGS_BASE_URL:-${COMPOSE_PROFILES:+http://embeddings:8080/v1}}", env["CAPSA_EMBEDDINGS_BASE_URL"])
-	assert.Equal(t, "${CAPSA_EMBEDDINGS_DIM:-${COMPOSE_PROFILES:+${CAPSA_LOCAL_EMBEDDINGS_DIM:-1024}}}", env["CAPSA_EMBEDDINGS_DIM"])
+	assert.Contains(t, capsa.Environment, "CAPSA_EMBEDDINGS_DIM",
+		"the width is a bare entry: no default written here, capsa's own (1024) is the model's")
 	assert.Equal(t, "${CAPSA_EMBEDDINGS_MODEL:-${COMPOSE_PROFILES:+${CAPSA_LOCAL_EMBEDDINGS_MODEL:-BAAI/bge-m3}}}", env["CAPSA_EMBEDDINGS_MODEL"])
 
 	// One model for the server and for capsa — a name written twice must not
-	// drift apart — and one width, the model's own.
+	// drift apart.
 	assert.Contains(t, embeddings.Command, "--model-id ${CAPSA_LOCAL_EMBEDDINGS_MODEL:-")
 	served, okServed := profileDefault("CAPSA_LOCAL_EMBEDDINGS_MODEL", embeddings.Command)
 	asked, okAsked := profileDefault("CAPSA_LOCAL_EMBEDDINGS_MODEL", env["CAPSA_EMBEDDINGS_MODEL"])
@@ -175,12 +182,84 @@ func TestComposeLocalEmbeddingsProfile(t *testing.T) {
 	assert.Contains(t, env["CAPSA_EMBEDDINGS_BASE_URL"], "http://embeddings:"+servedPort+"/v1", "and where capsa asks")
 	assert.Contains(t, embeddings.Command, "--max-client-batch-size 64")
 	assert.Regexp(t, `--max-batch-tokens [1-9][0-9]*\b`, embeddings.Command)
-	width, okWidth := profileDefault("CAPSA_LOCAL_EMBEDDINGS_DIM", env["CAPSA_EMBEDDINGS_DIM"])
-	require.True(t, okWidth)
-	assert.Equal(t, "1024", width, "bge-m3's own width: a model without MRL is not cut")
-	// The instruction is the one bare entry: unset, the server sends the named
-	// model what it expects — and a model outside the Qwen family expects none.
+	// The profile's model needs no query instruction of its own: unset, the
+	// server sends the named model what it expects — and a model outside the
+	// Qwen family expects none.
 	assert.Empty(t, queryInstructionOf(served), "the profile's model needs no query instruction of its own")
+}
+
+// composePlugin probes for the compose plugin once; the rendering below
+// needs it and not the daemon.
+var composePlugin = sync.OnceValue(func() error {
+	return exec.Command("docker", "compose", "version").Run()
+})
+
+// composeConfig runs `docker compose config` (docker compose v2.40.3) with
+// the given variables and nothing else in the environment, and returns the
+// capsa service's resolved environment: nil for a bare name whose variable
+// is unset, a pointer to "" for an entry resolved empty. It skips where the
+// compose plugin is not installed. The project directory is an empty one, so
+// a .env beside the compose file — the operator's, on a host that follows
+// the README — is not read: the cases are what the environment alone makes.
+func composeConfig(t *testing.T, vars ...string) map[string]*string {
+	t.Helper()
+	if err := composePlugin(); err != nil {
+		t.Skipf("docker compose is not available: %v", err)
+	}
+	compose, err := filepath.Abs("docker-compose.yml")
+	require.NoError(t, err)
+	cmd := exec.Command("docker", "compose", "--project-directory", t.TempDir(), "-f", compose, "config")
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, vars...)
+	out, err := cmd.Output()
+	require.NoError(t, err)
+	var doc struct {
+		Services map[string]struct {
+			// The resolved file carries the environment as a map, and a
+			// bare name whose variable is unset resolves to null.
+			Environment map[string]*string `yaml:"environment"`
+		} `yaml:"services"`
+	}
+	require.NoError(t, yaml.Unmarshal(out, &doc))
+	svc, ok := doc.Services["capsa"]
+	require.True(t, ok, "the capsa service is in the resolved file")
+	return svc.Environment
+}
+
+// The resolved file is what the container gets: the profile's server and its
+// model when COMPOSE_PROFILES names the profile, the operator's variables
+// over them, and a width of the operator's reaching the container with the
+// profile on and off. The width carries no default in the file — a bare
+// name resolves to null, and capsa's default (1024) is the profile model's
+// own.
+func TestComposeConfigResolvesTheEntries(t *testing.T) {
+	const url = "CAPSA_EMBEDDINGS_BASE_URL=https://example.test/v1"
+
+	// The profile on, nothing else set: the local server, its model, and no
+	// width entry with a value.
+	env := composeConfig(t, "COMPOSE_PROFILES=local-embeddings")
+	require.NotNil(t, env["CAPSA_EMBEDDINGS_BASE_URL"])
+	assert.Equal(t, "http://embeddings:8080/v1", *env["CAPSA_EMBEDDINGS_BASE_URL"])
+	require.NotNil(t, env["CAPSA_EMBEDDINGS_MODEL"])
+	assert.Equal(t, "BAAI/bge-m3", *env["CAPSA_EMBEDDINGS_MODEL"])
+	assert.Nil(t, env["CAPSA_EMBEDDINGS_DIM"], "no default written in the compose file")
+
+	// The profile off, the operator's URL alone: the endpoint passes, no
+	// model and no width comes with it.
+	env = composeConfig(t, url)
+	require.NotNil(t, env["CAPSA_EMBEDDINGS_BASE_URL"])
+	assert.Equal(t, "https://example.test/v1", *env["CAPSA_EMBEDDINGS_BASE_URL"])
+	require.NotNil(t, env["CAPSA_EMBEDDINGS_MODEL"])
+	assert.Empty(t, *env["CAPSA_EMBEDDINGS_MODEL"])
+	assert.Nil(t, env["CAPSA_EMBEDDINGS_DIM"])
+
+	// A width of the operator's reaches the container, the profile off…
+	env = composeConfig(t, url, "CAPSA_EMBEDDINGS_DIM=768")
+	require.NotNil(t, env["CAPSA_EMBEDDINGS_DIM"])
+	assert.Equal(t, "768", *env["CAPSA_EMBEDDINGS_DIM"])
+	// …and on.
+	env = composeConfig(t, "COMPOSE_PROFILES=local-embeddings", url, "CAPSA_EMBEDDINGS_DIM=512")
+	require.NotNil(t, env["CAPSA_EMBEDDINGS_DIM"])
+	assert.Equal(t, "512", *env["CAPSA_EMBEDDINGS_DIM"])
 }
 
 // One HelixDB image everywhere it exists: the compose file's server, the CI
