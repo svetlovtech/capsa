@@ -36,7 +36,7 @@ type LiteralMatch struct {
 	// Line is the line's number in the concept's content, from 1.
 	Line int `json:"line"`
 	// Text is the line, without its line break.
-	Text   string `json:"text"`
+	Text   string   `json:"text"`
 	Before []string `json:"before"`
 	After  []string `json:"after"`
 
@@ -63,8 +63,8 @@ type literalChunk struct {
 // shown — the last one included. The zero value is the start.
 type LiteralPos struct {
 	Key   string `json:"key"`
-	Ord   int `json:"ord"`
-	Lines int `json:"lines"`
+	Ord   int    `json:"ord"`
+	Lines int    `json:"lines"`
 }
 
 // holds reports whether the line has the needle, as the query folds. The
@@ -196,7 +196,7 @@ func placeLiteral(matches []LiteralMatch, chunks []literalChunk, key, content, b
 // follows. Each line carries the position behind it (LiteralMatch.Pos).
 type LiteralPage struct {
 	Matches []LiteralMatch `json:"matches"`
-	Next    *LiteralPos `json:"next"`
+	Next    *LiteralPos    `json:"next"`
 }
 
 // literalRounds bounds the requests one page makes. A round that brought a

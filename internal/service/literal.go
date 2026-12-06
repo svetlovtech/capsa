@@ -53,7 +53,7 @@ type GrepQuery struct {
 // when the bundle was walked through and nothing follows.
 type GrepPage struct {
 	Matches []store.LiteralMatch `json:"matches"`
-	Next    *store.LiteralPos `json:"next"`
+	Next    *store.LiteralPos    `json:"next"`
 }
 
 // Grep finds the lines of the bundle's concepts that hold the needle as
