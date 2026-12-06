@@ -91,6 +91,30 @@ func TestAdminTaskBoard(t *testing.T) {
 	assert.False(t, hasLease, "a card nobody holds carries no lease")
 	assert.NotContains(t, r.raw, "content", "the board carries no body")
 
+	// The journal on the card: the count and the newest note, as it is
+	// stored — the older ones are the journal's page, not the card's; a
+	// card without a note carries none.
+	var newest map[string]any
+	for _, text := range []string{"first note", "the newest note"} {
+		n := call(t, h, "POST", "/api/admin/bundles/ops/tasks/notes", admin, fmt.Sprintf(`{"path":"tasks/b","text":%q}`, text))
+		require.Equal(t, http.StatusCreated, n.status, n.raw)
+		newest = n.obj()["note"].(map[string]any)
+	}
+	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/board", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	open = columnsOf(t, r.obj()["columns"])["open"]
+	b = cardOf(t, open, "tasks/b")
+	assert.Equal(t, float64(2), b["notes"])
+	note := b["last_note"].(map[string]any)
+	assert.Equal(t, "the newest note", note["text"])
+	assert.Equal(t, newest["id"], note["id"], "the newest, not the first")
+	assert.Equal(t, newest["at"], note["at"])
+	assert.Equal(t, newest["actor"], note["actor"])
+	_, hasNote := cardOf(t, open, "tasks/c")["last_note"]
+	assert.False(t, hasNote, "a card without a note carries none")
+	assert.NotContains(t, r.raw, "first note", "the older notes are the journal's page")
+	assert.NotContains(t, r.raw, "content", "the board carries no body")
+
 	// A page: one card a column, and Open says it has more.
 	r = call(t, h, "GET", "/api/admin/bundles/ops/tasks/board?limit=1", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
