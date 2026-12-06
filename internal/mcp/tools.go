@@ -833,7 +833,7 @@ func (s *Server) conflict(path string, err error) error {
 	}
 	switch {
 	case expected == 0:
-		return fmt.Errorf("%s exists, at version %d; memory_get it, then put with expected_version %d — or another path", path, stored, stored)
+		return fmt.Errorf("%s exists, at version %d; memory_get it, then memory_store it with expected_version %d — or another path", path, stored, stored)
 	case stored == 0:
 		return fmt.Errorf("%s does not exist; expected version %d — put without expected_version, or 0, to create it", path, expected)
 	}

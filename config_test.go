@@ -922,6 +922,21 @@ func TestNewRepoEnsuresTheIndexes(t *testing.T) {
 	require.NotNil(t, indexes, "the doctor examines the indexes: %v", report.Checks)
 	assert.Equal(t, StatusFailed, indexes.Status)
 	assert.Equal(t, refused.Error(), indexes.Detail, "NewRepo says what the doctor says")
+	// The `vectors` check names `capsa index` only while the indexes agree
+	// with the configuration: here that command is refused as every process
+	// is, so the check counts nothing and points at the `indexes` check.
+	named := func(report *Report) Check {
+		for _, c := range report.Checks {
+			if c.Name == "vectors" {
+				return c
+			}
+		}
+		return Check{Name: "none"}
+	}
+	shut := named(mustDoctor(t, client, WithVectorIdentity("m@v2")))
+	assert.Equal(t, StatusWarn, shut.Status, "%v", shut)
+	assert.Contains(t, shut.Detail, "not counted while the indexes disagree")
+	assert.NotContains(t, shut.Fix, "capsa index", "the fix would name a way out that is shut")
 
 	// Dropped, the narrow indexes are built again at the width the provider
 	// names — the way out the doctor's fix names.
@@ -930,6 +945,20 @@ func TestNewRepoEnsuresTheIndexes(t *testing.T) {
 	}
 	_, err = withProvider.NewRepo(t.Context(), client)
 	require.NoError(t, err)
+	// The indexes agree with the configuration again: the check counts —
+	// an empty graph answers that every stored vector is the configured
+	// one's, and a waiting one would name `capsa index` again.
+	open := named(mustDoctor(t, client, WithVectorIdentity("m@v2")))
+	assert.Equal(t, StatusOK, open.Status, "%v", open)
+	assert.Contains(t, open.Detail, "every stored vector")
+}
+
+// mustDoctor is the doctor's report on client at the shipped width.
+func mustDoctor(t *testing.T, client *helixdb.Client, opts ...DoctorOption) *Report {
+	t.Helper()
+	report, err := Doctor(t.Context(), client, uint(VectorDim), false, nil, opts...)
+	require.NoError(t, err)
+	return report
 }
 
 // The shipped recipe is v2 — the concept's title before the chunk's text: on

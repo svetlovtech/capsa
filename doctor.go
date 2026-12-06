@@ -110,6 +110,10 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 	}
 	var conflict *helixdb.DefinitionConflictError
 	var build *helixdb.IndexBuildError
+	// The vectors are counted only while the indexes agree with the
+	// configuration: under another definition `capsa index` is refused as
+	// every process is, and a fix naming it would point at a shut way out.
+	indexesAgree := err == nil
 	switch {
 	case err == nil:
 		r.add("indexes", StatusOK, fmt.Sprintf("%d of the graph's %d indexes built this run, the rest already there", len(built), len(helixdb.Indexes(dim))), "")
@@ -137,7 +141,11 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 		r.add("users", StatusOK, fmt.Sprintf("%d users", len(users)), "")
 	}
 	if cfg.identity != "" {
-		r.vectors(ctx, client, dim, cfg.identity)
+		if indexesAgree {
+			r.vectors(ctx, client, dim, cfg.identity)
+		} else {
+			r.add("vectors", StatusWarn, "the stored vectors are not counted while the indexes disagree with the configuration", "none until the indexes check is met: its fix is the way out")
+		}
 	}
 	// The server's own checks: a failure is one here, a warning one here, a
 	// skipped check left out. storage.durability is the store's own: said
