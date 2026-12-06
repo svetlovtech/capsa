@@ -397,7 +397,8 @@ func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
 
 	const token = "a-session-token-nobody-issued-000000"
 	sum := sha256.Sum256([]byte(token))
-	secrets := []string{alicePassword, token, hex.EncodeToString(sum[:])}
+	secrets := make([]string, 0, 5)
+	secrets = append(secrets, alicePassword, token, hex.EncodeToString(sum[:]))
 	var answers []string
 	ask := func(req *http.Request, status int, name string) {
 		rec := write(mux, req)

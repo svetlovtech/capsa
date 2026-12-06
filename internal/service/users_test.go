@@ -590,19 +590,25 @@ func TestThePasswordsKeyIsComparedInConstantTime(t *testing.T) {
 	}
 }
 
+// hashOf is what `capsa user add` stores for a password.
+func hashOf(t *testing.T, password string) string {
+	t.Helper()
+	h, err := hashPassword(password)
+	require.NoError(t, err)
+	return h
+}
+
 // A password is verified against the user's hash or against the dummy's, and
 // against nothing else. The dummy is a hash of the same scheme, count and
 // lengths as a real one, so a login that does not exist costs the same work
 // as a wrong password — by construction, since no timing is measured — and
 // the one refusal tells nothing of whether the login exists.
 func TestAnUnknownLoginCostsTheSameWork(t *testing.T) {
-	dummy := dummyHash()
-	real, err := hashPassword(testPassword)
-	require.NoError(t, err)
-	d, r := strings.Split(dummy, "$"), strings.Split(real, "$")
-	require.Equal(t, r[:2], d[:2], "the scheme and the count")
+	dummy, made := dummyHash(), hashOf(t, testPassword)
+	d, m := strings.Split(dummy, "$"), strings.Split(made, "$")
+	require.Equal(t, m[:2], d[:2], "the scheme and the count")
 	require.Equal(t, []int{22, 43}, []int{len(d[2]), len(d[3])}, "a salt of 16 bytes and a key of 32")
-	require.NotEqual(t, r[2], d[2], "another salt")
+	require.NotEqual(t, m[2], d[2], "another salt")
 	require.True(t, verifyPassword(dummy, ""), "a well-formed hash of the scheme: the work is done, not skipped")
 
 	var against []string
