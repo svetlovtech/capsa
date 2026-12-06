@@ -36,7 +36,7 @@
   the Skill vocabulary of `tasks.go` and the folder parser of `skill_folder.go`, and the Skill rules leave the
   linter's registry with their ids retired in `docs/lint.md`, never to be used again.
 - **refactor** — The code no path of the product reached, with the tests that reached it alone: `Server.Service`, `bearer.WithToken`,
-  `store.PageOf` and `store.Decode`; `okf.ValidateSkillFile` stays for an importer of the package, deprecated in favour of `ValidateSkillFiles`.
+  `store.PageOf` and `store.Decode`.
 
 ## [0.2.0] - 2026-12-06
 

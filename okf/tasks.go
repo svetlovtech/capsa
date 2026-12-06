@@ -13,9 +13,6 @@ const (
 	// TaskType marks a task: a unit of work an agent claims with a lease,
 	// does, and closes.
 	TaskType = "Task"
-	// SkillType marks a skill: a concept whose body is the instruction
-	// text an agent follows.
-	SkillType = "Skill"
 )
 
 // Task statuses live in the OKF `status` field. §5.4 keeps the vocabulary
@@ -131,31 +128,4 @@ func NormalizeDependency(target string) (string, bool) {
 		return "", false
 	}
 	return p, true
-}
-
-// SkillNameKey is the frontmatter key holding a skill's name: the `name` key
-// an Agent Skills SKILL.md has, so that a skills directory reads the same
-// after an import.
-const SkillNameKey = "name"
-
-// SkillName returns the skill's name: the frontmatter `name`, "" when absent.
-func (c *Concept) SkillName() string { return str(c.Frontmatter[SkillNameKey]) }
-
-// MaxSkillName is the longest skill name.
-const MaxSkillName = 64
-
-// ValidSkillName reports whether name can be a skill's name: 1..64 lower-case
-// ASCII letters, digits and hyphens — the name grammar of Agent Skills, and
-// one that is safe as a path segment.
-func ValidSkillName(name string) bool {
-	if name == "" || len(name) > MaxSkillName {
-		return false
-	}
-	for _, r := range name {
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
-			continue
-		}
-		return false
-	}
-	return true
 }
