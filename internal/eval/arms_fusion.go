@@ -96,8 +96,9 @@ func (a Fusion) String() string {
 // ParseArm reads what `--arm` takes: one of Arms, then `+cut-05` at most once.
 func ParseArm(s string) (Fusion, error) {
 	name, cut, found := strings.Cut(s, "+")
-	if !slices.Contains(Arms, name) {
-		return Fusion{}, fmt.Errorf("%w: %q — %s", ErrUnknownArm, s, strings.Join(Arms, ", "))
+	// The PPR arms (arms_ppr.go) ride the same flag, without the cut.
+	if !slices.Contains(Arms, name) && !IsPPR(name) {
+		return Fusion{}, fmt.Errorf("%w: %q — %s", ErrUnknownArm, s, strings.Join(slices.Concat(Arms, PPRArms), ", "))
 	}
 	if found && cut != Cut05 {
 		return Fusion{}, fmt.Errorf("%w: %q — the switch is +%s", ErrUnknownArm, s, Cut05)
@@ -259,6 +260,13 @@ func ask(ctx context.Context, svc *service.Service, tok *store.Token, text strin
 			return nil, fmt.Errorf("the search: %w", err)
 		}
 		return res, nil
+	}
+	if IsPPR(a.Fusion) {
+		// A PPR arm ranks one leg's candidates (arms_ppr.go).
+		if a.Cut {
+			return nil, fmt.Errorf("%w: %q — %s takes no +%s", ErrUnknownArm, a.String(), a.Fusion, Cut05)
+		}
+		return askPPR(ctx, svc, tok, text, limit, a.Fusion)
 	}
 	// A leg is asked by the name the query takes and answers by the
 	// service's own: the words are asked as "word" and answer as "fts".
