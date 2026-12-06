@@ -42,12 +42,19 @@ func Wrap(svc *service.Service, scope string, next http.Handler) http.Handler {
 			writeError(w, http.StatusServiceUnavailable, "Token storage is unavailable, try again later")
 			return
 		}
-		if scope != "" && !tok.HasScope(scope) {
-			writeError(w, http.StatusForbidden, fmt.Sprintf("this token (%s) has no %q scope", tok.Name, scope))
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tokenKey, tok)))
+		serve(w, r, tok, scope, next)
 	})
+}
+
+// serve lets an authenticated token through when it carries the scope: the
+// token is in the request's context, as From reads it. The scope check of
+// Wrap and of the session's gate is this one.
+func serve(w http.ResponseWriter, r *http.Request, tok *store.Token, scope string, next http.Handler) {
+	if scope != "" && !tok.HasScope(scope) {
+		writeError(w, http.StatusForbidden, fmt.Sprintf("this token (%s) has no %q scope", tok.Name, scope))
+		return
+	}
+	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tokenKey, tok)))
 }
 
 // WithToken returns ctx carrying tok, as Wrap does once it has

@@ -1,0 +1,779 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	gotoken "go/token" // the package has its `token`: a credential of the tests
+	"io"
+	"log/slog"
+	"net"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/testdb"
+)
+
+const testPassword = "correct horse battery staple"
+
+// fakeClock is the throttle's clock in a test: it moves when a test moves
+// it, and no test sleeps.
+type fakeClock struct{ at time.Time }
+
+func (c *fakeClock) now() time.Time { return c.at }
+
+func throttled(t *testing.T, svc *Service) *fakeClock {
+	t.Helper()
+	c := &fakeClock{at: time.Unix(1_800_000_000, 0)}
+	svc.throttle.now = c.now
+	return c
+}
+
+func addUser(t *testing.T, svc *Service, login string) *store.User {
+	t.Helper()
+	u, err := svc.AddUser(context.Background(), "cli:user", login, testPassword)
+	require.NoError(t, err)
+	return u
+}
+
+// recentRows answers the audit log's last rows, newest first.
+func recentRows(t *testing.T, repo *store.Repo, n int) []store.AuditEntry {
+	t.Helper()
+	rows, err := repo.RecentAudit(context.Background(), n)
+	require.NoError(t, err)
+	return rows
+}
+
+// reasonsOf answers the reasons of the session.login rows, newest first.
+func reasonsOf(t *testing.T, rows []store.AuditEntry) []string {
+	t.Helper()
+	var reasons []string
+	for _, row := range rows {
+		if row.Action != "session.login" {
+			continue
+		}
+		var detail struct {
+			Reason string `json:"reason"`
+		}
+		require.NoError(t, json.Unmarshal(row.Detail, &detail))
+		reasons = append(reasons, detail.Reason)
+	}
+	return reasons
+}
+
+// assertNoPassword fails when a row carries any of the secrets.
+func assertNoPassword(t *testing.T, rows []store.AuditEntry, secrets ...string) {
+	t.Helper()
+	for _, row := range rows {
+		text := row.Actor + " " + row.Path + " " + string(row.Detail)
+		for _, secret := range secrets {
+			require.NotContains(t, text, secret)
+		}
+	}
+}
+
+func TestPasswordHashHoldsTheScheme(t *testing.T) {
+	h, err := hashPassword(testPassword)
+	require.NoError(t, err)
+	parts := strings.Split(h, "$")
+	require.Len(t, parts, 4)
+	require.Equal(t, "pbkdf2-sha256", parts[0])
+	require.Equal(t, "600000", parts[1])
+	require.Len(t, parts[2], 22) // 16 bytes, base64url
+	require.Len(t, parts[3], 43) // 32 bytes, base64url
+	require.True(t, verifyPassword(h, testPassword))
+	require.False(t, verifyPassword(h, testPassword+"x"))
+	require.False(t, verifyPassword("", testPassword), "an empty hash refuses")
+	require.False(t, verifyPassword("pbkdf2-sha256$many$salt$key", testPassword), "a count that is not a number refuses")
+	require.False(t, verifyPassword("pbkdf2-sha256$600000$!$!", testPassword), "a salt that is not base64url refuses")
+	// A user is never JSON with its hash, and a hash of another make
+	// refuses: the count is the string's own.
+	other, err := pbkdf2Encoded(testPassword, []byte("0123456789abcdef"), 1000, keyBytes)
+	require.NoError(t, err)
+	require.True(t, verifyPassword(other, testPassword))
+	require.False(t, verifyPassword(other, "another password"))
+	raw, err := json.Marshal(&store.User{Login: "alice", PasswordHash: h})
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), h)
+}
+
+func TestLoginThrottleCountsPerKey(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+	newTh := func() (*loginThrottle, *fakeClock) {
+		th := newLoginThrottle()
+		clock := &fakeClock{at: start}
+		th.now = clock.now
+		return th, clock
+	}
+	spend := func(th *loginThrottle, keys ...string) {
+		for range LoginFailures {
+			require.False(t, th.refused(keys...))
+			th.fail(keys...)
+		}
+	}
+
+	t.Run("the fifth inside the window is refused for the rest of it", func(t *testing.T) {
+		th, clock := newTh()
+		spend(th, "login:alice")
+		require.True(t, th.refused("login:alice"))
+		clock.at = clock.at.Add(LoginWindow - time.Second)
+		require.True(t, th.refused("login:alice"), "trying does not extend the minute: a refusal counts nothing")
+		clock.at = clock.at.Add(time.Second)
+		require.False(t, th.refused("login:alice"), "the window ended")
+	})
+	t.Run("a login and a peer count apart", func(t *testing.T) {
+		th, _ := newTh()
+		spend(th, loginKeys("alice", "10.0.0.1")...)
+		require.Equal(t, 2, th.size())
+		require.True(t, th.refused(loginKeys("alice", "10.0.0.2")...), "per login, from another peer")
+		require.True(t, th.refused(loginKeys("bob", "10.0.0.1")...), "per peer, another login")
+		require.False(t, th.refused(loginKeys("bob", "10.0.0.2")...), "another login from another peer is not refused")
+	})
+	t.Run("a login without a peer counts its login alone", func(t *testing.T) {
+		th, _ := newTh()
+		spend(th, loginKeys("alice", "")...)
+		require.Equal(t, 1, th.size(), "an empty peer is no key")
+		require.True(t, th.refused(loginKeys("alice", "10.0.0.9")...))
+	})
+	t.Run("a success forgets the count of its keys", func(t *testing.T) {
+		th, _ := newTh()
+		spend(th, loginKeys("alice", "10.0.0.1")...)
+		th.forget(loginKeys("alice", "10.0.0.1")...)
+		require.False(t, th.refused("login:alice"))
+		require.False(t, th.refused("peer:10.0.0.1"))
+	})
+	t.Run("the sweep drops the windows that ended and keeps the live ones", func(t *testing.T) {
+		th, clock := newTh()
+		th.fail("login:old")
+		clock.at = clock.at.Add(10 * time.Minute)
+		for i := range throttleSweep - 1 {
+			th.fail("login:fill-" + time.Duration(i).String())
+		}
+		require.Equal(t, throttleSweep, th.size())
+		// The map is at its cap: the one window that ended goes, the fill
+		// — made at the clock's minute — stays, and the new key goes in.
+		th.fail("login:new")
+		require.Equal(t, throttleSweep, th.size())
+		require.False(t, th.refused("login:old"), "the window that ended was swept")
+	})
+	t.Run("a login outside the grammar is one key", func(t *testing.T) {
+		th, _ := newTh()
+		require.Equal(t, []string{"login:", "peer:10.0.0.1"}, loginKeys("not a login!", "10.0.0.1"))
+		spend(th, loginKeys("not a login!", "10.0.0.1")...)
+		require.Equal(t, 2, th.size())
+		require.True(t, th.refused(loginKeys("also;invalid", "10.0.0.1")...), "every name that cannot sign in shares the count")
+		require.False(t, th.refused(loginKey("alice")), "a name that could sign in is a key of its own")
+	})
+	t.Run("at the cap no new key enters, the keys there still count", func(t *testing.T) {
+		th, clock := newTh()
+		in := "login:fill-" + time.Duration(7).String()
+		for i := range throttleCap {
+			th.fail("login:fill-" + time.Duration(i).String())
+		}
+		require.Equal(t, throttleCap, th.size())
+		th.fail("login:beyond")
+		require.Equal(t, throttleCap, th.size(), "the map stops at its cap")
+		require.False(t, th.refused("login:beyond"), "a key that could not enter counts nothing")
+		for range LoginFailures - 1 {
+			th.fail(in)
+		}
+		require.True(t, th.refused(in), "a key that is in still counts")
+		clock.at = clock.at.Add(LoginWindow)
+		th.fail("login:after")
+		require.Equal(t, 1, th.size(), "the windows that ended were swept, and the key went in")
+	})
+}
+
+func TestTheFifthLoginIsRefusedForTheRestOfTheMinute(t *testing.T) {
+	svc, _ := newService(t, nil)
+	addUser(t, svc, "alice")
+	clock := throttled(t, svc)
+	ctx := context.Background()
+	for range LoginFailures {
+		_, _, err := svc.Login(ctx, "alice", "wrong password", "10.0.0.1")
+		require.ErrorIs(t, err, ErrBadLogin)
+	}
+	clock.at = clock.at.Add(30 * time.Second)
+	// The fifth inside the minute is refused with the right password, and
+	// by the other login too: the peer spent its failures as the login did.
+	_, _, err := svc.Login(ctx, "alice", testPassword, "10.0.0.1")
+	require.ErrorIs(t, err, ErrLoginThrottled)
+	addUser(t, svc, "bob")
+	_, _, err = svc.Login(ctx, "bob", testPassword, "10.0.0.1")
+	require.ErrorIs(t, err, ErrLoginThrottled)
+	tokens := make([]string, 0, 5)
+	bobToken, _, err := svc.Login(ctx, "bob", testPassword, "10.0.0.2")
+	require.NoError(t, err, "another login from another peer is not refused")
+	tokens = append(tokens, bobToken)
+	// The rest of the minute, and no more.
+	clock.at = clock.at.Add(31 * time.Second)
+	aliceToken, _, err := svc.Login(ctx, "alice", testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	tokens = append(tokens, aliceToken, "never-issued")
+	// A refusal leaves no session behind, and counts a row with its reason.
+	rows := recentRows(t, svc.repo, 20)
+	// Newest first: two logins, two refusals, four failures.
+	require.Equal(t, []string{"", "", "throttled", "throttled", "password", "password", "password", "password"}, reasonsOf(t, rows)[:8])
+	assertNoPassword(t, rows, append(tokens, testPassword, "wrong password")...)
+}
+
+func TestLoginSessionAndLogout(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+	u := addUser(t, svc, "Alice")
+	require.Equal(t, "alice", u.Login, "a login is stored in lowercase")
+	require.Empty(t, u.PasswordHash)
+
+	token, sess, err := svc.Login(ctx, "ALICE", testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	require.Len(t, token, 43, "32 bytes, base64url")
+	require.Equal(t, u.ID, sess.UserID)
+	require.Equal(t, DefaultSessionTTL, sess.ExpiresAt.Sub(sess.CreatedAt).Round(time.Millisecond))
+	require.Empty(t, sess.Hash)
+	// The store holds the hash alone, and it is not what the cookie carries.
+	stored, err := repo.GetSession(ctx, hashToken(token))
+	require.NoError(t, err)
+	require.Equal(t, sess.ID, stored.ID)
+	require.NotEqual(t, token, stored.Hash)
+	require.Len(t, stored.Hash, 64)
+
+	// A live session is a token with the admin scope alone and no bundle
+	// restriction: skills is not implied.
+	tok, err := svc.SessionToken(ctx, token)
+	require.NoError(t, err)
+	require.Equal(t, []string{store.ScopeAdmin}, tok.Scopes)
+	require.False(t, tok.HasScope(store.ScopeSkills))
+	require.False(t, tok.HasScope(store.ScopeRead))
+	require.True(t, tok.AllowsBundle("any-bundle"))
+	require.Equal(t, sess.ID, tok.ID)
+	require.Equal(t, "user:"+u.ID, tok.Name)
+	me, err := svc.UserOfSession(ctx, token)
+	require.NoError(t, err)
+	require.Equal(t, "alice", me.Login)
+	require.Empty(t, me.PasswordHash)
+	require.Empty(t, me.DisabledAt)
+
+	// A token nobody issued, an empty one and a padded one are unknown.
+	_, err = svc.SessionToken(ctx, strings.Repeat("A", 43))
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = svc.SessionToken(ctx, "")
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = svc.SessionToken(ctx, token+"=")
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	// The logout ends it; a second one finds nothing to end.
+	require.NoError(t, svc.Logout(ctx, token))
+	_, err = svc.SessionToken(ctx, token)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, svc.Logout(ctx, token), store.ErrNotFound)
+	require.ErrorIs(t, svc.Logout(ctx, "never-issued"), store.ErrNotFound)
+
+	// The rows: the logout, the login, the user — and the login's name alone.
+	rows := recentRows(t, repo, 10)
+	actions := make([]string, len(rows))
+	for i, row := range rows {
+		actions[i] = row.Action
+		if row.Action == "user.add" {
+			require.Equal(t, "cli:user", row.Actor)
+		} else {
+			require.Equal(t, "user:alice", row.Actor)
+		}
+	}
+	require.Equal(t, []string{"session.logout", "session.login", "user.add"}, actions)
+	assertNoPassword(t, rows, testPassword, token)
+
+	// One user per name, however it is typed.
+	_, err = svc.AddUser(ctx, "cli:user", "aLICE", testPassword)
+	require.ErrorIs(t, err, store.ErrLoginTaken)
+	_, _, err = svc.Login(ctx, "alice", testPassword, "")
+	require.NoError(t, err, "a login without a peer counts its login alone")
+}
+
+func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
+	svc, _ := newService(t, nil)
+	ctx := context.Background()
+	addUser(t, svc, "alice")
+	// An unknown login, a wrong password and a disabled user answer the
+	// one error: which one is wrong is not told.
+	_, _, err := svc.Login(ctx, "nobody", testPassword, "10.0.0.9")
+	require.ErrorIs(t, err, ErrBadLogin)
+	_, _, err = svc.Login(ctx, "alice", "wrong password", "10.0.0.9")
+	require.ErrorIs(t, err, ErrBadLogin)
+	_, _, err = svc.Login(ctx, "alice", testPassword, "10.0.0.9")
+	require.NoError(t, err, "three failures are not four")
+	_, err = svc.SetUserDisabled(ctx, "cli:user", "alice", true)
+	require.NoError(t, err)
+	_, _, err = svc.Login(ctx, "alice", testPassword, "10.0.0.9")
+	require.ErrorIs(t, err, ErrBadLogin)
+	rows := recentRows(t, svc.repo, 20)
+	// Newest first: the disabled user, the one that opened, two failures.
+	require.Equal(t, []string{"disabled", "", "password", "password"}, reasonsOf(t, rows))
+	// A refused row names a peer and its reason; a row of a login that is
+	// known names its user, and an unknown login is named nowhere (a
+	// password typed into the login's field must not reach the log).
+	var unknown string
+	for _, row := range rows {
+		if row.Action != "session.login" {
+			continue
+		}
+		if !strings.Contains(string(row.Detail), `"reason":"`) {
+			require.Equal(t, "user:alice", row.Actor)
+			continue
+		}
+		require.Contains(t, string(row.Detail), `"peer":"10.0.0.9"`)
+		if row.Actor == "" {
+			unknown = string(row.Detail)
+		} else {
+			require.Equal(t, "user:alice", row.Actor)
+		}
+	}
+	require.Equal(t, `{"peer":"10.0.0.9","reason":"password"}`, unknown)
+	assertNoPassword(t, rows, testPassword, "wrong password", "nobody")
+}
+
+func TestUsersFromTheCommandLine(t *testing.T) {
+	svc, _ := newService(t, nil)
+	ctx := context.Background()
+	_, err := svc.AddUser(ctx, "cli:user", "al", "short")
+	require.ErrorIs(t, err, ErrBadPassword)
+	_, err = svc.AddUser(ctx, "cli:user", "bad login!", testPassword)
+	require.ErrorIs(t, err, ErrBadLoginName)
+	_, err = svc.AddUser(ctx, "cli:user", "", testPassword)
+	require.ErrorIs(t, err, ErrBadLoginName)
+	addUser(t, svc, "alice")
+	addUser(t, svc, "bob")
+	users, err := svc.ListUsers(ctx)
+	require.NoError(t, err)
+	require.Len(t, users, 2)
+	require.Equal(t, "alice", users[0].Login)
+	require.Equal(t, "bob", users[1].Login)
+	for _, u := range users {
+		require.Empty(t, u.PasswordHash)
+	}
+
+	// A new password: the old one is refused, the new one opens.
+	bobToken, _, err := svc.Login(ctx, "bob", testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	require.ErrorIs(t, svc.SetUserPassword(ctx, "cli:user", "bob", "short"), ErrBadPassword)
+	require.NoError(t, svc.SetUserPassword(ctx, "cli:user", "bob", "another long password"))
+	_, _, err = svc.Login(ctx, "bob", testPassword, "10.0.0.1")
+	require.ErrorIs(t, err, ErrBadLogin)
+	_, _, err = svc.Login(ctx, "bob", "another long password", "10.0.0.1")
+	require.NoError(t, err)
+	_, err = svc.SessionToken(ctx, bobToken)
+	require.NoError(t, err, "a password change ends no session")
+
+	// A disabled user: the sessions go in the same call, the login is
+	// refused; enabled again, the new password opens.
+	n, err := svc.SetUserDisabled(ctx, "cli:user", "bob", true)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	_, err = svc.SessionToken(ctx, bobToken)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, _, err = svc.Login(ctx, "bob", "another long password", "10.0.0.1")
+	require.ErrorIs(t, err, ErrBadLogin)
+	n, err = svc.SetUserDisabled(ctx, "cli:user", "bob", true)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	n, err = svc.SetUserDisabled(ctx, "cli:user", "bob", false)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	_, _, err = svc.Login(ctx, "bob", "another long password", "10.0.0.1")
+	require.NoError(t, err)
+
+	// An unknown login is not an error of the database.
+	require.ErrorIs(t, svc.SetUserPassword(ctx, "cli:user", "nobody", testPassword), store.ErrNotFound)
+	_, err = svc.SetUserDisabled(ctx, "cli:user", "nobody", true)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, svc.SetUserPassword(ctx, "cli:user", "bad login!", testPassword), ErrBadLoginName)
+
+	rows := recentRows(t, svc.repo, 30)
+	actions := make([]string, 0, len(rows))
+	for _, row := range rows {
+		actions = append(actions, row.Action)
+		if row.Action != "session.login" {
+			require.Equal(t, "cli:user", row.Actor)
+		}
+	}
+	// Newest first.
+	require.Equal(t, []string{
+		"session.login", "user.enable", "session.login",
+		"session.delete", "user.disable", "session.login",
+		"session.login", "user.passwd", "session.login",
+		"user.add", "user.add",
+	}, actions)
+	assertNoPassword(t, rows, testPassword, "another long password", bobToken)
+}
+
+func TestExpireSessionsByTheJanitor(t *testing.T) {
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+	u := addUser(t, svc, "alice")
+	token, _, err := svc.Login(ctx, "alice", testPassword, "")
+	require.NoError(t, err)
+	// A session that ended before it was made: on the server's clock, it
+	// has run out the moment the next request reads it — no sleep.
+	_, err = repo.CreateSession(ctx, u.ID, hashToken("ran-out"), -time.Second, nil)
+	require.NoError(t, err)
+	n, err := svc.ExpireSessions(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	n, err = svc.ExpireSessions(ctx)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	// The live one stands.
+	_, err = svc.SessionToken(ctx, token)
+	require.NoError(t, err)
+}
+
+// ---------------------------------------------------------------------------
+// The console's sign-in against SECURITY.md (2026-12-06): every claim of its
+// paragraph with the test that proves it. What is a property of the code's
+// shape — a comparison nobody else makes, a log call's arguments — is pinned
+// on the syntax tree; no timing is measured (a slow machine would break it).
+// ---------------------------------------------------------------------------
+
+// traced is a node of a function's syntax tree with its ancestors, the node's
+// parent last.
+type traced struct {
+	node ast.Node
+	line []ast.Node
+}
+
+// ancestry walks a function and records every node under it with its line.
+type ancestry struct {
+	nodes []traced
+	line  []ast.Node
+}
+
+func (a *ancestry) Visit(n ast.Node) ast.Visitor {
+	if n == nil {
+		a.line = a.line[:len(a.line)-1]
+		return nil
+	}
+	a.nodes = append(a.nodes, traced{n, append(a.line[:0:0], a.line...)})
+	a.line = append(a.line, n)
+	return a
+}
+
+// tracedFunc parses file — a non-test file of this package — and answers its
+// function name with every node under it.
+func tracedFunc(t *testing.T, file, name string) []traced {
+	t.Helper()
+	parsed, err := parser.ParseFile(gotoken.NewFileSet(), file, nil, 0)
+	require.NoError(t, err)
+	var fn *ast.FuncDecl
+	for _, d := range parsed.Decls {
+		if f, ok := d.(*ast.FuncDecl); ok && f.Name.Name == name {
+			fn = f
+		}
+	}
+	require.NotNil(t, fn, "%s has no function %s", file, name)
+	a := &ancestry{}
+	ast.Walk(a, fn)
+	return a.nodes
+}
+
+// parent answers the node's parent.
+func (tr traced) parent() ast.Node { return tr.line[len(tr.line)-1] }
+
+// exprText is an expression as it was written.
+func exprText(e ast.Node) string {
+	var b bytes.Buffer
+	_ = printer.Fprint(&b, gotoken.NewFileSet(), e)
+	return b.String()
+}
+
+// The known answers of PBKDF2-HMAC-SHA-256 are RFC 7914's, section 11 (read
+// 2026-12-06) — made by another implementation, so the name of the scheme is
+// the function: c = 1 checks the PRF and the padding, c = 80,000 the chain of
+// the iterations. The parameters are what `capsa user add` stores: OWASP's
+// count for PBKDF2-HMAC-SHA-256, 600,000 (its Password Storage Cheat Sheet,
+// read 2026-12-06), a random salt of 16 bytes and a key of 32.
+func TestThePasswordHashIsPBKDF2HMACSHA256(t *testing.T) {
+	known := []struct {
+		password string
+		salt     []byte
+		iter     int
+		block1   string // the vector's first block: a key of 32 bytes is that alone
+	}{
+		{"passwd", []byte("salt"), 1, "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"},
+		{"Password", []byte("NaCl"), 80_000, "4ddcd8f60b98be21830cee5ef22701f9641a4418d04c0414aeff08876b34ab56"},
+	}
+	for _, k := range known {
+		block, err := hex.DecodeString(k.block1)
+		require.NoError(t, err)
+		want := "pbkdf2-sha256$" + strconv.Itoa(k.iter) + "$" +
+			base64.RawURLEncoding.EncodeToString(k.salt) + "$" + base64.RawURLEncoding.EncodeToString(block)
+		stored, err := pbkdf2Encoded(k.password, k.salt, k.iter, keyBytes)
+		require.NoError(t, err)
+		require.Equal(t, want, stored, "RFC 7914, section 11: %q", k.password)
+		require.True(t, verifyPassword(stored, k.password), "verified by the same function")
+		require.False(t, verifyPassword(stored, k.password+"x"))
+	}
+
+	// The salt is random: one password never makes one string twice, and
+	// neither carries the password.
+	first, err := hashPassword(testPassword)
+	require.NoError(t, err)
+	second, err := hashPassword(testPassword)
+	require.NoError(t, err)
+	for _, h := range []string{first, second} {
+		parts := strings.Split(h, "$")
+		require.Equal(t, []string{"pbkdf2-sha256", "600000"}, parts[:2])
+		salt, err := base64.RawURLEncoding.DecodeString(parts[2])
+		require.NoError(t, err)
+		key, err := base64.RawURLEncoding.DecodeString(parts[3])
+		require.NoError(t, err)
+		require.Len(t, salt, saltBytes)
+		require.Len(t, key, keyBytes)
+		require.True(t, verifyPassword(h, testPassword))
+		require.NotContains(t, h, testPassword)
+	}
+	require.NotEqual(t, first, second)
+	require.NotEqual(t, strings.Split(first, "$")[2], strings.Split(second, "$")[2])
+}
+
+// The key derived from the password and the key that was stored are touched
+// by nothing but crypto/subtle.ConstantTimeCompare — no `==` of Go's, no
+// bytes.Equal, no return, no log call — and the count read from the stored
+// string is bounded. That the comparison takes the same time whatever differs
+// is the standard library's word; this pins that it is the one comparison.
+func TestThePasswordsKeyIsComparedInConstantTime(t *testing.T) {
+	const compare = "subtle.ConstantTimeCompare"
+	nodes := tracedFunc(t, "users.go", "verifyPassword")
+	comparisons := 0
+	for _, tr := range nodes {
+		ident, ok := tr.node.(*ast.Ident)
+		if !ok || (ident.Name != "key" && ident.Name != "want") {
+			continue
+		}
+		switch p := tr.parent().(type) {
+		case *ast.AssignStmt: // its own declaration
+			require.Equal(t, gotoken.DEFINE, p.Tok, "%s", ident.Name)
+		case *ast.CallExpr:
+			switch exprText(p.Fun) {
+			case "len": // how long what was stored is: no byte of it
+			case compare:
+				comparisons++
+			default:
+				t.Fatalf("%s reaches %s", ident.Name, exprText(p))
+			}
+		default:
+			t.Fatalf("%s is used by %s", ident.Name, exprText(tr.parent()))
+		}
+	}
+	require.Equal(t, 2, comparisons, "the derived key and the stored one, in one comparison")
+	for _, tr := range nodes {
+		call, ok := tr.node.(*ast.CallExpr)
+		if !ok || exprText(call.Fun) != compare {
+			continue
+		}
+		cmp := tr.parent()
+		require.Len(t, call.Args, 2)
+		expr, ok := cmp.(*ast.BinaryExpr)
+		require.True(t, ok, "compared: %s", exprText(cmp))
+		require.Equal(t, gotoken.EQL, expr.Op, "ConstantTimeCompare answers 1 for equal")
+		_, lit := expr.Y.(*ast.BasicLit)
+		require.True(t, lit && expr.X == call, "%s", exprText(expr))
+	}
+}
+
+// hashOf is what `capsa user add` stores for a password.
+func hashOf(t *testing.T, password string) string {
+	t.Helper()
+	h, err := hashPassword(password)
+	require.NoError(t, err)
+	return h
+}
+
+// A password is verified against the user's hash or against the dummy's, and
+// against nothing else. The dummy is a hash of the same scheme, count and
+// lengths as a real one, so a login that does not exist costs the same work
+// as a wrong password — by construction, since no timing is measured — and
+// the one refusal tells nothing of whether the login exists.
+func TestAnUnknownLoginCostsTheSameWork(t *testing.T) {
+	dummy, made := dummyHash(), hashOf(t, testPassword)
+	d, m := strings.Split(dummy, "$"), strings.Split(made, "$")
+	require.Equal(t, m[:2], d[:2], "the scheme and the count")
+	require.Equal(t, []int{22, 43}, []int{len(d[2]), len(d[3])}, "a salt of 16 bytes and a key of 32")
+	require.NotEqual(t, m[2], d[2], "another salt")
+	require.True(t, verifyPassword(dummy, ""), "a well-formed hash of the scheme: the work is done, not skipped")
+
+	var against []string
+	for _, tr := range tracedFunc(t, "users.go", "Login") {
+		if call, ok := tr.node.(*ast.CallExpr); ok && exprText(call.Fun) == "verifyPassword" {
+			against = append(against, exprText(call.Args[0]))
+		}
+	}
+	require.Equal(t, []string{"dummyHash()", "u.PasswordHash"}, against)
+}
+
+// No log call of the file takes a password, a hash or a token: not as an
+// argument, not as the attribute of one.
+func TestNoLogCallNamesThePasswordOrAToken(t *testing.T) {
+	parsed, err := parser.ParseFile(gotoken.NewFileSet(), "users.go", nil, 0)
+	require.NoError(t, err)
+	var logs int
+	ast.Inspect(parsed, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		fn, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		switch fn.Sel.Name {
+		case "Warn", "Info", "Error", "Debug": // a logger's
+		default:
+			return true
+		}
+		logs++
+		for _, arg := range call.Args {
+			text := exprText(arg)
+			for _, word := range []string{"assword", "oken", "ash"} {
+				if strings.Contains(text, word) {
+					t.Errorf("a log call takes %q: %s", text, exprText(call))
+				}
+			}
+		}
+		return true
+	})
+	require.Positive(t, logs, "the capture met the calls: %d", logs)
+}
+
+// A session is absolute: no use moves its end, and `last_seen_at` is written
+// by nothing — the store's request that would write it has no caller. Its key
+// in the store is the SHA-256 of what the cookie carries (the vector of FIPS
+// 180-2, made by another implementation too on 2026-12-06), and two sign-ins
+// are two sessions: no token is issued twice or fixed by another.
+func TestASessionIsAbsoluteAndItsHashIsSHA256(t *testing.T) {
+	require.Equal(t, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hashToken("abc"),
+		"the vector of FIPS 180-2 for abc")
+	svc, repo := newService(t, nil)
+	ctx := context.Background()
+	addUser(t, svc, "alice")
+	token, _, err := svc.Login(ctx, "alice", testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	before, err := repo.GetSession(ctx, hashToken(token))
+	require.NoError(t, err)
+	require.Equal(t, hashToken(token), before.Hash, "the store holds the SHA-256 of the token")
+	require.Len(t, before.Hash, 64)
+	for range 3 {
+		_, err = svc.SessionToken(ctx, token)
+		require.NoError(t, err)
+		_, err = svc.UserOfSession(ctx, token)
+		require.NoError(t, err)
+	}
+	after, err := repo.GetSession(ctx, hashToken(token))
+	require.NoError(t, err)
+	require.Equal(t, before.ExpiresAt, after.ExpiresAt, "not renewed by use")
+	require.Equal(t, DefaultSessionTTL, after.ExpiresAt.Sub(after.CreatedAt).Round(time.Millisecond))
+	require.Nil(t, after.LastSeenAt)
+
+	other, _, err := svc.Login(ctx, "alice", testPassword, "10.0.0.1")
+	require.NoError(t, err)
+	require.NotEqual(t, token, other, "another sign-in, another token")
+	require.NoError(t, svc.Logout(ctx, token))
+	_, err = svc.SessionToken(ctx, other)
+	require.NoError(t, err, "one session ends alone")
+}
+
+// The throttle's count is in the memory of the one process: two processes on
+// one graph count apart, each as strictly — a deployment of replicas has no
+// shared count. And a login that does not exist is a key of its own: its
+// failures refuse it from every peer, as a real one's do.
+func TestTheThrottleIsOneProcessesState(t *testing.T) {
+	ctx := context.Background()
+	repo := store.New(testdb.New(t))
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a, b := New(repo, nil, quiet, Config{}), New(repo, nil, quiet, Config{})
+	addUser(t, a, "alice")
+	for range LoginFailures {
+		_, _, err := a.Login(ctx, "nobody", "wrong password", "10.0.0.1")
+		require.ErrorIs(t, err, ErrBadLogin)
+	}
+	_, _, err := a.Login(ctx, "nobody", "wrong password", "10.0.0.2")
+	require.ErrorIs(t, err, ErrLoginThrottled, "its own key, from another peer")
+	_, _, err = a.Login(ctx, "alice", testPassword, "10.0.0.2")
+	require.NoError(t, err, "another login, another peer: not refused")
+	for range LoginFailures {
+		_, _, err = a.Login(ctx, "alice", "wrong password", "10.0.0.3")
+		require.ErrorIs(t, err, ErrBadLogin)
+	}
+	_, _, err = a.Login(ctx, "alice", testPassword, "10.0.0.4")
+	require.ErrorIs(t, err, ErrLoginThrottled, "its key: from another peer, with the right password")
+	_, _, err = b.Login(ctx, "alice", testPassword, "10.0.0.4")
+	require.NoError(t, err, "the other process counts from zero")
+}
+
+// closedStore is a client of a port nobody listens on: every request fails.
+func closedStore(t *testing.T) *helixdb.Client {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	c, err := helixdb.New("http://" + l.Addr().String())
+	require.NoError(t, err)
+	require.NoError(t, l.Close())
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// No log line and no error of the service carries the password, the password
+// typed into the login's field or the session's token — on the paths that log
+// (a refused login whose audit row cannot be written) and on those that
+// answer an error (a store that fails). The capture is proven to see the
+// lines: it must hold the one the audit row's failure writes.
+func TestNoLogLineOfTheServiceCarriesASecret(t *testing.T) {
+	var logs bytes.Buffer
+	svc, _, gun := faultService(t)
+	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	ctx := context.Background()
+	addUser(t, svc, "alice")
+	gun.refuse([]string{"session.login"})
+	_, _, err := svc.Login(ctx, "alice", testPassword+"-typed-wrong", "10.0.0.1")
+	require.ErrorIs(t, err, ErrBadLogin)
+	_, _, err = svc.Login(ctx, "a-password-typed-as-login", "wrong password", "10.0.0.1")
+	require.ErrorIs(t, err, ErrBadLogin)
+	require.Contains(t, logs.String(), "the audit row of a refused login", "the capture sees the lines")
+	gun.allow()
+	for range LoginFailures - 2 {
+		_, _, err = svc.Login(ctx, "alice", "wrong password", "10.0.0.1")
+		require.ErrorIs(t, err, ErrBadLogin)
+	}
+	_, _, err = svc.Login(ctx, "alice", testPassword, "10.0.0.1")
+	require.ErrorIs(t, err, ErrLoginThrottled)
+
+	// A store that fails: the errors answer, and none of them names a secret.
+	dead := New(store.New(closedStore(t)), nil, slog.New(slog.NewTextHandler(&logs, nil)), Config{})
+	token, _, err := svc.Login(ctx, "alice", testPassword, "10.0.0.9")
+	require.NoError(t, err)
+	_, _, loginErr := dead.Login(ctx, "alice", testPassword, "10.0.0.1")
+	_, sessionErr := dead.SessionToken(ctx, token)
+	_, meErr := dead.UserOfSession(ctx, token)
+	for _, err := range []error{loginErr, sessionErr, meErr, dead.Logout(ctx, token)} {
+		require.Error(t, err)
+		assertClean(t, "error: "+err.Error(), testPassword, token, hashToken(token), "wrong password")
+	}
+	assertClean(t, logs.String(), testPassword, token, hashToken(token), "wrong password", "a-password-typed-as-login")
+}
+
+// assertClean fails when text carries any of the secrets.
+func assertClean(t *testing.T, text string, secrets ...string) {
+	t.Helper()
+	for _, secret := range secrets {
+		require.NotContains(t, text, secret)
+	}
+}

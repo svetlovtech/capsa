@@ -105,6 +105,8 @@ type Service struct {
 	embed  embed.Provider // nil: full-text search only
 	logger *slog.Logger
 	cfg    Config
+	// throttle counts the failed logins (users.go).
+	throttle *loginThrottle
 }
 
 // New creates the service. provider may be nil: the service then searches
@@ -132,7 +134,7 @@ func New(repo *store.Repo, provider embed.Provider, logger *slog.Logger, cfg Con
 			logger.Debug("capsa: embeddings answered by the fallback endpoint", "host", host)
 		}
 	}
-	return &Service{repo: repo, embed: provider, logger: logger, cfg: cfg}
+	return &Service{repo: repo, embed: provider, logger: logger, cfg: cfg, throttle: newLoginThrottle()}
 }
 
 // failoverOf is the failover under a provider, if there is one: the
@@ -212,13 +214,14 @@ func (s *Service) embedName() string {
 
 // chunkIdentity is what a chunk's vector is recorded with and ranked by:
 // VectorIdentity of the configured model — its name, the recipe under v2
-// (`<model>@v2`) and the width when it is not the shipped 1024
-// (`<model>@512`). The identity of a stored vector is the model AND the
-// recipe AND the width — a vector is ranked only when the configured
+// (`<model>@v2`) and the width at any other width than 1024 and the
+// shipped one (`<model>@768`). The identity of a stored vector is the model
+// AND the recipe AND the width — a vector is ranked only when the configured
 // identity made it, and is made again while another did — so a recipe or a
 // width switch is like a model switch: every vector is made again at the
-// next index pass, and at 1024 under v1 the identity is the bare model name,
-// so every graph already stored stays valid. "" without a provider.
+// next index pass; at 1024 (store.FirstVectorDim) and at the shipped width
+// the identity carries no width, so every graph already stored stays valid.
+// "" without a provider.
 func (s *Service) chunkIdentity() string {
 	return VectorIdentity(s.embedName(), s.cfg.EmbeddingsTitleFirst, s.embedDim())
 }
@@ -903,6 +906,7 @@ func (s *Service) conceptRow(bundleID string, c *okf.Concept) *store.Concept {
 		BundleID: bundleID, Path: c.ID, Type: c.Type, Title: title, Description: c.Description, Tags: c.Tags,
 		Status: c.Status, StaleAfter: c.StaleAfter, StaleMalformed: c.StaleMalformed, SupersededBy: c.SupersededBy,
 		TrustTier: c.TrustTier(), Frontmatter: fm, Body: c.Body, Content: c.Content, ContentHash: hash(c.Content),
+		Rank: c.TaskRank(),
 	}
 }
 

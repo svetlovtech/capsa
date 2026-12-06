@@ -45,7 +45,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	repo := store.New(testdb.New(t))
-	svc := service.New(repo, embed.NewFake(1024), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	f := &fixture{svc: svc, plain: map[string]string{}}
 	f.srv = New(svc, Options{Version: "test"})
 	for name, scopes := range map[string][]string{
@@ -287,10 +287,10 @@ func TestToolsListPerScope(t *testing.T) {
 	for profile, want := range map[string][]string{
 		"reader": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "skill_list", "skill_get", "memory_whoami"},
 		"writer": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
-			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "memory_whoami"},
+			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "task_note", "skill_list", "skill_get", "memory_whoami"},
 		"skill": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
 		"admin": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
-			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
+			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "task_note", "skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"},
 	} {
 		t.Run(profile, func(t *testing.T) {
 			e := f.endpoint(t, f.plain[profile])
@@ -365,7 +365,7 @@ func TestSchemas(t *testing.T) {
 	for name, schema := range map[string]string{
 		"search": searchSchema, "get": getSchema, "list": listSchema, "remember": rememberSchema, "put": putSchema,
 		"deprecate": deprecateSchema, "whoami": whoamiSchema, "edit": editSchema, "lint": lintSchema,
-		"task_create": taskCreateSchema, "task_list": taskListSchema, "task_claim": taskClaimSchema, "task_update": taskUpdateSchema,
+		"task_create": taskCreateSchema, "task_list": taskListSchema, "task_claim": taskClaimSchema, "task_update": taskUpdateSchema, "task_note": taskNoteSchema,
 		"skill_list": skillListSchema, "skill_get": skillGetSchema, "skill_put": skillPutSchema, "skill_deprecate": skillDeprecateSchema,
 		"changes": changesSchema, "inbox": inboxSchema, "consolidate": consolidateSchema,
 	} {
@@ -562,7 +562,7 @@ func TestToolGroups(t *testing.T) {
 		"memory only": {"memory", memory},
 		"memory+lint": {" lint,memory ", append(slices.Clone(memory[:8:8]), "okf_lint", "memory_whoami")},
 		"tasks": {"tasks", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
-			"task_list", "task_claim", "task_create", "task_update", "memory_whoami"}},
+			"task_list", "task_claim", "task_create", "task_update", "task_note", "memory_whoami"}},
 		"skills": {"skills", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
 			"skill_list", "skill_get", "skill_put", "skill_deprecate", "memory_whoami"}},
 	} {
@@ -584,8 +584,8 @@ func TestToolGroups(t *testing.T) {
 			assert.Equal(t, "admin", e.must("memory_whoami", `{}`)["name"])
 		})
 	}
-	// Nothing given: every group, twenty tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 20)
+	// Nothing given: every group, twenty-one tools.
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 21)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
@@ -1163,6 +1163,64 @@ func TestTaskTools(t *testing.T) {
 	assert.Len(t, reader.must("task_list", `{"bundle":"ops","status":"all"}`)["tasks"].([]any), 3)
 	assert.Contains(t, reader.fails("task_claim", `{"bundle":"ops","next":true}`), `no "write" scope`)
 
+	// Cancel and reopen (journal 027): any writer cancels an open task and
+	// reopens a closed one — a new version each; the reader does neither.
+	cancelled := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"cancel"}`)
+	assert.Equal(t, "cancelled", cancelled["status"])
+	assert.Equal(t, float64(released["version"].(float64)+1), cancelled["version"])
+	assert.Contains(t, reader.fails("task_update", `{"bundle":"ops","path":"tasks/third","action":"reopen"}`), `no "write" scope`)
+	reopened := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"reopen"}`)
+	assert.Equal(t, "open", reopened["status"])
+	assert.Equal(t, float64(released["version"].(float64)+2), reopened["version"])
+
+	// The journal (P3b): a note is a node behind the task; the holder's
+	// lands, a fresh claim's answer carries the newest back, a read-scope
+	// token cannot leave one, another token's is refused with the holder
+	// named, and the byte budget cuts the last.
+	for i := range 12 {
+		note := e.must("task_note", fmt.Sprintf(`{"bundle":"ops","path":"tasks/third","text":"note %02d %s"}`, i, strings.Repeat("x", 200)))
+		assert.Equal(t, "tasks/third", note["path"])
+		assert.Positive(t, note["note"].(map[string]any)["id"])
+		assert.Contains(t, note["note"].(map[string]any), "at")
+		assert.NotContains(t, note["note"], "text", "the answer does not echo the text")
+	}
+	assert.Contains(t, reader.fails("task_note", `{"bundle":"ops","path":"tasks/third","text":"x"}`), `no "write" scope`)
+	assert.Contains(t, e.fails("task_note", `{"bundle":"ops","path":"tasks/ghost","text":"x"}`), "not found")
+	assert.Contains(t, e.fails("task_note", `{"bundle":"ops","path":"notes/plain","text":"x"}`), "not a task: notes/plain")
+	rivalPlain, _, err := f.svc.CreateToken(t.Context(), "test", "rival", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	rival := f.endpoint(t, rivalPlain)
+
+	// A fresh claim reads the journal's head back in its own request.
+	claimedAgain := e.must("task_claim", `{"bundle":"ops","path":"tasks/third"}`)
+	notes := claimedAgain["task"].(map[string]any)["notes"].([]any)
+	assert.Equal(t, true, notes[len(notes)-1].(map[string]any)["truncated"], "the last one is cut")
+	assert.Less(t, len(notes), 12, "not every note fits")
+	assert.NotContains(t, notes[0], "truncated", "the newest ones are whole")
+	// The holder notes freely; another token's note names the holder.
+	last := e.must("task_note", `{"bundle":"ops","path":"tasks/third","text":"the last word"}`)
+	assert.Contains(t, rival.fails("task_note", `{"bundle":"ops","path":"tasks/third","text":"rival"}`), "held by writer until")
+	// A renewal sends no request more: it carries no notes, as before.
+	renewed = e.must("task_claim", `{"bundle":"ops","path":"tasks/third"}`)
+	assert.NotContains(t, renewed["task"], "notes")
+	// Released and claimed again, the newest note is the first of the page.
+	e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"release"}`)
+	claimedAgain = e.must("task_claim", `{"bundle":"ops","path":"tasks/third"}`)
+	notes = claimedAgain["task"].(map[string]any)["notes"].([]any)
+	assert.Equal(t, last["note"].(map[string]any)["id"], notes[0].(map[string]any)["id"], "newest first")
+	assert.Equal(t, "the last word", notes[0].(map[string]any)["text"])
+	assert.Equal(t, f.token(t, "writer").ID, notes[0].(map[string]any)["actor"], "a note names the token by its id, as an audit row does")
+	// The listing counts the journal per task: the tasks without one say 0.
+	listed := reader.must("task_list", `{"bundle":"ops","status":"all"}`)["tasks"].([]any)
+	for _, row := range listed {
+		task := row.(map[string]any)
+		if task["path"] == "tasks/third" {
+			assert.Equal(t, float64(13), task["notes"], "twelve notes and the last word")
+		} else {
+			assert.Equal(t, float64(0), task["notes"], "%s has no journal", task["path"])
+		}
+	}
+
 	// Pages: a cursor walks the listing and is bound to it.
 	for i := range 25 {
 		f.put(t, "ops", "tasks/t-"+pad(i), "---\ntype: Task\ntitle: T"+pad(i)+"\n---\nT.\n")
@@ -1186,6 +1244,30 @@ func TestTaskTools(t *testing.T) {
 	}
 	assert.Len(t, seen, 28, "every task came through the pages")
 	assert.Contains(t, e.fails("task_list", `{"bundle":"ops","status":"done","cursor":`+js(cursor)+`}`), "another listing")
+}
+
+// The listing carries the board's order (P3g): every task answers a numeric
+// rank, and a task created later ranks after an earlier one — a new task
+// takes its creation instant where nobody arranged it. The reorder itself is
+// the admin API's alone.
+func TestTaskListCarriesRank(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+
+	e.must("task_create", `{"bundle":"ops","title":"First","body":"1."}`)
+	e.must("task_create", `{"bundle":"ops","title":"Second","body":"2."}`)
+
+	tasks := e.must("task_list", `{"bundle":"ops"}`)["tasks"].([]any)
+	require.Len(t, tasks, 2)
+	ranks := map[string]float64{}
+	for _, item := range tasks {
+		m := item.(map[string]any)
+		rank, ok := m["rank"].(float64)
+		require.True(t, ok, "%s: rank is a number, got %v", m["path"], m["rank"])
+		assert.Positive(t, rank, "%s carries a rank from its creation", m["path"])
+		ranks[m["path"].(string)] = rank
+	}
+	assert.Greater(t, ranks["tasks/second"], ranks["tasks/first"], "created later, ranked later")
 }
 
 // ---------------------------------------------------------------------------
@@ -1609,7 +1691,8 @@ func TestMemoryChanges(t *testing.T) {
 	assert.GreaterOrEqual(t, ahead["next_cursor"].(float64), last)
 	assert.Less(t, ahead["next_cursor"].(float64), last+1000)
 
-	// The feed says what the write was: the fifteen kinds are the service's;
+	// The feed says what the write was: the eighteen kinds are the service's —
+	// seventeen through the tools, the reorder's through the admin API;
 	// a skill with files is two rows, the files' the lower id.
 	se := f.endpoint(t, f.plain["skill"])
 	se.must("skill_put", `{"bundle":"ops","name":"feed","description":"d","body":"b","files":[{"path":"a.md","content":"A"}]}`)
@@ -1716,7 +1799,7 @@ func TestDeprecateChanged(t *testing.T) {
 // either the whole write is there or nothing of it is.
 func TestSkillFilesAtomic(t *testing.T) {
 	repo := store.New(testdb.New(t))
-	blocking := &blockingProvider{Provider: embed.NewFake(1024), started: make(chan struct{})}
+	blocking := &blockingProvider{Provider: embed.NewFake(store.VectorDim), started: make(chan struct{})}
 	svc := service.New(repo, blocking, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	f := &fixture{svc: svc, plain: map[string]string{}}
 	f.srv = New(svc, Options{Version: "test"})
@@ -1815,7 +1898,7 @@ func TestServeTransport(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, tools.Tools, 18, "the writer's tools")
+			require.Len(t, tools.Tools, 19, "the writer's tools")
 			assert.Equal(t, "memory_search", tools.Tools[0].Name, "in the house order")
 			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: "memory_get", Arguments: map[string]any{"bundle": "ops", "path": "hosts/contabo-main"}})
 			require.NoError(t, err)
@@ -2014,4 +2097,31 @@ func rules(findings []any) []string {
 		out = append(out, f.(map[string]any)["rule"].(string))
 	}
 	return out
+}
+
+// noted keeps the journal's head inside claimNotesBytes: the newest whole
+// notes that fit, the next cut to what fits — never splitting a character —
+// and nothing older after it; the bytes are measured on the typed values
+// the answer encodes.
+func TestNotedFitsTheByteBudgetOfNotes(t *testing.T) {
+	assert.Nil(t, noted(nil), "no notes, no field")
+	head := make([]store.TaskNote, 0, 40)
+	for i := range 40 {
+		head = append(head, store.TaskNote{ID: int64(i + 1), At: time.Date(2026, 12, 5, 8, 0, 0, 0, time.UTC), Actor: "worker", Text: strings.Repeat("мир", 80)})
+	}
+	got := noted(head)
+	require.Greater(t, len(got), 1)
+	assert.Less(t, len(got), len(head), "not every note fits")
+	assert.LessOrEqual(t, jsonBytes(got), claimNotesBytes)
+	for i := range got[:len(got)-1] {
+		assert.Equal(t, head[i].Text, got[i].Text, "the newest come whole, in order")
+		assert.False(t, got[i].Truncated)
+	}
+	last := got[len(got)-1]
+	assert.True(t, last.Truncated)
+	assert.True(t, utf8.ValidString(last.Text), "a cut never splits a character")
+	assert.Less(t, len(last.Text), len(head[len(got)-1].Text))
+	assert.Greater(t, jsonBytes(append(got[:len(got)-1:len(got)-1], taskNoteView{ID: last.ID, At: last.At, Actor: last.Actor, Text: head[len(got)-1].Text})), claimNotesBytes, "the last one whole would not fit")
+	short := noted([]store.TaskNote{{ID: 1, Text: "fine"}})
+	assert.Equal(t, []taskNoteView{{ID: 1, Text: "fine"}}, short)
 }

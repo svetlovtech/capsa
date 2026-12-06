@@ -89,6 +89,19 @@ listing is a Cypher `ORDER BY … LIMIT` with a projection.
 
 **A page takes one bound.** Two bounds walk the whole range between them.
 
+**A node without the indexed property is not in a range index**: a page on
+that index never returns it, bound or unbound — so an unbound page is never
+read as "all" ([journal 036](journal/036-2026-12-05-a-node-without-the-property-is-on-no-page-of-that-index.md)).
+Read on v0.0.21, 2026-12-05: a page `ORDER BY rank` with no bound, over
+tasks without `rank` beside ranked ones, handed the rank-less nodes back
+first in one run and left them out in another of the same setup; which of
+the two happens depends on what ran before on that server, and nothing
+asserts it (`internal/store/tasks_test.go`, the comment above
+`TestFillTaskRanks`). So a sort property is never left to be absent — a
+Task's `rank` is given by the write that makes the Task, on every lane — and
+what must find the nodes that lack a property pages on `key` and filters
+with `not has`.
+
 **A filter beside the range needs an equality index** on the filtered
 property: 4.7–6.3 ms with one; without it the walk goes on until `n` rows
 pass — 23 ms at one row in seven, 535–900 ms when the matches are far. `not`
@@ -105,6 +118,53 @@ traversal from the bundle node sorts the whole bundle on every page.
 20–100 concepts with their text; a Cypher literal list 6–12 ms; `UNWIND $ids
 … WHERE id(n) = i` 170–650 ms. A concept with its counts 3.8 ms, its chunks
 3.5 ms, two hops of links 1.5 ms.
+
+**The exact lookups are index hits** (measured 2026-12-06 on v0.0.21). Every
+read of `internal/store` by a full key was sent as the Repo sends it — the
+statement is the product's own, never a probe's — to an in-memory server
+holding the benchmark corpus as `capsa import --wrap` stores it without an
+embeddings provider (898 concepts, 5,758 chunks, all pending), then again
+after 20,000 rows of a label the graph does not use were written beside it,
+with no index on it. p50 / p95 in ms over 200 sends each
+(`BenchmarkST1Lookups`, in the tree; run with `-bench` alone):
+
+| The lookup — the Repo method | Its statement | What serves it | The corpus | Beside 20,000 rows |
+|---|---|---|---|---|
+| a bundle by its slug — `GetBundle` | a page with one equality filter (`Repo.Lookup`) | `bundle.slug`, unique | 0.63 / 0.86 | 0.65 / 0.85 |
+| a concept by its bundle and path — `GetConcept` | two requests: the bundle by its id, then the concept by its key | `bundle.id`; `concept.key`, unique — the bundle's slug and the path in one string | 3.21 / 4.23 | 3.28 / 4.28 |
+| a write's pre-read — `readConceptOf` | `Concept WHERE key = $v`, its chunks in the same request | `concept.key`, unique | 2.48 / 3.46 | 2.39 / 3.12 |
+| a chunk by its id — `OneByID` | `N($ids)`, the native id parameter | the node's own id | 0.45 / 0.61 | 0.50 / 0.61 |
+| a version by its number — `GetVersion` | the node by its id, `Out(HAS_VERSION)`, `version = $n` | the node's own id; the filter runs over one concept's versions | 0.51 / 0.64 | 0.49 / 0.77 |
+| the lease of a task — `GetTaskLease` | the node by its id, a predicate on it | the node's own id; no index on a lease property (the token is asked of one looked-up node alone, never of a label — `TestLeaseReadsNameNoMissingIndex`) | 0.61 / 0.78 | 0.62 / 0.91 |
+| a token by its hash and by its id — `GetTokenByHash`, `GetToken` | a page with one equality filter | `token.hash`, unique; `token.id` | 0.54 / 0.70; 0.52 / 0.63 | 0.52 / 0.71; 0.50 / 0.60 |
+| a session by its hash — `GetSession` | `Session WHERE hash = $v` and an expiry later than the server's clock | `session.hash`, unique | 0.77 / 1.00 | 0.71 / 0.87 |
+| a user by the login — `GetUserByLogin` | a page with one equality filter | `user.login`, unique | 0.49 / 0.61 | 0.51 / 0.63 |
+
+No lookup moved by a fifth — the rule this was measured against: the largest
+move of a p50 beside the 20,000 rows is +9.5 % (a chunk by its id), and the
+rest are within 9 % either way. The engine says the same: after the 4,000
+sends `queries.missing_indexes` was `pass`, "No missing index in 8234 recent
+queries". (`queries.unbounded_scans` named two shapes that read every
+element of a label — every Bundle node and every Token node, one query each —
+which no lookup sends.) Nothing in the table had to
+be rewritten, and the schema takes no index for it.
+
+Two tests hold it. `TestExactLookupsAreIndexHits` sends each lookup to a
+server of its own and reads the two checks right after it: a line about a
+label of the graph fails it, and its control — an equality on `$id` laid over
+the label's rows, the shape H1f removed — is named by the same server.
+`TestExactLookupLatency`, with the server of the pinned image (`HELIX_BIN`;
+it skips and says so without it), keeps the p50 of each under 20 ms on a stand
+of the corpus' size written by the store's own write (898 concepts of six
+small chunks) — six times the slowest lookup of the table, where the same
+lookups answered 0.38–0.98 ms p50.
+
+**What the stand held in memory for them** (the same server, `VmRSS`,
+2026-12-06): 392 MiB after the import of the corpus without its vectors, the
+same 392 MiB once the benchmark's own objects stood in it, and 388 MiB after
+2,000 lookups — ten lookups, 200 sends each: a lookup keeps nothing. The
+20,000 synthetic rows took it to 422 MiB (about 1.7 kB a row) and 2,000
+further lookups left it at 401 MiB.
 
 ## 4. The write path
 

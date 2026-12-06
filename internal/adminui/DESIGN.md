@@ -185,6 +185,8 @@ how many wait and since when (the oldest); one line says the console
 consolidates nothing. The episode log and the mark bar follow below it, as
 they are.
 
+**The board (the React screen at `/admin/board`).** Five columns under a rule each — open, in progress, done, failed, cancelled — never a card grid: a card is a row between rules, **its place in the margin** in tabular figures (the ledger's figure, as the playground's score), the title in the serif, the facts in the monospace; the first ready card of Open carries an ink rule at its left edge and the chip «Next for task_claim». **Keyboard first**: the grip at a card's left edge takes the arrows — up and down reorder the card in its column, left and right take it where a transition exists — and a live region names the column and the place; the pointer drags second, and nothing is animated, so nothing moves under `prefers-reduced-motion`. **A refused move is an alert**, not a silent return: the card's title, the column it stayed in, the server's reason and who holds it until when. «Updated 3 s ago» in place of a pulsing dot; a failed poll is a line with its reason and «Try again». One primary button a view («New task»); cancel and fail ask once in the dialog, reopen and a reorder do not.
+
 **Episode log and the mark bar.** The Episodes zone lists the newest notes
 with their place — `waiting` in the consolidation queue, or the outcome
 that took them out (`applied`, `noop`, `review`) — and `Cited by`, the
@@ -351,6 +353,30 @@ system Chrome, no browser download), twice:
    the history's scroll wrapper (the page 929 px wide at 768): a visible
    header now. Not run yet: the drive against a live instance.
 
+8. **The board (2026-12-05).** The same Chrome over the built bundle against a
+   stub of the routes the screen reads (`/me`, `/bundles`, a bundle's board,
+   the move, the reorder, the create and the audit — a stub with a state of
+   its own, where a refused move answers 403 with the card, and a stub-only
+   route lets «an agent» claim a card while the page is open): **47 checks,
+   0 failures**. The bundles; five columns in the order with their counts;
+   the cards in the board's order, the first ready card of Open marked; what
+   a card waits for by the name; the holder with the session, the harness and
+   the machine; the notes' count; the age of the last read. The keyboard: a
+   named grip, ArrowRight claims the card (the announce names the column and
+   the place, the focus follows the card), a claimed card does not move — an
+   alert with the reason and the holder —, ArrowUp and ArrowDown reorder
+   within the column. The menu: cancel asks once in the dialog, reopen does
+   not; a create sends `task_create`'s body and says where it landed. Kept
+   current: an agent's claim moves the card by the feed with one read of the
+   board, and no page action wrote a move. The four widths without a sideways
+   scroll (at 390 the columns scroll inside their wrapper), dark mode, one
+   `h1`, no skipped level, every button named, the targets 24px or more, no
+   storage, no console error. It found three defects, fixed: the card's menu
+   asked a question nothing rendered, the focus did not follow a moved card,
+   and a create's announce named no title. **Not run yet:** the drive against
+   a live instance (a login, an agent over `/mcp`), and the AA contrast gate
+   on this screen.
+
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
 empty state ran together without a space; the concept zone widened a 390px
@@ -382,8 +408,22 @@ token, so such a token could not enter the console at all.
    `h1`, every button named; no storage, no console error. It found three
    defects, fixed: Ctrl+S was not carried (the browser's Save dialog opened),
    the body was mounted without its contents, and the editor followed a route
-   change. **Not driven yet: a live instance** (a server, a login), and the
-   old viewer's 36 checks are not mapped onto this screen — the next run's.
+   change. **Against a live instance** (the binary of the branch, a
+   throwaway engine, a login; the content seeded through the admin API before
+   the browser opens): **53 checks, 0 failures** — the login form and the
+   sign-in, then the same way: the catalogue, the reader (the chunker's own
+   count, every chunk pending without an embeddings endpoint), the versions,
+   the restore, the editor's save, a real 409 and its two ways out, a file
+   the product refuses, the leave guard, a new concept, a lease the claim
+   made, a skill, the four widths, the AA gate on 123 texts in each mode. It
+   found one defect the stub hid: the screen read `GET /api/admin/bundles` as
+   an envelope, where the route answers the list itself — the bundles screen
+   said «No bundle yet» on a live instance; fixed, and the stub answers the
+   list too. The old viewer's 36 checks (item 1) are mapped in the report of
+   the step that built this screen: the viewer's own are here, the rest —
+   the gate, the strip, bundles made and deleted, the search, the tokens,
+   the aggregates, the audit, the restricted token, sign-out — are each
+   screen's own drive.
 
 ## Slop audit (2026-12-03)
 
