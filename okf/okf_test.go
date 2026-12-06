@@ -1,7 +1,6 @@
 package okf
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,7 +118,7 @@ func TestParseConceptRules(t *testing.T) {
 	// Duplicate keys are refused (a consumer MAY reject them, §4).
 	_, err = ParseConcept("i", "", []byte("---\ntype: x\ntype: y\n---\n"))
 	require.Error(t, err)
-	assert.False(t, errors.Is(err, ErrNotConcept))
+	assert.NotErrorIs(t, err, ErrNotConcept)
 
 	// A BOM and CRLF line endings do not make a concept unparseable.
 	c, err = ParseConcept("j", "", []byte("\ufeff---\r\ntype: x\r\n---\r\nbody\r\n"))
@@ -161,8 +160,8 @@ func TestIsConceptFileAndID(t *testing.T) {
 	assert.False(t, IsConceptFile("a/.b.md"))
 	assert.False(t, IsConceptFile("image.png"))
 	assert.Equal(t, "services/chat", ConceptID("services/chat.md"))
-	assert.Equal(t, "", ConceptID("../outside.md"))
-	assert.Equal(t, "", ConceptID("/abs.md"))
+	assert.Empty(t, ConceptID("../outside.md"))
+	assert.Empty(t, ConceptID("/abs.md"))
 }
 
 func TestResolvePath(t *testing.T) {

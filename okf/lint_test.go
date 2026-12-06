@@ -324,7 +324,7 @@ func TestLintConformantButUgly(t *testing.T) {
 	}, LintOptions{Now: lintNow})
 	assert.Zero(t, rep.Errors, "conformant")
 	assert.Greater(t, rep.Warnings, 10, "ugly")
-	assert.Greater(t, rep.Infos, 0)
+	assert.Positive(t, rep.Infos)
 }
 
 // The report is deterministic: ordered by path, line and rule, and equal
@@ -352,7 +352,7 @@ func TestLintReportOrder(t *testing.T) {
 	assert.Equal(t, []string{":0:OKF-W011", "a/Foo.md:1:OKF-I003", "a/Foo.md:2:OKF-I001", "a/Foo.md:2:OKF-I002"}, keys[:4])
 	assert.Equal(t, []string{"index.md:0:OKF-I008", "index.md:2:OKF-W020", "index.md:5:OKF-I009", "index.md:6:OKF-W015"}, keys[len(keys)-4:])
 	assert.Equal(t, []string{"c.md:7:OKF-I007", "c.md:7:OKF-W009", "c.md:7:OKF-W019"}, keysOf(lintFiles(t, map[string]string{"c.md": files["c.md"]}, LintOptions{Now: lintNow}), "c.md")[5:8])
-	assert.Equal(t, rep.Errors+rep.Warnings+rep.Infos, len(rep.Findings))
+	assert.Len(t, rep.Findings, rep.Errors+rep.Warnings+rep.Infos)
 	assert.Equal(t, 5, rep.Files, "four concepts and the index")
 	assert.Len(t, rep.Fixable(), 6, "the version, a title for each concept without one, and one description")
 
