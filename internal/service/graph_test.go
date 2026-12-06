@@ -167,8 +167,8 @@ func TestGraphKeepsAForeignBundleUnread(t *testing.T) {
 // starPaths is the stars of a view, in its order.
 func starPaths(g *Graph) []string {
 	out := make([]string, 0, len(g.Nodes))
-	for _, n := range g.Nodes {
-		out = append(out, n.Path)
+	for i := range g.Nodes {
+		out = append(out, g.Nodes[i].Path)
 	}
 	return out
 }
