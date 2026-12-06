@@ -192,12 +192,15 @@ they are.
 
 **Tokens and bundles (the React screen at `/admin/tokens`, 2026-12-06).** Two tables under one
 heading, and the two forms on the side. The tokens: a row a token — the name, the prefix, the
-scopes as chips (each carrying the tools it opens), the bundles or «all», created, **last used**
+scopes as chips in the form's order (each carrying the tools it opens; the API keeps them
+sorted by name), the bundles or «all», created, **last used**
 (the time and its age, «never» when no request carried it), active or revoked — and the revoke
 behind the dialog: one question, the safe answer focused. The minting form is the old page's,
 carried as it was (DESIGN.md, "Tokens form"). **The minted token is one dialog that cannot be
 opened again**: the plaintext is a prop of that dialog alone and is dropped when it closes — a
-read-only field, selected whole at a focus, a copy, the line that it is shown once; no storage
+read-only field that takes the focus when the dialog opens, the token selected whole (a copy
+is one keystroke, and no button that ends the only showing of it sits under Enter), a copy,
+the line that it is shown once; no storage
 of the browser sees a token or a session id. The bundles: the slug (a link into the content
 browser), the title, the concepts, chunks indexed of all, the episodes waiting, created — a
 bundle is made on the side and deleted behind the dialog, which says how many concepts, chunks
@@ -464,11 +467,38 @@ token, so such a token could not enter the console at all.
    the aggregates, the audit, the restricted token, sign-out — are each
    screen's own drive.
 
-10. **Tokens and bundles (2026-12-06).** Not run yet: the screen is built and its bundle is
-committed; the drive against a live instance (a token minted with the four scopes and a bundle
-restriction, the dialog and its copy; a `last_used_at` after a search made with the token; a
-revoke refused once and done; a bundle created, a refused delete, a bundle deleted; the four
-widths, dark mode, the a11y gate) and the measure of `/tokens` and `/bundles` are the next run's.
+10. **Tokens and bundles (2026-12-06).** The same Chrome over the built bundle against a
+    live instance — a throwaway in-memory engine, capsa on loopback, no
+    embeddings endpoint, a user for the login; three bundles, one concept and
+    two tokens seeded through the admin API, and a search made with one of them
+    over `/mcp`: **41 checks, 0 failures**. The scopes as chips in the form's order and
+    the bundle by its slug; last used with its age after the search and «never»
+    for the idle token; the counts against the route's own answer. The mint
+    with the four scopes and a bundle restriction: the dialog, the copy, both
+    storages of the browser empty, the closed dialog gone from the page and no
+    control to open it again; a refresh after the mint asks each route once
+    more. The revoke kept, refused once (the drive answers the first request
+    403) with its reason and its retry, then done — `/mcp` refuses the token. A
+    bundle made, a slug taken (409), deleted behind the dialog, and a delete
+    the page cannot do (the row went behind its back: 404) refused with its
+    reason. One `h1`, no skipped level, every button named, the targets 24px
+    or more, the four widths without a sideways scroll, the AA contrast gate
+    (94 texts in each mode), no console error. The copy: this Chrome refuses
+    its clipboard to the page, the page says so and the token stays selected
+    whole; with the write replaced, the copy hands the clipboard the token
+    and the page says «Copied.»
+    **The drive found three defects**, all fixed. The API keeps a token's
+    scopes sorted by name and the table showed them so, not in the form's
+    order. The dialog of a minted token left its focus to the browser's first
+    focusable rule, a dead `autoFocus` on its close button — the field takes
+    the focus now, the token selected whole. And the hidden header of the
+    Actions column, positioned absolutely, escaped its table's clipping
+    wrap: the page scrolled sideways at every width (1447 px at 1440, 907 at
+    390) — the wrap is its containing block now.
+    **Not run:** a 400 on a delete (no route answers it — the refused delete is
+    a real 404), and a copy a browser writes (a headless Chrome refuses the
+    write: the text is checked with the write replaced, and the refusal's
+    sentence with the real one).
 
 ## Slop audit (2026-12-03)
 
