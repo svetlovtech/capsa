@@ -32,6 +32,9 @@ const (
 	DefaultInboxLimit = 50
 	// MaxInboxLimit is the most a page may hold.
 	MaxInboxLimit = 100
+	// InboxQueryMax is the most characters memory_inbox's q may count: the
+	// words an agent looks for in the waiting episodes.
+	InboxQueryMax = 200
 	// DefaultInboxPageBytes is the byte budget of a page, in its JSON form.
 	// A page that would be larger is cut — a prefix of its episodes in id
 	// order — and says so with Truncated and a cursor.
@@ -152,6 +155,9 @@ type InboxEpisodeItem struct {
 	// CitedBy is the paths of the bundle's concepts whose
 	// x-capsa-derived-from names the episode: a write that already used it.
 	CitedBy []string `json:"cited_by"`
+	// Score is the BM25 score the words gave the episode; it is on a page
+	// found by words (InboxWords) alone.
+	Score float32 `json:"score,omitempty"`
 }
 
 // InboxEpisode is one waiting episode in a window of its text, as the
@@ -214,28 +220,12 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 	if after < 0 {
 		return nil, fmt.Errorf("%w: the cursor is an episode id, 0 or more; got %d", ErrInvalidInbox, after)
 	}
-	b, err := s.bundle(ctx, slug)
+	b, err := s.inboxBundle(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
-	if err := visible(tok, b); err != nil {
-		return nil, err
-	}
-	switch limit {
-	case 0:
-		limit = DefaultInboxLimit
-	default:
-		limit = min(max(limit, 1), MaxInboxLimit)
-	}
-	// What has no vector yet gets one here. A provider that refuses some
-	// texts and takes the others is up: the queue goes on without them, and
-	// the page says how many. One that took nothing is down, and the page
-	// says that.
-	var embedRefused int
-	var embedErr error
-	if s.embed != nil {
-		_, embedRefused, embedErr = s.embedEpisodeBatch(ctx, b.ID, inboxEmbedBatch)
-	}
+	limit = inboxLimit(limit)
+	embedRefused, embedErr := s.embedWaiting(ctx, b.ID)
 	// One more than the page: the extra says whether a next page is there.
 	episodes, err := s.repo.ListEpisodeQueue(ctx, b.ID, after, limit+1)
 	if err != nil {
@@ -243,10 +233,90 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 	}
 	more := len(episodes) > limit
 	episodes = episodes[:min(len(episodes), limit)]
-	// An episode this read could not re-embed (a page larger than the batch,
-	// right after a model switch) still carries another model's vector: not a
-	// direction to group by. It waits on as if it had none, a cluster of its
-	// own with no sibling, until the next read or the worker makes it again.
+	return s.inboxPage(ctx, tok, b, episodes, nil, more, embedRefused, embedErr)
+}
+
+// InboxWords is the inbox found by words: the bundle's waiting episodes the
+// text finds — BM25 over each episode's own words (store.SearchEpisodeWords);
+// nothing is embedded for the finding and no vector is stored — best first,
+// grouped and with candidates as any page of the queue is. It is one page
+// of the best limit hits and has no cursor, its order moving with every
+// write: truncated says the words found more than the page shows, and the
+// agent narrows them. Each episode carries its score. An episode marked
+// handled is in no answer, and the token's bundle restriction holds as on
+// the listing. The text is 1 to InboxQueryMax characters; one with no
+// letter or digit finds nothing — an empty page.
+func (s *Service) InboxWords(ctx context.Context, tok *store.Token, slug, text string, limit int) (*InboxPage, error) {
+	if n := utf8.RuneCountInString(text); n == 0 || n > InboxQueryMax {
+		return nil, fmt.Errorf("%w: q is 1 to %d characters; got %d", ErrInvalidInbox, InboxQueryMax, n)
+	}
+	b, err := s.inboxBundle(ctx, tok, slug)
+	if err != nil {
+		return nil, err
+	}
+	limit = inboxLimit(limit)
+	embedRefused, embedErr := s.embedWaiting(ctx, b.ID)
+	hits, err := s.repo.SearchEpisodeWords(ctx, b.ID, text, limit+1)
+	if err != nil {
+		return nil, wrap("search episode words", err)
+	}
+	more := len(hits) > limit
+	hits = hits[:min(len(hits), limit)]
+	episodes, scores := make([]store.QueueEpisode, len(hits)), make([]float32, len(hits))
+	for i := range hits {
+		episodes[i], scores[i] = hits[i].QueueEpisode, hits[i].Score
+	}
+	return s.inboxPage(ctx, tok, b, episodes, scores, more, embedRefused, embedErr)
+}
+
+// inboxBundle is the bundle an inbox read is of: it must exist, and a
+// bundle outside the token's restriction answers like an unknown one.
+func (s *Service) inboxBundle(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// inboxLimit is the size of a page that was asked with limit: 0 the default,
+// never under 1 nor over MaxInboxLimit.
+func inboxLimit(limit int) int {
+	if limit == 0 {
+		return DefaultInboxLimit
+	}
+	return min(max(limit, 1), MaxInboxLimit)
+}
+
+// embedWaiting gives the bundle's un-embedded waiting episodes their backlog
+// vector, at most inboxEmbedBatch in one call, so the page is right soon
+// after a burst, before the worker's pass. A provider that refuses some
+// texts and takes the others is up: refused counts them. One that took
+// nothing is down: its error is answered.
+func (s *Service) embedWaiting(ctx context.Context, bundleID string) (refused int, err error) {
+	if s.embed == nil {
+		return 0, nil
+	}
+	_, refused, err = s.embedEpisodeBatch(ctx, bundleID, inboxEmbedBatch)
+	return refused, err
+}
+
+// inboxPage is the second half of both inbox reads: the episodes given — a
+// listing's window in id order, or the hits of the words, best first, with
+// their scores — grouped by likeness, each group with its nearest concepts
+// as candidates, cut to the byte budget (Config.InboxPageBytes). The
+// candidates come from the one search filter every mode shares, so the
+// token's bundle restriction holds here as on every search, and a task is
+// never a candidate. A listing's page is the longest prefix of its window,
+// in id order, whose answer fits, and its cursor is the last episode it
+// kept, so that no episode is skipped or repeated across pages; the words'
+// page is cut the same way, from its worst hit, and has no cursor.
+func (s *Service) inboxPage(ctx context.Context, tok *store.Token, b *store.Bundle, episodes []store.QueueEpisode,
+	scores []float32, more bool, embedRefused int, embedErr error,
+) (*InboxPage, error) {
 	stale := staleEpisodes(episodes, s.episodeIdentity())
 	remaining, oldest, err := s.repo.CountEpisodeQueue(ctx, b.ID)
 	if err != nil {
@@ -257,7 +327,7 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 	case s.embed == nil:
 		mode, fallback = "time", "no embedding provider configured"
 	case embedErr != nil && embedRefused == 0:
-		s.logger.Warn("capsa: embedding provider failed", "bundle", slug, "error", embedErr)
+		s.logger.Warn("capsa: embedding provider failed", "bundle", b.Slug, "error", embedErr)
 		fallback = "embedding provider failed: " + shortErr(embedErr)
 	case embedErr != nil:
 		fallback = fmt.Sprintf("the embedding provider refused %d waiting episodes", embedRefused)
@@ -275,6 +345,11 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 		items, err := s.inboxItems(ctx, b.ID, episodes, mode)
 		if err != nil {
 			return nil, wrap("inbox page", err)
+		}
+		for i := range items {
+			if scores != nil {
+				items[i].Score = scores[i] // the words' page alone: nil on a listing
+			}
 		}
 		withoutStaleRefs(items, stale)
 		// The groups of the window, each with the concepts it is nearest
@@ -318,7 +393,12 @@ func (s *Service) Inbox(ctx context.Context, tok *store.Token, slug string, afte
 		}
 		*page = *assembleInbox(page, episodes, items, groups, found, suggest, kept)
 		if kept < len(episodes) || more {
-			page.Truncated, page.NextCursor = true, episodes[kept-1].ID
+			page.Truncated = true
+			if scores == nil {
+				// A listing continues after its last episode; the words'
+				// page has no cursor (its order moves with every write).
+				page.NextCursor = episodes[kept-1].ID
+			}
 		}
 	}
 	// The touch records use, not knowledge, and is never awaited: the page

@@ -240,8 +240,8 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 40) // the lane's 33 and the branch's 7: concept.rank (P3g) and the users and sessions (P3d)
-	require.Len(t, withVectors, 42)
+	require.Len(t, plain, 41) // the lane's 33, the branch's 7 (concept.rank, the users and sessions) and episode.content
+	require.Len(t, withVectors, 43)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
@@ -255,7 +255,7 @@ func TestIndexes(t *testing.T) {
 	for _, name := range []string{
 		IdxBundleSlug, IdxBundleID, IdxConceptKey, IdxConceptKeyRange, IdxConceptID, IdxConceptBundleID, IdxConceptType, IdxConceptStatus, IdxConceptRank,
 		IdxChunkText, IdxChunkPending, IdxChunkQueued, IdxChunkEmbeddingModel,
-		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel,
+		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel, IdxEpisodeContent,
 		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
 		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxCounterName, IdxCounterNameRange,
 		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogMode, IdxQueryLogNid,

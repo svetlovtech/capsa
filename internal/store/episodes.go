@@ -756,3 +756,64 @@ func episodeCount(raw json.RawMessage, name string) (int64, error) {
 	}
 	return n, nil
 }
+
+// SearchEpisodeWords finds a bundle's waiting episodes by the words of the
+// text: BM25 on the engine's own index over the episode's `content` — the
+// word search of the concepts (search.go), on the label of the episodes —
+// best first, at most limit. Only an episode that waits is a candidate:
+// `pending` is inside the request, so an episode marked handled is in no
+// answer, whatever a read before it saw. No vector is read and nothing is
+// embedded: the search needs no provider. The tokeniser and the ranking are
+// the engine's — the word search names no language — and the statistics are
+// the label's, every bundle's episodes together, as another bundle's chunks
+// weigh a bundle's hits in the concepts' word search. The text is a
+// parameter: no syntax of ours reaches a query parser. A text with no letter
+// or digit is asked of nothing: an empty answer, and no request. Among
+// equal scores the older episode (the smaller id) is first, so the answer
+// does not depend on the index.
+func (r *Repo) SearchEpisodeWords(ctx context.Context, bundleID, text string, limit int) ([]EpisodeWordHit, error) {
+	const op = "search episode words"
+	if limit <= 0 || !hasTerm(text) {
+		return nil, nil
+	}
+	q := helix.ReadQuery("search_episode_words")
+	waiting := helix.SourceAnd(
+		helix.SourceEq("bundle_id", q.ParamString("_bundle", bundleID)),
+		helix.SourceEq("pending", true))
+	// The score is read through a named binding, as the concepts' word
+	// search reads it: a ValueMap names no `$score`.
+	found := helix.G().NWithLabelWhere(helixdb.LabelEpisode, waiting).
+		TextSearchNodesWithin(helixdb.LabelEpisode, "content", q.ParamString("q", text), q.ParamI64("k", int64(limit))).
+		Bind("hit")
+	projection := []helix.BindingProjection{helix.ProjectNamedBinding("hit", "$score", "score")}
+	for _, column := range episodeColumns {
+		projection = append(projection, helix.ProjectNamedBinding("hit", column, column))
+	}
+	q.VarAs("hits", found.ProjectBindings(projection...))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("hits"), &out); err != nil {
+		// A search carries its text as a parameter, and whether an error
+		// text echoes a parameter is unknown: the server's message stays
+		// behind its code (search.go, codedError).
+		return nil, opErr(op, codedError{err})
+	}
+	rows, err := Rows(out["hits"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	episodes, err := queueEpisodes(rows, bundleID, op)
+	if err != nil {
+		return nil, err
+	}
+	hits := make([]EpisodeWordHit, len(rows))
+	for i := range rows {
+		hits[i] = EpisodeWordHit{QueueEpisode: episodes[i], Score: rows[i].Float32("score")}
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+	}
+	slices.SortStableFunc(hits, func(a, b EpisodeWordHit) int {
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.ID, b.ID))
+	})
+	return hits, nil
+}

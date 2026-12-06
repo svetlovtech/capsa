@@ -30,8 +30,9 @@ type inboxOutput struct {
 }
 
 // inboxInput is memory_inbox's arguments: a page of the queue (Limit,
-// Cursor) or one episode in a window (Episode, Offset, LimitBytes). Episode
-// is 0 when absent; the schema refuses it there.
+// Cursor), the waiting episodes found by words (Q, Limit) or one episode in
+// a window (Episode, Offset, LimitBytes). Episode is 0 when absent; the
+// schema refuses it there.
 type inboxInput struct {
 	Bundle     string `json:"bundle"`
 	Limit      int    `json:"limit"`
@@ -39,6 +40,7 @@ type inboxInput struct {
 	Episode    int64  `json:"episode"`
 	Offset     int    `json:"offset"`
 	LimitBytes int    `json:"limit_bytes"`
+	Q          string `json:"q"`
 }
 
 // consolidateInput is memory_consolidate's arguments. No field is free
@@ -84,6 +86,8 @@ func (s *Server) inbox(ctx context.Context, _ *gomcp.CallToolRequest, in inboxIn
 		return invalid("memory_inbox", "episode reads one episode and cursor continues a listing: one of the two"), out, nil
 	case in.Episode == 0 && (in.Offset > 0 || in.LimitBytes > 0):
 		return invalid("memory_inbox", "offset and limit_bytes go with episode (an id from a listing)"), out, nil
+	case in.Q != "" && (in.Cursor != "" || in.Episode > 0 || in.Offset > 0 || in.LimitBytes > 0):
+		return invalid("memory_inbox", "q finds one page by words and has no cursor; cursor, episode, offset and limit_bytes go with the listing: one form a call"), out, nil
 	}
 	if in.Episode > 0 {
 		e, err := s.svc.InboxEpisode(ctx, tok, in.Bundle, in.Episode, in.Offset, in.LimitBytes)
@@ -91,6 +95,19 @@ func (s *Server) inbox(ctx context.Context, _ *gomcp.CallToolRequest, in inboxIn
 			return fail("memory_inbox", err), out, nil
 		}
 		out.Episode = s.fitEpisode(e, in)
+		return nil, out, nil
+	}
+	if in.Q != "" {
+		// The words' page is one page of the best hits, best first, and has
+		// no cursor: its order moves with every write. The budget cuts it
+		// from its worst hit; truncated says so.
+		page, err := s.svc.InboxWords(ctx, tok, in.Bundle, in.Q, in.Limit)
+		if err != nil {
+			return fail("memory_inbox", err), out, nil
+		}
+		out = inboxOutput{InboxPage: page}
+		s.fitInbox(&out, in.Bundle)
+		out.NextCursor = ""
 		return nil, out, nil
 	}
 	after := int64(0)
