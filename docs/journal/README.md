@@ -99,3 +99,4 @@ claimed.
 | 035 | 2026-12-05 | [A search waits for no flush: a write that records use is never awaited](035-2026-12-05-a-write-that-records-use-is-never-awaited.md) |
 | 036 | 2026-12-05 | [A node without the indexed property is on no page of that index](036-2026-12-05-a-node-without-the-property-is-on-no-page-of-that-index.md) |
 | 037 | 2026-12-06 | [A claim is sent again within a budget of time, not a count of sends](037-2026-12-06-a-claim-is-sent-again-within-a-budget-of-time.md) |
+| 039 | 2026-12-06 | [The export follows the change feed: a cursor read before the files, and a delete takes a file away](039-2026-12-06-the-export-follows-the-change-feed.md) |
