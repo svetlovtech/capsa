@@ -266,7 +266,7 @@ type catalogCeiling struct{ total, descriptions, input, output, annotations int 
 var catalogCeilings = map[string]catalogCeiling{
 	"all":                {30160, 4970, 11320, 10140, 1730}, // 29 272 B (21 tools), 2026-12-05, the merge of the task tools: descriptions 4 818, input 10 987, output 9 842, annotations 1 670 — task_note joined and the task tools carry the holder, the rank and cancel/reopen (P3b, P3c, P3g); every ceiling, the total too, moved by what it measured, as the parts' rule says
 	"memory":             {11500, 2090, 4650, 3360, 710},    // 11 423 (9 tools): descriptions 2 024, input 4 512, output 3 255, annotations 686
-	"memory+consolidate": {16000, 2750, 6100, 5480, 870},    // 15 867 (11 tools): descriptions 2 667, input 5 922, output 5 315, annotations 841
+	"memory+consolidate": {16650, 2750, 6340, 5480, 870},    // 16 165 (11 tools), 2026-12-06: memory_inbox took q (the waiting episodes by their words, opt-in) and its page a score — input 6 147, output 5 348; descriptions 2 707, annotations 841. The total and the input moved by what they measured, as the parts' rule says
 	"memory+lint":        {13200, 2340, 5210, 4100, 810},    // 13 104 (10 tools): descriptions 2 268, input 5 054, output 3 978, annotations 777
 	"memory+tasks":       {18730, 3330, 7540, 5320, 1150},   // 18 181 (14 tools), 2026-12-05, the merge of the task tools: descriptions 3 227, input 7 311, output 5 165, annotations 1 115 — task_note joined and task_list carries the holder and the rank, task_update cancel and reopen (P3b, P3c, P3g); the total moved with them, by the parts' rule
 	"memory+skills":      {16450, 2810, 6430, 5310, 1030},   // 16 387 (13 tools): descriptions 2 726, input 6 236, output 5 149, annotations 995
@@ -300,7 +300,7 @@ func TestCatalogRatchet(t *testing.T) {
 		taskClaimTool:   {"renewed", "task:null", "lease_expires_at"},
 		skillPutTool:    {"skills scope", "expected_version"},
 		editTool:        {"derived_from"},
-		inboxTool:       {"suggestions, not decisions", "does not consolidate, search or mark", "memory_consolidate marks"},
+		inboxTool:       {"suggestions, not decisions", "duplicates folded", "q: waiting episodes by words", "does not consolidate, search concepts or mark", "memory_consolidate marks"},
 		consolidateTool: {"Changes no concept", "deletes nothing", "derived_from"},
 	} {
 		for _, need := range needs {

@@ -318,9 +318,9 @@ func TestEnsureSendsTheChecksOfAStart(t *testing.T) {
 		optIn  []Index
 		checks int
 	}{
-		{name: "without a provider", checks: 40}, // 33 of the store lane and 7 of the task tools: concept.rank and the users' and sessions'
-		{name: "with a provider: the two vector indexes beside", dim: 3, checks: 42},
-		{name: "with the opt-in index last", optIn: []Index{NormalisedIndex()}, checks: 41},
+		{name: "without a provider", checks: 41}, // 33 of the store lane, 7 of the task tools (concept.rank and the users' and sessions') and episode.content
+		{name: "with a provider: the two vector indexes beside", dim: 3, checks: 43},
+		{name: "with the opt-in index last", optIn: []Index{NormalisedIndex()}, checks: 42},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex

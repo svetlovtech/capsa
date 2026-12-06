@@ -1,10 +1,13 @@
 package service
 
 import (
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -188,4 +191,224 @@ func TestExportBundleRefusesANonEmptyDirectory(t *testing.T) {
 	// An empty or a new directory needs no overwrite.
 	_, err = svc.ExportBundle(t.Context(), "smoke", filepath.Join(out, "fresh"), false)
 	assert.NoError(t, err)
+}
+
+// treeOf is a directory as a map: a file's relative path to its bytes, a
+// directory's to nil — so that a directory left empty is a difference too.
+func treeOf(t *testing.T, dir string) map[string][]byte {
+	t.Helper()
+	out := map[string][]byte{}
+	require.NoError(t, filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == dir {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			out[rel] = nil
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		out[rel] = data
+		return nil
+	}))
+	return out
+}
+
+// mtimesOf sets every file of the directory to one moment and returns the
+// moments the files carry — what "not rewritten" is checked against.
+func mtimesOf(t *testing.T, dir string) map[string]time.Time {
+	t.Helper()
+	old := time.Unix(1_000_000, 0)
+	out := map[string]time.Time{}
+	require.NoError(t, filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		require.NoError(t, os.Chtimes(p, old, old))
+		info, err := os.Stat(p)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		out[rel] = info.ModTime()
+		return nil
+	}))
+	return out
+}
+
+// modTime is when a file under dir was last written.
+func modTime(t *testing.T, p string) time.Time {
+	t.Helper()
+	info, err := os.Stat(p)
+	require.NoError(t, err)
+	return info.ModTime()
+}
+
+// An export with a cursor brings an earlier export in step with the change
+// feed: a concept the feed changed is written as it is stored now, a file
+// with the same bytes is left alone (its time of modification stays), a
+// deleted concept's file is removed, and the folder ends as a whole export
+// into an empty one writes it — byte for byte.
+func TestExportBundleSince(t *testing.T) {
+	svc, _ := newService(t, nil)
+	src, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	_, err = svc.ImportBundle(t.Context(), "import", src, "smoke", false, false)
+	require.NoError(t, err)
+	writer := token(t, svc, store.ScopeWrite)
+
+	// A whole export prints a cursor: the head, read before the files.
+	mirror := t.TempDir()
+	cursor, err := svc.FeedHead(t.Context())
+	require.NoError(t, err)
+	n, err := svc.ExportBundle(t.Context(), "smoke", mirror, false)
+	require.NoError(t, err)
+	require.Equal(t, 3, n)
+
+	// Three changes through the tools' path: none names the whole bundle.
+	_, _, err = svc.PutConcept(t.Context(), writer, "smoke", "notes/new", "---\ntype: Note\ntitle: 'The [new] one'\n---\nnew\n")
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), writer, "smoke", "concepts/deploys", "---\ntype: Convention\ntitle: Deploys\nstatus: stable\n---\nA changed body.\n")
+	require.NoError(t, err)
+	_, err = svc.DeprecateConcept(t.Context(), writer, "smoke", "concepts/harbor-lighthouse", "")
+	require.NoError(t, err)
+
+	// The directory is not empty: the mirror's every run but its first asks
+	// to write into it, as a whole export does.
+	before := mtimesOf(t, mirror)
+	d, err := svc.ExportBundleSince(t.Context(), "smoke", mirror, cursor, true)
+	require.NoError(t, err)
+	assert.Equal(t, cursor, d.Since)
+	assert.Equal(t, 3, d.Changed)
+	assert.Equal(t, 4, d.Written, "three concepts and index.md")
+	assert.Zero(t, d.Removed)
+	assert.False(t, d.Whole, "no row names the whole bundle")
+	page, err := svc.Changes(t.Context(), writer, &d.Cursor, "smoke", 0)
+	require.NoError(t, err)
+	assert.Empty(t, page.Changes, "the new cursor is the head: nothing of the window is left")
+	assert.Equal(t, before[filepath.Join("concepts", "telemetry-pipeline.md")], modTime(t, filepath.Join(mirror, "concepts", "telemetry-pipeline.md")), "a file with the same bytes is not rewritten")
+	for _, rel := range []string{filepath.Join("concepts", "deploys.md"), filepath.Join("concepts", "harbor-lighthouse.md"), filepath.Join("notes", "new.md"), "index.md"} {
+		assert.NotEqual(t, before[filepath.Base(rel)], modTime(t, filepath.Join(mirror, rel)), "%s is written", rel)
+	}
+	whole := t.TempDir()
+	_, err = svc.ExportBundle(t.Context(), "smoke", whole, false)
+	require.NoError(t, err)
+	assert.Equal(t, treeOf(t, whole), treeOf(t, mirror), "the mirror is a whole export, byte for byte")
+	got, err := os.ReadFile(filepath.Join(mirror, "notes", "new.md"))
+	require.NoError(t, err)
+	assert.Equal(t, "---\ntype: Note\ntitle: 'The [new] one'\n---\nnew\n", string(got), "as it is stored now")
+
+	// Again from the same cursor — the directory is not empty, so overwrite
+	// is asked, as on any later run of a mirror: the same bytes, nothing
+	// written; and from the new one: an empty window.
+	still := mtimesOf(t, mirror)
+	d, err = svc.ExportBundleSince(t.Context(), "smoke", mirror, cursor, true)
+	require.NoError(t, err)
+	assert.Equal(t, 3, d.Changed)
+	assert.Zero(t, d.Written, "idempotent: nothing is written")
+	assert.Zero(t, d.Removed)
+	for rel, at := range still {
+		assert.Equal(t, at, modTime(t, filepath.Join(mirror, rel)), "%s keeps its time", rel)
+	}
+	next := d.Cursor
+	d, err = svc.ExportBundleSince(t.Context(), "smoke", mirror, next, true)
+	require.NoError(t, err)
+	assert.Equal(t, ExportDelta{Since: next, Cursor: next}, *d, "an empty window")
+
+	// A delete: an import with --prune of the bundle without one concept.
+	// Its own row names the whole bundle, so every concept is compared then
+	// (nothing differs); the deleted one has its file removed.
+	pruned := writeFiles(t, nil)
+	for rel, data := range treeOf(t, whole) {
+		if data == nil || rel == filepath.Join("concepts", "deploys.md") {
+			continue
+		}
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(pruned, rel)), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(pruned, rel), data, 0o600))
+	}
+	_, err = svc.ImportBundle(t.Context(), "import", pruned, "smoke", true, false)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(mirror, "concepts", "only-here"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(mirror, "concepts", "only-here", "other.md"), []byte("not capsa's\n"), 0o600))
+	d, err = svc.ExportBundleSince(t.Context(), "smoke", mirror, next, true)
+	require.NoError(t, err)
+	assert.Equal(t, next, d.Since)
+	assert.Equal(t, 1, d.Changed, "the delete's row is the one change: the import's names no concept")
+	assert.Equal(t, 1, d.Written, "index.md: one link fewer")
+	assert.Equal(t, 1, d.Removed)
+	assert.True(t, d.Whole, "the import's row names the whole bundle")
+	_, err = os.Stat(filepath.Join(mirror, "concepts", "deploys.md"))
+	assert.ErrorIs(t, err, fs.ErrNotExist, "a deleted concept's file is removed")
+	kept, err := os.ReadFile(filepath.Join(mirror, "concepts", "only-here", "other.md"))
+	require.NoError(t, err)
+	assert.Equal(t, "not capsa's\n", string(kept), "nothing else in the directory is touched")
+	fresh := t.TempDir()
+	_, err = svc.ExportBundle(t.Context(), "smoke", fresh, false)
+	require.NoError(t, err)
+	want := treeOf(t, fresh)
+	want[filepath.Join("concepts", "only-here")] = nil
+	want[filepath.Join("concepts", "only-here", "other.md")] = []byte("not capsa's\n")
+	assert.Equal(t, want, treeOf(t, mirror), "and as a whole export again, around what is not capsa's")
+
+	// The directory rule is the export's: not empty needs overwrite.
+	_, err = svc.ExportBundleSince(t.Context(), "smoke", mirror, 0, false)
+	assert.ErrorIs(t, err, ErrDirNotEmpty)
+	_, err = svc.ExportBundleSince(t.Context(), "ghost", t.TempDir(), 0, true)
+	assert.ErrorIs(t, err, ErrNoBundle, "the bundle is looked up first")
+
+	// From the beginning: every concept the feed ever named is in the
+	// window — the first import's row among them — and what a file holds
+	// that differs is written.
+	for i := range 3 {
+		_, _, err = svc.PutConcept(t.Context(), writer, "smoke", "notes/many", fmt.Sprintf("---\ntype: Note\n---\n%d\n", i))
+		require.NoError(t, err)
+	}
+	d, err = svc.ExportBundleSince(t.Context(), "smoke", mirror, 0, true)
+	require.NoError(t, err)
+	assert.Equal(t, 4, d.Changed, "the three writes through the tools, the prune's delete of one of them and the one written thrice: the same path is one concept, and an import's writes have no row of their own")
+	assert.Equal(t, 2, d.Written, "the new concept and index.md")
+	assert.Zero(t, d.Removed)
+	assert.True(t, d.Whole)
+	_, err = svc.ExportBundle(t.Context(), "smoke", fresh, true)
+	require.NoError(t, err)
+	want = treeOf(t, fresh)
+	want[filepath.Join("concepts", "only-here")] = nil
+	want[filepath.Join("concepts", "only-here", "other.md")] = []byte("not capsa's\n")
+	assert.Equal(t, want, treeOf(t, mirror), "and as a whole export again, around what is not capsa's")
+}
+
+// The index an export with a cursor writes from the listing — the titles
+// the concepts are stored under — is the one a whole export writes from the
+// files: for a bundle of plain, quoted, bracketed and missing titles alike.
+func TestExportSinceIndexMatchesAWholeExport(t *testing.T) {
+	svc, _ := newService(t, nil)
+	src := writeFiles(t, map[string]string{
+		"index.md":             "---\nokf_version: \"0.3\"\ntitle: Ops\n---\n# Ops\n",
+		"a.md":                 "---\ntype: Note\n---\nno title\n",
+		"deep/b.md":            "---\ntype: Note\ntitle: 'The [zero] case'\n---\nb\n",
+		"deep/c.md":            "---\ntype: Note\ntitle: \"Quoted, with a comma\"\n---\nc\n",
+		"deep/d/deprecated.md": "---\ntype: Note\ntitle: Old\nstatus: deprecated\n---\nd\n",
+	})
+	_, err := svc.ImportBundle(t.Context(), "import", src, "titles", false, false)
+	require.NoError(t, err)
+	writer := token(t, svc, store.ScopeWrite)
+	_, _, err = svc.PutConcept(t.Context(), writer, "titles", "deep/e", "---\ntype: Note\ntitle: '  Padded  '\n---\ne\n")
+	require.NoError(t, err)
+
+	whole, delta := t.TempDir(), t.TempDir()
+	_, err = svc.ExportBundle(t.Context(), "titles", whole, false)
+	require.NoError(t, err)
+	d, err := svc.ExportBundleSince(t.Context(), "titles", delta, 0, false)
+	require.NoError(t, err)
+	assert.Equal(t, 6, d.Written, "five concepts and index.md")
+	assert.Equal(t, treeOf(t, whole), treeOf(t, delta))
 }

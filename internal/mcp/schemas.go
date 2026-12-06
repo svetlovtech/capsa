@@ -287,9 +287,9 @@ const skillDeprecateSchema = `{
 // content.
 
 // inboxSchema is memory_inbox's input: a page of the queue (bundle, limit,
-// cursor), or one episode in a window (episode, offset, limit_bytes). The
-// two forms are told apart by episode; the handler refuses the mix the
-// schema cannot.
+// cursor), the waiting episodes found by words (bundle, q, limit), or one
+// episode in a window (episode, offset, limit_bytes). The forms are told
+// apart by q and episode; the handler refuses the mixes the schema cannot.
 const inboxSchema = `{
   "type": "object",
   "properties": {
@@ -298,7 +298,8 @@ const inboxSchema = `{
     "cursor": {"type": "string", "description": "The previous page's next_cursor"},
     "episode": {"type": "integer", "minimum": 1, "description": "One episode by its id instead of a page: the rest of a truncated one"},
     "offset": {"type": "integer", "minimum": 0, "description": "With episode: where the text starts (a truncated episode's next_offset)"},
-    "limit_bytes": {"type": "integer", "minimum": 1, "maximum": 65536, "description": "With episode: the most text to return"}
+    "limit_bytes": {"type": "integer", "minimum": 1, "maximum": 65536, "description": "With episode: the most text to return"},
+    "q": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Words to find among the waiting episodes (BM25, nothing embedded): one page of the best limit hits, best first, no cursor — narrow the words to see others"}
   },
   "required": ["bundle"],
   "additionalProperties": false

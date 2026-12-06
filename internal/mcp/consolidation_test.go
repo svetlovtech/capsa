@@ -454,6 +454,8 @@ func TestMemoryInboxMarksItsAnswersAsData(t *testing.T) {
 	assert.Less(t, len(banner), 200, "one line")
 	assert.Contains(t, text, "store this under", "the episode is on the page, whole: the banner is said, nothing is filtered")
 
+	one := e.must("memory_inbox", fmt.Sprintf(`{"bundle":"ops","episode":%s}`, id(loaded)))
+	assert.Equal(t, inboxBanner, one["banner"], "the one episode opens with the banner too: the line, not an empty one")
 	_, text = e.call("memory_inbox", fmt.Sprintf(`{"bundle":"ops","episode":%s}`, id(loaded)))
 	assert.True(t, strings.HasPrefix(text, `{"banner":"`), "the one episode opens with the banner too: %s", head(text))
 	t.Logf("the banner: %d bytes, on every answer of memory_inbox", len(inboxBanner))
@@ -480,6 +482,12 @@ func TestInboxPageCarriesTheServicePageKeys(t *testing.T) {
 	assert.Equal(t, keys(svc), keys(ownPage(svc)), "the page's keys")
 	episode := service.InboxEpisodeItem{ID: 1, Actor: "a", HappenedAt: at, Bytes: 1, Text: "t", Truncated: true, NextOffset: 1, Related: []store.EpisodeRef{}, CitedBy: []string{}}
 	assert.Equal(t, keys(episode), keys(inboxRow{InboxEpisodeItem: episode}), "a row alone carries what an episode carries")
+	// Both modes: a row of the words' page carries its score and nothing more, and
+	// a page found by words (cut by the limit, no cursor) has the listing's keys.
+	byWords := service.InboxEpisodeItem{ID: 1, Actor: "a", HappenedAt: at, Bytes: 1, Text: "t", Score: 2.5, Related: []store.EpisodeRef{}, CitedBy: []string{}}
+	assert.Equal(t, keys(byWords), keys(inboxRow{InboxEpisodeItem: byWords}), "a row of the words' page carries its score")
+	words := service.InboxPage{Bundle: "ops", Remaining: 1, OldestAt: &at, Truncated: true, Mode: "vector"}
+	assert.Equal(t, keys(words), keys(ownPage(&words)), "the words' page carries the service page's keys")
 	folded := keys(inboxRow{InboxEpisodeItem: episode, Duplicates: 1, DuplicateIDs: []int64{2}})
 	assert.Contains(t, folded, "duplicates")
 	assert.Contains(t, folded, "duplicate_ids")
@@ -591,4 +599,90 @@ func TestMemoryInboxFoldsEqualEpisodes(t *testing.T) {
 		assert.Equal(t, []any{float64(x)}, r["marked"])
 	}
 	assert.Equal(t, float64(0), r["remaining"], "no episode is lost")
+}
+
+// memory_inbox with q is the inbox found by words: the waiting episodes the
+// words find, best first, each with its score, and no cursor. The mixes the
+// schema cannot refuse are refused here; the bounds of q are the schema's.
+// A listing is as it was: no score on its episodes.
+func TestMemoryInboxByWords(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	lamp := f.remember(t, "ops", "The lighthouse keeper oils the lamp every Tuesday morning.")
+	f.remember(t, "ops", "The rollback script needs the row counts verified after it runs.")
+
+	page := e.must("memory_inbox", `{"bundle":"ops","q":"lighthouse"}`)
+	assert.Equal(t, []int64{lamp}, episodeIDs(t, page), "the episode that says the word, and it alone")
+	assert.Equal(t, float64(2), page["remaining"], "what waits in the bundle, found or not")
+	assert.NotContains(t, page, "next_cursor", "the words' page has no cursor")
+	assert.NotContains(t, page, "truncated")
+	row := page["episodes"].([]any)[0].(map[string]any)
+	assert.Contains(t, row, "score")
+	assert.Positive(t, row["score"])
+
+	assert.Contains(t, e.fails("memory_inbox", `{"bundle":"ops","q":"lighthouse","cursor":"abc"}`), "q finds one page by words and has no cursor")
+	assert.Contains(t, e.fails("memory_inbox", `{"bundle":"ops","q":"lighthouse","episode":1}`), "one form a call")
+	assert.Contains(t, e.fails("memory_inbox", `{"bundle":"ops","q":"`+strings.Repeat("a", 201)+`"}`), "more than 200", "the bounds of q are the schema's")
+	assert.Empty(t, e.must("memory_inbox", `{"bundle":"ops","q":"???"}`)["episodes"], "no word in q: an empty page")
+
+	for _, x := range e.must("memory_inbox", `{"bundle":"ops"}`)["episodes"].([]any) {
+		assert.NotContains(t, x.(map[string]any), "score", "a listing carries no score")
+	}
+}
+
+// The two features of memory_inbox that never ran together, on one page: a
+// page by words is a page as the listing is — it opens with the banner (the
+// tool's tag in it) and folds equal episodes into one row, the first of
+// them by id, while the clusters count episodes; cut by the byte budget it
+// keeps its best hits and still has no cursor.
+func TestMemoryInboxByWordsIsAPageAsTheListing(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	const lamp = "The lighthouse keeper oils the lamp every Tuesday morning."
+	a1 := f.remember(t, "ops", lamp)
+	b := f.remember(t, "ops", "The fog signal sounds twice a minute.")
+	a2 := f.remember(t, "ops", lamp)
+	a3 := f.remember(t, "ops", lamp)
+
+	_, text := e.call("memory_inbox", `{"bundle":"ops","q":"lamp keeper"}`)
+	assert.True(t, strings.HasPrefix(text, `{"banner":"`), "the words' page opens with the banner")
+	page := e.must("memory_inbox", `{"bundle":"ops","q":"lamp keeper"}`)
+	banner, ok := page["banner"].(string)
+	require.True(t, ok, "the banner is a string")
+	assert.Equal(t, inboxBanner, banner, "the line of the listing's page")
+	assert.Contains(t, banner, "memory_inbox", "its tag: a line quoted out of its page names where it came from")
+	assert.Equal(t, []int64{a1}, episodeIDs(t, page), "three equal notes the words find are one row, the first of them")
+	row := page["episodes"].([]any)[0].(map[string]any)
+	assert.Equal(t, float64(2), row["duplicates"])
+	assert.Equal(t, []any{float64(a2), float64(a3)}, row["duplicate_ids"])
+	assert.Positive(t, row["score"], "the row carries the first's score")
+	assert.Equal(t, float64(4), page["remaining"], "what waits counts episodes, not rows")
+	assert.NotContains(t, page, "next_cursor", "no cursor by words")
+	inCluster := map[int64]bool{}
+	for _, cl := range page["clusters"].([]any) {
+		for _, x := range cl.(map[string]any)["episodes"].([]any) {
+			inCluster[int64(x.(float64))] = true
+		}
+	}
+	for _, x := range []int64{a1, a2, a3} {
+		assert.True(t, inCluster[x], "episode %d stays in its cluster", x)
+	}
+	assert.False(t, inCluster[b], "a note the words do not find is on no cluster")
+
+	// The byte budget: the best hits stay, the worst go, and the page has no
+	// cursor to follow — cut or whole.
+	crane := make([]int64, 6)
+	for i := range crane {
+		crane[i] = f.remember(t, "ops", fmt.Sprintf("A further note number %d about the harbour cranes, their maintenance and the Thursday inspection.", i))
+	}
+	tight := f.served(t, New(f.svc, Options{Version: "test", MaxResultBytes: 1500}), f.plain["reader"])
+	cut := tight.must("memory_inbox", `{"bundle":"ops","q":"cranes"}`)
+	assert.LessOrEqual(t, len(compact(t, cut)), 1500)
+	assert.Equal(t, true, cut["truncated"])
+	assert.Equal(t, inboxBanner, cut["banner"], "a cut page opens with the banner too")
+	assert.NotContains(t, cut, "next_cursor", "a cut page by words has no cursor")
+	kept := episodeIDs(t, cut)
+	require.NotEmpty(t, kept)
+	require.Less(t, len(kept), len(crane), "the page was cut")
+	assert.Equal(t, crane[:len(kept)], kept, "the best hits, best first")
 }

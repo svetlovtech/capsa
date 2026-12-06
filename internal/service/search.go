@@ -995,6 +995,41 @@ func (s *Service) RecentQueries(ctx context.Context, limit int) ([]store.QueryLo
 	return queries, wrap("recent queries", err)
 }
 
+// QueryPage is one page of the query log, newest first, with the cursor of
+// the next page: the last row's id when more follow, 0 at the end.
+type QueryPage struct {
+	Queries []store.QueryLogEntry `json:"queries"`
+	Next    int64                 `json:"next"`
+	HasMore bool                  `json:"has_more"`
+}
+
+// Queries returns the newest logged searches, newest first — below the id
+// before when it is above zero — of one tool and one mode when named. The
+// log carries no bundle, so nothing filters by one. limit as on the feed.
+func (s *Service) Queries(ctx context.Context, before int64, tool, mode string, limit int) (*QueryPage, error) {
+	limit = feedLimit(limit)
+	rows, err := s.repo.QueriesBefore(ctx, before, tool, mode, limit+1)
+	if err != nil {
+		return nil, wrap("queries", err)
+	}
+	page := &QueryPage{Queries: []store.QueryLogEntry{}}
+	if len(rows) > limit {
+		rows, page.HasMore = rows[:limit], true
+	}
+	page.Queries = rows
+	if page.HasMore {
+		page.Next = rows[len(rows)-1].ID
+	}
+	return page, nil
+}
+
+// QueryByID is one logged search by its id: what a history row re-runs
+// from, read by its number. ErrNotFound when no row has the id.
+func (s *Service) QueryByID(ctx context.Context, id int64) (store.QueryLogEntry, error) {
+	entry, err := s.repo.QueryByID(ctx, id)
+	return entry, wrap("query by id", err)
+}
+
 // RecentAudit returns the newest audit rows.
 func (s *Service) RecentAudit(ctx context.Context, limit int) ([]store.AuditEntry, error) {
 	audit, err := s.repo.RecentAudit(ctx, min(max(limit, 1), 1000))
