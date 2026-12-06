@@ -59,6 +59,8 @@ var neverJSON = map[string]string{
 	"service.Config":       "the constructor's configuration, built in code",
 	"service.ReorderInput": "a reorder's two ways — a rank, or the task it goes before; the admin route decodes its own body and builds it",
 	"service.GraphOptions": "what a view asks of the map; the admin route reads its limit from the query and builds it",
+	"store.ChangeTick":     "an audit row's when, kind and actor, for the pulse's counts; the service builds its ChangeDays from it",
+	"store.QueryTick":      "a query-log row's when, latency and result count — never its text — for the pulse's counts; the service builds its QueryHours from it",
 	"store.GraphNode":      "a concept's row for the map, with its counts; the service builds its GraphNode from it",
 	"store.GraphLink":      "a link between two concepts' ids; the service's GraphLink, by paths, is the answer",
 }
