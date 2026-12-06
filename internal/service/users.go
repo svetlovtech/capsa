@@ -238,7 +238,10 @@ func (t *loginThrottle) forget(keys ...string) {
 	}
 }
 
-// size is what the tests read.
+// size is what the tests read: a seam for the tests alone, for
+// TestLoginThrottleCountsPerKey. The map's bound shows in no answer — a key
+// that could not enter and one that entered count alike under four failures
+// — so only the size says that the cap and the sweep hold.
 func (t *loginThrottle) size() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
