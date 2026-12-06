@@ -268,7 +268,15 @@ the whole pane. A search lights the stars whose title or path match and dims
 the rest, the legend under it names every mark, and the list under the
 canvas — closed until asked for — is the same data. The bundle is chosen in
 the switcher above the map. The stars' lightness and chroma are the canvas's
-tokens (`.map-canvas`), so the dark mode is drawn, not inverted.
+tokens (`.map-canvas`), so the dark mode is drawn, not inverted. The read
+behind the map is one scan of a bundle's concepts: about 0.35 s and 362 KB
+for the benchmark's 898, and 5.5 s for a synthetic 20,000 before the cut to
+its 2,000 most linked (both on a loaded host) — the cut does not make the
+scan cheaper. So the map
+is not promised at a glance past a few thousand concepts; what a larger
+bundle should ask for instead — a degree and a chunk count kept on the
+concept in its own write, so that the top of a ranking is one indexed page —
+is a decision to take, not a line of this console's yet.
 
 ## Rules for changes
 
@@ -428,10 +436,30 @@ system Chrome, no browser download), twice:
    a live instance (a login, an agent over `/mcp`), and the AA contrast gate
    on this screen.
 
-9. **The map (2026-12-06).** Not run yet: the drive against a stub or a live
-   instance, the three widths, the AA contrast gate, and the time 897 stars
-   take to settle. The report of the step that built it carries them when
-   they are run.
+9. **The map (2026-12-06).** The same Chrome over the built bundle against a
+   live instance (the pinned image with the benchmark corpus: 898 concepts,
+   534 links) at the four widths — 1440, 1024, 768 and 390: **68 checks,
+   0 failures**. The canvas is named and focusable; the question is the
+   lede; the legend's 16 keys; the list closed until asked and 898 rows when
+   opened; no sideways scroll, the reader open included; the search dims and
+   counts what it finds and, cleared, shows every star again; a hover names a
+   star and asks nothing; a click opens the reader with the star's title, and
+   a click on empty space closes it; no console or page error. **898 stars
+   and 534 lines settle in 1.59–1.63 s after the navigation**, the graph's
+   answer 0.44–0.55 s into it and the layout 0.81–1.00 s after it — on a host at
+   load 3–6, other steps' suites beside it, so an upper bound and not a
+   latency. The AA contrast gate — every text over its effective background,
+   the map at rest, the list open (9,045 texts) and the reader open on a
+   star, with and without reduced motion: **24 checks, 0 failures**, the
+   lowest 5.60:1 in the light mode and 7.78:1 in the dark; the canvas read
+   twice a second apart is the same. The drives found three defects, fixed:
+   the map crashed on its first render (a top-level `function Map` was its
+   module's `Map`), a frontmatter line that is one long token widened the
+   page by 34 px with the reader open, and a hover's box left the canvas on a
+   long title — the box stays inside and the title is cut with an ellipsis.
+   **Not run:** the drive against a stub of the routes, the keyboard alone
+   (the drive checks that the arrows, + and − do not throw), and the same
+   numbers on a quiet host.
 
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
