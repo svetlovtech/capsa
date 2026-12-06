@@ -40,7 +40,7 @@ func TestLeaseRaceHolderWritesAfterAClaimTookOver(t *testing.T) {
 	assert.Equal(t, rival.Name, again.Holder)
 
 	// The first holder completes: never over the other's claim.
-	_, err = svc.closeHeld(t.Context(), worker, b, c, &lease, okf.TaskDone, "", "task.complete")
+	_, err = svc.closeHeld(t.Context(), worker, b, c, &lease, okf.TaskDone, "", auditTaskComplete)
 	require.Error(t, err)
 	require.ErrorIs(t, err, ErrForbidden)
 	assert.Contains(t, err.Error(), rival.Name, "the error says who holds it")
@@ -88,7 +88,7 @@ func TestLeaseRaceJanitorWritesAfterAFreshClaim(t *testing.T) {
 	row, has := f.lease(t, taskPathA)
 	require.True(t, has)
 	assert.Equal(t, rival.ID, row.TokenID)
-	assert.Nil(t, auditOf(auditEntries(t, f.repo), "task.release", taskPathA), "nothing was released by the janitor")
+	assert.Nil(t, auditOf(auditEntries(t, f.repo), auditTaskRelease, taskPathA), "nothing was released by the janitor")
 }
 
 // 3. A token took the lease, and the task is not as the claim read it when

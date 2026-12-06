@@ -417,7 +417,7 @@ title: runet-ip
 	// Deprecate: status and superseded_by land in the frontmatter of a new version.
 	v, err = svc.DeprecateConcept(t.Context(), tok, "kb", "howto/runet-ip", "howto/memory")
 	require.NoError(t, err)
-	assert.Equal(t, "deprecated", v.Status)
+	assert.Equal(t, okf.StatusDeprecated, v.Status)
 	assert.Equal(t, "/howto/memory.md", v.SupersededBy)
 	assert.Equal(t, 3, v.Version)
 	assert.Contains(t, v.Content, "status: deprecated\n")
@@ -438,15 +438,15 @@ title: runet-ip
 	for _, a := range audit {
 		actions = append(actions, a.Action)
 	}
-	assert.Contains(t, actions, "concept.put")
+	assert.Contains(t, actions, auditConceptPut)
 	assert.Contains(t, actions, "token.create")
 }
 
 func TestSetFrontmatterKeys(t *testing.T) {
-	got, err := setFrontmatterKeys("---\ntype: x\ntitle: t\nstatus: stable\n---\nbody\n", map[string]string{"status": "deprecated", "superseded_by": fixturePathNewMd})
+	got, err := setFrontmatterKeys("---\ntype: x\ntitle: t\nstatus: stable\n---\nbody\n", map[string]string{fixtureStatus: okf.StatusDeprecated, fixtureSupersededBy: fixturePathNewMd})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: x\nsuperseded_by: /new.md\ntitle: t\nstatus: deprecated\n---\nbody\n", got, "new keys go right after type")
-	got, err = setFrontmatterKeys("---\ntype: x\nsuperseded_by: /old.md\n---\nbody", map[string]string{"superseded_by": ""})
+	got, err = setFrontmatterKeys("---\ntype: x\nsuperseded_by: /old.md\n---\nbody", map[string]string{fixtureSupersededBy: ""})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: x\n---\nbody", got, "an empty value removes the key")
 	_, err = setFrontmatterKeys("no frontmatter", nil)
@@ -456,26 +456,26 @@ func TestSetFrontmatterKeys(t *testing.T) {
 
 	// A CRLF file keeps every line break, a byte order mark stays in front,
 	// and a new line takes the file's own break.
-	got, err = setFrontmatterKeys("\ufeff---\r\ntype: x\r\nstatus: stable\r\n---\r\n\r\nbody\r\n", map[string]string{"status": "deprecated", "superseded_by": fixturePathNewMd})
+	got, err = setFrontmatterKeys("\ufeff---\r\ntype: x\r\nstatus: stable\r\n---\r\n\r\nbody\r\n", map[string]string{fixtureStatus: okf.StatusDeprecated, fixtureSupersededBy: fixturePathNewMd})
 	require.NoError(t, err)
 	assert.Equal(t, "\ufeff---\r\ntype: x\r\nsuperseded_by: /new.md\r\nstatus: deprecated\r\n---\r\n\r\nbody\r\n", got)
-	got, err = setFrontmatterKeys("---\r\ntype: x\r\nsuperseded_by: /old.md\r\n---\r\nbody\r\n", map[string]string{"superseded_by": ""})
+	got, err = setFrontmatterKeys("---\r\ntype: x\r\nsuperseded_by: /old.md\r\n---\r\nbody\r\n", map[string]string{fixtureSupersededBy: ""})
 	require.NoError(t, err)
 	assert.Equal(t, "---\r\ntype: x\r\n---\r\nbody\r\n", got, "a removed line takes its line break with it")
 
 	// What is not changed stays byte for byte: the blank line after the block
 	// used to be dropped, and the body's own indentation is kept.
-	got, err = setFrontmatterKeys("---\ntype: x\n---\n\n  indented body\n", map[string]string{"status": "deprecated"})
+	got, err = setFrontmatterKeys("---\ntype: x\n---\n\n  indented body\n", map[string]string{fixtureStatus: okf.StatusDeprecated})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: x\nstatus: deprecated\n---\n\n  indented body\n", got)
 	got, err = setFrontmatterKeys("---\r\n---\r\n\r\nbody\r\n", map[string]string{"type": "Note"})
 	require.NoError(t, err)
 	assert.Equal(t, "---\r\ntype: Note\r\n---\r\n\r\nbody\r\n", got, "an empty block takes the key with the file's line break")
-	got, err = setFrontmatterKeys("---\ntype: x\n---", map[string]string{"status": "deprecated"})
+	got, err = setFrontmatterKeys("---\ntype: x\n---", map[string]string{fixtureStatus: okf.StatusDeprecated})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: x\nstatus: deprecated\n---", got, "a file that ends with the delimiter")
 	// Several new keys land in a fixed order whatever the map's iteration.
-	got, err = setFrontmatterKeys("---\ntype: x\n---\n", map[string]string{"status": "deprecated", "superseded_by": fixturePathNewMd})
+	got, err = setFrontmatterKeys("---\ntype: x\n---\n", map[string]string{fixtureStatus: okf.StatusDeprecated, fixtureSupersededBy: fixturePathNewMd})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: x\nstatus: deprecated\nsuperseded_by: /new.md\n---\n", got)
 }
@@ -967,15 +967,15 @@ func TestAPutReplacesItsOwnLinks(t *testing.T) {
 	assert.Empty(t, a.Neighbors, "nothing to link to yet")
 
 	// b lands: a's link to it is written with b's own put.
-	_, _, err = svc.PutConcept(ctx, writer, "kb", "notes/b", "---\ntype: Note\n---\n# B\n\nB.\n")
+	_, _, err = svc.PutConcept(ctx, writer, "kb", notePathB, "---\ntype: Note\n---\n# B\n\nB.\n")
 	require.NoError(t, err)
 	a = mustGet(t, svc, writer, "kb", "notes/a")
 	require.Len(t, a.Neighbors, 1)
-	assert.Equal(t, "notes/b", a.Neighbors[0].Path)
+	assert.Equal(t, notePathB, a.Neighbors[0].Path)
 	assert.True(t, a.Neighbors[0].Out)
 
 	// b changes: the edge stands once.
-	_, _, err = svc.PutConcept(ctx, writer, "kb", "notes/b", "---\ntype: Note\n---\n# B\n\nB, changed.\n")
+	_, _, err = svc.PutConcept(ctx, writer, "kb", notePathB, "---\ntype: Note\n---\n# B\n\nB, changed.\n")
 	require.NoError(t, err)
 	a = mustGet(t, svc, writer, "kb", "notes/a")
 	require.Len(t, a.Neighbors, 1, "one edge, however many writes of b")

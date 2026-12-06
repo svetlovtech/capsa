@@ -261,7 +261,7 @@ func TestRetriedWriteIsANoOp(t *testing.T) {
 	// version read before — a no-op; another text at that version — refused.
 	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "guide", guideFile)
 	require.NoError(t, err)
-	change := &Edit{Section: "Notes", Content: fixtureKeepThisInstead}
+	change := &Edit{Section: fixtureNotes, Content: fixtureKeepThisInstead}
 	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "guide", change, ExpectVersion(1))
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -271,7 +271,7 @@ func TestRetriedWriteIsANoOp(t *testing.T) {
 	assert.False(t, changed)
 	assert.Equal(t, 2, v.Version)
 	assert.Len(t, f.versions(t, "guide"), 2)
-	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Notes", Content: "Third."}, ExpectVersion(1))
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: fixtureNotes, Content: "Third."}, ExpectVersion(1))
 	require.ErrorIs(t, err, ErrVersionConflict)
 	assert.Len(t, f.versions(t, "guide"), 2, "nothing was written for the stale version")
 }
@@ -315,7 +315,7 @@ func TestEditConceptRefusesDuplicatesAndAmbiguity(t *testing.T) {
 
 	// A bare name that addresses two sections is refused; the breadcrumb
 	// edits the one it names.
-	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: "Notes", Content: "x"})
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: fixtureNotes, Content: "x"})
 	require.ErrorIs(t, err, ErrInvalidSection)
 	assert.Contains(t, err.Error(), `"Notes" names 2 sections; name it as "Parent > Child"`)
 	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: "Setup > Notes", Content: "changed"})
@@ -344,7 +344,7 @@ func TestEditConceptRefusesDuplicatesAndAmbiguity(t *testing.T) {
 	// text is the retry of one that landed — a no-op; with another text it
 	// is refused.
 	before := mustGet(t, svc, writer, f.slug, "dup").Version
-	add := &Edit{Section: "Notes", Append: true, Content: "top note"}
+	add := &Edit{Section: fixtureNotes, Append: true, Content: "top note"}
 	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", add)
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -358,7 +358,7 @@ func TestEditConceptRefusesDuplicatesAndAmbiguity(t *testing.T) {
 	op, heading := editInfoOfPath(t, repo, "dup")
 	assert.Equal(t, "append", op)
 	assert.EqualValues(t, 7, heading, "the row of the retry names the heading the text is under")
-	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: "Notes", Append: true, Content: "another"})
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "dup", &Edit{Section: fixtureNotes, Append: true, Content: "another"})
 	require.ErrorIs(t, err, ErrInvalidSection)
 	assert.Contains(t, err.Error(), `the heading "Notes" exists under "Guide"; replace it, or name another`)
 	assert.Len(t, f.versions(t, "dup"), before+1, "the body was not doubled")
@@ -389,7 +389,7 @@ func TestEditConceptAllowsWhatTheBodyAlreadyShares(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Contains(t, v.Content, "## Other\n\nedited")
-	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "shared", &Edit{Section: "Notes", Delete: true})
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "shared", &Edit{Section: fixtureNotes, Delete: true})
 	require.ErrorIs(t, err, ErrInvalidSection)
 	assert.Contains(t, err.Error(), `"Notes" names 2 sections`)
 }
@@ -429,11 +429,11 @@ func TestConceptViewSaysChanged(t *testing.T) {
 
 	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "guide", guideFile)
 	require.NoError(t, err)
-	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Notes", Content: fixtureKeepThisInstead})
+	v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: fixtureNotes, Content: fixtureKeepThisInstead})
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.True(t, v.Changed)
-	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Notes", Content: fixtureKeepThisInstead})
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: fixtureNotes, Content: fixtureKeepThisInstead})
 	require.NoError(t, err)
 	assert.False(t, changed)
 	assert.False(t, v.Changed)
@@ -497,7 +497,7 @@ func TestEditConceptOperations(t *testing.T) {
 
 	// Append: a bare name takes the document's level; a name with its hashes
 	// takes that level; the text follows after a blank line.
-	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Troubleshooting", Content: fixtureReadLogs, Append: true})
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: fixtureTroubleshooting, Content: fixtureReadLogs, Append: true})
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.True(t, strings.HasSuffix(v.Content, "## Notes\n\nKeep this.\n\n## Troubleshooting\n\nRead the logs.\n"), v.Content)
@@ -515,7 +515,7 @@ func TestEditConceptOperations(t *testing.T) {
 	// under it; a body without headings takes a level-1 heading.
 	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "lonely", "---\ntype: Note\n---\n# Title\n\ntext\n")
 	require.NoError(t, err)
-	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "lonely", &Edit{Section: "Notes", Content: "x", Append: true})
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "lonely", &Edit{Section: fixtureNotes, Content: "x", Append: true})
 	require.NoError(t, err)
 	assert.Contains(t, v.Content, "\n\n## Notes\n\nx\n")
 	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "plain", "---\ntype: Note\n---\nJust a paragraph.\n")
@@ -523,7 +523,7 @@ func TestEditConceptOperations(t *testing.T) {
 	// Nothing can be replaced in a body without headings, and the error says so.
 	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "plain", &Edit{Section: "Anything", Content: "x"})
 	require.EqualError(t, err, `capsa: section not found: "Anything"; memory_get returns the concept: name the heading as it is written, or as "Parent > Child"`)
-	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "plain", &Edit{Section: "Notes", Content: "Appended.", Append: true})
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "plain", &Edit{Section: fixtureNotes, Content: "Appended.", Append: true})
 	require.NoError(t, err)
 	assert.Equal(t, "---\ntype: Note\n---\nJust a paragraph.\n\n# Notes\n\nAppended.\n", v.Content)
 
@@ -543,7 +543,7 @@ func TestEditConceptOperations(t *testing.T) {
 	assert.NotContains(t, v.Content, "Empty section")
 
 	// Rename: the heading text changes, the level and the text stay.
-	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: "Notes", Rename: "Remarks"})
+	v, changed, err = svc.EditConcept(t.Context(), writer, f.slug, "guide", &Edit{Section: fixtureNotes, Rename: "Remarks"})
 	require.NoError(t, err)
 	assert.True(t, changed)
 	assert.Contains(t, v.Content, "## Remarks\n\nKeep this.")
@@ -573,7 +573,7 @@ func TestEditConceptOperations(t *testing.T) {
 	assert.Equal(t, "Missing", notFound.Section)
 	assert.Contains(t, err.Error(), `section not found: "Missing"`)
 	assert.Contains(t, err.Error(), "memory_get")
-	for _, heading := range []string{"Guide", fixtureSetup, "Prerequisites", "Troubleshooting"} {
+	for _, heading := range []string{"Guide", fixtureSetup, "Prerequisites", fixtureTroubleshooting} {
 		assert.NotContains(t, err.Error(), heading, "no heading of the body in the error")
 	}
 	for name, e := range map[string]*Edit{
@@ -591,9 +591,9 @@ func TestEditConceptOperations(t *testing.T) {
 		_, _, err := svc.EditConcept(t.Context(), writer, f.slug, "guide", e)
 		require.ErrorIs(t, err, ErrInvalidSection, name)
 	}
-	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "ghost", &Edit{Section: "Notes", Content: "x"})
+	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "ghost", &Edit{Section: fixtureNotes, Content: "x"})
 	require.ErrorIs(t, err, store.ErrNotFound)
-	_, _, err = svc.EditConcept(t.Context(), writer, "no-bundle", "guide", &Edit{Section: "Notes", Content: "x"})
+	_, _, err = svc.EditConcept(t.Context(), writer, "no-bundle", "guide", &Edit{Section: fixtureNotes, Content: "x"})
 	require.ErrorIs(t, err, ErrNoBundle, "an edit creates no bundle")
 	bundles, err := svc.ListBundles(t.Context())
 	require.NoError(t, err)
@@ -655,9 +655,9 @@ func TestEditConceptScopeAndBundle(t *testing.T) {
 	require.ErrorIs(t, editor(token(t, svc, store.ScopeRead), f.slug, "notes/a"), ErrForbidden, "a read token edits nothing")
 	require.NoError(t, editor(restricted, f.slug, "notes/a"))
 	require.ErrorIs(t, editor(writer, "no-bundle", "notes/a"), ErrNoBundle)
-	_, _, err = svc.PutConcept(t.Context(), writer, "other", "notes/b", "---\ntype: Note\n---\n## One\n\ntext\n")
+	_, _, err = svc.PutConcept(t.Context(), writer, "other", notePathB, "---\ntype: Note\n---\n## One\n\ntext\n")
 	require.NoError(t, err)
-	require.ErrorIs(t, editor(restricted, "other", "notes/b"), ErrForbidden, "a foreign bundle is refused on a write")
+	require.ErrorIs(t, editor(restricted, "other", notePathB), ErrForbidden, "a foreign bundle is refused on a write")
 	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "skills/deploy", &Edit{Section: fixtureSteps, Content: "x"})
 	require.ErrorIs(t, err, ErrForbidden, "write alone does not rewrite a Skill")
 	v, _, err := svc.EditConcept(t.Context(), token(t, svc, store.ScopeSkills), f.slug, "skills/deploy", &Edit{Section: fixtureSteps, Content: "x"})
@@ -680,7 +680,7 @@ func TestEditConceptCRLF(t *testing.T) {
 		want string // present after this edit, and still present after the last one
 	}{
 		{"replace", &Edit{Section: fixtureSetup, Content: "Install the CLI\nfirst."}, "Install the CLI\nfirst."},
-		{"append", &Edit{Section: "Troubleshooting", Content: fixtureReadLogs, Append: true}, fixtureReadLogs},
+		{"append", &Edit{Section: fixtureTroubleshooting, Content: fixtureReadLogs, Append: true}, fixtureReadLogs},
 	} {
 		v, changed, err := svc.EditConcept(t.Context(), writer, f.slug, "win", c.edit)
 		require.NoError(t, err, c.name)
@@ -694,7 +694,7 @@ func TestEditConceptCRLF(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, onlyCRLF(v.Content))
 	assert.NotContains(t, v.Content, "Step 1")
-	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "win", &Edit{Section: "Notes", Rename: "Remarks"})
+	v, _, err = svc.EditConcept(t.Context(), writer, f.slug, "win", &Edit{Section: fixtureNotes, Rename: "Remarks"})
 	require.NoError(t, err)
 	assert.True(t, onlyCRLF(v.Content))
 	assert.Contains(t, v.Content, "## Remarks\r\n")
@@ -735,7 +735,7 @@ Old text.
 	c, err := okf.ParseConcept("reviewed", "", []byte(v.Content))
 	require.NoError(t, err)
 	require.NotNil(t, c.Generated)
-	assert.Equal(t, "human:alice", c.Generated.By, "generated.by is kept")
+	assert.Equal(t, fixtureHumanAlice, c.Generated.By, "generated.by is kept")
 	assert.False(t, c.Generated.At.Before(before.Add(-time.Second)), "generated.at is the time of the write")
 	assert.Equal(t, okf.TrustUnverified, c.TrustTier())
 	assert.Contains(t, v.Content, "New text.\n")
@@ -771,11 +771,11 @@ Old text.
 func TestRenewGeneratedShapes(t *testing.T) {
 	const verified = "verified:\n  - { by: human:bob, at: 2026-02-01T00:00:00Z }\n"
 	cases := map[string]struct{ generated, wantBy, style string }{
-		"flow":       {"generated: { by: human:alice, at: 2026-01-01T00:00:00Z }\n", "human:alice", fixtureGeneratedPrefix},
+		"flow":       {"generated: { by: human:alice, at: 2026-01-01T00:00:00Z }\n", fixtureHumanAlice, fixtureGeneratedPrefix},
 		"flow no by": {"generated: { at: 2026-01-01T00:00:00Z }\n", fixtureCapsaAgent, fixtureGeneratedPrefix},
-		"block":      {"generated:\n  by: human:alice\n  at: 2026-01-01T00:00:00Z\n", "human:alice", "generated:\n  "},
-		"block by":   {"generated:\n  by: human:alice\n", "human:alice", "generated:\n  "},
-		"block at":   {"generated:\n  at: 2026-01-01T00:00:00Z\n", fixtureCapsaAgent, "generated:\n  "},
+		"block":      {"generated:\n  by: human:alice\n  at: 2026-01-01T00:00:00Z\n", fixtureHumanAlice, fixtureGeneratedBlock},
+		"block by":   {"generated:\n  by: human:alice\n", fixtureHumanAlice, fixtureGeneratedBlock},
+		"block at":   {"generated:\n  at: 2026-01-01T00:00:00Z\n", fixtureCapsaAgent, fixtureGeneratedBlock},
 		"a scalar":   {"generated: yesterday\n", fixtureCapsaAgent, fixtureGeneratedPrefix},
 		"absent":     {"", fixtureCapsaAgent, fixtureGeneratedPrefix},
 	}

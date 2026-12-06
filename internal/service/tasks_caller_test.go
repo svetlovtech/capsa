@@ -18,7 +18,7 @@ func TestTaskClaimNamesTheCaller(t *testing.T) {
 	f := newServiceFixture(t)
 	svc := f.svc
 	worker := token(t, svc, store.ScopeWrite)
-	for _, p := range []string{taskPathA, "tasks/b", "tasks/c"} {
+	for _, p := range []string{taskPathA, taskPathB, "tasks/c"} {
 		_, err := svc.TaskCreate(t.Context(), worker, f.slug, TaskInput{Path: p, Title: p, Body: "do " + p})
 		require.NoError(t, err)
 	}
@@ -32,7 +32,7 @@ func TestTaskClaimNamesTheCaller(t *testing.T) {
 	assert.Equal(t, worker.Name, claimed.Holder)
 
 	// The audit row carries identifiers only: the holder and the three.
-	row := mustAudit(t, f.repo, "task.claim", taskPathA)
+	row := mustAudit(t, f.repo, auditTaskClaim, taskPathA)
 	assert.Equal(t, "ses_1", mustKey(t, row.Detail, "session"))
 	assert.Equal(t, "opencode@2.4.1", mustKey(t, row.Detail, "harness"))
 	assert.Equal(t, "box-1", mustKey(t, row.Detail, "machine"))
@@ -54,17 +54,17 @@ func TestTaskClaimNamesTheCaller(t *testing.T) {
 
 	// A value outside the grammar, from a source the caller did not choose,
 	// is dropped: unknown, and the claim stands.
-	bad, err := svc.ClaimTask(WithCaller(t.Context(), Caller{Machine: "not a machine!", Session: "ses_2"}), worker, f.slug, "tasks/b", "")
+	bad, err := svc.ClaimTask(WithCaller(t.Context(), Caller{Machine: "not a machine!", Session: "ses_2"}), worker, f.slug, taskPathB, "")
 	require.NoError(t, err)
 	assert.Equal(t, Unknown, bad.Machine, "dropped, never refused")
 	assert.Equal(t, "ses_2", bad.Session, "the one that is valid is kept")
-	lease, ok, err := f.repo.GetTaskLease(t.Context(), f.id(t, "tasks/b"))
+	lease, ok, err := f.repo.GetTaskLease(t.Context(), f.id(t, taskPathB))
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "ses_2", lease.Session)
 	assert.Empty(t, lease.Machine, "absent on the node")
 	assert.Empty(t, lease.Harness)
-	row = mustAudit(t, f.repo, "task.claim", "tasks/b")
+	row = mustAudit(t, f.repo, auditTaskClaim, taskPathB)
 	var detail map[string]any
 	require.NoError(t, json.Unmarshal(row.Detail, &detail))
 	assert.NotContains(t, detail, "machine", "a dropped value reaches no audit row")
@@ -85,6 +85,6 @@ func TestTaskClaimNamesTheCaller(t *testing.T) {
 	_, ok, err = f.repo.GetTaskLease(t.Context(), f.id(t, taskPathA))
 	require.NoError(t, err)
 	assert.False(t, ok, "the release cleared the lease")
-	row = mustAudit(t, f.repo, "task.release", taskPathA)
+	row = mustAudit(t, f.repo, auditTaskRelease, taskPathA)
 	assert.Equal(t, "ses_1", mustKey(t, row.Detail, "session"))
 }

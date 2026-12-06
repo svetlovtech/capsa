@@ -191,7 +191,7 @@ func TestTaskCreateAndList(t *testing.T) {
 	assert.Equal(t, []string{taskPathDep}, parsed.DependsOn())
 	assert.Equal(t, okf.TaskOpen, parsed.TaskStatus())
 	assert.Equal(t, "Run the playbook.", strings.TrimSpace(parsed.Body))
-	audit := mustAudit(t, repo, "task.create", a.Path)
+	audit := mustAudit(t, repo, auditTaskCreate, a.Path)
 	assert.Equal(t, writer.Name, audit.Actor)
 	assert.Equal(t, []any{taskPathDep}, mustKey(t, audit.Detail, "depends_on"), "identifiers only")
 
@@ -290,11 +290,11 @@ func TestTaskLifecycle(t *testing.T) {
 	svc, repo := f.svc, f.repo
 	worker := token(t, svc, store.ScopeWrite)
 	rival := token(t, svc, store.ScopeWrite)
-	for _, p := range []string{taskPathA, "tasks/b", taskPathC, "tasks/free"} {
+	for _, p := range []string{taskPathA, taskPathB, taskPathC, "tasks/free"} {
 		_, err := svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: p, Title: p, Body: "do " + p})
 		require.NoError(t, err)
 	}
-	for p, dep := range map[string]string{"tasks/b": taskPathA, taskPathC: "tasks/b"} {
+	for p, dep := range map[string]string{taskPathB: taskPathA, taskPathC: taskPathB} {
 		_, _, err := svc.PutConcept(t.Context(), worker, "kb", p, "---\ntype: Task\ntitle: "+p+"\nstatus: open\nx-capsa-depends-on: "+dep+"\n---\ndo "+p+"\n")
 		require.NoError(t, err)
 	}
@@ -302,7 +302,7 @@ func TestTaskLifecycle(t *testing.T) {
 	// A blocked task is not claimable, and the error says why.
 	_, err := svc.ClaimTask(t.Context(), worker, "kb", taskPathC, "")
 	require.ErrorIs(t, err, ErrTaskNotReady)
-	assert.Contains(t, err.Error(), "tasks/b")
+	assert.Contains(t, err.Error(), taskPathB)
 
 	// The queue hands out the first ready task in path order; the claim is a
 	// version with the lease on it.
@@ -317,13 +317,13 @@ func TestTaskLifecycle(t *testing.T) {
 	assert.Contains(t, claimed.Content, "status: in_progress\n")
 	assert.Equal(t, 2, f.versions(t, taskPathA)[0].Version)
 	assert.Equal(t, worker.Name, f.versions(t, taskPathA)[0].Actor, "the version records who claimed")
-	lease := mustAudit(t, repo, "task.claim", taskPathA)
+	lease := mustAudit(t, repo, auditTaskClaim, taskPathA)
 	assert.Equal(t, worker.Name, lease.Actor)
 	assert.Equal(t, worker.Name, mustKey(t, lease.Detail, "holder"))
 
 	// Everything else is blocked or held: under a prefix that matches only
 	// such tasks, the queue has nothing.
-	for _, prefix := range []string{taskPathA, "tasks/b", taskPathC} {
+	for _, prefix := range []string{taskPathA, taskPathB, taskPathC} {
 		next, err := svc.ClaimNextTask(t.Context(), worker, "kb", prefix, "")
 		require.NoError(t, err, prefix)
 		assert.Nil(t, next, "%s: a is held, b waits for a, c waits for b", prefix)
@@ -410,7 +410,7 @@ func TestTaskLifecycle(t *testing.T) {
 	assert.True(t, strings.HasSuffix(failed.Content, "## Outcome\n\nThe API answered 503 three times.\n"), failed.Content)
 	_, has = f.lease(t, taskPathA)
 	assert.False(t, has, "the lease is released")
-	failure := mustAudit(t, repo, "task.fail", taskPathA)
+	failure := mustAudit(t, repo, auditTaskFail, taskPathA)
 	assert.EqualValues(t, 3, mustKey(t, failure.Detail, "version"))
 	assert.NotContains(t, string(failure.Detail), "503", "a reason is content: it never reaches the audit log")
 	// A closed task is not claimable; only done satisfies a dependency.
@@ -442,7 +442,7 @@ func TestTaskLifecycle(t *testing.T) {
 	assert.Equal(t, 5, released.Version, "create, queue claim, release, claim, release")
 	_, has = f.lease(t, "tasks/free")
 	assert.False(t, has)
-	assert.Equal(t, "worker-7", mustKey(t, mustAudit(t, repo, "task.release", "tasks/free").Detail, "holder"))
+	assert.Equal(t, "worker-7", mustKey(t, mustAudit(t, repo, auditTaskRelease, "tasks/free").Detail, "holder"))
 	claimed, err = svc.ClaimNextTask(t.Context(), worker, "kb", "tasks/free", "")
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
@@ -466,11 +466,11 @@ func TestTaskLifecycle(t *testing.T) {
 	for _, a := range auditEntries(t, repo) {
 		actions[a.Action]++
 	}
-	assert.Equal(t, 4, actions["task.create"])
-	assert.Equal(t, 4, actions["task.claim"])
-	assert.Equal(t, 1, actions["task.fail"])
-	assert.Equal(t, 2, actions["task.release"])
-	assert.Equal(t, 1, actions["task.complete"])
+	assert.Equal(t, 4, actions[auditTaskCreate])
+	assert.Equal(t, 4, actions[auditTaskClaim])
+	assert.Equal(t, 1, actions[auditTaskFail])
+	assert.Equal(t, 2, actions[auditTaskRelease])
+	assert.Equal(t, 1, actions[auditTaskComplete])
 	assert.Equal(t, 0, actions["task.renew"], "a renewal is not a transition")
 }
 
@@ -481,7 +481,7 @@ func TestTaskJanitor(t *testing.T) {
 	f := newServiceFixture(t)
 	svc, repo := f.svc, f.repo
 	worker := token(t, svc, store.ScopeWrite)
-	for _, p := range []string{taskPathA, "tasks/b", "tasks/zombie"} {
+	for _, p := range []string{taskPathA, taskPathB, "tasks/zombie"} {
 		_, err := svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: p, Title: p})
 		require.NoError(t, err)
 	}
@@ -489,7 +489,7 @@ func TestTaskJanitor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n, "nothing claimed, nothing stale")
 
-	for p, holder := range map[string]string{taskPathA: "w-a", "tasks/b": "w-b"} {
+	for p, holder := range map[string]string{taskPathA: "w-a", taskPathB: "w-b"} {
 		_, err := svc.ClaimTask(t.Context(), worker, "kb", p, holder)
 		require.NoError(t, err)
 	}
@@ -515,16 +515,16 @@ func TestTaskJanitor(t *testing.T) {
 	got = f.get(t, "tasks/zombie")
 	assert.Equal(t, okf.TaskOpen, got.Status)
 	assert.Equal(t, JanitorActor, f.versions(t, "tasks/zombie")[0].Actor)
-	got = f.get(t, "tasks/b")
+	got = f.get(t, taskPathB)
 	assert.Equal(t, okf.TaskInProgress, got.Status, "a live lease is untouched")
 	_, has := f.lease(t, taskPathA)
 	assert.False(t, has, "the lease row is gone")
 
-	audit := mustAudit(t, repo, "task.release", taskPathA)
+	audit := mustAudit(t, repo, auditTaskRelease, taskPathA)
 	assert.Equal(t, JanitorActor, audit.Actor)
 	assert.Equal(t, "w-a", mustKey(t, audit.Detail, "holder"), "who lost it")
 	assert.Equal(t, "lease_expired", mustKey(t, audit.Detail, "reason"))
-	assert.Equal(t, JanitorActor, mustAudit(t, repo, "task.release", "tasks/zombie").Actor)
+	assert.Equal(t, JanitorActor, mustAudit(t, repo, auditTaskRelease, "tasks/zombie").Actor)
 
 	n, err = svc.ReleaseExpiredTasks(t.Context())
 	require.NoError(t, err)
@@ -539,11 +539,11 @@ func TestTaskJanitor(t *testing.T) {
 	// b's lease runs out: its holder cannot renew it any more (claim again),
 	// but work that is done can still be recorded until someone else takes
 	// the task.
-	f.expire(t, "tasks/b")
-	_, err = svc.RenewTask(t.Context(), worker, "kb", "tasks/b", "")
+	f.expire(t, taskPathB)
+	_, err = svc.RenewTask(t.Context(), worker, "kb", taskPathB, "")
 	require.ErrorIs(t, err, ErrLeaseExpired)
 	assert.Contains(t, err.Error(), "claim it again")
-	done, err := svc.CompleteTask(t.Context(), worker, "kb", "tasks/b", "")
+	done, err := svc.CompleteTask(t.Context(), worker, "kb", taskPathB, "")
 	require.NoError(t, err)
 	assert.Equal(t, okf.TaskDone, done.Status)
 }
@@ -554,7 +554,7 @@ func TestTaskBundleRestriction(t *testing.T) {
 	f := newServiceFixtureIn(t, fixtureAlpha, Config{})
 	svc := f.svc
 	writer := token(t, svc, store.ScopeWrite)
-	for _, slug := range []string{fixtureAlpha, "beta"} {
+	for _, slug := range []string{fixtureAlpha, fixtureBeta} {
 		_, err := svc.TaskCreate(t.Context(), writer, slug, TaskInput{Title: "one"})
 		require.NoError(t, err)
 	}
@@ -566,39 +566,39 @@ func TestTaskBundleRestriction(t *testing.T) {
 		want error
 	}{
 		fixtureList: {func(tok *store.Token) error {
-			_, _, err := svc.ListTasks(t.Context(), tok, "beta", TaskFilter{})
+			_, _, err := svc.ListTasks(t.Context(), tok, fixtureBeta, TaskFilter{})
 			return err
 		}, ErrNoBundle},
 		fixtureGet: {func(tok *store.Token) error {
-			_, err := svc.GetConcept(t.Context(), tok, "beta", "tasks/one")
+			_, err := svc.GetConcept(t.Context(), tok, fixtureBeta, "tasks/one")
 			return err
 		}, ErrNoBundle},
 		"create": {func(tok *store.Token) error {
-			_, err := svc.TaskCreate(t.Context(), tok, "beta", TaskInput{Title: "x"})
+			_, err := svc.TaskCreate(t.Context(), tok, fixtureBeta, TaskInput{Title: "x"})
 			return err
 		}, ErrForbidden},
 		fixtureClaim: {func(tok *store.Token) error {
-			_, err := svc.ClaimTask(t.Context(), tok, "beta", "tasks/one", "")
+			_, err := svc.ClaimTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
 			return err
 		}, ErrForbidden},
 		"next": {func(tok *store.Token) error {
-			_, err := svc.ClaimNextTask(t.Context(), tok, "beta", "", "")
+			_, err := svc.ClaimNextTask(t.Context(), tok, fixtureBeta, "", "")
 			return err
 		}, ErrForbidden},
 		fixtureRenew: {func(tok *store.Token) error {
-			_, err := svc.RenewTask(t.Context(), tok, "beta", "tasks/one", "")
+			_, err := svc.RenewTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
 			return err
 		}, ErrForbidden},
 		fixtureComplete: {func(tok *store.Token) error {
-			_, err := svc.CompleteTask(t.Context(), tok, "beta", "tasks/one", "")
+			_, err := svc.CompleteTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
 			return err
 		}, ErrForbidden},
 		fixtureRelease: {func(tok *store.Token) error {
-			_, err := svc.ReleaseTask(t.Context(), tok, "beta", "tasks/one", "")
+			_, err := svc.ReleaseTask(t.Context(), tok, fixtureBeta, "tasks/one", "")
 			return err
 		}, ErrForbidden},
 		fixturePut: {func(tok *store.Token) error {
-			_, _, err := svc.PutConcept(t.Context(), tok, "beta", "tasks/one", "---\ntype: Task\n---\n")
+			_, _, err := svc.PutConcept(t.Context(), tok, fixtureBeta, "tasks/one", "---\ntype: Task\n---\n")
 			return err
 		}, ErrForbidden},
 	} {
@@ -727,7 +727,6 @@ func TestTitleSlug(t *testing.T) {
 	for _, in := range []string{"---", "Аренда квартир", ""} {
 		assert.Regexp(t, `^task-[0-9a-f]{8}$`, titleSlug(in), in)
 	}
-	assert.Equal(t, titleSlug("Аренда квартир"), titleSlug("Аренда квартир"))
 	assert.NotEqual(t, titleSlug("Аренда квартир"), titleSlug("Аренда"))
 }
 
@@ -838,7 +837,7 @@ func TestTaskClaimIsUndoneWhenTheWriteFails(t *testing.T) {
 	_, has = f.lease(t, v.Path)
 	assert.False(t, has)
 	// No transition was recorded as claimed.
-	assert.Nil(t, auditOf(auditEntries(t, repo), "task.claim", v.Path))
+	assert.Nil(t, auditOf(auditEntries(t, repo), auditTaskClaim, v.Path))
 
 	// When even the release fails, it is said, and the janitor sweeps the
 	// lease once it expires.

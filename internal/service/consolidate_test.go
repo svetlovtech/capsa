@@ -234,7 +234,7 @@ func TestInboxClustersByLikeness(t *testing.T) {
 	ctx := t.Context()
 	_, _, err := svc.PutConcept(ctx, writer, "kb", beaconHarborLighthouse, "---\ntype: Service\ndescription: The beacon service.\n---\n"+harborNote+"\n")
 	require.NoError(t, err)
-	_, _, err = svc.PutConcept(ctx, writer, "kb", "conventions/deploy", "---\ntype: Convention\n---\n"+ansibleNote+"\n")
+	_, _, err = svc.PutConcept(ctx, writer, "kb", conventionsPathDeploy, "---\ntype: Convention\n---\n"+ansibleNote+"\n")
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(ctx, writer, "kb", "old/deprecated", "---\ntype: Note\nstatus: deprecated\n---\n"+harborNote+"\n")
 	require.NoError(t, err)
@@ -259,12 +259,12 @@ func TestInboxClustersByLikeness(t *testing.T) {
 	assert.Equal(t, "new", page.Clusters[1].Suggest, "nothing in the bundle is near the rent note")
 	// A group's k nearest concepts: the second is orthogonal to it, and
 	// still nearer than nothing — the suggestion is what says so.
-	assert.Equal(t, []string{beaconHarborLighthouse, "conventions/deploy"}, page.Clusters[0].Candidates)
-	assert.Equal(t, []string{beaconHarborLighthouse, "conventions/deploy"}, page.Clusters[1].Candidates)
-	assert.Equal(t, []string{beaconHarborLighthouse, "conventions/deploy"}, candidatePaths(page), "each concept once")
+	assert.Equal(t, []string{beaconHarborLighthouse, conventionsPathDeploy}, page.Clusters[0].Candidates)
+	assert.Equal(t, []string{beaconHarborLighthouse, conventionsPathDeploy}, page.Clusters[1].Candidates)
+	assert.Equal(t, []string{beaconHarborLighthouse, conventionsPathDeploy}, candidatePaths(page), "each concept once")
 	for _, c := range page.Candidates {
 		assert.NotEqual(t, okf.TaskType, c.Type, "a task is never a candidate")
-		assert.NotEqual(t, "deprecated", c.Status, "nor retired knowledge")
+		assert.NotEqual(t, okf.StatusDeprecated, c.Status, "nor retired knowledge")
 		assert.NotEqual(t, "old/deprecated", c.Path)
 		assert.Equal(t, "kb", mustGet(t, svc, writer, "kb", c.Path).Bundle, "nor a concept of another bundle")
 	}

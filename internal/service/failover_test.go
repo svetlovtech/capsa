@@ -29,7 +29,7 @@ func newAnswering(t *testing.T, status int) *answering {
 		var req struct {
 			Input []string `json:"input"`
 		}
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
 		if a.status != 0 {
 			w.WriteHeader(a.status)
 			return

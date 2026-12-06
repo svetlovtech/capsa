@@ -89,7 +89,7 @@ func TestSearchLimitCutsOnlyTheAnswer(t *testing.T) {
 	writer := token(t, plain, store.ScopeWrite)
 	body := strings.Repeat("Деплой идёт через ansible. ", 200)
 	require.Greater(t, len(chunkInputs(body)), 2, "a long body is several chunks")
-	for _, name := range []string{fixtureAlpha, "beta", "gamma"} {
+	for _, name := range []string{fixtureAlpha, fixtureBeta, "gamma"} {
 		_, _, err := plain.PutConcept(t.Context(), writer, "kb", name, "---\ntype: Note\ntitle: "+name+"\n---\n"+body)
 		require.NoError(t, err)
 	}

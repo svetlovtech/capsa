@@ -35,7 +35,7 @@ func TestAModelSwitchIsRefusedThenHealed(t *testing.T) {
 	svc, _ := newService(t, fake)
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
-	for _, p := range []string{fixtureDeploy, "restore", "triage"} {
+	for _, p := range []string{fixtureDeploy, "restore", fixtureTriage} {
 		_, _, err := svc.PutConcept(ctx, writer, "kb", p, "---\ntype: Playbook\n---\n# "+p+"\n\n"+p+" the "+p+" thing\n")
 		require.NoError(t, err)
 	}
@@ -97,7 +97,7 @@ func TestAModelSwitchIsRefusedThenHealed(t *testing.T) {
 	res, err = svc.Search(ctx, writer, &Query{Text: "triage the triage thing", Bundle: "kb"})
 	require.NoError(t, err)
 	require.NotEmpty(t, res.Hits, "every concept is ranked under the new model")
-	assert.Equal(t, "triage", res.Hits[0].Path)
+	assert.Equal(t, fixtureTriage, res.Hits[0].Path)
 }
 
 // Without a provider nothing is stale: no model is configured, no vector
