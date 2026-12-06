@@ -413,6 +413,6 @@ paired bootstrap of the difference over the questions (10 000 resamples, seed 42
 **On the benchmark corpus no fusion is ahead of the vector leg: all six fail the fourth line.** Every arm is 5,7 to 14,3
 points of R@5 under it — four to ten questions of 70 where one is allowed — and ten to fifteen questions under at R@1 where
 two are; every interval of MRR@10 against the vector leg lies below zero. They are ahead of the word leg everywhere, but the
-word leg is 25,7 points under the vector one: the fusion lands between the two legs and nearer the words. `w-06` is the
-least behind (`rrf-60` is its equal at R@1 and under it at R@5), `maxmin-03` the most. The cut changes nothing at R@5 and
-costs MRR@10 — the first five are its own arm's.
+word leg is 25,7 points under the vector one: the fusion lands between the two legs and nearer the words. `rrf-60` is the
+least behind at R@5 (one question over `w-06`), `w-06` at R@1 and MRR@10; `maxmin-03` is the most behind at every cut. The
+cut changes nothing at R@1 and R@5 and costs MRR@10: the first five are its own arm's.
