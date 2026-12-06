@@ -93,7 +93,12 @@ COMPOSE_PROFILES=local-embeddings docker compose up -d
 It starts Text Embeddings Inference (Apache-2.0, `cpu-1.10.1`) with
 `BAAI/bge-m3` (MIT) on the CPU — published on `127.0.0.1:8081`, so a CLI on
 the host embeds with the same model — and points capsa at it: the model, its
-own width (1024: `CAPSA_EMBEDDINGS_DIM`), no key, no query instruction. The
+own width (1024: `CAPSA_EMBEDDINGS_DIM`), no key, no query instruction. A
+graph that holds vectors of another width — the default is 512 — does not
+start under the profile: the index is refused and nothing is converted, so
+the profile is for a fresh graph, or one at 1024 (`CAPSA_EMBEDDINGS_DIM` in
+the table below). A hosted fallback endpoint or reranker in the `.env`
+stays active: text leaves the machine only as far as they send it. The
 first start pulls 240 MB and downloads the model (2.3 GB, kept on the volume
 `embeddings`), and the model holds 4.1 GB of memory: on a host of 7.7 GB with
 other work on it, 198 MB was left available at the trough. Measured
