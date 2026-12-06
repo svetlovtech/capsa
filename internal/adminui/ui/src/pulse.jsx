@@ -1,0 +1,620 @@
+import { useEffect, useState } from 'react'
+import { api } from './api.js'
+import { icon } from './icons.jsx'
+import { Failure, Loading, View } from './ui.jsx'
+import './pulse.css'
+
+// The pulse: is the memory alive — who writes, when, how much — and what do
+// the queries fail to find. The last N days, in UTC, counted off the two
+// listings whose rows the page shows under the canvas (/api/admin/audit and
+// /api/admin/queries, a page of LIMIT rows each); when a listing is cut at
+// its limit, or a restricted token may not read it, the counts come from
+// /api/admin/pulse — the server's own count of the token's bundles. The page
+// costs no request beyond its two listings unless one is cut.
+//
+// What is drawn is identifiers and counters: never a query's text. A search's
+// row carries its tool, mode, latency and count; the text the listing holds
+// is not put on the page. A click on a day filters the rows through the
+// page's own query parameter (?day=YYYY-MM-DD): the URL is the filter, and a
+// reload keeps it. Every mark is a table too.
+
+const LIMIT = 1000
+const KINDS = [
+  'concept.put', 'concept.edit', 'concept.deprecate', 'concept.delete',
+  'task.create', 'task.claim', 'task.complete', 'task.fail', 'task.release', 'task.cancel', 'task.reopen', 'task.reorder',
+  'skill.put', 'skill.replace_files', 'bundle.import', 'bundle.import_skills', 'bundle.delete', 'episode.consolidate',
+]
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const ROWS_SHOWN = 50
+
+const dayOf = (iso) => {
+  const ms = Date.parse(iso)
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString().slice(0, 10)
+}
+
+// windowDays is the N days of the window, oldest first, today last.
+function windowDays(n) {
+  const today = new Date()
+  const start = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()) - (n - 1) * 86400000
+  return Array.from({ length: n }, (_, i) => new Date(start + i * 86400000).toISOString().slice(0, 10))
+}
+
+// countChanges is the service's ChangesByDay on the client: the feed's kinds
+// alone, a write that changed nothing left out, a day of the window alone.
+function countChanges(rows, days) {
+  const byDay = new Map(days.map((d) => [d, { day: d, kinds: {}, total: 0 }]))
+  const actors = new Map()
+  const seen = new Set()
+  let n = 0
+  for (const row of rows) {
+    if (!KINDS.includes(row.action) || (row.detail && row.detail.changed === false)) continue
+    const d = byDay.get(dayOf(row.created_at))
+    if (!d) continue
+    n++
+    d.kinds[row.action] = (d.kinds[row.action] || 0) + 1
+    d.total++
+    seen.add(row.action)
+    if (row.actor) actors.set(row.actor, (actors.get(row.actor) || 0) + 1)
+  }
+  return {
+    from: days[0],
+    days: [...byDay.values()],
+    kinds: KINDS.filter((k) => seen.has(k)),
+    actors: [...actors]
+      .map(([actor, changes]) => ({ actor, changes }))
+      .sort((a, b) => b.changes - a.changes || (a.actor < b.actor ? -1 : 1))
+      .slice(0, 8),
+    rows: n,
+    cut: false,
+  }
+}
+
+// rank is a sorted sample's percentile by the nearest rank, as the service takes it.
+function rank(sorted, p) {
+  return sorted.length ? sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] : 0
+}
+
+// countQueries is the service's QueriesByHour on the client.
+function countQueries(rows, days) {
+  const cells = Array.from({ length: 7 * 24 }, (_, i) => ({ weekday: i / 24 | 0, hour: i % 24, queries: 0, empty: 0 }))
+  const latency = Array.from({ length: 24 }, () => [])
+  const first = days[0]
+  let n = 0
+  for (const row of rows) {
+    const at = new Date(row.created_at)
+    if (Number.isNaN(at.getTime()) || dayOf(row.created_at) < first) continue
+    const c = cells[at.getUTCDay() * 24 + at.getUTCHours()]
+    c.queries++
+    if (!row.results) c.empty++
+    latency[c.hour].push(row.latency_ms || 0)
+    n++
+  }
+  const hours = latency.map((sample, hour) => {
+    sample.sort((a, b) => a - b)
+    const queries = sample.length
+    const empty = cells.filter((c) => c.hour === hour).reduce((sum, c) => sum + c.empty, 0)
+    return { hour, queries, empty, p50_ms: rank(sample, 0.5), p95_ms: rank(sample, 0.95) }
+  })
+  return { from: first, cells, hours, rows: n, cut: false }
+}
+
+// loadPulse reads the two listings and counts them; the server counts when a
+// listing is cut or may not be read.
+async function loadPulse(days) {
+  let audit = []
+  let queries = []
+  let listingError = null
+  try {
+    const [a, q] = await Promise.all([api.get(`/api/admin/audit?limit=${LIMIT}`), api.get(`/api/admin/queries?limit=${LIMIT}`)])
+    audit = a.audit || []
+    queries = q.queries || []
+  } catch (e) {
+    listingError = e
+  }
+  const byServer = Boolean(listingError) || audit.length >= LIMIT || queries.length >= LIMIT
+  const pulse = byServer
+    ? await api.get(`/api/admin/pulse?days=${days}`)
+    : { changes: countChanges(audit, windowDays(days)), queries: countQueries(queries, windowDays(days)) }
+  return { pulse, audit, queries, listingError, byServer }
+}
+
+const count = (n) => (n === undefined || n === null ? '—' : String(n))
+const pct = (n, of) => (of ? `${Math.round((100 * n) / of)}%` : '—')
+const shortDay = (day) => day.slice(5)
+const clock = (iso) => new Date(iso).toISOString().slice(11, 19)
+
+// Timeline is the change feed as a row a kind and a column a day: the count
+// as the height, on a square-root scale (a day of one import would flatten
+// the rest). A day's cell names its numbers under the pointer; a click
+// filters the rows by that day.
+function Timeline({ counts, day, onDay }) {
+  const lanes = counts.kinds.map((kind) => ({ kind, total: counts.days.reduce((sum, d) => sum + (d.kinds[kind] || 0), 0) }))
+  const peak = Math.max(1, ...counts.days.map((d) => Math.max(0, ...Object.values(d.kinds))))
+  return (
+    <div className="pulse-timeline" role="img" aria-label={`Changes a day over ${counts.days.length} days: ${counts.rows} in all`}>
+      <div className="pulse-lane pulse-lane-head" aria-hidden="true">
+        <span className="pulse-lane-label" />
+        <div className="pulse-cells">
+          {counts.days.map((d, i) => (
+            <span key={d.day} className={`pulse-axis ${i % 5 === 0 ? '' : 'pulse-axis-quiet'}`}>
+              {i % 5 === 0 || i === counts.days.length - 1 ? shortDay(d.day) : ''}
+            </span>
+          ))}
+        </div>
+      </div>
+      {lanes.map(({ kind, total }) => (
+        <div key={kind} className="pulse-lane">
+          <span className="pulse-lane-label">
+            <span className="pulse-kind">{kind}</span> <span className="num">{total}</span>
+          </span>
+          <div
+            className="pulse-cells pulse-hit"
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect()
+              const i = Math.min(counts.days.length - 1, Math.max(0, Math.floor(((event.clientX - box.left) / box.width) * counts.days.length)))
+              onDay(counts.days[i].day)
+            }}
+          >
+            {counts.days.map((d) => {
+              const n = d.kinds[kind] || 0
+              return (
+                <span
+                  key={d.day}
+                  tabIndex={-1}
+                  className={`pulse-cell ${n ? '' : 'pulse-cell-zero'} ${day === d.day ? 'pulse-cell-on' : ''}`}
+                  style={{ '--h': `${(Math.sqrt(n / peak) * 100).toFixed(1)}%` }}
+                  title={`${d.day}: ${n} ${kind}`}
+                />
+              )
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// Heat is the queries as weekday × hour: the count as the fill, and the share
+// that came back empty as the danger ink from the top of the cell.
+function Heat({ counts }) {
+  const peak = Math.max(1, ...counts.cells.map((c) => c.queries))
+  return (
+    <div className="pulse-scroll">
+      <div className="pulse-heat" role="img" aria-label={`Queries by weekday and hour: ${counts.rows} in all, ${counts.hours.reduce((s, h) => s + h.empty, 0)} empty`}>
+        {WEEKDAYS.map((name, wd) => (
+          <div key={name} className="pulse-heat-row">
+            <span className="pulse-heat-label" aria-hidden="true">
+              {name}
+            </span>
+            {counts.cells.slice(wd * 24, wd * 24 + 24).map((c) => (
+              <span
+                key={c.hour}
+                className={`pulse-heat-cell ${c.queries ? '' : 'pulse-cell-zero'}`}
+                style={{ '--fill': `${(Math.sqrt(c.queries / peak) * 100).toFixed(1)}%`, '--empty': `${c.queries ? ((100 * c.empty) / c.queries).toFixed(1) : 0}%` }}
+                title={`${WEEKDAY_NAMES[wd]} ${String(c.hour).padStart(2, '0')}:00 — ${c.queries} searches, ${c.empty} empty`}
+              />
+            ))}
+          </div>
+        ))}
+        <div className="pulse-heat-row pulse-lane-head" aria-hidden="true">
+          <span className="pulse-heat-label" />
+          {Array.from({ length: 24 }, (_, h) => (
+            <span key={h} className="pulse-axis">
+              {h % 6 === 0 ? String(h).padStart(2, '0') : ''}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+
+// Lines is the two lines under the heat map — the latency's p50 and p95 an
+// hour of the day — with the empty answers' share marked on the same hour
+// axis, on its own scale at the right.
+function Lines({ hours }) {
+  const W = 720
+  const H = 132
+  const X0 = 44
+  const X1 = W - 44
+  const Y0 = 10
+  const Y1 = H - 22
+  const top = Math.max(1, ...hours.map((h) => h.p95_ms))
+  const x = (h) => X0 + ((X1 - X0) * (h + 0.5)) / 24
+  const y = (ms) => Y1 - ((Y1 - Y0) * ms) / top
+  const yShare = (share) => Y1 - (Y1 - Y0) * share
+  const path = (pick) => hours.map((h, i) => (h.queries ? `${i ? 'L' : 'M'}${x(h.hour).toFixed(1)},${y(pick(h)).toFixed(1)}` : '')).join(' ')
+  return (
+    <svg className="pulse-lines" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Latency and empty answers by hour of the day">
+      <line className="pulse-grid" x1={X0} x2={X1} y1={Y1} y2={Y1} />
+      <line className="pulse-grid" x1={X0} x2={X1} y1={Y0} y2={Y0} />
+      {[0, 6, 12, 18].map((h) => (
+        <text key={h} className="pulse-tick" x={x(h)} y={H - 6} textAnchor="middle">
+          {String(h).padStart(2, '0')}
+        </text>
+      ))}
+      <text className="pulse-tick" x={X0 - 6} y={Y1 + 4} textAnchor="end">
+        0
+      </text>
+      <text className="pulse-tick" x={X0 - 6} y={Y0 + 4} textAnchor="end">
+        {top} ms
+      </text>
+      <text className="pulse-tick pulse-tick-danger" x={X1 + 6} y={Y1 + 4}>
+        0%
+      </text>
+      <text className="pulse-tick pulse-tick-danger" x={X1 + 6} y={Y0 + 4}>
+        100%
+      </text>
+      {hours.map((h) => {
+        if (!h.queries) return null
+        const title = `${String(h.hour).padStart(2, '0')}:00 — ${h.queries} searches, ${h.empty} empty, p50 ${h.p50_ms} ms, p95 ${h.p95_ms} ms`
+        return (
+          <g key={h.hour}>
+            <rect x={x(h.hour) - 15} y={Y0} width={30} height={Y1 - Y0} fill="transparent">
+              <title>{title}</title>
+            </rect>
+            <circle className="pulse-dot" cx={x(h.hour)} cy={yShare(h.empty / h.queries)} r={h.empty ? 3.5 : 2}>
+              <title>{title}</title>
+            </circle>
+          </g>
+        )
+      })}
+      <path className="pulse-line pulse-line-p95" d={path((h) => h.p95_ms)} />
+      <path className="pulse-line" d={path((h) => h.p50_ms)} />
+    </svg>
+  )
+}
+
+const emptyCells = (cells) => cells.reduce((sum, c) => sum + c.empty, 0)
+
+export default function PulseScreen() {
+  const [days, setDays] = useState(30)
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+  const [refresh, setRefresh] = useState(0)
+  // The day filter is the URL's: a link with it opens the page filtered.
+  const [day, setDayState] = useState(() => new URLSearchParams(window.location.search).get('day'))
+  useEffect(() => {
+    const onPop = () => setDayState(new URLSearchParams(window.location.search).get('day'))
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  useEffect(() => {
+    let live = true
+    setData(null)
+    setError(null)
+    loadPulse(days).then(
+      (d) => live && setData(d),
+      (e) => live && setError(e),
+    )
+    return () => {
+      live = false
+    }
+  }, [days, refresh])
+
+  const setDay = (next) => {
+    const url = new URL(window.location.href)
+    if (next) url.searchParams.set('day', next)
+    else url.searchParams.delete('day')
+    window.history.replaceState(null, '', url)
+    setDayState(next)
+  }
+
+  if (!data && !error) {
+    return (
+      <View title="Pulse">
+        <Loading what="the pulse of the instance" />
+      </View>
+    )
+  }
+
+  const { pulse, audit, queries, listingError, byServer } = data || {}
+  const changes = pulse?.changes
+  const hours = pulse?.queries
+  const shown = (row) => !day || dayOf(row.created_at) === day
+  const auditRows = (audit || []).filter(shown).slice(0, ROWS_SHOWN)
+  const queryRows = (queries || []).filter(shown).slice(0, ROWS_SHOWN)
+
+  return (
+    <View title="Pulse">
+      <p className="lede">
+        Is the memory alive — who writes, when, how much — and what do the queries fail to find? The last {days} days, in UTC.
+      </p>
+      <div className="state-actions">
+        <label className="pulse-window">
+          Window{' '}
+          <select
+            value={days}
+            onChange={(e) => {
+              setDay(null)
+              setDays(Number(e.target.value))
+            }}
+          >
+            <option value={7}>7 days</option>
+            <option value={30}>30 days</option>
+            <option value={90}>90 days</option>
+          </select>
+        </label>
+        <button type="button" className="btn btn-quiet" onClick={() => setRefresh(refresh + 1)}>
+          {icon('refresh')}Refresh
+        </button>
+      </div>
+
+      {error && (
+        <Failure error={error} onRetry={() => setRefresh(refresh + 1)}>
+          <p>The counts are asked of capsa again with the retry.</p>
+        </Failure>
+      )}
+
+      {byServer && (
+        <p className="state">
+          Counted by capsa{listingError ? ` — the rows need an unrestricted admin token (capsa answered ${listingError.status}).` : ' — a listing is cut at its page.'}
+          {changes?.cut ? ` The window holds more than capsa read: the newest ${changes.rows} changes and ${hours?.rows} searches are counted, from ${changes.oldest}.` : ''}
+        </p>
+      )}
+
+      {changes && (
+        <section className="pulse-block" aria-labelledby="pulse-changes-h">
+          <h2 id="pulse-changes-h">Changes a day, a row a kind</h2>
+          <p>
+            <span className="num">{count(changes.rows)}</span> changes in the window.
+            {changes.actors?.length > 0 && (
+              <>
+                {' '}
+                Who: {changes.actors.map((a, i) => (
+                  <span key={a.actor} className="pulse-actor">
+                    {i > 0 && ' · '}
+                    <span className="mono">{a.actor}</span> <span className="num">{a.changes}</span>
+                  </span>
+                ))}
+              </>
+            )}
+          </p>
+          <Timeline counts={changes} day={day} onDay={setDay} />
+          <div className="table-wrap">
+            <table className="table pulse-days">
+              <caption>The same numbers: a day, its changes, and a column a kind</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Day</th>
+                  <th scope="col" className="num">
+                    Changes
+                  </th>
+                  {changes.kinds.map((k) => (
+                    <th key={k} scope="col" className="num">
+                      {k}
+                    </th>
+                  ))}
+                  <th scope="col">Rows</th>
+                </tr>
+              </thead>
+              <tbody>
+                {changes.days.map((d) => (
+                  <tr key={d.day} className={day === d.day ? 'pulse-row-on' : ''}>
+                    <th scope="row">
+                      <span className="mono">{d.day}</span>
+                    </th>
+                    <td className="num">{d.total}</td>
+                    {changes.kinds.map((k) => (
+                      <td key={k} className="num">
+                        {d.kinds[k] || ''}
+                      </td>
+                    ))}
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-quiet btn-sm"
+                        aria-pressed={day === d.day}
+                        onClick={() => setDay(day === d.day ? null : d.day)}
+                      >
+                        {day === d.day ? 'Clear' : 'Rows'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {hours && (
+        <section className="pulse-block" aria-labelledby="pulse-queries-h">
+          <h2 id="pulse-queries-h">The queries: when, and what came back empty</h2>
+          <p>
+            <span className="num">{count(hours.rows)}</span> searches, <span className="num">{emptyCells(hours.cells)}</span> empty (
+            {pct(emptyCells(hours.cells), hours.rows)}). The fill is the count on a square-root scale; the red from the top of a cell is the share
+            that came back empty.
+          </p>
+          <Heat counts={hours} />
+          <div className="pulse-scroll">
+            <Lines hours={hours.hours} />
+          </div>
+          <ul className="pulse-legend">
+            <li>
+              <span className="pulse-line-key" aria-hidden="true" /> p50 of the latency, an hour of the day
+            </li>
+            <li>
+              <span className="pulse-line-key pulse-line-key-p95" aria-hidden="true" /> p95
+            </li>
+            <li>
+              <span className="pulse-dot-key" aria-hidden="true" /> the empty answers’ share, on the right-hand scale
+            </li>
+          </ul>
+          <div className="table-wrap">
+            <table className="table">
+              <caption>The hours of the day over the window: searches, the empty ones, the latency</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Hour (UTC)</th>
+                  <th scope="col" className="num">
+                    Searches
+                  </th>
+                  <th scope="col" className="num">
+                    Empty
+                  </th>
+                  <th scope="col" className="num">
+                    p50 ms
+                  </th>
+                  <th scope="col" className="num">
+                    p95 ms
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {hours.hours.map((h) => (
+                  <tr key={h.hour}>
+                    <th scope="row">
+                      <span className="mono">{String(h.hour).padStart(2, '0')}:00</span>
+                    </th>
+                    <td className="num">{h.queries}</td>
+                    <td className="num">{h.queries ? `${h.empty} (${pct(h.empty, h.queries)})` : ''}</td>
+                    <td className="num">{h.queries ? h.p50_ms : ''}</td>
+                    <td className="num">{h.queries ? h.p95_ms : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <details className="pulse-cells-table">
+            <summary>The weekday × hour cells ({hours.cells.length})</summary>
+            <div className="table-wrap">
+              <table className="table">
+                <caption>Every cell of the heat map</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Weekday</th>
+                    <th scope="col">Hour</th>
+                    <th scope="col" className="num">
+                      Searches
+                    </th>
+                    <th scope="col" className="num">
+                      Empty
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {hours.cells.map((c) => (
+                    <tr key={`${c.weekday}-${c.hour}`}>
+                      <th scope="row">{WEEKDAY_NAMES[c.weekday]}</th>
+                      <th scope="row">
+                        <span className="mono">{String(c.hour).padStart(2, '0')}:00</span>
+                      </th>
+                      <td className="num">{c.queries}</td>
+                      <td className="num">{c.empty}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+      )}
+
+      <section className="pulse-block" aria-labelledby="pulse-rows-h">
+        <h2 id="pulse-rows-h">The rows</h2>
+        <p>
+          {day ? (
+            <>
+              Filtered to <span className="mono">{day}</span>.{' '}
+              <button type="button" className="btn btn-quiet btn-sm" onClick={() => setDay(null)}>
+                Clear the day
+              </button>
+            </>
+          ) : (
+            'The newest of each listing; a click on a day above filters them.'
+          )}
+        </p>
+        {listingError && (
+          <p className="state">
+            capsa answered {listingError.status} for the listings: {listingError.detail}
+          </p>
+        )}
+        <div className="pulse-lists">
+          <div className="table-wrap">
+            <table className="table">
+              <caption>The change feed — identifiers only</caption>
+              <thead>
+                <tr>
+                  <th scope="col">At</th>
+                  <th scope="col">Kind</th>
+                  <th scope="col">Actor</th>
+                  <th scope="col">Path</th>
+                </tr>
+              </thead>
+              <tbody>
+                {auditRows.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="pulse-empty">
+                      No change {day ? 'on this day' : 'in the listing'}.
+                    </td>
+                  </tr>
+                )}
+                {auditRows.map((row) => (
+                  <tr key={row.id}>
+                    <th scope="row">
+                      <span className="mono">{clock(row.created_at)}</span>
+                    </th>
+                    <td>
+                      <span className="mono">{row.action}</span>
+                    </td>
+                    <td>
+                      <span className="mono">{row.actor || '—'}</span>
+                    </td>
+                    <td>
+                      <span className="mono">{row.path || '—'}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <caption>The query log — a search’s tool, mode, latency and count; never its text</caption>
+              <thead>
+                <tr>
+                  <th scope="col">At</th>
+                  <th scope="col">Tool</th>
+                  <th scope="col">Mode</th>
+                  <th scope="col" className="num">
+                    ms
+                  </th>
+                  <th scope="col" className="num">
+                    Results
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {queryRows.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="pulse-empty">
+                      No search {day ? 'on this day' : 'in the listing'}.
+                    </td>
+                  </tr>
+                )}
+                {queryRows.map((row) => (
+                  <tr key={row.id} className={row.results ? '' : 'pulse-row-empty'}>
+                    <th scope="row">
+                      <span className="mono">{clock(row.created_at)}</span>
+                    </th>
+                    <td>
+                      <span className="mono">{row.tool}</span>
+                    </td>
+                    <td>
+                      <span className="mono">{row.mode}</span>
+                    </td>
+                    <td className="num">{row.latency_ms}</td>
+                    <td className="num">{row.results === 0 ? '0 — empty' : row.results}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </View>
+  )
+}

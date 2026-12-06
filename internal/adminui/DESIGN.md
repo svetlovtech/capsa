@@ -288,8 +288,8 @@ is a decision to take, not a line of this console's yet.
 - A change to `ui/` is followed by `npm run build` there and a commit of
   `static/`; the bundle's hash fails the test otherwise.
 - The navigation is by task, not by the API: Search, Browse, Board, Queue,
-  Map, State, Logs, Tokens — eight sections in `ui/src/shell.jsx`, a route
-  each.
+  Map, Pulse, State, Logs, Tokens — nine sections in `ui/src/shell.jsx`, a
+  route each.
   A screen is added there (`SCREENS`); until it is, its section says so and
   links the old page.
 - API strings reach the DOM through `textContent` (and the node builder,
