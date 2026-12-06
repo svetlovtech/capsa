@@ -38,8 +38,8 @@ import (
 //	`Chunk`     | `$id`; an edge from its concept; `ord` (i64), `heading`, `text`, `embedding`? (f32[]), `embedding_model`?, `pending` (bool: no vector yet, or one another known model made — it keeps that vector until it is made again), `queued`? (a string, only while pending: the concept's `key`, a space, the ordinal in six digits — the indexer's page walks it; gone with the flag) | `text` BM25; `embedding` vector cosine (dim = the model's); `pending` eq; `embedding_model` eq; `queued` range asc
 //	`Version`   | `$id`; an edge from its concept; `version` (i64), `content`, `content_hash`, `actor`, `created_at` (i64 ms) | —
 //	`SkillFile` | `$id`; an edge from its skill; `path`, `media_type`, `size`, `sha256`, `content`, `created_at` (i64 ms) | —
-//	`Episode`   | `$id`; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `content`, `actor`, `happened_at` (i64 ms), `seq` (f64 from the episode counter: the episode's id and the queue's order), `pending` (bool: not consolidated), `consolidated_at`? (i64 ms), `outcome`, `embedded` (bool), `embedding`?, `embedding_model`? | `bundle_id` eq; `pending` eq; `embedded` eq; `seq` range asc AND eq; `embedding_model` eq; `embedding` vector cosine
-//	`Token`     | `id` (uuid), `name`, `hash` (SHA-256 hex), `prefix`, `scopes`[], `bundle_ids`[] (uuids; absent = all), `created_at`, `last_used_at`?, `revoked_at`? (i64 ms) | `name` unique; `hash` unique; `id` eq
+//	`Episode`   | `$id`; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `content`, `actor`, `happened_at` (i64 ms), `seq` (f64 from the episode counter: the episode's id and the queue's order), `pending` (bool: not consolidated), `consolidated_at`? (i64 ms), `outcome`, `embedded` (bool), `embedding`?, `embedding_model`? | `bundle_id` eq; `pending` eq; `embedded` eq; `seq` range asc AND eq; `embedding_model` eq; `embedding` vector cosine; `content` BM25 (memory_inbox with `q` finds a waiting episode by its words: the index is there from the episode's write, and `pending` inside the request keeps a consolidated episode out of every answer)
+//	`Token`     | `id` (uuid), `name`, `hash` (SHA-256 hex), `prefix`, `scopes`[], `bundle_ids`[] (uuids; absent = all), `tool_groups`[]? (the token's own tool groups — `core` and the five groups; absent = the installation's `CAPSA_TOOLS`), `created_at`, `last_used_at`?, `revoked_at`? (i64 ms) | `name` unique; `hash` unique; `id` eq
 //	`Audit`     | `seq` (f64 from the audit counter), `at` (i64 ms), `token_id`?, `actor`, `action`, `bundle`? (slug), `bundle_id`?, `path`?, `detail` (JSON string), `changed`? | `seq` range asc; `bundle_id` eq; `action` eq; `changed` eq
 //	`QueryLog`  | `$id`; `token_id`?, `tool`, `query`, `bundle`?, `mode`, `latency_ms`, `results`, `top_score`?, `at` (i64 ms), `nid` (the node's own id, set by the entry after the create — a unique, monotonic sort key, because `at` ties at a millisecond) | `at` range; `nid` range asc; `tool` eq; `mode` eq
 //	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed, `episode` numbers the episodes from 1; `query_log:` is the query log's watermark (`value`: the `at` of the last row folded, an i64) and `query_log:<tool>` a tool's sums (`calls`, `vector_calls`, `latency_sum`, `results_sum`: f64; `last_at`: i64 ms) | `name` unique; `name` range (the statistics read the query log's counters by one bound) |
@@ -175,12 +175,13 @@ const (
 	IdxEpisodeSeq            = "episode.seq"    // the queue's order
 	IdxEpisodeSeqEq          = "episode.seq.eq" // episodes are looked up by lists of ids
 	IdxEpisodeEmbeddingModel = "episode.embedding_model"
-	IdxMetaName              = "meta.name"  // unique
-	IdxTagName               = "tag.name"   // unique
-	IdxTokenName             = "token.name" // unique
-	IdxTokenHash             = "token.hash" // unique: the SHA-256 of the plaintext
-	IdxTokenID               = "token.id"   // revocation, the audit log
-	IdxAuditSeq              = "audit.seq"  // the change feed walks it in order
+	IdxEpisodeContent        = "episode.content" // BM25: memory_inbox's q finds the waiting episodes by their words
+	IdxMetaName              = "meta.name"       // unique
+	IdxTagName               = "tag.name"        // unique
+	IdxTokenName             = "token.name"      // unique
+	IdxTokenHash             = "token.hash"      // unique: the SHA-256 of the plaintext
+	IdxTokenID               = "token.id"        // revocation, the audit log
+	IdxAuditSeq              = "audit.seq"       // the change feed walks it in order
 	IdxAuditBundleID         = "audit.bundle_id"
 	IdxAuditAction           = "audit.action"       // the feed's fifteen kinds
 	IdxAuditChanged          = "audit.changed"      // the feed hides a write that changed nothing
@@ -265,6 +266,7 @@ func Indexes(dim uint) []Index {
 		rangeIndex(IdxEpisodeSeq, LabelEpisode, "seq"),
 		eqIndex(IdxEpisodeSeqEq, LabelEpisode, "seq"),
 		eqIndex(IdxEpisodeEmbeddingModel, LabelEpisode, "embedding_model"),
+		newIndex(IdxEpisodeContent, LabelEpisode, "content", helix.NodeTextIndex(LabelEpisode, "content"), false),
 		uniqueIndex(IdxMetaName, LabelMeta, "name"),
 		uniqueIndex(IdxTagName, LabelTag, "name"),
 		uniqueIndex(IdxTokenName, LabelToken, "name"),
@@ -490,14 +492,16 @@ func (c *Client) waitOperation(ctx context.Context, ix Index, id string) error {
 // DefinitionConflictError: the index exists with another definition — a
 // vector index of another width, or unique where this binary wants it plain.
 // The server refuses to build over it (`index_definition_conflict`); it must
-// be dropped first, and what it indexed is made again.
+// be dropped first, and what it indexed is made again. The message names the
+// way out that drops nothing: the two variables that keep a graph as it was
+// built, or a fresh graph and an import.
 type DefinitionConflictError struct {
 	Index string
 	Err   error
 }
 
 func (e *DefinitionConflictError) Error() string {
-	return fmt.Sprintf("helixdb: the index %s exists with another definition and must be dropped before it is built again", e.Index)
+	return fmt.Sprintf("helixdb: the index %s exists with another definition and must be dropped before it is built again. A graph built by another model or at another width keeps what it has under the model and the width it was built with — a 512-wide graph of qwen/qwen3-embedding-8b opens under CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b CAPSA_EMBEDDINGS_DIM=512, and `capsa index` makes its vectors again — or it starts again on a fresh graph and `capsa import`", e.Index)
 }
 
 func (e *DefinitionConflictError) Unwrap() error { return e.Err }

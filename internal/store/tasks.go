@@ -199,6 +199,22 @@ func (r *Repo) ClaimTaskRowBy(ctx context.Context, conceptID int64, tokenID stri
 // task_claim shows is cut by the tool's byte budget, not here.
 const claimNotes = 10
 
+// claimRetry is how a claim is sent again while the server answers a
+// transaction conflict — which committed nothing: within a budget of time,
+// never a count of sends (journal 037). A claim is expected to take one
+// flush of the write-ahead log, about 100 ms; under 32 clients writing at
+// once the engine answered a conflict to each of thirty-two sends of one
+// claim, each send about half a second, and the claim came back an error
+// after 15–18 s while nothing contested the task (measured 2026-12-05, the
+// report of step P3h): the conflicts lasted as long as the other clients'
+// writes were in flight, and a count says nothing of that. The sends go on
+// while the context allows and 30 s has not run out since the first send —
+// three hundred flushes, longer than the 22 s in which every failure of
+// that load began — with a pause that doubles from 1 ms to 250 ms: at most
+// 128 sends in all, when the engine answers at once (helixdb.Pause). The
+// repository's field of the same name holds it: a test shortens it there.
+var claimRetry = helixdb.RetryPolicy{Base: time.Millisecond, Max: 250 * time.Millisecond, Budget: 30 * time.Second}
+
 // claim is ClaimTaskRow: the task's path and version, as the claim's own
 // request read them, and the journal's head — the newest notes behind the
 // task it just took, read in the same request as the lease's read-back.
@@ -216,8 +232,13 @@ func (r *Repo) claim(ctx context.Context, conceptID int64, tokenID string, who C
 	// so a claim that lost answers nothing of it, and in this request, so
 	// a claim sends no request more for it. One bound, as a page's.
 	w.When("notes", "free", headOf("free", claimNotes).ValueMap(noteProps...))
-	ans, err := r.Send(ctx, w, opts...)
+	// Sent again within the claim's own budget (claimRetry), its jitter
+	// derived from the token's id.
+	ans, err := r.Send(ctx, w, append(slices.Clone(opts), RetryWithin(r.claimRetry, tokenID))...)
 	if err != nil {
+		if ce, ok := errors.AsType[*ConflictError](err); ok {
+			return ClaimedTaskRow{}, false, r.notClaimed(ctx, conceptID, ce)
+		}
 		return ClaimedTaskRow{}, false, fmt.Errorf("claim task: %w", err)
 	}
 	got, ok, err := leaseAnswer(ans, "claim task")
@@ -228,6 +249,18 @@ func (r *Repo) claim(ctx context.Context, conceptID int64, tokenID string, who C
 		return ClaimedTaskRow{}, false, fmt.Errorf("claim task: the journal's head: %w", err)
 	}
 	return got, true, nil
+}
+
+// notClaimed words the error of a claim the engine kept answering a
+// conflict to: how many sends, for how long, and which task — its path,
+// read by its id for the text alone; when that read fails, its id. An
+// identifier, never content (rule 1). ce is returned.
+func (r *Repo) notClaimed(ctx context.Context, conceptID int64, ce *ConflictError) error {
+	ce.Object = fmt.Sprintf("the claim of task %d", conceptID)
+	if row, found, err := r.OneByID(ctx, conceptID, "path"); err == nil && found {
+		ce.Object = "the claim of `" + row.Str("path") + "`"
+	}
+	return ce
 }
 
 // RenewTaskLease extends a live lease held by the token to now + lease. A

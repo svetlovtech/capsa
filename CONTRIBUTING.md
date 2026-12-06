@@ -46,7 +46,7 @@ make cover   # the same, with a profile: the coverage per package and the total
 
 The live tests check what the engine itself does with a request, and one of them empties the whole graph: never point `HELIX_URL` at a server that holds anything. Where `HELIX_URL` is unset they skip.
 
-CI copies the server out of the pinned image into `HELIX_BIN`, fails the job when neither `HELIX_BIN` nor `HELIX_URL` is set, and runs the suite with `-race -shuffle=on`; a second job, `Live tests`, starts that server and runs the twelve `TestLive*` against it, failing on a skip. CI gates the total coverage at 70 % and uploads the profile to Codecov — `make coverage-gate` is that gate in one command. The gate is a floor, not a target.
+CI copies the server out of the pinned image into `HELIX_BIN`, fails the job when neither `HELIX_BIN` nor `HELIX_URL` is set, and runs the suite with `-race -shuffle=on`; a second job, `Live tests`, starts that server and runs the thirteen `TestLive*` against it, failing on a skip. CI gates the total coverage at 70 % and uploads the profile to Codecov — `make coverage-gate` is that gate in one command. The gate is a floor, not a target.
 
 The scratch graphs come from `internal/testdb`: `store.New(testdb.New(t))`. One server serves a whole test binary and its graph is emptied before every test, so the tests of a package that use it never call `t.Parallel()`, and every such package carries `func TestMain(m *testing.M) { os.Exit(testdb.Main(m)) }`, which stops the server at the end; without it the server's working directory stays behind. `testdb.Another(t, …)` gives a test a second server.
 

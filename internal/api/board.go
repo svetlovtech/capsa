@@ -17,6 +17,53 @@ func (h *Handler) taskBoard(w http.ResponseWriter, r *http.Request) {
 	respond(w, out, err)
 }
 
+// taskForm is the card's editor as it opens: the task's fields and the
+// version they were read at. The body is content, and the route is the admin
+// API's.
+func (h *Handler) taskForm(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "the query needs the task's path")
+		return
+	}
+	out, err := h.svc.TaskForm(r.Context(), adminToken(r), r.PathValue("slug"), path)
+	respond(w, out, err)
+}
+
+// taskEdit saves the card's editor (journal 027, 4): the body names the task
+// and the fields that change — a field absent stays as it is. The write is
+// the one every concept takes, under journal 021's rule: a card another
+// token holds is refused with who holds it, and a version that moved is a
+// conflict, never an overwrite.
+func (h *Handler) taskEdit(w http.ResponseWriter, r *http.Request) {
+	slug := r.PathValue("slug")
+	if err := h.existingBundle(r, slug); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	var req service.TaskEdit
+	if err := httpx.ReadJSON(r, &req); err != nil {
+		respond(w, nil, err)
+		return
+	}
+	if req.Path == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "the body needs the task's path")
+		return
+	}
+	if req.Title == nil && req.Description == nil && req.DependsOn == nil && req.Body == nil {
+		httpx.WriteError(w, http.StatusBadRequest, "the body names no field: title, description, depends_on or body")
+		return
+	}
+	v, err := h.svc.EditTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req)
+	if err != nil {
+		respond(w, nil, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"bundle": v.Bundle, "path": v.Path, "title": v.Title, "status": v.Status, "version": v.Version, "changed": v.Changed,
+	})
+}
+
 // moveTask is a drag on the board (journal 027, 4): the body names the task
 // and the column it goes to, and the service runs the transition the arrow
 // means — a claim by the session's token, complete, fail, release, reopen or

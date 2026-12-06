@@ -56,10 +56,16 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("GET", "/bundles/{slug}/version/{n}/{path...}", h.getVersion)
 	route("GET", "/bundles/{slug}/chunks/{path...}", h.listChunks)
 	route("GET", "/bundles/{slug}/lease/{path...}", h.getLease)
+	// The map of the bundle: its concepts as stars and its links as lines.
+	route("GET", "/bundles/{slug}/graph", h.bundleGraph)
+	// The pulse's counts: a token's bundles, never the whole installation.
+	route("GET", "/pulse", h.pulse)
 	route("GET", "/bundles/{slug}/episodes", h.listEpisodes)
 	// The queue as the agent's inbox (the literal wins over the id below
 	// it), then one waiting episode by its id.
 	route("GET", "/bundles/{slug}/episodes/inbox", h.inbox)
+	// The queue counted: what waits by age, and what came out by outcome.
+	route("GET", "/bundles/{slug}/episodes/funnel", h.funnel)
 	route("GET", "/bundles/{slug}/episodes/{id}", h.inboxEpisode)
 	route("POST", "/bundles/{slug}/episodes/consolidate", h.consolidateEpisodes)
 	route("GET", "/search", h.search)
@@ -69,6 +75,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("GET", "/bundles/{slug}/tasks", h.listTasks)
 	route("GET", "/bundles/{slug}/tasks/board", h.taskBoard)
 	route("POST", "/bundles/{slug}/tasks/move", h.taskMove)
+	route("GET", "/bundles/{slug}/tasks/edit", h.taskForm)
+	route("POST", "/bundles/{slug}/tasks/edit", h.taskEdit)
 	route("POST", "/bundles/{slug}/tasks", h.createTask)
 	// A transition names its action in the path and the task in the body: the
 	// mux cannot follow a {...} wildcard with a literal, so a task's path
@@ -96,6 +104,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("DELETE", "/tokens/{id}", h.revokeToken)
 	route("GET", "/stats", h.stats)
 	route("GET", "/queries", h.queries)
+	route("GET", "/queries/{id}", h.query)
+	route("GET", "/changes", h.changes)
 	route("GET", "/audit", h.audit)
 	h.registerLogin(mux) // the login's three routes, outside the bearer
 }
@@ -364,9 +374,11 @@ type statusView struct {
 	ChunksIndexed int64 `json:"chunks_indexed"`
 	ChunksTotal   int64 `json:"chunks_total"`
 	// Bundles is the indexing of each bundle, by slug: its concepts, its
-	// chunks, the indexed and the pending ones. ChunksIndexed and ChunksTotal
-	// are these rows' counts added up.
-	Bundles []service.IndexingRow `json:"bundles"`
+	// chunks, the indexed and the pending ones — answered to `?rows=1`
+	// alone: the listing walks every chunk, and the poll asks the totals
+	// without it. ChunksIndexed and ChunksTotal are the same counts, and the
+	// rows add up to them.
+	Bundles []service.IndexingRow `json:"bundles,omitempty"`
 	// Memory is capsa's own process — the heap in use and the resident size,
 	// in bytes. capsa reads no state from the engine; its memory is the
 	// engine's own to report.
@@ -405,11 +417,13 @@ func processMemory() memoryView {
 
 // status reports whether vector search is available, how many episodes wait,
 // how many chunks carry a stale vector, the indexing — the chunks with a
-// vector of the configured identity over all of them, and a row a bundle —
-// and the process's memory. It is whole-installation data: a bundle-restricted
-// token reads a bundle's row on /bundles, which shows it its bundles alone.
-// capsa stores plaintext and nothing seals: there is no content state to
-// report.
+// vector of the configured identity over all of them — and the process's
+// memory. The screen polls it bare: two counts, no walk over the chunks.
+// `?rows=1` adds a row a bundle, the listing that walks every chunk (75 ms
+// at 1,003 chunks), which the screen asks on a mount and on a refresh alone.
+// It is whole-installation data: a bundle-restricted token reads a bundle's
+// row on /bundles, which shows it its bundles alone. capsa stores plaintext
+// and nothing seals: there is no content state to report.
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	if !wholeInstallation(w, r) {
 		return
@@ -424,13 +438,20 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	rows, indexed, total, err := h.svc.Indexing(r.Context())
+	indexed, total, err := h.svc.IndexingTotals(r.Context())
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
-	respond(w, statusView{Embeddings: h.svc.HasEmbeddings(), EpisodesWaiting: waiting, StaleEmbeddings: stale, Reranker: h.svc.RerankerName(),
-		ChunksIndexed: indexed, ChunksTotal: total, Bundles: rows, Memory: processMemory()}, nil)
+	view := statusView{Embeddings: h.svc.HasEmbeddings(), EpisodesWaiting: waiting, StaleEmbeddings: stale, Reranker: h.svc.RerankerName(),
+		ChunksIndexed: indexed, ChunksTotal: total, Memory: processMemory()}
+	if r.URL.Query().Get("rows") == "1" {
+		if view.Bundles, err = h.svc.IndexingRows(r.Context()); err != nil {
+			respond(w, nil, err)
+			return
+		}
+	}
+	respond(w, view, nil)
 }
 
 // listEpisodes is the bundle's episode log as the console lists it: the
@@ -482,20 +503,25 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 		Name    string   `json:"name"`
 		Scopes  []string `json:"scopes"`
 		Bundles []string `json:"bundles"`
+		Tools   []string `json:"tools"` // the token's own tool groups; absent is the installation's
 	}
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
 		return
 	}
-	plaintext, tok, err := h.svc.CreateToken(r.Context(), adminActor(r), req.Name, req.Scopes, req.Bundles)
+	plaintext, tok, err := h.svc.CreateTokenWithGroups(r.Context(), adminActor(r), req.Name, req.Scopes, req.Bundles, req.Tools)
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
+	out := map[string]any{
 		"token": plaintext, "note": "shown once; store it now",
 		"name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs, "id": tok.ID,
-	})
+	}
+	if tok.ToolGroups != nil {
+		out["tools"] = tok.ToolGroups // absent: the token has the installation's groups
+	}
+	httpx.WriteJSON(w, http.StatusCreated, out)
 }
 
 func (h *Handler) revokeToken(w http.ResponseWriter, r *http.Request) {
@@ -511,22 +537,6 @@ func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := h.svc.Stats(r.Context())
 	respond(w, out, err)
-}
-
-func (h *Handler) queries(w http.ResponseWriter, r *http.Request) {
-	if !wholeInstallation(w, r) {
-		return
-	}
-	out, err := h.svc.RecentQueries(r.Context(), httpx.QueryInt(r, "limit", 100))
-	respond(w, map[string]any{"queries": out}, err)
-}
-
-func (h *Handler) audit(w http.ResponseWriter, r *http.Request) {
-	if !wholeInstallation(w, r) {
-		return
-	}
-	out, err := h.svc.RecentAudit(r.Context(), httpx.QueryInt(r, "limit", 100))
-	respond(w, map[string]any{"audit": out}, err)
 }
 
 // ---------------------------------------------------------------------------
@@ -1025,7 +1035,7 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrTaskNotReady), errors.Is(err, service.ErrInvalidSkill),
 		errors.Is(err, service.ErrNotASkill), errors.Is(err, service.ErrInvalidInbox),
 		errors.Is(err, service.ErrInvalidConsolidation), errors.Is(err, service.ErrInvalidDerivedFrom),
-		errors.Is(err, service.ErrInvalidMode):
+		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),

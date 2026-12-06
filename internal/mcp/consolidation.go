@@ -21,8 +21,8 @@ import (
 var (
 	inboxTool = &gomcp.Tool{
 		Name: "memory_inbox",
-		Description: "List a bundle's unconsolidated episodes (memory_remember), oldest first, grouped by similarity, each group with its nearest concepts as candidates — suggestions, not decisions. " +
-			"Reads only: does not consolidate, search or mark; memory_consolidate marks. Follow next_cursor; a truncated episode continues with episode and offset=next_offset.",
+		Description: "List a bundle's unconsolidated episodes (memory_remember), oldest first, grouped by similarity, each with its nearest concepts as candidates (suggestions, not decisions), duplicates folded; q: waiting episodes by words. " +
+			"Reads only: does not consolidate, search concepts or mark; memory_consolidate marks. Follow next_cursor; a truncated episode continues with episode and offset=next_offset.",
 		Annotations: &readOnly,
 		InputSchema: json.RawMessage(inboxSchema),
 	}
