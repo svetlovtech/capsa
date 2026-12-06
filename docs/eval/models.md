@@ -18,9 +18,9 @@ that day found as much at any cut: `qwen3-embedding-8b`'s 88.6 % at R@5 is 2.9 p
 fifteen — measured the night after) and 4.3 over the nearest that costs
 twice (`perplexity/pplx-embed-v2-context-0.6b`); `bge-m3`, the open reference, found 82.9 %. On the two
 public sets of section 6 — under the public benchmark's recipe `v1` — the default is over the
-published BM25 on both (nDCG@10 0.411 against 0.325 on NFCorpus, 0.767 against 0.665 on SciFact),
-within two points of the leaderboard's own number for the model, and 7.9 and 16.0 points over
-`bge-m3`.
+published BM25 on both (nDCG@10 0.379 against 0.325 on NFCorpus, 0.755 against 0.665 on SciFact, at
+1024 wide) and over `bge-m3` on both; the former default, `qwen3-embedding-8b`, reaches 0.411 and 0.767
+there — within two points of the leaderboard's own number for it, and 7.9 and 16.0 points over `bge-m3`.
 The rule of the step is under "The rule, applied".
 
 ## 1. The method
@@ -169,7 +169,8 @@ A per-model recipe the configuration lacks is a finding of this page, not a chan
 
 SciFact and NFCorpus as [public_benchmark.md](public_benchmark.md) runs them — the set's documents
 as a bundle, its test questions, one `memory_search` a question, `limit: 50`, no reranker — for the
-default and `bge-m3`. **The recipe here is `v1`**, the public benchmark's own, so the vectors of
+default of that day and `bge-m3`, and — the last two rows, from the arms of section 7 — for the
+default since 2026-12-06. **The recipe here is `v1`**, the public benchmark's own, so the vectors of
 this table are not those of section 2 (`v2`), and **a row here stands beside a published number of
 the same set and beside no row of sections 2 and 3**. nDCG@10 is `public_benchmark.py score`'s: a
 path's first hit keeps its order, discounted by the test split's own grades. The BM25 is the BEIR
@@ -181,8 +182,10 @@ documents, not chunks); "the board" is the MTEB leaderboard's own nDCG@10 for th
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | NFCorpus — 323, 3 633, 5 897 | `qwen/qwen3-embedding-8b` — `D`, the default until 2026-12-06 | **0.411** | **71.8** | **77.4** | **0.621** | 0.325 | 0.4145 (Qwen3-Embedding-8B) | 1 043 ms / 4 299 ms | 681 | 1.344M / 8 065 | 0.0143 / 0.00008 |
 | NFCorpus | `baai/bge-m3` | 0.333 | 65.0 | 70.9 | 0.544 | 0.325 | 0.3141 (bge-m3) | 949 ms / 1 229 ms | 559 | 1.478M / 2 585 | 0.0148 / 0.00003 |
+| NFCorpus | `perplexity/pplx-embed-v2-context-0.6b` — the default since 2026-12-06 | 0.379 | 70.3 | 75.2 | 0.595 | 0.325 | absent from the board (section 4) | 656 ms / 793 ms | — | 1.350M, the arm | 0.0270, the arm |
 | SciFact — 300, 5 183, 7 608 | `qwen/qwen3-embedding-8b` — `D`, the default until 2026-12-06 | **0.767** | **85.0** | **90.0** | **0.736** | 0.665 | 0.7846 (Qwen3-Embedding-8B) | 1 089 ms / 2 967 ms | 1 126 | 1.769M / 11 909 | 0.0190 / 0.00013 |
 | SciFact | `baai/bge-m3` | 0.607 | 68.7 | 74.3 | 0.579 | 0.665 | 0.6437 (bge-m3) | 1 120 ms / 2 226 ms | 775 | 2.014M / 7 602 | 0.0201 / 0.00008 |
+| SciFact | `perplexity/pplx-embed-v2-context-0.6b` — the default since 2026-12-06 | 0.755 | 82.7 | 87.3 | 0.726 | 0.665 | absent from the board (section 4) | 894 ms / 1 138 ms | — | 1.779M, the arm | 0.0356, the arm |
 
 **Beside BM25.** The default is over the published baseline on both sets: 8.6 points of nDCG@10 on
 NFCorpus (0.411 against 0.325 — a quarter over) and 10.2 on SciFact (0.767 against 0.665). `bge-m3`
@@ -205,6 +208,14 @@ shared with four other workers, and a batch of 64 took 6.0 to 9.5 s on mean agai
 night before for the same two models on larger chunks. A search's latency is the hosted endpoint's
 and the host's, as in section 3. The four imports stored every file, and no chunk was left failed
 or pending.
+
+**The default model's two rows** are the arms of 1024 in section 7's public table (2026-12-06, from
+19:41 UTC; the shipped binary 0.2.0, this section's method, a counting proxy, `CAPSA_FTS_NORM=0`;
+paired against 512 there). The default model reaches nDCG@10 0.379 on NFCorpus and 0.755 on SciFact:
+under the former default by 3.2 and 1.2 points, over the published BM25 on both and over `bge-m3` on
+both. Two cells say «the arm»: the tokens and the USD are the whole arm's, the pass and its questions
+together as the proxy counted them — the import's seconds and the questions' own share were not
+kept. The board has no row for the model on either set (section 4).
 
 **Left out, and named.** `google/gemini-embedding-2` — the best of the others on the private corpus
 (85.7 % at R@5) — is not on a public set: its two are about 0.6 USD (3.1M tokens at 0.20 by the
@@ -240,15 +251,43 @@ vectors and 1,742,892 prompt tokens — 0.0349 USD each at 0.02 a 1M: the price 
 A search is about a fifth faster at 512, 587 against 474 ms at p50 — the hosted endpoint's time,
 mostly.
 
-**Read so.** 512 is not better on any cut and is worse where an agent reads first — the first
-place (10 points, seven questions, none won back) and MRR. At R@5 the loss, two questions net, is
-inside the noise of 70 questions; the direction is the same on every cut. What 512 gives: a
-search about a fifth faster and a vector half as wide. **1024 is the recommended width — the
-shipped default**, by the owner's word of 2026-12-06; it is the model's own width on its card.
+**The public arms — NFCorpus (323 questions, 3,633 documents, 5,897 chunks) and SciFact (300, 5,183,
+7,608).** Recipe `v1`, as [public_benchmark.md](public_benchmark.md) runs them
+(`CAPSA_FTS_NORM=0`) — the public benchmark's own recipe, so these rows stand beside section 6's
+and beside no row above. The same binary and proxy, a server of its own an arm, run from 19:41 UTC
+on 2026-12-06 and ended at 21:02 UTC. The arm of SciFact at 512 ran again: its first pass was cut
+after the three others had ended.
 
-**Not measured here.** A reranker over either width; another recipe; the local weights; a second
-import (the noise of a re-run is one question at a cut, as section 2 says of the default); the
-default model on the public sets — section 6's two rows of the default are `qwen3-embedding-8b`'s.
+| set | width | R@1 | R@3 | R@5 | R@10 | MRR@10 | nDCG@10 | a search, p50 / p95 | tokens, the arm | USD, the arm |
+|---|---|---|---|---|---|---|---|---|---|---|
+| NFCorpus | 1024 | **50.8** | **66.6** | **70.3** | **75.2** | **0.595** | **0.379** | 656 / 793 ms | 1,349,726 | 0.0270 |
+| NFCorpus | 512 | 48.9 | 63.8 | 68.4 | 73.7 | 0.574 | 0.369 | 599 / 849 ms | 1,349,726 | 0.0270 |
+| SciFact | 1024 | **65.0** | 78.0 | **82.7** | 87.3 | **0.726** | 0.755 | 894 / 1 138 ms | 1,778,569 | 0.0356 |
+| SciFact | 512 | 63.7 | **78.7** | 82.0 | **89.0** | 0.723 | **0.756** | 693 / 918 ms | 1,776,869 | 0.0355 |
+
+Paired by question — 1024 alone finds it / both / 512 alone finds it, the reverse of the order of
+the table above; p is the same test, where the run computed it. On NFCorpus: R@1 14 / 150 / 8
+(p = 0.29), R@3 16 / 199 / 7 (p = 0.093), R@5 10 / 217 / 4 (p = 0.18), R@10 9 / 234 / 4 (p = 0.27);
+MRR@10 is 0.021 lower at 512, a 95 % bootstrap interval of [−0.041, −0.002]. On SciFact: R@1
+14 / 181 / 10 (p = 0.54), R@3 7 / 227 / 9, R@5 9 / 239 / 7 (p = 0.80), R@10 3 / 259 / 8; MRR@10
+−0.004, an interval of [−0.026, +0.019]; nDCG@10 0.7546 against 0.7557 — the table's 0.755 and
+0.756 is that difference rounded.
+
+**Read so — the benchmark corpus.** 512 is not better on any cut and is worse where an agent reads
+first — the first place (10 points, seven questions, none won back) and MRR. At R@5 the loss, two
+questions net, is inside the noise of 70 questions; the direction is the same on every cut.
+
+**Read so — three corpora.** 512 is never better than 1024. Where the two differ, 512 is the lower:
+clearly on the benchmark corpus (the first place by 10 points, MRR by 0.065), a little on NFCorpus
+(one to three points at every cut, MRR lower beyond the interval; nDCG@10 0.379 against 0.369), and
+not at all on SciFact (nDCG@10 0.755 against 0.756 — a thousandth, the other way; R@5 82.7 against
+82.0). **1024 is the recommended width — the shipped default**, by the owner's word of 2026-12-06; it
+is the model's own width on its card. What 512 gives: a search a fifth faster at the median on every
+set (587 → 474, 656 → 599, 894 → 693 ms), a vector half as wide, the same price a token.
+
+**Not measured here.** A reranker over either width; another recipe (the benchmark's arm is `v2`'s,
+the public arms `v1`'s); the local weights; a second import (the noise of a re-run is one question
+at a cut, as section 2 says of the default); any model but the default at 512.
 
 ## 8. The rule, applied
 
@@ -274,8 +313,10 @@ the new one: `capsa index`, or `CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b`.
 
 - `gemini-embedding-2` on the public sets (section 6) and `text-embedding-3-large`'s questions;
   any public set under recipe `v2`.
-- Any model at its native width (the default at 4096, `qwen3-embedding-4b` at 2560), and any at
-  512 — the shipped width of `cheap` ([presets.md](presets.md)).
+- Any model at its native width (`qwen3-embedding-8b` at 4096, `qwen3-embedding-4b` at 2560), and at
+  512 any model but the default: its two widths are
+  [section 7](#7-the-width-of-the-default-model-512-against-1024) — the benchmark corpus under `v2`,
+  the two public sets under `v1`; the former default's 512 under `v1` is [presets.md](presets.md) §2.
 - `pplx-embed-v1-0.6b` (0.004 a 1M): served, cheap, on the board at 245 of 511 — not measured.
 - A second day of the same arms: every paired count here is one import against one import.
 
