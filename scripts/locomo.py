@@ -294,7 +294,7 @@ def chat(args, messages):
             raise JudgeError(type(error).__name__) from None
         usage = answer.get("usage") or {}
         return (
-            answer["choices"][0]["message"]["content"],
+            answer["choices"][0]["message"]["content"] or "",
             usage.get("prompt_tokens") or 0,
             usage.get("completion_tokens") or 0,
             usage.get("cost"),
