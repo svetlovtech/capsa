@@ -4,9 +4,11 @@
 # GHCR (ghcr.io/svetlovtech/capsa); then server.json is published to the MCP
 # Registry. On a push to main the same image job publishes the :edge tag; on a
 # pull request it only builds (push: false) to prove the Dockerfile. Before
-# it, on every event, the image's gates: hadolint over the Dockerfile and
+# it, on every event but a dispatch, the image's gates: hadolint over the Dockerfile and
 # Trivy over the image built for one platform and never pushed — a job with
-# no right to push.
+# no right to push. A dispatch (one input, the tag) runs the
+# registry job alone, from main's server.json: the way an entry is published
+# when its job failed on the tag and the cause was fixed on main afterwards.
 name: Release
 
 on:
@@ -14,6 +16,13 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
+  # The registry job again, for a release whose entry it failed to publish.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release (vX.Y.Z) whose entry is published: the job reads main's server.json and refuses unless it names this version"
+        required: true
+        type: string
 
 permissions: {}
 
@@ -99,9 +108,11 @@ jobs:
   #   main        -> edge
   #   every event -> sha-<commit>
   #   pull_request: built (both platforms), never pushed.
+  #   workflow_dispatch: not run — the tag's image exists; a dispatch is the registry job's.
   # -------------------------------------------------------------------------
   image:
     name: Image (ghcr.io/svetlovtech/capsa)
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -188,6 +199,7 @@ jobs:
   # -------------------------------------------------------------------------
   scan:
     name: Image (hadolint, Trivy)
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -284,10 +296,18 @@ jobs:
   # OIDC token — no stored secret. The image must exist first (the registry
   # reads its io.modelcontextprotocol.server.name label), so this job waits
   # for the image. Runs for releases only, never for a pre-release tag.
+  # A dispatch runs it alone, from main: a release whose job failed keeps
+  # the defect in its tag's server.json, so a re-run would fail again. The
+  # jobs it needs are skipped on a dispatch — the status function lets it
+  # run; on a tag it still needs both to have succeeded.
   # -------------------------------------------------------------------------
   registry:
     name: MCP Registry (server.json)
-    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-')
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+       (startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') &&
+        needs.release.result == 'success' && needs.image.result == 'success'))
     needs: [release, image]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -298,17 +318,36 @@ jobs:
       # Pinned deliberately; verify the Sigstore bundle before running it.
       MCP_PUBLISHER_VERSION: v1.8.21
     steps:
+      # A tag: its tree. A dispatch: main's — the corrected file.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'main' || '' }}
 
       - name: Stamp the release version into server.json
+        env:
+          # Through the environment, never inline: an input is not code.
+          DISPATCH_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
+          if [ -n "${DISPATCH_TAG:-}" ]; then
+            # A dispatch publishes what main already names: the input, with
+            # or without its v, is the version of main's server.json.
+            version="${DISPATCH_TAG#v}"
+            said="$(jq -r '.version' server.json)"
+            if [ "$said" != "$version" ]; then
+              echo "::error::main's server.json says ${said}, not ${version}: fix main first, then dispatch again"
+              exit 1
+            fi
+          else
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          # The version is stamped in the entry and in the tag of the OCI
+          # identifier, and in no package `version`: the registry refuses the
+          # field on an OCI package, and the schema does not.
           jq --arg v "$version" \
             '.version = $v
-             | .packages[0].version = $v
+             | del(.packages[0].version)
              | .packages[0].identifier = "ghcr.io/svetlovtech/capsa:" + $v' \
             server.json > server.tmp.json
           mv server.tmp.json server.json
