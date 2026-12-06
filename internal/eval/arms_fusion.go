@@ -97,11 +97,12 @@ func (a Fusion) String() string {
 func ParseArm(s string) (Fusion, error) {
 	name, cut, found := strings.Cut(s, "+")
 	// The PPR arms (arms_ppr.go) ride the same flag, without the cut.
-	if !slices.Contains(Arms, name) && !IsPPR(name) {
-		return Fusion{}, fmt.Errorf("%w: %q — %s", ErrUnknownArm, s, strings.Join(slices.Concat(Arms, PPRArms), ", "))
+	if !slices.Contains(Arms, name) && !IsPPR(name) && !IsSubstring(name) {
+		return Fusion{}, fmt.Errorf("%w: %q — %s", ErrUnknownArm, s, strings.Join(slices.Concat(Arms, PPRArms, SubstrArms), ", "))
 	}
-	if found && cut != Cut05 {
-		return Fusion{}, fmt.Errorf("%w: %q — the switch is +%s", ErrUnknownArm, s, Cut05)
+	if found && (cut != Cut05 || IsSubstring(name)) {
+		// The substring arms ride without the cut, as the PPR arms do.
+		return Fusion{}, fmt.Errorf("%w: %q — the switch is +%s, and not for this arm", ErrUnknownArm, s, Cut05)
 	}
 	return Fusion{Fusion: name, Cut: found}, nil
 }

@@ -222,6 +222,9 @@ type Options struct {
 	// (arms_priors.go): every hit's score gets it and the order is made
 	// again. The counter is the run's memory alone. nil: none.
 	Prior *Prior
+	// Literal, with the substring arm (ArmSubstring), is where the arm reads
+	// the engine's literal matches from (arms_substr.go). nil: none.
+	Literal Literal
 }
 
 // ErrNoBundle is a bundle that `--no-import` asked for and the store does
@@ -253,6 +256,10 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	// An arm that cannot score is refused before the import costs anything.
 	if opts.Arm != nil && opts.Arm.Fusion == ArmFusionAbs && opts.BM25Max == nil {
 		return nil, ErrNoBM25Max
+	}
+	// So is the substring arm without the engine's literal lookup.
+	if opts.Arm != nil && IsSubstring(opts.Arm.Fusion) && opts.Literal == nil {
+		return nil, ErrNoLiteral
 	}
 	// So is a full-context arm with no window to fill.
 	if opts.Baseline == BaselineFull && opts.ContextTokens < 1 {
@@ -325,7 +332,12 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	hits, bytes := 0, 0
 	for i, q := range opts.Questions {
 		start := time.Now()
-		res, err := ask(ctx, svc, tok, q.Question, rep.Arm.Limit, opts.Arm, opts.BM25Max)
+		var res *service.Result
+		if opts.Arm != nil && IsSubstring(opts.Arm.Fusion) {
+			res, err = askSubstring(ctx, svc, tok, q.Question, rep.Arm.Limit, opts.Arm.Fusion, opts.Literal)
+		} else {
+			res, err = ask(ctx, svc, tok, q.Question, rep.Arm.Limit, opts.Arm, opts.BM25Max)
+		}
 		walls = append(walls, float64(time.Since(start).Microseconds())/1e3)
 		if err != nil {
 			// A question is private material: an error quoting it is not

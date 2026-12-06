@@ -16,6 +16,7 @@ import (
 	"github.com/svetlovtech/capsa"
 	"github.com/svetlovtech/capsa/internal/eval"
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // noRerank is what `--rerank` takes for no reranker at all: the vectors'
@@ -262,7 +263,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 				// the vector arm's is, and no reranker orders them:
 				// the fusion is without a model. The PPR arms over the
 				// words alone need no provider (arms_ppr.go).
-				if mode != eval.ModeVector && !eval.PPRWordsOnly(fused) {
+				if mode != eval.ModeVector && !eval.PPRWordsOnly(fused) && !eval.SubstringWordsOnly(fused) {
 					return usagef("--arm asks the vectors and the words: it goes with --mode %s (or --mode %s for %s alone)", eval.ModeVector, eval.ModeFTS, strings.Join(eval.PPRArms[1:], "|"))
 				}
 				if rerank != "" && rerank != noRerank {
@@ -341,6 +342,28 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			// first — and the import is the first arm's alone. A list writes
 			// each arm under --out's own directory of its name.
 			several := len(fused) > 1 || len(priors) > 1
+			// The substring arm reads the engine's literal matches through a
+			// repository of its own over the same server: the index is built
+			// here, on a server a measurement runs on, never by a start.
+			var literal eval.Literal
+			if slices.ContainsFunc(fused, func(a eval.Fusion) bool { return eval.IsSubstring(a.Fusion) }) {
+				client, err := c.cfg.NewClient()
+				if err != nil {
+					return fmt.Errorf("open the database: %w", err)
+				}
+				defer func() { _ = client.Close() }()
+				repo, err := c.cfg.NewRepo(cmd.Context(), client)
+				if err != nil {
+					return fmt.Errorf("configuration: %w", err)
+				}
+				if err := repo.EnsureSubstring(cmd.Context()); err != nil {
+					return fmt.Errorf("the substring index: %w", err)
+				}
+				literal = func(ctx context.Context, needle string) ([]store.Hit, error) {
+					// One more than the rare arm's bound, so it can tell a full answer.
+					return repo.SearchGrep(ctx, needle, &store.Filter{}, max(limit, eval.SubstrRare+1))
+				}
+			}
 			reps := make([]*eval.Report, 0, max(len(fused), len(priors)))
 			for i := range max(max(len(fused), len(priors)), 1) {
 				var a *eval.Fusion
@@ -359,7 +382,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 				rep, err := eval.Run(cmd.Context(), svc, &eval.Options{
 					Corpus: corpus, Questions: set, Slug: slug, Mode: mode, Limit: limit, NoImport: noImport || i > 0, Wrap: wrap,
 					Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded, Split: sp, Gate: g, Arm: a,
-					Prior: p, Baseline: base, ContextTokens: contextTokens,
+					Prior: p, Baseline: base, ContextTokens: contextTokens, Literal: literal,
 					// The indexing step of `capsa import`: the chunks the import
 					// left pending are embedded before a question is asked. The
 					// word search waits for no vector: its note is not printed.
@@ -430,7 +453,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.StringVarP(&out, "out", "o", "", "write <UTC time>-<mode>.json and last.json under this directory")
 	f.BoolVar(&noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
 	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
-	f.StringVar(&arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process (docs/eval/arms_fusion.md, docs/eval/arms_ppr.md); the fusions ask the vectors and the words")
+	f.StringVar(&arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms, eval.SubstrArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process (docs/eval/arms_fusion.md, docs/eval/arms_ppr.md); the fusions ask the vectors and the words")
 	f.StringVar(&gate, "gate", "", "the gate file the run is judged by (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its SHA-256 is recorded in the run's JSON; with a list of arms or of priors, as many files as of them, apart by commas")
 	f.StringVar(&prior, "prior", "", "a second ranking over the door's own answer, no model in it: "+strings.Join(eval.Priors, "|")+", each with a dash and λ of the grid (00, 05, 10, 20), or several apart by commas, asked in one process (docs/eval/arms_priors.md); use and age are fed by the dev half of the questions")
 	f.BoolVarP(&wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
