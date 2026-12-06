@@ -21,12 +21,18 @@ import (
 // its rows and not the label.
 const PulsePage = 1000
 
-// ChangeTick is what the pulse reads of an audit row: when and the kind —
-// the feed's row without its path and its actor.
+// ChangeTick is what the pulse reads of an audit row: when, the kind and
+// whose write it was — a token's name, an identifier, never content — the
+// feed's row without its path.
 type ChangeTick struct {
-	At   time.Time
-	Kind string
+	At    time.Time
+	Kind  string
+	Actor string
 }
+
+// ChangeKinds is the feed's kinds, in the feed's own order: the order the
+// console stacks them in.
+func ChangeKinds() []string { return slices.Clone(changeActions) }
 
 // ChangeTicks walks the change feed back from its head to since: the rows
 // the feed shows (its kinds; a write that changed something), of the given
@@ -44,7 +50,7 @@ func (r *Repo) ChangeTicks(ctx context.Context, since time.Time, bundleIDs []str
 	for len(out) < atRows {
 		asked := min(PulsePage, atRows-len(out))
 		page := NewPage(helixdb.LabelAudit).Before("seq", before).Desc("seq").Where(changedVisible).
-			In("action", changeActions).Limit(asked).Props("seq", "at", "action")
+			In("action", changeActions).Limit(asked).Props("seq", "at", "action", "actor")
 		if len(bundleIDs) > 0 {
 			page.In("bundle_id", bundleIDs)
 		}
@@ -53,7 +59,7 @@ func (r *Repo) ChangeTicks(ctx context.Context, since time.Time, bundleIDs []str
 			return nil, false, opErr("the pulse's changes", err)
 		}
 		for i := range rows {
-			t := ChangeTick{At: rows[i].Time("at"), Kind: rows[i].Str("action")}
+			t := ChangeTick{At: rows[i].Time("at"), Kind: rows[i].Str("action"), Actor: rows[i].Str("actor")}
 			if err := rows[i].Err(); err != nil {
 				return nil, false, fmt.Errorf("the pulse's changes: %w", err)
 			}
