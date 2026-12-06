@@ -19,9 +19,15 @@ answered a conflict to each of the thirty-two sends, one send took about
 half a second under that load, and the caller got a `ConflictError` after
 15.3–18.4 s. Thirty-two claims sent at one instant, nothing else running,
 all succeed (p50 350 ms): the claim conflicts with the OTHER clients' writes
-in flight. Which object the engine counts as contended is not named by its
-answer (`db error: Storage error: Transaction error: transaction conflict`),
-and the report of step H1n says what was measured about it.
+in flight. The engine's answer names no object (`db error: Storage error:
+Transaction error: transaction conflict`); its documentation says that a
+request runs under serializable snapshot isolation, that a conflicting write
+is detected at commit, and that secondary lookups take part in the request's
+transaction (docs.helix-db.com, Guarantees; read 2026-12-06). Measured on
+one test server (2026-12-06, the report of step H1n): the object is **what
+the lane's predicate reads** — the same set without the lane never conflicts
+under the same writes, and the set alone, with no read-back, conflicts the
+most.
 
 What went wrong was the bound's kind. A count of sends says nothing of how
 long the conflicts last: under load a send is slow, so the same thirty-two
@@ -67,6 +73,14 @@ Rejected:
   budget asks for it (`RetryWithin`).
 - *Jitter from the generator.* AGENTS.md rule 8: no randomness — a test
   cannot reproduce a drawn sequence, and a claim's seed is the token's id.
+- *Removing the read-back of the claim.* Measured, and it is not the
+  object: the set alone, with no read-back, conflicts the most.
+- *Taking the lane's predicate off the indexed properties.* That is where
+  the conflict is, and it is a change to what the store's lane promises (a
+  concept that is not a task is never claimed): the next decision, with the
+  split of the predicate measured beside it — not this entry's.
+- *Jitter from the generator.* AGENTS.md rule 8: no randomness — a test
+  cannot reproduce a drawn sequence, and a claim's seed is the token's id.
 - *Removing the read-back of the claim.* The object is not named; a change
   to what the claim answers is a change to what `task_claim` promises.
 
@@ -75,18 +89,17 @@ Rejected:
 A claim under load waits up to 30 s instead of failing at 16 s, and the
 caller that cannot wait ends it with its context. The figure of 30 s is a
 default taken from one load measured once; the benchmark's stage read again
-after the change is what confirms or moves it (the report of step H1n).
-
-`Repo.Resends` counts the claim's sends like any other's; `Exhausted` is
-now a claim that outlived half a minute, which is a fact about the
-installation rather than about two writers meeting.
+after the change is what confirms or moves it (the report of step H1n). A
+budget is not the cure for every load: with four writers creating about
+1,700 nodes a second each, 2 of 16 claims outlived ten seconds — under a
+load like that the lane's read is what has to change.
 
 ## Evidence
 
 - `internal/store/h1n_claim_test.go`: the retry's shape on a scripted
   server (the sends, the span, the error's text, the context's deadline);
   the error's text by path on a test server; the claim under contention on
-  one test server, five shapes of the request beside four loads, what the
+  one test server, shapes of the request beside three loads, what the
   engine answered recorded per cell.
 - `internal/helixdb/pause_test.go`: a pause is derived — the same seed and
   attempt give the same wait, within a quarter of the pause.
