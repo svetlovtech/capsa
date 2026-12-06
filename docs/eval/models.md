@@ -13,8 +13,9 @@ README name as the alternatives — on the graph, through the product? The line-
 default had been measured on the graph.
 
 **The answer.** The default stays. On the same 75 questions, in one run, no other model served
-that day found as much at any cut: the default's 88.6 % at R@5 is 2.9 points over the nearest
-(`google/gemini-embedding-2`, at twenty times its price) and 4.3 over the nearest that costs
+that day found as much at any cut: the default's 88.6 % at R@5 is 2.9 points over the two nearest
+(`google/gemini-embedding-2`, at twenty times its price, and `google/gemini-embedding-001`, at
+fifteen — measured the night after) and 4.3 over the nearest that costs
 twice (`perplexity/pplx-embed-v2-context-0.6b`); `bge-m3`, the open reference, found 82.9 %.
 The rule of the step is under "The rule, applied".
 
@@ -27,9 +28,12 @@ The rule of the step is under "The rule, applied".
   vectors, then one `memory_search` a question, `limit: 50`, no reranker, the words only as the
   fallback. The scorer is [recompute_agentops.py](recompute_agentops.py)'s, in Go.
 - **The before-arm is of the same run.** `D` — the default — was measured first, in the same
-  chain as the others, so every paired count is between two imports of one run.
+  chain as the others, so every paired count is between two imports of one run. One arm is the
+  exception, and its row says so: `google/gemini-embedding-001` was measured the night after
+  (2026-12-06, 00:07–00:15 UTC), after the key's daily reset, against the same `D` of 2026-12-05 —
+  a before-arm of another day, not an import of its own.
 - **1024 wide for every model.** The shipped width: the same memory a vector, one width for
-  every row. `dimensions` is advertised by no model in the catalogue, and answered by all seven
+  every row. `dimensions` is advertised by no model in the catalogue, and answered by all eight
   when asked (one synthetic request a model before its arm). A native-width arm is not measured.
 - **What a model gets of its own.** Nothing beyond what the product sets for the family of the
   default: the query instruction is the product's own for the `qwen3-embedding` family and none
@@ -43,8 +47,12 @@ The rule of the step is under "The rule, applied".
   price is the catalogue's per 1M input tokens, read 2026-12-05. Latency is the service's
   `latency_ms` of the 75 calls, the provider's call included — so it is the hosted endpoint's
   as much as the search's.
+- **The key's limit is 1 USD a day** (`GET /api/v1/key`: `limit 1`, `limit_reset daily`, read
+  2026-12-05). A pass costs 0.02 to 0.35 USD; this page's measurements took 0.78 USD of one
+  day's limit, and the chain's seventh arm had its questions refused (section 2) — one model
+  waited for the reset and was measured the night after.
 
-## 2. Quality on the graph — one run, 2026-12-05, 21:17–21:55 UTC
+## 2. Quality on the graph — one run, 2026-12-05, 21:17–21:55 UTC, and one arm the night after
 
 Recipe `v2`, 1024 wide, no reranker; R@5 by file, MRR over ranks 1 to 10; paired at R@5 against
 `D` over the 70 answerable questions (W: the model alone finds it, T: both, L: the default
@@ -54,6 +62,7 @@ alone — six questions neither arm of any pair finds at R@5).
 |---|---|---|---|---|---|---|---|
 | `qwen/qwen3-embedding-8b` — `D`, the default | **62.9** | **87.1** | **88.6** | **94.3** | **0.739** | — | this run |
 | `google/gemini-embedding-2` | 58.6 | 81.4 | 85.7 | 91.4 | 0.707 | 3 / 57 / 5 | the same |
+| `google/gemini-embedding-001` | 52.9 | 80.0 | 85.7 | 88.6 | 0.669 | 2 / 58 / 4 | 2026-12-06, 00:07–00:15 UTC, against this run's `D` |
 | `perplexity/pplx-embed-v2-context-0.6b` | 58.6 | 78.6 | 84.3 | 92.9 | 0.701 | 1 / 58 / 4 | the same |
 | `baai/bge-m3` | 55.7 | 75.7 | 82.9 | 90.0 | 0.668 | 2 / 56 / 6 | the same |
 | `qwen/qwen3-embedding-4b` | 55.7 | 78.6 | 80.0 | 90.0 | 0.672 | 0 / 56 / 6 | the same |
@@ -63,24 +72,25 @@ alone — six questions neither arm of any pair finds at R@5).
 differs at R@1, R@3 and MRR by one question (62.9 against 64.3, 0.739 against 0.749): the noise
 of a second import. The five unanswerable questions returned a result on every arm
 (`negative_returned` 5 of 5): no model tells them apart, and the cut of a vector search is not
-where an answer is refused.
+where an answer is refused. `gemini-embedding-001` finds as many as `gemini-embedding-2` in the
+first five (85.7) and as few as `voyage-4-lite` in the first ten (88.6, against the default's 94.3).
 
 **Left out, and named.** `openai/text-embedding-3-large` (0.13 a 1M) — its pass was embedded and
 paid (5,758 chunks, 2.00M tokens, 0.25 USD at the balance) and its 75 questions were answered by
 the word search: the endpoint refused every query's embedding with «Key limit exceeded (daily
 limit)». Its figures that day are the words' (58.6 % at R@5, MRR 0.419 — the row of
-[helixdb.md](helixdb.md)), not the model's: not a row. `google/gemini-embedding-001` (0.15 a 1M,
-Borda 5 of 511 on the multilingual board) was not reached before the same limit. Both wait for
-another day of the key. `nvidia/nemotron-3.5-embed-8b:free` is served by no endpoint under the
+[helixdb.md](helixdb.md)), not the model's: not a row. A second pass is about 0.26 USD, a launch
+of its own on a day with room. `nvidia/nemotron-3.5-embed-8b:free` is served by no endpoint under the
 key's data policy (404, «0 endpoints out of 1 requested are available matching your guardrail
 restrictions and data policy») and `qwen/qwen3-embedding-0.6b` is not served at all.
 
-## 3. Latency and price on the graph — the same run
+## 3. Latency and price on the graph — the same run, and the arm of the night after
 
 | model | a search, p50 / p95 | the import, s | tokens, the pass / the 75 queries | USD, the pass / the 75 queries | list price, USD per 1M tokens | the key's balance, USD |
 |---|---|---|---|---|---|---|
 | `qwen/qwen3-embedding-8b` — `D` | 891 ms / 1 827 ms | 350 | 1.899M / 3 915 | 0.0205 / 0.00004 | 0.01 | 0.0205 |
 | `google/gemini-embedding-2` | 879 ms / 1 009 ms | 232 | 1.764M / 2 597 | 0.3528 / 0.00052 | 0.20 | 0.3535 |
+| `google/gemini-embedding-001` | 1 272 ms / 1 353 ms | 376 | 1.764M / 2 071 | 0.2646 / 0.00031 | 0.15 | 0.2649 |
 | `perplexity/pplx-embed-v2-context-0.6b` | **679 ms / 913 ms** | **165** | 1.741M / 2 174 | 0.0348 / 0.00004 | 0.02 | 0.0351 |
 | `baai/bge-m3` | 869 ms / 1 217 ms | 254 | 1.636M / 2 166 | 0.0164 / 0.00002 | 0.01 | 0.0164 |
 | `qwen/qwen3-embedding-4b` | 1 276 ms / 3 331 ms | 337 | 1.899M / 3 915 | 0.0380 / 0.00008 | 0.02 | 0.0383 |
@@ -89,13 +99,15 @@ restrictions and data policy») and `qwen/qwen3-embedding-0.6b` is not served at
 
 **How to read it.** A token count is the provider's tokeniser's, so the pass is 1.64M to 2.00M
 tokens for the same 5,758 chunks — not the 1.16M the first experiment's tokeniser counted on its
-own corpus. The import's seconds are the pass's (the whole process ran 221 to 455 s, the 75
+own corpus. The import's seconds are the pass's (the whole process ran 221 to 471 s, the 75
 questions included). The default's pass cost 0.0108 USD per 1M tokens written against a list
-price of 0.010: the first time the price per 1M written is measured for a preset. The query's
+price of 0.010 — the first time the price per 1M written is measured for a preset; the other
+six passes came to their list price to four digits (`gemini-embedding-001`: 0.1500). The query's
 embedding, from the 75 calls' own `cost`: 0.0005 USD per 1 000 searches for the default, 0.0003
 for `bge-m3`, 0.0006 for `pplx-embed-v2-context-0.6b`, 0.0006 for `voyage-4-lite`, 0.0010 for
-`qwen3-embedding-4b` and 0.0069 for `gemini-embedding-2`. The whole chain — seven passes and six
-sets of questions — cost 0.76 USD at the balance, under one daily limit of the key (section 5).
+`qwen3-embedding-4b`, 0.0041 for `gemini-embedding-001` and 0.0069 for `gemini-embedding-2`. The
+chain of 2026-12-05 — seven passes and six sets of questions — cost 0.76 USD at the balance;
+`gemini-embedding-001`'s arm, the night after, 0.26.
 
 `pplx-embed-v2-context-0.6b` is the fastest arm of the day on both counts — 165 s for the pass
 and 679 ms at p50 for a search — and loses four questions at R@5. A search's p95 is the hosted
@@ -117,7 +129,7 @@ advertised by no model — and answered by every one asked here.
 | `qwen/qwen3-embedding-4b` | 0.02 | 2560; yes | 6 | 9 | [openrouter.ai/qwen/qwen3-embedding-4b](https://openrouter.ai/qwen/qwen3-embedding-4b) |
 | `mongodb/voyage-4-lite` | 0.02 | 1024 default; 256–2048; yes | 422 (2 of 121 tasks scored) | — | [openrouter.ai/mongodb/voyage-4-lite](https://openrouter.ai/mongodb/voyage-4-lite) |
 | `openai/text-embedding-3-large` — not a row | 0.13 | 3072; yes | 45 (118 of 121) | — | [openrouter.ai/openai/text-embedding-3-large](https://openrouter.ai/openai/text-embedding-3-large) |
-| `google/gemini-embedding-001` — not measured | 0.15 | 3072; 128–3072 | 5 | 168 (5 of 23 tasks scored) | [openrouter.ai/google/gemini-embedding-001](https://openrouter.ai/google/gemini-embedding-001) |
+| `google/gemini-embedding-001` | 0.15 | 3072; 128–3072 | 5 | 168 (5 of 23 tasks scored) | [openrouter.ai/google/gemini-embedding-001](https://openrouter.ai/google/gemini-embedding-001) |
 
 The board is the MTEB leaderboard's (`mteb-leaderboard-backend.hf.space/v1`), read for the day.
 **Two Perplexity models are in the earlier reports, never one row:** `pplx-embed-v1-0.6b` (0.004
@@ -139,7 +151,10 @@ section 6; the board does, for three of these models — its own SciFact / NFCor
    model's recipe: no `task_type` (Gemini's), no prefix token (pplx v2's own `[Q] ` / `[D] `), no
    `output_dtype`. A model with Cohere's vocabulary (`search_query` / `search_document`) cannot be
    told the kind; none was measured. pplx v2's `input_type` reaches it through the setting; its
-   prefixes do not.
+   prefixes do not. Both Gemini models were measured as the product sends every request — with
+   `input_type` and `dimensions`, no `task_type` — and with the vectors as the endpoint returned
+   them: `gemini-embedding-001`'s card says to normalise them by hand at any width but 3072; the
+   product normalises nothing, and its index ranks by cosine.
 3. **A model's own query instruction is the product's only for the `qwen3-embedding` family**;
    `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` is one string for every other model, set by hand.
 
@@ -164,12 +179,14 @@ default on the same questions, at a price not above twice the default's. **No mo
 question.** The largest gain of the day is `gemini-embedding-2`'s three found and five lost — a
 net loss of two at R@5 and 0.032 of MRR — at twenty times the price. The nearest within the
 price rule, `pplx-embed-v2-context-0.6b` at twice the price, loses four at R@5 and 0.038 of MRR.
+`gemini-embedding-001`, measured the night after, gains none either: two found and four lost,
+0.070 of MRR under — at fifteen times the price, outside the price rule besides.
 So the default stays, and nothing in `config.go`, `.env.example` or the skill changes: a stored
 installation keeps its vectors.
 
 ## 8. What is still not measured
 
-- The public sets of section 6; `gemini-embedding-001`; `text-embedding-3-large`'s questions.
+- The public sets of section 6; `text-embedding-3-large`'s questions.
 - Any model at its native width (the default at 4096, `qwen3-embedding-4b` at 2560), and any at
   512 — the shipped width of `cheap` ([presets.md](presets.md)).
 - `pplx-embed-v1-0.6b` (0.004 a 1M): served, cheap, on the board at 245 of 511 — not measured.

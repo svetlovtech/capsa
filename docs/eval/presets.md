@@ -64,12 +64,12 @@ the README's ("What a search costs", after [design.md](../design.md) §12): two
 hosted runs of the query's embedding. The reranker cost about
 0.010 USD for 75 questions on `v1` — 0.13 per 1,000; 0.14 is the same figure
 at 0.00014 a query, and on `v2` its window is not separable from another
-step's import. ****The price per 1M
+step's import. **The price per 1M
 tokens written** is measured since this page's first version, for the default
 only, by [models.md](models.md): 0.0108 USD per 1M written (a pass of 1.90M tokens, 0.0205 USD,
 the endpoint's own `usage.cost` counted at a proxy, which the product drops). Before that no run
 counted an import's tokens, and what each row had was the price of one import of this corpus, in
-last column. A hosted model's two runs of the same import differ five times
+the last column. A hosted model's two runs of the same import differ five times
 (0.0062 and 0.0326 USD) for a reason not measured.
 
 **What a narrower width moves.** A 512-wide vector is 11.8 MB for this corpus
@@ -113,14 +113,16 @@ vectors' 80.0 / 0.637 of the same run — out of the tree. The ranking signals
 without a model (trust, freshness, the concept's type): none gains three
 questions or 0.03 of MRR; the type costs seven — out of the tree.
 
-**The other models — a line a model, each a candidate for a preset.** Six
-models on the graph on 2026-12-05, each on a server of its own, recipe `v2`,
-1024 wide, no reranker, the before-arm of the same run: the default, 88.6 % /
-0.739 at R@5 / MRR. Every number with its run is in [models.md](models.md).
+**The other models — a line a model, each a candidate for a preset.** Seven
+models on the graph — six on 2026-12-05 and one the night after — each on a
+server of its own, recipe `v2`, 1024 wide, no reranker, against the before-arm
+of the chain: the default, 88.6 % / 0.739 at R@5 / MRR. Every number with its
+run is in [models.md](models.md).
 
 | model | R@5 / MRR@10 | W / T / L of 70 at R@5, against the default | a search, p50 / p95 | an import of the 5,758 chunks | why it is not a preset |
 |---|---|---|---|---|---|
 | `google/gemini-embedding-2` | 85.7 % / 0.707 | 3 / 57 / 5 | 879 ms / 1.0 s | 0.353 USD, 232 s | the nearest in quality, at twenty times the price; a net loss of two |
+| `google/gemini-embedding-001` | 85.7 % / 0.669 | 2 / 58 / 4 | 1.3 s / 1.4 s | 0.265 USD, 376 s | the same R@5 as the row above, 0.070 of MRR under the default; fifteen times the price (measured the night after, against the default of the day before) |
 | `perplexity/pplx-embed-v2-context-0.6b` | 84.3 % / 0.701 | 1 / 58 / 4 | 679 ms / 913 ms | 0.035 USD, 165 s | the fastest arm of the day, at twice the price; four lost |
 | `baai/bge-m3` | 82.9 % / 0.668 | 2 / 56 / 6 | 869 ms / 1.2 s | 0.016 USD, 254 s | the open reference, the default's price; six lost |
 | `qwen/qwen3-embedding-4b` | 80.0 % / 0.672 | 0 / 56 / 6 | 1.3 s / 3.3 s | 0.038 USD, 337 s | the default's smaller sibling; nothing gained |
