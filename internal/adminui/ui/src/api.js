@@ -57,4 +57,5 @@ export const api = {
   get: (url) => request('GET', url),
   put: (url, body) => request('PUT', url, body),
   post: (url, body, options) => request('POST', url, body, options),
+  del: (url) => request('DELETE', url),
 }
