@@ -358,17 +358,17 @@ fails — never a cookie, a password or a token; after a drive the markers of a
 seeded text are counted in the processes' logs: 0.
 
 **The counts on the bundle of 2026-12-06** — the application alone, the old
-page removed: 241 checks against the stubs, 307 against live instances, 0
-failures.
+page removed: 245 checks against the stubs, 315 against live instances, 0
+failures; every check of the old page's drives has its home here.
 
 | the screen | against a stub | against a live instance |
 |---|---|---|
 | the login and the shell | 42 | 45 |
-| the search playground | 52 | not run |
+| the search playground | 56 | the vector leg — 5, in the queue's drive |
 | the content browser | 57 | 53 |
 | the board | 47 | 67 |
-| the state | — | 29 |
-| the queue | — | 36 |
+| the state | — | 30 |
+| the queue | — | 43 |
 | the logs | 43 | 36 |
 | tokens and bundles | — | 41 |
 
@@ -397,9 +397,15 @@ place in both, a pending vector named; «more like this chunk»; the empty
 answer and what to try next, the fallback, low confidence; the history's rows,
 filter and re-run; the AA gate on 93 texts in each mode. It found a hidden
 column header escaping the history's scroll wrapper (the page 929 px wide at
-768): a visible header now. **Not run:** against a live instance — a vector
-leg through a real (or a stubbed) embeddings endpoint, and a search across
-bundles with none named.
+768): a visible header now. **Across bundles** (the old page's live check):
+«Every bundle» is the picker's first choice with both bundles listed under it,
+and the requests of both legs name none; a bundle chosen is named on every
+leg's request, and the choice comes back. **A vector leg through a live
+provider** is driven on the queue's stand, the one drive with an embeddings
+endpoint (a stub): the Search screen on its second process, the vector leg
+alone — answered in `vector`, five hits with their score, no fallback — and the
+route itself, whose first hit is the note the words name. **Not run:** a vector
+leg through a real model's endpoint.
 
 **The content browser.** Against a stub of the routes the screen reads (a
 write with `expected_version` answering 409 as the API does): the bundles; the
@@ -453,11 +459,14 @@ is asked: over 6.5 s the poll sent `/status` and `/healthz` and the rows and
 `/stats` not once; a refresh asks each once more. The engine stopped under the
 page: the next poll is a status with its retry, and the last nine figures
 stay. At the routes: a bundle-restricted bearer is refused `/status` whole
-(403) and reads its one bundle on `/bundles`. The AA gate on 54 texts in each
+(403) and reads its one bundle on `/bundles`. **«Latency by tool» with a row
+in it** (the old page's aggregates per tool): two searches of the playground's
+route before the page opens — a row a tool of the log, its calls, its vector
+calls and its averages as `/stats` has them. The AA gate on 54 texts in each
 mode. **Not run:** the «chunks of another model» line after a model switch (it
 needs an embeddings endpoint and a graph that outlives a restart), an episodes
-backlog, the pause of the poll in a hidden tab, a table of «Latency by tool»
-with a row in it, and the page without JavaScript.
+backlog, the pause of the poll in a hidden tab, and the page without
+JavaScript.
 
 **The queue.** Against a live instance with a **stub of an embeddings endpoint**
 — a hashed bag of words, 64 wide, no model and no network: five concepts
@@ -476,9 +485,15 @@ a bundle where nothing waits; the same queue on the process without a provider
 thing the page carries, to know:** the API gives a path one score, its best
 over the page's groups, so where a concept is near two groups a later group
 shows it with the other's number — the order is each group's own, the number
-is not. **Not run:** a note's state with a concept that cites it (`Cited by`)
-after an agent's pass, and the reader's «Derived from episodes» in a browser
-drive (the parse of `derivedFrom` is pinned over the reader's functions).
+is not. **A cited episode** (the old page's consolidation check), after the
+drive's own checks: one note more remembered over `/mcp` and a concept stored
+with `derived_from` — its row in the episode log is `waiting` with «Cited by»
+naming the concept, whose link opens the reader and its «Derived from
+episodes» with the note's number. **A vector search through a live provider**,
+on the same stand — the only one of the drives with an embeddings endpoint:
+the Search screen on the second process runs the vector leg alone, answered in
+`vector`, five hits with their score and no fallback, and the route's own
+first hit is the note the words name.
 
 **The logs.** Against a stub with a state of its own (a stub-only write adds a
 change; a stub-only switch makes `/changes` answer 500): the first page is one
