@@ -336,19 +336,25 @@ func TestEveryJsxComponentIsBound(t *testing.T) {
 		for _, m := range clause.FindAllStringSubmatch(text, -1) {
 			spec := m[1]
 			if i := strings.Index(spec, "{"); i >= 0 {
-				for _, part := range strings.Split(spec[i+1:strings.LastIndex(spec, "}")], ",") {
+				for part := range strings.SplitSeq(spec[i+1:strings.LastIndexByte(spec, '}')], ",") {
 					if j := strings.LastIndex(part, " as "); j >= 0 {
 						part = part[j+4:]
 					}
 					part = strings.TrimSpace(part)
-					bound[strings.TrimPrefix(part, "type ")] = true
+					if named, ok := strings.CutPrefix(part, "type "); ok {
+						part = named
+					}
+					bound[part] = true
 				}
-				spec = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(spec[:i]), ","))
+				spec = strings.TrimSpace(spec[:i])
+				spec, _ = strings.CutSuffix(spec, ",")
 			}
-			spec = strings.TrimSpace(strings.TrimPrefix(spec, "type "))
-			if strings.HasPrefix(spec, "* as ") {
-				bound[strings.TrimSpace(strings.TrimPrefix(spec, "* as "))] = true
-			} else if spec != "" {
+			if named, ok := strings.CutPrefix(strings.TrimSpace(spec), "type "); ok {
+				spec = named
+			}
+			if ns, ok := strings.CutPrefix(strings.TrimSpace(spec), "* as "); ok {
+				bound[strings.TrimSpace(ns)] = true
+			} else if spec = strings.TrimSpace(spec); spec != "" {
 				bound[spec] = true
 			}
 		}

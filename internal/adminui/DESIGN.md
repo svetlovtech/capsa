@@ -187,6 +187,7 @@ they are.
 
 **The board (the React screen at `/admin/board`).** Five columns under a rule each — open, in progress, done, failed, cancelled — never a card grid: a card is a row between rules, **its place in the margin** in tabular figures (the ledger's figure, as the playground's score), the title in the serif, the facts in the monospace; the first ready card of Open carries an ink rule at its left edge and the chip «Next for task_claim». **Keyboard first**: the grip at a card's left edge takes the arrows — up and down reorder the card in its column, left and right take it where a transition exists — and a live region names the column and the place; the pointer drags second, and nothing is animated, so nothing moves under `prefers-reduced-motion`. **A refused move is an alert**, not a silent return: the card's title, the column it stayed in, the server's reason and who holds it until when. «Updated 3 s ago» in place of a pulsing dot; a failed poll is a line with its reason and «Try again». One primary button a view («New task»); cancel and fail ask once in the dialog, reopen and a reorder do not.
 
+**The logs (the React screen at `/admin/logs`).** Three lists under a rule each, a table apiece — never a card grid: the change feed, the audit rows, the query log. The feed's line is the **live line** («updated N s ago» — never a pulsing dot) beside the **Live switch**; off, nothing is asked and the line says so. The filters are selects above a list (kind, bundle, actor; tool, mode) and a line of help that names what is shown and what the log keeps no filter for. The audit's `detail` is an openable `details` under the row — identifiers in the monospace, never a body. A row's way forward is a link in its own cell: the path in the feed, «Run again» in the query log (the playground, by the row's number). Refresh and «Older searches» are quiet buttons; a list has no primary button — nothing here writes.
 **Episode log and the mark bar.** The Episodes zone lists the newest notes
 with their place — `waiting` in the consolidation queue, or the outcome
 that took them out (`applied`, `noop`, `review`) — and `Cited by`, the
@@ -376,6 +377,8 @@ system Chrome, no browser download), twice:
    and a create's announce named no title. **Not run yet:** the drive against
    a live instance (a login, an agent over `/mcp`), and the AA contrast gate
    on this screen.
+
+9. **The logs (2026-12-06).** Not driven yet: the screen's drive — a write seen in the feed within two polls, the filters by kind, by bundle and by actor, a row opened, live off and on, the query log filtered and a row re-run, an empty feed and a 500 with its retry, the four widths, dark mode, the a11y gate — is the next run's, against a stub first and a live instance after. What the bundle's own guards found: a component a page used and never imported (`Link` in the playground — the first hit's render threw), pinned by `TestEveryJsxComponentIsBound` over every page's sources.
 
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
