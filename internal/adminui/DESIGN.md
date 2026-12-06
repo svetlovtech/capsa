@@ -391,6 +391,27 @@ that a dismissed dialog turned into a silent no-op. The gate used to validate
 a token against `/stats`, which answers 403 to a bundle-restricted admin
 token, so such a token could not enter the console at all.
 
+9. **The state (2026-12-06).** The same Chrome over the built bundle against a
+   live instance — a throwaway in-memory engine, capsa on loopback, no
+   embeddings endpoint, a user for the login; two bundles and three concepts
+   seeded through the admin API, two tokens: **29 checks, 0 failures**. The
+   strip's nine figures in the order (search, chunks indexed of all, episodes
+   waiting, content, bundles, concepts, chunks pending, tokens, memory), each
+   read against the route's own answer; the «Issue:» lines for a missing
+   embeddings endpoint and for a pending backlog; the age on every figure and
+   no pulsing dot; the indexing a row a bundle. What is asked: over 6.5 s the
+   poll sent `/status` bare and `/healthz` twice and the rows and `/stats` not
+   once; a refresh asks each once more. The four widths without a sideways
+   scroll, dark mode, one `h1`, no skipped level, every button named, the
+   targets 24px or more, the AA contrast gate (54 texts in each mode). The
+   engine stopped under the page: the next poll is a status with its retry,
+   and the last nine figures stay. At the routes: a bundle-restricted bearer is
+   refused `/status` whole (403) and reads its one bundle on `/bundles`.
+   **Not run:** the «chunks of another model» line after a model switch (it
+   needs an embeddings endpoint and a graph that outlives a restart), an
+   episodes backlog, the pause of the poll in a hidden tab, the page without
+   JavaScript.
+
 7. **The content browser (2026-12-05).** The same Chrome over the built
    bundle against a stub of the routes the screen reads (`/me`, `/bundles`,
    the catalogue, a concept, its chunks, versions and lease; a write with
