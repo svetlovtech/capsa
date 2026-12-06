@@ -81,6 +81,8 @@ func TestHandlerServesConsole(t *testing.T) {
 		// The application's routes: a path without a dot answers the page.
 		{"GET", "/search", http.StatusOK, "text/html", "no-cache"},
 		{"GET", "/board", http.StatusOK, "text/html", "no-cache"},
+		{"GET", "/map", http.StatusOK, "text/html", "no-cache"},
+		{"GET", "/map/ops", http.StatusOK, "text/html", "no-cache"},
 		{"GET", "/bundles/", http.StatusOK, "text/html", "no-cache"},
 		{"GET", "/" + script, http.StatusOK, "application/javascript", immutable},
 		{"GET", "/" + style, http.StatusOK, "text/css", immutable},
@@ -293,6 +295,28 @@ func TestReactSourcesTalkToTheAdminRoutes(t *testing.T) {
 	assert.Contains(t, apiSource, "credentials: 'same-origin'")
 	assert.NotContains(t, apiSource, "fetch('http")
 	assert.NotContains(t, apiSource, `fetch("http`)
+}
+
+// TestNoSourceShadowsAGlobal: a top-level function is its module's own name,
+// so under a `function Map` every `new Map(…)` of the file builds the screen,
+// not the collection — the map crashed on its first render (2026-12-06, the
+// first drive in a browser) until its screen took another name.
+func TestNoSourceShadowsAGlobal(t *testing.T) {
+	globals := map[string]bool{
+		"Map": true, "Set": true, "WeakMap": true, "WeakSet": true, "Array": true, "Object": true,
+		"Promise": true, "Date": true, "RegExp": true, "Error": true, "Function": true, "Number": true,
+		"String": true, "Boolean": true, "Symbol": true,
+	}
+	decl := regexp.MustCompile(`(?m)^(?:export default )?function ([A-Z][A-Za-z0-9]*)\(`)
+	for _, ext := range []string{".jsx", ".js"} {
+		for name, text := range sources(t, ext) {
+			for _, m := range decl.FindAllStringSubmatch(text, -1) {
+				if globals[m[1]] {
+					assert.Fail(t, name+" names a screen "+m[1], "a top-level function is its module's "+m[1]+": every `new "+m[1]+"(…)` of the file builds it")
+				}
+			}
+		}
+	}
 }
 
 // TestEveryIconIsDefined: the pages name icons by name, and icons.jsx defines
