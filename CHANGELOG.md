@@ -2,6 +2,16 @@
 
 ### Changed
 
+- **adminui** — The first screen is **Today**: before a section is chosen it says whether capsa is answering and how the search stands (its legs, the chunks with a
+  vector, the notes that wait), lists the newest eight changes with a way into what each changed, and each bundle's newest remembered notes with their
+  first line — the first place in the console where an episode's text can be read without a click. Every stamp is an age. The nine sections follow with
+  the task each answers (`internal/adminui/DESIGN.md`, "The first screen is Today").
+- **adminui** — The design notes are written by the user's tasks: the seven tasks and where each goes, nine
+  sections become seven (the rail names the task, the route keeps its name), a wireframe and the states — empty,
+  loading, an error, long — of every screen, one cause and one remedy on a figure that is wrong, an age on every
+  stamp, the narrow screen, and what of the workspace rebuild is taken, screen by screen
+  (`internal/adminui/DESIGN.md`, "By the user's tasks"). The screens after Today are not built: they are lanes.
+
 - **docs** — The README, SECURITY.md, CONTRIBUTING.md, AGENTS.md and the setup skill tell the present: the history of 0.1.0 — what it sealed, the encryption
   removed, the store replaced, the retraction — leaves them for the records (this file, the journal, the eval pages), and what a reader must know before
   putting data in stays said once. 1024 is the recommended width of the default model (`docs/eval/models.md` §7), and the model's card and its hosted route
