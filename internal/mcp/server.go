@@ -266,6 +266,11 @@ var AllGroups = []string{GroupMemory, GroupConsolidate, GroupTasks, GroupLint}
 // groupNames is every name a group list may hold: the groups and core.
 var groupNames = append(slices.Clone(AllGroups), GroupCore, GroupLiteral)
 
+// removedGroupSkills is the tool group of the Skill feature, which left
+// capsa (CHANGELOG, «Removed»): an unknown group like any other, and the
+// message says it was removed.
+const removedGroupSkills = "skills"
+
 // groups is an enabled set; empty means all of them, and memory is always
 // one of them — it cannot be turned off, only narrowed to core.
 type groups []string
@@ -282,6 +287,9 @@ func ParseGroups(s string) ([]string, error) {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			continue
+		}
+		if name == removedGroupSkills {
+			return nil, fmt.Errorf("unknown tool group %q (the skills group was removed: Skills left capsa; %s)", name, strings.Join(groupNames, ", "))
 		}
 		if !slices.Contains(groupNames, name) {
 			return nil, fmt.Errorf("unknown tool group %q (%s)", name, strings.Join(groupNames, ", "))

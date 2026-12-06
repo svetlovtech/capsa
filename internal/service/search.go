@@ -509,6 +509,11 @@ func (s *Service) ListEpisodes(ctx context.Context, tok *store.Token, slug strin
 
 var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}
 
+// removedScopeSkills is the scope of the Skill feature, which left capsa
+// (CHANGELOG, «Removed»): refused by name, as removed. A token of a past
+// build that carries it keeps working — the gate never asks for it.
+const removedScopeSkills = "skills"
+
 // CreateToken issues a bearer token and returns its plaintext once: a token
 // of the installation's tool groups.
 func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, bundles []string) (string, *store.Token, error) {
@@ -541,6 +546,9 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 	slices.Sort(scopes)
 	scopes = slices.Compact(scopes)
 	for _, sc := range scopes {
+		if sc == removedScopeSkills {
+			return "", nil, fmt.Errorf("%w: %q (the skills scope was removed: Skills left capsa)", ErrInvalidScope, sc)
+		}
 		if !slices.Contains(allScopes, sc) {
 			return "", nil, fmt.Errorf("%w: %q", ErrInvalidScope, sc)
 		}

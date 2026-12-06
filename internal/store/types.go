@@ -397,12 +397,13 @@ const (
 	ScopeRead  = "read"  // memory_search, memory_get, memory_list
 	ScopeWrite = "write" // memory_put, memory_remember, memory_deprecate
 	ScopeAdmin = "admin" // the admin API: tokens, bundles, logs
-	// ScopeSkills writes concepts of type Skill — the text an agent runs
-	// under. It is a write scope of its own: `write` alone does not change
-	// a skill, `skills` alone does not change anything else, and `admin`
-	// does not imply it.
-	ScopeSkills = "skills"
 )
+
+// The scope `skills` left with the Skill feature (CHANGELOG, «Removed»). A
+// token whose stored scopes carry it — of a past build — still authenticates,
+// and its other scopes hold: the gate asks of a token a scope that exists,
+// and a name that matches none is never asked for. A token created with it is
+// refused by name (service.ErrInvalidScope).
 
 // Token is an agent's bearer token. The plaintext exists only at creation.
 // BundleIDs is nil for every bundle — and AllBundles is read from that.
