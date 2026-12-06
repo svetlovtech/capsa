@@ -1729,7 +1729,7 @@ func jsonNumber(v any) string {
 // at most three of the bundle whose words meet the stored title's, never
 // itself, one per concept — found by the word search, which the query log
 // counts as every search; a title no stored word meets answers without the
-// key.
+// key. The title is the frontmatter's, else the first heading (TestLinkTitle).
 func TestStoreAnswersCandidates(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain["writer"])
@@ -1777,6 +1777,54 @@ func TestStoreAnswersCandidates(t *testing.T) {
 	// The answer stays what it was beside the candidates.
 	for _, k := range []string{"bundle", "path", "version", "created", "status", "trust_tier", "changed"} {
 		assert.Contains(t, r, k)
+	}
+
+	// A concept titled by its heading alone — no title in the frontmatter,
+	// which is how the agents of the stand wrote every store — is searched by
+	// the heading's words, not by its file name.
+	plain := func(p, heading, body string) map[string]any {
+		file := "---\ntype: Note\n---\n"
+		if heading != "" {
+			file += "# " + heading + "\n\n"
+		}
+		return e.must("memory_store", fmt.Sprintf(`{"bundle":"flat","path":%q,"content":%s}`, p, js(file+body+"\n")))
+	}
+	plain("harbour/hours", "Harbour office hours", "The office is open Monday to Friday.")
+	plain("kitchen/pasta", "Pasta cooking", "Boiling water takes ten minutes.")
+	q := queries()
+	got = paths(plain("harbour/closing", "Harbour office closing", "The office closes at five."))
+	assert.Equal(t, []string{"harbour/hours"}, got, "the concept sharing a word of the heading, never a stranger")
+	assert.Equal(t, 1, queries()-q, "a write titled by its heading costs one word search too")
+	// One with neither a title nor a heading: no candidates, and no search.
+	r = plain("quiet/one", "", "Just a line.")
+	_, has = r["candidates"]
+	assert.False(t, has)
+	assert.Equal(t, 0, queries()-q-1, "nothing to search by: no row in the query log")
+}
+
+// TestLinkTitle: the text a write's candidates are looked up by — the
+// frontmatter's title, else the first heading of the body alone; a `#` in
+// the frontmatter is a comment; neither, nothing.
+func TestLinkTitle(t *testing.T) {
+	v := func(p, content, title string) *service.ConceptView {
+		return &service.ConceptView{Path: p, Title: title, Content: content}
+	}
+	cases := []struct {
+		name string
+		v    *service.ConceptView
+		want string
+	}{
+		{"the frontmatter's title", v("a/b", "---\ntype: Note\ntitle: Refunds\n---\n# Something else\n\nOne.\n", "Refunds"), "Refunds"},
+		{"the heading when the service named it by its file", v("payments/late", "---\ntype: Note\n---\n# Late card payment\n\nOne.\n", "late"), "Late card payment"},
+		{"a comment in the frontmatter is no heading", v("a/b", "---\n# typed below\ntype: Note\n---\n## Real title\n\nOne.\n", "b"), "Real title"},
+		{"neither", v("a/b", "---\ntype: Note\n---\nJust a line.\n", "b"), ""},
+		{"a frontmatter that does not end", v("a/b", "---\ntype: Note\n# Not a title\n", "b"), ""},
+		{"windows line ends", v("a/b", "---\r\ntype: Note\r\n---\r\n# CRLF title\r\n\r\nOne.\r\n", "b"), "CRLF title"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, linkTitle(c.v))
+		})
 	}
 }
 
