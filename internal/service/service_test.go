@@ -741,6 +741,26 @@ func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
 	_, _, err = svc.PutConcept(t.Context(), reader, "alpha", "x", "---\ntype: x\n---\nзапись\n")
 	require.NoError(t, err, "and the token's own bundle is open to its writes")
 
+	// The literal search (memory_grep) holds the same restriction: a line of
+	// the other bundle never shows, and a foreign bundle reads as not found.
+	// Its needle's bounds are refused before any request.
+	found, err := svc.Grep(t.Context(), reader, "alpha", &GrepQuery{Needle: "деплой"})
+	require.NoError(t, err)
+	require.NotEmpty(t, found.Matches)
+	for _, m := range found.Matches {
+		assert.Equal(t, "deploy", m.Path, "a line of the token's bundle alone")
+	}
+	_, err = svc.Grep(t.Context(), reader, "beta", &GrepQuery{Needle: "деплой"})
+	assert.ErrorIs(t, err, ErrNoBundle, "a foreign bundle reads as not found, like an unknown one")
+	for _, needle := range []string{"", "ab\ncd", strings.Repeat("x", MaxNeedle+1)} {
+		_, err = svc.Grep(t.Context(), reader, "alpha", &GrepQuery{Needle: needle})
+		assert.ErrorIs(t, err, ErrInvalidNeedle, "a needle of %d characters with a control character among them is refused", len(needle))
+	}
+	_, err = svc.Grep(t.Context(), reader, "alpha", &GrepQuery{Needle: "деплой", Context: MaxGrepContext + 1})
+	assert.ErrorIs(t, err, ErrInvalidContext)
+	_, err = svc.Grep(t.Context(), reader, "no-such-bundle", &GrepQuery{Needle: "деплой"})
+	assert.ErrorIs(t, err, ErrNoBundle)
+
 	// The same with the reranker on, in both modes: the candidates come from
 	// the filtered pool, so the reranker never sees — and never scores — a
 	// chunk of the other bundle. Every other filter applies beside the

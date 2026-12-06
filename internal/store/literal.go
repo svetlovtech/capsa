@@ -167,15 +167,25 @@ func placeLiteral(matches []LiteralMatch, chunks []literalChunk, key, content, b
 		origin = strings.Count(head, "\n")
 	}
 	from := 0
+	placed, base := -1, -1 // the chunk placed last, and where the body holds it
 	for i := range matches {
 		if chunks[matches[i].chunk].Key != key {
 			continue
 		}
 		chunk := chunks[matches[i].chunk]
 		line := matches[i].Line // kept when the chunk's text is not the body's
-		if head, _, found := strings.Cut(body[from:], chunk.Text); found {
-			matches[i].Line = line + origin + strings.Count(body[:from+len(head)], "\n")
-			from += len(head) + len(chunk.Text)
+		if matches[i].chunk != placed {
+			// A chunk is looked for once: every line of it is placed from
+			// where it was found, and the next chunk is looked for behind
+			// it.
+			placed, base = matches[i].chunk, -1
+			if head, _, found := strings.Cut(body[from:], chunk.Text); found {
+				base = from + len(head)
+				from = base + len(chunk.Text)
+			}
+		}
+		if base >= 0 {
+			matches[i].Line = line + origin + strings.Count(body[:base], "\n")
 		}
 	}
 }
