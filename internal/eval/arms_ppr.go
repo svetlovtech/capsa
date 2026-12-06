@@ -35,7 +35,7 @@ const (
 	// terms only receive.
 	ArmPPRPassage = "ppr-passage"
 	// ArmPPRPassageFTS is ArmPPRPassage over the word leg's candidates.
-	ArmPPRPassageFTS = "ppr-passage-fts"
+	ArmPPRPassageFTS = "ppr-passage-fts" //nolint:gosec // G101: an arm's name over the words, not a credential
 	// ArmPPRTerm seeds the terms of the word leg's graph that the query
 	// carries, by exact match; a chunk's score is the sum of its terms' PPR
 	// times 1 / the number of candidates carrying the term.

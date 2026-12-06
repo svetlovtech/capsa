@@ -51,8 +51,8 @@ func hitsOf(texts []string, scores ...float32) []service.Hit {
 
 func pathsOf(hits []service.Hit) []string {
 	out := make([]string, 0, len(hits))
-	for _, h := range hits {
-		out = append(out, h.Path)
+	for i := range hits {
+		out = append(out, hits[i].Path)
 	}
 	return out
 }
