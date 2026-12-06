@@ -436,6 +436,27 @@ func (r *Repo) CountPendingChunks(ctx context.Context, bundleID, model string) (
 	return r.countChunks(ctx, "count pending chunks", bundleID, model, false)
 }
 
+// CountChunks returns how many chunks the graph holds, over every bundle:
+// a count over the label, alone in its request. The status of the whole
+// installation pairs it with CountPendingChunks — indexed is the difference
+// — where the listing's rows would walk every chunk. Alone on purpose: two
+// counts in one request once came back under each other's names, and that
+// was not understood (the report of step U1g has the numbers).
+func (r *Repo) CountChunks(ctx context.Context) (int64, error) {
+	const op = "count chunks"
+	q := helix.ReadQuery("count_chunks_total")
+	q.VarAs("n", helix.G().NWithLabel(helixdb.LabelChunk).Count())
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("n"), &out); err != nil {
+		return 0, opErr(op, err)
+	}
+	n, err := countOf(out["n"])
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", op, err)
+	}
+	return n, nil
+}
+
 // CountStaleEmbeddings returns how many chunks of the bundle (of every
 // bundle when bundleID is "") carry a vector the model did not make: one
 // another model made, or one of no recorded model. Zero when no model is

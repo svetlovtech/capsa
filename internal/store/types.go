@@ -77,6 +77,11 @@ type BundleWithCount struct {
 	// what the console's strip shows as «chunks indexed of all».
 	Chunks  int64 `json:"chunks"`
 	Indexed int64 `json:"indexed"`
+	// Waiting is how many of the bundle's episodes wait in the queue
+	// (pending: memory_remember wrote them, no agent consolidated them)
+	// — the same request, grouped by the episode's bundle_id. A bundle
+	// nothing waits under has no object: zero.
+	Waiting int64 `json:"episodes_waiting"`
 }
 
 // Concept is one stored OKF concept. ID is the concept node's `$id`; BundleID
