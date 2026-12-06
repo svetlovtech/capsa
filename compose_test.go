@@ -151,6 +151,11 @@ func TestComposeLocalEmbeddingsProfile(t *testing.T) {
 	asked, okAsked := profileDefault("CAPSA_LOCAL_EMBEDDINGS_MODEL", env["CAPSA_EMBEDDINGS_MODEL"])
 	require.True(t, okServed && okAsked)
 	assert.Equal(t, served, asked, "the service serves the model capsa asks for")
+	// Two flags the image's defaults need: capsa's client sends 64 texts in a
+	// request (internal/embed's default), and the server's warm-up batch is
+	// bounded — at the image's default it was killed at a 4,000 MiB limit.
+	assert.Contains(t, embeddings.Command, "--max-client-batch-size 64")
+	assert.Regexp(t, `--max-batch-tokens [1-9][0-9]*\b`, embeddings.Command)
 	width, okWidth := profileDefault("CAPSA_LOCAL_EMBEDDINGS_DIM", env["CAPSA_EMBEDDINGS_DIM"])
 	require.True(t, okWidth)
 	assert.Equal(t, "1024", width, "bge-m3's own width: a model without MRL is not cut")
