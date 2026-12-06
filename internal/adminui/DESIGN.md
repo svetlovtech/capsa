@@ -399,10 +399,26 @@ system Chrome, no browser download), twice:
    target. The bundle's own guards found a third: a component a page used
    and never imported (`Link` in the playground — the first hit's render
    threw), pinned by `TestEveryJsxComponentIsBound` over every page's
-   sources. **Not run yet:** the drive against a live instance (a login, a
-   write over `/mcp`), the AA contrast gate on this screen, and the
-   measures (a poll's cost with nothing changed; the page at cursor 0 and at
-   10 000 rows).
+   sources. The drive against a **live instance** (the same stand as the
+   queue's: a throwaway engine, the binary without a provider, a login): **36
+   checks, 0 failures**. The first page is two reads of the feed, one of the
+   audit, one of the query log; a write over `/mcp` is in the feed within two
+   polls (4.5 s) with the audit read again once; the filters by kind, by
+   actor and by bundle on live rows (a bundle without a write: the empty
+   state, the baseline and one bound); a row opens the reader; Live off asks
+   nothing in 6.5 s and on polls again; the query log filtered by tool on the
+   route; a row re-run by its number, the text on the page and in no address;
+   a restricted admin token reads the feed (every row of its bundle) and is
+   refused the audit and the query log (403); the four widths, dark mode, the
+   AA gate on 208 texts in each mode, one `h1`, no skipped level, every
+   button named, the controls 24px or more, no storage, no console error; the
+   markers of a body and of a query counted in capsa's log after it: 0 and 0.
+   Two findings, not defects of the screen: the store's `token.create` row
+   carries the scopes and the bundles and **no name** — a person cannot tell
+   which token a row is about; and the row's link and the detail's summary
+   are text 15–16px high in a row of 32–39px — the gate counts the controls,
+   and the spacing is WCAG 2.5.8's exception. The measures are in
+   `docs/design.md` (the logs' paragraph).
 
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
