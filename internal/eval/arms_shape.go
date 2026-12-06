@@ -1,0 +1,444 @@
+package eval
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// The shape arms: three shapes of an answer that cost no model — a cap on
+// how many hits one folder may take, the query's terms ANDed over the word
+// leg's own answer, and the query read as keywords, each embedded by itself.
+// Each rides one leg of the product's search, asked as a server without a
+// reranker answers it, and reorders or filters what the leg returned: nothing
+// here changes the search. The counter is the run's memory alone
+// ([docs/eval/arms_shape.md]). The forms are competitors' — agentmemory's
+// cap a session, engram's `match_mode: all / any`, codebase-memory-mcp's
+// minimum cosine over keywords — the ideas, never a line.
+
+// The shape arms `--arm` takes.
+const (
+	// ArmCap2 takes a hit while its folder has fewer than CapPerFolder taken,
+	// the rest follow in the leg's order: the same hits, reordered.
+	ArmCap2 = "cap-2"
+	// ArmAll keeps, of the word leg's answer, the chunks whose text carries
+	// every term of the query; the `any` list answers when none does.
+	ArmAll = "all"
+	// ArmKwMin embeds every keyword of the query — split on whitespace — by
+	// itself and scores a chunk the minimum cosine over the keywords.
+	ArmKwMin = "kw-min"
+	// CapPerFolder is the cap's; TopFolders the window the folder share reads.
+	CapPerFolder = 2
+	TopFolders   = 5
+	// CapMode, AllMode and KwMinMode are the modes a shape answer is recorded
+	// under, as the service records `vector+rerank`; `all` falls back to the
+	// leg's own `fts`.
+	CapMode   = "vector+cap-2"
+	AllMode   = "fts+all"
+	KwMinMode = "vector+kw-min"
+)
+
+// ShapeArms is every shape arm `--arm` takes, in the order the document's
+// tables carry them. RareCounts are the two rare-word queries of the all arm:
+// the question's two rare words apart, then its three.
+var (
+	ShapeArms  = []string{ArmCap2, ArmAll, ArmKwMin}
+	RareCounts = []int{2, 3}
+)
+
+// IsShape says whether an arm name is a shape arm's.
+func IsShape(name string) bool { return slices.Contains(ShapeArms, name) }
+
+// ShapeWordsOnly says whether every arm of a list is the all arm: it rides
+// the words alone, so such a list needs no embeddings endpoint — `--mode fts`
+// is its door too.
+func ShapeWordsOnly(arms []Fusion) bool {
+	return len(arms) > 0 && !slices.ContainsFunc(arms, func(a Fusion) bool { return a.Fusion != ArmAll })
+}
+
+// Shape is what a run asked of a shape arm and what the arm counted, in the
+// run's memory.
+type Shape struct {
+	Name string
+	// asked is the keywords kw-min searched for, failed those the provider
+	// could not embed — the leg answered as another, or errored —, none the
+	// questions whose text cut to no keyword.
+	asked, failed, none int
+	// fallback is the answers of all in which no chunk carried every term.
+	fallback int
+	// rareFigures is the all arm's rare-word queries, by their count of words.
+	rareFigures map[int]*RareFigures
+}
+
+// NewShape is the shape arm's counter.
+func NewShape(name string) *Shape { return &Shape{Name: name, rareFigures: map[int]*RareFigures{}} }
+
+// ShapeFigures is what a run's JSON carries of an answer's shape, for every
+// arm alike: aggregates and ids only, never a term, a keyword or a path.
+type ShapeFigures struct {
+	// Folders2Top5 is the share, in percent, of the answers that are not
+	// empty whose first five hits hold two or more folders; Answers is how
+	// many were read.
+	Folders2Top5 float64 `json:"folders2_top5"`
+	Answers      int     `json:"answers"`
+	// All is the all arm's counts; KwMin the kw-min arm's.
+	All   *AllFigures   `json:"all,omitempty"`
+	KwMin *KwMinFigures `json:"kw_min,omitempty"`
+}
+
+// AllFigures is what the all arm did.
+type AllFigures struct {
+	// Fallback is the answers in which no chunk carried every term and the
+	// `any` list answered.
+	Fallback int `json:"fallback"`
+	// Rare2 and Rare3 are the rare-word queries of two and of three words.
+	Rare2 *RareFigures `json:"rare2,omitempty"`
+	Rare3 *RareFigures `json:"rare3,omitempty"`
+}
+
+// RareFigures is one count of rare-word queries: the questions asked, the
+// mean hits of the `any` answer and of the `all` one, the fallbacks, and R@5
+// of the question's own gold in each, over the answerable ones.
+type RareFigures struct {
+	Questions  int     `json:"questions"`
+	Answerable int     `json:"answerable"`
+	HitsAny    float64 `json:"hits_any"`
+	HitsAll    float64 `json:"hits_all"`
+	Fallback   int     `json:"fallback"`
+	R5Any      float64 `json:"r5_any"`
+	R5All      float64 `json:"r5_all"`
+	// WithoutWords is the questions whose query left no rare word among
+	// the candidates: nothing is asked, and they are in neither mean.
+	WithoutWords int `json:"without_words"`
+}
+
+// KwMinFigures is what the kw-min arm cost and did.
+type KwMinFigures struct {
+	// Keywords is the keyword searches asked — one embedding each at its
+	// first ask; Failed the keywords the provider could not embed; None the
+	// questions no keyword answered.
+	Keywords int `json:"keywords"`
+	Failed   int `json:"failed"`
+	None     int `json:"none"`
+}
+
+// folderOf is a hit's folder: its path without the last segment. A path of
+// one segment has the folder "".
+func folderOf(path string) string {
+	if folder, _, found := strings.CutLast(path, "/"); found {
+		return folder
+	}
+	return ""
+}
+
+// Cap takes the hits in their order while their folder has fewer than most of
+// them taken; the ones left follow in their own order — the backfill. The
+// answer holds the leg's own hits, reordered: none is dropped.
+func Cap(hits []service.Hit, most int) []service.Hit {
+	if most < 1 || len(hits) == 0 {
+		return hits
+	}
+	taken := map[string]int{}
+	out := make([]service.Hit, 0, len(hits))
+	rest := make([]service.Hit, 0)
+	for i := range hits {
+		f := folderOf(hits[i].Path)
+		if taken[f] < most {
+			taken[f]++
+			out = append(out, hits[i])
+			continue
+		}
+		rest = append(rest, hits[i])
+	}
+	return append(out, rest...)
+}
+
+// All keeps, of a word leg's answer in its order, the chunks whose text
+// carries every term of the query, cut as the engine's tokeniser cuts them.
+// ok is false when no chunk does: the caller answers the `any` list and
+// counts the fallback. A query of no term is carried by every chunk.
+func All(hits []service.Hit, query string) (kept []service.Hit, ok bool) {
+	terms := termsOf(query)
+	for i := range hits {
+		if carries(hits[i].Text, terms) {
+			kept = append(kept, hits[i])
+		}
+	}
+	return kept, len(kept) > 0
+}
+
+// carries says whether a text carries every term: a term set is built only
+// when there is something to find.
+func carries(text string, terms []string) bool {
+	if len(terms) == 0 {
+		return true
+	}
+	have := map[string]struct{}{}
+	for _, t := range termsOf(text) {
+		have[t] = struct{}{}
+	}
+	for _, t := range terms {
+		if _, ok := have[t]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// rareTerms is the n terms of a query that the fewest of a word leg's
+// candidates carry — the question's rare words, as no document frequency is
+// readable through the product — among the terms at least one candidate
+// carries: a term none carries is not a word of the answer. A tie keeps the
+// query's order; fewer when the query has fewer.
+func rareTerms(query string, candidates []service.Hit, n int) []string {
+	count := map[string]int{}
+	for i := range candidates {
+		for _, t := range termsOf(candidates[i].Text) {
+			count[t]++
+		}
+	}
+	terms := slices.DeleteFunc(termsOf(query), func(t string) bool { return count[t] == 0 })
+	slices.SortStableFunc(terms, func(a, b string) int { return cmp.Compare(count[a], count[b]) })
+	return terms[:min(n, len(terms))]
+}
+
+// KwMin ranks the chunks the keywords' answers returned: a chunk every
+// keyword returned is scored the minimum of the leg's cosines over them, best
+// first; a chunk some returned is scored 0 and follows, the most keywords
+// first; a tie keeps the order of first appearance. A chunk no keyword
+// returned is no candidate.
+func KwMin(answers [][]service.Hit) []service.Hit {
+	type chunk struct {
+		hit      service.Hit
+		min      float64
+		keywords int
+	}
+	byKey := map[string]*chunk{}
+	order := make([]*chunk, 0)
+	for _, ans := range answers {
+		for i := range ans {
+			k := chunkKey(&ans[i])
+			c, ok := byKey[k]
+			if !ok {
+				c = &chunk{hit: ans[i], min: legScore(&ans[i]), keywords: 1}
+				byKey[k], order = c, append(order, c)
+				continue
+			}
+			c.min, c.keywords = min(c.min, legScore(&ans[i])), c.keywords+1
+		}
+	}
+	if len(answers) == 0 {
+		return nil
+	}
+	// order is the order of first appearance: a stable sort keeps it on a tie.
+	var full, part []*chunk
+	for _, c := range order {
+		if c.keywords == len(answers) {
+			full = append(full, c)
+		} else {
+			part = append(part, c)
+		}
+	}
+	slices.SortStableFunc(full, func(x, y *chunk) int { return cmp.Compare(y.min, x.min) })
+	slices.SortStableFunc(part, func(x, y *chunk) int { return cmp.Compare(y.keywords, x.keywords) })
+	out := make([]service.Hit, 0, len(order))
+	for _, c := range full {
+		c.hit.Score = float32(c.min)
+		out = append(out, c.hit)
+	}
+	for _, c := range part {
+		// A chunk some keywords returned: the lowest score, 0.
+		c.hit.Score = 0
+		out = append(out, c.hit)
+	}
+	return out
+}
+
+// askShape is one question's answer under a shape arm: the leg is asked by
+// name, as a server without a reranker answers it (SkipRerank: the arm is
+// without a model), and a leg that answered as another refuses the arm. sh
+// counts; nil is one of the arm's own, thrown away.
+func askShape(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, arm string, sh *Shape) (*service.Result, error) {
+	if sh == nil {
+		sh = NewShape(arm)
+	}
+	leg := func(mode, text string) (*service.Result, error) {
+		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: mode, SkipRerank: true})
+		if err != nil {
+			// The reason names no query: the service's never do (rule 1).
+			return nil, fmt.Errorf("the search: %w", err)
+		}
+		want := "vector"
+		if mode == service.ModeWord {
+			want = "fts"
+		}
+		if res.Mode != want {
+			return nil, fmt.Errorf("%w: the %s leg answered as %s", ErrLegFellBack, mode, res.Mode)
+		}
+		return res, nil
+	}
+	switch arm {
+	case ArmCap2:
+		res, err := leg(service.ModeVector, q.Question)
+		if err != nil {
+			return nil, err
+		}
+		res.Hits, res.Mode = Cap(res.Hits, CapPerFolder), CapMode
+		return res, nil
+	case ArmAll:
+		res, err := leg(service.ModeWord, q.Question)
+		if err != nil {
+			return nil, err
+		}
+		leg := res.Hits
+		if kept, ok := All(leg, q.Question); ok {
+			res.Hits, res.Mode = kept, AllMode
+		} else {
+			sh.fallback++
+		}
+		if err := sh.rare(ctx, svc, tok, q, leg, limit); err != nil {
+			return nil, err
+		}
+		return res, nil
+	case ArmKwMin:
+		var answers [][]service.Hit
+		for kw := range strings.FieldsSeq(q.Question) {
+			res, err := leg(service.ModeVector, kw)
+			if err != nil {
+				// A keyword the provider could not embed: counted, and the
+				// minimum is taken over the ones embedded.
+				sh.failed++
+				continue
+			}
+			sh.asked++
+			answers = append(answers, res.Hits)
+		}
+		if len(answers) == 0 {
+			sh.none++
+		}
+		return &service.Result{Mode: KwMinMode, Hits: KwMin(answers)}, nil
+	}
+	return nil, fmt.Errorf("%w: %q — %s", ErrUnknownArm, arm, strings.Join(ShapeArms, ", "))
+}
+
+// rare asks a question's rare words apart — two, then three — of the words
+// and of the all arm, and counts the hits of each answer, the fallbacks and
+// whether the question's own gold is within the first five. A word search
+// is one call, no model; the terms are never written anywhere.
+func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Token, q Question, candidates []service.Hit, limit int) error {
+	want := map[string]struct{}{}
+	for _, g := range q.Gold {
+		_, rest, found := strings.Cut(g, "/")
+		if !found {
+			return fmt.Errorf("%w: question %s", ErrGoldPath, q.ID)
+		}
+		want[strings.TrimSuffix(rest, ".md")] = struct{}{}
+	}
+	for _, n := range RareCounts {
+		words := rareTerms(q.Question, candidates, n)
+		f := sh.rareFigures[n]
+		if f == nil {
+			f = &RareFigures{}
+			sh.rareFigures[n] = f
+		}
+		if len(words) == 0 {
+			// Nothing to ask: a query whose terms none of the candidates
+			// carries (a question of stop words alone, or of another
+			// alphabet) is not searched — the service refuses an empty
+			// query — and ends no run.
+			f.WithoutWords++
+			continue
+		}
+		text := strings.Join(words, " ")
+		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: service.ModeWord, SkipRerank: true})
+		if err != nil {
+			return fmt.Errorf("the rare words' search: %w", err)
+		}
+		if res.Mode != "fts" {
+			return fmt.Errorf("%w: the words answered as %s", ErrLegFellBack, res.Mode)
+		}
+		kept, ok := All(res.Hits, text)
+		if !ok {
+			kept = res.Hits
+		}
+		f.Questions++
+		f.HitsAny += float64(len(res.Hits))
+		f.HitsAll += float64(len(kept))
+		if !ok {
+			f.Fallback++
+		}
+		if len(want) > 0 {
+			f.Answerable++
+			if rank(distinct(hitPaths(res.Hits)), want) <= 5 {
+				f.R5Any++
+			}
+			if rank(distinct(hitPaths(kept)), want) <= 5 {
+				f.R5All++
+			}
+		}
+	}
+	return nil
+}
+
+// hitPaths is the paths of a list of hits.
+func hitPaths(hits []service.Hit) []string {
+	out := make([]string, 0, len(hits))
+	for i := range hits {
+		out = append(out, hits[i].Path)
+	}
+	return out
+}
+
+// shapeFigures is what a run's JSON carries of its answers' shape: the folder
+// share of every arm, and the counts of the shape arm it ran, if one did.
+func shapeFigures(arm map[string]Hits, sh *Shape) *ShapeFigures {
+	f := &ShapeFigures{}
+	many := 0
+	for _, h := range arm {
+		if len(h.Paths) == 0 {
+			continue
+		}
+		f.Answers++
+		folders := map[string]struct{}{}
+		for _, p := range h.Paths[:min(TopFolders, len(h.Paths))] {
+			folders[folderOf(p)] = struct{}{}
+		}
+		if len(folders) >= 2 {
+			many++
+		}
+	}
+	if f.Answers > 0 {
+		f.Folders2Top5 = rounded(100*float64(many)/float64(f.Answers), 1)
+	}
+	if sh == nil {
+		return f
+	}
+	switch sh.Name {
+	case ArmAll:
+		f.All = &AllFigures{Fallback: sh.fallback, Rare2: sh.rareFigures[RareCounts[0]], Rare3: sh.rareFigures[RareCounts[1]]}
+		for _, r := range []*RareFigures{f.All.Rare2, f.All.Rare3} {
+			if r == nil {
+				continue
+			}
+			r.HitsAny, r.HitsAll = mean(r.HitsAny, r.Questions), mean(r.HitsAll, r.Questions)
+			r.R5Any, r.R5All = recallN(r.R5Any, r.Answerable), recallN(r.R5All, r.Answerable)
+		}
+	case ArmKwMin:
+		f.KwMin = &KwMinFigures{Keywords: sh.asked, Failed: sh.failed, None: sh.none}
+	}
+	return f
+}
+
+// recallN is a count of questions within the first five as R@5, to one
+// decimal; 0 without an answerable question.
+func recallN(hits float64, n int) float64 {
+	if n == 0 {
+		return 0
+	}
+	return rounded(100*hits/float64(n), 1)
+}

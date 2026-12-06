@@ -27,6 +27,9 @@ All 5,897 NFCorpus chunks and all 7,608 SciFact chunks were indexed in their
 vector arms. Every test query used its requested search mode. The hosted
 default model was outside this public, key-free run. [Run and per-arm artifacts](https://github.com/svetlovtech/capsa/actions/runs/47534480485)
 
+Over dev and over holdout — a committed split of each set — the vectors move by +3 questions of R@5 on
+NFCorpus and −2 on SciFact, the words by one and by none: [holdout.md](holdout.md).
+
 ## Reproduce
 
 Use a Linux Docker host, Git, Go (the toolchain in `go.mod`), curl and Python

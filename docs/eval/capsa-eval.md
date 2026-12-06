@@ -7,9 +7,9 @@ the hand-assembled measurements behind [helixdb.md](helixdb.md): one command, on
 per arm, one comparison.
 
 ```
-capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector|fts [--rerank MODEL|none] [--no-import] [-o DIR] [--raw PATH]
-capsa eval score --questions SET.json HITS.json [-o FILE.json]
-capsa eval compare BEFORE.json [AFTER.json] [--json] [--max-drop-r5 N]
+capsa eval run --corpus DIR --questions SET.json --slug NAME --mode vector|fts [--rerank MODEL|none] [--arm ARM[,ARM…]] [--no-import] [-o DIR] [--raw PATH] [--split FILE.json] [--gate FILE[,FILE…]]
+capsa eval score --questions SET.json HITS.json [-o FILE.json] [--split FILE.json]
+capsa eval compare BEFORE.json [AFTER.json] [--json] [--max-drop-r5 N | --split FILE.json [--gate FILE.json]]
 ```
 
 A question set is a JSON list of `{id, question, category, gold}`. It references private
@@ -20,7 +20,9 @@ documents, so it is passed by path and never written to the tree.
 1. **The import.** The corpus directory is imported under `--slug` (the default is
    `eval-<the directory's name>`), with `--wrap` on: the plain markdown becomes concepts, as
    `capsa import --wrap` does. A failed import leaves what it wrote and the error says how far
-   it came. `--no-import` asks the questions of what is stored already. **`--corpus` is the
+   it came. `--no-import` asks the questions of what is stored already: `--corpus` is optional
+   there and `--slug` names the bundle — without a directory there is no default name — and the
+   document's `corpus.files` is 0, nothing being scanned. **`--corpus` is the
    directory the question set was made against**: a gold file is matched as the tool spells a
    concept of that directory (its path under it, no bundle, no `.md`), so a directory above it
    gives every concept a leading folder — no gold is found and every arm scores 0, at the
@@ -39,7 +41,27 @@ documents, so it is passed by path and never written to the tree.
 the words, with the service running as a server with none — the pass costs nothing.
 `--rerank MODEL` names the reranker of the run's process only, on `CAPSA_RERANK_BASE_URL`
 (`none`: no reranker; unset: as configured); a provider failing mid-run is the product's
-fallback, and `arm.modes` records it. The command sets no other knob.
+fallback, and `arm.modes` records it. The command sets no other knob. `--arm NAME[+cut-05]` asks the two legs
+of one question and ranks their chunks by a fusion with no model in it ([arms_fusion.md](arms_fusion.md)): it
+goes with the vectors' door, takes no `--rerank` model, and records `arm.fusion` and `answer` — the mean hits
+and bytes of an answer. `--arm` takes a list apart by commas: every arm is asked in one process — a question's
+vector is made once — the import is the first arm's alone, each arm is written under `-o`'s directory of its
+name, and `--gate` takes as many files as arms.
+
+`--baseline no-memory|full-context` asks one of the two arms beside the product's — the baselines
+([locomo.md](locomo.md), "The two baselines"). A baseline asks no search, so it takes no `--mode`, `--limit`,
+`--rerank` model or `--arm`. **No memory** is the question and nothing else: no corpus, no server, every answer
+empty, every rank 0. **The full context** reads the stored bundle once and takes its concepts longest first until
+the window is full — the first that does not fit ends it; `--context-tokens N` is the window, the answering
+model's own (the command looks no model's up), and the run is refused without it. The window is filled by an
+estimate — a text's bytes over four, `window.estimated_tokens`, never a model's count: the tokens an answer costs
+are the model's own usage, which the harness records. The document's `baseline` says what the window holds
+(`concepts` of the corpus's `of`, its `bytes`) and which questions it serves: `fits`, the share of the answerable
+questions with a gold concept in the window; `fits_all`, with every gold concept of the question in it; by
+category. The scorer's figures are computed on the same answer as on any arm's — for the full context, on the
+window's order. **The quality of an answer is not measured here**: a judge is a generative model, and it is the
+harness's to call ([`scripts/locomo.py`](../../scripts/locomo.py)); capsa calls none, on this path as on every other.
+Both arms are off by default: a run without `--baseline` is the product's.
 
 ## The JSON (schema 1)
 
@@ -53,6 +75,8 @@ question, no path, no chunk text (`TestReportCarriesNoPrivateMaterial`):
   pending, embedded and failed. A fresh bundle's `import.pending_chunks` is all of its chunks.
 - `answerable`, `negative`, `metrics`, `by_category` and **`rank`: the rank of the gold of
   every answerable question, by id** — what two arms are compared on.
+- `gate`, with `--gate FILE`: the gate file the run was run under — its SHA-256, read before the import, the
+  file's base name and the gate as it was then ([below](#the-gate-is-written-before-the-run)).
 - `search_p50_ms`, `search_p95_ms`, `search_n`: the service call's wall. It carries the wait
   of an awaited write ([helixdb.md](helixdb.md), "The cost of one call"): not a search's own cost.
 
@@ -79,6 +103,68 @@ or two questions); 0 for a gate on one import. `--json` is the comparison as one
 Two documents that scored different answerable questions are refused. Both commands read
 files alone: no server, no configuration.
 
+## The split — dev and holdout (written 2026-12-05)
+
+Every public number of capsa was measured on the whole question set, and every recipe was chosen
+after looking at it. The files under [splits/](splits/) say, before any run, which column a question
+is in — 20 % dev, the rest holdout, stratified over the category and, on LoCoMo, the conversation:
+
+| file | the set | dev | holdout | answerable, dev · holdout |
+|---|---|---|---|---|
+| [locomo.json](splits/locomo.json) | the 1,981 questions `scripts/locomo.py` makes (1,535 answerable, 446 negatives; ten conversations) | 393 | 1,588 | 304 · 1,231 |
+| [nfcorpus.json](splits/nfcorpus.json) | NFCorpus, 323 test questions | 65 | 258 | 65 · 258 |
+| [scifact.json](splits/scifact.json) | SciFact, 300 test questions | 60 | 240 | 60 · 240 |
+
+- The per-conversation and the pooled LoCoMo measurement ask the same questions: one split is theirs.
+- Neither BEIR set is too small for both columns, and the holdout's resolution is said: one
+  answerable question is 0.08 points of R@5 on LoCoMo, 0.4 on NFCorpus and on SciFact — a move under
+  that is not a move.
+- A file holds **ids only** — never a question's text — and the seed, 42. Within a stratum the first
+  round(0.2 · n) of its n questions, in an order keyed by the seed and the id, are dev; the rest are
+  holdout. The maker is [`scripts/eval_split.py`](../../scripts/eval_split.py): it reads what the
+  question sets' own makers wrote and changes neither; a file is made once and committed, and another
+  seed goes under `--out` — never over a committed one. [`scripts/test_eval_split.py`](../../scripts/test_eval_split.py)
+  holds the maker's rules and the committed files (each set's size and dev count).
+
+**The columns.** `run` and `score` take `--split FILE`: the document then carries `split` — `dev`,
+`holdout` and `all`, each `answerable` with R@1, R@3, R@5, R@10 and MRR@10, and the split's set and seed.
+The columns are read from the ranks alone, so a kept document is split without its answers; the whole
+set's figures stay the document's own, as its `metrics` record them — they are what the published tables
+show. A negative has no rank and is counted in no column: `negative` and `negative_returned` stay figures
+of the whole set, and so does R@5 by category — a rank says no category. A question in neither column of the
+split (another set, or the set as another maker made it) and a document split as another set are refused.
+
+**The gate is on the holdout.** `compare BEFORE.json AFTER.json --split FILE` gates on the holdout's
+questions: the paired counts, the ranks changed and the drop are the holdout's, and the exit code is their
+verdict; the whole set's comparison is printed above them without one. A question that left the first
+five is the gate's when it is a holdout question, and nothing to it when it is a dev one.
+
+**The gate is written before the run.** A threshold on the command line is chosen when the result is known;
+a gate file is written before the first question is asked, and the run records it:
+
+```json
+{"schema":1,"name":"rerank-3-lite over the vectors","set":"locomo","metric":"R@5",
+ "arm":"vector+mongodb/rerank-3-lite","max_drop_questions":0,
+ "decision":"a pass: the arm is proposed as the default of the best preset; a fail: the verdict is published as measured and the arm stays opt-in"}
+```
+
+- `set` is the question set — the split file's; `metric` is the one judged, `R@5` or `MRR@10`; `arm` is the arm
+  judged, as a run's JSON names it: the door asked and, when a reranker ordered the answers, `+` and the reranker
+  (`fts`, `vector`, `vector+mongodb/rerank-3-lite`).
+- `max_drop_questions` is the most the arm may drop of its metric against the before-document **over the
+  holdout**, in questions — a question at rank 1 lost is one of MRR@10.
+- `decision` is what is done with either verdict, written before the run; the comparison prints it after its own.
+- A gate file lives under `docs/eval/gates/` and is committed before the run it judges: it names a set, an arm
+  and a decision — never a question. A step that measures writes its gate first, and a gate is never edited
+  after its run: another threshold is another gate, under its own name.
+
+`capsa eval run … --gate FILE` records the file's SHA-256 (`gate.sha256`), read before the import, with the gate as
+it was then. `capsa eval compare BEFORE.json AFTER.json --split FILE --gate FILE` refuses an after-document that
+was run under another content of the file — or under none —, one that is another arm than the gate's, and a gate
+written for another set than the split's; then the file's threshold, on its metric, over the holdout is the exit
+code (1: the gate is failed). `--gate` needs `--split` and takes no `--max-drop-r5`: a threshold is written in
+one place. A kept document scored by `score` carries no gate: a gate judges a run of `capsa eval run`.
+
 ## What a number is worth
 
 - An arm is compared with the arm measured beside it, in one run. The paired counts need both
@@ -90,6 +176,14 @@ files alone: no server, no configuration.
   [helixdb.md](helixdb.md), measured over `/mcp`.
 - The in-process run reads the service's answer; over a transport the byte budget can drop
   hits from an answer whose metadata alone exceeds it.
+- The README's «Quality and cost» quotes the reports under `docs/eval/`, and the tree keeps no
+  JSON of a run: a report is what a public number rests on. `TestReadmeQuotesTheEvalReports`
+  (`cmd/capsa/eval_test.go`) reads each quoted figure in the README and in its report, as each
+  writes it — a decimal rounded as the README prints it — and fails on one changed on a side
+  alone. [`scripts/readme_figures.py`](../../scripts/readme_figures.py) is the census: every
+  figure of the section with the reports that carry it (seven are read; a price and a date are
+  not a report's to hold), and exit 1 on one none does. A figure the README holds is the
+  report's: the first census found one it was not — HelixDB's peak of 830.6 MiB, written 830.
 
 X1's configuration, to reproduce it: an in-memory server of HelixDB v0.0.21, the 899 files
 with `--wrap` (898 concepts, 5,758 chunks, 534 edges), `Qwen/Qwen3-Embedding-8B` of 1024

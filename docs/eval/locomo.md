@@ -1,8 +1,9 @@
 # LoCoMo session retrieval
 
 The unit of retrieval is one dated conversation session. This evaluation asks
-whether capsa returns a session containing evidence for a question. It does
-not generate or grade answers.
+whether capsa returns a session containing evidence for a question. The retrieval
+runs generate and grade no answer; the quality of the answers three arms give is
+under "The judge".
 
 On the pooled 272-session corpus, word search found an evidence session in the
 first five results for **84.9%** of questions. The compact local embedding
@@ -10,6 +11,132 @@ model reached **73.3%**, increasing to **79.0%** with the cross-encoder.
 For multi-hop questions the order changed. The reranked vector search found
 evidence for **82.3%**, compared with **70.9%** for word search.
 [Original runs and ranked paths](https://github.com/svetlovtech/capsa/actions/runs/47546593578)
+
+The same eight arms over dev and over holdout — a committed split of the questions — are in
+[holdout.md](holdout.md): the holdout's R@5 moves by more than one question in six of the eight.
+
+## The two baselines
+
+A retrieval figure means nothing without a baseline, so the same questions are
+asked beside the product's arm in two other ways: with **no memory** — the
+question and nothing else — and with the **full context** — every session of
+the corpus inside the answering model's context window, longest first until the
+window is full. Both are arms of `capsa eval run --baseline`
+([capsa-eval.md](capsa-eval.md)), off by default: nothing in the search, in a
+tool or in a default changes.
+
+**No memory** returns nothing for every question: its recall is 0 by
+construction, and only a judge can say what the model answers without it.
+
+### Measured 2026-12-06 — retrieval-only
+
+`capsa eval run --baseline full-context --context-tokens N` ran at capsa commit
+`164e874` over a ladder of windows — one run a window, the pooled corpus under
+one slug and each conversation under its own. **No judge ran: the quality of an
+answer is not measured.** What follows is `fits` — the share of the 1,535
+answerable questions whose evidence session is inside the window, the most a
+model reading the window can answer — by window. The window is filled by an
+estimate, a text's bytes over four, so **the tokens are that estimate**, not a
+model's count, and no model is named for a window.
+
+**Pooled** — 272 sessions, 232,849 tokens by the estimate:
+
+| Window (tokens) | Sessions in the window | Tokens in the window | `fits` | Multi-hop (282) | Temporal (320) | Open-domain (92) | Single-hop (841) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8,000 | 4 | 6,774 | 3.1% | 3.9% | 1.6% | 5.4% | 3.1% |
+| 16,000 | 9 | 14,812 | 7.2% | 12.4% | 3.4% | 9.8% | 6.7% |
+| 32,000 | 21 | 31,464 | 14.2% | 24.8% | 7.5% | 20.7% | 12.5% |
+| 64,000 | 48 | 63,822 | 29.1% | 50.7% | 20.0% | 39.1% | 24.1% |
+| 128,000 | 116 | 127,423 | 57.8% | 80.5% | 49.4% | 70.7% | 52.0% |
+| 262,144 | 272 | 232,849 | 100% | 100% | 100% | 100% | 100% |
+
+`fits_all` — every session a question needs, not one — is 44.6% at 128,000.
+
+**Per conversation** — the ten runs combined over the same questions, each
+question asked of its own conversation's corpus of 19–32 sessions, 13,959–28,037
+tokens by the estimate:
+
+| Window (tokens) | `fits` | Multi-hop | Temporal | Open-domain | Single-hop |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4,000 | 15.4% | 26.9% | 10.0% | 19.6% | 13.1% |
+| 8,000 | 36.2% | 60.3% | 26.9% | 45.6% | 30.6% |
+| 16,000 | 68.1% | 88.3% | 60.0% | 73.9% | 63.9% |
+| 32,000 | 100% | 100% | 100% | 100% | 100% |
+
+**The three arms, retrieval-only, pooled.** The product's line is the word
+search run on the same day and commit with the benchmark's 50 chunk hits: its
+R@5 is the first five distinct sessions, and five sessions of the corpus's
+average length are 4,280 tokens by the same estimate. The run of 2026-12-05
+above gives the same arm 84.9% pooled and 87.5% per conversation. (`--limit 5`
+is not this shape — five chunk hits can be fewer than five sessions: 79.2%.)
+
+| Arm | Evidence session in the model's context | Tokens of context | Answer quality |
+| --- | ---: | ---: | --- |
+| capsa — the word search's first five | 84.8% | about 4,280 | "The judge", per conversation |
+| No memory | 0% | 0 | "The judge" |
+| Full context — 128,000 | 57.8% | 127,423 | not at this window |
+| Full context — the whole corpus | 100% | 232,849 | not measured |
+
+The full context is 27.0 points under the word search's five at 128,000 tokens
+— about 30 times the tokens — and the next window of the ladder, 262,144,
+is the whole corpus. The categories part: at 128,000 the window holds the
+evidence of more multi-hop and open-domain questions than the word search's five
+(80.5% against 70.9%, 70.7% against 62.0%) and of far fewer temporal and
+single-hop ones (49.4% against 81.9%, 52.0% against 93.1%). A multi-hop
+question counts a hit on its first relevant session here, as everywhere on this
+page; to be answered it needs more than one. Per conversation the word search's
+five held the evidence for 84.8% of the questions on the same day; a 32,000
+window holds every session of every conversation, and a 16,000 one the evidence
+of 68.1%.
+
+### The judge
+
+The quality of an answer needs a judge, and a judge is a generative model: it is
+the harness's to call — `python3 scripts/locomo.py judge` in
+[`scripts/locomo.py`](../../scripts/locomo.py) — and never capsa's. Each arm
+answers a seeded, stratified sample of the answerable questions, each category in
+its share of the whole: **no memory** from the question alone, **capsa** from the
+first five distinct sessions of the word search's ranking (50 chunk hits, per
+conversation), and the **full context** from a window of the question's own
+conversation filled by the product's arm's rule — longest first, the first that
+does not fit ending it. The same model grades each answer against the release's
+reference answer and replies `CORRECT` or `WRONG`. The document holds verdicts
+and the model's own token counts: no question, answer or session text reaches it.
+`--dry-run` gives the tokens and the price by the estimate and calls nothing;
+`--max-usd` stops the calls. The answering calls bound their completion: without
+a bound the API reserves a long-context request's most and refused it (402) when
+many ran at once.
+
+**Measured 2026-12-06** — 160 questions (seed 2026: 29 multi-hop, 33 temporal, 9
+open-domain, 89 single-hop, over the ten conversations), the answering model and
+the judge one model, `z-ai/glm-5.3-flash` through OpenRouter, at 0.150 USD a
+million prompt tokens and 0.500 a million completion tokens (its public list,
+read the same day): 0.54 USD. capsa's ranking is the word search's at commit
+`164e874`. The tokens are the model's own count — the prompt of one answering
+call, the sessions and the question — no longer the estimate. A reply that said
+neither word is not judged and leaves the denominator (three of 480).
+
+| Arm | Answer correct | Multi-hop (29) | Temporal (33) | Open-domain (9) | Single-hop (89) | Evidence in the context | Prompt tokens an answer | USD a question, the judge's call included |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| No memory | 0.6% | 0.0% | 0.0% | 0.0% | 1.1% | 0% | 61 | 0.0001 |
+| capsa — the word search's first five | 75.9% | 27.6% | 74.2% | 77.8% | 92.1% | 80.0% | 4,521 | 0.0008 |
+| Full context — 16,000 | 58.5% | 50.0% | 45.5% | 77.8% | 64.0% | 63.1% | 14,955 | 0.0025 |
+
+Without memory the model answers one question of 160: they are about two
+people's conversations, which no model knows. **Capsa's five sessions answer
+75.9% at 4,521 tokens an answer; the 16,000-token window 58.5% at three times
+the tokens** — 17.4 points fewer. The window is filled longest first with no look
+at the question, so it holds the evidence of 63.1% of the questions where the
+ranking holds it for 80.0%; given the evidence, both answer — capsa 114 of 128,
+the window 83 of 101 — and without it a few (6 of 30, 10 of 58). The categories
+part as the retrieval's did: the window answers more multi-hop questions (50.0%
+against 27.6% — five sessions hold a multi-hop question's first relevant session
+where it needs more than one), and capsa more temporal (74.2% against 45.5%) and
+single-hop ones (92.1% against 64.0%).
+
+Not measured: the whole conversation in the window (a 32,000 one holds every
+session), the pooled shape, a second judge, and a judge other than the answering
+model.
 
 ## Measured results
 
