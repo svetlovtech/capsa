@@ -15,22 +15,29 @@ and Fixed.
   graph in memory only.
 - **search** — A search by meaning and by words, and no LLM is called in either: the engine's vector index over the
   query's embedding, and its BM25 over a chunk's text with its own tokeniser — no language named, every chunk in the
-  index from its write. Measured on the graph through the product, 75 questions, `Qwen/Qwen3-Embedding-8B` at 1024
-  dimensions ([`docs/eval/helixdb.md`](docs/eval/helixdb.md), 2026-12-05): the vectors 80.0 % R@5, the words 58.6 %;
-  90.0 % with the cross-encoder `rerank-3-lite` over recipe `v1` — opt-in (`CAPSA_RERANK_BASE_URL`), it judges the
-  best chunk of each of the first twenty concepts.
-- **search** — `CAPSA_EMBEDDINGS_RECIPE` (`v2`: the concept's title before the chunk's text — 88.6 % against 80.0 %
-  R@5, [`docs/eval/presets.md`](docs/eval/presets.md)) and `CAPSA_EMBEDDINGS_DIM`; a vector's identity is the model,
+  index from its write. Measured on the graph through the product, 75 questions, 1024 wide
+  ([`docs/eval/models.md`](docs/eval/models.md), [`docs/eval/helixdb.md`](docs/eval/helixdb.md),
+  [`docs/eval/presets.md`](docs/eval/presets.md), 2026-12-05): the default model, `pplx-embed-v2`, 84.3 % R@5 with
+  recipe `v2`; the former default, `Qwen/Qwen3-Embedding-8B`, 80.0 % by the vectors under `v1` and 88.6 % under `v2`,
+  90.0 % with the cross-encoder `rerank-3-lite` over `v1` — opt-in (`CAPSA_RERANK_BASE_URL`), it judges the best chunk
+  of each of the first twenty concepts; the words alone, 58.6 %.
+- **search** — `CAPSA_EMBEDDINGS_RECIPE` (`v2`: the concept's title before the chunk's text — for `qwen3-embedding-8b`,
+  88.6 % against 80.0 % R@5, [`docs/eval/presets.md`](docs/eval/presets.md)) and `CAPSA_EMBEDDINGS_DIM`; a vector's identity is the model,
   the recipe and the width, recorded per chunk — one of another identity is never ranked, and `capsa index` makes it
   again. `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, a same-model fallback endpoint, the cache of the query vectors, and
   `CAPSA_FTS_NORM` (the Russian normalisation of the word search, opt-in).
 - **mcp** — The MCP server on the official Go SDK, revision 2026-07-28: a stateless core at `/mcp` and the same tools
-  over stdio (`capsa mcp`). Twenty-one tools in five groups (`CAPSA_TOOLS`), an `outputSchema` a tool, a byte budget on
+  over stdio (`capsa mcp`). Twenty-one tools in five groups on by default (`CAPSA_TOOLS`), an `outputSchema` a tool, a byte budget on
   every answer (`CAPSA_MCP_MAX_RESULT_BYTES`), `expected_version` and `changed` on every write of a concept, `fields` on
   `memory_search` and `memory_list`, `memory_edit` (a section edit), `memory_changes` (the change feed over the audit
   log, identifiers only), and `memory_inbox` by words (`q`) — 80.0 % R@5 against 72.5 % for a vector over the same
   episodes ([`docs/eval/inbox_words.md`](docs/eval/inbox_words.md)). `memory_put` is renamed `memory_store`; the old
   name answers for one release. The contract is [`docs/mcp.md`](docs/mcp.md).
+- **mcp** — `memory_grep`: a literal search — the lines that hold a `needle` as written, with their context — the tool
+  of a sixth group, `literal`, off by default (`CAPSA_TOOLS=memory,consolidate,literal`); a literal, never a pattern,
+  and no model, no query-log row. And a token carries tool groups of its own: `capsa token create --tools core` gives
+  the five tools every agent needs, and the catalog a token is shown is the installation's groups met with its own
+  ([`docs/mcp.md`](docs/mcp.md) §3, [journal 038](docs/journal/038-2026-12-06-a-token-carries-its-own-tool-groups-and-core-is-no-default.md)).
 - **consolidation** — The queue: `memory_remember` appends a note, `memory_inbox` lists what waits with its candidates
   (suggestions, never decisions), a write with `derived_from` consolidates, `memory_consolidate` marks. capsa calls no
   model: the agent decides and capsa records.
@@ -51,7 +58,8 @@ and Fixed.
   match and a linked note answer a question together —, a setup request to copy for an assistant, and an optional
   galaxy of up to 72 linked notes.
 - **local model** — The Compose profile `local-embeddings`, opt-in: Text Embeddings Inference serving `BAAI/bge-m3`
-  on the CPU, no key — 82.9 % R@5 through the product against the hosted default's 88.6 % the same day.
+  on the CPU, no key — 82.9 % R@5 through the product against `qwen3-embedding-8b`'s 88.6 % — the default of that day —
+  in the same run; 84.3 % is the default `pplx-embed-v2`'s in the line-up's run ([`docs/eval/models.md`](docs/eval/models.md)).
 - **export** — `capsa export --since CURSOR` brings a folder in step with the change feed (journal 039).
 - **config** — `capsa config show | export | check`; `capsa token create --client` prints the entry a vendor documents.
 - **eval** — `capsa eval run | score | compare`: the benchmark in one command, with a gate on a drop; the reports
@@ -64,7 +72,13 @@ and Fixed.
 
 **Changed**
 
-- **search** — The defaults are `CAPSA_EMBEDDINGS_RECIPE=v2` and `CAPSA_EMBEDDINGS_DIM=512`.
+- **embeddings** — The default model is `perplexity/pplx-embed-v2-context-0.6b` (the owner's decision of 2026-12-06,
+  [journal 040](docs/journal/040-2026-12-06-the-default-model-is-pplx-embed-v2.md)): open weights under MIT — the same
+  model hosted (OpenRouter) or on a host of one's own —, about 0.02 USD a million tokens, 84.3 % R@5 with recipe `v2`
+  against the former default's 88.6 % ([`docs/eval/models.md`](docs/eval/models.md)). A stored installation keeps its
+  graph: under the new default the former default's vectors are another identity's, pending until `capsa index` makes
+  them again — or `CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b` stays on the model it has.
+- **search** — The defaults are `CAPSA_EMBEDDINGS_RECIPE=v2` and `CAPSA_EMBEDDINGS_DIM=1024` — the default model's own width.
 - **mcp** — `memory_put` is `memory_store`; the catalog's descriptions were rewritten on the usability test of
   2026-12-05, and `memory_list`'s default page is slim.
 - **core** — `expected_version` means one thing everywhere; a retried write of unchanged content is a no-op success;
