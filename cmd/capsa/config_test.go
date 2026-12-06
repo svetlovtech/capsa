@@ -254,7 +254,7 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	file := string(raw)
 	assert.NotContains(t, file, "CAPSA_CONTENT_KEY", "the content key is no setting: the export neither carries nor names it")
 	assert.Contains(t, file, "CAPSA_HELIX_URL=\"http://u:"+m.urlPassword+"@")
-	assert.Contains(t, file, "Made by capsa "+version+" on ")
+	assert.Contains(t, file, "Made by capsa "+buildVersion()+" on ")
 	assert.Contains(t, file, "never commit it")
 	assert.Contains(t, file, "ENV_FILE=/path/to/this-file capsa serve")
 	assert.Contains(t, file, "copy the file, then uncomment")
@@ -315,7 +315,7 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 		Settings map[string]string `json:"settings"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &doc))
-	assert.Equal(t, version, doc.Export.Version)
+	assert.Equal(t, buildVersion(), doc.Export.Version)
 	assert.Len(t, doc.Settings, len(keysOf(shared)))
 	assert.NotContains(t, doc.Settings, "CAPSA_CONTENT_KEY")
 }

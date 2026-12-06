@@ -436,7 +436,7 @@ func renderEnv(values map[string]string, sum *exportSummary, madeAt time.Time) (
 	var b strings.Builder
 	header := []string{
 		"capsa — the shared configuration of one installation, for another machine.",
-		"Made by capsa " + version + " on " + madeAt.Format(time.RFC3339) + ".",
+		"Made by capsa " + buildVersion() + " on " + madeAt.Format(time.RFC3339) + ".",
 	}
 	if sum.Redacted {
 		header = append(header, "Redacted: "+placeholderSet+" and "+placeholderPassword+" stand for the secrets —",
@@ -493,7 +493,7 @@ func renderJSONExport(values map[string]string, sum *exportSummary, madeAt time.
 		warning = "redacted: the placeholders stand for the secrets — put the real values back before use"
 	}
 	doc := jsonExport{
-		Export: exportAbout{Version: version, MadeAt: madeAt.Format(time.RFC3339), Redacted: sum.Redacted, LeftOut: sum.LeftOut,
+		Export: exportAbout{Version: buildVersion(), MadeAt: madeAt.Format(time.RFC3339), Redacted: sum.Redacted, LeftOut: sum.LeftOut,
 			Warning: warning},
 		Settings: map[string]string{},
 	}
@@ -632,7 +632,7 @@ func newConfigCheckCmd(c *cli) *cobra.Command {
 		Short: "Check that this machine can use the configured HelixDB server",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			r := checkReport{Version: version, Warnings: []string{}, IndexesBuilt: []string{},
+			r := checkReport{Version: buildVersion(), Warnings: []string{}, IndexesBuilt: []string{},
 				Database: checkDatabase{URL: maskDSN(c.cfg.HelixURL)},
 				Embeddings: checkEmbeddings{BaseURL: c.cfg.EmbeddingsBaseURL, Model: c.cfg.EmbeddingsModel, Dim: c.cfg.EmbeddingsDim,
 					APIKey: "empty", VectorSearch: c.cfg.EmbeddingsBaseURL != ""},
