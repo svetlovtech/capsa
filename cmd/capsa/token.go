@@ -7,9 +7,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/svetlovtech/capsa/internal/service"
 )
 
 // serverName is what a printed client configuration calls the server.
@@ -24,7 +27,7 @@ const (
 
 // newTokenCmd is `capsa token create|revoke`.
 func newTokenCmd(c *cli) *cobra.Command {
-	var tokenName, tokenScopes, tokenBundles string
+	var tokenName, tokenScopes, tokenBundles, tokenTools string
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Create and revoke bearer tokens",
@@ -44,6 +47,9 @@ func newTokenCmd(c *cli) *cobra.Command {
 			// The flags are parsed by now: a mistake in invoking the command
 			// is answered before any configuration is read.
 			if err := checkClientFlags(&clientName, &transport, mcpURL); err != nil {
+				return err
+			}
+			if err := checkToolGroups(tokenTools); err != nil {
 				return err
 			}
 			if transport == transportStdio {
@@ -69,12 +75,15 @@ func newTokenCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			plaintext, tok, err := svc.CreateToken(cmd.Context(), "cli", tokenName, split(tokenScopes), split(tokenBundles))
+			plaintext, tok, err := svc.CreateTokenWithGroups(cmd.Context(), "cli", tokenName, split(tokenScopes), split(tokenBundles), split(tokenTools))
 			if err != nil {
 				return fmt.Errorf("token create: %w", err)
 			}
 			out := map[string]any{"token": plaintext, "note": "shown once; store it now",
 				"id": tok.ID, "name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs}
+			if tok.ToolGroups != nil {
+				out["tools"] = tok.ToolGroups // absent: the token has the installation's groups
+			}
 			if entry != nil {
 				out["client_config"] = entry.forToken(plaintext)
 			}
@@ -85,6 +94,8 @@ func newTokenCmd(c *cli) *cobra.Command {
 	create.Flags().StringVarP(&tokenName, "name", "n", "", "token name (shown in logs)")
 	create.Flags().StringVarP(&tokenScopes, "scopes", "s", "read", "comma-separated scopes: read,write,admin,skills (skills writes Skill concepts; write alone does not)")
 	create.Flags().StringVarP(&tokenBundles, "bundles", "b", "", "comma-separated bundle slugs the token may touch (empty = all)")
+	create.Flags().StringVarP(&tokenTools, "tools", "g", "", "comma-separated tool groups of the token's own: "+strings.Join(service.TokenGroups, ", ")+
+		" (core is the tools every agent needs; empty = the server's CAPSA_TOOLS)")
 	create.Flags().StringVarP(&clientName, "client", "c", "", "also print the client's configuration for this token: "+strings.Join(clientNames(), ", "))
 	create.Flags().StringVarP(&transport, "transport", "t", "", "http (the server at a URL) or stdio (the capsa mcp process); with --client")
 	create.Flags().StringVarP(&mcpURL, "url", "u", "", "where a remote client reaches /mcp (default: from CAPSA_HTTP_ADDR); with --transport http")
@@ -360,6 +371,19 @@ func checkClientFlags(clientName, transport *string, mcpURL string) error {
 	return nil
 }
 
+// checkToolGroups refuses a tool group that is no group's name as a usage
+// error: before any configuration is read, and before a token is minted for
+// a list the service would refuse.
+func checkToolGroups(flag string) error {
+	for _, name := range split(flag) {
+		if !slices.Contains(service.TokenGroups, name) {
+			return usagef("--tools is a comma-separated list of %s, got %q", strings.Join(service.TokenGroups, ", "), name)
+		}
+	}
+	return nil
+}
+
+// clientByName is a client of the list by its name.
 func clientByName(name string) (client, bool) {
 	for _, cl := range clients {
 		if cl.name == name {

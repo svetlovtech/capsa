@@ -482,20 +482,25 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 		Name    string   `json:"name"`
 		Scopes  []string `json:"scopes"`
 		Bundles []string `json:"bundles"`
+		Tools   []string `json:"tools"` // the token's own tool groups; absent is the installation's
 	}
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
 		return
 	}
-	plaintext, tok, err := h.svc.CreateToken(r.Context(), adminActor(r), req.Name, req.Scopes, req.Bundles)
+	plaintext, tok, err := h.svc.CreateTokenWithGroups(r.Context(), adminActor(r), req.Name, req.Scopes, req.Bundles, req.Tools)
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
+	out := map[string]any{
 		"token": plaintext, "note": "shown once; store it now",
 		"name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs, "id": tok.ID,
-	})
+	}
+	if tok.ToolGroups != nil {
+		out["tools"] = tok.ToolGroups // absent: the token has the installation's groups
+	}
+	httpx.WriteJSON(w, http.StatusCreated, out)
 }
 
 func (h *Handler) revokeToken(w http.ResponseWriter, r *http.Request) {
@@ -1025,7 +1030,7 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrTaskNotReady), errors.Is(err, service.ErrInvalidSkill),
 		errors.Is(err, service.ErrNotASkill), errors.Is(err, service.ErrInvalidInbox),
 		errors.Is(err, service.ErrInvalidConsolidation), errors.Is(err, service.ErrInvalidDerivedFrom),
-		errors.Is(err, service.ErrInvalidMode):
+		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),
