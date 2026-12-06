@@ -217,6 +217,7 @@ Twenty-one tools in five groups, over Streamable HTTP at `/mcp` and over stdio (
 | `tasks` | `task_list` · `task_create`, `task_claim`, `task_update`, `task_note` | `read` · `write` |
 | `skills` | `skill_list`, `skill_get` · `skill_put`, `skill_deprecate` | `read` · `skills` |
 | `lint` | `okf_lint` — `write` for `fix: "apply"` | `read` |
+| `literal` — off by default | `memory_grep` | `read` |
 | `core` — the tools every agent needs (`CAPSA_TOOLS=core`, or a token's own: `token create --tools core`) | `memory_search`, `memory_get` · `memory_store`, `memory_edit` | `read` · `write` |
 | in no group | `memory_whoami` | any valid token |
 
@@ -320,7 +321,7 @@ Settings come from the environment with the `CAPSA_` prefix and, when it exists,
 | `CAPSA_TASK_LEASE_SECONDS` | `900` | How long a claim holds a task; must be greater than 0. The server's clock decides when a lease has run out. |
 | `CAPSA_INSTRUCTIONS_FILE` | *(empty)* | A file whose text replaces the MCP server's built-in instructions. Empty: the built-in text. At most 16 KiB. |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | `32768` | No MCP answer is larger than this as JSON; a longer one is cut and says so. At least 1024. |
-| `CAPSA_TOOLS` | *(empty: all five)* | The MCP tool groups exposed, comma-separated: `memory`, `consolidate`, `tasks`, `skills`, `lint`, and `core` — the five tools every agent needs, which narrows `memory` to them. `memory` is always on unless the list names `core`; an unknown name is refused at start. A token's own groups (`token create --tools`) are met with these. |
+| `CAPSA_TOOLS` | *(empty: all five)* | The MCP tool groups exposed, comma-separated: `memory`, `consolidate`, `tasks`, `skills`, `lint`, and `core` — the five tools every agent needs, which narrows `memory` to them. `memory` is always on unless the list names `core`; an unknown name is refused at start. A token's own groups (`token create --tools`) are met with these. The sixth group, `literal` — `memory_grep`, a literal search: the lines that hold a string as written — is off by default: an empty list is every group but it, and a list names it (`memory,consolidate,literal`) to turn it on. |
 | `CAPSA_RERANK_BASE_URL` | *(empty)* | Optional reranker endpoint, any provider with an HTTP `/rerank` route. Empty: no reranking ([reranking](#reranking-optional)). |
 | `CAPSA_RERANK_API_KEY` | *(empty)* | Key for a hosted reranker; empty for a local one. |
 | `CAPSA_RERANK_MODEL` | *(empty)* | The reranker's model name, as the provider spells it. |

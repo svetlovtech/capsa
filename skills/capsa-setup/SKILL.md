@@ -581,6 +581,7 @@ tools the user will see:
 | `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; `cursor`, `limit`, or one `episode` with `offset` | read |
 | `memory_consolidate` | mark episodes consolidated — `applied` with the `paths` written, `noop`, or `review` with a `task` — so the inbox stops listing them; changes no concept | write |
 | `memory_changes` | what changed since a cursor (the audit log's row id) — identifiers and versions only, no content; an absent `since` is a baseline at the head | read |
+| `memory_grep` | the lines of a bundle that hold a `needle` as written — a name, a number, an error code, a setting — with `context` lines and the line's number; a literal, never a pattern; `ignore_case`, `limit` (lines), `cursor`; for meaning, `memory_search`. Off by default: the group `literal` (`CAPSA_TOOLS=memory,consolidate,literal`) | read |
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
 | `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?`, `derived_from?[]` (episodes it comes from) | write |
