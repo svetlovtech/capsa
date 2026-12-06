@@ -83,7 +83,10 @@ type GraphLink struct {
 // the bundle is under the limit; ranked by degree (the most linked first, a
 // tie in path order) and cut when it is not, with left_out and truncated in
 // the answer. A task is not drawn (AGENTS.md §0: it is not current
-// knowledge) and is counted apart. One read of the store, and no model. A
+// knowledge) and is counted apart; a concept of any other status is not
+// drawn either. The cut ranks by the links between the concepts the map
+// draws — a task's links do not count, before or after the cut. One read of
+// the store, and no model. A
 // bundle the token may not read answers ErrNoBundle, like an unknown one.
 func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts GraphOptions) (*Graph, error) {
 	b, err := s.bundle(ctx, slug)
@@ -104,20 +107,40 @@ func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts
 	}
 	pathOf := make(map[int64]string, len(nodes))
 	drawn := make([]*store.GraphNode, 0, len(nodes))
+	// aStar is the set of the concepts the map draws.
+	aStar := make(map[int64]bool, len(nodes))
 	g := &Graph{Bundle: b.Slug, Nodes: []GraphNode{}, Links: []GraphLink{}}
 	for i := range nodes {
 		pathOf[nodes[i].ID] = nodes[i].Path
-		if nodes[i].Type == okf.TaskType {
+		switch {
+		case nodes[i].Type == okf.TaskType:
 			g.Tasks++
-			continue
+		case nodes[i].Status == okf.StatusDraft || nodes[i].Status == okf.StatusStable || nodes[i].Status == okf.StatusDeprecated:
+			drawn = append(drawn, &nodes[i])
+			aStar[nodes[i].ID] = true
 		}
-		drawn = append(drawn, &nodes[i])
+		// Anything else — a concept that is neither a task nor current nor
+		// deprecated — is not drawn and not counted: its links end in a stub.
 	}
 	g.Total = len(drawn)
+	// rank is a concept's links to the other concepts the map draws, tasks
+	// apart and before anything is cut — the degree the map shows when the
+	// whole bundle fits, and what the cut ranks by. The store's own counts
+	// include the links to and from a task, which is not drawn.
+	rank := make(map[int64]int, len(nodes))
+	seen := make(map[store.GraphLink]bool, len(edges))
+	for _, e := range edges {
+		if seen[e] || !aStar[e.From] || !aStar[e.To] {
+			continue
+		}
+		seen[e] = true
+		rank[e.From]++
+		rank[e.To]++
+	}
 	g.Truncated = len(drawn) > limit
 	if g.Truncated {
 		slices.SortFunc(drawn, func(a, b *store.GraphNode) int {
-			return cmp.Or(cmp.Compare(b.LinksIn+b.LinksOut, a.LinksIn+a.LinksOut), cmp.Compare(a.Path, b.Path))
+			return cmp.Or(cmp.Compare(rank[b.ID], rank[a.ID]), cmp.Compare(a.Path, b.Path))
 		})
 		drawn = drawn[:limit]
 	}
@@ -131,7 +154,7 @@ func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts
 			Chunks: n.Chunks, WaitingEpisode: n.Waiting, Version: int(n.Version), UpdatedAt: n.UpdatedAt,
 		}
 	}
-	seen := make(map[GraphLink]bool, len(edges))
+	seenPath := make(map[GraphLink]bool, len(edges))
 	for _, e := range edges {
 		from, to := pathOf[e.From], pathOf[e.To]
 		fi, fromDrawn := at[from]
@@ -139,10 +162,10 @@ func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts
 		switch {
 		case fromDrawn && toDrawn:
 			l := GraphLink{From: from, To: to, Kind: e.Kind}
-			if seen[l] {
+			if seenPath[l] {
 				continue
 			}
-			seen[l] = true
+			seenPath[l] = true
 			g.Links = append(g.Links, l)
 			stars[fi].LinksOut++
 			stars[ti].LinksIn++
@@ -158,6 +181,11 @@ func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts
 			g.Islands++
 		}
 	}
+	// The lines in path order — by their ends, a kind the tie — as the stars
+	// are: the engine's order of its edges is nobody's.
+	slices.SortFunc(g.Links, func(a, b GraphLink) int {
+		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To), cmp.Compare(a.Kind, b.Kind))
+	})
 	g.Nodes = stars
 	return g, nil
 }
