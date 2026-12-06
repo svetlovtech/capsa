@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
+import { BASE, Link } from './router.jsx'
 import { Failure, Loading, View } from './ui.jsx'
 import { browseTo } from './reader.jsx'
 
@@ -239,8 +240,8 @@ export default function SearchScreen() {
     }
   }, [])
 
-  async function run(query, chosen = legs) {
-    const params = new URLSearchParams({ q: query, limit: String(limit), rerank })
+  async function run(query, chosen = legs, withRerank = rerank) {
+    const params = new URLSearchParams({ q: query, limit: String(limit), rerank: withRerank })
     if (bundle) params.set('bundle', bundle)
     setAnswers(Object.fromEntries(chosen.map((id) => [id, { status: 'loading' }])))
     await Promise.all(
@@ -263,10 +264,28 @@ export default function SearchScreen() {
 
   // A row of the log, or a hit's «more like this»: the text comes from what
   // the page already holds, never from the URL.
-  function again(query) {
+  function again(query, chosen, withRerank) {
     setText(query)
-    if (query.trim()) run(query.trim())
+    if (query.trim()) run(query.trim(), chosen, withRerank)
   }
+
+  // A row of the log re-runs by its number: /search#again-<id>. The row is
+  // read by its id — the text travels in no URL — and runs in the leg and
+  // with the reranker it was logged with; the fragment leaves the address.
+  const rerun = useRef(null)
+  rerun.current = (row) => {
+    const leg = String(row.mode || '').split('+')[0]
+    again(row.query, LEGS.some((l) => l.id === leg) ? [leg] : undefined, String(row.mode).includes('rerank') ? 'on' : 'off')
+  }
+  useEffect(() => {
+    const m = /^#again-(\d+)$/.exec(window.location.hash)
+    if (!m) return
+    window.history.replaceState(null, '', BASE + '/search')
+    api
+      .get(`/api/admin/queries/${m[1]}`)
+      .then((row) => rerun.current(row))
+      .catch((err) => setAnswers({ [legs[0]]: { status: 'failed', error: err } }))
+  }, [])
 
   return (
     <View title="Search">
