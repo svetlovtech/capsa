@@ -165,7 +165,10 @@ host can cache the list and a prompt cache hits.
   on the listing, as it never did on the handlers. A tool the scopes leave out is refused when
   called by name, with the scope it needs (`this token (reader) has no "write"
   scope`) — not "unknown tool": a model that calls a tool it was not shown
-  learns why.
+  learns why. The scope `skills` left with the Skill feature
+  ([#163](https://github.com/svetlovtech/capsa/issues/163)): a token created with it is refused as an
+  unknown scope, the message saying it was removed, and a token of a past build that carries it still
+  authenticates — the gate ignores a scope that no longer exists, and its other scopes hold.
 - **Groups** (`CAPSA_TOOLS`): `memory`, `consolidate`, `tasks`,
   `lint`, `core` and `literal`. `core` is the tools every agent needs, a
   name a group list holds; `literal` is `memory_grep` (§6), **off by
@@ -521,9 +524,11 @@ SDK's in-memory transport, re-encoded by the test with `<`, `>` and `&`
 escaped (six bytes for one) and the core profile's entries in an empty
 envelope. So a write token's number there is 5 bytes above its line here for
 each of the five tools whose text carries such a character (`memory_edit`,
-two task tools and two skill tools): at the most 15 for `write` and 25 with
-every scope (`all`); a read token's is the same; and the core profile's is
-139 above — 3 950 and 7 078 against 4 089 and 7 212.
+two task tools and two skill tools — the catalog of that day, before Skills
+left on 2026-12-06): at the most 15 for `write` and 25 with every scope
+(`all`; the two profiles list the same tools since the skill tools went, and
+the figures of that day stand as measured); a read token's is the same; and
+the core profile's is 139 above — 3 950 and 7 078 against 4 089 and 7 212.
 
 ## 4. The byte budget
 

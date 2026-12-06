@@ -554,6 +554,10 @@ func TestToolGroups(t *testing.T) {
 	assert.Equal(t, AllGroups, all)
 	_, err = ParseGroups("memory,notes")
 	assert.ErrorContains(t, err, `unknown tool group "notes"`)
+	_, err = ParseGroups("memory,skills")
+	require.Error(t, err, "the group that left with Skills is an unknown one")
+	assert.ErrorContains(t, err, `unknown tool group "skills"`)
+	assert.ErrorContains(t, err, "removed")
 }
 
 // mustNames lists the tools of a token's catalog.
