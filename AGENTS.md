@@ -317,7 +317,12 @@ read from its root, and exits non-zero on a licence it does not recognise or a
 `docs/licenses/notices/<module>/` (`docs/licenses/README.md` has the inventory
 and the method). A licence the script has never seen gets a signature in the
 script; a `NOTICE` file fails CI until the copy exists — the release ships
-`docs/licenses/notices/**` and a generated `THIRD-PARTY.md`.
+`docs/licenses/notices/**` and a generated `THIRD-PARTY.md`. The HelixDB
+image's tag is the container's line (v0.0.N), not the engine's version: when
+the tag moves, the release whose notes name it («Default the CLI to Docker
+v0.0.N») is looked up, and the engine's version in the person-facing texts
+(the README, CONTRIBUTING, the env template, the Dockerfile's comment,
+`server.json`, the setup skill, the landing) moves in the same pull request.
 
 **Run parallel agents.** One worktree and one branch per agent, cut from the
 same commit of `main` (`git worktree add ../capsa-x -b feat/x main`). The
