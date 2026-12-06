@@ -98,7 +98,11 @@ first start pulls 240 MB and downloads the model (2.3 GB, kept on the volume
 `embeddings`), and the model holds 4.1 GB of memory: on a host of 7.7 GB with
 other work on it, 198 MB was left available at the trough. Measured
 2026-12-06 there (4 vCPU, under load): ready 121 s after `up`, the first
-vector search 345 s after it, a search after it 10 ms at the median. Another
+vector search 345 s after it, a search after it 10 ms at the median. On the
+75-question benchmark it finds R@5 82.9 % through the product (the hosted
+default model: 88.6 % in the same run), and importing a corpus of 898
+concepts took 2 h 12 min there: a local model costs no dollars and pays in
+time. Another
 model of that server: `CAPSA_LOCAL_EMBEDDINGS_MODEL` and
 `CAPSA_LOCAL_EMBEDDINGS_DIM` in the same `.env` — both services read them.
 The operator's own `CAPSA_EMBEDDINGS_BASE_URL` and `CAPSA_EMBEDDINGS_MODEL`
