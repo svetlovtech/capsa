@@ -1746,12 +1746,17 @@
     const bundles = el('input', {
       id: 'tk-bundles', type: 'text', class: 'mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'kb, repo',
     });
+    const tools = el('input', {
+      id: 'tk-tools', type: 'text', class: 'mono', autocomplete: 'off', spellcheck: 'false', placeholder: 'core',
+    });
     const button = el('button', { type: 'submit', class: 'btn btn-primary' }, 'Create token');
     const form = el('form', { class: 'form-grid' },
       field('tk-name', 'Name', name, 'Shown in logs and the audit trail.'),
       el('fieldset', { class: 'fieldset' }, el('legend', null, 'Scopes'), el('div', { class: 'checks' }, ...boxes),
         el('p', { class: 'help' }, 'None checked means read. skills writes Skill concepts only: write and admin do not imply it, and it does not imply write.')),
       field('tk-bundles', 'Bundles', bundles, 'Comma-separated slugs the token may touch; empty means all.'),
+      field('tk-tools', 'Tool groups', tools, 'Comma-separated groups of the token’s own: memory, consolidate, tasks, skills, lint, core. '
+        + 'The agent sees the server’s groups that are also here; empty means the server’s own.'),
       el('div', { class: 'form-actions' }, button));
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -1761,7 +1766,10 @@
       try {
         const scopes = boxes.map((box) => box.querySelector('input')).filter((b) => b.checked).map((b) => b.value);
         const slugs = bundles.value.split(',').map((s) => s.trim()).filter(Boolean);
-        state.minted = await api('/tokens', { method: 'POST', body: { name: name.value.trim(), scopes, bundles: slugs } });
+        const groups = tools.value.split(',').map((s) => s.trim()).filter(Boolean);
+        state.minted = await api('/tokens', {
+          method: 'POST', body: { name: name.value.trim(), scopes, bundles: slugs, ...(groups.length ? { tools: groups } : {}) },
+        });
         form.reset();
         render();
       } catch (err) {
@@ -1797,7 +1805,8 @@
           field('minted', 'Token', input),
           el('div', { class: 'form-actions' }, copyButton(() => plaintext, 'Copy token', input))),
         el('p', { class: 'help' }, 'Scopes: ' + ((pick(m, 'scopes') || []).join(', ') || 'read')
-          + '. Bundles: ' + (bundleIDs.length ? bundleIDs.map(bundleSlug).join(', ') : 'all') + '.')));
+          + '. Bundles: ' + (bundleIDs.length ? bundleIDs.map(bundleSlug).join(', ') : 'all') + '.'
+          + ' Tool groups: ' + ((pick(m, 'tools') || []).join(', ') || 'the server’s own') + '.')));
     return node;
   }
 
