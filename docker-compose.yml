@@ -13,6 +13,17 @@
 # Tokens are never defaulted: mint them with `capsa token create` (above) and
 # hand them to agents as `Authorization: Bearer <token>`.
 #
+# A local embeddings model, no key — the `local-embeddings` profile, which
+# nobody gets unless they name it:
+#   COMPOSE_PROFILES=local-embeddings docker compose up -d
+# It starts one more service, `embeddings`, and points capsa at it. The
+# profile is named through COMPOSE_PROFILES and not through `--profile`:
+# Compose's interpolation sees the variable and not the flag, and it is the
+# interpolation that points capsa (the entries marked "the profile" in capsa's
+# environment). With `--profile local-embeddings` the server starts and capsa
+# is not pointed at it (Compose v2.40.3, 2026-12-06). Without the profile
+# every entry resolves to what it did before the profile existed.
+#
 # capsa stores plaintext: the database holds the knowledge in the clear, and
 # its protection is this file's — a loopback port, a named volume — and the
 # operator's. What that is worth, and what to add to it (an encrypted volume,
@@ -89,13 +100,25 @@ services:
       - CAPSA_LOG_FORMAT=json
       # Embeddings (OpenAI-compatible /embeddings endpoint). Empty: search
       # by words only, no vector is made. A hosted endpoint needs the key.
-      - CAPSA_EMBEDDINGS_BASE_URL=${CAPSA_EMBEDDINGS_BASE_URL:-}
+      # The `local-embeddings` profile (the header): an entry marked "the
+      # profile" takes the local server's value when COMPOSE_PROFILES names a
+      # profile, and the operator's variable wins either way. The
+      # interpolation cannot tell one profile's name from another's, so
+      # another profile named alone points capsa at a server that is not
+      # started: name both, COMPOSE_PROFILES=<other>,local-embeddings.
+      - CAPSA_EMBEDDINGS_BASE_URL=${CAPSA_EMBEDDINGS_BASE_URL:-${COMPOSE_PROFILES:+http://embeddings:8080/v1}}
       - CAPSA_EMBEDDINGS_API_KEY=${CAPSA_EMBEDDINGS_API_KEY:-}
-      # The model passes through; unset is capsa's default (a hosted Qwen3
+      # The model passes through; empty is capsa's default (a hosted Qwen3
       # embedding model). A local Ollama on the host needs its own name:
       #   CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
       #   CAPSA_EMBEDDINGS_MODEL=bge-m3
-      - CAPSA_EMBEDDINGS_MODEL=${CAPSA_EMBEDDINGS_MODEL:-qwen/qwen3-embedding-8b}
+      # The profile: the model `embeddings` serves, the same entry of the
+      # same variable (CAPSA_LOCAL_EMBEDDINGS_MODEL).
+      - CAPSA_EMBEDDINGS_MODEL=${CAPSA_EMBEDDINGS_MODEL:-${COMPOSE_PROFILES:+${CAPSA_LOCAL_EMBEDDINGS_MODEL:-BAAI/bge-m3}}}
+      # The width of the model's vectors; unset is capsa's default (512). The
+      # profile: the model's own width — asked for a narrower one, a model
+      # without MRL is cut, not made.
+      - CAPSA_EMBEDDINGS_DIM=${CAPSA_EMBEDDINGS_DIM:-${COMPOSE_PROFILES:+${CAPSA_LOCAL_EMBEDDINGS_DIM:-1024}}}
       # What one embeddings request gets (30 s by default); a batch that
       # runs out of it is split in halves, down to one text.
       - CAPSA_EMBEDDINGS_TIMEOUT_SECONDS=${CAPSA_EMBEDDINGS_TIMEOUT_SECONDS:-}
@@ -125,8 +148,31 @@ services:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
+  # The `local-embeddings` profile (the header): Text Embeddings Inference
+  # (Apache-2.0), pinned to its release, one model on the CPU over the
+  # OpenAI-compatible /v1/embeddings — the route capsa's embeddings client
+  # speaks. The model comes from the Hub at the first start and is kept on a
+  # named volume, so it is downloaded once; a gated model would need a token
+  # (HF_TOKEN), and the default is not one. It has no authentication of its
+  # own: published on loopback only, as helix is, so a CLI built on the host
+  # embeds with the same model (127.0.0.1:8081). It needs no key, and capsa
+  # sends none it does not have.
+  embeddings:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1
+    profiles: ["local-embeddings"]
+    command: --model-id ${CAPSA_LOCAL_EMBEDDINGS_MODEL:-BAAI/bge-m3}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    volumes:
+      - embeddings:/data
+    ports:
+      - "127.0.0.1:${CAPSA_EMBEDDINGS_PORT:-8081}:8080"
+    restart: unless-stopped
+
 volumes:
   helixdata:
+  embeddings:
   staging:
     driver: local
     driver_opts:
