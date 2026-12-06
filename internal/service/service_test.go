@@ -357,7 +357,7 @@ func TestImportLeavesATaskTheDirectoryStillCallsOpen(t *testing.T) {
 }
 
 func TestPutAndIndex(t *testing.T) {
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	svc, repo := newService(t, fake)
 	tok := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), tok, "kb", "howto/vectors", "---\ntitle: no type\n---\nbody")
@@ -481,7 +481,7 @@ func TestSetFrontmatterKeys(t *testing.T) {
 }
 
 func TestSearchFallbackAndScope(t *testing.T) {
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	svc, _ := newService(t, fake)
 	writer := token(t, svc, store.ScopeWrite)
 	tok := token(t, svc, store.ScopeRead)
@@ -584,7 +584,7 @@ func TestTokenScopesAndBundles(t *testing.T) {
 }
 
 func TestIndexPendingAndStats(t *testing.T) {
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	fake.Err = errors.New("down at import time")
 	svc, repo := newService(t, fake)
 	root := writeFiles(t, map[string]string{
@@ -630,7 +630,7 @@ func TestTerms(t *testing.T) {
 }
 
 func TestSearchAcrossBundlesAndFilters(t *testing.T) {
-	svc, _ := newService(t, embed.NewFake(1024))
+	svc, _ := newService(t, embed.NewFake(store.VectorDim))
 	tok := token(t, svc, store.ScopeRead, store.ScopeWrite)
 	for _, slug := range []string{"kb", "ops"} {
 		_, _, err := svc.PutConcept(t.Context(), tok, slug, "deploy", "---\ntype: Playbook\ntags: [prod]\n---\nДеплой через ansible playbook\n")
@@ -688,7 +688,7 @@ func TestSearchAcrossBundlesAndFilters(t *testing.T) {
 // bundle at all (the restriction must not live only in the branch that
 // resolves a bundle name).
 func TestTokenBundleRestrictionHoldsInEverySearchMode(t *testing.T) {
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	svc, _ := newService(t, fake)
 	writer := token(t, svc, store.ScopeWrite)
 	var err error
@@ -883,7 +883,7 @@ func (f *fakeReranker) Rerank(_ context.Context, _ string, texts []string) ([]re
 // weak ones.
 func TestSearchWithReranker(t *testing.T) {
 	client := testdb.New(t)
-	fake := embed.NewFake(1024)
+	fake := embed.NewFake(store.VectorDim)
 	rr := &fakeReranker{order: []int{2, 0, 1}}
 	svc := New(store.New(client), fake, slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config{Reranker: rr, RerankCandidates: 20})

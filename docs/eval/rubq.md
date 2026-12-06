@@ -34,9 +34,9 @@ had an empty answer-bearing paragraph list.
 The [four-arm run](https://github.com/svetlovtech/capsa/actions/runs/47572033697)
 on [`d6bad8d`](https://github.com/svetlovtech/capsa/commit/d6bad8ddd5c83a6152b4e3bb033b0caa5c14c228)
 started on 2026-12-06 at 00:35 MSK (2026-12-05 at 21:35 UTC). Each arm
-started from a fresh HelixDB v0.0.21 graph with the Compose recipe's 5 ms WAL
-flush interval, imported 56,952 paragraphs as 67,357 searchable chunks and
-ran all 2,138 questions in the requested mode.
+started from a fresh HelixDB 3.9.0 graph (container tag `v0.0.21`) with the
+Compose recipe's 5 ms WAL flush interval, imported 56,952 paragraphs as
+67,357 searchable chunks and ran all 2,138 questions in the requested mode.
 
 | Arm | R@5 | R@10 | MRR@10 |
 | --- | ---: | ---: | ---: |

@@ -11,9 +11,9 @@ using authenticated `memory_get` calls over `/mcp`.
 The [NFCorpus provider count](https://github.com/svetlovtech/capsa/actions/runs/47572033669)
 started at 00:35 MSK on 2026-12-06 (21:35 UTC on 2026-12-05) on capsa
 [`d6bad8d`](https://github.com/svetlovtech/capsa/commit/d6bad8ddd5c83a6152b4e3bb033b0caa5c14c228)
-with HelixDB v0.0.21 and the Compose recipe's 5 ms WAL flush interval. It
-imported 3,633 documents, indexed 5,897 chunks at 64 dimensions and asked 323
-test questions.
+with HelixDB 3.9.0 (container tag `v0.0.21`) and the Compose recipe's 5 ms WAL
+flush interval. It imported 3,633 documents, indexed 5,897 chunks at 64
+dimensions and asked 323 test questions.
 
 | Phase | Embedding calls |
 | --- | ---: |

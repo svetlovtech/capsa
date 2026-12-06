@@ -14,7 +14,17 @@ const (
 	leaseHolder    = "lease_holder"
 	leaseClaimedAt = "lease_claimed_at"
 	leaseUntil     = "lease_until"
+	// The three that say who holds a task — a session, a harness and a
+	// machine — as the claim's source told them (P3c). Absent when no source
+	// did: never guessed, never a null (doc.go).
+	leaseSession = "lease_session"
+	leaseHarness = "lease_harness"
+	leaseMachine = "lease_machine"
 )
+
+// leaseIdentity are the three properties in a fixed order: what a claim sets
+// and what a release, a takeover and the janitor remove beside the four.
+var leaseIdentity = []string{leaseSession, leaseHarness, leaseMachine}
 
 // now is the request's clock: milliseconds since the epoch, read once per
 // request (doc.go, rule 6) — the same instant a lease's `lease_until` is

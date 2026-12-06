@@ -50,7 +50,7 @@ func (p *lateProvider) Embed(ctx context.Context, texts []string, kind embed.Kin
 // text's vector is never stored under another text.
 func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 	f := newServiceFixture(t)
-	late := &lateProvider{Provider: embed.NewFake(1024), entered: make(chan struct{}), release: make(chan struct{})}
+	late := &lateProvider{Provider: embed.NewFake(store.VectorDim), entered: make(chan struct{}), release: make(chan struct{})}
 	freeA := releaseOnce(t, late.release)
 	svc := New(f.repo, late, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, f.svc, store.ScopeWrite)
@@ -76,7 +76,7 @@ func TestALateEmbeddingDoesNotLandOnANewerText(t *testing.T) {
 
 	// The same with B's chunk left pending — the provider failed for B —
 	// so that only the version stands between A's answer and B's chunk.
-	late2 := &lateProvider{Provider: embed.NewFake(1024), fail: map[int32]bool{2: true}, entered: make(chan struct{}), release: make(chan struct{})}
+	late2 := &lateProvider{Provider: embed.NewFake(store.VectorDim), fail: map[int32]bool{2: true}, entered: make(chan struct{}), release: make(chan struct{})}
 	freeB := releaseOnce(t, late2.release)
 	svc = New(f.repo, late2, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	done = make(chan error, 1)
@@ -125,7 +125,7 @@ func sectionBody(middle string) string {
 // text where it was asked for the whole concept.
 func TestAnEditReEmbedsOnlyTheChangedChunk(t *testing.T) {
 	f := newServiceFixture(t)
-	counting := &countingProvider{Provider: embed.NewFake(1024)}
+	counting := &countingProvider{Provider: embed.NewFake(store.VectorDim)}
 	svc := New(f.repo, counting, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
 	writer := token(t, f.svc, store.ScopeWrite)
 	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/long", "---\ntype: Note\n---\n"+sectionBody(strings.Repeat("wordtwo ", 100)))
