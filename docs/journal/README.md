@@ -102,3 +102,4 @@ claimed.
 | 038 | 2026-12-06 | [A token carries its own tool groups, and `core` is no default](038-2026-12-06-a-token-carries-its-own-tool-groups-and-core-is-no-default.md) |
 | 039 | 2026-12-06 | [The export follows the change feed: a cursor read before the files, and a delete takes a file away](039-2026-12-06-the-export-follows-the-change-feed.md) |
 | 040 | 2026-12-06 | [The default model is `pplx-embed-v2`: the owner's decision, taken against the rule of a default](040-2026-12-06-the-default-model-is-pplx-embed-v2.md) |
+| 041 | 2026-12-06 | [The front door tells the present: the history of 0.1.0 leaves it, and 1024 is the recommended width of the default model](041-2026-12-06-the-front-door-tells-the-present.md) |
