@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -706,7 +707,8 @@ func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput)
 }
 
 // linkCandidates are the concepts a stored concept may be linked to: at most
-// storeCandidates of its bundle, found by the words of its title on the
+// storeCandidates of its bundle, found by the words of its title (linkTitle:
+// the frontmatter's, else its first heading) on the
 // word leg of the service's Search — the exported door, never the store —
 // under the token's bundle restriction as every search, and in the query
 // log as every search: a write that answers with candidates costs one word
@@ -715,7 +717,7 @@ func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput)
 // nothing, costs the candidates and nothing else: the write is stored and
 // its answer says what it always said.
 func (s *Server) linkCandidates(ctx context.Context, tok *store.Token, v *service.ConceptView) []linkCandidate {
-	title := strings.TrimSpace(v.Title)
+	title := linkTitle(v)
 	if title == "" {
 		return nil
 	}
@@ -737,6 +739,41 @@ func (s *Server) linkCandidates(ctx context.Context, tok *store.Token, v *servic
 		}
 	}
 	return out
+}
+
+// linkTitle is the text whose words look for a write's candidates: the
+// frontmatter's title, else the first heading of the body. A concept titled
+// by its heading alone — no title in the frontmatter, which is how the
+// agents of the stand wrote every store — is searched by that: the service
+// names an untitled concept by its file, whose words say nothing about it.
+// One with neither has no candidates and costs no search.
+func linkTitle(v *service.ConceptView) string {
+	if t := strings.TrimSpace(v.Title); t != "" && t != path.Base(v.Path) {
+		return t
+	}
+	o := okf.SplitSections(conceptBody(v.Content))
+	for i := range o.Len() {
+		if sec := o.At(i); sec.Level > 0 {
+			return strings.TrimSpace(sec.Title)
+		}
+	}
+	return ""
+}
+
+// conceptBody is a concept's content without its frontmatter: a `#` inside
+// the frontmatter is a YAML comment, not a heading. A frontmatter that does
+// not end leaves no body.
+func conceptBody(content string) string {
+	lines := strings.Split(content, "\n")
+	if strings.TrimRight(lines[0], "\r") != "---" {
+		return content
+	}
+	for i := 1; i < len(lines); i++ {
+		if d := strings.TrimRight(lines[i], "\r"); d == "---" || d == "..." {
+			return strings.Join(lines[i+1:], "\n")
+		}
+	}
+	return ""
 }
 
 // clipRunes is s cut to at most limit bytes, ending at a character's edge.
