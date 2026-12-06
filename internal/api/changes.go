@@ -27,6 +27,45 @@ func (h *Handler) changes(w http.ResponseWriter, r *http.Request) {
 	respond(w, out, err)
 }
 
+// queries is the query log: the newest logged searches, newest first, below
+// the id before when it is named — one page in one bound, with next, the id
+// the next page starts below, and has_more. tool and mode filter the page
+// when named. The log carries no bundle, so nothing filters by one, and it
+// is the whole installation's: a restricted token is refused. The query
+// text is on the screen; it never reaches a log line.
+func (h *Handler) queries(w http.ResponseWriter, r *http.Request) {
+	if !wholeInstallation(w, r) {
+		return
+	}
+	before, ok := queryCursor(w, r, "before")
+	if !ok {
+		return
+	}
+	var below int64
+	if before != nil {
+		below = *before
+	}
+	out, err := h.svc.Queries(r.Context(), below, r.URL.Query().Get("tool"), r.URL.Query().Get("mode"),
+		httpx.QueryInt(r, "limit", 0))
+	respond(w, out, err)
+}
+
+// query is one logged search by its id — what a history row re-runs from:
+// the query text is read by a number, so it travels in no URL. The whole
+// installation's, as the log is.
+func (h *Handler) query(w http.ResponseWriter, r *http.Request) {
+	if !wholeInstallation(w, r) {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "the id must be an integer")
+		return
+	}
+	out, err := h.svc.QueryByID(r.Context(), id)
+	respond(w, out, err)
+}
+
 // auditPage is the audit log's first page: the newest rows, and the cursor a
 // poll resumes after — the newest row's, 0 before the first row.
 type auditPage struct {

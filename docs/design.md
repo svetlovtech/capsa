@@ -320,7 +320,8 @@ Admin REST API (`internal/api/admin.go`), 41 routes behind `admin` — a bearer,
 | `POST /api/admin/tokens` | `{name, scopes[], bundles[]}` | 201 with the plaintext, once |
 | `DELETE /api/admin/tokens/{id}` | — | `{revoked: id}` |
 | `GET /api/admin/stats` | — | `{bundles, queries: [{tool, calls, vector_calls, avg_latency_ms, avg_results, last_used_at}], tokens, resends: {writes, resends, exhausted}}` — the last one is the server process's own count of the requests its write sender took, sent again after a conflict, and gave up on |
-| `GET /api/admin/queries` | `?limit=` (default 100, max 1000) | `{queries: […]}` |
+| `GET /api/admin/queries` | `?limit=` (default 100, max 1000); `?before=`, `?tool=`, `?mode=` | `{queries: […], next, has_more}` — newest first, below the id `before` when named, of one tool and one mode when named. The log carries no bundle; it is the whole installation's: a restricted token is refused |
+| `GET /api/admin/queries/{id}` | — | one logged search — what a history row re-runs from, read by its number |
 | `GET /api/admin/audit` | `?limit=` (default 100, max 1000); `?since=` | without a cursor `{audit: […], next}` — the newest rows, newest first, and the cursor a poll resumes after; with one `{audit: […], next, has_more}` — the rows after it, oldest first. The whole installation's: a restricted token is refused |
 | `GET /api/admin/changes` | `?since=`, `?bundle=`, `?limit=` (default 100, max 1000) | the change feed — the read `memory_changes` makes: `{changes: [{cursor, at, kind, actor, bundle, path, version}], next, has_more}`, oldest first from the cursor; `since` absent is a baseline at the head (no rows, `next` the head). Identifiers and a version, never a body. The token's bundle restriction holds as on every read |
 
