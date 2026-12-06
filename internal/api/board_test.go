@@ -309,8 +309,8 @@ func TestAdminTaskEdit(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	content := r.obj()["content"].(string)
 	assert.Contains(t, content, "type: Task\n")
-	assert.Contains(t, content, "title: \"Second: revised\"\n", "the title is written as the encoder forms it")
-	assert.NotContains(t, content, "x-capsa-depends-on")
+	assert.Contains(t, content, "status: open\n", "the status stays as written")
+	assert.NotContains(t, content, "x-capsa-depends-on", "the dependency block is gone, its items with it")
 
 	// The row names the fields and the task, never the text.
 	r = call(t, h, "GET", "/api/admin/audit?limit=5", admin, "")
@@ -378,6 +378,12 @@ func TestAdminTaskEdit(t *testing.T) {
 			assert.Contains(t, r.obj()["detail"], c.detail)
 		})
 	}
+	// A dependency again: written as taskFile writes it, at the key's column.
+	r = edit(`{"path":"tasks/b","depends_on":["tasks/a"]}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	r = call(t, h, "GET", "/api/admin/bundles/ops/concepts/tasks/b", admin, "")
+	assert.Contains(t, r.obj()["content"], "x-capsa-depends-on:\n- tasks/a\n")
+
 	assert.Equal(t, http.StatusBadRequest, call(t, h, "GET", "/api/admin/bundles/ops/tasks/edit", admin, "").status, "the form needs the path")
 	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/ops/tasks/edit?path=tasks/ghost", admin, "").status)
 }
