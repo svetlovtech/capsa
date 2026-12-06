@@ -14,14 +14,15 @@ import (
 	"time"
 )
 
-// VectorDim is the shipped width of an embedding vector — 512 since
-// 2026-12-05 (1024, FirstVectorDim, before it) — what the provider is asked
+// VectorDim is the shipped width of an embedding vector — 1024 since
+// 2026-12-06, the default model's own (512 from 2026-12-05 to then; 1024,
+// FirstVectorDim, before it) — what the provider is asked
 // for when CAPSA_EMBEDDINGS_DIM is unset, and what New gives a repository.
 // The width of a graph is the configured model's
 // (NewDim): the two vector indexes, chunk.embedding and episode.embedding,
 // are built at it, and a vector of another width is never stored, searched
 // or ranked there.
-const VectorDim = 512
+const VectorDim = 1024
 
 // FirstVectorDim is the width every graph had before the width was a
 // setting — 1024, the only width there was: the identities recorded there
@@ -30,7 +31,10 @@ const VectorDim = 512
 // width becomes (VectorDim), so a graph stored at it stays valid — a graph
 // that holds its vectors cannot take a narrower index, and keeps
 // CAPSA_EMBEDDINGS_DIM=1024; the unrecorded vector is ranked there, and
-// only there.
+// only there. A graph stored at 512 while it was the shipped width (from
+// 2026-12-05 to 2026-12-06) keeps its index under CAPSA_EMBEDDINGS_DIM=512,
+// and the vectors it recorded under the bare names are another identity's
+// there now — pending, until `capsa index` has made them again.
 const FirstVectorDim = 1024
 
 // validVector reports whether v can be stored and compared at the width dim:
@@ -77,6 +81,11 @@ type BundleWithCount struct {
 	// what the console's strip shows as «chunks indexed of all».
 	Chunks  int64 `json:"chunks"`
 	Indexed int64 `json:"indexed"`
+	// Waiting is how many of the bundle's episodes wait in the queue
+	// (pending: memory_remember wrote them, no agent consolidated them)
+	// — the same request, grouped by the episode's bundle_id. A bundle
+	// nothing waits under has no object: zero.
+	Waiting int64 `json:"episodes_waiting"`
 }
 
 // Concept is one stored OKF concept. ID is the concept node's `$id`; BundleID
@@ -429,8 +438,13 @@ type Token struct {
 	Prefix    string   `json:"prefix"`
 	Scopes    []string `json:"scopes"`
 	// BundleIDs restricts the token to these bundles; nil means all of them.
-	BundleIDs  []string   `json:"bundle_ids,omitempty"`
-	AllBundles bool       `json:"all_bundles"`
+	BundleIDs  []string `json:"bundle_ids,omitempty"`
+	AllBundles bool     `json:"all_bundles"`
+	// ToolGroups is the token's own tool groups (`token create --tools`): the
+	// catalog it is shown is the installation's groups met with these. Nil —
+	// the property is absent, as on every token made before it was recorded —
+	// is the installation's groups (CAPSA_TOOLS): nothing changes for it.
+	ToolGroups []string   `json:"tool_groups,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
@@ -555,6 +569,13 @@ type QueueEpisode struct {
 	Vector     []float32 `json:"-"`
 	// Model is the model that made the vector, "" when there is none.
 	Model string `json:"-"`
+}
+
+// EpisodeWordHit is one waiting episode that words found, with the BM25
+// score the engine gave it (SearchEpisodeWords).
+type EpisodeWordHit struct {
+	QueueEpisode
+	Score float32 `json:"-"`
 }
 
 // EpisodeRef is an episode near another one in the queue, with the cosine

@@ -146,6 +146,8 @@ func TestEnsureReportsAnotherDefinition(t *testing.T) {
 	var e *DefinitionConflictError
 	require.ErrorAs(t, err, &e)
 	require.Equal(t, IdxBundleSlug, e.Index)
+	require.Contains(t, e.Error(), "CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b CAPSA_EMBEDDINGS_DIM=512", "the message names the two variables that keep a graph")
+	require.Contains(t, e.Error(), "capsa import", "and the fresh graph")
 }
 
 func TestDropWaitsForTheRemoval(t *testing.T) {
@@ -318,9 +320,9 @@ func TestEnsureSendsTheChecksOfAStart(t *testing.T) {
 		optIn  []Index
 		checks int
 	}{
-		{name: "without a provider", checks: 40}, // 33 of the store lane and 7 of the task tools: concept.rank and the users' and sessions'
-		{name: "with a provider: the two vector indexes beside", dim: 3, checks: 42},
-		{name: "with the opt-in index last", optIn: []Index{NormalisedIndex()}, checks: 41},
+		{name: "without a provider", checks: 41}, // 33 of the store lane, 7 of the task tools (concept.rank and the users' and sessions') and episode.content
+		{name: "with a provider: the two vector indexes beside", dim: 3, checks: 43},
+		{name: "with the opt-in index last", optIn: []Index{NormalisedIndex()}, checks: 42},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex

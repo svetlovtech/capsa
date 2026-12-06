@@ -509,8 +509,28 @@ func (s *Service) ListEpisodes(ctx context.Context, tok *store.Token, slug strin
 
 var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin, store.ScopeSkills}
 
-// CreateToken issues a bearer token and returns its plaintext once.
+// CreateToken issues a bearer token and returns its plaintext once: a token
+// of the installation's tool groups.
 func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, bundles []string) (string, *store.Token, error) {
+	return s.CreateTokenWithGroups(ctx, actor, name, scopes, bundles, nil)
+}
+
+// TokenGroups is every name a token's own tool groups may hold: the groups
+// of CAPSA_TOOLS — the five that are on by default and `literal`, which is
+// not — and `core`, the tools every agent needs (docs/mcp.md §3). The MCP
+// package cannot be imported here — it imports this one — so a test there
+// holds the two lists equal.
+var TokenGroups = []string{"memory", "consolidate", "tasks", "skills", "lint", "core", "literal"}
+
+// ErrInvalidToolGroup is a token's tool group that is no group's name.
+var ErrInvalidToolGroup = errors.New("invalid tool group")
+
+// CreateTokenWithGroups is CreateToken with the token's own tool groups
+// (Token.ToolGroups, `token create --tools`): the catalog the token is
+// shown is the installation's groups met with these. nil or empty is the
+// installation's. The names are trimmed, sorted, deduplicated and each must
+// be one of TokenGroups.
+func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string, scopes, bundles, tools []string) (string, *store.Token, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 100 {
 		return "", nil, fmt.Errorf("token name must be 1..100 characters, got %q", name)
@@ -524,6 +544,10 @@ func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, b
 		if !slices.Contains(allScopes, sc) {
 			return "", nil, fmt.Errorf("%w: %q", ErrInvalidScope, sc)
 		}
+	}
+	tools, err := normalizeToolGroups(tools)
+	if err != nil {
+		return "", nil, err
 	}
 	ids := make([]string, 0, len(bundles))
 	for _, slug := range bundles {
@@ -540,12 +564,38 @@ func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, b
 	plaintext := "mem_" + base64.RawURLEncoding.EncodeToString(raw)
 	// The row is written in the token's transaction; the plaintext exists
 	// once, so a token that could not be recorded is not minted at all.
-	tok, err := s.repo.CreateToken(ctx, name, hashToken(plaintext), plaintext[:12], scopes, ids,
-		&store.AuditRow{Actor: actor, Action: "token.create", Extra: map[string]any{"scopes": scopes, "bundles": ids}})
+	extra := map[string]any{"scopes": scopes, "bundles": ids}
+	if len(tools) > 0 {
+		extra["tools"] = tools // the audit detail carries identifiers, never a secret
+	}
+	tok, err := s.repo.CreateTokenWithGroups(ctx, name, hashToken(plaintext), plaintext[:12], scopes, ids, tools,
+		&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
 	if err != nil {
 		return "", nil, wrap("create token", err)
 	}
 	return plaintext, tok, nil
+}
+
+// normalizeToolGroups reads a token's tool groups as given: trimmed, the
+// empty names dropped, sorted and deduplicated; an empty list is none (nil).
+// A name that is no group's is ErrInvalidToolGroup.
+func normalizeToolGroups(tools []string) ([]string, error) {
+	var out []string
+	for _, name := range tools {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	for _, name := range out {
+		if !slices.Contains(TokenGroups, name) {
+			return nil, fmt.Errorf("%w: %q (%s)", ErrInvalidToolGroup, name, strings.Join(TokenGroups, ", "))
+		}
+	}
+	return out, nil
 }
 
 // Authenticate resolves a bearer token; an unknown token is store.ErrNotFound
@@ -943,6 +993,41 @@ func (s *Service) foldQueryLogAt(ctx context.Context, now time.Time) {
 func (s *Service) RecentQueries(ctx context.Context, limit int) ([]store.QueryLogEntry, error) {
 	queries, err := s.repo.RecentQueries(ctx, min(max(limit, 1), 1000))
 	return queries, wrap("recent queries", err)
+}
+
+// QueryPage is one page of the query log, newest first, with the cursor of
+// the next page: the last row's id when more follow, 0 at the end.
+type QueryPage struct {
+	Queries []store.QueryLogEntry `json:"queries"`
+	Next    int64                 `json:"next"`
+	HasMore bool                  `json:"has_more"`
+}
+
+// Queries returns the newest logged searches, newest first — below the id
+// before when it is above zero — of one tool and one mode when named. The
+// log carries no bundle, so nothing filters by one. limit as on the feed.
+func (s *Service) Queries(ctx context.Context, before int64, tool, mode string, limit int) (*QueryPage, error) {
+	limit = feedLimit(limit)
+	rows, err := s.repo.QueriesBefore(ctx, before, tool, mode, limit+1)
+	if err != nil {
+		return nil, wrap("queries", err)
+	}
+	page := &QueryPage{Queries: []store.QueryLogEntry{}}
+	if len(rows) > limit {
+		rows, page.HasMore = rows[:limit], true
+	}
+	page.Queries = rows
+	if page.HasMore {
+		page.Next = rows[len(rows)-1].ID
+	}
+	return page, nil
+}
+
+// QueryByID is one logged search by its id: what a history row re-runs
+// from, read by its number. ErrNotFound when no row has the id.
+func (s *Service) QueryByID(ctx context.Context, id int64) (store.QueryLogEntry, error) {
+	entry, err := s.repo.QueryByID(ctx, id)
+	return entry, wrap("query by id", err)
 }
 
 // RecentAudit returns the newest audit rows.

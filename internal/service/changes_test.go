@@ -60,6 +60,60 @@ func TestChangesBaseline(t *testing.T) {
 	assert.Len(t, page.Changes, 3)
 }
 
+// The console's first page is the bundles' own newest, newest first: a
+// bundle's last change is shown although other bundles wrote after it — a
+// page read forward from a cursor of the whole log would pass it by. Next is
+// the head of the whole log, where a poll resumes; has_more when older rows
+// wait.
+func TestRecentChangesIsTheBundlesOwnWindow(t *testing.T) {
+	svc, _ := newService(t, nil)
+	writer := token(t, svc, store.ScopeRead, store.ScopeWrite)
+	_, _, err := svc.PutConcept(t.Context(), writer, "alpha", "notes/a", "---\ntype: Note\n---\nalpha\n")
+	require.NoError(t, err)
+	for _, path := range []string{"notes/1", "notes/2", "notes/3"} {
+		_, _, err := svc.PutConcept(t.Context(), writer, "beta", path, "---\ntype: Note\n---\n"+path+"\n")
+		require.NoError(t, err)
+	}
+	paths := func(page *ChangePage) []string {
+		out := make([]string, len(page.Changes))
+		for i, c := range page.Changes {
+			out[i] = c.Path
+		}
+		return out
+	}
+
+	page, err := svc.RecentChanges(t.Context(), writer, "alpha", 10)
+	require.NoError(t, err)
+	require.Len(t, page.Changes, 1, "the bundle's newest, although three changes of another bundle came after it")
+	assert.Equal(t, []string{"notes/a"}, paths(page))
+	assert.False(t, page.HasMore)
+	base, err := svc.Changes(t.Context(), writer, nil, "", 0)
+	require.NoError(t, err)
+	assert.Equal(t, base.Next, page.Next, "the head of the whole log")
+
+	page, err = svc.RecentChanges(t.Context(), writer, "", 2)
+	require.NoError(t, err)
+	require.Len(t, page.Changes, 2)
+	assert.Equal(t, []string{"notes/3", "notes/2"}, paths(page), "newest first")
+	assert.True(t, page.HasMore, "older changes wait")
+	assert.Equal(t, base.Next, page.Next)
+
+	page, err = svc.RecentChanges(t.Context(), writer, "beta", 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"notes/3", "notes/2", "notes/1"}, paths(page))
+	assert.False(t, page.HasMore)
+
+	_, err = svc.RecentChanges(t.Context(), writer, "ghost", 0)
+	assert.ErrorIs(t, err, ErrNoBundle, "a bundle that is not there is not found, as on the feed")
+
+	_, _, err = svc.PutConcept(t.Context(), writer, "alpha", "notes/b", "---\ntype: Note\n---\nb\n")
+	require.NoError(t, err)
+	next, err := svc.Changes(t.Context(), writer, &page.Next, "alpha", 10)
+	require.NoError(t, err)
+	require.Len(t, next.Changes, 1, "a poll from the newest page's cursor hears of what came after it, and of nothing shown")
+	assert.Equal(t, "notes/b", next.Changes[0].Path)
+}
+
 // The feed shows what changed the knowledge, in order, with the version
 // after each change: two writes of one concept are two rows with two
 // versions. It does not show what is not a change of knowledge — a token, an

@@ -119,6 +119,53 @@ traversal from the bundle node sorts the whole bundle on every page.
 … WHERE id(n) = i` 170–650 ms. A concept with its counts 3.8 ms, its chunks
 3.5 ms, two hops of links 1.5 ms.
 
+**The exact lookups are index hits** (measured 2026-12-06 on v0.0.21). Every
+read of `internal/store` by a full key was sent as the Repo sends it — the
+statement is the product's own, never a probe's — to an in-memory server
+holding the benchmark corpus as `capsa import --wrap` stores it without an
+embeddings provider (898 concepts, 5,758 chunks, all pending), then again
+after 20,000 rows of a label the graph does not use were written beside it,
+with no index on it. p50 / p95 in ms over 200 sends each
+(`BenchmarkST1Lookups`, in the tree; run with `-bench` alone):
+
+| The lookup — the Repo method | Its statement | What serves it | The corpus | Beside 20,000 rows |
+|---|---|---|---|---|
+| a bundle by its slug — `GetBundle` | a page with one equality filter (`Repo.Lookup`) | `bundle.slug`, unique | 0.63 / 0.86 | 0.65 / 0.85 |
+| a concept by its bundle and path — `GetConcept` | two requests: the bundle by its id, then the concept by its key | `bundle.id`; `concept.key`, unique — the bundle's slug and the path in one string | 3.21 / 4.23 | 3.28 / 4.28 |
+| a write's pre-read — `readConceptOf` | `Concept WHERE key = $v`, its chunks in the same request | `concept.key`, unique | 2.48 / 3.46 | 2.39 / 3.12 |
+| a chunk by its id — `OneByID` | `N($ids)`, the native id parameter | the node's own id | 0.45 / 0.61 | 0.50 / 0.61 |
+| a version by its number — `GetVersion` | the node by its id, `Out(HAS_VERSION)`, `version = $n` | the node's own id; the filter runs over one concept's versions | 0.51 / 0.64 | 0.49 / 0.77 |
+| the lease of a task — `GetTaskLease` | the node by its id, a predicate on it | the node's own id; no index on a lease property (the token is asked of one looked-up node alone, never of a label — `TestLeaseReadsNameNoMissingIndex`) | 0.61 / 0.78 | 0.62 / 0.91 |
+| a token by its hash and by its id — `GetTokenByHash`, `GetToken` | a page with one equality filter | `token.hash`, unique; `token.id` | 0.54 / 0.70; 0.52 / 0.63 | 0.52 / 0.71; 0.50 / 0.60 |
+| a session by its hash — `GetSession` | `Session WHERE hash = $v` and an expiry later than the server's clock | `session.hash`, unique | 0.77 / 1.00 | 0.71 / 0.87 |
+| a user by the login — `GetUserByLogin` | a page with one equality filter | `user.login`, unique | 0.49 / 0.61 | 0.51 / 0.63 |
+
+No lookup moved by a fifth — the rule this was measured against: the largest
+move of a p50 beside the 20,000 rows is +9.5 % (a chunk by its id), and the
+rest are within 9 % either way. The engine says the same: after the 4,000
+sends `queries.missing_indexes` was `pass`, "No missing index in 8234 recent
+queries". (`queries.unbounded_scans` named two shapes that read every
+element of a label — every Bundle node and every Token node, one query each —
+which no lookup sends.) Nothing in the table had to
+be rewritten, and the schema takes no index for it.
+
+Two tests hold it. `TestExactLookupsAreIndexHits` sends each lookup to a
+server of its own and reads the two checks right after it: a line about a
+label of the graph fails it, and its control — an equality on `$id` laid over
+the label's rows, the shape H1f removed — is named by the same server.
+`TestExactLookupLatency`, with the server of the pinned image (`HELIX_BIN`;
+it skips and says so without it), keeps the p50 of each under 20 ms on a stand
+of the corpus' size written by the store's own write (898 concepts of six
+small chunks) — six times the slowest lookup of the table, where the same
+lookups answered 0.38–0.98 ms p50.
+
+**What the stand held in memory for them** (the same server, `VmRSS`,
+2026-12-06): 392 MiB after the import of the corpus without its vectors, the
+same 392 MiB once the benchmark's own objects stood in it, and 388 MiB after
+2,000 lookups — ten lookups, 200 sends each: a lookup keeps nothing. The
+20,000 synthetic rows took it to 422 MiB (about 1.7 kB a row) and 2,000
+further lookups left it at 401 MiB.
+
 ## 4. The write path
 
 **One write is one native request**, and its entries run in order:
@@ -285,7 +332,12 @@ spike of [journal 026](journal/026-2026-12-04-the-storage-is-helixdb-and-capsa-s
   `backend_runet_ip` is found by `backend`; there is no stemming; **a run of
   Han or kana characters is one term, so Chinese and Japanese are not
   searchable by word**; camelCase is not split. A string-array property is
-  one document. Terms are ORed; there is no phrase, prefix or fuzzy match.
+  one document. Terms are ORed; there is no phrase, prefix or fuzzy match. A
+  second text index is on `Episode.content` (2026-12-06): `memory_inbox` with
+  `q` finds the waiting episodes by their words through it — BM25 on the same
+  tokeniser, `pending` inside the request, the score read through a named
+  binding (a `ValueMap` names no `$score`). It is built at every start like
+  every index, and `capsa doctor` names it when it builds it.
 - **The vector index** has one dimension and one metric; stored as `f32`; a
   record without the property is not indexed, and a wrong dimension, a NaN,
   a zero or a null fails the write. A pending chunk has no `embedding`
@@ -404,6 +456,45 @@ v0.0.13–v0.0.21.
   with the first substring index (v0.0.20); v0.0.21 and v0.0.20 can be
   mixed. An older image started as writer on upgraded storage fences the
   running writer before it refuses. The data is copied before an upgrade.
+- **The grep step is a literal** (`GrepNodesWithin`, CLI 3.9.0; measured
+  2026-12-06 on v0.0.21 by `TestLiveGrepIsLiteralAndAnIndexHit`): a dot, a
+  parenthesis and a star match themselves, the case is folded only when
+  asked, and `$match_count` and `$matches` bind after it. Over a label scan
+  it is a scan the diagnostics name until the property has a substring
+  index. capsa measured another shape — a bundle's concepts from one bound
+  of the key index, their chunks, the grep as a filter — which the
+  diagnostics called no scan with or without the index and which the index
+  did not make faster (5,000 chunks, a needle that matches nothing: 30–46
+  ms both ways),
+  so **capsa builds no substring index** and the storage format stays where
+  it was. `memory_grep` was built on the step until its review of
+  2026-12-06: the step named the chunks and the lines were cut from their
+  text — and a chunk's text is not the file (a first heading is kept apart
+  from it, a concept that is one heading has no chunk, the frontmatter is in
+  no chunk). Since then the tool **walks the stored source** of the bundle's
+  concepts (`internal/store/literal.go`): a native page of 128 concepts
+  behind one bound of the key index with their `content`, the needle looked
+  for in the store, line by line; no grep is sent, and the step stays
+  measured above for what it is. The figures that follow were taken through
+  the tool by the code that walked the chunks' text (2026-12-06, a
+  throwaway server of the pinned image on a rotational disk, no substring
+  index; the report of step GR1) and stand for that code alone — the walk
+  behind the key bound was the price, about 25–33 µs a chunk: on the eval
+  corpus (898 concepts, 5,758 chunks) p50 was 159–187 ms and p95 184–229 ms
+  whatever the needle, a page cut well before the end or nothing matching
+  at all; on 20,040 synthetic chunks a page filled by the first concepts
+  answered in 12–32 ms, and a needle scattered through the bundle or absent
+  walked it whole — p50 0.51–0.63 s, p95 up to 1.5 s. The walk over the
+  sources is measured on the eval corpus alone, by the same stand and the
+  same needles (2026-12-06; the report of step RV150): a page filled by the
+  first concepts answers in 31 ms p50 and 38–42 ms p95 (case-sensitive /
+  folded), where the chunks' walk took 174–176 ms; a needle that is rare
+  (48–52 lines) walks most of the bundle — p50 507 / 778 ms, p95 585 / 956
+  ms — and one that is absent walks it whole: p50 570 / 666 ms, p95 722 /
+  864 ms, three to five times the chunks' walk. The diagnostics are as
+  they were before the first call: `queries.unbounded_scans` warns from the
+  server's start, in both runs. The synthetic corpus was not measured
+  again.
 - **No built-in backup or point-in-time recovery** ([journal
   025](journal/025-2026-12-04-the-pillars-are-quality-effort-and-cost.md)).
 - **`GET /v2/diagnostics`** names a filter that scans without an index and a

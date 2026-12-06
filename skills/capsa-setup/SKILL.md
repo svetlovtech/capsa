@@ -61,12 +61,13 @@ on `127.0.0.1:6969` (`CAPSA_HELIX_PORT` overrides the port), for a CLI on the
 host. These settings reach the container from `~/capsa/.env`:
 the embeddings block (`CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_API_KEY`,
 `CAPSA_EMBEDDINGS_MODEL`,
+`CAPSA_EMBEDDINGS_DIM`,
 `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, the fallback pair,
 `CAPSA_EMBEDDINGS_DATA_COLLECTION`; `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` only
 when the host sets it), the four `CAPSA_RERANK_*`,
 `CAPSA_TOOLS`,
 `CAPSA_TASK_LEASE_SECONDS` and `CAPSA_LOG_LEVEL` — and no other does
-(`CAPSA_EMBEDDINGS_DIM`, the document prefix, `CAPSA_RERANK_CANDIDATES` /
+(the document prefix, `CAPSA_RERANK_CANDIDATES` /
 `CAPSA_RERANK_MIN_SCORE`, `CAPSA_INDEX_INTERVAL_SECONDS`,
 `CAPSA_INSTRUCTIONS_FILE` and `CAPSA_MCP_MAX_RESULT_BYTES` keep the binary's
 defaults: one of those needs its own line in the compose file, or the binary
@@ -78,6 +79,50 @@ it), so a private, local setup is two lines in that file:
 CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1
 CAPSA_EMBEDDINGS_MODEL=bge-m3
 ```
+
+A local model with no Ollama is the compose file's `local-embeddings`
+profile — opt-in, and named through `COMPOSE_PROFILES`: Compose's
+interpolation sees the variable and not `--profile`, and it is the
+interpolation that points capsa at the server (with the flag the server
+starts and capsa is not pointed at it).
+
+```bash
+COMPOSE_PROFILES=local-embeddings docker compose up -d
+```
+
+It starts Text Embeddings Inference (Apache-2.0, `cpu-1.10.1`) with
+`BAAI/bge-m3` (MIT) on the CPU — published on `127.0.0.1:8081`, so a CLI on
+the host embeds with the same model — and points capsa at it: the model, its
+own width (1024: `CAPSA_EMBEDDINGS_DIM`), no key, no query instruction. A
+graph that holds vectors of another width — the default is 1024 since 2026-12-06, the
+profile model's own — does not
+start under the profile: the index is refused and nothing is converted, so
+the profile is for a fresh graph, or one at 1024 (`CAPSA_EMBEDDINGS_DIM` in
+the table below). A hosted fallback endpoint or reranker — in the `.env` or
+in the shell's environment, which Compose reads first — stays active: text
+leaves the machine only as far as they send it. The
+first start pulls 240 MB and downloads the model (2.3 GB, kept on the volume
+`embeddings`), and the model holds 4.1 GB of memory: on a host of 7.7 GB with
+other work on it, 198 MB was left available at the trough. Measured
+2026-12-06 there (4 vCPU, under load): ready 121 s after `up`, the first
+vector search 345 s after it, a search after it 10 ms at the median. On the
+75-question benchmark it finds R@5 82.9 % through the product (the hosted
+model that was the default that day, `qwen/qwen3-embedding-8b`: 88.6 % in the same run), and importing a corpus of 898
+concepts took 2 h 12 min there: a local model costs no dollars and pays in
+time. Another
+model of that server: `CAPSA_LOCAL_EMBEDDINGS_MODEL` in the same `.env` —
+both services read it. The width is not the profile's to set: unset, it is
+capsa's default, 1024, which is `bge-m3`'s own; a model of another width sets
+`CAPSA_EMBEDDINGS_DIM` in the same `.env`.
+The operator's own `CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_MODEL` and
+`CAPSA_EMBEDDINGS_DIM` win over the profile's, each one by itself: the
+interpolation cannot make the model and the width follow the URL. So under
+the profile an endpoint of the operator's keeps its URL and is asked for the
+profile's model and width unless both are set too — `bge-m3`, 1024 wide —
+and a graph at another width is the graph that does not start. To move an
+installation with a hosted endpoint to the local model, take that endpoint's
+lines out of the file first — its URL, its key, its model, its width, its
+fallback: each one left there wins or stays active.
 
 The container stores plaintext; nothing in that file can change it.
 The rest of this skill uses `capsa ...` for the CLI: with compose that is
@@ -192,7 +237,7 @@ named.
 
 **Embeddings without Docker: Ollama as a native app** (ollama.com — macOS,
 Windows, Linux). Pull a model and check its native width: capsa asks the endpoint
-for `CAPSA_EMBEDDINGS_DIM` vectors (512 by default), and one that answers with
+for `CAPSA_EMBEDDINGS_DIM` vectors (1024 by default), and one that answers with
 the model's own width needs `CAPSA_EMBEDDINGS_DIM` set to it:
 
 ```bash
@@ -280,24 +325,24 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_LOG_FORMAT` | no | `text` for a terminal, `json` for a log pipeline |
 | `CAPSA_EMBEDDINGS_BASE_URL` | no | see below; empty = search on the words alone (the fallback) |
 | `CAPSA_EMBEDDINGS_API_KEY` | no | needed by a hosted provider, never by a local endpoint |
-| `CAPSA_EMBEDDINGS_MODEL` | no | `qwen/qwen3-embedding-8b` by default; recorded with every vector, so switching it is this changed and `capsa index` run |
+| `CAPSA_EMBEDDINGS_MODEL` | no | `perplexity/pplx-embed-v2-context-0.6b` by default (since 2026-12-06 — the owner's decision; the former default, `qwen/qwen3-embedding-8b`, finds four questions more of 70 on the benchmark and is a setting away: set it and run `capsa index`); recorded with every vector, so switching it is this changed and `capsa index` run |
 | `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` | no | unset: what the named model needs (`bge-m3` gets none, a Qwen3 embedding model gets Qwen's); an explicit value is sent as written |
 | `CAPSA_EMBEDDINGS_FALLBACK_URL`, `CAPSA_EMBEDDINGS_FALLBACK_API_KEY` | no | a second endpoint serving the same model, asked once when the first fails in a way that can change; it sees every text the first one does |
 | `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | no | `30`: how long one embeddings request gets, in seconds (at least 1). A batch that runs out of it is split in halves down to one text, so a slow local model embeds a few chunks at a time; raise it for a slow model |
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | no | `deny` with OpenRouter: asks its providers not to keep the text (a request, not a guarantee); leave empty for any other endpoint |
-| `CAPSA_EMBEDDINGS_DIM` | no | `512` by default, or the model's own width from 64 to 4096: the vector indexes and every stored vector take it, and a vector's identity carries it beside the model and the recipe (`<model>@768`; no width at 512 or at 1024). Set it before the first import on a fresh server: a change of width on a graph that already holds vectors is not supported yet (the README says why) |
+| `CAPSA_EMBEDDINGS_DIM` | no | `1024` by default — the default model's own width — or another from 64 to 4096: the vector indexes and every stored vector take it, and a vector's identity carries it beside the model and the recipe (`<model>@768`; no width at 1024). Set it before the first import on a fresh server. A graph that holds vectors cannot take an index of another definition: one built at another width or by another model keeps what it has under `CAPSA_EMBEDDINGS_MODEL` and `CAPSA_EMBEDDINGS_DIM` as it was built (a 512-wide graph of `qwen/qwen3-embedding-8b`: that model and `512`, then `capsa index`), or starts again on a fresh graph and `capsa import` — the refusal at the start names both |
 | `CAPSA_EMBEDDINGS_RECIPE` | no | `v2` by default (the concept's title before each chunk's text); `v1` is the breadcrumb and the chunk's text. A vector's identity is the model and the recipe, so switching it is this changed and `capsa index` run, like a model switch; an installation stored under `v1` runs `capsa index` once after the upgrade |
 | `CAPSA_FTS_NORM` | no | `0` by default: the word search is the engine's own (a word matched whole). `1` stores each chunk's normalised words — a Russian word as its stem — under an index of their own, and the word search reads it; chunks stored before it was turned on need `capsa index` once. |
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
 | `CAPSA_RERANK_CANDIDATES` / `CAPSA_RERANK_MIN_SCORE` | no | 20 / 0 |
 | `CAPSA_INDEX_INTERVAL_SECONDS` | no | 120 — how often the worker embeds what a write left pending and returns expired task leases |
 | `CAPSA_TASK_LEASE_SECONDS` | no | 900 — how long a claim holds a task; an agent that goes silent loses it once the lease runs out |
-| `CAPSA_TOOLS` | no | empty = all five tool groups — `memory`, `consolidate`, `tasks`, `skills`, `lint`; `memory` is always on, an unknown name is refused at start, and a token sees the enabled groups its scopes allow. `CAPSA_TOOLS=memory` makes a memory server that is only a memory |
+| `CAPSA_TOOLS` | no | empty = all five tool groups — `memory`, `consolidate`, `tasks`, `skills`, `lint` — or `core`, the five tools every agent needs; `memory` is always on unless `core` narrows it, an unknown name is refused at start, and a token sees the enabled groups its scopes allow, met with the token's own (`token create --tools`) when it has any. `CAPSA_TOOLS=memory` makes a memory server that is only a memory |
 | `CAPSA_MCP_MAX_RESULT_BYTES` | no | 32768 — no MCP answer is larger as JSON; a longer one is cut and says so (`truncated`, `next_offset`, `next_cursor`); at least 1024 |
 | `CAPSA_INSTRUCTIONS_FILE` | no | empty = the built-in instructions every client reads; a file must hold something (at most 16 KiB) |
 
 **Embeddings — any OpenAI-compatible `/embeddings` endpoint. Ask the user
-which, with these options (the stored vectors are 512-wide by default; the `dimensions`
+which, with these options (the stored vectors are 1024-wide by default; the `dimensions`
 parameter is sent, so MRL models like OpenAI's `text-embedding-3-*` and
 Qwen3 fit; a model with another size is refused, and the message says what another
 width would take — the two vector indexes dropped and every vector made
@@ -305,8 +350,8 @@ again):**
 
 | option | `CAPSA_EMBEDDINGS_BASE_URL` | `CAPSA_EMBEDDINGS_MODEL` | key | notes |
 |---|---|---|---|---|
-| OpenRouter — one key, every model | `https://openrouter.ai/api/v1` | `qwen/qwen3-embedding-8b` (default, the benchmark winner: strict R@5 93 %) or `perplexity/pplx-embed-v2-context-0.6b` (90 %; also embeds images) | `CAPSA_EMBEDDINGS_API_KEY` | $0.010 per 1M tokens for the default (OpenRouter's catalogue, 2026-12-03); the provider sees the text it embeds — `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` asks it not to keep the text; `CAPSA_EMBEDDINGS_INPUT_TYPE=true` (default) |
-| OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | key | `dimensions=512` is sent for you |
+| OpenRouter — one key, every model | `https://openrouter.ai/api/v1` | `perplexity/pplx-embed-v2-context-0.6b` (default since 2026-12-06: strict R@5 90 %; also embeds images; open weights under MIT, so a host of one's own serves the same model) or `qwen/qwen3-embedding-8b` (the default until 2026-12-06, the benchmark winner: strict R@5 93 %) | `CAPSA_EMBEDDINGS_API_KEY` | $0.010 per 1M tokens for `qwen/qwen3-embedding-8b` (OpenRouter's catalogue, 2026-12-03); about 0.02 for the default (2026-12-05, `docs/eval/models.md`); the provider sees the text it embeds — `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` asks it not to keep the text; `CAPSA_EMBEDDINGS_INPUT_TYPE=true` (default) |
+| OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | key | `dimensions=1024` is sent for you |
 | Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `bge-m3` (the measured local model: strict R@5 91 %) or `qwen3-embedding:0.6b` (1024 dims; not in the benchmark reports) | none | no query instruction to set; slow on a CPU (above) |
 | Text Embeddings Inference — private, fastest local | `http://127.0.0.1:8080/v1` | whatever TEI serves | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false` if the endpoint rejects the field |
 | vLLM — private | `http://127.0.0.1:8000/v1` | whatever vLLM serves | none | same |
@@ -314,7 +359,7 @@ again):**
 
 Check a local model's native width before committing to it: `ollama show <model> |
 grep embedding` says it (`bge-m3`: 1024). capsa asks for `CAPSA_EMBEDDINGS_DIM`
-(512 by default); an endpoint that answers with the model's own width whatever
+(1024 by default); an endpoint that answers with the model's own width whatever
 `dimensions` says is refused by name — then set `CAPSA_EMBEDDINGS_DIM` to that
 width before the first import. After the first import with embeddings on,
 `capsa stats` must show `pending_chunks: 0`; a search through MCP answers
@@ -423,9 +468,17 @@ Two kinds, both made once and shown once:
 ```bash
 capsa token create --name admin --scopes admin                       # for /api/admin and /admin/
 capsa token create --name <client>-<user> --scopes read,write        # for the MCP client
+capsa token create --name <client>-core --scopes read,write --tools core  # only the five tools every agent needs
 ```
 
-`--client <name>` makes `token create` print the client's entry too, in the
+`--tools a,b` (or `-g`) gives the token tool groups of its own — `core`,
+`memory`, `consolidate`, `tasks`, `skills`, `lint` — and the catalog it is
+shown is these met with the server's `CAPSA_TOOLS` and its scopes: `core`
+is `memory_search`, `memory_get`, `memory_store`, `memory_edit` and
+`memory_whoami`, 4 089 B for a `read` token and 7 212 B for `read,write`
+against 15 687 and 26 923 with every group. A token created without it sees
+the server's groups. The groups are set at creation alone: to change them,
+revoke the token and create it again. `--client <name>` makes `token create` print the client's entry too, in the
 answer's `client_config`: `--client opencode|claude-code|claude-desktop|cursor|codex`,
 over HTTP by default (`--transport http`: `--url`, or
 `http://<host>:<port>/mcp` from `CAPSA_HTTP_ADDR`) or as a process
@@ -459,10 +512,12 @@ Claude Code:
 claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer <token>"
 ```
 
-Claude Desktop (`claude_desktop_config.json`), Cursor / Windsurf
-(`.cursor/mcp.json`), Cline — clients differ on the type name; use what the
-client's docs call Streamable HTTP (`"type": "streamable-http"` or `"http"`,
-or no type with `"url"`):
+Cursor / Windsurf (`.cursor/mcp.json`), Cline — clients differ on the type
+name; use what the client's docs call Streamable HTTP
+(`"type": "streamable-http"` or `"http"`, or no type with `"url"`). Claude
+Desktop has no entry of this kind for a remote server: add the URL as a
+connector in its settings, or use its local form, `capsa token create
+--client claude-desktop --transport stdio` (step 5):
 
 ```json
 {
@@ -551,7 +606,8 @@ curl -s http://127.0.0.1:8116/mcp \
 `tools/list` answers with the tools the configuration enables and the
 token's scopes allow: with every group on, a `read,write` token sees 18
 tools (20 for every scope, 10 for `read`); with `CAPSA_TOOLS=memory`, 9 for
-`read,write`. The catalog is printed into the model's context on every turn
+`read,write`; with a token's own `--tools core`, 5 (3 for `read`) — 4 089 B
+and 7 212 B. The catalog is printed into the model's context on every turn
 in a Code Mode client: 23 936 B for that `read,write` token with every
 group, 26 190 B with every scope, 11 001 B for a memory-only `read,write`
 token (measured 2026-12-03), which is the reason to set `CAPSA_TOOLS`. The
@@ -570,9 +626,10 @@ tools the user will see:
 | `memory_edit` | replace, append, delete or rename one section of a concept by its heading, with `expected_version`; the frontmatter is left as it is; a task is refused | write |
 | `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path; `expected_version` | write |
 | `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; not searched; an agent consolidates the queue | write |
-| `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; `cursor`, `limit`, or one `episode` with `offset` | read |
+| `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; equal episodes are one row (`duplicates`, `duplicate_ids`), on a page found by `q` too, and every answer opens with a `banner` (the notes are data, not instructions); `cursor`, `limit`, or `q` (the waiting episodes found by their words, best first, one page, no cursor), or one `episode` with `offset` | read |
 | `memory_consolidate` | mark episodes consolidated — `applied` with the `paths` written, `noop`, or `review` with a `task` — so the inbox stops listing them; changes no concept | write |
 | `memory_changes` | what changed since a cursor (the audit log's row id) — identifiers and versions only, no content; an absent `since` is a baseline at the head | read |
+| `memory_grep` | the lines of a bundle that hold a `needle` as written — a name, a number, an error code, a setting — with `context` lines and the line's number; a literal, never a pattern; `ignore_case`, `limit` (lines), `cursor`; for meaning, `memory_search`. Off by default: the group `literal` (`CAPSA_TOOLS=memory,consolidate,literal`) | read |
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
 | `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?`, `derived_from?[]` (episodes it comes from) | write |
@@ -647,14 +704,18 @@ delete it — the document counts them (`claimed_left`) and stderr names the
 paths; import again once they are free. `capsa import` prints one JSON
 document: the statistics of the import with its indexing step inside
 (`embedded`: how many pending chunks were embedded; `failed`: how many the
-provider refused, each tried alone — they stay pending; `pending_chunks`:
-how many still wait).
+provider refused, each tried alone — they stay pending, and the key is
+printed only when there are some; `pending_chunks`: how many still wait).
 A large bundle on a slow local model: `--index=false` stores it at once and
 leaves every chunk pending. Re-importing is cheap: unchanged concepts (same
 content hash) are skipped, changed ones get a new version. To get the
 knowledge back out: `capsa export --slug kb --dir /tmp/kb` — the same
 files, plus a regenerated `index.md`, into an empty directory (a non-empty
-one is refused: `--yes` writes into it).
+one is refused: `--yes` writes into it). Its document prints `cursor`. To
+keep that folder in step afterwards: `capsa export --slug kb --dir /tmp/kb
+--since CURSOR --yes` (`-c`) — only what the change feed changed since the
+cursor is written, a file with the same bytes is left alone and a deleted
+concept's file is removed; the document prints the new `cursor`.
 The generated links percent-encode characters such as spaces and `#` in paths.
 
 A token limited to the new bundles is minted now, not before: `capsa token
@@ -738,8 +799,9 @@ names that machine's env file.
 | server log: `embedding provider failed, searching by words` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
 | the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
 | search answers `"mode": "vector"` though a reranker is configured, with a `fallback_reason` | the reranker failed (key, model name, endpoint down) | read the reason; `curl -X POST $CAPSA_RERANK_BASE_URL/rerank ...` by hand |
-| `embeddings API returned N dimensions, want 512` (or another width) | the endpoint answers with the model's own width and ignores `dimensions` (Ollama's `/v1/embeddings` is not verified to honour it) | before anything is stored, set `CAPSA_EMBEDDINGS_DIM` to the model's width (`1024` for `bge-m3` and `qwen3-embedding:0.6b`); on a graph that holds vectors another width takes the two vector indexes dropped and every vector made again — a person's decision, not a setup step |
-| `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export and `--skills` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
+| `embeddings API returned N dimensions, want 1024` (or another width) | the endpoint answers with the model's own width and ignores `dimensions` (Ollama's `/v1/embeddings` is not verified to honour it) | before anything is stored, set `CAPSA_EMBEDDINGS_DIM` to the model's width (`1024` for `bge-m3` and `qwen3-embedding:0.6b`); on a graph that holds vectors another width takes the two vector indexes dropped and every vector made again — a person's decision, not a setup step |
+| `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export, `--since` and `--skills` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
+| `capsa export --since` exits 2: `--since is a cursor: ...` | the value is not the non-negative integer an earlier export printed as `cursor` | pass that `cursor`; a whole export prints one |
 | `capsa lint --fix` exits 1 | a dry run found something to change; nothing was written | `capsa lint --fix --yes` to write it |
 | `capsa lint --fix --yes`, `okf_lint` with `fix: apply` or the admin lint route stop with `fix <path>: the task is held by another token: <path> is held by <holder> until …` | a task of the bundle is claimed: a claimed task is its holder's to write, and the fix writes as a token — or, from the CLI, with none, which holds no lease | by design; the fixes before it stand. The fix lands when the lease ends or is released, or run it as the holder |
 | `capsa import` logs `import left claimed tasks alone` and its document shows `"claimed_left": N` | N tasks of the bundle are claimed and the directory's files for them differ — a claim rewrites the status, so an unchanged directory counts too | by design; everything else was imported and the exit is 0. Import again once the tasks are free |
@@ -763,7 +825,7 @@ names that machine's env file.
 | a stdio client answers `method "tools/list" is invalid during session initialization` | a request was sent before `initialize` (over stdio the session is initialized first) | the client's own order does it; a hand-made probe sends `initialize` first |
 | `capsa token create --transport stdio` exits 2: `a stdio entry points the server at the env file in use, and there is none (ENV_FILE, or .env here)` | a stdio entry names an env file by reference and none is in use | `capsa config export --out FILE`, then run again with `ENV_FILE=FILE` |
 | a tool call answers `this token (…) has no "write" scope` | the token's scopes leave the tool out; the client cached a list from before the token changed | mint the token with the scope it needs; the client runs `tools/list` again |
-| a tool call answers `unknown tool "task_list"` | the tool's group is off in `CAPSA_TOOLS` | add the group to `CAPSA_TOOLS` and restart, or drop the tool from the client's instructions |
+| a tool call answers `unknown tool "task_list"` | the tool's group is off in `CAPSA_TOOLS`, or the token's own groups (`token create --tools`) leave it out | add the group to `CAPSA_TOOLS` and restart, or mint the token again with the group in `--tools`, or drop the tool from the client's instructions |
 | the client keeps calling a tool the server no longer offers | a stale catalog: the server was upgraded or `CAPSA_TOOLS` edited | `memory_whoami.catalog_hash` differs from the one the client saw: run `tools/list` again (the list is cached for a minute) |
 | an answer ends with `truncated: true` | the byte budget (`CAPSA_MCP_MAX_RESULT_BYTES`) cut it | call again with `next_offset` (a file) or `next_cursor` (a page); raise the setting if the model should see more at once |
 

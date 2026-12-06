@@ -410,13 +410,16 @@ func TestSchemas(t *testing.T) {
 		assert.Equal(t, minimum, prop["minimum"], name)
 	}
 	assert.Contains(t, putSchema, strings.TrimPrefix(expectedVersion, ","), "the put's property is the pinned one")
-	// The consolidation schemas: the two forms of the inbox, the mark's
-	// bounds and its enum, and the property the two writes gain.
+	// The consolidation schemas: the three forms of the inbox (a page, the
+	// words, one episode), the mark's bounds and its enum, and the property
+	// the two writes gain.
 	var inbox map[string]any
 	require.NoError(t, json.Unmarshal([]byte(inboxSchema), &inbox))
-	assert.ElementsMatch(t, []string{"bundle", "limit", "cursor", "episode", "offset", "limit_bytes"}, keysOf(inbox["properties"].(map[string]any)))
-	assert.Equal(t, []any{"bundle"}, inbox["required"], "every other argument is optional: the page and the episode form share the schema")
+	assert.ElementsMatch(t, []string{"bundle", "limit", "cursor", "episode", "offset", "limit_bytes", "q"}, keysOf(inbox["properties"].(map[string]any)))
+	assert.Equal(t, []any{"bundle"}, inbox["required"], "every other argument is optional: the page, the words and the episode form share the schema")
 	assert.Equal(t, float64(100), inbox["properties"].(map[string]any)["limit"].(map[string]any)["maximum"])
+	assert.Equal(t, float64(1), inbox["properties"].(map[string]any)["q"].(map[string]any)["minLength"], "q is 1 to 200 characters")
+	assert.Equal(t, float64(200), inbox["properties"].(map[string]any)["q"].(map[string]any)["maxLength"], "q is 1 to 200 characters")
 	var mark map[string]any
 	require.NoError(t, json.Unmarshal([]byte(consolidateSchema), &mark))
 	props := mark["properties"].(map[string]any)
@@ -561,6 +564,7 @@ func TestToolGroups(t *testing.T) {
 	}{
 		"memory only": {"memory", memory},
 		"memory+lint": {" lint,memory ", append(slices.Clone(memory[:8:8]), "okf_lint", "memory_whoami")},
+		"core":        {"core", []string{"memory_search", "memory_get", "memory_edit", "memory_store", "memory_whoami"}},
 		"tasks": {"tasks", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
 			"task_list", "task_claim", "task_create", "task_update", "task_note", "memory_whoami"}},
 		"skills": {"skills", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
