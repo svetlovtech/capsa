@@ -64,6 +64,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	// The queue as the agent's inbox (the literal wins over the id below
 	// it), then one waiting episode by its id.
 	route("GET", "/bundles/{slug}/episodes/inbox", h.inbox)
+	// The queue counted: what waits by age, and what came out by outcome.
+	route("GET", "/bundles/{slug}/episodes/funnel", h.funnel)
 	route("GET", "/bundles/{slug}/episodes/{id}", h.inboxEpisode)
 	route("POST", "/bundles/{slug}/episodes/consolidate", h.consolidateEpisodes)
 	route("GET", "/search", h.search)
