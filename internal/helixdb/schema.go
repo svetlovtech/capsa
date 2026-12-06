@@ -163,10 +163,9 @@ const (
 	IdxConceptBundleID       = "concept.bundle_id"
 	IdxConceptType           = "concept.type"
 	IdxConceptStatus         = "concept.status"
-	IdxConceptRank           = "concept.rank"      // the task queue's order (P3g)
-	IdxChunkText             = "chunk.text"        // BM25: the word search
-	IdxChunkTextNorm         = "chunk.text_norm"   // BM25: the word search's opt-in normalisation (CAPSA_FTS_NORM=1)
-	IdxChunkTextSubstr       = "chunk.text.substr" // the literal search's opt-in index: the engine's substring index under its grep step
+	IdxConceptRank           = "concept.rank"    // the task queue's order (P3g)
+	IdxChunkText             = "chunk.text"      // BM25: the word search
+	IdxChunkTextNorm         = "chunk.text_norm" // BM25: the word search's opt-in normalisation (CAPSA_FTS_NORM=1)
 	IdxChunkPending          = "chunk.pending"
 	IdxChunkQueued           = "chunk.queued"          // the indexer's page: the pending chunks in the concept's key order
 	IdxChunkEmbeddingModel   = "chunk.embedding_model" // the model-switch pass finds the old model's chunks
@@ -321,20 +320,6 @@ func NormalisedIndex() Index {
 	return newIndex(IdxChunkTextNorm, LabelChunk, "text_norm", helix.NodeTextIndex(LabelChunk, "text_norm"), false)
 }
 
-// SubstringIndex is the literal search's opt-in index (CAPSA_TOOLS holding
-// the `literal` group): the engine's substring index over a chunk's `text`,
-// which supplies its grep step's candidates — what memory_grep is built on
-// (TestLiveGrepIsLiteralAndAnIndexHit, 2026-12-06). It is not among Indexes:
-// an installation with the group off neither builds it nor reads it, and
-// one that turns the group on builds it at its next start (Config.NewRepo,
-// through EnsureWith). The grep is answered without it too, by a scan the
-// diagnostics name: a missing index slows a search and fails nothing. The
-// first substring index moves the storage's format forward one version
-// (docs/helixdb.md, "the storage format moves one way").
-func SubstringIndex() Index {
-	return newIndex(IdxChunkTextSubstr, LabelChunk, "text", helix.NodeSubstringIndex(LabelChunk, "text"), false)
-}
-
 // IndexOf names the index built over a label's property: the one that can
 // refuse a value when there are several, and the unique ones first. ok is
 // false for a property the graph has no index on.
@@ -379,9 +364,8 @@ func (c *Client) Ensure(ctx context.Context, dim uint) (built []string, err erro
 }
 
 // EnsureWith is Ensure with the opt-in indexes beside the graph's: the
-// normalised word search's (NormalisedIndex) and the literal search's
-// (SubstringIndex) when the configuration has them on. They are created
-// after the others, and answer as they do.
+// normalised word search's (NormalisedIndex) when the configuration has it
+// on. They are created after the others, and answer as they do.
 func (c *Client) EnsureWith(ctx context.Context, dim uint, optIn ...Index) (built []string, err error) {
 	for _, ix := range append(Indexes(dim), optIn...) {
 		did, err := c.ensureIndex(ctx, ix)

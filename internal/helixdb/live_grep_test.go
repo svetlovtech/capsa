@@ -13,9 +13,13 @@ import (
 // The engine's grep step and its substring index, as the pinned image
 // answers them (v0.0.21, CLI 3.9.0; measured 2026-12-06): what the literal
 // search is built on (docs/helixdb.md §5). A literal is a literal — its
-// metacharacters match themselves — and the step is an index hit once the
-// label's property has a substring index: the diagnostics stop naming a
-// scan. Without the index the same request is answered too, by a scan.
+// metacharacters match themselves. Over a label scan the step is a scan the
+// diagnostics name, and an index hit once the property has a substring
+// index. capsa sends another shape — the bundle's concepts, their chunks,
+// the grep over them — which the diagnostics call no scan with or without
+// the index, and which the index does not make faster (measured the same
+// day: 5,000 chunks, a needle that matches nothing, 30–46 ms both ways), so
+// capsa builds no substring index and sends this step as it is.
 func TestLiveGrepIsLiteralAndAnIndexHit(t *testing.T) {
 	c, ctx := live(t)
 	sub := Index{Name: "probe.text.substring", Spec: helix.NodeSubstringIndex(probeLabel, "text")}

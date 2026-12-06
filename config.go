@@ -20,7 +20,6 @@ import (
 	"math"
 	"net/url"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -453,9 +452,6 @@ func (c *Config) NewRepoAt(ctx context.Context, client *helixdb.Client, width ui
 		var optIn []helixdb.Index
 		if c.FTSNorm {
 			optIn = append(optIn, helixdb.NormalisedIndex())
-		}
-		if slices.Contains(c.Tools, mcp.GroupLiteral) {
-			optIn = append(optIn, helixdb.SubstringIndex()) // the literal search's: built where its group is on
 		}
 		if _, err := client.EnsureWith(ctx, width, optIn...); err != nil {
 			return nil, err //nolint:wrapcheck // the error is the doctor's own ("index …: …": what is missing and the fix); a prefix here hid it
