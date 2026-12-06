@@ -220,6 +220,56 @@ concept view and its frontmatter; the lease is data since the content browser: `
 read; `skills` writes Skill concepts only, `write` and `admin` do not imply
 it and it does not imply `write`.
 
+## The views
+
+The screens that draw the data as a picture — the map first; the pulse and
+the funnel follow it. One grammar for every view of the data, and a mark
+whose meaning is not here is not drawn.
+
+- **A star is a concept.** Its size is the square root of its chunks
+  (clamped, 3 to 12 px); its hue is its `type` — the name hashed around the
+  wheel, the same on every load, so a type keeps its hue wherever it is
+  drawn; its lightness is its status: `stable` bright, `draft` dim,
+  `deprecated` an outline only. A ring in the accent ink marks
+  `human-reviewed` and `verified`. A halo of small dots around a star is the
+  episodes waiting for it.
+- **A line is a link.** A link with one end outside the view — a concept the
+  limit left out, a task — ends in a faint dashed stub leaving the star, away
+  from the centre: the map says where the rest of the graph is instead of
+  hiding it.
+- **Time is brightness.** Nothing moves unless the user asks — the view is an
+  instrument, not a screen saver: at most one slow drift, stopped when the
+  pointer rests, and none under `prefers-reduced-motion`. No view drifts yet.
+- **Every view answers one question and names it** in a line above itself,
+  and every mark can be read as text — a table or a list under the canvas,
+  reachable by keyboard: what is drawn is never the only way to the data.
+- **The data is the admin API's.** An answer is never the whole graph: a view
+  takes the top of a ranking and says how many it left out. A node carries
+  identifiers and counters — never a text; no model is called.
+- The palette, the type and the spacing are the tokens above. No dependency
+  without a reason in the step's report, and the app ships as one script
+  under a hash.
+
+**The map (`/map`).** A bundle as a sky. The question above it: «what is in
+this bundle, how is it connected, and where are the islands — at a glance,
+before any search». One read, `GET /api/admin/bundles/{slug}/graph`: in path
+order while the bundle fits the view's limit, the most linked first when it
+does not, and the line under the search says how many stars were left out. A
+task is not drawn (the Board has it) and is counted. The canvas is painted
+once, at rest: a force layout by hand — repulsion, the links' springs, a
+mild pull to the centre — computed in idle slices, seeded on a spiral so that
+no load differs from another; nothing is drawn before it is at rest and
+nothing moves after it. The wheel zooms about the pointer, a drag moves the
+map, and the arrows, + and − do the same for a keyboard. A star's title and
+path follow the pointer from what the page holds: no request. A click opens
+the concept beside the canvas, in the reader the content browser uses, with
+the star's own facts; a click on empty space closes it; «Open in Browse» is
+the whole pane. A search lights the stars whose title or path match and dims
+the rest, the legend under it names every mark, and the list under the
+canvas — closed until asked for — is the same data. The bundle is chosen in
+the switcher above the map. The stars' lightness and chroma are the canvas's
+tokens (`.map-canvas`), so the dark mode is drawn, not inverted.
+
 ## Rules for changes
 
 - No inline script or style: the Content-Security-Policy has no
@@ -230,7 +280,8 @@ it and it does not imply `write`.
 - A change to `ui/` is followed by `npm run build` there and a commit of
   `static/`; the bundle's hash fails the test otherwise.
 - The navigation is by task, not by the API: Search, Browse, Board, Queue,
-  State, Logs, Tokens — seven sections in `ui/src/shell.jsx`, a route each.
+  Map, State, Logs, Tokens — eight sections in `ui/src/shell.jsx`, a route
+  each.
   A screen is added there (`SCREENS`); until it is, its section says so and
   links the old page.
 - API strings reach the DOM through `textContent` (and the node builder,
@@ -376,6 +427,11 @@ system Chrome, no browser download), twice:
    and a create's announce named no title. **Not run yet:** the drive against
    a live instance (a login, an agent over `/mcp`), and the AA contrast gate
    on this screen.
+
+9. **The map (2026-12-06).** Not run yet: the drive against a stub or a live
+   instance, the three widths, the AA contrast gate, and the time 897 stars
+   take to settle. The report of the step that built it carries them when
+   they are run.
 
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
