@@ -389,3 +389,30 @@ runs record the files' SHA-256, the R@5 half is `capsa eval compare` over all 70
 R@1 half is read from its paired counts. `fusion-abs` has no gate file and no run here: `Options.BM25Max` is not
 exported on `main`.
 
+
+### The benchmark corpus — the first set measured
+
+Measured 2026-12-06, 22:49 → 22:57 UTC on the tree `cc15afa`: one in-memory server, the import in the vector run (898
+concepts, 5,758 chunks embedded, none failed or pending), the embeddings through OpenRouter at **0,035 USD** for the set. The
+two legs reproduce the published figures **to the decimal**: the vector leg is `models.md` §7's row of 1024 (58,6 / 78,6 /
+84,3 / 92,9, MRR@10 0,701), the word leg X1's (30,0 / 50,0 / 58,6 / 67,1, 0,419). Questions are the 70 answerable, read on
+the whole set. The paired counts are `capsa eval compare`'s, **the vector leg alone · both · the arm alone**; the interval is a
+paired bootstrap of the difference over the questions (10 000 resamples, seed 42); Δ is in points of R@5 against each leg.
+
+| arm | R@1 | R@3 | R@5 | R@10 | MRR@10 | R@1 paired | R@5 paired | Δ R@5 vs vectors | Δ R@5 vs words | Δ MRR@10 vs vectors [95 %] | Δ MRR@10 vs words [95 %] | hits | bytes | the fourth line |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `vector` | 58.6 | 78.6 | 84.3 | 92.9 | 0.701 | — | — | — | +25.7 | — | +0.282 [+0.164, +0.399] | 50 | 58052 | — |
+| `fts` | 30.0 | 50.0 | 58.6 | 67.1 | 0.419 | — | — | -25.7 | — | -0.282 [-0.398, -0.164] | — | 50 | 60765 | — |
+| `rrf-60` | 40.0 | 71.4 | 78.6 | 88.6 | 0.566 | 16 · 25 · 3 | 8 · 51 · 4 | -5.7 | +20.0 | -0.136 [-0.220, -0.055] | +0.147 [+0.076, +0.219] | 86.9 | 103245 | **no**: R@5 -4, R@1 -13 |
+| `w-06` | 44.3 | 72.9 | 77.1 | 88.6 | 0.604 | 15 · 26 · 5 | 8 · 51 · 3 | -7.1 | +18.6 | -0.098 [-0.186, -0.010] | +0.185 [+0.116, +0.256] | 86.9 | 103245 | **no**: R@5 -5, R@1 -10 |
+| `maxmin-03` | 37.1 | 60.0 | 70.0 | 75.7 | 0.497 | 24 · 17 · 9 | 13 · 46 · 3 | -14.3 | +11.4 | -0.204 [-0.318, -0.089] | +0.078 [+0.043, +0.117] | 86.9 | 103245 | **no**: R@5 -10, R@1 -15 |
+| `rrf-60+cut-05` | 40.0 | 71.4 | 78.6 | 80.0 | 0.556 | 16 · 25 · 3 | 8 · 51 · 4 | -5.7 | +20.0 | -0.145 [-0.232, -0.062] | +0.137 [+0.067, +0.210] | 9.4 | 10883 | **no**: R@5 -4, R@1 -13 |
+| `w-06+cut-05` | 44.3 | 72.9 | 77.1 | 84.3 | 0.599 | 15 · 26 · 5 | 8 · 51 · 3 | -7.1 | +18.6 | -0.103 [-0.192, -0.013] | +0.180 [+0.111, +0.252] | 9.6 | 10852 | **no**: R@5 -5, R@1 -10 |
+| `maxmin-03+cut-05` | 37.1 | 60.0 | 70.0 | 75.7 | 0.497 | 24 · 17 · 9 | 13 · 46 · 3 | -14.3 | +11.4 | -0.204 [-0.318, -0.089] | +0.078 [+0.043, +0.117] | 9.5 | 11168 | **no**: R@5 -10, R@1 -15 |
+
+**On the benchmark corpus no fusion is ahead of the vector leg: all six fail the fourth line.** Every arm is 5,7 to 14,3
+points of R@5 under it — four to ten questions of 70 where one is allowed — and ten to fifteen questions under at R@1 where
+two are; every interval of MRR@10 against the vector leg lies below zero. They are ahead of the word leg everywhere, but the
+word leg is 25,7 points under the vector one: the fusion lands between the two legs and nearer the words. `w-06` is the
+least behind (`rrf-60` is its equal at R@1 and under it at R@5), `maxmin-03` the most. The cut changes nothing at R@5 and
+costs MRR@10 — the first five are its own arm's.
