@@ -46,11 +46,11 @@ map in the binary.
 /api/admin/login`); `GET /api/admin/me` says whether a session is open, and a
 401 on any route returns to the form, which keeps the route it came from. The
 session is a cookie the admin API alone reads, HttpOnly; no token is pasted or
-kept: nothing sensitive — a token, a session, a query — reaches a storage or a
-URL. A session carries the `admin` scope and no bundle restriction, so nothing
-in the console is a dead end behind a 403. The console and the login answer a
-loopback peer alone; from outside is the operator's tunnel or TLS proxy, never
-a port of capsa's ([journal 027](../../docs/journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md), 3).
+kept: nothing sensitive — a token, a session, a query — reaches a storage of
+the browser or the page's address. A session carries the `admin` scope and no
+bundle restriction, so nothing in the console is a dead end behind a 403. The
+console and the login answer a loopback peer alone; from outside is the
+operator's tunnel or TLS proxy, never a port of capsa's ([journal 027](../../docs/journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md), 3).
 Without JavaScript the page is one notice and nothing else: no view waits for
 a script that will not come.
 
@@ -158,8 +158,12 @@ latency, count — filtered by tool and mode (the log keeps no bundle), and a
 row runs its query again from what the page holds. **What the agent gets**
 sits under each table, closed: its line names the count of bytes, and the open
 form is the same answer as `memory_search` shapes it, before the tool's byte
-budget. The query is content: it lives in the page's memory alone, never in a
-URL or a storage.
+budget. The query is content: it lives in the page's memory alone — never in
+the page's address, a link or a history row — and never in a storage of the
+browser. The request that runs it is the admin API's own
+`GET /api/admin/search?q=`: its query string carries the text. A proxy set
+before the console writes the URLs it proxies to its own access log, that one
+among them.
 
 **The content browser** (`/browse`). The bundles — each with its counts and
 the state of its indexing — then a bundle as the finding-aid viewer: the
@@ -261,19 +265,23 @@ with a primary button — nothing here writes. **The change feed**: time, kind,
 actor, bundle, path and version, newest first, a row opening what it changed
 (a concept in the reader, a task on its board, a bundle in the browser);
 filtered by kind (a group or one kind), by bundle — the route's own filter, so
-the page stays one bound whatever the size of the log — and by actor. **The
-first page is one request**: the newest rows of the page's own filter, read
-backwards under it, so a bundle shows its newest changes whatever other
-bundles wrote after them; its cursor is the head of the whole log. **Live is a
-switch**: on, the page is polled from its cursor every 5 s while the tab is
+the page stays one bound whatever the size of the log — and by actor. Kind and
+actor are the page's own, over the rows it read: under them the page shows
+what is among the newest hundred rows of that bundle — of the installation
+when none is named — not of its whole log, so a kind whose newest change is
+older than that shows an empty page, and Live, which resumes at the head,
+does not bring it back. **The first page is one request**: the newest rows of
+the page's own filter, read backwards under it, so a bundle shows its newest
+changes whatever other bundles wrote after them; its cursor is the head of the
+whole log. **Live is a switch**: on, the page is polled from its cursor every 5 s while the tab is
 shown and the **live line** says «updated N s ago» — never a pulsing dot; off,
 nothing is asked and the line says so. **The audit rows** — every row of the
 installation with the detail the store wrote (identifiers in the monospace,
 never a body) in an openable `details`, read again when the feed sees the log
 move. **The query log** — the newest searches with mode, latency, hits and the
 top score, filtered by tool and mode (the log keeps no bundle), and «Run
-again» carrying the row's number into the playground: a query text travels in
-no URL.
+again» carrying the row's number into the playground: no link carries a query
+text.
 
 **Tokens and bundles** (`/tokens`). Two tables under one heading, and the two
 forms on the side. The tokens: a row a token — the name, the prefix, the
