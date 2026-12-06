@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -361,7 +362,26 @@ type putOutput struct {
 	// neither: a clean write answers as it always did. A warning costs
 	// the write nothing; okf_lint shows the findings.
 	Lint *service.LintCounts `json:"lint,omitempty"`
+	// Candidates are at most storeCandidates concepts of the same bundle
+	// whose words meet the stored title's — neighbours to link, never
+	// duplicates: the server judges nothing and writes no link, the agent
+	// does (memory_edit, or the body). Absent when the title has no word or
+	// the search found none (linkCandidates).
+	Candidates []linkCandidate `json:"candidates,omitempty"`
 }
+
+// linkCandidate is a concept a write may be linked to: its path and title.
+type linkCandidate struct {
+	Path  string `json:"path"`
+	Title string `json:"title"`
+}
+
+// storeCandidates is how many concepts a write's answer proposes to link.
+const storeCandidates = 3
+
+// candidateTitleBytes is how much of a candidate's title the answer carries;
+// a path is whole, it is the handle the agent writes.
+const candidateTitleBytes = 120
 
 // editInput mirrors the service's Edit field by field, in snake_case.
 type editInput struct {
@@ -677,7 +697,58 @@ func (s *Server) put(ctx context.Context, _ *gomcp.CallToolRequest, in putInput)
 	}
 	out = putOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Created: created, Status: v.Status, TrustTier: v.TrustTier, Changed: v.Changed}
 	out.Lint = s.lintCounts(v)
+	out.Candidates = s.linkCandidates(ctx, tok, v)
+	// Over the byte budget, the candidates go first, from the end.
+	for !s.fits(&out) && len(out.Candidates) > 0 {
+		out.Candidates = out.Candidates[:len(out.Candidates)-1]
+	}
 	return nil, out, nil
+}
+
+// linkCandidates are the concepts a stored concept may be linked to: at most
+// storeCandidates of its bundle, found by the words of its title on the
+// word leg of the service's Search — the exported door, never the store —
+// under the token's bundle restriction as every search, and in the query
+// log as every search: a write that answers with candidates costs one word
+// search. The server judges nothing and writes no link, and the concept
+// just written is never its own candidate. A search that fails, or finds
+// nothing, costs the candidates and nothing else: the write is stored and
+// its answer says what it always said.
+func (s *Server) linkCandidates(ctx context.Context, tok *store.Token, v *service.ConceptView) []linkCandidate {
+	title := strings.TrimSpace(v.Title)
+	if title == "" {
+		return nil
+	}
+	res, err := s.svc.Search(ctx, tok, &service.Query{Text: title, Bundle: v.Bundle, Mode: service.ModeWord, Limit: 2 * storeCandidates})
+	if err != nil {
+		return nil
+	}
+	var out []linkCandidate
+	seen := make(map[string]bool, storeCandidates)
+	for i := range res.Hits {
+		h := &res.Hits[i]
+		if h.Path == v.Path || h.Bundle != v.Bundle || seen[h.Path] {
+			continue
+		}
+		seen[h.Path] = true
+		out = append(out, linkCandidate{Path: h.Path, Title: clipRunes(h.Title, candidateTitleBytes)})
+		if len(out) == storeCandidates {
+			break
+		}
+	}
+	return out
+}
+
+// clipRunes is s cut to at most limit bytes, ending at a character's edge.
+func clipRunes(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	end := limit
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
 }
 
 func (s *Server) deprecate(ctx context.Context, _ *gomcp.CallToolRequest, in deprecateInput) (*gomcp.CallToolResult, deprecateOutput, error) {

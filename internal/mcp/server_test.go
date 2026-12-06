@@ -1725,6 +1725,61 @@ func jsonNumber(v any) string {
 // creates only, n must be the stored version. A conflict names both versions
 // and what to do; a create-only refusal says the concept exists; a retried
 // write whose content is stored is a no-op success; changed is always said.
+// TestStoreAnswersCandidates: a write's answer names the concepts to link —
+// at most three of the bundle whose words meet the stored title's, never
+// itself, one per concept — found by the word search, which the query log
+// counts as every search; a title no stored word meets answers without the
+// key.
+func TestStoreAnswersCandidates(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["writer"])
+	note := func(title, body string) string {
+		return "---\ntype: Note\ntitle: " + title + "\n---\n# " + title + "\n\n" + body + "\n"
+	}
+	write := func(path, title, body string) map[string]any {
+		return e.must("memory_store", fmt.Sprintf(`{"bundle":"ops","path":%q,"content":%s}`, path, js(note(title, body))))
+	}
+	paths := func(r map[string]any) []string {
+		items, _ := r["candidates"].([]any)
+		out := make([]string, 0, len(items))
+		for _, it := range items {
+			c := it.(map[string]any)
+			assert.Len(t, c, 2, "path and title alone")
+			assert.NotEmpty(t, c["title"])
+			out = append(out, c["path"].(string))
+		}
+		return out
+	}
+	queries := func() int {
+		q, err := f.svc.RecentQueries(t.Context(), 1000)
+		require.NoError(t, err)
+		return len(q)
+	}
+	before := queries()
+	write("payments/refunds", "Card refund flow", "How a card payment is refunded.")
+	write("payments/chargebacks", "Chargeback handling", "How a card chargeback is handled.")
+	write("office/supplies", "Office supplies", "Where the pens are.")
+	assert.Equal(t, 3, queries()-before, "a write with a title costs one word search, logged")
+
+	got := paths(write("payments/disputes", "Card payment disputes", "How a card dispute is opened."))
+	assert.ElementsMatch(t, []string{"payments/refunds", "payments/chargebacks"}, got, "the concepts sharing a word of the title, never itself, never a stranger")
+	// At most three, whatever the bundle holds.
+	for _, p := range []string{"a/one", "a/two", "a/three", "a/four"} {
+		write(p, "Card payment dispute", "A card payment dispute.")
+	}
+	assert.Len(t, paths(write("a/five", "Card payment dispute", "A card payment dispute.")), storeCandidates)
+	assert.GreaterOrEqual(t, queries()-before, 8, "every write searched")
+
+	// A title no stored word meets: the key is absent, not empty.
+	r := write("office/desks", "Desk booking", "Book a desk.")
+	_, has := r["candidates"]
+	assert.False(t, has)
+	// The answer stays what it was beside the candidates.
+	for _, k := range []string{"bundle", "path", "version", "created", "status", "trust_tier", "changed"} {
+		assert.Contains(t, r, k)
+	}
+}
+
 func TestPutExpectedVersion(t *testing.T) {
 	f := newFixture(t)
 	e := f.endpoint(t, f.plain["writer"])
