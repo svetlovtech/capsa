@@ -138,7 +138,15 @@ through a loopback proxy until they are merged; `internal/adminui/DESIGN.md`,
 «Checking the page»). The old page — its mount `/admin/legacy/`, its files
 and its tests — is removed in `3d1427a`, on the tree where all seven screens
 are joined (2026-12-06): a bookmark of the mount answers the application's
-page. The board: the read and the move in `12b3099`, the
+page. With the removal: the catalogue's table scrolls inside its pane —
+at 390px it widened the page, a defect the drive of the removal found —
+in `6fb8f7f`; `internal/adminui/DESIGN.md` is rewritten for the application
+in `8c9947e` and `fa801ac` — the words, the tokens as the bundle has them
+in both modes, the navigation by the three users' tasks, a paragraph a
+screen, every drive with its count, and the slop audit of the built page,
+which leaves two findings open (the episode log's Content column at 390px
+has no least width; every checkbox is the browser's own blue); the landing
+page's dead `seal` registration is cut in `90d9069`. The board: the read and the move in `12b3099`, the
 screen in `0c53ab0` with the three defects of its drive against a stub fixed
 in `808188a` — 47 checks against the stub, then 52, 0 failures, against a
 live instance on 2026-12-06 (a login, four tasks created through the admin
