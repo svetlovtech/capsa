@@ -515,11 +515,12 @@ func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, b
 	return s.CreateTokenWithGroups(ctx, actor, name, scopes, bundles, nil)
 }
 
-// TokenGroups is every name a token's own tool groups may hold: the five
-// groups of CAPSA_TOOLS and `core`, the tools every agent needs
-// (docs/mcp.md §3). The MCP package cannot be imported here — it imports
-// this one — so a test there holds the two lists equal.
-var TokenGroups = []string{"memory", "consolidate", "tasks", "skills", "lint", "core"}
+// TokenGroups is every name a token's own tool groups may hold: the groups
+// of CAPSA_TOOLS — the five that are on by default and `literal`, which is
+// not — and `core`, the tools every agent needs (docs/mcp.md §3). The MCP
+// package cannot be imported here — it imports this one — so a test there
+// holds the two lists equal.
+var TokenGroups = []string{"memory", "consolidate", "tasks", "skills", "lint", "core", "literal"}
 
 // ErrInvalidToolGroup is a token's tool group that is no group's name.
 var ErrInvalidToolGroup = errors.New("invalid tool group")

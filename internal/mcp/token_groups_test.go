@@ -33,7 +33,7 @@ func TestParseGroupsHoldsCore(t *testing.T) {
 	assert.Equal(t, []string{"core", "memory"}, got, "both are kept as written: the meet reads core within memory")
 	// The service's names for a token's groups are the server's.
 	assert.ElementsMatch(t, groupNames, service.TokenGroups)
-	assert.Len(t, groupNames, len(AllGroups)+1)
+	assert.Len(t, groupNames, len(AllGroups)+2) // beside the default groups: core, and literal — the one that is off by default
 }
 
 // The catalog a token sees is the installation's groups met with the
