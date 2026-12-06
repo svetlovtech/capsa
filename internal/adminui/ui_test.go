@@ -321,6 +321,48 @@ func TestEveryIconIsDefined(t *testing.T) {
 	assert.Positive(t, used)
 }
 
+// TestEveryJsxComponentIsBound: a component a page uses is imported or
+// declared in its file. The build refuses nothing here — an undeclared name
+// stays a global in the bundle, and the render that reaches it throws: a hit
+// of the playground named `Link` without importing it (2026-12-06), and no
+// test saw it until a screen linked to one.
+func TestEveryJsxComponentIsBound(t *testing.T) {
+	tag := regexp.MustCompile(`<([A-Z][A-Za-z0-9_]*)`)
+	clause := regexp.MustCompile(`(?s)\bimport\s+(.+?)\s+from\s+['"]`)
+	declared := regexp.MustCompile(`(?m)^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)`)
+	used := 0
+	for name, text := range sources(t, ".jsx") {
+		bound := map[string]bool{"React": true}
+		for _, m := range clause.FindAllStringSubmatch(text, -1) {
+			spec := m[1]
+			if i := strings.Index(spec, "{"); i >= 0 {
+				for _, part := range strings.Split(spec[i+1:strings.LastIndex(spec, "}")], ",") {
+					if j := strings.LastIndex(part, " as "); j >= 0 {
+						part = part[j+4:]
+					}
+					part = strings.TrimSpace(part)
+					bound[strings.TrimPrefix(part, "type ")] = true
+				}
+				spec = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(spec[:i]), ","))
+			}
+			spec = strings.TrimSpace(strings.TrimPrefix(spec, "type "))
+			if strings.HasPrefix(spec, "* as ") {
+				bound[strings.TrimSpace(strings.TrimPrefix(spec, "* as "))] = true
+			} else if spec != "" {
+				bound[spec] = true
+			}
+		}
+		for _, m := range declared.FindAllStringSubmatch(text, -1) {
+			bound[m[1]] = true
+		}
+		for _, m := range tag.FindAllStringSubmatch(text, -1) {
+			used++
+			assert.True(t, bound[m[1]], name+" uses a component it neither imports nor declares: "+m[1])
+		}
+	}
+	assert.Positive(t, used)
+}
+
 // TestBundleMatchesItsSources fails when the committed bundle was not built
 // from the sources beside it: scripts/finish.mjs writes the hash of ui/ — every
 // file, node_modules aside — into static/.build-hash after `npm run build`,
