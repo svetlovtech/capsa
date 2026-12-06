@@ -42,7 +42,7 @@ Ask the cover question from the example. To save a new decision, ask your assist
 
 [![ghcr.io/svetlovtech/capsa:edge](https://img.shields.io/badge/ghcr.io-svetlovtech%2Fcapsa%3Aedge-333333?logo=docker&labelColor=555)](https://github.com/svetlovtech/capsa/pkgs/container/capsa) [![MCP 2026-07-28](https://img.shields.io/badge/MCP-2026--07--28-333333)](https://modelcontextprotocol.io/specification/2026-07-28/) [![PRs welcome](https://img.shields.io/badge/PRs-welcome-00675a)](CONTRIBUTING.md)
 
-**capsa** is a memory and knowledge base for AI agents over a HelixDB server you run yourself. It stores [OKF](https://okf.md) (Open Knowledge Format) markdown bundles — typed concepts with YAML frontmatter and links — that an agent **searches by meaning and by words**, reads whole, writes under a version check, remembers raw notes into and consolidates into knowledge, all over MCP (Streamable HTTP at `/mcp`, or stdio through `capsa mcp`). **capsa calls no model:** a search is an embedding and a sort, and what a remembered note becomes is the agent's decision — capsa records it. It stores plaintext; there is no encryption setting ([where it went](#where-encryption-went)). Nothing is hosted but the database. Landing page: [svetlovtech.github.io/capsa](https://svetlovtech.github.io/capsa/).
+**capsa** is a memory and knowledge base for AI agents over a HelixDB server you run yourself. It stores [OKF](https://okf.md) (Open Knowledge Format) markdown bundles — typed concepts with YAML frontmatter and links — that an agent **searches by meaning and by words**, reads whole, writes under a version check, remembers raw notes into and consolidates into knowledge, all over MCP (Streamable HTTP at `/mcp`, or stdio through `capsa mcp`). **capsa calls no model:** a search is an embedding and a sort, and what a remembered note becomes is the agent's decision — capsa records it. It stores plaintext; there is no encryption setting. Nothing is hosted but the database. Landing page: [svetlovtech.github.io/capsa](https://svetlovtech.github.io/capsa/).
 
 ## Three pillars
 
@@ -69,12 +69,11 @@ It is not for everyone, and these are honest refusals:
 
 - **A personal assistant's memory out of the box.** capsa decides nothing for the agent, forgets nothing by itself (`stale_after` is the author's to write, and a concept past it comes back flagged `stale`), keeps no user profile and takes text alone — for profiles and forgetting, mem0, Supermemory, Honcho and Zep are built for that. A question about «when» is not refused, it is bounded: no tool takes a date as a filter, and the answer is the dates a write names.
 - **Documents that are not text**: PDF, OCR, connectors to a drive or a mailbox, SSO, a support contract. Markdown goes in; PDF and OCR are a non-goal.
-- **An installation that cannot carry its own safety.** The engine is at 0.0.x, with no authentication, no backup of its own and no encryption: [a copy of the data](#a-copy-of-the-data) is the operator's to take, and the server's protection is the operator's to configure.
 - **A proven answer quality on a memory benchmark today.** What is measured through the product is retrieval — file-level recall, on a private corpus and in public on two sets of BEIR and on LoCoMo ([docs/eval/](docs/eval/)) — never how well a conversation is answered.
 
 ## Get it
 
-**Status (2026-12-06).** `0.2.0` is the first release of the build on HelixDB — the one this README describes. Its tag publishes the six archives (linux, macOS and Windows, amd64 and arm64: `capsa`, `LICENSE`, `README.md` and `THIRD-PARTY.md`), `checksums.txt`, an SBOM an archive, the six Linux packages, the image `ghcr.io/svetlovtech/capsa:0.2.0`, the Scoop manifest, the Homebrew cask and the entry of the MCP Registry. The one release before it, `v0.1.0` of 2026-12-02, ran on a store that is gone: it was removed on 2026-12-05 with its tag, and `go.mod` retracts it — name the version, `@v0.2.0`, where a command takes `@latest`. The ways to get it:
+**Status (2026-12-06).** `0.2.0` is the first release of the build on HelixDB — the one this README describes. Its tag publishes the six archives (linux, macOS and Windows, amd64 and arm64: `capsa`, `LICENSE`, `README.md` and `THIRD-PARTY.md`), `checksums.txt`, an SBOM an archive, the six Linux packages, the image `ghcr.io/svetlovtech/capsa:0.2.0`, the Scoop manifest, the Homebrew cask and the entry of the MCP Registry. Name the version, `@v0.2.0`, where a command takes `@latest`. There are no migrations on the graph: a missing index is built at every start, and an index that exists with another definition is refused, never dropped — `capsa doctor` names it. `0.1.0` is retracted; a store of it comes over through its files ([the changelog](CHANGELOG.md)). The ways to get it:
 
 | Way | Command | What you get |
 | --- | --- | --- |
@@ -262,7 +261,7 @@ Keep the Basic Memory export for attachments. capsa preserves links in the Markd
 
 Three things carry a meaning beyond a document ([docs/tasks-skills.md](docs/tasks-skills.md) has the model).
 
-A **task** is `type: Task` with its lifecycle in the OKF `status` field and its dependencies in the extension key `x-capsa-depends-on`. Two agents that claim the same task get exactly one winner; a task never stays `in_progress` because a worker died — the lease lasts `CAPSA_TASK_LEASE_SECONDS` (900 by default), is renewed by calling `task_claim` again, and the server returns a task whose lease ran out to `open`; `task_update` closes a task as `done` or `failed`, and it also `cancel`s an open task — a claimed one by its holder alone — and `reopen`s a closed one. The board has an order: a task's `rank` is the `x-capsa-rank` of its file, or its creation's instant, and `task_claim next` takes the lowest first. A worker says where it stopped in `task_note`; the journal's head rides the claim's answer and its count is on `task_list`. A lease names who holds it — a session, a harness and a machine, from the transport where they are sent; and while a lease is live, no write path changes the task but its holder's. Tasks are not current knowledge: `memory_search` and the default `memory_list` leave them out, `task_list` shows them.
+A **task** is `type: Task` with its lifecycle in the OKF `status` field and its dependencies in the extension key `x-capsa-depends-on`. Two agents that claim the same task get exactly one winner; a task never stays `in_progress` because a worker died — the lease lasts `CAPSA_TASK_LEASE_SECONDS` (900 by default), is renewed by calling `task_claim` again, and the server returns a task whose lease ran out to `open`; `task_update` closes a task as `done` or `failed`, and it also `cancel`s an open task — a claimed one by its holder alone — and `reopen`s a closed one. The board has an order: a task's `rank` is the `x-capsa-rank` of its file, or its creation's instant, and `task_claim next` takes the lowest first. A task's rank travels in its file on an export and an import, and its notes do not — a note is a node behind the task, not a part of its file ([docs/tasks-skills.md](docs/tasks-skills.md)). A worker says where it stopped in `task_note`; the journal's head rides the claim's answer and its count is on `task_list`. A lease names who holds it — a session, a harness and a machine, from the transport where they are sent; and while a lease is live, no write path changes the task but its holder's. Tasks are not current knowledge: `memory_search` and the default `memory_list` leave them out, `task_list` shows them.
 
 A **skill** is `type: Skill` — the instruction text an agent follows, written only under the `skills` scope, so an agent cannot rewrite the skills it runs under. A skill is a folder: `<name>/SKILL.md` and its files (UTF-8 text, at most 64 KiB a file and 64 files a skill) are stored with the concept and written in the concept's own request ([docs/skills.md](docs/skills.md)).
 
@@ -375,8 +374,8 @@ That is the whole of it: no key, nothing to rotate — and every backup is the k
 
 ### Security model in ten lines
 
-1. **As safe as the one HelixDB server that holds it.** capsa stores plaintext and has no encryption ([where it went](#where-encryption-went)). Harden the server and encrypt the backups ([the recipe](#the-servers-protection)).
-2. The structure is in the clear — paths, types, tags, statuses, bundle titles and the link graph — as it was in 0.1.0, whatever that version sealed.
+1. **As safe as the one HelixDB server that holds it.** capsa stores plaintext and has no encryption. Harden the server and encrypt the backups ([the recipe](#the-servers-protection)).
+2. The structure is in the clear — paths, types, tags, statuses, bundle titles and the link graph.
 3. The vectors are plaintext: a function of the text. Embedding inversion reconstructs part of a chunk's text (the measured rates are in [SECURITY.md](SECURITY.md); nothing has been measured on `bge-m3`, Qwen3-Embedding or Russian). Treat a stored vector as the text it came from.
 4. The capsa process works with plaintext in memory: anyone who can run code as that user reads the knowledge and reaches the server as capsa.
 5. The embeddings provider sees every chunk, every episode while it waits and every query in plaintext — the first endpoint and the fallback alike; the reranker, when on, sees the query and the best chunk of each of its candidates. `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` is a request to the providers, not a guarantee. A local endpoint keeps the text on your host.
@@ -384,15 +383,7 @@ That is the whole of it: no key, nothing to rotate — and every backup is the k
 7. Anyone with a valid token reads plaintext: tokens are the access control. A token is `mem_` plus 32 random base64url characters, shown once and stored as a hash; no default token exists — the first is minted with the CLI.
 8. Scopes are `read`, `write`, `skills` and `admin`, with an optional bundle restriction that holds in every search mode and on every read and write: a foreign bundle answers 404 on reads, 403 on writes. A bundle-restricted admin token sees its bundles only — the routes of the whole installation answer 403. The console's session cookie is a token's equal on the admin API alone — the `admin` scope, no bundle restriction, a loopback peer — and `/mcp` reads no cookie.
 9. The server speaks plain HTTP on loopback and has no TLS: expose it only behind a TLS reverse proxy. JSON bodies are capped at 4 MiB; nothing is rate limited but the console's login (four failures of one login or one peer in a minute: 429 for the rest of it).
-10. Nothing here reads a value capsa 0.1.0 sealed, and no setting takes a key: there is none to give ([from 0.1.0](#from-010)).
-
-### Where encryption went
-
-capsa 0.1.0 could seal each value with a content key; the option was removed on 2026-12-03 — [journal 020](docs/journal/020-2026-12-03-encryption-is-removed.md) has the decision and [journal 018](docs/journal/018-2026-12-03-the-plaintext-mode-is-the-main-path.md) the measurements behind it. It never hid the structure or the vectors, and it cost the word search and a key to lose. If the requirement for text closed to whoever administers the store returns, it returns as a design with its own journal.
-
-## From 0.1.0
-
-**Files only.** Nothing here reads a database of 0.1.0 — or of the 0.2.x line, which was never released. A store comes over through its files: `capsa export` with the old binary — its content key in the environment, if it had one — then `capsa import` here. A task's rank travels in its file as `x-capsa-rank`, so the board's order survives the round trip; a task's notes do not — a note is a node behind the task, not a part of its file ([docs/tasks-skills.md](docs/tasks-skills.md)). Episodes, tokens, the audit log and the query log have no export: they start empty, and the first token is minted again. There are no migrations on the graph: a missing index is built at every start, and an index that exists with another definition is refused, never dropped — `capsa doctor` names it.
+10. No setting takes a key — there is none to give: every copy of the data is the knowledge base in the clear unless its cipher is on.
 
 ## Configuration
 
@@ -574,7 +565,7 @@ The fourth kind runs over private material and skips without it, on purpose. Bef
 3. Skills over MCP (`io.modelcontextprotocol/skills`) and installing a skill into a folder; the admin console as a React application with a Kanban board ([journal 027](docs/journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md)).
 4. The presets measured on the graph: which model, width and reranker earn their price.
 
-**Decided, not built:** encryption — removed, and not coming back as a setting ([where it went](#where-encryption-went)); push — the official Go SDK cannot send a server notification yet, so the feed and the automation carry it, and no private protocol is built ([docs/mcp.md](docs/mcp.md) §6a).
+**Decided, not built:** push — the official Go SDK cannot send a server notification yet, so the feed and the automation carry it, and no private protocol is built ([docs/mcp.md](docs/mcp.md) §6a).
 
 ## License
 
