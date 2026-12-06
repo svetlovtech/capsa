@@ -3,7 +3,7 @@
    every demonstration sits in its final state and the terminal is full.
    Groups: the tools filter. The demonstrations: the hero's loop, the
    retrieval path, the queue, a claim race, the feed, a file round trip,
-   the bars and the sealed row; the terminal types the five-minute path.
+   the bars; the terminal types the five-minute path.
    1. Tabs for the ways to install, with the keyboard moving between them.
    2. Copy buttons beside the commands and client entries.
    3. A group filter over the tools table.
@@ -259,19 +259,6 @@
     null,
     true
   );
-  // The sealed row seals in its plate, when the plate comes into view.
-  add(
-    'seal',
-    [
-      [500, 1],
-      [1500, 2],
-      [2500, 3],
-      [3600, 4],
-    ],
-    null,
-    true
-  );
-
   // The queue: the inbox, then the drafts, the edits, the review, the noop,
   // the marks and the feed.
   add(

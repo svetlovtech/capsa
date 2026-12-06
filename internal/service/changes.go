@@ -23,7 +23,8 @@ type Change = store.Change
 // cursor to resume after: the last change's when more follow, otherwise the
 // head of the log — so a client that polls moves past the rows the feed
 // does not show (a write that changed nothing, a token's). HasMore says
-// whether another page follows.
+// whether another page follows. The console's first page (RecentChanges) is
+// the same rows newest first, with Next the head.
 type ChangePage struct {
 	Changes []Change `json:"changes"`
 	Next    int64    `json:"next"`
@@ -93,6 +94,66 @@ func (s *Service) Changes(ctx context.Context, tok *store.Token, since *int64, b
 		page.Next = max(head, rows[len(rows)-1].Cursor)
 	default:
 		page.Next = head // an empty page ends at the head: a cursor past it comes back with the head
+	}
+	return page, nil
+}
+
+// RecentChanges returns the newest changes, newest first — the console's
+// first page, where a page read from a cursor of the whole log would begin
+// after a bundle's last change and show nothing of it. The window is the
+// bundles' own: the newest rows of the bundle named, or of the token's
+// bundles when none is (the same rule as on Changes: a bundle the token may
+// not, or one that is not there, answers ErrNoBundle). Next is the head of
+// the whole log, where a poll resumes: a change that commits after the read
+// is the next page's. HasMore says older changes wait. limit as on the feed.
+func (s *Service) RecentChanges(ctx context.Context, tok *store.Token, bundle string, limit int) (*ChangePage, error) {
+	limit = feedLimit(limit)
+	bundleIDs, err := s.feedBundle(ctx, tok, bundle)
+	if err != nil {
+		return nil, err
+	}
+	rows, head, err := s.repo.RecentChanges(ctx, limit+1, bundleIDs)
+	if err != nil {
+		return nil, fmt.Errorf("changes: %w", err)
+	}
+	page := &ChangePage{Changes: []Change{}, Next: head}
+	if len(rows) > limit {
+		rows, page.HasMore = rows[:limit], true
+	}
+	page.Changes = rows
+	return page, nil
+}
+
+// AuditPage is one page of the audit log read from a cursor, oldest first:
+// every row with its detail — the console's second list, whole. Next is the
+// cursor to resume after: the last row's when one came, otherwise the cursor
+// asked. HasMore says whether another page follows.
+type AuditPage struct {
+	Audit   []store.AuditEntry `json:"audit"`
+	Next    int64              `json:"next"`
+	HasMore bool               `json:"has_more"`
+}
+
+// AuditSince returns the audit rows after the cursor since, oldest first —
+// a poll or a next page reads from where the last one stopped, never the
+// newest rows of the whole log again. It is the whole installation's log:
+// every row, with the detail the store wrote (never a concept's body), and
+// no bundle filter — the feed is the read that holds a token's restriction.
+// A cursor below zero is the beginning. limit as on the feed.
+func (s *Service) AuditSince(ctx context.Context, since int64, limit int) (*AuditPage, error) {
+	limit = feedLimit(limit)
+	since = max(since, 0)
+	rows, err := s.repo.AuditAfter(ctx, since, limit+1)
+	if err != nil {
+		return nil, fmt.Errorf("audit: %w", err)
+	}
+	page := &AuditPage{Audit: []store.AuditEntry{}, Next: since}
+	if len(rows) > limit {
+		rows, page.HasMore = rows[:limit], true
+	}
+	page.Audit = rows
+	if len(rows) > 0 {
+		page.Next = rows[len(rows)-1].ID
 	}
 	return page, nil
 }

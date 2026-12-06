@@ -7,16 +7,13 @@
 // and signs in through its login: the session is a cookie; no token is kept
 // in the browser.
 //
-// legacy/ is the console as it was before: one page without a framework, its
-// script, stylesheet and icon, served unchanged at /admin/legacy/ until each
-// of its sections has a screen of the new console. It keeps the admin token
-// in the browser's session storage and sends it only as a bearer header.
+// It is the application alone: the page as it was before — one page without
+// a framework, at /admin/legacy/ — is removed with its mount, its files and
+// its tests; a bookmark of it now answers the application's own page.
 //
-// The server mounts the two under prefixes it strips, since the old page
-// references its assets relative to itself and the new one under /admin/:
+// The server mounts it under a prefix it strips:
 //
 //	mux.Handle("GET /admin/", http.StripPrefix("/admin", adminui.Handler()))
-//	mux.Handle("GET /admin/legacy/", http.StripPrefix("/admin/legacy", adminui.LegacyHandler()))
 package adminui
 
 import (
@@ -34,11 +31,6 @@ import (
 //go:embed static
 var content embed.FS
 
-// legacyContent is the old page's files.
-//
-//go:embed legacy
-var legacyContent embed.FS
-
 // CSP is the Content-Security-Policy of every response: only same-origin
 // scripts, styles and requests. The page therefore carries no inline script
 // and no inline style — React's styles go through the CSSOM, the stylesheet
@@ -46,11 +38,9 @@ var legacyContent embed.FS
 const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'"
 
 // assets is static/ as a file system (the dot-prefixed hash file is not
-// embedded) and legacyAssets is legacy/. fs.Sub on an embedded directory
-// that exists at build time cannot fail.
+// embedded). fs.Sub on an embedded directory that exists at build time
+// cannot fail.
 var assets = sub(content, "static")
-
-var legacyAssets = sub(legacyContent, "legacy")
 
 func sub(fsys fs.FS, dir string) fs.FS {
 	s, err := fs.Sub(fsys, dir)
@@ -107,32 +97,6 @@ func Handler() http.Handler {
 			return
 		}
 		serveFile(w, r, assets, file, cache)
-	})
-}
-
-// LegacyHandler returns the old page for the mount /admin/legacy/: "/"
-// answers index.html, "/static/<file>" an asset, anything else 404. Only
-// GET and HEAD are served. index.html is revalidated on every load; the
-// assets, which never change content under the same name, cache for an hour.
-func LegacyHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		security(w)
-		if !readable(w, r) {
-			return
-		}
-		name := cleanPath(r.URL.Path)
-		var file, cache string
-		switch {
-		case name == "" || name == "index.html":
-			file, cache = "index.html", "no-cache"
-		case strings.HasPrefix(name, "static/"):
-			// legacyAssets is the page's directory itself: the lookup drops the prefix.
-			file, cache = strings.TrimPrefix(name, "static/"), "max-age=3600"
-		default:
-			http.Error(w, "not found", http.StatusNotFound)
-			return
-		}
-		serveFile(w, r, legacyAssets, file, cache)
 	})
 }
 
