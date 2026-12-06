@@ -459,10 +459,12 @@ Claude Code:
 claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer <token>"
 ```
 
-Claude Desktop (`claude_desktop_config.json`), Cursor / Windsurf
-(`.cursor/mcp.json`), Cline — clients differ on the type name; use what the
-client's docs call Streamable HTTP (`"type": "streamable-http"` or `"http"`,
-or no type with `"url"`):
+Cursor / Windsurf (`.cursor/mcp.json`), Cline — clients differ on the type
+name; use what the client's docs call Streamable HTTP
+(`"type": "streamable-http"` or `"http"`, or no type with `"url"`). Claude
+Desktop has no entry of this kind for a remote server: add the URL as a
+connector in its settings, or use its local form, `capsa token create
+--client claude-desktop --transport stdio` (step 5):
 
 ```json
 {
@@ -647,8 +649,8 @@ delete it — the document counts them (`claimed_left`) and stderr names the
 paths; import again once they are free. `capsa import` prints one JSON
 document: the statistics of the import with its indexing step inside
 (`embedded`: how many pending chunks were embedded; `failed`: how many the
-provider refused, each tried alone — they stay pending; `pending_chunks`:
-how many still wait).
+provider refused, each tried alone — they stay pending, and the key is
+printed only when there are some; `pending_chunks`: how many still wait).
 A large bundle on a slow local model: `--index=false` stores it at once and
 leaves every chunk pending. Re-importing is cheap: unchanged concepts (same
 content hash) are skipped, changed ones get a new version. To get the
