@@ -48,6 +48,21 @@ and bytes of an answer. `--arm` takes a list apart by commas: every arm is asked
 vector is made once — the import is the first arm's alone, each arm is written under `-o`'s directory of its
 name, and `--gate` takes as many files as arms.
 
+`--baseline no-memory|full-context` asks one of the two arms beside the product's — the baselines
+([locomo.md](locomo.md), "The two baselines"). A baseline asks no search, so it takes no `--mode`, `--limit`,
+`--rerank` model or `--arm`. **No memory** is the question and nothing else: no corpus, no server, every answer
+empty, every rank 0. **The full context** reads the stored bundle once and takes its concepts longest first until
+the window is full — the first that does not fit ends it; `--context-tokens N` is the window, the answering
+model's own (the command looks no model's up), and the run is refused without it. The window is filled by an
+estimate — a text's bytes over four, `window.estimated_tokens`, never a model's count: the tokens an answer costs
+are the model's own usage, which the harness records. The document's `baseline` says what the window holds
+(`concepts` of the corpus's `of`, its `bytes`) and which questions it serves: `fits`, the share of the answerable
+questions with a gold concept in the window; `fits_all`, with every gold concept of the question in it; by
+category. The scorer's figures are computed on the same answer as on any arm's — for the full context, on the
+window's order. **The quality of an answer is not measured here**: a judge is a generative model, and it is the
+harness's to call ([`scripts/locomo.py`](../../scripts/locomo.py)); capsa calls none, on this path as on every other.
+Both arms are off by default: a run without `--baseline` is the product's.
+
 ## The JSON (schema 1)
 
 `<UTC time>-<mode>.json` and `last.json` under `--out`. **Aggregates and ids only** — no

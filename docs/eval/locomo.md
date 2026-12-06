@@ -14,6 +14,34 @@ evidence for **82.3%**, compared with **70.9%** for word search.
 The same eight arms over dev and over holdout — a committed split of the questions — are in
 [holdout.md](holdout.md): the holdout's R@5 moves by more than one question in six of the eight.
 
+## The two baselines
+
+A retrieval figure means nothing without a baseline, so the same questions are
+asked beside the product's arm in two other ways: with **no memory** — the
+question and nothing else — and with the **full context** — every session of
+the corpus inside the answering model's context window, longest first until the
+window is full. Both are arms of `capsa eval run --baseline`
+([capsa-eval.md](capsa-eval.md)), off by default: nothing in the search, in a
+tool or in a default changes.
+
+**No run is recorded yet.** What the arms answer today is retrieval-only:
+
+- **No memory** returns nothing for every question: its recall is 0 by
+  construction, and only a judge can say what the model answers without it.
+- **The full context** fills the window given by `--context-tokens`, and its
+  document says how many of the corpus's sessions the window holds and the
+  share of the answerable questions (`fits`, and `fits_all` — every session a
+  multi-hop question needs — by category) that it serves. The window is filled
+  by an estimate, a text's bytes over four; the tokens an answer costs are the
+  model's own usage.
+
+The quality of an answer needs a judge, and a judge is a generative model: it
+is the harness's to call — [`scripts/locomo.py`](../../scripts/locomo.py), whose
+judge is not built yet — and never capsa's. When the three arms have run on one
+question set, the table here carries three lines — capsa, no memory, the full
+context — with the quality by question type and the tokens an answer costs, and
+names the judge, its price and the date of the run.
+
 ## Measured results
 
 All eight arms ran on 2026-12-05 with capsa commit

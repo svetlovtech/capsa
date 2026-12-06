@@ -140,6 +140,9 @@ type Report struct {
 	// Answer is what an answer holds, as a mean over the questions: the
 	// hits and the bytes of their text (arms_fusion.go).
 	Answer Answer `json:"answer"`
+	// Baseline is the run's when it is one of the two beside the product's
+	// (--baseline, baselines.go): nil for the product's own arm.
+	Baseline *BaselineFigures `json:"baseline,omitempty"`
 
 	// raw is every answer — paths, private — for WriteRaw alone.
 	raw map[string]Hits
@@ -198,6 +201,15 @@ type Options struct {
 	// BM25Max, with ArmFusionAbs, is where the query's BM25 bound is read
 	// (arms_fusion.go); the arm is refused without it, before the import.
 	BM25Max BM25Max
+	// Baseline, when set, is one of the two beside the product's arm
+	// (baselines.go): BaselineNone or BaselineFull. A baseline asks no
+	// search — no question reaches the service — and Mode, Limit, Arm and
+	// Reranker mean nothing to it. No memory imports nothing and takes no
+	// service; the full context is imported and read as any arm's bundle is.
+	Baseline string
+	// ContextTokens, with BaselineFull, is the context window the arm fills:
+	// the answering model's own, named by whoever runs the arm.
+	ContextTokens int
 }
 
 // ErrNoBundle is a bundle that `--no-import` asked for and the store does
@@ -227,10 +239,18 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	if opts.Arm != nil && opts.Arm.Fusion == ArmFusionAbs && opts.BM25Max == nil {
 		return nil, ErrNoBM25Max
 	}
+	// So is a full-context arm with no window to fill.
+	if opts.Baseline == BaselineFull && opts.ContextTokens < 1 {
+		return nil, ErrNoWindow
+	}
 	// The gate is recorded before anything is asked of the store: its sum
 	// is the file's from before the import.
 	if opts.Gate != nil {
 		rep.Gate = opts.Gate.Record()
+	}
+	// No memory returns here: nothing of the corpus is its to read.
+	if opts.Baseline == BaselineNone {
+		return runBaseline(ctx, svc, opts, rep)
 	}
 	// With NoImport and no directory there is nothing to scan: the bundle is
 	// Slug's, and Files stays 0 — nothing was counted.
@@ -271,6 +291,11 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 		return nil, fmt.Errorf("%w: %s (import it: the same command without --no-import)", ErrNoBundle, opts.Slug)
 	}
 	rep.Corpus.Concepts, rep.Corpus.PendingChunks = bundles[i].Concepts, bundles[i].Pending
+	// The full context reads the bundle the import stored — or the one that
+	// was there — and asks no search.
+	if opts.Baseline != "" {
+		return runBaseline(ctx, svc, opts, rep)
+	}
 	// The process itself asks: every bundle, no token of the installation.
 	tok := &store.Token{Name: opts.Actor}
 	arm := make(map[string]Hits, len(opts.Questions))
@@ -305,6 +330,47 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	}
 	rep.record(s, arm, walls)
 	rep.Answer = Answer{Hits: mean(float64(hits), len(walls)), Bytes: mean(float64(bytes), len(walls))}
+	if opts.Split != nil {
+		rep.Split, err = opts.Split.Columns(s.Ranks, rep.Metrics, "")
+		if err != nil {
+			return nil, err
+		}
+	}
+	return rep, nil
+}
+
+// runBaseline is a run of one of the two baselines (baselines.go): no
+// question is asked. No memory returns before the import: it needs no corpus
+// and no service (nil is taken). The full context comes after the import, as
+// any arm does — the corpus is imported under the slug unless NoImport asks
+// for what is stored — and reads the bundle once, through the service. The
+// one answer is scored as any arm's is — over the window's order, for the
+// full context — and the baseline's own figures stand beside it. No search,
+// so no wall is measured.
+func runBaseline(ctx context.Context, svc *service.Service, opts *Options, rep *Report) (*Report, error) {
+	// No hits are asked for: the limit is none's.
+	rep.Arm.Mode, rep.Arm.Limit = opts.Baseline, 0
+	var window *Context
+	paths := []string{}
+	if opts.Baseline == BaselineFull {
+		p, c, err := fullContext(ctx, svc, opts.Slug, opts.ContextTokens)
+		if err != nil {
+			return nil, err
+		}
+		paths, window = p, &c
+		rep.Answer = Answer{Hits: float64(c.Concepts), Bytes: float64(c.Bytes)}
+	}
+	arm := make(map[string]Hits, len(opts.Questions))
+	for _, q := range opts.Questions {
+		arm[q.ID] = Hits{Paths: paths, Mode: opts.Baseline}
+		rep.Arm.Modes[opts.Baseline]++
+	}
+	s, err := Score(opts.Questions, arm)
+	if err != nil {
+		return nil, err
+	}
+	rep.record(s, arm, nil)
+	rep.Baseline = baselineFigures(opts.Baseline, opts.Questions, window, paths)
 	if opts.Split != nil {
 		rep.Split, err = opts.Split.Columns(s.Ranks, rep.Metrics, "")
 		if err != nil {

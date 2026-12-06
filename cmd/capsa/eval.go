@@ -206,10 +206,12 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 // makes, in process: no server, no token — and the answers are scored by the
 // definitions of docs/eval/recompute_agentops.py. The arm's knobs are the
 // server's own settings: the command sets none, and its JSON records the
-// configuration it ran under (secrets masked).
+// configuration it ran under (secrets masked). `--baseline` asks one of the
+// two arms beside the product's — no memory, the full context — and no
+// search (docs/eval/locomo.md, "The two baselines").
 func newEvalRunCmd(c *cli) *cobra.Command {
-	var corpus, questions, slug, mode, rerank, out, raw, split, gate, arm string
-	var limit int
+	var corpus, questions, slug, mode, rerank, out, raw, split, gate, arm, baseline string
+	var limit, contextTokens int
 	var noImport bool
 	mode, wrap, limit := eval.ModeVector, true, eval.DefaultLimit
 	cmd := &cobra.Command{
@@ -217,11 +219,33 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 		Short: "Ask a question set of the search and score the answers",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// A baseline asks no search: it takes no door, no reranker and
+			// no fusion, and no memory needs no corpus at all — the full
+			// context is imported as any arm's bundle is (--corpus, or
+			// --no-import with --slug for one that is stored) and fills the
+			// window it is given.
+			base, err := parseBaseline(baseline)
+			if err != nil {
+				return usagef("%s", strings.TrimPrefix(err.Error(), "capsa eval: "))
+			}
+			if base != "" {
+				changed := cmd.Flags().Changed
+				switch {
+				case arm != "" || rerank != "" && rerank != noRerank || changed("mode") || changed("limit"):
+					return usagef("--baseline asks no search: it takes no --mode, --limit, --rerank model or --arm")
+				case changed("context-tokens") && base != eval.BaselineFull:
+					return usagef("--context-tokens is the full-context arm's window")
+				case base == eval.BaselineFull && contextTokens < 1:
+					return usagef("--baseline %s needs --context-tokens: the answering model's context window", eval.BaselineFull)
+				}
+			}
 			// With --no-import a bundle that is stored is asked: --corpus is
 			// optional there and --slug names it — without a directory there
 			// is no default name.
 			switch {
-			case questions == "" || corpus == "" && (!noImport || slug == ""):
+			case questions == "":
+				return usagef("eval run needs --corpus and --questions; with --no-import, --questions and --slug ask a bundle that is stored already")
+			case base != eval.BaselineNone && corpus == "" && (!noImport || slug == ""):
 				return usagef("eval run needs --corpus and --questions; with --no-import, --questions and --slug ask a bundle that is stored already")
 			case mode != eval.ModeVector && mode != eval.ModeFTS:
 				return usagef("--mode is %s or %s", eval.ModeVector, eval.ModeFTS)
@@ -232,6 +256,15 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			fused, err := parseArms(arm)
 			if err != nil {
 				return usagef("%s", strings.TrimPrefix(strings.TrimPrefix(err.Error(), "--arm: "), "capsa eval: "))
+			}
+			// The gate files are read before the configuration is asked: with
+			// a list of arms there are as many as arms.
+			gates, err := loadGates(gate, len(fused))
+			if err != nil {
+				return err
+			}
+			if base == "" && mode == eval.ModeVector && c.cfg.EmbeddingsBaseURL == "" {
+				return fmt.Errorf("eval run: a vector arm needs an embeddings endpoint (CAPSA_EMBEDDINGS_BASE_URL); --mode %s measures the word search", eval.ModeFTS)
 			}
 			if len(fused) > 0 {
 				// The legs are asked of a service with a provider, as
@@ -247,20 +280,11 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 			if rerank != "" && rerank != noRerank && c.cfg.RerankBaseURL == "" {
 				return errors.New("eval run: --rerank names a model of the rerank endpoint, and CAPSA_RERANK_BASE_URL is empty")
 			}
-			// The gate files are read before the configuration is asked: with
-			// a list of arms there are as many as arms.
-			gates, err := loadGates(gate, len(fused))
-			if err != nil {
-				return err
-			}
-			if mode == eval.ModeVector && c.cfg.EmbeddingsBaseURL == "" {
-				return fmt.Errorf("eval run: a vector arm needs an embeddings endpoint (CAPSA_EMBEDDINGS_BASE_URL); --mode %s measures the word search", eval.ModeFTS)
-			}
 			set, err := eval.LoadQuestions(questions)
 			if err != nil {
 				return fmt.Errorf("eval run: %w", err)
 			}
-			if slug == "" {
+			if slug == "" && base != eval.BaselineNone {
 				slug = eval.Slug(corpus)
 			}
 			sp, err := loadSplit(split)
@@ -273,9 +297,20 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 				}
 			}
 			recorded := recordedConfiguration(&c.cfg)
-			svc, err := c.evalArmService(mode, rerank)
-			if err != nil {
-				return err
+			// No memory opens nothing: no server is needed, and a nil service
+			// is the run's to take. The full context reads the bundle as the
+			// word search's service would, with no embeddings asked.
+			var svc *service.Service
+			if base != eval.BaselineNone {
+				asked, reranker := mode, rerank // the product's arm: as named
+				if base != "" {
+					// A baseline: the word search's service, and no reranker.
+					asked, reranker = eval.ModeFTS, noRerank
+				}
+				svc, err = c.evalArmService(asked, reranker)
+				if err != nil {
+					return err
+				}
 			}
 			asked := rerank
 			if asked == noRerank || len(fused) > 0 {
@@ -298,6 +333,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 				rep, err := eval.Run(cmd.Context(), svc, &eval.Options{
 					Corpus: corpus, Questions: set, Slug: slug, Mode: mode, Limit: limit, NoImport: noImport || i > 0, Wrap: wrap,
 					Actor: "cli:eval", Reranker: asked, Version: version, Commit: buildCommit(), Configuration: recorded, Split: sp, Gate: g, Arm: a,
+					Baseline: base, ContextTokens: contextTokens,
 					// The indexing step of `capsa import`: the chunks the import
 					// left pending are embedded before a question is asked. The
 					// word search waits for no vector: its note is not printed.
@@ -362,8 +398,19 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.StringVar(&arm, "arm", "", "a fusion of the two legs, no model in it: "+strings.Join(eval.Arms, "|")+", each with +"+eval.Cut05+", or several apart by commas, asked in one process (docs/eval/arms_fusion.md); the vectors and the words are both asked")
 	f.StringVar(&gate, "gate", "", "the gate file the run is judged by (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its SHA-256 is recorded in the run's JSON; with a list of arms, as many files as arms, apart by commas")
 	f.BoolVarP(&wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
+	f.StringVar(&baseline, "baseline", "", "a baseline beside the product's arm, no search asked: "+strings.Join(eval.Baselines, "|")+" (docs/eval/locomo.md, \"The two baselines\")")
+	f.IntVar(&contextTokens, "context-tokens", 0, "with --baseline "+eval.BaselineFull+": the answering model's context window, in tokens — the concepts are taken longest first until it is full")
 	f.StringVar(&raw, "raw", "", "also write the answers (the paths: private) in the runner's shape to this file, 0600")
 	return cmd
+}
+
+// parseBaseline reads what `--baseline` takes: nothing, or one of the two.
+func parseBaseline(s string) (string, error) {
+	b, err := eval.ParseBaseline(s)
+	if err != nil {
+		return "", fmt.Errorf("eval run: %w", err)
+	}
+	return b, nil
 }
 
 // parseArms reads what `--arm` takes: nothing, one fusion, or a list of them
