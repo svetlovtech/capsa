@@ -52,8 +52,8 @@ type Graph struct {
 }
 
 // GraphNode is a star: a concept and what the star encodes. LinksIn and
-// LinksOut count the lines within the view; Stubs the links that leave it —
-// to a concept left out, or to a task.
+// LinksOut count the lines within the view; Stubs the links with one end
+// outside it — to a concept the limit left out, or to or from a task.
 type GraphNode struct {
 	Path           string    `json:"path"`
 	Title          string    `json:"title"`

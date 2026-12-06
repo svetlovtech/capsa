@@ -18,7 +18,7 @@ const graphSecret = "zebra quasar 7f3a"
 // graphFile is a concept of the map's fixture: a Note whose body carries the
 // secret and links to the paths, by their file names in its own directory.
 func graphFile(title string, links ...string) string {
-	file := "---\ntype: Note\n---\n# " + title + "\n\n" + graphSecret + " " + title + ".\n\n"
+	file := "---\ntype: Note\ntitle: " + title + "\n---\n# " + title + "\n\n" + graphSecret + " " + title + ".\n\n"
 	for _, l := range links {
 		file += fmt.Sprintf("- [%s](%s.md)\n", l, l)
 	}
@@ -26,7 +26,8 @@ func graphFile(title string, links ...string) string {
 }
 
 // graphFixture is a bundle of seven notes — hub links to b and c, a to hub,
-// and d, e, f stand alone — and a task, as a writer stored them.
+// and d, e, f stand alone — and a task that links to hub, as a writer stored
+// them.
 func graphFixture(t *testing.T, svc *Service, slug string) *store.Token {
 	t.Helper()
 	writer := &store.Token{Name: "test", Scopes: []string{store.ScopeWrite}}
@@ -82,7 +83,8 @@ func TestGraphIsABundlesStarsAndLines(t *testing.T) {
 	assert.Equal(t, 1, hub.LinksIn)
 	assert.Equal(t, 2, hub.LinksOut)
 	assert.Equal(t, 3, hub.Degree)
-	assert.Equal(t, 0, hub.Stubs)
+	// The task's link to hub has one end outside the view: a stub on hub.
+	assert.Equal(t, 1, hub.Stubs)
 	assert.Equal(t, 1, hub.Version)
 	assert.False(t, hub.UpdatedAt.IsZero())
 	assert.Equal(t, 1, stars["notes/a"].LinksOut)
@@ -129,7 +131,7 @@ func TestGraphRanksByDegreeWhenCut(t *testing.T) {
 	assert.Equal(t, 5, g.LeftOut)
 	stars := byPath(g)
 	assert.Len(t, g.Links, 1, "a → hub; b and c are left out")
-	assert.Equal(t, 2, stars["notes/hub"].Stubs, "hub's links to b and to c end in a stub")
+	assert.Equal(t, 3, stars["notes/hub"].Stubs, "hub's links to b and to c, and the task's to hub, end in a stub")
 	assert.Equal(t, 1, stars["notes/hub"].Degree)
 	assert.Equal(t, 0, stars["notes/a"].Stubs)
 }
