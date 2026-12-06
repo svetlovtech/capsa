@@ -425,6 +425,39 @@ token, so such a token could not enter the console at all.
    the aggregates, the audit, the restricted token, sign-out — are each
    screen's own drive.
 
+9. **The consolidation queue (2026-12-06).** The same Chrome over the built
+   bundle against a **live instance** (the binary of the branch, a throwaway
+   engine, a login, and a stub of an embeddings endpoint — a hashed bag of
+   words, 64 wide, no model and no network; five concepts seeded through the
+   admin API and five episodes remembered over `/mcp` by an agent's token
+   before the browser opens; a second process, the stub as its provider,
+   started after the seed, the page read once two reads answer the same):
+   **36 checks, 0 failures**. The head — the installation's count over every
+   bundle, each bundle a way to its queue, the line that the console
+   consolidates nothing. A bundle's queue in vector mode: four groups (two
+   episodes in one), every waiting episode once with its number, actor, time
+   and size, four suggestions as a chip with «heuristic» beside each, three
+   candidates a group — in the first of them the first marked «best», each
+   with its score, a heading, an excerpt and a link into the reader. An episode opened whole in
+   the dialog (its number, who remembered it, its text; one dialog, named by
+   its title) and closed; a candidate opening the reader. The mark: it asks
+   once; a mark naming nothing is refused with 400, said in the dialog that
+   stays, and the episode is kept waiting; one episode marked `noop` through
+   the dialog («Marked 1 episode as noop.», the count one fewer, the log
+   `noop`, the groups without it). A bundle where nothing waits; the same
+   queue on the process without a provider — by time, one list, no
+   candidate, no suggestion, the reason. 1440 / 1024 / 768 / 390 without a
+   sideways scroll; the AA contrast gate on 151 texts in each mode; one
+   `h1`, no skipped level, every button named; no storage, no console error
+   beyond the provoked 400. Never on the page: the agent's token, a vector;
+   and after the drive the marker of the seeded texts — an episode's, a
+   concept's — was counted in the two processes' logs: 0. It found no defect
+   of the screen. **One thing the page carries, to know:** the API gives a
+   path one score, its best over the page's groups, so where a concept is
+   near two groups a later group shows it with the other's number — the
+   scores rose in 2 of the 4 groups; the order is each group's own, the
+   number is not.
+
 ## Slop audit (2026-12-03)
 
 - Artifact: settings/admin console. Words, type and palette unchanged from
