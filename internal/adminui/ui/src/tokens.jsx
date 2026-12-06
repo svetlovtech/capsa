@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
@@ -28,6 +28,13 @@ const SCOPES = [
 const enc = encodeURIComponent
 
 const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
+
+// ordered is a token's scopes in the form's order: the API keeps them sorted
+// by name, and a row reads as the form it was minted from.
+function ordered(scopes) {
+  const known = SCOPES.map((s) => s.name)
+  return [...(scopes ?? [])].sort((a, b) => (known.includes(a) ? known.indexOf(a) : SCOPES.length) - (known.includes(b) ? known.indexOf(b) : SCOPES.length))
+}
 
 // when is a time of the API as a line of a table: ISO, UTC, to the minute.
 function when(t) {
@@ -76,17 +83,23 @@ async function copy(text, report) {
 
 // Minted is the one dialog that shows a token's plaintext. It cannot be
 // opened again: the plaintext is this dialog's prop, and the screen drops it
-// the moment the dialog closes.
+// the moment the dialog closes. The field takes the focus, its token selected
+// whole — a copy is one keystroke, and Enter on a close button would end the
+// only showing of the secret.
 function Minted({ minted, slugs, onClose }) {
   const [note, setNote] = useState('')
+  const field = useRef(null)
   const bundles = minted.bundles ?? []
+  useEffect(() => {
+    field.current?.focus()
+  }, [])
   return (
     <Dialog
       title={`Token “${minted.name}” minted`}
       onClose={onClose}
       actions={
         <>
-          <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
+          <button type="button" className="btn btn-quiet" onClick={onClose}>
             I stored it — close
           </button>
           <button type="button" className="btn btn-primary" onClick={() => copy(minted.token, setNote)}>
@@ -99,6 +112,7 @@ function Minted({ minted, slugs, onClose }) {
       <div className="field">
         <label htmlFor="tokens-minted">Token</label>
         <input
+          ref={field}
           id="tokens-minted"
           className="mono secret"
           type="text"
@@ -114,7 +128,7 @@ function Minted({ minted, slugs, onClose }) {
         </p>
       </div>
       <p className="help">
-        Scopes: {(minted.scopes ?? []).join(', ') || 'read'}. Bundles: {bundles.length ? bundles.map((id) => slugs[id] ?? id).join(', ') : 'all'}.
+        Scopes: {ordered(minted.scopes).join(', ') || 'read'}. Bundles: {bundles.length ? bundles.map((id) => slugs[id] ?? id).join(', ') : 'all'}.
       </p>
     </Dialog>
   )
@@ -287,7 +301,7 @@ function TokensTable({ tokens, slugs, onRevoke }) {
                 <td className="mono">{t.prefix}</td>
                 <td>
                   <span className="chips">
-                    {(t.scopes ?? []).map((s) => (
+                    {ordered(t.scopes).map((s) => (
                       <span key={s} className="chip" title={SCOPES.find((x) => x.name === s)?.help ?? s}>
                         {s}
                       </span>
