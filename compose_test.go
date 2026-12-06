@@ -69,12 +69,14 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 	assert.NotContains(t, env, "CAPSA_CONTENT_KEY_FILE")
 	// The instruction is the one setting an empty value does not mean the
 	// default for: unset, the server sends the named model its own; empty,
-	// it sends none. So it is a bare entry. The recipe and the width are bare
-	// for the other reason (docker compose v2.40.3, 2026-12-06): a bare name
-	// takes the host's value — the .env beside the compose file included —
-	// and stays unset without one, so neither default is written here twice,
-	// and a restored graph comes up under the identity its vectors were made
-	// with once the operator sets the two.
+	// it sends none. So it is a bare entry. The recipe is bare for the other
+	// reason (docker compose v2.40.3, 2026-12-06): a bare name takes the
+	// host's value — the .env beside the compose file included — and stays
+	// unset without one, so no default is written here twice, and a restored
+	// graph comes up under the identity its vectors were made with once the
+	// operator sets the recipe. The width is not bare: it carries the
+	// profile's value as its second default, because the profile's model has
+	// a width of its own (TestComposeLocalEmbeddingsProfile).
 	var bareNames []string
 	for k, isBare := range bare {
 		if isBare {
@@ -82,7 +84,7 @@ func TestComposePassesWhatTheServerReads(t *testing.T) {
 		}
 	}
 	slices.Sort(bareNames)
-	assert.Equal(t, []string{"CAPSA_EMBEDDINGS_DIM", "CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_RECIPE"}, bareNames,
+	assert.Equal(t, []string{"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_RECIPE"}, bareNames,
 		"no default here, not even an empty one")
 }
 
