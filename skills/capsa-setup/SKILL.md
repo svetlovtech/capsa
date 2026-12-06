@@ -649,8 +649,8 @@ delete it — the document counts them (`claimed_left`) and stderr names the
 paths; import again once they are free. `capsa import` prints one JSON
 document: the statistics of the import with its indexing step inside
 (`embedded`: how many pending chunks were embedded; `failed`: how many the
-provider refused, each tried alone — they stay pending; `pending_chunks`:
-how many still wait).
+provider refused, each tried alone — they stay pending, and the key is
+printed only when there are some; `pending_chunks`: how many still wait).
 A large bundle on a slow local model: `--index=false` stores it at once and
 leaves every chunk pending. Re-importing is cheap: unchanged concepts (same
 content hash) are skipped, changed ones get a new version. To get the

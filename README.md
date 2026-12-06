@@ -132,22 +132,22 @@ A configured reranker is asked first, on the hits of either mode, before anythin
 
 The answer is JSON: `mode`, `hits` — each with `bundle`, `path`, `type`, `title`, `description`, `status`, `trust_tier`, `stale`, `heading`, `text`, `score` and `version` — `low_confidence` (advisory: nothing abstains on a score), and `fallback_reason` when the fallback answered. `fields` projects each hit: `["path", "score"]` is the search-then-get pattern — search, then `memory_get` the concepts wanted. A search is logged (query text, mode, latency, result count, top score). The contract — every input schema, every answer's shape, the byte budget — is [docs/mcp.md](docs/mcp.md).
 
-An answer by words — no embeddings endpoint — over the three concepts of `testdata/smoke`, captured on 2026-12-05 on HelixDB 3.9.0. The first hit's text is trimmed and the other two are cut to some of their keys (`…`); every key and its order is the tool's:
+An answer by words — no embeddings endpoint — to the query `how does the harbor monitoring stack deploy instances and read their telemetry`, over the three concepts of `testdata/smoke` alone on a server of their own, captured on 2026-12-06 on HelixDB 3.9.0. The scores are BM25's over that one index: on an installation that holds more, the same query scores other numbers. The first hit's text is trimmed and the other two are cut to some of their keys (`…`); every key and its order is the tool's:
 
 ```json
 {
   "fallback_reason": "no embedding provider configured",
   "hits": [
-    {"bundle": "smoke", "description": "The beacon service of the Harbor stack that keeps the registry of every deployed instance.", "heading": "Harbor Lighthouse", "path": "concepts/harbor-lighthouse", "score": 3.7625396, "stale": false, "status": "stable", "text": "The lighthouse is the beacon service of the Harbor monitoring stack. …", "title": "Harbor Lighthouse", "trust_tier": "human-reviewed", "type": "Service", "version": 1},
-    {"bundle": "smoke", "path": "concepts/deploys", "score": 1.7179081, "status": "stable", "title": "Deploys", "type": "Convention", "version": 1, …},
-    {"bundle": "smoke", "path": "concepts/telemetry-pipeline", "score": 1.0080558, "status": "draft", "title": "Telemetry pipeline", "type": "Playbook", "version": 1, …}
+    {"bundle": "smoke", "description": "The beacon service of the Harbor stack that keeps the registry of every deployed instance.", "heading": "Harbor Lighthouse", "path": "concepts/harbor-lighthouse", "score": 4.5731177, "stale": false, "status": "stable", "text": "The lighthouse is the beacon service of the Harbor monitoring stack. …", "title": "Harbor Lighthouse", "trust_tier": "human-reviewed", "type": "Service", "version": 1},
+    {"bundle": "smoke", "path": "concepts/deploys", "score": 3.473119, "status": "stable", "title": "Deploys", "type": "Convention", "version": 1, …},
+    {"bundle": "smoke", "path": "concepts/telemetry-pipeline", "score": 0.87192196, "status": "draft", "title": "Telemetry pipeline", "type": "Playbook", "version": 1, …}
   ],
   "low_confidence": false,
   "mode": "fts"
 }
 ```
 
-The same search with `fields: ["path", "score"]` is 258 bytes of JSON.
+The same search with `fields: ["path", "score"]` is 258 bytes of JSON. By vectors — an embeddings endpoint set — the same query answers `mode: "vector"`, without `fallback_reason`, in the same order on the shipped model.
 
 ## OKF in 15 lines
 
@@ -366,7 +366,7 @@ Cobra: flags take two dashes, with a one-letter shorthand where listed. Every co
 | `capsa import` | `--dir`/`-d` and `--slug`/`-s` (required), `--index`/`-i` (default true: embed the chunks left pending), `--prune`/`-p` (remove the concepts the directory no longer holds; with `--skills`, the skills it no longer holds), `--wrap`/`-w` (plain markdown becomes concepts with synthesized frontmatter), `--skills`/`-k` (a directory of Agent Skills) | Stores a bundle directory, or a directory of skills. Unchanged concepts are left alone, and **a claimed task is left alone** (`claimed_left` in the document, exit 0). One JSON document: the counts and the linter's, which never block the import; a chunk the model cannot take stays pending and is counted `failed`. |
 | `capsa export` | `--slug`/`-s` and `--dir`/`-d` (required), `--skills`/`-k` (the skills as `<name>/SKILL.md` folders, byte for byte), `--yes`/`-y` | Writes a bundle back as the files it imported, plus a generated `index.md`. A non-empty directory is refused — exit 1, nothing written — unless `--yes`. The files are plaintext. |
 | `capsa lint` | `--dir`/`-d` or `--slug`/`-s` (one of them), `--format`/`-f` (`text`, the default; `json`; `sarif`), `--rules`/`-r`, `--strict`, `--fix`, `--yes`/`-y` | Checks an OKF bundle — a directory, no server needed, or a stored bundle — against OKF v0.3 and the Task and Skill model: 47 rules, an error being non-conformance only. `--fix` without `--yes` is a dry run that exits 1 when something would change; with `--yes` it writes. [docs/lint.md](docs/lint.md). |
-| `capsa index` | none | Embeds every pending chunk — one a write left, or one whose vector another model made. Prints `{"embedded": M, "failed": K}` and exits 1 while any chunk is still refused, or without an embeddings endpoint. |
+| `capsa index` | none | Embeds every pending chunk — one a write left, or one whose vector another model made. Prints `{"embedded": M}` — and `failed: K` beside it when the provider refused some — and exits 1 while any chunk is still refused, or without an embeddings endpoint. |
 | `capsa stats` | none | Bundles with their indexing state (`pending_chunks`, `stale_embeddings`), query-log aggregates per tool, token count, and `resends` — this process's write sender: `writes` (the requests it took), `resends` (the sends that followed a transaction conflict with another writer, mostly on the one audit counter) and `exhausted` (the writes that came back as an error after their last send); a counter of the process, zeroed at a start. |
 | `capsa mcp` | none; the token from `CAPSA_TOKEN` | The MCP server over stdio: the same tools as `/mcp`, every call made as that token. Exit 2 without it, exit 1 for a token that is not active. Only the protocol reaches stdout. |
 | `capsa config show` | `--json`/`-j` | Every `CAPSA_*` setting with the value in effect — a table or one JSON document — secrets masked. No server. |
