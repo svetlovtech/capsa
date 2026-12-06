@@ -1,5 +1,93 @@
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
+The first release of the build on HelixDB — the one the README describes. **In short, by lane** — what a reader of
+the release looks for; the record of every line, written as it landed, follows below under Added, Changed, Removed
+and Fixed.
+
+**Added**
+
+- **storage** — The store is HelixDB: one server named by `CAPSA_HELIX_URL` (`CAPSA_HELIX_API_KEY` for an
+  authenticating proxy), tested on the image `v0.0.21` (engine 3.9.0). The graph's indexes are built at every
+  process's start; a write is one request whose audit row is its last entry (a refused write writes no row); a page is
+  a native read with one bound; `capsa doctor` says whether the server is reached and ready, and whether it keeps its
+  graph in memory only.
+- **search** — A search by meaning and by words, and no model is called in either: the engine's vector index, and its
+  BM25 over a chunk's text with its own tokeniser — no language named, every chunk in the index from its write.
+  Measured on the graph through the product, 75 questions ([`docs/eval/helixdb.md`](docs/eval/helixdb.md),
+  2026-12-05): the vectors 80.0 % R@5, the words 58.6 %; 90.0 % with the cross-encoder `rerank-3-lite`, which is
+  opt-in (`CAPSA_RERANK_BASE_URL`) and judges the best chunk of each of the first twenty concepts.
+- **search** — `CAPSA_EMBEDDINGS_RECIPE` (`v2`: the concept's title before the chunk's text — 88.6 % against 80.0 %
+  R@5, [`docs/eval/presets.md`](docs/eval/presets.md)) and `CAPSA_EMBEDDINGS_DIM`; a vector's identity is the model,
+  the recipe and the width, recorded per chunk — one of another identity is never ranked, and `capsa index` makes it
+  again. `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, a same-model fallback endpoint, the cache of the query vectors, and
+  `CAPSA_FTS_NORM` (the Russian normalisation of the word search, opt-in).
+- **mcp** — The MCP server on the official Go SDK, revision 2026-07-28: a stateless core at `/mcp` and the same tools
+  over stdio (`capsa mcp`). Twenty-one tools in five groups (`CAPSA_TOOLS`), an `outputSchema` a tool, a byte budget on
+  every answer (`CAPSA_MCP_MAX_RESULT_BYTES`), `expected_version` and `changed` on every write, `fields` on
+  `memory_search` and `memory_list`, `memory_edit` (a section edit), `memory_changes` (the change feed over the audit
+  log, identifiers only), and `memory_inbox` by words (`q`) — 80.0 % R@5 against 72.5 % for a vector over the same
+  episodes ([`docs/eval/inbox_words.md`](docs/eval/inbox_words.md)). `memory_put` is renamed `memory_store`; the old
+  name answers for one release. The contract is [`docs/mcp.md`](docs/mcp.md).
+- **consolidation** — The queue: `memory_remember` appends a note, `memory_inbox` lists what waits with its candidates
+  (suggestions, never decisions), a write with `derived_from` consolidates, `memory_consolidate` marks. capsa calls no
+  model: the agent decides and capsa records.
+- **tasks** — `type: Task` concepts: the lifecycle in `status`, dependencies, an atomic claim with a lease
+  (`CAPSA_TASK_LEASE_SECONDS`) and its janitor, the board's order as the queue (`task_claim next`), `cancel` and
+  `reopen`, `task_note` and a task's journal of notes. The lease invariant holds on every write path (journal 021).
+- **skills** — `type: Skill` concepts behind a scope of their own (`write` and `admin` do not imply `skills`); a skill
+  as a folder — `SKILL.md` and its files, written in the concept's own request; `capsa import --skills` and
+  `capsa export --skills`.
+- **linter** — `capsa lint`: 47 rules with stable ids, and an error is non-conformance alone; `--format text|json|sarif`,
+  `--rules`, `--strict`, `--fix` (a dry run that writes only with `--yes`); `okf_lint` over MCP.
+- **console** — A React application whose bundle is in the binary, behind a login (`capsa user add`): seven screens —
+  Search, Browse, Board, Queue, State, Logs, Tokens — and the admin API they read: the change feed, the query log, the
+  board and a card's editor, the inbox, the notes, a concept's versions and chunks, the indexing's figures. The old
+  page is gone.
+- **local model** — The Compose profile `local-embeddings`, opt-in: Text Embeddings Inference serving `BAAI/bge-m3`
+  on the CPU, no key — 82.9 % R@5 through the product against the hosted default's 88.6 % the same day.
+- **export** — `capsa export --since CURSOR` brings a folder in step with the change feed (journal 039).
+- **config** — `capsa config show | export | check`; `capsa token create --client` prints the entry a vendor documents.
+- **eval** — `capsa eval run | score | compare`: the benchmark in one command, with a gate on a drop; the reports
+  measured on the graph are under [`docs/eval/`](docs/eval/).
+- **distribution** — Linux packages (`.deb`, `.rpm`, `.apk`), a Scoop manifest and a Homebrew cask with every release,
+  `scripts/install.sh`, `server.json` to the MCP Registry; `scripts/thirdparty.sh` and a generated `THIRD-PARTY.md`.
+  The notes of the GitHub Release are the curated text of `.goreleaser.yml`, not the generated list of commits.
+- **docs** — [`docs/journal/`](docs/journal/README.md); the README written for the build on HelixDB, with the price and
+  who it is for; `docs/mcp.md`, `docs/helixdb.md`, `docs/tasks-skills.md`, `docs/lint.md`, `docs/hardening.md`.
+
+**Changed**
+
+- **search** — The defaults are `CAPSA_EMBEDDINGS_RECIPE=v2` and `CAPSA_EMBEDDINGS_DIM=512`.
+- **mcp** — `memory_put` is `memory_store`; the catalog's descriptions were rewritten on the usability test of
+  2026-12-05, and `memory_list`'s default page is slim.
+- **core** — `expected_version` means one thing everywhere; a retried write of unchanged content is a no-op success;
+  `capsa import` prints one JSON document and reports what the linter found.
+- **storage** — HelixDB 3.9.0 is named where a person reads the version; both Compose services are hardened.
+- **distribution** — Tests come in four kinds, and CI runs the live tests in a job of their own and fails on a skip;
+  every GitHub Action is pinned to its commit.
+
+**Removed**
+
+- **storage** — PostgreSQL, pgvector and pg_search, the embedded migrations, `CAPSA_DATABASE_URL`,
+  `CAPSA_VECTOR_EF_SEARCH`; the `tsvector` word search and `CAPSA_FTS_CONFIG`.
+- **core** — Encryption: `capsa decrypt`, `capsa keygen`, `capsa encrypt`, `CAPSA_CONTENT_KEY`,
+  `CAPSA_CONTENT_KEY_FILE`. capsa stores plaintext and no setting takes a key (journal 020).
+- **mcp** — `mark3labs/mcp-go`.
+- **distribution** — The release `v0.1.0` and its tag (2026-12-05); `go.mod` retracts it.
+
+**Fixed** — what a reader of the release notices; each with its test in the record below.
+
+- **tasks, skills** — A claimed task could be rewritten through `memory_put`, `memory_edit` and `capsa import`; a task
+  transition could land over another token's claim; a Skill could be overwritten by another type under `write` alone.
+- **core** — Every write commits with its audit row or not at all; a `write` token could mint a `human-reviewed`
+  badge; `capsa export` refuses a non-empty directory without `--yes`; `capsa import --dir .` scanned nothing.
+- **search** — The embeddings client retries only what can change; a poison chunk no longer blocks the queue; an edit
+  re-embeds only the chunks that changed.
+- **console** — The drives against live instances found a defect on every screen, and each is fixed: the record below
+  names them.
+
 ### Added
 
 - A [RuBQ 2.0 paragraph retrieval benchmark](docs/eval/rubq.md) measures Russian BM25 with and without normalisation alongside vector search and reranking.
@@ -346,3 +434,9 @@ First public preview.
 - A query log and an audit log behind every search and every write.
 - A setup skill for AI agents, `skills/capsa-setup/SKILL.md`: preflight, three install paths (Docker Compose, binary, fully native with PostgreSQL + pgvector on the host and Ollama as a native app), tokens, MCP clients, import, hand-over, troubleshooting.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle: `docs/eval/`.
+
+The release `v0.1.0` was removed on 2026-12-05 with its tag — it ran on a store that is gone, and `go.mod` retracts
+it; the section above is kept as the record.
+
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.2.0
