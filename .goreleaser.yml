@@ -1,8 +1,8 @@
 # GoReleaser: binaries for linux/darwin/windows (amd64, arm64), archives with
 # the license, the README and the third-party notices, Linux packages
 # (.deb/.rpm/.apk), a Scoop manifest and a Homebrew cask pushed back into this
-# repository, checksums, an SBOM per archive, and a GitHub Release with a
-# grouped changelog. Validated in CI (`goreleaser check`) and run by
+# repository, checksums, an SBOM per archive, and a GitHub Release with
+# curated notes: the changelog generator is off. Validated in CI (`goreleaser check`) and run by
 # .github/workflows/release.yml on a v* tag. docs/releases.md is the narrative.
 #   goreleaser check
 #   goreleaser build --snapshot --clean --single-target
@@ -150,47 +150,12 @@ homebrew_casks:
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
+# The notes of the GitHub Release are the curated text of release.header and
+# release.footer, not a generated list of commits: the generator counts from the
+# previous release, and v0.1.0 was removed with its tag. The text names one
+# release; the next one rewrites it (docs/releases.md, the end of the page).
 changelog:
-  sort: asc
-  use: github
-  groups:
-    - title: Features
-      regexp: '^.*?feat(\(.+\))?!?:.+$'
-      order: 0
-    - title: Bug fixes
-      regexp: '^.*?fix(\(.+\))?!?:.+$'
-      order: 1
-    - title: Performance
-      regexp: '^.*?perf(\(.+\))?!?:.+$'
-      order: 2
-    - title: Refactoring
-      regexp: '^.*?refactor(\(.+\))?!?:.+$'
-      order: 3
-    - title: Documentation
-      regexp: '^.*?docs?(\(.+\))?!?:.+$'
-      order: 4
-    - title: Build, CI, release
-      regexp: '^.*?(build|ci|release)(\(.+\))?!?:.+$'
-      order: 5
-    - title: Tests
-      regexp: '^.*?test(\(.+\))?!?:.+$'
-      order: 6
-    - title: Chores
-      regexp: '^.*?chore(\(.+\))?!?:.+$'
-      order: 7
-    - title: Dependencies
-      regexp: '^.*?(deps|dep|bump)(\(.+\))?!?:.+$'
-      order: 8
-    - title: Other
-      order: 999
-  filters:
-    exclude:
-      - "^Merge pull request"
-      - "^Merge branch"
-      - "^Merge remote-tracking branch"
-      - "^chore\\(release\\):"
-      - "^chore\\(deps\\):"
-      - "^(build|ci|chore)\\(deps?\\):"
+  disable: true
 
 release:
   github:
@@ -200,10 +165,30 @@ release:
   # A tag with a pre-release suffix (v1.2.3-rc1) publishes a pre-release.
   prerelease: auto
   mode: replace
+  # The notes: what the release is, and what to read before running it. The
+  # install table follows in the footer. Every number is one docs/eval/ holds.
   header: |
     ## capsa {{ .Tag }}
 
     A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP.
+
+    The first release of the build on HelixDB. What it is:
+
+    - **The store is HelixDB** — one server you run yourself (HelixDB 3.9.0, the image `ghcr.io/helixdb/helixdb:v0.0.21`), with a vector index and BM25 over the chunks' text. A write is one request that carries its audit row, and the change feed (`memory_changes`) reads it. PostgreSQL, pgvector and pg_search are gone.
+    - **A search by meaning and by words** — an embedding and a sort, no model called in the path: 80.0 % R@5 with the vectors, 88.6 % with the recipe `v2` that ships, 90.0 % with `rerank-3-lite` (a cross-encoder, opt-in), 58.6 % by the words alone — the benchmark corpus through the product (`docs/eval/helixdb.md`, `docs/eval/presets.md`).
+    - **The console** — a React application in the binary, behind a login: search, browse, the task board, the consolidation queue, the indexing's state, the logs, the tokens.
+    - **Tasks and skills** — `type: Task` concepts with an atomic claim and a lease; `type: Skill` concepts as folders of files, behind a scope of their own.
+    - **The OKF linter** — `capsa lint`: 47 rules, a fix that writes only with `--yes`, SARIF for code scanning.
+    - **MCP 2026-07-28**, over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), on the official Go SDK: twenty-one tools in five groups, a byte budget on every answer, `expected_version` and `derived_from` on the writes.
+    - **A local profile** — the Compose profile `local-embeddings` runs an open embeddings model on the CPU: no key, and the text stays on the machine while every endpoint capsa is given is local. The presets `local`, `cheap` and `best` are measured on the graph (`docs/eval/presets.md`).
+    - **Measured, not promised** — `capsa eval run | score | compare`, and every number in the README with its report and its date.
+
+    **Read this before you run it.**
+
+    - The HelixDB server is at 0.0.x: it has **no authentication of its own and no backup of its own**. Keep it on loopback or behind a proxy you trust, give it a `HELIX_DATA_DIR`, and back the volume up yourself.
+    - capsa stores **plaintext**. There is no encryption setting.
+    - `v0.1.0` is **retracted** — it ran on a store that is gone, and `go install …@latest` may still find it in the Go module proxy: use `@{{ .Version }}`.
+    - A database of capsa 0.1.0, or of the PostgreSQL builds before this one, carries over **through files alone**: `capsa export` there, `capsa import` here.
   footer: |
     **Install.** Archives for linux, darwin and windows (amd64, arm64), Linux
     packages (`.deb`, `.rpm`, `.apk`), the Docker image
