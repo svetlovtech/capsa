@@ -231,6 +231,8 @@
 
 ### Fixed
 
+- Every command of the README and of the setup skill was run as written on a scratch server (2026-12-06), and three sentences were wrong. `--client claude-desktop` does not print an HTTP entry: Claude Desktop documents local servers in its configuration file and takes a remote one as a connector in its settings, so it has the stdio form alone — the README and the skill said otherwise. The CLI table said 46 lint rules where `capsa lint --rules` prints 47. A question set's `gold` is a list of `<bundle>/<path>.md`, which the README's "Measure" did not say: a string is refused, and a path without the bundle prefix scores every question 0.
+
 - `capsa export` percent-encodes links in the generated `index.md`, so filenames with spaces, reserved characters or Unicode resolve to the exported files.
 
 - `capsa import --prune`'s help said «skills only»: the flag also removes the concepts an ordinary bundle's directory no longer holds, as the README says and the code does.
