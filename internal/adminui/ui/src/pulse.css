@@ -1,0 +1,287 @@
+/* The pulse (/pulse): a window of the change feed as a timeline and of the
+   query log as a heat map, with two lines under it. The lanes and the cells
+   are CSS grids; a count is a height or a fill through a custom property
+   React sets (—h, —fill, —empty), so the dark mode is drawn, not inverted.
+   Nothing moves. */
+
+.pulse-window {
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+.pulse-window select {
+  margin-left: var(--space-1);
+}
+
+.pulse-block {
+  margin-top: var(--space-5);
+  min-width: 0;
+}
+
+.pulse-block h2 {
+  margin: 0 0 var(--space-2);
+}
+
+.pulse-block > p {
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+}
+
+.pulse-actor {
+  white-space: nowrap;
+}
+
+/* The timeline: a lane a kind, a column a day, the count as the height. */
+.pulse-timeline {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: var(--space-2);
+  overflow: hidden;
+}
+
+.pulse-lane {
+  display: grid;
+  grid-template-columns: minmax(88px, 190px) minmax(0, 1fr);
+  column-gap: var(--space-2);
+  align-items: end;
+}
+
+.pulse-lane-head {
+  min-height: 20px;
+  border-bottom: 1px solid var(--color-border);
+  margin-bottom: 2px;
+}
+
+.pulse-lane-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  padding-bottom: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pulse-kind {
+  color: var(--color-fg);
+}
+
+.pulse-cells {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  height: 18px;
+  align-items: end;
+}
+
+.pulse-hit {
+  cursor: pointer;
+}
+
+.pulse-axis {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.pulse-cell {
+  display: block;
+  position: relative;
+  height: 100%;
+}
+
+.pulse-cell::before {
+  content: '';
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 0;
+  height: var(--h, 0%);
+  background: var(--color-accent);
+  border-radius: 1px 1px 0 0;
+}
+
+/* A day with nothing is a hairline, so the lane keeps its place. */
+.pulse-cell.pulse-cell-zero::before {
+  height: 1px;
+  background: var(--color-border);
+}
+
+.pulse-cell-on {
+  box-shadow: inset 0 0 0 1px var(--color-fg);
+}
+
+/* The heat map: weekday × hour, the count as the fill, the empty share as
+   the danger ink from the top of the cell. It keeps its width and scrolls
+   inside its wrapper on a narrow page. */
+.pulse-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.pulse-heat,
+.pulse-lines {
+  width: 100%;
+  min-width: 600px;
+  max-width: 720px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.pulse-heat {
+  padding: var(--space-2);
+}
+
+.pulse-heat-row {
+  display: grid;
+  grid-template-columns: 36px repeat(24, minmax(0, 1fr));
+  gap: 1px;
+  align-items: center;
+  margin-bottom: 1px;
+}
+
+.pulse-heat-row.pulse-lane-head {
+  margin-top: var(--space-1);
+  margin-bottom: 0;
+}
+
+.pulse-heat-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.pulse-heat-cell {
+  display: block;
+  position: relative;
+  height: 18px;
+  border-radius: 2px;
+  background: color-mix(in oklch, var(--color-accent) var(--fill, 0%), var(--color-bg));
+}
+
+.pulse-heat-cell::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: var(--empty, 0%);
+  background: var(--color-danger);
+  border-radius: 2px 2px 0 0;
+}
+
+.pulse-heat-cell.pulse-cell-zero {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--color-border);
+}
+
+/* The two lines under the heat map: p50 and p95 of the latency, the empty
+   share as a mark. The SVG is drawn at its own width, so its type stays 12px. */
+.pulse-lines {
+  display: block;
+  height: auto;
+  margin-top: var(--space-2);
+}
+
+.pulse-grid {
+  stroke: var(--color-border);
+  stroke-width: 1;
+}
+
+.pulse-tick {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  fill: var(--color-muted);
+}
+
+.pulse-tick-danger {
+  fill: var(--color-danger);
+}
+
+.pulse-line {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 1.5;
+}
+
+.pulse-line-p95 {
+  stroke-dasharray: 4 3;
+}
+
+circle.pulse-dot {
+  fill: var(--color-danger);
+}
+
+.pulse-legend {
+  list-style: none;
+  padding: 0;
+  margin: var(--space-2) 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+
+.pulse-line-key,
+.pulse-dot-key {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: var(--space-1);
+}
+
+.pulse-line-key {
+  width: 20px;
+  border-top: 2px solid var(--color-accent);
+}
+
+.pulse-line-key-p95 {
+  border-top-style: dashed;
+}
+
+.pulse-dot-key {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-danger);
+}
+
+.pulse-cells-table {
+  margin-top: var(--space-3);
+}
+
+.pulse-cells-table summary {
+  cursor: pointer;
+}
+
+.pulse-row-on {
+  background: var(--color-accent-soft);
+}
+
+.pulse-row-empty td:last-child {
+  color: var(--color-danger);
+}
+
+.pulse-empty {
+  color: var(--color-muted);
+}
+
+.pulse-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: var(--space-4);
+}
+
+.pulse-lists .table-wrap {
+  min-width: 0;
+}
+
+/* A narrow page: the timeline's columns are 6 px apart, and a label every
+   five days ran into its neighbour (the drive at 390) — every tenth day and
+   the last are named; the rest are the table's. */
+@media (max-width: 639px) {
+  .pulse-timeline .pulse-axis:not(.pulse-axis-major):not(.pulse-axis-last) {
+    visibility: hidden;
+  }
+}
