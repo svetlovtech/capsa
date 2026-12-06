@@ -183,7 +183,9 @@ var DefaultRetry = RetryPolicy{Attempts: 8, Base: 2 * time.Millisecond, Max: 50 
 // since its first send — under load a send is slow, and a count of sends
 // says nothing of how long the conflicts last. After the last conflict that
 // the bounds allow, that conflict is returned: the caller is told how it
-// ended.
+// ended. A pause never waits past the budget's end, and the budget is read
+// again before each send — none starts after it has run out, while a send in
+// flight keeps its answer.
 func (c *Client) Retry(ctx context.Context, p RetryPolicy, fn func() error) error {
 	if p.Attempts < 1 && p.Budget <= 0 {
 		p.Attempts = 1
@@ -200,7 +202,20 @@ func (c *Client) Retry(ctx context.Context, p RetryPolicy, fn func() error) erro
 		if (p.Attempts > 0 && attempt >= p.Attempts) || (p.Budget > 0 && time.Since(start) >= p.Budget) {
 			return err
 		}
-		if err := sleep(ctx, Pause(p, p.Seed, attempt)); err != nil {
+		pause := Pause(p, p.Seed, attempt)
+		if p.Budget > 0 && pause > p.Budget-time.Since(start) {
+			// The pause waits no longer than the budget has left.
+			if pause = p.Budget - time.Since(start); pause <= 0 {
+				return err
+			}
+		}
+		if err := sleep(ctx, pause); err != nil {
+			return err
+		}
+		// The budget is read again before the next send: a conflict answered
+		// just before its end starts no request after it. A send in flight
+		// keeps its answer — the budget bounds when a send starts.
+		if p.Budget > 0 && time.Since(start) >= p.Budget {
 			return err
 		}
 	}

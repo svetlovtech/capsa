@@ -55,7 +55,9 @@ func TestAClaimIsSentAgainWithinABudgetOfTime(t *testing.T) {
 		require.ErrorAs(t, err, &ce)
 		assert.ErrorIs(t, err, ErrConflict)
 		assert.NotErrorIs(t, err, ErrVersionConflict)
-		assert.GreaterOrEqual(t, ce.Attempts, 2, "sent again after the first conflict")
+		// No least count of sends here: a slow first answer may spend the
+		// budget whole, and Retry returns after that one send — the sends
+		// after a conflict are counted in the case above.
 		assert.LessOrEqual(t, ce.Attempts, 50, "the pauses bound the sends: at most the budget over the smallest pause, and one")
 		assert.GreaterOrEqual(t, ce.Span, 40*time.Millisecond, "the budget was given whole")
 		assert.Less(t, ce.Span, 2*time.Second, "and one pause more, no more")
