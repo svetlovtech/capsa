@@ -23,22 +23,22 @@ import (
 // LiteralQuery is what a literal search asks.
 type LiteralQuery struct {
 	// Needle is the string as written, 1–256 characters.
-	Needle string
+	Needle string `json:"needle"`
 	// IgnoreCase folds the case of both sides.
-	IgnoreCase bool
+	IgnoreCase bool `json:"ignore_case"`
 	// Context is the number of lines before and after each match, 0–5.
-	Context int
+	Context int `json:"context"`
 }
 
 // LiteralMatch is one line of a concept that holds the needle.
 type LiteralMatch struct {
-	Path string
+	Path string `json:"path"`
 	// Line is the line's number in the concept's content, from 1.
-	Line int
+	Line int `json:"line"`
 	// Text is the line, without its line break.
-	Text   string
-	Before []string
-	After  []string
+	Text   string `json:"text"`
+	Before []string `json:"before"`
+	After  []string `json:"after"`
 
 	// Pos is the position right behind the line: a next page starts there
 	// (SearchLiteral), whoever cuts the page — the store at its limit, a
@@ -62,9 +62,9 @@ type literalChunk struct {
 // concept's key and its place, and how many of its matching lines were
 // shown — the last one included. The zero value is the start.
 type LiteralPos struct {
-	Key   string
-	Ord   int
-	Lines int
+	Key   string `json:"key"`
+	Ord   int `json:"ord"`
+	Lines int `json:"lines"`
 }
 
 // holds reports whether the line has the needle, as the query folds. The
@@ -195,8 +195,8 @@ func placeLiteral(matches []LiteralMatch, chunks []literalChunk, key, content, b
 // continues — nil when the bundle was walked through and nothing more
 // follows. Each line carries the position behind it (LiteralMatch.Pos).
 type LiteralPage struct {
-	Matches []LiteralMatch
-	Next    *LiteralPos
+	Matches []LiteralMatch `json:"matches"`
+	Next    *LiteralPos `json:"next"`
 }
 
 // literalRounds bounds the requests one page makes. A round that brought a
