@@ -223,9 +223,13 @@ func Pause(p RetryPolicy, seed uint64, attempt int) time.Duration {
 	var b [8]byte
 	binary.LittleEndian.PutUint64(b[:], seed)
 	_, _ = h.Write(b[:])
-	binary.LittleEndian.PutUint64(b[:], uint64(attempt))
+	// Three conversions of numbers that cannot overflow — the attempt counts
+	// from one, the pause is above zero, a remainder is below its divisor —
+	// which gosec cannot see.
+	binary.LittleEndian.PutUint64(b[:], uint64(attempt)) // #nosec G115 -- the attempt counts from one
 	_, _ = h.Write(b[:])
-	return pause + time.Duration(h.Sum64()%uint64(pause/4+1))
+	span := uint64(pause/4 + 1) // #nosec G115 -- the pause is above zero
+	return pause + time.Duration(h.Sum64()%span) // #nosec G115 -- a remainder: below a quarter of the pause
 }
 
 // sleep waits a little longer than d, less for a context that ends first.

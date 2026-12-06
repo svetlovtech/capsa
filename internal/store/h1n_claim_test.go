@@ -132,6 +132,7 @@ func buildClaim(variant claimVariant, conceptID int64, tokenID string) *writeBat
 		props, absent := who.props(w, tokenID, testLease)
 		w.Set("s", "t", "t", props, absent...)
 		return w
+	default: // the claim's lane, in one of its shapes: below
 	}
 	pred := claimable()
 	switch variant {
@@ -143,6 +144,7 @@ func buildClaim(variant claimVariant, conceptID int64, tokenID string) *writeBat
 		pred = leaseFree()
 	case claimPredPlain:
 		pred = helix.PredEq("version", w.I64("v", 1))
+	default: // the production lane, whole
 	}
 	w.When("free", "t", Of("t", pred))
 	who := Claimant{Holder: "holder"}
@@ -181,7 +183,7 @@ func TestTheClaimUnderContentionLandsOnOneServer(t *testing.T) {
 		for _, variant := range variants {
 			cell++
 			cell := cell // every path in a cell is the cell's own: the key is unique
-			t.Run(string(load)+" / "+string(variant), func(t *testing.T) {
+			t.Run(load+" / "+string(variant), func(t *testing.T) {
 				ids := make([]int64, claimers)
 				for i := range ids {
 					ids[i], _ = seedTask(t, r, b, fmt.Sprintf("tasks/c%d-claim-%d", cell, i))
@@ -239,8 +241,7 @@ func TestTheClaimUnderContentionLandsOnOneServer(t *testing.T) {
 				close(errs)
 				var outlived []*ConflictError
 				for err := range errs {
-					var ce *ConflictError
-					if errors.As(err, &ce) {
+					if ce, ok := errors.AsType[*ConflictError](err); ok {
 						outlived = append(outlived, ce)
 						continue
 					}
