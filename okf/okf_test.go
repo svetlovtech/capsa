@@ -41,9 +41,9 @@ func TestParseConcept(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "operations/deploy", c.ID)
 	assert.Equal(t, "operations", c.Dir)
-	assert.Equal(t, "Playbook", c.Type)
+	assert.Equal(t, playbookType, c.Type)
 	assert.Equal(t, "Deploy a split service", c.Title)
-	assert.Equal(t, []string{"deploy", "ansible"}, c.Tags)
+	assert.Equal(t, []string{skillDeploy, "ansible"}, c.Tags)
 	assert.Equal(t, StatusDeprecated, c.Status)
 	assert.Equal(t, "/conventions/deploy.md", c.SupersededBy)
 	assert.Equal(t, "team-a", c.Frontmatter["x-acme-owner"], "unknown keys are kept")
@@ -63,14 +63,14 @@ func TestParseConceptRules(t *testing.T) {
 	now := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 
 	notConcepts := map[string]string{
-		"no frontmatter": "# Just a README\n",
-		"unclosed":       "---\ntype: Playbook\n",
-		"no type":        "---\ntitle: x\n---\nbody\n",
-		"empty type":     "---\ntype: \"\"\n---\nbody\n",
+		noFrontmatter: "# Just a README\n",
+		"unclosed":    "---\ntype: Playbook\n",
+		"no type":     "---\ntitle: x\n---\nbody\n",
+		"empty type":  "---\ntype: \"\"\n---\nbody\n",
 	}
 	for name, content := range notConcepts {
 		_, err := ParseConcept("readme", "", []byte(content))
-		assert.ErrorIs(t, err, ErrNotConcept, name)
+		require.ErrorIs(t, err, ErrNotConcept, name)
 	}
 
 	// A YAML-native timestamp and a date-only value parse too (§5).
@@ -91,8 +91,8 @@ func TestParseConceptRules(t *testing.T) {
 	assert.False(t, c.IsStale(now))
 
 	// Status: absent and empty are stable; unknown values are kept raw and are not current.
-	for _, fm := range []string{"type: x\n", "type: x\nstatus: \"\"\n", "type: x\nstatus: stable\n"} {
-		c, err = ParseConcept("d", "", []byte("---\n"+fm+"---\nb"))
+	for _, fm := range []string{fmTypeX, "type: x\nstatus: \"\"\n", "type: x\nstatus: stable\n"} {
+		c, err = ParseConcept("d", "", []byte(fmOpen+fm+"---\nb"))
 		require.NoError(t, err)
 		assert.Equal(t, StatusStable, c.Status)
 		assert.True(t, c.IsCurrent())
@@ -118,7 +118,7 @@ func TestParseConceptRules(t *testing.T) {
 	// Duplicate keys are refused (a consumer MAY reject them, §4).
 	_, err = ParseConcept("i", "", []byte("---\ntype: x\ntype: y\n---\n"))
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, ErrNotConcept)
+	require.NotErrorIs(t, err, ErrNotConcept)
 
 	// A BOM and CRLF line endings do not make a concept unparseable.
 	c, err = ParseConcept("j", "", []byte("\ufeff---\r\ntype: x\r\n---\r\nbody\r\n"))
@@ -128,7 +128,7 @@ func TestParseConceptRules(t *testing.T) {
 
 func TestTrustTier(t *testing.T) {
 	parse := func(fm string) *Concept {
-		c, err := ParseConcept("t", "", []byte("---\ntype: x\n"+fm+"---\n"))
+		c, err := ParseConcept("t", "", []byte("---\ntype: x\n"+fm+fmOpen))
 		require.NoError(t, err)
 		return c
 	}
@@ -154,12 +154,12 @@ verified:
 func TestIsConceptFileAndID(t *testing.T) {
 	assert.True(t, IsConceptFile("services/chat.md"))
 	assert.True(t, IsConceptFile("a/b/c.MD"))
-	assert.False(t, IsConceptFile("index.md"), "reserved")
+	assert.False(t, IsConceptFile(indexName), "reserved")
 	assert.False(t, IsConceptFile("sub/log.md"), "reserved at any level")
 	assert.False(t, IsConceptFile(".hidden/a.md"), "dot-paths are not part of the bundle")
 	assert.False(t, IsConceptFile("a/.b.md"))
 	assert.False(t, IsConceptFile("image.png"))
-	assert.Equal(t, "services/chat", ConceptID("services/chat.md"))
+	assert.Equal(t, chatPath, ConceptID("services/chat.md"))
 	assert.Empty(t, ConceptID("../outside.md"))
 	assert.Empty(t, ConceptID("/abs.md"))
 }
@@ -169,18 +169,18 @@ func TestResolvePath(t *testing.T) {
 		dir, target, want string
 		in                bool
 	}{
-		{dir: "services", target: "/tables/users.md", want: "tables/users.md", in: true},
-		{dir: "services", target: "./joy.md", want: "services/joy.md", in: true},
-		{dir: "services", target: "../joy.md", want: "joy.md", in: true},
-		{dir: "services", target: "sub/../joy.md", want: "services/joy.md", in: true},
-		{dir: "", target: "joy.md", want: "joy.md", in: true},
-		{dir: "services", target: "/joy.md#links", want: "joy.md", in: true},
-		{dir: "services", target: "my%20concept.md", want: "services/my concept.md", in: true},
-		{dir: "services", target: "https://example.com/x.md", in: false},
-		{dir: "services", target: "mailto:a@b.c", in: false},
-		{dir: "services", target: "//host/x.md", in: false},
-		{dir: "services", target: "../../../etc/passwd", in: false},
-		{dir: "services", target: "/../../etc/passwd", want: "etc/passwd", in: true}, // ".." at the bundle root stays at the root
+		{dir: servicesDir, target: "/tables/users.md", want: "tables/users.md", in: true},
+		{dir: servicesDir, target: "./joy.md", want: joyPath, in: true},
+		{dir: servicesDir, target: "../joy.md", want: joyName, in: true},
+		{dir: servicesDir, target: "sub/../joy.md", want: joyPath, in: true},
+		{dir: "", target: joyName, want: joyName, in: true},
+		{dir: servicesDir, target: "/joy.md#links", want: joyName, in: true},
+		{dir: servicesDir, target: pctName, want: "services/my concept.md", in: true},
+		{dir: servicesDir, target: "https://example.com/x.md", in: false},
+		{dir: servicesDir, target: "mailto:a@b.c", in: false},
+		{dir: servicesDir, target: "//host/x.md", in: false},
+		{dir: servicesDir, target: "../../../etc/passwd", in: false},
+		{dir: servicesDir, target: "/../../etc/passwd", want: "etc/passwd", in: true}, // ".." at the bundle root stays at the root
 		{dir: "", target: "#fragment-only", in: false},
 		{dir: "", target: "", in: false},
 	} {
@@ -241,19 +241,19 @@ func TestSplitFrontmatter(t *testing.T) {
 		text  string
 	}{
 		"line feeds": {
-			in: "---\ntype: x\nstatus: open\n---\n# Title\n\nbody\n", open: "---\n", lines: []string{"type: x\n", "status: open\n"},
-			close: "---\n", body: "# Title\n\nbody\n", text: "type: x\nstatus: open\n"},
+			in: "---\ntype: x\nstatus: open\n---\n# Title\n\nbody\n", open: fmOpen, lines: []string{fmTypeX, "status: open\n"},
+			close: fmOpen, body: "# Title\n\nbody\n", text: "type: x\nstatus: open\n"},
 		"CRLF": {
-			in: "---\r\ntype: x\r\nstatus: open\r\n---\r\n# Title\r\n\r\nbody\r\n", open: "---\r\n", lines: []string{"type: x\r\n", "status: open\r\n"},
-			close: "---\r\n", body: "# Title\r\n\r\nbody\r\n", text: "type: x\nstatus: open\n"},
+			in: "---\r\ntype: x\r\nstatus: open\r\n---\r\n# Title\r\n\r\nbody\r\n", open: fmCRLF, lines: []string{"type: x\r\n", "status: open\r\n"},
+			close: fmCRLF, body: "# Title\r\n\r\nbody\r\n", text: "type: x\nstatus: open\n"},
 		"byte order mark before the opening line": {
-			in: "\ufeff---\r\ntype: x\r\n---\r\n", open: "\ufeff---\r\n", lines: []string{"type: x\r\n"}, close: "---\r\n", body: "", text: "type: x\n"},
+			in: "\ufeff---\r\ntype: x\r\n---\r\n", open: "\ufeff---\r\n", lines: []string{"type: x\r\n"}, close: fmCRLF, body: "", text: fmTypeX},
 		"mixed line breaks": {
-			in: "---\r\ntype: x\n---\nbody", open: "---\r\n", lines: []string{"type: x\n"}, close: "---\n", body: "body", text: "type: x\n"},
+			in: "---\r\ntype: x\n---\nbody", open: fmCRLF, lines: []string{fmTypeX}, close: fmOpen, body: "body", text: fmTypeX},
 		"an empty block": {
-			in: "---\n---\n\n# Title\n", open: "---\n", lines: nil, close: "---\n", body: "\n# Title\n", text: ""},
+			in: "---\n---\n\n# Title\n", open: fmOpen, lines: nil, close: fmOpen, body: "\n# Title\n", text: ""},
 		"the closing line without a line break": {
-			in: "---\ntype: x\n---", open: "---\n", lines: []string{"type: x\n"}, close: "---", body: "", text: "type: x\n"},
+			in: "---\ntype: x\n---", open: fmOpen, lines: []string{fmTypeX}, close: "---", body: "", text: fmTypeX},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -292,7 +292,7 @@ func TestSplitFrontmatter(t *testing.T) {
 // other: the root index used to be read with a line-feed-only rule.
 func TestScanBundleReadsACRLFIndex(t *testing.T) {
 	root := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(root, "index.md"),
+	require.NoError(t, os.WriteFile(filepath.Join(root, indexName),
 		[]byte("---\r\nokf_version: \"0.3\"\r\ntitle: Ops\r\n---\r\n# Ops\r\n"), 0o644))
 	b, err := ScanBundle(root)
 	require.NoError(t, err)
@@ -309,8 +309,8 @@ func TestHeadingClosingSequence(t *testing.T) {
 		level int
 		title string
 	}{
-		{"## C#", 2, "C#"}, {"## Title ##", 2, "Title"}, {"## Title#", 2, "Title#"}, {"## Title ###  ", 2, "Title"},
-		{"### ##", 3, ""}, {"# #", 1, ""}, {"##  Title", 2, "Title"}, {"##\ta tab", 2, "a tab"}, {"## ", 2, ""},
+		{"## C#", 2, "C#"}, {"## Title ##", 2, headingTitle}, {"## Title#", 2, "Title#"}, {"## Title ###  ", 2, headingTitle},
+		{"### ##", 3, ""}, {"# #", 1, ""}, {"##  Title", 2, headingTitle}, {"##\ta tab", 2, "a tab"}, {"## ", 2, ""},
 	} {
 		level, title, ok := ATXHeading(tc.line)
 		require.True(t, ok, tc.line)
@@ -333,7 +333,7 @@ func TestHeadingClosingSequence(t *testing.T) {
 func TestImagesAreNotLinks(t *testing.T) {
 	c, err := ParseConcept("a", "", []byte("---\ntype: Note\n---\n![diagram](diagram.md)\nSee [b](b.md) and ![x](b.md).\n"))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"b.md"}, c.Links)
+	assert.Equal(t, []string{bName}, c.Links)
 	b := &Bundle{Concepts: []*Concept{c, {ID: "b", Dir: ""}, {ID: "diagram", Dir: ""}}}
 	edges := b.Edges()
 	assert.Equal(t, []Edge{{From: "a", To: "b", Kind: EdgeLink}}, edges)
@@ -356,7 +356,7 @@ func TestClosingDelimiterAtTheEnd(t *testing.T) {
 func TestFrontmatterValues(t *testing.T) {
 	// A type that is not a string is no type: the file is not a concept.
 	_, err := ParseConcept("a", "", []byte("---\ntype: 7\n---\nb"))
-	assert.ErrorIs(t, err, ErrNotConcept)
+	require.ErrorIs(t, err, ErrNotConcept)
 
 	c, err := ParseConcept("a", "", []byte("---\ntype: x\ntitle: true\nstatus: stable\nsources: { resource: /a.md, id: one }\nverified:\n  - 7\n  - nothing\n---\nb"))
 	require.NoError(t, err)
@@ -367,7 +367,7 @@ func TestFrontmatterValues(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, c.Sources, "entries that are not mappings, or have no resource, are no sources")
 
-	for target, want := range map[string]string{"my%20concept.md": "my concept.md", "a%2Fb": "a/b"} {
+	for target, want := range map[string]string{pctName: "my concept.md", "a%2Fb": "a/b"} {
 		got, in := ResolvePath("", target)
 		assert.True(t, in)
 		assert.Equal(t, want, got)
