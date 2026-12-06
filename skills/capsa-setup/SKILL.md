@@ -10,8 +10,8 @@ one HelixDB server — a graph database with a vector index and BM25 over the
 chunks' text — and serves them over MCP: search by meaning and by
 words, whole-file reads, writes under a version check, a queue of remembered
 notes an agent consolidates, tasks with a lease, skills with their files. It
-stores plaintext in the database — there is no encryption setting and no key
-(the key 0.1.0 could take was removed in 0.2.0). Nothing is hosted but the
+stores plaintext in the database — there is no encryption setting and no key.
+Nothing is hosted but the
 server: one binary, or one `docker compose up`. When this skill ends the
 user has: a running server on loopback, a token in their MCP client, and
 (optionally) their knowledge imported and searchable.
@@ -140,9 +140,7 @@ container first.
 Release assets are named `capsa_<version>_<os>_<arch>.tar.gz` (`.zip` on
 Windows): linux amd64/arm64, darwin amd64/arm64 (Apple silicon is arm64),
 windows amd64/arm64. **`0.2.0` (2026-12-06) is the first release of the build on HelixDB — the
-one the README describes.** The one release before it, `v0.1.0` of
-2026-12-02, ran on a store that is gone and was removed on 2026-12-05 with its
-tag: do not install it. The archive of 0.2.0 is at
+one the README describes.** `0.1.0` is retracted: do not install it. The archive of 0.2.0 is at
 `https://github.com/svetlovtech/capsa/releases/tag/v0.2.0`, and
 `https://github.com/svetlovtech/capsa/releases/latest` gives the newest: verify
 it against `checksums.txt` and unpack it into a directory on `PATH`. When the
@@ -328,12 +326,12 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_LOG_FORMAT` | no | `text` for a terminal, `json` for a log pipeline |
 | `CAPSA_EMBEDDINGS_BASE_URL` | no | see below; empty = search on the words alone (the fallback) |
 | `CAPSA_EMBEDDINGS_API_KEY` | no | needed by a hosted provider, never by a local endpoint |
-| `CAPSA_EMBEDDINGS_MODEL` | no | `perplexity/pplx-embed-v2-context-0.6b` by default (since 2026-12-06 — the owner's decision; the former default, `qwen/qwen3-embedding-8b`, finds four questions more of 70 on the benchmark and is a setting away: set it and run `capsa index`); recorded with every vector, so switching it is this changed and `capsa index` run |
+| `CAPSA_EMBEDDINGS_MODEL` | no | [`perplexity/pplx-embed-v2-context-0.6b`](https://huggingface.co/perplexity-ai/pplx-embed-v2-context-0.6b) by default — open weights under MIT, 1024 wide, [hosted at OpenRouter](https://openrouter.ai/perplexity/pplx-embed-v2-context-0.6b) (since 2026-12-06 — the owner's decision; the former default, `qwen/qwen3-embedding-8b`, finds four questions more of 70 on the benchmark and is a setting away: set it and run `capsa index`); recorded with every vector, so switching it is this changed and `capsa index` run |
 | `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` | no | unset: what the named model needs (`bge-m3` gets none, a Qwen3 embedding model gets Qwen's); an explicit value is sent as written |
 | `CAPSA_EMBEDDINGS_FALLBACK_URL`, `CAPSA_EMBEDDINGS_FALLBACK_API_KEY` | no | a second endpoint serving the same model, asked once when the first fails in a way that can change; it sees every text the first one does |
 | `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | no | `30`: how long one embeddings request gets, in seconds (at least 1). A batch that runs out of it is split in halves down to one text, so a slow local model embeds a few chunks at a time; raise it for a slow model |
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | no | `deny` with OpenRouter: asks its providers not to keep the text (a request, not a guarantee); leave empty for any other endpoint |
-| `CAPSA_EMBEDDINGS_DIM` | no | `1024` by default — the default model's own width — or another from 64 to 4096: the vector indexes and every stored vector take it, and a vector's identity carries it beside the model and the recipe (`<model>@768`; no width at 1024). Set it before the first import on a fresh server. A graph that holds vectors cannot take an index of another definition: one built at another width or by another model keeps what it has under `CAPSA_EMBEDDINGS_MODEL` and `CAPSA_EMBEDDINGS_DIM` as it was built (a 512-wide graph of `qwen/qwen3-embedding-8b`: that model and `512`, then `capsa index`), or starts again on a fresh graph and `capsa import` — the refusal at the start names both |
+| `CAPSA_EMBEDDINGS_DIM` | no | `1024` by default — the default model's own width, and the recommended one (at 512 the default model loses the first place on seven questions of 70 and wins none; `docs/eval/models.md` §7) — or another from 64 to 4096: the vector indexes and every stored vector take it, and a vector's identity carries it beside the model and the recipe (`<model>@768`; no width at 1024). Set it before the first import on a fresh server. A graph that holds vectors cannot take an index of another definition: one built at another width or by another model keeps what it has under `CAPSA_EMBEDDINGS_MODEL` and `CAPSA_EMBEDDINGS_DIM` as it was built (a 512-wide graph of `qwen/qwen3-embedding-8b`: that model and `512`, then `capsa index`), or starts again on a fresh graph and `capsa import` — the refusal at the start names both |
 | `CAPSA_EMBEDDINGS_RECIPE` | no | `v2` by default (the concept's title before each chunk's text); `v1` is the breadcrumb and the chunk's text. A vector's identity is the model and the recipe, so switching it is this changed and `capsa index` run, like a model switch; an installation stored under `v1` runs `capsa index` once after the upgrade |
 | `CAPSA_FTS_NORM` | no | `0` by default: the word search is the engine's own (a word matched whole). `1` stores each chunk's normalised words — a Russian word as its stem — under an index of their own, and the word search reads it; chunks stored before it was turned on need `capsa index` once. |
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
@@ -398,11 +396,7 @@ content is stored as plaintext and is as safe as the one HelixDB server that
 holds it — on loopback or a private network (it has no authentication of its
 own), behind an authenticating proxy where it must leave the host, its data
 directory on an encrypted volume, TLS between capsa and the server when they
-are not on one host, and backups encrypted by the operator. Then one thing to
-look for: a database of capsa 0.2.x or 0.1.0 does not carry over to the graph
-except through files — `capsa export` there, with that version's binary (its
-`capsa decrypt --yes` first, when 0.1.0 ran with a content key), `capsa
-import` here (step 7). Nothing here reads such a database directly. Record
+are not on one host, and backups encrypted by the operator. Record
 in the final report that the installation stores plaintext and is protected
 by its server's settings.
 
@@ -837,9 +831,7 @@ names that machine's env file.
 - Never write a token, the key of an authenticating proxy, or a server
   address that carries a password into a repository, a commit message, a log you share, or any file with wider
   permissions than the user's own.
-- Never set or ask for a content key: capsa has none. A database of 0.1.0 or
-  0.2.x comes over through files — `capsa export` there with that version's
-  binary, `capsa import` here — and nothing here reads it directly.
+- Never set or ask for a content key: capsa has none.
 - Never publish the server's port: a HelixDB server has no authentication of
   its own — loopback or a private network, an authenticating proxy where it
   must leave the host.
