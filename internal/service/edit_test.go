@@ -552,7 +552,7 @@ func TestEditConceptOperations(t *testing.T) {
 	assert.Equal(t, "rename", op)
 	assert.Equal(t, float64(4), heading, "Steps and Step 1 are gone: Notes is the fourth heading now")
 	// The chunks are re-headed: search finds the section under its new name.
-	svc.embed = embed.NewFake(1024)
+	svc.embed = embed.NewFake(store.VectorDim)
 	_, err = svc.IndexPending(t.Context(), 100)
 	require.NoError(t, err)
 	res, err := svc.Search(t.Context(), writer, &Query{Text: "keep this", Bundle: f.slug, Limit: 1})

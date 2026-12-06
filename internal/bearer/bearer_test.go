@@ -30,7 +30,7 @@ type credential struct {
 func newService(t *testing.T) *service.Service {
 	t.Helper()
 	client := testdb.New(t)
-	return service.New(store.New(client), embed.NewFake(1024), slog.New(slog.DiscardHandler), service.Config{})
+	return service.New(store.New(client), embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 }
 
 // mint issues a token of the scopes on the service.
@@ -146,7 +146,7 @@ func TestWrapAccepts(t *testing.T) {
 func TestWrapStoreUnavailable(t *testing.T) {
 	svc := newService(t)
 	writer := mint(t, svc, "writer", store.ScopeWrite)
-	dead := service.New(store.New(closedClient(t)), embed.NewFake(1024), slog.New(slog.DiscardHandler), service.Config{})
+	dead := service.New(store.New(closedClient(t)), embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
 
 	var reached bool
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true })
