@@ -42,6 +42,8 @@ func TestEvalRunUsageErrors(t *testing.T) {
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60+cut-06"},
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "rrf-60+cut-05+cut-05"},
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--mode", "fts", "--arm", "rrf-60"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--mode", "fts", "--arm", "cap-2"},
+		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "kw-min+cut-05"},
 		{"eval", "run", "--corpus", "x", "--questions", "q.json", "--arm", "w-06", "--rerank", "a-model"},
 		// A list of arms takes as many gate files as arms, apart by commas;
 		// every arm of it is one of the four.
@@ -154,6 +156,33 @@ func TestEvalRunByWords(t *testing.T) {
 	answers, err := os.ReadFile(raw)
 	require.NoError(t, err)
 	assert.Contains(t, string(answers), `"raw"`, "the runner's shape")
+}
+
+// The all arm rides the words: `--mode fts` is its door, and its figures are
+// the run's — the rare-word queries counted, never written.
+func TestEvalRunByWordsUnderTheAllArm(t *testing.T) {
+	clearSettings(t)
+	scratch(t)
+	smoke, err := filepath.Abs("../../testdata/smoke")
+	require.NoError(t, err)
+	code, printed := runArgs(t, "eval", "run", "--corpus", smoke, "--questions", evalQuestions(t), "--mode", "fts", "--arm", "all")
+	require.Equal(t, 0, code, printed.stderr)
+	doc := mustJSON(t, printed)
+	arm, ok := doc["arm"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "fts", arm["mode"])
+	assert.Equal(t, "all", arm["fusion"])
+	shape, ok := doc["shape"].(map[string]any)
+	require.True(t, ok)
+	all, ok := shape["all"].(map[string]any)
+	require.True(t, ok)
+	for _, n := range []string{"rare2", "rare3"} {
+		rare, ok := all[n].(map[string]any)
+		require.True(t, ok, n)
+		assert.EqualValues(t, 2, rare["questions"], n)
+		assert.EqualValues(t, 1, rare["answerable"], n)
+	}
+	assert.NotContains(t, printed.stdout, "WHERE DOES")
 }
 
 // With --no-import a stored bundle is asked by --slug alone: no --corpus is

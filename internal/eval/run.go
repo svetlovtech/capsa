@@ -151,6 +151,9 @@ type Report struct {
 	// NDCG10 is nDCG@10 over the whole set and over each column, for every
 	// arm alike (arms_priors.go).
 	NDCG10 *NDCGColumns `json:"ndcg10,omitempty"`
+	// Shape is what an answer holds by folder — the share whose first five
+	// hold two or more — and, under a shape arm, its counts (arms_shape.go).
+	Shape *ShapeFigures `json:"shape,omitempty"`
 
 	// raw is every answer — paths, private — for WriteRaw alone.
 	raw map[string]Hits
@@ -225,6 +228,9 @@ type Options struct {
 	// Literal, with the substring arm (ArmSubstring), is where the arm reads
 	// the engine's literal matches from (arms_substr.go). nil: none.
 	Literal Literal
+	// Shape, with a shape arm (arms_shape.go), counts what the arm did; the
+	// folder share is read for every arm with it or without. nil: none.
+	Shape *Shape
 }
 
 // ErrNoBundle is a bundle that `--no-import` asked for and the store does
@@ -333,9 +339,12 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	for i, q := range opts.Questions {
 		start := time.Now()
 		var res *service.Result
-		if opts.Arm != nil && IsSubstring(opts.Arm.Fusion) {
+		switch {
+		case opts.Arm != nil && IsSubstring(opts.Arm.Fusion):
 			res, err = askSubstring(ctx, svc, tok, q.Question, rep.Arm.Limit, opts.Arm.Fusion, opts.Literal)
-		} else {
+		case opts.Arm != nil && IsShape(opts.Arm.Fusion):
+			res, err = askShape(ctx, svc, tok, q, rep.Arm.Limit, opts.Arm.Fusion, opts.Shape)
+		default:
 			res, err = ask(ctx, svc, tok, q.Question, rep.Arm.Limit, opts.Arm, opts.BM25Max)
 		}
 		walls = append(walls, float64(time.Since(start).Microseconds())/1e3)
@@ -369,6 +378,7 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	}
 	rep.record(s, arm, walls)
 	rep.Answer = Answer{Hits: mean(float64(hits), len(walls)), Bytes: mean(float64(bytes), len(walls))}
+	rep.Shape = shapeFigures(arm, opts.Shape)
 	rep.NDCG10 = ndcg10(opts.Questions, arm, opts.Split)
 	if opts.Prior != nil {
 		rep.Prior = opts.Prior.figures()
