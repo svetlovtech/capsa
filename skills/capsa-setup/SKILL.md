@@ -147,8 +147,9 @@ tag: do not install it. The archive of 0.2.0 is at
 `https://github.com/svetlovtech/capsa/releases/latest` gives the newest: verify
 it against `checksums.txt` and unpack it into a directory on `PATH`. When the
 release's assets do not answer — check the URL — the build is `main`: with
-Go 1.27 installed, `go install github.com/svetlovtech/capsa/cmd/capsa@main` (it
-reports its version as `dev`), the image `ghcr.io/svetlovtech/capsa:edge`, or a
+Go 1.27 installed, `go install github.com/svetlovtech/capsa/cmd/capsa@main` (`capsa version` prints
+the module's version from the build info — a pseudo-version for `@main`;
+`dev` from a build with `-buildvcs=false`), the image `ghcr.io/svetlovtech/capsa:edge`, or a
 clone and `docker compose up -d` (path A).
 
 The shorter ways, when the user's system has them. Check the right column

@@ -65,6 +65,8 @@ git push origin main vX.Y.Z
 gh run watch --workflow Release
 # 5. verify like a user: the script, a package, the image, the registry entry
 curl "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.svetlovtech/capsa"
+# and an install by module: the build info says the tag, `capsa version` prints it without its v
+go install github.com/svetlovtech/capsa/cmd/capsa@X.Y.Z && capsa version
 ```
 
 The Scoop and Homebrew commits land on `main` a few minutes after the tag; the

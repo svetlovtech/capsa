@@ -37,7 +37,7 @@ func newRootCmd() *cobra.Command {
 			"them to agents over MCP, searched by meaning and by words and consolidated by the agent.\n" +
 			"Nothing is hosted but the database: the binary builds the indexes of its graph at every start.\n" +
 			"It stores plaintext.",
-		Version:       version,
+		Version:       buildVersion(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -128,7 +128,7 @@ func newVersionCmd() *cobra.Command {
 			return nil // no configuration needed
 		},
 		RunE: func(_ *cobra.Command, _ []string) error {
-			fmt.Println(version)
+			fmt.Println(buildVersion())
 			return nil
 		},
 	}
