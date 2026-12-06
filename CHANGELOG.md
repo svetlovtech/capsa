@@ -1,5 +1,14 @@
 ## [Unreleased]
 
+### Fixed
+
+- **release** — The MCP Registry entry's OCI package carries its version in the `identifier` alone and no `version`
+  field of its own: the registry refused 0.2.0's publish on that field while the schema and `mcp-publisher validate`
+  accepted it. `scripts/server-json.py` refuses the field (the `registry-entry` job of CI,
+  `scripts/test_server_json.py`), the release's stamp removes it, and the Release workflow takes a dispatch with a
+  tag — the registry job alone, reading `main`'s `server.json` — so an entry is published without a new tag
+  ([`docs/releases.md`](docs/releases.md)).
+
 ## [0.2.0] - 2026-12-06
 
 The first release of the build on HelixDB — the one the README describes. **In short, by lane** — what a reader of
