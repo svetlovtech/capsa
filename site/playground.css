@@ -1,0 +1,84 @@
+/* The invitation is static; the game and its artwork live in a separate document. */
+.playground {
+  border-bottom: 1px solid var(--rule);
+  padding-block: clamp(3.6rem, 6vw, 5.8rem);
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 0.92fr);
+  align-items: center;
+  gap: clamp(1.5rem, 5vw, 5rem);
+}
+.playground h2 {
+  font-size: clamp(2.6rem, 5.3vw, 4.9rem);
+  font-weight: 530;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}
+.playground h2 em {
+  font-family: var(--serif);
+  font-weight: 430;
+  color: #edc4b6;
+}
+.playground-copy p {
+  max-width: 38ch;
+  margin: 1rem 0 1.3rem;
+  color: var(--sub);
+}
+.launch-galaxy {
+  display: inline-flex;
+  align-items: center;
+  gap: 1rem;
+  min-height: 44px;
+  padding: .56rem 1rem;
+  border: 1px solid #9a7367;
+  border-radius: .3rem;
+  color: #ffd3bd;
+  text-decoration: none;
+  font-weight: 620;
+}
+.launch-galaxy:hover { background: #30232a; border-color: #ffc9b1; }
+.browse-notes { display: inline-block; padding: .65rem; font-size: .97rem; color: var(--pale); }
+.playground-copy small { display: block; margin-top: .6rem; color: var(--sub); font-size: .9rem; }
+.playground-map { width: 100%; height: auto; max-width: 34rem; justify-self: center; }
+.playground-map text { font: 15px var(--sans); }
+.playground-dialog {
+  width: min(96vw, 96rem);
+  height: min(92dvh, 64rem);
+  max-width: 100%;
+  max-height: 100%;
+  padding: 0;
+  margin: auto;
+  border: 1px solid #514957;
+  border-radius: .6rem;
+  color: var(--white);
+  background: #101119;
+  overflow: hidden;
+}
+.playground-dialog[open] { display: flex; flex-direction: column; }
+.playground-dialog::backdrop { background: rgb(6 6 12 / 92%); }
+html:has(.playground-dialog[open]) { overflow: hidden; }
+.playground-dialog header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .35rem 1rem;
+  border-bottom: 1px solid var(--rule);
+}
+.playground-dialog header strong { font-size: 1rem; font-weight: 600; }
+.close-galaxy {
+  min-height: 44px;
+  padding: .35rem .7rem;
+  border: 0;
+  background: transparent;
+  color: var(--pale);
+  font-size: .95rem;
+}
+.close-galaxy:hover { color: var(--white); text-decoration: underline; }
+.playground-dialog iframe { display: block; flex: 1; min-height: 0; border: 0; width: 100%; background: #0b0d18; }
+@media (max-width: 43rem) {
+  .playground { grid-template-columns: minmax(0, 1fr); gap: .65rem; }
+  .playground-map { max-width: 25rem; }
+  .playground-dialog { width: 100%; height: 100%; height: 100dvh; border: 0; border-radius: 0; }
+  .playground-dialog header { padding-block-start: max(.35rem, env(safe-area-inset-top)); }
+}
