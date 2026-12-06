@@ -46,12 +46,18 @@ type BoardColumn struct {
 }
 
 // BoardCard is a task on the board: the listing's view, and beside it what
-// the card shows of its dependencies — their titles.
+// the card shows of its dependencies — their titles — and of its journal —
+// the newest note.
 type BoardCard struct {
 	TaskView
 	// WaitsFor are the dependencies not done yet: what the card says it
 	// waits for, by the tasks' names.
 	WaitsFor []BoardDep `json:"waits_for"`
+	// LastNote is the newest note of the journal, as it is stored — at most
+	// MaxTaskNoteText characters; the count is Notes. Absent when the
+	// journal is empty. A note is where a worker stopped: the card shows it
+	// whole, and the journal's page has the rest.
+	LastNote *store.TaskNote `json:"last_note,omitempty"`
 }
 
 // BoardDep is a dependency as the board names it.
@@ -63,7 +69,8 @@ type BoardDep struct {
 // TaskBoard answers the board of a bundle's tasks: every column with its
 // count and its first limit cards (0: the default page, at most the
 // largest) in the board's order. One listing of the tasks, then the reads
-// the listing makes for its rows — once, for the cards shown. A column's
+// the listing makes for its rows — once, for the cards shown — and the
+// newest note of each card's journal beside its count. A column's
 // count is had by counting its tasks: no counter exists, and none is added
 // (a counter is a conflict under parallel writers). A bundle the token may
 // not read answers ErrNoBundle, like an unknown one.
@@ -103,7 +110,7 @@ func (s *Service) TaskBoard(ctx context.Context, tok *store.Token, slug string, 
 		board.Columns[i] = BoardColumn{Status: boardStatuses[i], Count: len(col), Cards: []BoardCard{}, More: len(col) > limit}
 		shown = append(shown, col[:min(len(col), limit)]...)
 	}
-	views, err := s.taskViews(ctx, b, shown)
+	views, last, err := s.taskViewsWith(ctx, b, shown, true)
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +119,9 @@ func (s *Service) TaskBoard(ctx context.Context, tok *store.Token, slug string, 
 		card := BoardCard{TaskView: views[i], WaitsFor: []BoardDep{}}
 		for _, p := range views[i].BlockedBy {
 			card.WaitsFor = append(card.WaitsFor, BoardDep{Path: p, Title: titles[p]})
+		}
+		if note, ok := last[shown[i].ID]; ok {
+			card.LastNote = &note
 		}
 		board.Columns[ci].Cards = append(board.Columns[ci].Cards, card)
 	}
