@@ -57,12 +57,6 @@ func serve(w http.ResponseWriter, r *http.Request, tok *store.Token, scope strin
 	next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), tokenKey, tok)))
 }
 
-// WithToken returns ctx carrying tok, as Wrap does once it has
-// authenticated a request: for tests that call handlers directly.
-func WithToken(ctx context.Context, tok *store.Token) context.Context {
-	return context.WithValue(ctx, tokenKey, tok)
-}
-
 // From returns the token the request was authenticated with, nil when none.
 func From(ctx context.Context) *store.Token {
 	tok, _ := ctx.Value(tokenKey).(*store.Token)

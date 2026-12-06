@@ -46,8 +46,13 @@ type config struct {
 	apiKey string
 }
 
-// WithHTTPClient replaces the transport. The default client sets no timeout
-// of its own: each request's context decides.
+// WithHTTPClient replaces the transport: a seam for the tests alone — the
+// fault injections between the client and a server, where a request is made
+// to fail on the wire as a test chooses and to succeed on the resend
+// (the tests of the retry and of the request's shape in internal/service
+// and internal/store, and of the login in internal/api). No path of the
+// product takes it. The default client sets no timeout of its own: each
+// request's context decides.
 func WithHTTPClient(hc *http.Client) Option {
 	return func(c *config) {
 		if hc != nil {
