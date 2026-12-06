@@ -374,13 +374,26 @@ ahead of one.
 
 **A `core` profile** — `memory_search`, `memory_get`, `memory_store`,
 `memory_edit` and `memory_whoami`, what one agent needs to read and write
-memory — is no group: a group set is the installation's (`CAPSA_TOOLS`), and
-a token narrows it by its scopes alone. `TestCatalogTable` measures it as
+memory — is none of the five groups. `TestCatalogTable` measures it as
 every group's listing with the other tools left out: **3 950 B / 961 t** for a
 read token (three tools) and **7 078 B / 1 699 t** for a read + write token
 (five), against 15 443 / 3 754 and 24 909 / 5 989 for every group — 72 % fewer
-tokens for that token, 38 % fewer than `memory` alone (11 429 / 2 739). A
-group set per token needs the store to carry it on the Token; it is not built.
+tokens for that token, 38 % fewer than `memory` alone (11 429 / 2 739).
+
+**`core` is a name a group list holds** (the owner's word of 2026-12-05:
+built opt-in). The list, written before the code: **`memory_whoami`** (every
+token's, whatever the groups), the two readers **`memory_search`** and
+**`memory_get`**, and the two writers **`memory_store`** and **`memory_edit`**
+— five tools, and nothing else: no `memory_list`, `memory_changes`,
+`memory_deprecate` or `memory_remember`. A group list is the token's
+(`token create --tools core,tasks`) or the installation's (`CAPSA_TOOLS`); a
+token carries the groups it was given, and **a token without the field sees
+the installation's groups — nothing changes for it**. The catalog a token
+sees is the installation's groups, the token's groups and its scopes, **met**:
+a group the installation leaves out is on no token's listing, `core` is
+within `memory` (a list holding both is `memory`), and a scope still takes
+its tools away. **The core profile is no default**: whether a new token gets
+`core` is the owner's word.
 
 After the task tools of the console branch were merged — `task_note`, a lease's
 `session`, `harness` and `machine` on `task_list` and on `task_claim`, `cancel`
