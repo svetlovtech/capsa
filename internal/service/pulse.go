@@ -110,6 +110,11 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int) 
 	if err != nil {
 		return nil, err
 	}
+	// pulseWindow clamps its days; the check is made again where n sizes
+	// the two allocations below — a bound counts where it is spent.
+	if n < 1 || n > MaxPulseDays {
+		return nil, fmt.Errorf("changes by day: a window of %d days", n)
+	}
 	ticks, cut, err := s.repo.ChangeTicks(ctx, since, bundleIDs, MaxPulseRows)
 	if err != nil {
 		return nil, fmt.Errorf("changes by day: %w", err)
