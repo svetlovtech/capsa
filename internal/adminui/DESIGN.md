@@ -373,9 +373,21 @@ system Chrome, no browser download), twice:
    `h1`, no skipped level, every button named, the targets 24px or more, no
    storage, no console error. It found three defects, fixed: the card's menu
    asked a question nothing rendered, the focus did not follow a moved card,
-   and a create's announce named no title. **Not run yet:** the drive against
-   a live instance (a login, an agent over `/mcp`), and the AA contrast gate
-   on this screen.
+   and a create's announce named no title. **Against a live instance
+   (2026-12-06: a login, four tasks with a dependency created through the
+   admin API, an agent over `/mcp`): 52 checks, 0 failures.** The first card
+   moved to In progress by the keyboard — a claim by the session, the audit
+   row naming the session as the card does —; an agent claimed the second
+   while the page was open and the poll moved it with one read of the board;
+   the agent's card moved back answered 403: an alert naming the card and the
+   holder, the card where it was; the first completed and the blocked card
+   became ready and came to the front; a reorder, a cancel that asked once, a
+   reopen that did not — each audited; the four widths, dark mode, and **the
+   AA contrast gate on 45 texts in each mode**. The gate found one defect,
+   fixed: the grip's dots were 3.9:1 in light and 3.3:1 in dark
+   (`--color-border-strong` — a control's edge, not a text's ink); they are
+   in the muted ink now. Not built yet: the card's editor, the newest note
+   on the card.
 
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
