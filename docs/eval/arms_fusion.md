@@ -357,3 +357,35 @@ step:
 - **The cut on one leg** is the question the cut's figures leave open; it is a small arm to add beside these.
 - **`w-06` is 0,6 points under the gate on NFCorpus.** A gate is never edited after its run; another threshold is
   another gate, under its own name — the owner's to write.
+
+## The default model, 2026-12-06
+
+The owner's word of 2026-12-06 ([#165](https://github.com/svetlovtech/capsa/issues/165)) asked for a hybrid search on
+capsa's own data. The first measurement answers it on a model nobody ships — MiniLM, the public table's — and never
+on the benchmark corpus: 898 concepts, 5,758 chunks, 75 questions, 70 answerable. This section asks the same
+question on **the default model** — `perplexity/pplx-embed-v2-context-0.6b`, 1024 wide, recipe `v2` — on three
+corpora: the benchmark corpus, which was never in a fusion run; SciFact and NFCorpus, `test`; LoCoMo pooled and
+its ten conversations. **Is a fusion ahead of each leg alone, and by the gate?** The arms, the legs and the recipe
+are the page's, unchanged: one chain, one `capsa eval run` a stage, every arm of a set asked in one process, the
+two legs with `SkipRerank`, the embeddings through OpenRouter, the reranker off, one in-memory server of the pinned
+image a set.
+
+### The gate, written before the run
+
+The three lines above stand as they were written. A fourth is added for the benchmark corpus, which no split
+divides — every figure of it is read on the whole set — and committed here before its run:
+
+4. **On the benchmark corpus an arm stays** when it is not below the vector leg at R@5 by more than **one question
+   of 70**, nor at R@1 by more than **two**. The paired counts are read at both cuts — the vector leg alone, both,
+   the arm alone — and MRR@10 with its interval. The line does not make a fusion a default: with line 1 it says
+   whether a fusion is ahead of both legs where the first measurement never looked.
+
+`[hy1-rrf-60](gates/hy1-rrf-60.json)` · `[hy1-rrf-60+cut-05](gates/hy1-rrf-60+cut-05.json)` ·
+`[hy1-w-06](gates/hy1-w-06.json)` · `[hy1-w-06+cut-05](gates/hy1-w-06+cut-05.json)` ·
+`[hy1-maxmin-03](gates/hy1-maxmin-03.json)` · `[hy1-maxmin-03+cut-05](gates/hy1-maxmin-03+cut-05.json)`
+
+A gate file judges one metric on a holdout's column ([capsa-eval.md](capsa-eval.md)), and this set has no split: the
+runs record the files' SHA-256, the R@5 half is `capsa eval compare` over all 70 at the file's threshold, and the
+R@1 half is read from its paired counts. `fusion-abs` has no gate file and no run here: `Options.BM25Max` is not
+exported on `main`.
+
