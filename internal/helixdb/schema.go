@@ -163,9 +163,9 @@ const (
 	IdxConceptBundleID       = "concept.bundle_id"
 	IdxConceptType           = "concept.type"
 	IdxConceptStatus         = "concept.status"
-	IdxConceptRank           = "concept.rank"    // the task queue's order (P3g)
-	IdxChunkText             = "chunk.text"      // BM25: the word search
-	IdxChunkTextNorm         = "chunk.text_norm" // BM25: the word search's opt-in normalisation (CAPSA_FTS_NORM=1)
+	IdxConceptRank           = "concept.rank"      // the task queue's order (P3g)
+	IdxChunkText             = "chunk.text"        // BM25: the word search
+	IdxChunkTextNorm         = "chunk.text_norm"   // BM25: the word search's opt-in normalisation (CAPSA_FTS_NORM=1)
 	IdxChunkTextSubstr       = "chunk.text.substr" // the literal search's opt-in index: the engine's substring index under its grep step
 	IdxChunkPending          = "chunk.pending"
 	IdxChunkQueued           = "chunk.queued"          // the indexer's page: the pending chunks in the concept's key order
