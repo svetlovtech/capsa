@@ -17,13 +17,29 @@ import (
 // restriction holds as on every read — so a restricted admin token is
 // answered here, where the audit log answers it 403. A row is identifiers
 // and a version, never a body; the route writes no log line.
+//
+// newest — alone, with no cursor — is the first page instead: the newest
+// rows of the page's filter, newest first, with next the head of the whole
+// log and has_more when older rows wait. The window is the filter's own: the
+// newest changes of a bundle are shown whatever other bundles wrote after
+// them. A cursor beside newest is a usage error: they are two reads.
 func (h *Handler) changes(w http.ResponseWriter, r *http.Request) {
 	since, ok := queryCursor(w, r, "since")
 	if !ok {
 		return
 	}
-	out, err := h.svc.Changes(r.Context(), adminToken(r), since, r.URL.Query().Get("bundle"),
-		httpx.QueryInt(r, "limit", 0))
+	newest := r.URL.Query().Has("newest")
+	if newest && since != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "newest goes without a cursor")
+		return
+	}
+	limit := httpx.QueryInt(r, "limit", 0)
+	if newest {
+		out, err := h.svc.RecentChanges(r.Context(), adminToken(r), r.URL.Query().Get("bundle"), limit)
+		respond(w, out, err)
+		return
+	}
+	out, err := h.svc.Changes(r.Context(), adminToken(r), since, r.URL.Query().Get("bundle"), limit)
 	respond(w, out, err)
 }
 

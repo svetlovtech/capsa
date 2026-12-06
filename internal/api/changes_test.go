@@ -101,6 +101,25 @@ func TestAdminChanges(t *testing.T) {
 	require.Len(t, changes, 1, "the page is the bundle's, from the beginning")
 	assert.Equal(t, "notes/b", changes[0]["path"])
 
+	// The first page of a filter is the filter's own newest: newest first,
+	// whatever other bundles wrote after it; next is the head of the whole log.
+	r = call(t, h, "GET", "/api/admin/changes?newest&bundle=beta", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	body = r.obj()
+	changes = rowsOf(t, body["changes"])
+	require.Len(t, changes, 1)
+	assert.Equal(t, "notes/b", changes[0]["path"])
+	assert.Equal(t, false, body["has_more"])
+	assert.GreaterOrEqual(t, num(t, body["next"]), head, "the head of the whole log, where a poll resumes")
+
+	r = call(t, h, "GET", "/api/admin/changes?newest&limit=1", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	body = r.obj()
+	changes = rowsOf(t, body["changes"])
+	require.Len(t, changes, 1)
+	assert.Equal(t, "notes/b", changes[0]["path"], "the newest first")
+	assert.Equal(t, true, body["has_more"])
+
 	reader, _, err := svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	for name, tc := range map[string]struct {
@@ -108,6 +127,7 @@ func TestAdminChanges(t *testing.T) {
 		want         int
 	}{
 		"a cursor that is no number": {"/api/admin/changes?since=x", admin, http.StatusBadRequest},
+		"a cursor beside newest":     {"/api/admin/changes?newest&since=0", admin, http.StatusBadRequest},
 		"an unknown bundle":          {"/api/admin/changes?bundle=ghost", admin, http.StatusNotFound},
 		"a read token":               {"/api/admin/changes", reader, http.StatusForbidden},
 	} {
@@ -124,6 +144,9 @@ func TestAdminChanges(t *testing.T) {
 	require.Len(t, changes, 1, "only its own bundle's change")
 	assert.Equal(t, "notes/a", changes[0]["path"])
 	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/changes?bundle=beta", restricted, "").status)
+	changes = rowsOf(t, call(t, h, "GET", "/api/admin/changes?newest", restricted, "").obj()["changes"])
+	require.Len(t, changes, 1, "the newest page holds the token's restriction too")
+	assert.Equal(t, "notes/a", changes[0]["path"])
 	assert.Equal(t, http.StatusForbidden, call(t, h, "GET", "/api/admin/audit", restricted, "").status,
 		"the audit log stays the whole installation's")
 }
