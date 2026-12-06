@@ -1,4 +1,42 @@
-# capsa
+# ![capsa — project memory for your AI assistant](docs/media/capsa-cover.png)
+
+Start a new chat and pick up where you left off. Ask your assistant to save a project decision in capsa. Tomorrow, even a different assistant connected to the project can find that decision and show you the note it came from.
+
+> **Which cover did we choose for the hiking guide?**
+>
+> The green cover with the mountain photograph. The title goes in white above the ridgeline. [Open the saved decision](site/example/guide-cover.md).
+
+**[Get capsa](#get-capsa)** · [Try the example in your browser](https://svetlovtech.github.io/capsa/)
+
+Word search works as soon as you save a note. A local embedding model adds search by meaning. You run the memory yourself and can export your project as linked Markdown files.
+
+## Get capsa
+
+You can give the [setup guide](skills/capsa-setup/SKILL.md) to a coding assistant that has terminal access to your computer. To set it up yourself, start with Git and Docker Compose. These commands start capsa and its database, then add the [weekend field guide](site/example/) from the example above.
+
+```bash
+git clone https://github.com/svetlovtech/capsa.git
+cd capsa
+docker compose up -d --build --wait
+docker compose cp site/example/. capsa:/tmp/guide
+docker compose exec capsa /capsa import --dir /tmp/guide --slug guide
+```
+
+Connect your assistant so it can read and update the guide. For Claude Code, run the command below. Then run the `claude mcp add` command printed in `client_config.command`. [Other supported clients](#connect-an-mcp-client) can use the same library.
+
+```bash
+docker compose exec capsa /capsa token create --name guide-agent --scopes read,write --bundles guide --client claude-code
+```
+
+Ask the cover question from the example. To save a new decision, ask your assistant to update the guide. Notes live as plaintext Markdown in your own HelixDB. capsa serves them over the Model Context Protocol (MCP). Word search works immediately, and an [embeddings endpoint](#embeddings) adds search by meaning.
+
+| To explore | Start here |
+| --- | --- |
+| What an agent can find | [How search works](#how-a-search-answers) · [Public retrieval benchmarks](docs/eval/public_benchmark.md) · [Project knowledge test](docs/eval/helixdb.md) |
+| What an agent can change | [MCP tool reference](docs/mcp.md) · [Tasks and skills](docs/tasks-skills.md) |
+| What you run | [Install options](#get-it) · [Configuration](#configuration) · [Security model](SECURITY.md) |
+
+## Technical overview
 
 [![CI](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml/badge.svg)](https://github.com/svetlovtech/capsa/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/svetlovtech/capsa)](https://github.com/svetlovtech/capsa/releases) [![License](https://img.shields.io/github/license/svetlovtech/capsa)](LICENSE) [![Go](https://img.shields.io/github/go-mod/go-version/svetlovtech/capsa)](https://go.dev/) [![Go Reference](https://pkg.go.dev/badge/github.com/svetlovtech/capsa.svg)](https://pkg.go.dev/github.com/svetlovtech/capsa) [![Codecov](https://codecov.io/gh/svetlovtech/capsa/graph/badge.svg)](https://codecov.io/gh/svetlovtech/capsa)
 
@@ -395,7 +433,7 @@ Any OpenAI-compatible `/embeddings` endpoint works; the model must produce vecto
 | Provider | `CAPSA_EMBEDDINGS_BASE_URL` | `CAPSA_EMBEDDINGS_MODEL` | Key |
 | --- | --- | --- | --- |
 | OpenRouter | `https://openrouter.ai/api/v1` | `qwen/qwen3-embedding-8b` (the default) | yes |
-| Ollama, native or Docker | `http://127.0.0.1:11434/v1` (`http://host.docker.internal:11434/v1` for capsa under Docker Compose) | `bge-m3` or `qwen3-embedding:0.6b` | no |
+| Ollama, native or Docker | `http://127.0.0.1:11434/v1` with native capsa. Use `http://host.docker.internal:11434/v1` for Ollama on the Docker Desktop host, or `http://ollama:11434/v1` for an Ollama service named `ollama` on the same Compose network. [Docker networking](https://docs.docker.com/compose/how-tos/networking/), checked 2026-12-06. | `bge-m3` or `qwen3-embedding:0.6b` | no |
 | Text Embeddings Inference | `http://127.0.0.1:8080/v1` | whatever TEI serves | no |
 | OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | yes |
 
