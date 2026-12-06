@@ -56,10 +56,16 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("GET", "/bundles/{slug}/version/{n}/{path...}", h.getVersion)
 	route("GET", "/bundles/{slug}/chunks/{path...}", h.listChunks)
 	route("GET", "/bundles/{slug}/lease/{path...}", h.getLease)
+	// The map of the bundle: its concepts as stars and its links as lines.
+	route("GET", "/bundles/{slug}/graph", h.bundleGraph)
+	// The pulse's counts: a token's bundles, never the whole installation.
+	route("GET", "/pulse", h.pulse)
 	route("GET", "/bundles/{slug}/episodes", h.listEpisodes)
 	// The queue as the agent's inbox (the literal wins over the id below
 	// it), then one waiting episode by its id.
 	route("GET", "/bundles/{slug}/episodes/inbox", h.inbox)
+	// The queue counted: what waits by age, and what came out by outcome.
+	route("GET", "/bundles/{slug}/episodes/funnel", h.funnel)
 	route("GET", "/bundles/{slug}/episodes/{id}", h.inboxEpisode)
 	route("POST", "/bundles/{slug}/episodes/consolidate", h.consolidateEpisodes)
 	route("GET", "/search", h.search)

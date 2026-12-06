@@ -8,10 +8,12 @@ import BrowseScreen from './browse.jsx'
 import StateScreen from './state.jsx'
 import BoardScreen from './board.jsx'
 import QueueScreen from './queue.jsx'
+import MapScreen from './map.jsx'
+import PulseScreen from './pulse.jsx'
 import LogsScreen from './logs.jsx'
 import TokensScreen from './tokens.jsx'
 
-// The navigation is by the three users' tasks, not by the API: seven
+// The navigation is by the three users' tasks, not by the API: nine
 // sections, each with a route and a screen of its own. The page as it was
 // before — one page at /admin/legacy/ behind a pasted token — is gone.
 export const SECTIONS = [
@@ -19,13 +21,15 @@ export const SECTIONS = [
   { path: '/browse', label: 'Browse', task: 'Is it healthy, what is in it: the bundles, a concept, its chunks and versions, the editor.' },
   { path: '/board', label: 'Board', task: 'Who holds which task, until when, and what is blocked by what.' },
   { path: '/queue', label: 'Queue', task: 'What waits to be consolidated, and with which candidates.' },
+  { path: '/map', label: 'Map', task: 'What is in a bundle at a glance: its concepts as stars, its links as lines, its islands.' },
+  { path: '/pulse', label: 'Pulse', task: 'Is the memory alive: who writes, when, how much, and what the queries fail to find.' },
   { path: '/state', label: 'State', task: 'The figures of the instance and the state of its indexing.' },
   { path: '/logs', label: 'Logs', task: 'The change feed, the audit rows and what the agents asked.' },
   { path: '/tokens', label: 'Tokens', task: 'Mint a token for an agent, revoke one; make or delete a bundle.' },
 ]
 
 // SCREENS maps a section's path to its screen: every section has one.
-const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/board': BoardScreen, '/queue': QueueScreen, '/state': StateScreen, '/logs': LogsScreen, '/tokens': TokensScreen }
+const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/board': BoardScreen, '/queue': QueueScreen, '/map': MapScreen, '/pulse': PulseScreen, '/state': StateScreen, '/logs': LogsScreen, '/tokens': TokensScreen }
 
 // sectionOf is the section a route belongs to: the section's own path, or a
 // screen's route under it (/browse/<slug>/<path…>). The nav marks the same.
@@ -36,7 +40,7 @@ export function sectionOf(route) {
 function Home() {
   return (
     <View title="capsa admin">
-      <p className="lede">One installation, seven sections by the task each answers.</p>
+      <p className="lede">One installation, {SECTIONS.length} sections by the task each answers.</p>
       <ul className="contents">
         {SECTIONS.map((section) => (
           <li key={section.path}>
