@@ -50,7 +50,7 @@ func TestFunnelWalks(t *testing.T) {
 	require.NoError(t, err)
 	other, err := r.UpsertBundle(ctx, "other", "", "", "0.3", nil)
 	require.NoError(t, err)
-	var ids []int64
+	ids := make([]int64, 0, 3)
 	for _, text := range []string{"one", "two", "three"} {
 		id, err := r.InsertEpisode(ctx, b.ID, text, "test", nil)
 		require.NoError(t, err)
@@ -95,4 +95,10 @@ func TestFunnelWalks(t *testing.T) {
 	ticks, cut, err = r.WaitingTicks(ctx, b.ID, 100)
 	require.NoError(t, err)
 	assert.Len(t, ticks, 1, "two came out")
+	assert.False(t, cut)
+
+	// Both walks stand on indexes: the engine's diagnostics name neither of
+	// their reads — not a filter on when an episode happened, not a whole label.
+	assert.Empty(t, engineNames(ctx, t, r.client, "Episode.happened_at", "Audit.detail", "every Episode node", "every Audit node"),
+		"the two pages filter on indexed properties alone")
 }
