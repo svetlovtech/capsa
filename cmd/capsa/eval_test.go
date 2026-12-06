@@ -520,6 +520,9 @@ var quoted = []struct{ readme, report, says string }{
 	{"11.8 MB", "presets.md", "A 512-wide vector is 11.8 MB"},
 	{"23.6 MB", "presets.md", "against 23.6 MB"},
 	{"28 %", "presets.md", "(−28 %)"},
+	// The width of the default model (docs/eval/models.md §7, 2026-12-06): the
+	// README's reason for 1024 against the page's paired count at R@1.
+	{"the first place is lost on seven questions of 70 and won on none", "models.md", "0 / 34 / 7 at R@1"},
 	// The reports give these to more decimals than the README prints.
 	{"nDCG@10 0.297", "public_benchmark.md", "0.29745"},
 	{"on SciFact 0.642", "public_benchmark.md", "0.64156"},
