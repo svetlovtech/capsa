@@ -404,6 +404,17 @@ v0.0.13–v0.0.21.
   with the first substring index (v0.0.20); v0.0.21 and v0.0.20 can be
   mixed. An older image started as writer on upgraded storage fences the
   running writer before it refuses. The data is copied before an upgrade.
+- **The grep step is a literal** (`GrepNodesWithin`, CLI 3.9.0; measured
+  2026-12-06 on v0.0.21 by `TestLiveGrepIsLiteralAndAnIndexHit`): a dot, a
+  parenthesis and a star match themselves, the case is folded only when
+  asked, and `$match_count` and `$matches` bind after it. Over a label scan
+  it is a scan the diagnostics name until the property has a substring
+  index. capsa sends another shape — a bundle's concepts from one bound of
+  the key index, their chunks, the grep as a filter — which the diagnostics
+  call no scan with or without the index and which the index did not make
+  faster (5,000 chunks, a needle that matches nothing: 30–46 ms both ways),
+  so **capsa builds no substring index** and the storage format stays where
+  it was. `memory_grep` is built on the step (`internal/store/literal.go`).
 - **No built-in backup or point-in-time recovery** ([journal
   025](journal/025-2026-12-04-the-pillars-are-quality-effort-and-cost.md)).
 - **`GET /v2/diagnostics`** names a filter that scans without an index and a
