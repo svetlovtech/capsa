@@ -5,7 +5,7 @@ the screens as they are. `ui/src/styles.css` is its projection; when they
 drift, this file wins. The landing page under `site/` is a sibling voice (the
 same words, the same ink) with its own `site/DESIGN.md`.
 
-The console is a React application with seven screens, behind a login. The
+The console is a React application with nine screens, behind a login. The
 page it replaces — one page without a framework, behind a token pasted into
 the tab, at `/admin/legacy/` — is removed with its mount, its files and its
 tests; a bookmark of it opens the application. What it carried is each
@@ -82,7 +82,7 @@ never a coloured bar or a pulsing dot.
 
 ## Navigation, by task
 
-The navigation is by the three users' tasks, not by the API. Seven sections in
+The navigation is by the three users' tasks, not by the API. Nine sections in
 `ui/src/shell.jsx` (`SECTIONS`), a route and a screen each (`SCREENS`); the
 home page lists them with the task each answers. A screen's own routes live
 under its section (`/browse/<slug>/…`, `/board/<slug>`, `/queue/<slug>`), so a
@@ -94,6 +94,8 @@ link to a concept or a hit survives a reload.
 | Browse | `/browse`, `/browse/<slug>/…` | Is it healthy, what is in it: the bundles, a concept, its chunks and versions, the editor | `/bundles`, a bundle's concepts, a concept, its chunks, versions and lease |
 | Board | `/board`, `/board/<slug>` | Who holds which task, until when, and what is blocked by what | a bundle's board, the transitions, `/audit` for the poll |
 | Queue | `/queue`, `/queue/<slug>` | What waits to be consolidated, and with which candidates | `/status`, `/bundles`, a bundle's inbox and episodes, the mark |
+| Map | `/map`, `/map/<slug>` | What is in a bundle at a glance: its concepts as stars, its links as lines, its islands | `/bundles`, a bundle's graph, a concept |
+| Pulse | `/pulse` | Is the memory alive: who writes, when, how much, and what the queries fail to find | `/audit`, `/queries`, `/pulse` |
 | State | `/state` | The figures of the instance and the state of its indexing | `/healthz`, `/status`, `/status?rows=1`, `/stats` |
 | Logs | `/logs` | The change feed, the audit rows and what the agents asked | `/changes`, `/audit`, `/queries` |
 | Tokens | `/tokens` | Mint a token for an agent, revoke one; make or delete a bundle | `/tokens`, `/bundles` |
@@ -224,7 +226,8 @@ the holder's name when the card is another's to write.
 over every bundle, each bundle a way to its queue, and the line that the
 console consolidates nothing — a concept written from an episode is the
 agent's work (`memory_inbox`, then a write with `derived_from`); here a person
-reads and clears junk with the mark. A bundle's queue is the agent's inbox as
+reads and clears junk with the mark. **Under the head of a bundle's queue stands
+the funnel** — the queue counted by age and by outcome («The views»). A bundle's queue is the agent's inbox as
 `memory_inbox` answers it: the waiting episodes in **groups by likeness, a
 group between rules — never a card**. Its title is the group's number, its
 count and its suggestion as a chip with the word «heuristic» beside it (the
@@ -304,6 +307,119 @@ indexed of all, the episodes waiting, created — a bundle is made on the side
 which says how many concepts, chunks and waiting episodes go with it; one
 line names the import's way (the files are the portable copy).
 
+## The views
+
+The screens that draw the data as a picture — the map first; the pulse and
+the funnel follow it. One grammar for every view of the data, and a mark
+whose meaning is not here is not drawn.
+
+- **A star is a concept.** Its size is the square root of its chunks
+  (clamped, 3 to 12 px); its hue is its `type` — the name hashed around the
+  wheel, the same on every load, so a type keeps its hue wherever it is
+  drawn; its lightness is its status: `stable` bright, `draft` dim,
+  `deprecated` an outline only. A ring in the accent ink marks
+  `human-reviewed` and `verified`. A halo of small dots around a star is the
+  episodes waiting for it.
+- **A line is a link.** A link with one end outside the view — a concept the
+  limit left out, a task — ends in a faint dashed stub leaving the star, away
+  from the centre: the map says where the rest of the graph is instead of
+  hiding it.
+- **Time is brightness.** Nothing moves unless the user asks — the view is an
+  instrument, not a screen saver: at most one slow drift, stopped when the
+  pointer rests, and none under `prefers-reduced-motion`. No view drifts yet.
+- **Every view answers one question and names it** in a line above itself,
+  and every mark can be read as text — a table or a list under the canvas,
+  reachable by keyboard: what is drawn is never the only way to the data.
+- **The data is the admin API's.** An answer is never the whole graph: a view
+  takes the top of a ranking and says how many it left out. A node carries
+  identifiers and counters — never a text; no model is called.
+- The palette, the type and the spacing are the tokens above. No dependency
+  without a reason in the step's report, and the app ships as one script
+  under a hash.
+
+**The map (`/map`).** A bundle as a sky. The question above it: «what is in
+this bundle, how is it connected, and where are the islands — at a glance,
+before any search». One read, `GET /api/admin/bundles/{slug}/graph`: in path
+order while the bundle fits the view's limit, the most linked first when it
+does not, and the line under the search says how many stars were left out. A
+task is not drawn (the Board has it) and is counted. The canvas is painted
+once, at rest: a force layout by hand — repulsion, the links' springs, a
+mild pull to the centre — computed in idle slices, seeded on a spiral so that
+no load differs from another; nothing is drawn before it is at rest and
+nothing moves after it. The wheel zooms about the pointer, a drag moves the
+map, and the arrows, + and − do the same for a keyboard. A star's title and
+path follow the pointer from what the page holds: no request. A click opens
+the concept beside the canvas, in the reader the content browser uses, with
+the star's own facts; a click on empty space closes it; «Open in Browse» is
+the whole pane. A search lights the stars whose title or path match and dims
+the rest, the legend under it names every mark, and the list under the
+canvas — closed until asked for — is the same data. The bundle is chosen in
+the switcher above the map. The stars' lightness and chroma are the canvas's
+tokens (`.map-canvas`), so the dark mode is drawn, not inverted. The read
+behind the map is one scan of a bundle's concepts: about 0.35 s and 362 KB
+for the benchmark's 898, and 5.5 s for a synthetic 20,000 before the cut to
+its 2,000 most linked (both on a loaded host) — the cut does not make the
+scan cheaper. So the map
+is not promised at a glance past a few thousand concepts; what a larger
+bundle should ask for instead — a degree and a chunk count kept on the
+concept in its own write, so that the top of a ranking is one indexed page —
+is a decision to take, not a line of this console's yet.
+**The pulse (`/pulse`).** The change feed and the query log as a picture. The
+question above it: «is the memory alive — who writes, when, how much — and what
+do the queries fail to find?». The last 7, 30 or 90 days, in UTC. No request of
+its own while its two listings hold their rows: the page counts
+`/api/admin/audit` and `/api/admin/queries` (a page of 1,000 each) on the client
+and asks `GET /api/admin/pulse?days=` only when a listing is cut at its page or
+answers 403 to a bundle-restricted admin token — then the server counts, over
+the token's bundles alone. **What is drawn is identifiers and counters only:** a
+search's row carries its tool, mode, latency and count, never its text. The
+timeline is a lane a kind and a column a day, the count as the height on a
+square-root scale (one day of an import would flatten every other day on a
+linear one), who wrote in the line above. The heat map is weekday × hour: the
+count as the fill, the share that came back empty as the danger ink from the top
+of the cell — said in numbers too, without a click. Under it two lines, the
+latency's p50 and p95 an hour of the day, with the empty share as a mark on a
+right-hand scale of its own (0–100 %), not on the milliseconds'. A pointer over
+a cell names its numbers; a click on a day — or the Rows button of its row —
+filters the two listings through `?day=`, the page's own parameter, so the URL
+is the filter. Three tables carry the same numbers; two of them are closed until
+asked, and a keyboard opens them. **What it leaves out:** a write that changed
+nothing; a kind the feed does not carry; and an import's concepts — an import is
+one `bundle.import` row in the feed, so a day that received 898 concepts shows
+one change, not 898 (measured 2026-12-06: the timeline said 3 for a stand
+holding 904 new concepts). A lone hour of searches draws no line — two points
+make one — only the empty share's mark and the table's numbers.
+
+**The funnel (`/queue/<slug>`, under the head of a bundle's queue).** What waits in
+the queue, how old, and what came out of it. The question is the heading
+above the figure. One read, `GET /api/admin/bundles/{slug}/episodes/funnel?days=`
+(thirty days by default, in UTC): identifiers and counters only — no
+episode's text, and no model is called. The line under the question names the
+two figures at a glance: how long the oldest of the waiting has waited, and
+what share of what came out in the window went to review. **What waits** is
+four columns, a class of age each — under a day, a day to a week, a week to a
+month, over a month — the count as the height on a **linear** scale, since
+the four are shares of one whole; a class is a disjoint count, not a
+threshold, so they narrow left to right when the queue is fresh and are not
+made to. **What came out, a day** stands beside them: the window's days, a
+column a day, its height on a square-root scale (one busy day would flatten
+the rest), in three colours from the bottom up — written into concepts,
+nothing to add, sent to review. A pointer over a mark names its count. **A
+column keeps, in the list under it, the episodes of its age; a segment — or
+its key under the row — keeps, in the episode log, the rows of its outcome:**
+both filter what the page already holds (the class on the client's clock),
+with no request, and a line says what is kept, with a way back. Three tables
+under the figure carry the same numbers — the ages, the outcomes, a day of
+the window — closed until asked, and a keyboard opens them. **What it leaves
+out:** a waiting episode beyond the walk's 100,000 oldest and a mark beyond
+its 100,000 newest (`cut`, said in a line); the outcomes count episodes, as
+the marks' audit rows do, and the log's filter sees the newest fifty rows
+alone. Measured 2026-12-06 on the stand (the benchmark's 898 concepts, 23
+synthetic episodes, 16 of them marked): **1,695 B, p50 8 ms, p95 13 ms** (50
+runs, a loaded host); the page reads it once a load and again after a mark.
+A stand stamps every episode with its own clock, so nothing there is older
+than a day: the three older columns were seen as hairlines, never lit.
+
 ## Rules for changes
 
 - No inline script or style: the Content-Security-Policy has no
@@ -382,7 +498,7 @@ failures; every check of the old page's drives has its home here.
 
 **The login and the shell.** Against a stub of the login's three routes: the
 form first, the focus and the keyboard order, a wrong password (one answer,
-the focus back on the password), the shell and its seven sections, the route
+the focus back on the password), the shell and its nine sections, the route
 is the URL, `aria-current`, the focus on the view's heading, one primary
 button, a reload keeps the route, an unknown route has a way home, no link to
 the old page (every section has its screen), the sign-out asks once in the
@@ -549,6 +665,84 @@ page scrolled sideways at every width) — the wrap is its containing block now.
 **Not run:** a 400 on a delete (no route answers it), and a copy a browser
 writes (a headless Chrome refuses the write: the text is checked with the
 write replaced).
+
+**The three views — the map, the pulse and the funnel.** Each was driven on
+its own lane's build, before that build met the application's shell; their
+counts stand apart from the table above, and the three were not driven
+again on the merged bundle.
+
+**The map (2026-12-06).** The same Chrome over the built bundle against a
+live instance (the pinned image with the benchmark corpus: 898 concepts,
+534 links) at the four widths — 1440, 1024, 768 and 390: **68 checks,
+0 failures**. The canvas is named and focusable; the question is the
+lede; the legend's 16 keys; the list closed until asked and 898 rows when
+opened; no sideways scroll, the reader open included; the search dims and
+counts what it finds and, cleared, shows every star again; a hover names a
+star and asks nothing; a click opens the reader with the star's title, and
+a click on empty space closes it; no console or page error. **898 stars
+and 534 lines settle in 1.59–1.63 s after the navigation**, the graph's
+answer 0.44–0.55 s into it and the layout 0.81–1.00 s after it — on a host at
+load 3–6, other steps' suites beside it, so an upper bound and not a
+latency. The AA contrast gate — every text over its effective background,
+the map at rest, the list open (9,045 texts) and the reader open on a
+star, with and without reduced motion: **24 checks, 0 failures**, the
+lowest 5.60:1 in the light mode and 7.78:1 in the dark; the canvas read
+twice a second apart is the same. The drives found three defects, fixed:
+the map crashed on its first render (a top-level `function Map` was its
+module's `Map`), a frontmatter line that is one long token widened the
+page by 34 px with the reader open, and a hover's box left the canvas on a
+long title — the box stays inside and the title is cut with an ellipsis.
+**Not run:** the drive against a stub of the routes, the keyboard alone
+(the drive checks that the arrows, + and − do not throw), and the same
+numbers on a quiet host.
+
+**The pulse (2026-12-06).** The same Chrome, the same four widths, over the
+built bundle against the live stand (the pinned image with the benchmark
+corpus, the smoke test's bundles and 152 searches through `/mcp`, 61 of them
+empty): **122 checks, 0 failures** — 30 at each width and the two of the
+path a session cannot show (the listings answered 403, the counts from
+`/pulse`, with the requests intercepted; the server's count equal to the
+client's). The lede names the question; the timeline is a named image, a
+lane a kind and thirty columns; the heat map is 7 × 24 and named; the empty
+share is said without a click and inked from the top of a cell; a hover on
+each chart names its numbers and asks nothing; a click on a day filters the
+rows through `?day=` and the keyboard clears it; `?day=` in the URL opens
+the page filtered; the tables carry the same numbers and the keyboard opens
+the two closed ones; no query's text is on the page (the benchmark's 75
+questions looked for by path); the page asks nothing beyond its two
+listings, and the refresh the same two again; no sideways scroll at any
+width, the tables open and the rows shown; the dark mode; no console or page
+error. **The page is drawn 215–271 ms after the navigation** on a host at
+load 3–6 with the suite beside it. The drive found three defects, fixed: the
+two lines' path opened with `L` when the first search was not at hour 0 —
+the browser refused it and drew nothing, with an error in the console on
+every load; thirty days of the table stood between the two charts and kept
+the heat map off the first screen — the table is closed until asked; and at
+390 the timeline's labels ran into one another — every tenth day is named
+there. **Not run:** the AA contrast gate on this screen, a listing cut at
+its page against a live server (the 403 path stands for the server's count),
+and a month of changes and searches spread over its days — the stand's all
+fell on one day, so the timeline shows one column and the heat map one cell.
+
+**The funnel (2026-12-06).** The same Chrome, the same four widths, over
+   the built bundle against the live stand (the benchmark bundle, 23
+   synthetic episodes remembered over `/mcp`, 16 of them marked through the
+   admin route — a no-op, a review, applied — so that 7 wait and 16 came
+   out): **73 checks, 0 failures**. The line above names the oldest's wait and
+   the share sent to review; four columns, buttons with a pressed state;
+   thirty days; three keys; the figure named for a reader; the tables closed
+   until a keyboard opens them and carrying the same numbers; a column
+   filtering the list under it to its class's count and a class with nothing
+   emptying it and saying so; a key keeping the review rows alone in the log;
+   both filters cleared; the axis's names inside the figure and none over
+   another; one read of the funnel a load and no request from a filter; no
+   sideways scroll; no console or page error; the dark mode. It found the
+   axis's names wrapping in their narrow columns (fixed: the month on the
+   first and on the first named day of a month, the day alone elsewhere —
+   driven again on the fix's build: 73 checks, 0 failures). Not run: the
+   three older columns lit
+   and more than one day of the window holding something — a stand cannot
+   show them; a hover (the marks carry a native `title`); the AA gate.
 
 **What the drives found, across the steps.** The perpetual "Loading" of a
 page without JavaScript (the old page); the slug column wrapping mid-word; two
