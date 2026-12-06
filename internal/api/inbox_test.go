@@ -124,7 +124,7 @@ func TestAdminInboxByWords(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
 	require.NoError(t, err)
-	harbor, err := svc.Remember(t.Context(), tok, "ops", "the harbor bridge opens at dawn: harbor harbor")
+	harbor, err := svc.Remember(t.Context(), tok, "ops", "the harbor bridge opens at dawn: harbor at dawn")
 	require.NoError(t, err)
 	_, err = svc.Remember(t.Context(), tok, "ops", "a wholly different matter about tax forms")
 	require.NoError(t, err)
@@ -142,7 +142,7 @@ func TestAdminInboxByWords(t *testing.T) {
 	first, _ := episodes[0].(map[string]any)
 	assert.Equal(t, float64(harbor), first["id"])
 	assert.Greater(t, first["score"], float64(0))
-	assert.Equal(t, "the harbor bridge opens at dawn: harbor harbor", first["text"])
+	assert.Equal(t, "the harbor bridge opens at dawn: harbor at dawn", first["text"])
 	assert.NotContains(t, body, "next_cursor", "the words' page has no cursor")
 
 	// The words alone: the terms are ORed and the episode that says more of
