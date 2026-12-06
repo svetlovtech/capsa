@@ -36,15 +36,15 @@ const (
 // GrepQuery is one literal search.
 type GrepQuery struct {
 	// Needle is the string as written.
-	Needle string
+	Needle string `json:"needle"`
 	// IgnoreCase folds the case of both sides.
-	IgnoreCase bool
+	IgnoreCase bool `json:"ignore_case"`
 	// Context is the lines before and after each match, 0 to MaxGrepContext.
-	Context int
+	Context int `json:"context"`
 	// Limit is the lines of a page, 1 to MaxGrepLimit; 0 is DefaultGrepLimit.
-	Limit int
+	Limit int `json:"limit"`
 	// After continues from a page's position; nil is the start.
-	After *store.LiteralPos
+	After *store.LiteralPos `json:"after"`
 }
 
 // GrepPage is a literal search's answer: the lines — in the order of their
@@ -52,8 +52,8 @@ type GrepQuery struct {
 // (store.LiteralMatch.Pos) — and Next, where a next page continues: nil
 // when the bundle was walked through and nothing follows.
 type GrepPage struct {
-	Matches []store.LiteralMatch
-	Next    *store.LiteralPos
+	Matches []store.LiteralMatch `json:"matches"`
+	Next    *store.LiteralPos `json:"next"`
 }
 
 // Grep finds the lines of the bundle's concepts that hold the needle as
