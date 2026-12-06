@@ -32,7 +32,7 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	svc, repo, gun := faultService(t)
 	svc.logger = slog.New(slog.NewTextHandler(&logs, nil))
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills) // minted while the door is open
-	_, err := svc.TaskCreate(t.Context(), writer, "tasks", TaskInput{Path: "tasks/a", Title: "a"})
+	_, err := svc.TaskCreate(t.Context(), writer, "tasks", TaskInput{Path: taskPathA, Title: "a"})
 	require.NoError(t, err)
 	earlyPlain, early, err := svc.CreateToken(t.Context(), "admin", "early", nil, nil)
 	require.NoError(t, err)
@@ -44,11 +44,11 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	require.NoError(t, err)
 	const marker = "AUDIT-6f0c2b1e-content-never-in-a-log-line"
 
-	gun.refuse([]string{"concept.put"}, []string{"concept.edit"}, []string{"concept.deprecate"},
-		[]string{"skill.put"}, []string{"episode.remember"}, []string{"episode.consolidate"},
-		[]string{"bundle.create"}, []string{"bundle.delete"}, []string{"bundle.import"},
+	gun.refuse([]string{"concept.put"}, []string{auditConceptEdit}, []string{"concept.deprecate"},
+		[]string{auditSkillPut}, []string{"episode.remember"}, []string{"episode.consolidate"},
+		[]string{"bundle.create"}, []string{auditBundleDelete}, []string{"bundle.import"},
 		[]string{"token.create"}, []string{"token.revoke"},
-		[]string{"task.create"}, []string{"task.claim"}, []string{"task.complete"}, []string{"task.fail"}, []string{"task.release"})
+		[]string{"task.create"}, []string{auditTaskClaim}, []string{"task.complete"}, []string{"task.fail"}, []string{"task.release"})
 
 	// Concepts, skills, edits, episodes.
 	_, created, err := svc.PutConcept(t.Context(), writer, "kb", "notes/x", "---\ntype: Note\n---\n"+marker+"\n")
@@ -57,7 +57,7 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	// The whole write went back: not even the bundle a first put creates is
 	// there — the write that would have made it never reached the graph.
 	_, err = svc.bundle(t.Context(), "kb")
-	assert.ErrorIs(t, err, ErrNoBundle, "no empty bundle is left behind by a refused write")
+	require.ErrorIs(t, err, ErrNoBundle, "no empty bundle is left behind by a refused write")
 	_, _, err = svc.PutConcept(t.Context(), writer, "early-bundle", "skills/s", "---\ntype: Skill\nname: s\ndescription: d\n---\n"+marker+"\n")
 	require.Error(t, err, "a skill is not stored without its row")
 	_, _, err = svc.EditConcept(t.Context(), writer, "early-bundle", "skills/s", &Edit{Section: "s", Append: true, Content: marker})
@@ -76,24 +76,24 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	assert.Nil(t, states.Episodes[0].ConsolidatedAt, "the mark went back")
 
 	// Tasks: every transition is its write's row.
-	_, err = svc.TaskCreate(t.Context(), writer, "tasks", TaskInput{Title: "new"})
+	_, err = svc.TaskCreate(t.Context(), writer, "tasks", TaskInput{Title: fixtureNew})
 	require.Error(t, err)
-	_, err = svc.ClaimTask(t.Context(), writer, "tasks", "tasks/a", "")
+	_, err = svc.ClaimTask(t.Context(), writer, "tasks", taskPathA, "")
 	require.Error(t, err, "the status write of a claim is refused")
-	lease, has, err := svc.repo.GetTaskLease(t.Context(), mustID(t, svc, "tasks", "tasks/a"))
+	lease, has, err := svc.repo.GetTaskLease(t.Context(), mustID(t, svc, "tasks", taskPathA))
 	require.NoError(t, err)
 	assert.False(t, has, "the claim gave its lease back: %v", lease)
-	assert.Equal(t, okf.TaskOpen, mustGet(t, svc, writer, "tasks", "tasks/a").Status)
+	assert.Equal(t, okf.TaskOpen, mustGet(t, svc, writer, "tasks", taskPathA).Status)
 
 	// Bundles: a creation, a deletion, an import.
 	_, err = svc.CreateBundle(t.Context(), "admin", "made", "", "")
 	require.Error(t, err)
 	_, err = svc.bundle(t.Context(), "made")
-	assert.ErrorIs(t, err, ErrNoBundle, "nothing was created")
+	require.ErrorIs(t, err, ErrNoBundle, "nothing was created")
 	require.Error(t, svc.DeleteBundle(t.Context(), "admin", "early-bundle"), "a deletion is refused without its row")
 	_, err = svc.bundle(t.Context(), "early-bundle")
-	assert.NoError(t, err, "and the bundle stands")
-	root := writeFiles(t, map[string]string{"a.md": "---\ntype: Note\ntitle: " + marker + "\n---\n" + marker + "\n"})
+	require.NoError(t, err, "and the bundle stands")
+	root := writeFiles(t, map[string]string{fileNameA: "---\ntype: Note\ntitle: " + marker + "\n---\n" + marker + "\n"})
 	st, err := svc.ImportBundle(t.Context(), "import", root, "import-target", false, false)
 	require.Error(t, err, "an import ends without its row: both its awaited row and the failed run's were refused")
 	require.NotNil(t, st, "what was stored comes back with the error")
@@ -113,7 +113,7 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	// A revocation without its row does not happen: the token stays active.
 	require.Error(t, svc.RevokeToken(t.Context(), "admin", early.ID))
 	_, err = svc.Authenticate(t.Context(), earlyPlain)
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	// The refused row is the write's error, never a warning.
 	assert.NotContains(t, logs.String(), "audit row not written")
@@ -157,7 +157,7 @@ func TestAuditRowsAreWritten(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", "made", "", "")
 	require.NoError(t, err)
-	root := writeFiles(t, map[string]string{"a.md": "---\ntype: Note\n---\ntext\n"})
+	root := writeFiles(t, map[string]string{fileNameA: "---\ntype: Note\n---\ntext\n"})
 	_, err = svc.ImportBundle(t.Context(), "import", root, "imported", false, false)
 	require.NoError(t, err)
 	_, fixed, err := svc.FixBundleAs(t.Context(), "cli:lint", "imported", true)
@@ -180,14 +180,14 @@ func TestAuditRowsAreWritten(t *testing.T) {
 		actions[a.Action]++
 	}
 	assert.Equal(t, map[string]int{"token.create": 2, "concept.put": 2, "episode.remember": 1, "bundle.create": 1,
-		"bundle.delete": 1, "bundle.import": 1, "bundle.lint_fix": 1, "token.revoke": 1,
-		"task.create": 1, "task.claim": 1, "task.complete": 1}, actions,
+		auditBundleDelete: 1, "bundle.import": 1, "bundle.lint_fix": 1, "token.revoke": 1,
+		"task.create": 1, auditTaskClaim: 1, "task.complete": 1}, actions,
 		"one row per write, named for what the write is: the lint fix is its concept.put plus the run's summary")
 	assert.NotContains(t, logs.String(), "audit row not written")
 	assert.Equal(t, "cli:lint", mustAudit(t, svc.repo, "bundle.lint_fix", "").Actor)
-	assert.Equal(t, float64(3), mustKey(t, mustAudit(t, svc.repo, "task.complete", "tasks/t").Detail, "version"),
+	assert.EqualValues(t, 3, mustKey(t, mustAudit(t, svc.repo, "task.complete", "tasks/t").Detail, "version"),
 		"a transition's row carries the version after it")
-	assert.Equal(t, "made", mustKey(t, mustAudit(t, svc.repo, "bundle.delete", "made").Detail, "slug"),
+	assert.Equal(t, "made", mustKey(t, mustAudit(t, svc.repo, auditBundleDelete, "made").Detail, "slug"),
 		"a deleted bundle's row names it: the bundle row is gone")
 }
 

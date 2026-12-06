@@ -154,7 +154,7 @@ func TestInboxListsTheQueueInIdOrder(t *testing.T) {
 	first := remember(t, svc, writer, "kb", harborNote)
 	second := remember(t, svc, writer, "kb", harborMore)
 	third := remember(t, svc, writer, "kb", rentNote)
-	remember(t, svc, writer, "other", "a note of another bundle")
+	remember(t, svc, writer, fixtureOther, "a note of another bundle")
 
 	page, err := svc.Inbox(ctx, writer, "kb", 0, 0)
 	require.NoError(t, err)
@@ -197,9 +197,9 @@ func TestInboxListsTheQueueInIdOrder(t *testing.T) {
 
 	// An unknown bundle; a cursor that makes no sense.
 	_, err = svc.Inbox(ctx, writer, "nope", 0, 0)
-	assert.ErrorIs(t, err, ErrNoBundle)
+	require.ErrorIs(t, err, ErrNoBundle)
 	_, err = svc.Inbox(ctx, writer, "kb", -1, 0)
-	assert.ErrorIs(t, err, ErrInvalidInbox)
+	require.ErrorIs(t, err, ErrInvalidInbox)
 
 	// Without a provider: by time — one cluster an episode, no candidates,
 	// no siblings, and the reason.
@@ -232,7 +232,7 @@ func TestInboxClustersByLikeness(t *testing.T) {
 	f := newInboxFixture(t, Config{})
 	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
 	ctx := t.Context()
-	_, _, err := svc.PutConcept(ctx, writer, "kb", "beacon/harbor-lighthouse", "---\ntype: Service\ndescription: The beacon service.\n---\n"+harborNote+"\n")
+	_, _, err := svc.PutConcept(ctx, writer, "kb", beaconHarborLighthouse, "---\ntype: Service\ndescription: The beacon service.\n---\n"+harborNote+"\n")
 	require.NoError(t, err)
 	_, _, err = svc.PutConcept(ctx, writer, "kb", "conventions/deploy", "---\ntype: Convention\n---\n"+ansibleNote+"\n")
 	require.NoError(t, err)
@@ -240,7 +240,7 @@ func TestInboxClustersByLikeness(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.TaskCreate(ctx, writer, "kb", TaskInput{Title: "the registry", Body: harborNote})
 	require.NoError(t, err, "a task with the very words of an episode")
-	_, _, err = svc.PutConcept(ctx, writer, "other", "beacon/harbor-lighthouse", "---\ntype: Service\n---\n"+harborNote+"\n")
+	_, _, err = svc.PutConcept(ctx, writer, fixtureOther, beaconHarborLighthouse, "---\ntype: Service\n---\n"+harborNote+"\n")
 	require.NoError(t, err, "a concept of another bundle with the very words")
 	_, err = svc.IndexPending(ctx, 100)
 	require.NoError(t, err)
@@ -259,9 +259,9 @@ func TestInboxClustersByLikeness(t *testing.T) {
 	assert.Equal(t, "new", page.Clusters[1].Suggest, "nothing in the bundle is near the rent note")
 	// A group's k nearest concepts: the second is orthogonal to it, and
 	// still nearer than nothing — the suggestion is what says so.
-	assert.Equal(t, []string{"beacon/harbor-lighthouse", "conventions/deploy"}, page.Clusters[0].Candidates)
-	assert.Equal(t, []string{"beacon/harbor-lighthouse", "conventions/deploy"}, page.Clusters[1].Candidates)
-	assert.Equal(t, []string{"beacon/harbor-lighthouse", "conventions/deploy"}, candidatePaths(page), "each concept once")
+	assert.Equal(t, []string{beaconHarborLighthouse, "conventions/deploy"}, page.Clusters[0].Candidates)
+	assert.Equal(t, []string{beaconHarborLighthouse, "conventions/deploy"}, page.Clusters[1].Candidates)
+	assert.Equal(t, []string{beaconHarborLighthouse, "conventions/deploy"}, candidatePaths(page), "each concept once")
 	for _, c := range page.Candidates {
 		assert.NotEqual(t, okf.TaskType, c.Type, "a task is never a candidate")
 		assert.NotEqual(t, "deprecated", c.Status, "nor retired knowledge")
@@ -378,7 +378,7 @@ func TestInboxEpisodeWindowsALongNote(t *testing.T) {
 	long += strings.Repeat("x", 64<<10-len(long))
 	require.Len(t, long, 64<<10, "the longest episode Remember takes")
 	id := remember(t, svc, writer, "kb", long)
-	other := remember(t, svc, writer, "other", harborNote)
+	other := remember(t, svc, writer, fixtureOther, harborNote)
 
 	page, err := svc.Inbox(ctx, writer, "kb", 0, 0)
 	require.NoError(t, err)
@@ -416,19 +416,19 @@ func TestInboxEpisodeWindowsALongNote(t *testing.T) {
 	assert.True(t, part.Truncated)
 
 	_, err = svc.InboxEpisode(ctx, writer, "kb", id, 64<<10+1, 10)
-	assert.ErrorIs(t, err, ErrInvalidInbox)
+	require.ErrorIs(t, err, ErrInvalidInbox)
 	_, err = svc.InboxEpisode(ctx, writer, "kb", 0, 0, 0)
-	assert.ErrorIs(t, err, ErrInvalidInbox)
+	require.ErrorIs(t, err, ErrInvalidInbox)
 	_, err = svc.InboxEpisode(ctx, writer, "kb", id, -1, 0)
-	assert.ErrorIs(t, err, ErrInvalidInbox)
+	require.ErrorIs(t, err, ErrInvalidInbox)
 	_, err = svc.InboxEpisode(ctx, writer, "nope", id, 0, 0)
-	assert.ErrorIs(t, err, ErrNoBundle)
+	require.ErrorIs(t, err, ErrNoBundle)
 
 	// Marked: no longer waiting, so no longer the inbox's.
 	_, err = svc.Consolidate(ctx, writer, "kb", []int64{id}, OutcomeNoop, nil, "")
 	require.NoError(t, err)
 	_, err = svc.InboxEpisode(ctx, writer, "kb", id, 0, 0)
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, err, store.ErrNotFound)
 
 	// Another bundle's episode asked in this one: not found, as unknown.
 	_, err = svc.InboxEpisode(ctx, writer, "kb", other, 0, 0)
@@ -444,16 +444,16 @@ func TestInboxCitedBy(t *testing.T) {
 	ctx := t.Context()
 	one := remember(t, svc, writer, "kb", harborNote)
 	two := remember(t, svc, writer, "kb", rentNote)
-	_, _, err := svc.PutConcept(ctx, writer, "kb", "beacon/x", "---\ntype: Service\n---\n"+harborNote+"\n", DerivedFrom([]int64{one}))
+	_, _, err := svc.PutConcept(ctx, writer, "kb", beaconX, "---\ntype: Service\n---\n"+harborNote+"\n", DerivedFrom([]int64{one}))
 	require.NoError(t, err)
 	page, err := svc.Inbox(ctx, writer, "kb", 0, 0)
 	require.NoError(t, err)
 	items := itemsByID(page)
-	assert.Equal(t, []string{"beacon/x"}, items[one].CitedBy)
+	assert.Equal(t, []string{beaconX}, items[one].CitedBy)
 	assert.Empty(t, items[two].CitedBy)
 	one2, err := svc.InboxEpisode(ctx, writer, "kb", one, 0, 0)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"beacon/x"}, one2.CitedBy)
+	assert.Equal(t, []string{beaconX}, one2.CitedBy)
 }
 
 // The inbox's own provider cost, pinned: one request per 64 un-embedded
@@ -489,8 +489,8 @@ func TestConsolidate(t *testing.T) {
 	one := remember(t, svc, writer, "kb", harborNote)
 	two := remember(t, svc, writer, "kb", rentNote)
 	three := remember(t, svc, writer, "kb", ansibleNote)
-	foreign := remember(t, svc, writer, "other", harborNote)
-	_, _, err := svc.PutConcept(ctx, writer, "kb", "beacon/x", "---\ntype: Service\n---\n"+harborNote+"\n", DerivedFrom([]int64{one}))
+	foreign := remember(t, svc, writer, fixtureOther, harborNote)
+	_, _, err := svc.PutConcept(ctx, writer, "kb", beaconX, "---\ntype: Service\n---\n"+harborNote+"\n", DerivedFrom([]int64{one}))
 	require.NoError(t, err)
 	_, err = svc.TaskCreate(ctx, writer, "kb", TaskInput{Path: "tasks/review-rent", Title: "review the rent note"})
 	require.NoError(t, err)
@@ -499,7 +499,7 @@ func TestConsolidate(t *testing.T) {
 	assert.Equal(t, []bool{true, true, true}, queueVectors(t, svc, "kb"))
 
 	// applied: the paths must be concepts of the bundle.
-	out, err := svc.Consolidate(ctx, writer, "kb", []int64{one}, OutcomeApplied, []string{"beacon/x"}, "")
+	out, err := svc.Consolidate(ctx, writer, "kb", []int64{one}, OutcomeApplied, []string{beaconX}, "")
 	require.NoError(t, err)
 	assert.Equal(t, "kb", out.Bundle)
 	assert.Equal(t, []int64{one}, out.Marked)
@@ -509,7 +509,7 @@ func TestConsolidate(t *testing.T) {
 	detail := auditDetail(t, svc, "episode.consolidate", "")
 	assert.Equal(t, []any{float64(one)}, detail["episodes"])
 	assert.Equal(t, OutcomeApplied, detail["outcome"])
-	assert.Equal(t, []any{"beacon/x"}, detail["paths"])
+	assert.Equal(t, []any{beaconX}, detail["paths"])
 	assert.NotContains(t, mustAudit(t, svc.repo, "episode.consolidate", "").Detail, "harbor", "identifiers only, never the note")
 	outcome, consolidated, vector := episodeRow(ctx, t, f, one)
 	assert.Equal(t, OutcomeApplied, outcome)
@@ -517,7 +517,7 @@ func TestConsolidate(t *testing.T) {
 	assert.False(t, vector, "the backlog vector was temporary")
 
 	// The same mark again: nothing marked, reported as already.
-	out, err = svc.Consolidate(ctx, writer, "kb", []int64{one}, OutcomeApplied, []string{"beacon/x"}, "")
+	out, err = svc.Consolidate(ctx, writer, "kb", []int64{one}, OutcomeApplied, []string{beaconX}, "")
 	require.NoError(t, err)
 	assert.Empty(t, out.Marked)
 	assert.Equal(t, []int64{one}, out.Already)
@@ -549,7 +549,7 @@ func TestConsolidate(t *testing.T) {
 	_, consolidated, _ = episodeRow(ctx, t, f, foreign)
 	assert.False(t, consolidated)
 	_, err = svc.Consolidate(ctx, writer, "kb", []int64{1 << 40}, OutcomeNoop, nil, "")
-	assert.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, err, store.ErrNotFound)
 
 	// What cannot be asked.
 	for name, tc := range map[string]struct {
@@ -561,12 +561,12 @@ func TestConsolidate(t *testing.T) {
 	}{
 		"no episodes":                              {nil, OutcomeNoop, nil, "", ErrInvalidConsolidation},
 		"an id of zero":                            {[]int64{0}, OutcomeNoop, nil, "", ErrInvalidConsolidation},
-		"an unknown outcome":                       {[]int64{four}, "done", nil, "", ErrInvalidConsolidation},
+		"an unknown outcome":                       {[]int64{four}, fixtureDone, nil, "", ErrInvalidConsolidation},
 		"applied, no paths":                        {[]int64{four}, OutcomeApplied, nil, "", ErrInvalidConsolidation},
 		"applied, a path that is not a concept":    {[]int64{four}, OutcomeApplied, []string{"beacon/missing"}, "", store.ErrNotFound},
-		"applied, a path that escapes":             {[]int64{four}, OutcomeApplied, []string{"../x"}, "", ErrInvalidConsolidation},
+		"applied, a path that escapes":             {[]int64{four}, OutcomeApplied, []string{fixtureDotDotX}, "", ErrInvalidConsolidation},
 		"review, no task":                          {[]int64{four}, OutcomeReview, nil, "", ErrInvalidConsolidation},
-		"review, a task that is not one":           {[]int64{four}, OutcomeReview, nil, "beacon/x", ErrNotATask},
+		"review, a task that is not one":           {[]int64{four}, OutcomeReview, nil, beaconX, ErrNotATask},
 		"review, a task that is not in the bundle": {[]int64{four}, OutcomeReview, nil, "tasks/missing", store.ErrNotFound},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -581,20 +581,20 @@ func TestConsolidate(t *testing.T) {
 	// this one's queue as not there, and a write into it is forbidden.
 	reader := token(t, svc, store.ScopeRead)
 	_, err = svc.Consolidate(ctx, reader, "kb", []int64{four}, OutcomeNoop, nil, "")
-	assert.ErrorIs(t, err, ErrForbidden)
-	_, restricted, err := svc.CreateToken(ctx, "admin", "other-only", []string{store.ScopeRead, store.ScopeWrite}, []string{"other"})
+	require.ErrorIs(t, err, ErrForbidden)
+	_, restricted, err := svc.CreateToken(ctx, "admin", "other-only", []string{store.ScopeRead, store.ScopeWrite}, []string{fixtureOther})
 	require.NoError(t, err)
 	_, err = svc.Inbox(ctx, restricted, "kb", 0, 0)
-	assert.ErrorIs(t, err, ErrNoBundle)
+	require.ErrorIs(t, err, ErrNoBundle)
 	_, err = svc.InboxEpisode(ctx, restricted, "kb", four, 0, 0)
-	assert.ErrorIs(t, err, ErrNoBundle)
+	require.ErrorIs(t, err, ErrNoBundle)
 	_, err = svc.Episodes(ctx, restricted, "kb", 0)
-	assert.ErrorIs(t, err, ErrNoBundle)
+	require.ErrorIs(t, err, ErrNoBundle)
 	_, err = svc.Consolidate(ctx, restricted, "kb", []int64{four}, OutcomeNoop, nil, "")
-	assert.ErrorIs(t, err, ErrForbidden)
+	require.ErrorIs(t, err, ErrForbidden)
 	_, consolidated, _ = episodeRow(ctx, t, f, four)
 	assert.False(t, consolidated)
-	page, err = svc.Inbox(ctx, restricted, "other", 0, 0)
+	page, err = svc.Inbox(ctx, restricted, fixtureOther, 0, 0)
 	require.NoError(t, err)
 	assert.Equal(t, 1, page.Remaining, "its own bundle is open to it")
 	_, err = svc.Consolidate(ctx, writer, "nope", []int64{four}, OutcomeNoop, nil, "")
@@ -755,9 +755,9 @@ func TestEpisodesListing(t *testing.T) {
 	ctx := t.Context()
 	one := remember(t, svc, writer, "kb", harborNote)
 	two := remember(t, svc, writer, "kb", rentNote)
-	_, _, err := svc.PutConcept(ctx, writer, "kb", "beacon/x", "---\ntype: Service\n---\n"+harborNote+"\n", DerivedFrom([]int64{one}))
+	_, _, err := svc.PutConcept(ctx, writer, "kb", beaconX, "---\ntype: Service\n---\n"+harborNote+"\n", DerivedFrom([]int64{one}))
 	require.NoError(t, err)
-	_, err = svc.Consolidate(ctx, writer, "kb", []int64{one}, OutcomeApplied, []string{"beacon/x"}, "")
+	_, err = svc.Consolidate(ctx, writer, "kb", []int64{one}, OutcomeApplied, []string{beaconX}, "")
 	require.NoError(t, err)
 	log, err := svc.Episodes(ctx, writer, "kb", 0)
 	require.NoError(t, err)
@@ -770,7 +770,7 @@ func TestEpisodesListing(t *testing.T) {
 	assert.Equal(t, one, log.Episodes[1].ID)
 	require.NotNil(t, log.Episodes[1].ConsolidatedAt)
 	assert.Equal(t, OutcomeApplied, log.Episodes[1].Outcome)
-	assert.Equal(t, []string{"beacon/x"}, log.Episodes[1].CitedBy)
+	assert.Equal(t, []string{beaconX}, log.Episodes[1].CitedBy)
 	assert.Equal(t, harborNote, log.Episodes[1].Content)
 	assert.Contains(t, mustJSON(t, log), `"cited_by":["beacon/x"]`)
 	log, err = svc.Episodes(ctx, writer, "kb", 1)
@@ -803,7 +803,7 @@ func TestInboxWordsFindsTheWaitingEpisodes(t *testing.T) {
 	more := remember(t, svc, writer, "kb", harborMore)
 	rent := remember(t, svc, writer, "kb", rentNote)
 	remember(t, svc, writer, "kb", ansibleNote)
-	remember(t, svc, writer, "other", "harbor lighthouse of another bundle")
+	remember(t, svc, writer, fixtureOther, "harbor lighthouse of another bundle")
 
 	page, err := svc.InboxWords(ctx, writer, "kb", "harbor", 0)
 	require.NoError(t, err)
@@ -845,11 +845,11 @@ func TestInboxWordsFindsTheWaitingEpisodes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, page.Episodes, "an episode marked handled is in no answer")
 
-	_, restricted, err := svc.CreateToken(ctx, "agent", "restricted-words", []string{store.ScopeRead}, []string{"other"})
+	_, restricted, err := svc.CreateToken(ctx, "agent", "restricted-words", []string{store.ScopeRead}, []string{fixtureOther})
 	require.NoError(t, err)
 	_, err = svc.InboxWords(ctx, restricted, "kb", "harbor", 0)
 	require.ErrorIs(t, err, ErrNoBundle, "a bundle outside the token's restriction answers like an unknown one")
-	page, err = svc.InboxWords(ctx, restricted, "other", "harbor", 0)
+	page, err = svc.InboxWords(ctx, restricted, fixtureOther, "harbor", 0)
 	require.NoError(t, err)
 	assert.Len(t, page.Episodes, 1, "the token's own bundle is read")
 }

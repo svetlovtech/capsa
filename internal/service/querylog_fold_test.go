@@ -19,21 +19,21 @@ func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
 	svc, repo := newService(t, embed.NewFake(store.VectorDim))
 	ctx := t.Context()
 	want := []store.QueryStats{
-		{Tool: "admin_search", Calls: 2, AvgLatencyMs: 6.5, AvgResults: 1},
-		{Tool: "memory_search", Calls: 5, VectorCalls: 3, AvgLatencyMs: 50, AvgResults: 2.8},
+		{Tool: toolAdminSearch, Calls: 2, AvgLatencyMs: 6.5, AvgResults: 1},
+		{Tool: toolMemorySearch, Calls: 5, VectorCalls: 3, AvgLatencyMs: 50, AvgResults: 2.8},
 	}
 	for _, e := range []struct {
 		tool, mode string
 		latency    time.Duration
 		results    int
 	}{
-		{"memory_search", "vector", 150 * time.Millisecond, 3},
-		{"memory_search", "fts", 20 * time.Millisecond, 0},
-		{"admin_search", "vector+rerank", 5 * time.Millisecond, 1},
-		{"memory_search", "vector", 10 * time.Millisecond, 2},
-		{"memory_search", "fts", 30 * time.Millisecond, 4},
-		{"admin_search", "fts", 8 * time.Millisecond, 1},
-		{"memory_search", "vector", 40 * time.Millisecond, 5},
+		{toolMemorySearch, ModeVector, 150 * time.Millisecond, 3},
+		{toolMemorySearch, ftsMode, 20 * time.Millisecond, 0},
+		{toolAdminSearch, modeVectorRerank, 5 * time.Millisecond, 1},
+		{toolMemorySearch, ModeVector, 10 * time.Millisecond, 2},
+		{toolMemorySearch, ftsMode, 30 * time.Millisecond, 4},
+		{toolAdminSearch, ftsMode, 8 * time.Millisecond, 1},
+		{toolMemorySearch, ModeVector, 40 * time.Millisecond, 5},
 	} {
 		require.NoError(t, repo.QueryLog(ctx, "", e.tool, "q", "", e.mode, e.latency, e.results, nil))
 	}
@@ -75,11 +75,11 @@ func TestStatsKeepTheQueryStatisticsTrue(t *testing.T) {
 	agrees("a log folded whole gives the fold nothing")
 
 	// A row written after the fold is the tail: counted by the next Stats.
-	require.NoError(t, repo.QueryLog(ctx, "", "admin_search", "q", "", "fts", 3*time.Millisecond, 0, nil))
+	require.NoError(t, repo.QueryLog(ctx, "", toolAdminSearch, "q", "", ftsMode, 3*time.Millisecond, 0, nil))
 	st, err := svc.Stats(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []store.QueryStats{
-		{Tool: "admin_search", Calls: 3, AvgLatencyMs: float64(16) / 3, AvgResults: float64(2) / 3},
+		{Tool: toolAdminSearch, Calls: 3, AvgLatencyMs: float64(16) / 3, AvgResults: float64(2) / 3},
 		want[1],
 	}, withoutTime(st), "a row after the fold is the tail")
 }
@@ -91,13 +91,13 @@ var queryLogRows = []struct {
 	latency    time.Duration
 	results    int
 }{
-	{"memory_search", "vector", 150 * time.Millisecond, 3},
-	{"memory_search", "fts", 20 * time.Millisecond, 0},
-	{"admin_search", "vector+rerank", 5 * time.Millisecond, 1},
-	{"memory_search", "vector", 10 * time.Millisecond, 2},
-	{"memory_search", "fts", 30 * time.Millisecond, 4},
-	{"admin_search", "fts", 8 * time.Millisecond, 1},
-	{"memory_search", "vector", 40 * time.Millisecond, 5},
+	{toolMemorySearch, ModeVector, 150 * time.Millisecond, 3},
+	{toolMemorySearch, ftsMode, 20 * time.Millisecond, 0},
+	{toolAdminSearch, modeVectorRerank, 5 * time.Millisecond, 1},
+	{toolMemorySearch, ModeVector, 10 * time.Millisecond, 2},
+	{toolMemorySearch, ftsMode, 30 * time.Millisecond, 4},
+	{toolAdminSearch, ftsMode, 8 * time.Millisecond, 1},
+	{toolMemorySearch, ModeVector, 40 * time.Millisecond, 5},
 }
 
 // The janitor's retention through the service: the rows a fold counted are
@@ -122,8 +122,8 @@ func TestPruneQueryLogKeepsTheStatisticsOfStats(t *testing.T) {
 	agrees := func(step string, calls int64) {
 		t.Helper()
 		want := []store.QueryStats{
-			{Tool: "admin_search", Calls: 2, AvgLatencyMs: 6.5, AvgResults: 1},
-			{Tool: "memory_search", Calls: calls, VectorCalls: 3, AvgLatencyMs: float64(250+(calls-5)*7) / float64(calls), AvgResults: float64(14+calls-5) / float64(calls)},
+			{Tool: toolAdminSearch, Calls: 2, AvgLatencyMs: 6.5, AvgResults: 1},
+			{Tool: toolMemorySearch, Calls: calls, VectorCalls: 3, AvgLatencyMs: float64(250+(calls-5)*7) / float64(calls), AvgResults: float64(14+calls-5) / float64(calls)},
 		}
 		st, err := svc.Stats(ctx)
 		require.NoError(t, err)
@@ -145,7 +145,7 @@ func TestPruneQueryLogKeepsTheStatisticsOfStats(t *testing.T) {
 			break
 		}
 	}
-	require.NoError(t, repo.QueryLog(ctx, "", "memory_search", "q", "", "fts", 7*time.Millisecond, 1, nil))
+	require.NoError(t, repo.QueryLog(ctx, "", toolMemorySearch, "q", "", ftsMode, 7*time.Millisecond, 1, nil))
 	n, err = svc.PruneQueryLog(ctx, later)
 	require.NoError(t, err)
 	assert.Equal(t, 7, n, "the seven folded rows; the eighth is not folded")

@@ -114,7 +114,7 @@ func TestEditTaskIsMadeToTheTaskAsItStands(t *testing.T) {
 		t.Helper()
 		n := 0
 		for _, e := range auditEntries(t, r.svc.repo) {
-			if e.Action == "concept.edit" && e.Path == r.path {
+			if e.Action == auditConceptEdit && e.Path == r.path {
 				n++
 			}
 		}
