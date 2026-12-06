@@ -11,8 +11,11 @@
 // columns and within one with the arrows, and the announce names the column
 // and the place; the pointer drags second. Nothing is animated, so nothing
 // moves under prefers-reduced-motion. Kept current by the audit: a page
-// every 5 s while the tab is visible, and a task.* row reads the board
-// again. No websocket. Every string of the API is a text node.
+// every 5 s while the tab is visible, and a task.* row — or the edit of a
+// card shown — reads the board again. A card is edited in its menu: the
+// title, the description, the dependencies and the body, through the route
+// that changes the four and nothing else. No websocket. Every string of the
+// API is a text node.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { Link } from './router.jsx'
@@ -75,6 +78,13 @@ function placeOf(data, path) {
     if (place >= 0) return { ci, place, col: cols[ci] }
   }
   return null
+}
+
+// pathsOf is the paths of every card a board's read shows.
+function pathsOf(data) {
+  const out = new Set()
+  for (const col of data?.columns ?? []) for (const c of col.cards ?? []) out.add(c.path)
+  return out
 }
 
 // useVisible says whether the tab is shown: a poll runs only while it is.
@@ -168,6 +178,7 @@ function BundleBoard({ slug }) {
   const lastSeen = useRef(null) // the newest audit id the poll has read
   const dragging = useRef(null) // the path of the card being dragged
   const pendingFocus = useRef(null) // the card a move leaves focused, once the board has rendered
+  const shown = useRef(new Set()) // the paths of the cards on the board
   const [board, setBoard] = useState(null)
   const [error, setError] = useState(null)
   const [updatedAt, setUpdatedAt] = useState(null)
@@ -184,6 +195,7 @@ function BundleBoard({ slug }) {
   const load = useCallback(async () => {
     const data = await api.get(`${base}/tasks/board?limit=${PAGE}`)
     setBoard(data)
+    shown.current = pathsOf(data)
     setUpdatedAt(Date.now())
     setError(null)
     return data
@@ -201,6 +213,7 @@ function BundleBoard({ slug }) {
       (d) => {
         if (live) {
           setBoard(d)
+          shown.current = pathsOf(d)
           setUpdatedAt(Date.now())
         }
       },
@@ -212,9 +225,10 @@ function BundleBoard({ slug }) {
   }, [base, revision])
 
   // The poll: a page of the audit while the tab is visible. The first page
-  // is the baseline; a task.* row after it, or a whole page of fresh rows
-  // (some were missed), reads the board again. A failed poll is a status
-  // with its reason and a retry — never a silent stop.
+  // is the baseline; a task.* row after it, the edit of a card shown (the
+  // editor's row is concept.edit), or a whole page of fresh rows (some were
+  // missed), reads the board again. A failed poll is a status with its
+  // reason and a retry — never a silent stop.
   useEffect(() => {
     if (!visible || pollOff || !board) return
     let live = true
@@ -230,7 +244,8 @@ function BundleBoard({ slug }) {
         else {
           const fresh = rows.filter((r) => (r.id ?? 0) > lastSeen.current)
           lastSeen.current = head
-          if (fresh.length >= POLL_ROWS || fresh.some((r) => String(r.action ?? '').startsWith('task.'))) await load()
+          const edited = fresh.some((r) => r.action === 'concept.edit' && shown.current.has(r.path))
+          if (fresh.length >= POLL_ROWS || edited || fresh.some((r) => String(r.action ?? '').startsWith('task.'))) await load()
         }
       } catch (err) {
         if (!live) return
@@ -404,7 +419,22 @@ function BundleBoard({ slug }) {
     pendingFocus.current = { path: out.path, ci: at?.ci ?? 0 }
   }
 
-  // The menu: reopen is one decision, made; cancel and fail ask once.
+  // onSaved reads the board again for the edited card and says where it is.
+  async function onSaved(out, title) {
+    setDialog(null)
+    let data = null
+    try {
+      data = await load()
+    } catch (err) {
+      setError(err)
+    }
+    const at = placeOf(data, out.path)
+    setAnnounce(`${title} saved: ${at ? `${labelOf(at.col.status)}, place ${at.place + 1} of ${count(at.col.count)}` : 'it is not among the cards shown'}`)
+    pendingFocus.current = { path: out.path, ci: at?.ci ?? 0 }
+  }
+
+  // The menu: reopen is one decision, made; cancel and fail ask once; the
+  // editor opens.
   const onMenu = (asked) => (asked.kind === 'reopen' ? moveTo(asked.card, 'open') : setDialog(asked))
 
   if (error && !board) {
@@ -527,6 +557,7 @@ function BundleBoard({ slug }) {
         {announce}
       </div>
       {dialog?.kind === 'create' && <NewTask slug={slug} base={base} tasks={board} onClose={() => setDialog(null)} onCreated={onCreated} />}
+      {dialog?.kind === 'edit' && <EditTask base={base} card={dialog.card} tasks={board} onClose={() => setDialog(null)} onSaved={onSaved} />}
       {dialog?.kind === 'cancel' && (
         <Dialog
           title={`Cancel ${dialog.card.title}?`}
@@ -552,7 +583,8 @@ function BundleBoard({ slug }) {
 
 // Card is one task on the board: its place in the margin, the grip that
 // takes the arrows, the title into the reader, the path, what it waits for,
-// the holder and the lease, the notes' count, and the menu.
+// the holder and the lease, the notes' count, and the menu — the editor,
+// cancel, fail, reopen.
 function Card({ card, col, ci, place, slug, isNext, moving, over, drag, onKey, onMenu }) {
   const held = card.lease
   const label = labelOf(col.status)
@@ -610,6 +642,9 @@ function Card({ card, col, ci, place, slug, isNext, moving, over, drag, onKey, o
           More
         </summary>
         <div className="card-menu-items">
+          <button type="button" className="btn btn-quiet btn-sm" onClick={() => onMenu({ kind: 'edit', card })}>
+            Edit
+          </button>
           {(card.status === 'open' || card.status === 'in_progress') && (
             <button type="button" className="btn btn-quiet btn-sm" onClick={() => onMenu({ kind: 'cancel', card })}>
               Cancel
@@ -712,6 +747,127 @@ function NewTask({ slug, base, tasks, onClose, onCreated }) {
       {error && (
         <Failure error={error}>
           <p>{error.status === 409 ? 'A task is at that path already. Another path, or close this and open it from the board.' : 'Nothing was created. Close this and try again.'}</p>
+        </Failure>
+      )}
+    </Dialog>
+  )
+}
+
+// EditTask is the card's editor: the title, the description, the dependencies
+// and the body — read when it opens, saved as they are shown. The save
+// carries the version the form read, so a task changed in between is refused
+// and never overwritten; a card another token holds is the holder's to write,
+// and the dialog says who. The status is the board's to change, not the
+// editor's.
+function EditTask({ base, card, tasks, onClose, onSaved }) {
+  const [form, setForm] = useState(null)
+  const [readError, setReadError] = useState(null)
+  const [title, setTitle] = useState('')
+  const [description, setDescription] = useState('')
+  const [depends, setDepends] = useState('')
+  const [body, setBody] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    let live = true
+    api.get(`${base}/tasks/edit?path=${enc(card.path)}`).then(
+      (d) => {
+        if (!live) return
+        setForm(d)
+        setTitle(d.title ?? '')
+        setDescription(d.description ?? '')
+        setDepends((d.depends_on ?? []).join(', '))
+        setBody(d.body ?? '')
+      },
+      (e) => live && setReadError(e),
+    )
+    return () => {
+      live = false
+    }
+  }, [base, card.path])
+
+  async function submit(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      const out = await api.post(`${base}/tasks/edit`, {
+        path: card.path,
+        title: title.trim(),
+        description: description.trim(),
+        depends_on: depends
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean),
+        body,
+        expected_version: form.version,
+      })
+      onSaved(out, title.trim())
+    } catch (err) {
+      setError(err)
+    }
+    setBusy(false)
+  }
+
+  const known = []
+  for (const col of tasks?.columns ?? []) for (const c of col.cards ?? []) if (c.path !== card.path) known.push(c.path)
+  const cantSave = busy || !form || title.trim() === ''
+
+  return (
+    <Dialog
+      title="Edit the task"
+      onClose={onClose}
+      actions={
+        <>
+          <button type="button" className="btn btn-quiet" onClick={onClose}>
+            Close
+          </button>
+          <button type="submit" form="board-edit" className="btn btn-primary" disabled={cantSave}>
+            Save
+          </button>
+        </>
+      }
+    >
+      {readError && <Failure error={readError} />}
+      {!form && !readError && <Loading what="the task" />}
+      {form && (
+        <form id="board-edit" onSubmit={submit}>
+          <p className="help">
+            In {labelOf(form.status)}; the board changes the status, the editor does not. The path stays <span className="mono">{card.path}</span>.
+          </p>
+          <div className="field">
+            <label htmlFor="board-edit-title">Title</label>
+            <input id="board-edit-title" type="text" autoFocus value={title} onChange={(e) => setTitle(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="board-edit-depends">Depends on</label>
+            <input id="board-edit-depends" type="text" className="mono" autoComplete="off" spellCheck="false" list="board-edit-known" placeholder="tasks/first, tasks/second" value={depends} onChange={(e) => setDepends(e.target.value)} />
+            <datalist id="board-edit-known">
+              {known.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+          </div>
+          <div className="field">
+            <label htmlFor="board-edit-description">Description</label>
+            <input id="board-edit-description" type="text" value={description} onChange={(e) => setDescription(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="board-edit-body">Body</label>
+            <textarea id="board-edit-body" rows={10} value={body} onChange={(e) => setBody(e.target.value)} />
+          </div>
+        </form>
+      )}
+      {error && (
+        <Failure error={error}>
+          {error.status === 403 ? (
+            <p>A claimed task is its holder&apos;s to write until the lease runs out. Nothing was saved; what you typed is still in this form.</p>
+          ) : error.status === 409 ? (
+            <p>The task changed after this form read it, or its lease ran out. Nothing was saved; what you typed is still in this form.</p>
+          ) : (
+            <p>Nothing was saved. Close this and try again.</p>
+          )}
         </Failure>
       )}
     </Dialog>

@@ -185,7 +185,7 @@ how many wait and since when (the oldest); one line says the console
 consolidates nothing. The episode log and the mark bar follow below it, as
 they are.
 
-**The board (the React screen at `/admin/board`).** Five columns under a rule each — open, in progress, done, failed, cancelled — never a card grid: a card is a row between rules, **its place in the margin** in tabular figures (the ledger's figure, as the playground's score), the title in the serif, the facts in the monospace; the first ready card of Open carries an ink rule at its left edge and the chip «Next for task_claim». **Keyboard first**: the grip at a card's left edge takes the arrows — up and down reorder the card in its column, left and right take it where a transition exists — and a live region names the column and the place; the pointer drags second, and nothing is animated, so nothing moves under `prefers-reduced-motion`. **A refused move is an alert**, not a silent return: the card's title, the column it stayed in, the server's reason and who holds it until when. «Updated 3 s ago» in place of a pulsing dot; a failed poll is a line with its reason and «Try again». One primary button a view («New task»); cancel and fail ask once in the dialog, reopen and a reorder do not.
+**The board (the React screen at `/admin/board`).** Five columns under a rule each — open, in progress, done, failed, cancelled — never a card grid: a card is a row between rules, **its place in the margin** in tabular figures (the ledger's figure, as the playground's score), the title in the serif, the facts in the monospace; the first ready card of Open carries an ink rule at its left edge and the chip «Next for task_claim». **Keyboard first**: the grip at a card's left edge takes the arrows — up and down reorder the card in its column, left and right take it where a transition exists — and a live region names the column and the place; the pointer drags second, and nothing is animated, so nothing moves under `prefers-reduced-motion`. **A refused move is an alert**, not a silent return: the card's title, the column it stayed in, the server's reason and who holds it until when. «Updated 3 s ago» in place of a pulsing dot; a failed poll is a line with its reason and «Try again». One primary button a view («New task»); cancel and fail ask once in the dialog, reopen and a reorder do not. **The card's editor** is the menu's first item: a dialog that reads the task when it opens — the title first in the focus — and saves what it shows; a refusal keeps what was typed in the form and says why, with the holder's name when the card is another's to write.
 
 **Episode log and the mark bar.** The Episodes zone lists the newest notes
 with their place — `waiting` in the consolidation queue, or the outcome
@@ -386,8 +386,8 @@ system Chrome, no browser download), twice:
    AA contrast gate on 45 texts in each mode**. The gate found one defect,
    fixed: the grip's dots were 3.9:1 in light and 3.3:1 in dark
    (`--color-border-strong` — a control's edge, not a text's ink); they are
-   in the muted ink now. Not built yet: the card's editor, the newest note
-   on the card.
+   in the muted ink now. The card's editor (2026-12-06) is built and not in
+   a drive's count yet; not built yet: the newest note on the card.
 
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
