@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,17 +19,18 @@ const graphSecret = "zebra quasar 7f3a"
 // graphFile is a concept of the map's fixture: a Note whose body carries the
 // secret and links to the paths, by their file names in its own directory.
 func graphFile(title string, links ...string) string {
-	file := "---\ntype: Note\ntitle: " + title + "\n---\n# " + title + "\n\n" + graphSecret + " " + title + ".\n\n"
+	var file strings.Builder
+	fmt.Fprintf(&file, "---\ntype: Note\ntitle: %s\n---\n# %s\n\n%s %s.\n\n", title, title, graphSecret, title)
 	for _, l := range links {
-		file += fmt.Sprintf("- [%s](%s.md)\n", l, l)
+		fmt.Fprintf(&file, "- [%s](%s.md)\n", l, l)
 	}
-	return file
+	return file.String()
 }
 
 // graphFixture is a bundle of seven notes — hub links to b and c, a to hub,
 // and d, e, f stand alone — and a task that links to hub, as a writer stored
 // them.
-func graphFixture(t *testing.T, svc *Service, slug string) *store.Token {
+func graphFixture(t *testing.T, svc *Service, slug string) {
 	t.Helper()
 	writer := &store.Token{Name: "test", Scopes: []string{store.ScopeWrite}}
 	put := func(path, title string, links ...string) {
@@ -42,15 +44,14 @@ func graphFixture(t *testing.T, svc *Service, slug string) *store.Token {
 	put("notes/d", "D")
 	put("notes/e", "E")
 	put("notes/f", "F")
-	_, _, err := svc.PutConcept(t.Context(), writer, slug, "tasks/do", "---\ntype: Task\ntitle: Do\nstatus: open\n---\n# Do\n\nDo it, see [hub](../notes/hub.md).\n")
+	_, _, err := svc.PutConcept(t.Context(), writer, slug, "tasks/do", "---\ntype: Task\ntitle: Ship\nstatus: open\n---\n# Ship\n\nDo it, see [hub](../notes/hub.md).\n")
 	require.NoError(t, err)
-	return writer
 }
 
 func byPath(g *Graph) map[string]GraphNode {
 	out := make(map[string]GraphNode, len(g.Nodes))
-	for _, n := range g.Nodes {
-		out[n.Path] = n
+	for i := range g.Nodes {
+		out[g.Nodes[i].Path] = g.Nodes[i]
 	}
 	return out
 }
