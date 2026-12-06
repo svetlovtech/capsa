@@ -398,6 +398,10 @@ every scope, over the table above, which is the catalog before that merge:
 (its input 1 008, its output 754), `task_list` 1 602 B and `task_update`
 857 B. The ceilings (`catalogCeilings`, above in this section
 and in `internal/mcp/catalog_test.go`) are set from these numbers.
+With the banner `memory_inbox` opens with (§6) each of the three for every
+group is 27 B more — 15 687 B, 26 938 B and 29 299 B (2026-12-06, the same
+test, on the tree of this lane's merge with main); `memory,tasks` lists no
+`memory_inbox` and stands as written.
 
 ## 3a. The exact bytes, kept
 
@@ -414,9 +418,9 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 
 | Group set | Scope profile | Tools | Bytes |
 | --- | --- | --- | --- |
-| `all` | `read` | 10 | 15 443 |
-| `all` | `write` | 18 | 24 894 |
-| `all` | `all` | 20 | 27 245 |
+| `all` | `read` | 10 | 15 687 |
+| `all` | `write` | 19 | 26 923 |
+| `all` | `all` | 21 | 29 274 |
 | `memory` | `read` | 5 | 6 811 |
 | `memory` | `write` | 9 | 11 424 |
 | `memory` | `all` | 9 | 11 424 |
@@ -426,9 +430,9 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 | `memory+lint` | `read` | 6 | 8 492 |
 | `memory+lint` | `write` | 10 | 13 105 |
 | `memory+lint` | `all` | 10 | 13 105 |
-| `memory+tasks` | `read` | 6 | 8 170 |
-| `memory+tasks` | `write` | 13 | 16 137 |
-| `memory+tasks` | `all` | 13 | 16 137 |
+| `memory+tasks` | `read` | 6 | 8 414 |
+| `memory+tasks` | `write` | 14 | 18 166 |
+| `memory+tasks` | `all` | 14 | 18 166 |
 | `memory+skills` | `read` | 7 | 9 414 |
 | `memory+skills` | `write` | 11 | 14 027 |
 | `memory+skills` | `all` | 13 | 16 378 |
