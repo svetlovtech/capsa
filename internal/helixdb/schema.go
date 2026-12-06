@@ -34,7 +34,7 @@ import (
 //	Label       | Properties | Indexes
 //	------------|------------|--------
 //	`Bundle`    | `id` (uuid), `slug`, `title`, `description`, `okf_version`, `settings` (JSON string), `created_at`, `updated_at` (i64 ms) | `slug` unique; `id` eq
-//	`Concept`   | `$id` = the concept id; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `path`, `key` = `slug + "/" + path`, `type`, `title`, `description`, `tags`[] (the export's), `status`, `stale_after`? (i64 ms), `stale_malformed`, `superseded_by`, `trust_tier`, `frontmatter` (JSON string), `body`, `content`, `content_hash`, `version` (i64), `created_by`, `created_at`, `updated_at` (i64 ms), `link_paths`[] (the bundle-relative paths its links name); for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` (i64 ms) — absent when nobody holds it | `key` unique AND range asc (the listing: one bound, cut to the bundle's prefix); `bundle_id` eq; `type` eq; `status` eq; `id` eq
+//	`Concept`   | `$id` = the concept id; an edge from its bundle; `bundle` (slug), `bundle_id` (uuid), `path`, `key` = `slug + "/" + path`, `type`, `title`, `description`, `tags`[] (the export's), `status`, `stale_after`? (i64 ms), `stale_malformed`, `superseded_by`, `trust_tier`, `frontmatter` (JSON string), `body`, `content`, `content_hash`, `version` (i64), `created_by`, `created_at`, `updated_at` (i64 ms), `link_paths`[] (the bundle-relative paths its links name); for a Task only: `lease_token`, `lease_holder`, `lease_claimed_at`, `lease_until` (i64 ms) — absent when nobody holds it — and, when the claim's source named them, `lease_session`, `lease_harness`, `lease_machine` (identifiers; absent when it did not); for a Task only, `rank` (i64: the order of the board — the file's `x-capsa-rank`, or the instant of `created_at` where nobody ordered it; P3g, 2026-12-05) | `key` unique AND range asc (the listing: one bound, cut to the bundle's prefix); `bundle_id` eq; `type` eq; `status` eq; `id` eq; `rank` range asc (the task queue's order: every task has one — the concept write gives it at the creation, a pass at the server's start gives the tasks written before it theirs) |
 //	`Chunk`     | `$id`; an edge from its concept; `ord` (i64), `heading`, `text`, `embedding`? (f32[]), `embedding_model`?, `pending` (bool: no vector yet, or one another known model made — it keeps that vector until it is made again), `queued`? (a string, only while pending: the concept's `key`, a space, the ordinal in six digits — the indexer's page walks it; gone with the flag) | `text` BM25; `embedding` vector cosine (dim = the model's); `pending` eq; `embedding_model` eq; `queued` range asc
 //	`Version`   | `$id`; an edge from its concept; `version` (i64), `content`, `content_hash`, `actor`, `created_at` (i64 ms) | —
 //	`SkillFile` | `$id`; an edge from its skill; `path`, `media_type`, `size`, `sha256`, `content`, `created_at` (i64 ms) | —
@@ -45,6 +45,15 @@ import (
 //	`Counter`   | `name`, `value` (f64) — `audit` orders the change feed, `episode` numbers the episodes from 1; `query_log:` is the query log's watermark (`value`: the `at` of the last row folded, an i64) and `query_log:<tool>` a tool's sums (`calls`, `vector_calls`, `latency_sum`, `results_sum`: f64; `last_at`: i64 ms) | `name` unique; `name` range (the statistics read the query log's counters by one bound) |
 //	`Meta`      | `name`, `value` (strings) — `embedding_model`: the model the store was last indexed with | `name` unique
 //	`Tag`       | `name` | `name` unique — a concept's tags are `HAS_TAG` edges to these nodes (a search filters by tag through them: the engine has no membership predicate over an array); `Concept.tags` stays for the export
+//	`TaskNote`  | `$id`; an edge from its task; `at` (i64 ms, the server's clock), `actor` (the token's id, as an audit row names it), `text` (1–2,000 characters), `nid` (the node's own id, set by the entry after the create — the journal's order: no counter) | — (read through the traversal from the task, never as a label scan)
+//	`User`      | `id` (uuid), `login`, `password_hash` (the string the service made of a password — `pbkdf2-sha256$600000$<salt>$<dk>`, base64: held, never read), `created_at` (i64 ms), `disabled_at`? (i64 ms — absent while the user may log in) | `login` unique AND range asc (the listing: one bound from the low end — the unique index alone serves no range, measured 2026-12-05); `id` eq
+//	`Session`   | `id` (uuid); an edge from its user; `user_id` (uuid), `hash` (the SHA-256 hex of a token of capsa's own: never the token), `created_at` (i64 ms), `expires_at` (the server's timestamp plus the ttl, as a lease's end: made by the server's add, an f64 there), `last_seen_at`? (i64 ms) | `hash` unique; `user_id` eq; `expires_at` range (the janitor's page: one bound, the server's clock)
+//
+// A task's notes are separate nodes behind the task's node — **the owner's
+// choice was open**: PLAN §3 recommended «a node behind the task», nobody
+// chose, so P3b (2026-12-05) took the recommendation as a default, and the
+// owner may overturn it with one word. A note is not OKF content: it is not
+// a property of the task, not a part of its body, and never enters a file.
 //
 // `Chunk.queued` is the indexer's cursor (the queue's step H1e): the page of
 // pending chunks walks its range, with `pending = true` beside it. A page on
@@ -66,11 +75,17 @@ import (
 // Edges: `HAS_CONCEPT` (Bundle → Concept), `HAS_CHUNK` (Concept → Chunk),
 // `HAS_VERSION` (Concept → Version), `HAS_FILE` (Concept → SkillFile),
 // `HAS_EPISODE` (Bundle → Episode), `CITES` (Episode → Concept), `LINKS`
-// (Concept → Concept, `kind` a property of the edge) and `HAS_TAG`
-// (Concept → Tag).
+// (Concept → Concept, `kind` a property of the edge), `HAS_TAG`
+// (Concept → Tag), `HAS_NOTE` (Concept → TaskNote: a task's journal —
+// the note's choice was open, see the table) and `HAS_SESSION`
+// (User → Session).
 //
-// Not in the graph until the console track decides it: the nodes of a user
-// and of a session (journal 027), and a task's notes.
+// A user and a session are the console's login (journal 027, 2; P3d,
+// 2026-12-05): a `User` node holds a login, unique by index, and the hash
+// of its password; a `Session` node is bound to its user by `HAS_SESSION`
+// and by `user_id`, and is known to its holder by the hash of the token it
+// carries. Both keep uuid strings, as tokens do. The store holds the two
+// hashes and compares nothing: the service hashes and verifies.
 const (
 	LabelBundle    = "Bundle"
 	LabelConcept   = "Concept"
@@ -84,12 +99,20 @@ const (
 	LabelQueryLog  = "QueryLog"
 	LabelCounter   = "Counter"
 	LabelMeta      = "Meta"
+	// LabelTaskNote is a task's journal: one note a worker left behind the
+	// task, reached through HAS_NOTE from the task's node.
+	LabelTaskNote = "TaskNote"
+	// LabelUser is an account of the console's login; LabelSession is one
+	// of its logins, bound to the user by HAS_SESSION.
+	LabelUser    = "User"
+	LabelSession = "Session"
 )
 
 // Labels lists every label, for a store that is emptied or counted.
 var Labels = []string{
 	LabelBundle, LabelConcept, LabelChunk, LabelVersion, LabelSkillFile, LabelEpisode,
-	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelMeta,
+	LabelTag, LabelToken, LabelAudit, LabelQueryLog, LabelCounter, LabelMeta, LabelTaskNote,
+	LabelUser, LabelSession,
 }
 
 // The edge types of the graph: what hangs under a node hangs behind an edge.
@@ -105,6 +128,10 @@ const (
 	EdgeCites      = "CITES"
 	EdgeLinks      = "LINKS"
 	EdgeHasTag     = "HAS_TAG"
+	// EdgeHasNote leads from a task to a note of its journal (TaskNote).
+	EdgeHasNote = "HAS_NOTE"
+	// EdgeHasSession leads from a user to a session of theirs.
+	EdgeHasSession = "HAS_SESSION"
 )
 
 // The names of the graph's counters. A counter is one node of the label
@@ -136,6 +163,7 @@ const (
 	IdxConceptBundleID       = "concept.bundle_id"
 	IdxConceptType           = "concept.type"
 	IdxConceptStatus         = "concept.status"
+	IdxConceptRank           = "concept.rank"    // the task queue's order (P3g)
 	IdxChunkText             = "chunk.text"      // BM25: the word search
 	IdxChunkTextNorm         = "chunk.text_norm" // BM25: the word search's opt-in normalisation (CAPSA_FTS_NORM=1)
 	IdxChunkPending          = "chunk.pending"
@@ -159,9 +187,15 @@ const (
 	IdxCounterName           = "counter.name"       // unique: the counters
 	IdxCounterNameRange      = "counter.name.range" // the query log's statistics read their counters: one bound after the watermark
 	IdxQueryLogAt            = "query_log.at"
-	IdxQueryLogTool          = "query_log.tool" // the statistics by tool
-	IdxQueryLogMode          = "query_log.mode" // the statistics' split by mode (the reads family)
-	IdxQueryLogNid           = "query_log.nid"  // the newest queries, in a unique order
+	IdxQueryLogTool          = "query_log.tool"   // the statistics by tool
+	IdxQueryLogMode          = "query_log.mode"   // the statistics' split by mode (the reads family)
+	IdxQueryLogNid           = "query_log.nid"    // the newest queries, in a unique order
+	IdxUserLogin             = "user.login"       // unique: nobody logs in under another's name
+	IdxUserLoginRange        = "user.login.range" // the listing, in login order: one bound
+	IdxUserID                = "user.id"          // a session names its user
+	IdxSessionHash           = "session.hash"     // unique: the SHA-256 of the token the holder sent
+	IdxSessionUserID         = "session.user_id"
+	IdxSessionExpiresAt      = "session.expires_at" // the janitor's page: the sessions that ran out
 	IdxChunkVector           = "chunk.embedding"
 	IdxEpisodeVec            = "episode.embedding"
 )
@@ -220,6 +254,7 @@ func Indexes(dim uint) []Index {
 		eqIndex(IdxConceptBundleID, LabelConcept, "bundle_id"),
 		eqIndex(IdxConceptType, LabelConcept, "type"),
 		eqIndex(IdxConceptStatus, LabelConcept, "status"),
+		rangeIndex(IdxConceptRank, LabelConcept, "rank"),
 		newIndex(IdxChunkText, LabelChunk, "text", helix.NodeTextIndex(LabelChunk, "text"), false),
 		eqIndex(IdxChunkPending, LabelChunk, "pending"),
 		rangeIndex(IdxChunkQueued, LabelChunk, "queued"),
@@ -245,6 +280,12 @@ func Indexes(dim uint) []Index {
 		eqIndex(IdxQueryLogTool, LabelQueryLog, "tool"),
 		eqIndex(IdxQueryLogMode, LabelQueryLog, "mode"),
 		rangeIndex(IdxQueryLogNid, LabelQueryLog, "nid"),
+		uniqueIndex(IdxUserLogin, LabelUser, "login"),
+		rangeIndex(IdxUserLoginRange, LabelUser, "login"),
+		eqIndex(IdxUserID, LabelUser, "id"),
+		uniqueIndex(IdxSessionHash, LabelSession, "hash"),
+		eqIndex(IdxSessionUserID, LabelSession, "user_id"),
+		rangeIndex(IdxSessionExpiresAt, LabelSession, "expires_at"),
 	}
 	if dim > 0 {
 		indexes = append(indexes, VectorIndexes(dim)...)

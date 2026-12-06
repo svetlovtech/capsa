@@ -66,7 +66,7 @@ func TestChangesBaseline(t *testing.T) {
 // episode, an empty bundle's creation, a lint run's summary (its concepts
 // are puts), a write that changed nothing.
 func TestChangesShowsWhatChanged(t *testing.T) {
-	svc, _ := newService(t, embed.NewFake(1024))
+	svc, _ := newService(t, embed.NewFake(store.VectorDim))
 	writer := token(t, svc, store.ScopeRead, store.ScopeWrite, store.ScopeSkills)
 	page, err := svc.Changes(t.Context(), writer, new(int64(0)), "", 0)
 	require.NoError(t, err)
@@ -268,7 +268,7 @@ func TestChangesDeletes(t *testing.T) {
 // its body — is in the database, and in no page. Identifiers and versions
 // only, whatever was written.
 func TestChangesOpenNothing(t *testing.T) {
-	svc, _ := newService(t, embed.NewFake(1024))
+	svc, _ := newService(t, embed.NewFake(store.VectorDim))
 	writer := token(t, svc, store.ScopeWrite)
 	const marker = "FEED-91cc-content-never-in-a-page"
 	_, _, err := svc.PutConcept(t.Context(), writer, "kb", "notes/a", "---\ntype: Note\ntitle: "+marker+"\n---\n"+marker+"\n")

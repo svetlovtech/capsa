@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // writeBundle writes through an os.Root and generates the index: the
@@ -74,6 +75,36 @@ description: "The knowledge base"
 	err = writeBundle(blocked, withMetadata, rows[:1])
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "write index.md:")
+}
+
+func TestWriteBundleEscapesIndexLinks(t *testing.T) {
+	const content = "---\ntype: Note\ntitle: Runbook\n---\n# Runbook\n"
+	for name, tc := range map[string]struct{ path, target string }{
+		"spaces, fragment, parentheses and plus": {
+			path:   "ops guide/run book (v2)#1+",
+			target: "ops%20guide/run%20book%20%28v2%29%231%2B.md",
+		},
+		"unicode and a literal percent escape": {
+			path:   "заметки/п%20",
+			target: "%D0%B7%D0%B0%D0%BC%D0%B5%D1%82%D0%BA%D0%B8/%D0%BF%2520.md",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			rows := []store.ConceptContent{{Path: tc.path, Content: content}}
+			require.NoError(t, writeBundle(dir, &store.Bundle{Slug: "kb"}, rows))
+			index, err := os.ReadFile(filepath.Join(dir, "index.md"))
+			require.NoError(t, err)
+			assert.Equal(t, []string{"- [Runbook](" + tc.target + ")"}, linksOf(string(index)))
+
+			resolved, inside := okf.ResolvePath("", tc.target)
+			require.True(t, inside)
+			assert.Equal(t, tc.path+".md", resolved)
+			raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(resolved)))
+			require.NoError(t, err)
+			assert.Equal(t, content, string(raw))
+		})
+	}
 }
 
 // linksOf is the list of the `- [text](target)` lines of a markdown index.

@@ -94,7 +94,9 @@ func TestEnsureWaitsForTheBuildAndEnds(t *testing.T) {
 				switch {
 				case strings.Contains(string(body), `"request_type":"write"`):
 					creates++
-					if strings.Contains(string(body), `"property":"hash"`) {
+					// token.hash by its label and its property: a session's hash
+					// (P3d) builds like any other index here.
+					if strings.Contains(string(body), `"label":"Token"`) && strings.Contains(string(body), `"property":"hash"`) {
 						_, _ = w.Write([]byte(`{"index": {"kind": "accepted", "operation_id": "` + id + `", "index_id": "1", "generation": "1"}}`))
 						return
 					}
@@ -303,7 +305,7 @@ func indexNamed(name string) Index {
 
 // TestEnsureSendsTheChecksOfAStart: what every process sends at its start, on a
 // store that holds every index. The count is pinned, not read back from
-// Indexes: a thirty-fourth check is a decision, not an accident — each is a
+// Indexes: a forty-first check is a decision, not an accident — each is a
 // round trip of about a millisecond, and at the engine's default interval of
 // 100 ms two or three of them wait a flush when a start follows a write
 // (measured 2026-12-05: 234 ms p50, against 41 at the recipe's 5 ms). None carries
@@ -316,9 +318,9 @@ func TestEnsureSendsTheChecksOfAStart(t *testing.T) {
 		optIn  []Index
 		checks int
 	}{
-		{name: "without a provider", checks: 33},
-		{name: "with a provider: the two vector indexes beside", dim: 3, checks: 35},
-		{name: "with the opt-in index last", optIn: []Index{NormalisedIndex()}, checks: 34},
+		{name: "without a provider", checks: 40}, // 33 of the store lane and 7 of the task tools: concept.rank and the users' and sessions'
+		{name: "with a provider: the two vector indexes beside", dim: 3, checks: 42},
+		{name: "with the opt-in index last", optIn: []Index{NormalisedIndex()}, checks: 41},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex

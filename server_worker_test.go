@@ -2,6 +2,8 @@ package capsa
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
 	"strings"
 	"testing"
@@ -98,13 +100,60 @@ func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
 	<-done
 }
 
+// The worker runs the session janitor beside the lease one, with no provider
+// (P3e): a session whose end passed is removed at start, without waiting an
+// interval, and one that runs out while the server is up at the next pass. A
+// live one stands.
+func TestWorkerExpiresSessions(t *testing.T) {
+	client := testdb.New(t)
+	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 40 * time.Millisecond}, nil)
+	logs := logSignal(make(chan string, 16))
+	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
+	repo := store.New(client)
+	const password = "a password long enough"
+	u, err := srv.svc.AddUser(t.Context(), "cli:user", "alice", password)
+	require.NoError(t, err)
+	live, _, err := srv.svc.Login(t.Context(), "alice", password, "127.0.0.1")
+	require.NoError(t, err)
+	// A session that ended before it was made, behind the service: the
+	// server's clock has it ran out — no sleep.
+	sum := sha256.Sum256([]byte("ran-out"))
+	dead := hex.EncodeToString(sum[:])
+	_, err = repo.CreateSession(t.Context(), u.ID, dead, -time.Second, nil)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
+	const line = "sessions removed whose end passed"
+	logs.waitLog(t, line)
+	n, err := srv.svc.ExpireSessions(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, n, "the worker's pass took it at start")
+
+	// One that runs out while the server is up: the next pass takes it.
+	_, err = repo.CreateSession(t.Context(), u.ID, dead, -time.Second, nil)
+	require.NoError(t, err)
+	logs.waitLog(t, line)
+	n, err = srv.svc.ExpireSessions(t.Context())
+	require.NoError(t, err)
+	assert.Zero(t, n, "the next pass took it")
+
+	cancel()
+	<-done
+	// The live one stands.
+	tok, err := srv.svc.SessionToken(t.Context(), live)
+	require.NoError(t, err)
+	assert.Equal(t, []string{store.ScopeAdmin}, tok.Scopes)
+}
+
 // With a provider the worker's pass gives the waiting episodes their backlog
 // vectors, before the pending chunks: an episode remembered while nobody
 // read the inbox is clustered by the first read after the next tick. The log
 // line says how many, never a note.
 func TestWorkerEmbedsWaitingEpisodes(t *testing.T) {
 	client := testdb.New(t)
-	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 40 * time.Millisecond}, embed.NewFake(1024))
+	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: 40 * time.Millisecond}, embed.NewFake(store.VectorDim))
 	logs := logSignal(make(chan string, 64))
 	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
 	_, tok, err := srv.svc.CreateToken(t.Context(), "test", "worker", []string{store.ScopeRead, store.ScopeWrite}, nil)
@@ -142,4 +191,29 @@ drained:
 	require.NoError(t, err)
 	assert.Equal(t, "vector", page.Mode)
 	assert.Equal(t, 1, page.Remaining)
+}
+
+// With no user the start says once how the first is made — no route makes a
+// user — and says nothing once one exists. The line names a command, never a
+// secret.
+func TestWorkerSaysWhenNobodyCanSignIn(t *testing.T) {
+	client := testdb.New(t)
+	srv := NewServer(&Config{HelixURL: "http://127.0.0.1:6969", IndexInterval: time.Hour}, nil)
+	logs := logSignal(make(chan string, 16))
+	require.NoError(t, srv.Start(context.Background(), client, slog.New(logs)))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = srv.RunWorker(ctx) }()
+	logs.waitLog(t, "no user can sign in to the console")
+	cancel()
+	<-done
+
+	// A user made behind the service (no hash is computed here): the same
+	// call at the start is silent — the handler is called in line, so the
+	// channel is read the moment the call returns.
+	_, err := store.New(client).CreateUser(t.Context(), "alice", "not-a-hash", nil)
+	require.NoError(t, err)
+	srv.noteNoUser(t.Context())
+	assert.Empty(t, logs, "a user exists: nothing is said")
 }

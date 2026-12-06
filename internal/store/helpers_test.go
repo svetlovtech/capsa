@@ -89,6 +89,10 @@ func seedTask(t *testing.T, r *Repo, b *Bundle, path string) (id int64, key stri
 		helix.Prop("bundle_id", w.Str("_bundle_id", b.ID)), helix.Prop("path", w.Str("_path", path)),
 		helix.Prop("type", helix.ExprVal("Task")), helix.Prop("status", helix.ExprVal("open")),
 		helix.Prop("version", helix.ExprVal(int64(1))),
+		// A task's rank, as a concept write gives a new one its own: the
+		// instant of its creation (P3g) — creation order, which is the
+		// path order where the seeds are made in it.
+		helix.Prop("rank", now()),
 	}))
 	ans := mustSend(t, r, w)
 	id, ok := ans.ID("c")

@@ -337,7 +337,7 @@ func TestConsolidationGroup(t *testing.T) {
 	for profile, want := range map[string][]string{
 		"reader": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "skill_list", "skill_get", "memory_whoami"},
 		"writer": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
-			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "skill_list", "skill_get", "memory_whoami"},
+			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "task_note", "skill_list", "skill_get", "memory_whoami"},
 	} {
 		t.Run(profile, func(t *testing.T) {
 			e := f.endpoint(t, f.plain[profile])
@@ -374,8 +374,8 @@ func TestConsolidationGroup(t *testing.T) {
 	oe := &endpoint{t: t, url: served(t, only), token: f.plain["admin"]}
 	assert.Equal(t, []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
 		"memory_inbox", "memory_consolidate", "memory_whoami"}, mustNames(t, oe))
-	// Every group: twenty, in the house order.
-	assert.Equal(t, 20, len(mustNames(t, f.endpoint(t, f.plain["admin"]))))
+	// Every group: twenty-one, in the house order.
+	assert.Equal(t, 21, len(mustNames(t, f.endpoint(t, f.plain["admin"]))))
 }
 
 // derived_from on the two writes records provenance: the key in the file,

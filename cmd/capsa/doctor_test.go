@@ -1,10 +1,14 @@
 package main
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // check is one line of the doctor's report as the command prints it.
@@ -71,6 +75,24 @@ func TestDoctorCommand(t *testing.T) {
 	got = mustJSON(t, out)
 	assert.Equal(t, true, got["ready"])
 	assert.Equal(t, "ok", check(t, got, "indexes")["status"])
+
+	// The console's users (P3e): none is a warning that names the command —
+	// nobody can sign in and no route makes one — and ready stays true. With a
+	// user (made behind the service: no hash is computed here) it is ok.
+	users := check(t, got, "users")
+	assert.Equal(t, "warn", users["status"])
+	assert.Contains(t, users["detail"], "no user")
+	assert.Equal(t, "capsa user add --login NAME", users["fix"])
+	client, err := helixdb.New(os.Getenv("CAPSA_HELIX_URL"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	_, err = store.New(client).CreateUser(t.Context(), "alice", "not-a-hash", nil)
+	require.NoError(t, err)
+	code, out = runArgs(t, "doctor")
+	require.Equal(t, exitOK, code, out.stderr)
+	users = check(t, mustJSON(t, out), "users")
+	assert.Equal(t, "ok", users["status"])
+	assert.Contains(t, users["detail"], "1 users")
 
 	code, _ = runArgs(t, "doctor", "extra")
 	assert.Equal(t, exitUsage, code)

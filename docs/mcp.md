@@ -382,6 +382,23 @@ read token (three tools) and **7 078 B / 1 699 t** for a read + write token
 tokens for that token, 38 % fewer than `memory` alone (11 429 / 2 739). A
 group set per token needs the store to carry it on the Token; it is not built.
 
+After the task tools of the console branch were merged — `task_note`, a lease's
+`session`, `harness` and `machine` on `task_list` and on `task_claim`, `cancel`
+and `reopen` on `task_update`, `rank` on `task_list` (§6) — twenty-one tools —
+the same measurement, taken on 2026-12-05 with `TestCatalogTable` over
+`tools/list`: every group 15 660 B for `read` (10 tools), 26 911 B for
+`read,write` (19) and 29 272 B for every scope (21); `memory,tasks` 8 414 B (6)
+and 18 181 B (14); the other group sets as in the table above. By part, every
+tool (all groups, all scopes): descriptions 4 818 B, input schemas 10 987,
+output schemas 9 842, annotations 1 670, names 288. That is +244 B for `read`
+— all of it on `task_list`: the rank, the notes' count, the lease's three and
+the description's clause on the order — and +2 029 B for `read,write` and for
+every scope, over the table above, which is the catalog before that merge:
+`task_note` is 836 B (its input 297, its output 171), `task_claim` 2 209 B
+(its input 1 008, its output 754), `task_list` 1 602 B and `task_update`
+857 B. The ceilings (`catalogCeilings`, above in this section
+and in `internal/mcp/catalog_test.go`) are set from these numbers.
+
 ## 3a. The exact bytes, kept
 
 The tables above are a measurement's record. The catalog's bytes are also
@@ -546,7 +563,7 @@ memory_store and is removed in the next release: call memory_store.» as a
 second text beside the answer. It is in no `tools/list`, and a token without
 the `write` scope is refused as by the new name.
 | `memory_whoami` | any | — | `{name, scopes, bundles (slugs), all_bundles, version, catalog_hash}` — §6a |
-| `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; **absent: a baseline at the head** — no changes, `next_cursor` = the head, so a client that starts there hears only what comes next and replays nothing of the past), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, actor?, bundle, path?, version?}], next_cursor, has_more}`, oldest first; `next_cursor` is always there (a number), `has_more` whether another page follows; the last page ends at the head of the log, so a client that polls moves past the rows the feed does not show (a write that changed nothing, a token's); a cursor past the head comes back with the head. `actor` is the token's name, so a client can skip its own writes. The fifteen kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `skill.put`, `skill.replace_files`, `bundle.import`, `bundle.import_skills`, `bundle.delete`, `episode.consolidate`. A skill written with its files is two rows, the files' the lower id (the skill's row is the write's last statement): take a page, never assume an order within one write. `bundle` narrows to one the token may read; a foreign or unknown bundle answers as unknown. The byte budget cuts a page and the cursor follows the last row kept. Identifiers and versions only, never content; nothing is pushed. §6a. |
+| `memory_changes` | read | `since` (an integer: the last page's `next_cursor`; `0` is the beginning; **absent: a baseline at the head** — no changes, `next_cursor` = the head, so a client that starts there hears only what comes next and replays nothing of the past), `limit` (1–500, default 100), `bundle` | `{changes[{cursor, at, kind, actor?, bundle, path?, version?}], next_cursor, has_more}`, oldest first; `next_cursor` is always there (a number), `has_more` whether another page follows; the last page ends at the head of the log, so a client that polls moves past the rows the feed does not show (a write that changed nothing, a token's); a cursor past the head comes back with the head. `actor` is the token's name, so a client can skip its own writes. The eighteen kinds: `concept.put`, `concept.edit`, `concept.deprecate`, `concept.delete`, `task.create`, `task.claim`, `task.complete`, `task.fail`, `task.release`, `task.cancel`, `task.reopen`, `task.reorder`, `skill.put`, `skill.replace_files`, `bundle.import`, `bundle.import_skills`, `bundle.delete`, `episode.consolidate`. A skill written with its files is two rows, the files' the lower id (the skill's row is the write's last statement): take a page, never assume an order within one write. `bundle` narrows to one the token may read; a foreign or unknown bundle answers as unknown. The byte budget cuts a page and the cursor follows the last row kept. Identifiers and versions only, never content; nothing is pushed. §6a. |
 | `memory_edit` | write | `bundle`, `path`, `section` (required), `content`, `append`, `delete`, `rename`, `expected_version` (minimum 1), `derived_from[]` (1–200 episode ids) | `{bundle, path, version, changed, op, lint?}` — `op` is `replace`, `append`, `delete` or `rename`; `changed` is always said, false when the edit lands the text already there (no version is written). `section` is a heading's text (`Rollback`, or `Parent > Child` when the text appears twice; a bare name that matches more than one section is refused as ambiguous). `append` adds a **new section with that heading at the end of the body** — it does not add text to an existing section, and a heading that exists is refused; `delete` takes the subsections with it; `rename` keeps the text and refuses a heading that would duplicate one. Refused as arguments: a replace with no `content`, an `append` with none, a `delete` or `rename` that carries `content`, two operations at once. The frontmatter never moves (`memory_store`) — but for one key: with `derived_from` the edit writes `x-capsa-derived-from`, merged as on `memory_store`, with the same refusals. **A `type: Task` is refused**: "… is a task: its body is written by the task tools (task_update; task_create), not memory_edit". A stale `expected_version` is a conflict naming both versions. Annotations: `destructiveHint: false` (the house definition, §3), `idempotentHint: false` (§3). |
 
 ### Consolidation
@@ -571,11 +588,46 @@ an agent follows is §6b.
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
 | `task_create` | write | `bundle`, `title` (required), `description`, `path` (default `tasks/<slug of the title>`), `depends_on[]`, `body`, `derived_from[]` (1–200 episode ids the task comes from, cited on it as on any write) | `{bundle, path, title, status, version}`. Does not claim. |
-| `task_list` | read | `bundle` (required), `status` (default `open`: the work that waits; in_progress \| done \| failed \| cancelled \| `all`), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, depends_on[], blocked_by[], ready, lease?{holder, expires_at}}], next_cursor?}` |
-| `task_claim` | write | `bundle` (required), `path` or `next: true`, `prefix`, `holder` | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, lease_expires_at} \| null, renewed?}` — `content` is the task's file (the work), windowed like a concept's; `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. |
-| `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `release`, `reason` (with `fail`) | `{bundle, path, status, version}`. Only the holder may. |
+| `task_list` | read | `bundle` (required), `status` (default `open`: the work that waits; in_progress \| done \| failed \| cancelled \| `all`), `prefix`, `limit` (1–200), `cursor` | `{tasks[{path, title, status, version, rank, depends_on[], blocked_by[], ready, notes, lease?{holder, expires_at}}], next_cursor?}` — `rank` is the task's place in the board's order (an integer, the lowest first: the order `task_claim next` hands out — docs/tasks-skills.md §1); `notes` on a task is the count of its journal |
+| `task_claim` | write | `bundle` (required), `path` or `next: true` (the next ready task in the board's order: the lowest `rank` first — docs/tasks-skills.md §1), `prefix`, `holder`, `session`, `harness`, `machine` | `{task: {bundle, path, title, status, version, content, truncated, next_offset?, content_bytes?, holder, session, harness, machine, claimed_at, lease_expires_at, notes?[]} \| null, renewed?}` — `content` is the task's file (the work), windowed like a concept's; `notes` is the newest notes of the task's journal, newest first, that fit in 1 500 bytes of the byte budget — the last one that does not fit is cut and carries `truncated: true`; absent when the task has none and on a renewal (the head of the journal is read back inside the claim's own request); `renewed: true` when `path` named a task this token already holds (no version written). `task: null` when the queue has nothing ready — not an error. |
+| `task_update` | write | `bundle`, `path`, `action`: `complete` \| `fail` \| `cancel` \| `release` \| `reopen`, `reason` (with `fail`) | `{bundle, path, status, version}`. A claimed task is closed, cancelled or released by its holder alone; an open task is cancelled — no lease involved — and a closed one (`done`, `failed`, `cancelled`) reopened by any token with `write`, as a new version. A lease another token left on the task refuses the write, as on every put. |
+| `task_note` | write | `bundle`, `path`, `text` (required; 1–2 000 characters after trimming; longer is refused) | `{bundle, path, note: {id, at}}` — a note in the task's journal: where a worker says where it stopped. The lease rule: the holder of the task's lease notes freely; a lease of another token refuses the note, naming the holder and the end of the lease; a token that holds no lease notes an open task. The audit row is `task.note`, identifiers only — never the text. |
 
 `task_claim` always answers one shape: the task under `task`, or `null`.
+
+A task's notes are separate nodes behind the task's node (label
+`TaskNote`, edge `HAS_NOTE` from the task's `Concept`), not a property of
+the task and not a part of its body. **The owner's choice was open**: PLAN
+§3 recommended «a node behind the task», nobody chose, so this is the
+default taken (2026-12-05) and the owner may overturn it with one word. A
+note is never OKF content: `capsa export` writes none, `capsa import`
+prunes nothing for them, and a task's delete drops its notes in the same
+request. The order of the journal is the note's own id — monotonic, newest
+last; no counter, no version; time is the server's (`at`, epoch ms).
+`task_list` answers `notes` on every task — the count of its journal, one
+read for the page's tasks.
+
+**Who holds a lease** (2026-12-05). The lease of a task names a session, a
+harness and a machine beside the holder, and `task_list`'s `lease` and
+`task_claim`'s task answer them as `{holder, session, harness, machine,
+claimed_at, expires_at}` — `unknown` where no source named one; nothing is
+guessed. The sources, the first that is not empty winning for each: the
+headers `X-Capsa-Session`, `X-Capsa-Harness` and `X-Capsa-Machine` of the
+request — what a remote client configures once, so a static value is the
+same for every session of that client; then the client's own name for the
+harness, `clientInfo` as `name@version`, which under this revision rides in
+the `_meta` of every request (SEP-2575) — `unknown` for a client that sends
+none on the request itself: OpenCode 2.4.1 carries it on `server/discover`
+and in the handshake, not on a `tools/call` (measured 2026-12-05), so over
+HTTP its harness is `unknown` unless a header names it, and over stdio it is
+the handshake's; then the parameters `session`, `harness`, `machine` of `task_claim`,
+each an identifier — 1 to 100 characters of letters, digits and `. _ @ : -`,
+`invalid` otherwise, the schema and the handler both. A parameter fills what
+the transport left empty and never what it named. A value a transport or an
+entry gives outside the grammar is dropped — `unknown`, never a refused
+claim. Over stdio the environment stands in for the headers (§7). They are
+identifiers, never content: they reach no log line, and the audit rows
+`task.claim` and `task.release` carry them.
 
 ### Skills
 
@@ -908,6 +960,17 @@ env file in use is a usage error (exit 2).
 Only the protocol reaches stdout; diagnostics go to stderr. It ends when the
 client closes the stream, and a signal ends it cleanly. The catalog is the
 token's, on the configured groups, as over HTTP.
+
+A stdio server is a process of the harness's, so it reads who is calling
+from **its environment**: `CAPSA_SESSION`, `CAPSA_HARNESS` and `CAPSA_MACHINE`
+(§6, "Who holds a lease") — each an identifier of at most 100 characters,
+unset meaning unknown. They are not settings of the server: `capsa serve`
+never reads them, `capsa config` does not list them, and what a harness
+puts there is the harness's own — a client that expands a variable per
+session in a server's environment can name the session truly; neither
+OpenCode 2.4.1 nor Claude Code 2.0.76 put a session id there by itself
+(measured 2026-12-05). The harness is the handshake's `clientInfo` when the
+environment names none.
 
 ## 8. Settings
 
