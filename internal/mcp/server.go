@@ -247,6 +247,11 @@ const (
 	GroupTasks       = "tasks"
 	GroupSkills      = "skills"
 	GroupLint        = "lint"
+	// GroupLiteral is the literal search (memory_grep), and it is the one
+	// group that is off by default: an empty CAPSA_TOOLS is every group but
+	// this one, and a list names it to turn it on. A token may carry it as
+	// its own group the same way.
+	GroupLiteral = "literal"
 	// GroupCore is the core profile, a name a group list holds beside the
 	// groups: the tools every agent needs — memory_search, memory_get,
 	// memory_store, memory_edit and memory_whoami. It is within memory: a
@@ -254,11 +259,13 @@ const (
 	GroupCore = "core"
 )
 
-// AllGroups is every group, in the order they are documented.
+// AllGroups is every group that is on by default, in the order they are
+// documented. The literal group is not among them: it is on when a list
+// names it, and off when the list is empty.
 var AllGroups = []string{GroupMemory, GroupConsolidate, GroupTasks, GroupSkills, GroupLint}
 
 // groupNames is every name a group list may hold: the groups and core.
-var groupNames = append(slices.Clone(AllGroups), GroupCore)
+var groupNames = append(slices.Clone(AllGroups), GroupCore, GroupLiteral)
 
 // groups is an enabled set; empty means all of them, and memory is always
 // one of them — it cannot be turned off, only narrowed to core.
@@ -268,7 +275,8 @@ type groups []string
 // comma-separated allow-list of the groups and of core. An unknown name is
 // refused, the order does not matter, a duplicate is dropped, memory is
 // always on unless the list narrows it to core, and an empty value means
-// every group.
+// every group that is on by default: the literal group is on when the list
+// names it.
 func ParseGroups(s string) ([]string, error) {
 	seen := map[string]bool{}
 	for name := range strings.SplitSeq(s, ",") {
@@ -332,7 +340,7 @@ func (g groups) met(tokGroups []string) groups {
 	} else if g.has(GroupCore) && t.has(GroupCore) {
 		out = append(out, GroupCore)
 	}
-	for _, name := range []string{GroupConsolidate, GroupTasks, GroupSkills, GroupLint} {
+	for _, name := range []string{GroupConsolidate, GroupTasks, GroupSkills, GroupLint, GroupLiteral} {
 		if slices.Contains(g, name) && slices.Contains(t, name) {
 			out = append(out, name)
 		}
