@@ -227,7 +227,7 @@ func (s *Service) TaskForm(ctx context.Context, tok *store.Token, slug, conceptP
 	if err != nil {
 		return nil, wrap("list dependencies", err)
 	}
-	f := &TaskForm{Path: c.Path, Title: c.Title, Description: c.Description, Body: c.Body, Status: okf.TaskStatusOf(c.Status), Version: c.Version, DependsOn: []string{}}
+	f := &TaskForm{Path: c.Path, Title: c.Title, Description: c.Description, Body: strings.TrimSpace(c.Body), Status: okf.TaskStatusOf(c.Status), Version: c.Version, DependsOn: []string{}}
 	for _, d := range deps {
 		if d.SrcPath == c.Path {
 			f.DependsOn = append(f.DependsOn, d.DstPath)
@@ -320,9 +320,9 @@ func (s *Service) EditTask(ctx context.Context, tok *store.Token, slug string, i
 // every other line as it was. The frontmatter is edited line by line, never
 // re-marshalled, so the status and the rank of a task in progress survive an
 // edit of its title. It answers the names of the fields that were given.
-func taskEdited(c *store.Concept, in TaskEdit, deps []string) (string, []string, error) {
-	var fields []string
-	content := c.Content
+func taskEdited(c *store.Concept, in TaskEdit, deps []string) (content string, fields []string, err error) {
+	fields = []string{}
+	content = c.Content
 	if in.Title != nil || in.Description != nil {
 		kv := map[string]string{}
 		if in.Title != nil {
@@ -333,38 +333,52 @@ func taskEdited(c *store.Concept, in TaskEdit, deps []string) (string, []string,
 			kv["description"] = yamlValue(strings.TrimSpace(*in.Description))
 			fields = append(fields, "description")
 		}
-		var err error
 		if content, err = setFrontmatterKeys(content, kv); err != nil {
 			return "", nil, err
 		}
 	}
 	if in.DependsOn != nil {
-		// The key's line and the items under it go; the list is written as
-		// the YAML encoder forms it, or not at all when nothing is left.
-		var err error
+		// The key's line and the items under it go — the encoder writes them
+		// at the key's own column, as taskFile does — and the list is written
+		// as the YAML encoder forms it, or not at all when nothing is left.
 		if content, err = editFrontmatter(content, func(lines []string, nl string) []string {
-			out := make([]string, 0, len(lines)+len(deps)+1)
+			var block []string
+			if len(deps) > 0 {
+				raw, _ := yaml.Marshal(deps) //nolint:errchkjson // a list of strings
+				block = append(block, okf.DependsOnKey+":"+nl)
+				for item := range strings.SplitSeq(strings.TrimRight(string(raw), "\n"), "\n") {
+					block = append(block, item+nl)
+				}
+			}
+			// The list stands where the old one did; a task without the key
+			// gets it right after `type:`, as a new task does.
+			out := make([]string, 0, len(lines)+len(block))
+			placed := false
+			put := func() {
+				if !placed && len(block) > 0 {
+					out = append(out, block...)
+					placed = true
+				}
+			}
 			inBlock := false
 			for _, line := range lines {
 				if inBlock {
-					if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+					if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "- ") {
 						continue
 					}
 					inBlock = false
 				}
 				if strings.HasPrefix(line, okf.DependsOnKey+":") {
 					inBlock = true
-					if len(deps) > 0 {
-						raw, _ := yaml.Marshal(deps) //nolint:errchkjson // a list of strings
-						out = append(out, okf.DependsOnKey+":"+nl)
-						for _, item := range strings.Split(strings.TrimRight(string(raw), "\n"), "\n") {
-							out = append(out, "  "+item+nl)
-						}
-					}
+					put()
 					continue
 				}
 				out = append(out, line)
+				if strings.HasPrefix(line, "type:") {
+					put()
+				}
 			}
+			put()
 			return out
 		}); err != nil {
 			return "", nil, err
