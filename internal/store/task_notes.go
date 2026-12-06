@@ -268,13 +268,13 @@ func (r *Repo) CountTaskNotes(ctx context.Context, conceptIDs []int64) (map[int6
 // start from: at most one note a task, whatever the journal carries. A task
 // with no note is absent from both answers; no ids, no request. It is the
 // board's read: a card shows the count and the newest note.
-func (r *Repo) TaskNoteHeads(ctx context.Context, conceptIDs []int64) (map[int64]int, map[int64]TaskNote, error) {
+func (r *Repo) TaskNoteHeads(ctx context.Context, conceptIDs []int64) (counts map[int64]int, heads map[int64]TaskNote, err error) {
 	const op = "task note heads"
 	edges, err := r.taskNoteEdges(ctx, conceptIDs)
 	if err != nil || len(edges) == 0 {
 		return nil, nil, err
 	}
-	counts := make(map[int64]int, len(edges))
+	counts = make(map[int64]int, len(edges))
 	newest := make(map[int64]int64)
 	for _, e := range edges {
 		counts[e.from]++
@@ -310,7 +310,7 @@ func (r *Repo) TaskNoteHeads(ctx context.Context, conceptIDs []int64) (map[int64
 	for _, n := range notes {
 		byID[n.ID] = n
 	}
-	heads := make(map[int64]TaskNote, len(notes))
+	heads = make(map[int64]TaskNote, len(notes))
 	for task, n := range newest {
 		if note, ok := byID[n]; ok {
 			heads[task] = note
