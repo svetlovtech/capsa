@@ -16,7 +16,11 @@ default had been measured on the graph.
 that day found as much at any cut: the default's 88.6 % at R@5 is 2.9 points over the two nearest
 (`google/gemini-embedding-2`, at twenty times its price, and `google/gemini-embedding-001`, at
 fifteen — measured the night after) and 4.3 over the nearest that costs
-twice (`perplexity/pplx-embed-v2-context-0.6b`); `bge-m3`, the open reference, found 82.9 %.
+twice (`perplexity/pplx-embed-v2-context-0.6b`); `bge-m3`, the open reference, found 82.9 %. On the two
+public sets of section 6 — under the public benchmark's recipe `v1` — the default is over the
+published BM25 on both (nDCG@10 0.411 against 0.325 on NFCorpus, 0.767 against 0.665 on SciFact),
+within two points of the leaderboard's own number for the model, and 7.9 and 16.0 points over
+`bge-m3`.
 The rule of the step is under "The rule, applied".
 
 ## 1. The method
@@ -140,8 +144,9 @@ served; the second is measured here as the candidate for a visual bundle; the fi
 measured. **Of the newer or higher than these,** by the board and under 1 USD a 1M tokens, the
 candidates were `gemini-embedding-001` (5), `text-embedding-3-large` (45) and `gemini-embedding-2`;
 the board's top 10 holds no other model the endpoint serves (its first two, `harrier-oss-v1-27b` and
-`KaLM-Embedding-Gemma3-12B-2511`, are not in the catalogue). The makers' pages name neither BEIR set of
-section 6; the board does, for three of these models — its own SciFact / NFCorpus numbers are there.
+`KaLM-Embedding-Gemma3-12B-2511`, are not in the catalogue). The makers' pages name neither BEIR
+set; the board does, for three of these models, and its SciFact / NFCorpus numbers stand beside
+ours in section 6.
 
 ## 5. What the product cannot say for a model (written down, not built)
 
@@ -160,17 +165,52 @@ section 6; the board does, for three of these models — its own SciFact / NFCor
 
 A per-model recipe the configuration lacks is a finding of this page, not a change.
 
-## 6. The public sets — not measured yet
+## 6. The public sets — BEIR, recipe `v1`, one run, 2026-12-06, 08:06–09:27 UTC
 
-BEIR SciFact and NFCorpus, as [public_benchmark.md](public_benchmark.md) runs them, for the
-default, `bge-m3` and the best of the others (`gemini-embedding-2`). The two sets are about 3.4M
-tokens a model (5.8 and 7.8 MB of text, a fourth of the characters — arithmetic, not a count), so
-about 0.03 USD for each of the first two and 0.7 for the third: more than the key had left that day
-(0.76 of its 1 USD daily limit went to this page's chain). Until it is run, this page says nothing of the models on a public set, and no published
-number is set beside a row here. What waits to be set beside ours: the BEIR paper's BM25 (nDCG@10
-0.325 on NFCorpus, 0.665 on SciFact — [public_benchmark.md](public_benchmark.md)) and the board's
-own nDCG@10 on the same sets for three of these models — SciFact / NFCorpus: Qwen3-Embedding-8B
-78.46 / 41.45, Qwen3-Embedding-4B 78.33 / 41.10, bge-m3 64.37 / 31.41 (read 2026-12-05).
+SciFact and NFCorpus as [public_benchmark.md](public_benchmark.md) runs them — the set's documents
+as a bundle, its test questions, one `memory_search` a question, `limit: 50`, no reranker — for the
+default and `bge-m3`. **The recipe here is `v1`**, the public benchmark's own, so the vectors of
+this table are not those of section 2 (`v2`), and **a row here stands beside a published number of
+the same set and beside no row of sections 2 and 3**. nDCG@10 is `public_benchmark.py score`'s: a
+path's first hit keeps its order, discounted by the test split's own grades. The BM25 is the BEIR
+paper's ([Table 2](https://arxiv.org/pdf/2104.08663#page=7): 0.325 on NFCorpus, 0.665 on SciFact —
+documents, not chunks); "the board" is the MTEB leaderboard's own nDCG@10 for the model on that set
+(read 2026-12-05).
+
+| set — questions, documents, chunks | model | nDCG@10 | R@5 | R@10 | MRR@10 | BM25, published | the board's own | a search, p50 / p95 | the import, s | tokens, the pass / the queries | USD, the pass / the queries |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| NFCorpus — 323, 3 633, 5 897 | `qwen/qwen3-embedding-8b` — `D`, the default | **0.411** | **71.8** | **77.4** | **0.621** | 0.325 | 0.4145 (Qwen3-Embedding-8B) | 1 043 ms / 4 299 ms | 681 | 1.344M / 8 065 | 0.0143 / 0.00008 |
+| NFCorpus | `baai/bge-m3` | 0.333 | 65.0 | 70.9 | 0.544 | 0.325 | 0.3141 (bge-m3) | 949 ms / 1 229 ms | 559 | 1.478M / 2 585 | 0.0148 / 0.00003 |
+| SciFact — 300, 5 183, 7 608 | `qwen/qwen3-embedding-8b` — `D`, the default | **0.767** | **85.0** | **90.0** | **0.736** | 0.665 | 0.7846 (Qwen3-Embedding-8B) | 1 089 ms / 2 967 ms | 1 126 | 1.769M / 11 909 | 0.0190 / 0.00013 |
+| SciFact | `baai/bge-m3` | 0.607 | 68.7 | 74.3 | 0.579 | 0.665 | 0.6437 (bge-m3) | 1 120 ms / 2 226 ms | 775 | 2.014M / 7 602 | 0.0201 / 0.00008 |
+
+**Beside BM25.** The default is over the published baseline on both sets: 8.6 points of nDCG@10 on
+NFCorpus (0.411 against 0.325 — a quarter over) and 10.2 on SciFact (0.767 against 0.665). `bge-m3`
+is 0.8 over it on NFCorpus and 5.8 under on SciFact (0.607): the open reference does not clear BM25
+there. **Beside the board.** The default is where its own number is on NFCorpus (0.3 under, 0.411
+against 0.4145) and 1.8 under on SciFact (0.767 against 0.785); `bge-m3` is 1.9 over its own on
+NFCorpus (0.333 against 0.314) and 3.6 under on SciFact (0.607 against 0.644). The board's is the
+model on its task; ours is the model through the product at 1024 wide (the default cut from 4096),
+over chunks whose hits collapse to a document. **The two sets rank the two models as the private
+corpus does:** the default over `bge-m3` by 7.9 and 16.0 points of nDCG@10, by 6.8 and 16.3 of R@5.
+
+**Beside the benchmark page's rows** ([public_benchmark.md](public_benchmark.md), 2026-12-05,
+another run — set beside these, not paired): the word search's 0.297 and 0.642, and
+`all-minilm:22m` 384 wide at 0.325 and 0.671. The default is 8.7 and 9.6 points of nDCG@10 over the
+small local model; `bge-m3` is 0.8 over it on NFCorpus and 6.4 under on SciFact.
+
+**What the four arms cost.** 0.068 USD at the key's balance (0.0143 + 0.0191 + 0.0148 + 0.0202) —
+the step's 1.12 USD of its 3. The import's seconds say nothing of a model here: the host was
+shared with four other workers, and a batch of 64 took 6.0 to 9.5 s on mean against 2.8 to 3.9 the
+night before for the same two models on larger chunks. A search's latency is the hosted endpoint's
+and the host's, as in section 3. The four imports stored every file, and no chunk was left failed
+or pending.
+
+**Left out, and named.** `google/gemini-embedding-2` — the best of the others on the private corpus
+(85.7 % at R@5) — is not on a public set: its two are about 0.6 USD (3.1M tokens at 0.20 by the
+default's token count), more than the key had left of its day with every other step on it. It is a
+launch of its own, or left out by a ruling. No other model was run on a public set, and none under
+recipe `v2`.
 
 ## 7. The rule, applied
 
@@ -186,7 +226,8 @@ installation keeps its vectors.
 
 ## 8. What is still not measured
 
-- The public sets of section 6; `text-embedding-3-large`'s questions.
+- `gemini-embedding-2` on the public sets (section 6) and `text-embedding-3-large`'s questions;
+  any public set under recipe `v2`.
 - Any model at its native width (the default at 4096, `qwen3-embedding-4b` at 2560), and any at
   512 — the shipped width of `cheap` ([presets.md](presets.md)).
 - `pplx-embed-v1-0.6b` (0.004 a 1M): served, cheap, on the board at 245 of 511 — not measured.
@@ -199,5 +240,8 @@ An arm: an in-memory HelixDB of its own; `CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDD
 --corpus <the bundle's own directory> --questions <the set> --slug agentops-okf --mode vector
 --out <a directory>`. The scan root is the bundle's own directory — the gold carries the bundle's
 prefix, and a root one level up scores 0.0. `capsa eval compare D/last.json <arm>/last.json
---json` gives the paired counts. The corpus and the questions are private material and are not
-in the tree; the question set is described in [design.md](../design.md) §4.
+--json` gives the paired counts. A public arm is the same under `CAPSA_EMBEDDINGS_RECIPE=v1`, with
+the set's corpus directory as `--corpus`, its test questions as `--questions`, the set's name as
+`--slug` and `--raw` kept for `public_benchmark.py score`, which gives nDCG@10 — the way of
+[public_benchmark.md](public_benchmark.md). The corpus and the questions are private material and
+are not in the tree; the question set is described in [design.md](../design.md) §4.
