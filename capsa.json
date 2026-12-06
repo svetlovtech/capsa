@@ -1,0 +1,22 @@
+{
+    "version": "0.2.0",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/svetlovtech/capsa/releases/download/v0.2.0/capsa_0.2.0_windows_amd64.zip",
+            "bin": [
+                "capsa.exe"
+            ],
+            "hash": "0b6f23b38bc319eccb8dfac727453c30a70b2fcb5a7fd212fcbf7c49a69db4b9"
+        },
+        "arm64": {
+            "url": "https://github.com/svetlovtech/capsa/releases/download/v0.2.0/capsa_0.2.0_windows_arm64.zip",
+            "bin": [
+                "capsa.exe"
+            ],
+            "hash": "a6bf9311350d14ea783397e6ecfc8531d07e87e12a11c695be6ad5c8553d65a9"
+        }
+    },
+    "homepage": "https://svetlovtech.github.io/capsa/",
+    "license": "Apache-2.0",
+    "description": "A memory and knowledge base for AI agents: OKF markdown in HelixDB, searched by meaning and by words, consolidated by the agent, served over MCP."
+}
