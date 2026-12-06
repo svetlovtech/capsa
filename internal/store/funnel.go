@@ -32,13 +32,15 @@ const FunnelAction = "episode.consolidate"
 // WaitingTicks walks a bundle's waiting episodes in id order — the oldest
 // first: the id is taken inside the request that wrote the episode, so it
 // never runs against happened_at — a page at a time, reading when each
-// happened. The walk ends at atRows episodes; then cut is true and the ticks
-// answered are the oldest.
+// happened. The walk reads atRows episodes and one more to know whether the
+// queue holds another: when it does, cut is true and the ticks answered are
+// the oldest; a queue of exactly atRows is not cut.
 func (r *Repo) WaitingTicks(ctx context.Context, bundleID string, atRows int) (out []time.Time, cut bool, err error) {
 	out = []time.Time{}
 	var after int64
-	for len(out) < atRows {
-		asked := min(FunnelPage, atRows-len(out))
+	limit := max(atRows, 0)
+	for len(out) <= limit {
+		asked := min(FunnelPage, limit+1-len(out))
 		rows, err := r.Rows(ctx, waitingPage(bundleID, after, asked))
 		if err != nil {
 			return nil, false, opErr("the funnel's waiting", err)
@@ -54,7 +56,10 @@ func (r *Repo) WaitingTicks(ctx context.Context, bundleID string, atRows int) (o
 			break // the queue's end
 		}
 	}
-	return out, len(out) >= atRows, nil
+	if len(out) > limit { // one more than the bound was read: a row is left out
+		return out[:limit], true, nil
+	}
+	return out, false, nil
 }
 
 // waitingPage is one page of a bundle's waiting episodes in id order, under
@@ -83,19 +88,23 @@ type MarkTick struct {
 }
 
 // MarkTicks walks a bundle's marks — the audit rows of `episode.consolidate`
-// — back from the log's head to since, newest first. A mark that had nothing
-// to mark writes no row, so it is not here. The walk ends at the first row
-// older than since, or at atRows rows — then cut is true and the rows
-// answered are the newest.
-func (r *Repo) MarkTicks(ctx context.Context, bundleID string, since time.Time, atRows int) (out []MarkTick, cut bool, err error) {
+// — back from the log's head to since, newest first, and no further than
+// until, the day after the window: a mark of a later day — the request
+// crossed midnight after the window was taken — is read and not counted. A
+// mark that had nothing to mark writes no row, so it is not here. The walk
+// ends at the first row older than since, or reads atRows marks and one more
+// to know whether the log holds another — then cut is true and the rows
+// answered are the newest; exactly atRows is not cut.
+func (r *Repo) MarkTicks(ctx context.Context, bundleID string, since, until time.Time, atRows int) (out []MarkTick, cut bool, err error) {
 	out = []MarkTick{}
 	head, err := r.AuditHead(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("the funnel's marks: %w", err)
 	}
 	before := head + 1 // every row is at or under the head
-	for len(out) < atRows {
-		asked := min(FunnelPage, atRows-len(out))
+	limit := max(atRows, 0)
+	for len(out) <= limit {
+		asked := min(FunnelPage, limit+1-len(out))
 		rows, err := r.Rows(ctx, marksPage(bundleID, before, asked))
 		if err != nil {
 			return nil, false, opErr("the funnel's marks", err)
@@ -109,13 +118,19 @@ func (r *Repo) MarkTicks(ctx context.Context, bundleID string, since time.Time, 
 			if t.At.Before(since) {
 				return out, false, nil // the first row older than the window
 			}
+			if !t.At.Before(until) {
+				continue // a mark of a day after the window: counted nowhere, and not of the bound
+			}
 			out = append(out, t)
 		}
 		if len(rows) < asked {
 			break // the log's end
 		}
 	}
-	return out, len(out) >= atRows, nil
+	if len(out) > limit { // one more than the bound was read: a row is left out
+		return out[:limit], true, nil
+	}
+	return out, false, nil
 }
 
 // markTick is one audit row as the funnel reads it. The detail is what
