@@ -378,7 +378,31 @@ system Chrome, no browser download), twice:
    a live instance (a login, an agent over `/mcp`), and the AA contrast gate
    on this screen.
 
-9. **The logs (2026-12-06).** Not driven yet: the screen's drive — a write seen in the feed within two polls, the filters by kind, by bundle and by actor, a row opened, live off and on, the query log filtered and a row re-run, an empty feed and a 500 with its retry, the four widths, dark mode, the a11y gate — is the next run's, against a stub first and a live instance after. What the bundle's own guards found: a component a page used and never imported (`Link` in the playground — the first hit's render threw), pinned by `TestEveryJsxComponentIsBound` over every page's sources.
+9. **The logs (2026-12-06).** The same Chrome over the built bundle against a
+   stub of the routes the screen reads (`/me`, `/bundles`, `/changes`,
+   `/audit`, `/queries`, `/queries/{id}`, `/status` and the search the
+   playground asks — a stub with a state of its own, where a stub-only write
+   adds a change and a stub-only switch makes `/changes` answer 500): **43
+   checks, 0 failures**. The first page is two requests (the baseline, then
+   the rows before the head); the feed newest first, a row's link to the
+   reader or to the board; the filters by kind and by actor; an empty feed;
+   a write seen in the feed within two polls (5 s) and the audit read again
+   once; Live off asks nothing in 6.5 s and on polls again; a 500 with its
+   line, its reason and its retry, the rows staying under it; the audit's
+   token row the feed does not show and a detail opened as text; the query
+   log filtered by an encoded mode and by a tool; a row re-run by its number
+   in the playground — the hit rendered, which is how a missing import
+   showed; the four widths without a sideways scroll, dark mode, one `h1`,
+   no skipped level, every button named, the targets 24px or more, no
+   storage, no console error. It found two defects, fixed: the query log's
+   filters vanished while a page was read, and the Live switch was a 16px
+   target. The bundle's own guards found a third: a component a page used
+   and never imported (`Link` in the playground — the first hit's render
+   threw), pinned by `TestEveryJsxComponentIsBound` over every page's
+   sources. **Not run yet:** the drive against a live instance (a login, a
+   write over `/mcp`), the AA contrast gate on this screen, and the
+   measures (a poll's cost with nothing changed; the page at cursor 0 and at
+   10 000 rows).
 
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an
