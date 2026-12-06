@@ -267,8 +267,9 @@ func pendingOf(ctx context.Context, svc *service.Service, slug string) int {
 		return -1
 	}
 	for i := range bundles {
-		if bundles[i].Slug == slug {
-			return bundles[i].Pending
+		b := &bundles[i]
+		if b.Slug == slug {
+			return b.Pending
 		}
 	}
 	return -1

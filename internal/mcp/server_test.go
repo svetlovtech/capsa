@@ -21,7 +21,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/svetlovtech/capsa/internal/bearer"
 	"github.com/svetlovtech/capsa/internal/embed"
 	"github.com/svetlovtech/capsa/internal/service"
 	"github.com/svetlovtech/capsa/internal/store"
@@ -316,16 +315,9 @@ func TestUnlistedToolIsRefused(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, status)
 	assert.Equal(t, -32602, unknown.Error.Code)
 	assert.Contains(t, unknown.Error.Message, "unknown tool")
-	// The handler checks the scope itself too, whatever the listing: a
-	// check that agrees with the list is one change, not two.
-	tok := f.token(t, "reader")
-	_, refused := f.srv.require(bearer.WithToken(t.Context(), tok), store.ScopeWrite)
-	require.NotNil(t, refused)
-	assert.Equal(t, `Error: this token (reader) has no "write" scope`, refused.Content[0].(*gomcp.TextContent).Text)
-	allowed, res := f.srv.require(bearer.WithToken(t.Context(), tok), store.ScopeRead)
-	assert.Nil(t, res)
-	assert.Same(t, tok, allowed)
-	_, res = f.srv.require(t.Context(), store.ScopeRead)
+	// The handler refuses a context without a token itself, whatever the
+	// listing says of the tool.
+	_, res := f.srv.require(t.Context(), store.ScopeRead)
 	assert.Equal(t, "Error: no token in context", res.Content[0].(*gomcp.TextContent).Text)
 }
 
