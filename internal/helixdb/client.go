@@ -13,12 +13,13 @@ package helixdb
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"log/slog"
-	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"strings"
@@ -145,17 +146,25 @@ func IsConflict(err error) bool { return CodeOf(err) == "transaction_conflict" }
 // again unchanged, it fails again.
 func IsUniqueViolation(err error) bool { return CodeOf(err) == "unique_constraint_violation" }
 
-// RetryPolicy is how many times a conflicting write is sent again, and how
-// long the sends wait for each other.
+// RetryPolicy is how a conflicting write is sent again: how many times at
+// most, for how long, and how the sends wait for each other.
 type RetryPolicy struct {
-	// Attempts is the number of sends in all, the first included: 1 sends
-	// once.
+	// Attempts is the most sends in all, the first included: 1 sends once.
+	// Zero or less bounds the sends by Budget alone.
 	Attempts int
 	// Base is the pause after the first conflict. It doubles with each
-	// further one.
+	// further one, to Max.
 	Base time.Duration
 	// Max is the longest pause.
 	Max time.Duration
+	// Budget is how long the sends may go on, from the first to the last
+	// answer. Zero: the count alone bounds them.
+	Budget time.Duration
+	// Seed derives the jitter of the pauses (Pause): a number, never a
+	// random one — the same seed and the same conflict give the same pause,
+	// so two writers with two seeds do not meet again at one instant, and a
+	// test sees the same waits each time.
+	Seed uint64
 }
 
 // DefaultRetry sends at most eight times and pauses 2 ms doubling to 50 ms:
@@ -168,30 +177,58 @@ var DefaultRetry = RetryPolicy{Attempts: 8, Base: 2 * time.Millisecond, Max: 50 
 // server calls uncertain may have committed, and only the caller knows
 // whether that is safe to repeat. fn must be one whole request; what it sent
 // is sent again unchanged.
+//
+// The sends stop at Attempts, and at Budget: a request whose policy has one
+// is sent again while the context allows and the budget has not run out
+// since its first send — under load a send is slow, and a count of sends
+// says nothing of how long the conflicts last. After the last conflict that
+// the bounds allow, that conflict is returned: the caller is told how it
+// ended.
 func (c *Client) Retry(ctx context.Context, p RetryPolicy, fn func() error) error {
-	if p.Attempts < 1 {
+	if p.Attempts < 1 && p.Budget <= 0 {
 		p.Attempts = 1
 	}
-	pause := p.Base
+	start := time.Now() // the budget is counted from the first send
 	var err error
-	for attempt := 1; attempt <= p.Attempts; attempt++ {
+	for attempt := 1; ; attempt++ {
 		if err = fn(); err == nil {
 			return nil
 		}
-		if !IsConflict(err) || attempt == p.Attempts {
+		if !IsConflict(err) {
 			return err
 		}
-		if err := sleep(ctx, pause); err != nil {
+		if (p.Attempts > 0 && attempt >= p.Attempts) || (p.Budget > 0 && time.Since(start) >= p.Budget) {
 			return err
 		}
+		if err := sleep(ctx, Pause(p, p.Seed, attempt)); err != nil {
+			return err
+		}
+	}
+}
+
+// Pause is the wait after the attempt-th conflict of a request sent under
+// p: the pause that doubles from Base to Max, and a jitter of at most its
+// quarter derived from seed and attempt — by a hash, so it is the same each
+// time and differs between two seeds. A zero seed is one seed like any
+// other: a caller that wants two writers apart gives them two.
+func Pause(p RetryPolicy, seed uint64, attempt int) time.Duration {
+	pause := p.Base
+	for i := 1; i < attempt && pause < p.Max; i++ {
 		pause = min(2*pause, p.Max)
 	}
-	return err
+	if pause <= 0 {
+		return 0
+	}
+	h := fnv.New64a()
+	var b [8]byte
+	binary.LittleEndian.PutUint64(b[:], seed)
+	_, _ = h.Write(b[:])
+	binary.LittleEndian.PutUint64(b[:], uint64(attempt))
+	_, _ = h.Write(b[:])
+	return pause + time.Duration(h.Sum64()%uint64(pause/4+1))
 }
 
 // sleep waits a little longer than d, less for a context that ends first.
-// The quarter is jitter: two writers that conflicted do not meet again at
-// the same instant.
 func sleep(ctx context.Context, d time.Duration) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("wait between sends: %w", err)
@@ -199,7 +236,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return nil
 	}
-	timer := time.NewTimer(d + rand.N(d/4+1))
+	timer := time.NewTimer(d)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
