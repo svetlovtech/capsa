@@ -18,7 +18,7 @@ Two consequences. **OKF is the format:** a knowledge base is a directory of type
 
 ## Get it
 
-**Status (2026-12-05).** `main` is the build on HelixDB — the one this README describes. The build has no release yet: the one release there was, `v0.1.0` of 2026-12-02, ran on a store that is gone, and it was removed on 2026-12-05 with its tag. `releases/latest` and the `latest` tag on GHCR give nothing until the next release; `go install …@latest` still finds `v0.1.0` in the Go module proxy, which keeps what it has fetched — `go.mod` retracts it, and `@main` is this build (the image that follows `main` is tagged `edge`). The next release has no number fixed. What gives the HelixDB build today, each run on 2026-12-05:
+**Status (2026-12-05).** `main` is the build on HelixDB — the one this README describes. The build has no release yet: the one release there was, `v0.1.0` of 2026-12-02, ran on a store that is gone, and it was removed on 2026-12-05 with its tag. `releases/latest` and the `latest` tag on GHCR give nothing until the next release; `go install …@latest` still finds `v0.1.0` in the Go module proxy, which keeps what it has fetched — `go.mod` retracts it, and `@main` is this build (the image that follows `main` is tagged `edge`). The next release is `0.2.0`. What gives the HelixDB build today, each run on 2026-12-05:
 
 | Way | Command | What you get |
 | --- | --- | --- |
