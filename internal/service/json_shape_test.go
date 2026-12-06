@@ -55,7 +55,9 @@ var neverJSON = map[string]string{
 	"store.TypedQuery":     "the page of a typed listing, built by the service",
 	"store.WriteOptions":   "the conditions of a concept write, built by the service",
 	"store.AuditRow":       "what a write records with itself, built by the service",
+	"store.TaskRank":       "a renumber's row — the rank a task had and the one it takes; the service applies it and the reorder's row carries a count",
 	"service.Config":       "the constructor's configuration, built in code",
+	"service.ReorderInput": "a reorder's two ways — a rank, or the task it goes before; the admin route decodes its own body and builds it",
 }
 
 // pkgSource is a package as this test reads it: its structs by type name,

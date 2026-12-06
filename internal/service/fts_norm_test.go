@@ -18,7 +18,7 @@ import (
 // nothing and writes nothing; on, it makes the property page by page behind
 // a cursor and answers how many it made; a second pass finds nothing left.
 func TestNormalisedWordsPass(t *testing.T) {
-	svc, repo := newService(t, embed.NewFake(1024))
+	svc, repo := newService(t, embed.NewFake(store.VectorDim))
 	seedMany(t, svc, 5)
 	n, err := svc.NormalisedWordsPass(t.Context(), 2)
 	require.NoError(t, err)

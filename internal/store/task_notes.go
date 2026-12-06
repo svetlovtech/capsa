@@ -1,0 +1,245 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	helix "github.com/helixdb/helix-db/sdks/go"
+
+	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
+)
+
+// A task's journal: the notes a worker leaves behind the task, where it
+// stopped. **The owner's choice was open**: PLAN §3 recommended «a node
+// behind the task», nobody chose, so this is the default taken (P3b,
+// 2026-12-05) and the owner may overturn it with one word. A note is a node
+// of the label TaskNote behind a HAS_NOTE edge from the task's own node —
+// not a property of the task and not a part of its body — and it is never
+// OKF content: an export writes none of it.
+//
+// There is no counter and no version (doc.go, rule 3 is kept another way):
+// the journal's order is the node's own id, `nid`, set by the entry after
+// the create — as QueryLog's is — because a counter is a conflict under
+// parallel writers (H1j). The notes are read through the traversal from
+// the task, never as a label scan.
+
+// MaxTaskNoteText is the most characters a note's text carries, after
+// trimming: the planner's bound. The least is one.
+const MaxTaskNoteText = 2000
+
+// TaskNotePage is how many notes one page of the journal reads when the
+// caller names no limit.
+const TaskNotePage = 50
+
+// ActionTaskNote is the audit action of a note: identifiers only — the
+// bundle, the task's path and its id. It is how the change feed shows it.
+const ActionTaskNote = "task.note"
+
+// noteProps are what a read of the journal asks of a note.
+var noteProps = []string{"$id", "nid", "at", "actor", "text"}
+
+// headOf is the head of the journal of the nodes of from: the newest notes
+// behind them, at most limit, newest first — the newest-first page's one
+// bound (below the smallest id a node has), read through the traversal.
+func headOf(from string, limit int) *helix.Traversal {
+	return helix.G().N(helix.NodeVar(from)).Out(helixdb.EdgeHasNote).
+		Where(helix.PredGt("nid", -1)).
+		OrderBy("nid", helix.OrderDesc).Limit(limit)
+}
+
+// Notes decodes a variable's rows as notes of a journal, newest first; nil
+// when there are none — an answer with no notes is the answer of before.
+func (a *Answer) Notes(name string) ([]TaskNote, error) {
+	rows, err := a.Rows(name)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return notesOfRows(rows)
+}
+
+// notesOfRows is rows of noteProps as notes.
+func notesOfRows(rows []Row) ([]TaskNote, error) {
+	out := make([]TaskNote, 0, len(rows))
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return nil, err
+		}
+		out = append(out, TaskNote{ID: rows[i].ID(), At: rows[i].Time("at"), Actor: rows[i].Str("actor"), Text: rows[i].Str("text")})
+	}
+	return out, nil
+}
+
+// TaskNote is one note of a task's journal.
+type TaskNote struct {
+	// ID is the node's own id: the journal's order, newest last.
+	ID int64 `json:"id"`
+	// At is when the server wrote it.
+	At time.Time `json:"at"`
+	// Actor is the id of the token that noted.
+	Actor string `json:"actor"`
+	Text  string `json:"text"`
+}
+
+// ErrInvalidTaskNote marks a note the store refuses before anything is
+// sent: empty after trimming, or longer than MaxTaskNoteText.
+var ErrInvalidTaskNote = errors.New("capsa: invalid task note")
+
+// LeaseHeldError is ErrLeaseHeld with the two things the next holder needs
+// to know: who holds the task and until when (the server's clock, as the
+// lease names it). The holder is an identifier — never content.
+type LeaseHeldError struct {
+	Holder string
+	Until  time.Time
+}
+
+func (e *LeaseHeldError) Error() string {
+	return fmt.Sprintf("%v: %s until %s", ErrLeaseHeld, e.Holder, e.Until.UTC().Format(time.RFC3339))
+}
+
+func (e *LeaseHeldError) Unwrap() error { return ErrLeaseHeld }
+
+// AddTaskNote appends a note to the journal of the task conceptID, in one
+// request: the note's node behind a HAS_NOTE edge, then its audit row —
+// last, under the same lane, so a refused note writes no row. The lane is
+// journal 021's lease rule of a put (lease.go, exceptLeaseOf): the holder
+// notes freely, a lease of ANOTHER token on the task — ran out or not —
+// refuses the note with an error that is ErrLeaseHeld and names the holder
+// and the end (LeaseHeldError). b and path are what the audit row names,
+// and the lane checks them against the task: anything else — an unknown id,
+// a concept that is not a task, another bundle's or path's — is
+// ErrNotFound. No version is written: a note is not a transition.
+func (r *Repo) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text string, audit AuditRow, b *Bundle, path string) (TaskNote, error) {
+	const op = "add task note"
+	text = strings.TrimSpace(text)
+	if text == "" || utf8.RuneCountInString(text) > MaxTaskNoteText {
+		return TaskNote{}, fmt.Errorf("%w: a note is 1 to %d characters, after trimming", ErrInvalidTaskNote, MaxTaskNoteText)
+	}
+	if b == nil || path == "" {
+		return TaskNote{}, fmt.Errorf("%w: the audit row names the bundle and the task's path", ErrInvalidTaskNote)
+	}
+	w := newWrite("task_note")
+	token := w.Str("token", tokenID)
+	w.Bind("t", taskNode(conceptID))
+	w.When("ok", "t", Of("t",
+		helix.PredEq("type", okf.TaskType),
+		helix.PredEq("bundle", w.Str("bundle", b.Slug)),
+		helix.PredEq("path", w.Str("path", path)),
+		exceptLeaseOf(token),
+	))
+	w.When("n", "ok", helix.G().N(helix.NodeVar("ok")).AddN(helixdb.LabelTaskNote, helix.Props{
+		helix.Prop("at", now()),
+		helix.Prop("actor", token),
+		helix.Prop("text", w.Str("text", text)),
+	}))
+	w.Edge("e", "n", "ok", helixdb.EdgeHasNote, "n", nil)
+	// nid is the node's own id (ExprID() inside the add_n is not it: the
+	// create has no current element of its own): the entry after sets it.
+	w.When("nid", "n", helix.G().N(helix.NodeVar("n")).SetProperty("nid", helix.ExprID()))
+	// The lease that refused the lane — another token's, ran out or not —
+	// read in the same request, so the refusal names the holder and the end.
+	w.Bind("held", taskNode(conceptID).
+		Where(helix.PredAnd(helix.PredEq("type", okf.TaskType), leaseOfAnother(token))).
+		ValueMap(leaseHolder, leaseUntil))
+	w.Project("got", "n", "$id", "at")
+	// The row's action is the store's to name, whatever the caller passed.
+	audit.Action = ActionTaskNote
+	w.CounterIf("n", helixdb.AuditCounter)
+	w.AuditIf("n", audit, b, path, map[string]any{"task": conceptID, "changed": true})
+	ans, err := r.Send(ctx, w)
+	if err != nil {
+		return TaskNote{}, fmt.Errorf("%s: %w", op, err)
+	}
+	row, found, err := ans.Row("got")
+	if err != nil {
+		return TaskNote{}, fmt.Errorf("%s: the note did not come back: %w", op, err)
+	}
+	if found {
+		if err := row.Err(); err != nil {
+			return TaskNote{}, fmt.Errorf("%s: %w", op, err)
+		}
+		return TaskNote{ID: row.ID(), At: row.Time("at"), Actor: tokenID, Text: text}, nil
+	}
+	if held, ok, err := ans.Row("held"); err != nil {
+		return TaskNote{}, fmt.Errorf("%s: the lease that refused it: %w", op, err)
+	} else if ok {
+		if err := held.Err(); err != nil {
+			return TaskNote{}, fmt.Errorf("%s: the lease that refused it: %w", op, err)
+		}
+		return TaskNote{}, &LeaseHeldError{Holder: held.Str(leaseHolder), Until: held.Time(leaseUntil)}
+	}
+	return TaskNote{}, fmt.Errorf("%s: no task %d at that bundle and path, or it is the holder's: %w", op, conceptID, ErrNotFound)
+}
+
+// ListTaskNotes reads a page of the task's journal, newest first: the notes
+// behind its HAS_NOTE edges whose id is below before — 0 is the head of
+// journal — down to limit rows (TaskNotePage when limit is not positive).
+// One native read with one bound (doc.go, rule 1), through the traversal
+// from the task; the next page starts at the last note's ID. An unknown id
+// is an empty page.
+func (r *Repo) ListTaskNotes(ctx context.Context, conceptID, before int64, limit int) ([]TaskNote, error) {
+	const op = "list task notes"
+	if limit <= 0 {
+		limit = TaskNotePage
+	}
+	q := helix.ReadQuery("task_notes")
+	notes := taskNode(conceptID).Out(helixdb.EdgeHasNote)
+	if before > 0 {
+		notes = notes.Where(helix.PredLt("nid", q.ParamI64("before", before)))
+	} else {
+		// Below the smallest id a node has: 0, in a fresh graph.
+		notes = notes.Where(helix.PredGt("nid", q.ParamI64("head", -1)))
+	}
+	q.VarAs("notes", notes.OrderBy("nid", helix.OrderDesc).Limit(limit).ValueMap(noteProps...))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("notes"), &out); err != nil {
+		return nil, opErr(op, err)
+	}
+	rows, err := Rows(out["notes"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	page, err := notesOfRows(rows)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	return page, nil
+}
+
+// CountTaskNotes is how many notes each of the tasks conceptIDs carries, by
+// the task's id: one native read of the HAS_NOTE edges that leave them, each
+// with its `$from` (the shape ListDependsOn reads links in), counted here —
+// a counter would be a conflict under parallel writers (H1j). A task with
+// no note is absent from the answer. No ids, no request. The read is
+// bounded by the tasks it starts from; the journal itself is paged by
+// ListTaskNotes.
+func (r *Repo) CountTaskNotes(ctx context.Context, conceptIDs []int64) (map[int64]int, error) {
+	const op = "count task notes"
+	if len(conceptIDs) == 0 {
+		return nil, nil
+	}
+	q := helix.ReadQuery("task_note_counts")
+	ids := q.ParamArray("ids", conceptIDs, helix.ParamTypeI64())
+	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).OutE(helixdb.EdgeHasNote).ValueMap("$from", "$to"))
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("edges"), &out); err != nil {
+		return nil, opErr(op, err)
+	}
+	rows, err := Rows(out["edges"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	counts := make(map[int64]int, len(rows))
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return nil, fmt.Errorf("%s: %w", op, err)
+		}
+		counts[rows[i].Int64("$from")]++
+	}
+	return counts, nil
+}
