@@ -94,12 +94,46 @@ through a tunnel.
 The owner's words, in Context. The store it all stands on: `internal/helixdb`
 (commit e7d5a6f). The task tools' first step — the sentence in the
 instructions, the open work by default, `derived_from` on a task — in the
-commit after this entry. **The console's shell** — the React bundle committed
+commit after this entry. The task journal (P3b, 2026-12-05): a note is a
+`TaskNote` node behind the task's `HAS_NOTE` edge — **the owner's choice was
+open**, PLAN §3's recommendation taken as the default, and the owner may
+overturn it with one word — with no counter and no version (the order is the
+node's own id); its head rides a claim's own request, so a claim sends no
+request more, and a renewal carries none; the count on `task_list` is one
+read of the edges that leave the page's tasks, counted in the store
+(`internal/store/task_notes.go`, `internal/service/tasks.go`,
+`internal/mcp/tasks.go`, `internal/api/admin.go`). Who holds a task (P3c,
+2026-12-05): the lease carries a session, a harness and a machine beside the
+holder — **the owner's choice was open**, and three defaults were taken: no
+hint is kept from one request to the next (capsa's server is stateless), so
+the harness is the client's `clientInfo` where the request carries it — the
+handshake over stdio, the `_meta` over HTTP under 2026-07-28 — and
+`unknown` where it does not; `CAPSA_SESSION`, `CAPSA_HARNESS` and
+`CAPSA_MACHINE` are not settings (they name a caller, as the headers do, and
+`capsa mcp` alone reads them); and a value the transport gives wins over the
+parameters of `task_claim`, which fill what it left empty
+(`docs/mcp.md` §6, "Who holds a lease"). The login (P3d, P3e,
+2026-12-05): the store of users and sessions in the commits `870b337`,
+`18fff46`, `6f1075c` and `7b05577`; the login itself in `98a44a4` (the
+service: PBKDF2-HMAC-SHA256 at 600,000, the throttle, the sessions' doors),
+`593a6de` (`bearer.WrapAdmin`, the origin check, the loopback rule, the pin
+that `/mcp` reads no cookie), `f36bc84` (the three routes, the console on
+loopback alone, the janitor) and `ee48793` (`capsa user …`, the doctor's
+`users`, one line at start) — on the branch of the console, the hashes stable
+under the merge into the stream. **The owner's choice was open**, and the
+defaults taken were: a session is twelve hours, absolute, with the `admin`
+scope alone and no bundle restriction (`skills` is not implied, as for a
+token); `Secure` only when `X-Forwarded-Proto` says https, because behind a
+tunnel the cookie must still be sent; a throttled login is 429, not 401;
+`capsa user enable` exists beside the four commands planned; the doctor's «no
+user» is a warn, since agents reach `/mcp` without a user. Open for the
+owner: behind the operator's proxy every browser is one peer to the
+throttle. **The console's shell** — the React bundle committed
 and embedded, its hash checked by a test; the policy on the built files; the
 login form as the gate; the old page at `/admin/legacy/` — in the commit
 `cd85f74` (`internal/adminui/`, with the drive of its step: 42 checks against
 a stub of the login's routes, then 45 — 0 failures — against a live instance
 of them on 2026-12-05, the page of one branch and the routes of another
 through a loopback proxy until they are merged; `internal/adminui/DESIGN.md`,
-«Checking the page»). The login and the board: in the commits that
-carry them, until this line is replaced by their names.
+«Checking the page»). The board: in the commits that carry it, until this line is
+replaced by their names.

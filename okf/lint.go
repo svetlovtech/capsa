@@ -160,6 +160,8 @@ var registry = []Rule{
 		Description: "A Task status is not one of open, in_progress, done, failed, cancelled."},
 	{ID: "CAPSA-W003", Name: "task-depends-on", Severity: SeverityWarning, Section: "capsa: Task",
 		Description: "x-capsa-depends-on names a concept that is missing from the bundle, or one that is not a Task."},
+	{ID: "CAPSA-W004", Name: "task-rank", Severity: SeverityWarning, Section: "capsa: Task",
+		Description: "A Task's x-capsa-rank is not an integer."},
 }
 
 // Rules lists the registry in id order: what `capsa lint --rules` and the

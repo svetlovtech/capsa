@@ -36,7 +36,7 @@ func newAnswering(t *testing.T, status int) *answering {
 		}
 		data := make([]map[string]any, 0, len(req.Input))
 		for i := range req.Input {
-			v := make([]float32, 1024)
+			v := make([]float32, store.VectorDim)
 			v[i] = 1
 			data = append(data, map[string]any{"index": i, "embedding": v})
 		}
@@ -57,9 +57,9 @@ func TestServiceLogsTheFallbackHostAtDebug(t *testing.T) {
 	mirror := newAnswering(t, 0)
 	// One attempt at the primary here: the point is the log line, not the
 	// retries' backoff (the embed package's own tests cover the order).
-	primary, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: base, Model: "m", Dim: 1024, Attempts: 1})
+	primary, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: base, Model: "m", Dim: store.VectorDim, Attempts: 1})
 	require.NoError(t, err)
-	second, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: mirror.URL, Model: "m", Dim: 1024, Attempts: 1})
+	second, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: mirror.URL, Model: "m", Dim: store.VectorDim, Attempts: 1})
 	require.NoError(t, err)
 	fo := embed.NewFailover(primary, second, "mirror.example")
 	var logs bytes.Buffer

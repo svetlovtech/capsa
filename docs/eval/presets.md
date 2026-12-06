@@ -92,7 +92,7 @@ about another width.
 | preset | what it is | R@5 / MRR on the graph | USD per 1,000 searches | the service, p50 / p95 | what a user sets | status |
 |---|---|---|---|---|---|---|
 | `local` | a local model, 0 USD a search | not measured through the product | 0 | not measured | `CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_DIM` (768 for the model above), `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | **a proposal**: its rows are the harness's |
-| `cheap` | `v2`, the default model, no reranker | 88.6 % / 0.749 at 1024 wide; **not measured at 512** | 0.033 at 1024 wide | 0.9 s / 1.8 s at 1024 wide ([models.md](models.md)); not measured at 512 | the shipped values; `CAPSA_EMBEDDINGS_DIM=512` until the width's default moves | **the shipped values**; a proposal by the letter until its row at 512 is measured |
+| `cheap` | `v2`, the default model, no reranker | 88.6 % / 0.749 at 1024 wide; **not measured at 512** | 0.033 at 1024 wide | 0.9 s / 1.8 s at 1024 wide ([models.md](models.md)); not measured at 512 | the shipped values — nothing to set | **the shipped values**; a proposal by the letter until its row at 512 is measured |
 | `best` | `v1` + `rerank-3-lite` — the highest R@5 measured | 90.0 % / 0.761 | 0.14 + the embedding's 0.003–0.033 | 1 434 ms / 9.5 s | `CAPSA_EMBEDDINGS_RECIPE=v1` and the reranker's variables (the README, "Reranking") | **every number but one is on the graph** |
 
 **The rule, applied.** A preset is offered when each of its numbers is measured
@@ -136,18 +136,23 @@ only by the rule of its own step:
 | setting | shipped | the rule | measured |
 |---|---|---|---|
 | `CAPSA_EMBEDDINGS_RECIPE` | `v2` — since the commit that followed this page's first one; `v1` before it | both R@5 and MRR better, at most one question lost | 88.6 against 80.0, 0.749 against 0.641, one lost of 70 — holds |
-| `CAPSA_EMBEDDINGS_DIM` | 1024 — 512 is chosen and waits for its own commit | the narrowest width within one question and 0.02 of MRR | 512: equal at R@5, −0.011 — holds; 256 fails on MRR |
+| `CAPSA_EMBEDDINGS_DIM` | `512` — since the commit of its own; 1024 before it | the narrowest width within one question and 0.02 of MRR | 512: equal at R@5, −0.011 — holds; 256 fails on MRR |
 | `CAPSA_RERANK_BASE_URL` | unset — opt-in | not below `v2` alone | 85.7 against 88.6 — stays off |
 | `CAPSA_FTS_NORM` | `0` — opt-in | both better, at most one question lost | loses two — stays off |
 
-The recipe is the default; the width is chosen — 512 — and becomes the default
-in a commit of its own, and until then `CAPSA_EMBEDDINGS_DIM=512` is the user's
-to set. What a switch costs a stored installation: every stored vector
-is another identity's (`<model>` is `v1` at 1024; `<model>@v2@512` is the new
-one) and is not ranked until `capsa index` has made it again — `capsa doctor`
-names the count while they wait; and a graph that already holds 1024-wide
-vectors cannot take a 512-wide index until the old vectors are cleared, which
-no command does yet: such an installation keeps `CAPSA_EMBEDDINGS_DIM=1024`.
+Both are the default, each since a commit of its own: `cheap` is what an unset
+configuration gives. What a switch costs a stored installation — the recipe's
+first: every stored vector is another identity's (`<model>` is `v1`; `<model>@v2` is
+`v2`) and is not ranked until `capsa index` has made it again — `capsa doctor`
+names the count while they wait. The width's: nothing of the kind — a vector's
+identity carries no width at 1024, the width every graph had before the width
+was a setting, nor at the shipped 512, so no stored vector is renamed; but a
+graph that already holds 1024-wide vectors cannot take a 512-wide index until
+the old vectors are cleared, which no command does yet: such an installation
+keeps `CAPSA_EMBEDDINGS_DIM=1024`, and nothing changes for it. The figures of
+§2–4 are at 1024 wide; at 512 one arm was measured against 1024 (§2: both 55
+of 70, one lost and one gained; MRR −0.011) and the shipped one — `v2` at
+512 — was not.
 
 ## What is still not measured
 

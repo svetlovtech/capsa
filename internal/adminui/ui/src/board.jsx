@@ -1,0 +1,753 @@
+// The Kanban board of the tasks (journal 027, 4): who holds which task,
+// until when, and what is blocked by what. Routes: /board (the bundles) and
+// /board/<slug> (a bundle's board: five columns — open, in progress, done,
+// failed, cancelled — a card a task, in the board's order; the first ready
+// card of Open is what task_claim next takes, and it is marked).
+//
+// A move is the transition an agent would make — through the service's own
+// route, under the same lease, version and audit row — and a drag is a wish
+// until the answer comes: a card an agent claimed comes back, with who holds
+// it and until when. Keyboard first: a focused card moves between the
+// columns and within one with the arrows, and the announce names the column
+// and the place; the pointer drags second. Nothing is animated, so nothing
+// moves under prefers-reduced-motion. Kept current by the audit: a page
+// every 5 s while the tab is visible, and a task.* row reads the board
+// again. No websocket. Every string of the API is a text node.
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api } from './api.js'
+import { Link } from './router.jsx'
+import { browseTo } from './reader.jsx'
+import { Alert, Dialog, Failure, Loading, View } from './ui.jsx'
+import './board.css'
+
+const enc = (s) => encodeURIComponent(s)
+const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
+// PAGE is how many cards a column shows; the rest is the listing's.
+const PAGE = 50
+// The poll: a page of the audit every 5 s; a whole page of fresh rows means
+// some were missed, and the board is read again.
+const POLL_MS = 5000
+const POLL_ROWS = 5
+
+// COLUMNS is the board's columns as the API answers them, in its order.
+const COLUMNS = [
+  { status: 'open', label: 'Open' },
+  { status: 'in_progress', label: 'In progress' },
+  { status: 'done', label: 'Done' },
+  { status: 'failed', label: 'Failed' },
+  { status: 'cancelled', label: 'Cancelled' },
+]
+const labelOf = (status) => COLUMNS.find((c) => c.status === status)?.label ?? status
+
+// ARROWS is where the left and the right arrows take a card, by the column
+// it is in: only the transitions that exist (a done task is not failed by a
+// drag; cancel and fail are the menu's, each with its question).
+const ARROWS = {
+  open: { 1: 'in_progress' },
+  in_progress: { '-1': 'open', 1: 'done' },
+  done: { '-1': 'in_progress' },
+  failed: { '-1': 'open' },
+  cancelled: { '-1': 'open' },
+}
+
+const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
+
+// since is how long ago a moment was: the age of the board's last read.
+function since(ms) {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000))
+  if (s < 45) return `${s} s ago`
+  if (s < 3600) return `${Math.round(s / 60)} min ago`
+  return `${Math.round(s / 3600)} h ago`
+}
+
+// when is a time of the API as a line: ISO, UTC, to the minute.
+function when(t) {
+  const d = new Date(t)
+  return Number.isNaN(d.getTime()) ? String(t ?? '—') : d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+}
+
+// placeOf is where a task is on a board: its column's index, its place
+// among the cards shown, and the column.
+function placeOf(data, path) {
+  const cols = data?.columns ?? []
+  for (let ci = 0; ci < cols.length; ci++) {
+    const place = (cols[ci].cards ?? []).findIndex((c) => c.path === path)
+    if (place >= 0) return { ci, place, col: cols[ci] }
+  }
+  return null
+}
+
+// useVisible says whether the tab is shown: a poll runs only while it is.
+function useVisible() {
+  const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden')
+  useEffect(() => {
+    const on = () => setVisible(document.visibilityState !== 'hidden')
+    document.addEventListener('visibilitychange', on)
+    return () => document.removeEventListener('visibilitychange', on)
+  }, [])
+  return visible
+}
+
+// BoardHead is /board: the bundles, a board each.
+function BoardHead() {
+  const [bundles, setBundles] = useState(null)
+  const [error, setError] = useState(null)
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    let live = true
+    setBundles(null)
+    setError(null)
+    api.get('/api/admin/bundles').then(
+      (d) => live && setBundles(d),
+      (e) => live && setError(e),
+    )
+    return () => {
+      live = false
+    }
+  }, [tick])
+  if ((!bundles && !error) || (bundles && !Array.isArray(bundles))) {
+    return (
+      <View title="Board">
+        <Loading what="the bundles" />
+      </View>
+    )
+  }
+  const rows = bundles ?? []
+  return (
+    <View title="Board">
+      <p className="lede">Who holds which task, until when, and what is blocked by what — a bundle at a time.</p>
+      <p className="help">A move on the board is the transition an agent would make, audited under your name. Agents take the first ready card of Open, in the board&apos;s order.</p>
+      {error && <Failure error={error} onRetry={() => setTick((n) => n + 1)} />}
+      <h2>Bundles</h2>
+      {bundles && rows.length === 0 && (
+        <p className="state">
+          No bundle yet. <Link to="/browse">Browse</Link> makes one; a task is created on its board.
+        </p>
+      )}
+      {rows.length > 0 && (
+        <ul className="board-bundles">
+          {rows.map((b) => (
+            <li key={b.slug}>
+              <Link to={`/board/${enc(b.slug)}`} className="mono">
+                {b.slug}
+              </Link>
+              <span>{b.title || '—'} · {count(b.concepts)} concepts</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </View>
+  )
+}
+
+// Updated is the live line: the age of the board's last read, no pulsing
+// dot. It re-renders alone.
+function Updated({ at, error, off, onRetry }) {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => setTick((n) => n + 1), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  if (off) return <p className="board-live">Not kept current: the audit needs an unrestricted token. Refresh reads the board again.</p>
+  if (error)
+    return (
+      <p className="board-live board-live-failed" role="status">
+        Not kept current since {since(at)}: capsa answered {error.status || 'nothing'}.{' '}
+        <button type="button" className="btn btn-quiet btn-sm" onClick={onRetry}>
+          Try again
+        </button>
+      </p>
+    )
+  return <p className="board-live">Updated {since(at)} ago · checked every {POLL_MS / 1000} s while this tab is shown</p>
+}
+
+// BundleBoard is /board/<slug>.
+function BundleBoard({ slug }) {
+  const base = apiBase(slug)
+  const rootRef = useRef(null)
+  const lastSeen = useRef(null) // the newest audit id the poll has read
+  const dragging = useRef(null) // the path of the card being dragged
+  const pendingFocus = useRef(null) // the card a move leaves focused, once the board has rendered
+  const [board, setBoard] = useState(null)
+  const [error, setError] = useState(null)
+  const [updatedAt, setUpdatedAt] = useState(null)
+  const [notice, setNotice] = useState(null) // a refused move: the card and why
+  const [announce, setAnnounce] = useState('') // what the live region says
+  const [moving, setMoving] = useState(null) // the path of the card a move takes
+  const [dialog, setDialog] = useState(null) // { kind, card }
+  const [over, setOver] = useState(null) // what a drag is over: a path or a column
+  const [pollError, setPollError] = useState(null)
+  const [pollOff, setPollOff] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const visible = useVisible()
+
+  const load = useCallback(async () => {
+    const data = await api.get(`${base}/tasks/board?limit=${PAGE}`)
+    setBoard(data)
+    setUpdatedAt(Date.now())
+    setError(null)
+    return data
+  }, [base])
+
+  useEffect(() => {
+    let live = true
+    setBoard(null)
+    setError(null)
+    setNotice(null)
+    setDialog(null)
+    setPollError(null)
+    lastSeen.current = null
+    api.get(`${base}/tasks/board?limit=${PAGE}`).then(
+      (d) => {
+        if (live) {
+          setBoard(d)
+          setUpdatedAt(Date.now())
+        }
+      },
+      (e) => live && setError(e),
+    )
+    return () => {
+      live = false
+    }
+  }, [base, revision])
+
+  // The poll: a page of the audit while the tab is visible. The first page
+  // is the baseline; a task.* row after it, or a whole page of fresh rows
+  // (some were missed), reads the board again. A failed poll is a status
+  // with its reason and a retry — never a silent stop.
+  useEffect(() => {
+    if (!visible || pollOff || !board) return
+    let live = true
+    let timer
+    const tick = async () => {
+      try {
+        const page = await api.get(`/api/admin/audit?limit=${POLL_ROWS}`)
+        if (!live) return
+        setPollError(null)
+        const rows = Array.isArray(page?.audit) ? page.audit : []
+        const head = rows.reduce((m, r) => Math.max(m, r.id ?? 0), 0)
+        if (lastSeen.current === null) lastSeen.current = head
+        else {
+          const fresh = rows.filter((r) => (r.id ?? 0) > lastSeen.current)
+          lastSeen.current = head
+          if (fresh.length >= POLL_ROWS || fresh.some((r) => String(r.action ?? '').startsWith('task.'))) await load()
+        }
+      } catch (err) {
+        if (!live) return
+        if (err.status === 403) setPollOff(true)
+        else setPollError(err)
+      }
+      if (live) timer = setTimeout(tick, POLL_MS)
+    }
+    timer = setTimeout(tick, 0)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [base, visible, pollOff, board === null, load])
+
+  // A moved card is another node once the board is read again (it changed
+  // list): the focus follows it after that render, not before.
+  useEffect(() => {
+    if (!board || !pendingFocus.current) return
+    const { path, ci } = pendingFocus.current
+    pendingFocus.current = null
+    focusCard(path, ci)
+  }, [board])
+
+  // settle moves the poll's baseline past the rows a move of this page wrote,
+  // so the board is not read twice for one move.
+  async function settle() {
+    if (pollOff) return
+    try {
+      const page = await api.get(`/api/admin/audit?limit=1`)
+      lastSeen.current = page?.audit?.[0]?.id ?? lastSeen.current
+    } catch {
+      // The next poll reads the board once more: nothing is lost.
+    }
+  }
+
+  function focusCard(path, ci) {
+    const root = rootRef.current
+    if (!root) return
+    const grip = root.querySelector(`.card[data-path="${CSS.escape(path)}"] .card-grip`)
+    if (grip) grip.focus()
+    else root.querySelector(`.column[data-column="${ci ?? 0}"] .column-title`)?.focus()
+  }
+
+  // send is one move: the request, then the board read again, then the
+  // announce that names the column and the place — or the refusal, with the
+  // card where it stayed and who holds it.
+  async function send(url, body, card, done) {
+    setMoving(card.path)
+    setNotice(null)
+    let refusal = null
+    try {
+      await api.post(url, body)
+    } catch (err) {
+      refusal = err
+    }
+    let data = null
+    try {
+      data = await load()
+    } catch (err) {
+      setError(err)
+    }
+    setMoving(null)
+    settle()
+    const at = placeOf(data, card.path)
+    if (!refusal) {
+      setAnnounce(done(at, card))
+    } else {
+      const where = at ? `it is in ${labelOf(at.col.status)}, place ${at.place + 1} of ${count(at.col.count)}` : 'it is not among the cards shown'
+      setAnnounce(`${card.title} did not move: ${where}. capsa says: ${refusal.detail}`)
+      setNotice({ title: card.title, detail: refusal.detail, where, card: at ? at.col.cards[at.place] : null })
+    }
+    pendingFocus.current = { path: card.path, ci: at?.ci ?? 0 }
+  }
+
+  const moved = (at, card) => (at ? `${card.title} is in ${labelOf(at.col.status)}, place ${at.place + 1} of ${count(at.col.count)}` : `${card.title} is not among the cards shown`)
+  const placed = (at, card) => (at ? `${card.title} is place ${at.place + 1} of ${count(at.col.count)} in ${labelOf(at.col.status)}` : `${card.title} is not among the cards shown`)
+  const moveTo = (card, to, reason) => send(`${base}/tasks/move`, reason ? { path: card.path, to, reason } : { path: card.path, to }, card, moved)
+
+  // reorderTo moves a card before another of its column; with none named, to
+  // the end of the column as it is shown (a rank past the last one's).
+  function reorderTo(card, before, col) {
+    const body = before ? { path: card.path, before } : { path: card.path, rank: (col.cards[col.cards.length - 1]?.rank ?? 0) + 1 }
+    send(`${base}/tasks/reorder`, body, card, placed)
+  }
+
+  function onKey(event, card, ci, place) {
+    const col = board.columns[ci]
+    const last = col.cards.length - 1
+    let handled = true
+    switch (event.key) {
+      case 'ArrowUp':
+        if (place > 0) reorderTo(card, col.cards[place - 1].path)
+        break
+      case 'ArrowDown':
+        if (place < last) reorderTo(card, col.cards[place + 2]?.path, col)
+        break
+      case 'Home':
+        if (place > 0) reorderTo(card, col.cards[0].path)
+        break
+      case 'End':
+        if (!col.more && place < last) reorderTo(card, null, col)
+        else if (col.more) setAnnounce('The column has more cards than are shown; the end is not on this page.')
+        break
+      case 'ArrowLeft':
+      case 'ArrowRight': {
+        const to = ARROWS[card.status]?.[event.key === 'ArrowLeft' ? '-1' : '1']
+        if (to) moveTo(card, to)
+        else setAnnounce(`${card.title} stays: no transition goes that way. Cancel and fail are in its menu.`)
+        break
+      }
+      default:
+        handled = false
+    }
+    if (handled) event.preventDefault()
+  }
+
+  // The pointer: a card is dragged and dropped on a column (the transition;
+  // in its own column, to the end) or on a card (before it, in its own
+  // column; in another, the transition alone — a task keeps its rank).
+  const drag = {
+    start(event, card) {
+      dragging.current = card.path
+      event.dataTransfer.setData('text/plain', card.path)
+      event.dataTransfer.effectAllowed = 'move'
+      setOver(null)
+    },
+    end() {
+      dragging.current = null
+      setOver(null)
+    },
+    over(key) {
+      if (dragging.current && key !== over) setOver(key)
+    },
+    drop(target) {
+      const path = dragging.current
+      dragging.current = null
+      setOver(null)
+      const from = path ? placeOf(board, path) : null
+      const card = from?.col.cards[from.place]
+      if (!card) return
+      if (typeof target === 'string') {
+        if (target === card.status) reorderTo(card, null, from.col)
+        else moveTo(card, target)
+        return
+      }
+      if (target.path === card.path) return
+      const to = placeOf(board, target.path)
+      if (!to) return
+      if (to.ci === from.ci) reorderTo(card, to.col.cards[to.place].path)
+      else moveTo(card, to.col.status)
+    },
+  }
+
+  async function closeAs(kind, card, reason) {
+    setDialog(null)
+    moveTo(card, kind === 'cancel' ? 'cancelled' : 'failed', reason)
+  }
+
+  // onCreated reads the board again for the new task and says where it is.
+  async function onCreated(out, title) {
+    setDialog(null)
+    let data = null
+    try {
+      data = await load()
+    } catch (err) {
+      setError(err)
+    }
+    const at = placeOf(data, out.path)
+    setAnnounce(`${title} created in ${at ? `${labelOf(at.col.status)}, place ${at.place + 1}` : 'the bundle'}`)
+    pendingFocus.current = { path: out.path, ci: at?.ci ?? 0 }
+  }
+
+  // The menu: reopen is one decision, made; cancel and fail ask once.
+  const onMenu = (asked) => (asked.kind === 'reopen' ? moveTo(asked.card, 'open') : setDialog(asked))
+
+  if (error && !board) {
+    return (
+      <View title={`Board · ${slug}`}>
+        <Failure error={error} onRetry={() => setRevision((n) => n + 1)}>
+          <p>The board of a bundle is read from its tasks; a bundle that is not there any more is on the <Link to="/board">list of boards</Link>.</p>
+        </Failure>
+      </View>
+    )
+  }
+  if (!board) {
+    return (
+      <View title={`Board · ${slug}`}>
+        <Loading what="the board" />
+      </View>
+    )
+  }
+  const total = board.total ?? 0
+  return (
+    <View title={`Board · ${slug}`}>
+      <div className="board-head">
+        <p className="lede">
+          {count(total)} task{total === 1 ? '' : 's'}; {count(board.columns?.[2]?.count ?? 0)} done, {count(board.columns?.[3]?.count ?? 0)} failed, {count(board.columns?.[4]?.count ?? 0)} cancelled.
+        </p>
+        <div className="board-toolbar">
+          <button type="button" className="btn btn-primary" onClick={() => setDialog({ kind: 'create' })}>
+            New task
+          </button>
+          {/* Refresh reads the board now; the poll keeps it current. */}
+          <button type="button" className="btn btn-quiet" onClick={() => load().catch(setError)}>
+            Refresh
+          </button>
+        </div>
+      </div>
+      <p id="board-keys" className="board-vh">
+        The arrow keys move the card: up and down reorder it in its column, left and right take it to the next column where a transition exists. Cancel and fail are in each card&apos;s menu.
+      </p>
+      {updatedAt !== null && <Updated at={updatedAt} error={pollError} off={pollOff} onRetry={() => load().catch(setError)} />}
+      {notice && (
+        <Alert tone="danger">
+          <p>
+            <strong>{notice.title} did not move:</strong> {notice.where}. <span className="mono">{notice.detail}</span>
+          </p>
+          {notice.card?.lease && (
+            <p>
+              Held by {notice.card.lease.holder}
+              {notice.card.lease.harness !== 'unknown' && `, ${notice.card.lease.harness}`}
+              {notice.card.lease.machine !== 'unknown' && `, ${notice.card.lease.machine}`} until {when(notice.card.lease.expires_at)}. It is the holder&apos;s until the lease runs out; the task is free to claim then.
+            </p>
+          )}
+        </Alert>
+      )}
+      {error && <Failure error={error} onRetry={() => load().catch(setError)} />}
+      {board.next && (
+        <p className="help">
+          <Link to={browseTo(slug, board.next)} className="mono">
+            {board.next}
+          </Link>{' '}
+          is next for <span className="mono">task_claim</span>.
+        </p>
+      )}
+      {total === 0 ? (
+        <p className="state">
+          No task in this bundle yet. New task makes the first; agents make theirs through <span className="mono">task_create</span>.
+        </p>
+      ) : (
+        <div className="board-scroll" ref={rootRef}>
+          <ol className="columns">
+            {board.columns.map((col, ci) => (
+              <li
+                key={col.status}
+                className={`column${over === col.status ? ' is-over' : ''}`}
+                data-column={ci}
+                onDragOver={(event) => {
+                  event.preventDefault()
+                  drag.over(col.status)
+                }}
+                onDrop={(event) => {
+                  event.preventDefault()
+                  drag.drop(col.status)
+                }}
+              >
+                <h2 className="column-title" tabIndex={-1}>
+                  {labelOf(col.status)} <span className="num column-count">{count(col.count)}</span>
+                </h2>
+                {col.more && (
+                  <p className="column-more">
+                    First {count(col.cards.length)} of {count(col.count)}.
+                  </p>
+                )}
+                {col.cards.length === 0 ? (
+                  <p className="cards-empty">Nothing here.</p>
+                ) : (
+                  <ul className="cards">
+                    {col.cards.map((card, place) => (
+                      <Card
+                        key={card.path}
+                        card={card}
+                        col={col}
+                        ci={ci}
+                        place={place}
+                        slug={slug}
+                        isNext={board.next === card.path}
+                        moving={moving === card.path}
+                        over={over === card.path}
+                        drag={drag}
+                        onKey={onKey}
+                        onMenu={onMenu}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      <div className="board-vh" role="status" aria-live="polite">
+        {announce}
+      </div>
+      {dialog?.kind === 'create' && <NewTask slug={slug} base={base} tasks={board} onClose={() => setDialog(null)} onCreated={onCreated} />}
+      {dialog?.kind === 'cancel' && (
+        <Dialog
+          title={`Cancel ${dialog.card.title}?`}
+          onClose={() => setDialog(null)}
+          actions={
+            <>
+              <button type="button" className="btn btn-quiet" onClick={() => setDialog(null)} autoFocus>
+                Keep it
+              </button>
+              <button type="button" className="btn btn-danger" onClick={() => closeAs('cancel', dialog.card)}>
+                Cancel the task
+              </button>
+            </>
+          }
+        >
+          <p>It leaves the work and is listed as cancelled. Reopen, on its menu, brings it back to Open.</p>
+        </Dialog>
+      )}
+      {dialog?.kind === 'fail' && <FailTask card={dialog.card} onClose={() => setDialog(null)} onFail={(reason) => closeAs('fail', dialog.card, reason)} />}
+    </View>
+  )
+}
+
+// Card is one task on the board: its place in the margin, the grip that
+// takes the arrows, the title into the reader, the path, what it waits for,
+// the holder and the lease, the notes' count, and the menu.
+function Card({ card, col, ci, place, slug, isNext, moving, over, drag, onKey, onMenu }) {
+  const held = card.lease
+  const label = labelOf(col.status)
+  return (
+    <li
+      className={`card${over ? ' is-over' : ''}${isNext ? ' is-next' : ''}`}
+      data-path={card.path}
+      draggable
+      aria-busy={moving}
+      onDragStart={(event) => drag.start(event, card)}
+      onDragEnd={drag.end}
+      onDragOver={(event) => {
+        event.preventDefault()
+        drag.over(card.path)
+      }}
+      onDrop={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        drag.drop(card)
+      }}
+    >
+      <span className="card-place num" aria-hidden="true">
+        {place + 1}
+      </span>
+      <button
+        type="button"
+        className="card-grip"
+        aria-label={`Move ${card.title}: place ${place + 1} of ${count(col.count)} in ${label}`}
+        aria-describedby="board-keys"
+        onKeyDown={(event) => onKey(event, card, ci, place)}
+      >
+        <span aria-hidden="true">⠿</span>
+      </button>
+      <Link to={browseTo(slug, card.path)} className="card-title">
+        {card.title}
+      </Link>
+      <span className="card-path">{card.path}</span>
+      {card.waits_for?.length > 0 && <span className="card-line">Waits for {card.waits_for.map((d) => d.title || d.path).join(', ')}</span>}
+      {held && (
+        <span className="card-line">
+          Held by {held.holder}
+          {held.harness !== 'unknown' && `, ${held.harness}`}
+          {held.machine !== 'unknown' && `, ${held.machine}`}
+          {held.session !== 'unknown' && `, session ${held.session}`} · since {when(held.claimed_at)} · until {when(held.expires_at)}
+        </span>
+      )}
+      {card.notes > 0 && (
+        <span className="card-line">
+          {count(card.notes)} note{card.notes === 1 ? '' : 's'}
+        </span>
+      )}
+      {isNext && <span className="chip chip-ok card-next">Next for task_claim</span>}
+      <details className="card-menu">
+        <summary className="btn btn-quiet btn-sm" aria-label={`More for ${card.title}`}>
+          More
+        </summary>
+        <div className="card-menu-items">
+          {(card.status === 'open' || card.status === 'in_progress') && (
+            <button type="button" className="btn btn-quiet btn-sm" onClick={() => onMenu({ kind: 'cancel', card })}>
+              Cancel
+            </button>
+          )}
+          {card.status === 'in_progress' && (
+            <button type="button" className="btn btn-quiet btn-sm" onClick={() => onMenu({ kind: 'fail', card })}>
+              Fail
+            </button>
+          )}
+          {card.status !== 'open' && card.status !== 'in_progress' && (
+            <button type="button" className="btn btn-quiet btn-sm" onClick={() => onMenu({ kind: 'reopen', card })}>
+              Reopen
+            </button>
+          )}
+        </div>
+      </details>
+    </li>
+  )
+}
+
+// NewTask is the create form: a title, a path (blank: tasks/<slug of the
+// title>), the description, the dependencies (the bundle's tasks) and the
+// body. The write is task_create's, audited under the session's name.
+function NewTask({ slug, base, tasks, onClose, onCreated }) {
+  const [title, setTitle] = useState('')
+  const [path, setPath] = useState('')
+  const [description, setDescription] = useState('')
+  const [depends, setDepends] = useState('')
+  const [body, setBody] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  const known = []
+  for (const col of tasks?.columns ?? []) for (const c of col.cards ?? []) if (c.status === 'open' || c.status === 'in_progress') known.push(c.path)
+
+  async function submit(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      const out = await api.post(`${base}/tasks`, {
+        title: title.trim(),
+        path: path.trim() || undefined,
+        description: description.trim(),
+        body,
+        depends_on: depends
+          .split(',')
+          .map((p) => p.trim())
+          .filter(Boolean),
+      })
+      onCreated(out, title.trim())
+    } catch (err) {
+      setError(err)
+    }
+    setBusy(false)
+  }
+
+  return (
+    <Dialog
+      title="New task"
+      onClose={onClose}
+      actions={
+        <>
+          <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
+            Cancel
+          </button>
+          <button type="submit" form="board-new" className="btn btn-primary" disabled={busy || title.trim() === ''}>
+            Create
+          </button>
+        </>
+      }
+    >
+      <form id="board-new" onSubmit={submit}>
+        <div className="field">
+          <label htmlFor="board-new-title">Title</label>
+          <input id="board-new-title" type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="board-new-path">Path</label>
+          <input id="board-new-path" type="text" className="mono" autoComplete="off" spellCheck="false" placeholder="tasks/<slug of the title>" value={path} onChange={(e) => setPath(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="board-new-depends">Depends on</label>
+          <input id="board-new-depends" type="text" className="mono" autoComplete="off" spellCheck="false" list="board-new-known" placeholder="tasks/first, tasks/second" value={depends} onChange={(e) => setDepends(e.target.value)} />
+          <datalist id="board-new-known">
+            {known.map((p) => (
+              <option key={p} value={p} />
+            ))}
+          </datalist>
+        </div>
+        <div className="field">
+          <label htmlFor="board-new-description">Description</label>
+          <input id="board-new-description" type="text" value={description} onChange={(e) => setDescription(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="board-new-body">Body</label>
+          <textarea id="board-new-body" rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
+        </div>
+      </form>
+      {error && (
+        <Failure error={error}>
+          <p>{error.status === 409 ? 'A task is at that path already. Another path, or close this and open it from the board.' : 'Nothing was created. Close this and try again.'}</p>
+        </Failure>
+      )}
+    </Dialog>
+  )
+}
+
+// FailTask asks the reason once: it is written into the task's body as the
+// outcome, and the lease is released.
+function FailTask({ card, onClose, onFail }) {
+  const [reason, setReason] = useState('')
+  return (
+    <Dialog
+      title={`Fail ${card.title}?`}
+      onClose={onClose}
+      actions={
+        <>
+          <button type="button" className="btn btn-quiet" onClick={onClose} autoFocus>
+            Keep it open
+          </button>
+          <button type="button" className="btn btn-danger" onClick={() => onFail(reason.trim())}>
+            Fail the task
+          </button>
+        </>
+      }
+    >
+      <p>The task is listed as failed and its lease is released. The reason is written into its body as the outcome, for whoever reads it.</p>
+      <div className="field">
+        <label htmlFor="board-fail-reason">Reason</label>
+        <input id="board-fail-reason" type="text" value={reason} onChange={(e) => setReason(e.target.value)} />
+      </div>
+    </Dialog>
+  )
+}
+
+export default function BoardScreen({ route }) {
+  const parts = route.split('/')
+  const slug = parts.length > 2 && parts[2] ? decodeURIComponent(parts[2]) : ''
+  return slug ? <BundleBoard key={slug} slug={slug} /> : <BoardHead />
+}

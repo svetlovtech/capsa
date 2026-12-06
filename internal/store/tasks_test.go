@@ -657,3 +657,274 @@ func TestListDependsOn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, deps, "an unknown id is no row")
 }
+
+// setRank gives a task its rank, as a reorder does.
+func setRank(t *testing.T, r *Repo, id, rank int64) {
+	t.Helper()
+	w := newWrite("seed_rank")
+	w.Bind("t", taskNode(id))
+	w.Set("s", "t", "t", helix.Props{helix.Prop(taskRank, w.I64("rank", rank))})
+	mustSend(t, r, w)
+}
+
+// rankOf reads a task's raw rank.
+func rankOf(t *testing.T, r *Repo, id int64) int64 {
+	t.Helper()
+	row, found, err := r.OneByID(t.Context(), id, taskRank)
+	require.NoError(t, err)
+	require.True(t, found)
+	return row.Int64(taskRank)
+}
+
+// seedOldTask stores a task the way one written before the rank exists
+// stands: every property of a concept write but `rank` — and, when withTime
+// is false, without `created_at` either.
+func seedOldTask(t *testing.T, r *Repo, b *Bundle, path string, createdAt int64, withTime bool) int64 {
+	t.Helper()
+	w := newWrite("seed_old_task")
+	props := helix.Props{
+		helix.Prop("key", w.Str("_key", b.Slug+"/"+path)), helix.Prop("bundle", w.Str("_bundle", b.Slug)),
+		helix.Prop("bundle_id", w.Str("_bundle_id", b.ID)), helix.Prop("path", w.Str("_path", path)),
+		helix.Prop("type", helix.ExprVal(okf.TaskType)), helix.Prop("status", helix.ExprVal(okf.TaskOpen)),
+		helix.Prop("version", helix.ExprVal(int64(1))),
+	}
+	if withTime {
+		props = append(props, helix.Prop("created_at", w.I64("_at", createdAt)))
+	}
+	w.Bind("c", helix.G().AddN(helixdb.LabelConcept, props))
+	id, ok := mustSend(t, r, w).ID("c")
+	require.True(t, ok)
+	return id
+}
+
+// hasRank says whether a task's node carries the rank property.
+func hasRank(t *testing.T, r *Repo, id int64) bool {
+	t.Helper()
+	row, found, err := r.OneByID(t.Context(), id, taskRank)
+	require.NoError(t, err)
+	require.True(t, found)
+	return row.Has(taskRank)
+}
+
+// The queue is in the board's order (P3g; journal 027): the lowest rank
+// first, whatever the path; a tie is in path order inside a page; a tie on
+// a page's boundary is not skipped — the bound is inclusive, and the rows
+// shown already are dropped.
+// The queue is in the board's order (P3g; journal 027): the lowest rank
+// first, whatever the path; a tie is in path order inside a page; a tie on
+// a page's boundary is not skipped — the bound is inclusive, and the rows
+// shown already are dropped.
+func TestClaimNextReadyTaskIsTheBoardsOrder(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "board")
+	a := seedTaskStatus(t, r, b, "tasks/a", okf.TaskOpen)
+	c := seedTaskStatus(t, r, b, "tasks/c", okf.TaskOpen)
+	mid := seedTaskStatus(t, r, b, "tasks/b", okf.TaskOpen)
+	setRank(t, r, c, 1)
+	setRank(t, r, a, 2)
+	setRank(t, r, mid, 3)
+	got, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tasks/c", got.Path, "the lowest rank is the queue's first, whatever the path")
+	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tasks/a", got.Path)
+	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tasks/b", got.Path, "the path order — the creation order of the seeds — is the default")
+
+	// A tie: two tasks at one rank come in path order, and before a higher one.
+	x := seedTaskStatus(t, r, b, "tasks/x-tie", okf.TaskOpen)
+	y := seedTaskStatus(t, r, b, "tasks/y-tie", okf.TaskOpen)
+	late := seedTaskStatus(t, r, b, "tasks/a-late", okf.TaskOpen)
+	setRank(t, r, x, 10)
+	setRank(t, r, y, 10)
+	setRank(t, r, late, 11)
+	for _, p := range []string{"tasks/x-tie", "tasks/y-tie", "tasks/a-late"} {
+		got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+		require.NoError(t, err)
+		require.True(t, ok)
+		assert.Equal(t, p, got.Path)
+	}
+
+	// A negative rank is a rank: the lowest comes first, and the first page
+	// — with no bound — reaches it.
+	low := seedTaskStatus(t, r, b, "tasks/z-below", okf.TaskOpen)
+	setRank(t, r, low, -5)
+	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tasks/z-below", got.Path)
+
+	// The prefix still narrows the queue, to a path prefix of the board.
+	p1 := seedTaskStatus(t, r, b, "work/first", okf.TaskOpen)
+	p2 := seedTaskStatus(t, r, b, "tasks/under-tasks", okf.TaskOpen)
+	setRank(t, r, p2, -9)
+	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "work", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, p1, got.ConceptID, "the prefix is a filter beside the order, not the order itself")
+	_, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "work", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	assert.False(t, ok, "nothing left under the prefix, whatever its rank elsewhere")
+	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "tasks/under-tasks", got.Path)
+}
+
+// A tie on the boundary of two pages: 49 tasks of their own rank, three at
+// one, two after. The second page reads from the last rank — inclusive — so
+// the tied ones behind the boundary come back, and the one shown already is
+// dropped: every task is taken once, the tied three between the others.
+func TestClaimNextReadyTaskTieAcrossPages(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "ties")
+	const n = candidatePage + 4
+	for i := range n {
+		id := seedTaskStatus(t, r, b, fmt.Sprintf("tasks/t%03d", i), okf.TaskOpen)
+		rank := int64(i + 1)
+		if i >= candidatePage-1 && i <= candidatePage+1 {
+			rank = candidatePage // three at one rank, across the boundary
+		}
+		setRank(t, r, id, rank)
+	}
+	var taken []string
+	for {
+		got, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+		require.NoError(t, err)
+		if !ok {
+			break
+		}
+		taken = append(taken, got.Path)
+	}
+	require.Len(t, taken, n, "each task once: a tie on the boundary is not skipped")
+	seen := map[string]bool{}
+	for _, p := range taken {
+		require.False(t, seen[p], "%s twice", p)
+		seen[p] = true
+	}
+	for i := range n {
+		require.True(t, seen[fmt.Sprintf("tasks/t%03d", i)])
+	}
+	at := map[string]int{}
+	for i, p := range taken {
+		at[p] = i
+	}
+	// Before the tie, the order is the rank's; the tied three stand together
+	// after the 49th and before the last two, in whatever order among them.
+	for i := 1; i < candidatePage-1; i++ {
+		require.Less(t, at[fmt.Sprintf("tasks/t%03d", i-1)], at[fmt.Sprintf("tasks/t%03d", i)], "ranks 1..49 in order")
+	}
+	// The tied three hold the three places after the 49th and before the
+	// last two — in whatever order among them: which of them the engine put
+	// on the first page is not promised.
+	places := []int{at[fmt.Sprintf("tasks/t%03d", candidatePage-1)], at[fmt.Sprintf("tasks/t%03d", candidatePage)], at[fmt.Sprintf("tasks/t%03d", candidatePage+1)]}
+	require.ElementsMatch(t, []int{candidatePage - 1, candidatePage, candidatePage + 1}, places)
+	assert.Equal(t, candidatePage+2, at[fmt.Sprintf("tasks/t%03d", candidatePage+2)])
+	assert.Equal(t, candidatePage+3, at[fmt.Sprintf("tasks/t%03d", candidatePage+3)])
+}
+
+// More tasks at one rank than a page holds, and every one of them blocked:
+// the page cannot tell them apart, and the queue ends — it does not read
+// the same page forever — with nothing ready. Unblocked, the fifty the page
+// holds are handed out one by one; the ten behind the page are not reached
+// by the store alone — a task the store claimed stays on it, its status
+// being the service's to write — and come forward through the service,
+// whose claim takes each off the page (TestClaimNextDrainsAPageOfOneRank).
+func TestClaimNextReadyTaskEndsPastAPageOfOneRank(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "flat")
+	dep := seedTaskStatus(t, r, b, "tasks/never-done", okf.TaskInProgress)
+	const n = candidatePage + 10
+	for i := range n {
+		id := seedTaskStatus(t, r, b, fmt.Sprintf("tasks/f%03d", i), okf.TaskOpen)
+		setRank(t, r, id, 5)
+		link(t, r, id, dep, okf.EdgeDependsOn)
+	}
+	_, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	assert.False(t, ok, "every task at one rank is blocked: nothing ready, and the queue ends")
+
+	setStatus(t, r, dep, okf.TaskDone) // unblocked — the dependency is done
+	taken := map[string]bool{}
+	for i := range candidatePage {
+		got, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "tasks/f", tokenID(1), "w1", testLease)
+		require.NoError(t, err)
+		require.True(t, ok, "claim %d", i+1)
+		require.False(t, taken[got.Path], "%s taken twice", got.Path)
+		taken[got.Path] = true
+	}
+	_, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "tasks/f", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	assert.False(t, ok, "the ten behind the page are not the store's to reach")
+}
+
+// The fill (P3g): a task written before the rank existed has none;
+// FillTaskRanks gives it `created_at`, the oldest ready first, and a second
+// pass finds nothing. A task without a rank is claimed after the fill.
+//
+// Where such a task stands BEFORE the fill is the engine's to say, and it
+// said two things on v0.0.21 (2026-12-05): a page ordered by `rank` with no
+// bound handed the nodes without the property back first in one run, and
+// left them out in another. Nothing here asserts it: the server fills at
+// its start, before its first claim, so no claim through the server meets
+// a rank-less task.
+func TestFillTaskRanks(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "old")
+	const base = 1_700_000_000_000
+	older := seedOldTask(t, r, b, "tasks/older", base, true)
+	newer := seedOldTask(t, r, b, "tasks/newer", base+5_000, true)
+
+	filled, err := r.FillTaskRanks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, filled)
+	assert.Equal(t, int64(base), rankOf(t, r, older), "the rank is the creation time, in milliseconds")
+	assert.Equal(t, int64(base+5_000), rankOf(t, r, newer))
+	filled, err = r.FillTaskRanks(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, filled, "idempotent: a second pass finds nothing")
+
+	for _, c := range []struct {
+		id   int64
+		path string
+	}{{older, "tasks/older"}, {newer, "tasks/newer"}} {
+		got, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+		require.NoError(t, err)
+		require.True(t, ok, c.path)
+		assert.Equal(t, c.path, got.Path, "claimed after the fill, the oldest ready first")
+		assert.Equal(t, c.id, got.ConceptID)
+	}
+	_, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
+	require.NoError(t, err)
+	assert.False(t, ok, "nothing is left")
+}
+
+// The fill writes nothing it should not: a rank that is already there — a
+// file's, a reorder's — stays, and a task without a creation time is left
+// as it is.
+func TestFillTaskRanksKeepsWhatIsThere(t *testing.T) {
+	r := newRepo(t)
+	ctx := t.Context()
+	b := seedBundle(t, r, "kept")
+	const base = 1_700_000_000_000
+	kept := seedOldTask(t, r, b, "tasks/kept", base, true)
+	setRank(t, r, kept, 7)
+	noTime := seedOldTask(t, r, b, "tasks/no-time", 0, false)
+	plain := seedOldTask(t, r, b, "tasks/plain", base, true)
+
+	filled, err := r.FillTaskRanks(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, filled, "one task had no rank and a creation time")
+	assert.Equal(t, int64(7), rankOf(t, r, kept), "a rank that is there stays")
+	assert.False(t, hasRank(t, r, noTime), "no creation time, no rank: left as it is")
+	assert.Equal(t, int64(base), rankOf(t, r, plain))
+}

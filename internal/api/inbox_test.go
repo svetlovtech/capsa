@@ -118,7 +118,7 @@ func TestAdminInboxInTimeMode(t *testing.T) {
 // — the concepts nearest to it, best first, with the heading and the excerpt
 // of the best chunk.
 func TestAdminInboxInVectorMode(t *testing.T) {
-	svc, h, admin, _ := inboxAPI(t, embed.NewFake(1024))
+	svc, h, admin, _ := inboxAPI(t, embed.NewFake(store.VectorDim))
 	tok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
 	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
@@ -235,7 +235,7 @@ func TestAdminInboxEpisode(t *testing.T) {
 // log, so the capture is proven to work.
 func TestAdminInboxLogsNoEpisodeText(t *testing.T) {
 	const secret = "the-queue-keeps-this-to-the-screen-7f3a9c"
-	for name, provider := range map[string]embed.Provider{"time": nil, "vector": embed.NewFake(1024)} {
+	for name, provider := range map[string]embed.Provider{"time": nil, "vector": embed.NewFake(store.VectorDim)} {
 		t.Run(name, func(t *testing.T) {
 			svc, h, admin, logs := inboxAPI(t, provider)
 			tok, err := svc.Authenticate(t.Context(), admin)

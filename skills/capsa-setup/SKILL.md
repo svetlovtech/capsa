@@ -35,8 +35,8 @@ outside:
 
 | the user has... | path |
 |---|---|
-| Docker, and "just make it work" | **A. Docker Compose** — one HelixDB server (the image capsa is tested on, `ghcr.io/helixdb/helixdb:v0.0.21`) + capsa in one command |
-| a HelixDB server already running — theirs, a team's, or the compose file's `helix` service alone | **B. Binary + their server**. capsa is tested on v0.0.21 and builds a missing index at its start; what another version does was not verified — say so, and run `capsa doctor` (step 3) before anything else |
+| Docker, and "just make it work" | **A. Docker Compose** — one HelixDB server (HelixDB 3.9.0, the image `ghcr.io/helixdb/helixdb:v0.0.21`) + capsa in one command |
+| a HelixDB server already running — theirs, a team's, or the compose file's `helix` service alone | **B. Binary + their server**. capsa is tested on HelixDB 3.9.0 and builds a missing index at its start; what another version does was not verified — say so, and run `capsa doctor` (step 3) before anything else |
 | no Docker at all, no server | **C. Fully native** — the binary, a HelixDB server on the host (the image's binary or a container), Ollama for embeddings, a service unit to keep it running |
 Ask the user which one, in one sentence, unless the answer is obvious. Do not
 install a server unasked: offer it, and let them choose. All three paths end in the same steps 2–8.
@@ -53,7 +53,8 @@ docker compose ps                # helix running, capsa running
 
 The clone is needed: the compose file builds the image from the checkout
 (`build: .`), so a directory that holds only `docker-compose.yml` fails with
-`failed to read dockerfile`. It starts `ghcr.io/helixdb/helixdb:v0.0.21` —
+`failed to read dockerfile`. It starts the HelixDB 3.9.0 image
+(`ghcr.io/helixdb/helixdb:v0.0.21`) —
 the HelixDB server capsa is tested on, its graph on the named volume `helixdata`,
 telemetry off — and capsa on `127.0.0.1:8116`; the server itself is published
 on `127.0.0.1:6969` (`CAPSA_HELIX_PORT` overrides the port), for a CLI on the
@@ -126,7 +127,7 @@ capsa version
 
 ### Path C — fully native (no Docker anywhere)
 
-**A HelixDB server on the host: v0.0.21, the version capsa is tested on.** The
+**A HelixDB server on the host: HelixDB 3.9.0, the version capsa is tested on.** The
 server is one binary, `helix-server`, and a directory that keeps its graph;
 there is nothing to create inside it — capsa builds the graph's indexes at its
 first start, and there are no migrations. How the binary gets onto the host,
@@ -190,11 +191,13 @@ directory on an encrypted volume and backups whose cipher is on. The README's
 named.
 
 **Embeddings without Docker: Ollama as a native app** (ollama.com — macOS,
-Windows, Linux). Pull a 1024-dimension model so it matches the stored vectors:
+Windows, Linux). Pull a model and check its native width: capsa asks the endpoint
+for `CAPSA_EMBEDDINGS_DIM` vectors (512 by default), and one that answers with
+the model's own width needs `CAPSA_EMBEDDINGS_DIM` set to it:
 
 ```bash
 ollama pull bge-m3               # or qwen3-embedding:0.6b — check the size first:
-ollama show bge-m3 | grep embedding   # must say "embedding length 1024"
+ollama show bge-m3 | grep embedding   # bge-m3 says "embedding length 1024"
 # without the CLI, the API says the same: bert.embedding_length
 curl -s localhost:11434/api/show -d '{"model":"bge-m3"}' | grep -o '"bert.embedding_length":[0-9]*'
 ```
@@ -282,7 +285,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_EMBEDDINGS_FALLBACK_URL`, `CAPSA_EMBEDDINGS_FALLBACK_API_KEY` | no | a second endpoint serving the same model, asked once when the first fails in a way that can change; it sees every text the first one does |
 | `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | no | `30`: how long one embeddings request gets, in seconds (at least 1). A batch that runs out of it is split in halves down to one text, so a slow local model embeds a few chunks at a time; raise it for a slow model |
 | `CAPSA_EMBEDDINGS_DATA_COLLECTION` | no | `deny` with OpenRouter: asks its providers not to keep the text (a request, not a guarantee); leave empty for any other endpoint |
-| `CAPSA_EMBEDDINGS_DIM` | no | `1024` by default, or the model's own width from 64 to 4096: the vector indexes and every stored vector take it, and a vector's identity carries it beside the model and the recipe (`<model>@512`; the bare name is 1024). Set it before the first import on a fresh server: a change of width on a graph that already holds vectors is not supported yet (the README says why) |
+| `CAPSA_EMBEDDINGS_DIM` | no | `512` by default, or the model's own width from 64 to 4096: the vector indexes and every stored vector take it, and a vector's identity carries it beside the model and the recipe (`<model>@768`; no width at 512 or at 1024). Set it before the first import on a fresh server: a change of width on a graph that already holds vectors is not supported yet (the README says why) |
 | `CAPSA_EMBEDDINGS_RECIPE` | no | `v2` by default (the concept's title before each chunk's text); `v1` is the breadcrumb and the chunk's text. A vector's identity is the model and the recipe, so switching it is this changed and `capsa index` run, like a model switch; an installation stored under `v1` runs `capsa index` once after the upgrade |
 | `CAPSA_FTS_NORM` | no | `0` by default: the word search is the engine's own (a word matched whole). `1` stores each chunk's normalised words — a Russian word as its stem — under an index of their own, and the word search reads it; chunks stored before it was turned on need `capsa index` once. |
 | `CAPSA_RERANK_BASE_URL` (+ `CAPSA_RERANK_API_KEY`, `CAPSA_RERANK_MODEL`, `CAPSA_RERANK_API`) | no | a rerank endpoint; empty = no reranker (see below) |
@@ -294,7 +297,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_INSTRUCTIONS_FILE` | no | empty = the built-in instructions every client reads; a file must hold something (at most 16 KiB) |
 
 **Embeddings — any OpenAI-compatible `/embeddings` endpoint. Ask the user
-which, with these options (the stored vectors are 1024-wide; the `dimensions`
+which, with these options (the stored vectors are 512-wide by default; the `dimensions`
 parameter is sent, so MRL models like OpenAI's `text-embedding-3-*` and
 Qwen3 fit; a model with another size is refused, and the message says what another
 width would take — the two vector indexes dropped and every vector made
@@ -303,14 +306,17 @@ again):**
 | option | `CAPSA_EMBEDDINGS_BASE_URL` | `CAPSA_EMBEDDINGS_MODEL` | key | notes |
 |---|---|---|---|---|
 | OpenRouter — one key, every model | `https://openrouter.ai/api/v1` | `qwen/qwen3-embedding-8b` (default, the benchmark winner: strict R@5 93 %) or `perplexity/pplx-embed-v2-context-0.6b` (90 %; also embeds images) | `CAPSA_EMBEDDINGS_API_KEY` | $0.010 per 1M tokens for the default (OpenRouter's catalogue, 2026-12-03); the provider sees the text it embeds — `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` asks it not to keep the text; `CAPSA_EMBEDDINGS_INPUT_TYPE=true` (default) |
-| OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | key | `dimensions=1024` is sent for you |
+| OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | key | `dimensions=512` is sent for you |
 | Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `bge-m3` (the measured local model: strict R@5 91 %) or `qwen3-embedding:0.6b` (1024 dims; not in the benchmark reports) | none | no query instruction to set; slow on a CPU (above) |
 | Text Embeddings Inference — private, fastest local | `http://127.0.0.1:8080/v1` | whatever TEI serves | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false` if the endpoint rejects the field |
 | vLLM — private | `http://127.0.0.1:8000/v1` | whatever vLLM serves | none | same |
 | none for now | *(empty)* | — | — | search runs on the words alone, in any script — BM25 on the engine's own index; a fallback, not a peer: on the benchmark corpus, through the product, the word search finds 59 % R@5 on the graph (56 % before the move to HelixDB) where the product's vectors find 80 % and 90 % with `rerank-3-lite` (`docs/eval/helixdb.md`). Stored chunks are embedded by the worker once a provider appears (`capsa index`) |
 
-Check a local model's size before committing to it: `ollama show <model> |
-grep embedding` must say 1024. After the first import with embeddings on,
+Check a local model's native width before committing to it: `ollama show <model> |
+grep embedding` says it (`bge-m3`: 1024). capsa asks for `CAPSA_EMBEDDINGS_DIM`
+(512 by default); an endpoint that answers with the model's own width whatever
+`dimensions` says is refused by name — then set `CAPSA_EMBEDDINGS_DIM` to that
+width before the first import. After the first import with embeddings on,
 `capsa stats` must show `pending_chunks: 0`; a search through MCP answers
 with `"mode": "vector"`.
 
@@ -366,7 +372,10 @@ a missing one built here as at every start; `storage` — a server that keeps
 every write in memory only gets a `warn` (the server's own device check may
 surface beside it as `storage.data_device`: a data directory on a rotating
 device — a warn, never a failure); then the server's own diagnostics,
-each a row of its own. `--fix` is accepted and adds nothing. An index that
+each a row of its own. `--fix` is accepted and adds nothing. `users` is a `warn` while no user of the
+console exists (nobody can sign in; its `fix` names `capsa user add --login
+NAME`) and `ok` with the count — a warn, never a failure: agents reach `/mcp`
+without a user. An index that
 exists with another definition is a failure and is never dropped: that is a
 person's decision, and the row's `fix` says so. A row with `"status": "warn"`
 leaves `"ready": true`: read its `fix` (the troubleshooting table has them).
@@ -393,6 +402,19 @@ also has the lint, task and skill routes (`docs/lint.md`,
 `docs/tasks-skills.md` §5), which the console does not show yet. For a
 long-lived install without Docker, use the service unit from Path C; compose
 has `restart: unless-stopped`.
+
+**The console behind a login.** `capsa user add --login NAME` makes a user of
+the console (the password is asked twice; `--password-stdin` reads the first
+line of the standard input); `capsa user list | passwd | disable | enable`
+manage them, and a disabled user's sessions are deleted in the same call.
+`POST /api/admin/login` answers a session in an `HttpOnly` cookie that the
+admin API alone reads — `/mcp` never reads a cookie — and the console, its
+files and the login answer a loopback peer alone. From another machine the
+user reaches the console through their own tunnel or a proxy on the same host
+(it must pass `Host` unchanged; `X-Forwarded-Proto: https` makes the cookie
+`Secure`); behind a proxy every browser is one peer to the login's throttle.
+The page at `/admin/` keeps its token gate until the new console is built, so
+the admin token in the browser tab is still how it opens.
 
 ## 5. Tokens
 
@@ -437,10 +459,12 @@ Claude Code:
 claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer <token>"
 ```
 
-Claude Desktop (`claude_desktop_config.json`), Cursor / Windsurf
-(`.cursor/mcp.json`), Cline — clients differ on the type name; use what the
-client's docs call Streamable HTTP (`"type": "streamable-http"` or `"http"`,
-or no type with `"url"`):
+Cursor / Windsurf (`.cursor/mcp.json`), Cline — clients differ on the type
+name; use what the client's docs call Streamable HTTP
+(`"type": "streamable-http"` or `"http"`, or no type with `"url"`). Claude
+Desktop has no entry of this kind for a remote server: add the URL as a
+connector in its settings, or use its local form, `capsa token create
+--client claude-desktop --transport stdio` (step 5):
 
 ```json
 {
@@ -453,6 +477,17 @@ or no type with `"url"`):
   }
 }
 ```
+
+A remote client can also say **who is calling** when it claims a task — a
+lease names a session, a harness and a machine beside its holder. Three
+headers do it, each an identifier of at most 100 characters, all optional:
+`X-Capsa-Session`, `X-Capsa-Harness`, `X-Capsa-Machine`. A header is static
+in a client's configuration, so it suits a machine or a harness that the
+client's own name (`clientInfo`, which capsa reads by itself over stdio and
+on an HTTP request that carries it — OpenCode 2.4.1 carries none on a
+`tools/call`, so name the harness in the header there) does not say;
+a value per session is the harness's own variable expansion to send, or the
+agent passes `session` to `task_claim` when its shell showed the id.
 
 OpenCode V2 (`~/.config/opencode/opencode.json` or the project's
 `opencode.json`) keeps its servers under `mcp.servers`; V1 takes the same
@@ -492,6 +527,13 @@ opencode --transport stdio` prints, with `ENV_FILE` set, is this shape:
   }
 }
 ```
+
+Over stdio the same three come from the server's **environment**, and they
+are not settings of capsa: `CAPSA_SESSION`, `CAPSA_HARNESS` and
+`CAPSA_MACHINE` in the entry's `environment` name who holds a claimed task
+(each an identifier of at most 100 characters; unset is unknown). Set what
+the harness truly knows — `"CAPSA_MACHINE": "{env:HOSTNAME}"` where the
+client expands variables — and nothing it does not: capsa never guesses.
 
 The token is in the process's environment, so give a stdio server the least
 token that suffices. Over stdio a client initializes the session before its
@@ -536,9 +578,10 @@ tools the user will see:
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
 | `okf_lint` | check a stored bundle, one concept, or a draft against OKF v0.3; `fix: none`, `dry_run` or `apply` | read; `write` for `apply` |
 | `task_create` | a task: `title`, `description?`, `path?`, `depends_on?[]`, `body?`, `derived_from?[]` (episodes it comes from) | write |
-| `task_list` | a bundle's open tasks by default (`status` for another one, `all` for every): status, dependencies, `ready`, the live lease | read |
-| `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one with `next: true` and `prefix?` | write |
-| `task_update` | `action: complete`, `fail` or `release`, with `reason?` | write |
+| `task_list` | a bundle's open tasks by default (`status` for another one, `all` for every): status, `rank` (the board's order, the lowest first), dependencies, `ready`, the live lease | read |
+| `task_claim` | take the lease of a task by `path` (again, to renew it), or of the next ready one — the board's order, the lowest `rank` first — with `next: true` and `prefix?` | write |
+| `task_update` | `action: complete`, `fail`, `cancel` or `release` on a task the token holds (`reason?` with `fail`); `cancel` on an open task and `reopen` on a closed one (`done`, `failed`, `cancelled`) by any writer | write |
+| `task_note` | a note in the task's journal — where a worker says where it stopped; a node behind the task — the owner's choice was open; this is the default taken; `bundle`, `path`, `text` (1–2 000 characters after trimming); the lease rule holds: the holder notes freely, another token's lease refuses, a task with no lease takes a note from any token; `capsa export` writes none and `capsa import` prunes nothing for them | write |
 | `skill_list` | the current skills of a bundle, by name | read |
 | `skill_get` | one skill by `name` — `content` is its `SKILL.md` and `files` its other files; with `file`, that file's text, windowed | read |
 | `skill_put` | store or update a skill under `skills/<name>`: `name`, `description`, `body`, `files` (the whole set of its files — omitted leaves them, `[]` removes them), `expected_version?`; one transaction | skills |
@@ -575,7 +618,10 @@ directories, and `docker compose exec capsa /capsa import --dir ~/notes/kb`
 fails with `open bundle root: ... no such file or directory`. Two types mean
 more: `type: Task` (a lifecycle in `status`:
 open, in_progress, done, failed, cancelled; dependencies in
-`x-capsa-depends-on`) and `type: Skill` (`name`, `description`; the body is
+`x-capsa-depends-on`; `x-capsa-rank` — an integer — is its place in the
+board's order, the order `task_claim next` follows; a task without one takes
+its creation time, and only the admin route `POST …/tasks/reorder` moves a
+task (`rank`, or `before` another task's path)) and `type: Skill` (`name`, `description`; the body is
 the instruction text). A skill is a folder: `<name>/SKILL.md` and the files
 it needs travel together (UTF-8 text, at most 64 KiB a file and 64 files a
 skill) — so `capsa import --dir <skills-root> --slug SLUG --skills` brings a
@@ -583,7 +629,7 @@ directory of Agent Skills in, and `capsa export --slug SLUG --dir DIR
 --skills` writes the folders back (`docs/skills.md`).
 
 ```bash
-capsa lint --dir ~/notes/kb                       # 46 rules against OKF v0.3; an error means not conformant
+capsa lint --dir ~/notes/kb                       # 47 rules against OKF v0.3; an error means not conformant
 capsa import --dir ~/notes/kb --slug kb            # --prune drops concepts deleted from the directory
 capsa stats                                       # concepts stored; pending = chunks still waiting for an embedding
 capsa index                                       # embeds pending chunks (needs an embeddings endpoint)
@@ -603,14 +649,15 @@ delete it — the document counts them (`claimed_left`) and stderr names the
 paths; import again once they are free. `capsa import` prints one JSON
 document: the statistics of the import with its indexing step inside
 (`embedded`: how many pending chunks were embedded; `failed`: how many the
-provider refused, each tried alone — they stay pending; `pending_chunks`:
-how many still wait).
+provider refused, each tried alone — they stay pending, and the key is
+printed only when there are some; `pending_chunks`: how many still wait).
 A large bundle on a slow local model: `--index=false` stores it at once and
 leaves every chunk pending. Re-importing is cheap: unchanged concepts (same
 content hash) are skipped, changed ones get a new version. To get the
 knowledge back out: `capsa export --slug kb --dir /tmp/kb` — the same
 files, plus a regenerated `index.md`, into an empty directory (a non-empty
 one is refused: `--yes` writes into it).
+The generated links percent-encode characters such as spaces and `#` in paths.
 
 A token limited to the new bundles is minted now, not before: `capsa token
 create --name <client>-<user> --scopes read,write --bundles kb`.
@@ -671,6 +718,9 @@ names that machine's env file.
 | `403` from `/api/admin` | the token has no `admin` scope | use the admin token |
 | `403` from `/api/admin/status`, `/stats`, `/queries`, `/audit`, `/tokens` | the admin token is restricted with `--bundles`: the routes of the whole installation need an unrestricted one | by design; mint `capsa token create --name admin --scopes admin` without `--bundles` for the whole installation |
 | any command exits 1: `... CAPSA_HELIX_URL is required (http://host:6969, the HelixDB server)` | no server is named | set `CAPSA_HELIX_URL` in the environment or the env file, then the command again |
+| doctor: `users`, `"status": "warn"`, `no user: nobody can sign in to the console` | no user was made yet — agents reach `/mcp` without one; a person cannot open a session | `capsa user add --login NAME`; `ready` stays true |
+| `404` from `/admin/` or `/api/admin/login` | the request's peer is not loopback: capsa bound wider than loopback, or a proxy on another host | by design — the console, its files and the login answer a loopback peer alone. Reach them through a tunnel to the loopback port, or a proxy on the same host |
+| `429` from `/api/admin/login` | the login or its peer has four failures inside the minute | wait a minute (`Retry-After: 60`); behind a proxy every browser is one peer |
 | doctor: `server`, `"status": "failed"`, `the server did not answer: ...` | the address or the port is wrong, the server is down, or a proxy in front of it refuses the request | read the reason after the colon — a connection refused is a server not listening on that port, an authentication error a proxy that wants `CAPSA_HELIX_API_KEY`; the row's `fix` says: check `CAPSA_HELIX_URL` and that the HelixDB server runs |
 | doctor: `server`, `"status": "failed"`, `the server answers but is not ready: ready=false, storage=...` | the server is up and still loading, or its storage is not what it reports | wait and run again; a storage that stays not ready is the server's own problem — its log says why |
 | doctor: `mode`, `"status": "failed"`, `the server is a "...": capsa writes, and needs the writer` | the address points at a server that is not the writer — its mode says which | `point CAPSA_HELIX_URL at the writer`, as the row's `fix` says |
@@ -690,7 +740,7 @@ names that machine's env file.
 | server log: `embedding provider failed, searching by words` | the embeddings endpoint is down, refuses the model, or returns another size | `curl` the endpoint's `/embeddings` with the model name; check `ollama show <model> \| grep embedding` says 1024 |
 | the endpoint answers `model not found` under Docker Compose | the model name does not reach the container, or the host's Ollama is not reachable from it | in the `.env` next to the compose file: `CAPSA_EMBEDDINGS_BASE_URL=http://host.docker.internal:11434/v1` and `CAPSA_EMBEDDINGS_MODEL=<model>`; both pass through the compose file |
 | search answers `"mode": "vector"` though a reranker is configured, with a `fallback_reason` | the reranker failed (key, model name, endpoint down) | read the reason; `curl -X POST $CAPSA_RERANK_BASE_URL/rerank ...` by hand |
-| `embeddings API returned N dimensions, want 1024` | the model's size differs | pick a 1024-dimension model; another width takes the two vector indexes dropped and every vector made again — a person's decision, not a setup step |
+| `embeddings API returned N dimensions, want 512` (or another width) | the endpoint answers with the model's own width and ignores `dimensions` (Ollama's `/v1/embeddings` is not verified to honour it) | before anything is stored, set `CAPSA_EMBEDDINGS_DIM` to the model's width (`1024` for `bge-m3` and `qwen3-embedding:0.6b`); on a graph that holds vectors another width takes the two vector indexes dropped and every vector made again — a person's decision, not a setup step |
 | `capsa export` exits 1: `directory is not empty: ... holds N entries and nothing was written` | the output directory is not empty — the plain export and `--skills` alike refuse to overwrite silently | an empty directory, or `--yes` to write into it (replacing the files of the same name) |
 | `capsa lint --fix` exits 1 | a dry run found something to change; nothing was written | `capsa lint --fix --yes` to write it |
 | `capsa lint --fix --yes`, `okf_lint` with `fix: apply` or the admin lint route stop with `fix <path>: the task is held by another token: <path> is held by <holder> until …` | a task of the bundle is claimed: a claimed task is its holder's to write, and the fix writes as a token — or, from the CLI, with none, which holds no lease | by design; the fixes before it stand. The fix lands when the lease ends or is released, or run it as the holder |
@@ -705,6 +755,8 @@ names that machine's env file.
 | `memory_store` answers `a verified event is added or changed, and only an "admin" token writes one` | the file carries a `verified` event that is new or changed, and the token is not an admin | by design: a person's badge is an admin's to write; drop the event from the file |
 | `task_claim` answers `task is claimed by another holder` | another token holds a live lease | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s), or claim the next ready task |
 | `task_update` answers `task is not claimed by this token` | the lease ran out and the server returned the task to `open`, or another token holds it | claim it again, then update |
+| `task_update` answers `... is done, not open or in progress` or `... is open, not a closed task` | `cancel` on a task that is not open or claimed, or `reopen` on one that is not closed | nothing to do: `reopen` a closed task first, or leave an open one |
+| `task_update` answers `... is held by another token (<holder>)` | `cancel` on a task another token has claimed, or `reopen` on a closed task whose lease another token left and the janitor has not cleared yet | wait for the lease (`CAPSA_TASK_LEASE_SECONDS`, 900 s); an *open* task is cancelled by any writer |
 | `memory_changes` answers `{"changes": [], "next_cursor": N}` on the first call | `since` was absent: a baseline at the head, nothing replayed — not an error | store `next_cursor` and ask again with `since: N`; `since: 0` for the whole history |
 | `memory_inbox` answers `"mode": "time"` with a `fallback_reason` | no embeddings provider (or it failed): episodes in time order, one cluster each, no candidates | set an endpoint for clusters and candidates; the agent can still read and consolidate the notes |
 | MCP client says the server is unreachable | the server binds loopback and the client runs elsewhere (container, VM, WSL) | expose it deliberately: a reverse proxy with TLS in front, or `CAPSA_HTTP_ADDR=0.0.0.0:8116` on a trusted network — tokens still gate every route |
