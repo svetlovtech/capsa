@@ -9,7 +9,7 @@
 
 **The question.** Which embedding model should capsa ship as its default, and which should the
 README name as the alternatives — on the graph, through the product? The line-up was read on
-2026-12-03/04; `qwen3-embedding-8b` won it and is the default. Until this page no model but the
+2026-12-03/04; `qwen3-embedding-8b` won it and was the default until 2026-12-06. Until this page no model but the
 default had been measured on the graph.
 
 **The answer by the rule — and the owner decided otherwise the same day: the default is `pplx-embed-v2` since 2026-12-06 (the end of this page, journal 040).** On the same 75 questions, in one run, no other model served
