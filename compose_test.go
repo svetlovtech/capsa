@@ -3,6 +3,7 @@ package capsa
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -197,13 +198,17 @@ var composePlugin = sync.OnceValue(func() error {
 // the given variables and nothing else in the environment, and returns the
 // capsa service's resolved environment: nil for a bare name whose variable
 // is unset, a pointer to "" for an entry resolved empty. It skips where the
-// compose plugin is not installed.
+// compose plugin is not installed. The project directory is an empty one, so
+// a .env beside the compose file — the operator's, on a host that follows
+// the README — is not read: the cases are what the environment alone makes.
 func composeConfig(t *testing.T, vars ...string) map[string]*string {
 	t.Helper()
 	if err := composePlugin(); err != nil {
 		t.Skipf("docker compose is not available: %v", err)
 	}
-	cmd := exec.Command("docker", "compose", "config")
+	compose, err := filepath.Abs("docker-compose.yml")
+	require.NoError(t, err)
+	cmd := exec.Command("docker", "compose", "--project-directory", t.TempDir(), "-f", compose, "config")
 	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, vars...)
 	out, err := cmd.Output()
 	require.NoError(t, err)
