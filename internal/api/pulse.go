@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/httpx"
 )
@@ -16,11 +17,14 @@ import (
 func (h *Handler) pulse(w http.ResponseWriter, r *http.Request) {
 	tok := adminToken(r)
 	days := httpx.QueryInt(r, "days", 0)
-	changes, err := h.svc.ChangesByDay(r.Context(), tok, days)
+	// One clock for both counts: a request that crosses midnight counts one
+	// window, not the changes of one day and the searches of the next.
+	now := time.Now()
+	changes, err := h.svc.ChangesByDay(r.Context(), tok, days, now)
 	if err != nil {
 		respond(w, nil, err)
 		return
 	}
-	queries, err := h.svc.QueriesByHour(r.Context(), tok, days)
+	queries, err := h.svc.QueriesByHour(r.Context(), tok, days, now)
 	respond(w, map[string]any{"changes": changes, "queries": queries}, err)
 }

@@ -84,9 +84,10 @@ type QueryHours struct {
 }
 
 // pulseWindow is the window the pulse counts: the token's bundles — a
-// bundle outside its list is in no count — and the first day (UTC) of the
-// days asked, today among them. days 0 is the default, anything else is
-// clamped to 1..MaxPulseDays. No token is no count: ErrForbidden.
+// bundle outside its list is in no count — and the window's first day: the
+// UTC calendar's, whatever zone the server keeps. days 0 is the default,
+// anything else is clamped to 1..MaxPulseDays. No token is no count:
+// ErrForbidden.
 func pulseWindow(tok *store.Token, days int, now time.Time) (bundleIDs []string, since time.Time, n int, err error) {
 	if tok == nil {
 		return nil, time.Time{}, 0, fmt.Errorf("the pulse: %w", ErrForbidden)
@@ -95,18 +96,20 @@ func pulseWindow(tok *store.Token, days int, now time.Time) (bundleIDs []string,
 		days = DefaultPulseDays
 	}
 	days = min(max(days, 1), MaxPulseDays)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	u := now.UTC()
+	today := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 	return tok.BundleIDs, today.AddDate(0, 0, -(days - 1)), days, nil
 }
 
 // ChangesByDay counts the change feed by day and by kind from the window's
-// first day to today — the rows the feed shows, in the token's bundles.
-// Days is oldest first, the empty days among them; Kinds is every kind a day
-// counts, in the feed's order; Actors is who wrote. When the window holds
-// more rows than the walk reads, Cut is true, the rows counted are the newest
-// and Oldest is the first day counted.
-func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int) (*ChangeDays, error) {
-	bundleIDs, since, n, err := pulseWindow(tok, days, time.Now())
+// first day to today — the rows the feed shows, in the token's bundles. The
+// window is taken against now, the caller's clock: the pulse's two counts
+// take one. Days is oldest first, the empty days among them; Kinds is every
+// kind a day counts, in the feed's order; Actors is who wrote. When the
+// window holds more rows than the walk reads, Cut is true, the rows counted
+// are the newest and Oldest is the first day counted.
+func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, now time.Time) (*ChangeDays, error) {
+	bundleIDs, since, n, err := pulseWindow(tok, days, now)
 	if err != nil {
 		return nil, err
 	}
@@ -169,9 +172,9 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int) 
 // QueriesByHour counts the query log by weekday and hour and by hour of the
 // day over the window, in the token's bundles. Cells is 7 × 24, the weekday
 // first; Hours is the 24 lines under the heat map. Cut and Oldest are as in
-// ChangesByDay.
-func (s *Service) QueriesByHour(ctx context.Context, tok *store.Token, days int) (*QueryHours, error) {
-	bundleIDs, since, _, err := pulseWindow(tok, days, time.Now())
+// ChangesByDay, whose clock this takes too.
+func (s *Service) QueriesByHour(ctx context.Context, tok *store.Token, days int, now time.Time) (*QueryHours, error) {
+	bundleIDs, since, _, err := pulseWindow(tok, days, now)
 	if err != nil {
 		return nil, err
 	}

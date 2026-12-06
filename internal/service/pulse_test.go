@@ -55,7 +55,7 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 	free := &store.Token{Name: "test", Scopes: []string{store.ScopeAdmin}}
 	restricted := &store.Token{Name: "test", Scopes: []string{store.ScopeAdmin}, BundleIDs: []string{ids["ops"]}}
 
-	days, err := svc.ChangesByDay(t.Context(), restricted, 7)
+	days, err := svc.ChangesByDay(t.Context(), restricted, 7, time.Now())
 	require.NoError(t, err)
 	require.Len(t, days.Days, 7)
 	assert.Equal(t, 2, days.Rows, "only its own bundle's writes")
@@ -64,7 +64,7 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 	assert.ElementsMatch(t, []ActorCount{{Actor: "alice", Changes: 1}, {Actor: "bob", Changes: 1}}, days.Actors)
 	assert.False(t, days.Cut)
 
-	hours, err := svc.QueriesByHour(t.Context(), restricted, 7)
+	hours, err := svc.QueriesByHour(t.Context(), restricted, 7, time.Now())
 	require.NoError(t, err)
 	assert.Equal(t, 3, hours.Rows, "only its own bundle's searches; the one of every bundle is in none")
 	sum := 0
@@ -77,11 +77,11 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 	// An unrestricted token sees every bundle. A line's p50 and p95 are the
 	// nearest rank of its hour's latencies: between the smallest and the
 	// largest the fixture wrote, and in order.
-	days, err = svc.ChangesByDay(t.Context(), free, 0)
+	days, err = svc.ChangesByDay(t.Context(), free, 0, time.Now())
 	require.NoError(t, err)
 	assert.Len(t, days.Days, DefaultPulseDays)
 	assert.Equal(t, 4, days.Rows)
-	hours, err = svc.QueriesByHour(t.Context(), free, 0)
+	hours, err = svc.QueriesByHour(t.Context(), free, 0, time.Now())
 	require.NoError(t, err)
 	assert.Equal(t, 6, hours.Rows)
 	assert.Equal(t, 6, sumHours(hours, func(l HourLine) int { return l.Queries }))
@@ -97,9 +97,9 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 	}
 	assert.Len(t, hours.Cells, 7*24, "every weekday and hour is a cell, the empty ones among them")
 
-	_, err = svc.ChangesByDay(t.Context(), nil, 0)
+	_, err = svc.ChangesByDay(t.Context(), nil, 0, time.Now())
 	assert.ErrorIs(t, err, ErrForbidden, "no token is no count")
-	_, err = svc.QueriesByHour(t.Context(), nil, 0)
+	_, err = svc.QueriesByHour(t.Context(), nil, 0, time.Now())
 	assert.ErrorIs(t, err, ErrForbidden)
 }
 
@@ -124,4 +124,37 @@ func TestNearestRank(t *testing.T) {
 		21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50,
 		51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80,
 		81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100}, 0.50))
+}
+
+// aDayApart is a fixed zone whose calendar is a day away from UTC's at the
+// instant given: behind it in the forenoon, ahead of it in the afternoon.
+func aDayApart(utc time.Time) *time.Location {
+	if utc.Hour() < 12 {
+		return time.FixedZone("behind", -(utc.Hour()+1)*3600) // 23:00 yesterday at the latest
+	}
+	return time.FixedZone("ahead", (24-utc.Hour())*3600) // 00:00 tomorrow at the earliest
+}
+
+// The window's first day is the UTC calendar's whatever zone the server
+// keeps: read from a zone whose date is a day away, the window still starts
+// on UTC's yesterday and spans the days asked, clamped.
+func TestPulseWindowIsTheUTCCalendar(t *testing.T) {
+	tok := &store.Token{Name: "test", Scopes: []string{store.ScopeAdmin}}
+	utc := time.Now().UTC()
+	local := utc.In(aDayApart(utc))
+	assert.NotEqual(t, utc.Format(pulseDay), local.Format(pulseDay), "the zone's calendar is a day away")
+
+	bundles, since, n, err := pulseWindow(tok, 2, local)
+	require.NoError(t, err)
+	assert.Nil(t, bundles)
+	assert.Equal(t, 2, n)
+	assert.Equal(t, utc.AddDate(0, 0, -1).Format(pulseDay), since.Format(pulseDay))
+	_, since, n, err = pulseWindow(tok, 999999, local)
+	require.NoError(t, err)
+	assert.Equal(t, MaxPulseDays, n)
+	assert.Equal(t, utc.AddDate(0, 0, -(MaxPulseDays-1)).Format(pulseDay), since.Format(pulseDay))
+	_, since, n, err = pulseWindow(tok, 0, local)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultPulseDays, n)
+	assert.Equal(t, utc.AddDate(0, 0, -(DefaultPulseDays-1)).Format(pulseDay), since.Format(pulseDay))
 }
