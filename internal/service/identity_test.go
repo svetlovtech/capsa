@@ -21,7 +21,7 @@ import (
 // width it is another identity, and a vector of another width is never ranked
 // with the configured one.
 func TestVectorIdentityCarriesTheWidth(t *testing.T) {
-	assert.Equal(t, "", VectorIdentity("", false, 768), "no model: no identity")
+	assert.Empty(t, VectorIdentity("", false, 768), "no model: no identity")
 	assert.Equal(t, "m", VectorIdentity("m", false, store.VectorDim), "the shipped width keeps the bare name")
 	assert.Equal(t, "m@v2", VectorIdentity("m", true, store.VectorDim), "and the recipe's form")
 	assert.Equal(t, "m", VectorIdentity("m", false, store.FirstVectorDim), "the first width keeps the bare name too: a graph stored at it stays valid")

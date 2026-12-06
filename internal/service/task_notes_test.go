@@ -64,7 +64,7 @@ func TestTaskNotesThroughTheService(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, claimed.Notes, 2, "the head of the journal rides the claim's own request: the two notes written before, newest first")
 	assert.Equal(t, first.ID, claimed.Notes[1].ID)
-	assert.Equal(t, claimed.Path, "tasks/a")
+	assert.Equal(t, "tasks/a", claimed.Path)
 	_, err = svc.NoteTask(t.Context(), rival, "kb", "tasks/a", "rival's word")
 	require.ErrorIs(t, err, store.ErrLeaseHeld)
 	assert.Contains(t, err.Error(), worker.Name)

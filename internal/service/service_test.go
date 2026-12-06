@@ -565,7 +565,7 @@ func TestTokenScopesAndBundles(t *testing.T) {
 	assert.ErrorIs(t, err, ErrForbidden)
 	id, err := svc.Remember(t.Context(), tok, "ops", "tried X, failed because of Y")
 	require.NoError(t, err)
-	assert.Greater(t, id, int64(0))
+	assert.Positive(t, id)
 	_, err = svc.Remember(t.Context(), tok, "ops", "  ")
 	assert.Error(t, err)
 
@@ -918,7 +918,7 @@ func TestSearchWithReranker(t *testing.T) {
 	assert.Equal(t, "fake-reranker", res.Reranker)
 	assert.False(t, res.LowConfidence)
 	require.Len(t, res.Hits, 3)
-	assert.Equal(t, rr.seen, 3, "the reranker saw every candidate")
+	assert.Equal(t, 3, rr.seen, "the reranker saw every candidate")
 	for i := 1; i < len(res.Hits); i++ {
 		assert.GreaterOrEqual(t, res.Hits[i-1].Score, res.Hits[i].Score, "scores are the reranker's and descend")
 	}

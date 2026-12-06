@@ -851,7 +851,7 @@ func TestInboxWordsFindsTheWaitingEpisodes(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoBundle, "a bundle outside the token's restriction answers like an unknown one")
 	page, err = svc.InboxWords(ctx, restricted, "other", "harbor", 0)
 	require.NoError(t, err)
-	assert.Equal(t, 1, len(page.Episodes), "the token's own bundle is read")
+	assert.Len(t, page.Episodes, 1, "the token's own bundle is read")
 }
 
 // A listing carries no score: the field is the words' page alone.

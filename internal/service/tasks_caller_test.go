@@ -62,8 +62,8 @@ func TestTaskClaimNamesTheCaller(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "ses_2", lease.Session)
-	assert.Equal(t, "", lease.Machine, "absent on the node")
-	assert.Equal(t, "", lease.Harness)
+	assert.Empty(t, lease.Machine, "absent on the node")
+	assert.Empty(t, lease.Harness)
 	row = mustAudit(t, f.repo, "task.claim", "tasks/b")
 	var detail map[string]any
 	require.NoError(t, json.Unmarshal(row.Detail, &detail))

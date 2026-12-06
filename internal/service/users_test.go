@@ -338,7 +338,7 @@ func TestLoginRefusalsAreAlikeAndTheirRows(t *testing.T) {
 			require.Equal(t, "user:alice", row.Actor)
 		}
 	}
-	require.Equal(t, `{"peer":"10.0.0.9","reason":"password"}`, unknown)
+	require.JSONEq(t, `{"peer":"10.0.0.9","reason":"password"}`, unknown)
 	assertNoPassword(t, rows, testPassword, "wrong password", "nobody")
 }
 
