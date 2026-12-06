@@ -99,7 +99,7 @@ func TestPasswordHashHoldsTheScheme(t *testing.T) {
 	require.False(t, verifyPassword("pbkdf2-sha256$600000$!$!", testPassword), "a salt that is not base64url refuses")
 	// A user is never JSON with its hash, and a hash of another make
 	// refuses: the count is the string's own.
-	other, err := pbkdf2Encoded(testPassword, []byte("0123456789abcdef"), 1000, keyBytes)
+	other, err := pbkdf2Encoded(testPassword, []byte("0123456789abcdef"), 1000)
 	require.NoError(t, err)
 	require.True(t, verifyPassword(other, testPassword))
 	require.False(t, verifyPassword(other, "another password"))
@@ -516,7 +516,7 @@ func TestThePasswordHashIsPBKDF2HMACSHA256(t *testing.T) {
 		require.NoError(t, err)
 		want := "pbkdf2-sha256$" + strconv.Itoa(k.iter) + "$" +
 			base64.RawURLEncoding.EncodeToString(k.salt) + "$" + base64.RawURLEncoding.EncodeToString(block)
-		stored, err := pbkdf2Encoded(k.password, k.salt, k.iter, keyBytes)
+		stored, err := pbkdf2Encoded(k.password, k.salt, k.iter)
 		require.NoError(t, err)
 		require.Equal(t, want, stored, "RFC 7914, section 11: %q", k.password)
 		require.True(t, verifyPassword(stored, k.password), "verified by the same function")

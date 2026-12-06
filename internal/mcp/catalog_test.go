@@ -86,7 +86,7 @@ type catalogSizes struct {
 const hundredthsPerToken = 421
 
 // estTokens is the estimate of a byte count's tokens.
-func estTokens(bytes int) int { return (bytes*100 + hundredthsPerToken/2) / hundredthsPerToken }
+func estTokens(size int) int { return (size*100 + hundredthsPerToken/2) / hundredthsPerToken }
 
 func measure(tool *gomcp.Tool) catalogSizes {
 	size := func(v any) int {
@@ -137,7 +137,7 @@ var groupSets = []struct {
 }
 
 // catalogBytes is the size of a group set's tools/list result, compact.
-func catalogBytes(t *testing.T, groups []string) (tools *gomcp.ListToolsResult, instructions string, bytes int) {
+func catalogBytes(t *testing.T, groups []string) (tools *gomcp.ListToolsResult, instructions string, size int) {
 	t.Helper()
 	tools, instructions = listedTools(t, allScopes, groups)
 	raw, err := json.Marshal(tools)
@@ -307,7 +307,7 @@ func TestCatalogRatchet(t *testing.T) {
 	assert.False(t, lintTool.Annotations.ReadOnlyHint, "okf_lint writes on fix: apply: not read-only")
 	for _, set := range groupSets {
 		t.Run(set.name, func(t *testing.T) {
-			tools, instructions, bytes := catalogBytes(t, set.groups)
+			tools, instructions, size := catalogBytes(t, set.groups)
 			// 841 measured (2026-12-05): 803 before the rewrite, +38 for the
 			// queue, `fields` and the words — under the 850 the cap held.
 			assert.LessOrEqual(t, len(instructions), 850, "the instructions stay short: 841 measured")
@@ -332,7 +332,7 @@ func TestCatalogRatchet(t *testing.T) {
 				name      string
 				got, most int
 			}{
-				{"tools/list", bytes, ceiling.total},
+				{"tools/list", size, ceiling.total},
 				{"the descriptions", sum.description, ceiling.descriptions},
 				{"the input schemas", sum.input, ceiling.input},
 				{"the output schemas", sum.output, ceiling.output},

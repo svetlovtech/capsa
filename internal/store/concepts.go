@@ -86,10 +86,14 @@ var conceptProps = []string{"$id", "bundle_id", "path", "type", "title", "descri
 	"stale_malformed", "superseded_by", "trust_tier", "frontmatter", "body", "content", "content_hash",
 	"version", "created_by", "created_at", "updated_at", taskRank}
 
-// readConcept is the concept under the key with its chunks and its files, in
-// one snapshot: the read a writer that checks the chunks sends after its
-// write. A concept that is not there is a zero read, not an error.
-func (r *Repo) readConcept(ctx context.Context, key string) (conceptRead, error) { //nolint:unparam // read by the tests alone, each of one concept
+// readConcept is the concept under the key with its chunks — their vectors
+// and the models that made them — and its files, in one snapshot: a seam for
+// the tests alone (chunks_test.go and concepts_test.go read what a write
+// stored per chunk). The product reads a concept's chunks without their
+// vectors (readConceptOf): 4.2 KB a chunk each way, and no read of the
+// product sends a vector back. A concept that is not there is a zero read,
+// not an error.
+func (r *Repo) readConcept(ctx context.Context, key string) (conceptRead, error) { //nolint:unparam // a seam for the tests alone
 	return r.readConceptAs(ctx, key, "ord", "heading", "text", "embedding", "embedding_model", "pending")
 }
 
