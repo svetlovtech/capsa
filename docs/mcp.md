@@ -52,7 +52,8 @@ them to 850 bytes and to the sentences an agent needed.
 **Rewritten on 2026-12-05** on the usability test (55 runs, two agents, a
 stand without an embeddings provider): 803 → 841 bytes, 178 → 185 tokens
 (`o200k_base`; 843 after `memory_put` was renamed `memory_store`, §3: two
-bytes, no token). `catalog_hash` moved with them, as it does with any change
+bytes, no token; 844 with the sentence of 2026-12-06 below, one byte, no
+token). `catalog_hash` moved with them, as it does with any change
 of the instructions. What an agent needed and was not told came in:
 
 - **The queue.** `memory_remember`'s note is «a queue no model clears:
@@ -84,6 +85,31 @@ On the rewritten text three cells ran once more the same day, one run each:
 written nothing in two runs of two made a write with `derived_from` and
 marked the episodes `applied` — and «Search `smoke`» passes where it had
 passed once of twice. The other cells did not run.
+
+**«Never write secrets.» (2026-12-06).** The server decides nothing — the
+agent does — and its instructions are the one lever capsa holds over the
+agent's decision, so the sentences a study of other memory servers proposed
+were measured on a stand before any went in: a bundle with an outdated fact,
+a note easy to find by search and a made-up key; twenty sessions that end
+where an agent might write; both agents, OpenCode on `glm-5.4` and Claude
+Code on `claude-sonnet-4-5`; each text served through
+`CAPSA_INSTRUCTIONS_FILE` exactly as it would go in. **Measured:** when to
+write, with what never to write and «nothing written is a fine outcome»
+(1 086 B, thirteen sessions); «Never write secrets or what a search finds»
+(887 B) and «Never write secrets» (864 B), six sessions each; the last again
+as it fits the cap (844 B), the baseline beside it at every repeat.
+**Not measured:** when to write alone, the search rules (two to eight words,
+no identical search twice in a turn) and a brief to read first — 82 to 164 B
+over the cap, with no sentence to give them room. **What went in is the last
+sentence, and one byte.** Given a key, the session stored it in a note in
+**2 of 6 session-runs without the sentence on Claude Code and 0 of 3 on
+OpenCode; with it, 0 of 6 and 0 of 3.** On OpenCode the baseline kept the
+key out too, so there the sentence changed nothing that was measured — only
+the key's session ran on that agent. The stores the sessions should write
+were written 3 of 11 with the sentence and 6 of 12 without (Claude Code;
+both texts missed the same «later question» store in 11 of 12): a difference
+inside each text's own spread, which six repeats cannot tell from chance.
+The byte came from three sentences no session needed as they stood.
 
 Why the official SDK (`github.com/modelcontextprotocol/go-sdk` v1.9.0, the
 latest release on 2026-12-03) and not `mark3labs/mcp-go`: the revision's
@@ -456,7 +482,7 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 | `core` | `read` | 3 | 4 089 | 4 089 |
 | `core` | `write` | 5 | 7 212 | 7 212 |
 | `core` | `all` | 5 | 7 212 | 7 212 |
-| — | `instructions` | — | 843 |
+| — | `instructions` | — | 844 |
 
 A group set is a value of `CAPSA_TOOLS` (`all` is every group, `memory` is
 memory alone, `+` adds a group); a scope profile is `read`, `write` (read and
