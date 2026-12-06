@@ -70,7 +70,7 @@ type resolved struct {
 }
 
 // episodes is the ids a write cites, nil for none.
-func (o writeOptions) episodes() []int64 {
+func (o *writeOptions) episodes() []int64 {
 	if o.derivedFrom == nil {
 		return nil
 	}
@@ -158,7 +158,7 @@ func writeOpts(opts []WriteOption) writeOptions {
 // storeOptions is the repository's view of the options of a write. The audit
 // row's detail carries the episodes a write cites, beside what the write
 // itself adds: identifiers, never a text.
-func (o writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
+func (o *writeOptions) storeOptions(tok *store.Token) store.WriteOptions {
 	detail := o.detail
 	if o.derivedFrom != nil {
 		detail = make(map[string]any, len(o.detail)+1)
