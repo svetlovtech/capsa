@@ -207,7 +207,7 @@ func (s *Server) inbox(ctx context.Context, _ *gomcp.CallToolRequest, in inboxIn
 		// the form a long note takes, and fitEpisode measures the window
 		// with the line in it.
 		out.Banner = inboxBanner
-		out.Episode = s.fitEpisode(e, in)
+		out.Episode = s.fitEpisode(e, &in)
 		return nil, out, nil
 	}
 	if in.Q != "" {
@@ -244,7 +244,7 @@ func (s *Server) inbox(ctx context.Context, _ *gomcp.CallToolRequest, in inboxIn
 // fitEpisode is one episode's text in a window, the way memory_get pages a
 // file: the service windows an episode at 4 KiB, and a byte budget smaller
 // than that cuts the window further — a copy of the row, the answer saying so.
-func (s *Server) fitEpisode(e *service.InboxEpisode, in inboxInput) *service.InboxEpisode {
+func (s *Server) fitEpisode(e *service.InboxEpisode, in *inboxInput) *service.InboxEpisode {
 	if s.fits(&inboxOutput{Banner: inboxBanner, Episode: e}) {
 		return e
 	}
