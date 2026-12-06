@@ -1738,7 +1738,7 @@ func TestPutExpectedVersion(t *testing.T) {
 	assert.Equal(t, true, r["created"])
 	assert.Equal(t, true, r["changed"], "always said")
 	assert.Equal(t, float64(1), r["version"])
-	assert.Equal(t, "Error: memory_store: notes/n exists, at version 1; memory_get it, then put with expected_version 1 — or another path",
+	assert.Equal(t, "Error: memory_store: notes/n exists, at version 1; memory_get it, then memory_store it with expected_version 1 — or another path",
 		e.fails("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nOther.\n","expected_version":0}`))
 	// An existing path is left as it was.
 	get := e.must("memory_get", `{"bundle":"ops","path":"notes/n"}`)
@@ -1960,6 +1960,22 @@ func TestDiscover(t *testing.T) {
 	assert.Contains(t, raw, `"requested":"2027-01-01"`)
 	status, raw = ask("1900-01-01")
 	assert.Equal(t, http.StatusBadRequest, status, raw)
+}
+
+// An unknown JSON-RPC method under the revision is answered as JSON-RPC — a
+// -32601 error over HTTP 404, as SEP-2575 asks — never as 400 in plain text.
+// A request that names no version at all is the SDK's: it is read as
+// 2025-03-26 and answered in plain text, before any middleware of ours runs
+// (the acceptance test of 2026-12-06 met that one).
+func TestUnknownMethodIsAJSONRPCError(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	body := []byte(`{"jsonrpc":"2.0","id":1,"method":"memory_nothing","params":{"query":"x"}}`)
+	status, raw := e.post("memory_nothing", body, nil)
+	assert.Equal(t, http.StatusNotFound, status, raw)
+	assert.Contains(t, raw, "-32601", raw)
+	assert.Contains(t, raw, `memory_nothing`, raw)
+	assert.Contains(t, raw, `"jsonrpc":"2.0"`, raw)
 }
 
 func TestTransportRules(t *testing.T) {
