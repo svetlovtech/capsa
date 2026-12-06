@@ -326,10 +326,10 @@ docker compose exec capsa /capsa token create --name guide-agent --scopes read,w
             <details>
               <summary>Other ways to install</summary>
               <p>
-                Build from <code>main</code> with Go 1.27 using
-                <code>go install github.com/svetlovtech/capsa/cmd/capsa@main</code>, or run the
-                <code>ghcr.io/svetlovtech/capsa:edge</code> image alongside HelixDB.
-                <a href="https://github.com/svetlovtech/capsa#get-it">Check the release status and installation commands</a>.
+                The release is <code>0.2.0</code>: install it with Go 1.27 using
+                <code>go install github.com/svetlovtech/capsa/cmd/capsa@v0.2.0</code>, or run the
+                <code>ghcr.io/svetlovtech/capsa:0.2.0</code> image alongside HelixDB.
+                <a href="https://github.com/svetlovtech/capsa#get-it">The Linux packages, Scoop and Homebrew are in the install table</a>.
               </p>
             </details>
             <details>
@@ -595,7 +595,7 @@ CAPSA_EMBEDDINGS_MODEL=bge-m3</code></pre>
                 </dd>
               </div>
               <div>
-                <dt>Vector search <small>Qwen3-Embedding-8B</small></dt>
+                <dt>Vector search <small>measured with Qwen3-Embedding-8B</small></dt>
                 <dd>
                   <meter min="0" max="100" value="80" aria-label="Vector search recall">80%</meter><b>80%</b>
                 </dd>

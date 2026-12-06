@@ -1,5 +1,124 @@
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
+The first release of the build on HelixDB — the one the README describes. **In short, by lane** — what a reader of
+the release looks for; the record of every line, written as it landed, follows below under Added, Changed, Removed
+and Fixed.
+
+**Added**
+
+- **storage** — The store is HelixDB: one server named by `CAPSA_HELIX_URL` (`CAPSA_HELIX_API_KEY` for an
+  authenticating proxy), tested on the image `v0.0.21` (engine 3.9.0). The graph's indexes are built at every
+  process's start; a write is one request whose audit row is its last entry (a refused write writes no row); a page is
+  a native read with one bound; `capsa doctor` says whether the server is reached and ready, and whether it keeps its
+  graph in memory only.
+- **search** — A search by meaning and by words, and no LLM is called in either: the engine's vector index over the
+  query's embedding, and its BM25 over a chunk's text with its own tokeniser — no language named, every chunk in the
+  index from its write. Measured on the graph through the product, 75 questions, 1024 wide
+  ([`docs/eval/models.md`](docs/eval/models.md), [`docs/eval/helixdb.md`](docs/eval/helixdb.md),
+  [`docs/eval/presets.md`](docs/eval/presets.md), 2026-12-05): the default model, `pplx-embed-v2`, 84.3 % R@5 with
+  recipe `v2`; the former default, `Qwen/Qwen3-Embedding-8B`, 80.0 % by the vectors under `v1` and 88.6 % under `v2`,
+  90.0 % with the cross-encoder `rerank-3-lite` over `v1` — opt-in (`CAPSA_RERANK_BASE_URL`), it judges the best chunk
+  of each of the first twenty concepts; the words alone, 58.6 %.
+- **search** — `CAPSA_EMBEDDINGS_RECIPE` (`v2`: the concept's title before the chunk's text — for `qwen3-embedding-8b`,
+  88.6 % against 80.0 % R@5, [`docs/eval/presets.md`](docs/eval/presets.md)) and `CAPSA_EMBEDDINGS_DIM`; a vector's identity is the model,
+  the recipe and the width, recorded per chunk — one of another identity is never ranked, and `capsa index` makes it
+  again. `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS`, a same-model fallback endpoint, the cache of the query vectors, and
+  `CAPSA_FTS_NORM` (the Russian normalisation of the word search, opt-in).
+- **mcp** — The MCP server on the official Go SDK, revision 2026-07-28: a stateless core at `/mcp` and the same tools
+  over stdio (`capsa mcp`). Twenty-one tools in five groups on by default (`CAPSA_TOOLS`), an `outputSchema` a tool, a byte budget on
+  every answer (`CAPSA_MCP_MAX_RESULT_BYTES`), `expected_version` and `changed` on every write of a concept, `fields` on
+  `memory_search` and `memory_list`, `memory_edit` (a section edit), `memory_changes` (the change feed over the audit
+  log, identifiers only), and `memory_inbox` by words (`q`) — 80.0 % R@5 against 72.5 % for a vector over the same
+  episodes ([`docs/eval/inbox_words.md`](docs/eval/inbox_words.md)). `memory_put` is renamed `memory_store`; the old
+  name answers for one release. The contract is [`docs/mcp.md`](docs/mcp.md).
+- **mcp** — `memory_grep`: a literal search — the lines that hold a `needle` as written, with their context — the tool
+  of a sixth group, `literal`, off by default (`CAPSA_TOOLS=memory,consolidate,literal`); a literal, never a pattern,
+  and no model, no query-log row. And a token carries tool groups of its own: `capsa token create --tools core` gives
+  the five tools every agent needs, and the catalog a token is shown is the installation's groups met with its own
+  ([`docs/mcp.md`](docs/mcp.md) §3, [journal 038](docs/journal/038-2026-12-06-a-token-carries-its-own-tool-groups-and-core-is-no-default.md)).
+- **consolidation** — The queue: `memory_remember` appends a note, `memory_inbox` lists what waits with its candidates
+  (suggestions, never decisions), a write with `derived_from` consolidates, `memory_consolidate` marks. capsa calls no
+  model: the agent decides and capsa records.
+- **tasks** — `type: Task` concepts: the lifecycle in `status`, dependencies, an atomic claim with a lease
+  (`CAPSA_TASK_LEASE_SECONDS`) and its janitor, the board's order as the queue (`task_claim next`), `cancel` and
+  `reopen`, `task_note` and a task's journal of notes. The lease invariant holds on every write path (journal 021).
+- **skills** — `type: Skill` concepts behind a scope of their own (`write` and `admin` do not imply `skills`); a skill
+  as a folder — `SKILL.md` and its files, written in the concept's own request; `capsa import --skills` and
+  `capsa export --skills`.
+- **linter** — `capsa lint`: 47 rules with stable ids, and an error is non-conformance alone; `--format text|json|sarif`,
+  `--rules`, `--strict`, `--fix` (a dry run that writes only with `--yes`); `okf_lint` over MCP.
+- **console** — A React application whose bundle is in the binary, behind a login (`capsa user add`): nine screens —
+  Search, Browse, Board, Queue, State, Logs, Tokens, Map and Pulse — and the admin API they read: the change feed, the
+  query log, the board and a card's editor, the inbox, the notes, a concept's versions and chunks, the indexing's
+  figures, a bundle's map, a month of the feed and of the query log counted, and the queue's funnel. The old page is
+  gone.
+- **site** — The landing page redesigned (its author's page on `main`'s facts): an interactive search example — how a
+  match and a linked note answer a question together —, a setup request to copy for an assistant, and an optional
+  galaxy of up to 72 linked notes.
+- **local model** — The Compose profile `local-embeddings`, opt-in: Text Embeddings Inference serving `BAAI/bge-m3`
+  on the CPU, no key — 82.9 % R@5 through the product against `qwen3-embedding-8b`'s 88.6 % — the default of that day —
+  in the same run; 84.3 % is the default `pplx-embed-v2`'s in the line-up's run ([`docs/eval/models.md`](docs/eval/models.md)).
+- **export** — `capsa export --since CURSOR` brings a folder in step with the change feed (journal 039).
+- **config** — `capsa config show | export | check`; `capsa token create --client` prints the entry a vendor documents.
+- **eval** — `capsa eval run | score | compare`: the benchmark in one command, with a gate on a drop. The eval lane
+  adds a dev/holdout split of every public question set (`--split`), a gate written before the run (`--gate`), two
+  baselines beside the product's arm (`--baseline`), and arms a search could take — fusion, PPR, priors, the shape of
+  the answer, a literal lookup — asked without a model (`--arm`, `--prior`): of the fusion, PPR, priors and shape arms
+  none passes its gate, and nothing in the search changes. The method is
+  [`docs/eval/capsa-eval.md`](docs/eval/capsa-eval.md), the reports are under [`docs/eval/`](docs/eval/), and a test
+  holds every figure of the README's «Quality and cost» to its report.
+- **distribution** — Linux packages (`.deb`, `.rpm`, `.apk`), a Scoop manifest and a Homebrew cask with every release,
+  `scripts/install.sh`, `server.json` to the MCP Registry; `scripts/thirdparty.sh` and a generated `THIRD-PARTY.md`.
+  The notes of the GitHub Release are the curated text of `.goreleaser.yml`, not the generated list of commits. A binary
+  from `go install …@v0.2.0` prints `0.2.0` at `capsa version` — the main module's version of the build info, one rule
+  (`capsa.VersionOf`) for every place that prints or answers the version.
+- **docs** — [`docs/journal/`](docs/journal/README.md); the README written for the build on HelixDB, with the price and
+  who it is for; `docs/mcp.md`, `docs/helixdb.md`, `docs/tasks-skills.md`, `docs/lint.md`, `docs/hardening.md`.
+
+**Changed**
+
+- **embeddings** — The default model is `perplexity/pplx-embed-v2-context-0.6b` (the owner's decision of 2026-12-06,
+  [journal 040](docs/journal/040-2026-12-06-the-default-model-is-pplx-embed-v2.md)): open weights under MIT — the same
+  model hosted (OpenRouter) or on a host of one's own —, about 0.02 USD a million tokens, 84.3 % R@5 with recipe `v2`
+  against the former default's 88.6 % ([`docs/eval/models.md`](docs/eval/models.md)). A stored installation keeps its
+  graph: under the new default the former default's vectors are another identity's, pending until `capsa index` makes
+  them again — or `CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b` stays on the model it has.
+- **search** — The defaults are `CAPSA_EMBEDDINGS_RECIPE=v2` and `CAPSA_EMBEDDINGS_DIM=1024` — the default model's own width.
+- **mcp** — `memory_put` is `memory_store`; the catalog's descriptions were rewritten on the usability test of
+  2026-12-05, and `memory_list`'s default page is slim.
+- **core** — `expected_version` means one thing everywhere; a retried write of unchanged content is a no-op success;
+  `capsa import` prints one JSON document and reports what the linter found.
+- **storage** — HelixDB 3.9.0 is named where a person reads the version; both Compose services are hardened.
+- **distribution** — Tests come in four kinds, and CI runs the live tests in a job of their own and fails on a skip;
+  every GitHub Action is pinned to its commit.
+
+**Removed**
+
+- **storage** — PostgreSQL, pgvector and pg_search, the embedded migrations, `CAPSA_DATABASE_URL`,
+  `CAPSA_VECTOR_EF_SEARCH`; the `tsvector` word search and `CAPSA_FTS_CONFIG`.
+- **core** — Encryption: `capsa decrypt`, `capsa keygen`, `capsa encrypt`, `CAPSA_CONTENT_KEY`,
+  `CAPSA_CONTENT_KEY_FILE`. capsa stores plaintext and no setting takes a key (journal 020).
+- **mcp** — `mark3labs/mcp-go`.
+- **distribution** — The release `v0.1.0` and its tag (2026-12-05); `go.mod` retracts it.
+
+**Fixed** — what a reader of the release notices; each with its test in the record below.
+
+- **tasks, skills** — A claimed task could be rewritten through `memory_put`, `memory_edit` and `capsa import`; a task
+  transition could land over another token's claim; a Skill could be overwritten by another type under `write` alone.
+- **core** — Every write commits with its audit row or not at all; a `write` token could mint a `human-reviewed`
+  badge; `capsa export` refuses a non-empty directory without `--yes`; `capsa import --dir .` scanned nothing.
+- **search** — The embeddings client retries only what can change; a poison chunk no longer blocks the queue; an edit
+  re-embeds only the chunks that changed.
+- **console** — The drives against live instances found a defect on every screen, and each is fixed: the record below
+  names them.
+- **cli, doctor, mcp** — What the release's acceptance test found (the README's five minutes by the letter, 2026-12-06),
+  ten defects of twelve: `capsa --help` listed `config`, `lint` and `mcp` twice; a redacted export loads — an unset
+  secret is not written; the refusal of an index of another definition leads with the way out, and `capsa doctor`
+  offers `capsa index` only while the indexes agree with the configuration; the create-only conflict of `memory_store`
+  names `memory_store`; an unknown JSON-RPC method is `-32601` under the revision; seven sentences of the README.
+
 ### Added
 
 - A [RuBQ 2.0 paragraph retrieval benchmark](docs/eval/rubq.md) measures Russian BM25 with and without normalisation alongside vector search and reranking.
@@ -23,8 +142,6 @@
 - **A local embeddings model, no key — the `local-embeddings` Compose profile, opt-in**: `COMPOSE_PROFILES=local-embeddings docker compose up -d` starts Text Embeddings Inference (Apache-2.0, pinned to `cpu-1.10.1`) with `BAAI/bge-m3` (MIT) on the CPU over the OpenAI-compatible `/v1/embeddings` — listening on the port its publication and capsa name (the image's own is 80), and started with two flags against the image's defaults: 64 inputs a request, as capsa's client sends (the image takes 32), and a warm-up batch of 4,096 tokens, which peaked at 4,126 MiB where the image's default was killed at a 4,000 MiB limit (2026-12-06) — the model downloaded from the Hub at the first start and kept on a named volume — and points capsa at it: the endpoint, the model and the model's own width (1024), through the interpolation, which sees `COMPOSE_PROFILES` and not `--profile` (with the flag the server starts and capsa is not pointed at it). Without the profile the file behaves as before: nothing is pulled, and capsa's embeddings are off or the operator's own. Three things it does not do: a graph that holds vectors of another width (the default is 512) does not start under the profile — the index is refused, not converted; the three settings are decided one by one, so an operator's own endpoint under the profile keeps its URL and is asked for the profile's model and width unless it names them too; and a hosted fallback endpoint or reranker — in the `.env` or in the shell's environment, which Compose reads first — stays active, so text leaves the machine as far as they send it. **Measured 2026-12-06** on a 4-vCPU host with 7.7 GB, under load, from a cold cache: the first start pulls 240 MB (687 MB on disk) and downloads the model, 2.3 GB kept on the volume; the model was ready 121 s after `up` — the pull and the download included — and holds 4.1 GB of memory (4.4 GB at the peak of its load); the first vector search came 345 s after `up`, 209 s of it an import of three concepts on a host at its memory trough (198 MB available during it), and a search after it answers in 10 ms at the median (30 searches of the smoke bundle). **The quality, through the product** (2026-12-06, the same host; the 75 questions over the 898-concept corpus, recipe `v2`, no reranker): R@5 82.9 % and MRR@10 0.668, a search 478 ms at the median. The hosted default model beside it, in the same run: 88.6 % and 0.745, at 0.02 USD for its import and the questions — the local arm costs no dollars and pays in time: its import of 5,758 chunks took 2 h 12 min on the loaded host, the hosted one 4.5 min.
 - **`memory_grep` — a literal search, the tool of a sixth group, `literal`, off by default** (`CAPSA_TOOLS=memory,consolidate,literal`; a default catalog is as it was). The lines of a bundle that hold a `needle` as written — a name, a number, an error code, a setting — with `context` lines (0–5, default 2) and the line's number in the file: `{bundle, needle, matches[{path, line, text, before[], after[]}], truncated?, next_cursor?}`, a page of `limit` lines (1–100, default 20) behind a cursor that belongs to its search. A literal, never a pattern (`a.b`, `(` and `*` match themselves); current and not current concepts alike; the token's bundle restriction holds as in every search; under the byte budget. A walk over the stored source of the bundle's concepts — the frontmatter and the body, so a heading, a tag or a dependency is found at its line — read from one bound of the key index; no substring index is built (on capsa's shape it made no needle faster). No model, no query-log row.
 - **A token carries tool groups of its own, and `core` is a name a group list holds** — `capsa token create --tools core` (and `"tools"` in `POST /api/admin/tokens`) gives a token the five tools every agent needs — `memory_search`, `memory_get`, `memory_store`, `memory_edit` and `memory_whoami` — and the catalog it is shown is the installation's groups met with its own and its scopes: `tools/list` is 4 089 B for a `read` token and 7 212 B for `read,write`, against 15 687 and 26 923 B with every group (2026-12-06, [docs/mcp.md](docs/mcp.md) §3a). A token created without `--tools` sees the installation's groups, as before, and `core` is no default — whether a new token gets it is the owner's word. `CAPSA_TOOLS=core` narrows the server the same way. The groups are answered at creation and carried by the tokens listing (`tool_groups`); the old console's token form has one field for them. They are set at creation alone: revoke and create again to change them. `memory_whoami`'s `catalog_hash` covers the token's groups ([journal 038](docs/journal/038-2026-12-06-a-token-carries-its-own-tool-groups-and-core-is-no-default.md)).
-- **The board — the React console's screen at `/admin/board`** — five columns, a card a task in the board's order with its place in the margin and the first ready card of Open marked as what `task_claim next` takes; what a card waits for by the tasks' names, the holder (the session, the harness, the machine, since when, until when), the notes' count. A card moves between the columns and within one with the arrows — the announce names the column and the place — and by the pointer second; a refused move comes back as the card it is, with who holds it. Cancel and fail ask once, reopen and create are on the board. Kept current by a page of the audit every 5 s while the tab is shown: a `task.*` row reads the board again; the age of the last read in place of a pulsing dot. Not yet: the card's editor, the newest note on the card, the drive against a live instance.
-- **The task board is read over the admin API** — `GET /api/admin/bundles/{slug}/tasks/board?limit=` is every column in one read: its count, its first cards in the board's order (by rank), what a card waits for by the tasks' names, the holder — the session, the harness, the machine, since when, until when — the notes' count, and `next`, the first ready card of Open that `task_claim next` takes. `POST …/tasks/move` (`{"path", "to"}`) is a drag: the transition its arrow means, through the same service methods, lease, version and audit row; a refused move answers the reason and the card as it is now.
 
 - **A bundle's map is read over the admin API** — `GET /api/admin/bundles/{slug}/graph?limit=` is a bundle as stars and lines in one read: every current and deprecated concept with its counts (chunks, links in and out, the waiting episodes that cite it, the time of its version) and the links between them, ranked by degree when the bundle is over the limit, with `left_out` and `truncated`; a task is counted, not drawn
 - **The map — the React console's screen at `/admin/map`** — a bundle's concepts as stars on a canvas and its links as lines: zoom and pan, a star's title and path under the pointer without a request, a click opening the concept in the reader, a search that lights the matching stars, a legend, and the same data as a list; the layout is computed once and painted at rest
@@ -38,8 +155,6 @@
 - **The priors, without a model** — `capsa eval run --prior use-NN|age-NN|links-NN`, beside `--arm`: a second ranking over the door's own answer — λ times what the dev half's top-8 gave a concept, agentmemory's age term against the newest date of the dev half's answers, or λ times the concepts whose links point at it as `memory_get` reads neighbours; the counter lives in the run's memory and nothing in the search or the schema changes. The grid of λ (0, 0,05, 0,1, 0,2), the gate (≥ +2 points nDCG@10 on both BEIR sets and R@5 on LoCoMo temporal at one λ) and the recipe are written before the first run; every run's JSON carries nDCG@10 over the whole set and each column. **Measured 2026-12-06** through the product on SciFact, NFCorpus and LoCoMo temporal with MiniLM: **no prior passes the gate** — the use count costs at every λ (at MemOS's own 0,05: −0,7 points of graded nDCG@10 on NFCorpus and −0,8 of R@5 on LoCoMo temporal, gaining nothing anywhere; −9,3 and −16,4 at 0,2), age has nothing to add on the BEIR sets (no concept carries a date) and costs 1,2 to 8,6 points of R@5 on LoCoMo temporal — where the first run dated no concept until the arm learnt LoCoMo's own date format — and incoming links move nothing because no concept of the three corpora carries a link; nothing in the search or the schema changes ([Results](docs/eval/arms_priors.md)).
 - **The two baselines beside the product's arm** — `capsa eval run --baseline no-memory|full-context`, off by default and asking no search: no memory is the question and nothing else; the full context is every concept of the bundle, longest first until the context window (`--context-tokens`) is full, and its document says which questions the window serves and what it holds. Retrieval-only: the quality of an answer is a judge's to say, and the judge is the harness's to call — capsa calls no model. **Measured 2026-12-06, retrieval-only** on LoCoMo, pooled and per conversation: pooled, the evidence session is inside a 128,000-token window for 57.8 % of the 1,535 answerable questions where the word search's five hold it for 84.8 % on the same day, and the whole corpus (232,849 tokens by the estimate) is the only window measured that holds it for all; per conversation a 32,000-token window holds every session and a 16,000 one the evidence of 68.1 %. No judge ran ([docs/eval/locomo.md](docs/eval/locomo.md), "The two baselines").
 - **The LoCoMo judge — the three arms' answer quality** — `python3 scripts/locomo.py judge`: two generative calls a question an arm, the harness's and never capsa's — the arm answers from its sessions (none, the word search's first five, or a window of the conversation by the product's arm's rule) and the same model grades the answer against the release's reference; a seeded stratified sample, a dry run by the estimate, `--max-usd`, and a document of verdicts and the model's token counts. Measured 2026-12-06 on 160 questions with `z-ai/glm-5.3-flash` (0.54 USD): no memory 0.6%, capsa's five 75.9% at 4,521 prompt tokens an answer, a 16,000-token window 58.5% at 14,955 ([docs/eval/locomo.md](docs/eval/locomo.md), "The judge").
-- **The board — the React console's screen at `/admin/board`** — five columns, a card a task in the board's order with its place in the margin and the first ready card of Open marked as what `task_claim next` takes; what a card waits for by the tasks' names, the holder (the session, the harness, the machine, since when, until when), the notes' count. A card moves between the columns and within one with the arrows — the announce names the column and the place — and by the pointer second; a refused move comes back as the card it is, with who holds it. Cancel and fail ask once, reopen and create are on the board. Kept current by a page of the audit every 5 s while the tab is shown: a `task.*` row reads the board again; the age of the last read in place of a pulsing dot. Not yet: the card's editor, the newest note on the card, the drive against a live instance.
-- **The task board is read over the admin API** — `GET /api/admin/bundles/{slug}/tasks/board?limit=` is every column in one read: its count, its first cards in the board's order (by rank), what a card waits for by the tasks' names, the holder — the session, the harness, the machine, since when, until when — the notes' count, and `next`, the first ready card of Open that `task_claim next` takes. `POST …/tasks/move` (`{"path", "to"}`) is a drag: the transition its arrow means, through the same service methods, lease, version and audit row; a refused move answers the reason and the card as it is now.
 - **The PPR arms, without a model** — `capsa eval run --arm ppr-passage|ppr-passage-fts|ppr-term`: a term–chunk graph built by the runner over the top 50 of one leg's answer and the terms the engine's tokeniser cuts from them, ranked by Personalized PageRank seeded with the leg's own scores (`ppr-passage`, and `-fts` over the words) or with the query's terms by exact match (`ppr-term`); nothing in the search changes, the rule of the terms is held against the engine by a test, and the gate files are written before the first run. **Measured 2026-12-06** on SciFact, NFCorpus and LoCoMo (pooled and per conversation) with MiniLM: **no arm wins the gate** — on multi-hop `ppr-passage` 75.5 % against the fusion arms' 85.1 % (it re-ranks its leg's own fifty: +0,7 points over the vectors, where those fifty hold the first relevant session of 99,3 % of the questions), `ppr-term` 12,7 points under the words it re-ranks, and every arm more than one question under the best on both BEIR holdouts; the arms stay in the runner and nothing in the search changes ([Results](docs/eval/arms_ppr.md)).
 - **The fusion arms, without a model** — `capsa eval run --arm fusion-abs|rrf-60|w-06|maxmin-03`, each with `+cut-05`, or a list of them apart by commas asked in one process: the two legs the runner already asks are ranked together by a formula ([docs/eval/arms_fusion.md](docs/eval/arms_fusion.md)); nothing in the search changes, and the gate files are written before the first run. `fusion-abs` waits for the store to export a query's BM25 bound. **Measured 2026-12-05** on SciFact, NFCorpus and LoCoMo (pooled and per conversation) with MiniLM: no arm is +2 points nDCG@10 above the vectors on both BEIR sets — `w-06` +2,6 and +1,4, `rrf-60` +0,8 and +1,8, the RRF question closed a third time — every arm gains on LoCoMo, and the cut leaves R@5 within a question for 76–90 % of the bytes; the arms stay in the runner and nothing in the search changes ([Results](docs/eval/arms_fusion.md))
 - A **dev/holdout split** of every public question set `capsa eval` reads — LoCoMo (393 dev, 1,588 holdout of 1,981), NFCorpus (65 · 258) and SciFact (60 · 240) — as committed files of ids under `docs/eval/splits/`, made by `scripts/eval_split.py` with a fixed seed and stratified over the category and, on LoCoMo, the conversation ([docs/eval/capsa-eval.md](docs/eval/capsa-eval.md), "The split").
@@ -387,3 +502,9 @@ First public preview.
 - A query log and an audit log behind every search and every write.
 - A setup skill for AI agents, `skills/capsa-setup/SKILL.md`: preflight, three install paths (Docker Compose, binary, fully native with PostgreSQL + pgvector on the host and Ollama as a native app), tokens, MCP clients, import, hand-over, troubleshooting.
 - Retrieval benchmark over 75 blind questions on a real OKF bundle: `docs/eval/`.
+
+The release `v0.1.0` was removed on 2026-12-05 with its tag — it ran on a store that is gone, and `go.mod` retracts
+it; the section above is kept as the record.
+
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.2.0
