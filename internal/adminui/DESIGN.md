@@ -18,11 +18,12 @@ request to the admin API), `router.jsx` (the History API; a route is the path
 under `/admin`), `icons.jsx`, `ui.jsx` (the shared pieces — the view, the dialog, the
 alert, the loading and the failure states, the two panes), `app.jsx` (the session: who is
 signed in, the 401, the shell) and a file a screen — `login.jsx`,
-`shell.jsx`, `search.jsx`, `browse.jsx` with `reader.jsx` (the reader and the
-editor), `board.jsx`, `queue.jsx`, `state.jsx`, `logs.jsx`, `tokens.jsx`. The
-tokens are the `:root` of `styles.css`, which carries the shared pieces too; a
-screen whose own pieces outgrow it has a stylesheet beside it (`browse.css`,
-`board.css`, `queue.css`, `logs.css`, `tokens.css`).
+`shell.jsx`, `home.jsx` (Today, the first screen), `search.jsx`, `browse.jsx`
+with `reader.jsx` (the reader and the editor), `board.jsx`, `queue.jsx`,
+`state.jsx`, `logs.jsx`, `tokens.jsx`. The tokens are the `:root` of
+`styles.css`, which carries the shared pieces too; a screen whose own pieces
+outgrow it has a stylesheet beside it (`home.css`, `browse.css`, `board.css`,
+`queue.css`, `logs.css`, `tokens.css`).
 
 `npm run build` there (Vite, Node v22) writes `static/`: `index.html`,
 `assets/` (one script and one stylesheet, each named with a hash of its
@@ -84,7 +85,8 @@ never a coloured bar or a pulsing dot.
 
 The navigation is by the three users' tasks, not by the API. Nine sections in
 `ui/src/shell.jsx` (`SECTIONS`), a route and a screen each (`SCREENS`); the
-home page lists them with the task each answers. A screen's own routes live
+home page is Today («The first screen is Today», below) and lists the
+sections with the task each answers. A screen's own routes live
 under its section (`/browse/<slug>/…`, `/board/<slug>`, `/queue/<slug>`), so a
 link to a concept or a hit survives a reload.
 
@@ -107,6 +109,21 @@ view's heading; an unknown route says that no screen lives there and offers
 the way home. Under 960px the two panes stack; under 760px the rail becomes
 a bar — the sections wrap above the view, and nothing scrolls sideways. The
 page is complete without JavaScript only as its notice.
+
+**The first screen is Today** (`/`, `home.jsx`). The owner's case is a person
+who works through agents and comes back weeks later, so before a section is
+chosen the page answers three things. **One sentence of health**, from
+`/healthz` and `/status`: capsa answering, the search's legs, the chunks with a
+vector, the notes that wait, the tasks — each figure a way to the screen that
+says more, and one that needs the person in the warning ink with its word
+beside it (a waiting note is a queue's normal state, never a warning). **The
+newest eight changes** of the feed: an age, an actor, the kind and the path
+into what it changed. **Each bundle's newest three remembered notes**: the
+first line, who remembered it, how long ago, a way into the queue — the first
+place in the console where an episode's text can be read without a click.
+Then the sections with the task each answers. Every stamp is an age («2 min
+ago», «3 weeks ago») with the UTC in its title; nothing is polled and nothing
+is stored in the browser — a mount reads it, a reload reads it again.
 
 ## Tokens
 
