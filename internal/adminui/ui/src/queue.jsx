@@ -9,7 +9,10 @@
 // agent's work, and the screen says so. A person reads, and clears junk with
 // the mark. Every string of the API is a text node; nothing here reaches for
 // an HTML sink.
-import { useEffect, useState } from 'react'
+// memory_put with derived_from. The funnel between the head and the list
+// counts the queue — what waits, by age, and what came out of it, by outcome
+// and by day — from GET …/episodes/funnel: identifiers and counters only.
+import { Fragment, useEffect, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
@@ -33,8 +36,20 @@ const OUTCOMES = [
   { value: 'review', label: 'Needs a review', input: 'Review task', help: 'the path of the task that holds them' },
 ]
 
+// AGES is the service's four classes of age, in the order the funnel draws
+// them; days is the class in words for a person, label the short one under a
+// column. STACK is the outcomes from the top of a day's column down.
+const AGES = [
+  { age: 'under_a_day', label: 'under a day', days: 'less than a day old' },
+  { age: 'day_to_week', label: 'a day to a week', days: 'one to seven days old' },
+  { age: 'week_to_month', label: 'a week to a month', days: 'seven to thirty days old' },
+  { age: 'over_a_month', label: 'over a month', days: 'thirty days old or more' },
+]
+const STACK = ['review', 'noop', 'applied']
+
 const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
 const bytes = (n) => (typeof n === 'number' ? `${count(n)} B` : '—')
+const pct = (n, of) => (of ? `${Math.round((100 * n) / of)}%` : '—')
 
 // when is a time of the API as a line of a table: ISO, UTC, to the minute.
 function when(t) {
@@ -58,6 +73,25 @@ function age(t) {
     }
   }
   return 'just now'
+}
+
+// waited is how long the oldest has waited, in words: the age without its
+// «ago» — the figure the funnel names at a glance.
+function waited(t) {
+  const a = age(t)
+  return a === 'just now' ? 'under a minute' : a.replace(/ ago$/, '')
+}
+
+// ageClass is the service's four classes, on the client's clock: the first
+// class an episode's age is under — a day, a week, a month — and the last
+// takes every age. It filters the page the inbox answered; the counts
+// above it are the server's.
+function ageClass(t) {
+  const ms = Date.now() - new Date(t).getTime()
+  if (!Number.isFinite(ms) || ms < 86400000) return 'under_a_day'
+  if (ms < 7 * 86400000) return 'day_to_week'
+  if (ms < 30 * 86400000) return 'week_to_month'
+  return 'over_a_month'
 }
 
 // useFetch reads one route into state: data, error, and a reload. key is
@@ -145,9 +179,12 @@ function BundleQueue({ slug }) {
   const [revision, setRevision] = useState(0)
   const inbox = useFetch(`${apiBase(slug)}/episodes/inbox?limit=${PAGE}${after ? `&after=${after}` : ''}`, revision)
   const log = useFetch(`${apiBase(slug)}/episodes?limit=${LOG}`, revision)
+  const funnel = useFetch(`${apiBase(slug)}/episodes/funnel`, revision)
   const [open, setOpen] = useState(null) // the episode open in the dialog
   const [notice, setNotice] = useState(null) // what the last mark did
   const [ticked, setTicked] = useState(() => [])
+  const [ageFilter, setAgeFilter] = useState(null) // a class of age: the list below keeps its episodes alone
+  const [logFilter, setLogFilter] = useState(null) // an outcome: the episode log keeps its rows alone
   const reload = () => setRevision((n) => n + 1)
 
   if ((!inbox.data && !inbox.error) || (!log.data && !log.error)) {
@@ -162,6 +199,13 @@ function BundleQueue({ slug }) {
   const waiting = entry?.episodes?.filter((e) => !e.outcome) || []
   const item = (id) => page?.episodes?.find((e) => e.id === id)
   const candidate = (path) => page?.candidates?.find((c) => c.path === path)
+  // inClass keeps an episode of the chosen class of age: the page the inbox
+  // answered, filtered here — no request. The counts above are the server's.
+  const inClass = (e) => !ageFilter || ageClass(e.happened_at) === ageFilter
+  const listed = page ? page.episodes.filter(inClass) : []
+  const rows = entry ? (logFilter ? entry.episodes.filter((e) => e.outcome === logFilter) : entry.episodes) : []
+  const ageWords = AGES.find((c) => c.age === ageFilter)?.days
+  const outcomeWords = OUTCOMES.find((o) => o.value === logFilter)?.label
 
   // marked is what a mark did: an alert with the counts, then both pages
   // are read again.
@@ -216,6 +260,8 @@ function BundleQueue({ slug }) {
             </p>
           </div>
 
+          <Funnel read={funnel} ageFilter={ageFilter} onAge={setAgeFilter} logFilter={logFilter} onOutcome={setLogFilter} />
+
           {page.mode === 'time' ? (
             <Alert tone="info">
               <p>
@@ -232,14 +278,28 @@ function BundleQueue({ slug }) {
           )}
 
           <h2>What waits</h2>
+          {ageFilter && (
+            <p className="state-actions funnel-filter" role="status">
+              <span>
+                Only those {ageWords}: {count(listed.length)} of the {count(page.episodes.length)} waiting episodes on this page.
+              </span>
+              <button type="button" className="btn btn-quiet btn-sm" onClick={() => setAgeFilter(null)}>
+                Show every age
+              </button>
+            </p>
+          )}
           {page.episodes.length === 0 ? (
             <p className="state">
               Nothing waits in {slug}. Agents add episodes through <span className="mono">memory_remember</span>; they are listed here until an agent or a person
               marks them.
             </p>
+          ) : listed.length === 0 ? (
+            <p className="state">
+              No episode of this page is {ageWords}. <button type="button" className="btn btn-quiet btn-sm" onClick={() => setAgeFilter(null)}>Show every age</button>
+            </p>
           ) : page.mode === 'time' ? (
             <ul className="group-episodes">
-              {page.episodes.map((e) => (
+              {listed.map((e) => (
                 <li key={e.id}>
                   <EpisodeButton item={e} onOpen={setOpen} />
                 </li>
@@ -248,11 +308,12 @@ function BundleQueue({ slug }) {
           ) : (
             <ol className="groups">
               {page.clusters.map((group, k) => {
-                const items = group.episodes.map(item).filter(Boolean)
+                const items = group.episodes.map(item).filter(Boolean).filter(inClass)
                 return (
                   <li key={group.episodes[0]} className="group">
                     <h3 className="group-title">
-                      <span className="num">{k + 1}</span> · {items.length} episode{items.length === 1 ? '' : 's'}
+                      <span className="num">{k + 1}</span> ·{' '}
+                      {ageFilter ? `${items.length} of ${group.episodes.length} episode${group.episodes.length === 1 ? '' : 's'}` : `${items.length} episode${items.length === 1 ? '' : 's'}`}
                       {group.suggest && (
                         <>
                           {' '}
@@ -260,6 +321,7 @@ function BundleQueue({ slug }) {
                         </>
                       )}
                     </h3>
+                    {items.length === 0 && <p className="help">None of its episodes are {ageWords}.</p>}
                     <ul className="group-episodes">
                       {items.map((e) => (
                         <li key={e.id}>
@@ -267,30 +329,31 @@ function BundleQueue({ slug }) {
                         </li>
                       ))}
                     </ul>
-                    {group.candidates.length === 0 ? (
-                      <p className="help">No concept of the bundle is near: a new concept, if anything.</p>
-                    ) : (
-                      <ol className="candidates">
-                        {group.candidates.map((path, i) => {
-                          const c = candidate(path)
-                          return c ? (
-                            <li key={path} className="candidate">
-                              <span className="num candidate-score">
-                                {i === 0 ? 'best' : ''} {typeof c.score === 'number' ? c.score.toFixed(3) : '—'}
-                              </span>
-                              <div className="candidate-body">
-                                <Link className="mono" to={browseTo(slug, c.path)}>
-                                  {c.path}
-                                </Link>
-                                {c.title && <span className="candidate-title">{c.title}</span>}
-                                {c.heading && <p className="candidate-heading">{c.heading}</p>}
-                                <p className="candidate-excerpt">{c.excerpt}</p>
-                              </div>
-                            </li>
-                          ) : null
-                        })}
-                      </ol>
-                    )}
+                    {items.length > 0 &&
+                      (group.candidates.length === 0 ? (
+                        <p className="help">No concept of the bundle is near: a new concept, if anything.</p>
+                      ) : (
+                        <ol className="candidates">
+                          {group.candidates.map((path, i) => {
+                            const c = candidate(path)
+                            return c ? (
+                              <li key={path} className="candidate">
+                                <span className="num candidate-score">
+                                  {i === 0 ? 'best' : ''} {typeof c.score === 'number' ? c.score.toFixed(3) : '—'}
+                                </span>
+                                <div className="candidate-body">
+                                  <Link className="mono" to={browseTo(slug, c.path)}>
+                                    {c.path}
+                                  </Link>
+                                  {c.title && <span className="candidate-title">{c.title}</span>}
+                                  {c.heading && <p className="candidate-heading">{c.heading}</p>}
+                                  <p className="candidate-excerpt">{c.excerpt}</p>
+                                </div>
+                              </li>
+                            ) : null
+                          })}
+                        </ol>
+                      ))}
                   </li>
                 )
               })}
@@ -317,6 +380,17 @@ function BundleQueue({ slug }) {
       {entry && entry.episodes.length > 0 && (
         <>
           <MarkBar slug={slug} waiting={waiting} ticked={ticked} setTicked={setTicked} onMarked={marked} />
+          {logFilter && (
+            <p className="state-actions funnel-filter" role="status">
+              <span>
+                Episode log, {outcomeWords.toLowerCase()} only: {count(rows.length)} of the {count(entry.episodes.length)} newest rows.
+              </span>
+              <button type="button" className="btn btn-quiet btn-sm" onClick={() => setLogFilter(null)}>
+                Show every outcome
+              </button>
+            </p>
+          )}
+          {rows.length === 0 && <p className="state">None of the {count(entry.episodes.length)} newest rows of the log is {outcomeWords.toLowerCase()}.</p>}
           <div className="table-wrap">
             <table className="table queue-log">
               <thead>
@@ -331,7 +405,7 @@ function BundleQueue({ slug }) {
                 </tr>
               </thead>
               <tbody>
-                {entry.episodes.map((e) => {
+                {rows.map((e) => {
                   const isWaiting = !e.outcome
                   const long = e.content.length > 100 || e.content.includes('\n')
                   const line = (e.content.split('\n')[0] || '').slice(0, 80)
@@ -389,6 +463,219 @@ function BundleQueue({ slug }) {
       )}
       {open > 0 && <EpisodeDialog key={open} slug={slug} id={open} onOpen={setOpen} onClose={() => setOpen(null)} />}
     </View>
+  )
+}
+
+// Funnel is the queue counted, between the head and the list: what waits, by
+// age, as four columns — the count as the height, on a linear scale, since
+// the four are shares of one whole — and, beside them, what came out of the
+// queue a day, as a stacked row: a segment an outcome, a day's height on a
+// square-root scale (one busy day would flatten the rest). The line above
+// names the two figures: how long the oldest has waited, and what share of
+// what came out went to review. A pointer over a mark names its count. A
+// column keeps, in the list under it, the episodes of its class of age; a
+// segment — or its key — keeps, in the episode log, the rows of its outcome:
+// both filter what the page already holds, with no request. The tables under
+// it are the same numbers, and a keyboard reaches them.
+function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
+  if (read.error) {
+    return (
+      <Failure error={read.error} onRetry={read.reload}>
+        <p>The queue was not counted; the lists below are what the inbox and the log answered.</p>
+      </Failure>
+    )
+  }
+  const f = read.data
+  if (!f) return null
+  const said = { noop: 'nothing to add', applied: 'written into concepts', review: 'sent to review' }
+  const counted = new Map((Array.isArray(f.ages) ? f.ages : []).map((a) => [a.age, a.count || 0]))
+  const classes = AGES.map((c) => ({ ...c, n: counted.get(c.age) || 0 }))
+  const peak = Math.max(1, ...classes.map((c) => c.n))
+  const outcomes = f.outcomes && typeof f.outcomes === 'object' ? f.outcomes : {}
+  const cameOut = OUTCOMES.reduce((sum, o) => sum + (outcomes[o.value] || 0), 0)
+  const days = Array.isArray(f.days) ? f.days : []
+  const peakDay = Math.max(1, ...days.map((d) => d.total || 0))
+  const window = `${count(days.length)} day${days.length === 1 ? '' : 's'}`
+  return (
+    <section className="funnel" aria-labelledby="queue-funnel-h">
+      <h2 id="queue-funnel-h">What waits, how old — and what came out of it</h2>
+      <p className="funnel-lede">
+        {f.waiting > 0 ? (
+          f.oldest_at ? (
+            <>
+              The oldest of the <span className="num">{count(f.waiting)}</span> waiting has waited <strong>{waited(f.oldest_at)}</strong> — since{' '}
+              <span className="num">{when(f.oldest_at)}</span>.{' '}
+            </>
+          ) : (
+            <>
+              <span className="num">{count(f.waiting)}</span> episodes wait.{' '}
+            </>
+          )
+        ) : (
+          'Nothing waits in this bundle. '
+        )}
+        {cameOut > 0 ? (
+          <>
+            Of the <span className="num">{count(cameOut)}</span> episode{cameOut === 1 ? '' : 's'} that came out in the last {window},{' '}
+            <strong>{pct(outcomes.review, cameOut)}</strong> went to review.
+          </>
+        ) : (
+          <>Nothing came out of the queue in the last {window}.</>
+        )}
+      </p>
+      <div className="funnel-figure">
+        <div className="funnel-part">
+          <h3>What waits, by age</h3>
+          <div className="funnel-ages" role="group" aria-label={`Waiting episodes by age: ${count(f.waiting)} in all`}>
+            {classes.map((c) => {
+              const on = ageFilter === c.age
+              return (
+                <button
+                  key={c.age}
+                  type="button"
+                  className={`funnel-age${on ? ' funnel-on' : ''}`}
+                  aria-pressed={on}
+                  title={`${c.days}: ${count(c.n)} of ${count(f.waiting)} waiting, ${pct(c.n, f.waiting)}`}
+                  onClick={() => onAge(on ? null : c.age)}
+                >
+                  <span className="funnel-age-plot" aria-hidden="true">
+                    <span className={`funnel-age-bar${c.n ? '' : ' funnel-zero'}`} style={{ '--h': `${((100 * c.n) / peak).toFixed(1)}%` }} />
+                  </span>
+                  <span className="funnel-age-label">
+                    <span className="num">{count(c.n)}</span>
+                    {c.label}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <p className="help">A column a class of age, its height the count. Choose one to keep, in the list below, the episodes of that age.</p>
+        </div>
+        <div className="funnel-part">
+          <h3>What came out, a day</h3>
+          <div
+            className="funnel-days"
+            role="img"
+            aria-label={`What came out of the queue a day over the last ${window}, in UTC: ${count(cameOut)} episodes in all — ${OUTCOMES.map((o) => `${count(outcomes[o.value] || 0)} ${said[o.value]}`).join(', ')}`}
+          >
+            {days.map((d, i) => (
+              <Fragment key={d.day}>
+                <span className="funnel-day">
+                  <span className="funnel-day-plot" style={{ '--h': `${(Math.sqrt((d.total || 0) / peakDay) * 100).toFixed(1)}%` }}>
+                    {STACK.map((name) => {
+                      const n = d.outcomes?.[name] || 0
+                      return n ? (
+                        <span key={name} className={`funnel-seg funnel-${name}`} style={{ flexGrow: n }} title={`${d.day}: ${count(n)} ${said[name]}`} onClick={() => onOutcome(name)} />
+                      ) : null
+                    })}
+                  </span>
+                </span>
+                <span className="funnel-axis" aria-hidden="true">
+                  {i % 5 === 0 || i === days.length - 1 ? d.day.slice(5) : ''}
+                </span>
+              </Fragment>
+            ))}
+          </div>
+          <div className="funnel-legend" role="group" aria-label="What came out, by outcome: a key keeps, in the episode log, the rows of that outcome">
+            {OUTCOMES.map((o) => {
+              const on = logFilter === o.value
+              return (
+                <button key={o.value} type="button" className={`funnel-key${on ? ' funnel-on' : ''}`} aria-pressed={on} onClick={() => onOutcome(on ? null : o.value)}>
+                  <span className={`funnel-swatch funnel-${o.value}`} aria-hidden="true" />
+                  {o.label} <span className="num">{count(outcomes[o.value] || 0)}</span>
+                </button>
+              )
+            })}
+          </div>
+          <p className="help">The last {window}, in UTC, a column a day: its height the episodes that came out, a colour an outcome. A segment — or its key — keeps, in the log below, the rows of that outcome.</p>
+        </div>
+      </div>
+      {f.cut && <p className="help">More rows than the count reads: the ages are of the oldest episodes, the outcomes of the newest marks.</p>}
+      <details className="funnel-tables">
+        <summary>The same numbers: the ages, the outcomes, a day of the window</summary>
+        <div className="table-wrap">
+          <table className="table">
+            <caption>Waiting episodes by age — {count(f.waiting)} in all{f.oldest_at ? `, the oldest since ${when(f.oldest_at)}` : ''}</caption>
+            <thead>
+              <tr>
+                <th scope="col">Age</th>
+                <th scope="col" className="num">
+                  Waiting
+                </th>
+                <th scope="col" className="num">
+                  Share
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {classes.map((c) => (
+                <tr key={c.age}>
+                  <td>{c.days}</td>
+                  <td className="num">{count(c.n)}</td>
+                  <td className="num">{pct(c.n, f.waiting)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <caption>What came out of the queue in the last {window}, by outcome — {count(cameOut)} episodes in {count(f.marks)} marks</caption>
+            <thead>
+              <tr>
+                <th scope="col">Outcome</th>
+                <th scope="col" className="num">
+                  Episodes
+                </th>
+                <th scope="col" className="num">
+                  Share
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {OUTCOMES.map((o) => (
+                <tr key={o.value}>
+                  <td>{o.label}</td>
+                  <td className="num">{count(outcomes[o.value] || 0)}</td>
+                  <td className="num">{pct(outcomes[o.value] || 0, cameOut)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="table-wrap">
+          <table className="table">
+            <caption>A day of the window, in UTC — from {f.from}</caption>
+            <thead>
+              <tr>
+                <th scope="col">Day</th>
+                {OUTCOMES.map((o) => (
+                  <th key={o.value} scope="col" className="num">
+                    {o.label}
+                  </th>
+                ))}
+                <th scope="col" className="num">
+                  All
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {days.map((d) => (
+                <tr key={d.day}>
+                  <td className="nowrap num">{d.day}</td>
+                  {OUTCOMES.map((o) => (
+                    <td key={o.value} className="num">
+                      {count(d.outcomes?.[o.value] || 0)}
+                    </td>
+                  ))}
+                  <td className="num">{count(d.total || 0)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </section>
   )
 }
 
