@@ -177,7 +177,8 @@ SciFact and NFCorpus `test` (300 and 323 answerable; the graded nDCG@10 over the
 | | `rrf-60` | 0.340 | 65.9 | 72.4 | 0.535 | 67.4 | 60.0 |
 | | `w-06` | 0.337 | 65.3 | 70.9 | 0.528 | 66.7 | 60.0 |
 
-LoCoMo pooled (1,535 answerable: 304 dev, 1,231 holdout) — R@5 by category, and R@50 read from `rank`:
+LoCoMo pooled (1,535 answerable: 304 dev, 1,231 holdout) — the figures over all the questions and R@5 by
+category; R@50, read from `rank`, follows:
 
 | arm | R@5 | R@10 | MRR@10 | R@5 holdout | R@5 dev | 1 · multi-hop (282) | 2 · temporal (320) | 3 · open-domain (92) | 4 · single-hop (841) |
 |---|---|---|---|---|---|---|---|---|---|
