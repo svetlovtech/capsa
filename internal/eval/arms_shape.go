@@ -113,7 +113,7 @@ type RareFigures struct {
 	R5Any      float64 `json:"r5_any"`
 	R5All      float64 `json:"r5_all"`
 	// WithoutWords is the questions whose query left no rare word among
-	/// the candidates: nothing is asked, and they are in neither mean.
+	// the candidates: nothing is asked, and they are in neither mean.
 	WithoutWords int `json:"without_words"`
 }
 
