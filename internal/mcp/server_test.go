@@ -564,6 +564,7 @@ func TestToolGroups(t *testing.T) {
 	}{
 		"memory only": {"memory", memory},
 		"memory+lint": {" lint,memory ", append(slices.Clone(memory[:8:8]), "okf_lint", "memory_whoami")},
+		"core":        {"core", []string{"memory_search", "memory_get", "memory_edit", "memory_store", "memory_whoami"}},
 		"tasks": {"tasks", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
 			"task_list", "task_claim", "task_create", "task_update", "task_note", "memory_whoami"}},
 		"skills": {"skills", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",

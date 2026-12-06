@@ -114,7 +114,7 @@ func Doctor(ctx context.Context, client *helixdb.Client, dim uint, fix bool, log
 	case err == nil:
 		r.add("indexes", StatusOK, fmt.Sprintf("%d of the graph's %d indexes built this run, the rest already there", len(built), len(helixdb.Indexes(dim))), "")
 	case errors.As(err, &conflict):
-		r.add("indexes", StatusFailed, err.Error(), "drop the index on the server and run again: what it indexed is made again")
+		r.add("indexes", StatusFailed, err.Error(), "set CAPSA_EMBEDDINGS_MODEL and CAPSA_EMBEDDINGS_DIM to the model and the width the graph was built with — the detail names them — or start again on a fresh graph and `capsa import`; a dropped index is a person's decision, and what it indexed is made again")
 	case errors.As(err, &build):
 		r.add("indexes", StatusFailed, err.Error(), "read the server's /v2/diagnostics for the blocked build")
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
