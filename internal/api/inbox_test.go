@@ -113,6 +113,78 @@ func TestAdminInboxInTimeMode(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/other/episodes/inbox", restricted, "").status)
 }
 
+// With q the route is memory_inbox's own read by words: the waiting episodes
+// of the bundle whose words match, best first with a score, no cursor — in
+// mode time here, no provider being set. An episode of another bundle is
+// never a hit and a marked one is in no answer; q with after is refused, and
+// a token's restriction holds as on the listing.
+func TestAdminInboxByWords(t *testing.T) {
+	svc, h, admin, _ := inboxAPI(t, nil)
+	tok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
+	require.NoError(t, err)
+	harbor, err := svc.Remember(t.Context(), tok, "ops", "the harbor bridge opens at dawn: harbor harbor")
+	require.NoError(t, err)
+	_, err = svc.Remember(t.Context(), tok, "ops", "a wholly different matter about tax forms")
+	require.NoError(t, err)
+	_, err = svc.Remember(t.Context(), tok, "other", "a harbor in another bundle")
+	require.NoError(t, err)
+
+	r := call(t, h, "GET", "/api/admin/bundles/ops/episodes/inbox?q=harbor", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	body := r.obj()
+	assert.Equal(t, "ops", body["bundle"])
+	assert.Equal(t, "time", body["mode"])
+	assert.Equal(t, float64(2), body["remaining"], "the count is the queue's, not the hits'")
+	episodes, _ := body["episodes"].([]any)
+	require.Len(t, episodes, 1, "the one episode of the bundle that says the word", r.raw)
+	first, _ := episodes[0].(map[string]any)
+	assert.Equal(t, float64(harbor), first["id"])
+	assert.Greater(t, first["score"], float64(0))
+	assert.Equal(t, "the harbor bridge opens at dawn: harbor harbor", first["text"])
+	assert.NotContains(t, body, "next_cursor", "the words' page has no cursor")
+
+	// The words alone: the terms are ORed and the episode that says more of
+	// them ranks first; a text with no letter or digit finds nothing; an
+	// episode of another bundle is never a hit; a marked one is in no answer.
+	other, err := svc.Remember(t.Context(), tok, "ops", "the harbor pilot retired in may")
+	require.NoError(t, err)
+	body = call(t, h, "GET", "/api/admin/bundles/ops/episodes/inbox?q=harbor+may", admin, "").obj()
+	episodes, _ = body["episodes"].([]any)
+	require.Len(t, episodes, 2, "both episodes of the bundle that say harbor")
+	assert.Equal(t, float64(other), episodes[0].(map[string]any)["id"], "it says both words")
+	assert.Equal(t, float64(harbor), episodes[1].(map[string]any)["id"])
+	body = call(t, h, "GET", "/api/admin/bundles/ops/episodes/inbox?q=%22%3F%21%22", admin, "").obj()
+	episodes, _ = body["episodes"].([]any)
+	assert.Empty(t, episodes)
+	_, err = svc.Consolidate(t.Context(), tok, "ops", []int64{other}, service.OutcomeNoop, nil, "")
+	require.NoError(t, err)
+	body = call(t, h, "GET", "/api/admin/bundles/ops/episodes/inbox?q=may", admin, "").obj()
+	episodes, _ = body["episodes"].([]any)
+	assert.Empty(t, episodes, "the marked episode is in no answer")
+
+	reader, _, err := svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
+	require.NoError(t, err)
+	restricted, _, err := svc.CreateToken(t.Context(), "test", "restricted", []string{store.ScopeAdmin}, []string{"ops"})
+	require.NoError(t, err)
+	for name, tc := range map[string]struct {
+		path   string
+		bearer string
+		want   int
+	}{
+		"q with a cursor":    {fmt.Sprintf("ops/episodes/inbox?q=harbor&after=%d", harbor), admin, http.StatusBadRequest},
+		"q past its 200":     {"ops/episodes/inbox?q=" + strings.Repeat("a", 201), admin, http.StatusBadRequest},
+		"an unknown bundle":  {"ghost/episodes/inbox?q=harbor", admin, http.StatusNotFound},
+		"a read token":       {"ops/episodes/inbox?q=harbor", reader, http.StatusForbidden},
+		"a restricted token": {"other/episodes/inbox?q=harbor", restricted, http.StatusNotFound},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, call(t, h, "GET", "/api/admin/bundles/"+tc.path, tc.bearer, "").status)
+		})
+	}
+}
+
 // With a provider the inbox is what memory_inbox answers: the episodes
 // grouped by likeness, a group's suggestion a heuristic, and its candidates
 // — the concepts nearest to it, best first, with the heading and the excerpt
