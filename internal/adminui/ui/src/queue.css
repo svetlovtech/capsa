@@ -441,6 +441,16 @@
   line-height: 18px;
   color: var(--color-muted);
   text-align: center;
+  white-space: nowrap;
+}
+
+/* The first and the last name stay inside the figure. */
+.funnel-axis:nth-child(2) {
+  text-align: left;
+}
+
+.funnel-axis:last-child {
+  text-align: right;
 }
 
 /* The keys: a button an outcome, the chosen one on the accent wash. */
