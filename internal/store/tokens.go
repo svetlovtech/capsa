@@ -12,10 +12,11 @@ import (
 )
 
 // tokenProps are a token node's properties, as its rows are read.
-var tokenProps = []string{"id", "name", "hash", "prefix", "scopes", "bundle_ids", "created_at", "last_used_at", "revoked_at"}
+var tokenProps = []string{"id", "name", "hash", "prefix", "scopes", "bundle_ids", "tool_groups", "created_at", "last_used_at", "revoked_at"}
 
 // tokenOf is the token of a row that carries tokenProps. A token with no
-// `bundle_ids` is restricted to nothing: every bundle (BundleIDs nil).
+// `bundle_ids` is restricted to nothing: every bundle (BundleIDs nil); one
+// with no `tool_groups` has the installation's groups (ToolGroups nil).
 func tokenOf(row *Row) (*Token, error) {
 	tok := &Token{
 		ID:         row.Str("id"),
@@ -24,6 +25,7 @@ func tokenOf(row *Row) (*Token, error) {
 		Prefix:     row.Str("prefix"),
 		Scopes:     row.Strs("scopes"),
 		BundleIDs:  row.Strs("bundle_ids"),
+		ToolGroups: row.Strs("tool_groups"),
 		CreatedAt:  row.Time("created_at"),
 		LastUsedAt: row.TimePtr("last_used_at"),
 		RevokedAt:  row.TimePtr("revoked_at"),
@@ -56,9 +58,20 @@ func (r *Repo) token(ctx context.Context, prop, value, op string) (*Token, error
 // never the plaintext. A name or a hash that is taken is refused by its
 // unique index: the request fails, and the error names the index.
 func (r *Repo) CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string, audit *AuditRow) (*Token, error) {
-	tok := &Token{ID: newUUID(), Name: name, TokenHash: hash, Prefix: prefix, Scopes: scopes, BundleIDs: bundleIDs, AllBundles: len(bundleIDs) == 0}
+	return r.CreateTokenWithGroups(ctx, name, hash, prefix, scopes, bundleIDs, nil, audit)
+}
+
+// CreateTokenWithGroups is CreateToken with the token's own tool groups
+// (Token.ToolGroups). toolGroups nil or empty is the installation's groups:
+// no `tool_groups` is written then. The names are validated by the caller
+// (the service): the store writes what it is given, in the order given.
+func (r *Repo) CreateTokenWithGroups(ctx context.Context, name, hash, prefix string, scopes, bundleIDs, toolGroups []string, audit *AuditRow) (*Token, error) {
+	tok := &Token{ID: newUUID(), Name: name, TokenHash: hash, Prefix: prefix, Scopes: scopes, BundleIDs: bundleIDs, AllBundles: len(bundleIDs) == 0, ToolGroups: toolGroups}
 	if tok.BundleIDs != nil && len(tok.BundleIDs) == 0 {
 		tok.BundleIDs = nil // an empty restriction is no restriction
+	}
+	if len(toolGroups) == 0 {
+		tok.ToolGroups = nil // an empty list is no list of the token's own
 	}
 	w := newWrite("create_token")
 	props := helix.Props{
@@ -71,6 +84,9 @@ func (r *Repo) CreateToken(ctx context.Context, name, hash, prefix string, scope
 	}
 	if len(bundleIDs) > 0 {
 		props = append(props, helix.Prop("bundle_ids", w.Strs("_bundles", bundleIDs)))
+	}
+	if len(toolGroups) > 0 {
+		props = append(props, helix.Prop("tool_groups", w.Strs("_tools", toolGroups)))
 	}
 	w.Bind("_t", helix.G().AddN(helixdb.LabelToken, props))
 	// The server's clock set created_at: read it in the same request.

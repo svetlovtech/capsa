@@ -1,0 +1,301 @@
+package mcp
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// grepFile is a concept whose lines are known by number: the frontmatter's
+// four, then one a line.
+const grepFile = "---\ntype: Playbook\ntitle: Hosts\n---\nIntro line.\nThe port 8115 is taken by runet-ip.\nPlain.\naxb is not it\na.b is ( not * a pattern\nlast a.b\n"
+
+// grepGroups is a group list that turns the literal search on: memory and
+// the queue beside it, as a default catalog has them.
+var grepGroups = []string{GroupMemory, GroupConsolidate, GroupLiteral}
+
+// grepServer is the fixture's server with the literal group on — the one way
+// memory_grep is in a catalog.
+func (f *fixture) grepServer(t *testing.T, token string) *endpoint {
+	t.Helper()
+	return f.served(t, New(f.svc, Options{Version: "test", Groups: grepGroups}), token)
+}
+
+// grepLine is one match of an answer as a test reads it.
+func grepLine(m map[string]any) (path string, line int, text string, before, after []string) {
+	path, _ = m["path"].(string)
+	text, _ = m["text"].(string)
+	if n, ok := m["line"].(float64); ok {
+		line = int(n)
+	}
+	for key, into := range map[string]*[]string{"before": &before, "after": &after} {
+		if raw, ok := m[key].([]any); ok {
+			for _, v := range raw {
+				s, _ := v.(string)
+				*into = append(*into, s)
+			}
+		}
+	}
+	return path, line, text, before, after
+}
+
+func matchesOf(t *testing.T, out map[string]any) []map[string]any {
+	t.Helper()
+	raw, ok := out["matches"].([]any)
+	require.True(t, ok, "matches: %v", out["matches"])
+	ms := make([]map[string]any, 0, len(raw))
+	for _, m := range raw {
+		ms = append(ms, m.(map[string]any))
+	}
+	return ms
+}
+
+func linesOf(t *testing.T, out map[string]any) []string {
+	t.Helper()
+	ms := matchesOf(t, out)
+	lines := make([]string, len(ms))
+	for i, m := range ms {
+		_, line, _, _, _ := grepLine(m)
+		lines[i] = strconv.Itoa(line)
+	}
+	return lines
+}
+
+// memory_grep finds the lines that hold a string as written — a
+// metacharacter is itself — with their context and their line's number in
+// the file, current concepts and not current alike.
+func TestGrepFindsLinesAsWritten(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, "ops", "hosts/main", grepFile)
+	f.put(t, "ops", "hosts/old", "---\ntype: Note\nstatus: deprecated\n---\n8115 of a deprecated concept\n")
+	e := f.grepServer(t, f.plain["reader"])
+
+	out := e.must("memory_grep", `{"bundle":"ops","needle":"8115"}`)
+	assert.Equal(t, "ops", out["bundle"])
+	assert.Equal(t, "8115", out["needle"])
+	ms := matchesOf(t, out)
+	require.Len(t, ms, 2, "a deprecated concept is matched: a literal match has no status")
+	path, line, text, before, after := grepLine(ms[0])
+	assert.Equal(t, "hosts/main", path, "the keys' order: main before old")
+	assert.Equal(t, 6, line, "the line's number in the file, the frontmatter's lines counted")
+	assert.Equal(t, "The port 8115 is taken by runet-ip.", text)
+	assert.Equal(t, []string{"---", "Intro line."}, before, "two lines asked: the file's, the frontmatter's end among them")
+	assert.Equal(t, []string{"Plain.", "axb is not it"}, after)
+	path, _, text, _, _ = grepLine(ms[1])
+	assert.Equal(t, "hosts/old", path)
+	assert.Equal(t, "8115 of a deprecated concept", text)
+	_, ok := out["next_cursor"]
+	assert.False(t, ok, "the bundle was walked through: no cursor")
+	_, ok = out["truncated"]
+	assert.False(t, ok, "nothing was cut")
+
+	// A literal, never a pattern.
+	out = e.must("memory_grep", `{"bundle":"ops","needle":"a.b"}`)
+	assert.Equal(t, []string{"9", "10"}, linesOf(t, out), "axb is not a.b")
+	for _, needle := range []string{"(", "*"} {
+		assert.Equal(t, []string{"9"}, linesOf(t, e.must("memory_grep", `{"bundle":"ops","needle":"`+needle+`"}`)), "%q matches itself alone", needle)
+	}
+	assert.Len(t, matchesOf(t, e.must("memory_grep", `{"bundle":"ops","needle":"axb"}`)), 1)
+
+	// The case is folded by default, and only then; the context is two lines
+	// by default, and none when 0 is asked.
+	assert.Len(t, matchesOf(t, e.must("memory_grep", `{"bundle":"ops","needle":"PORT"}`)), 1)
+	assert.Empty(t, matchesOf(t, e.must("memory_grep", `{"bundle":"ops","needle":"PORT","ignore_case":false}`)), "the case is the case when the folding is not asked")
+	assert.Empty(t, matchesOf(t, e.must("memory_grep", `{"bundle":"ops","needle":"zz-no-such-thing"}`)))
+	assert.Empty(t, matchesOf(t, e.must("memory_grep", `{"bundle":"ops","needle":"`+strings.Repeat("x", service.MaxNeedle)+`"}`)), "256 characters are looked for")
+	out = e.must("memory_grep", `{"bundle":"ops","needle":"8115","context":0}`)
+	_, _, _, before, after = grepLine(matchesOf(t, out)[0])
+	assert.Empty(t, before, "arrays, never null")
+	assert.Empty(t, after)
+	out = e.must("memory_grep", `{"bundle":"ops","needle":"8115","context":1}`)
+	_, _, _, before, after = grepLine(matchesOf(t, out)[0])
+	assert.Equal(t, []string{"Intro line."}, before)
+	assert.Equal(t, []string{"Plain."}, after)
+}
+
+// A page follows its cursor — one that belongs to its search — and is cut
+// by the byte budget with a cursor of its own.
+func TestGrepPagesBehindItsCursor(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, "ops", "hosts/main", grepFile)
+	f.put(t, "ops", "hosts/old", "---\ntype: Note\nstatus: deprecated\n---\n8115 of a deprecated concept\n")
+	e := f.grepServer(t, f.plain["reader"])
+
+	var got []string
+	args := `{"bundle":"ops","needle":"a.b","limit":1}`
+	for range 4 {
+		out := e.must("memory_grep", args)
+		got = append(got, linesOf(t, out)...)
+		next, _ := out["next_cursor"].(string)
+		if next == "" {
+			break
+		}
+		args = `{"bundle":"ops","needle":"a.b","limit":1,"cursor":"` + next + `"}`
+	}
+	assert.Equal(t, []string{"9", "10"}, got, "the page inside a concept continues behind its last line")
+
+	// A cursor goes with its search: another needle is refused, and so is
+	// a string that is no cursor.
+	first := e.must("memory_grep", `{"bundle":"ops","needle":"a.b","limit":1}`)
+	cursor, _ := first["next_cursor"].(string)
+	require.NotEmpty(t, cursor)
+	assert.Contains(t, e.fails("memory_grep", `{"bundle":"ops","needle":"8115","cursor":"`+cursor+`"}`), "not a cursor of this search")
+	assert.Contains(t, e.fails("memory_grep", `{"bundle":"ops","needle":"a.b","cursor":"not-a-cursor"}`), "not a cursor this server issued")
+}
+
+// The byte budget cuts a page, and says so with the way on: a cursor behind
+// the last line kept, which the next page continues from — the lines the cut
+// page lost come back, and no other. The budget is looked for: the first
+// that holds one line with its cursor, and not the second.
+func TestGrepIsCutByTheByteBudget(t *testing.T) {
+	f := newFixture(t)
+	long := strings.Repeat("detail ", 60)
+	f.put(t, "ops", "hosts/main", "---\ntype: Note\n---\n"+long+"8115 one\n"+long+"8115 two\n"+long+"8115 three\n")
+	e := f.grepServer(t, f.plain["reader"])
+	assert.Len(t, matchesOf(t, e.must("memory_grep", `{"bundle":"ops","needle":"8115"}`)), 3)
+
+	var out map[string]any
+	for budget := 300; budget < 2000; budget += 10 {
+		small := f.served(t, New(f.svc, Options{Version: "test", Groups: grepGroups, MaxResultBytes: budget}), f.plain["reader"])
+		env, _ := small.call("memory_grep", `{"bundle":"ops","needle":"8115"}`)
+		if env.Result.IsError {
+			continue // too small for one line: refused
+		}
+		out = small.must("memory_grep", `{"bundle":"ops","needle":"8115"}`)
+		if out["truncated"] == true {
+			break
+		}
+	}
+	assert.Equal(t, true, out["truncated"], "a budget that cuts the page was found")
+	require.Len(t, matchesOf(t, out), 1, "one line fits the budget, not two")
+	_, _, text, _, _ := grepLine(matchesOf(t, out)[0])
+	assert.True(t, strings.HasSuffix(text, "8115 one"), "the first line is kept whole: %q", text[len(text)-12:])
+	next, _ := out["next_cursor"].(string)
+	require.NotEmpty(t, next, "a cut page says where the next one starts")
+
+	out = e.must("memory_grep", `{"bundle":"ops","needle":"8115","cursor":"`+next+`"}`)
+	ms := matchesOf(t, out)
+	require.Len(t, ms, 2, "the two lines the cut page lost")
+	_, _, text, _, _ = grepLine(ms[0])
+	assert.True(t, strings.HasSuffix(text, "8115 two"))
+	_, _, text, _, _ = grepLine(ms[1])
+	assert.True(t, strings.HasSuffix(text, "8115 three"))
+	_, ok := out["next_cursor"]
+	assert.False(t, ok, "then the bundle is walked through")
+
+	// A budget that cannot hold one line is refused, not answered with an
+	// empty page.
+	tiny := f.served(t, New(f.svc, Options{Version: "test", Groups: grepGroups, MaxResultBytes: 64}), f.plain["reader"])
+	assert.Contains(t, tiny.fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), "cannot hold one line")
+}
+
+// What is refused: a needle out of its bounds, an argument the schema could
+// not hold, a bundle the token may not read, a token without the scope —
+// and the tool is in no default catalog.
+func TestGrepIsRefusedAndOptIn(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, "ops", "hosts/main", grepFile)
+	f.put(t, "other", "hosts/main", grepFile)
+	e := f.grepServer(t, f.plain["reader"])
+
+	// The bounds: a needle over 256 characters, a limit over 100 and a
+	// context over 5 are refused — by the schema or by the service, and
+	// the answer is never a page.
+	refused := func(args string, why string) {
+		env, text := e.call("memory_grep", args)
+		require.True(t, env.Error != nil || env.Result.IsError, "%s: %s", why, text)
+		assert.NotContains(t, text, "matches", why)
+	}
+	refused(`{"bundle":"ops","needle":"`+strings.Repeat("x", service.MaxNeedle+1)+`"}`, "a needle over 256 characters")
+	refused(`{"bundle":"ops","needle":"8115","limit":101}`, "a limit over 100")
+	refused(`{"bundle":"ops","needle":"8115","context":6}`, "a context over 5")
+	refused(`{"bundle":"ops"}`, "no needle")
+	assert.Contains(t, e.fails("memory_grep", `{"bundle":"ops","needle":"a\nb"}`), "on one line", "a line break in a needle is refused by the service")
+	assert.NotContains(t, e.fails("memory_grep", `{"bundle":"ops","needle":"a\nb"}`), "\n", "and the needle is not echoed")
+	assert.Contains(t, e.fails("memory_grep", `{"bundle":"no-such-bundle","needle":"8115"}`), "bundle not found")
+
+	// The restriction holds: a token of another bundle reads the bundle as
+	// not found; one of this bundle finds the line.
+	var err error
+	f.plain["other-only"], _, err = f.svc.CreateToken(t.Context(), "test", "other-only", []string{store.ScopeRead}, []string{"other"})
+	require.NoError(t, err)
+	f.plain["ops-only"], _, err = f.svc.CreateToken(t.Context(), "test", "ops-only", []string{store.ScopeRead}, []string{"ops"})
+	require.NoError(t, err)
+	assert.Contains(t, f.grepServer(t, f.plain["other-only"]).fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), "bundle not found")
+	assert.Contains(t, f.grepServer(t, f.plain["ops-only"]).fails("memory_grep", `{"bundle":"other","needle":"8115"}`), "bundle not found")
+	own := f.grepServer(t, f.plain["ops-only"])
+	require.Len(t, matchesOf(t, own.must("memory_grep", `{"bundle":"ops","needle":"8115"}`)), 1, "the line of the token's own bundle, alone: no match of the other bundle's file")
+
+	// A token without the read scope is refused with the scope it needs.
+	f.plain["write-only"], _, err = f.svc.CreateToken(t.Context(), "test", "write-only", []string{store.ScopeWrite}, nil)
+	require.NoError(t, err)
+	assert.Contains(t, f.grepServer(t, f.plain["write-only"]).fails("memory_grep", `{"bundle":"ops","needle":"8115"}`), `"read"`)
+
+	// Off by default: an unknown tool, and in no listing.
+	def := f.served(t, New(f.svc, Options{Version: "test"}), f.plain["reader"])
+	_, env := def.rpc("tools/call", `{"name":"memory_grep","arguments":{"bundle":"ops","needle":"8115"}}`)
+	require.NotNil(t, env.Error)
+	assert.Equal(t, -32602, env.Error.Code, "off by default: an unknown tool")
+	assert.NotContains(t, mustNames(t, def), "memory_grep")
+
+	// On, it is listed where the memory tools end, before the queue.
+	names := mustNames(t, e)
+	require.Contains(t, names, "memory_grep")
+	at := 0
+	for i, name := range names {
+		if name == "memory_grep" {
+			at = i
+		}
+	}
+	require.Greater(t, at, 0)
+	assert.Equal(t, "memory_changes", names[at-1], "a reader's catalog: after the memory tools")
+	assert.Equal(t, "memory_inbox", names[at+1], "and before the queue")
+	writer := mustNames(t, f.grepServer(t, f.plain["writer"]))
+	assert.Equal(t, "memory_remember", writer[indexOf(writer, "memory_grep")-1], "a writer's: behind the last memory tool")
+}
+
+func indexOf(names []string, name string) int {
+	for i, n := range names {
+		if n == name {
+			return i
+		}
+	}
+	return -1
+}
+
+// The review's finding, through the product: the literal search reads the
+// stored file and never the chunks' text. A first heading is matched as the
+// line it is, a concept that is one heading is searched, and the
+// frontmatter's lines are too — with the file's own numbers and the file's
+// lines around.
+func TestGrepReadsTheStoredFile(t *testing.T) {
+	f := newFixture(t)
+	f.put(t, "ops", "settings/unique", "---\ntype: Playbook\ntitle: Unique\n---\n# UniqueSetting\nOrdinary text under it.\n")
+	f.put(t, "ops", "settings/only", "---\ntype: Note\ntitle: Only\n---\n# OnlyHeading\n")
+	e := f.grepServer(t, f.plain["reader"])
+
+	for _, tc := range []struct {
+		needle, path, text string
+		line               int
+		before, after      []string
+	}{
+		{"UniqueSetting", "settings/unique", "# UniqueSetting", 5, []string{"title: Unique", "---"}, []string{"Ordinary text under it."}},
+		{"OnlyHeading", "settings/only", "# OnlyHeading", 5, []string{"title: Only", "---"}, nil},
+		{"Playbook", "settings/unique", "type: Playbook", 2, []string{"---"}, []string{"title: Unique", "---"}},
+	} {
+		ms := matchesOf(t, e.must("memory_grep", `{"bundle":"ops","needle":"`+tc.needle+`"}`))
+		require.Len(t, ms, 1, "%q: one line", tc.needle)
+		path, line, text, before, after := grepLine(ms[0])
+		assert.Equal(t, tc.path, path, "%q", tc.needle)
+		assert.Equal(t, tc.line, line, "%q: the file's number", tc.needle)
+		assert.Equal(t, tc.text, text, "%q", tc.needle)
+		assert.Equal(t, tc.before, before, "%q: the file's lines before it", tc.needle)
+		assert.Equal(t, tc.after, after, "%q: the file's lines after it", tc.needle)
+	}
+}

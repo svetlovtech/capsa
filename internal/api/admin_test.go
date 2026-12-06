@@ -1150,3 +1150,33 @@ func TestAdminTaskClaimNamesTheEntry(t *testing.T) {
 	assert.Contains(t, lease, "claimed_at")
 	assert.Contains(t, lease, "expires_at")
 }
+
+// A token's own tool groups go through the admin route: given in the request,
+// answered with the token and carried by the listing; a token made without
+// them has the installation's groups and the field is not in its JSON. A name
+// that is no group's is refused with 400, and no token is minted for it.
+func TestAdminTokenToolGroups(t *testing.T) {
+	_, h, jwt := adminAPI(t)
+
+	r := call(t, h, "POST", "/api/admin/tokens", jwt, `{"name":"agent","scopes":["read"]}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	r = call(t, h, "POST", "/api/admin/tokens", jwt, `{"name":"lean","scopes":["read"],"tools":["tasks"," core ","core"]}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+	assert.Equal(t, []any{"core", "tasks"}, r.obj()["tools"], "trimmed, sorted, a duplicate dropped")
+
+	r = call(t, h, "GET", "/api/admin/tokens", jwt, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	groups := map[string]any{}
+	for _, item := range r.obj()["tokens"].([]any) {
+		m := item.(map[string]any)
+		groups[m["name"].(string)] = m["tool_groups"]
+	}
+	assert.Equal(t, []any{"core", "tasks"}, groups["lean"], "the listing carries them")
+	assert.Nil(t, groups["agent"], "a token made without the field has the installation's groups")
+
+	r = call(t, h, "POST", "/api/admin/tokens", jwt, `{"name":"never","tools":["nope"]}`)
+	assert.Equal(t, http.StatusBadRequest, r.status, r.raw)
+	assert.Contains(t, r.raw, "invalid tool group")
+	r = call(t, h, "GET", "/api/admin/tokens", jwt, "")
+	assert.NotContains(t, r.raw, `"never"`, "a refused list mints no token")
+}

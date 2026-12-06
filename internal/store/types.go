@@ -438,8 +438,13 @@ type Token struct {
 	Prefix    string   `json:"prefix"`
 	Scopes    []string `json:"scopes"`
 	// BundleIDs restricts the token to these bundles; nil means all of them.
-	BundleIDs  []string   `json:"bundle_ids,omitempty"`
-	AllBundles bool       `json:"all_bundles"`
+	BundleIDs  []string `json:"bundle_ids,omitempty"`
+	AllBundles bool     `json:"all_bundles"`
+	// ToolGroups is the token's own tool groups (`token create --tools`): the
+	// catalog it is shown is the installation's groups met with these. Nil —
+	// the property is absent, as on every token made before it was recorded —
+	// is the installation's groups (CAPSA_TOOLS): nothing changes for it.
+	ToolGroups []string   `json:"tool_groups,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	RevokedAt  *time.Time `json:"revoked_at,omitempty"`

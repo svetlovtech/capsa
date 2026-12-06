@@ -91,11 +91,49 @@ func TestCreateTokenAndLookItUp(t *testing.T) {
 	assert.Nil(t, free.BundleIDs)
 	assert.True(t, free.AllBundles)
 	assert.True(t, free.AllowsBundle("anything"))
-	row, found, err := r.One(ctx, helixdb.LabelToken, "id", free.ID, "bundle_ids", "scopes")
+	row, found, err := r.One(ctx, helixdb.LabelToken, "id", free.ID, "bundle_ids", "scopes", "tool_groups")
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.False(t, row.Has("bundle_ids"), "an absent property, not an empty array")
 	assert.Equal(t, []string{ScopeRead}, row.Strs("scopes"))
+	// A token made without tool groups has none on its node and nil in Go:
+	// the installation's groups. What a token made before the property was
+	// recorded reads as, too.
+	assert.False(t, row.Has("tool_groups"), "an absent property, not an empty array")
+	assert.Nil(t, free.ToolGroups)
+
+	// A token's own tool groups: written as given, read back by every lookup.
+	lean, err := r.CreateTokenWithGroups(ctx, "agent-3", "hash-3", "mem_", []string{ScopeRead, ScopeWrite}, nil, []string{"core", "tasks"}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"core", "tasks"}, lean.ToolGroups)
+	assert.True(t, lean.AllBundles)
+	for name, get := range map[string]func() (*Token, error){
+		"by hash": func() (*Token, error) { return r.GetTokenByHash(ctx, "hash-3") },
+		"by id":   func() (*Token, error) { return r.GetToken(ctx, lean.ID) },
+		"by name": func() (*Token, error) { return r.GetTokenByName(ctx, "agent-3") },
+		"by list": func() (*Token, error) {
+			tokens, err := r.ListTokens(ctx)
+			if err != nil {
+				return nil, err
+			}
+			for i := range tokens {
+				if tokens[i].ID == lean.ID {
+					return &tokens[i], nil
+				}
+			}
+			return nil, ErrNotFound
+		},
+	} {
+		t.Run("tool groups "+name, func(t *testing.T) {
+			got, err := get()
+			require.NoError(t, err)
+			assert.Equal(t, []string{"core", "tasks"}, got.ToolGroups)
+		})
+	}
+	// An empty list is no list of the token's own: nothing is written.
+	none, err := r.CreateTokenWithGroups(ctx, "agent-4", "hash-4", "mem_", []string{ScopeRead}, nil, []string{}, nil)
+	require.NoError(t, err)
+	assert.Nil(t, none.ToolGroups)
 
 	// The row names the token it is about: by its id, with its name as the path.
 	entries, err := r.RecentAudit(ctx, 10)
