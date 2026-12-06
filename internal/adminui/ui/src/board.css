@@ -185,7 +185,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* The grip: a 24px target, its dots the only mark; the focus ring is the
+/* The grip: a 24px target, its dots the only mark — in the muted ink, 4.5:1
+   and more on every surface in both modes (the live drive's AA gate found
+   the strong border's 3.9:1 too low for it); the focus ring is the
    console's one. */
 .card-grip {
   position: absolute;
@@ -198,7 +200,7 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--color-border-strong);
+  color: var(--color-muted);
   font: var(--text-base) / 1 var(--font-mono);
   cursor: grab;
 }
