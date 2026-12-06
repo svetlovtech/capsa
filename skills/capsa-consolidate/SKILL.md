@@ -40,11 +40,12 @@ that a person can see and undo.
    every episode of the group gave one, that is the whole group, and in
    time mode (a group an episode) it is that one.
 5. **Mark the group as you finish it, before the next page** — one
-   `memory_consolidate` call per outcome, `episodes` holding every id
-   handled that way: an episode a review task holds `review`, with the
-   task's path (and the draft's path beside it, when one was written); the
-   episodes of a write and no task `applied`, with the concepts written; the
-   rest `noop`. A mark is final — a second one answers `already` — so an
+   `memory_consolidate` call per outcome, and a `review` call for each
+   task, its `episodes` the ones that task holds: an episode a review
+   task holds is `review`, with the task's path (and the draft's path
+   beside it, when one was written); the episodes of a write and no task
+   `applied`, with the concepts written; the rest `noop`. A mark is
+   final — a second one answers `already` — so an
    episode that made a task is never `applied` or `noop` first; and a mark
    saved for the end is a mark a stopped pass never makes.
 6. **Repeat** while `remaining` is above zero and your budget holds. On a
@@ -82,14 +83,22 @@ that a person can see and undo.
   keeps to the types it has from then on, with one exception: a folder's
   `Summary` is written whatever types the bundle has.
 - **A dated fact carries its date in its text**: the date the episode gives,
-  or, for a relative one («yesterday»), the day of the episode's
-  `happened_at` — never the day of this write, never «today» or
-  «recently»: the text is read long after the day it was written, and a
-  pass may run days after the episode.
-- **Summarise a folder once its episodes are handled**: one concept,
-  `type: Summary`, under a name that is neither `index.md` nor `log.md`
-  (the import stores no file of either name), citing episodes alone — a
-  summary never cites another summary.
+  or, for a relative one («yesterday»), the day the offset names, counted
+  from the episode's `happened_at` — the day before it, for «yesterday» —
+  never the day of this write, never «today» or «recently»: the text is
+  read long after the day it was written, and a pass may run days after
+  the episode.
+- **Summarise a folder once its episodes are handled — before the marks
+  of the page that finishes it**: one concept, `type: Summary`, under a
+  name that is neither `index.md` nor `log.md` (the import stores no file
+  of either name), citing episodes alone — a summary never cites another
+  summary. It comes before the marks because a marked episode leaves the
+  queue and no tool reads its text again. A folder whose episodes came
+  over several pages has its summary at the last of them, citing the ids
+  the earlier pages marked — a marked episode can be cited, and the
+  concepts it made name them in `x-capsa-derived-from`. A pass that
+  stopped between the marks and the summary writes it next time from
+  those concepts, or leaves it unwritten and says so.
 - **When a bundle is about one subject, keep one profile card of it**: a
   concept of at most 40 short lines, the stable facts first and the recent
   ones each with its date, rewritten rather than grown.
