@@ -234,6 +234,7 @@
 
 ### Fixed
 
+- **A claim is sent again within a budget of time, not a count of sends** ([journal 037](docs/journal/037-2026-12-06-a-claim-is-sent-again-within-a-budget-of-time.md)). Under 32 clients the engine answered a transaction conflict to each of the thirty-two sends of one `task_claim` — a task nobody else touched — each send about half a second, and the claim came back an error after 15–18 s. The claim now goes on being sent while the context allows and 30 s has not run out since its first send, with a pause doubling from 1 ms to 250 ms whose jitter is derived from the token's id; a conflict that outlives that is an error naming what happened — the sends, the time and the task (`the engine answered a transaction conflict to each of N sends in T, the claim of `tasks/x` was not made — nothing written, it can be sent again`). Every other write keeps its count of thirty-two sends, and `ConflictError` says the span of every one that outlived it.
 - `capsa export` percent-encodes links in the generated `index.md`, so filenames with spaces, reserved characters or Unicode resolve to the exported files.
 
 - `capsa import --prune`'s help said «skills only»: the flag also removes the concepts an ordinary bundle's directory no longer holds, as the README says and the code does.
