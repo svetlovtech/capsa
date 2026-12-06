@@ -389,7 +389,7 @@ func sarifOf(report *service.LintReport) sarifLog {
 			DefaultConfiguration: sarifLevel{Level: sarifSeverity(r.Severity)}}
 	}
 	run := sarifRun{Tool: sarifTool{Driver: sarifDriver{
-		Name: "capsa", Version: version, InformationURI: "https://github.com/svetlovtech/capsa", Rules: sr}}}
+		Name: "capsa", Version: buildVersion(), InformationURI: "https://github.com/svetlovtech/capsa", Rules: sr}}}
 	for _, f := range report.Findings {
 		res := sarifResult{RuleID: f.Rule, RuleIndex: index[f.Rule], Level: sarifSeverity(f.Severity),
 			Message: sarifMessage{Text: f.Message},

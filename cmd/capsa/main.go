@@ -13,9 +13,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/svetlovtech/capsa"
 )
 
 // Exit codes: 0 success, 1 failure, 2 usage error.
@@ -27,6 +30,16 @@ const (
 
 // version is set at release time with -ldflags "-X main.version=...".
 var version = "dev"
+
+// buildVersion is the version the commands print and answer: `version` when a
+// release build set it, and otherwise what the build info says of the main
+// module — the rule of capsa.VersionOf, the one the server's version goes
+// through — so a `go install …@v0.2.0` says `0.2.0` and a build with
+// `-buildvcs=false` says `dev`.
+func buildVersion() string {
+	info, _ := debug.ReadBuildInfo() // nil when the binary carries no build info
+	return capsa.VersionOf(version, info)
+}
 
 func main() {
 	os.Exit(run())
