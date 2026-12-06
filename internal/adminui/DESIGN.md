@@ -182,8 +182,9 @@ carrying the best chunk's heading and an excerpt. Without an embeddings
 endpoint the page is mode `time` — the episodes in the order they came, one
 list, no candidates — and an alert says so. The head of the screen carries
 how many wait and since when (the oldest); one line says the console
-consolidates nothing. The episode log and the mark bar follow below it, as
-they are.
+consolidates nothing. Under the head stands the funnel — the queue counted
+by age and by outcome («The views»). The episode log and the mark bar follow
+below it, as they are.
 
 **The board (the React screen at `/admin/board`).** Five columns under a rule each — open, in progress, done, failed, cancelled — never a card grid: a card is a row between rules, **its place in the margin** in tabular figures (the ledger's figure, as the playground's score), the title in the serif, the facts in the monospace; the first ready card of Open carries an ink rule at its left edge and the chip «Next for task_claim». **Keyboard first**: the grip at a card's left edge takes the arrows — up and down reorder the card in its column, left and right take it where a transition exists — and a live region names the column and the place; the pointer drags second, and nothing is animated, so nothing moves under `prefers-reduced-motion`. **A refused move is an alert**, not a silent return: the card's title, the column it stayed in, the server's reason and who holds it until when. «Updated 3 s ago» in place of a pulsing dot; a failed poll is a line with its reason and «Try again». One primary button a view («New task»); cancel and fail ask once in the dialog, reopen and a reorder do not.
 
@@ -302,6 +303,36 @@ one `bundle.import` row in the feed, so a day that received 898 concepts shows
 one change, not 898 (measured 2026-12-06: the timeline said 3 for a stand
 holding 904 new concepts). A lone hour of searches draws no line — two points
 make one — only the empty share's mark and the table's numbers.
+
+**The funnel (`/queue/<slug>`, under the head of a bundle's queue).** What waits in
+the queue, how old, and what came out of it. The question is the heading
+above the figure. One read, `GET /api/admin/bundles/{slug}/episodes/funnel?days=`
+(thirty days by default, in UTC): identifiers and counters only — no
+episode's text, and no model is called. The line under the question names the
+two figures at a glance: how long the oldest of the waiting has waited, and
+what share of what came out in the window went to review. **What waits** is
+four columns, a class of age each — under a day, a day to a week, a week to a
+month, over a month — the count as the height on a **linear** scale, since
+the four are shares of one whole; a class is a disjoint count, not a
+threshold, so they narrow left to right when the queue is fresh and are not
+made to. **What came out, a day** stands beside them: the window's days, a
+column a day, its height on a square-root scale (one busy day would flatten
+the rest), in three colours from the bottom up — written into concepts,
+nothing to add, sent to review. A pointer over a mark names its count. **A
+column keeps, in the list under it, the episodes of its age; a segment — or
+its key under the row — keeps, in the episode log, the rows of its outcome:**
+both filter what the page already holds (the class on the client's clock),
+with no request, and a line says what is kept, with a way back. Three tables
+under the figure carry the same numbers — the ages, the outcomes, a day of
+the window — closed until asked, and a keyboard opens them. **What it leaves
+out:** a waiting episode beyond the walk's 100,000 oldest and a mark beyond
+its 100,000 newest (`cut`, said in a line); the outcomes count episodes, as
+the marks' audit rows do, and the log's filter sees the newest fifty rows
+alone. Measured 2026-12-06 on the stand (the benchmark's 898 concepts, 23
+synthetic episodes, 16 of them marked): **1,695 B, p50 8 ms, p95 13 ms** (50
+runs, a loaded host); the page reads it once a load and again after a mark.
+A stand stamps every episode with its own clock, so nothing there is older
+than a day: the three older columns were seen as hairlines, never lit.
 
 ## Rules for changes
 
@@ -523,6 +554,25 @@ stored version" confirmed twice, the second time through the leave guard
 that a dismissed dialog turned into a silent no-op. The gate used to validate
 a token against `/stats`, which answers 403 to a bundle-restricted admin
 token, so such a token could not enter the console at all.
+
+11. **The funnel (2026-12-06).** The same Chrome, the same four widths, over
+   the built bundle against the live stand (the benchmark bundle, 23
+   synthetic episodes remembered over `/mcp`, 16 of them marked through the
+   admin route — a no-op, a review, applied — so that 7 wait and 16 came
+   out): **73 checks, 0 failures**. The line above names the oldest's wait and
+   the share sent to review; four columns, buttons with a pressed state;
+   thirty days; three keys; the figure named for a reader; the tables closed
+   until a keyboard opens them and carrying the same numbers; a column
+   filtering the list under it to its class's count and a class with nothing
+   emptying it and saying so; a key keeping the review rows alone in the log;
+   both filters cleared; the axis's names inside the figure and none over
+   another; one read of the funnel a load and no request from a filter; no
+   sideways scroll; no console or page error; the dark mode. It found the
+   axis's names wrapping in their narrow columns (fixed: the month on the
+   first and on the first named day of a month, the day alone elsewhere —
+   not re-driven on the fix's build). Not run: the three older columns lit
+   and more than one day of the window holding something — a stand cannot
+   show them; a hover (the marks carry a native `title`); the AA gate.
 
 7. **The content browser (2026-12-05).** The same Chrome over the built
    bundle against a stub of the routes the screen reads (`/me`, `/bundles`,
