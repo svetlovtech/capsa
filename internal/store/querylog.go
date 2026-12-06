@@ -89,6 +89,79 @@ func (r *Repo) RecentQueries(ctx context.Context, limit int) ([]QueryLogEntry, e
 	return out, nil
 }
 
+// QueriesBefore returns up to limit logged searches, newest first — below
+// the id before when it is above zero, else from the newest — of the given
+// tool and mode when named: each is a filter on its equality index
+// (query_log.tool, query_log.mode) beside the one bound. The log carries no
+// bundle, so there is no filter by one. limit of zero or less is no rows.
+func (r *Repo) QueriesBefore(ctx context.Context, before int64, tool, mode string, limit int) ([]QueryLogEntry, error) {
+	if limit <= 0 {
+		return []QueryLogEntry{}, nil
+	}
+	page := NewPage(helixdb.LabelQueryLog)
+	if before > 0 {
+		page.Before("nid", before)
+	} else {
+		page.After("nid", int64(-1)) // the bound is below the smallest id a node has
+	}
+	if tool != "" {
+		page.Eq("tool", tool)
+	}
+	if mode != "" {
+		page.Eq("mode", mode)
+	}
+	rows, err := r.Rows(ctx, page.Desc("nid").Limit(limit).Props(queryLogProps...))
+	if err != nil {
+		return nil, opErr("queries before", err)
+	}
+	out := make([]QueryLogEntry, len(rows))
+	for i := range rows {
+		e, err := queryEntryOf(&rows[i])
+		if err != nil {
+			return nil, fmt.Errorf("queries before: %w", err)
+		}
+		out[i] = e
+	}
+	return out, nil
+}
+
+// QueryByID is one logged search by its id — the node's own id, on its
+// unique index — so that a history row is read by its number and a query
+// text travels in no URL. ErrNotFound when no row has the id.
+func (r *Repo) QueryByID(ctx context.Context, id int64) (QueryLogEntry, error) {
+	row, found, err := r.One(ctx, helixdb.LabelQueryLog, "nid", id, queryLogProps...)
+	if err != nil {
+		return QueryLogEntry{}, opErr("query by id", err)
+	}
+	if !found {
+		return QueryLogEntry{}, fmt.Errorf("query by id %d: %w", id, ErrNotFound)
+	}
+	e, err := queryEntryOf(row)
+	if err != nil {
+		return QueryLogEntry{}, fmt.Errorf("query by id: %w", err)
+	}
+	return e, nil
+}
+
+// queryEntryOf is one logged search as the listings and the row's read
+// answer it.
+func queryEntryOf(row *Row) (QueryLogEntry, error) {
+	e := QueryLogEntry{
+		ID:        row.Int64("nid"),
+		Tool:      row.Str("tool"),
+		Query:     row.Str("query"),
+		Mode:      row.Str("mode"),
+		LatencyMs: row.Int("latency_ms"),
+		Results:   row.Int("results"),
+		CreatedAt: row.Time("at"),
+	}
+	if row.Has("top_score") {
+		score := row.Float32("top_score")
+		e.TopScore = &score
+	}
+	return e, row.Err()
+}
+
 // QueryStats aggregates the query log per tool: the calls, how many of them
 // in the vector mode (`vector` exactly: `vector+rerank` is another mode), the
 // mean latency and result count, and when the tool was last used. Ordered by

@@ -298,6 +298,28 @@ func TestChangesIsTheFeed(t *testing.T) {
 		assert.Equal(t, tc.want, cursors(changes), "restricted to %v", tc.bundles)
 	}
 
+	// The newest changes first — the console's first page: read backwards
+	// under the filter itself, so beta's newest is shown although two rows
+	// of alpha came after them in the log, and the head is still the whole
+	// log's, where a poll resumes.
+	recent, at, err := r.RecentChanges(ctx, 3, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{8, 7, 5}, cursors(recent), "newest first, cut to the limit on the engine")
+	assert.Equal(t, int64(8), at, "the head is read with the page, in one snapshot")
+	recent, at, err = r.RecentChanges(ctx, 3, []string{beta.ID})
+	require.NoError(t, err)
+	assert.Equal(t, []int64{5, 4}, cursors(recent), "the bundle's own newest, whatever came after them in the log")
+	assert.Equal(t, int64(8), at, "and the head is the whole log's")
+	recent, _, err = r.RecentChanges(ctx, 1, []string{alpha.ID})
+	require.NoError(t, err)
+	assert.Equal(t, []int64{8}, cursors(recent))
+	recent, _, err = r.RecentChanges(ctx, 0, nil)
+	require.NoError(t, err)
+	assert.Empty(t, recent, "no limit asked: no rows")
+	recent, _, err = r.RecentChanges(ctx, 3, []string{"00000000-0000-0000-0000-000000000000"})
+	require.NoError(t, err)
+	assert.Empty(t, recent)
+
 	// The newest rows first, for the admin log.
 	entries, err := r.RecentAudit(ctx, 2)
 	require.NoError(t, err)

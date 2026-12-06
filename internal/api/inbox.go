@@ -1,10 +1,12 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/svetlovtech/capsa/internal/httpx"
+	"github.com/svetlovtech/capsa/internal/service"
 )
 
 // inbox answers a bundle's consolidation queue as the agent's inbox sees it
@@ -17,8 +19,20 @@ import (
 // consolidates nothing here: a concept written from an episode is the
 // agent's work.
 func (h *Handler) inbox(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.Inbox(r.Context(), adminToken(r), r.PathValue("slug"),
-		queryInt64(r, "after", 0), httpx.QueryInt(r, "limit", 0))
+	slug, tok := r.PathValue("slug"), adminToken(r)
+	if q := r.URL.Query().Get("q"); q != "" {
+		// The same read with the words: one page of the best hits, best
+		// first, each with its score, and no cursor. `after` with `q` is
+		// refused, as the tool refuses cursor with q.
+		if raw := r.URL.Query().Get("after"); raw != "" && raw != "0" {
+			respond(w, nil, fmt.Errorf("%w: q finds one page by words and has no cursor; after continues the listing: one of the two", service.ErrInvalidInbox))
+			return
+		}
+		out, err := h.svc.InboxWords(r.Context(), tok, slug, q, httpx.QueryInt(r, "limit", 0))
+		respond(w, out, err)
+		return
+	}
+	out, err := h.svc.Inbox(r.Context(), tok, slug, queryInt64(r, "after", 0), httpx.QueryInt(r, "limit", 0))
 	respond(w, out, err)
 }
 

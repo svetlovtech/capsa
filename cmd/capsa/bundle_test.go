@@ -1,15 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -124,6 +127,93 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 	got = oneJSONDocument(t, out)
 	assert.EqualValues(t, 0, got["embedded"])
 	assert.NotContains(t, out.stdout, "no embeddings endpoint", "the reason is the error, on stderr")
+}
+
+// `capsa export --since`: a whole export prints the cursor to continue from;
+// after an import that changes one concept and deletes another, --since from
+// that cursor into the same directory writes the one, removes the other and
+// prints the new cursor — and a value that is not a cursor is exit 2.
+func TestExportSinceCommand(t *testing.T) {
+	clearSettings(t)
+	smoke := smokeBundle(t)
+	scratch(t)
+
+	// The smoke bundle with one file changed and one gone.
+	edited := filepath.Join(t.TempDir(), "edited")
+	require.NoError(t, os.MkdirAll(filepath.Join(edited, "concepts"), 0o750))
+	entries, err := os.ReadDir(filepath.Join(smoke, "concepts"))
+	require.NoError(t, err)
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(smoke, "concepts", e.Name()))
+		require.NoError(t, err)
+		if e.Name() == "deploys.md" {
+			data = bytes.Replace(data, []byte("status: stable"), []byte("status: draft"), 1)
+		}
+		if e.Name() == "telemetry-pipeline.md" {
+			continue // gone from the directory: --prune deletes it
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(edited, "concepts", e.Name()), data, 0o600))
+	}
+	data, err := os.ReadFile(filepath.Join(smoke, "index.md"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(edited, "index.md"), data, 0o600))
+
+	code, out := runArgs(t, "import", "--dir", smoke, "--slug", "smoke", "--index=false")
+	require.Equal(t, exitOK, code, out.stderr)
+	mirror := filepath.Join(t.TempDir(), "mirror")
+	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", mirror)
+	require.Equal(t, exitOK, code, out.stderr)
+	cursor, ok := mustJSON(t, out)["cursor"].(float64)
+	require.True(t, ok, "a whole export prints the cursor to continue from")
+	since := strconv.FormatInt(int64(cursor), 10)
+
+	// Usage errors, before anything is read.
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{"a cursor that is not one", []string{"export", "--slug", "smoke", "--dir", mirror, "--since=yesterday"}},
+		{"a negative cursor", []string{"export", "--slug", "smoke", "--dir", mirror, "--since=-1"}},
+		{"with --skills", []string{"export", "--slug", "smoke", "--dir", mirror, "--since", "5", "--skills"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			code, out := runArgs(t, tt.args...)
+			assert.Equal(t, exitUsage, code)
+			assert.Empty(t, out.stdout)
+			assert.Contains(t, out.stderr, "export")
+		})
+	}
+
+	code, out = runArgs(t, "import", "--dir", edited, "--slug", "smoke", "--index=false", "--prune")
+	require.Equal(t, exitOK, code, out.stderr)
+	// The directory is not empty: --yes is needed, as on a whole export.
+	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", mirror, "--since", since)
+	assert.Equal(t, exitFail, code)
+	assert.Contains(t, out.stderr, "rerun with --yes")
+	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", mirror, "--since", since, "--yes")
+	require.Equal(t, exitOK, code, out.stderr)
+	doc := mustJSON(t, out)
+	assert.EqualValues(t, cursor, doc["since"])
+	assert.EqualValues(t, 1, doc["changed"], "the delete's row alone: an import's writes have no row of their own")
+	assert.EqualValues(t, true, doc["whole_bundle"], "so the import's one row names the whole bundle")
+	assert.EqualValues(t, 2, doc["written"], "the changed concept, found by the comparison, and index.md")
+	assert.EqualValues(t, 1, doc["removed"])
+	next, ok := doc["cursor"].(float64)
+	require.True(t, ok)
+	assert.GreaterOrEqual(t, next, cursor, "the new cursor is not behind the old one")
+	_, err = os.Stat(filepath.Join(mirror, "concepts", "telemetry-pipeline.md"))
+	assert.ErrorIs(t, err, fs.ErrNotExist, "a deleted concept's file is removed")
+	deploys, err := os.ReadFile(filepath.Join(mirror, "concepts", "deploys.md"))
+	require.NoError(t, err)
+	assert.Contains(t, string(deploys), "status: draft", "as it is stored now")
+
+	// From the new cursor: an empty window, one document, nothing written.
+	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", mirror, "-c", strconv.FormatInt(int64(next), 10), "-y")
+	require.Equal(t, exitOK, code, out.stderr)
+	doc = oneJSONDocument(t, out)
+	assert.EqualValues(t, 0, doc["changed"])
+	assert.EqualValues(t, 0, doc["written"])
+	assert.EqualValues(t, 0, doc["removed"])
 }
 
 // flaky fails from its failAt-th call on: a provider that answers one batch

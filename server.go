@@ -129,10 +129,6 @@ func (s *Server) routes() {
 	// makes carries a session's cookie or the admin token the user enters.
 	mux.Handle("GET /admin", bearer.LoopbackOnly(http.RedirectHandler("/admin/", http.StatusMovedPermanently)))
 	mux.Handle("GET /admin/", bearer.LoopbackOnly(http.StripPrefix("/admin", adminui.Handler())))
-	// The old page keeps its own mount until each of its sections has a screen
-	// of the console above (the more specific pattern wins).
-	mux.Handle("GET /admin/legacy", bearer.LoopbackOnly(http.RedirectHandler("/admin/legacy/", http.StatusMovedPermanently)))
-	mux.Handle("GET /admin/legacy/", bearer.LoopbackOnly(http.StripPrefix("/admin/legacy", adminui.LegacyHandler())))
 	s.mux = mux
 }
 
