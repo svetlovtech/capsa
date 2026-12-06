@@ -105,7 +105,14 @@ services:
       # profile, and the operator's variable wins either way. The
       # interpolation cannot tell one profile's name from another's, so
       # another profile named alone points capsa at a server that is not
-      # started: name both, COMPOSE_PROFILES=<other>,local-embeddings.
+      # started: name both, COMPOSE_PROFILES=<other>,local-embeddings. Nor
+      # can it make one entry follow another — each is decided by itself,
+      # and none can ask whether its neighbour took the operator's value:
+      # an operator's own CAPSA_EMBEDDINGS_BASE_URL keeps its endpoint, and
+      # an unset model or width takes the profile's, so that endpoint is
+      # asked for bge-m3, 1024 wide (Compose v2.40.3, `docker compose
+      # config`, 2026-12-06). An endpoint of the operator's under the
+      # profile names its model and its width too.
       - CAPSA_EMBEDDINGS_BASE_URL=${CAPSA_EMBEDDINGS_BASE_URL:-${COMPOSE_PROFILES:+http://embeddings:8080/v1}}
       - CAPSA_EMBEDDINGS_API_KEY=${CAPSA_EMBEDDINGS_API_KEY:-}
       # The model passes through; empty is capsa's default (a hosted Qwen3
