@@ -197,20 +197,52 @@ func isBundleAction(action string) bool { return slices.Contains(bundleActions, 
 func (r *Repo) Changes(ctx context.Context, since int64, limit int, bundleIDs []string) ([]Change, int64, error) {
 	q := helix.ReadQuery("changes")
 	after := q.ParamI64("since", since)
-	lim := q.ParamI64("limit", int64(max(limit, 0))) // no limit asked: no rows, and the head still
+	source := helix.SourceAnd(helix.SourceGt("seq", after), changeSource(q, bundleIDs))
+	return r.changesRead(ctx, q, source, false, limit)
+}
+
+// RecentChanges returns the newest changes, newest first — up to limit, of
+// the given bundles only (none given: every bundle) — and the head, as
+// Changes reads it. The window is the bundles' own: the newest rows are read
+// backwards from the head under the filter itself, so a bundle with no
+// change among the last rows of the whole log still shows its newest — a
+// page read forwards from a cursor of the whole log would pass them by. One
+// bound, from the low end, and Desc (Page). limit of zero or less is no rows,
+// and the head still.
+func (r *Repo) RecentChanges(ctx context.Context, limit int, bundleIDs []string) ([]Change, int64, error) {
+	q := helix.ReadQuery("recent_changes")
+	low := q.ParamI64("since", 0)
+	source := helix.SourceAnd(helix.SourceGt("seq", low), changeSource(q, bundleIDs))
+	return r.changesRead(ctx, q, source, true, limit)
+}
+
+// changeSource is the filter both reads of the feed share: the actions the
+// feed shows, the rows that changed something — and, given bundles, the
+// token's restriction: a row of another bundle, or of none, never appears.
+func changeSource(q *helix.ReadQueryBuilder, bundleIDs []string) helix.SourcePredicate {
 	kinds := q.ParamArray("kinds", changeActions, helix.ParamTypeString())
-	source := helix.SourceAnd(
-		helix.SourceGt("seq", after),
-		helix.SourceIsIn("action", kinds),
-		changedVisible,
-	)
+	source := helix.SourceAnd(helix.SourceIsIn("action", kinds), changedVisible)
 	if len(bundleIDs) > 0 {
-		// The token's restriction: a row of another bundle, or of none, never appears.
 		ids := q.ParamArray("bundles", bundleIDs, helix.ParamTypeString())
 		source = helix.SourceAnd(source, helix.SourceIsIn("bundle_id", ids))
 	}
-	q.VarAs("rows", helix.G().NWithLabelWhere(helixdb.LabelAudit, source).
-		OrderBy("seq", helix.OrderAsc).Limit(lim).
+	return source
+}
+
+// changesRead sends the feed's one request: the audit rows that pass source,
+// by seq in the order asked, cut to limit (no limit asked: no rows, and the
+// head still) — and the head, the audit counter's value, in the same
+// request: one snapshot, so a row that commits between two reads cannot be
+// missed.
+func (r *Repo) changesRead(ctx context.Context, q *helix.ReadQueryBuilder, source helix.SourcePredicate, desc bool, limit int) ([]Change, int64, error) {
+	lim := q.ParamI64("limit", int64(max(limit, 0)))
+	rowsRead := helix.G().NWithLabelWhere(helixdb.LabelAudit, source)
+	if desc {
+		rowsRead = rowsRead.OrderBy("seq", helix.OrderDesc)
+	} else {
+		rowsRead = rowsRead.OrderBy("seq", helix.OrderAsc)
+	}
+	q.VarAs("rows", rowsRead.Limit(lim).
 		ValueMap("seq", "at", "actor", "action", "bundle", "path", "detail"))
 	q.VarAs("head", helix.G().
 		NWithLabelWhere(helixdb.LabelCounter, helix.SourceEq("name", q.ParamString("_counter", helixdb.AuditCounter))).
