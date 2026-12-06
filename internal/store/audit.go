@@ -21,9 +21,13 @@ var bundleActions = []string{"bundle.import", "bundle.import_skills", "bundle.de
 // knowledge. Not the tokens', not an episode's append (an append-only log
 // nobody searches), not a bundle's creation (empty: its first concept is the
 // change), not a lint run's summary (each fixed concept is a concept.put).
-// A skill's files are a change: a skill is its SKILL.md and what it loads.
 // An episode's mark is one too: it says the episode was handled, with which
 // outcome — a person must be able to see that in the feed (journal 016).
+//
+// `skill.put`, `skill.replace_files` and `bundle.import_skills` are of the
+// Skill feature, which left capsa: no write records them any more. The three
+// names stay so that a row of a past build is a change in the feed, never an
+// error (changes_past_test.go of the service).
 var changeActions = []string{
 	"concept.put", "concept.edit", "concept.deprecate", "concept.delete",
 	"task.create", "task.claim", "task.complete", "task.fail", "task.release",

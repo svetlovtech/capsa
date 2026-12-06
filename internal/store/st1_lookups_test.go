@@ -28,12 +28,11 @@ import (
 
 // exactStand is what the lookups are sent against.
 type exactStand struct {
-	bundle  *Bundle
-	board   *leaseBoard
-	free    int64 // a concept without chunks
-	chunkID int64
-	versioned,
-	skill int64
+	bundle      *Bundle
+	board       *leaseBoard
+	free        int64 // a concept without chunks
+	chunkID     int64
+	versioned   int64
 	token       *Token
 	sessionHash string
 }
@@ -59,11 +58,6 @@ func newExactStand(t *testing.T, r *Repo, b *Bundle) *exactStand {
 		t.Fatal(err)
 	}
 	s.versioned = versioned.ID
-	res, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/triage", "the triage skill"), "agent", fileSet("a.md", "b.md"), WriteOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.skill = res.ID
 	chunks, err := r.Rows(ctx, NewPage(helixdb.LabelChunk).Limit(1).Props("$id"))
 	if err != nil || len(chunks) == 0 {
 		t.Fatalf("a chunk's id: %d rows, %v", len(chunks), err)
@@ -141,10 +135,6 @@ func exactLookups() []exactLookup {
 		}},
 		{"a session by its hash", func(ctx context.Context, r *Repo, s *exactStand) error {
 			_, err := r.GetSession(ctx, s.sessionHash)
-			return err
-		}},
-		{"a skill's file by its path", func(ctx context.Context, r *Repo, s *exactStand) error {
-			_, err := r.GetSkillFile(ctx, s.skill, "a.md")
 			return err
 		}},
 	}
