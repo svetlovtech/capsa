@@ -91,8 +91,10 @@ func TestEvalRunBaselines(t *testing.T) {
 			Fits         float64 `json:"fits"`
 			AnswerTokens int     `json:"answer_tokens"`
 		} `json:"baseline"`
-		Import  struct{ Ran bool } `json:"import"`
-		SearchN int                `json:"search_n"`
+		Import struct {
+			Ran bool `json:"ran"`
+		} `json:"import"`
+		SearchN int `json:"search_n"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out.stdout), &no))
 	require.Equal(t, "no-memory", no.Arm["mode"])
