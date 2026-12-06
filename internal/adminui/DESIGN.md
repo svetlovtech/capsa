@@ -5,11 +5,444 @@ the screens as they are. `ui/src/styles.css` is its projection; when they
 drift, this file wins. The landing page under `site/` is a sibling voice (the
 same words, the same ink) with its own `site/DESIGN.md`.
 
-The console is a React application with nine screens, behind a login. The
-page it replaces — one page without a framework, behind a token pasted into
+The console is a React application with nine screens, behind a login — seven
+sections in the design of «By the user's tasks», whose first one, Today, is
+built. The page it
+replaces — one page without a framework, behind a token pasted into
 the tab, at `/admin/legacy/` — is removed with its mount, its files and its
 tests; a bookmark of it opens the application. What it carried is each
 screen's now, and "Checking the page" says which drive holds each check.
+
+## By the user's tasks — the design (2026-12-06)
+
+The console was walked as its user on 2026-12-06 — nine screens, seven tasks,
+1440 and 390 wide — and reviewed by what each friction costs. **Built from
+this section today: the first screen, Today.** The rest is the design the
+lanes build in the review's order, a screen a lane, each leaving the tree
+green. Until a lane lands, «Navigation, by task» and «The screens» below say
+what the binary serves; where they differ from this section, this is the
+direction and those are the present.
+
+### The direction
+
+**A screen is a user's task, and the first screen answers before a section is
+chosen.** The owner's case is a person who works through agents and comes back
+weeks later: the console is where they see what the memory holds and what the
+agents did with it. So the rail names seven tasks, not nine listings shaped
+like the API; a listing two screens showed has one home; a figure that is
+wrong is said once, with its remedy; every stamp is an age.
+
+### The seven tasks and where each goes
+
+| the task | today | the design |
+|---|---|---|
+| (a) what did my agent remember this week | Queue: buttons without text, six dialogs; no window of time | **Notes**: the episode log is the list — the text on the row, a window (a day, a week, a month), an actor; the tick on the same row |
+| (b) find the note about X | Search finds concepts; episodes only by eye | Search keeps to concepts (the agent's tool answers those); Notes has a filter over the text of the notes it read, in the page |
+| (c) is the search any good for Y | Search | unchanged, but for its reranker control and its history |
+| (d) what waits, triage it | Queue | unchanged in shape; the mark on the row of the log; the outcome in words |
+| (e) who holds which task | Board → a bundle | **Tasks**: one board over every bundle first, a bundle's board under it |
+| (f) a token, the least scope | Tokens | unchanged; a preset a line («reads only», «reads and writes») |
+| (g) is it healthy; what did the last query cost | State; Logs | **Today's sentence** (built); one cause and one remedy on System; the last query is the first row of Activity's «What was asked» |
+
+### The information architecture — what merges, what splits
+
+Nine sections become seven. **The rail names the task; the route keeps the
+screen's name as it is today** — no redirect, no bookmark broken, and the
+router's table is unchanged: a lane changes a label and a grouping in
+`shell.jsx`, not a path. Where two screens merged, a switcher of two links
+under the heading carries their old names.
+
+| the section | the route | the task it answers | made of |
+|---|---|---|---|
+| **Today** (built) | `/` | what happened since I was here | the health sentence, the newest eight changes, each bundle's newest three notes, the sections |
+| **Search** | `/search` | is the search any good for Y; what does the agent get | the search playground; its «What was asked» moves to Activity |
+| **Memory** | `/browse`, `/browse/<slug>/…`; the map at `/map`, `/map/<slug>` | what is in it — find a concept, read it, fix it; a bundle at a glance | the content browser (**Catalogue**) and the map, a bundle's second view — no longer a section of its own |
+| **Tasks** | `/board`, `/board/<slug>` | who holds which task, until when; what is blocked by what | the board over every bundle, a bundle's board |
+| **Notes** | `/queue`, `/queue/<slug>` | what did my agent remember; what waits, and triage it | the funnel's two figures, **the episode log**, the groups by likeness («Nearby») |
+| **Activity** | `/logs`; `/pulse` | who changed what, when; what the agents asked; is the memory alive | Pulse's figures as the head, the change feed (**The feed**), the query log, the audit rows |
+| **System** | `/state`; `/tokens` | is it healthy; a token; a bundle | the figures and the indexing (**State**); the tokens and the bundles (**Tokens**) |
+
+What is dropped on the way is a repeat, never a fact: the query log's three
+copies (Search, Logs, Pulse) keep Activity's; the bundles' three tables
+(Browse, Tokens, State) keep Tokens' and a count on State; Pulse's heat map
+and its two latency lines go with its two listings, its timeline stays as
+Activity's one picture. Skills are leaving capsa (#163): nothing here is
+designed for them, and what that step has not removed yet is left alone.
+
+### The navigation
+
+Wide (960px and more), as built: the rail of 220px — the brand, the sections
+with the current one marked (`aria-current`), who is signed in and Sign out
+at the foot. Between 760 and 960 the rail stays; **under 760 it is one
+control**: «Menu · Tasks», the current section named, opening the seven as a
+list under the bar — the bar takes one row, not four (the review: nine links
+and the chrome took half of a phone's first screen). The route is the URL; a
+render moves the focus to the view's heading; an unknown route says that no
+screen lives there and offers the way home. In a section of two screens the
+switcher is two links under the lede — **Catalogue · Map**, **The feed ·
+Pulse**, **State · Tokens** — the current one marked, a bookmark of either
+opening its section.
+
+### The screens — a wireframe a screen
+
+Each is the wide screen (1440) with its rail; the text in capitals is a
+label, `monospace` a datum, `…` a row cut for the page. What a wireframe
+does not show is as «The screens» below describe it.
+
+**Today** (`/`, built). The health sentence: capsa answering, then a figure a
+clause, each a way into the screen that says more — the one that needs the
+person in the warning ink with its word beside it (a waiting note is a
+queue's normal state, never a warning).
+Its list of the sections is the rail's: nine today, seven when the lanes
+land.
+
+```
+┌──────────┬────────────────────────────────────────────────────────────────┐
+│ capsa    │ Today ───────────────────────────────────────────────────────  │
+│ admin    │ capsa is answering. Search by words alone — no embeddings      │
+│          │ provider · 0 of 5 chunks with a vector · 6 notes wait          │
+│ Today ◀  │                                                                │
+│ Search   │ WHAT THE AGENTS CHANGED             WHAT THE AGENTS REMEMBERED │
+│ Memory   │ 2 min  proof  task.claim   legend     guide · 3 notes          │
+│ Tasks    │ 2 min  agent  task.done     paper      2 min  agent  The m…    │
+│ Notes    │ 2 min  agent  task.create   proofs     2 min  agent  TODO …    │
+│ Activity │ … (eight rows)                                2 min  agent  A… │
+│ System   │ Every change, with the filters     The queue of every bundle   │
+│          │ THE SECTIONS                                                   │
+│ owner    │ Search    Run the query an agent sent and read each hit …      │
+│ Sign out │ Memory · Tasks · Notes · Activity · System, a line each        │
+└──────────┴────────────────────────────────────────────────────────────────┘
+```
+
+**Search** (`/search`). As built — the query, the legs side by side, one
+table a leg, the hit's margin, «What the agent gets» — and a leg without its provider is
+named and cannot be chosen, as built. Two changes: the reranker is a control
+only while `/status` names one (the review found «Rerank: On» on an
+installation without one), and the query log under the tables goes to
+Activity, which keeps «Run again» into this screen.
+
+```
+┌──────────┬────────────────────────────────────────────────────────────────┐
+│ Search   │ Search ──────────────────────────────────────────────────────  │
+│          │ Run the query an agent sent and read each hit …                │
+│          │ Query  [ when do the proofs have to be checked            ]    │
+│          │ Legs   [ ] Vector — no embeddings provider   [x] Word          │
+│          │        Limit [5 ▾]   Bundle [Every bundle ▾]        [Search]   │
+│          │ ─────────────────────────────────────────────────────────────  │
+│          │ Word   fts · 6 ms · 4 hits                                     │
+│          │       #1   1.835   Proof deadline                              │
+│          │      (word)       Send the proof to the printer by Friday …    │
+│          │                   guide/proof-deadline · Decision · v1         │
+│          │                   Open in the reader · More like this chunk    │
+│          │       #2   0.404   Cover design …                              │
+│          │ ▸ What the agent gets · 1,618 bytes                            │
+└──────────┴────────────────────────────────────────────────────────────────┘
+```
+
+**Memory — the catalogue** (`/browse`). The finding-aid viewer as built: the
+bundles, then a bundle as two panes. Three changes. **Tasks are in the
+catalogue**: a bundle is listed whole by default — concepts and tasks, each
+with its chip, a lifecycle in words for a task — and «Current only» is the
+filter (the page's own, over the rows it read, as the feed's filters are);
+today a task opened from the board shows a catalogue with no row selected.
+Browse's lede drops «Is it healthy», which is System's task. The reader
+draws the facts once: a body's first heading equal to the title is not
+repeated under it.
+
+```
+┌──────────┬────────────────────────────────────────────────────────────────┐
+│ Memory ◀ │ Memory ──────────────────────────────────────────────────────  │
+│          │ Catalogue · Map                                                │
+│          │ ┌ All bundles ────────────┐ ┌ print-run ─────────────────────┐ │
+│          │ │ Prefix [howto/        ]│ │ First print run                │  │
+│          │ │ Type   [Every type   ▾]│ │ A sample project decision …    │  │
+│          │ │ Status [Every status ▾]│ │ Reader · Raw file · Edit       │  │
+│          │ │ [ ] Current only       │ │ Path print-run · Type Decision │  │
+│          │ │ ────────────────────── │ │ First print run                │  │
+│          │ │ Second print run  Dec. │ │ Order 250 copies for the first │  │
+│          │ │   decisions/second-run │ │ print run …                    │  │
+│          │ │ Check the proofs  Task │ │ Chunks 1, pending · Versions v1│  │
+│          │ │   tasks/proofs     open│ │                                │  │
+│          │ │ First print run   Dec. │ └────────────────────────────────┘  │
+│          │ └────────────────────────┘                                     │
+└──────────┴────────────────────────────────────────────────────────────────┘
+```
+
+**Memory — the map** (`/map`, `/map/<slug>`). As built — a bundle as a sky,
+its question above it, the list under the canvas — reached from the switcher
+and from the catalogue's head, never from the rail on its own: with four
+unlinked stars it was a section for four nameless dots.
+
+**Tasks** (`/board`, `/board/<slug>`). The board as built — five columns, a
+card a row, its place in the margin, the holder, the newest note, «Next for
+task_claim», the keyboard, the poll with its «Updated N s ago» — with three
+changes. **`/board` is every bundle's board**: the bundles that hold a task,
+each a group of the five columns, so «who holds which task» is one click and
+not a bundle first; `/board/<slug>` is one bundle's. «Refresh» goes where the
+board polls (a failed poll keeps its «Try again»). Every stamp carries its
+age.
+
+```
+┌──────────┬────────────────────────────────────────────────────────────────┐
+│ Tasks ◀  │ Tasks ───────────────────────────────────────────────────────  │
+│          │ Every bundle · guide              4 tasks: 2 open, 1 in …      │
+│          │ [New task]                                Updated 3 s ago      │
+│          │ OPEN 2 ──────────────── IN PROGRESS 1 ─────────── DONE 1 ────  │
+│          │ ┃1 Check the proofs     │1 Write a legend          │1 Proof…   │
+│          │ ┃  tasks/proofs         │  tasks/legend            │ done 2…   │
+│          │ ┃  waits for nothing    │  Held by proof · walk@… │            │
+│          │ ┃  [Next for task_claim]│  since 22:06 UTC        │            │
+│          │ ┃2 Draft the index      │  until 22:55 UTC        │            │
+│          │ ┃  tasks/index          │  1 note, 2 min ago: the…│            │
+│          │ ┃  waits for Check the …│                         │            │
+└──────────┴────────────────────────────────────────────────────────────────┘
+```
+
+**Notes** (`/queue`, `/queue/<slug>`). **The episode log is the screen.**
+Under the head — how many wait, the oldest since when — the funnel's two
+figures keep their place (what waits by age, what came out a day): they
+answer «how bad is it» in one look. Then a bar — **a window** (a day, a
+week, a month, all), **an actor**, **a text** filter and «waiting only» — and
+the log: a row a note with **its text on the row**, two lines, the whole in
+the dialog; the tick on the same row; a marked note with its outcome in
+words and the concept it became. The outcome is three radios, each with a
+line of help: *written into a concept* (the paths are named), *no change*
+(junk, or already said), *review* (a person should read it). The groups by
+likeness — what `memory_inbox` answers an agent, suggestions and candidates —
+are «Nearby», open under the log when a provider makes them; by time they
+are one list and no row is a button without text.
+
+```
+┌──────────┬────────────────────────────────────────────────────────────────┐
+│ Notes ◀  │ Notes ───────────────────────────────────────────────────────  │
+│          │ Every bundle · guide · 6 notes wait, the oldest 5 minutes ago  │
+│          │ By age: 6 under a day · Out in 30 days: nothing                │
+│          │ Window [A week ▾]  Actor [Every actor ▾]  Text [         ]     │
+│          │ [x] waiting only                                               │
+│          │ ─────────────────────────────────────────────────────────────  │
+│          │ [ ]  2 min  agent  The guide's map needs a new legend for the  │
+│          │                    weekend routes: three symbols, one colour   │
+│          │ [ ]  2 min  agent  TODO for next week: ask the print shop …    │
+│          │ [ ]  2 min  agent  A reader wrote that the cover washed out …  │
+│          │      1 day  agent  ✓ Written into a concept · decisions/secon… │
+│          │      1 day  proof  ? Review — a person should read it          │
+│          │ ─────────────────────────────────────────────────────────────  │
+│          │ Mark selected   ( ) Written into a concept  ( ) No change      │
+│          │                 (•) Review — a person should read it  [Mark]   │
+│          │ ▸ Nearby — the notes by likeness, with candidates              │
+│          │ More (the newest 50 of 212)                                    │
+└──────────┴────────────────────────────────────────────────────────────────┘
+```
+
+**Activity** (`/logs`, `/pulse`). The feed as built — filtered by kind, bundle
+and actor, Live a switch with its «updated N s ago», a row opening what it
+changed — under a **head of figures** over the last 30 days: the writes, the
+share of the searches that came back empty, the latency's p50 and p95, and
+one timeline (a lane a kind, a column a day). Under the feed **«What was
+asked»**, the query log's one home — its first row the last query an agent
+sent, with its latency and its hits: the second half of the task (g) — and
+under it the audit rows, the installation's own (sessions, tokens, imports),
+which the feed does not carry.
+
+```
+┌──────────┬────────────────────────────────────────────────────────────────┐
+│ Activity◀│ Activity ────────────────────────────────────────────────────  │
+│          │ The feed · Pulse                                               │
+│          │ 30 days: 41 writes · 12 % of the searches empty · p50 9 ms     │
+│          │ ▁▁▂▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁█  a column a day               │
+│          │ ─────────────────────────────────────────────────────────────  │
+│          │ CHANGES   Kind [Every change ▾] Bundle [Every ▾] Actor [Every▾]│
+│          │ 2 min  agent  task.claim   guide  tasks/legend  v2 · 17        │
+│          │ 2 min  proof  task.note    guide  tasks/legend  …              │
+│          │ WHAT WAS ASKED   Tool [Every tool ▾]   Mode [Every mode ▾]     │
+│          │ 2 min  memory_search  fts  6 ms  4 hits  1.835  …   Run again  │
+│          │ AUDIT ROWS   27 · user:owner · session.login · …               │
+└──────────┴────────────────────────────────────────────────────────────────┘
+```
+
+**System — the state** (`/state`). The nine figures as built, each read
+against the route's own answer, the age on every figure, the poll while the
+tab is shown — and **one cause, one remedy**: an «Issue» line stands once,
+under the figure the cause belongs to. With no embeddings provider the
+SEARCH figure says «words only» and carries the line — the setting to give
+and the command to run after — while «chunks with a vector» says «0 of 6»
+with no line of its own (one fact, said once); and notes waiting are never
+an issue — the figure links to Notes and says it is the queue's normal
+state. The remedy names a command only where that command can do it.
+
+```
+┌──────────┬────────────────────────────────────────────────────────────────┐
+│ System ◀ │ System ──────────────────────────────────────────────────────  │
+│          │ State · Tokens                                                 │
+│          │ capsa is answering. Version 0.2.1-… · Updated just now  Refresh│
+│          │ SEARCH                 CHUNKS WITH A VECTOR   NOTES WAITING    │
+│          │ words only             0 of 6                 6                │
+│          │ ⚠ No embeddings       the same cause          the queue's      │
+│          │   provider is set.                            normal state →   │
+│          │   Set CAPSA_EMBEDDINGS_BASE_URL and CAPSA_EMBEDDINGS_MODEL,    │
+│          │   then run capsa index.                                        │
+│          │ CONCEPTS 7 · CONTENT stored in the clear · BUNDLES 1 · …       │
+│          │ INDEXING BY BUNDLE   guide · 7 concepts · 6 chunks · 0 vectors │
+│          │ LATENCY BY TOOL     memory_search · 7 calls · 11.6 ms · 3.4    │
+└──────────┴────────────────────────────────────────────────────────────────┘
+```
+
+**System — the tokens and the bundles** (`/tokens`). As built — the tokens
+with their scopes, bundles and «Last used»; the minted-once dialog; the
+revoke behind a question — with three changes. A **preset** above the
+scopes: «reads only», «reads and writes», «custom» — the least scope is one
+choice, the checkboxes follow it and can still be set one by one. A token's
+name already taken is **a 409 in the form with its reason**, never a 500
+with the engine's message (the store's answer; until it is changed the
+console says that the name may be taken and keeps what was typed). A
+bundle's deletion asks for **its slug to be typed** — the one destructive
+mass operation of the console.
+
+```
+┌──────────┬────────────────────────────────────────────────────────────────┐
+│ System ◀ │ TOKENS                                    BUNDLES              │
+│          │ name       scopes      bundles  last used   guide · 7 concep…  │
+│          │ reviewer   read write  all      2 min ago    [New bundle]      │
+│          │ proof      read        guide     never        slug [         ] │
+│          │ agent      read write  all      1 day ago            [Make]    │
+│          │ NEW TOKEN                               ┌ Delete guide ─────┐  │
+│          │ Name [          ]                      │ Type the slug to  │   │
+│          │ (•) reads only  ( ) reads and writes   │ confirm: [      ]  │  │
+│          │ ( ) custom                             │ 3 concepts, 6 chu…│   │
+│          │ the scopes as checkboxes      [Mint]   │          [Delete]  │  │
+│          │                                        └───────────────────┘   │
+└──────────┴────────────────────────────────────────────────────────────────┘
+```
+
+### The states
+
+Five states, and every screen has each of them.
+
+- **Loading.** The frame renders at once — the heading, the lede, the
+  filters — and each list says «Reading the feed…» in the muted ink where its
+  rows will be. No skeleton, no spinner: nothing moves.
+- **Empty.** Says what is empty, why it may be, and one way forward. An empty
+  caused by a filter names the filter and offers «Clear»; an empty caused by
+  a window names the window and offers a wider one.
+- **An error.** The API's `detail` with its status, the rows that were read
+  staying under it, and «Try again». A 404 says what was not found and
+  offers its bundle; a 409 keeps what was typed and names the two ways out;
+  a 500 shows a sentence of the console's own, never the engine's message.
+- **Long.** A path breaks between segments, a slug never breaks; a title and
+  a note stop at two lines with the whole one click away; a list is the
+  newest fifty with «More (… of N)» at its foot; a table scrolls inside its
+  wrapper, its first column staying.
+- **Without a provider.** A screen that needs an embeddings provider says so
+  once, where it stops, and links to the one cause on System: Search's vector
+  leg is named and cannot be chosen; Notes' groups are «Nearby», by time,
+  without candidates.
+
+| the screen | empty | long |
+|---|---|---|
+| Today | «Nothing has changed since the bundle was made» (an import is a change); a bundle without a note shows no block, never an empty heading | eight changes, three notes a bundle — a summary with no «More»; the link into the whole is the way on |
+| Search | before the first search the lede says what to do; no hit: «Nothing in the words' index matches — try the words an agent would use, or another bundle», and the fallback says which leg answered | a hit's text is the chunk as the agent gets it, as the budget cut it |
+| Memory | a bundle without a concept: «Empty — `capsa import` fills it»; a filter without a match: names it, «Clear» | the reader's measure is 72ch; the versions newest first, «More» |
+| Tasks | a bundle without a task: «No task — New task makes one»; every bundle's board shows the bundles that hold one | a column scrolls inside itself; a card's note is two lines, the whole in the card's editor |
+| Notes | nothing waits: «Nothing waits in guide» with the window named — an old note is found by widening it | the note on the row is two lines, the whole in the dialog; the log the newest fifty, «More» |
+| Activity | no change in the window: the window named, «Widen»; «No search in the log yet» under an empty query log | the feed pages by its cursor, «More»; the query log the newest fifty |
+| System | «No search in the log yet» where «Latency by tool» has no row | nine figures in rows of three under 1024; the tokens table scrolls in its wrapper, its first column staying |
+
+### Density and type
+
+The tokens are the table under «Tokens»; what each screen spends them on:
+
+| the place | the type |
+|---|---|
+| a view's heading | the serif at 32px over the 2px rule; the screen's lede under it in the sans at 14px, one sentence, saying the task |
+| a block's heading | the serif at 20px — «What the agents changed», «The episode log» |
+| a row | the sans at 14px for a name and a note's text; the mono at 12–13px for an age, an actor, a path, a figure; numbers right in tabular figures; a row 32 to 39px |
+| a figure | the mono at 24px, its label in the sans at 12px in capitals; its reason and remedy in the sans at 13px |
+| a control | the sans at 13px in a 4px radius; one primary a view; the loud red on a destructive confirm alone |
+| prose | the serif at 16px/1.65, a 72ch measure — the reader's body and the dialog's question |
+
+**Above the fold** — 900px high at 1440 — a screen answers its task without
+a scroll: Today in its three blocks; Search's form and its first hits;
+Notes' bar and the first rows of the log; System's sentence and its figures;
+Tasks' first card of Open. Nothing decorative stands above a first row: the
+ink ledger draws rules, never cards or grids. A screen that is one listing
+of three (Activity, Notes) puts its filters on one row with the listing's
+name.
+
+### The narrow screen
+
+Under 760px: the rail is the one control of «The navigation»; the switcher
+wraps under the lede; **the board is a list by a status** — a select with
+the counts, one column's cards as rows, full width, the lease never clipped;
+**a table's first column stays** while the rest scrolls inside the wrapper
+(`position: sticky`), the wrapper's cut edge a rule of the strong border —
+a table cut with no sign that it scrolls is the review's finding; a note's
+text on a row is the row's full width, never one word a line (Today's list
+is the model); a figure and its reason stack. Between 760 and 960 the two
+panes stack, as built.
+
+```
+┌──────────────────────────────────────┐
+│ ≡ capsa admin · Tasks        Sign out│
+│ Tasks · guide                        │
+│ [In progress ▾] · updated 3 s ago    │
+│ ───────────────────────────────────  │
+│ 1  Write a legend                    │
+│    tasks/legend · held by proof      │
+│    since 22:06 UTC · until 22:55 UTC │
+│    1 note, 2 min ago: the cover st…  │
+│ ───────────────────────────────────  │
+```
+
+### Time
+
+One component, `When`, on every screen where a stamp stands: **the age in
+the body** («2 min ago», «3 weeks ago»), **the stamp in the title** in the
+browser's zone (`<time datetime=…>`); the words under a minute, an hour, a
+day, a week, a month — never a date to subtract. In the body never the
+browser's zone and never a bare UTC (the review found three ways on four
+screens). Ages are computed as a page renders: a mount reads, a reload reads
+again, and no timer redraws.
+
+### The dead ends
+
+- **A route with the file's extension** — `…/browse/guide/print-run.md`, the
+  name an export's directory and an OKF link carry — is today the server's
+  bare «not found»: no rail, no way back. The design: the server answers a
+  dotted path outside `assets/` **with the application** (a name beginning
+  with a dot is never served; `assets/` is as it is), and the router strips a
+  trailing `.md` from a concept's path and opens it. An unknown dotted route
+  is then the application's own «no screen lives here», with the way home.
+- **A token's name already taken** is a 409 with its reason, in the form (the
+  store's answer — `ErrExists`, not the engine's message).
+- **A task opened from the board** finds its row in the catalogue (Memory).
+
+### What of #122 is taken, screen by screen
+
+`feat/admin-workspace` (open) is the starting point, not a rival; nothing is
+written into its branch — a part is ported.
+
+| the screen here | what #122 has for it | here |
+|---|---|---|
+| Today | `overview.jsx`: the workspace overview — the index, the bundles, the episodes waiting, the five latest audit rows | **taken, re-made**: the idea — the health, the newest changes, the newest notes — and none of its code; its artwork (`workspace-preview.png`, `IndexStack`) is not taken: the ink ledger draws no decoration |
+| Search | a hit opens the matching chunk, after a reload too | already on main (the route follows the concept, `#chunk-<ord>`); nothing to take |
+| Memory | a bundle opens directly in the catalogue and the editor; `bundles.jsx` — bundle management, a deletion by typing the slug | the first is on main; **the typed slug is taken** for System |
+| Tasks | the board with blockers and lease holders; a task's creation | already on main, with the keyboard and the lease; nothing to take |
+| Notes | episode marking | already on main, behind the dialog; nothing to take |
+| Activity | the audit and the query logs over `resource.js` (`useRead`, one resource hook) | the listings are on main; **`useRead` is taken in a refactor** — every screen has its own loading and error today |
+| System | `management.jsx`: tokens issued and revoked with scopes; `Timestamp`, the locale's format in a `<time>` | the minted-once dialog of main is kept (a plaintext shown once is the prop of its dialog alone); **`Timestamp` is taken further**: the age in the body, the stamp in the title |
+| the shell and the login | the sign-in by token — the token kept in the page's memory (`identity.jsx`, its journal 036) | **not taken**: a token in a page's memory is against the direction of [journal 027](../../docs/journal/027-2026-12-04-the-admin-console-is-react-behind-a-login-with-a-kanban.md) — the login, the cookie alone; a deployment without a user makes one (`capsa user add`) |
+
+### The lanes, in the review's order
+
+A screen a lane, each with its tests green and its build committed: **(1)
+Notes** — the text on the row, the window, the actor, the mark on the row;
+**(2) System** — one cause, one remedy; **(3) Time** — `When` on every
+screen; **(4) the dead ends** — the dotted route (the server's answer and
+the router's strip); **(5) Tasks and Search** — every bundle's board, the
+catalogue whole by default, the reranker's control; **(6) Activity** — the
+figures as the head, the query log's one home; **(7) the narrow screen** —
+the one control, the board's list, the first column staying; **(8) System
+again** — the typed slug, the preset.
 
 ## How it is built
 
@@ -18,11 +451,12 @@ request to the admin API), `router.jsx` (the History API; a route is the path
 under `/admin`), `icons.jsx`, `ui.jsx` (the shared pieces — the view, the dialog, the
 alert, the loading and the failure states, the two panes), `app.jsx` (the session: who is
 signed in, the 401, the shell) and a file a screen — `login.jsx`,
-`shell.jsx`, `search.jsx`, `browse.jsx` with `reader.jsx` (the reader and the
-editor), `board.jsx`, `queue.jsx`, `state.jsx`, `logs.jsx`, `tokens.jsx`. The
-tokens are the `:root` of `styles.css`, which carries the shared pieces too; a
-screen whose own pieces outgrow it has a stylesheet beside it (`browse.css`,
-`board.css`, `queue.css`, `logs.css`, `tokens.css`).
+`shell.jsx`, `home.jsx` (Today, the first screen), `search.jsx`, `browse.jsx`
+with `reader.jsx` (the reader and the editor), `board.jsx`, `queue.jsx`,
+`state.jsx`, `logs.jsx`, `tokens.jsx`. The tokens are the `:root` of
+`styles.css`, which carries the shared pieces too; a screen whose own pieces
+outgrow it has a stylesheet beside it (`home.css`, `browse.css`, `board.css`,
+`queue.css`, `logs.css`, `tokens.css`).
 
 `npm run build` there (Vite, Node v22) writes `static/`: `index.html`,
 `assets/` (one script and one stylesheet, each named with a hash of its
@@ -84,7 +518,8 @@ never a coloured bar or a pulsing dot.
 
 The navigation is by the three users' tasks, not by the API. Nine sections in
 `ui/src/shell.jsx` (`SECTIONS`), a route and a screen each (`SCREENS`); the
-home page lists them with the task each answers. A screen's own routes live
+home page is Today («The first screen is Today», below) and lists the
+sections with the task each answers. A screen's own routes live
 under its section (`/browse/<slug>/…`, `/board/<slug>`, `/queue/<slug>`), so a
 link to a concept or a hit survives a reload.
 
@@ -108,7 +543,25 @@ the way home. Under 960px the two panes stack; under 760px the rail becomes
 a bar — the sections wrap above the view, and nothing scrolls sideways. The
 page is complete without JavaScript only as its notice.
 
+**The first screen is Today** (`/`, `home.jsx`). The owner's case is a person
+who works through agents and comes back weeks later, so before a section is
+chosen the page answers three things. **One sentence of health**, from
+`/healthz` and `/status`: capsa answering, the search's legs, the chunks with a
+vector, the notes that wait, the tasks — each figure a way to the screen that
+says more, and one that needs the person in the warning ink with its word
+beside it (a waiting note is a queue's normal state, never a warning). **The
+newest eight changes** of the feed: an age, an actor, the kind and the path
+into what it changed. **Each bundle's newest three remembered notes**: the
+first line, who remembered it, how long ago, a way into the queue — the first
+place in the console where an episode's text can be read without a click.
+Then the sections with the task each answers. Every stamp is an age («2 min
+ago», «3 weeks ago») with the UTC in its title; nothing is polled and nothing
+is stored in the browser — a mount reads it, a reload reads it again.
+
 ## Tokens
+
+The palette and the type; «Density and type», under «By the user's tasks»,
+says what each screen spends them on.
 
 | role | light | dark |
 |---|---|---|
@@ -133,6 +586,10 @@ the ink's hue, elevation by lightness, a lighter and less saturated accent,
 borders lighter than the surface, off-white text.
 
 ## The screens
+
+The screens as they are built. Where a paragraph differs from «By the
+user's tasks», that section is the direction and this is what the binary
+serves today.
 
 **The login.** A form with two fields and one button; the focus lands on the
 login, Tab reaches the password, the wrong password is one answer with the
