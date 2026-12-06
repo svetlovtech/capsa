@@ -9,8 +9,12 @@ import { Failure, Loading, View } from './ui.jsx'
 // carries its reason and its way forward. Every number carries its age.
 //
 // What is asked: /healthz and /status while the tab is visible, every
-// POLL_MS; /stats once a mount and on a refresh — its averages are read off
-// the query log's counters, and no percentile is computed here from a sample.
+// POLL_MS — two counts over the chunks, no walk over the listing;
+// /status?rows=1 (the indexing a bundle a row, which walks every chunk) and
+// /stats once a mount and on a refresh. No percentile is computed here from
+// a sample. /status is the whole installation's: to a token restricted to
+// its bundles it is refused whole, and the rows are read on /bundles, which
+// answers that token its bundles alone.
 
 const POLL_MS = 5000
 
@@ -51,11 +55,14 @@ function Figure({ term, value, children }) {
 }
 
 export default function StateScreen() {
-  // health and status: { data, at } | null; stats is asked on a refresh alone.
+  // health: { data, at } | null. status: { data, at } | { restricted, at } | null.
+  // rows: { data, at } | null. stats: { data, at } | null — the last three are asked on a refresh alone.
   const [health, setHealth] = useState(null)
   const [status, setStatus] = useState(null)
+  const [rows, setRows] = useState(null)
   const [stats, setStats] = useState(null)
   const [error, setError] = useState(null)
+  const [rowsError, setRowsError] = useState(null)
   const [statsError, setStatsError] = useState(null)
   const [refresh, setRefresh] = useState(0)
   const [now, setNow] = useState(() => Date.now())
@@ -63,12 +70,39 @@ export default function StateScreen() {
   const load = useCallback(async () => {
     const at = Date.now()
     try {
-      const [h, s] = await Promise.all([api.get('/healthz'), api.get('/api/admin/status')])
+      const [h, s] = await Promise.all([
+        api.get('/healthz'),
+        api.get('/api/admin/status').then(
+          (data) => ({ data, at }),
+          (err) => {
+            if (err.status !== 403) throw err
+            return { restricted: true, at }
+          },
+        ),
+      ])
       setHealth({ data: h, at })
-      setStatus({ data: s, at })
+      setStatus(s)
       setError(null)
     } catch (err) {
       setError(err)
+    }
+  }, [])
+
+  // The rows walk every chunk of the graph: a mount and a refresh alone.
+  const loadRows = useCallback(async () => {
+    const at = Date.now()
+    try {
+      let data
+      try {
+        data = (await api.get('/api/admin/status?rows=1')).bundles || []
+      } catch (err) {
+        if (err.status !== 403) throw err
+        data = (await api.get('/api/admin/bundles')).map((b) => ({ slug: b.slug, concepts: b.concepts, chunks: b.chunks, indexed: b.indexed, pending: b.pending_chunks }))
+      }
+      setRows({ data, at })
+      setRowsError(null)
+    } catch (err) {
+      setRowsError(err)
     }
   }, [])
 
@@ -112,8 +146,9 @@ export default function StateScreen() {
   }, [])
 
   useEffect(() => {
+    loadRows()
     loadStats()
-  }, [loadStats, refresh])
+  }, [loadRows, loadStats, refresh])
 
   if (!health && !status && !error) {
     return (
@@ -123,10 +158,11 @@ export default function StateScreen() {
     )
   }
 
-  const s = status?.data
-  const rows = s?.bundles || []
-  const pending = rows.reduce((sum, r) => sum + (r.pending || 0), 0)
-  const concepts = rows.reduce((sum, r) => sum + (r.concepts || 0), 0)
+  const s = status?.restricted ? null : status?.data
+  const restricted = Boolean(status?.restricted)
+  const rowList = rows?.data || []
+  const pending = s ? s.chunks_total - s.chunks_indexed : null
+  const concepts = rowList.reduce((sum, r) => sum + (r.concepts || 0), 0)
   const share = s && s.chunks_total > 0 ? Math.round((100 * s.chunks_indexed) / s.chunks_total) : null
   const fresh = (o) => (o ? ago(now - o.at) : 'not yet')
 
@@ -134,7 +170,7 @@ export default function StateScreen() {
     <View title="State">
       <p className="lede">
         {health?.data?.status === 'ok' ? 'capsa is answering' : 'capsa is not answering'}. Version <span className="num">{health?.data?.version || '—'}</span>. Updated{' '}
-        {fresh(status)}.
+        {fresh(s ? status : health)}.
       </p>
       <div className="state-actions">
         <button type="button" className="btn btn-quiet" onClick={() => setRefresh(refresh + 1)}>
@@ -148,47 +184,71 @@ export default function StateScreen() {
         </Failure>
       )}
 
-      <dl className="figures">
-        <Figure term="Search" value={s?.embeddings ? 'vector and word' : 'word only'}>
-          {s?.reranker ? <p>Reranker: {s.reranker}.</p> : <p>No reranker is configured.</p>}
-          {s && !s.embeddings && (
-            <Issue>
-              embeddings: none — set <code>CAPSA_EMBEDDINGS_BASE_URL</code> and <code>CAPSA_EMBEDDINGS_MODEL</code>.
-            </Issue>
-          )}
-        </Figure>
-        <Figure term="Chunks indexed of all" value={s ? `${count(s.chunks_indexed)} of ${count(s.chunks_total)}${share === null ? '' : ` · ${share}%`}` : '—'}>
-          {s && s.stale_embeddings > 0 && (
-            <Issue>
-              {count(s.stale_embeddings)} chunks of another model — run <code>capsa index</code>.
-            </Issue>
-          )}
-          {pending > 0 && (
-            <Issue>
-              {count(pending)} chunks wait for a vector — run <code>capsa index</code>, or the worker makes them.
-            </Issue>
-          )}
-        </Figure>
-        <Figure term="Episodes waiting" value={s ? count(s.episodes_waiting) : '—'}>
-          {s && s.episodes_waiting > 0 && (
-            <Issue>
-              {count(s.episodes_waiting)} episodes wait — <Link to="/queue">the queue</Link>.
-            </Issue>
-          )}
-        </Figure>
-        <Figure term="Bundles" value={count(rows.length)} />
-        <Figure term="Concepts" value={count(concepts)} />
-        <Figure term="Chunks pending" value={count(pending)} />
-        <Figure term="Tokens" value={count(stats?.data?.tokens)}>{statsError && <Issue>capsa answered {statsError.status || 'nothing'} for /stats.</Issue>}</Figure>
-        <Figure term="Memory" value={s ? `${bytes(s.memory?.heap_in_use_bytes)} heap · ${bytes(s.memory?.resident_bytes)} resident` : '—'}>
-          <p>capsa&apos;s own process. The engine&apos;s memory is its own to report (docs/helixdb.md).</p>
-        </Figure>
-      </dl>
+      {restricted && (
+        <p className="state">
+          This session&apos;s token is restricted to its bundles: the state is the whole installation&apos;s and is not answered to it. Its bundles are below.
+        </p>
+      )}
+
+      {s && (
+        <dl className="figures">
+          <Figure term="Search" value={s.embeddings ? 'vector and word' : 'word only'}>
+            {s.reranker ? <p>Reranker: {s.reranker}.</p> : <p>No reranker is configured.</p>}
+            {!s.embeddings && (
+              <Issue>
+                embeddings: none — set <code>CAPSA_EMBEDDINGS_BASE_URL</code> and <code>CAPSA_EMBEDDINGS_MODEL</code>.
+              </Issue>
+            )}
+          </Figure>
+          <Figure term="Chunks indexed of all" value={`${count(s.chunks_indexed)} of ${count(s.chunks_total)}${share === null ? '' : ` · ${share}%`}`}>
+            {s.stale_embeddings > 0 && (
+              <Issue>
+                {count(s.stale_embeddings)} chunks of another model — run <code>capsa index</code>.
+              </Issue>
+            )}
+            {pending > 0 && (
+              <Issue>
+                {count(pending)} chunks wait for a vector — run <code>capsa index</code>, or the worker makes them.
+              </Issue>
+            )}
+          </Figure>
+          <Figure term="Episodes waiting" value={count(s.episodes_waiting)}>
+            {s.episodes_waiting > 0 && (
+              <Issue>
+                {count(s.episodes_waiting)} episodes wait — <Link to="/queue">the queue</Link>.
+              </Issue>
+            )}
+          </Figure>
+          <Figure term="Content" value="stored in the clear">
+            <p>capsa seals nothing: there is no key and no setting that takes one.</p>
+          </Figure>
+          <Figure term="Bundles" value={count(rowList.length)}>
+            <p>Updated {fresh(rows)}.</p>
+          </Figure>
+          <Figure term="Concepts" value={count(concepts)}>
+            <p>Updated {fresh(rows)}.</p>
+          </Figure>
+          <Figure term="Chunks pending" value={count(pending)} />
+          <Figure term="Tokens" value={count(stats?.data?.tokens)}>
+            <p>Updated {fresh(stats)}.</p>
+            {statsError && <Issue>capsa answered {statsError.status || 'nothing'} for /stats.</Issue>}
+          </Figure>
+          <Figure term="Memory" value={`${bytes(s.memory?.heap_in_use_bytes)} heap · ${bytes(s.memory?.resident_bytes)} resident`}>
+            <p>capsa&apos;s own process. The engine&apos;s memory is its own to report (docs/helixdb.md).</p>
+          </Figure>
+        </dl>
+      )}
 
       <h2>Indexing by bundle</h2>
-      {rows.length === 0 ? (
+      {!rows && !rowsError && <Loading what="the indexing by bundle" />}
+      {rowsError && <Failure error={rowsError} onRetry={() => setRefresh(refresh + 1)} />}
+      {rows && rowList.length === 0 && (
         <p className="state">No bundle yet. <Link to="/browse">Browse</Link> makes one.</p>
-      ) : (
+      )}
+      {rowList.length > 0 && (
+        <p className="help">From the rows, updated {fresh(rows)}: asked on a mount and on a refresh, for the listing walks every chunk.</p>
+      )}
+      {rowList.length > 0 && (
         <div className="table-wrap">
           <table className="table">
             <thead>
@@ -201,7 +261,7 @@ export default function StateScreen() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
+              {rowList.map((r) => (
                 <tr key={r.slug}>
                   <td>
                     <Link to={`/browse/${r.slug}`}>{r.slug}</Link>

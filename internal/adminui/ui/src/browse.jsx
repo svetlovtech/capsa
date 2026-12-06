@@ -666,41 +666,46 @@ function Catalogue({ slug, current, refreshKey }) {
         </button>
       )}
       {rows.length > 0 && (
-        <table className="table catalogue-table">
-          <thead>
-            <tr>
-              {SORTS.map(([key, label]) => (
-                <th key={key} scope="col" aria-sort={sort.key === key ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'} className={key === 'version' ? 'num' : undefined}>
-                  <button
-                    type="button"
-                    className="sort-btn"
-                    onClick={() => setSort((s) => ({ key, dir: s.key === key ? -s.dir : 1 }))}
-                  >
-                    {label}
-                    {sort.key === key && (sort.dir > 0 ? ' ↑' : ' ↓')}
-                  </button>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((c) => (
-              <tr key={c.path} className={c.path === current ? 'is-current' : undefined}>
-                <td>
-                  <Link to={browseTo(slug, c.path)} aria-current={c.path === current ? 'page' : undefined}>
-                    {c.title || c.path.split('/').pop()}
-                  </Link>
-                  <span className="cat-path mono">{c.path}</span>
-                </td>
-                <td>{c.type || '—'}</td>
-                <td>
-                  <Chip status={c.status} type={c.type} />
-                </td>
-                <td className="num">{c.version}</td>
+        // Every table of the console scrolls inside its pane (table-wrap); the
+        // catalogue's was the one that widened the page when a pane was narrower
+        // than its least width (390px, a task «in progress» among the rows).
+        <div className="table-wrap">
+          <table className="table catalogue-table">
+            <thead>
+              <tr>
+                {SORTS.map(([key, label]) => (
+                  <th key={key} scope="col" aria-sort={sort.key === key ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none'} className={key === 'version' ? 'num' : undefined}>
+                    <button
+                      type="button"
+                      className="sort-btn"
+                      onClick={() => setSort((s) => ({ key, dir: s.key === key ? -s.dir : 1 }))}
+                    >
+                      {label}
+                      {sort.key === key && (sort.dir > 0 ? ' ↑' : ' ↓')}
+                    </button>
+                  </th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((c) => (
+                <tr key={c.path} className={c.path === current ? 'is-current' : undefined}>
+                  <td>
+                    <Link to={browseTo(slug, c.path)} aria-current={c.path === current ? 'page' : undefined}>
+                      {c.title || c.path.split('/').pop()}
+                    </Link>
+                    <span className="cat-path mono">{c.path}</span>
+                  </td>
+                  <td>{c.type || '—'}</td>
+                  <td>
+                    <Chip status={c.status} type={c.type} />
+                  </td>
+                  <td className="num">{c.version}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </nav>
   )
