@@ -96,15 +96,21 @@ func removeConceptFile(root *os.Root, rel string) (bool, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return false, nil
 		}
-		return false, err
+		return false, fmt.Errorf("remove %s: %w", rel, err)
 	}
+	removeEmptyDirs(root, rel)
+	return true, nil
+}
+
+// removeEmptyDirs takes away the directories above a removed file that the
+// removal left empty, the nearest first. A directory that is not there, or
+// that still holds something, is not capsa's to remove: there it stops.
+func removeEmptyDirs(root *os.Root, rel string) {
 	for dir := path.Dir(rel); dir != "." && dir != "/" && dir != ""; dir = path.Dir(dir) {
-		// A directory that still holds something is not capsa's to remove.
-		if err := root.Remove(dir); err != nil {
-			break
+		if root.Remove(dir) != nil {
+			return
 		}
 	}
-	return true, nil
 }
 
 // indexEntry is one concept of the generated index.md: where its file is and
@@ -291,7 +297,7 @@ func (s *Service) ExportBundleSince(ctx context.Context, slug, dir string, since
 			}
 			removed, err := removeConceptFile(root, p+".md")
 			if err != nil {
-				return nil, fmt.Errorf("export bundle: remove %s: %w", p, err)
+				return nil, fmt.Errorf("export bundle: %w", err)
 			}
 			if removed {
 				d.Removed++
@@ -315,7 +321,8 @@ func (s *Service) ExportBundleSince(ctx context.Context, slug, dir string, since
 		return nil, fmt.Errorf("export bundle: %w", err)
 	}
 	entries := make([]indexEntry, 0, len(list))
-	for _, c := range list {
+	for i := range list {
+		c := &list[i]
 		entries = append(entries, indexEntry{path: c.Path, title: indexTitle(c.Title, c.Path)})
 	}
 	wrote, err := writeIndex(root, b, entries, true)
@@ -332,10 +339,8 @@ func (s *Service) ExportBundleSince(ctx context.Context, slug, dir string, since
 // head, a page at a time: the concepts the feed named — each with whether a
 // delete of it is among the rows —, whether the feed showed a change of the
 // whole bundle, and the head, where the next export starts.
-func (s *Service) changedSince(ctx context.Context, b *store.Bundle, since int64) (map[string]bool, bool, int64, error) {
-	paths := map[string]bool{}
-	whole := false
-	var head int64
+func (s *Service) changedSince(ctx context.Context, b *store.Bundle, since int64) (paths map[string]bool, whole bool, head int64, err error) {
+	paths = map[string]bool{}
 	tok := systemToken("cli:export")
 	for cursor := max(since, 0); ; cursor = head {
 		page, err := s.Changes(ctx, tok, &cursor, b.Slug, MaxChangesLimit)
