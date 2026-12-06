@@ -162,7 +162,7 @@ func TestLintFormats(t *testing.T) {
 	require.Len(t, log.Runs, 1)
 	driver := log.Runs[0].Tool.Driver
 	assert.Equal(t, "capsa", driver.Name)
-	assert.Equal(t, version, driver.Version)
+	assert.Equal(t, buildVersion(), driver.Version)
 	require.Len(t, driver.Rules, 47)
 	assert.Equal(t, "OKF-E001", driver.Rules[0].ID)
 	assert.Equal(t, "error", driver.Rules[0].DefaultConfiguration.Level)
