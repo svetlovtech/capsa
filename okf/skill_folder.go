@@ -213,6 +213,9 @@ func LoadSkillFolder(dir string) (*SkillFolder, error) {
 // a path in its normal form, at most MaxSkillFileSize bytes, and text —
 // UTF-8 (a byte order mark tolerated), with no NUL byte. An error names the
 // path, never the content.
+//
+// Deprecated: use [ValidateSkillFiles] with the one file in the set — the
+// check is the same, `checkSkillFile`.
 func ValidateSkillFile(filePath string, content []byte) error {
 	if err := checkSkillFile(filePath, content); err != nil {
 		return fmt.Errorf("okf: %w", err)

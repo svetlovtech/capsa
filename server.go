@@ -172,9 +172,6 @@ func (s *Server) Handler() http.Handler {
 	return s.mux
 }
 
-// Service returns the wired service (the CLI subcommands work through it).
-func (s *Server) Service() *service.Service { return s.svc }
-
 // RunWorker does the server's periodic work every IndexInterval until ctx
 // is done: the task leases and the sessions that ran out are removed,
 // always, and the chunks a write or an import left pending are embedded when

@@ -285,8 +285,8 @@ func embedPending(ctx context.Context, svc *service.Service, explicit bool) (ind
 	if !svc.HasEmbeddings() {
 		pending := 0
 		if bundles, err := svc.ListBundles(ctx); err == nil {
-			for _, b := range bundles {
-				pending += b.Pending
+			for i := range bundles {
+				pending += bundles[i].Pending
 			}
 		}
 		step.Note = fmt.Sprintf("no embeddings endpoint configured; %d chunks stay pending until one is set (then `capsa index`)", pending)
@@ -312,7 +312,8 @@ func pendingOf(ctx context.Context, svc *service.Service, slug string) int {
 	if err != nil {
 		return -1
 	}
-	for _, b := range bundles {
+	for i := range bundles {
+		b := &bundles[i]
 		if b.Slug == slug {
 			return b.Pending
 		}

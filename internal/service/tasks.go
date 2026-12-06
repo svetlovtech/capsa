@@ -1027,9 +1027,10 @@ func (s *Service) taskViewsWith(ctx context.Context, b *store.Bundle, rows []sto
 		return nil, nil, wrap("list task leases", err)
 	}
 	live := map[int64]store.TaskLease{}
-	for _, l := range leases {
+	for i := range leases {
+		l := &leases[i]
 		if l.Live {
-			live[l.ConceptID] = l
+			live[l.ConceptID] = *l
 		}
 	}
 	var counts map[int64]int

@@ -118,9 +118,9 @@ func (h *Handler) listBundles(w http.ResponseWriter, r *http.Request) {
 	}
 	if tok := adminToken(r); tok != nil && len(tok.BundleIDs) > 0 {
 		visible := out[:0]
-		for _, b := range out {
-			if tok.AllowsBundle(b.ID) {
-				visible = append(visible, b)
+		for i := range out {
+			if tok.AllowsBundle(out[i].ID) {
+				visible = append(visible, out[i])
 			}
 		}
 		out = visible
@@ -958,7 +958,8 @@ func (h *Handler) allowed(r *http.Request, slug string) error {
 	if err != nil {
 		return fmt.Errorf("check the bundle restriction: %w", err)
 	}
-	for _, b := range bundles {
+	for i := range bundles {
+		b := &bundles[i]
 		if b.Slug == slug {
 			if tok.AllowsBundle(b.ID) {
 				return nil
@@ -984,8 +985,8 @@ func (h *Handler) existingBundle(r *http.Request, slug string) error {
 	if err != nil {
 		return fmt.Errorf("check the bundle restriction: %w", err)
 	}
-	for _, b := range bundles {
-		if b.Slug == slug {
+	for i := range bundles {
+		if bundles[i].Slug == slug {
 			return nil
 		}
 	}
