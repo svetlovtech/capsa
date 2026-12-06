@@ -20,7 +20,7 @@ import (
 // default (server.go): CAPSA_TOOLS names it to turn it on.
 var grepTool = &gomcp.Tool{
 	Name: "memory_grep",
-	Description: "Find the lines that hold a string exactly as written — a name, a number, an error code, a setting — with context lines and the line's number. " +
+	Description: "Find the lines that hold a string exactly as written — a name, a number, an error code, a setting — in a concept's stored file, frontmatter and body, with context and line numbers. " +
 		"For meaning, memory_search. A literal, never a pattern: a.b, ( and * match themselves. Follow next_cursor.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(grepSchema),
@@ -84,14 +84,14 @@ type grepOutput struct {
 const listingGrep = "grep"
 
 // grepCursor is the cursor of a literal search's page: the position a next
-// page continues from (the concept's key, the chunk's place and the count
-// of its matching lines shown), the bundle, and a digest of what the page
-// was asked — so a cursor sent with another needle, or another folding, is
-// refused rather than continued. The needle itself stays out of it.
+// page continues from (the concept's key and the count of its matching
+// lines shown), the bundle, and a digest of what the page was asked — so a
+// cursor sent with another needle, or another folding, is refused rather
+// than continued. The needle itself stays out of it.
 func grepCursor(bundle, needle string, ignoreCase bool, pos *store.LiteralPos) *cursor {
 	c := &cursor{Bundle: bundle, Listing: listingGrep, Of: grepOf(bundle, needle, ignoreCase)}
 	if pos != nil {
-		c.After, c.Ord, c.Lines = pos.Key, pos.Ord, pos.Lines
+		c.After, c.Lines = pos.Key, pos.Lines
 	}
 	return c
 }
@@ -126,7 +126,7 @@ func (s *Server) grep(ctx context.Context, _ *gomcp.CallToolRequest, in grepInpu
 		case c.Listing != listingGrep || c.Bundle != in.Bundle || c.Of != grepOf(in.Bundle, in.Needle, in.ignoreCase()):
 			return invalid("memory_grep", "not a cursor of this search: a cursor goes with the bundle, the needle and the case it was answered for"), out, nil
 		}
-		after = &store.LiteralPos{Key: c.After, Ord: c.Ord, Lines: c.Lines}
+		after = &store.LiteralPos{Key: c.After, Lines: c.Lines}
 	}
 	page, err := s.svc.Grep(ctx, tok, in.Bundle, &service.GrepQuery{
 		Needle: in.Needle, IgnoreCase: in.ignoreCase(), Context: in.context(), Limit: in.Limit, After: after,
