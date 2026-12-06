@@ -16,6 +16,11 @@
   tag — the registry job alone, reading `main`'s `server.json` — so an entry is published without a new tag
   ([`docs/releases.md`](docs/releases.md)).
 
+### Removed
+
+- **refactor** — The code no path of the product reached, with the tests that reached it alone: `Server.Service`, `bearer.WithToken`,
+  `store.PageOf` and `store.Decode`; `okf.ValidateSkillFile` stays for an importer of the package, deprecated in favour of `ValidateSkillFiles`.
+
 ## [0.2.0] - 2026-12-06
 
 The first release of the build on HelixDB — the one the README describes. **In short, by lane** — what a reader of
