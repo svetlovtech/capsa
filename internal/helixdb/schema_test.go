@@ -146,8 +146,15 @@ func TestEnsureReportsAnotherDefinition(t *testing.T) {
 	var e *DefinitionConflictError
 	require.ErrorAs(t, err, &e)
 	require.Equal(t, IdxBundleSlug, e.Index)
+	// The way out leads; the drop is a person's decision, said last — never
+	// "must be dropped before it is built again" (the acceptance test of
+	// 2026-12-06).
+	require.True(t, strings.HasPrefix(e.Error(), "helixdb: the index bundle.slug exists with another definition: the graph opens under the model and the width it was built with — set CAPSA_EMBEDDINGS_MODEL and CAPSA_EMBEDDINGS_DIM"), e.Error())
 	require.Contains(t, e.Error(), "CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b CAPSA_EMBEDDINGS_DIM=512", "the message names the two variables that keep a graph")
+	require.Contains(t, e.Error(), "capsa index", "and the command that makes the vectors again")
 	require.Contains(t, e.Error(), "capsa import", "and the fresh graph")
+	require.NotContains(t, e.Error(), "must be dropped")
+	require.True(t, strings.HasSuffix(e.Error(), "a dropped index is a person's decision, and what it indexed is made again"), e.Error())
 }
 
 func TestDropWaitsForTheRemoval(t *testing.T) {
