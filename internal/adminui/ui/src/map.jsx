@@ -252,8 +252,9 @@ function drawMap(canvas, m) {
     const head = fit(ctx, title, room)
     ctx.font = `12px ${mono}`
     const where = fit(ctx, n.path, room)
+    const wherePx = ctx.measureText(where).width // in the face that draws it
     ctx.font = `600 13px ${body}`
-    const bw = Math.ceil(Math.max(ctx.measureText(where).width, ctx.measureText(head).width, 200)) + 20
+    const bw = Math.ceil(Math.max(wherePx, ctx.measureText(head).width, 200)) + 20
     const bh = 58
     let bx = sx(hovered) + radiusOf(n) + 12
     const by = clamp(sy(hovered) - bh / 2, 8, h - bh - 8)
@@ -515,16 +516,17 @@ function StarMap({ slug }) {
     return out
   }, [nodes, links])
   // A star's lines as text, for its reader: where they go and where they come
-  // from — the self-link, which the canvas does not draw, is in neither.
+  // from — the self-link, which the canvas does not draw, is in neither; a
+  // path is named once, whatever kinds of line reach it.
   const lines = useMemo(() => {
-    const to = []
-    const from = []
+    const to = new Set()
+    const from = new Set()
     for (const l of links) {
       if (l.to === l.from) continue
-      if (l.from === selected) to.push(l.to)
-      if (l.to === selected) from.push(l.from)
+      if (l.from === selected) to.add(l.to)
+      if (l.to === selected) from.add(l.from)
     }
-    return { to: to.sort(), from: from.sort() }
+    return { to: [...to].sort(), from: [...from].sort() }
   }, [links, selected])
   const match = useMemo(() => {
     const s = query.trim().toLowerCase()

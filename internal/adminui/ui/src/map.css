@@ -241,7 +241,9 @@
   overflow-x: auto;
 }
 
-/* A star's lines as text: the path at each end, a button that opens it. */
+/* A star's lines as text: the path at each end, a button that opens it. An
+   item is no wider than the reader, and a segment wider than the item
+   scrolls there — as the reader's own path does — and the page does not. */
 .map-ends {
   display: flex;
   flex-wrap: wrap;
@@ -249,6 +251,14 @@
   margin: 0;
   padding: 0;
   list-style: none;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.map-ends > li {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 /* A line of the frontmatter is one long token at times — a path, an id: in the
