@@ -231,7 +231,7 @@
 
 ### Fixed
 
-- Every command of the README and of the setup skill was run as written on a scratch server (2026-12-06), and three sentences were wrong. `--client claude-desktop` does not print an HTTP entry: Claude Desktop documents local servers in its configuration file and takes a remote one as a connector in its settings, so it has the stdio form alone — the README and the skill said otherwise. The CLI table said 46 lint rules where `capsa lint --rules` prints 47. A question set's `gold` is a list of `<bundle>/<path>.md`, which the README's "Measure" did not say: a string is refused, and a path without the bundle prefix scores every question 0.
+- Every command of the README and of the setup skill was run as written on a scratch server (2026-12-06), and six sentences were wrong. `--client claude-desktop` does not print an HTTP entry: Claude Desktop documents local servers in its configuration file and takes a remote one as a connector in its settings, so it has the stdio form alone — the README and the skill said otherwise. The CLI table said 46 lint rules where `capsa lint --rules` prints 47. A question set's `gold` is a list of `<bundle>/<path>.md`, which the README's "Measure" did not say: a string is refused, and a path without the bundle prefix scores every question 0. The README's "An answer by words" names its query and is the capture of 2026-12-06 over `testdata/smoke` alone — BM25's scores belong to the index they were read on — and `capsa index` prints `failed` only when the provider refused some chunks.
 
 - `capsa export` percent-encodes links in the generated `index.md`, so filenames with spaces, reserved characters or Unicode resolve to the exported files.
 
