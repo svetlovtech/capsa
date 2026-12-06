@@ -680,7 +680,9 @@ func TestTheDefaultModelIsPplxEmbedV2(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "perplexity/pplx-embed-v2-context-0.6b", cfg.EmbeddingsModel)
 	assert.Equal(t, 1024, cfg.EmbeddingsDim, "the model's own width, the width its row was measured at")
-	assert.Equal(t, uint(1024), cfg.VectorWidth())
+	// Without a provider there is no width: the two vector indexes exist
+	// only once one is set, and are built at the model's then.
+	assert.Equal(t, uint(0), cfg.VectorWidth(), "no provider, no width")
 	assert.Equal(t, store.FirstVectorDim, VectorDim, "the shipped width is the first one: the bare identities stay valid")
 	assert.True(t, cfg.EmbeddingsInputType, "input_type query/document on every request: the measured row ran with it")
 	assert.Empty(t, cfg.EmbeddingsQueryInstruction, "no instruction: the model adds its own")
@@ -717,11 +719,15 @@ func TestAGraphOfTheFormerDefaultIsRefusedAndNamesTheWayOut(t *testing.T) {
 	_, err := former.NewRepo(t.Context(), client)
 	require.NoError(t, err)
 
-	// The new binary, the two variables unset: refused at its start.
+	// The new binary, the two variables unset — and its provider, as an
+	// installation that embedded its chunks has: without one there is no
+	// width and no refusal —: refused at its start.
 	clearEnv(t)
 	withDatabase(t)
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://x/v1")
 	cfg, err := LoadConfig("")
 	require.NoError(t, err)
+	assert.Equal(t, uint(1024), cfg.VectorWidth(), "the provider's width is the new default's")
 	_, refused := cfg.NewRepo(t.Context(), client)
 	var conflict *helixdb.DefinitionConflictError
 	require.ErrorAs(t, refused, &conflict)
@@ -744,8 +750,10 @@ func TestAGraphOfTheFormerDefaultIsRefusedAndNamesTheWayOut(t *testing.T) {
 	// Under the two variables the graph opens as it is.
 	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "qwen/qwen3-embedding-8b")
 	t.Setenv("CAPSA_EMBEDDINGS_DIM", "512")
+	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://x/v1")
 	cfg, err = LoadConfig("")
 	require.NoError(t, err)
+	assert.Equal(t, uint(512), cfg.VectorWidth(), "the width it was built at")
 	assert.Equal(t, "qwen/qwen3-embedding-8b@v2@512", cfg.VectorIdentity(), "the identity carries the width now: the bare vectors are pending, and `capsa index` makes them again")
 	repo, err := cfg.NewRepo(t.Context(), client)
 	require.NoError(t, err)
