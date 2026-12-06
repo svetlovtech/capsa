@@ -15,8 +15,8 @@ screen's now, and "Checking the page" says which drive holds each check.
 
 The sources are under `ui/`: `main.jsx` (the entry), then `api.js` (every
 request to the admin API), `router.jsx` (the History API; a route is the path
-under `/admin`), `icons.jsx`, `ui.jsx` (the shared pieces — the view, the
-dialog, the alert, the chip, the table's wrap), `app.jsx` (the session: who is
+under `/admin`), `icons.jsx`, `ui.jsx` (the shared pieces — the view, the dialog, the
+alert, the loading and the failure states, the two panes), `app.jsx` (the session: who is
 signed in, the 401, the shell) and a file a screen — `login.jsx`,
 `shell.jsx`, `search.jsx`, `browse.jsx` with `reader.jsx` (the reader and the
 editor), `board.jsx`, `queue.jsx`, `state.jsx`, `logs.jsx`, `tokens.jsx`. The
@@ -592,11 +592,12 @@ the rest off the sources and the drives' gates. The audit of the old page
 **Two findings, open — each changes the bundle, so each is a change of its
 own with the drives run again:**
 
-1. **The episode log at 390px** (Queue): the table has no wrapper of its own,
-   so the narrow viewport squeezes its Content column to a sliver — one or two
-   characters a line — while the date and the actor keep their width. The
-   remedy is the catalogue's: a `table-wrap`, the table keeping a least width
-   and scrolling inside its pane.
+1. **The episode log at 390px** (Queue): the table sits in its wrapper, but
+   its Content column has no least width, so the narrow viewport squeezes it
+   to a sliver — one or two characters a line — while the date and the actor
+   keep their width; the console's other tables at 390 scroll inside their
+   wrapper. The remedy is a least width on that column, so the wrapper
+   scrolls instead of squeezing.
 2. **The checkboxes are the browser's own, in its blue** — Search's legs, the
    Live switch, the mark bar and the episode log, the minting form's scopes:
    off the palette on four screens. `accent-color` is the one-line remedy.
