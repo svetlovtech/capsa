@@ -266,12 +266,16 @@ class JudgeError(Exception):
     """A call the model did not answer: the HTTP code or the reason, never a body."""
 
 
-def chat(args, messages):
-    """One chat completion: the text, the model's own token counts and its cost when the API names it."""
+def chat(args, messages, max_tokens):
+    """One chat completion: the text, the model's own token counts and its cost when the API names it.
+
+    max_tokens bounds a completion, and with it what the API reserves of an account's credit for a request
+    in flight: without it a long-context request is refused (402) when many run at once.
+    """
     request = urllib.request.Request(
         args.base_url.rstrip("/") + "/chat/completions",
         data=json.dumps(
-            {"model": args.model, "messages": messages, "temperature": 0}
+            {"model": args.model, "messages": messages, "temperature": 0, "max_tokens": max_tokens}
         ).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
@@ -375,6 +379,7 @@ def judge(args):
                     {"role": "system", "content": ANSWER_PROMPT},
                     {"role": "user", "content": question_text},
                 ],
+                1000,
             )
             graded, p, c, cost2 = chat(
                 args,
@@ -385,6 +390,7 @@ def judge(args):
                         "content": f"Question: {question['question']}\nReference answer: {reference[question['id']]}\nModel's answer: {answer}",
                     },
                 ],
+                500,
             )
             row["judge_prompt_tokens"], row["judge_completion_tokens"] = p, c
             row["correct"] = verdict_of(graded)
