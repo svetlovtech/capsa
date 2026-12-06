@@ -409,20 +409,40 @@ v0.0.13–v0.0.21.
   parenthesis and a star match themselves, the case is folded only when
   asked, and `$match_count` and `$matches` bind after it. Over a label scan
   it is a scan the diagnostics name until the property has a substring
-  index. capsa sends another shape — a bundle's concepts from one bound of
-  the key index, their chunks, the grep as a filter — which the diagnostics
-  call no scan with or without the index and which the index did not make
-  faster (5,000 chunks, a needle that matches nothing: 30–46 ms both ways),
+  index. capsa measured another shape — a bundle's concepts from one bound
+  of the key index, their chunks, the grep as a filter — which the
+  diagnostics called no scan with or without the index and which the index
+  did not make faster (5,000 chunks, a needle that matches nothing: 30–46
+  ms both ways),
   so **capsa builds no substring index** and the storage format stays where
-  it was. `memory_grep` is built on the step (`internal/store/literal.go`).
-  Through the tool (2026-12-06, a throwaway server of the pinned image on
-  a rotational disk, no substring index; the report of step GR1) the walk
-  behind the key bound is the price — about 25–33 µs a chunk: on the eval
-  corpus (898 concepts, 5,758 chunks) p50 is 159–187 ms and p95 184–229 ms
+  it was. `memory_grep` was built on the step until its review of
+  2026-12-06: the step named the chunks and the lines were cut from their
+  text — and a chunk's text is not the file (a first heading is kept apart
+  from it, a concept that is one heading has no chunk, the frontmatter is in
+  no chunk). Since then the tool **walks the stored source** of the bundle's
+  concepts (`internal/store/literal.go`): a native page of 128 concepts
+  behind one bound of the key index with their `content`, the needle looked
+  for in the store, line by line; no grep is sent, and the step stays
+  measured above for what it is. The figures that follow were taken through
+  the tool by the code that walked the chunks' text (2026-12-06, a
+  throwaway server of the pinned image on a rotational disk, no substring
+  index; the report of step GR1) and stand for that code alone — the walk
+  behind the key bound was the price, about 25–33 µs a chunk: on the eval
+  corpus (898 concepts, 5,758 chunks) p50 was 159–187 ms and p95 184–229 ms
   whatever the needle, a page cut well before the end or nothing matching
   at all; on 20,040 synthetic chunks a page filled by the first concepts
-  answers in 12–32 ms, and a needle scattered through the bundle or absent
-  walks it whole — p50 0.51–0.63 s, p95 up to 1.5 s.
+  answered in 12–32 ms, and a needle scattered through the bundle or absent
+  walked it whole — p50 0.51–0.63 s, p95 up to 1.5 s. The walk over the
+  sources is measured on the eval corpus alone, by the same stand and the
+  same needles (2026-12-06; the report of step RV150): a page filled by the
+  first concepts answers in 31 ms p50 and 38–42 ms p95 (case-sensitive /
+  folded), where the chunks' walk took 174–176 ms; a needle that is rare
+  (48–52 lines) walks most of the bundle — p50 507 / 778 ms, p95 585 / 956
+  ms — and one that is absent walks it whole: p50 570 / 666 ms, p95 722 /
+  864 ms, three to five times the chunks' walk. The diagnostics are as
+  they were before the first call: `queries.unbounded_scans` warns from the
+  server's start, in both runs. The synthetic corpus was not measured
+  again.
 - **No built-in backup or point-in-time recovery** ([journal
   025](journal/025-2026-12-04-the-pillars-are-quality-effort-and-cost.md)).
 - **`GET /v2/diagnostics`** names a filter that scans without an index and a
