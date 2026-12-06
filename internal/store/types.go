@@ -77,6 +77,11 @@ type BundleWithCount struct {
 	// what the console's strip shows as «chunks indexed of all».
 	Chunks  int64 `json:"chunks"`
 	Indexed int64 `json:"indexed"`
+	// Waiting is how many of the bundle's episodes wait in the queue
+	// (pending: memory_remember wrote them, no agent consolidated them)
+	// — the same request, grouped by the episode's bundle_id. A bundle
+	// nothing waits under has no object: zero.
+	Waiting int64 `json:"episodes_waiting"`
 }
 
 // Concept is one stored OKF concept. ID is the concept node's `$id`; BundleID
@@ -555,6 +560,13 @@ type QueueEpisode struct {
 	Vector     []float32 `json:"-"`
 	// Model is the model that made the vector, "" when there is none.
 	Model string `json:"-"`
+}
+
+// EpisodeWordHit is one waiting episode that words found, with the BM25
+// score the engine gave it (SearchEpisodeWords).
+type EpisodeWordHit struct {
+	QueueEpisode
+	Score float32 `json:"-"`
 }
 
 // EpisodeRef is an episode near another one in the queue, with the cosine

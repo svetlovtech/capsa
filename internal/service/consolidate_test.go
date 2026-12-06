@@ -787,3 +787,81 @@ func TestEpisodesListing(t *testing.T) {
 	_, err = svc.Episodes(ctx, writer, "nope", 0)
 	assert.ErrorIs(t, err, ErrNoBundle)
 }
+
+// InboxWords is the inbox found by words: the waiting episodes the text
+// finds, best first, each with its score, in the page's groups — as many as
+// the words found of the bundle alone. The page has no cursor; truncated
+// says the words found more than the page shows. An episode marked handled
+// is in no answer. A text too long is refused; one with no word finds
+// nothing; a bundle outside the token's restriction answers like an unknown
+// one.
+func TestInboxWordsFindsTheWaitingEpisodes(t *testing.T) {
+	f := newInboxFixture(t, Config{})
+	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
+	ctx := t.Context()
+	harbor := remember(t, svc, writer, "kb", harborNote)
+	more := remember(t, svc, writer, "kb", harborMore)
+	rent := remember(t, svc, writer, "kb", rentNote)
+	remember(t, svc, writer, "kb", ansibleNote)
+	remember(t, svc, writer, "other", "harbor lighthouse of another bundle")
+
+	page, err := svc.InboxWords(ctx, writer, "kb", "harbor", 0)
+	require.NoError(t, err)
+	assert.Equal(t, "kb", page.Bundle)
+	assert.Equal(t, 4, page.Remaining, "the bundle's waiting episodes; another bundle's are not counted")
+	assert.Equal(t, "vector", page.Mode)
+	assert.ElementsMatch(t, []int64{harbor, more}, inboxIDs(page), "the episodes that say the word, and they alone")
+	assert.Zero(t, page.NextCursor, "the words' page has no cursor")
+	assert.False(t, page.Truncated)
+	assert.Positive(t, page.Episodes[0].Score, "a hit carries the score the words gave it")
+	assert.Len(t, page.Clusters, 1, "two near episodes: one group")
+	assert.ElementsMatch(t, []int64{harbor, more}, page.Clusters[0].Episodes)
+
+	page, err = svc.InboxWords(ctx, writer, "kb", "rent", 0)
+	require.NoError(t, err)
+	assert.Equal(t, []int64{rent}, inboxIDs(page))
+	assert.Zero(t, page.Episodes[0].NextOffset)
+
+	page, err = svc.InboxWords(ctx, writer, "kb", "harbor lighthouse", 1)
+	require.NoError(t, err)
+	assert.Len(t, page.Episodes, 1)
+	assert.True(t, page.Truncated, "the words found more than the page shows")
+	assert.Zero(t, page.NextCursor, "and there is no cursor to continue by")
+
+	page, err = svc.InboxWords(ctx, writer, "kb", "???", 0)
+	require.NoError(t, err)
+	assert.Empty(t, page.Episodes, "a text with no word finds nothing: an empty page, not an error")
+	assert.Equal(t, 4, page.Remaining)
+
+	_, err = svc.InboxWords(ctx, writer, "kb", strings.Repeat("a", InboxQueryMax+1), 0)
+	require.ErrorIs(t, err, ErrInvalidInbox)
+	page, err = svc.InboxWords(ctx, writer, "kb", strings.Repeat("a", InboxQueryMax), 0)
+	require.NoError(t, err)
+	assert.Empty(t, page.Episodes)
+
+	_, err = svc.Consolidate(ctx, writer, "kb", []int64{rent}, "noop", nil, "")
+	require.NoError(t, err)
+	page, err = svc.InboxWords(ctx, writer, "kb", "rent", 0)
+	require.NoError(t, err)
+	assert.Empty(t, page.Episodes, "an episode marked handled is in no answer")
+
+	_, restricted, err := svc.CreateToken(ctx, "agent", "restricted-words", []string{store.ScopeRead}, []string{"other"})
+	require.NoError(t, err)
+	_, err = svc.InboxWords(ctx, restricted, "kb", "harbor", 0)
+	require.ErrorIs(t, err, ErrNoBundle, "a bundle outside the token's restriction answers like an unknown one")
+	page, err = svc.InboxWords(ctx, restricted, "other", "harbor", 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, len(page.Episodes), "the token's own bundle is read")
+}
+
+// A listing carries no score: the field is the words' page alone.
+func TestInboxListingCarriesNoScore(t *testing.T) {
+	f := newInboxFixture(t, Config{})
+	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
+	ctx := t.Context()
+	remember(t, svc, writer, "kb", harborNote)
+	page, err := svc.Inbox(ctx, writer, "kb", 0, 0)
+	require.NoError(t, err)
+	require.Len(t, page.Episodes, 1)
+	assert.Zero(t, page.Episodes[0].Score)
+}

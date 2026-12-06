@@ -48,7 +48,7 @@ def records(archive, member):
             yield json.loads(line)
 
 
-def prepare(name, cache, output):
+def prepare(name, cache, output, *, announce=True):
     output.mkdir(parents=True, exist_ok=True)
     target = output / name
     if target.exists():
@@ -91,7 +91,8 @@ def prepare(name, cache, output):
             (dataset / file).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
                                         encoding="utf-8", newline="\n")
         dataset.rename(target)
-        print(f"{name}: {docs} documents, {queries} test queries")
+        if announce:
+            print(f"{name}: {docs} documents, {queries} test queries")
 
 
 def dcg(grades):

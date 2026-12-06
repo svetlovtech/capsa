@@ -196,6 +196,18 @@ func TestRetrySendsAgainOnAConflictOnly(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, int32(3), calls.Load())
 	})
+	t.Run("a pause longer than the budget's rest starts no send after the budget", func(t *testing.T) {
+		srv, calls := fakeServer(t, conflict, conflict)
+		c, err := New(srv.URL)
+		require.NoError(t, err)
+		err = c.Retry(context.Background(), RetryPolicy{Base: 200 * time.Millisecond, Budget: 40 * time.Millisecond}, func() error {
+			return c.Exec(context.Background(), helix.ReadQuery("x").Returning(), nil)
+		})
+		require.True(t, IsConflict(err), "the last conflict is returned")
+		// One send on any machine: a slow first answer may spend the budget
+		// whole, and a quick one leaves a pause that is cut at the budget's end.
+		require.Equal(t, int32(1), calls.Load())
+	})
 	t.Run("a context that ends stops the sends", func(t *testing.T) {
 		srv, calls := fakeServer(t, conflict, conflict, conflict)
 		c, err := New(srv.URL)
@@ -228,8 +240,8 @@ func TestCodeOf(t *testing.T) {
 func TestIndexes(t *testing.T) {
 	plain := Indexes(0)
 	withVectors := Indexes(1024)
-	require.Len(t, plain, 40) // the lane's 33 and the branch's 7: concept.rank (P3g) and the users and sessions (P3d)
-	require.Len(t, withVectors, 42)
+	require.Len(t, plain, 41) // the lane's 33, the branch's 7 (concept.rank, the users and sessions) and episode.content
+	require.Len(t, withVectors, 43)
 
 	seen := map[string]bool{}
 	for _, ix := range withVectors {
@@ -243,7 +255,7 @@ func TestIndexes(t *testing.T) {
 	for _, name := range []string{
 		IdxBundleSlug, IdxBundleID, IdxConceptKey, IdxConceptKeyRange, IdxConceptID, IdxConceptBundleID, IdxConceptType, IdxConceptStatus, IdxConceptRank,
 		IdxChunkText, IdxChunkPending, IdxChunkQueued, IdxChunkEmbeddingModel,
-		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel,
+		IdxEpisodeBundleID, IdxEpisodePending, IdxEpisodeEmbedded, IdxEpisodeSeq, IdxEpisodeSeqEq, IdxEpisodeEmbeddingModel, IdxEpisodeContent,
 		IdxMetaName, IdxTagName, IdxTokenName, IdxTokenHash, IdxTokenID,
 		IdxAuditSeq, IdxAuditBundleID, IdxAuditAction, IdxAuditChanged, IdxCounterName, IdxCounterNameRange,
 		IdxQueryLogAt, IdxQueryLogTool, IdxQueryLogMode, IdxQueryLogNid,

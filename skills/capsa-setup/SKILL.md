@@ -459,10 +459,12 @@ Claude Code:
 claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer <token>"
 ```
 
-Claude Desktop (`claude_desktop_config.json`), Cursor / Windsurf
-(`.cursor/mcp.json`), Cline — clients differ on the type name; use what the
-client's docs call Streamable HTTP (`"type": "streamable-http"` or `"http"`,
-or no type with `"url"`):
+Cursor / Windsurf (`.cursor/mcp.json`), Cline — clients differ on the type
+name; use what the client's docs call Streamable HTTP
+(`"type": "streamable-http"` or `"http"`, or no type with `"url"`). Claude
+Desktop has no entry of this kind for a remote server: add the URL as a
+connector in its settings, or use its local form, `capsa token create
+--client claude-desktop --transport stdio` (step 5):
 
 ```json
 {
@@ -570,7 +572,7 @@ tools the user will see:
 | `memory_edit` | replace, append, delete or rename one section of a concept by its heading, with `expected_version`; the frontmatter is left as it is; a task is refused | write |
 | `memory_deprecate` | mark a concept deprecated, optionally `superseded_by` another path; `expected_version` | write |
 | `memory_remember` | append a raw note to the bundle's episode log — the cheap way to remember; not searched; an agent consolidates the queue | write |
-| `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; `cursor`, `limit`, or one `episode` with `offset` | read |
+| `memory_inbox` | the bundle's waiting episodes, grouped by likeness, each group with its nearest concepts as candidates — suggestions, not decisions; `cursor`, `limit`, or `q` (the waiting episodes found by their words, best first, one page, no cursor), or one `episode` with `offset` | read |
 | `memory_consolidate` | mark episodes consolidated — `applied` with the `paths` written, `noop`, or `review` with a `task` — so the inbox stops listing them; changes no concept | write |
 | `memory_changes` | what changed since a cursor (the audit log's row id) — identifiers and versions only, no content; an absent `since` is a baseline at the head | read |
 | `memory_whoami` | this token: name, scopes, bundles, the server's `version` and `catalog_hash` | any valid token |
@@ -647,8 +649,8 @@ delete it — the document counts them (`claimed_left`) and stderr names the
 paths; import again once they are free. `capsa import` prints one JSON
 document: the statistics of the import with its indexing step inside
 (`embedded`: how many pending chunks were embedded; `failed`: how many the
-provider refused, each tried alone — they stay pending; `pending_chunks`:
-how many still wait).
+provider refused, each tried alone — they stay pending, and the key is
+printed only when there are some; `pending_chunks`: how many still wait).
 A large bundle on a slow local model: `--index=false` stores it at once and
 leaves every chunk pending. Re-importing is cheap: unchanged concepts (same
 content hash) are skipped, changed ones get a new version. To get the
