@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Changed
+
+- **docs** — The README, SECURITY.md, CONTRIBUTING.md, AGENTS.md and the setup skill tell the present: the history of 0.1.0 — what it sealed, the encryption
+  removed, the store replaced, the retraction — leaves them for the records (this file, the journal, the eval pages), and what a reader must know before
+  putting data in stays said once. 1024 is the recommended width of the default model (`docs/eval/models.md` §7), and the model's card and its hosted route
+  are linked where it is named as the default ([`docs/journal/041`](docs/journal/041-2026-12-06-the-front-door-tells-the-present.md)).
+
 ### Fixed
 
 - **release** — The MCP Registry entry's OCI package carries its version in the `identifier` alone and no `version`
