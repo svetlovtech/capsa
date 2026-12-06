@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
+import { BASE, Link } from './router.jsx'
 import { Failure, Loading, View } from './ui.jsx'
 import { browseTo } from './reader.jsx'
 
@@ -239,8 +240,15 @@ export default function SearchScreen() {
     }
   }, [])
 
-  async function run(query, chosen = legs) {
-    const params = new URLSearchParams({ q: query, limit: String(limit), rerank })
+  // A request of the user's own ends a replay in flight (below): its row
+  // is not applied over what the user asked since.
+  const replay = useRef(0)
+  const replayID = useRef(null)
+  const [replayError, setReplayError] = useState(null)
+
+  async function run(query, chosen = legs, withRerank = rerank) {
+    replay.current += 1
+    const params = new URLSearchParams({ q: query, limit: String(limit), rerank: withRerank })
     if (bundle) params.set('bundle', bundle)
     setAnswers(Object.fromEntries(chosen.map((id) => [id, { status: 'loading' }])))
     await Promise.all(
@@ -263,10 +271,47 @@ export default function SearchScreen() {
 
   // A row of the log, or a hit's «more like this»: the text comes from what
   // the page already holds, never from the URL.
-  function again(query) {
+  function again(query, chosen, withRerank) {
     setText(query)
-    if (query.trim()) run(query.trim())
+    if (query.trim()) run(query.trim(), chosen, withRerank)
   }
+
+  // A row of the log re-runs by its number: /search#again-<id>. The row is
+  // read by its id — the text travels in no URL — and runs in the leg and
+  // with the reranker it was logged with, that leg alone shown: the log
+  // names the word search `fts`. The fragment leaves the address. A search
+  // of the user's own while the row is read ends the replay, and so does an
+  // unmount; the read's failure is the screen's to show, beside a way
+  // forward — never an answer of a leg the screen may not show.
+  async function lookup(id) {
+    const mine = ++replay.current
+    setReplayError(null)
+    try {
+      const row = await api.get(`/api/admin/queries/${id}`)
+      if (mine !== replay.current) return
+      const mode = String(row.mode || '').split('+')[0]
+      const leg = mode === 'fts' ? 'word' : mode
+      const chosen = LEGS.some((l) => l.id === leg) ? [leg] : undefined
+      if (chosen) setLegs(chosen)
+      again(row.query, chosen, String(row.mode).includes('rerank') ? 'on' : 'off')
+    } catch (err) {
+      if (mine === replay.current) setReplayError(err)
+    }
+  }
+  // The effect runs once, with the first render's lookup: the ref keeps the
+  // one of the latest, with the limit and the bundle as they are now.
+  const latest = useRef(null)
+  latest.current = lookup
+  useEffect(() => {
+    const m = /^#again-(\d+)$/.exec(window.location.hash)
+    if (!m) return
+    window.history.replaceState(null, '', BASE + '/search')
+    replayID.current = m[1]
+    latest.current(m[1])
+    return () => {
+      replay.current += 1
+    }
+  }, [])
 
   return (
     <View title="Search">
@@ -323,6 +368,7 @@ export default function SearchScreen() {
           </button>
         </div>
       </form>
+      {replayError && <Failure error={replayError} onRetry={() => lookup(replayID.current)} />}
       <div className="legs">
         {LEGS.filter((leg) => legs.includes(leg.id)).map((leg) => (
           <Leg key={leg.id} leg={leg} state={answers[leg.id] || {}} onMore={again} />
