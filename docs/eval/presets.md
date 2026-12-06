@@ -65,9 +65,11 @@ hosted runs of the query's embedding. The reranker cost about
 0.010 USD for 75 questions on `v1` — 0.13 per 1,000; 0.14 is the same figure
 at 0.00014 a query, and on `v2` its window is not separable from another
 step's import. **The price per 1M
-tokens written is not measured for any preset**: no run counted an import's
-tokens — what was measured is the price of one import of this corpus, in the
-last column. A hosted model's two runs of the same import differ five times
+tokens written** is measured since this page's first version, for the default
+of that day only, `qwen3-embedding-8b` — and, in the same page, for `pplx-embed-v2` since it is the default: 0.020 — by [models.md](models.md): 0.0108 USD per 1M written (a pass of 1.90M tokens, 0.0205 USD,
+the endpoint's own `usage.cost` counted at a proxy, which the product drops). Before that no run
+counted an import's tokens, and what each row had was the price of one import of this corpus, in
+the last column. A hosted model's two runs of the same import differ five times
 (0.0062 and 0.0326 USD) for a reason not measured.
 
 **What a narrower width moves.** A 512-wide vector is 11.8 MB for this corpus
@@ -90,7 +92,7 @@ about another width.
 | preset | what it is | R@5 / MRR on the graph | USD per 1,000 searches | the service, p50 / p95 | what a user sets | status |
 |---|---|---|---|---|---|---|
 | `local` | a local model, 0 USD a search | not measured through the product | 0 | not measured | `CAPSA_EMBEDDINGS_BASE_URL`, `CAPSA_EMBEDDINGS_MODEL`, `CAPSA_EMBEDDINGS_DIM` (768 for the model above), `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | **a proposal**: its rows are the harness's |
-| `cheap` | `v2`, the default model, no reranker | 88.6 % / 0.749 at 1024 wide; **not measured at 512** | 0.033 at 1024 wide | not measured | the shipped values — nothing to set | **the shipped values**; a proposal by the letter until its row at 512 is measured |
+| `cheap` | `v2`, the default model, no reranker | **84.3 % / 0.701 — `pplx-embed-v2`, the default since 2026-12-06, at the shipped 1024 wide**; the former default, `qwen3-embedding-8b`: 88.6 % / 0.749 at 1024 wide, **not measured at 512** | 0.04 for `pplx-embed-v2`; 0.033 for `qwen3-embedding-8b` at 1024 wide | 0.68 s / 0.91 s for `pplx-embed-v2`; 0.9 s / 1.8 s for `qwen3-embedding-8b` at 1024 wide ([models.md](models.md)) | the shipped values — nothing to set | **the shipped values** — by the owner's decision of 2026-12-06, against the rule (§5); the rule's own row stays beside it |
 | `best` | `v1` + `rerank-3-lite` — the highest R@5 measured | 90.0 % / 0.761 | 0.14 + the embedding's 0.003–0.033 | 1 434 ms / 9.5 s | `CAPSA_EMBEDDINGS_RECIPE=v1` and the reranker's variables (the README, "Reranking") | **every number but one is on the graph** |
 
 **The rule, applied.** A preset is offered when each of its numbers is measured
@@ -111,6 +113,21 @@ vectors' 80.0 / 0.637 of the same run — out of the tree. The ranking signals
 without a model (trust, freshness, the concept's type): none gains three
 questions or 0.03 of MRR; the type costs seven — out of the tree.
 
+**The other models — a line a model, each a candidate for a preset.** Seven
+models on the graph — six on 2026-12-05 and one the night after — each on a
+server of its own, recipe `v2`, 1024 wide, no reranker, against the before-arm
+of the chain: the default of that day, `qwen3-embedding-8b`, 88.6 % / 0.739 at R@5 / MRR. Every number with its
+run is in [models.md](models.md).
+
+| model | R@5 / MRR@10 | W / T / L of 70 at R@5, against `qwen3-embedding-8b` | a search, p50 / p95 | an import of the 5,758 chunks | why it is not a preset |
+|---|---|---|---|---|---|
+| `google/gemini-embedding-2` | 85.7 % / 0.707 | 3 / 57 / 5 | 879 ms / 1.0 s | 0.353 USD, 232 s | the nearest in quality, at twenty times the price; a net loss of two |
+| `google/gemini-embedding-001` | 85.7 % / 0.669 | 2 / 58 / 4 | 1.3 s / 1.4 s | 0.265 USD, 376 s | the same R@5 as the row above, 0.070 of MRR under `qwen3-embedding-8b`; fifteen times its price (measured the night after, against the default of the day before) |
+| `perplexity/pplx-embed-v2-context-0.6b` | 84.3 % / 0.701 | 1 / 58 / 4 | 679 ms / 913 ms | 0.035 USD, 165 s | **the default since 2026-12-06**, by the owner's decision against the rule (§5) — by the rule: the fastest arm of the day, at twice the price; four lost |
+| `baai/bge-m3` | 82.9 % / 0.668 | 2 / 56 / 6 | 869 ms / 1.2 s | 0.016 USD, 254 s | the open reference, `qwen3-embedding-8b`'s price; six lost |
+| `qwen/qwen3-embedding-4b` | 80.0 % / 0.672 | 0 / 56 / 6 | 1.3 s / 3.3 s | 0.038 USD, 337 s | `qwen3-embedding-8b`'s smaller sibling; nothing gained |
+| `mongodb/voyage-4-lite` | 78.6 % / 0.652 | 0 / 55 / 7 | 751 ms / 888 ms | 0.040 USD, 212 s | seven lost |
+
 ## 5. The defaults
 
 The shipped values are `cheap`'s: quality first, then price. A default moves
@@ -122,6 +139,19 @@ only by the rule of its own step:
 | `CAPSA_EMBEDDINGS_DIM` | `512` — since the commit of its own; 1024 before it | the narrowest width within one question and 0.02 of MRR | 512: equal at R@5, −0.011 — holds; 256 fails on MRR |
 | `CAPSA_RERANK_BASE_URL` | unset — opt-in | not below `v2` alone | 85.7 against 88.6 — stays off |
 | `CAPSA_FTS_NORM` | `0` — opt-in | both better, at most one question lost | loses two — stays off |
+
+**The model moved on 2026-12-06, by a decision and not by the rule.** The rule
+below was not met: `pplx-embed-v2` finds 84.3 % / 0.701 against
+`qwen3-embedding-8b`'s 88.6 % / 0.739 — one question won and four lost of 70
+([models.md](models.md)) — and the owner decided for it: open weights under
+MIT, so the same model runs on a host of one's own and nothing leaves it; the
+fastest arm of the line-up (679 ms at p50 for a query); about 0.02 USD a
+million tokens. **The shipped values are `cheap`'s
+still, and `cheap` is `pplx-embed-v2`'s row now**, measured at the shipped
+width, 1024 — its own. The width is not 512 any more: the lines that say
+«not measured at 512» are history. What a user who wants the last four
+points sets: `CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b`, then `capsa
+index`. The decision is [journal 040](../journal/040-2026-12-06-the-default-model-is-pplx-embed-v2.md).
 
 Both are the default, each since a commit of its own: `cheap` is what an unset
 configuration gives. What a switch costs a stored installation — the recipe's
@@ -142,6 +172,8 @@ of 70, one lost and one gained; MRR −0.011) and the shipped one — `v2` at
 - `v2` at 512 — the shipped values as one arm: its quality, its latency, its
   price per 1,000 searches.
 - The reranker on the shipped values: above `v2` alone or not.
-- The service's p50 / p95 of `v2` at any width.
-- The price per 1M tokens written: no import counted its tokens.
+- The service's p50 / p95 of `v2` at 512; at 1024 wide it is measured (0.9 s / 1.8 s,
+  [models.md](models.md)).
+- The price per 1M tokens written for a preset but `cheap`: the default's is measured
+  ([models.md](models.md)).
 - `local` through the product: the host has no Ollama; the harness's rows stand.
