@@ -507,7 +507,7 @@ func (s *Service) ListEpisodes(ctx context.Context, tok *store.Token, slug strin
 // Tokens
 // ---------------------------------------------------------------------------
 
-var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin, store.ScopeSkills}
+var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}
 
 // CreateToken issues a bearer token and returns its plaintext once: a token
 // of the installation's tool groups.
