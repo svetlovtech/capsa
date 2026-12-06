@@ -393,8 +393,13 @@ system Chrome, no browser download), twice:
    the status and the dependencies untouched; the agent's card answered 403
    with the holder named, what was typed kept in the form, nothing written;
    an edit made through the API while the page was open moved the card by
-   the poll with one read of the board. The AA gate: 50 texts in each mode.
-   Not built yet: the newest note on the card.
+   the poll with one read of the board. **The newest note on the card
+   (2026-12-06), in the live drive: 67 checks, 0 failures** — the count line
+   names when the newest was left; the note's text is on the card as it is
+   stored, and a card without a note carries none; a second note left through
+   the API while the page was open showed by the poll with one read of the
+   board — the count and the newest, not the older. The AA gate: 51 texts in
+   each mode. Not built yet: the poll's move to the change feed's own route.
 
 What the first run found and fixed: the slug column wrapped mid-word; the
 strip's chips sat lower than the figures beside them; two sentences of an

@@ -145,5 +145,8 @@ dots under the 4.5:1 of AA, fixed in `03c793b`; its measures in `0ca1def`
 routes in `665876c`, the screen in `b620934`
 (`internal/service/board.go`, `internal/api/board.go`,
 `internal/adminui/ui/src/board.jsx`) — one write, `PutConcept`'s, under
-journal 021's rule, its row `concept.edit`. Not built yet: the newest note on
-the card.
+journal 021's rule, its row `concept.edit`. The newest note on the card
+(2026-12-06): the store and the service in `f439687`, the screen in
+`c1e9320` — one bounded read more beside the count's, at most a note a
+card, as it is stored. Not built yet: the poll's move to the change feed's
+own route, which waits for the feed's screen.
