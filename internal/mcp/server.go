@@ -40,7 +40,7 @@ type Options struct {
 	// MaxResultBytes bounds every tool answer; 0: DefaultMaxResultBytes.
 	MaxResultBytes int
 	// Groups is the tool groups the server exposes (CAPSA_TOOLS): a subset
-	// of the memory, consolidate, tasks, skills and lint groups. Empty: all
+	// of the memory, consolidate, tasks and lint groups. Empty: all
 	// of them.
 	Groups []string
 	// Logger receives what the transport has to say at warning level and
@@ -231,7 +231,7 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 }
 
 // The tool groups (CAPSA_TOOLS). A memory server that is only a memory
-// server must not carry the task, skill and lint tools into the catalog a
+// server must not carry the task and lint tools into the catalog a
 // model reads on every turn: the configuration decides what an agent sees,
 // and a token's scopes decide what it may call. The consolidation queue is
 // a group of its own, not part of memory: an installation whose agents never
@@ -239,13 +239,12 @@ func (s *Server) serverFor(tok *store.Token) *gomcp.Server {
 //
 // A token carries tool groups of its own (Token.ToolGroups), and the catalog
 // it is shown is the installation's groups met with them: an agent that only
-// reads and writes memory is not shown the queue, the tasks or the skills
+// reads and writes memory is not shown the queue or the tasks
 // (docs/mcp.md §3).
 const (
 	GroupMemory      = "memory"
 	GroupConsolidate = "consolidate"
 	GroupTasks       = "tasks"
-	GroupSkills      = "skills"
 	GroupLint        = "lint"
 	// GroupLiteral is the literal search (memory_grep), and it is the one
 	// group that is off by default: an empty CAPSA_TOOLS is every group but
@@ -262,7 +261,7 @@ const (
 // AllGroups is every group that is on by default, in the order they are
 // documented. The literal group is not among them: it is on when a list
 // names it, and off when the list is empty.
-var AllGroups = []string{GroupMemory, GroupConsolidate, GroupTasks, GroupSkills, GroupLint}
+var AllGroups = []string{GroupMemory, GroupConsolidate, GroupTasks, GroupLint}
 
 // groupNames is every name a group list may hold: the groups and core.
 var groupNames = append(slices.Clone(AllGroups), GroupCore, GroupLiteral)
@@ -340,7 +339,7 @@ func (g groups) met(tokGroups []string) groups {
 	} else if g.has(GroupCore) && t.has(GroupCore) {
 		out = append(out, GroupCore)
 	}
-	for _, name := range []string{GroupConsolidate, GroupTasks, GroupSkills, GroupLint, GroupLiteral} {
+	for _, name := range []string{GroupConsolidate, GroupTasks, GroupLint, GroupLiteral} {
 		if slices.Contains(g, name) && slices.Contains(t, name) {
 			out = append(out, name)
 		}
@@ -367,12 +366,11 @@ type scopes uint8
 const (
 	scRead scopes = 1 << iota
 	scWrite
-	scSkills
 )
 
 func scopesOf(tok *store.Token) scopes {
 	var set scopes
-	for sc, bit := range map[string]scopes{store.ScopeRead: scRead, store.ScopeWrite: scWrite, store.ScopeSkills: scSkills} {
+	for sc, bit := range map[string]scopes{store.ScopeRead: scRead, store.ScopeWrite: scWrite} {
 		if tok != nil && tok.HasScope(sc) {
 			set |= bit
 		}
@@ -383,7 +381,7 @@ func scopesOf(tok *store.Token) scopes {
 // registerTools adds the tools the catalog's group set and the token's
 // scopes both allow, and returns them in the order tools/list answers them —
 // a reader's tools first, then the writes, then the consolidation queue,
-// the lint, task and skill tools, and memory_whoami last: the order a model
+// the lint and task tools, and memory_whoami last: the order a model
 // reads a catalog — with the tools the scopes leave out, and the scope each
 // needs. A tool of a group the set does not hold is simply not there: on
 // this token's server it is an unknown tool. The set is the installation's
@@ -419,10 +417,6 @@ func (s *Server) registerTools(sdk *gomcp.Server, set scopes, eff groups) (order
 	add(false, scWrite, store.ScopeWrite, GroupTasks, taskCreateTool.Name, func() { addTool(&order, sdk, taskCreateTool, s.taskCreate) })
 	add(false, scWrite, store.ScopeWrite, GroupTasks, taskUpdateTool.Name, func() { addTool(&order, sdk, taskUpdateTool, s.taskUpdate) })
 	add(false, scWrite, store.ScopeWrite, GroupTasks, taskNoteTool.Name, func() { addTool(&order, sdk, taskNoteTool, s.taskNote) })
-	add(false, scRead, store.ScopeRead, GroupSkills, skillListTool.Name, func() { addTool(&order, sdk, skillListTool, s.skillList) })
-	add(false, scRead, store.ScopeRead, GroupSkills, skillGetTool.Name, func() { addTool(&order, sdk, skillGetTool, s.skillGet) })
-	add(false, scSkills, store.ScopeSkills, GroupSkills, skillPutTool.Name, func() { addTool(&order, sdk, skillPutTool, s.skillPut) })
-	add(false, scSkills, store.ScopeSkills, GroupSkills, skillDeprecateTool.Name, func() { addTool(&order, sdk, skillDeprecateTool, s.skillDeprecate) })
 	// memory_whoami is not gated: it is every valid token's, whatever the groups.
 	addTool(&order, sdk, whoamiTool, s.whoami)
 	return order, skipped
