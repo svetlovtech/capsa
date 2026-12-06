@@ -34,19 +34,22 @@ had an empty answer-bearing paragraph list.
 The [four-arm run](https://github.com/svetlovtech/capsa/actions/runs/47572033697)
 on [`d6bad8d`](https://github.com/svetlovtech/capsa/commit/d6bad8ddd5c83a6152b4e3bb033b0caa5c14c228)
 started on 2026-12-06 at 00:35 MSK (2026-12-05 at 21:35 UTC). Each arm
-starts from a fresh HelixDB v0.0.21 graph with the Compose recipe's 5 ms WAL
-flush interval. The completed normalised BM25 run imported all 56,952
-paragraphs as 67,357 searchable chunks. Both BM25 arms ran all 2,138
-questions. The two vector arms are still running.
+started from a fresh HelixDB v0.0.21 graph with the Compose recipe's 5 ms WAL
+flush interval, imported 56,952 paragraphs as 67,357 searchable chunks and
+ran all 2,138 questions in the requested mode.
 
 | Arm | R@5 | R@10 | MRR@10 |
 | --- | ---: | ---: | ---: |
 | Random | 0.01494% | 0.02987% | 0.00008751 |
 | [BM25](https://github.com/svetlovtech/capsa/actions/runs/47572033697/job/145836823496) | 40.1% | 50.3% | 0.286 |
 | [BM25 with Russian normalisation](https://github.com/svetlovtech/capsa/actions/runs/47572033697/job/145836823174) | 52.2% | 63.0% | 0.366 |
+| [Vector](https://github.com/svetlovtech/capsa/actions/runs/47572033697/job/145836823511) | 57.3% | 62.0% | 0.462 |
+| [Vector + reranker](https://github.com/svetlovtech/capsa/actions/runs/47572033697/job/145836823465) | 59.5% | 63.5% | 0.493 |
 
 Russian normalisation increased R@5 by 12.1 percentage points, R@10 by 12.7
-percentage points, and MRR@10 by 0.080 on this dataset.
+percentage points, and MRR@10 by 0.080 on this dataset. Reranking increased
+vector R@5 by 2.2 percentage points and MRR@10 by 0.031. Normalised BM25
+reached 63.0% at rank ten, one percentage point above vector search alone.
 
 The earlier normalised BM25 run on
 [`f98e05e`](https://github.com/svetlovtech/capsa/commit/f98e05efe21c288099b6294b638e6f7de71098e9)
