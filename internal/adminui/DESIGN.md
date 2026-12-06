@@ -188,7 +188,7 @@ how many wait and since when (the oldest); one line says the console
 consolidates nothing. The episode log and the mark bar follow below it, as
 they are.
 
-**The board (the React screen at `/admin/board`).** Five columns under a rule each — open, in progress, done, failed, cancelled — never a card grid: a card is a row between rules, **its place in the margin** in tabular figures (the ledger's figure, as the playground's score), the title in the serif, the facts in the monospace; the first ready card of Open carries an ink rule at its left edge and the chip «Next for task_claim». **Keyboard first**: the grip at a card's left edge takes the arrows — up and down reorder the card in its column, left and right take it where a transition exists — and a live region names the column and the place; the pointer drags second, and nothing is animated, so nothing moves under `prefers-reduced-motion`. **A refused move is an alert**, not a silent return: the card's title, the column it stayed in, the server's reason and who holds it until when. «Updated 3 s ago» in place of a pulsing dot; a failed poll is a line with its reason and «Try again». One primary button a view («New task»); cancel and fail ask once in the dialog, reopen and a reorder do not.
+**The board (the React screen at `/admin/board`).** Five columns under a rule each — open, in progress, done, failed, cancelled — never a card grid: a card is a row between rules, **its place in the margin** in tabular figures (the ledger's figure, as the playground's score), the title in the serif, the facts in the monospace; the first ready card of Open carries an ink rule at its left edge and the chip «Next for task_claim». **Keyboard first**: the grip at a card's left edge takes the arrows — up and down reorder the card in its column, left and right take it where a transition exists — and a live region names the column and the place; the pointer drags second, and nothing is animated, so nothing moves under `prefers-reduced-motion`. **A refused move is an alert**, not a silent return: the card's title, the column it stayed in, the server's reason and who holds it until when. «Updated 3 s ago» in place of a pulsing dot; a failed poll is a line with its reason and «Try again». One primary button a view («New task»); cancel and fail ask once in the dialog, reopen and a reorder do not. **The card's editor** is the menu's first item: a dialog that reads the task when it opens — the title first in the focus — and saves what it shows; a refusal keeps what was typed in the form and says why, with the holder's name when the card is another's to write.
 
 **Tokens and bundles (the React screen at `/admin/tokens`, 2026-12-06).** Two tables under one
 heading, and the two forms on the side. The tokens: a row a token — the name, the prefix, the
@@ -376,7 +376,44 @@ system Chrome, no browser download), twice:
    the history's scroll wrapper (the page 929 px wide at 768): a visible
    header now. Not run yet: the drive against a live instance.
 
-7. **The board (2026-12-05).** The same Chrome over the built bundle against a
+7. **The content browser (2026-12-05).** The same Chrome over the built
+   bundle against a stub of the routes the screen reads (`/me`, `/bundles`,
+   the catalogue, a concept, its chunks, versions and lease; a write with
+   `expected_version` answering 409 as the API does): **53 checks, 0
+   failures**. The bundles; the catalogue — the current ones with the
+   deprecated left out, «Include not current», the prefix filter asking the
+   API, an empty filter with its way out, a sort in place; a concept read —
+   the facts, the contents, a nested list, a fenced block with its language,
+   a quote, a link to a concept opened in the reader, no level skipped, the
+   chunks without their text and their next page, Raw file, the frontmatter
+   list; a version beside the current one and restored through the editor's
+   path; the editor — a save by Ctrl+S, a real 409 (the concept changed under
+   the editor through the API) with its two ways out each asking once, a
+   refused write keeping its text, the leave guard dismissed and accepted; a
+   new concept, the route following it; a task's lease without the token's
+   id, a skill's name; a 404 with a way forward; the four widths without a
+   sideways scroll; the AA contrast gate on 132 texts in each mode; one
+   `h1`, every button named; no storage, no console error. It found three
+   defects, fixed: Ctrl+S was not carried (the browser's Save dialog opened),
+   the body was mounted without its contents, and the editor followed a route
+   change. **Against a live instance** (the binary of the branch, a
+   throwaway engine, a login; the content seeded through the admin API before
+   the browser opens): **53 checks, 0 failures** — the login form and the
+   sign-in, then the same way: the catalogue, the reader (the chunker's own
+   count, every chunk pending without an embeddings endpoint), the versions,
+   the restore, the editor's save, a real 409 and its two ways out, a file
+   the product refuses, the leave guard, a new concept, a lease the claim
+   made, a skill, the four widths, the AA gate on 123 texts in each mode. It
+   found one defect the stub hid: the screen read `GET /api/admin/bundles` as
+   an envelope, where the route answers the list itself — the bundles screen
+   said «No bundle yet» on a live instance; fixed, and the stub answers the
+   list too. The old viewer's 36 checks (item 1) are mapped in the report of
+   the step that built this screen: the viewer's own are here, the rest —
+   the gate, the strip, bundles made and deleted, the search, the tokens,
+   the aggregates, the audit, the restricted token, sign-out — are each
+   screen's own drive.
+
+8. **The board (2026-12-05).** The same Chrome over the built bundle against a
    stub of the routes the screen reads (`/me`, `/bundles`, a bundle's board,
    the move, the reorder, the create and the audit — a stub with a state of
    its own, where a refused move answers 403 with the card, and a stub-only
@@ -396,11 +433,134 @@ system Chrome, no browser download), twice:
    `h1`, no skipped level, every button named, the targets 24px or more, no
    storage, no console error. It found three defects, fixed: the card's menu
    asked a question nothing rendered, the focus did not follow a moved card,
-   and a create's announce named no title. **Not run yet:** the drive against
-   a live instance (a login, an agent over `/mcp`), and the AA contrast gate
-   on this screen.
+   and a create's announce named no title. **Against a live instance
+   (2026-12-06: a login, four tasks with a dependency created through the
+   admin API, an agent over `/mcp`): 52 checks, 0 failures.** The first card
+   moved to In progress by the keyboard — a claim by the session, the audit
+   row naming the session as the card does —; an agent claimed the second
+   while the page was open and the poll moved it with one read of the board;
+   the agent's card moved back answered 403: an alert naming the card and the
+   holder, the card where it was; the first completed and the blocked card
+   became ready and came to the front; a reorder, a cancel that asked once, a
+   reopen that did not — each audited; the four widths, dark mode, and **the
+   AA contrast gate on 45 texts in each mode**. The gate found one defect,
+   fixed: the grip's dots were 3.9:1 in light and 3.3:1 in dark
+   (`--color-border-strong` — a control's edge, not a text's ink); they are
+   in the muted ink now. **The card's editor (2026-12-06), in the live
+   drive: 64 checks, 0 failures** — «Edit» is the menu's first item; the
+   form opens with the task as it is stored and the title in the focus; the
+   save is audited `concept.edit` and the form reads back what was saved,
+   the status and the dependencies untouched; the agent's card answered 403
+   with the holder named, what was typed kept in the form, nothing written;
+   an edit made through the API while the page was open moved the card by
+   the poll with one read of the board. **The newest note on the card
+   (2026-12-06), in the live drive: 67 checks, 0 failures** — the count line
+   names when the newest was left; the note's text is on the card as it is
+   stored, and a card without a note carries none; a second note left through
+   the API while the page was open showed by the poll with one read of the
+   board — the count and the newest, not the older. The AA gate: 51 texts in
+   each mode. Not built yet: the poll's move to the change feed's own route.
 
-8. **The logs (2026-12-06).** The same Chrome over the built bundle against a
+What the first run found and fixed: the slug column wrapped mid-word; the
+strip's chips sat lower than the figures beside them; two sentences of an
+empty state ran together without a space; the concept zone widened a 390px
+page by 29px (grid items without `min-width: 0`); the contents list kept the
+browser's `ol` markers and ran its items together on narrow screens; a link
+to a non-markdown file opened a concept that could not exist; and "Load the
+stored version" confirmed twice, the second time through the leave guard
+that a dismissed dialog turned into a silent no-op. The gate used to validate
+a token against `/stats`, which answers 403 to a bundle-restricted admin
+token, so such a token could not enter the console at all.
+
+9. **The consolidation queue (2026-12-06).** The same Chrome over the built
+   bundle against a **live instance** (the binary of the branch, a throwaway
+   engine, a login, and a stub of an embeddings endpoint — a hashed bag of
+   words, 64 wide, no model and no network; five concepts seeded through the
+   admin API and five episodes remembered over `/mcp` by an agent's token
+   before the browser opens; a second process, the stub as its provider,
+   started after the seed, the page read once two reads answer the same):
+   **36 checks, 0 failures**. The head — the installation's count over every
+   bundle, each bundle a way to its queue, the line that the console
+   consolidates nothing. A bundle's queue in vector mode: four groups (two
+   episodes in one), every waiting episode once with its number, actor, time
+   and size, four suggestions as a chip with «heuristic» beside each, three
+   candidates a group — in the first of them the first marked «best», each
+   with its score, a heading, an excerpt and a link into the reader. An episode opened whole in
+   the dialog (its number, who remembered it, its text; one dialog, named by
+   its title) and closed; a candidate opening the reader. The mark: it asks
+   once; a mark naming nothing is refused with 400, said in the dialog that
+   stays, and the episode is kept waiting; one episode marked `noop` through
+   the dialog («Marked 1 episode as noop.», the count one fewer, the log
+   `noop`, the groups without it). A bundle where nothing waits; the same
+   queue on the process without a provider — by time, one list, no
+   candidate, no suggestion, the reason. 1440 / 1024 / 768 / 390 without a
+   sideways scroll; the AA contrast gate on 151 texts in each mode; one
+   `h1`, no skipped level, every button named; no storage, no console error
+   beyond the provoked 400. Never on the page: the agent's token, a vector;
+   and after the drive the marker of the seeded texts — an episode's, a
+   concept's — was counted in the two processes' logs: 0. It found no defect
+   of the screen. **One thing the page carries, to know:** the API gives a
+   path one score, its best over the page's groups, so where a concept is
+   near two groups a later group shows it with the other's number — the
+   scores rose in 2 of the 4 groups; the order is each group's own, the
+   number is not.
+
+
+10. **The state (2026-12-06).** The same Chrome over the built bundle against a
+   live instance — a throwaway in-memory engine, capsa on loopback, no
+   embeddings endpoint, a user for the login; two bundles and three concepts
+   seeded through the admin API, two tokens: **29 checks, 0 failures**. The
+   strip's nine figures in the order (search, chunks indexed of all, episodes
+   waiting, content, bundles, concepts, chunks pending, tokens, memory), each
+   read against the route's own answer; the «Issue:» lines for a missing
+   embeddings endpoint and for a pending backlog; the age on every figure and
+   no pulsing dot; the indexing a row a bundle. What is asked: over 6.5 s the
+   poll sent `/status` bare and `/healthz` twice and the rows and `/stats` not
+   once; a refresh asks each once more. The four widths without a sideways
+   scroll, dark mode, one `h1`, no skipped level, every button named, the
+   targets 24px or more, the AA contrast gate (54 texts in each mode). The
+   engine stopped under the page: the next poll is a status with its retry,
+   and the last nine figures stay. At the routes: a bundle-restricted bearer is
+   refused `/status` whole (403) and reads its one bundle on `/bundles`.
+   **Not run:** the «chunks of another model» line after a model switch (it
+   needs an embeddings endpoint and a graph that outlives a restart), an
+   episodes backlog, the pause of the poll in a hidden tab, the page without
+   JavaScript.
+
+11. **Tokens and bundles (2026-12-06).** The same Chrome over the built bundle against a
+    live instance — a throwaway in-memory engine, capsa on loopback, no
+    embeddings endpoint, a user for the login; three bundles, one concept and
+    two tokens seeded through the admin API, and a search made with one of them
+    over `/mcp`: **41 checks, 0 failures**. The scopes as chips in the form's order and
+    the bundle by its slug; last used with its age after the search and «never»
+    for the idle token; the counts against the route's own answer. The mint
+    with the four scopes and a bundle restriction: the dialog, the copy, both
+    storages of the browser empty, the closed dialog gone from the page and no
+    control to open it again; a refresh after the mint asks each route once
+    more. The revoke kept, refused once (the drive answers the first request
+    403) with its reason and its retry, then done — `/mcp` refuses the token. A
+    bundle made, a slug taken (409), deleted behind the dialog, and a delete
+    the page cannot do (the row went behind its back: 404) refused with its
+    reason. One `h1`, no skipped level, every button named, the targets 24px
+    or more, the four widths without a sideways scroll, the AA contrast gate
+    (94 texts in each mode), no console error. The copy: this Chrome refuses
+    its clipboard to the page, the page says so and the token stays selected
+    whole; with the write replaced, the copy hands the clipboard the token
+    and the page says «Copied.»
+    **The drive found three defects**, all fixed. The API keeps a token's
+    scopes sorted by name and the table showed them so, not in the form's
+    order. The dialog of a minted token left its focus to the browser's first
+    focusable rule, a dead `autoFocus` on its close button — the field takes
+    the focus now, the token selected whole. And the hidden header of the
+    Actions column, positioned absolutely, escaped its table's clipping
+    wrap: the page scrolled sideways at every width (1447 px at 1440, 907 at
+    390) — the wrap is its containing block now.
+    **Not run:** a 400 on a delete (no route answers it — the refused delete is
+    a real 404), and a copy a browser writes (a headless Chrome refuses the
+    write: the text is checked with the write replaced, and the refusal's
+    sentence with the real one).
+
+12. **The logs (2026-12-06).** The same Chrome over the built bundle against a
    stub of the routes the screen reads (`/me`, `/bundles`, `/changes`,
    `/audit`, `/queries`, `/queries/{id}`, `/status` and the search the
    playground asks — a stub with a state of its own, where a stub-only write
@@ -441,109 +601,6 @@ system Chrome, no browser download), twice:
    are text 15–16px high in a row of 32–39px — the gate counts the controls,
    and the spacing is WCAG 2.5.8's exception. The measures are in
    `docs/design.md` (the logs' paragraph).
-
-What the first run found and fixed: the slug column wrapped mid-word; the
-strip's chips sat lower than the figures beside them; two sentences of an
-empty state ran together without a space; the concept zone widened a 390px
-page by 29px (grid items without `min-width: 0`); the contents list kept the
-browser's `ol` markers and ran its items together on narrow screens; a link
-to a non-markdown file opened a concept that could not exist; and "Load the
-stored version" confirmed twice, the second time through the leave guard
-that a dismissed dialog turned into a silent no-op. The gate used to validate
-a token against `/stats`, which answers 403 to a bundle-restricted admin
-token, so such a token could not enter the console at all.
-
-9. **The state (2026-12-06).** The same Chrome over the built bundle against a
-   live instance — a throwaway in-memory engine, capsa on loopback, no
-   embeddings endpoint, a user for the login; two bundles and three concepts
-   seeded through the admin API, two tokens: **29 checks, 0 failures**. The
-   strip's nine figures in the order (search, chunks indexed of all, episodes
-   waiting, content, bundles, concepts, chunks pending, tokens, memory), each
-   read against the route's own answer; the «Issue:» lines for a missing
-   embeddings endpoint and for a pending backlog; the age on every figure and
-   no pulsing dot; the indexing a row a bundle. What is asked: over 6.5 s the
-   poll sent `/status` bare and `/healthz` twice and the rows and `/stats` not
-   once; a refresh asks each once more. The four widths without a sideways
-   scroll, dark mode, one `h1`, no skipped level, every button named, the
-   targets 24px or more, the AA contrast gate (54 texts in each mode). The
-   engine stopped under the page: the next poll is a status with its retry,
-   and the last nine figures stay. At the routes: a bundle-restricted bearer is
-   refused `/status` whole (403) and reads its one bundle on `/bundles`.
-   **Not run:** the «chunks of another model» line after a model switch (it
-   needs an embeddings endpoint and a graph that outlives a restart), an
-   episodes backlog, the pause of the poll in a hidden tab, the page without
-   JavaScript.
-
-10. **The content browser (2026-12-05).** The same Chrome over the built
-   bundle against a stub of the routes the screen reads (`/me`, `/bundles`,
-   the catalogue, a concept, its chunks, versions and lease; a write with
-   `expected_version` answering 409 as the API does): **53 checks, 0
-   failures**. The bundles; the catalogue — the current ones with the
-   deprecated left out, «Include not current», the prefix filter asking the
-   API, an empty filter with its way out, a sort in place; a concept read —
-   the facts, the contents, a nested list, a fenced block with its language,
-   a quote, a link to a concept opened in the reader, no level skipped, the
-   chunks without their text and their next page, Raw file, the frontmatter
-   list; a version beside the current one and restored through the editor's
-   path; the editor — a save by Ctrl+S, a real 409 (the concept changed under
-   the editor through the API) with its two ways out each asking once, a
-   refused write keeping its text, the leave guard dismissed and accepted; a
-   new concept, the route following it; a task's lease without the token's
-   id, a skill's name; a 404 with a way forward; the four widths without a
-   sideways scroll; the AA contrast gate on 132 texts in each mode; one
-   `h1`, every button named; no storage, no console error. It found three
-   defects, fixed: Ctrl+S was not carried (the browser's Save dialog opened),
-   the body was mounted without its contents, and the editor followed a route
-   change. **Against a live instance** (the binary of the branch, a
-   throwaway engine, a login; the content seeded through the admin API before
-   the browser opens): **53 checks, 0 failures** — the login form and the
-   sign-in, then the same way: the catalogue, the reader (the chunker's own
-   count, every chunk pending without an embeddings endpoint), the versions,
-   the restore, the editor's save, a real 409 and its two ways out, a file
-   the product refuses, the leave guard, a new concept, a lease the claim
-   made, a skill, the four widths, the AA gate on 123 texts in each mode. It
-   found one defect the stub hid: the screen read `GET /api/admin/bundles` as
-   an envelope, where the route answers the list itself — the bundles screen
-   said «No bundle yet» on a live instance; fixed, and the stub answers the
-   list too. The old viewer's 36 checks (item 1) are mapped in the report of
-   the step that built this screen: the viewer's own are here, the rest —
-   the gate, the strip, bundles made and deleted, the search, the tokens,
-   the aggregates, the audit, the restricted token, sign-out — are each
-   screen's own drive.
-
-11. **Tokens and bundles (2026-12-06).** The same Chrome over the built bundle against a
-    live instance — a throwaway in-memory engine, capsa on loopback, no
-    embeddings endpoint, a user for the login; three bundles, one concept and
-    two tokens seeded through the admin API, and a search made with one of them
-    over `/mcp`: **41 checks, 0 failures**. The scopes as chips in the form's order and
-    the bundle by its slug; last used with its age after the search and «never»
-    for the idle token; the counts against the route's own answer. The mint
-    with the four scopes and a bundle restriction: the dialog, the copy, both
-    storages of the browser empty, the closed dialog gone from the page and no
-    control to open it again; a refresh after the mint asks each route once
-    more. The revoke kept, refused once (the drive answers the first request
-    403) with its reason and its retry, then done — `/mcp` refuses the token. A
-    bundle made, a slug taken (409), deleted behind the dialog, and a delete
-    the page cannot do (the row went behind its back: 404) refused with its
-    reason. One `h1`, no skipped level, every button named, the targets 24px
-    or more, the four widths without a sideways scroll, the AA contrast gate
-    (94 texts in each mode), no console error. The copy: this Chrome refuses
-    its clipboard to the page, the page says so and the token stays selected
-    whole; with the write replaced, the copy hands the clipboard the token
-    and the page says «Copied.»
-    **The drive found three defects**, all fixed. The API keeps a token's
-    scopes sorted by name and the table showed them so, not in the form's
-    order. The dialog of a minted token left its focus to the browser's first
-    focusable rule, a dead `autoFocus` on its close button — the field takes
-    the focus now, the token selected whole. And the hidden header of the
-    Actions column, positioned absolutely, escaped its table's clipping
-    wrap: the page scrolled sideways at every width (1447 px at 1440, 907 at
-    390) — the wrap is its containing block now.
-    **Not run:** a 400 on a delete (no route answers it — the refused delete is
-    a real 404), and a copy a browser writes (a headless Chrome refuses the
-    write: the text is checked with the write replaced, and the refusal's
-    sentence with the real one).
-
 ## Slop audit (2026-12-03)
 
 - Artifact: settings/admin console. Words, type and palette unchanged from
