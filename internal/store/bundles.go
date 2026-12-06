@@ -195,7 +195,7 @@ func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
 // groupCount over the traversal bundle → concept, and over bundle → concept
 // → chunk → the chunk's concept for the chunks, the pending and the indexed
 // ones, by the concept's `bundle_id` — an object a bundle, never a concept's
-// id over the wire. A bundle nothing hangs under has no object: zero. model
+// id over the wire — and the waiting episodes by the episode's `bundle_id`. A bundle nothing hangs under has no object: zero. model
 // is the configured embedding identity, "" without a provider — then only a
 // missing vector is pending, as in CountPendingChunks, which the status of
 // one bundle still asks alone.
@@ -222,8 +222,12 @@ func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount
 	q.VarAs("pending", chunksWhere(pendingFor(model, m)).GroupCount("bundle_id"))
 	q.VarAs("chunks", chunksOf().GroupCount("bundle_id"))
 	q.VarAs("indexed", chunksWhere(helix.PredNot(pendingFor(model, m))).GroupCount("bundle_id"))
+	// The waiting episodes are counted off the label, as CountWaitingEpisodes
+	// reads them — a bundle's own queue is its bundle_id on the episode —
+	// never through a traversal a bundle.
+	q.VarAs("waiting", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceEq("pending", true)).GroupCount("bundle_id"))
 	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("bundles", "concepts", "pending", "chunks", "indexed"), &out); err != nil {
+	if err := r.read(ctx, q.Returning("bundles", "concepts", "pending", "chunks", "indexed", "waiting"), &out); err != nil {
 		return nil, opErr(op, err)
 	}
 	rows, err := Rows(out["bundles"])
@@ -246,13 +250,18 @@ func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount
 	if err != nil {
 		return nil, fmt.Errorf("%s: the indexed counts: %w", op, err)
 	}
+	waiting, err := grouped(out["waiting"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: the waiting episodes' counts: %w", op, err)
+	}
 	list := make([]BundleWithCount, 0, len(rows))
 	for i := range rows {
 		b, err := bundleRow(&rows[i])
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", op, err)
 		}
-		list = append(list, BundleWithCount{Bundle: *b, Concepts: concepts[b.ID], Pending: pending[b.ID], Chunks: chunks[b.ID], Indexed: indexed[b.ID]})
+		list = append(list, BundleWithCount{Bundle: *b, Concepts: concepts[b.ID], Pending: pending[b.ID], Chunks: chunks[b.ID], Indexed: indexed[b.ID],
+			Waiting: waiting[b.ID]})
 	}
 	return list, nil
 }

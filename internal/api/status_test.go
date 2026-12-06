@@ -12,10 +12,10 @@ import (
 )
 
 // The strip's pair and a bundle's row (step U1g): /status answers the chunks
-// with a vector of the configured identity over all of them — the totals are
-// the bundle rows' counts added up — and the process's memory as two numbers,
-// never a path. Without a provider no chunk is indexed: every one is pending, and
-// the figures add up the same way.
+// with a vector of the configured identity over all of them — two counts, the
+// total less the pending ones — and the process's memory as two numbers,
+// never a path; `?rows=1` adds a row a bundle, whose counts add up to the
+// pair. Without a provider no chunk is indexed: every one is pending.
 func TestAdminStatusCountsChunks(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	tok, err := svc.Authenticate(t.Context(), admin)
@@ -37,6 +37,16 @@ func TestAdminStatusCountsChunks(t *testing.T) {
 	assert.Greater(t, total, float64(0), "the concepts' chunks are counted")
 	assert.Equal(t, float64(0), indexed, "no provider: nothing is indexed")
 	assert.Equal(t, false, obj["embeddings"])
+	assert.NotContains(t, obj, "bundles", "the poll's answer carries no row: the listing is asked apart")
+
+	// `?rows=1` is the same answer with a row a bundle.
+	r = call(t, h, "GET", "/api/admin/status?rows=1", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	obj = r.obj()
+	withRows, _ := obj["chunks_total"].(float64)
+	assert.Equal(t, total, withRows, "the same total with and without the rows")
+	withRows, _ = obj["chunks_indexed"].(float64)
+	assert.Equal(t, indexed, withRows)
 
 	rows, _ := obj["bundles"].([]any)
 	require.Len(t, rows, 2, "a row a bundle, by slug")

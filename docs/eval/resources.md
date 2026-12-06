@@ -26,6 +26,27 @@ claims and 47 task updates failed. The vector run recorded eight of each.
 The driver attempts the update after the claim, so these counts include
 follow-on calls. The process memory columns exclude Ollama.
 
+A failed claim here answered `the write kept conflicting: 32 sends … transaction
+conflict`: the claim is one request, and while 32 clients wrote at once the
+engine answered a transaction conflict to each of its 32 sends — nobody else
+touched that task. Nothing was written: the task stayed open, without a lease.
+A failed update is the follow-on of its cycle's failed claim (`task is not
+claimed by this token`), so the two counts are one failure and its echo.
+The cause, measured on one test server: the claim's lane filters the task on `type`
+and `status`, two properties on indexes, and a lookup on an index is a read of the
+claim's own transaction — so every other client's write that adds an entry to
+those indexes (a note stored, a task created) conflicts with a claim nobody else
+touched. The same lane on a property that is on no index conflicts with nothing.
+A claim is now sent again within a budget of time rather than a count of sends
+([journal 037](../journal/037-2026-12-06-a-claim-is-sent-again-within-a-budget-of-time.md));
+the tables above were measured before that change. The stage read again after
+it (180 s, 32 clients, the word search): `task_claim` 1,454 calls, 2 errors
+(0.1 %) — each after 69–70 sends and 30 s, the budget's end, nothing written
+and the task still open — against 17 of 653 (2.6 %) before, each after 15–18 s;
+the claims that landed took p50 0.64 s, p95 13.3 s, p99 21.1 s. The budget turns
+most of that load's conflicts into a wait; the two that outlived it say that
+under a load like this the lane's read is what has to change.
+
 ## Reproduce
 
 From the clone on a native Linux Docker host with Python 3.11+, Bash, curl and

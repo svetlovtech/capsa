@@ -1,4 +1,4 @@
-# 037. The export follows the change feed: a cursor read before the files, and a delete takes a file away (2026-12-06)
+# 039. The export follows the change feed: a cursor read before the files, and a delete takes a file away (2026-12-06)
 
 ## Context
 

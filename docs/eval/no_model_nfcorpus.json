@@ -1,0 +1,22 @@
+{
+  "started_at": "2026-12-05T21:35:24.010819+00:00",
+  "corpus": "nfcorpus",
+  "dimensions": 64,
+  "mcp_gets": 20,
+  "complete": true,
+  "helix_image": "ghcr.io/helixdb/helixdb@sha256:fad31d89f5d5b9236cca1bd7ede69a0dc55212679d87b14968efc45a252d77d3",
+  "documents": 3633,
+  "chunks": 5897,
+  "commit": "d6bad8ddd5c83a6152b4e3bb033b0caa5c14c228",
+  "questions": 323,
+  "generative_calls": 0,
+  "embeddings_calls": {
+    "startup": 0,
+    "import": 93,
+    "query": 323,
+    "mcp_get": 0
+  },
+  "reranker_calls": 0,
+  "other_calls": 0,
+  "provider_request_body_bytes": 6170158
+}
