@@ -151,9 +151,6 @@ func TestComposeLocalEmbeddingsProfile(t *testing.T) {
 	asked, okAsked := profileDefault("CAPSA_LOCAL_EMBEDDINGS_MODEL", env["CAPSA_EMBEDDINGS_MODEL"])
 	require.True(t, okServed && okAsked)
 	assert.Equal(t, served, asked, "the service serves the model capsa asks for")
-	// Two flags the image's defaults need: capsa's client sends 64 texts in a
-	// request (internal/embed's default), and the server's warm-up batch is
-	// bounded — at the image's default it was killed at a 4,000 MiB limit.
 	// Three flags the image's defaults need. The image listens on 80: the
 	// server listens on the port that is published — a server listening
 	// where nothing asks is up and never reached. capsa's client sends 64
