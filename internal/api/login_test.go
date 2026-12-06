@@ -1,17 +1,28 @@
 package api
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/bearer"
+	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
 // The console's login over HTTP (P3e): the cookie, the origin check, the
@@ -88,6 +99,7 @@ func TestLoginSetsTheSessionCookie(t *testing.T) {
 	token := c.Value
 	assert.Equal(t, bearer.SessionCookie, c.Name)
 	assert.Equal(t, "/", c.Path)
+	assert.Empty(t, c.Domain, "a host-only cookie: no Domain attribute")
 	assert.True(t, c.HttpOnly)
 	assert.Equal(t, http.SameSiteStrictMode, c.SameSite)
 	assert.Equal(t, 43200, c.MaxAge, "twelve hours, absolute")
@@ -237,5 +249,208 @@ func TestLoginIsThrottled(t *testing.T) {
 		assert.Equal(t, "60", rec.Header().Get("Retry-After"))
 		assert.Equal(t, `{"detail":"too many failed logins; try again in a minute"}`, strings.TrimSpace(rec.Body.String()))
 		assert.Empty(t, rec.Header().Values("Set-Cookie"))
+	}
+}
+
+// With no user nobody signs in: any two words answer the one 401, the
+// failures count as any other's, and no route makes a user — the first comes
+// from `capsa user add` alone. Made, the console opens on it.
+func TestTheConsoleWithNoUser(t *testing.T) {
+	svc, h, _ := adminAPI(t)
+	users, err := svc.ListUsers(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, users)
+
+	const nobody = `{"login":"nobody","password":"a password long enough"}`
+	for i := 1; i <= 4; i++ {
+		r := get(t, h, from(t, http.MethodPost, "/api/admin/login", nobody))
+		assert.Equal(t, http.StatusUnauthorized, r.status, "attempt %d", i)
+		assert.Equal(t, "the login or the password is wrong", r.obj()["detail"])
+	}
+	rec := write(h, from(t, http.MethodPost, "/api/admin/login", nobody))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code, "the failures count while nobody exists")
+	assert.Empty(t, rec.Header().Values("Set-Cookie"))
+
+	// No route makes a user, and nothing of the admin API is open.
+	assert.Equal(t, http.StatusNotFound, write(h, from(t, http.MethodPost, "/api/admin/users", `{"login":"alice","password":"a password long enough"}`)).Code)
+	assert.Equal(t, http.StatusNotFound, write(h, from(t, http.MethodPut, "/api/admin/users/alice", `{"password":"a password long enough"}`)).Code)
+	for _, path := range []string{"/api/admin/me", "/api/admin/bundles", "/api/admin/status", "/api/admin/tokens"} {
+		assert.Equal(t, http.StatusUnauthorized, get(t, h, from(t, http.MethodGet, path, "")).status, path)
+	}
+	users, err = svc.ListUsers(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, users, "nothing was made")
+
+	// The first user, as the command line makes it: the console opens on it —
+	// from another peer, for this one spent its failures above.
+	add(t, svc, "alice")
+	req := from(t, http.MethodPost, "/api/admin/login", aliceGood)
+	req.RemoteAddr = "127.0.0.2:4000"
+	rec = write(h, req)
+	require.Equal(t, http.StatusNoContent, rec.Code)
+	token := sessionCookie(t, rec).Value
+	me := get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), token))
+	require.Equal(t, http.StatusOK, me.status)
+	assert.Equal(t, map[string]any{"login": "alice"}, me.obj())
+}
+
+// A page of another site cannot spend a session. With the cookie, a write on
+// the admin API — a token minted, the session ended — from `cross-site`, from
+// a sibling on the same site, with a foreign `Origin`, or with no site named
+// at all (not a browser) is 403 before the route: nothing is minted and the
+// session is untouched. SameSite=Strict is the browser's half of this, and
+// the gate is capsa's.
+func TestASessionIsNotSpentByAnotherSite(t *testing.T) {
+	svc, h, _ := adminAPI(t)
+	add(t, svc, "alice")
+	token := sessionCookie(t, write(h, from(t, http.MethodPost, "/api/admin/login", aliceGood))).Value
+	tokens := func() int {
+		r := get(t, h, carrying(from(t, http.MethodGet, "/api/admin/tokens", ""), token))
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		return len(r.obj()["tokens"].([]any))
+	}
+	before := tokens()
+
+	sites := [][]string{
+		{"Sec-Fetch-Site", "cross-site"},
+		{"Sec-Fetch-Site", "same-site"},
+		{"Sec-Fetch-Site", "", "Origin", "https://evil.example"},
+		{"Sec-Fetch-Site", ""},
+	}
+	for _, headers := range sites {
+		for _, w := range []struct{ path, body string }{
+			{"/api/admin/tokens", `{"name":"minted"}`},
+			{"/api/admin/logout", ""},
+		} {
+			rec := write(h, carrying(from(t, http.MethodPost, w.path, w.body, headers...), token))
+			assert.Equal(t, http.StatusForbidden, rec.Code, "%v %s", headers, w.path)
+			assert.Empty(t, rec.Header().Values("Set-Cookie"), "the session is untouched")
+		}
+	}
+	assert.Equal(t, before, tokens(), "nothing was minted")
+	me := get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), token))
+	require.Equal(t, http.StatusOK, me.status, "the session still opens the admin API")
+	assert.Equal(t, map[string]any{"login": "alice"}, me.obj())
+}
+
+// deadStore is a store whose server is a port nobody listens on: every
+// request to the graph fails.
+func deadStore(t *testing.T) *store.Repo {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	c, err := helixdb.New("http://" + l.Addr().String())
+	require.NoError(t, err)
+	require.NoError(t, l.Close())
+	t.Cleanup(func() { _ = c.Close() })
+	return store.New(c)
+}
+
+// markerTransport refuses, before they leave, the requests whose body
+// carries the marker — and passes everything else unread.
+type markerTransport struct {
+	base   http.RoundTripper
+	mu     sync.Mutex
+	marker string
+}
+
+func (m *markerTransport) mark(marker string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.marker = marker
+}
+
+func (m *markerTransport) allow() { m.mark("") }
+
+func (m *markerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	m.mu.Lock()
+	mark := m.marker
+	m.mu.Unlock()
+	if mark != "" && req.Body != nil {
+		body, err := io.ReadAll(req.Body)
+		if err == nil {
+			req.Body = io.NopCloser(bytes.NewReader(body))
+			if bytes.Contains(body, []byte(mark)) {
+				return nil, errors.New("refused at the door")
+			}
+		}
+	}
+	return m.base.RoundTrip(req)
+}
+
+// No answer and no log line of the login's routes carries a password or a
+// session's token — on the paths that say an error: a store that fails under
+// the login and under the gate (the cookie stays: a session that may live on
+// must not be forgotten), a logout whose delete fails, a /me whose read of
+// the user fails, and a body that is not JSON, cut inside the password. The
+// logger is the default one, which these routes log on; the capture must
+// hold the lines to prove anything.
+func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	h := NewHandler(service.New(deadStore(t), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{}))
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	const token = "a-session-token-nobody-issued-000000"
+	sum := sha256.Sum256([]byte(token))
+	secrets := []string{alicePassword, token, hex.EncodeToString(sum[:])}
+	var answers []string
+	ask := func(req *http.Request, status int, name string) {
+		rec := write(mux, req)
+		require.Equal(t, status, rec.Code, "%s: %s", name, rec.Body.String())
+		answers = append(answers, rec.Body.String())
+	}
+	ask(from(t, http.MethodPost, "/api/admin/login", aliceGood), http.StatusInternalServerError, "the login")
+	ask(from(t, http.MethodPost, "/api/admin/login", aliceBad), http.StatusInternalServerError, "the login")
+	ask(carrying(from(t, http.MethodPost, "/api/admin/logout", ""), token), http.StatusServiceUnavailable, "the logout")
+	ask(carrying(from(t, http.MethodGet, "/api/admin/me", ""), token), http.StatusServiceUnavailable, "/me")
+	ask(carrying(from(t, http.MethodGet, "/api/admin/bundles", ""), token), http.StatusServiceUnavailable, "the gate")
+	ask(from(t, http.MethodPost, "/api/admin/login", `{"login":"alice","password":"a password long`), http.StatusUnprocessableEntity, "a body cut inside the password")
+
+	assert.Contains(t, logs.String(), "capsa: session store unavailable", "the capture holds the lines")
+
+	// The two lines of the handlers — a logout whose delete fails, a /me
+	// whose read of the user fails — need a store that fails after the gate's
+	// read: a transport that refuses the requests whose body carries a marker.
+	base := testdb.New(t)
+	tr := &markerTransport{base: http.DefaultTransport}
+	client, err := helixdb.New(base.URL(), helixdb.WithHTTPClient(&http.Client{Transport: tr}))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+	live := service.New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	_, err = live.AddUser(t.Context(), "cli", "alice", alicePassword)
+	require.NoError(t, err)
+	issued, _, err := live.Login(t.Context(), "alice", alicePassword, "127.0.0.1")
+	require.NoError(t, err)
+	secrets = append(secrets, issued)
+	sum = sha256.Sum256([]byte(issued))
+	secrets = append(secrets, hex.EncodeToString(sum[:]))
+	h = NewHandler(live)
+	mux = http.NewServeMux()
+	h.Register(mux)
+	users, err := live.ListUsers(t.Context())
+	require.NoError(t, err)
+	tr.mark("session.logout")
+	rec := write(mux, carrying(from(t, http.MethodPost, "/api/admin/logout", ""), issued))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	assert.Empty(t, rec.Header().Values("Set-Cookie"), "the cookie stays: the session may live on")
+	answers = append(answers, rec.Body.String())
+	tr.mark(users[0].ID)
+	rec = write(mux, carrying(from(t, http.MethodGet, "/api/admin/me", ""), issued))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
+	answers = append(answers, rec.Body.String())
+	tr.allow()
+	for _, line := range []string{"capsa: ending a session", "capsa: reading a session"} {
+		assert.Contains(t, logs.String(), line, "the capture holds the lines")
+	}
+	for _, secret := range secrets {
+		assert.NotContains(t, logs.String(), secret)
+		for _, answer := range answers {
+			assert.NotContains(t, answer, secret)
+		}
 	}
 }
