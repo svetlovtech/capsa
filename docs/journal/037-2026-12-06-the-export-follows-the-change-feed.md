@@ -58,5 +58,21 @@ new flag. A watcher of the folder and the way back are his next word.
 `--since CURSOR` (`-c`) prints the new `cursor` with `changed`, `written`
 and `removed`. A window past one page (1,000 rows) is walked to its head;
 no test covers it — a thousand writes are too slow for one — and the loop
-is five lines. Not built, and not promised: the folder's watcher, the way
+is five lines.
+
+**Measured** (2026-12-06, the eval corpus — a real OKF bundle of 898
+concepts, 6,979,249 B in 899 files — on a throwaway server in memory, the
+write-ahead log flushed every millisecond, no embeddings endpoint; one run,
+so the seconds are an order of magnitude, not a record). A whole export
+took 0.99 s. Ten concepts were then changed through the product
+(`memory_put`), and `capsa export --since` — into the folder of the first
+export, from its cursor — wrote 10 files, 74,813 B (1.1 % of the bundle),
+in 0.13 s; a whole export of the changed bundle took 0.95 s and wrote
+6,979,559 B. The two folders were compared file by file: **byte for byte
+the same**. The same command again, from the cursor it had just printed:
+nothing written, no file's time of modification moved, 0.11 s — the price
+of an empty window is one page of the feed and the listing the index is
+made from. `index.md` was not written: no title had changed.
+
+Not built, and not promised: the folder's watcher, the way
 back, and a skill's files behind a cursor.
