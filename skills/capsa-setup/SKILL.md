@@ -459,10 +459,12 @@ Claude Code:
 claude mcp add --transport http capsa http://127.0.0.1:8116/mcp --header "Authorization: Bearer <token>"
 ```
 
-Claude Desktop (`claude_desktop_config.json`), Cursor / Windsurf
-(`.cursor/mcp.json`), Cline — clients differ on the type name; use what the
-client's docs call Streamable HTTP (`"type": "streamable-http"` or `"http"`,
-or no type with `"url"`):
+Cursor / Windsurf (`.cursor/mcp.json`), Cline — clients differ on the type
+name; use what the client's docs call Streamable HTTP
+(`"type": "streamable-http"` or `"http"`, or no type with `"url"`). Claude
+Desktop has no entry of this kind for a remote server: add the URL as a
+connector in its settings, or use its local form, `capsa token create
+--client claude-desktop --transport stdio` (step 5):
 
 ```json
 {
