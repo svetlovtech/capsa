@@ -165,7 +165,7 @@ ours in section 6.
 
 A per-model recipe the configuration lacks is a finding of this page, not a change.
 
-## 6. The public sets — BEIR, recipe `v1`, one run, 2026-12-06, 08:06–09:27 UTC
+## 6. The public sets — BEIR, recipe `v1`: one run, 2026-12-06, 08:06–09:27 UTC, and the width's arms from 19:41
 
 SciFact and NFCorpus as [public_benchmark.md](public_benchmark.md) runs them — the set's documents
 as a bundle, its test questions, one `memory_search` a question, `limit: 50`, no reranker — for the
