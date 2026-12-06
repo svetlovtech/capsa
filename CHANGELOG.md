@@ -2,6 +2,9 @@
 
 ### Added
 
+- A [RuBQ 2.0 paragraph retrieval benchmark](docs/eval/rubq.md) measures Russian BM25 with and without normalisation alongside vector search and reranking.
+- A [provider-call benchmark](docs/eval/no_model.md) counts embedding and generative requests during a public BEIR import, vector retrieval and MCP reads.
+
 - The store's exact lookups are audited on the pinned image: every read by a full key — a bundle by its slug, a concept by its bundle and path, a chunk by its id, a version by its number, a task's lease, a token, a session, a user — is an index hit (0.5–3.3 ms at the median over 200 sends on the benchmark corpus, every one within 10 % of the same lookup beside 20,000 unrelated rows). The table and the stand's memory are in [docs/helixdb.md](docs/helixdb.md) ("The exact lookups are index hits"); two tests hold it — the engine's diagnostics name no filter without an index behind a lookup, and its median stays under a bound on a stand of the corpus' size — and `BenchmarkST1Lookups` measures it again.
 
 - **The board — the React console's screen at `/admin/board`** — five columns, a card a task in the board's order with its place in the margin and the first ready card of Open marked as what `task_claim next` takes; what a card waits for by the tasks' names, the holder (the session, the harness, the machine, since when, until when), the notes' count. A card moves between the columns and within one with the arrows — the announce names the column and the place — and by the pointer second; a refused move comes back as the card it is, with who holds it. Cancel and fail ask once, reopen and create are on the board. Kept current by a page of the audit every 5 s while the tab is shown: a `task.*` row reads the board again; the age of the last read in place of a pulsing dot. Not yet: the card's editor, the newest note on the card, the drive against a live instance.

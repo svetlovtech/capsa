@@ -1,0 +1,78 @@
+name: Eval RuBQ
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: RuBQ (${{ matrix.arm }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [fts, fts-norm, vector, rerank]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Prepare
+        run: python3 scripts/rubq.py prepare --out "$RUNNER_TEMP/rubq"
+      - name: Start local models
+        if: matrix.arm == 'vector' || matrix.arm == 'rerank'
+        env:
+          ARM: ${{ matrix.arm }}
+          # TEI cpu-1.10 and the revisions below were verified on 2026-12-06.
+          TEI_IMAGE: ghcr.io/huggingface/text-embeddings-inference@sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f
+        run: |
+          wait_ready() {
+            local port=$1 container=$2
+            for _ in {1..180}; do
+              if curl --max-time 2 -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1; then
+                return 0
+              fi
+              if [[ $(docker inspect --format '{{.State.Running}}' "$container") != true ]]; then break; fi
+              sleep 2
+            done
+            docker logs "$container"
+            return 1
+          }
+          docker run -d --name rubq-embed -p 127.0.0.1:8081:80 "$TEI_IMAGE" \
+            --model-id intfloat/multilingual-e5-small --revision 614241f622f53c4eeff9890bdc4f31cfecc418b3 \
+            --max-client-batch-size 64 --max-batch-tokens 8192
+          wait_ready 8081 rubq-embed
+          if [[ $ARM == rerank ]]; then
+            docker run -d --name rubq-rerank -p 127.0.0.1:8082:80 "$TEI_IMAGE" \
+              --model-id cross-encoder/mmarco-mMiniLMv2-L12-H384-v1 --revision 1427fd652930e4ba29e8149678df786c240d8825
+            wait_ready 8082 rubq-rerank
+          fi
+      - name: Measure
+        env:
+          ARM: ${{ matrix.arm }}
+          CAPSA_EMBEDDINGS_BASE_URL: http://127.0.0.1:8081/v1
+          CAPSA_EMBEDDINGS_MODEL: intfloat/multilingual-e5-small
+          CAPSA_EMBEDDINGS_DIM: '384'
+          CAPSA_EMBEDDINGS_RECIPE: v1
+          CAPSA_EMBEDDINGS_QUERY_INSTRUCTION: 'query: '
+          CAPSA_EMBEDDINGS_DOC_PREFIX: 'passage: '
+          CAPSA_EMBEDDINGS_TIMEOUT_SECONDS: '90'
+          CAPSA_RERANK_BASE_URL: http://127.0.0.1:8083
+          CAPSA_RERANK_MODEL: cross-encoder/mmarco-mMiniLMv2-L12-H384-v1
+        run: |
+          if [[ $ARM == rerank ]]; then
+            python3 scripts/tei_rerank.py --port 8083 --tei-port 8082 &
+            bridge=$!
+            trap 'kill "$bridge" 2>/dev/null || true' EXIT
+          fi
+          python3 scripts/rubq.py run --arm "$ARM" --prepared "$RUNNER_TEMP/rubq" --out "$RUNNER_TEMP/result"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rubq-${{ matrix.arm }}
+          path: ${{ runner.temp }}/result/summary.json
+          if-no-files-found: error
