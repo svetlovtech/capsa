@@ -166,6 +166,8 @@ func TestConceptDateReadsTheFrontmatter(t *testing.T) {
 		"x-locomo-date: 2023-07-14T15:30:00Z\n",
 		"date: 2023-07-14\n",
 		"tags: [a, b]\nupdated: \"2023-07-14 15:30:00\"\n",
+		// LoCoMo's own: a session's date, quoted, the clock before the day.
+		"x-locomo-date: \"3:30 pm on 14 July, 2023\"\n",
 	} {
 		d, ok := conceptDate("---\n" + front + "---\n# A concept\n")
 		require.True(t, ok, front)
