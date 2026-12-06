@@ -24,7 +24,7 @@ Three readers get the whole of it:
 
 - **A team of coding agents** — OpenCode, Claude Code — over a base of markdown that exists already: runbooks, decisions, conventions. They share one search, tasks with a lease (two agents never take one task), skills under a scope of their own, and a change feed no write skips ([tasks, skills and the episode queue](#tasks-skills-and-the-episode-queue)).
 - **The owner of a closed corpus** — Russian or English — whose text may reach neither a vendor nor a model's provider: a local embeddings endpoint keeps every text on the host and bills nothing, and the word search answers with no model at all. The weak side, said plainly: the 80 % and the 90 % were measured with a hosted model, and the local `bge-m3` has not been run on that corpus.
-- **A builder who wants a memory that behaves like a wiki agents edit and a person confirms**: a version check on every write, an audit row or no write, `human-reviewed` as a lock no derived write opens, and a linter of 46 rules.
+- **A builder who wants a memory that behaves like a wiki agents edit and a person confirms**: a version check on every write, an audit row or no write, `human-reviewed` as a lock no derived write opens, and a linter of 47 rules.
 
 It is not for everyone, and these are honest refusals:
 
@@ -277,7 +277,7 @@ Also at the store, on a server keeping its graph in memory (the same report): a 
 | 1,000 operations | A rerank is opt-in: **0.14** with `rerank-3-lite` ([docs/eval/rerank.md](docs/eval/rerank.md), 2026-12-04, on the store before the graph). A consolidation pass is the agent's bill, not capsa's: **52** per 1,000 episodes at list price — one completed pass, Claude Code on sonnet-4-5 over the 29 episodes of a conversation of LoCoMo 10, 389 s and 56 calls for 1.52 USD (2026-12-05) — and what that pass bought the search was not shown. | **0.10**: an instant extraction, a query rewrite, a rerank, an aggregation. |
 | The same write again | **0**: an unchanged concept is not written and nothing is embedded — the 58 files of this documentation imported a second time: 58 unchanged, 0 embedded (2026-12-05). | **0** for an identical document under the same `id`; a new `id` is a new document, billed whole. |
 
-The path without a model is a fifth of the price there — 1 USD against 5 per 1M tokens — and the only path here. A search is priced alike: Supermemory's 0.005 USD per 1,000 sits inside capsa's spread. The difference is in the write, and in what a write does there. **The comparison is honest for a write and says nothing of the rest:** what their memory path does to a document — facts, a profile, a graph — nobody does here at any price of capsa's; an agent that wants it does it in its own context, for its own tokens (the row of the operations).
+The path without a model is a fifth of the price there — 1 USD against 5 per 1M tokens — and the only path here. A search is priced alike: Supermemory's 0.005 USD per 1,000 sits inside capsa's spread. The difference is in the write, and in what a write does there. **The comparison is honest for a write and says nothing of the rest:** what their memory path does to a document — facts, a profile, a graph — nobody does here at any price of capsa's; an agent that wants it does it in its own context, for its own tokens (the row of the operations). And a write is paid in time as well: a memory that runs a model on every write pays seconds for it — Helixir documents 12 s an `add_memory` (34.7 s before its v0.2.2; `doc/design-rationale.md` §3.10 in its repository, read on 2026-12-05) — where a `memory_store` is 22 ms awaited at p50 with the flush interval the compose file sets (70 ms at the engine's default; [docs/helixdb.md](docs/helixdb.md), section 6), and no model is called.
 
 ## Security
 
@@ -298,7 +298,7 @@ Each of these is a setting of the server's or of its host's; [docker-compose.yml
 
 ### A copy of the data
 
-The engine has no backup of its own. **A copy of the server's data directory is the knowledge base** — everything the one server holds: the concepts with their chunks and vectors, the episodes, the tokens and the two logs. `capsa export` carries the concepts and the skills alone; an episode, a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata` of the `helix` service (`<project>_helixdata` to Docker — `docker volume ls` names it). A copy is the stopped writer and one archive:
+The engine has no backup of its own. **A copy of the server's data directory is the knowledge base** — everything the one server holds: the concepts with their chunks and vectors, the episodes, the tokens, the users and the sessions of the console's login, and the two logs. `capsa export` carries the concepts and the skills alone; an episode, a token or a log line has no export. In the [compose file](docker-compose.yml) the data is the named volume `helixdata` of the `helix` service (`<project>_helixdata` to Docker — `docker volume ls` names it). A copy is the stopped writer and one archive:
 
 ```bash
 docker compose stop helix        # everything the server holds is on the volume once it has stopped
@@ -437,7 +437,7 @@ Cobra: flags take two dashes, with a one-letter shorthand where listed. Every co
 
 ### Search this documentation through capsa
 
-The same search runs over these pages. `capsa import --dir docs --slug capsa-docs --wrap` stores the 58 markdown files under `docs/` as a bundle, and an agent whose token sees that bundle asks `memory_search` about capsa instead of paging through the README. Measured once through `capsa eval run` (2026-12-05), on ten questions written for this paragraph, each with one gold page: by vectors **R@5 100 %** — R@1 70 %, MRR@10 0.85: seven gold pages first and three second — with `Qwen/Qwen3-Embedding-8B`, 1024 wide, recipe `v2`, a hosted endpoint; by words, with no model, **R@5 90 %** — R@1 60 %, MRR@10 0.75. Ten questions say the page was found for these ten; they do not say how the search does on a question nobody wrote for it.
+The same search runs over these pages. `capsa import --dir docs --slug capsa-docs --wrap` stores the markdown files under `docs/` as a bundle — 59 on this tree, 58 when the ten questions below were measured — and an agent whose token sees that bundle asks `memory_search` about capsa instead of paging through the README. Measured once through `capsa eval run` (2026-12-05), on ten questions written for this paragraph, each with one gold page: by vectors **R@5 100 %** — R@1 70 %, MRR@10 0.85: seven gold pages first and three second — with `Qwen/Qwen3-Embedding-8B`, 1024 wide, recipe `v2`, a hosted endpoint; by words, with no model, **R@5 90 %** — R@1 60 %, MRR@10 0.75. Ten questions say the page was found for these ten; they do not say how the search does on a question nobody wrote for it.
 
 ## Admin page and admin API
 
