@@ -114,7 +114,10 @@ seals nothing", "3 memory_remember notes no agent consolidated yet"); the
 colour never carries the meaning alone. Episodes waiting is
 whole-installation data (`/status`), so a bundle-restricted token sees the
 same dash as for content and search; its bundle's own count is the Episodes
-zone's sub-line.
+zone's sub-line. On `/state` the nine are search, chunks indexed of all,
+episodes waiting, content, bundles, concepts, chunks pending, tokens and
+capsa's memory, each with its age; the indexing a row a bundle is asked on a
+mount and on a refresh alone, never on the poll.
 
 **Reader.** The concept's body rendered through a reading subset of
 CommonMark (headings, fenced code with its language in the corner, lists
