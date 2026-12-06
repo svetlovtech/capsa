@@ -420,3 +420,32 @@ func TestDerivedFrom(t *testing.T) {
 	assert.Contains(t, content, "x-capsa-derived-from: ["+id(first)+"]", "the key on the task")
 	assert.Contains(t, e.fails("task_create", `{"bundle":"ops","title":"Foreign","derived_from":[`+id(other)+`]}`), "Error: task_create:")
 }
+
+// memory_inbox with q is the inbox found by words: the waiting episodes the
+// words find, best first, each with its score, and no cursor. The mixes the
+// schema cannot refuse are refused here; the bounds of q are the schema's.
+// A listing is as it was: no score on its episodes.
+func TestMemoryInboxByWords(t *testing.T) {
+	f := newFixture(t)
+	e := f.endpoint(t, f.plain["reader"])
+	lamp := f.remember(t, "ops", "The lighthouse keeper oils the lamp every Tuesday morning.")
+	f.remember(t, "ops", "The rollback script needs the row counts verified after it runs.")
+
+	page := e.must("memory_inbox", `{"bundle":"ops","q":"lighthouse"}`)
+	assert.Equal(t, []int64{lamp}, episodeIDs(t, page), "the episode that says the word, and it alone")
+	assert.Equal(t, float64(2), page["remaining"], "what waits in the bundle, found or not")
+	assert.NotContains(t, page, "next_cursor", "the words' page has no cursor")
+	assert.NotContains(t, page, "truncated")
+	row := page["episodes"].([]any)[0].(map[string]any)
+	assert.Contains(t, row, "score")
+	assert.Positive(t, row["score"])
+
+	assert.Contains(t, e.fails("memory_inbox", `{"bundle":"ops","q":"lighthouse","cursor":"abc"}`), "q finds one page by words and has no cursor")
+	assert.Contains(t, e.fails("memory_inbox", `{"bundle":"ops","q":"lighthouse","episode":1}`), "one form a call")
+	assert.Contains(t, e.fails("memory_inbox", `{"bundle":"ops","q":"`+strings.Repeat("a", 201)+`"}`), "more than 200", "the bounds of q are the schema's")
+	assert.Empty(t, e.must("memory_inbox", `{"bundle":"ops","q":"???"}`)["episodes"], "no word in q: an empty page")
+
+	for _, x := range e.must("memory_inbox", `{"bundle":"ops"}`)["episodes"].([]any) {
+		assert.NotContains(t, x.(map[string]any), "score", "a listing carries no score")
+	}
+}
