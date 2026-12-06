@@ -83,14 +83,17 @@ func ageClass(age time.Duration) int {
 }
 
 // QueueFunnel counts a bundle's consolidation queue for the console: the
-// waiting episodes by age — against now — with when the oldest happened; and
-// what came out of it over the window — the days asked, today among them (0:
-// DefaultFunnelDays; anything else is clamped to 1..MaxFunnelDays) — from the
-// audit rows of `episode.consolidate`: the episodes the marks took out, by
-// outcome and by day. A bundle the token may not read answers not found, like
-// an unknown one: it is in no count. When more than MaxFunnelRows episodes
-// wait, the ages are of the oldest and Cut is true; when the window holds
-// more marks than that, the outcomes are of the newest and Cut is true.
+// waiting episodes by age — against now, the caller's clock — with when the
+// oldest happened; and what came out of it over the window — the days asked,
+// today among them (0: DefaultFunnelDays; anything else is clamped to
+// 1..MaxFunnelDays), on the UTC calendar — from the audit rows of
+// `episode.consolidate`: the episodes the marks took out, by outcome and by
+// day, and no mark of a day after the window. A bundle the token may not
+// read answers not found, like an unknown one: it is in no count. When more
+// than MaxFunnelRows episodes wait, the ages are of the oldest and Cut is
+// true; when the window holds more marks than that, the outcomes are of the
+// newest and Cut is true. A count that reached the bound and left nothing
+// out is not cut.
 func (s *Service) QueueFunnel(ctx context.Context, tok *store.Token, slug string, days int, now time.Time) (*QueueFunnel, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
@@ -103,13 +106,20 @@ func (s *Service) QueueFunnel(ctx context.Context, tok *store.Token, slug string
 		days = DefaultFunnelDays
 	}
 	days = min(max(days, 1), MaxFunnelDays)
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	// The clamp holds; the check is made again where days sizes the two
+	// allocations below — a bound counts where it is spent.
+	if days < 1 || days > MaxFunnelDays {
+		return nil, fmt.Errorf("queue funnel: a window of %d days", days)
+	}
+	u := now.UTC() // the window's days are the UTC calendar's, whatever zone the server keeps
+	today := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
 	since := today.AddDate(0, 0, -(days - 1))
+	until := today.AddDate(0, 0, 1) // a mark of a day after the window is not the window's
 	waiting, cutWaiting, err := s.repo.WaitingTicks(ctx, b.ID, MaxFunnelRows)
 	if err != nil {
 		return nil, fmt.Errorf("queue funnel: %w", err)
 	}
-	marks, cutMarks, err := s.repo.MarkTicks(ctx, b.ID, since, MaxFunnelRows)
+	marks, cutMarks, err := s.repo.MarkTicks(ctx, b.ID, since, until, MaxFunnelRows)
 	if err != nil {
 		return nil, fmt.Errorf("queue funnel: %w", err)
 	}

@@ -130,3 +130,26 @@ func TestAgeClass(t *testing.T) {
 		assert.Equal(t, c.want, ageClass(c.age), "an age of %s", c.age)
 	}
 }
+
+// The window's days are the UTC calendar's whatever zone the server keeps:
+// read from a zone whose date is a day away, the window is UTC's yesterday
+// and today, and the mark is on today.
+func TestQueueFunnelCountsTheUTCDay(t *testing.T) {
+	f := newInboxFixture(t, Config{})
+	svc, writer := f.svc, token(t, f.svc, store.ScopeRead, store.ScopeWrite)
+	ctx := t.Context()
+	one := remember(t, svc, writer, "kb", harborNote)
+	_, err := svc.Consolidate(ctx, writer, "kb", []int64{one}, OutcomeNoop, nil, "")
+	require.NoError(t, err)
+	utc := time.Now().UTC()
+	local := utc.In(aDayApart(utc))
+	assert.NotEqual(t, utc.Format(funnelDay), local.Format(funnelDay), "the zone's calendar is a day away")
+
+	fun, err := svc.QueueFunnel(ctx, writer, "kb", 2, local)
+	require.NoError(t, err)
+	assert.Equal(t, utc.AddDate(0, 0, -1).Format(funnelDay), fun.From, "the window starts on UTC's yesterday")
+	require.Len(t, fun.Days, 2)
+	assert.Equal(t, utc.Format(funnelDay), fun.Days[1].Day, "and ends on UTC's today")
+	assert.Equal(t, 1, fun.Marks)
+	assert.Equal(t, fun.Marks, sumFunnelDays(fun), "the mark is on a day of the window")
+}
