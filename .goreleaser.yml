@@ -180,7 +180,7 @@ release:
     - **Tasks and skills** — `type: Task` concepts with an atomic claim and a lease; `type: Skill` concepts as folders of files, behind a scope of their own.
     - **The OKF linter** — `capsa lint`: 47 rules, a fix that writes only with `--yes`, SARIF for code scanning.
     - **MCP 2026-07-28**, over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), on the official Go SDK: twenty-one tools in five groups, a byte budget on every answer, `expected_version` on every write of a concept and `derived_from` on a write that cites episodes.
-    - **A local profile** — the Compose profile `local-embeddings` runs an open embeddings model on the CPU: no key, and the text stays on the machine while every endpoint capsa is given is local. The presets `local`, `cheap` and `best` are measured on the graph (`docs/eval/presets.md`).
+    - **A local profile** — the Compose profile `local-embeddings` runs an open embeddings model on the CPU: no key, and the text stays on the machine while every endpoint capsa is given is local. The presets `cheap` and `best` are measured on the graph at 1024 dimensions — `cheap` not at the 512 it ships with — and `local` is a proposal (`docs/eval/presets.md`).
     - **Measured, not promised** — `capsa eval run | score | compare`, and every number in the README with its report and its date.
 
     **Read this before you run it.**
