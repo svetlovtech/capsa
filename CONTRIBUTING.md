@@ -5,7 +5,7 @@ Thanks for your interest. This guide gets you from a clone to a passing PR in un
 ## Prerequisites
 
 - **Go 1.27** (the module pins `go 1.27.0`, toolchain `go1.27.4`; a newer toolchain downloads itself).
-- **A HelixDB server** — v0.0.21 is what capsa is tested on. capsa stores plaintext: the graph holds the knowledge in the clear, so run one on loopback and give it no data you would not show. Usually there is nothing to install: the test harness (`internal/testdb`) copies the server binary out of the image once, into `os.UserCacheDir()/capsa/`, and starts one server per test binary. `HELIX_BIN` names a binary you already have and `HELIX_URL` a server that already runs; on a system where that Linux binary cannot run, the harness starts one container per test binary instead. To start one by hand:
+- **A HelixDB server** — HelixDB 3.9.0 (the image `ghcr.io/helixdb/helixdb:v0.0.21`) is what capsa is tested on. capsa stores plaintext: the graph holds the knowledge in the clear, so run one on loopback and give it no data you would not show. Usually there is nothing to install: the test harness (`internal/testdb`) copies the server binary out of the image once, into `os.UserCacheDir()/capsa/`, and starts one server per test binary. `HELIX_BIN` names a binary you already have and `HELIX_URL` a server that already runs; on a system where that Linux binary cannot run, the harness starts one container per test binary instead. To start one by hand:
 
   ```bash
   docker run -d --rm -p 127.0.0.1:6969:8080 -e HELIX_TELEMETRY_LEVEL=off ghcr.io/helixdb/helixdb:v0.0.21

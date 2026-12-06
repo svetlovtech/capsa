@@ -7,7 +7,8 @@
 #   docker build --build-arg VERSION=v1.2.3 -t ghcr.io/svetlovtech/capsa:1.2.3 .
 #
 # Run (CAPSA_HELIX_URL is the only required setting: one HelixDB server,
-# v0.0.21 is what capsa is tested on; the binary builds the graph's indexes
+# HelixDB 3.9.0 — the image `ghcr.io/helixdb/helixdb:v0.0.21` — is what capsa
+# is tested on; the binary builds the graph's indexes
 # at every start):
 #   docker run --rm -p 127.0.0.1:8116:8116 \
 #     -e CAPSA_HELIX_URL=http://host:6969 \
