@@ -474,7 +474,14 @@ export default function TokensScreen() {
             <>
               <h2>Mint a token</h2>
               <p className="help">Scopes say what the token may call; bundles say where.</p>
-              <MintForm slugs={slugList} onMinted={setMinted} onError={fail} />
+              <MintForm
+                slugs={slugList}
+                onMinted={(out) => {
+                  setMinted(out)
+                  refresh()
+                }}
+                onError={fail}
+              />
               <h2>New bundle</h2>
               <NewBundle onCreated={refresh} onError={fail} />
               <h2>The portable copy</h2>
