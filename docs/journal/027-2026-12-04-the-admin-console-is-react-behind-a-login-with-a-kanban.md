@@ -135,5 +135,11 @@ login form as the gate; the old page at `/admin/legacy/` — in the commit
 a stub of the login's routes, then 45 — 0 failures — against a live instance
 of them on 2026-12-05, the page of one branch and the routes of another
 through a loopback proxy until they are merged; `internal/adminui/DESIGN.md`,
-«Checking the page»). The board: in the commits that carry it, until this line is
-replaced by their names.
+«Checking the page»). The board: the read and the move in `12b3099`, the
+screen in `0c53ab0` with the three defects of its drive against a stub fixed
+in `808188a` — 47 checks against the stub, then 52, 0 failures, against a
+live instance on 2026-12-06 (a login, four tasks created through the admin
+API, an agent over `/mcp`), the drive finding one defect more, the grip's
+dots under the 4.5:1 of AA, fixed in `03c793b`; its measures in `0ca1def`
+(`docs/design.md`). Not built yet: the card's editor and the newest note on
+the card.

@@ -231,6 +231,7 @@
 
 ### Fixed
 
+- The board's drag grip is drawn in the muted ink: its dots were below AA's 4.5:1 (3.9:1 in light, 3.3:1 in dark) — the screen's drive against a live instance found it.
 - `capsa export` percent-encodes links in the generated `index.md`, so filenames with spaces, reserved characters or Unicode resolve to the exported files.
 
 - `capsa import --prune`'s help said «skills only»: the flag also removes the concepts an ordinary bundle's directory no longer holds, as the README says and the code does.
