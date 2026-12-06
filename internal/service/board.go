@@ -275,11 +275,37 @@ type TaskEdit struct {
 // token's lease, and the answer names the holder. `concept.edit` is the kind
 // every person's edit of a concept has in the change feed: a kind of its own
 // would be a nineteenth there.
+//
+// The edit is made to the task as it stands when its write lands. Each round
+// reads the task, sets the fields given on what it read and writes it
+// conditional on that version: a write that met another is a conflict, never
+// a file read earlier over a change that landed. Without that, the same
+// token's claim between the read and the write let the write through — the
+// lease rule names the holder — with the status the file still carried: the
+// task back in `open`, the claim's lease on it. Without an expected version
+// the conflict is the round's alone and the edit is read and made again
+// (writeAttempts rounds, then the conflict is the answer); with one it is the
+// caller's, as asked.
 func (s *Service) EditTask(ctx context.Context, tok *store.Token, slug string, in TaskEdit) (*ConceptView, error) {
 	b, err := s.bundleForTaskWrite(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
+	var v *ConceptView
+	for range writeAttempts {
+		if v, err = s.editRound(ctx, tok, b, in); !errors.Is(err, ErrVersionConflict) || in.ExpectedVersion != nil {
+			return v, err
+		}
+		// An unchecked edit that met another: read again, edit again.
+	}
+	return v, err
+}
+
+// editRound is one round of the editor's save: the task as it stands with the
+// fields given set on it, written under the version the round read — the
+// caller's when it named one (orExpected), so the write never lands over a
+// change that came between its read and itself.
+func (s *Service) editRound(ctx context.Context, tok *store.Token, b *store.Bundle, in TaskEdit) (*ConceptView, error) {
 	c, err := s.task(ctx, b, in.Path)
 	if err != nil {
 		return nil, err
@@ -316,7 +342,7 @@ func (s *Service) EditTask(ctx context.Context, tok *store.Token, slug string, i
 	if in.DependsOn != nil {
 		detail["depends_on"] = deps
 	}
-	v, _, err := s.PutConcept(ctx, tok, slug, c.Path, content, append(opts, auditAs("concept.edit", detail), inBundle(b), justRead(c))...)
+	v, _, err := s.PutConcept(ctx, tok, b.Slug, c.Path, content, append(orExpected(opts, c.Version), auditAs("concept.edit", detail), inBundle(b), justRead(c))...)
 	if errors.Is(err, store.ErrLeaseHeld) {
 		return nil, s.leaseTaken(ctx, c, tok)
 	}
