@@ -805,9 +805,9 @@ func (s *Server) whoami(ctx context.Context, _ *gomcp.CallToolRequest, _ whoamiI
 	if err != nil {
 		return fail("memory_whoami", err), out, nil
 	}
-	for _, b := range bundles {
-		if tok.AllowsBundle(b.ID) {
-			out.Bundles = append(out.Bundles, b.Slug)
+	for i := range bundles {
+		if tok.AllowsBundle(bundles[i].ID) {
+			out.Bundles = append(out.Bundles, bundles[i].Slug)
 		}
 	}
 	return nil, out, nil
