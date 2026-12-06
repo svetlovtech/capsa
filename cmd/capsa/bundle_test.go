@@ -26,6 +26,20 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
+// Command and flag names of `capsa import` and `capsa export`, the slug of
+// the smoke bundle, and the two keys of an embeddings answer.
+const (
+	cmdImport    = "import"
+	cmdExport    = "export"
+	flagDir      = "--dir"
+	flagSkills   = "--skills"
+	slugSmoke    = "smoke"
+	keyEmbedding = "embedding"
+	keyData      = "data"
+	keyIndex     = "index"
+	flagSlug     = "--slug"
+)
+
 // smokeBundle is the tiny OKF bundle of the end-to-end smoke test.
 func smokeBundle(t *testing.T) string {
 	t.Helper()
@@ -40,15 +54,15 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 	scratch(t)
 
 	// import: the usage error first, then the failures, then the import.
-	code, out := runArgs(t, "import", "--dir", smoke)
+	code, out := runArgs(t, cmdImport, flagDir, smoke)
 	assert.Equal(t, exitUsage, code)
 	assert.Contains(t, out.stderr, "import needs --dir and --slug")
 	tests := []struct {
 		name string
 		args []string
 	}{
-		{"a slug that is not one", []string{"import", "--dir", smoke, "--slug", "Bad Slug"}},
-		{"a directory that does not exist", []string{"import", "--dir", filepath.Join(t.TempDir(), "missing"), "--slug", "smoke"}},
+		{"a slug that is not one", []string{cmdImport, flagDir, smoke, flagSlug, "Bad Slug"}},
+		{"a directory that does not exist", []string{cmdImport, flagDir, filepath.Join(t.TempDir(), "missing"), flagSlug, slugSmoke}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -59,7 +73,7 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 		})
 	}
 
-	code, out = runArgs(t, "import", "--dir", smoke, "--slug", "smoke", "--index=false")
+	code, out = runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke, "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.EqualValues(t, 3, got["concepts"])
@@ -67,13 +81,13 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 	assert.Greater(t, got["pending_chunks"], float64(0), "no embeddings endpoint: every chunk waits")
 	assert.Contains(t, out.stderr, "bundle imported")
 
-	code, out = runArgs(t, "import", "--dir", smoke, "--slug", "smoke", "--index=false")
+	code, out = runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke, "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, 3, mustJSON(t, out)["unchanged"], "the same files are left alone")
 
 	// With --index (the default) and no endpoint the import still succeeds:
 	// one JSON document on stdout, the reason nothing was embedded on stderr.
-	code, out = runArgs(t, "import", "--dir", smoke, "--slug", "smoke")
+	code, out = runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke)
 	require.Equal(t, exitOK, code, out.stderr)
 	got = oneJSONDocument(t, out)
 	assert.EqualValues(t, 0, got["embedded"])
@@ -84,26 +98,26 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 
 	// export writes the files back.
 	exported := filepath.Join(t.TempDir(), "exported")
-	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", exported)
+	code, out = runArgs(t, cmdExport, flagSlug, slugSmoke, flagDir, exported)
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, 3, mustJSON(t, out)["concepts"])
 	for _, rel := range []string{"index.md", "concepts/deploys.md", "concepts/harbor-lighthouse.md", "concepts/telemetry-pipeline.md"} {
 		_, err := os.Stat(filepath.Join(exported, rel))
-		assert.NoError(t, err, rel)
+		require.NoError(t, err, rel)
 	}
 	// The directory is not empty any more: a second export is refused
 	// (exit 1, nothing written) unless --yes says to write into it.
-	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", exported)
+	code, out = runArgs(t, cmdExport, flagSlug, slugSmoke, flagDir, exported)
 	assert.Equal(t, exitFail, code)
 	assert.Empty(t, out.stdout)
 	assert.Contains(t, out.stderr, "directory is not empty")
 	assert.Contains(t, out.stderr, "rerun with --yes")
-	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", exported, "--yes")
+	code, out = runArgs(t, cmdExport, flagSlug, slugSmoke, flagDir, exported, "--yes")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, 3, mustJSON(t, out)["concepts"])
-	code, _ = runArgs(t, "export")
+	code, _ = runArgs(t, cmdExport)
 	assert.Equal(t, exitUsage, code)
-	code, out = runArgs(t, "export", "--slug", "ghost", "--dir", exported)
+	code, out = runArgs(t, cmdExport, flagSlug, "ghost", flagDir, exported)
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "export:")
 
@@ -114,13 +128,13 @@ func TestImportExportIndexStatsCommands(t *testing.T) {
 	bundles, _ := got["bundles"].([]any)
 	require.Len(t, bundles, 1)
 	bundle, _ := bundles[0].(map[string]any)
-	assert.Equal(t, "smoke", bundle["slug"])
+	assert.Equal(t, slugSmoke, bundle["slug"])
 	assert.Greater(t, bundle["pending_chunks"], float64(0))
 	assert.EqualValues(t, 0, got["tokens"])
 
 	// `capsa index` is where the absence of an endpoint is an error: exit 1,
 	// the reason on stderr, and the document of what was done on stdout.
-	code, out = runArgs(t, "index")
+	code, out = runArgs(t, keyIndex)
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL)")
 	assert.Contains(t, out.stderr, "chunks are pending")
@@ -158,10 +172,10 @@ func TestExportSinceCommand(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(edited, "index.md"), data, 0o600))
 
-	code, out := runArgs(t, "import", "--dir", smoke, "--slug", "smoke", "--index=false")
+	code, out := runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke, "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
 	mirror := filepath.Join(t.TempDir(), "mirror")
-	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", mirror)
+	code, out = runArgs(t, cmdExport, flagSlug, slugSmoke, flagDir, mirror)
 	require.Equal(t, exitOK, code, out.stderr)
 	cursor, ok := mustJSON(t, out)["cursor"].(float64)
 	require.True(t, ok, "a whole export prints the cursor to continue from")
@@ -172,28 +186,28 @@ func TestExportSinceCommand(t *testing.T) {
 		name string
 		args []string
 	}{
-		{"a cursor that is not one", []string{"export", "--slug", "smoke", "--dir", mirror, "--since=yesterday"}},
-		{"a negative cursor", []string{"export", "--slug", "smoke", "--dir", mirror, "--since=-1"}},
-		{"with --skills", []string{"export", "--slug", "smoke", "--dir", mirror, "--since", "5", "--skills"}},
+		{"a cursor that is not one", []string{cmdExport, flagSlug, slugSmoke, flagDir, mirror, "--since=yesterday"}},
+		{"a negative cursor", []string{cmdExport, flagSlug, slugSmoke, flagDir, mirror, "--since=-1"}},
+		{"with --skills", []string{cmdExport, flagSlug, slugSmoke, flagDir, mirror, "--since", "5", flagSkills}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			code, out := runArgs(t, tt.args...)
 			assert.Equal(t, exitUsage, code)
 			assert.Empty(t, out.stdout)
-			assert.Contains(t, out.stderr, "export")
+			assert.Contains(t, out.stderr, cmdExport)
 		})
 	}
 
-	code, out = runArgs(t, "import", "--dir", edited, "--slug", "smoke", "--index=false", "--prune")
+	code, out = runArgs(t, cmdImport, flagDir, edited, flagSlug, slugSmoke, "--index=false", "--prune")
 	require.Equal(t, exitOK, code, out.stderr)
 	// The directory is not empty: --yes is needed, as on a whole export.
-	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", mirror, "--since", since)
+	code, out = runArgs(t, cmdExport, flagSlug, slugSmoke, flagDir, mirror, "--since", since)
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "rerun with --yes")
-	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", mirror, "--since", since, "--yes")
+	code, out = runArgs(t, cmdExport, flagSlug, slugSmoke, flagDir, mirror, "--since", since, "--yes")
 	require.Equal(t, exitOK, code, out.stderr)
 	doc := mustJSON(t, out)
-	assert.EqualValues(t, cursor, doc["since"])
+	assert.InDelta(t, cursor, doc["since"], 1e-9)
 	assert.EqualValues(t, 1, doc["changed"], "the delete's row alone: an import's writes have no row of their own")
 	assert.EqualValues(t, true, doc["whole_bundle"], "so the import's one row names the whole bundle")
 	assert.EqualValues(t, 2, doc["written"], "the changed concept, found by the comparison, and index.md")
@@ -202,13 +216,13 @@ func TestExportSinceCommand(t *testing.T) {
 	require.True(t, ok)
 	assert.GreaterOrEqual(t, next, cursor, "the new cursor is not behind the old one")
 	_, err = os.Stat(filepath.Join(mirror, "concepts", "telemetry-pipeline.md"))
-	assert.ErrorIs(t, err, fs.ErrNotExist, "a deleted concept's file is removed")
+	require.ErrorIs(t, err, fs.ErrNotExist, "a deleted concept's file is removed")
 	deploys, err := os.ReadFile(filepath.Join(mirror, "concepts", "deploys.md"))
 	require.NoError(t, err)
 	assert.Contains(t, string(deploys), "status: draft", "as it is stored now")
 
 	// From the new cursor: an empty window, one document, nothing written.
-	code, out = runArgs(t, "export", "--slug", "smoke", "--dir", mirror, "-c", strconv.FormatInt(int64(next), 10), "-y")
+	code, out = runArgs(t, cmdExport, flagSlug, slugSmoke, flagDir, mirror, "-c", strconv.FormatInt(int64(next), 10), "-y")
 	require.Equal(t, exitOK, code, out.stderr)
 	doc = oneJSONDocument(t, out)
 	assert.EqualValues(t, 0, doc["changed"])
@@ -279,10 +293,10 @@ func embeddingsServer(t *testing.T) *httptest.Server {
 		}
 		data := make([]map[string]any, 0, len(req.Input))
 		for i := range req.Input {
-			data = append(data, map[string]any{"embedding": vec, "index": i})
+			data = append(data, map[string]any{keyEmbedding: vec, keyIndex: i})
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": data}) //nolint:errchkjson // a map of numbers
+		_ = json.NewEncoder(w).Encode(map[string]any{keyData: data}) //nolint:errchkjson // a map of numbers
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -297,10 +311,10 @@ func TestImportEmbedsIntoOneDocument(t *testing.T) {
 	smoke := smokeBundle(t) // before the first runArgs: each call changes the working directory
 	endpoint := embeddingsServer(t)
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", endpoint.URL+"/v1")
-	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "bge-m3")
+	t.Setenv(envEmbeddingsModel, "bge-m3")
 	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
 
-	code, out := runArgs(t, "import", "--dir", smoke, "--slug", "smoke")
+	code, out := runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke)
 	require.Equal(t, exitOK, code, out.stderr)
 	got := oneJSONDocument(t, out)
 	assert.EqualValues(t, 3, got["created"])
@@ -309,7 +323,7 @@ func TestImportEmbedsIntoOneDocument(t *testing.T) {
 	assert.Contains(t, out.stderr, "embedded ", "the progress goes to stderr")
 	assert.NotContains(t, out.stdout, "chunks\n", "and only the document goes to stdout")
 
-	code, out = runArgs(t, "import", "--dir", smoke, "--slug", "smoke", "--index=false")
+	code, out = runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke, "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = oneJSONDocument(t, out)
 	assert.EqualValues(t, 0, got["embedded"], "--index=false: the step did not run")
@@ -372,7 +386,7 @@ func TestEmbedPending(t *testing.T) {
 	// of the test's own: an empty graph, so nothing is pending at all.
 	clearSettings(t)
 	anotherServer(t)
-	code, out := runArgs(t, "index")
+	code, out := runArgs(t, keyIndex)
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "no embeddings endpoint configured (CAPSA_EMBEDDINGS_BASE_URL)")
 	assert.Contains(t, out.stderr, "chunks are pending")
@@ -412,22 +426,22 @@ func TestIndexAnswersWhatItDidBeforeItFails(t *testing.T) {
 		}
 		data := make([]map[string]any, 0, len(req.Input))
 		for i := range req.Input {
-			data = append(data, map[string]any{"embedding": vec, "index": i})
+			data = append(data, map[string]any{keyEmbedding: vec, keyIndex: i})
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": data}) //nolint:errchkjson // a map of numbers
+		_ = json.NewEncoder(w).Encode(map[string]any{keyData: data}) //nolint:errchkjson // a map of numbers
 	}))
 	t.Cleanup(revoked.Close)
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", revoked.URL+"/v1")
-	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "bge-m3")
+	t.Setenv(envEmbeddingsModel, "bge-m3")
 	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
 
-	code, out := runArgs(t, "import", "--dir", dir, "--slug", "long", "--index=false")
+	code, out := runArgs(t, cmdImport, flagDir, dir, flagSlug, "long", "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
 	pending := mustJSON(t, out)["pending_chunks"].(float64)
 	require.Greater(t, pending, float64(128), "more chunks than one indexing batch")
 
-	code, out = runArgs(t, "index")
+	code, out = runArgs(t, keyIndex)
 	assert.Equal(t, exitFail, code, "the provider refused the second batch: the command fails")
 	assert.Contains(t, out.stderr, "status 401")
 	got := oneJSONDocument(t, out)
@@ -438,7 +452,7 @@ func TestIndexAnswersWhatItDidBeforeItFails(t *testing.T) {
 	require.Equal(t, exitOK, code, out.stderr)
 	bundles, _ := mustJSON(t, out)["bundles"].([]any)
 	require.Len(t, bundles, 1)
-	assert.EqualValues(t, pending-128, bundles[0].(map[string]any)["pending_chunks"], "the rest still waits")
+	assert.InDelta(t, pending-128, bundles[0].(map[string]any)["pending_chunks"], 1e-9, "the rest still waits")
 }
 
 // skillsFixture is the directory of Agent Skills under testdata.
@@ -457,9 +471,9 @@ func TestImportExportSkillsCommands(t *testing.T) {
 	src := skillsFixture(t)
 
 	for name, args := range map[string][]string{
-		"skills with wrap":      {"import", "--dir", src, "--slug", "harbor", "--skills", "--wrap"},
-		"skills without a slug": {"import", "--dir", src, "--skills"},
-		"skills without a dir":  {"export", "--slug", "harbor", "--skills"},
+		"skills with wrap":      {cmdImport, flagDir, src, flagSlug, "harbor", flagSkills, "--wrap"},
+		"skills without a slug": {cmdImport, flagDir, src, flagSkills},
+		"skills without a dir":  {cmdExport, flagSlug, "harbor", flagSkills},
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, out := runArgs(t, args...)
@@ -468,7 +482,7 @@ func TestImportExportSkillsCommands(t *testing.T) {
 		})
 	}
 
-	code, out := runArgs(t, "import", "--dir", src, "--slug", "harbor", "--skills", "--index=false")
+	code, out := runArgs(t, cmdImport, flagDir, src, flagSlug, "harbor", flagSkills, "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
 	got := oneJSONDocument(t, out)
 	assert.EqualValues(t, 3, got["skills"])
@@ -479,7 +493,7 @@ func TestImportExportSkillsCommands(t *testing.T) {
 	assert.NotContains(t, out.stdout, "concepts", "the skills report has no bundle fields")
 
 	// With the indexing step and no endpoint: one document, the reason on stderr.
-	code, out = runArgs(t, "import", "--dir", src, "--slug", "harbor", "-k")
+	code, out = runArgs(t, cmdImport, flagDir, src, flagSlug, "harbor", "-k")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = oneJSONDocument(t, out)
 	assert.EqualValues(t, 3, got["unchanged"], "the same folders again")
@@ -489,7 +503,7 @@ func TestImportExportSkillsCommands(t *testing.T) {
 
 	// export --skills: an empty directory, or none yet.
 	out1 := filepath.Join(t.TempDir(), "harbor")
-	code, out = runArgs(t, "export", "--slug", "harbor", "--dir", out1, "--skills")
+	code, out = runArgs(t, cmdExport, flagSlug, "harbor", flagDir, out1, flagSkills)
 	require.Equal(t, exitOK, code, out.stderr)
 	got = oneJSONDocument(t, out)
 	assert.EqualValues(t, 3, got["skills"])
@@ -497,7 +511,7 @@ func TestImportExportSkillsCommands(t *testing.T) {
 	assert.Equal(t, "harbor", got["slug"])
 	for _, rel := range []string{"deploy/SKILL.md", "deploy/scripts/rollout.sh", "triage/SKILL.md", "triage/assets/.env.example", "release-notes/SKILL.md"} {
 		_, err := os.Stat(filepath.Join(out1, filepath.FromSlash(rel)))
-		assert.NoError(t, err, rel)
+		require.NoError(t, err, rel)
 	}
 	same, err := os.ReadFile(filepath.Join(out1, "deploy", "SKILL.md"))
 	require.NoError(t, err)
@@ -509,7 +523,7 @@ func TestImportExportSkillsCommands(t *testing.T) {
 	// shorthand works for the flag too.
 	out2 := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(out2, "mine.txt"), []byte("keep"), 0o600))
-	code, out = runArgs(t, "export", "--slug", "harbor", "--dir", out2, "--skills")
+	code, out = runArgs(t, cmdExport, flagSlug, "harbor", flagDir, out2, flagSkills)
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "export: capsa: directory is not empty")
 	assert.Contains(t, out.stderr, "rerun with --yes")
@@ -517,7 +531,7 @@ func TestImportExportSkillsCommands(t *testing.T) {
 	entries, err := os.ReadDir(out2)
 	require.NoError(t, err)
 	assert.Len(t, entries, 1, "nothing was written")
-	code, out = runArgs(t, "export", "--slug", "harbor", "--dir", out2, "-k", "-y")
+	code, out = runArgs(t, cmdExport, flagSlug, "harbor", flagDir, out2, "-k", "-y")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, 3, oneJSONDocument(t, out)["skills"])
 	kept, err := os.ReadFile(filepath.Join(out2, "mine.txt"))
@@ -529,7 +543,7 @@ func TestImportExportSkillsCommands(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(bad, "s"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(bad, "s", "SKILL.md"), []byte("---\ndescription: d\n---\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(bad, "s", "logo.png"), []byte{0x89, 'P', 'N', 'G', 0}, 0o600))
-	code, out = runArgs(t, "import", "--dir", bad, "--slug", "ghost", "--skills")
+	code, out = runArgs(t, cmdImport, flagDir, bad, flagSlug, "ghost", flagSkills)
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "error: import:")
 	assert.Contains(t, out.stderr, "skill folder s: okf: skill folder: logo.png: not text", "the folder and the file are named, once each")
@@ -537,7 +551,7 @@ func TestImportExportSkillsCommands(t *testing.T) {
 	code, out = runArgs(t, "stats")
 	require.Equal(t, exitOK, code)
 	assert.NotContains(t, out.stdout, "ghost")
-	code, out = runArgs(t, "export", "--slug", "ghost", "--dir", t.TempDir(), "--skills")
+	code, out = runArgs(t, cmdExport, flagSlug, "ghost", flagDir, t.TempDir(), flagSkills)
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "export:")
 }
@@ -549,7 +563,7 @@ func TestImportExportSkillsCommands(t *testing.T) {
 func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	clearSettings(t)
 	client := testdb.New(t)
-	t.Setenv("CAPSA_HELIX_URL", client.URL())
+	t.Setenv(envHelixURL, client.URL())
 	root := t.TempDir()
 	task := "---\ntype: Task\ntitle: Held\nstatus: open\n---\n# Held\n\nDo it.\n"
 	write := func(rel, content string) {
@@ -558,7 +572,7 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	}
 	write("tasks/held.md", task)
 	write("notes/fact.md", "---\ntype: Note\ntitle: Fact\n---\n# Fact\n\nA fact.\n")
-	code, out := runArgs(t, "import", "--dir", root, "--slug", "kb", "--index=false")
+	code, out := runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.EqualValues(t, 0, oneJSONDocument(t, out)["claimed_left"], "nothing is claimed yet")
 
@@ -571,7 +585,7 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 	_, err = svc.ClaimTask(t.Context(), worker, "kb", "tasks/held", "")
 	require.NoError(t, err)
 
-	code, out = runArgs(t, "import", "--dir", root, "--slug", "kb", "--index=false")
+	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--index=false")
 	assert.Equal(t, exitOK, code, "the import did what it could, and said what it left")
 	got := oneJSONDocument(t, out)
 	assert.EqualValues(t, 1, got["claimed_left"])
@@ -583,7 +597,7 @@ func TestImportCountsAClaimedTaskItLeavesAlone(t *testing.T) {
 
 	// --prune with the directory losing the claimed task: kept, and counted.
 	require.NoError(t, os.Remove(filepath.Join(root, "tasks", "held.md")))
-	code, out = runArgs(t, "import", "--dir", root, "--slug", "kb", "--prune", "--index=false")
+	code, out = runArgs(t, cmdImport, flagDir, root, flagSlug, "kb", "--prune", "--index=false")
 	assert.Equal(t, exitOK, code, out.stderr)
 	got = oneJSONDocument(t, out)
 	assert.EqualValues(t, 1, got["claimed_left"], "kept though the directory lost it")
@@ -619,9 +633,9 @@ func refusingEndpoint(t *testing.T, marker string) *httptest.Server {
 		}
 		data := make([]map[string]any, 0, len(req.Input))
 		for i := range req.Input {
-			data = append(data, map[string]any{"embedding": vec, "index": i})
+			data = append(data, map[string]any{keyEmbedding: vec, keyIndex: i})
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": data}) //nolint:errchkjson // a map of numbers
+		_ = json.NewEncoder(w).Encode(map[string]any{keyData: data}) //nolint:errchkjson // a map of numbers
 	}))
 	t.Cleanup(srv.Close)
 	return srv
@@ -639,14 +653,14 @@ func TestIndexLeavesAChunkTheProviderRefuses(t *testing.T) {
 	const marker = "PICKY-CHUNK-5e1"
 	endpoint := refusingEndpoint(t, marker)
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", endpoint.URL+"/v1")
-	t.Setenv("CAPSA_EMBEDDINGS_MODEL", "bge-m3")
+	t.Setenv(envEmbeddingsModel, "bge-m3")
 	t.Setenv("CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "")
 	dir := t.TempDir()
 	for rel, body := range map[string]string{"a.md": "alpha beta\n", "b.md": marker + " is a chunk the model cannot take.\n"} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, rel), []byte("---\ntype: Note\n---\n"+body), 0o600))
 	}
 
-	code, out := runArgs(t, "import", "--dir", dir, "--slug", "kb")
+	code, out := runArgs(t, cmdImport, flagDir, dir, flagSlug, "kb")
 	require.Equal(t, exitOK, code, "the bundle is stored, and the chunk waits for the worker: not a failure")
 	got := oneJSONDocument(t, out)
 	assert.EqualValues(t, 2, got["created"])
@@ -659,7 +673,7 @@ func TestIndexLeavesAChunkTheProviderRefuses(t *testing.T) {
 	// `capsa index` finds that one chunk pending, alone: tried once, refused
 	// once. Nothing was stored, so the pass gives up on the provider for
 	// this pass, and still counts and names the chunk.
-	code, out = runArgs(t, "index")
+	code, out = runArgs(t, keyIndex)
 	assert.Equal(t, exitFail, code, "asked to embed every pending chunk, and one could not be")
 	assert.Contains(t, out.stderr, "status 400")
 	assert.Contains(t, out.stderr, "in b", "the concept is named")

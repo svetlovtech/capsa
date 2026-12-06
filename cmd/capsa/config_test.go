@@ -16,6 +16,24 @@ import (
 	"github.com/svetlovtech/capsa"
 )
 
+// The `config` command, the two keys of the check's database answer, and the
+// CAPSA_* settings the tests below set and read back.
+const (
+	cmdConfig           = "config"
+	keyURL              = "url"
+	envHelixURL         = "CAPSA_HELIX_URL"
+	envHelixAPIKey      = "CAPSA_HELIX_API_KEY"
+	envHTTPAddr         = "CAPSA_HTTP_ADDR"
+	envLogLevel         = "CAPSA_LOG_LEVEL"
+	envLogFormat        = "CAPSA_LOG_FORMAT"
+	envEmbeddingsAPIKey = "CAPSA_EMBEDDINGS_API_KEY"
+	envEmbeddingsModel  = "CAPSA_EMBEDDINGS_MODEL"
+	envRerankAPIKey     = "CAPSA_RERANK_API_KEY"
+	envInstructionsFile = "CAPSA_INSTRUCTIONS_FILE"
+	envTools            = "CAPSA_TOOLS"
+	msgUnknownCommand   = `unknown command "extra"`
+)
+
 // secretsOf names the secrets a configuration of the tests below carries.
 // The values are never asserted as such — only their absence is.
 type markers struct {
@@ -36,14 +54,14 @@ func configured(t *testing.T) markers {
 	instructions := filepath.Join(t.TempDir(), "instructions.md")
 	require.NoError(t, os.WriteFile(instructions, []byte("Pick a tool before you guess.\n"), 0o600))
 	for k, v := range map[string]string{
-		"CAPSA_HELIX_URL":                    "http://u:" + m.urlPassword + "@127.0.0.1:5440/db?x=1",
-		"CAPSA_HELIX_API_KEY":                "MARKER-helix-proxy-key",
-		"CAPSA_HTTP_ADDR":                    "10.9.8.7:9000",
-		"CAPSA_LOG_LEVEL":                    "debug",
-		"CAPSA_LOG_FORMAT":                   "json",
+		envHelixURL:                          "http://u:" + m.urlPassword + "@127.0.0.1:5440/db?x=1",
+		envHelixAPIKey:                       "MARKER-helix-proxy-key",
+		envHTTPAddr:                          "10.9.8.7:9000",
+		envLogLevel:                          "debug",
+		envLogFormat:                         "json",
 		"CAPSA_EMBEDDINGS_BASE_URL":          "http://127.0.0.1:11434/v1",
-		"CAPSA_EMBEDDINGS_API_KEY":           m.embeddingsKey,
-		"CAPSA_EMBEDDINGS_MODEL":             "bge-m3",
+		envEmbeddingsAPIKey:                  m.embeddingsKey,
+		envEmbeddingsModel:                   "bge-m3",
 		"CAPSA_EMBEDDINGS_DIM":               "1024",
 		"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION": "Instruct: \"find\" \\ $HOME # à\nQuery: ",
 		"CAPSA_EMBEDDINGS_DOC_PREFIX":        "passage: 'quoted' $x \\y",
@@ -52,13 +70,13 @@ func configured(t *testing.T) markers {
 		"CAPSA_INDEX_INTERVAL_SECONDS":       "30",
 		"CAPSA_TASK_LEASE_SECONDS":           "60",
 		"CAPSA_RERANK_BASE_URL":              "https://api.voyageai.com/v1",
-		"CAPSA_RERANK_API_KEY":               m.rerankKey,
+		envRerankAPIKey:                      m.rerankKey,
 		"CAPSA_RERANK_MODEL":                 "rerank-3-lite",
 		"CAPSA_RERANK_CANDIDATES":            "5",
 		"CAPSA_RERANK_MIN_SCORE":             "0.85",
-		"CAPSA_INSTRUCTIONS_FILE":            instructions,
+		envInstructionsFile:                  instructions,
 		"CAPSA_MCP_MAX_RESULT_BYTES":         "4096",
-		"CAPSA_TOOLS":                        "memory,tasks",
+		envTools:                             "memory,tasks",
 	} {
 		t.Setenv(k, v)
 	}
@@ -102,7 +120,7 @@ func namesOf(t *testing.T, v any) []string {
 func TestConfigShow(t *testing.T) {
 	clearSettings(t)
 	m := configured(t)
-	code, out := runArgs(t, "config", "show")
+	code, out := runArgs(t, cmdConfig, "show")
 	require.Equal(t, exitOK, code, out.stderr)
 	for _, k := range configSettings {
 		assert.Regexp(t, `(?m)^`+k.name+`\s+\S`, out.stdout, "%s is shown", k.name)
@@ -119,42 +137,42 @@ func TestConfigShow(t *testing.T) {
 	assert.Len(t, strings.Split(strings.TrimSuffix(out.stdout, "\n"), "\n"), len(configSettings), "one line per setting")
 	assertAbsent(t, m, out.stdout, out.stderr)
 
-	code, out = runArgs(t, "config", "show", "--json")
+	code, out = runArgs(t, cmdConfig, "show", "--json")
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	require.Len(t, got, len(configSettings))
 	assert.NotContains(t, got, "CAPSA_CONTENT_KEY")
-	assert.Equal(t, "set", got["CAPSA_EMBEDDINGS_API_KEY"])
-	assert.Equal(t, "set", got["CAPSA_RERANK_API_KEY"])
-	assert.Equal(t, "http://u:***@127.0.0.1:5440/db?x=1", got["CAPSA_HELIX_URL"])
-	assert.Equal(t, "memory,tasks", got["CAPSA_TOOLS"])
+	assert.Equal(t, "set", got[envEmbeddingsAPIKey])
+	assert.Equal(t, "set", got[envRerankAPIKey])
+	assert.Equal(t, "http://u:***@127.0.0.1:5440/db?x=1", got[envHelixURL])
+	assert.Equal(t, "memory,tasks", got[envTools])
 	assert.Equal(t, "false", got["CAPSA_EMBEDDINGS_INPUT_TYPE"])
 	assert.Equal(t, "30", got["CAPSA_INDEX_INTERVAL_SECONDS"])
 	assert.Equal(t, "passage: 'quoted' $x \\y", got["CAPSA_EMBEDDINGS_DOC_PREFIX"], "a value with a dollar, a quote and a backslash, as it is")
 	assertAbsent(t, m, out.stdout, out.stderr)
 
-	code, _ = runArgs(t, "config", "show", "-j")
+	code, _ = runArgs(t, cmdConfig, "show", "-j")
 	assert.Equal(t, exitOK, code, "the shorthand")
 
 	// No secret configured: empty, and nothing to mask.
 	clearSettings(t)
-	t.Setenv("CAPSA_HELIX_URL", "http://u@127.0.0.1:5440/db")
-	code, out = runArgs(t, "config", "show", "--json")
+	t.Setenv(envHelixURL, "http://u@127.0.0.1:5440/db")
+	code, out = runArgs(t, cmdConfig, "show", "--json")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
-	assert.Equal(t, "empty", got["CAPSA_EMBEDDINGS_API_KEY"])
-	assert.Equal(t, "http://u@127.0.0.1:5440/db", got["CAPSA_HELIX_URL"], "no password: nothing masked")
+	assert.Equal(t, "empty", got[envEmbeddingsAPIKey])
+	assert.Equal(t, "http://u@127.0.0.1:5440/db", got[envHelixURL], "no password: nothing masked")
 
 	// A configuration that does not load is an error, not a partial table;
 	// the group itself prints help.
-	t.Setenv("CAPSA_HELIX_URL", "")
-	code, out = runArgs(t, "config", "show")
+	t.Setenv(envHelixURL, "")
+	code, out = runArgs(t, cmdConfig, "show")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "CAPSA_HELIX_URL is required")
 	assert.Empty(t, out.stdout)
-	code, out = runArgs(t, "config")
+	code, out = runArgs(t, cmdConfig)
 	assert.Equal(t, exitOK, code)
-	assert.Contains(t, out.stdout, "Usage:")
+	assert.Contains(t, out.stdout, usageHeader)
 }
 
 // The table is the server's settings and nothing else: every key of
@@ -194,13 +212,13 @@ func TestSettingsTableMatchesEnvExample(t *testing.T) {
 	for _, name := range keysOf(local) {
 		assert.NotContains(t, keysOf(shared), name)
 	}
-	assert.Equal(t, []string{"CAPSA_INSTRUCTIONS_FILE"}, keysOf(byFile))
-	assert.Subset(t, keysOf(shared), []string{"CAPSA_HELIX_URL", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_TOOLS"})
+	assert.Equal(t, []string{envInstructionsFile}, keysOf(byFile))
+	assert.Subset(t, keysOf(shared), []string{envHelixURL, envEmbeddingsModel, envTools})
 	for _, gone := range []string{"CAPSA_CONTENT_KEY", "CAPSA_CONTENT_KEY_FILE"} {
 		assert.NotContains(t, listed, gone, "%s is no setting and no template line", gone)
 		assert.NotContains(t, in, gone, "%s has no row of the table", gone)
 	}
-	assert.Subset(t, leftOutKeys(), []string{"CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT", "READINESS_ADDR"})
+	assert.Subset(t, leftOutKeys(), []string{envHTTPAddr, envLogLevel, envLogFormat, "READINESS_ADDR"})
 }
 
 // ---------------------------------------------------------------------------
@@ -216,10 +234,10 @@ func TestConfigExportUsage(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"no --out and no --redact", []string{"config", "export"}, "config export needs --out FILE"},
-		{"--force without --out", []string{"config", "export", "--redact", "--force"}, "--force replaces the file named by --out"},
-		{"an unknown format", []string{"config", "export", "--redact", "--format", "yaml"}, `--format is env or json, got "yaml"`},
-		{"a stray argument", []string{"config", "export", "extra"}, `unknown command "extra"`},
+		{"no --out and no --redact", []string{cmdConfig, cmdExport}, "config export needs --out FILE"},
+		{"--force without --out", []string{cmdConfig, cmdExport, "--redact", "--force"}, "--force replaces the file named by --out"},
+		{"an unknown format", []string{cmdConfig, cmdExport, "--redact", flagFormat, "yaml"}, `--format is env or json, got "yaml"`},
+		{"a stray argument", []string{cmdConfig, cmdExport, argExtra}, msgUnknownCommand},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -244,7 +262,7 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	require.NoError(t, err)
 	path := filepath.Join(t.TempDir(), "shared.env")
 
-	code, out := runArgs(t, "config", "export", "--out", path)
+	code, out := runArgs(t, cmdConfig, cmdExport, "--out", path)
 	require.Equal(t, exitOK, code, out.stderr)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
@@ -266,7 +284,7 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	for _, k := range leftOutKeys() {
 		assert.NotContains(t, file, "\n"+k+"=", "%s is the machine's own", k)
 	}
-	for _, k := range []string{"CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT", readinessAddrEnvName} {
+	for _, k := range []string{envHTTPAddr, envLogLevel, envLogFormat, readinessAddrEnvName} {
 		assert.Contains(t, file, k, "and is named as left out")
 	}
 	assertAbsent(t, m, out.stdout, out.stderr)
@@ -279,7 +297,7 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	assert.Equal(t, false, got["redacted"])
 	assert.Equal(t, keysOf(shared), namesOf(t, got["written"]))
 	assert.Equal(t, []string{}, namesOf(t, got["redacted_keys"]))
-	assert.Equal(t, []string{"CAPSA_INSTRUCTIONS_FILE"}, namesOf(t, got["commented"]))
+	assert.Equal(t, []string{envInstructionsFile}, namesOf(t, got["commented"]))
 	assert.Equal(t, leftOutKeys(), namesOf(t, got["left_out"]))
 
 	// The file alone loads to the same shared configuration.
@@ -287,12 +305,12 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 	configured(t) // the round trip ran in an empty environment
 
 	// An existing file is refused; --force replaces it, 0600 again.
-	code, out = runArgs(t, "config", "export", "--out", path)
+	code, out = runArgs(t, cmdConfig, cmdExport, "--out", path)
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "exists: pass --force to replace it")
 	assert.Empty(t, out.stdout)
 	require.NoError(t, os.Chmod(path, 0o644))
-	code, out = runArgs(t, "config", "export", "--out", path, "--force")
+	code, out = runArgs(t, cmdConfig, cmdExport, "--out", path, "--force")
 	require.Equal(t, exitOK, code, out.stderr)
 	info, err = os.Stat(path)
 	require.NoError(t, err)
@@ -303,7 +321,7 @@ func TestConfigExportWritesAPrivateFile(t *testing.T) {
 
 	// The JSON format is the same settings as one object.
 	other := filepath.Join(t.TempDir(), "shared.json")
-	code, out = runArgs(t, "config", "export", "--format", "json", "--out", other)
+	code, out = runArgs(t, cmdConfig, cmdExport, flagFormat, "json", "--out", other)
 	require.Equal(t, exitOK, code, out.stderr)
 	assertAbsent(t, m, out.stdout, out.stderr)
 	raw, err = os.ReadFile(other)
@@ -338,7 +356,7 @@ func assertSameShared(t *testing.T, before *capsa.Config, path string) {
 func TestConfigExportRedacted(t *testing.T) {
 	clearSettings(t)
 	m := configured(t)
-	code, out := runArgs(t, "config", "export", "--redact")
+	code, out := runArgs(t, cmdConfig, cmdExport, "--redact")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Contains(t, out.stdout, "# Redacted: <set> and <password> stand for the secrets")
 	assert.NotContains(t, out.stdout, "CAPSA_CONTENT_KEY")
@@ -351,17 +369,17 @@ func TestConfigExportRedacted(t *testing.T) {
 	assertAbsent(t, m, out.stdout, out.stderr)
 
 	path := filepath.Join(t.TempDir(), "shared.env")
-	code, out = runArgs(t, "config", "export", "--redact", "--out", path)
+	code, out = runArgs(t, cmdConfig, cmdExport, "--redact", "--out", path)
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.Equal(t, true, got["redacted"])
-	assert.Equal(t, []string{"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_RERANK_API_KEY"}, namesOf(t, got["redacted_keys"]))
+	assert.Equal(t, []string{envHelixURL, envHelixAPIKey, envEmbeddingsAPIKey, envRerankAPIKey}, namesOf(t, got["redacted_keys"]))
 	assert.NotContains(t, namesOf(t, got["written"]), "CAPSA_EMBEDDINGS_FALLBACK_API_KEY", "written names what the file holds")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assertAbsent(t, m, string(raw))
 
-	code, out = runArgs(t, "config", "export", "--redact", "--format", "json", "--out", path, "--force")
+	code, out = runArgs(t, cmdConfig, cmdExport, "--redact", flagFormat, "json", "--out", path, "--force")
 	require.Equal(t, exitOK, code, out.stderr)
 	raw, err = os.ReadFile(path)
 	require.NoError(t, err)
@@ -386,18 +404,18 @@ func TestConfigExportRedactedLoads(t *testing.T) {
 	clearSettings(t)
 	scratch(t)
 	path := filepath.Join(t.TempDir(), "shared.env")
-	code, out := runArgs(t, "config", "export", "--redact", "--out", path)
+	code, out := runArgs(t, cmdConfig, cmdExport, "--redact", "--out", path)
 	require.Equal(t, exitOK, code, out.stderr)
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "CAPSA_EMBEDDINGS_FALLBACK_API_KEY")
 
 	t.Setenv("ENV_FILE", path)
-	code, out = runArgs(t, "config", "check")
+	code, out = runArgs(t, cmdConfig, "check")
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.Equal(t, true, got["ok"])
-	assert.Equal(t, map[string]any{"url": maskDSN(os.Getenv("CAPSA_HELIX_URL")), "reachable": true}, got["database"])
+	assert.Equal(t, map[string]any{keyURL: maskDSN(os.Getenv(envHelixURL)), "reachable": true}, got["database"])
 	assert.NotContains(t, warningsOf(t, got), "placeholder", "nothing is left to fill")
 
 	// A key that is set travels as <set>: the check names it. The fallback
@@ -407,7 +425,7 @@ func TestConfigExportRedactedLoads(t *testing.T) {
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:9997/v1")
 	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_URL", "http://127.0.0.1:9998/v1")
 	t.Setenv("CAPSA_EMBEDDINGS_FALLBACK_API_KEY", key)
-	code, out = runArgs(t, "config", "export", "--redact", "--out", path, "--force")
+	code, out = runArgs(t, cmdConfig, cmdExport, "--redact", "--out", path, "--force")
 	require.Equal(t, exitOK, code, out.stderr)
 	raw, err = os.ReadFile(path)
 	require.NoError(t, err)
@@ -415,7 +433,7 @@ func TestConfigExportRedactedLoads(t *testing.T) {
 	assert.NotContains(t, string(raw)+out.stdout+out.stderr, key, "the key itself never leaves the machine")
 
 	t.Setenv("ENV_FILE", path)
-	code, out = runArgs(t, "config", "check")
+	code, out = runArgs(t, cmdConfig, "check")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Contains(t, warningsOf(t, got), placeholderWarning("CAPSA_EMBEDDINGS_FALLBACK_API_KEY"))
@@ -449,7 +467,7 @@ func TestEnvQuoteAndDSN(t *testing.T) {
 
 	assert.Equal(t, `"a \$b \\ \"q\" \n"`, envQuote("a $b \\ \"q\" \n"))
 	_, err := godotenv.Parse(strings.NewReader("K=" + envQuote("ends with \\") + "\n"))
-	assert.Error(t, err, "a trailing backslash escapes the closing quote: the one value an env file cannot carry")
+	require.Error(t, err, "a trailing backslash escapes the closing quote: the one value an env file cannot carry")
 	dsn := "http://u:sec%40ret@h:6969"
 	masked, changed := dsnWithPassword(dsn, "***")
 	assert.True(t, changed)
@@ -476,8 +494,8 @@ func TestEnvQuoteAndDSN(t *testing.T) {
 func TestConfigCheck(t *testing.T) {
 	smoke := smokeBundle(t) // before any runArgs: those change the directory
 	clearSettings(t)
-	t.Setenv("CAPSA_HELIX_URL", refusingURL(t))
-	code, out := runArgs(t, "config", "check")
+	t.Setenv(envHelixURL, refusingURL(t))
+	code, out := runArgs(t, cmdConfig, "check")
 	assert.Equal(t, exitFail, code)
 	got := mustJSON(t, out)
 	assert.Equal(t, false, got["ok"])
@@ -488,11 +506,11 @@ func TestConfigCheck(t *testing.T) {
 
 	clearSettings(t)
 	url := scratch(t)
-	code, out = runArgs(t, "config", "check")
+	code, out = runArgs(t, cmdConfig, "check")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, true, got["ok"])
-	assert.Equal(t, map[string]any{"url": maskDSN(url), "reachable": true}, got["database"])
+	assert.Equal(t, map[string]any{keyURL: maskDSN(url), "reachable": true}, got["database"])
 	assert.NotContains(t, got, "schema_version", "the graph has no schema version to name")
 	assert.Empty(t, got["indexes_built"], "the harness built them: nothing left to build")
 	assert.Contains(t, warningsOf(t, got), "storage:", "the throwaway server keeps its data in memory, and the check says so")
@@ -508,10 +526,10 @@ func TestConfigCheck(t *testing.T) {
 
 	// The embeddings key masked, and the search it would serve.
 	t.Setenv("CAPSA_EMBEDDINGS_BASE_URL", "http://127.0.0.1:9999/v1")
-	t.Setenv("CAPSA_EMBEDDINGS_API_KEY", "MARKER-embed")
+	t.Setenv(envEmbeddingsAPIKey, "MARKER-embed")
 	code, out = runArgs(t, "import", "--dir", smoke, "--slug", "smoke", "--index=false")
 	require.Equal(t, exitOK, code, out.stderr)
-	code, out = runArgs(t, "config", "check")
+	code, out = runArgs(t, cmdConfig, "check")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, "set", got["embeddings"].(map[string]any)["api_key"])

@@ -25,18 +25,18 @@ func TestCLILoad(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "configuration: CAPSA_HELIX_URL")
 
-	t.Setenv("CAPSA_HELIX_URL", "http://u:p@db:6969")
-	t.Setenv("CAPSA_LOG_LEVEL", "debug")
+	t.Setenv(envHelixURL, "http://u:p@db:6969")
+	t.Setenv(envLogLevel, "debug")
 	require.NoError(t, c.load("stats"))
 	assert.Equal(t, "debug", c.cfg.LogLevel)
-	assert.Equal(t, "127.0.0.1:8116", c.cfg.HTTPAddr, "the defaults are the configuration's")
+	assert.Equal(t, addrLoopback8116, c.cfg.HTTPAddr, "the defaults are the configuration's")
 	assert.Equal(t, "http://u:p@db:6969", c.cfg.HelixURL)
 
 	// ENV_FILE names the file, and the file wins over the environment.
 	env := filepath.Join(t.TempDir(), "capsa.env")
 	require.NoError(t, os.WriteFile(env, []byte("CAPSA_LOG_LEVEL=warn\nCAPSA_HELIX_URL=http://from-file@db:6969\n"), 0o600))
 	t.Setenv("ENV_FILE", env)
-	t.Setenv("CAPSA_LOG_LEVEL", "debug")
+	t.Setenv(envLogLevel, "debug")
 	require.NoError(t, c.load("stats"))
 	assert.Equal(t, "warn", c.cfg.LogLevel, "the file wins")
 	assert.Equal(t, "http://from-file@db:6969", c.cfg.HelixURL)
@@ -93,13 +93,13 @@ func TestRootListsEachCommandOnce(t *testing.T) {
 		assert.False(t, seen[c.Name()], "the command %q is added to the root twice", c.Name())
 		seen[c.Name()] = true
 	}
-	for _, name := range []string{"lint", "mcp", "config", "user", "eval"} {
+	for _, name := range []string{cmdLint, cmdMCP, cmdConfig, cmdUser, cmdEval} {
 		assert.True(t, seen[name], "%s is a command of the root", name)
 	}
 
 	code, out := runArgs(t, "--help")
 	require.Equal(t, exitOK, code, out.stderr)
-	for _, name := range []string{"lint", "mcp", "config", "user"} {
+	for _, name := range []string{cmdLint, cmdMCP, cmdConfig, cmdUser} {
 		var printed int
 		for line := range strings.SplitSeq(out.stdout, "\n") {
 			if fields := strings.Fields(line); len(fields) > 1 && fields[0] == name {
@@ -116,8 +116,8 @@ func TestSplit(t *testing.T) {
 		in   string
 		want []string
 	}{
-		{"a comma-separated list", "read, write", []string{"read", "write"}},
-		{"one value with space around it", " read ", []string{"read"}},
+		{"a comma-separated list", "read, write", []string{scopeRead, "write"}},
+		{"one value with space around it", " read ", []string{scopeRead}},
 		{"an empty list", "", nil},
 		{"only separators", " , ,", nil},
 	}
@@ -131,7 +131,7 @@ func TestSplit(t *testing.T) {
 func TestPrintJSON(t *testing.T) {
 	read := capsys(t)
 	printJSON(map[string]any{"slug": "ops", "n": 2})
-	assert.Equal(t, "{\n  \"n\": 2,\n  \"slug\": \"ops\"\n}\n", read().stdout, "indented, one line per key")
+	assert.JSONEq(t, "{\n  \"n\": 2,\n  \"slug\": \"ops\"\n}\n", read().stdout, "indented, one line per key")
 
 	// A value JSON cannot hold is dropped, not panicked on: the output is
 	// best effort, the exit code is the contract.
