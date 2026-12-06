@@ -321,7 +321,8 @@ Admin REST API (`internal/api/admin.go`), 41 routes behind `admin` — a bearer,
 | `DELETE /api/admin/tokens/{id}` | — | `{revoked: id}` |
 | `GET /api/admin/stats` | — | `{bundles, queries: [{tool, calls, vector_calls, avg_latency_ms, avg_results, last_used_at}], tokens, resends: {writes, resends, exhausted}}` — the last one is the server process's own count of the requests its write sender took, sent again after a conflict, and gave up on |
 | `GET /api/admin/queries` | `?limit=` (default 100, max 1000) | `{queries: […]}` |
-| `GET /api/admin/audit` | `?limit=` (default 100, max 1000) | `{audit: […]}` |
+| `GET /api/admin/audit` | `?limit=` (default 100, max 1000); `?since=` | without a cursor `{audit: […], next}` — the newest rows, newest first, and the cursor a poll resumes after; with one `{audit: […], next, has_more}` — the rows after it, oldest first. The whole installation's: a restricted token is refused |
+| `GET /api/admin/changes` | `?since=`, `?bundle=`, `?limit=` (default 100, max 1000) | the change feed — the read `memory_changes` makes: `{changes: [{cursor, at, kind, actor, bundle, path, version}], next, has_more}`, oldest first from the cursor; `since` absent is a baseline at the head (no rows, `next` the head). Identifiers and a version, never a body. The token's bundle restriction holds as on every read |
 
 Status mapping: 404 unknown bundle or concept, 403 a bundle the token may not touch, 400 an invalid concept, path, scope, query or mode (and the invalid task and skill errors), 409 a taken slug, a claimed task, a lease that ran out or a version conflict, 422 a malformed JSON body, 413 a body over 4 MiB. Every write through the API is audited as `admin:<token name>`.
 

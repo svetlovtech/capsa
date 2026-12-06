@@ -139,6 +139,31 @@ func (r *Repo) RecentAudit(ctx context.Context, limit int) ([]AuditEntry, error)
 	return out, nil
 }
 
+// AuditAfter returns up to limit audit rows after the cursor since, oldest
+// first — a page of the log read from where the last one stopped, never the
+// newest rows of the whole log again. Every row is shown, with its detail.
+// limit of zero or less is no rows.
+func (r *Repo) AuditAfter(ctx context.Context, since int64, limit int) ([]AuditEntry, error) {
+	if limit <= 0 {
+		return []AuditEntry{}, nil
+	}
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelAudit).
+		After("seq", since).Asc("seq").Limit(limit).
+		Props("seq", "actor", "action", "path", "detail", "at"))
+	if err != nil {
+		return nil, opErr("audit after", err)
+	}
+	out := make([]AuditEntry, len(rows))
+	for i := range rows {
+		entry, err := auditEntryOf(&rows[i])
+		if err != nil {
+			return nil, fmt.Errorf("audit after: %w", err)
+		}
+		out[i] = entry
+	}
+	return out, nil
+}
+
 // AuditHead is the newest seq of the audit log — where a baseline cursor
 // starts, and where the next page begins when this one is the last. It is
 // the audit counter's value: every row takes its number inside its write,

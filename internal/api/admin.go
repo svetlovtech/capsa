@@ -96,6 +96,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("DELETE", "/tokens/{id}", h.revokeToken)
 	route("GET", "/stats", h.stats)
 	route("GET", "/queries", h.queries)
+	route("GET", "/changes", h.changes)
 	route("GET", "/audit", h.audit)
 	h.registerLogin(mux) // the login's three routes, outside the bearer
 }
@@ -519,14 +520,6 @@ func (h *Handler) queries(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := h.svc.RecentQueries(r.Context(), httpx.QueryInt(r, "limit", 100))
 	respond(w, map[string]any{"queries": out}, err)
-}
-
-func (h *Handler) audit(w http.ResponseWriter, r *http.Request) {
-	if !wholeInstallation(w, r) {
-		return
-	}
-	out, err := h.svc.RecentAudit(r.Context(), httpx.QueryInt(r, "limit", 100))
-	respond(w, map[string]any{"audit": out}, err)
 }
 
 // ---------------------------------------------------------------------------

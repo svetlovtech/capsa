@@ -97,6 +97,40 @@ func (s *Service) Changes(ctx context.Context, tok *store.Token, since *int64, b
 	return page, nil
 }
 
+// AuditPage is one page of the audit log read from a cursor, oldest first:
+// every row with its detail — the console's second list, whole. Next is the
+// cursor to resume after: the last row's when one came, otherwise the cursor
+// asked. HasMore says whether another page follows.
+type AuditPage struct {
+	Audit   []store.AuditEntry `json:"audit"`
+	Next    int64              `json:"next"`
+	HasMore bool               `json:"has_more"`
+}
+
+// AuditSince returns the audit rows after the cursor since, oldest first —
+// a poll or a next page reads from where the last one stopped, never the
+// newest rows of the whole log again. It is the whole installation's log:
+// every row, with the detail the store wrote (never a concept's body), and
+// no bundle filter — the feed is the read that holds a token's restriction.
+// A cursor below zero is the beginning. limit as on the feed.
+func (s *Service) AuditSince(ctx context.Context, since int64, limit int) (*AuditPage, error) {
+	limit = feedLimit(limit)
+	since = max(since, 0)
+	rows, err := s.repo.AuditAfter(ctx, since, limit+1)
+	if err != nil {
+		return nil, fmt.Errorf("audit: %w", err)
+	}
+	page := &AuditPage{Audit: []store.AuditEntry{}, Next: since}
+	if len(rows) > limit {
+		rows, page.HasMore = rows[:limit], true
+	}
+	page.Audit = rows
+	if len(rows) > 0 {
+		page.Next = rows[len(rows)-1].ID
+	}
+	return page, nil
+}
+
 // feedBundle is the bundle filter of the feed: the named bundle, which the
 // token must be allowed to read (ErrNoBundle otherwise, as for a bundle
 // that is not there), or the token's own restriction when none is named.
