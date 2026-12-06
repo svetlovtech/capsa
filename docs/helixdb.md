@@ -415,6 +415,14 @@ v0.0.13–v0.0.21.
   faster (5,000 chunks, a needle that matches nothing: 30–46 ms both ways),
   so **capsa builds no substring index** and the storage format stays where
   it was. `memory_grep` is built on the step (`internal/store/literal.go`).
+  Through the tool (2026-12-06, a throwaway server of the pinned image on
+  a rotational disk, no substring index; the report of step GR1) the walk
+  behind the key bound is the price — about 25–33 µs a chunk: on the eval
+  corpus (898 concepts, 5,758 chunks) p50 is 159–187 ms and p95 184–229 ms
+  whatever the needle, a page cut well before the end or nothing matching
+  at all; on 20,040 synthetic chunks a page filled by the first concepts
+  answers in 12–32 ms, and a needle scattered through the bundle or absent
+  walks it whole — p50 0.51–0.63 s, p95 up to 1.5 s.
 - **No built-in backup or point-in-time recovery** ([journal
   025](journal/025-2026-12-04-the-pillars-are-quality-effort-and-cost.md)).
 - **`GET /v2/diagnostics`** names a filter that scans without an index and a
