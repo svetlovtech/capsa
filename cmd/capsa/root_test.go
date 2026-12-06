@@ -131,7 +131,10 @@ func TestSplit(t *testing.T) {
 func TestPrintJSON(t *testing.T) {
 	read := capsys(t)
 	printJSON(map[string]any{"slug": "ops", "n": 2})
-	assert.JSONEq(t, "{\n  \"n\": 2,\n  \"slug\": \"ops\"\n}\n", read().stdout, "indented, one line per key")
+	out := read().stdout
+	assert.JSONEq(t, "{\n  \"n\": 2,\n  \"slug\": \"ops\"\n}\n", out, "the keys and their values")
+	assert.Equal(t, 3, strings.Count(out, "\n"), "indented, one line per key")
+	assert.Contains(t, out, "\n  \"", "a two-space indent")
 
 	// A value JSON cannot hold is dropped, not panicked on: the output is
 	// best effort, the exit code is the contract.
