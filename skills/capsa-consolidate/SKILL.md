@@ -36,11 +36,16 @@ that a person can see and undo.
    `trust_tier` decides what you may do with it: `human-reviewed` is never
    edited.
 4. **Write** — an edit, a new concept, a task, or nothing — with
-   `derived_from` naming the episodes behind its facts, never the whole
-   group.
+   `derived_from` naming the episodes behind its facts and no other; when
+   every episode of the group gave one, that is the whole group, and in
+   time mode (a group an episode) it is that one.
 5. **Mark the group as you finish it, before the next page** — one
    `memory_consolidate` call per outcome, `episodes` holding every id
-   handled that way (a write's episodes `applied`, the rest `noop`); a mark
+   handled that way: an episode a review task holds `review`, with the
+   task's path (and the draft's path beside it, when one was written); the
+   episodes of a write and no task `applied`, with the concepts written; the
+   rest `noop`. A mark is final — a second one answers `already` — so an
+   episode that made a task is never `applied` or `noop` first; and a mark
    saved for the end is a mark a stopped pass never makes.
 6. **Repeat** while `remaining` is above zero and your budget holds. On a
    version conflict (`ErrVersionConflict`), `memory_get` the concept again,
@@ -74,10 +79,13 @@ that a person can see and undo.
   already there with the same text is a retried write — a no-op.
 - **A bundle with no type yet starts from three** — `Fact` for what is
   true, `Decision` for what was chosen, `Rule` for what must hold — and
-  keeps to the types it has from then on.
-- **A dated fact carries its date in its text**, as the episode gives it or
-  as the day of the write — never «today» or «recently»: the text is read
-  long after the day it was written.
+  keeps to the types it has from then on, with one exception: a folder's
+  `Summary` is written whatever types the bundle has.
+- **A dated fact carries its date in its text**: the date the episode gives,
+  or, for a relative one («yesterday»), the day of the episode's
+  `happened_at` — never the day of this write, never «today» or
+  «recently»: the text is read long after the day it was written, and a
+  pass may run days after the episode.
 - **Summarise a folder once its episodes are handled**: one concept,
   `type: Summary`, under a name that is neither `index.md` nor `log.md`
   (the import stores no file of either name), citing episodes alone — a
@@ -94,10 +102,11 @@ that a person can see and undo.
   `expected_version: 0` so two consolidators never create one concept
   twice. Drafts are current knowledge: they are found from the moment they
   are written, and every hit says `status: draft`. Promotion is a person's.
-- **`derived_from` names the episodes behind the facts of a write, never
-  the whole group** — a citation of every episode says where no fact came
+- **`derived_from` names the episodes behind the facts of a write, and none
+  that gave no fact** — a citation of every episode says where no fact came
   from, and it is the only way the inbox, the console and the audit log can
-  show where one did.
+  show where one did. When every episode of a group gave a fact, cite them
+  all: the whole group is then the truth of it.
 - **Never write a `type: Skill`.** Not this one, not any.
 
 ## Marking
