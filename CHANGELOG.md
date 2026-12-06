@@ -230,6 +230,7 @@
 
 ### Removed
 
+- **The old admin page** — one page without a framework, served at `/admin/legacy/` while the React console gained a screen a section — with its mount, its files (`internal/adminui/legacy/`) and its tests: every section of it has a screen now (Search, Browse, Board, Queue, State, Logs, Tokens), and the binary carries the application alone. A bookmark of `/admin/legacy/` answers the application's page, whose router says that no screen lives there and offers the way back; the shell's «Not here yet» screen, which linked the old page, is gone with it.
 - The release `v0.1.0` and its tag, removed on 2026-12-05: it ran on a store that is gone. `go.mod` retracts the version — the Go module proxy keeps what it has fetched. There is no release of the build on HelixDB until the next one.
 - `capsa decrypt` and the content-key settings (`CAPSA_CONTENT_KEY`, `CAPSA_CONTENT_KEY_FILE`): capsa stores plaintext and nothing reads a value 0.1.0 sealed.
 - `CAPSA_DATABASE_URL`, the embedded migrations and `CAPSA_VECTOR_EF_SEARCH`.

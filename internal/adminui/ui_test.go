@@ -35,14 +35,6 @@ func get(method, path string) *httptest.ResponseRecorder {
 	return rec
 }
 
-// getLegacy asks the mount /admin/legacy/ as the server strips it of its
-// prefix: the old page at "/" and its assets under "/static/".
-func getLegacy(method, path string) *httptest.ResponseRecorder {
-	rec := httptest.NewRecorder()
-	LegacyHandler().ServeHTTP(rec, httptest.NewRequest(method, path, http.NoBody))
-	return rec
-}
-
 func mediaType(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
 	ct := rec.Header().Get("Content-Type")
@@ -100,7 +92,7 @@ func TestHandlerServesConsole(t *testing.T) {
 		{"GET", "/assets/../ui.go", http.StatusNotFound, "text/plain", ""},
 		{"GET", "/assets/%2e%2e/ui.go", http.StatusNotFound, "text/plain", ""},
 		// The sources' hash stays out of the binary, and the old page's files
-		// are the legacy mount's alone.
+		// went with it: a bookmark of its script is a file that is not there.
 		{"GET", "/.build-hash", http.StatusNotFound, "text/plain", ""},
 		{"GET", "/static/app.js", http.StatusNotFound, "text/plain", ""},
 		{"GET", "/ui.go", http.StatusNotFound, "text/plain", ""},
@@ -424,26 +416,22 @@ func sourcesHash(t *testing.T, dir string) string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
-// TestEveryAssetIsServed: every file of the bundle and of the old page is
-// embedded, reachable, and typed.
+// TestEveryAssetIsServed: every file of the bundle is embedded, reachable,
+// and typed — and nothing else is in the binary (the old page's files went
+// with the page).
 func TestEveryAssetIsServed(t *testing.T) {
+	const name = "the bundle"
 	cases := []struct {
 		name  string
 		files fs.FS
 		get   func(method, path string) *httptest.ResponseRecorder
 		url   func(file string) string
 	}{
-		{"the bundle", assets, get, func(file string) string {
+		{name, assets, get, func(file string) string {
 			if file == "index.html" {
 				return "/"
 			}
 			return "/" + file
-		}},
-		{"the old page", legacyAssets, getLegacy, func(file string) string {
-			if file == "index.html" {
-				return "/"
-			}
-			return "/static/" + file
 		}},
 	}
 	for _, c := range cases {
@@ -467,6 +455,11 @@ func TestEveryAssetIsServed(t *testing.T) {
 	}
 	require.Contains(t, filesOf(t, assets), "index.html", "the page is embedded")
 	assert.NotContains(t, filesOf(t, assets), ".build-hash", "the sources' hash stays out of the binary")
+	// The binary carries the application alone: the old page's files (its
+	// script, its stylesheet) are gone with its mount, /admin/legacy/.
+	files := filesOf(t, assets)
+	assert.NotContains(t, files, "app.js")
+	assert.NotContains(t, files, "style.css")
 }
 
 func filesOf(t *testing.T, fsys fs.FS) []string {
@@ -482,73 +475,4 @@ func filesOf(t *testing.T, fsys fs.FS) []string {
 		return nil
 	}))
 	return files
-}
-
-// ---- the old page, served unchanged at /admin/legacy/ ----
-
-func TestLegacyMountServesTheOldPage(t *testing.T) {
-	cases := []struct {
-		method, path string
-		status       int
-		media        string
-		cache        string
-	}{
-		{"GET", "/", http.StatusOK, "text/html", "no-cache"},
-		{"GET", "/index.html", http.StatusOK, "text/html", "no-cache"},
-		{"GET", "/static/app.js", http.StatusOK, "application/javascript", "max-age=3600"},
-		{"GET", "/static/style.css", http.StatusOK, "text/css", "max-age=3600"},
-		{"GET", "/static/favicon.svg", http.StatusOK, "image/svg+xml", "max-age=3600"},
-		{"GET", "/static/missing.js", http.StatusNotFound, "text/plain", ""},
-		{"GET", "/static/../ui.go", http.StatusNotFound, "text/plain", ""},
-		{"GET", "/ui.go", http.StatusNotFound, "text/plain", ""},
-		{"POST", "/", http.StatusMethodNotAllowed, "text/plain", ""},
-	}
-	for _, c := range cases {
-		t.Run(c.method+" "+c.path, func(t *testing.T) {
-			rec := getLegacy(c.method, c.path)
-			assert.Equal(t, c.status, rec.Code)
-			assert.Equal(t, c.media, mediaType(t, rec))
-			assert.Equal(t, c.cache, rec.Header().Get("Cache-Control"))
-			assertSecure(t, rec)
-		})
-	}
-	page := getLegacy(http.MethodGet, "/").Body.String()
-	assert.Contains(t, page, "<title>capsa admin</title>")
-	assert.Contains(t, page, `<script src="static/app.js" defer></script>`)
-	assert.Contains(t, page, `<link rel="stylesheet" href="static/style.css">`)
-	assert.Contains(t, page, "The capsa admin console needs JavaScript.")
-	// The policy has no unsafe-inline: the old page carries none either.
-	assert.NotContains(t, page, "<style")
-	assert.NotRegexp(t, styleAttribute, page)
-	assert.NotRegexp(t, handlerAttribute, page)
-	scripts := regexp.MustCompile(`<script\b[^>]*>`).FindAllString(page, -1)
-	require.Len(t, scripts, 1, "one script, the application")
-}
-
-// TestOldPageTalksToTheAdminRoutes guards the contract between the old page
-// and the admin API: the routes it calls, with the methods the API answers.
-func TestOldPageTalksToTheAdminRoutes(t *testing.T) {
-	app, err := fs.ReadFile(legacyAssets, "app.js")
-	require.NoError(t, err)
-	for _, call := range []string{
-		"api('/status')", "api('/stats')", "api('/bundles'", "api('/search?' + query.toString())",
-		`method: 'PUT'`, "expected_version", "api('/tokens'", "api('/queries?limit='", "api('/audit?limit='", "/concepts/' + encPath(",
-		"/episodes?limit='", "/episodes/consolidate'", `method: 'POST'`, "episodes_waiting",
-	} {
-		assert.Contains(t, string(app), call)
-	}
-	assert.NotContains(t, string(app), "fetch('http")
-	assert.NotContains(t, string(app), `fetch("http`)
-}
-
-// TestOldPageRendersTextOnly guards the one rule the old page keeps: API
-// strings reach the DOM through textContent, never through an HTML parser.
-func TestOldPageRendersTextOnly(t *testing.T) {
-	app, err := fs.ReadFile(legacyAssets, "app.js")
-	require.NoError(t, err)
-	for _, forbidden := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "javascript:"} {
-		assert.NotContains(t, string(app), forbidden)
-	}
-	assert.Contains(t, string(app), "textContent")
-	assert.Contains(t, string(app), "sessionStorage")
 }
