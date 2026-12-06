@@ -41,10 +41,14 @@ and Fixed.
   `capsa export --skills`.
 - **linter** — `capsa lint`: 47 rules with stable ids, and an error is non-conformance alone; `--format text|json|sarif`,
   `--rules`, `--strict`, `--fix` (a dry run that writes only with `--yes`); `okf_lint` over MCP.
-- **console** — A React application whose bundle is in the binary, behind a login (`capsa user add`): seven screens —
-  Search, Browse, Board, Queue, State, Logs, Tokens — and the admin API they read: the change feed, the query log, the
-  board and a card's editor, the inbox, the notes, a concept's versions and chunks, the indexing's figures. The old
-  page is gone.
+- **console** — A React application whose bundle is in the binary, behind a login (`capsa user add`): nine screens —
+  Search, Browse, Board, Queue, State, Logs, Tokens, Map and Pulse — and the admin API they read: the change feed, the
+  query log, the board and a card's editor, the inbox, the notes, a concept's versions and chunks, the indexing's
+  figures, a bundle's map, a month of the feed and of the query log counted, and the queue's funnel. The old page is
+  gone.
+- **site** — The landing page redesigned (its author's page on `main`'s facts): an interactive search example — how a
+  match and a linked note answer a question together —, a setup request to copy for an assistant, and an optional
+  galaxy of up to 72 linked notes.
 - **local model** — The Compose profile `local-embeddings`, opt-in: Text Embeddings Inference serving `BAAI/bge-m3`
   on the CPU, no key — 82.9 % R@5 through the product against the hosted default's 88.6 % the same day.
 - **export** — `capsa export --since CURSOR` brings a folder in step with the change feed (journal 039).

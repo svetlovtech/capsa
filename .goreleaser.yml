@@ -176,7 +176,7 @@ release:
 
     - **The store is HelixDB** — one server you run yourself (HelixDB 3.9.0, the image `ghcr.io/helixdb/helixdb:v0.0.21`), with a vector index and BM25 over the chunks' text. A write is one request that carries its audit row, and the change feed (`memory_changes`) reads it. PostgreSQL, pgvector and pg_search are gone.
     - **A search by meaning and by words** — an embedding and a sort, no model called in the path: 80.0 % R@5 with the vectors, 88.6 % with the recipe `v2` that ships, 90.0 % with `rerank-3-lite` (a cross-encoder, opt-in), 58.6 % by the words alone — the benchmark corpus through the product (`docs/eval/helixdb.md`, `docs/eval/presets.md`).
-    - **The console** — a React application in the binary, behind a login: search, browse, the task board, the consolidation queue, the indexing's state, the logs, the tokens.
+    - **The console** — a React application in the binary, behind a login: search, browse, the task board, the consolidation queue, the indexing's state, the logs, the tokens, a bundle's map and the pulse of a month — nine screens.
     - **Tasks and skills** — `type: Task` concepts with an atomic claim and a lease; `type: Skill` concepts as folders of files, behind a scope of their own.
     - **The OKF linter** — `capsa lint`: 47 rules, a fix that writes only with `--yes`, SARIF for code scanning.
     - **MCP 2026-07-28**, over Streamable HTTP at `/mcp` and over stdio (`capsa mcp`), on the official Go SDK: twenty-one tools in five groups, a byte budget on every answer, `expected_version` and `derived_from` on the writes.
