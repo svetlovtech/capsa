@@ -141,5 +141,9 @@ in `808188a` — 47 checks against the stub, then 52, 0 failures, against a
 live instance on 2026-12-06 (a login, four tasks created through the admin
 API, an agent over `/mcp`), the drive finding one defect more, the grip's
 dots under the 4.5:1 of AA, fixed in `03c793b`; its measures in `0ca1def`
-(`docs/design.md`). Not built yet: the card's editor and the newest note on
+(`docs/design.md`). The card's editor (2026-12-06): the service and the
+routes in `665876c`, the screen in `b620934`
+(`internal/service/board.go`, `internal/api/board.go`,
+`internal/adminui/ui/src/board.jsx`) — one write, `PutConcept`'s, under
+journal 021's rule, its row `concept.edit`. Not built yet: the newest note on
 the card.
