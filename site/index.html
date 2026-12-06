@@ -80,7 +80,7 @@
           <a class="btn btn-primary" href="https://github.com/svetlovtech/capsa">Get capsa on GitHub</a>
           <a class="btn btn-secondary" href="#quickstart">The five-minute path</a>
         </div>
-        <p class="note">Apache-2.0 · Go 1.27 · HelixDB v0.0.21 · Linux, macOS, Windows · Docker Compose, the <code>edge</code> image, <code>go install</code><br>Status on 2026-12-05: <code>main</code> is the build on HelixDB, and it has no release yet: the one release there was, v0.1.0, ran on a store that is gone and was removed.</p>
+        <p class="note">Apache-2.0 · Go 1.27 · HelixDB 3.9.0 · Linux, macOS, Windows · Docker Compose, the <code>edge</code> image, <code>go install</code><br>Status on 2026-12-05: <code>main</code> is the build on HelixDB, and it has no release yet: the one release there was, v0.1.0, ran on a store that is gone and was removed.</p>
         </div>
         <ul class="who">
           <li><span class="who-for">for a coding agent</span>that should find what it was told last week, by meaning, in any language the embedding model covers</li>
@@ -527,7 +527,7 @@ docker exec capsa /capsa doctor</code></pre><button type="button" class="btn btn
  "warnings": ["…"], "embeddings": {"base_url": "http://127.0.0.1:11434/v1", "model": "bge-m3", "dim": 1024, "api_key": "empty",
  "vector_search": true}}</span></code></pre>
         </div>
-        <p class="note term-note">The commands ran on 2026-12-05 against a scratch server of HelixDB v0.0.21, on a host with no embeddings endpoint. The outputs are the tool's own keys, on fewer lines and trimmed with <code>…</code>; the import's <code>pending_chunks</code> and <code>embedded</code> are what an endpoint gives: the run printed 3 and 0. <button type="button" class="btn btn-quiet copy-btn" data-copy-target="term-path" aria-label="Copy the five-minute path">Copy the five-minute path</button></p>
+        <p class="note term-note">The commands ran on 2026-12-05 against a scratch server of HelixDB 3.9.0, on a host with no embeddings endpoint. The outputs are the tool's own keys, on fewer lines and trimmed with <code>…</code>; the import's <code>pending_chunks</code> and <code>embedded</code> are what an endpoint gives: the run printed 3 and 0. <button type="button" class="btn btn-quiet copy-btn" data-copy-target="term-path" aria-label="Copy the five-minute path">Copy the five-minute path</button></p>
 
 <details class="clients">
           <summary>Connect an MCP client, or let the CLI print the entry</summary>
@@ -638,7 +638,7 @@ docker exec capsa /capsa doctor</code></pre><button type="button" class="btn btn
     <section class="section full" id="proof" aria-labelledby="proof-title">
       <div class="section-head">
         <h2 id="proof-title">Measured, blind, on a real corpus</h2>
-        <p>75 questions over a real OKF bundle of 899 files, 898 concepts and 5,758 chunks, written by a separate agent that knew nothing of the retrieval methods. 70 answerable, each with one gold file; 5 not. Every figure below was measured on 2026-12-05 through the product, on HelixDB v0.0.21: <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/helixdb.md">docs/eval/helixdb.md</a>.</p>
+        <p>75 questions over a real OKF bundle of 899 files, 898 concepts and 5,758 chunks, written by a separate agent that knew nothing of the retrieval methods. 70 answerable, each with one gold file; 5 not. Every figure below was measured on 2026-12-05 through the product, on HelixDB 3.9.0: <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/helixdb.md">docs/eval/helixdb.md</a>.</p>
       </div>
       <div class="section-body">
         <div class="bars demo" id="bars" data-demo="bars" data-step="3">
@@ -652,7 +652,7 @@ docker exec capsa /capsa doctor</code></pre><button type="button" class="btn btn
         </div>
         <div class="table-wrap">
           <table>
-            <caption>Strict gold set, 70 answerable questions, measured through the product on HelixDB v0.0.21 on 2026-12-05. File-level recall: a hit is the gold file in the top-k. The method, the rows of the store before the graph and the caveats: <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/helixdb.md">docs/eval/helixdb.md</a>. <strong>The caveat:</strong> one corpus and 70 questions, so a question is 1.4 points; the question set is not published because it references private documents.</caption>
+            <caption>Strict gold set, 70 answerable questions, measured through the product on HelixDB 3.9.0 on 2026-12-05. File-level recall: a hit is the gold file in the top-k. The method, the rows of the store before the graph and the caveats: <a href="https://github.com/svetlovtech/capsa/blob/main/docs/eval/helixdb.md">docs/eval/helixdb.md</a>. <strong>The caveat:</strong> one corpus and 70 questions, so a question is 1.4 points; the question set is not published because it references private documents.</caption>
             <thead>
               <tr>
                 <th scope="col">Method</th>

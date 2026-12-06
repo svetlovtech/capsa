@@ -35,8 +35,8 @@ outside:
 
 | the user has... | path |
 |---|---|
-| Docker, and "just make it work" | **A. Docker Compose** — one HelixDB server (the image capsa is tested on, `ghcr.io/helixdb/helixdb:v0.0.21`) + capsa in one command |
-| a HelixDB server already running — theirs, a team's, or the compose file's `helix` service alone | **B. Binary + their server**. capsa is tested on v0.0.21 and builds a missing index at its start; what another version does was not verified — say so, and run `capsa doctor` (step 3) before anything else |
+| Docker, and "just make it work" | **A. Docker Compose** — one HelixDB server (HelixDB 3.9.0, the image `ghcr.io/helixdb/helixdb:v0.0.21`) + capsa in one command |
+| a HelixDB server already running — theirs, a team's, or the compose file's `helix` service alone | **B. Binary + their server**. capsa is tested on HelixDB 3.9.0 and builds a missing index at its start; what another version does was not verified — say so, and run `capsa doctor` (step 3) before anything else |
 | no Docker at all, no server | **C. Fully native** — the binary, a HelixDB server on the host (the image's binary or a container), Ollama for embeddings, a service unit to keep it running |
 Ask the user which one, in one sentence, unless the answer is obvious. Do not
 install a server unasked: offer it, and let them choose. All three paths end in the same steps 2–8.
@@ -53,7 +53,8 @@ docker compose ps                # helix running, capsa running
 
 The clone is needed: the compose file builds the image from the checkout
 (`build: .`), so a directory that holds only `docker-compose.yml` fails with
-`failed to read dockerfile`. It starts `ghcr.io/helixdb/helixdb:v0.0.21` —
+`failed to read dockerfile`. It starts the HelixDB 3.9.0 image
+(`ghcr.io/helixdb/helixdb:v0.0.21`) —
 the HelixDB server capsa is tested on, its graph on the named volume `helixdata`,
 telemetry off — and capsa on `127.0.0.1:8116`; the server itself is published
 on `127.0.0.1:6969` (`CAPSA_HELIX_PORT` overrides the port), for a CLI on the
@@ -126,7 +127,7 @@ capsa version
 
 ### Path C — fully native (no Docker anywhere)
 
-**A HelixDB server on the host: v0.0.21, the version capsa is tested on.** The
+**A HelixDB server on the host: HelixDB 3.9.0, the version capsa is tested on.** The
 server is one binary, `helix-server`, and a directory that keeps its graph;
 there is nothing to create inside it — capsa builds the graph's indexes at its
 first start, and there are no migrations. How the binary gets onto the host,
