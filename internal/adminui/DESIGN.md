@@ -570,7 +570,8 @@ token, so such a token could not enter the console at all.
    sideways scroll; no console or page error; the dark mode. It found the
    axis's names wrapping in their narrow columns (fixed: the month on the
    first and on the first named day of a month, the day alone elsewhere —
-   not re-driven on the fix's build). Not run: the three older columns lit
+   driven again on the fix's build: 73 checks, 0 failures). Not run: the
+   three older columns lit
    and more than one day of the window holding something — a stand cannot
    show them; a hover (the marks carry a native `title`); the AA gate.
 
