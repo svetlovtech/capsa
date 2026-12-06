@@ -329,8 +329,10 @@ export default function PulseScreen() {
   const changes = pulse?.changes
   const hours = pulse?.queries
   const shown = (row) => !day || dayOf(row.created_at) === day
-  const auditRows = (audit || []).filter(shown).slice(0, ROWS_SHOWN)
-  const queryRows = (queries || []).filter(shown).slice(0, ROWS_SHOWN)
+  const auditShown = (audit || []).filter(shown)
+  const queryShown = (queries || []).filter(shown)
+  const auditRows = auditShown.slice(0, ROWS_SHOWN)
+  const queryRows = queryShown.slice(0, ROWS_SHOWN)
 
   return (
     <View title="Pulse">
@@ -366,7 +368,8 @@ export default function PulseScreen() {
       {byServer && (
         <p className="state">
           Counted by capsa{listingError ? ` — the rows need an unrestricted admin token (capsa answered ${listingError.status}).` : ' — a listing is cut at its page.'}
-          {changes?.cut ? ` The window holds more than capsa read: the newest ${changes.rows} changes and ${hours?.rows} searches are counted, from ${changes.oldest}.` : ''}
+          {changes?.cut ? ` The window holds more changes than capsa read: the newest ${changes.rows} are counted, from ${changes.oldest}.` : ''}
+          {hours?.cut ? ` The window holds more searches than capsa read: the newest ${hours.rows} are counted, from ${hours.oldest}.` : ''}
         </p>
       )}
 
@@ -590,6 +593,11 @@ export default function PulseScreen() {
                 ))}
               </tbody>
             </table>
+            {auditShown.length > auditRows.length && (
+              <p className="state">
+                {auditRows.length} of {auditShown.length} changes shown; {auditShown.length - auditRows.length} more are not listed.
+              </p>
+            )}
           </div>
           <div className="table-wrap">
             <table className="table">
@@ -632,6 +640,11 @@ export default function PulseScreen() {
                 ))}
               </tbody>
             </table>
+            {queryShown.length > queryRows.length && (
+              <p className="state">
+                {queryRows.length} of {queryShown.length} searches shown; {queryShown.length - queryRows.length} more are not listed.
+              </p>
+            )}
           </div>
         </div>
       </section>
