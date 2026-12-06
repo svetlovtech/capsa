@@ -24,6 +24,13 @@ const GOLDEN = Math.PI * (3 - Math.sqrt(5))
 // A ring marks these trust tiers (the grammar: human-reviewed and verified).
 const RING = new Set(['human-reviewed', 'verified'])
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
+// fit is a text with an ellipsis when it is wider than the box it is drawn in.
+const fit = (ctx, text, max) => {
+  if (ctx.measureText(text).width <= max) return text
+  let end = text.length
+  while (end > 1 && ctx.measureText(`${text.slice(0, end)}…`).width > max) end -= 1
+  return `${text.slice(0, end)}…`
+}
 // hueOf is a type's place around the wheel: its name, hashed — the same on
 // every load, and a type keeps its hue wherever it is drawn.
 const hueOf = (type) => {
@@ -238,15 +245,20 @@ function drawMap(canvas, m) {
     const facts = `${statusWord(n.status, n.type)} · ${n.type} · ${n.chunks} chunks · ${n.degree} links`
     const body = token('--font-body')
     const mono = token('--font-mono')
+    // The box is as wide as its longest line and no wider than the canvas, and
+    // it stays inside it: a long title is cut with an ellipsis, never by the edge.
+    const room = w - 36
     ctx.font = `600 13px ${body}`
-    const tw = ctx.measureText(title).width
+    const head = fit(ctx, title, room)
     ctx.font = `12px ${mono}`
-    const pw = ctx.measureText(n.path).width
-    const bw = Math.ceil(Math.max(tw, pw, 200)) + 20
+    const where = fit(ctx, n.path, room)
+    ctx.font = `600 13px ${body}`
+    const bw = Math.ceil(Math.max(ctx.measureText(where).width, ctx.measureText(head).width, 200)) + 20
     const bh = 58
     let bx = sx(hovered) + radiusOf(n) + 12
     const by = clamp(sy(hovered) - bh / 2, 8, h - bh - 8)
     if (bx + bw > w - 8) bx = sx(hovered) - radiusOf(n) - 12 - bw
+    bx = clamp(bx, 8, w - bw - 8)
     ctx.globalAlpha = 1
     ctx.fillStyle = surface
     ctx.strokeStyle = border
@@ -254,13 +266,12 @@ function drawMap(canvas, m) {
     ctx.fillRect(bx, by, bw, bh)
     ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1)
     ctx.fillStyle = fg
-    ctx.font = `600 13px ${body}`
-    ctx.fillText(title, bx + 10, by + 20, bw - 20)
+    ctx.fillText(head, bx + 10, by + 20)
     ctx.fillStyle = muted
     ctx.font = `12px ${mono}`
-    ctx.fillText(n.path, bx + 10, by + 37, bw - 20)
+    ctx.fillText(where, bx + 10, by + 37)
     ctx.font = `12px ${body}`
-    ctx.fillText(facts, bx + 10, by + 50, bw - 20)
+    ctx.fillText(fit(ctx, facts, bw - 20), bx + 10, by + 50)
   }
 }
 

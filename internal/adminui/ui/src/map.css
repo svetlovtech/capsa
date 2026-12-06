@@ -229,6 +229,12 @@
   overflow-wrap: anywhere;
 }
 
+/* A line of the frontmatter is one long token at times — a path, an id: in the
+   reader it wraps where it must, and the page does not scroll sideways. */
+.map-reader .fm-line {
+  overflow-wrap: anywhere;
+}
+
 .map-facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
