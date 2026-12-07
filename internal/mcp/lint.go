@@ -52,33 +52,13 @@ type lintOutput struct {
 
 func (s *Server) lint(ctx context.Context, _ *gomcp.CallToolRequest, in lintInput) (*gomcp.CallToolResult, lintOutput, error) {
 	var out lintOutput
-	switch in.Fix {
-	case "", "none", "dry_run", fixApply:
-	default:
-		return invalid("okf_lint", "unknown fix %q: none, dry_run or apply", in.Fix), out, nil
+	if res := lintFixMode(in.Fix); res != nil {
+		return res, out, nil
 	}
-	fixing := in.Fix == "dry_run" || in.Fix == fixApply
-
 	// A draft: the rules of one file, with nothing of the bundle around it.
 	if in.Content != "" {
-		if in.Bundle != "" {
-			return invalid("okf_lint", "give content (a draft) or bundle (a stored bundle), not both"), out, nil
-		}
-		if fixing {
-			return invalid("okf_lint", "a draft cannot be fixed here: fix works on a stored bundle (write the fixed text with memory_store)"), out, nil
-		}
-		if in.Path == "" {
-			return invalid("okf_lint", "a draft needs path: the concept id memory_store would store it under"), out, nil
-		}
-		findings := s.svc.LintContent(in.Path, in.Content, okf.LintOptions{})
-		if findings == nil {
-			findings = []okf.Finding{}
-		}
-		out.LintReport = service.LintReport{Source: lintSourceContent, Findings: findings, Files: 1}
-		out.count(findings)
-		return nil, out, nil
+		return s.lintDraft(in)
 	}
-
 	tok, res := s.require(ctx, store.ScopeRead)
 	if res != nil {
 		return res, out, nil
@@ -90,44 +70,98 @@ func (s *Server) lint(ctx context.Context, _ *gomcp.CallToolRequest, in lintInpu
 			return res, out, nil
 		}
 	}
+	if res := s.lintBundle(ctx, tok, in, &out); res != nil {
+		return res, out, nil
+	}
+	out.fitFindings(s)
+	return nil, out, nil
+}
+
+// lintFixMode refuses a fix mode the tool does not know: none, dry_run or apply.
+func lintFixMode(fix string) *gomcp.CallToolResult {
+	switch fix {
+	case "", "none", "dry_run", fixApply:
+		return nil
+	}
+	return invalid("okf_lint", "unknown fix %q: none, dry_run or apply", fix)
+}
+
+// lintDraft lints a draft: the rules of one file, with nothing of the bundle
+// around it. A draft is never fixed here — a fix is stored, and a draft is not.
+func (s *Server) lintDraft(in lintInput) (*gomcp.CallToolResult, lintOutput, error) {
+	var out lintOutput
+	fixing := in.Fix == "dry_run" || in.Fix == fixApply
+	if in.Bundle != "" {
+		return invalid("okf_lint", "give content (a draft) or bundle (a stored bundle), not both"), out, nil
+	}
+	if fixing {
+		return invalid("okf_lint", "a draft cannot be fixed here: fix works on a stored bundle (write the fixed text with memory_store)"), out, nil
+	}
+	if in.Path == "" {
+		return invalid("okf_lint", "a draft needs path: the concept id memory_store would store it under"), out, nil
+	}
+	findings := s.svc.LintContent(in.Path, in.Content, okf.LintOptions{})
+	if findings == nil {
+		findings = []okf.Finding{}
+	}
+	out.LintReport = service.LintReport{Source: lintSourceContent, Findings: findings, Files: 1}
+	out.count(findings)
+	return nil, out, nil
+}
+
+// lintBundle lints a stored bundle — with its safe fixes when the mode is a
+// fix — and keeps one concept's findings when the call names a path. A refusal
+// or a failure is the answer; nil when the report is in out.
+func (s *Server) lintBundle(ctx context.Context, tok *store.Token, in lintInput, out *lintOutput) *gomcp.CallToolResult {
 	var (
 		rep   *service.LintReport
 		fixed []service.FixedConcept
 		err   error
 	)
-	if fixing {
+	if in.Fix == "dry_run" || in.Fix == fixApply {
 		if in.Path != "" {
-			return invalid("okf_lint", "fix works on a whole bundle: drop path, or lint the concept without fix"), out, nil
+			return invalid("okf_lint", "fix works on a whole bundle: drop path, or lint the concept without fix")
 		}
 		if rep, fixed, err = s.svc.FixBundle(ctx, tok, in.Bundle, in.Fix == fixApply); err != nil {
-			return fail("okf_lint", err), out, nil
+			return fail("okf_lint", err)
 		}
 		out.Fixes = fixed
 	} else if rep, err = s.svc.LintBundle(ctx, tok, in.Bundle, okf.LintOptions{}); err != nil {
-		return fail("okf_lint", err), out, nil
+		return fail("okf_lint", err)
 	}
 	out.LintReport = *rep
-	if in.Path != "" {
-		// One concept: the service lints the bundle (the rules that need
-		// the neighbours run); the report keeps that path's findings.
-		if _, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path); err != nil {
-			return fail("okf_lint", err), out, nil
-		}
-		onlyPath(&out.LintReport, in.Path)
+	return s.lintConcept(ctx, tok, in, out)
+}
+
+// lintConcept keeps the findings of the one concept a path names: the service
+// lints the whole bundle (the rules that need the neighbours run), and a
+// missing concept is an error, never an empty report that reads as clean.
+func (s *Server) lintConcept(ctx context.Context, tok *store.Token, in lintInput, out *lintOutput) *gomcp.CallToolResult {
+	if in.Path == "" {
+		return nil
 	}
-	if out.Findings == nil {
-		out.Findings = []okf.Finding{}
+	if _, err := s.svc.GetConcept(ctx, tok, in.Bundle, in.Path); err != nil {
+		return fail("okf_lint", err)
 	}
-	total := len(out.Findings)
-	out.Findings = fitRows(s, out.Findings, func(rows []okf.Finding) any {
-		o := out
-		o.Findings = rows
-		return &o
+	onlyPath(&out.LintReport, in.Path)
+	return nil
+}
+
+// fitFindings cuts the findings to the byte budget — the longest prefix that
+// fits — and says so with truncated and the count the lint found.
+func (o *lintOutput) fitFindings(s *Server) {
+	if o.Findings == nil {
+		o.Findings = []okf.Finding{}
+	}
+	total := len(o.Findings)
+	o.Findings = fitRows(s, o.Findings, func(rows []okf.Finding) any {
+		c := *o
+		c.Findings = rows
+		return &c
 	})
-	if len(out.Findings) < total {
-		out.Truncated, out.FindingsTotal = true, total
+	if len(o.Findings) < total {
+		o.Truncated, o.FindingsTotal = true, total
 	}
-	return nil, out, nil
 }
 
 // count totals findings by severity.
