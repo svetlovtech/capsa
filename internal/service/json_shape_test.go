@@ -52,6 +52,7 @@ var neverJSON = map[string]string{
 	"store.ChunkKey":       "where a pass over the pending chunks resumes: a chunk's place, built by the service",
 	"store.EdgeInput":      "an edge to store, computed by the service",
 	"store.Filter":         "the parameters of the searches' WHERE clause, built by the service",
+	"store.EpisodeFilter":  "the episode log's window, actor, text and waiting flag: the route reads them from the query and builds it, and nothing marshals it",
 	"store.TypedQuery":     "the page of a typed listing, built by the service",
 	"store.WriteOptions":   "the conditions of a concept write, built by the service",
 	"store.AuditRow":       "what a write records with itself, built by the service",
