@@ -78,7 +78,12 @@ with the current one marked (`aria-current`), who is signed in and Sign out
 at the foot. Between 760 and 960 the rail stays; **under 760 it is one
 control**: «Menu · Tasks», the current section named, opening the seven as a
 list under the bar — the bar takes one row, not four (the review: nine links
-and the chrome took half of a phone's first screen). The route is the URL; a
+and the chrome took half of a phone's first screen). **As built:** the row
+holds the brand, the control and Sign out; the list opens under the bar with
+the current one marked, and the control's `aria-expanded` and
+`aria-controls` say the state; Escape closes it and the focus returns to the
+control, a choice closes it and the focus goes to the screen's heading, and a
+change of route closes it. The route is the URL; a
 render moves the focus to the view's heading; an unknown route says that no
 screen lives there and offers the way home. In a section of two screens the
 switcher is two links under the lede — **Catalogue · Map**, **The feed ·
@@ -477,19 +482,28 @@ name.
 
 ### The narrow screen
 
-Under 760px: the rail is the one control of «The navigation»; the switcher
-wraps under the lede; **the board is a list by a status** — a select with
-the counts, one column's cards as rows, full width, the lease never clipped;
-**a table's first column stays** while the rest scrolls inside the wrapper
-(`position: sticky`), the wrapper's cut edge a rule of the strong border —
-a table cut with no sign that it scrolls is the review's finding; a note's
-text on a row is the row's full width, never one word a line (Today's list
-is the model); a figure and its reason stack. Between 760 and 960 the two
+Under 760px: the rail is the one control of «The navigation» — the bar's one
+row holds the brand, «Menu · <the current section>» and Sign out; the
+switcher wraps under the lede; **the board is a list by a status** — a select
+with the columns' names and counts, one column's cards as rows, full width,
+the lease never clipped, and a write on a card leaves its column shown and
+focused; **a table's first column stays** while the rest scrolls inside the
+wrapper (`position: sticky`), the wrapper's cut edge a rule of the strong
+border — a table cut with no sign that it scrolls is the review's finding; a
+note's text on a row is the row's full width, never one word a line (Today's
+list is the model); a figure and its reason stack. Pulse's timeline names its
+last day whole at every width: the label is anchored to the axis's right end,
+and a label that would run into it is not drawn. Between 760 and 960 the two
 panes stack, as built.
+
+**Measured, not changed** (2026-12-07, at 390): a note's text on Notes is
+334px of its row's 341, the age and the actor on a line above it; the figures
+of Today, Activity and State already stack — Today's is a sentence that
+wraps, State's value is a block over its reason.
 
 ```
 ┌──────────────────────────────────────┐
-│ ≡ capsa admin · Tasks        Sign out│
+│ ≡ capsa  Menu · Tasks        Sign out│
 │ Tasks · guide                        │
 │ [In progress ▾] · updated 3 s ago    │
 │ ───────────────────────────────────  │
@@ -672,8 +686,9 @@ The shell: the brand at the top, the sections under it with the current one
 marked (`aria-current`), who is signed in and Sign out at the foot — it asks
 once in the dialog. The route is the URL; a render moves the focus to the
 view's heading; an unknown route says that no screen lives there and offers
-the way home. Under 960px the two panes stack; under 760px the rail becomes
-a bar — the sections wrap above the view, and nothing scrolls sideways. The
+the way home. Under 960px the two panes stack; under 760px the rail is one
+control — «Menu · <the current section>» in the bar's one row, opening the
+sections as a list under it — and nothing scrolls sideways. The
 page is complete without JavaScript only as its notice.
 
 **The first screen is Today** (`/`, `home.jsx`). The owner's case is a person
