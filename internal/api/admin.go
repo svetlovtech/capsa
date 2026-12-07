@@ -36,73 +36,24 @@ type Handler struct {
 // NewHandler creates the handler.
 func NewHandler(svc *service.Service) *Handler { return &Handler{svc: svc} }
 
-// Register mounts the admin routes on the mux, each behind the admin scope.
+// Register mounts the table of routes (routes): a line of the admin API
+// under /api/admin behind the admin scope — route for route as before, the
+// console's tests the proof — and a line of /api/v1 under its own scope,
+// behind the bearer gate alone: the door of an automation reads no cookie.
+// GET /api/v1 answers the index.
 func (h *Handler) Register(mux *http.ServeMux) {
-	route := func(method, pattern string, next http.HandlerFunc) {
-		mux.Handle(method+" "+Prefix+pattern, bearer.WrapAdmin(h.svc, store.ScopeAdmin, next))
+	for _, rt := range h.routes() {
+		if rt.planned {
+			continue // in the table and in the document, on no server yet
+		}
+		if rt.admin {
+			mux.Handle(rt.method+" "+Prefix+rt.pattern, bearer.WrapAdmin(h.svc, store.ScopeAdmin, rt.h))
+		}
+		if rt.v1 {
+			mux.Handle(rt.method+" "+V1Prefix+rt.pattern, bearer.Wrap(h.svc, rt.scope, throughV1(rt.h)))
+		}
 	}
-	route("GET", "/bundles", h.listBundles)
-	route("POST", "/bundles", h.createBundle)
-	route("DELETE", "/bundles/{slug}", h.deleteBundle)
-	route("GET", "/bundles/{slug}/concepts", h.listConcepts)
-	route("GET", "/bundles/{slug}/concepts/{path...}", h.getConcept)
-	route("PUT", "/bundles/{slug}/concepts/{path...}", h.putConcept)
-	// A concept's versions and chunks are named by the path after the kind:
-	// the mux cannot follow a {path...} wildcard with a literal, so
-	// …/concepts/{path...}/versions is no pattern it takes. One version is
-	// the singular, its number before the path: …/versions/{n}/{path...}
-	// would take every two-segment path of the list.
-	route("GET", "/bundles/{slug}/versions/{path...}", h.listVersions)
-	route("GET", "/bundles/{slug}/version/{n}/{path...}", h.getVersion)
-	route("GET", "/bundles/{slug}/chunks/{path...}", h.listChunks)
-	route("GET", "/bundles/{slug}/lease/{path...}", h.getLease)
-	// The map of the bundle: its concepts as stars and its links as lines.
-	route("GET", "/bundles/{slug}/graph", h.bundleGraph)
-	// The pulse's counts: a token's bundles, never the whole installation.
-	route("GET", "/pulse", h.pulse)
-	route("GET", "/bundles/{slug}/episodes", h.listEpisodes)
-	// The queue as the agent's inbox (the literal wins over the id below
-	// it), then one waiting episode by its id.
-	route("GET", "/bundles/{slug}/episodes/inbox", h.inbox)
-	// The queue counted: what waits by age, and what came out by outcome.
-	route("GET", "/bundles/{slug}/episodes/funnel", h.funnel)
-	route("GET", "/bundles/{slug}/episodes/{id}", h.inboxEpisode)
-	route("POST", "/bundles/{slug}/episodes/consolidate", h.consolidateEpisodes)
-	route("GET", "/search", h.search)
-	route("GET", "/status", h.status)
-	route("GET", "/bundles/{slug}/lint", h.lintBundle)
-	route("POST", "/bundles/{slug}/lint/fix", h.lintFix)
-	route("GET", "/bundles/{slug}/tasks", h.listTasks)
-	route("GET", "/bundles/{slug}/tasks/board", h.taskBoard)
-	route("POST", "/bundles/{slug}/tasks/move", h.taskMove)
-	route("GET", "/bundles/{slug}/tasks/edit", h.taskForm)
-	route("POST", "/bundles/{slug}/tasks/edit", h.taskEdit)
-	route("POST", "/bundles/{slug}/tasks", h.createTask)
-	// A transition names its action in the path and the task in the body: the
-	// mux cannot follow a {...} wildcard with a literal, so a task's path
-	// cannot be followed by /claim.
-	route("POST", "/bundles/{slug}/tasks/claim", h.claimTask)
-	route("POST", "/bundles/{slug}/tasks/claim-next", h.claimNextTask)
-	route("POST", "/bundles/{slug}/tasks/renew", h.renewTask)
-	route("POST", "/bundles/{slug}/tasks/complete", h.completeTask)
-	route("POST", "/bundles/{slug}/tasks/fail", h.failTask)
-	route("POST", "/bundles/{slug}/tasks/release", h.releaseTask)
-	route("POST", "/bundles/{slug}/tasks/cancel", h.cancelTask)
-	route("POST", "/bundles/{slug}/tasks/reopen", h.reopenTask)
-	route("POST", "/bundles/{slug}/tasks/reorder", h.reorderTask)
-	// The journal of a task: the task's path is in the query and in the
-	// body, as the transitions' — a task's path cannot be followed by a
-	// literal.
-	route("GET", "/bundles/{slug}/tasks/notes", h.listTaskNotes)
-	route("POST", "/bundles/{slug}/tasks/notes", h.addTaskNote)
-	route("GET", "/tokens", h.listTokens)
-	route("POST", "/tokens", h.createToken)
-	route("DELETE", "/tokens/{id}", h.revokeToken)
-	route("GET", "/stats", h.stats)
-	route("GET", "/queries", h.queries)
-	route("GET", "/queries/{id}", h.query)
-	route("GET", "/changes", h.changes)
-	route("GET", "/audit", h.audit)
+	mux.Handle("GET "+V1Prefix, bearer.Wrap(h.svc, "", http.HandlerFunc(h.v1Index)))
 	h.registerLogin(mux) // the login's three routes, outside the bearer
 }
 
@@ -157,7 +108,7 @@ func (h *Handler) deleteBundle(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) listConcepts(w http.ResponseWriter, r *http.Request) {
 	out, err := h.svc.ListConcepts(r.Context(), adminToken(r), r.PathValue("slug"), r.URL.Query().Get("prefix"),
 		r.URL.Query().Get("include_deprecated") == "true")
-	respond(w, map[string]any{"concepts": out}, err)
+	respond(w, conceptListView{Concepts: out}, err)
 }
 
 func (h *Handler) getConcept(w http.ResponseWriter, r *http.Request) {
@@ -178,10 +129,7 @@ func (h *Handler) putConcept(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	var req struct {
-		Content         string `json:"content"`
-		ExpectedVersion *int   `json:"expected_version"`
-	}
+	var req conceptPutBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
 		return
@@ -214,9 +162,9 @@ func (h *Handler) putConcept(w http.ResponseWriter, r *http.Request) {
 	if created {
 		status = http.StatusCreated
 	}
-	httpx.WriteJSON(w, status, map[string]any{
-		"bundle": v.Bundle, "path": v.Path, "version": v.Version, "created": created,
-		"status": v.Status, "trust_tier": v.TrustTier,
+	httpx.WriteJSON(w, status, conceptPutView{
+		Bundle: v.Bundle, Path: v.Path, Version: v.Version, Created: created,
+		Status: v.Status, TrustTier: v.TrustTier,
 	})
 }
 
@@ -276,28 +224,8 @@ type leaseView struct {
 // one filter they share, whether or not the request names a bundle. The
 // service logs the search like any other, as a memory_search call.
 func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	// rerank: "" and "on" leave the order to the server — a configured
-	// reranker ranks; "off" leaves it out of this one search.
-	var skip bool
-	switch q.Get("rerank") {
-	case "", "on":
-	case "off":
-		skip = true
-	default:
-		httpx.WriteError(w, http.StatusBadRequest, "rerank: on or off")
-		return
-	}
-	// mode names the leg — vector or word; empty is the server's choice.
-	out, err := h.svc.Search(r.Context(), adminToken(r), &service.Query{
-		Text:       q.Get("q"),
-		Bundle:     q.Get("bundle"),
-		Limit:      httpx.QueryInt(r, "limit", 0),
-		Mode:       q.Get("mode"),
-		SkipRerank: skip,
-	})
-	if err != nil {
-		respond(w, nil, err)
+	out, ok := h.searchRun(w, r)
+	if !ok {
 		return
 	}
 	// The agent's answer: the service's Result is what memory_search
@@ -317,6 +245,44 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 			EmbeddingModel: out.Hits[i].EmbeddingModel, Pending: out.Hits[i].Pending}
 	}
 	respond(w, view, nil)
+}
+
+// searchV1 is the search of /api/v1: the service's Result alone, the answer
+// memory_search gives — none of the playground's explanation is v1's shape.
+func (h *Handler) searchV1(w http.ResponseWriter, r *http.Request) {
+	if out, ok := h.searchRun(w, r); ok {
+		respond(w, out, nil)
+	}
+}
+
+// searchRun reads the query's parameters and runs the search with the
+// request's token; false when it has answered the error itself.
+func (h *Handler) searchRun(w http.ResponseWriter, r *http.Request) (*service.Result, bool) {
+	q := r.URL.Query()
+	// rerank: "" and "on" leave the order to the server — a configured
+	// reranker ranks; "off" leaves it out of this one search.
+	var skip bool
+	switch q.Get("rerank") {
+	case "", "on":
+	case "off":
+		skip = true
+	default:
+		httpx.WriteError(w, http.StatusBadRequest, "rerank: on or off")
+		return nil, false
+	}
+	// mode names the leg — vector or word; empty is the server's choice.
+	out, err := h.svc.Search(r.Context(), adminToken(r), &service.Query{
+		Text:       q.Get("q"),
+		Bundle:     q.Get("bundle"),
+		Limit:      httpx.QueryInt(r, "limit", 0),
+		Mode:       q.Get("mode"),
+		SkipRerank: skip,
+	})
+	if err != nil {
+		respond(w, nil, err)
+		return nil, false
+	}
+	return out, true
 }
 
 // searchView is the search answer as the playground reads it: what
@@ -469,12 +435,7 @@ func (h *Handler) consolidateEpisodes(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	var req struct {
-		Episodes []int64  `json:"episodes"`
-		Outcome  string   `json:"outcome"`
-		Paths    []string `json:"paths"`
-		Task     string   `json:"task"`
-	}
+	var req consolidateBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
 		return
@@ -558,9 +519,7 @@ func (h *Handler) lintFix(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	var req struct {
-		Apply bool `json:"apply"`
-	}
+	var req lintFixBody
 	if r.ContentLength != 0 {
 		if err := httpx.ReadJSON(r, &req); err != nil {
 			respond(w, nil, err)
@@ -587,7 +546,7 @@ func (h *Handler) listTasks(w http.ResponseWriter, r *http.Request) {
 	out, next, err := h.svc.ListTasks(r.Context(), adminToken(r), slug, service.TaskFilter{
 		Status: q.Get("status"), Prefix: q.Get("prefix"), Limit: httpx.QueryInt(r, "limit", 0), Cursor: q.Get("cursor"),
 	})
-	respond(w, map[string]any{"tasks": out, "next_cursor": next}, err)
+	respond(w, taskListView{Tasks: out, NextCursor: next}, err)
 }
 
 func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) {
@@ -598,10 +557,7 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	// The service's TaskInput has no JSON names of its own; the body is the
 	// task_create tool's arguments.
-	var req struct {
-		service.TaskInput
-		DependsOn []string `json:"depends_on"`
-	}
+	var req taskCreateBody
 	if err := httpx.ReadJSON(r, &req); err != nil {
 		respond(w, nil, err)
 		return
@@ -612,8 +568,8 @@ func (h *Handler) createTask(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, map[string]any{
-		"bundle": v.Bundle, "path": v.Path, "title": v.Title, "status": v.Status, "version": v.Version,
+	httpx.WriteJSON(w, http.StatusCreated, taskCreatedView{
+		Bundle: v.Bundle, Path: v.Path, Title: v.Title, Status: v.Status, Version: v.Version,
 	})
 }
 
@@ -625,18 +581,33 @@ func (h *Handler) claimNextTask(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	var req struct {
-		Prefix string `json:"prefix"`
-		Holder string `json:"holder"`
-	}
+	var req claimNextBody
 	if r.ContentLength != 0 {
 		if err := httpx.ReadJSON(r, &req); err != nil {
 			respond(w, nil, err)
 			return
 		}
 	}
-	task, err := h.svc.ClaimNextTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req.Prefix, req.Holder)
-	respond(w, map[string]any{"task": task}, err)
+	task, err := h.svc.ClaimNextTask(service.WithCaller(r.Context(), callerOf(r)), actorToken(r), slug, req.Prefix, req.Holder)
+	respond(w, claimedNext(r, task), err)
+}
+
+// claimed is a claim's answer as the door shapes it: the admin API answers
+// a claim and a renewal bare; /api/v1 answers under "task", as it answers
+// a claim-next — null when nothing is claimed.
+func claimed(r *http.Request, task *service.ClaimedTask) any {
+	if viaV1(r) {
+		return claimView{Task: task}
+	}
+	return task
+}
+
+// claimedNext is a claim-next's answer: under "task" on both doors.
+func claimedNext(r *http.Request, task *service.ClaimedTask) any {
+	if viaV1(r) {
+		return claimView{Task: task}
+	}
+	return map[string]any{"task": task}
 }
 
 // taskRef is the body of a transition: the task, and what the transition
@@ -675,8 +646,8 @@ func (h *Handler) claimTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	task, err := h.svc.ClaimTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req.Path, req.Holder)
-	respond(w, task, err)
+	task, err := h.svc.ClaimTask(service.WithCaller(r.Context(), callerOf(r)), actorToken(r), slug, req.Path, req.Holder)
+	respond(w, claimed(r, task), err)
 }
 
 // listTaskNotes reads a page of a task's journal, newest first: where the
@@ -711,10 +682,10 @@ func (h *Handler) listTaskNotes(w http.ResponseWriter, r *http.Request) {
 		notes = []store.TaskNote{} // an empty journal is a list, not null
 	}
 	if next > 0 {
-		respond(w, map[string]any{"notes": notes, "next_before": next}, nil)
+		respond(w, taskNotesView{Notes: notes, NextBefore: next}, nil)
 		return
 	}
-	respond(w, map[string]any{"notes": notes}, nil)
+	respond(w, taskNotesView{Notes: notes}, nil)
 }
 
 // addTaskNote appends a note to a task's journal under the admin actor: 201
@@ -737,7 +708,7 @@ func (h *Handler) addTaskNote(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"bundle": slug, "path": req.Path, "note": note})
+	httpx.WriteJSON(w, http.StatusCreated, taskNoteView{Bundle: slug, Path: req.Path, Note: note})
 }
 
 func (h *Handler) renewTask(w http.ResponseWriter, r *http.Request) {
@@ -750,8 +721,8 @@ func (h *Handler) renewTask(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	task, err := h.svc.RenewTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req.Path, req.Holder)
-	respond(w, task, err)
+	task, err := h.svc.RenewTask(service.WithCaller(r.Context(), callerOf(r)), actorToken(r), slug, req.Path, req.Holder)
+	respond(w, claimed(r, task), err)
 }
 
 // transition runs one of the three closers: complete, fail (with its
@@ -771,7 +742,7 @@ func (h *Handler) transition(w http.ResponseWriter, r *http.Request, run func(co
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"bundle": v.Bundle, "path": v.Path, "status": v.Status, "version": v.Version})
+	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version})
 }
 
 func (h *Handler) completeTask(w http.ResponseWriter, r *http.Request) {
@@ -795,7 +766,7 @@ func (h *Handler) failTask(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"bundle": v.Bundle, "path": v.Path, "status": v.Status, "version": v.Version})
+	httpx.WriteJSON(w, http.StatusOK, taskTransitionView{Bundle: v.Bundle, Path: v.Path, Status: v.Status, Version: v.Version})
 }
 
 func (h *Handler) releaseTask(w http.ResponseWriter, r *http.Request) {
@@ -846,19 +817,30 @@ func (h *Handler) reorderTask(w http.ResponseWriter, r *http.Request) {
 	respond(w, out, err)
 }
 
-// actorToken is the admin token under the name every write through the admin
-// API is audited and versioned with: "admin:<name>".
+// actorToken is the token under the name every write is audited and
+// versioned with: "admin:<name>" through the admin API, "api:<name>" through
+// /api/v1 — the door is named in the audit log, beside the token.
 func actorToken(r *http.Request) *store.Token {
 	tok := *adminToken(r)
 	tok.Name = adminActor(r)
 	return &tok
 }
 
-// entryCaller is what a task route names as who is calling (P3c): the entry
-// itself — a claim through the admin API is held from admin-api; the session
-// and the machine stay unknown. The route puts it on the request's context.
+// entryCaller is what a task route of the admin API names as who is calling
+// (P3c): the entry itself — a claim is held from admin-api; the session and
+// the machine stay unknown. The route puts it on the request's context.
 func entryCaller() service.Caller {
 	return service.Caller{Harness: "admin-api"}
+}
+
+// callerOf is the caller of a task route both doors share: the one the
+// request came through — http-api through /api/v1, the admin API's own
+// otherwise.
+func callerOf(r *http.Request) service.Caller {
+	if viaV1(r) {
+		return service.Caller{Harness: "http-api"}
+	}
+	return entryCaller()
 }
 
 // wholeInstallation writes the refusal for the routes that show every
@@ -923,12 +905,17 @@ func adminToken(r *http.Request) *store.Token {
 	return bearer.From(r.Context())
 }
 
-// adminActor names the token in the audit log.
+// adminActor names the token in the audit log: the door, a colon, the
+// token's name.
 func adminActor(r *http.Request) string {
-	if tok := bearer.From(r.Context()); tok != nil {
-		return "admin:" + tok.Name
+	door := "admin"
+	if viaV1(r) {
+		door = "api"
 	}
-	return "admin"
+	if tok := bearer.From(r.Context()); tok != nil {
+		return door + ":" + tok.Name
+	}
+	return door
 }
 
 // respond writes the value or the error in its HTTP shape.

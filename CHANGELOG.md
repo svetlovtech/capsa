@@ -1,5 +1,12 @@
 ## [Unreleased]
 
+### Added
+
+- **api** — An HTTP API for automations under `/api/v1`: the admin API's handlers mounted a second time, each behind the least scope that fits
+  it — `read` for a read, `write` for a write — with the token's bundle restriction on every route, an index at `GET /api/v1` naming the
+  routes the calling token may call, and a contract that is one document, [`docs/api/openapi.yaml`](docs/api/openapi.yaml), generated from
+  the handlers' own types and kept true by a test ([`docs/api.md`](docs/api.md), [`docs/journal/043`](docs/journal/043-2026-12-07-the-automations-door-is-a-contract-generated-from-the-code.md)).
+
 ### Changed
 
 - **adminui** — The first screen is **Today**: before a section is chosen it says whether capsa is answering and how the search stands (its legs, the chunks with a
