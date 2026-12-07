@@ -210,6 +210,17 @@ func ranOutOfTime(ctx context.Context, err error, size int) bool {
 // the caller can split by halving the batch is returned at once: asking for
 // the same texts again would run out of the same time.
 func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) ([][]float32, error) {
+	body, err := p.requestBody(batch, inputType)
+	if err != nil {
+		return nil, err
+	}
+	return p.withRetries(ctx, body, len(batch))
+}
+
+// requestBody is the JSON of one batch: the model, the texts, the width, and
+// the two fields the configuration asks for — input_type and, under the
+// opt-in setting, the provider's data_collection.
+func (p *OpenAI) requestBody(batch []string, inputType string) ([]byte, error) {
 	req := embeddingsRequest{Model: p.cfg.Model, Input: batch, Dimensions: p.cfg.Dim}
 	if p.cfg.InputType {
 		req.InputType = &inputType
@@ -221,33 +232,45 @@ func (p *OpenAI) request(ctx context.Context, batch []string, inputType string) 
 	if err != nil {
 		return nil, fmt.Errorf("embeddings request: %w", err)
 	}
+	return body, nil
+}
+
+// withRetries asks the endpoint until the attempts run out, or until a
+// failure comes back that asking again cannot change.
+func (p *OpenAI) withRetries(ctx context.Context, body []byte, want int) ([][]float32, error) {
 	var lastErr error
 	for attempt := range p.attempts {
 		if attempt > 0 {
-			wait := p.backoff * time.Duration(1<<(attempt-1))
-			var retryAfter time.Duration
-			if re, ok := errors.AsType[*statusError](lastErr); ok && re.retryAfter > 0 {
-				retryAfter = min(re.retryAfter, 10*time.Second)
-			}
-			if retryAfter > wait {
-				wait = retryAfter
-			}
+			wait := retryWait(lastErr, p.backoff, attempt)
 			select {
 			case <-ctx.Done():
 				return nil, fmt.Errorf("embeddings cancelled: %w", ctx.Err())
 			case <-time.After(wait):
 			}
 		}
-		vecs, err := p.post(ctx, body, len(batch))
+		vecs, err := p.post(ctx, body, want)
 		if err == nil {
 			return vecs, nil
 		}
 		lastErr = err
-		if !Retryable(err) || ranOutOfTime(ctx, err, len(batch)) {
+		if !Retryable(err) || ranOutOfTime(ctx, err, want) {
 			return nil, err
 		}
 	}
 	return nil, lastErr
+}
+
+// retryWait is how long the next attempt waits: the backoff doubled by the
+// attempt, but never under a Retry-After the endpoint named (at most ten
+// seconds of it).
+func retryWait(lastErr error, backoff time.Duration, attempt int) time.Duration {
+	wait := backoff * time.Duration(1<<(attempt-1))
+	if re, ok := errors.AsType[*statusError](lastErr); ok && re.retryAfter > 0 {
+		if ra := min(re.retryAfter, 10*time.Second); ra > wait {
+			wait = ra
+		}
+	}
+	return wait
 }
 
 // Retryable reports whether asking again can change the outcome: a rate
@@ -289,6 +312,35 @@ func (e *transportError) Error() string { return e.err.Error() }
 func (e *transportError) Unwrap() error { return e.err }
 
 func (p *OpenAI) post(ctx context.Context, body []byte, want int) ([][]float32, error) {
+	// 64 vectors of 1024 floats come to about 1 MB of JSON text: a fixed
+	// 1 MiB cap truncated the answer of a first import, the cut JSON did
+	// not parse, and the client read that as "0 vectors". The cap follows
+	// the request: every float gets 32 bytes, plus slack.
+	limit := int64(want)*int64(p.cfg.Dim)*32 + 1<<16
+	x, err := p.send(ctx, body, limit)
+	if err != nil {
+		return nil, err
+	}
+	return p.decode(x, want)
+}
+
+// exchange is what an exchange yields once it has been read: the body up to
+// the cap, and the two things the judgement reads of the answer — the
+// status and the headers, a Retry-After among them. The connection is
+// closed before it is handed over.
+type exchange struct {
+	raw    []byte
+	status int
+	header http.Header
+}
+
+// send is the exchange: the request built and sent, the answer read up to
+// the cap. Everything that went wrong before an answer could be judged — a
+// request that could not be built, an exchange that did not complete, an
+// answer cut on its way back — comes back as its own error, transport ones
+// as a transportError: no answer was given, so the next attempt is worth
+// making.
+func (p *OpenAI) send(ctx context.Context, body []byte, limit int64) (*exchange, error) {
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+"/embeddings", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
@@ -302,50 +354,66 @@ func (p *OpenAI) post(ctx context.Context, body []byte, want int) ([][]float32, 
 		return nil, &transportError{fmt.Errorf("call embeddings API: %w", err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	// 64 vectors of 1024 floats come to about 1 MB of JSON text: a fixed
-	// 1 MiB cap truncated the answer of a first import, the cut JSON did
-	// not parse, and the client read that as "0 vectors". The cap follows
-	// the request: every float gets 32 bytes, plus slack.
-	limit := int64(want)*int64(p.cfg.Dim)*32 + 1<<16
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return nil, &transportError{fmt.Errorf("read embeddings response: %w", err)}
 	}
+	return &exchange{raw: raw, status: resp.StatusCode, header: resp.Header}, nil
+}
+
+// decode judges the answer: a status that is not 200 is the provider's
+// error, a 200 that says error the same, a 200 with fewer vectors than
+// texts a provider hiccup worth asking again, and a full 200 the vectors in
+// the request's order.
+func (p *OpenAI) decode(x *exchange, want int) ([][]float32, error) {
 	var out embeddingsResponse
-	if err := json.Unmarshal(raw, &out); err != nil && resp.StatusCode == http.StatusOK {
+	if err := json.Unmarshal(x.raw, &out); err != nil && x.status == http.StatusOK {
 		return nil, fmt.Errorf("embeddings API answer does not parse: %w", err)
 	}
-	message := ""
-	if out.Error != nil {
-		message = out.Error.Message
-	}
-	if resp.StatusCode != http.StatusOK {
-		se := &statusError{status: resp.StatusCode, message: truncate(message, 300)}
-		switch {
-		case resp.StatusCode == http.StatusTooManyRequests:
-			se.retryable = true
-			if secs, perr := strconv.Atoi(resp.Header.Get("Retry-After")); perr == nil && secs > 0 {
-				se.retryAfter = time.Duration(secs) * time.Second
-			}
-		case resp.StatusCode >= 500:
-			se.retryable = true
-		}
-		if se.message == "" {
-			se.message = truncate(string(raw), 300)
-		}
-		return nil, se
+	if x.status != http.StatusOK {
+		return nil, p.statusError(x, out)
 	}
 	if out.Error != nil {
-		return nil, &statusError{status: resp.StatusCode, message: truncate(out.Error.Message, 300)}
+		return nil, &statusError{status: x.status, message: truncate(out.Error.Message, 300)}
 	}
 	// A 200 with fewer vectors than texts is a provider hiccup, not an answer:
 	// OpenRouter routes one model to several providers and one of them
 	// sometimes answers an empty list. Retryable, so the next attempt lands
 	// on another provider.
 	if len(out.Data) != want {
-		return nil, &statusError{status: resp.StatusCode, retryable: true,
+		return nil, &statusError{status: x.status, retryable: true,
 			message: fmt.Sprintf("embeddings API returned %d vectors for %d texts", len(out.Data), want)}
 	}
+	return p.vectors(out, want)
+}
+
+// statusError is the error of an answer whose status is not 200: the
+// provider's message, or the body where it said nothing. 429 and 5xx come
+// back retryable, 429 with the wait its header names.
+func (p *OpenAI) statusError(x *exchange, out embeddingsResponse) error {
+	message := ""
+	if out.Error != nil {
+		message = out.Error.Message
+	}
+	se := &statusError{status: x.status, message: truncate(message, 300)}
+	switch {
+	case x.status == http.StatusTooManyRequests:
+		se.retryable = true
+		if secs, perr := strconv.Atoi(x.header.Get("Retry-After")); perr == nil && secs > 0 {
+			se.retryAfter = time.Duration(secs) * time.Second
+		}
+	case x.status >= 500:
+		se.retryable = true
+	}
+	if se.message == "" {
+		se.message = truncate(string(x.raw), 300)
+	}
+	return se
+}
+
+// vectors checks the answer's vectors: each index once, in the request's
+// order, and each as wide as the model was asked for.
+func (p *OpenAI) vectors(out embeddingsResponse, want int) ([][]float32, error) {
 	slices.SortFunc(out.Data, func(a, b embeddingItem) int { return a.Index - b.Index })
 	vecs := make([][]float32, want)
 	for i, d := range out.Data {

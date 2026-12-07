@@ -216,20 +216,22 @@ func float32ToFP16(f float32) uint16 {
 	case 0: // a float32 zero or subnormal: below binary16's range
 		return sign
 	}
-	e := exp - 127 + 15
+	return sign | fp16Rounded(exp-127+15, man)
+}
+
+// fp16Rounded rounds the biased binary16 exponent and the float32 mantissa
+// of a finite non-zero value into its sixteen bits, ties to even: too large
+// an exponent an infinity, below half the smallest subnormal a zero, the
+// subnormal range on its ten mantissa bits, the normal range on thirteen.
+func fp16Rounded(e int32, man uint32) uint16 {
 	if e >= 0x1f {
-		return sign | 0x7c00
+		return 0x7c00
 	}
 	if e < -10 { // below half the smallest subnormal (2^-25): a signed zero
-		return sign
+		return 0
 	}
 	if e <= 0 { // a binary16 subnormal
-		m, shift := man|0x800000, uint32(14-e)
-		ret, rem, half := m>>shift, m&((1<<shift)-1), uint32(1)<<(shift-1)
-		if rem > half || (rem == half && ret&1 == 1) {
-			ret++
-		}
-		return sign | uint16(ret) //nolint:gosec // G115: ret is at most 0x400 here, a subnormal's ten bits
+		return fp16Subnormal(e, man)
 	}
 	ret, rem := man>>13, man&0x1fff
 	if rem > 0x1000 || (rem == 0x1000 && ret&1 == 1) {
@@ -237,11 +239,22 @@ func float32ToFP16(f float32) uint16 {
 		if ret == 0x400 { // the mantissa rounded up into the exponent
 			ret, e = 0, e+1
 			if e >= 0x1f {
-				return sign | 0x7c00
+				return 0x7c00
 			}
 		}
 	}
-	return sign | uint16(e)<<10 | uint16(ret)
+	return uint16(e)<<10 | uint16(ret) //nolint:gosec // G115: e is a biased binary16 exponent under 0x1f here, ret at most 0x3ff
+}
+
+// fp16Subnormal rounds a float32 that lands in binary16's subnormal range on
+// the format's ten mantissa bits, ties to even.
+func fp16Subnormal(e int32, man uint32) uint16 {
+	m, shift := man|0x800000, uint32(14-e) //nolint:gosec // G115: e in -10..0 here, so 14-e is 14 to 24
+	ret, rem, half := m>>shift, m&((1<<shift)-1), uint32(1)<<(shift-1)
+	if rem > half || (rem == half && ret&1 == 1) {
+		ret++
+	}
+	return uint16(ret) //nolint:gosec // G115: ret is at most 0x400 here, a subnormal's ten bits
 }
 
 // fp16ToFloat32 is a binary16 as a float32: exact, binary16 being a part of
