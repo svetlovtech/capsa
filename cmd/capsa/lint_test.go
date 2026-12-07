@@ -74,7 +74,9 @@ const (
 func TestLintDirectory(t *testing.T) {
 	out, err := cliRun(t, cmdLint, flagDir, fixtureClean)
 	require.NoError(t, err)
-	assert.Contains(t, out, "4 files checked: 0 errors, 0 warnings, 0 info. The bundle is conformant.")
+	// The two one-word titles of the fixture (Deploy, Rollback) are worth an info each.
+	assert.Contains(t, out, "4 files checked: 0 errors, 0 warnings, 2 info. The bundle is conformant.")
+	assert.NotContains(t, out, "nobody wrote", "every link of the fixture resolves")
 
 	_, err = cliRun(t, cmdLint, flagDir, fixtureClean, "--strict")
 	assert.Equal(t, 0, exitCode(err), "no warnings: --strict is happy too")
@@ -172,7 +174,7 @@ func TestLintFormats(t *testing.T) {
 	driver := log.Runs[0].Tool.Driver
 	assert.Equal(t, "capsa", driver.Name)
 	assert.Equal(t, buildVersion(), driver.Version)
-	require.Len(t, driver.Rules, 45)
+	require.Len(t, driver.Rules, 50)
 	assert.Equal(t, "OKF-E001", driver.Rules[0].ID)
 	assert.Equal(t, severityError, driver.Rules[0].DefaultConfiguration.Level)
 	require.Len(t, log.Runs[0].Results, 19)
@@ -230,13 +232,13 @@ func TestLintRulesFlag(t *testing.T) {
 	require.NoError(t, err)
 	assert.Regexp(t, `(?m)^OKF-E001 +error +§4, §11\.1 +The frontmatter block has no closing`, out)
 	assert.Contains(t, out, "CAPSA-W003 ")
-	assert.Equal(t, 45, strings.Count(out, "\n"))
+	assert.Equal(t, 50, strings.Count(out, "\n"))
 
 	out, err = cliRun(t, cmdLint, "--rules", flagFormat, "json")
 	require.NoError(t, err)
 	var rules []map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &rules))
-	require.Len(t, rules, 45)
+	require.Len(t, rules, 50)
 	assert.Equal(t, "OKF-W006", rules[10]["ID"])
 }
 

@@ -36,7 +36,8 @@ func TestLintStoredBundle(t *testing.T) {
 	assert.Equal(t, LintSourceStored, rep.Source)
 	assert.Equal(t, 2, rep.Files)
 	assert.Zero(t, rep.Errors, "the log.md is not stored, so its date is not the stored bundle's problem")
-	assert.Equal(t, []string{"services/chat.md:6:OKF-W006", "services/chat.md:10:OKF-I007"}, keysOf(rep))
+	// The two one-word titles of the fixture (chat, joy) are worth an info each.
+	assert.Equal(t, []string{"services/chat.md:3:CAPSA-I016", "services/chat.md:6:OKF-W006", "services/chat.md:10:OKF-I007", "services/joy.md:3:CAPSA-I016"}, keysOf(rep))
 
 	// The same directory lints with more: the files capsa does not keep.
 	dir := lintDir(t, root)
