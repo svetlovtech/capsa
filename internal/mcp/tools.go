@@ -18,6 +18,10 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
+// fieldPath is the concept's path as a field of an answer: of a hit, of a slim
+// row, of a listing row — the key the three lists below share by name alone.
+const fieldPath = "path"
+
 // changesTool is memory_changes: the feed of what changed, for a client that
 // caches and refetches exactly what moved.
 var changesTool = &gomcp.Tool{
@@ -144,7 +148,7 @@ func (h hitView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value re
 }
 
 // hitKeys are a hit's keys: the schema's enum and what a projection may name.
-var hitKeys = []string{"bundle", "path", "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version"}
+var hitKeys = []string{"bundle", fieldPath, "type", "title", "description", "status", "trust_tier", "stale", "heading", "text", "score", "version"}
 
 // projection is the `fields` argument turned into a set: nil for every key.
 func projection(fields []string) map[string]bool {
@@ -308,7 +312,7 @@ type listOutput struct {
 const slimAbove = 50
 
 // slimKeys are a slim row's keys.
-var slimKeys = []string{"path", "type", "title", "status", "version"}
+var slimKeys = []string{fieldPath, "type", "title", "status", "version"}
 
 // rowView is a concept of a listing, whole or projected to the keys
 // `fields` named — the same view as a search hit.
@@ -323,7 +327,7 @@ func (r rowView) MarshalJSON() ([]byte, error) { //nolint:gocritic // a value re
 }
 
 // rowKeys are a listing row's keys.
-var rowKeys = []string{"bundle_id", "path", "type", "title", "description", "status", "version", "updated_at"}
+var rowKeys = []string{"bundle_id", fieldPath, "type", "title", "description", "status", "version", "updated_at"}
 
 type rememberInput struct {
 	Bundle string `json:"bundle"`

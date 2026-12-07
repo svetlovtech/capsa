@@ -20,6 +20,10 @@ import (
 // nothing of the bundle around it.
 const lintSourceContent = "content"
 
+// fixApply is the fix mode that stores the safe fixes; none and dry_run
+// only show them.
+const fixApply = "apply"
+
 var lintTool = &gomcp.Tool{
 	Name: "okf_lint",
 	Description: "Check OKF conformance of a stored bundle, one concept (bundle and path) or a draft (content, with path as its id): errors are non-conformance, warnings what an agent trips on. " +
@@ -49,11 +53,11 @@ type lintOutput struct {
 func (s *Server) lint(ctx context.Context, _ *gomcp.CallToolRequest, in lintInput) (*gomcp.CallToolResult, lintOutput, error) {
 	var out lintOutput
 	switch in.Fix {
-	case "", "none", "dry_run", "apply":
+	case "", "none", "dry_run", fixApply:
 	default:
 		return invalid("okf_lint", "unknown fix %q: none, dry_run or apply", in.Fix), out, nil
 	}
-	fixing := in.Fix == "dry_run" || in.Fix == "apply"
+	fixing := in.Fix == "dry_run" || in.Fix == fixApply
 
 	// A draft: the rules of one file, with nothing of the bundle around it.
 	if in.Content != "" {
@@ -79,7 +83,7 @@ func (s *Server) lint(ctx context.Context, _ *gomcp.CallToolRequest, in lintInpu
 	if res != nil {
 		return res, out, nil
 	}
-	if in.Fix == "apply" {
+	if in.Fix == fixApply {
 		// The service writes the fixes under the calling token; the write
 		// scope is the transport's to check.
 		if tok, res = s.require(ctx, store.ScopeWrite); res != nil {
@@ -95,7 +99,7 @@ func (s *Server) lint(ctx context.Context, _ *gomcp.CallToolRequest, in lintInpu
 		if in.Path != "" {
 			return invalid("okf_lint", "fix works on a whole bundle: drop path, or lint the concept without fix"), out, nil
 		}
-		if rep, fixed, err = s.svc.FixBundle(ctx, tok, in.Bundle, in.Fix == "apply"); err != nil {
+		if rep, fixed, err = s.svc.FixBundle(ctx, tok, in.Bundle, in.Fix == fixApply); err != nil {
 			return fail("okf_lint", err), out, nil
 		}
 		out.Fixes = fixed
