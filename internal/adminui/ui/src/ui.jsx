@@ -126,7 +126,7 @@ export function When({ at, none = '—', className }) {
   if (word === null) return className ? <span className={className}>{none}</span> : none
   const d = new Date(at)
   return (
-    <time className={className} dateTime={d.toISOString()} title={d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'long' })}>
+    <time className={className ? `when ${className}` : 'when'} dateTime={d.toISOString()} title={d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'long' })}>
       {word}
     </time>
   )
