@@ -283,9 +283,20 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 		step.result.Embedded = n
 		return step, err
 	}
+	err = s.embedAlone(ctx, pending, texts, batchErr, &step)
+	return step, err
+}
+
+// embedAlone is what a step does with a batch the provider refused, the
+// chunks asked for one at a time — unless the caller's time is over, or the
+// batch was one text, tried alone already: its chunk is refused. A provider
+// that is down fails the first few too, and the pass gives up on it; one
+// that answers stores what it takes, and the rest are refused. The step
+// holds what was stored and what was refused.
+func (s *Service) embedAlone(ctx context.Context, pending []store.PendingChunk, texts []string, batchErr error, step *indexStep) error {
 	if ctx.Err() != nil {
 		// The caller's own time is over: nothing more is tried.
-		return step, fmt.Errorf("embed pending chunks: %w", ctx.Err())
+		return fmt.Errorf("embed pending chunks: %w", ctx.Err())
 	}
 	if len(pending) == 1 {
 		// The batch was that one text, and it failed: tried alone already.
@@ -293,35 +304,43 @@ func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKe
 		// the others have their vectors — every pass finds it, alone, and
 		// refuses it once, not twice.
 		step.result.refuse(&pending[0], batchErr)
-		return step, fmt.Errorf("embed pending chunks: %w", batchErr)
+		return fmt.Errorf("embed pending chunks: %w", batchErr)
 	}
-	// The batch failed and the caller has time: one chunk at a time. A
-	// provider that is down fails the first few too, and the pass gives up
-	// on it; one that answers stores what it takes, and the rest are refused.
+	// The batch failed and the caller has time: one chunk at a time.
 	for i := range pending {
 		if i >= indexProbe && step.result.Embedded == 0 {
-			return step, fmt.Errorf("embed pending chunks: %w", batchErr)
+			return fmt.Errorf("embed pending chunks: %w", batchErr)
 		}
-		one, err := s.embed.Embed(ctx, []string{texts[i]}, embed.Document)
-		if ctx.Err() != nil {
-			return step, fmt.Errorf("embed pending chunks: %w", ctx.Err())
+		if err := s.embedChunk(ctx, &pending[i], texts[i], step); err != nil {
+			return err
 		}
-		if err != nil {
-			step.result.refuse(&pending[i], err)
-			continue
-		}
-		n, err := s.storeVectors(ctx, pending[i:i+1], one)
-		if err != nil {
-			return step, err
-		}
-		step.result.Embedded += n
 	}
 	if step.result.Embedded == 0 {
 		// Nothing was stored, one by one either: the provider is not
 		// embedding, whatever it said. What it refused alone stays counted.
-		return step, fmt.Errorf("embed pending chunks: %w", batchErr)
+		return fmt.Errorf("embed pending chunks: %w", batchErr)
 	}
-	return step, nil
+	return nil
+}
+
+// embedChunk asks the provider for one chunk alone and stores its vector; a
+// chunk the provider refuses is counted as refused, and the step goes on to
+// the next. The error is the caller's time over, or the store's.
+func (s *Service) embedChunk(ctx context.Context, chunk *store.PendingChunk, text string, step *indexStep) error {
+	one, err := s.embed.Embed(ctx, []string{text}, embed.Document)
+	if ctx.Err() != nil {
+		return fmt.Errorf("embed pending chunks: %w", ctx.Err())
+	}
+	if err != nil {
+		step.result.refuse(chunk, err)
+		return nil
+	}
+	n, err := s.storeVectors(ctx, []store.PendingChunk{*chunk}, one)
+	if err != nil {
+		return err
+	}
+	step.result.Embedded += n
+	return nil
 }
 
 // storeVectors stores the vectors of the chunks, per concept: its ords with
