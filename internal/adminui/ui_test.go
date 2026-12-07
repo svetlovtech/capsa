@@ -69,6 +69,9 @@ func readAsset(t *testing.T, name string) string {
 func TestHandlerServesConsole(t *testing.T) {
 	script, style := assetName(t, ".js"), assetName(t, ".css")
 	immutable := "public, max-age=31536000, immutable"
+	// dotted is a route with the file's extension: the name an export's
+	// directory and an OKF link carry.
+	dotted := "/browse/guide/print-run.md"
 	// mediaPlain is the media type of every error body the handler writes,
 	// mediaHTML the page's; cacheNoCache is the Cache-Control of every
 	// answer that is not an asset.
@@ -86,30 +89,52 @@ func TestHandlerServesConsole(t *testing.T) {
 		{http.MethodGet, "/", http.StatusOK, mediaHTML, cacheNoCache},
 		{http.MethodGet, "/index.html", http.StatusOK, mediaHTML, cacheNoCache},
 		{"HEAD", "/", http.StatusOK, mediaHTML, cacheNoCache},
-		// The application's routes: a path without a dot answers the page.
+		// The application's routes: a path without a dot answers the page, and
+		// so does one with it — /browse/<slug>/<path>.md, the name an export's
+		// directory and an OKF link carry — since the router strips the
+		// extension. A dot in an earlier segment (a bundle's slug) is a route too.
 		{http.MethodGet, "/search", http.StatusOK, mediaHTML, cacheNoCache},
 		{http.MethodGet, "/board", http.StatusOK, mediaHTML, cacheNoCache},
 		{http.MethodGet, "/map", http.StatusOK, mediaHTML, cacheNoCache},
 		{http.MethodGet, "/map/ops", http.StatusOK, mediaHTML, cacheNoCache},
 		{http.MethodGet, "/bundles/", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/browse/guide/print-run", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, dotted, http.StatusOK, mediaHTML, cacheNoCache},
+		{"HEAD", dotted, http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/board/guide.v2", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/nope.txt", http.StatusOK, mediaHTML, cacheNoCache},
 		{http.MethodGet, "/" + script, http.StatusOK, "application/javascript", immutable},
 		{http.MethodGet, "/" + style, http.StatusOK, "text/css", immutable},
 		{http.MethodGet, "/favicon.svg", http.StatusOK, "image/svg+xml", "max-age=3600"},
-		{http.MethodGet, "/nope.txt", http.StatusNotFound, mediaPlain, ""},
+		// An asset that is not there is 404: a missing hashed asset answered
+		// with HTML would be parsed as a script or a style.
 		{http.MethodGet, "/assets", http.StatusNotFound, mediaPlain, ""},
 		{http.MethodGet, "/assets/", http.StatusNotFound, mediaPlain, ""},
 		{http.MethodGet, "/assets/missing.js", http.StatusNotFound, mediaPlain, ""},
-		{http.MethodGet, "/assets/../ui.go", http.StatusNotFound, mediaPlain, ""},
-		{http.MethodGet, "/assets/%2e%2e/ui.go", http.StatusNotFound, mediaPlain, ""},
-		// The sources' hash stays out of the binary, and the old page's files
-		// went with it: a bookmark of its script is a file that is not there.
+		{http.MethodGet, "/assets/.hidden.js", http.StatusNotFound, mediaPlain, ""},
+		// ".." in a path reaches nothing outside static/: the mux cleans it
+		// (TestTheMuxCleansTheDots), and here the answer is the page, never a file.
+		{http.MethodGet, "/assets/../ui.go", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/assets/%2e%2e/ui.go", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/..", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/a/../..", http.StatusOK, mediaHTML, cacheNoCache},
+		// A name beginning with a dot is never served: the sources' hash (it
+		// stays out of the binary), a file of a dot-prefixed directory.
 		{http.MethodGet, "/.build-hash", http.StatusNotFound, mediaPlain, ""},
-		{http.MethodGet, "/static/app.js", http.StatusNotFound, mediaPlain, ""},
-		{http.MethodGet, "/ui.go", http.StatusNotFound, mediaPlain, ""},
+		{http.MethodGet, "/.env", http.StatusNotFound, mediaPlain, ""},
+		{http.MethodGet, "/a/.hidden", http.StatusNotFound, mediaPlain, ""},
+		// The old page's files went with it: a bookmark of its script answers
+		// the application, as does a name that looks like a source's.
+		{http.MethodGet, "/static/app.js", http.StatusOK, mediaHTML, cacheNoCache},
+		{http.MethodGet, "/ui.go", http.StatusOK, mediaHTML, cacheNoCache},
 		{http.MethodPost, "/", http.StatusMethodNotAllowed, mediaPlain, ""},
 		{http.MethodPost, "/search", http.StatusMethodNotAllowed, mediaPlain, ""},
+		{http.MethodPost, dotted, http.StatusMethodNotAllowed, mediaPlain, ""},
 		{http.MethodPost, "/" + script, http.StatusMethodNotAllowed, mediaPlain, ""},
 	}
+	// page is the application's own file: every route answers it, whatever
+	// the path names.
+	page := readAsset(t, indexHTML)
 	for _, c := range cases {
 		t.Run(c.method+" "+c.path, func(t *testing.T) {
 			rec := get(c.method, c.path)
@@ -119,9 +144,41 @@ func TestHandlerServesConsole(t *testing.T) {
 			assertSecure(t, rec)
 			if c.method == http.MethodHead {
 				assert.Empty(t, rec.Body.String(), "HEAD carries the headers, not the body")
+			} else if c.status == http.StatusOK && c.media == mediaHTML {
+				// The application's page — never a file, whatever the path names.
+				assert.Equal(t, page, rec.Body.String())
 			}
 		})
 	}
+}
+
+// TestTheMuxCleansTheDots pins what a ".." in a path makes on the server,
+// where the handler sits under /admin/ behind http.StripPrefix (server.go): a
+// literal one never reaches it — the mux answers a redirect (307, its own:
+// none of the console's headers) to the cleaned path, which then answers as
+// itself — and one written with escapes reaches the handler, which answers
+// the page or 404 and reads no file outside static/.
+func TestTheMuxCleansTheDots(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.Handle("GET /admin/", http.StripPrefix("/admin", Handler()))
+	for path, want := range map[string]string{
+		"/admin/..":                 "/",
+		"/admin/a/../..":            "/",
+		"/admin/assets/..":          "/admin/",
+		"/admin/assets/../ui.go":    "/admin/ui.go",
+		"/admin/legacy/../nope.txt": "/admin/nope.txt",
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		require.Equal(t, http.StatusTemporaryRedirect, rec.Code, path)
+		assert.Equal(t, want, rec.Header().Get("Location"), path)
+	}
+	// Written with escapes, ".." is not the mux's to clean: the handler sees
+	// it, and the answer is the page.
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/assets/%2e%2e/ui.go", http.NoBody))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, readAsset(t, indexHTML), rec.Body.String())
 }
 
 func TestMethodNotAllowedNamesTheAllowedOnes(t *testing.T) {
