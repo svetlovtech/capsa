@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -60,4 +62,68 @@ func (s *Service) ListEpisodes(ctx context.Context, tok *store.Token, slug strin
 	}
 	episodes, err := s.repo.ListEpisodes(ctx, b.ID, min(max(limit, 20), 200))
 	return episodes, wrap("list episodes", err)
+}
+
+// WaitingEpisodes is how many episodes wait in the consolidation queue over
+// every bundle — the installation's figure, for the console's status.
+func (s *Service) WaitingEpisodes(ctx context.Context) (int, error) {
+	n, err := s.repo.CountWaitingEpisodes(ctx)
+	return n, wrap("count waiting episodes", err)
+}
+
+// EpisodeLog is a bundle's episode log as the console lists it: the newest
+// episodes, waiting or not, each with its state and the concepts that cite
+// it, and how many still wait.
+type EpisodeLog struct {
+	Bundle    string               `json:"bundle"`
+	Episodes  []store.EpisodeState `json:"episodes"`
+	Remaining int                  `json:"remaining"`
+	OldestAt  *time.Time           `json:"oldest_at,omitempty"`
+}
+
+// Episodes lists a bundle's log for the console: up to limit episodes (0:
+// 50; at most 200), newest first. A bundle the token may not read answers
+// not found, like an unknown one.
+func (s *Service) Episodes(ctx context.Context, tok *store.Token, slug string, limit int) (*EpisodeLog, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return nil, err
+	}
+	switch limit {
+	case 0:
+		limit = 50
+	default:
+		limit = min(max(limit, 1), 200)
+	}
+	states, err := s.repo.ListEpisodeStates(ctx, b.ID, limit)
+	if err != nil {
+		return nil, wrap("list episode states", err)
+	}
+	remaining, oldest, err := s.repo.CountEpisodeQueue(ctx, b.ID)
+	if err != nil {
+		return nil, wrap("count episode queue", err)
+	}
+	out := &EpisodeLog{Bundle: b.Slug, Episodes: states, Remaining: remaining}
+	if !oldest.IsZero() {
+		at := oldest.UTC()
+		out.OldestAt = &at
+	}
+	return out, nil
+}
+
+// anyVector reports whether any of the episodes has its backlog vector.
+func anyVector(episodes []store.QueueEpisode) bool {
+	return slices.ContainsFunc(episodes, func(e store.QueueEpisode) bool { return e.Vector != nil })
+}
+
+// episodeIDs is the ids of the episodes, in their order.
+func episodeIDs(episodes []store.QueueEpisode) []int64 {
+	out := make([]int64, 0, len(episodes))
+	for i := range episodes {
+		out = append(out, episodes[i].ID)
+	}
+	return out
 }
