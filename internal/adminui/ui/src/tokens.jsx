@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
-import { Alert, Dialog, Failure, Loading, Panes, View } from './ui.jsx'
+import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
 import './browse.css'
 import './tokens.css'
 
@@ -44,38 +44,10 @@ function ordered(scopes) {
   return [...(scopes ?? [])].sort((a, b) => (known.includes(a) ? known.indexOf(a) : SCOPES.length) - (known.includes(b) ? known.indexOf(b) : SCOPES.length))
 }
 
-// when is a time of the API as a line of a table: ISO, UTC, to the minute.
-function when(t) {
-  const d = new Date(t)
-  return t && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '—'
-}
-
-// age is how long ago a time was, in words, to the larger unit.
-function age(t) {
-  const ms = Date.now() - new Date(t).getTime()
-  if (!t || !Number.isFinite(ms) || ms < 45000) return 'just now'
-  for (const [size, name] of [
-    [86400000, 'day'],
-    [3600000, 'hour'],
-    [60000, 'minute'],
-  ]) {
-    if (ms >= size) {
-      const n = Math.round(ms / size)
-      return `${n} ${name}${n === 1 ? '' : 's'} ago`
-    }
-  }
-  return 'just now'
-}
-
-// LastUsed is «never» for a token no request carried, and the time with its
-// age for one some request did.
+// LastUsed is «never» for a token no request carried, and the age of the last
+// one some request did — the stamp in its title.
 function LastUsed({ at }) {
-  if (!at) return <span className="muted">never</span>
-  return (
-    <>
-      {when(at)} <span className="muted">{age(at)}</span>
-    </>
-  )
+  return <When at={at} none="never" />
 }
 
 // copy puts the text on the clipboard, or says to do it by hand — the field
@@ -433,14 +405,16 @@ function TokensTable({ tokens, slugs, onRevoke }) {
                     </span>
                   )}
                 </td>
-                <td className="nowrap">{when(t.created_at)}</td>
+                <td className="nowrap">
+                  <When at={t.created_at} />
+                </td>
                 <td className="nowrap">
                   <LastUsed at={t.last_used_at} />
                 </td>
                 <td className="nowrap">
                   {t.revoked_at ? (
                     <>
-                      <span className="chip chip-danger">revoked</span> <span className="muted">{when(t.revoked_at)}</span>
+                      <span className="chip chip-danger">revoked</span> <When at={t.revoked_at} className="muted" />
                     </>
                   ) : (
                     <span className="chip chip-ok">active</span>
@@ -504,7 +478,9 @@ function BundlesTable({ bundles, onDelete }) {
                 {count(b.indexed)} <span className="muted">of {count(b.chunks)}</span>
               </td>
               <td className="num">{b.episodes_waiting > 0 ? <span className="chip chip-warn">{count(b.episodes_waiting)}</span> : '0'}</td>
-              <td className="nowrap">{when(b.created_at)}</td>
+              <td className="nowrap">
+                <When at={b.created_at} />
+              </td>
               <td className="nowrap">
                 <button type="button" className="btn btn-quiet btn-sm" onClick={() => onDelete(b)} aria-label={`Delete ${b.slug}`}>
                   Delete

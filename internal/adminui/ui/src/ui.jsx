@@ -87,6 +87,58 @@ export function Panes({ aside, children }) {
   )
 }
 
+// Units of an age, the largest first, each with its plural; a month is thirty
+// days, as the queue's classes count it, and «min» takes no plural.
+const AGE_UNITS = [
+  [30 * 86400000, 'month', 'months'],
+  [7 * 86400000, 'week', 'weeks'],
+  [86400000, 'day', 'days'],
+  [3600000, 'hour', 'hours'],
+  [60000, 'min', 'min'],
+]
+
+// ago is an age in words: «just now» under a minute, then the larger unit
+// rounded («2 min ago», «3 weeks ago»). A time ahead of the clock is «in N
+// min» — a lease's end — and under a minute ahead, a clock's skew, is «just
+// now» too; an absent or an unparsable time is null, and When says the
+// screen's own word.
+export function ago(at, now = Date.now()) {
+  const t = at == null || at === '' ? NaN : new Date(at).getTime()
+  const span = Math.abs(now - t)
+  if (!Number.isFinite(span)) return null
+  if (span < 60000) return 'just now'
+  for (const [size, one, many] of AGE_UNITS) {
+    if (span >= size) {
+      const n = Math.round(span / size)
+      if (now - t < 0) return `in ${n} ${n === 1 ? one : many}`
+      return `${n} ${n === 1 ? one : many} ago`
+    }
+  }
+  return 'just now'
+}
+
+// When is one stamp told one way on every screen: the age in the body, the
+// stamp in the title, in the browser's zone. An absent or an unparsable time
+// is the screen's own word — `none`, «—» unless the screen says another. The
+// age is read as the page renders; no timer redraws it.
+export function When({ at, none = '—', className }) {
+  const word = ago(at)
+  if (word === null) return className ? <span className={className}>{none}</span> : none
+  const d = new Date(at)
+  return (
+    <time className={className ? `when ${className}` : 'when'} dateTime={d.toISOString()} title={d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'long' })}>
+      {word}
+    </time>
+  )
+}
+
+// dayKey is a chart's day — the key and the label of a column: a calendar day
+// of the server's window (UTC). It is a scale, not a stamp: a stamp is When.
+export const dayKey = (date) => {
+  const d = date instanceof Date ? date : new Date(date)
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10)
+}
+
 // View is one screen: its heading is the page's h1, and a render moves focus
 // to it — a route change is announced. focus: false is a view whose first
 // control takes the focus itself (the login form).
