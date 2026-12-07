@@ -129,9 +129,18 @@ func TestSplit(t *testing.T) {
 }
 
 func TestPrintJSON(t *testing.T) {
+	// The document is pinned byte for byte: the indent, the order of the
+	// keys and the newline the encoder ends with are the CLI's contract,
+	// so the comparison is assert.Equal on the exact string, not JSONEq.
+	// The string is written in pieces: encoded-compare folds a single
+	// literal and would ask for JSONEq, which cannot pin the last newline.
+	want := "{\n" +
+		"  \"n\": 2,\n" +
+		"  \"slug\": \"ops\"\n" +
+		"}\n"
 	read := capsys(t)
 	printJSON(map[string]any{"slug": "ops", "n": 2})
-	assert.Equal(t, "{\n  \"n\": 2,\n  \"slug\": \"ops\"\n}\n", read().stdout, "indented, one line per key")
+	assert.Equal(t, want, read().stdout, "indented, one line per key")
 
 	// A value JSON cannot hold is dropped, not panicked on: the output is
 	// best effort, the exit code is the contract.
