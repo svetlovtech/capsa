@@ -235,12 +235,15 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 // rememberPass keeps what a finished pass's first failure was — its class,
 // never its message: the status answers it (ProviderFailure) until a pass
 // embeds everything it tries. A pass the caller cut short is not finished:
-// what was kept stays, since the provider was not the one that stopped it.
+// what was kept stays, since the provider was not the one that stopped it —
+// unless it refused a chunk before the cut: that refusal was the provider's,
+// and its class is kept, for the chunks it left still wait.
 func (s *Service) rememberPass(ctx context.Context, pass IndexResult, err error) {
-	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+	class := pass.Class()
+	if class == "" && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return
 	}
-	s.providerFailure.Store(pass.Class())
+	s.providerFailure.Store(class)
 }
 
 // ProviderFailure is the class of the last indexing pass's first failure —

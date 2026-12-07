@@ -12,16 +12,22 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// cutter is a provider that, when asked to, cancels the caller's context on
-// its first call and answers with its error — a pass cut short by the one
-// that asked for it.
+// cutter is a provider that, when asked to, cancels the caller's context and
+// answers with its error — a pass cut short by the one that asked for it.
+// refusals is how many calls more are answered first, as a refusal of the
+// Fake's class.
 type cutter struct {
 	*embed.Fake
-	cancel context.CancelFunc
-	cut    bool
+	cancel   context.CancelFunc
+	cut      bool
+	refusals int
 }
 
 func (c *cutter) Embed(ctx context.Context, texts []string, kind embed.Kind) ([][]float32, error) {
+	if c.refusals > 0 {
+		c.refusals--
+		return c.Fake.Embed(ctx, texts, kind)
+	}
 	if c.cut && c.cancel != nil {
 		c.cancel()
 		return nil, ctx.Err()
@@ -36,7 +42,8 @@ func (c *cutter) Embed(ctx context.Context, texts []string, kind embed.Kind) ([]
 // the class too, though the pass itself did not fail; a pass that embedded
 // everything it tried clears it; and a pass the caller cut short says
 // nothing — what was kept stays, since the provider was not the one that
-// stopped it.
+// stopped it — unless it refused a chunk before the cut: that refusal was the
+// provider's, and its class is kept.
 func TestIndexPassKeepsTheClassOfItsFirstFailure(t *testing.T) {
 	provider := &cutter{Fake: embed.NewFake(store.VectorDim)}
 	svc, _ := newService(t, provider)
@@ -62,7 +69,7 @@ func TestIndexPassKeepsTheClassOfItsFirstFailure(t *testing.T) {
 	provider.Class = ""
 	pass, err := svc.IndexPass(t.Context(), 10)
 	require.NoError(t, err)
-	assert.Greater(t, pass.Embedded, 0, "the chunks that waited are stored")
+	assert.Positive(t, pass.Embedded, "the chunks that waited are stored")
 	assert.Equal(t, embed.FailureClass(""), pass.Class(), "nothing refused")
 	assert.Equal(t, embed.FailureClass(""), svc.ProviderFailure(), "a clean pass clears it")
 
@@ -86,6 +93,20 @@ func TestIndexPassKeepsTheClassOfItsFirstFailure(t *testing.T) {
 	_, err = svc.IndexPass(ctx, 10)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, embed.ClassRefused, svc.ProviderFailure(), "a pass the caller cut short keeps what was kept")
+
+	// A pass that refused a chunk — the batch, then the first chunk alone —
+	// and was cut after it: the refusal was the provider's, and it is kept.
+	provider.cut = false
+	_, _, err = svc.PutConcept(t.Context(), writer, "kb", "cut-again", "---\ntype: Note\ntitle: cut again\n---\n"+strings.Repeat(paragraph(t, "")+"\n", 3))
+	require.NoError(t, err, "a second concept whose chunks wait: more than one is pending")
+	provider.Class, provider.refusals, provider.cut = embed.ClassUnauthorized, 2, true
+	ctx, cancel = context.WithCancel(t.Context())
+	provider.cancel = cancel
+	cut, err := svc.IndexPass(ctx, 10)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, cut.Failed, "the chunk refused alone before the cut is counted")
+	assert.Equal(t, embed.ClassUnauthorized, cut.Class())
+	assert.Equal(t, embed.ClassUnauthorized, svc.ProviderFailure(), "a refusal the pass made before the cut is kept: the earlier class is not stale")
 }
 
 // A pass that stores what it takes and refuses one chunk did not fail — its

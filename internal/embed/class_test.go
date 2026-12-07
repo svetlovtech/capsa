@@ -35,7 +35,7 @@ func TestClassNamesWhatCameBack(t *testing.T) {
 			// Every attempt answers alike: what asking again can change
 			// is tried three times before its error is final.
 			p, _, _ := api(t, map[int]int{1: status, 2: status, 3: status})
-			_, err := p.Embed(t.Context(), []string{"one"}, Document)
+			_, err := p.Embed(t.Context(), []string{textOne}, Document)
 			require.Error(t, err, "status %d", status)
 			assert.Equal(t, class, Classify(err), "status %d", status)
 		}
@@ -48,7 +48,7 @@ func TestClassNamesWhatCameBack(t *testing.T) {
 			"a status 200 that says error": `{"error":{"message":"no model named m"}}`,
 		} {
 			p, _ := stub(t, body, 0)
-			_, err := p.Embed(t.Context(), []string{"one"}, Document)
+			_, err := p.Embed(t.Context(), []string{textOne}, Document)
 			require.Error(t, err, name)
 			assert.Equal(t, ClassOther, Classify(err), name)
 		}
@@ -61,7 +61,7 @@ func TestClassNamesWhatCameBack(t *testing.T) {
 		require.NoError(t, lis.Close())
 		p, err := NewOpenAI(&OpenAIConfig{BaseURL: url, Model: "m", Dim: 3, Attempts: 1})
 		require.NoError(t, err)
-		_, err = p.Embed(t.Context(), []string{"one"}, Document)
+		_, err = p.Embed(t.Context(), []string{textOne}, Document)
 		require.Error(t, err)
 		assert.Equal(t, ClassUnreachable, Classify(err))
 	})
@@ -78,7 +78,7 @@ func TestClassNamesWhatCameBack(t *testing.T) {
 			"reset before an answer": {errors.New("read: connection reset by peer"), ClassUnreachable},
 			"ran out of its time":    {context.DeadlineExceeded, ClassTimeout},
 		} {
-			_, err := stubbed(t, &dead{tc.err}, 2).Embed(t.Context(), []string{"one"}, Document)
+			_, err := stubbed(t, &dead{tc.err}, 2).Embed(t.Context(), []string{textOne}, Document)
 			require.Error(t, err, name)
 			assert.Equal(t, tc.class, Classify(err), name)
 		}
@@ -93,7 +93,7 @@ func TestClassNamesWhatCameBack(t *testing.T) {
 
 	t.Run("wrapped, as every caller wraps", func(t *testing.T) {
 		p, _, _ := api(t, map[int]int{1: http.StatusUnauthorized})
-		_, err := p.Embed(t.Context(), []string{"one"}, Document)
+		_, err := p.Embed(t.Context(), []string{textOne}, Document)
 		require.Error(t, err)
 		assert.Equal(t, ClassUnauthorized, Classify(fmt.Errorf("embed pending chunks: %w", err)))
 	})
@@ -107,7 +107,7 @@ func TestClassIsOneOfFiveAndNeverAMessage(t *testing.T) {
 	assert.ElementsMatch(t, []FailureClass{"unauthorized", "timeout", "unreachable", "refused", "other"}, Classes)
 	for name, err := range map[string]error{
 		"the key refused, its message echoing it": &statusError{status: http.StatusUnauthorized, message: "refused: sk-live-0123456789 is no key of ours"},
-		"a closed port, its message naming it":    &transportError{errors.New(`dial tcp 10.0.0.1:443 (https://user:secret@host/v1): connect: connection refused`)},
+		"a closed port, its message naming it":    &transportError{errors.New(`dial tcp 10.0.0.1:443 (https://embeddings.internal/v1): connect: connection refused`)},
 		"a server error":                          &statusError{status: http.StatusBadGateway, message: "upstream sk-live-0987654321 is down"},
 		"a plain error":                           errors.New("anything at all"),
 		"cancelled":                               context.Canceled,
@@ -126,15 +126,15 @@ func TestClassIsOneOfFiveAndNeverAMessage(t *testing.T) {
 func TestFakeAnswersAClass(t *testing.T) {
 	for _, class := range Classes {
 		f := NewFake(3)
-		_, err := f.Embed(t.Context(), []string{"one"}, Document)
+		_, err := f.Embed(t.Context(), []string{textOne}, Document)
 		require.NoError(t, err, class)
 		f.Class = class
-		_, err = f.Embed(t.Context(), []string{"one"}, Document)
+		_, err = f.Embed(t.Context(), []string{textOne}, Document)
 		require.Error(t, err, class)
 		assert.Equal(t, class, Classify(err))
 	}
 	f := NewFake(3)
 	f.Class, f.Err = ClassTimeout, errors.New("the error comes first")
-	_, err := f.Embed(t.Context(), []string{"one"}, Document)
+	_, err := f.Embed(t.Context(), []string{textOne}, Document)
 	require.ErrorIs(t, err, f.Err)
 }
