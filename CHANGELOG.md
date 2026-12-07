@@ -8,6 +8,7 @@
 
 ### Changed
 
+- **adminui** — Search offers the reranker's control only while `/status` names one: an installation without one shows no disabled select and no «Rerank: On», and a leg's line never says «reranked». The query log leaves Search for Activity, its one home — «What was asked» —, whose «Run again» opens `/search#again-<id>` with the leg and the reranker the row was logged with.
 - **adminui** — The rail names seven tasks — Today, Search, Memory, Tasks, Notes, Activity, System — where nine sections stood: `/map` is Memory's second screen, `/pulse` Activity's and `/tokens` System's, and each of the six screens carries a switcher of two links under its lede (Catalogue · Map, The feed · Pulse, State · Tokens) with the current one marked. No route moved and no screen changed its heading, so no bookmark broke; Today lists the six sections with the task each answers.
 - **adminui** — The catalogue is whole by default: a bundle is listed with its concepts and its tasks, each with its chip (a task's lifecycle in words), «Current only» is the filter where «Include not current» stood, and a task opened from the board finds its row selected; the table's columns are Path, Status, Type, Version, and a column the pane cannot hold whole is not shown. The reader draws the title once: a body that opens with its title as a heading does not say it twice.
 - **ci** — The weekly CodeQL run no longer cancels a push's analysis: the workflow's concurrency group carries the event
