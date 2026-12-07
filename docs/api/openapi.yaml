@@ -1360,6 +1360,17 @@ paths:
                     type: integer
                   files:
                     type: integer
+                  missing_targets:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        target:
+                          type: string
+                        references:
+                          type: integer
         default:
           description: >-
             An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
@@ -1437,6 +1448,17 @@ paths:
                     type: integer
                   files:
                     type: integer
+                  missing_targets:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        target:
+                          type: string
+                        references:
+                          type: integer
                   fixes:
                     type:
                       - "null"
