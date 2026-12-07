@@ -62,10 +62,7 @@ func (s *Service) taskViews(ctx context.Context, b *store.Bundle, rows []store.T
 // (service.TaskBoard), a listing shows the count alone. The notes come back
 // by the row's id; nil when heads is not set.
 func (s *Service) taskViewsWith(ctx context.Context, b *store.Bundle, rows []store.TypedConcept, heads bool) ([]TaskView, map[int64]store.TaskNote, error) {
-	ids := make([]int64, 0, len(rows))
-	for i := range rows {
-		ids = append(ids, rows[i].ID)
-	}
+	ids := conceptIDs(rows)
 	deps, err := s.repo.ListDependsOn(ctx, ids)
 	if err != nil {
 		return nil, nil, wrap("list dependencies", err)
@@ -74,6 +71,45 @@ func (s *Service) taskViewsWith(ctx context.Context, b *store.Bundle, rows []sto
 	if err != nil {
 		return nil, nil, wrap("list task leases", err)
 	}
+	counts, last, err := s.taskNotes(ctx, ids, heads)
+	if err != nil {
+		return nil, nil, err
+	}
+	live := liveLeases(leases)
+	views := make([]TaskView, 0, len(rows))
+	for i := range rows {
+		views = append(views, taskView(&rows[i], counts[rows[i].ID], deps, live))
+	}
+	return views, last, nil
+}
+
+// conceptIDs is the rows' ids, for the reads that take them in one bound.
+func conceptIDs(rows []store.TypedConcept) []int64 {
+	ids := make([]int64, 0, len(rows))
+	for i := range rows {
+		ids = append(ids, rows[i].ID)
+	}
+	return ids
+}
+
+// taskNotes is the journals of the rows: how many notes each carries, and
+// when heads is set the newest note of each — the board's cards show it
+// beside the count; nil otherwise.
+func (s *Service) taskNotes(ctx context.Context, ids []int64, heads bool) (counts map[int64]int, last map[int64]store.TaskNote, err error) {
+	if heads {
+		if counts, last, err = s.repo.TaskNoteHeads(ctx, ids); err != nil {
+			return nil, nil, wrap("task note heads", err)
+		}
+		return counts, last, nil
+	}
+	if counts, err = s.repo.CountTaskNotes(ctx, ids); err != nil {
+		return nil, nil, wrap("count task notes", err)
+	}
+	return counts, nil, nil
+}
+
+// liveLeases is the bundle's live leases by the concept each sits on.
+func liveLeases(leases []store.TaskLease) map[int64]store.TaskLease {
 	live := map[int64]store.TaskLease{}
 	for i := range leases {
 		l := &leases[i]
@@ -81,41 +117,33 @@ func (s *Service) taskViewsWith(ctx context.Context, b *store.Bundle, rows []sto
 			live[l.ConceptID] = *l
 		}
 	}
-	var counts map[int64]int
-	var last map[int64]store.TaskNote
-	if heads {
-		counts, last, err = s.repo.TaskNoteHeads(ctx, ids)
-		if err != nil {
-			return nil, nil, wrap("task note heads", err)
-		}
-	} else if counts, err = s.repo.CountTaskNotes(ctx, ids); err != nil {
-		return nil, nil, wrap("count task notes", err)
+	return live
+}
+
+// taskView is one row as the listing shows it: its fields, its dependencies
+// with the ones not done yet, whether it is ready — open, nothing waited for
+// and no live lease — and the lease when one is live.
+func taskView(r *store.TypedConcept, notes int, deps []store.DependencyEdge, live map[int64]store.TaskLease) TaskView {
+	v := TaskView{Path: r.Path, Title: r.Title, Status: okf.TaskStatusOf(r.Status), Version: r.Version, DependsOn: []string{}, Notes: notes}
+	if r.Rank != nil {
+		v.Rank = *r.Rank
 	}
-	views := make([]TaskView, 0, len(rows))
-	for i := range rows {
-		r := &rows[i]
-		v := TaskView{Path: r.Path, Title: r.Title, Status: okf.TaskStatusOf(r.Status), Version: r.Version, DependsOn: []string{}, Notes: counts[r.ID]}
-		if r.Rank != nil {
-			v.Rank = *r.Rank
+	for _, d := range deps {
+		if d.SrcPath != r.Path {
+			continue
 		}
-		for _, d := range deps {
-			if d.SrcPath != r.Path {
-				continue
-			}
-			v.DependsOn = append(v.DependsOn, d.DstPath)
-			if d.DstStatus != okf.TaskDone {
-				v.BlockedBy = append(v.BlockedBy, d.DstPath)
-			}
+		v.DependsOn = append(v.DependsOn, d.DstPath)
+		if d.DstStatus != okf.TaskDone {
+			v.BlockedBy = append(v.BlockedBy, d.DstPath)
 		}
-		_, held := live[r.ID]
-		v.Ready = v.Status == okf.TaskOpen && len(v.BlockedBy) == 0 && !held
-		if l, ok := live[r.ID]; ok {
-			lv := leaseView(&l)
-			v.Lease = &lv
-		}
-		views = append(views, v)
 	}
-	return views, last, nil
+	_, held := live[r.ID]
+	v.Ready = v.Status == okf.TaskOpen && len(v.BlockedBy) == 0 && !held
+	if l, ok := live[r.ID]; ok {
+		lv := leaseView(&l)
+		v.Lease = &lv
+	}
+	return v
 }
 
 // validateTaskFilter refuses a status outside the vocabulary and a prefix or
