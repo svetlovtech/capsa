@@ -18,9 +18,19 @@ import (
 // candidatePage is how many open tasks one page of the queue reads.
 const candidatePage = 50
 
+// claimNextOp is the operation every error of the queue's claim carries.
+const claimNextOp = "claim next task"
+
 // queueStatuses are the statuses the queue hands out: open, and "stable" —
 // a task without a status, which the parser reads as stable, is open.
 var queueStatuses = []string{okf.TaskOpen, okf.StatusStable}
+
+// queueCandidate is one open task a page of the queue showed.
+type queueCandidate struct {
+	id   int64
+	key  string
+	rank int64
+}
 
 // ClaimNextReadyTask claims the first ready task of the bundle in the
 // board's order — the lowest rank first (P3g; journal 027: the board's order
@@ -54,16 +64,15 @@ func (r *Repo) ClaimNextReadyTask(ctx context.Context, bundleID, prefix, tokenID
 // ClaimTaskRowBy is ClaimTaskRow. The claim of the task it takes is sent
 // with opts, as ClaimNextReadyTaskIn says.
 func (r *Repo) ClaimNextReadyTaskBy(ctx context.Context, bundleID, prefix, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error) {
-	const op = "claim next task"
 	if err := who.validate(); err != nil {
-		return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
+		return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", claimNextOp, err)
 	}
 	slug, err := r.bundleSlug(ctx, bundleID)
 	if errors.Is(err, ErrNotFound) {
 		return ClaimedTaskRow{}, false, nil
 	}
 	if err != nil {
-		return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
+		return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", claimNextOp, err)
 	}
 	return r.ClaimNextReadyTaskIn(ctx, &Bundle{ID: bundleID, Slug: slug}, prefix, tokenID, who, lease, opts...)
 }
@@ -75,23 +84,15 @@ func (r *Repo) ClaimNextReadyTaskBy(ctx context.Context, bundleID, prefix, token
 // that follows, so it hands Unawaited; without an option the claim is
 // awaited like any request.
 func (r *Repo) ClaimNextReadyTaskIn(ctx context.Context, b *Bundle, prefix, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error) {
-	const op = "claim next task"
 	bundleID, slug := b.ID, b.Slug
-	// The page: the bundle's open tasks whose key starts with the prefix —
-	// the filters beside the range, as every listing's are — in the rank
-	// index's order. The first page has no bound (the lowest rank first);
-	// a resume reads from the last row's rank.
 	keyPrefix := slug + "/" + prefix
 	shown := map[int64]bool{}
 	var after int64
+	// The first page has no bound (the lowest rank first); a resume reads
+	// from the last row's rank.
 	first := true
 	for {
-		page := NewPage(helixdb.LabelConcept).Where(helix.SourceAnd(
-			helix.SourceEq("bundle_id", bundleID),
-			helix.SourceEq(propType, okf.TaskType),
-			helix.SourceIsIn(propStatus, queueStatuses),
-			helix.SourceStartsWith(propKey, keyPrefix),
-		)).Asc(taskRank).Limit(candidatePage).Props(propID, propKey, taskRank)
+		page := queueQuery(bundleID, keyPrefix)
 		if first {
 			first = false
 		} else {
@@ -99,64 +100,109 @@ func (r *Repo) ClaimNextReadyTaskIn(ctx context.Context, b *Bundle, prefix, toke
 		}
 		rows, err := r.Rows(ctx, page)
 		if err != nil {
-			return ClaimedTaskRow{}, false, opErr(op, err)
+			return ClaimedTaskRow{}, false, opErr(claimNextOp, err)
 		}
-		type candidate struct {
-			id   int64
-			key  string
-			rank int64
+		candidates, err := queueCandidates(rows, shown)
+		if err != nil {
+			return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", claimNextOp, err)
 		}
-		var candidates []candidate
-		for i := range rows {
-			if err := rows[i].Err(); err != nil {
-				return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
-			}
-			if shown[rows[i].ID()] {
-				continue // the inclusive bound brought back a tie that was shown
-			}
-			shown[rows[i].ID()] = true
-			candidates = append(candidates, candidate{id: rows[i].ID(), key: rows[i].Str(propKey), rank: rows[i].Int64(taskRank)})
-		}
-		// The engine's order inside a tie is not promised: a page makes it
-		// one — by rank, then by path.
-		slices.SortFunc(candidates, func(a, b candidate) int {
-			if c := cmp.Compare(a.rank, b.rank); c != 0 {
-				return c
-			}
-			return strings.Compare(a.key, b.key)
-		})
-		if len(candidates) > 0 {
-			ids := make([]int64, len(candidates))
-			for i, c := range candidates {
-				ids[i] = c.id
-			}
-			deps, err := r.ListDependsOn(ctx, ids)
-			if err != nil {
-				return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", op, err)
-			}
-			blocked := map[string]bool{}
-			for _, d := range deps {
-				if d.DstStatus != okf.TaskDone {
-					blocked[d.SrcPath] = true
-				}
-			}
-			for _, c := range candidates {
-				if blocked[strings.TrimPrefix(c.key, slug+"/")] {
-					continue // it waits for a dependency that is not done
-				}
-				got, ok, err := r.claim(ctx, c.id, tokenID, who, lease, opts...)
-				if err != nil || ok {
-					return got, ok, err // taken — or a conflict that outlived the retry, an error and never "nothing ready"
-				}
-			}
+		got, ok, err := r.claimCandidates(ctx, candidates, slug, tokenID, who, lease, opts...)
+		if err != nil || ok {
+			return got, ok, err // taken — or a conflict that outlived the retry, an error and never "nothing ready"
 		}
 		// A short page: the listing is done.
 		if len(rows) < candidatePage {
 			return ClaimedTaskRow{}, false, nil
 		}
-		after = rows[len(rows)-1].Int64(taskRank)
-		if len(candidates) == 0 {
-			after++ // a whole page at one rank, every row of it shown: on past it
+		after = nextRank(rows, len(candidates))
+	}
+}
+
+// queueQuery is the queue's page: the bundle's open tasks whose key starts
+// with the prefix — the filters beside the range, as every listing's are —
+// in the rank index's order. The first page has no bound; a resume adds the
+// last row's rank as its lower bound.
+func queueQuery(bundleID, keyPrefix string) *Page {
+	return NewPage(helixdb.LabelConcept).Where(helix.SourceAnd(
+		helix.SourceEq("bundle_id", bundleID),
+		helix.SourceEq(propType, okf.TaskType),
+		helix.SourceIsIn(propStatus, queueStatuses),
+		helix.SourceStartsWith(propKey, keyPrefix),
+	)).Asc(taskRank).Limit(candidatePage).Props(propID, propKey, taskRank)
+}
+
+// queueCandidates is a page's candidates: its rows that no earlier page
+// showed, each marked shown, in the board's order — by rank, then by path,
+// for the engine's order inside a tie is not promised.
+func queueCandidates(rows []Row, shown map[int64]bool) ([]queueCandidate, error) {
+	var candidates []queueCandidate
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return nil, err
+		}
+		if shown[rows[i].ID()] {
+			continue // the inclusive bound brought back a tie that was shown
+		}
+		shown[rows[i].ID()] = true
+		candidates = append(candidates, queueCandidate{id: rows[i].ID(), key: rows[i].Str(propKey), rank: rows[i].Int64(taskRank)})
+	}
+	slices.SortFunc(candidates, func(a, b queueCandidate) int {
+		if c := cmp.Compare(a.rank, b.rank); c != 0 {
+			return c
+		}
+		return strings.Compare(a.key, b.key)
+	})
+	return candidates, nil
+}
+
+// nextRank is where the page after a full one starts: its last row's rank —
+// an inclusive bound, so a tie on the boundary comes back and is not
+// skipped — unless every row of it was shown already (fresh is how many rows
+// are candidates), a whole page at one rank: then past that rank.
+func nextRank(rows []Row, fresh int) int64 {
+	after := rows[len(rows)-1].Int64(taskRank)
+	if fresh == 0 {
+		after++
+	}
+	return after
+}
+
+// claimCandidates sends each candidate's own claim, in order, until one is
+// taken; a candidate that waits for a dependency that is not done is left
+// alone. No candidate: nothing is sent.
+func (r *Repo) claimCandidates(ctx context.Context, candidates []queueCandidate, slug, tokenID string, who Claimant, lease time.Duration, opts ...SendOption) (ClaimedTaskRow, bool, error) {
+	if len(candidates) == 0 {
+		return ClaimedTaskRow{}, false, nil
+	}
+	ids := make([]int64, len(candidates))
+	for i, c := range candidates {
+		ids[i] = c.id
+	}
+	deps, err := r.ListDependsOn(ctx, ids)
+	if err != nil {
+		return ClaimedTaskRow{}, false, fmt.Errorf("%s: %w", claimNextOp, err)
+	}
+	blocked := waitingOn(deps)
+	for _, c := range candidates {
+		if blocked[strings.TrimPrefix(c.key, slug+"/")] {
+			continue // it waits for a dependency that is not done
+		}
+		got, ok, err := r.claim(ctx, c.id, tokenID, who, lease, opts...)
+		if err != nil || ok {
+			return got, ok, err // taken — or a conflict that outlived the retry, an error and never "nothing ready"
 		}
 	}
+	return ClaimedTaskRow{}, false, nil
+}
+
+// waitingOn is the paths of the tasks that wait for a dependency that is not
+// done.
+func waitingOn(deps []DependencyEdge) map[string]bool {
+	blocked := map[string]bool{}
+	for _, d := range deps {
+		if d.DstStatus != okf.TaskDone {
+			blocked[d.SrcPath] = true
+		}
+	}
+	return blocked
 }
