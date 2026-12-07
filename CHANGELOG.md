@@ -3,6 +3,7 @@
 ### Added
 
 - **adminui** — The Tokens screen takes a token's tool groups: a field «Tool groups» after Bundles on the minting form (comma-separated, the groups known proposed, `core` the placeholder; empty means the server's own), a name that is no group's said beside the field with the form keeping what was typed, the minted dialog's line naming the groups, and a second line in a token's Scopes cell — the field the old page had, on the screen that replaced it.
+- **site** — Yandex Metrika on the landing (counter 114933441), by the owner's decision: the page's one third-party script — the counter's snippet as a file, `metrika.js`, since the page carries no inline script; WebVisor, the click map and link tracking on, and one pixel for a visitor without JavaScript. The design note's constraint says so: one request leaves the page.
 
 ## [0.3.0] - 2026-12-07
 
