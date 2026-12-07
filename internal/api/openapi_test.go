@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/svetlovtech/capsa/internal/store"
 )
@@ -46,6 +47,25 @@ func TestOpenAPIDocument(t *testing.T) {
 			}
 		}
 		t.Fatalf("docs/api/openapi.yaml and the code disagree (%s); run the test with -update-openapi and read the diff", line)
+	}
+}
+
+// A path with two methods keeps both in the document: the episode log is read
+// and a note is appended at one path.
+func TestOpenAPIDocumentKeepsEveryMethodOfAPath(t *testing.T) {
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(mustDocument(t), &doc))
+	path, _ := doc["paths"].(map[string]any)["/api/v1/bundles/{slug}/episodes"].(map[string]any)
+	require.NotNil(t, path)
+	get, _ := path["get"].(map[string]any)
+	require.NotNil(t, path["post"], "the appended note")
+	require.NotNil(t, get, "the log")
+	names := map[string]bool{}
+	for _, p := range get["parameters"].([]any) {
+		names[p.(map[string]any)["name"].(string)] = true
+	}
+	for _, name := range []string{"slug", "since", "limit", "actor", "q", "waiting"} {
+		require.True(t, names[name], "the log's parameter %q is in the document", name)
 	}
 }
 
@@ -91,4 +111,14 @@ func TestRouteTable(t *testing.T) {
 	}
 	require.Equal(t, 27, v1, "the lines of /api/v1")
 	require.Len(t, ids, 27, "an operation id a line")
+}
+
+// mustDocument is the document as the table builds it.
+func mustDocument(t *testing.T) []byte {
+	t.Helper()
+	doc, err := openAPIDocument((&Handler{}).routes())
+	require.NoError(t, err)
+	out, err := marshalDocument(doc)
+	require.NoError(t, err)
+	return out
 }

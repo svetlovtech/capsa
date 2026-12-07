@@ -2,8 +2,11 @@ package api
 
 import (
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/svetlovtech/capsa/internal/httpx"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // The episode routes of the admin API: the bundle's log, and the mark that
@@ -14,7 +17,7 @@ import (
 // outcome — and the concepts that cite each, plus how many still wait. A
 // bundle the token may not read answers not found, through the service.
 func (h *Handler) listEpisodes(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.Episodes(r.Context(), adminToken(r), r.PathValue("slug"), httpx.QueryInt(r, "limit", 50))
+	out, err := h.svc.Episodes(r.Context(), adminToken(r), r.PathValue("slug"), episodeFilter(r), httpx.QueryInt(r, "limit", 50))
 	respond(w, out, err)
 }
 
@@ -35,4 +38,19 @@ func (h *Handler) consolidateEpisodes(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := h.svc.Consolidate(r.Context(), actorToken(r), slug, req.Episodes, req.Outcome, req.Paths, req.Task)
 	respond(w, out, err)
+}
+
+// episodeFilter is the log's filter from the query: a window, an actor, a
+// text and the waiting alone — every one optional.
+func episodeFilter(r *http.Request) store.EpisodeFilter {
+	f := store.EpisodeFilter{Actor: r.URL.Query().Get("actor"), Text: r.URL.Query().Get("q")}
+	if raw := r.URL.Query().Get("since"); raw != "" {
+		if at, err := time.Parse(time.RFC3339, raw); err == nil {
+			f.Since = at
+		}
+	}
+	if raw := r.URL.Query().Get("waiting"); raw != "" {
+		f.Waiting, _ = strconv.ParseBool(raw)
+	}
+	return f
 }
