@@ -277,11 +277,32 @@ circle.pulse-dot {
   min-width: 0;
 }
 
+/* The last label is anchored to the axis's right end — whole at every
+   width; the timeline's edge cut it («12-0…» at 960, «12» at 390). It takes
+   the room before it: a label within five columns of the last is not drawn
+   under 960, and in a window of more than 60 days at every width — a
+   column is under 13px there up to about 1,560px. */
+.pulse-axis-last {
+  justify-self: end;
+}
+
+.pulse-timeline-long .pulse-axis-near-last {
+  visibility: hidden;
+}
+
+@media (max-width: 959px) {
+  .pulse-timeline .pulse-axis-near-last {
+    visibility: hidden;
+  }
+}
+
 /* A narrow page: the timeline's columns are 6 px apart, and a label every
    five days ran into its neighbour (the drive at 390) — every tenth day and
-   the last are named; the rest are the table's. */
+   the last are named; the rest are the table's. A label within two labels'
+   width of the anchored last one is not drawn there either. */
 @media (max-width: 639px) {
-  .pulse-timeline .pulse-axis:not(.pulse-axis-major):not(.pulse-axis-last) {
+  .pulse-timeline .pulse-axis:not(.pulse-axis-major):not(.pulse-axis-last),
+  .pulse-timeline .pulse-axis-near-narrow {
     visibility: hidden;
   }
 }
