@@ -151,12 +151,12 @@ func (s *Service) CreateBundle(ctx context.Context, actor, slug, title, descript
 		title = slug
 	}
 	if _, err := s.bundle(ctx, slug); err == nil {
-		return nil, fmt.Errorf("%w: %s", ErrExists, slug)
+		return nil, fmt.Errorf("%w: bundle %s", ErrExists, slug)
 	} else if !errors.Is(err, ErrNoBundle) {
 		return nil, err
 	}
 	if _, err := s.bundle(ctx, slug); err == nil {
-		return nil, fmt.Errorf("%w: %s", ErrExists, slug)
+		return nil, fmt.Errorf("%w: bundle %s", ErrExists, slug)
 	} else if !errors.Is(err, ErrNoBundle) {
 		return nil, err
 	}

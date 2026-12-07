@@ -57,6 +57,9 @@
 
 ### Fixed
 
+- **service** — `ErrExists` says what is taken — a bundle's slug, a concept at a task's path, or a token's name — where the one
+  text marked all three: creating a task over a taken path or minting a token under a taken name answered «bundle already exists»,
+  naming a bundle no one asked for.
 - **api** — The OpenAPI document keeps every method of a path: a path's node was replaced by its second method, so on a path that shares a read
   with a planned write (the episode log, the concept read) the `GET` was missing; the methods are merged, and a test pins it (`docs/api.md`).
 - **admin** — A token minted under a name another token has answers **409** with its reason — the name is taken — where the name's unique index
