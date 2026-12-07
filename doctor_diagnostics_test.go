@@ -23,7 +23,7 @@ import (
 // a `warn` that keeps the engine's lines, capsa's own told apart in them.
 // Before any of them the engine's check is `pass`, and the doctor says so.
 func TestDoctorSaysWhoseUnboundedScanItIs(t *testing.T) {
-	client := testdb.New(t) // a server of the test's own: the diagnostics are a server's state
+	client := testdb.Another(t) // a server of this test's own: the diagnostics are a server's state, and the binary's shared one keeps what another test made
 	cfg := &Config{HelixURL: client.URL(), EmbeddingsBaseURL: urlXV1, EmbeddingsModel: providerFake}
 	repo, err := cfg.NewRepo(t.Context(), client)
 	require.NoError(t, err)
