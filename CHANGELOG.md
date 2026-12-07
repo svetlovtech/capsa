@@ -1,10 +1,28 @@
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-07
+
+The console on a narrow screen, and Activity's latency read from the server. **In short, by lane** — what a reader
+of the release looks for; the record of every line, written as it landed, follows below under Changed.
+
+- **api** — `GET /api/admin/pulse?days=` answers the latency's p50 and p95 of the window whole — `p50_ms` and
+  `p95_ms` beside the hours': the nearest rank over every search of the window, over the newest alone when the
+  window holds more than capsa read, zero when it holds none.
+- **adminui** — Under 760px the rail is one control («Menu · <the current section>»), the board a list by a status,
+  a table's first column stays while the rest scrolls inside its wrapper, and the timeline's last label is whole at
+  every width. Activity's head takes its two figures of the latency from the pulse's count — the server's when it
+  counted the window — and no more from the rows of a cut listing.
+- **docs** — AGENTS.md's roadmap says what the tree has: the embedding recipe `v2` is the default since 0.2.0, and
+  the reranker is not adopted (2026-12-07) — it stays opt-in and off by default.
+
 ### Changed
 
 - **api** — `GET /api/admin/pulse?days=` answers the latency's p50 and p95 of the window whole — `p50_ms` and `p95_ms` beside the hours': the nearest rank over every search of the window, an empty one among them, whatever day or hour it fell in — over the newest alone when the window holds more than capsa read, as the hours are; zero when the window holds none. The figure Activity's head draws was one a cut listing could not give.
 - **adminui** — Activity's head takes its two figures of the latency from the pulse's count — the server's when it counted the window, the page's over a whole listing — and no more from the rows of the listing's page, which left them unshown on a cut listing and a part's on a long day. A window without a search says «—», the reason under the pointer.
 - **adminui** — Under 760px the rail is one control: «Menu · <the current section>» in the bar's one row, with the brand and Sign out, opening the seven sections as a list under it — Escape and a choice close it, the focus returns to the control or goes to the screen's heading — where the links wrapped to two and three rows and took half of a phone's first screen. The board under it is a list by a status: a select with the columns' names and counts, one column's cards as full-width rows with the lease line whole. A table's first column stays while the rest scrolls inside its wrapper, whose cut edge is a rule of the strong border, a cell's side padding the small one. The timeline's last label is whole at every width: anchored to the axis's right end, the labels before it giving it room.
+- **docs** — AGENTS.md's roadmap says what the tree has: the embedding recipe `v2` is the default since 0.2.0
+  (`CAPSA_EMBEDDINGS_RECIPE`), and the reranker is not adopted (the owner's decision of 2026-12-07) — it stays
+  opt-in behind `CAPSA_RERANK_BASE_URL` and off by default. The task tools are named whole, `task_note` among them.
 
 ## [0.3.1] - 2026-12-07
 
@@ -688,7 +706,8 @@ First public preview.
 The release `v0.1.0` was removed on 2026-12-05 with its tag — it ran on a store that is gone, and `go.mod` retracts
 it; the section above is kept as the record.
 
-[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/svetlovtech/capsa/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.2
 [0.3.1]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.1
 [0.3.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.3.0
 [0.2.0]: https://github.com/svetlovtech/capsa/releases/tag/v0.2.0
