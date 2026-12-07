@@ -109,54 +109,106 @@ func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *
 	if err != nil {
 		return nil, err
 	}
-	// wrap turns the plain markdown files of the directory (no `type`) into
-	// concepts with synthesized frontmatter; their change detection is by
-	// the original file, so the timestamp in the frontmatter does not make
-	// every re-import a new version.
-	concepts := b.Concepts
-	sourceHashes := map[string]string{}
-	if wrap {
-		for _, rel := range b.NonConcepts {
-			raw, err := src.ReadFile(rel) // confined to the bundle root, like the scan
-			if err != nil {
-				return nil, fmt.Errorf("import bundle: %w", err)
-			}
-			c := okf.WrapDocument(okf.ConceptID(rel), path.Dir(rel), raw, time.Now())
-			sourceHashes[c.ID] = hash(string(raw))
-			concepts = append(concepts, c)
+	concepts, sourceHashes, err := importConcepts(src, b, wrap)
+	if err != nil {
+		return nil, err
+	}
+	r := &importRun{
+		s: s, actor: actor, slug: slug, root: b.Root, bundle: bundle,
+		st: &ImportStats{Concepts: len(concepts), Complete: true, Lint: lintCounts(b)},
+	}
+	paths, left, err := r.storeConcepts(ctx, concepts, sourceHashes)
+	if err != nil {
+		return r.fail(ctx, err)
+	}
+	if fresh(bundle) {
+		// A bundle this run's first stored concept created — or nobody: an
+		// import that stores nothing creates nothing, and writes no row.
+		if r.bundle, err = s.storedDraft(ctx, slug, bundle); errors.Is(err, ErrNoBundle) {
+			return r.st, nil
+		} else if err != nil {
+			return nil, err
 		}
 	}
-	st := &ImportStats{Concepts: len(concepts), Complete: true}
-	// What the linter found in the directory; it never blocks the import
-	// (LintBundle fails only on a nil bundle).
-	if rep, lerr := okf.LintBundle(b, okf.LintOptions{}); lerr == nil {
-		st.Lint = LintCounts{Errors: rep.Errors, Warnings: rep.Warnings}
+	return r.end(ctx, paths, left, prune)
+}
+
+// importConcepts is what the import stores: the bundle's concepts and, when
+// wrap is set, the plain markdown files of the directory (no `type`) turned
+// into concepts with synthesized frontmatter, each with the hash of the file
+// it was made from: their change detection is by the original file, so the
+// timestamp in the frontmatter does not make every re-import a new version.
+func importConcepts(src *os.Root, b *okf.Bundle, wrap bool) (concepts []*okf.Concept, sourceHashes map[string]string, err error) {
+	concepts = b.Concepts
+	sourceHashes = map[string]string{}
+	if !wrap {
+		return concepts, sourceHashes, nil
 	}
-	// A run that fails after it changed something ends here: what it wrote
-	// stands, and its row — the awaited write of the sequence — says so.
-	fail := func(err error) (*ImportStats, error) {
-		return importFailed(ctx, s, actor, "bundle.import", slug, bundle, b.Root, st, err)
+	for _, rel := range b.NonConcepts {
+		raw, err := src.ReadFile(rel) // confined to the bundle root, like the scan
+		if err != nil {
+			return nil, nil, fmt.Errorf("import bundle: %w", err)
+		}
+		c := okf.WrapDocument(okf.ConceptID(rel), path.Dir(rel), raw, time.Now())
+		sourceHashes[c.ID] = hash(string(raw))
+		concepts = append(concepts, c)
 	}
-	// The lease invariant: the import writes with no token, so it holds no
-	// lease, and a task a live lease sits on is not its file to change. The
-	// decision is the write's own (store.WriteOptions.AnyLeaseRefuses, in
-	// the request, on the server's clock), so a claim the import could not
-	// have read is met. A file that does not change the claimed task is the
-	// no-op it always was: nothing to write is never refused.
-	var left []string
-	paths := make([]string, 0, len(concepts))
+	return concepts, sourceHashes, nil
+}
+
+// lintCounts is what the linter found in the directory; it never blocks the
+// import (LintBundle fails only on a nil bundle), so a lint that failed
+// counts nothing.
+func lintCounts(b *okf.Bundle) LintCounts {
+	if rep, err := okf.LintBundle(b, okf.LintOptions{}); err == nil {
+		return LintCounts{Errors: rep.Errors, Warnings: rep.Warnings}
+	}
+	return LintCounts{}
+}
+
+// importRun is an import's sequence of requests as it goes: who runs it, the
+// bundle it writes into and the directory it read, the numbers it answers,
+// and the bundle as it is stored — which changes when a draft becomes one.
+type importRun struct {
+	s      *Service
+	actor  string
+	slug   string
+	root   string
+	st     *ImportStats
+	bundle *store.Bundle
+}
+
+// fail ends a run that failed after it changed something: what it wrote
+// stands, and its row — the awaited write of the sequence — says so.
+func (r *importRun) fail(ctx context.Context, err error) (*ImportStats, error) {
+	return importFailed(ctx, r.s, r.actor, "bundle.import", r.slug, r.bundle, r.root, r.st, err)
+}
+
+// storeConcepts is the import's writes, one request a concept: the row, its
+// chunks, its links, the episodes its x-capsa-derived-from cites (for ids
+// that are episodes of this bundle — a directory exported from another
+// installation carries none that are) and no row of its own, as ever.
+// Unawaited: the sequence's last request, the import's row, makes them
+// durable.
+//
+// The lease invariant: the import writes with no token, so it holds no
+// lease, and a task a live lease sits on is not its file to change. The
+// decision is the write's own (store.WriteOptions.AnyLeaseRefuses, in the
+// request, on the server's clock), so a claim the import could not have read
+// is met. A file that does not change the claimed task is the no-op it
+// always was: nothing to write is never refused.
+//
+// It answers the paths stored — the prune keeps those — and the ones left
+// alone, their holders'. A write that fails names what is stored so far.
+func (r *importRun) storeConcepts(ctx context.Context, concepts []*okf.Concept, sourceHashes map[string]string) (paths, left []string, err error) {
+	paths = make([]string, 0, len(concepts))
 	for _, c := range concepts {
 		paths = append(paths, c.ID)
-		row := s.conceptRow(bundle.ID, c)
+		row := r.s.conceptRow(r.bundle.ID, c)
 		if h, ok := sourceHashes[c.ID]; ok {
 			row.ContentHash = h
 		}
-		// One request a concept: the row, its chunks, its links, the
-		// episodes its x-capsa-derived-from cites (for ids that are episodes
-		// of this bundle — a directory exported from another installation
-		// carries none that are) and no row of its own, as ever. Unawaited:
-		// the sequence's last request, the import's row, makes them durable.
-		res, err := s.repo.UpsertConceptInSeq(ctx, row, bundle, actor, store.WriteOptions{
+		res, err := r.s.repo.UpsertConceptInSeq(ctx, row, r.bundle, r.actor, store.WriteOptions{
 			AnyLeaseRefuses: true, Chunks: chunkInputs(c.Body), Links: linkInputs(c), DerivedFrom: citedEpisodes(c),
 		}, store.Unawaited())
 		switch {
@@ -164,83 +216,105 @@ func (s *Service) runImport(ctx context.Context, actor string, src *os.Root, b *
 			left = append(left, c.ID) // its holder's: no version, no chunks, no row
 			continue
 		case err != nil:
-			return fail(fmt.Errorf("import bundle: %s: %w; %d of %d concepts are stored — import again to finish",
-				c.ID, err, st.Created+st.Updated, len(concepts)))
+			return nil, nil, fmt.Errorf("import bundle: %s: %w; %d of %d concepts are stored — import again to finish",
+				c.ID, err, r.st.Created+r.st.Updated, len(concepts))
 		}
 		if !res.Changed {
-			st.Unchanged++
+			r.st.Unchanged++
 			continue
 		}
 		if res.Version == 1 {
-			st.Created++
+			r.st.Created++
 		} else {
-			st.Updated++
+			r.st.Updated++
 		}
 	}
-	if fresh(bundle) {
-		// A bundle this run's first stored concept created — or nobody: an
-		// import that stores nothing creates nothing, and writes no row.
-		if bundle, err = s.storedDraft(ctx, slug, bundle); errors.Is(err, ErrNoBundle) {
-			return st, nil
-		} else if err != nil {
-			return nil, err
-		}
-	}
-	st.ClaimedLeft = len(left)
+	return paths, left, nil
+}
+
+// end is the run after its writes: what was left alone is counted, the prune
+// when it was asked for, what follows the stored files, the row of the import
+// and its log line.
+func (r *importRun) end(ctx context.Context, paths, left []string, prune bool) (*ImportStats, error) {
+	r.st.ClaimedLeft = len(left)
 	if prune {
-		// Only after every write succeeded. Each pruned concept gets its
-		// concept.delete row in the delete's own request: a client of the
-		// change feed drops what it cached. A task a live lease sits on is
-		// kept by the delete itself — the same request decides, so a claim
-		// that landed meanwhile is seen — and is counted with the files left
-		// alone.
-		gone, kept, err := s.repo.DeleteConceptsNotIn(ctx, bundle.ID, paths, &store.AuditRow{Actor: actor, Action: "concept.delete"})
-		// gone comes with an error midway: what it deleted stands, and the
-		// failed run's row must speak for it.
-		st.Removed, st.ClaimedLeft = int(gone), len(left)+int(kept)
-		if err != nil {
-			return fail(fmt.Errorf("import bundle: %w", err))
+		if err := r.prune(ctx, paths, left); err != nil {
+			return r.fail(ctx, err)
 		}
 	}
-	// The graph follows the stored files: a task a live lease sits on keeps
-	// the file that is stored, so its links are that file's and not the
-	// directory's, which was refused; a held task the directory lost keeps
-	// its edges, as prune keeps its row. lost names those.
-	held, err := s.repo.ListHeldTasks(ctx, bundle.ID)
+	lost, err := r.follow(ctx, paths)
 	if err != nil {
-		return fail(fmt.Errorf("import bundle: %w", err))
+		return r.fail(ctx, err)
 	}
-	lost := lostPaths(held, paths)
-	// The pass is the import's own sequence of requests: every one
-	// unawaited, under the row that ends the run. Awaited-last, as a pass
-	// of its own is, it was a second flush of the write-ahead log before
-	// the row (measured 2026-12-05, step H1c). A run that fails after the
-	// pass and changed nothing writes no row: what the pass wrote — the
-	// same edges again — waits for the log's next flush, and the pass at
-	// the server's start makes it again if a crash takes it.
-	edges, err := s.relinkBundle(ctx, slug, store.Unawaited())
+	if st, err := r.row(ctx); err != nil {
+		return st, err
+	}
+	r.s.importLeftAlone(r.slug, r.st, left, lost)
+	return r.st, nil
+}
+
+// prune removes what the directory no longer holds, only after every write
+// succeeded. Each pruned concept gets its concept.delete row in the delete's
+// own request: a client of the change feed drops what it cached. A task a
+// live lease sits on is kept by the delete itself — the same request decides,
+// so a claim that landed meanwhile is seen — and is counted with the files
+// left alone. gone comes with an error midway: what it deleted stands, and
+// the failed run's row must speak for it.
+func (r *importRun) prune(ctx context.Context, paths, left []string) error {
+	gone, kept, err := r.s.repo.DeleteConceptsNotIn(ctx, r.bundle.ID, paths, &store.AuditRow{Actor: r.actor, Action: "concept.delete"})
+	r.st.Removed, r.st.ClaimedLeft = int(gone), len(left)+int(kept)
 	if err != nil {
-		return fail(err)
+		return fmt.Errorf("import bundle: %w", err)
 	}
-	st.Edges = edges
-	pending, err := s.repo.CountPendingChunks(ctx, bundle.ID, s.chunkIdentity())
+	return nil
+}
+
+// follow is what follows the stored files. The graph follows them: a task a
+// live lease sits on keeps the file that is stored, so its links are that
+// file's and not the directory's, which was refused; a held task the
+// directory lost keeps its edges, as prune keeps its row. lost names those.
+//
+// The pass is the import's own sequence of requests: every one unawaited,
+// under the row that ends the run. Awaited-last, as a pass of its own is, it
+// was a second flush of the write-ahead log before the row (measured
+// 2026-12-05, step H1c). A run that fails after the pass and changed nothing
+// writes no row: what the pass wrote — the same edges again — waits for the
+// log's next flush, and the pass at the server's start makes it again if a
+// crash takes it.
+func (r *importRun) follow(ctx context.Context, paths []string) (lost []string, err error) {
+	held, err := r.s.repo.ListHeldTasks(ctx, r.bundle.ID)
 	if err != nil {
-		return fail(fmt.Errorf("import bundle: %w", err))
+		return nil, fmt.Errorf("import bundle: %w", err)
 	}
-	st.Pending = pending
-	detail, err := st.row(true)
+	lost = lostPaths(held, paths)
+	edges, err := r.s.relinkBundle(ctx, r.slug, store.Unawaited())
 	if err != nil {
 		return nil, err
 	}
-	// The row of the import is the sequence's one awaited write: what the
-	// run wrote unawaited is durable with it.
-	if err := s.repo.Audit(ctx, "", actor, "bundle.import", bundle.ID, b.Root, detail); err != nil {
-		return st, fmt.Errorf("import bundle: %w", err)
+	r.st.Edges = edges
+	pending, err := r.s.repo.CountPendingChunks(ctx, r.bundle.ID, r.s.chunkIdentity())
+	if err != nil {
+		return nil, fmt.Errorf("import bundle: %w", err)
 	}
-	s.logger.Info("capsa: bundle imported", "bundle", slug, "concepts", st.Concepts, "created", st.Created,
-		"updated", st.Updated, "pending", st.Pending, "claimed_left", st.ClaimedLeft, "lint_errors", st.Lint.Errors, "lint_warnings", st.Lint.Warnings)
-	s.importLeftAlone(slug, st, left, lost)
-	return st, nil
+	r.st.Pending = pending
+	return lost, nil
+}
+
+// row is the import's row — the sequence's one awaited write: what the run
+// wrote unawaited is durable with it — and the log line of the import. A row
+// that cannot be made answers no stats; a row the store refuses answers them
+// with the error.
+func (r *importRun) row(ctx context.Context) (*ImportStats, error) {
+	detail, err := r.st.row(true)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.s.repo.Audit(ctx, "", r.actor, "bundle.import", r.bundle.ID, r.root, detail); err != nil {
+		return r.st, fmt.Errorf("import bundle: %w", err)
+	}
+	r.s.logger.Info("capsa: bundle imported", "bundle", r.slug, "concepts", r.st.Concepts, "created", r.st.Created,
+		"updated", r.st.Updated, "pending", r.st.Pending, "claimed_left", r.st.ClaimedLeft, "lint_errors", r.st.Lint.Errors, "lint_warnings", r.st.Lint.Warnings)
+	return r.st, nil
 }
 
 // storedDraft answers the bundle a draft stood for, once a write of this run
