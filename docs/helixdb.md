@@ -145,7 +145,10 @@ rest are within 9 % either way. The engine says the same: after the 4,000
 sends `queries.missing_indexes` was `pass`, "No missing index in 8234 recent
 queries". (`queries.unbounded_scans` named two shapes that read every
 element of a label — every Bundle node and every Token node, one query each —
-which no lookup sends.) Nothing in the table had to
+which no lookup sends: the two listings. Since 2026-12-07 they read under a
+limit that stands first, and the engine names them no more — the rule, and
+what the doctor says of a line that stays, are in section 6, under
+`GET /v2/diagnostics`.) Nothing in the table had to
 be rewritten, and the schema takes no index for it.
 
 Two tests hold it. `TestExactLookupsAreIndexHits` sends each lookup to a
@@ -496,7 +499,28 @@ v0.0.13–v0.0.21.
 - **No built-in backup or point-in-time recovery**.
 - **`GET /v2/diagnostics`** names a filter that scans without an index and a
   dropped generation that waits for compaction; `helix doctor --url <URL>`
-  is the same report from the CLI, exit 1 on a failure.
+  is the same report from the CLI, exit 1 on a failure. Its
+  `queries.unbounded_scans` names a query shape by the label it read whole —
+  «every Bundle node: 5 queries, last seen 2 min ago» — never by a request,
+  and after an ordinary day it named two: the listings of the bundles and of
+  the tokens, which `capsa doctor` repeated as the operator's, with no query
+  of theirs to change (measured 2026-12-07 on v0.0.21). Of the three ways
+  the engine names, the limit is a read's own, and it bounds a read of a
+  whole label only when it stands **first** — `Limit(1)`, `Limit(5)` and
+  `Limit(10001)` on Bundle and on Token alike — while an order before the
+  limit is named whatever the limit is (the engine reads the whole label to
+  sort it), and a range on `slug` or on `name` is a scan without an index:
+  a unique index alone serves no range, and an index there is a schema's
+  step. So both listings take `Limit(10001)` before their order and refuse
+  past 10,000 (`internal/store/listing.go`). The reads of the product that
+  still read a whole label are on one list, with their reasons
+  (`store.WholeLabelReads` — today a search over every bundle with
+  `include_deprecated`), and `capsa doctor` reads it: every line of the
+  engine's on the list is `ok`, with its reason and nothing to run; a line
+  of any other label is a `warn` that keeps the engine's lines, the labels
+  and their counts. The test of the product's paths reads the same list, so
+  a read that comes over a whole label fails it, and a read that leaves the
+  list takes its line with it.
 - **The query log: counters for the statistics, a retention for the rows**
   (measured 2026-12-05, `BenchmarkH1QueryLog`, `BenchmarkH1SearchRows`,
   `BenchmarkH1StatsAfterFold` and `BenchmarkH1Prune` in the tree). Every

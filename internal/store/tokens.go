@@ -166,11 +166,18 @@ func (r *Repo) GetTokenByName(ctx context.Context, name string) (*Token, error) 
 
 // ListTokens returns every token, newest first — by the server's clock when
 // it was created, and by the node's own id where two were made in one
-// millisecond. Revoked tokens are included. It reads the whole label: the
-// tokens are few, and no page of them is ever asked for.
+// millisecond. Revoked tokens are included. It reads the whole label under
+// the honest bound (listing.go): listingLimit rows are asked — the engine
+// names a read of a whole label an unbounded scan, and is quiet under a
+// limit — and more than maxListing is ErrListingBounded, never a cut page.
 func (r *Repo) ListTokens(ctx context.Context) ([]Token, error) {
 	q := helix.ReadQuery("list_tokens")
+	// The limit stands before the order: the engine is quiet under a limit
+	// that bounds what it reads (measured 2026-12-07), and an order first
+	// reads the whole label to sort it. The first listingLimit nodes of a
+	// label within the bound are the whole label, so the order is today's.
 	q.VarAs("rows", helix.G().NWithLabel(helixdb.LabelToken).
+		Limit(listingLimit).
 		OrderByMultiple(
 			helix.Ordering{Property: propCreatedAt, Order: helix.OrderDesc},
 			helix.Ordering{Property: propID, Order: helix.OrderDesc},
@@ -183,6 +190,10 @@ func (r *Repo) ListTokens(ctx context.Context) ([]Token, error) {
 	rows, err := Rows(out["rows"])
 	if err != nil {
 		return nil, fmt.Errorf("list tokens: %w", err)
+	}
+	rows, err = bounded("list tokens", helixdb.LabelToken, rows)
+	if err != nil {
+		return nil, err
 	}
 	tokens := make([]Token, len(rows))
 	for i := range rows {
