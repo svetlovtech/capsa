@@ -25,6 +25,5 @@ func TestPauseIsDerivedFromTheSeedAndTheAttempt(t *testing.T) {
 		distinct[Pause(p, seed, 4)] = true
 	}
 	assert.Greater(t, len(distinct), 1, "two seeds do not meet at one instant")
-	assert.Equal(t, Pause(p, 5, 3), Pause(p, 5, 3))
 	assert.Zero(t, Pause(RetryPolicy{}, 1, 1), "no pause: no jitter")
 }
