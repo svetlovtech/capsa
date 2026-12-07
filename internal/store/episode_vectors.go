@@ -84,17 +84,35 @@ func (r *Repo) EpisodeNeighbors(ctx context.Context, bundleID string, ids []int6
 	if err != nil {
 		return nil, opErr("episode neighbors", err)
 	}
-	q := helix.ReadQuery("episode_neighbors")
+	q, asked, names, err := neighborQuery(bundleID, rows, k)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) == 0 {
+		return out, nil
+	}
+	var hits map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning(names...), &hits); err != nil {
+		return nil, fmt.Errorf("episode neighbors: %w", mapErr(err))
+	}
+	return neighborRefs(hits, asked, k)
+}
+
+// neighborQuery is the neighbors' request: the bundle's waiting episodes
+// that have a vector are the candidates, and each asked episode that has a
+// vector of its own gets one search entry — named for its row, and kept by
+// the episode it was made for. An asked episode without a vector gets none.
+func neighborQuery(bundleID string, rows []Row, k int) (q *helix.ReadQueryBuilder, asked map[string]int64, names []string, err error) {
+	q = helix.ReadQuery("episode_neighbors")
 	candidates := helix.SourceAnd(
 		helix.SourceEq("bundle_id", q.ParamString("_bundle", bundleID)),
 		helix.SourceEq("pending", true), helix.SourceEq("embedded", true))
 	width := q.ParamI64("k", int64(min(k+1, episodeSearchCap)))
-	asked := map[string]int64{} // the search entry, by the episode it was made for
-	names := []string{}
+	asked = map[string]int64{} // the search entry, by the episode it was made for
 	for i := range rows {
 		vector := rows[i].Vec("embedding")
 		if err := rows[i].Err(); err != nil {
-			return nil, fmt.Errorf("episode neighbors: %w", err)
+			return nil, nil, nil, fmt.Errorf("episode neighbors: %w", err)
 		}
 		if vector == nil {
 			continue // no vector yet: no direction to compare by
@@ -106,13 +124,14 @@ func (r *Repo) EpisodeNeighbors(ctx context.Context, bundleID string, ids []int6
 			ValueMap("seq", "$distance"))
 		asked[name], names = rows[i].Int64("seq"), append(names, name)
 	}
-	if len(names) == 0 {
-		return out, nil
-	}
-	var hits map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning(names...), &hits); err != nil {
-		return nil, fmt.Errorf("episode neighbors: %w", mapErr(err))
-	}
+	return q, asked, names, nil
+}
+
+// neighborRefs is the neighbors' answer: for each search entry, the other
+// episodes it found — the asked one dropped — best first by the likeness,
+// a tie broken by id, k at most.
+func neighborRefs(hits map[string]json.RawMessage, asked map[string]int64, k int) (map[int64][]EpisodeRef, error) {
+	out := make(map[int64][]EpisodeRef, len(asked))
 	for name, id := range asked {
 		found, err := Rows(hits[name])
 		if err != nil {
