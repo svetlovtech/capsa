@@ -209,6 +209,56 @@ func TestLintTextOfBundleLevel(t *testing.T) {
 	assert.Contains(t, out, "-: info [OKF-I013] the bundle declares no okf_version")
 }
 
+// The missing targets make the bundle's demand visible: the text format names
+// the first five after the verdict, JSON carries the whole ranked list, and
+// SARIF is as it was — one result a finding, none for a target. A directory
+// of t.TempDir() is one a test, so each bundle sits in its own subdirectory.
+func TestLintMissingTargets(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "six")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	// Seven links, six targets: /a.md and a.md differ as written and resolve
+	// to one, so they are two findings and two references.
+	require.NoError(t, os.WriteFile(filepath.Join(root, "wants.md"), []byte("---\ntype: x\n---\n# Wanted\n\n"+
+		"See [a](/a.md), [a again](a.md), [b](/b.md), [c](/c.md), [d](/d.md), [e](/e.md) and [f](/f.md).\n"), 0o644))
+
+	out, err := cliRun(t, cmdLint, flagDir, root)
+	assert.Equal(t, 0, exitCode(err), "a missing target is an info")
+	assert.Contains(t, out, "6 link targets nobody wrote; the most wanted: a.md (2 references), b.md (1 reference), "+
+		"c.md (1 reference), d.md (1 reference), e.md (1 reference)\n")
+
+	out, err = cliRun(t, cmdLint, flagDir, root, flagFormat, "json")
+	assert.Equal(t, 0, exitCode(err), "the exit status does not depend on the format")
+	var rep service.LintReport
+	require.NoError(t, json.Unmarshal([]byte(out), &rep))
+	assert.Equal(t, []okf.MissingTarget{
+		{Target: "a.md", References: 2}, {Target: "b.md", References: 1}, {Target: "c.md", References: 1},
+		{Target: "d.md", References: 1}, {Target: "e.md", References: 1}, {Target: "f.md", References: 1},
+	}, rep.MissingTargets, "the whole list, the most wanted first and a tie in target order")
+
+	out, err = cliRun(t, cmdLint, flagDir, root, flagFormat, "sarif")
+	assert.Equal(t, 0, exitCode(err))
+	var log struct {
+		Runs []struct {
+			Results []struct {
+				RuleID string `json:"ruleId"`
+			} `json:"results"`
+		} `json:"runs"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &log))
+	require.Len(t, log.Runs, 1)
+	assert.Len(t, log.Runs[0].Results, len(rep.Findings), "SARIF is as it was")
+	assert.NotContains(t, out, "missing_targets")
+
+	// One target: the singular, and one reference.
+	one := filepath.Join(t.TempDir(), "one")
+	require.NoError(t, os.MkdirAll(one, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(one, "wants.md"),
+		[]byte("---\ntype: x\n---\n# Wanted\n\nSee [gone](/gone.md).\n"), 0o644))
+	out, err = cliRun(t, cmdLint, flagDir, one)
+	assert.Equal(t, 0, exitCode(err))
+	assert.Contains(t, out, "1 link target nobody wrote; the most wanted: gone.md (1 reference)\n")
+}
+
 func TestLintUsage(t *testing.T) {
 	for name, args := range map[string][]string{
 		"no target":         {cmdLint},
