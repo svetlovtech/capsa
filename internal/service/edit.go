@@ -273,38 +273,15 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 	if err := ValidatePath(conceptPath); err != nil {
 		return nil, false, err
 	}
-	b, err := s.bundle(ctx, slug)
+	c, err := s.editableConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, false, err
 	}
-	if err := allowed(tok, b); err != nil {
-		return nil, false, err
-	}
-	c, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
-	if err != nil {
-		return nil, false, fmt.Errorf("get concept: %w", err)
-	}
-	if err := mayWrite(tok); err != nil {
-		return nil, false, err
-	}
-	if c.Type == okf.TaskType {
-		return nil, false, fmt.Errorf("%w: %s", ErrTaskBody, c.Path)
-	}
-	edited, info, err := applyEdit(c.Content, e)
+	edited, info, changed, err := editedContent(c, e, "capsa/"+tok.Name)
 	if err != nil {
 		return nil, false, err
 	}
-	changed := edited != c.Content
-	if changed {
-		if edited, err = renewGenerated(edited, "capsa/"+tok.Name); err != nil {
-			return nil, false, err
-		}
-	}
-	detail := map[string]any{"op": info.op}
-	if info.heading > 0 {
-		detail["heading"] = info.heading
-	}
-	v, _, err := s.PutConcept(ctx, tok, slug, conceptPath, edited, append(orExpected(opts, c.Version), auditAs("concept.edit", detail))...)
+	v, _, err := s.PutConcept(ctx, tok, slug, conceptPath, edited, append(orExpected(opts, c.Version), auditAs("concept.edit", editDetail(info)))...)
 	if v != nil {
 		v.Changed = changed // the same answer as the second return value
 	}
@@ -318,83 +295,181 @@ type editInfo struct {
 	heading int
 }
 
+// editableConcept is the concept a section edit addresses: its bundle must
+// exist (an edit creates nothing), the token may write in it and may write at
+// all, and the concept is not a Task — its body is its holder's, under the
+// lease.
+func (s *Service) editableConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (*store.Concept, error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := allowed(tok, b); err != nil {
+		return nil, err
+	}
+	c, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(conceptPath))
+	if err != nil {
+		return nil, fmt.Errorf("get concept: %w", err)
+	}
+	if err := mayWrite(tok); err != nil {
+		return nil, err
+	}
+	if c.Type == okf.TaskType {
+		return nil, fmt.Errorf("%w: %s", ErrTaskBody, c.Path)
+	}
+	return c, nil
+}
+
+// editedContent is a concept's content with an edit applied, what the edit
+// did, and whether the content changed; when it did, the generation is
+// stamped anew: the body capsa changed reads as unverified until a person
+// confirms it again.
+func editedContent(c *store.Concept, e *Edit, by string) (content string, info editInfo, changed bool, err error) {
+	content, info, err = applyEdit(c.Content, e)
+	if err != nil {
+		return "", info, false, err
+	}
+	changed = content != c.Content
+	if changed {
+		if content, err = renewGenerated(content, by); err != nil {
+			return "", info, false, err
+		}
+	}
+	return content, info, changed, nil
+}
+
+// editDetail is what the audit row of a section edit says: the operation and
+// the position of the heading among the body's headings — none for an
+// append; identifiers, never a text.
+func editDetail(info editInfo) map[string]any {
+	detail := map[string]any{"op": info.op}
+	if info.heading > 0 {
+		detail["heading"] = info.heading
+	}
+	return detail
+}
+
 // applyEdit returns the content with e applied to its body, and what was
 // done. Everything outside the edited range stays byte for byte, the file's
 // own line endings included.
 func applyEdit(content string, e *Edit) (string, editInfo, error) {
-	var info editInfo
-	if e == nil {
-		return "", info, fmt.Errorf("%w: no edit given", ErrInvalidSection)
-	}
-	renames, deletes := strings.TrimSpace(e.Rename) != "", e.Delete
-	switch {
-	case deletes && renames:
-		return "", info, fmt.Errorf("%w: a section is deleted or renamed, not both", ErrInvalidSection)
-	case e.Append && (deletes || renames):
-		return "", info, fmt.Errorf("%w: append takes a heading and text, nothing else", ErrInvalidSection)
-	case (deletes || renames) && strings.TrimSpace(e.Content) != "":
-		return "", info, fmt.Errorf("%w: a delete or a rename takes no content", ErrInvalidSection)
+	if err := checkEdit(e); err != nil {
+		return "", editInfo{}, err
 	}
 	front, body, ok := okf.SplitFrontmatter(content)
 	if !ok {
-		return "", info, ErrInvalidConcept
+		return "", editInfo{}, ErrInvalidConcept
 	}
 	o := okf.SplitSections(body)
 	nl := bodyLineBreak(body)
 	if e.Append {
-		text := sectionText(e.Content, nl)
-		out, err := appendSection(body, o, e.Section, text, nl)
-		if err != nil {
-			return "", info, err
-		}
-		if bc, dup := newDuplicate(o, okf.SplitSections(out)); dup {
-			// The heading is there already. With the very text: the append
-			// landed and its answer was lost — a no-op. With another text:
-			// refused, so that a heading is never doubled (and a section
-			// stays addressable).
-			existing := firstOf(bc, o)
-			if ownText(body, o, existing) == strings.ReplaceAll(text, nl, "\n") {
-				return content, editInfo{op: "append", heading: headingPosition(o, existing)}, nil
-			}
-			heading, where := placeOf(bc)
-			return "", info, fmt.Errorf("%w: the heading %q exists %s; replace it, or name another", ErrInvalidSection, heading, where)
-		}
-		return front.String() + out, editInfo{op: "append"}, nil
+		return appendEdit(content, front, body, o, e, nl)
 	}
-	matches := o.FindAll(e.Section)
-	switch len(matches) {
-	case 0:
-		if strings.TrimSpace(e.Section) == "" {
-			return "", info, fmt.Errorf("%w: name the heading to edit, or use append", ErrInvalidSection)
-		}
-		return "", info, &SectionNotFoundError{Section: e.Section}
-	case 1: // the one section the name addresses
-	default:
-		// The first match would be a guess: a name that addresses several
-		// sections is refused, and the caller names the one it means.
-		return "", info, fmt.Errorf("%w: %q names %d sections; name it as \"Parent > Child\"", ErrInvalidSection, e.Section, len(matches))
+	return editSection(front, body, o, e, nl)
+}
+
+// checkEdit refuses an edit whose fields contradict one another: none given,
+// a section both deleted and renamed, an append that also deletes or
+// renames, and a delete or a rename that carries content.
+func checkEdit(e *Edit) error {
+	if e == nil {
+		return fmt.Errorf("%w: no edit given", ErrInvalidSection)
 	}
-	i := matches[0]
-	info.heading = headingPosition(o, i)
-	switch {
-	case deletes:
+	renames, deletes := strings.TrimSpace(e.Rename) != "", e.Delete
+	if deletes && renames {
+		return fmt.Errorf("%w: a section is deleted or renamed, not both", ErrInvalidSection)
+	}
+	if deletes || renames {
+		if e.Append {
+			return fmt.Errorf("%w: append takes a heading and text, nothing else", ErrInvalidSection)
+		}
+		if strings.TrimSpace(e.Content) != "" {
+			return fmt.Errorf("%w: a delete or a rename takes no content", ErrInvalidSection)
+		}
+	}
+	return nil
+}
+
+// appendEdit is an edit that appends a section to the end of the body. The
+// heading must be new: one that is there already is refused, so that a
+// heading is never doubled (and a section stays addressable) — unless it has
+// the very text, and then the append landed and its answer was lost: a no-op.
+func appendEdit(content string, front okf.Frontmatter, body string, o *okf.Outline, e *Edit, nl string) (string, editInfo, error) {
+	text := sectionText(e.Content, nl)
+	out, err := appendSection(body, o, e.Section, text, nl)
+	if err != nil {
+		return "", editInfo{}, err
+	}
+	if bc, dup := newDuplicate(o, okf.SplitSections(out)); dup {
+		existing := firstOf(bc, o)
+		if ownText(body, o, existing) == strings.ReplaceAll(text, nl, "\n") {
+			return content, editInfo{op: "append", heading: headingPosition(o, existing)}, nil
+		}
+		heading, where := placeOf(bc)
+		return "", editInfo{}, fmt.Errorf("%w: the heading %q exists %s; replace it, or name another", ErrInvalidSection, heading, where)
+	}
+	return front.String() + out, editInfo{op: "append"}, nil
+}
+
+// editSection is an edit that addresses a section by its heading: a replace
+// of its text up to its first subsection, a delete with its subsections, or
+// a rename that keeps the text.
+func editSection(front okf.Frontmatter, body string, o *okf.Outline, e *Edit, nl string) (string, editInfo, error) {
+	i, heading, err := addressedSection(o, e.Section)
+	if err != nil {
+		return "", editInfo{}, err
+	}
+	info := editInfo{heading: heading}
+	if e.Delete {
 		info.op = "delete"
 		return front.String() + cutSection(body, o, i), info, nil
-	case renames:
-		name := strings.TrimSpace(e.Rename)
-		if strings.ContainsAny(name, "\r\n") {
-			return "", info, fmt.Errorf("%w: a heading is one line", ErrInvalidSection)
-		}
-		out := renameSection(body, o, i, name)
-		if bc, dup := newDuplicate(o, okf.SplitSections(out)); dup {
-			heading, where := placeOf(bc)
-			return "", info, fmt.Errorf("%w: renaming it would make a second heading %q %s; name another", ErrInvalidSection, heading, where)
+	}
+	if strings.TrimSpace(e.Rename) != "" {
+		out, err := renamedSection(body, o, i, e.Rename)
+		if err != nil {
+			return "", editInfo{}, err
 		}
 		info.op = "rename"
 		return front.String() + out, info, nil
 	}
 	info.op = "replace"
 	return front.String() + spliceSection(body, o, i, o.End(i), sectionText(e.Content, nl), nl), info, nil
+}
+
+// addressedSection is the one section a name addresses, with the 1-based
+// position of its heading among the body's. A name that addresses none is
+// not found — refused when it is empty; one that addresses several is
+// refused: the first match would be a guess, and the caller names the one it
+// means.
+func addressedSection(o *okf.Outline, name string) (i, heading int, err error) {
+	matches := o.FindAll(name)
+	switch len(matches) {
+	case 0:
+		if strings.TrimSpace(name) == "" {
+			return 0, 0, fmt.Errorf("%w: name the heading to edit, or use append", ErrInvalidSection)
+		}
+		return 0, 0, &SectionNotFoundError{Section: name}
+	case 1: // the one section the name addresses
+	default:
+		return 0, 0, fmt.Errorf("%w: %q names %d sections; name it as \"Parent > Child\"", ErrInvalidSection, name, len(matches))
+	}
+	return matches[0], headingPosition(o, matches[0]), nil
+}
+
+// renamedSection is the body with section i's heading renamed: one line, and
+// one no other section under the same parent has, so that a heading is never
+// doubled and a section stays addressable.
+func renamedSection(body string, o *okf.Outline, i int, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if strings.ContainsAny(name, "\r\n") {
+		return "", fmt.Errorf("%w: a heading is one line", ErrInvalidSection)
+	}
+	out := renameSection(body, o, i, name)
+	if bc, dup := newDuplicate(o, okf.SplitSections(out)); dup {
+		heading, where := placeOf(bc)
+		return "", fmt.Errorf("%w: renaming it would make a second heading %q %s; name another", ErrInvalidSection, heading, where)
+	}
+	return out, nil
 }
 
 // newDuplicate returns the first breadcrumb — as a caller writes it,
@@ -576,40 +651,61 @@ func renewGenerated(content, by string) (string, error) {
 	}
 	stamp := time.Now().UTC().Format(time.RFC3339)
 	edited, err := editFrontmatter(content, func(lines []string, nl string) []string {
-		i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "generated:") })
-		if i < 0 {
-			// No generated key yet: a line right after `type:`, else at the end of the block.
-			at := len(lines)
-			for j, l := range lines {
-				if strings.HasPrefix(l, "type:") {
-					at = j + 1
-					break
-				}
-			}
-			return slices.Insert(lines, at, "generated: "+generatedFlow(by, stamp)+nl)
-		}
-		value := strings.TrimSuffix(strings.TrimPrefix(lines[i], "generated:"), nl)
-		switch {
-		case strings.HasPrefix(value, "{"):
-			lines[i] = "generated: " + stampFlow(value, by, stamp) + nl
-		case strings.TrimSpace(value) != "":
-			lines[i] = "generated: " + generatedFlow(by, stamp) + nl // not a mapping: a new record takes the line
-		case i+1 < len(lines) && indented(lines[i+1]):
-			return stampBlock(lines, i, by, stamp, nl)
-		default:
-			lines[i] = "generated: " + generatedFlow(by, stamp) + nl // an empty value
-		}
-		return lines
+		return stampGenerated(lines, by, stamp, nl)
 	})
 	if err != nil {
 		return "", err
 	}
-	// Read it back: the stamp must be the current generation.
-	after, err := okf.ParseConcept("", "", []byte(edited))
-	if err != nil || after.Generated == nil || !after.Generated.HasAt || after.Generated.At.Format(time.RFC3339) != stamp || after.Generated.By != by {
-		return "", fmt.Errorf("%w: generated.at could not be stamped", ErrInvalidConcept)
+	if err := checkStamp(edited, by, stamp); err != nil {
+		return "", err
 	}
 	return edited, nil
+}
+
+// stampGenerated rewrites the `generated` line of a frontmatter with the new
+// generation. A one-line mapping keeps its other entries and takes the
+// stamp; a block mapping has its `at:` line stamped, a missing `at:` or
+// `by:` line added; anything else on the line — a scalar, an empty value —
+// is replaced by a new one-line record. A frontmatter without the key gets
+// the line right after `type:`, else at the end of the block.
+func stampGenerated(lines []string, by, stamp, nl string) []string {
+	i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "generated:") })
+	if i < 0 {
+		return slices.Insert(lines, afterType(lines), "generated: "+generatedFlow(by, stamp)+nl)
+	}
+	value := strings.TrimSuffix(strings.TrimPrefix(lines[i], "generated:"), nl)
+	switch {
+	case strings.HasPrefix(value, "{"):
+		lines[i] = "generated: " + stampFlow(value, by, stamp) + nl
+	case strings.TrimSpace(value) != "":
+		lines[i] = "generated: " + generatedFlow(by, stamp) + nl // not a mapping: a new record takes the line
+	case i+1 < len(lines) && indented(lines[i+1]):
+		return stampBlock(lines, i, by, stamp, nl)
+	default:
+		lines[i] = "generated: " + generatedFlow(by, stamp) + nl // an empty value
+	}
+	return lines
+}
+
+// afterType is where a frontmatter's new line goes: right after `type:`,
+// else at the end of the block.
+func afterType(lines []string) int {
+	for j, l := range lines {
+		if strings.HasPrefix(l, "type:") {
+			return j + 1
+		}
+	}
+	return len(lines)
+}
+
+// checkStamp reads an edited file back: its generation must be the one just
+// written — the stamp, with its author — or the file is refused.
+func checkStamp(content, by, stamp string) error {
+	after, err := okf.ParseConcept("", "", []byte(content))
+	if err != nil || after.Generated == nil || !after.Generated.HasAt || after.Generated.At.Format(time.RFC3339) != stamp || after.Generated.By != by {
+		return fmt.Errorf("%w: generated.at could not be stamped", ErrInvalidConcept)
+	}
+	return nil
 }
 
 // generatedFlow is a one-line generation record.
@@ -767,64 +863,77 @@ func withDerivedFrom(p, content string, c *okf.Concept, o writeOptions) (*okf.Co
 // file's line endings.
 func mergeDerivedFrom(content string, ids []int64) (string, error) {
 	existing := derivedFromOfContent(content)
+	merged := mergedIDs(existing, ids)
+	if len(merged) == len(existing) {
+		return content, nil // the file cites them all already
+	}
+	added := merged[len(existing):] // what the file did not have, in order
+	return editFrontmatter(content, func(lines []string, nl string) []string {
+		return citeEpisodes(lines, merged, added, nl)
+	})
+}
+
+// mergedIDs is the ids a file cites once a write adds its own: the ones the
+// file had, in their order, and each new one after; none is repeated.
+func mergedIDs(existing, ids []int64) []int64 {
 	merged := slices.Clone(existing)
 	for _, id := range ids {
 		if !slices.Contains(merged, id) {
 			merged = append(merged, id)
 		}
 	}
-	if len(merged) == len(existing) {
-		return content, nil // the file cites them all already
+	return merged
+}
+
+// citeEpisodes rewrites a frontmatter's x-capsa-derived-from to list ids, of
+// which added are new: a block list gains item lines after its last item, a
+// flow list is rewritten on its own line with a comment after the list kept,
+// and a missing key gets its line right after `type:`, else at the end of
+// the block, with the line break of the line it follows.
+func citeEpisodes(lines []string, ids, added []int64, nl string) []string {
+	key := DerivedFromKey + ":"
+	i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, key) })
+	if i < 0 {
+		return insertKeyLines(lines, []string{key + " [" + idList(ids) + "]"}, nl)
 	}
-	idsOf := func(list []int64) string {
-		parts := make([]string, len(list))
-		for i, id := range list {
-			parts[i] = strconv.FormatInt(id, 10)
-		}
-		return strings.Join(parts, ", ")
+	line := lines[i]
+	br := lineBreak(line)
+	value := strings.TrimSuffix(line[len(key):], br)
+	if strings.TrimSpace(value) == "" && i+1 < len(lines) && indented(lines[i+1]) {
+		// A block list: the new ids join as item lines, at the list's
+		// own indentation, after its last item.
+		return appendCitationItems(lines, i, added, br)
 	}
-	added := merged[len(existing):] // what the file did not have, in order
-	return editFrontmatter(content, func(lines []string, nl string) []string {
-		key := DerivedFromKey + ":"
-		i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, key) })
-		if i < 0 {
-			// A missing key goes right after `type:`, else at the end of the
-			// block, with the line break of the line it follows.
-			at, br := len(lines), nl
-			for j, l := range lines {
-				if strings.HasPrefix(l, "type:") {
-					at, br = j+1, lineBreak(l)
-					break
-				}
-			}
-			if at == len(lines) && len(lines) > 0 {
-				br = lineBreak(lines[len(lines)-1])
-			}
-			return slices.Insert(lines, at, key+" ["+idsOf(merged)+"]"+br)
-		}
-		line := lines[i]
-		br := lineBreak(line)
-		value := strings.TrimSuffix(line[len(key):], br)
-		if strings.TrimSpace(value) == "" && i+1 < len(lines) && indented(lines[i+1]) {
-			// A block list: the new ids join as item lines, at the list's
-			// own indentation, after its last item.
-			indent := indentation(lines[i+1])
-			at := i + 1
-			for at < len(lines) && indented(lines[at]) {
-				at++
-			}
-			items := make([]string, 0, len(added))
-			for _, id := range added {
-				items = append(items, indent+"- "+strconv.FormatInt(id, 10)+br)
-			}
-			return slices.Insert(lines, at, items...)
-		}
-		// A flow list — or a scalar that should have been one: the line is
-		// rewritten in place, a comment after the list kept.
-		_, comment, _ := strings.CutLast(value, "]")
-		lines[i] = key + " [" + idsOf(merged) + "]" + comment + br
-		return lines
-	})
+	// A flow list — or a scalar that should have been one: the line is
+	// rewritten in place, a comment after the list kept.
+	_, comment, _ := strings.CutLast(value, "]")
+	lines[i] = key + " [" + idList(ids) + "]" + comment + br
+	return lines
+}
+
+// appendCitationItems adds ids as item lines to a block
+// x-capsa-derived-from list — the indented lines after i — at the list's own
+// indentation, after its last item.
+func appendCitationItems(lines []string, i int, ids []int64, br string) []string {
+	indent := indentation(lines[i+1])
+	at := i + 1
+	for at < len(lines) && indented(lines[at]) {
+		at++
+	}
+	items := make([]string, 0, len(ids))
+	for _, id := range ids {
+		items = append(items, indent+"- "+strconv.FormatInt(id, 10)+br)
+	}
+	return slices.Insert(lines, at, items...)
+}
+
+// idList is a list of episode ids as a flow list writes them: "1, 2, 3".
+func idList(ids []int64) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = strconv.FormatInt(id, 10)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // derivedFromOfContent is derivedFromOf on a concept file.
@@ -844,22 +953,7 @@ func derivedFromOfContent(content string) []int64 {
 func derivedFromOf(fm map[string]any) []int64 {
 	var out []int64
 	add := func(v any) {
-		var id int64
-		switch t := v.(type) {
-		case int:
-			id = int64(t)
-		case int64:
-			id = t
-		case uint64:
-			if t <= math.MaxInt64 {
-				id = int64(t)
-			}
-		case float64:
-			id = int64(t)
-		case string:
-			id, _ = strconv.ParseInt(strings.TrimSpace(t), 10, 64)
-		}
-		if id > 0 && !slices.Contains(out, id) {
+		if id := episodeID(v); id > 0 && !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}
@@ -872,4 +966,29 @@ func derivedFromOf(fm map[string]any) []int64 {
 		add(v)
 	}
 	return out
+}
+
+// episodeID is the episode an entry of x-capsa-derived-from names — a
+// number, or one written as text — and 0 when it names none: an entry that
+// is not a positive integer cannot name an episode.
+func episodeID(v any) int64 {
+	var id int64
+	switch t := v.(type) {
+	case int:
+		id = int64(t)
+	case int64:
+		id = t
+	case uint64:
+		if t <= math.MaxInt64 {
+			id = int64(t)
+		}
+	case float64:
+		id = int64(t)
+	case string:
+		id, _ = strconv.ParseInt(strings.TrimSpace(t), 10, 64)
+	}
+	if id <= 0 {
+		return 0
+	}
+	return id
 }
