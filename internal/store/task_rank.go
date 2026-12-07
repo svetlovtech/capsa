@@ -57,27 +57,10 @@ func (r *Repo) FillTaskRanks(ctx context.Context) (filled int, err error) {
 	const op = "fill task ranks"
 	after := ""
 	for {
-		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("type", okf.TaskType).
-			After(propKey, after).Asc(propKey).Limit(rankFillPage).
-			Where(helix.SourceNot(helix.PredHasKey(taskRank))).
-			Props(propID, propKey, propCreatedAt))
+		todos, last, next, err := r.ranklessAfter(ctx, op, after)
 		if err != nil {
-			return filled, opErr(op, err)
+			return filled, err
 		}
-		type todo struct {
-			id int64
-			at time.Time
-		}
-		var todos []todo
-		for i := range rows {
-			if err := rows[i].Err(); err != nil {
-				return filled, fmt.Errorf("%s: %w", op, err)
-			}
-			if rows[i].Has(propCreatedAt) {
-				todos = append(todos, todo{id: rows[i].ID(), at: rows[i].Time(propCreatedAt)})
-			}
-		}
-		last := len(rows) < rankFillPage
 		for i, td := range todos {
 			var opts []SendOption
 			if !last || i < len(todos)-1 {
@@ -98,8 +81,40 @@ func (r *Repo) FillTaskRanks(ctx context.Context) (filled int, err error) {
 		if last {
 			return filled, nil
 		}
-		after = rows[len(rows)-1].Str(propKey)
+		after = next
 	}
+}
+
+// rankTodo is a task without a rank whose `created_at` will be its rank.
+type rankTodo struct {
+	id int64
+	at time.Time
+}
+
+// ranklessAfter reads one page of the tasks without a rank, in key order,
+// past a key: those of the page that carry a `created_at`, as the writes
+// take them; whether the page is the last one; and the key the next page
+// starts past (nothing, on the last one).
+func (r *Repo) ranklessAfter(ctx context.Context, op, after string) (todos []rankTodo, last bool, next string, err error) {
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("type", okf.TaskType).
+		After(propKey, after).Asc(propKey).Limit(rankFillPage).
+		Where(helix.SourceNot(helix.PredHasKey(taskRank))).
+		Props(propID, propKey, propCreatedAt))
+	if err != nil {
+		return nil, false, "", opErr(op, err)
+	}
+	for i := range rows {
+		if err := rows[i].Err(); err != nil {
+			return nil, false, "", fmt.Errorf("%s: %w", op, err)
+		}
+		if rows[i].Has(propCreatedAt) {
+			todos = append(todos, rankTodo{id: rows[i].ID(), at: rows[i].Time(propCreatedAt)})
+		}
+	}
+	if len(rows) < rankFillPage {
+		return todos, true, "", nil
+	}
+	return todos, false, rows[len(rows)-1].Str(propKey), nil
 }
 
 // ActionTaskReorder is the audit action of a reorder: the board's order
