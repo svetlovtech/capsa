@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -107,4 +108,91 @@ func TestAdminStatusWithAProvider(t *testing.T) {
 	assert.InDelta(t, chunks, chunks2, 0, "the bundle's chunks are unchanged")
 	assert.InDelta(t, float64(0), row["indexed"], 0, "none of them carries the new model's vector")
 	assert.InDelta(t, chunks2, row["pending"], 0, "every one waits for the index pass")
+}
+
+// A provider that is configured and fails is named by its class alone:
+// /status answers `provider_error` — one of the five — for each class the
+// last indexing pass failed by; it is absent before any pass and after a
+// pass that embedded everything it tried, while `embeddings` stays true,
+// since a provider is configured. And nothing more comes out: with the
+// client's own error — whose text carries the address it called and the key
+// it sent — the answer has the class and neither.
+func TestAdminStatusNamesTheProviderFailureByClassAlone(t *testing.T) {
+	fake := embed.NewFake(store.VectorDim)
+	svc := service.New(store.New(testdb.New(t)), fake, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	handler := NewHandler(svc)
+	h := http.NewServeMux()
+	handler.Register(h)
+
+	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	tok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+
+	status := func() map[string]any {
+		r := call(t, h, methodGET, "/api/admin/status", admin, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		obj := r.obj()
+		require.NotNil(t, obj, r.raw)
+		assert.Equal(t, true, obj["embeddings"], "a provider is configured, failing or not")
+		return obj
+	}
+
+	// Chunks written while the provider refuses them wait for a pass.
+	write := func(path string) {
+		_, _, err := svc.PutConcept(t.Context(), tok, slugOps, path, "---\ntype: How-to\n---\nDeploy\n\n"+path+"\n\n## Steps\n\nOne step.\n")
+		require.NoError(t, err)
+	}
+	write("howto/one")
+	assert.NotContains(t, status(), "provider_error", "until a pass has run in this process")
+
+	for _, class := range embed.Classes {
+		fake.Class = class
+		write("howto/" + string(class))
+		_, _ = svc.IndexPass(t.Context(), 10)
+		obj := status()
+		assert.Equal(t, string(class), obj["provider_error"], "the last pass's class, as the route answers it")
+		assert.Contains(t, []any{"unauthorized", "timeout", "unreachable", "refused", "other"}, obj["provider_error"], "one of the five, and nothing else")
+	}
+
+	// The model takes everything: the pass embeds it all, and the field is gone.
+	fake.Class = ""
+	_, err = svc.IndexPass(t.Context(), 10)
+	require.NoError(t, err)
+	assert.NotContains(t, status(), "provider_error", "a clean pass leaves nothing to say")
+}
+
+// The client's own error names the address it called and the key it sent;
+// the status repeats neither — the class alone.
+func TestAdminStatusCarriesNoWordOfTheProviderSError(t *testing.T) {
+	const sent = "sk-live-0123456789abcdef"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"Incorrect API key provided: ` + sent + ` for ` + r.Host + `"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	provider, err := embed.NewOpenAI(&embed.OpenAIConfig{BaseURL: srv.URL, APIKey: sent, Model: "m", Dim: store.VectorDim, Attempts: 1})
+	require.NoError(t, err)
+	svc := service.New(store.New(testdb.New(t)), provider, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
+	handler := NewHandler(svc)
+	h := http.NewServeMux()
+	handler.Register(h)
+
+	admin, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
+	require.NoError(t, err)
+	tok, err := svc.Authenticate(t.Context(), admin)
+	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), tok, slugOps, pathDeploy, "---\ntype: How-to\n---\nDeploy\n\nShip the service.\n\n## Steps\n\nOne step.\n")
+	require.NoError(t, err, "the concept is stored; its chunks wait")
+	_, _ = svc.IndexPass(t.Context(), 10)
+
+	r := call(t, h, methodGET, "/api/admin/status", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	obj := r.obj()
+	require.NotNil(t, obj, r.raw)
+	assert.Equal(t, "unauthorized", obj["provider_error"])
+	assert.Equal(t, true, obj["embeddings"])
+	for _, word := range []string{sent, "Incorrect", srv.URL, srv.Listener.Addr().String(), "embeddings API"} {
+		assert.NotContains(t, r.raw, word, "the answer carries the class and no word of the message")
+	}
 }

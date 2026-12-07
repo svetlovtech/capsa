@@ -296,12 +296,12 @@ func storeWrite(tok *store.Token, o writeOptions, c *okf.Concept, stored *store.
 func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Concept, res store.UpsertConceptResult) (*ConceptView, bool, error) {
 	if res.Created {
 		if _, err := s.repo.RelinkBundle(ctx, b.Slug, row.Path, linksOfStored); err != nil {
-			s.logger.Warn("capsa: concept stored, the links into it wait for the next write of theirs or the relink pass", "path", row.Path, "error", shortErr(err))
+			s.logger.Warn("capsa: concept stored, the links into it wait for the next write of theirs or the relink pass", "path", oneLine(row.Path), "error", oneLine(shortErr(err)))
 		}
 	}
 	if res.Changed {
 		if err := s.indexConcept(ctx, res.ID); err != nil {
-			s.logger.Warn("capsa: concept stored, embedding deferred", "path", row.Path, "error", err)
+			s.logger.Warn("capsa: concept stored, embedding deferred", "path", oneLine(row.Path), "error", oneLine(err.Error()))
 		}
 	}
 	row.ID, row.Version = res.ID, res.Version
@@ -310,6 +310,16 @@ func (s *Service) written(ctx context.Context, b *store.Bundle, row *store.Conce
 		v.Changed = res.Changed
 	}
 	return v, res.Created, err
+}
+
+// oneLine keeps a value of the request on one line of the log: a path is the
+// caller's to write, and a line break in it — or in an error's text — would
+// forge a line of the log. Carriage return and line feed replaced through
+// two strings.ReplaceAll is the shape CodeQL's go/log-injection reads as a
+// sanitizer (looked up 2026-12-07).
+func oneLine(s string) string {
+	s = strings.ReplaceAll(s, "\r", " ")
+	return strings.ReplaceAll(s, "\n", " ")
 }
 
 // leaseHeldOn words a put refused because another token holds the lease of
