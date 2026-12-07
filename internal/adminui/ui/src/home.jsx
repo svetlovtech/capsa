@@ -178,7 +178,7 @@ function Remembered({ now, waiting }) {
         </div>
       ))}
       <p className="today-more">
-        <Link to="/queue">The queue of every bundle</Link>
+        <Link to="/queue">The notes of every bundle</Link>
       </p>
     </section>
   )
