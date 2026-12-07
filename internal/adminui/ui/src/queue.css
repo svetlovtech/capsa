@@ -153,69 +153,221 @@
   overflow-wrap: anywhere;
 }
 
-/* The episode log: the mark bar above the table, the content of a note
-   clamped to a line and opened by its summary. */
-.mark-bar {
-  margin: var(--space-4) 0;
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  background: var(--color-surface);
+/* The bar and the log: the notes' name with its controls on one row —
+   a window, an actor, a text, «waiting only» — and a row a note between
+   rules. The tick sits on the row; the text is two lines, cut with an
+   ellipsis, the whole one click away. On a narrow screen the bar is one
+   column and the row's meta wraps above its text. */
+.notes-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-5);
 }
 
-.mark-bar .fields-row {
-  align-items: start;
+.notes-bar h2 {
+  margin: 0;
 }
 
-.mark-bar select {
-  min-height: 36px;
-  min-width: 12rem;
+.notes-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2) var(--space-3);
+}
+
+.bar-field {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.bar-field select,
+.bar-field input {
+  min-height: 34px;
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
   background: var(--color-raised);
   color: var(--color-fg);
-  font: inherit;
+  font-size: var(--text-sm);
 }
 
-.mark-bar .state-actions {
+.bar-field input {
+  min-width: 14rem;
+}
+
+.bar-check {
   display: inline-flex;
-  gap: var(--space-2);
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 34px;
+  color: var(--color-fg);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+.notes {
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.queue-count {
-  display: inline-block;
-  min-height: 24px;
-  color: var(--color-muted);
+.note-row {
+  display: grid;
+  grid-template-columns: 1.5rem 1fr;
+  align-items: start;
+  border-top: 1px solid var(--color-border);
 }
 
-.queue-log td.log-content {
-  max-width: 40ch;
-  white-space: normal;
+.note-row:last-child {
+  border-bottom: 1px solid var(--color-border);
 }
 
-.queue-log .pre {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.note-tick {
+  padding-top: var(--space-3);
 }
 
-.queue-log summary {
-  color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
+.note-main {
+  display: grid;
+  grid-template-columns: minmax(10rem, 16rem) 1fr;
+  column-gap: var(--space-4);
+  align-items: baseline;
+  width: 100%;
+  min-height: 39px;
+  padding: var(--space-2) var(--space-2) var(--space-2) 0;
+  border: 0;
+  background: none;
+  color: var(--color-fg);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.queue-log details[open] summary {
-  margin-bottom: var(--space-1);
+.note-main:hover .note-text {
+  text-decoration: underline;
+  text-decoration-color: var(--color-border-strong);
 }
 
-.queue-none {
+.note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
   color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.note-actor {
+  color: var(--color-fg);
+}
+
+.note-state {
+  flex-basis: 100%;
+  color: var(--color-muted);
+}
+
+.note-done {
+  color: var(--color-fg);
+}
+
+.note-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.note-marked .note-text {
+  color: var(--color-muted);
+}
+
+.nearby {
+  margin-top: var(--space-5);
+}
+
+.nearby > summary {
+  color: var(--color-fg);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.nearby[open] > summary {
+  margin-bottom: var(--space-2);
+}
+
+.episode-line {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-fg);
+  font-size: var(--text-sm);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.help-inline {
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.mark-lead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-3);
+  color: var(--color-muted);
+}
+
+.mark-lead strong {
+  color: var(--color-fg);
+}
+
+.mark-outcomes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  border: 0;
+}
+
+.mark-outcomes legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+
+.mark-option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: var(--space-2);
+  align-items: baseline;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.mark-on {
+  border-color: var(--color-border-strong);
+}
+
+.mark-option .help {
+  grid-column: 2;
 }
 
 /* The dialog of an episode is wider than the console's question: the text
@@ -523,5 +675,26 @@
   .funnel-figure {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-5);
+  }
+}
+
+@media (max-width: 760px) {
+  .notes-bar,
+  .notes-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .bar-field input {
+    min-width: 0;
+  }
+
+  .note-main {
+    grid-template-columns: 1fr;
+    row-gap: var(--space-1);
+  }
+
+  .mark-outcomes {
+    grid-template-columns: 1fr;
   }
 }
