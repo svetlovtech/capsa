@@ -23,6 +23,9 @@ const cliUser = "cli:user"
 // any password the service takes is refused by length, not by memory.
 const maxPasswordRead = 4096
 
+// loginKey is the field of a printed user that names it.
+const loginKey = "login"
+
 // userView is a user as the command line prints it: the login and its two
 // dates. A hash has no field here, whatever the service answers.
 type userView struct {
@@ -85,7 +88,7 @@ func newUserAddCmd(c *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("user add: %w", err)
 			}
-			out := map[string]any{"login": u.Login, "created_at": u.CreatedAt}
+			out := map[string]any{loginKey: u.Login, "created_at": u.CreatedAt}
 			if len(before) == 0 {
 				out["note"] = "the first user: the console is at " + consoleAddress(c.cfg.HTTPAddr) +
 					" — sign in with this login; nobody without an account is shown it"
@@ -148,7 +151,7 @@ func newUserPasswdCmd(c *cli) *cobra.Command {
 			if err := svc.SetUserPassword(cmd.Context(), cliUser, args[0], password); err != nil {
 				return fmt.Errorf("user passwd: %w", err)
 			}
-			printJSON(map[string]string{"login": typedLogin(args[0]), "password": "replaced"})
+			printJSON(map[string]string{loginKey: typedLogin(args[0]), "password": "replaced"})
 			return nil
 		},
 	}
@@ -189,7 +192,7 @@ func newUserSetCmd(c *cli, disabled bool) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("user %s: %w", name, err)
 			}
-			out := map[string]any{"login": typedLogin(args[0])}
+			out := map[string]any{loginKey: typedLogin(args[0])}
 			out[state] = true
 			if disabled {
 				out["sessions_deleted"] = n
@@ -247,7 +250,7 @@ func consoleAddress(addr string) string {
 		host, port = addr, ""
 	}
 	if host == "" || host == "0.0.0.0" || host == "::" {
-		host = "127.0.0.1"
+		host = loopbackHost
 	}
 	if port != "" {
 		host = net.JoinHostPort(host, port)

@@ -215,7 +215,7 @@ export default function StateScreen() {
           <Figure term="Episodes waiting" value={count(s.episodes_waiting)}>
             {s.episodes_waiting > 0 && (
               <Issue>
-                {count(s.episodes_waiting)} episodes wait — <Link to="/queue">the queue</Link>.
+                {count(s.episodes_waiting)} episodes wait — <Link to="/queue">the notes</Link>.
               </Issue>
             )}
           </Figure>

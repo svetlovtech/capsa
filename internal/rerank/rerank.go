@@ -96,21 +96,13 @@ func New(cfg *Config) (Provider, error) {
 	if cfg == nil || strings.TrimSpace(cfg.BaseURL) == "" {
 		return nil, nil
 	}
-	u, err := url.Parse(strings.TrimSpace(cfg.BaseURL))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, fmt.Errorf("rerank base URL must be an http(s) URL, got %q", cfg.BaseURL)
+	u, err := endpointOf(cfg.BaseURL)
+	if err != nil {
+		return nil, err
 	}
-	api := cfg.API
-	if api == "" {
-		api = APIForHost(cfg.BaseURL)
-	}
-	switch api {
-	case APIGeneric, APIVoyage, APICohere:
-	default:
-		return nil, fmt.Errorf("unknown rerank API %q (generic, voyage or cohere)", api)
-	}
-	if strings.TrimSpace(cfg.Model) == "" && api != APIGeneric {
-		return nil, errors.New("rerank model is required")
+	api, err := shapeOf(cfg)
+	if err != nil {
+		return nil, err
 	}
 	timeout := cfg.Timeout
 	if timeout == 0 {
@@ -124,6 +116,34 @@ func New(cfg *Config) (Provider, error) {
 		api:    api,
 		client: &http.Client{Timeout: timeout},
 	}, nil
+}
+
+// endpointOf is the configured base URL, refused unless it is an http(s)
+// URL with a host.
+func endpointOf(baseURL string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("rerank base URL must be an http(s) URL, got %q", baseURL)
+	}
+	return u, nil
+}
+
+// shapeOf is the request shape: the configured one, else the one guessed
+// from the endpoint's host; a named shape needs a model.
+func shapeOf(cfg *Config) (API, error) {
+	api := cfg.API
+	if api == "" {
+		api = APIForHost(cfg.BaseURL)
+	}
+	switch api {
+	case APIGeneric, APIVoyage, APICohere:
+	default:
+		return "", fmt.Errorf("unknown rerank API %q (generic, voyage or cohere)", api)
+	}
+	if strings.TrimSpace(cfg.Model) == "" && api != APIGeneric {
+		return "", errors.New("rerank model is required")
+	}
+	return api, nil
 }
 
 type httpProvider struct {
@@ -184,20 +204,22 @@ func (h *httpProvider) Rerank(ctx context.Context, query string, texts []string)
 	return scores, nil
 }
 
-// request builds the body in the provider's shape.
+// request builds the body in the provider's shape: the generic one, with the
+// keys a named shape replaces or adds (Voyage's bound is `top_k`, not `top_n`).
 func (h *httpProvider) request(query string, texts []string) (io.Reader, error) {
-	var payload any
+	payload := map[string]any{"model": h.model, "query": query, "documents": texts, "top_n": len(texts)}
 	switch h.api {
 	case APIVoyage:
-		payload = map[string]any{"model": h.model, "query": query, "documents": texts, "top_k": len(texts), "truncation": true}
+		delete(payload, "top_n")
+		payload["top_k"] = len(texts)
+		payload["truncation"] = true
 	case APICohere:
 		docs := make([]map[string]string, len(texts))
 		for i, t := range texts {
 			docs[i] = map[string]string{"text": t}
 		}
-		payload = map[string]any{"model": h.model, "query": query, "documents": docs, "top_n": len(texts), "return_documents": false}
-	default:
-		payload = map[string]any{"model": h.model, "query": query, "documents": texts, "top_n": len(texts)}
+		payload["documents"] = docs
+		payload["return_documents"] = false
 	}
 	b, err := json.Marshal(payload)
 	if err != nil {
@@ -237,22 +259,29 @@ func parse(raw []byte) ([]Score, error) {
 	}
 	out := make([]Score, 0, len(items))
 	for _, it := range items {
-		if it.Index == nil {
-			continue
+		if s, ok := scoreOf(it); ok {
+			out = append(out, s)
 		}
-		v := it.RelevanceScore
-		if v == nil {
-			v = it.Score
-		}
-		if v == nil {
-			continue
-		}
-		out = append(out, Score{Index: int(*it.Index), Value: float32(*v)})
 	}
 	if len(out) == 0 {
 		return nil, errors.New("no scores in the response")
 	}
 	return out, nil
+}
+
+// scoreOf is one item's place and score; false when either is absent.
+func scoreOf(it item) (Score, bool) {
+	if it.Index == nil {
+		return Score{}, false
+	}
+	v := it.RelevanceScore
+	if v == nil {
+		v = it.Score
+	}
+	if v == nil {
+		return Score{}, false
+	}
+	return Score{Index: int(*it.Index), Value: float32(*v)}, true
 }
 
 func snippet(b []byte) string {
