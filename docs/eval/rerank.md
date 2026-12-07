@@ -15,7 +15,7 @@ changes what the reranker is given
 ([journal 024](../journal/024-2026-12-04-the-reranker-judges-documents.md)).
 The rerankers are OpenRouter's, on their `generic` request shape. Every answer
 is one `memory_search` with `limit: 50`; the runner and the metric are those of
-[fts_bm25.md](fts_bm25.md) and [recompute_agentops.py](recompute_agentops.py).
+[fts_bm25.md](fts_bm25.md) and [recompute_agentops.py](../../scripts/recompute_agentops.py).
 The question set is not in the tree: it references private documents.
 
 **The question.** `CAPSA_RERANK_CANDIDATES` (20) said how many of the best
@@ -85,7 +85,7 @@ What the numbers say:
 Not through the product: the vectors of each model taken from OpenRouter in
 batches by a harness, ranked in NumPy, the rerankers called on OpenRouter with
 the same texts the product sends (the breadcrumb and the chunk), the files
-scored by [recompute_agentops.py](recompute_agentops.py). On the product's
+scored by [recompute_agentops.py](../../scripts/recompute_agentops.py). On the product's
 5,758 chunks:
 
 | vectors | reranker | the first 20 chunks: R@1 / R@5 / R@10, MRR | 20 concepts: R@1 / R@5 / R@10, MRR |
@@ -189,7 +189,7 @@ A scratch database on the ParadeDB image; `capsa import --dir <the 899 files>
 the default model (339 s, the vectors made at the import); `capsa serve` with
 `CAPSA_RERANK_BASE_URL=https://openrouter.ai/api/v1` and a
 `CAPSA_RERANK_MODEL`, or without them; one `memory_search` a question with
-`limit: 50`, scored by [recompute_agentops.py](recompute_agentops.py). The
+`limit: 50`, scored by [recompute_agentops.py](../../scripts/recompute_agentops.py). The
 harness rows: the models' embeddings in batches of 64, the cosine in NumPy,
 `/api/v1/rerank` with the chunk's breadcrumb and text. The scripts are not in
 the tree; the answers of the product's runs are the owner's material, like the

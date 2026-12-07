@@ -86,4 +86,4 @@ which fails on the first-twenty-chunks rule — one long concept sends it
 twenty chunks. The product's runs: a scratch database on the ParadeDB image,
 the corpus imported with the default embeddings through OpenRouter (the vectors
 the product made), `memory_search` with `limit: 50` for each of the 75
-questions, scored by [recompute_agentops.py](../eval/recompute_agentops.py).
+questions, scored by [recompute_agentops.py](../../scripts/recompute_agentops.py).

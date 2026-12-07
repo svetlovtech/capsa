@@ -5,7 +5,7 @@ row. A preset is a named choice of an embedding recipe, a model and its width, a
 reranker and a search mode. The question set is the product's own benchmark:
 75 questions over `agentops-okf` (898 concepts, 5,758 chunks; 70 answerable, 5
 negative), one `memory_search` a question, `limit: 50`, scored by
-[recompute_agentops.py](recompute_agentops.py). **Every row of the first two
+[recompute_agentops.py](../../scripts/recompute_agentops.py). **Every row of the first two
 tables was measured on the graph** — HelixDB v0.0.21, through the product — on
 2026-12-05; the rows before the graph stand under their own label and never in
 these columns ([agentops_okf.md](agentops_okf.md)).

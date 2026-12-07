@@ -1,7 +1,7 @@
 # The two columns: dev and holdout, read on the published runs
 
 Written 2026-12-05. Every public number of capsa was measured on the whole question set, and every recipe
-was chosen after looking at it. The [split files](splits/) say, before any run, which 20 % of a set a recipe
+was chosen after looking at it. The [split files](../../eval/splits/) say, before any run, which 20 % of a set a recipe
 may be tuned on (dev) and which 80 % its number is read on (holdout) — [capsa-eval.md](capsa-eval.md), "The
 split". This page is their first use: the two published runs, re-scored in two columns from their kept
 documents. **Nothing was asked of a model**: the answers were kept, and only their ranks were read again.

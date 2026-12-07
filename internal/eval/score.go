@@ -1,9 +1,10 @@
 // Package eval measures retrieval through the product: the file-level
-// metrics of docs/eval over hit lists, and the run behind `capsa eval run`.
+// metrics of `capsa eval` over hit lists, and the run behind `capsa eval run`.
 //
-// The definitions are those of docs/eval/recompute_agentops.py, ported to the
+// The definitions are those of scripts/recompute_agentops.py, ported to the
 // letter — the rounding included — so that one arm stands in one table with
-// every figure that script computed. A question set and a hit list are
+// every figure that script computed; docs/benchmark.md, "The method", says
+// what each one means. A question set and a hit list are
 // private material (they reference private documents): nothing here logs
 // them, and what a run records is aggregates and ids.
 package eval

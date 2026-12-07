@@ -11,7 +11,7 @@ files imported with `capsa import --wrap` — 898 concepts, **5,758 chunks**,
 is not in the tree, it references private documents. The vectors are the
 product's own: `Qwen/Qwen3-Embedding-8B`, 1024 dimensions, through OpenRouter,
 made at the import. The runner (one `memory_search` a question, `limit: 50`),
-the scorer ([recompute_agentops.py](recompute_agentops.py)) and the door are
+the scorer ([recompute_agentops.py](../../scripts/recompute_agentops.py)) and the door are
 those of [rerank.md](rerank.md) and [fts_bm25.md](fts_bm25.md), where the
 PostgreSQL rows were measured on 2026-12-04 — pg_search 0.27.1 on PostgreSQL
 17.12. Another step's workload ran on the same host while the arms ran, and
@@ -238,7 +238,7 @@ A HelixDB server of the pinned image, its graph in memory; `capsa import
 serve` with `CAPSA_RERANK_BASE_URL` on OpenRouter and
 `CAPSA_RERANK_MODEL=mongodb/rerank-3-lite`, then without them and without an
 embeddings endpoint; one `memory_search` a question with `limit: 50`, scored
-by [recompute_agentops.py](recompute_agentops.py) — the R@5 by category among
+by [recompute_agentops.py](../../scripts/recompute_agentops.py) — the R@5 by category among
 it. The paired counts are that scorer's rank of two answers side by side,
 question by question. The store's calls: `go test ./internal/store/ -run
 '^$' -bench X1CallCost -benchtime 200x` against the same server

@@ -2,7 +2,7 @@
 
 Written 2026-12-05 (the port's steps P10b and P10c). `capsa eval` asks a question set of
 the search and scores the answers by the definitions of
-[recompute_agentops.py](recompute_agentops.py) — the script stays the reference. It replaces
+[recompute_agentops.py](../../scripts/recompute_agentops.py) — the script stays the reference. It replaces
 the hand-assembled measurements behind [helixdb.md](helixdb.md): one command, one document
 per arm, one comparison.
 
@@ -106,14 +106,14 @@ files alone: no server, no configuration.
 ## The split — dev and holdout (written 2026-12-05)
 
 Every public number of capsa was measured on the whole question set, and every recipe was chosen
-after looking at it. The files under [splits/](splits/) say, before any run, which column a question
+after looking at it. The files under [splits/](../../eval/splits/) say, before any run, which column a question
 is in — 20 % dev, the rest holdout, stratified over the category and, on LoCoMo, the conversation:
 
 | file | the set | dev | holdout | answerable, dev · holdout |
 |---|---|---|---|---|
-| [locomo.json](splits/locomo.json) | the 1,981 questions `scripts/locomo.py` makes (1,535 answerable, 446 negatives; ten conversations) | 393 | 1,588 | 304 · 1,231 |
-| [nfcorpus.json](splits/nfcorpus.json) | NFCorpus, 323 test questions | 65 | 258 | 65 · 258 |
-| [scifact.json](splits/scifact.json) | SciFact, 300 test questions | 60 | 240 | 60 · 240 |
+| [locomo.json](../../eval/splits/locomo.json) | the 1,981 questions `scripts/locomo.py` makes (1,535 answerable, 446 negatives; ten conversations) | 393 | 1,588 | 304 · 1,231 |
+| [nfcorpus.json](../../eval/splits/nfcorpus.json) | NFCorpus, 323 test questions | 65 | 258 | 65 · 258 |
+| [scifact.json](../../eval/splits/scifact.json) | SciFact, 300 test questions | 60 | 240 | 60 · 240 |
 
 - The per-conversation and the pooled LoCoMo measurement ask the same questions: one split is theirs.
 - Neither BEIR set is too small for both columns, and the holdout's resolution is said: one

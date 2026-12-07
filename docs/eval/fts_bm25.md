@@ -36,7 +36,7 @@ finds the gold file in the top five and the `tsvector` does not (26), those
 where both or neither do (40), and those where only the `tsvector` did (4).
 The raw answers of the 2026-12-03 run still exist (the owner's material, like
 the questions; not in the tree), and both runs were scored by
-[recompute_agentops.py](recompute_agentops.py), which reproduces the published
+[recompute_agentops.py](../../scripts/recompute_agentops.py), which reproduces the published
 row of that report from its own answers (8.6 / 15.7 / 24.3 / 28.6, MRR 0.142)
 before it scores this one.
 
@@ -120,5 +120,5 @@ A scratch database on the ParadeDB image; `capsa import --dir <the 899 files>
 --slug agentops-okf --wrap --index=false`; no embeddings endpoint; `capsa
 serve`; one `memory_search` a question with `limit: 50`. The runner is a page
 of Python over `/mcp`, as for [fts_neutral.md](fts_neutral.md); the metric is
-[recompute_agentops.py](recompute_agentops.py), which scores the answers of
+[recompute_agentops.py](../../scripts/recompute_agentops.py), which scores the answers of
 the product and the hit lists of the older experiment with one arithmetic.

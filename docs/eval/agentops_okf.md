@@ -56,7 +56,7 @@ every figure on this page is one of the whole set, as the two public runs were b
 The first experiment's three vector rows and the three grep rows are
 recomputed from the hit lists it left (`xr_agentops_qwen8.raw.json`,
 `grep_agentops.raw.json`, not in the tree) with
-[recompute_agentops.py](recompute_agentops.py) — the arithmetic of the
+[recompute_agentops.py](../../scripts/recompute_agentops.py) — the arithmetic of the
 published harness in one file. The product's rows — its word search, and its
 vectors with and without a reranker — are from the runs their reports
 describe: over the product's own 5,758 chunks, with the vectors it made. Every row answers "returned anything" on the five
@@ -125,7 +125,7 @@ through the product:
 
 ## Reproducing
 
-The hit lists are arguments to [recompute_agentops.py](recompute_agentops.py):
+The hit lists are arguments to [recompute_agentops.py](../../scripts/recompute_agentops.py):
 `recompute_agentops.py QUESTIONS.json HITS.json …`, one line an arm, with R@5
 by category. The product's rows: a scratch database on the ParadeDB image, no
 embeddings endpoint, `memory_search` with `limit: 50` for each question — the

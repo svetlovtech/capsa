@@ -30,7 +30,7 @@ The rule of the step is under "The rule, applied".
   the next arm began. The binary is the step's base commit; the recipe is `v2` (the default).
 - **Through the product.** `capsa eval run --mode vector`: the import of the corpus with its
   vectors, then one `memory_search` a question, `limit: 50`, no reranker, the words only as the
-  fallback. The scorer is [recompute_agentops.py](recompute_agentops.py)'s, in Go.
+  fallback. The scorer is [recompute_agentops.py](../../scripts/recompute_agentops.py)'s, in Go.
 - **The before-arm is of the same run.** `D` — the default — was measured first, in the same
   chain as the others, so every paired count is between two imports of one run. One arm is the
   exception, and its row says so: `google/gemini-embedding-001` was measured the night after
