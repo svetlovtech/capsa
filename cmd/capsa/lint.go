@@ -281,7 +281,12 @@ func printReport(w io.Writer, format string, report *service.LintReport, strict 
 	return verdictOf(report, strict)
 }
 
-// printText is the text format: a line per finding, then the verdict.
+// wantedShown is how many missing targets the text format names.
+const wantedShown = 5
+
+// printText is the text format: a line per finding, then the verdict, and —
+// when links point at targets that are not in the bundle — one line that
+// ranks them: the knowledge the bundle itself asks for.
 func printText(p *printer, report *service.LintReport) {
 	for _, f := range report.Findings {
 		p.printf("%s\n", textOf(&f))
@@ -292,6 +297,30 @@ func printText(p *printer, report *service.LintReport) {
 	}
 	p.printf("%d files checked: %d errors, %d warnings, %d info. The bundle is %s.\n",
 		report.Files, report.Errors, report.Warnings, report.Infos, verdict)
+	if n := len(report.MissingTargets); n > 0 {
+		targets := "link targets"
+		if n == 1 {
+			targets = "link target"
+		}
+		p.printf("%d %s nobody wrote; the most wanted: %s\n", n, targets, wantedOf(report.MissingTargets))
+	}
+}
+
+// wantedOf names the missing targets with the links that point at them, the
+// first wantedShown at most; the report ranks them already.
+func wantedOf(ts []okf.MissingTarget) string {
+	if len(ts) > wantedShown {
+		ts = ts[:wantedShown]
+	}
+	parts := make([]string, len(ts))
+	for i, t := range ts {
+		refs := "references"
+		if t.References == 1 {
+			refs = "reference"
+		}
+		parts[i] = fmt.Sprintf("%s (%d %s)", t.Target, t.References, refs)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // printFixRun is printReport for a --fix run, with what was — or would be —

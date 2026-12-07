@@ -51,22 +51,36 @@ func hasRule(rep *LintReport, id string) bool {
 // concept is a file: frontmatter lines, a closing delimiter, a body.
 func concept(fm, body string) string { return fmOpen + fm + fmOpen + body }
 
-// cleanFM is a concept that lints to nothing.
+// cleanFM is a concept that lints to nothing: every rule, the hygiene ones
+// included, is silent on it.
 const cleanFM = `type: Playbook
-title: Deploy
+title: Deploy the playbook
 description: How to deploy.
 tags: [deploy]
 generated: { by: human:alice, at: "2026-06-20T00:00:00Z" }
 verified: { by: process:nightly, at: "2026-06-21T00:00:00Z" }
 `
 
-// baseBundle is conformant and clean: it lints to no finding at all.
+// baseBundle is conformant and clean: it lints to no finding at all. The
+// hub in refs/ links to c.md, so that c.md is no island whatever a case
+// writes into its body.
 func baseBundle() map[string]string {
 	return map[string]string{
-		indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n",
-		cName:     concept(cleanFM, "# Deploy\n\nRun the playbook.\n"),
+		indexName:       "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n",
+		cName:           concept(cleanFM, "# Deploy\n\nRun the playbook.\n"),
+		"refs/index.md": "# Refs\n\n- [The playbook hub](hub.md) - Where the playbook is kept.\n",
+		"refs/hub.md": concept(`type: Playbook
+title: The playbook hub
+description: Where the playbook is kept.
+generated: { by: human:alice, at: "2026-06-20T00:00:00Z" }
+verified: { by: process:nightly, at: "2026-06-21T00:00:00Z" }
+`, "# The playbook hub\n\nSee [the playbook](/c.md).\n"),
 	}
 }
+
+// titled is cleanFM under another title: two concepts of one bundle that
+// both carry cleanFM would share a title (CAPSA-I017).
+func titled(title string) string { return strings.Replace(cleanFM, "Deploy the playbook", title, 1) }
 
 // bare is what a concept with a type and nothing else gets: no generated
 // (line 1), no title and no description (the line of `type:`), then extra,
@@ -147,12 +161,12 @@ func TestLintRules(t *testing.T) {
 			want: []string{findCI001, findCI002}, noWant: []string{"OKF-W005"}},
 		{name: "unknown status", files: map[string]string{cName: concept("type: x\nstatus: Active\n", "# T\n")},
 			want: bare("c", "c.md:3:OKF-W006")},
-		{name: "the three statuses", files: map[string]string{aName: concept(cleanFM+"status: draft\n", "# T\n"), bName: concept(cleanFM+"status: deprecated\nsuperseded_by: /c.md\n", "# T\n")},
-			noWant: []string{ruleW006, ruleW007, "OKF-I006"}},
+		{name: "the three statuses", files: map[string]string{aName: concept(titled("A draft of the playbook")+"status: draft\n", "# T\n"), bName: concept(titled("The playbook, retired")+"status: deprecated\nsuperseded_by: /c.md\n", "# T\n")},
+			want: []string{"a.md:0:CAPSA-I015"}, noWant: []string{ruleW006, ruleW007, "OKF-I006", "CAPSA-I017"}},
 		{name: "superseded_by on a stable concept", files: map[string]string{cName: concept("type: x\nsuperseded_by: /c.md\n", "# T\n")},
 			want: bare("c", "c.md:3:OKF-W007")},
 		{name: "deprecated with a successor", files: map[string]string{cName: concept("type: x\nstatus: deprecated\nsuperseded_by: /d.md\n", "# T\n"), dName: concept(cleanFM, "# T\n")},
-			want: bare("c"), noWant: []string{ruleW007, "OKF-I006", ruleW008}},
+			want: append(bare("c"), "d.md:0:CAPSA-I015"), noWant: []string{ruleW007, "OKF-I006", ruleW008}},
 		{name: "deprecated without a successor", files: map[string]string{cName: concept("type: x\nstatus: deprecated\n", "# T\n")},
 			want: bare("c", "c.md:3:OKF-I006")},
 		{name: "superseded_by names a missing concept", files: map[string]string{cName: concept("type: x\nstatus: deprecated\nsuperseded_by: /gone.md\n", "# T\n")},
@@ -164,7 +178,7 @@ func TestLintRules(t *testing.T) {
 		{name: "executor resource names a missing file", files: map[string]string{cName: concept("type: Attested Computation\nruntime: bigquery\nexecutor:\n  resource: /references/run.py\n  receipt: [job_id]\n", "# Computation\n\n```sql\nSELECT 1\n```\n")},
 			want: bare("c", "c.md:5:OKF-W008")},
 		{name: "path fields that resolve", files: map[string]string{cName: concept("type: Attested Computation\nruntime: bigquery\nresource: /c.md\ncomputation: /d.md\nattester:\n  resource: /d.md\nsources:\n  - resource: ./c.md\n", "# T\n"), dName: concept(cleanFM, "# T\n")},
-			want: bare("c"), noWant: []string{ruleW008}},
+			want: append(bare("c"), "d.md:0:CAPSA-I015"), noWant: []string{ruleW008}},
 		{name: "an external resource is not a path", files: map[string]string{cName: concept("type: x\nresource: https://console.example.com/t\ngenerated: { by: human:a, at: 2026-06-20T00:00:00Z }\nsources:\n  - resource: all queries in project X\n", "# T\n")},
 			want: []string{findCI001, findCI002}, noWant: []string{ruleW008, "OKF-W019"}},
 		{name: "wikilink", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nSee [[joy]] now.\n")},
@@ -175,8 +189,8 @@ func TestLintRules(t *testing.T) {
 			want: []string{"c.md:11:OKF-W010"}},
 		{name: "an encoded space is fine", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nSee [a](my%20file.md).\n")},
 			want: []string{"c.md:11:OKF-I007"}},
-		{name: "paths that differ only by case", files: map[string]string{"a/Foo.md": concept(cleanFM, "# T\n"), "a/foo.md": concept(cleanFM, "# T\n")},
-			want: []string{":0:OKF-W011"}},
+		{name: "paths that differ only by case", files: map[string]string{"a/Foo.md": concept(titled("Foo, in capitals"), "# T\n"), "a/foo.md": concept(titled("foo, in small letters"), "# T\n")},
+			want: []string{":0:OKF-W011", "a/Foo.md:0:CAPSA-I015", "a/foo.md:0:CAPSA-I015"}},
 		{name: "footnote without a source", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nA claim.[^nope] Another.[^nope]\n")},
 			want: []string{"c.md:11:OKF-W012"}},
 		{name: "footnote with a source", files: map[string]string{cName: concept("type: x\nsources:\n  - id: runbook\n    resource: https://x.y\n", "# T\n\nA claim.[^runbook]\n")},
@@ -191,8 +205,8 @@ func TestLintRules(t *testing.T) {
 			want: []string{"c.md:8:OKF-W014"}},
 		{name: "index entry to a missing file", files: map[string]string{indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Gone](gone.md)\n"},
 			want: []string{findIndexI008, "index.md:6:OKF-W015"}},
-		{name: "index entry to a subdirectory", files: map[string]string{"sub/x.md": concept(cleanFM, "# T\n"), indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Sub](sub/)\n- [Deploy](c.md) - How to deploy.\n"},
-			want: nil},
+		{name: "index entry to a subdirectory", files: map[string]string{"sub/x.md": concept(titled("A concept below"), "# T\n"), indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Sub](sub/)\n- [Deploy](c.md) - How to deploy.\n"},
+			want: []string{"sub/x.md:0:CAPSA-I015"}},
 		{name: "citations section", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\n## Citations\n\n- a\n")},
 			want: []string{"c.md:11:OKF-W016"}},
 		{name: "attested computation without runtime", files: map[string]string{cName: concept("type: Attested Computation\n", "# Computation\n\n```sql\nSELECT 1\n```\n")},
@@ -220,21 +234,21 @@ func TestLintRules(t *testing.T) {
 		{name: "no title, no heading", files: map[string]string{cName: concept(fmTypeX, "Text.\n")},
 			want: bare("c", "c.md:4:OKF-I012"), fix: map[string]string{findCI001: "add title from the filename"}},
 		{name: "no description, no prose", files: map[string]string{cName: concept("type: x\ntitle: T\n", "# H\n\n| a |\n|---|\n| 1 |\n")},
-			want: []string{findCI003, findCI002}, fix: map[string]string{findCI002: ""}},
+			want: []string{findCI003, findCI002, "c.md:3:CAPSA-I016"}, fix: map[string]string{findCI002: ""}},
 		{name: "verification older than the change", files: map[string]string{cName: concept("type: x\ntitle: T\ndescription: D\ngenerated: { by: human:a, at: 2026-06-20T00:00:00Z }\nverified: { by: human:b, at: 2026-06-19T00:00:00Z }\n", "# T\n")},
-			want: []string{"c.md:6:OKF-I004"}},
+			want: []string{"c.md:3:CAPSA-I016", "c.md:6:OKF-I004"}},
 		{name: "verification at the same instant is current", files: map[string]string{cName: concept("type: x\ntitle: T\ndescription: D\ngenerated: { by: human:a, at: 2026-06-20T00:00:00Z }\nverified: { by: human:b, at: 2026-06-20T00:00:00Z }\n", "# T\n")},
-			want: nil},
+			want: []string{"c.md:3:CAPSA-I016"}},
 		{name: "stale", files: map[string]string{cName: concept("type: x\ntitle: T\ndescription: D\nstale_after: \"2026-01-01T00:00:00Z\"\n", "# T\n")},
-			want: []string{findCI003, "c.md:5:OKF-I005"}},
+			want: []string{findCI003, "c.md:3:CAPSA-I016", "c.md:5:OKF-I005"}},
 		{name: "fresh", files: map[string]string{cName: concept("type: x\ntitle: T\ndescription: D\nstale_after: \"2027-01-01T00:00:00Z\"\n", "# T\n")},
-			want: []string{findCI003}},
+			want: []string{findCI003, "c.md:3:CAPSA-I016"}},
 		{name: "broken link", files: map[string]string{cName: concept(cleanFM, "# Deploy\n\nSee [gone](/gone.md) and [gone again](/gone.md).\n")},
 			want: []string{"c.md:11:OKF-I007"}},
 		{name: "a plain readme is not a concept", files: map[string]string{readmeName: "# Readme\n"},
 			want: []string{"README.md:1:OKF-I014"}},
-		{name: "concept missing from the index", files: map[string]string{indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n", dName: concept(cleanFM, "# T\n")},
-			want: []string{findIndexI008}},
+		{name: "concept missing from the index", files: map[string]string{indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Deploy](c.md) - How to deploy.\n", dName: concept(titled("Not in the index"), "# T\n")},
+			want: []string{"d.md:0:CAPSA-I015", findIndexI008}},
 		{name: "index entry without a description", files: map[string]string{indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n\n- [Deploy](c.md)\n"},
 			want: []string{"index.md:6:OKF-I009"}},
 		{name: "byte order mark", files: map[string]string{cName: "\ufeff" + concept(cleanFM, "# Deploy\n\nRun.\n")},
@@ -254,11 +268,12 @@ func TestLintRules(t *testing.T) {
 
 		// ---- the capsa Task model ----
 		// A type capsa gives no meaning is an ordinary concept: a stored `type: Skill` file
-		// lints by the spec's rules alone (the Skill rules are retired).
+		// lints by the spec's rules and the hygiene rules alone (the Skill rules are
+		// retired): its `name` is a key nobody knows, its title is one word.
 		{name: "a type capsa gives no meaning (a stored Skill)", files: map[string]string{sName: concept("type: Skill\nname: deploy\ntitle: Deploy\ndescription: How to deploy.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# Deploy\n\nRun.\n")},
-			want: nil},
-		{name: "the same file without a description: the spec's rule, not a retired one", files: map[string]string{sName: concept("type: Skill\nname: deploy\ntitle: Deploy\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# Deploy\n\nRun.\n")},
-			want: []string{"s.md:2:OKF-I002"}, noWant: []string{"CAPSA-"}},
+			want: []string{"s.md:0:CAPSA-I015", "s.md:3:CAPSA-W005", "s.md:4:CAPSA-I016"}},
+		{name: "the same file without a description: the spec's rule and the hygiene's, never a retired one", files: map[string]string{sName: concept("type: Skill\nname: deploy\ntitle: Deploy\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# Deploy\n\nRun.\n")},
+			want: []string{"s.md:0:CAPSA-I015", "s.md:2:OKF-I002", "s.md:3:CAPSA-W005", "s.md:4:CAPSA-I016"}, noWant: []string{"CAPSA-E001", "CAPSA-W001"}},
 		{name: "task status outside the five", files: map[string]string{tName: concept("type: Task\nstatus: stable\n", "# T\n")},
 			want: bare("t", "t.md:3:CAPSA-W002"), noWant: []string{ruleW006}},
 		{name: "task with a status of the model", files: map[string]string{tName: concept("type: Task\nstatus: in_progress\n", "# T\n")},
@@ -268,16 +283,48 @@ func TestLintRules(t *testing.T) {
 		{name: "task depends on a non-task", files: map[string]string{tName: concept("type: Task\nx-capsa-depends-on: [c]\n", "# T\n")},
 			want: bare("t", "t.md:3:CAPSA-W003")},
 		{name: "task depends on a task", files: map[string]string{tName: concept("type: Task\nx-capsa-depends-on: [u, tasks/v]\n", "# T\n"),
-			uName: concept(strings.Replace(cleanFM, "type: Playbook", "type: Task", 1), "# T\n"), "tasks/v.md": concept(strings.Replace(cleanFM, "type: Playbook", "type: Task", 1), "# T\n")},
+			uName: concept(strings.Replace(titled("A task upstream"), "type: Playbook", "type: Task", 1), "# T\n"), "tasks/v.md": concept(strings.Replace(titled("A task downstream"), "type: Playbook", "type: Task", 1), "# T\n")},
 			want: bare("t"), noWant: []string{"CAPSA-W003"}},
-		{name: "task rank that is not an integer", files: map[string]string{tName: concept(strings.Replace(cleanFM, "type: Playbook", "type: Task", 1)+"x-capsa-rank: five\n", "# T\n")},
+		{name: "task rank that is not an integer", files: map[string]string{tName: concept(strings.Replace(titled("A task with a bad rank"), "type: Playbook", "type: Task", 1)+"x-capsa-rank: five\n", "# T\n")},
 			want: []string{"t.md:8:CAPSA-W004"}},
-		{name: "task rank that is an integer", files: map[string]string{tName: concept(strings.Replace(cleanFM, "type: Playbook", "type: Task", 1)+"x-capsa-rank: 5\n", "# T\n")},
+		{name: "task rank that is an integer", files: map[string]string{tName: concept(strings.Replace(titled("A task with a rank"), "type: Playbook", "type: Task", 1)+"x-capsa-rank: 5\n", "# T\n")},
 			want: nil, noWant: []string{ruleCapsaW004}},
-		{name: "task without a rank", files: map[string]string{tName: concept(strings.Replace(cleanFM, "type: Playbook", "type: Task", 1), "# T\n")},
+		{name: "task without a rank", files: map[string]string{tName: concept(strings.Replace(titled("A task without a rank"), "type: Playbook", "type: Task", 1), "# T\n")},
 			want: nil, noWant: []string{ruleCapsaW004}},
-		{name: "a rank on a concept that is not a task", files: map[string]string{tName: concept(cleanFM+"x-capsa-rank: five\n", "# T\n")},
-			want: nil, noWant: []string{ruleCapsaW004}},
+		{name: "a rank on a concept that is not a task", files: map[string]string{tName: concept(titled("A playbook with a rank")+"x-capsa-rank: five\n", "# T\n")},
+			want: []string{"t.md:0:CAPSA-I015"}, noWant: []string{ruleCapsaW004}},
+
+		// ---- hygiene: what capsa knows of a bundle the spec is silent about ----
+		{name: "a key nobody knows", files: map[string]string{cName: concept("type: x\nkind: fact\nowner: team\nx-acme-owner: team-a\n", "# T\n")},
+			want: bare("c", "c.md:3:CAPSA-W005", "c.md:4:CAPSA-W005")},
+		{name: "the vocabulary and x- keys are known", files: map[string]string{cName: concept("type: x\ntitle: Two words here\ndescription: D\nresource: https://x.y\ntags: [a]\nusage_window: { from: \"2026-06-01T00:00:00Z\", to: \"2026-06-30T00:00:00Z\" }\ntimestamp: 2026-06-01\nx-acme-owner: team-a\n", "# T\n")},
+			want: []string{findCI003}, noWant: []string{"CAPSA-W005"}},
+		{name: "a body at the budget", files: map[string]string{cName: concept(cleanFM, "# T\n\n"+strings.Repeat("a", GiantBodyBytes-6)+"\n")},
+			want: nil},
+		{name: "a body one byte over the budget", files: map[string]string{cName: concept(cleanFM, "# T\n\n"+strings.Repeat("a", GiantBodyBytes-5)+"\n")},
+			want: []string{"c.md:9:CAPSA-W006"}},
+		{name: "an island", files: map[string]string{dName: concept(titled("A lone concept"), "# T\n")},
+			want: []string{"d.md:0:CAPSA-I015"}},
+		{name: "a path field makes no edge: still an island", files: map[string]string{dName: concept(titled("A lone concept")+"resource: /refs/hub.md\n", "# T\n")},
+			want: []string{"d.md:0:CAPSA-I015"}, noWant: []string{ruleW008}},
+		{name: "a self-link is no neighbour", files: map[string]string{dName: concept(titled("A lone concept"), "# T\n\nItself, [again](d.md).\n")},
+			want: []string{"d.md:0:CAPSA-I015"}},
+		{name: "a link out to a target nobody wrote is no edge either", files: map[string]string{dName: concept(titled("A lone concept"), "# T\n\nSee [gone](/gone.md).\n")},
+			want: []string{"d.md:0:CAPSA-I015", "d.md:11:OKF-I007"}},
+		{name: "a link in is enough", files: map[string]string{dName: concept(titled("The other concept"), "# T\n"), cName: concept(cleanFM, "# Deploy\n\nSee [the other](/d.md).\n")},
+			want: nil, noWant: []string{"CAPSA-I015"}},
+		{name: "a deprecated concept is no island", files: map[string]string{dName: concept(cleanFM+"status: deprecated\n", "# T\n")},
+			want: []string{"d.md:8:OKF-I006"}, noWant: []string{"CAPSA-I015", "CAPSA-I017"}},
+		{name: "a title of one word", files: map[string]string{cName: concept("type: x\ntitle:   Deploy \n", "# T\n")},
+			want: []string{findCI003, findCI002, "c.md:3:CAPSA-I016"}},
+		{name: "a title shared, case and whitespace aside", files: map[string]string{
+			aName: concept("type: Playbook\ntitle: Roll out the fleet\ndescription: A.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# A\n\nSee [b](b.md).\n"),
+			bName: concept("type: Playbook\ntitle: roll   OUT the Fleet\ndescription: B.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# B\n")},
+			want: []string{"a.md:3:CAPSA-I017", "b.md:3:CAPSA-I017"}},
+		{name: "a title shared with a deprecated concept is not shared", files: map[string]string{
+			aName: concept("type: Playbook\ntitle: Roll out the fleet\ndescription: A.\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# A\n\nSee [b](b.md).\n"),
+			bName: concept("type: Playbook\ntitle: Roll out the fleet\ndescription: B.\nstatus: deprecated\ngenerated: { by: human:a, at: \"2026-06-20T00:00:00Z\" }\n", "# B\n")},
+			want: []string{"b.md:5:OKF-I006"}, noWant: []string{"CAPSA-I017", "CAPSA-I015"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -348,7 +395,7 @@ func TestLintReportOrder(t *testing.T) {
 		return strings.Compare(a.Rule, b.Rule)
 	}), "path, line, rule")
 	keys := keysOf(rep)
-	assert.Equal(t, []string{":0:OKF-W011", "a/Foo.md:1:OKF-I003", "a/Foo.md:2:OKF-I001", "a/Foo.md:2:OKF-I002"}, keys[:4])
+	assert.Equal(t, []string{":0:OKF-W011", "a/Foo.md:0:CAPSA-I015", "a/Foo.md:1:OKF-I003", "a/Foo.md:2:OKF-I001"}, keys[:4])
 	assert.Equal(t, []string{findIndexI008, findIndexW020, "index.md:5:OKF-I009", "index.md:6:OKF-W015"}, keys[len(keys)-4:])
 	assert.Equal(t, []string{"c.md:7:OKF-I007", "c.md:7:OKF-W009", "c.md:7:OKF-W019"}, keysOf(lintFiles(t, map[string]string{cName: files[cName]}, LintOptions{Now: lintNow}), cName)[5:8])
 	assert.Len(t, rep.Findings, rep.Errors+rep.Warnings+rep.Infos)
@@ -393,10 +440,12 @@ func TestLintStoredBundle(t *testing.T) {
 		return cpt
 	}
 	a := parse("a", concept(cleanFM, "# A\n\nSee [b](/b.md), [pic](/pic.png) and [gone](/gone.md).\n"))
-	b := parse("b", concept(cleanFM, "# B\n"))
+	b := parse("b", concept(titled("The other side"), "# B\n"))
 	rep, err := LintBundle(&Bundle{Version: "0.3", Concepts: []*Concept{a, b}}, LintOptions{Now: lintNow})
 	require.NoError(t, err)
-	assert.Equal(t, []string{findAI007, findAI007}, keysOf(rep), "the asset is not stored, so its link reads as broken")
+	assert.Equal(t, []string{findAI007, findAI007}, keysOf(rep, aName), "the asset is not stored, so its link reads as broken")
+	assert.Equal(t, []MissingTarget{{Target: "gone.md", References: 1}, {Target: "pic.png", References: 1}}, rep.MissingTargets,
+		"a tie in target order: the asset is a target nobody wrote too")
 	assert.Equal(t, 2, rep.Files)
 
 	rep, err = LintBundle(&Bundle{Concepts: []*Concept{a, b}}, LintOptions{Now: lintNow, OKFVersion: "0.2"})
@@ -440,10 +489,68 @@ func TestScanBundleLenient(t *testing.T) {
 	assert.Equal(t, "a/index.md", strict.Reserved[0].Path)
 }
 
+// The missing targets are the bundle's demand made visible: what OKF-I007
+// reports one finding at a time, counted per resolved path, the most wanted
+// first and a tie in target order; nothing when every link resolves.
+func TestLintMissingTargets(t *testing.T) {
+	files := map[string]string{
+		indexName: "---\nokf_version: \"0.3\"\n---\n# KB\n",
+		cName:     concept(cleanFM, "# Deploy\n\nSee [gone](/gone.md) and [gone again](gone.md).\n"),
+		dName:     concept(titled("A lonely concept"), "# T\n\nItself, [again](d.md): no edge. See [wants](/wants.md) and [pic](/pic.png).\n"),
+	}
+	rep := lintFiles(t, files, LintOptions{Now: lintNow})
+	assert.Equal(t, []MissingTarget{{Target: "gone.md", References: 2}, {Target: "pic.png", References: 1}, {Target: "wants.md", References: 1}},
+		rep.MissingTargets)
+	assert.Equal(t, 4, countRule(rep, "OKF-I007"), "one finding a link, as before")
+	assert.Equal(t, []string{"d.md:0:CAPSA-I015", "d.md:11:OKF-I007", "d.md:11:OKF-I007"}, keysOf(rep, dName),
+		"a link out to a target nobody wrote leaves the concept an island")
+
+	rep = lintFiles(t, baseBundle(), LintOptions{Now: lintNow})
+	assert.Empty(t, rep.MissingTargets, "every link resolves")
+	raw, err := json.Marshal(rep)
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "missing_targets", "absent, never null, when there is none")
+}
+
+// Hygiene is never an error: a bundle may be a mess and still conformant.
+func TestLintHygieneIsNeverAnError(t *testing.T) {
+	rep := lintFiles(t, map[string]string{
+		cName: concept("type: x\nkind: fact\ntitle: Mess\n", "# T\n\n"+strings.Repeat("a", GiantBodyBytes)+"\nSee [gone](/gone.md).\n"),
+	}, LintOptions{Now: lintNow})
+	assert.Zero(t, rep.Errors, "conformant")
+	assert.Equal(t, 2, rep.Warnings, "a key nobody knows and a giant body")
+	assert.Equal(t, []string{findI013, "c.md:0:CAPSA-I015", "c.md:1:OKF-I003", "c.md:2:OKF-I002", "c.md:3:CAPSA-W005", "c.md:4:CAPSA-I016", "c.md:6:CAPSA-W006", "c.md:9:OKF-I007"},
+		keysOf(rep), "an island too: a link to a target nobody wrote is no edge")
+	assert.Equal(t, []MissingTarget{{Target: "gone.md", References: 1}}, rep.MissingTargets)
+}
+
+// countRule counts the findings of one rule.
+func countRule(rep *LintReport, id string) int {
+	n := 0
+	for _, f := range rep.Findings {
+		if f.Rule == id {
+			n++
+		}
+	}
+	return n
+}
+
+// The hygiene rules of one file run on a draft — an unknown key, a giant
+// body, a title of one word — and those that need the neighbours do not.
+func TestLintContentHygiene(t *testing.T) {
+	findings := LintContent("concepts/deploy", "concepts", []byte(concept("type: x\nkind: fact\ntitle: Mess\n", "# T\n\n"+strings.Repeat("a", GiantBodyBytes)+"\n")), LintOptions{Now: lintNow})
+	got := make([]string, 0, len(findings))
+	for _, f := range findings {
+		got = append(got, key(&f))
+		assert.Contains(t, []string{"OKF-I003", "OKF-I002", "CAPSA-W005", "CAPSA-I016", "CAPSA-W006"}, f.Rule, "no rule of the bundle runs on one file")
+	}
+	assert.Equal(t, []string{"concepts/deploy.md:1:OKF-I003", "concepts/deploy.md:2:OKF-I002", "concepts/deploy.md:3:CAPSA-W005", "concepts/deploy.md:4:CAPSA-I016", "concepts/deploy.md:6:CAPSA-W006"}, got)
+}
+
 // The registry is the contract an agent filters on.
 func TestRulesRegistry(t *testing.T) {
 	rules := Rules()
-	require.Len(t, rules, 45)
+	require.Len(t, rules, 50)
 	seen := map[string]bool{}
 	for _, r := range rules {
 		assert.False(t, seen[r.ID], "%s is unique", r.ID)

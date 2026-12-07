@@ -74,7 +74,9 @@ const (
 func TestLintDirectory(t *testing.T) {
 	out, err := cliRun(t, cmdLint, flagDir, fixtureClean)
 	require.NoError(t, err)
-	assert.Contains(t, out, "4 files checked: 0 errors, 0 warnings, 0 info. The bundle is conformant.")
+	// The two one-word titles of the fixture (Deploy, Rollback) are worth an info each.
+	assert.Contains(t, out, "4 files checked: 0 errors, 0 warnings, 2 info. The bundle is conformant.")
+	assert.NotContains(t, out, "nobody wrote", "every link of the fixture resolves")
 
 	_, err = cliRun(t, cmdLint, flagDir, fixtureClean, "--strict")
 	assert.Equal(t, 0, exitCode(err), "no warnings: --strict is happy too")
@@ -172,7 +174,7 @@ func TestLintFormats(t *testing.T) {
 	driver := log.Runs[0].Tool.Driver
 	assert.Equal(t, "capsa", driver.Name)
 	assert.Equal(t, buildVersion(), driver.Version)
-	require.Len(t, driver.Rules, 45)
+	require.Len(t, driver.Rules, 50)
 	assert.Equal(t, "OKF-E001", driver.Rules[0].ID)
 	assert.Equal(t, severityError, driver.Rules[0].DefaultConfiguration.Level)
 	require.Len(t, log.Runs[0].Results, 19)
@@ -207,6 +209,56 @@ func TestLintTextOfBundleLevel(t *testing.T) {
 	assert.Contains(t, out, "-: info [OKF-I013] the bundle declares no okf_version")
 }
 
+// The missing targets make the bundle's demand visible: the text format names
+// the first five after the verdict, JSON carries the whole ranked list, and
+// SARIF is as it was — one result a finding, none for a target. A directory
+// of t.TempDir() is one a test, so each bundle sits in its own subdirectory.
+func TestLintMissingTargets(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "six")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	// Seven links, six targets: /a.md and a.md differ as written and resolve
+	// to one, so they are two findings and two references.
+	require.NoError(t, os.WriteFile(filepath.Join(root, "wants.md"), []byte("---\ntype: x\n---\n# Wanted\n\n"+
+		"See [a](/a.md), [a again](a.md), [b](/b.md), [c](/c.md), [d](/d.md), [e](/e.md) and [f](/f.md).\n"), 0o644))
+
+	out, err := cliRun(t, cmdLint, flagDir, root)
+	assert.Equal(t, 0, exitCode(err), "a missing target is an info")
+	assert.Contains(t, out, "6 link targets nobody wrote; the most wanted: a.md (2 references), b.md (1 reference), "+
+		"c.md (1 reference), d.md (1 reference), e.md (1 reference)\n")
+
+	out, err = cliRun(t, cmdLint, flagDir, root, flagFormat, "json")
+	assert.Equal(t, 0, exitCode(err), "the exit status does not depend on the format")
+	var rep service.LintReport
+	require.NoError(t, json.Unmarshal([]byte(out), &rep))
+	assert.Equal(t, []okf.MissingTarget{
+		{Target: "a.md", References: 2}, {Target: "b.md", References: 1}, {Target: "c.md", References: 1},
+		{Target: "d.md", References: 1}, {Target: "e.md", References: 1}, {Target: "f.md", References: 1},
+	}, rep.MissingTargets, "the whole list, the most wanted first and a tie in target order")
+
+	out, err = cliRun(t, cmdLint, flagDir, root, flagFormat, "sarif")
+	assert.Equal(t, 0, exitCode(err))
+	var log struct {
+		Runs []struct {
+			Results []struct {
+				RuleID string `json:"ruleId"`
+			} `json:"results"`
+		} `json:"runs"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &log))
+	require.Len(t, log.Runs, 1)
+	assert.Len(t, log.Runs[0].Results, len(rep.Findings), "SARIF is as it was")
+	assert.NotContains(t, out, "missing_targets")
+
+	// One target: the singular, and one reference.
+	one := filepath.Join(t.TempDir(), "one")
+	require.NoError(t, os.MkdirAll(one, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(one, "wants.md"),
+		[]byte("---\ntype: x\n---\n# Wanted\n\nSee [gone](/gone.md).\n"), 0o644))
+	out, err = cliRun(t, cmdLint, flagDir, one)
+	assert.Equal(t, 0, exitCode(err))
+	assert.Contains(t, out, "1 link target nobody wrote; the most wanted: gone.md (1 reference)\n")
+}
+
 func TestLintUsage(t *testing.T) {
 	for name, args := range map[string][]string{
 		"no target":         {cmdLint},
@@ -230,13 +282,13 @@ func TestLintRulesFlag(t *testing.T) {
 	require.NoError(t, err)
 	assert.Regexp(t, `(?m)^OKF-E001 +error +§4, §11\.1 +The frontmatter block has no closing`, out)
 	assert.Contains(t, out, "CAPSA-W003 ")
-	assert.Equal(t, 45, strings.Count(out, "\n"))
+	assert.Equal(t, 50, strings.Count(out, "\n"))
 
 	out, err = cliRun(t, cmdLint, "--rules", flagFormat, "json")
 	require.NoError(t, err)
 	var rules []map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &rules))
-	require.Len(t, rules, 45)
+	require.Len(t, rules, 50)
 	assert.Equal(t, "OKF-W006", rules[10]["ID"])
 }
 

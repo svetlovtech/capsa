@@ -1,5 +1,24 @@
 ## [Unreleased]
 
+### Added
+
+- **lint** — five hygiene rules, none an error: `CAPSA-W005` a frontmatter key that is neither in OKF v0.3's
+  vocabulary nor `x-`-prefixed (a warning: §4.1 asks producers to name their own keys `x-<producer>-<name>`),
+  `CAPSA-W006` a body over 32 KiB, `CAPSA-I015` an island — a current concept with no link in and no link out —,
+  `CAPSA-I016` a title of one word and `CAPSA-I017` a title two current concepts share. The registry is 50 rules.
+  `okf.LintReport.MissingTargets` ranks, by the links that point at them, the targets `OKF-I007` reports one
+  finding at a time: `capsa lint` names the five most wanted after its verdict, the JSON and `okf_lint` carry the
+  list. A write's `lint` counts an unknown key as a warning, as an import does.
+
+### Changed
+
+- **docs** — The benchmark measures the 9b of the default's family (`perplexity/pplx-embed-v2-context-9b`, 2026-12-07) —
+  equal to `qwen3-embedding-8b` at three, five and ten, behind it at one — and reads the line-up by the rank of the gold
+  file, «The first eight distinct files»: among the first eight distinct files of an answer the default finds 64 of 70
+  against the best measured arm's 65. `cheap`'s rule is restated on that cut and the old one goes — the default is the
+  arm within one question of the best cut at the lowest latency of the line-up, not the least expensive a token — and
+  `best` names the cross-encoder as not adopted. The README, design.md and the setup skill say the same in a clause.
+
 ### Fixed
 
 - **adminui** — A cut table keeps its columns' width: every cell has a least width — four of its characters and its side padding, a path's twelve (`Activity`), Tokens' line of tool groups 7rem — where the automatic layout gave an over-wide table's columns their least width and a path that may break anywhere was cut to two or three characters a line on a phone. A table is laid out at its wrapper's width as before; one whose columns do not fit in their least widths scrolls inside the wrapper. Tokens' table is cut at 820 from now on: its columns sum to more than the wrapper holds.

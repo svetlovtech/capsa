@@ -108,4 +108,10 @@ func TestWriteAnswerCarriesLintCounts(t *testing.T) {
 	appended := e.must(toolMemoryEdit, `{"bundle":"ops","path":"notes/ugly","section":"More","content":"y","append":true}`)
 	assert.Equal(t, warned, appended["lint"], "counted on the file as the edit left it")
 
+	// A key nobody knows is a warning too (§4.1: name your own keys x-…):
+	// the write stores the file as written, and the answer says so.
+	drifted := e.must(toolMemoryStore, `{"bundle":"ops","path":"notes/drifted","content":`+
+		js("---\ntype: Note\ntitle: A drifted note\nkind: fact\nowner: team\n---\n# A drifted note\n")+`}`)
+	assert.Equal(t, map[string]any{"errors": float64(0), "warnings": float64(2)}, drifted["lint"], "one warning a key, counted on the file")
+
 }

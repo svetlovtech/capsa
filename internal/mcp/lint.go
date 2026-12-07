@@ -152,17 +152,30 @@ func (s *Server) lintConcept(ctx context.Context, tok *store.Token, in lintInput
 }
 
 // fitFindings cuts the findings to the byte budget — the longest prefix that
-// fits — and says so with truncated and the count the lint found.
+// fits — and says so with truncated and the count the lint found. The ranked
+// missing targets are a part of the answer's size: when they alone are over
+// the budget, the least wanted go first — from the end of the ranking.
 func (o *lintOutput) fitFindings(s *Server) {
 	if o.Findings == nil {
 		o.Findings = []okf.Finding{}
 	}
-	total := len(o.Findings)
-	o.Findings = fitRows(s, o.Findings, func(rows []okf.Finding) any {
+	findings := func(rows []okf.Finding) any {
 		c := *o
 		c.Findings = rows
 		return &c
-	})
+	}
+	total := len(o.Findings)
+	o.Findings = fitRows(s, o.Findings, findings)
+	if total > 0 && len(o.Findings) == 0 {
+		if targets := fitRows(s, o.MissingTargets, func(ts []okf.MissingTarget) any {
+			c := *o
+			c.MissingTargets = ts
+			return &c
+		}); len(targets) < len(o.MissingTargets) {
+			o.MissingTargets = targets
+			o.Findings = fitRows(s, o.Findings, findings)
+		}
+	}
 	if len(o.Findings) < total {
 		o.Truncated, o.FindingsTotal = true, total
 	}
@@ -184,7 +197,10 @@ func (o *lintOutput) count(findings []okf.Finding) {
 
 // onlyPath keeps the findings about one concept and counts them again: a
 // missing concept is an error, never an empty report that reads as clean.
+// The missing targets are the bundle's demand, not the concept's: they stay
+// with the report of the whole bundle.
 func onlyPath(rep *service.LintReport, path string) {
+	rep.MissingTargets = nil
 	id := service.NormalizePath(path)
 	kept := rep.Findings[:0]
 	for _, f := range rep.Findings {

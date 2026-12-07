@@ -328,7 +328,7 @@ compose directory, or `~/.config/capsa/.env`), never into a git repository.
 | `CAPSA_LOG_FORMAT` | no | `text` for a terminal, `json` for a log pipeline |
 | `CAPSA_EMBEDDINGS_BASE_URL` | no | see below; empty = search on the words alone (the fallback) |
 | `CAPSA_EMBEDDINGS_API_KEY` | no | needed by a hosted provider, never by a local endpoint |
-| `CAPSA_EMBEDDINGS_MODEL` | no | [`perplexity/pplx-embed-v2-context-0.6b`](https://huggingface.co/perplexity-ai/pplx-embed-v2-context-0.6b) by default — open weights under MIT, 1024 wide, [hosted at OpenRouter](https://openrouter.ai/perplexity/pplx-embed-v2-context-0.6b) (since 2026-12-06 — the owner's decision); recorded with every vector, so switching it is this changed and `capsa index` run. Set it for a local provider, or to reopen a graph stored under another model: it opens under the model it was built with, and `capsa index` makes its vectors again |
+| `CAPSA_EMBEDDINGS_MODEL` | no | [`perplexity/pplx-embed-v2-context-0.6b`](https://huggingface.co/perplexity-ai/pplx-embed-v2-context-0.6b) by default — open weights under MIT, 1024 wide, [hosted at OpenRouter](https://openrouter.ai/perplexity/pplx-embed-v2-context-0.6b) (since 2026-12-06 — the owner's decision, kept on 2026-12-07: among the first eight distinct files of an answer it finds 64 of 70, one behind the best measured arm); recorded with every vector, so switching it is this changed and `capsa index` run. Set it for a local provider, or to reopen a graph stored under another model: it opens under the model it was built with, and `capsa index` makes its vectors again |
 | `CAPSA_EMBEDDINGS_QUERY_INSTRUCTION` | no | unset: what the named model needs (`bge-m3` gets none, a Qwen3 embedding model gets Qwen's); an explicit value is sent as written |
 | `CAPSA_EMBEDDINGS_FALLBACK_URL`, `CAPSA_EMBEDDINGS_FALLBACK_API_KEY` | no | a second endpoint serving the same model, asked once when the first fails in a way that can change; it sees every text the first one does |
 | `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` | no | `30`: how long one embeddings request gets, in seconds (at least 1). A batch that runs out of it is split in halves down to one text, so a slow local model embeds a few chunks at a time; raise it for a slow model |
@@ -354,7 +354,7 @@ again):**
 
 | option | `CAPSA_EMBEDDINGS_BASE_URL` | `CAPSA_EMBEDDINGS_MODEL` | key | notes |
 |---|---|---|---|---|
-| OpenRouter — one key, every model | `https://openrouter.ai/api/v1` | `perplexity/pplx-embed-v2-context-0.6b` (the default since 2026-12-06: strict R@5 90 %; also embeds images; open weights under MIT, so a host of one's own serves the same model). The former default, `qwen/qwen3-embedding-8b`, is served by the same endpoint | `CAPSA_EMBEDDINGS_API_KEY` | about 0.02 USD per 1M tokens for the default (2026-12-05), 0.010 for the former default (OpenRouter's catalogue, 2026-12-03); the provider sees the text it embeds — `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` asks it not to keep the text; `CAPSA_EMBEDDINGS_INPUT_TYPE=true` (default) |
+| OpenRouter — one key, every model | `https://openrouter.ai/api/v1` | `perplexity/pplx-embed-v2-context-0.6b` (the default since 2026-12-06: R@5 84.3 % through the product, and among the first eight distinct files of an answer 64 of 70 against the best measured arm's 65 — the owner's ruling of 2026-12-07; also embeds images; open weights under MIT, so a host of one's own serves the same model). The former default, `qwen/qwen3-embedding-8b`, is served by the same endpoint | `CAPSA_EMBEDDINGS_API_KEY` | about 0.02 USD per 1M tokens for the default (2026-12-05), 0.010 for the former default (OpenRouter's catalogue, 2026-12-03); the provider sees the text it embeds — `CAPSA_EMBEDDINGS_DATA_COLLECTION=deny` asks it not to keep the text; `CAPSA_EMBEDDINGS_INPUT_TYPE=true` (default) |
 | OpenAI | `https://api.openai.com/v1` | `text-embedding-3-small` or `-large` | key | `dimensions=1024` is sent for you |
 | Ollama — native app or Docker, private | `http://127.0.0.1:11434/v1` | `bge-m3` (the measured local model: strict R@5 91 %) or `qwen3-embedding:0.6b` (1024 dims; not in the benchmark reports) | none | no query instruction to set; slow on a CPU (above) |
 | Text Embeddings Inference — private, fastest local | `http://127.0.0.1:8080/v1` | whatever TEI serves | none | `CAPSA_EMBEDDINGS_INPUT_TYPE=false` if the endpoint rejects the field |
@@ -679,7 +679,7 @@ task (`rank`, or `before` another task's path)). A file of any other type
 — a stored `type: Skill` concept among them — is an ordinary concept.
 
 ```bash
-capsa lint --dir ~/notes/kb                       # 45 rules against OKF v0.3; an error means not conformant
+capsa lint --dir ~/notes/kb                       # 50 rules against OKF v0.3; an error means not conformant
 capsa import --dir ~/notes/kb --slug kb            # --prune drops concepts deleted from the directory
 capsa stats                                       # concepts stored; pending = chunks still waiting for an embedding
 capsa index                                       # embeds pending chunks (needs an embeddings endpoint)

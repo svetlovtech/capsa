@@ -66,7 +66,7 @@ The reranker inverts the order of the recipes (85.7 against 88.6 on `v2`) and is
 | `cheap` | recipe `v2`, the default model `pplx-embed-v2` at 1024 wide — the shipped values, nothing to set | **84.3 % / 0.701** | 0.04 | 0.68 s / 0.91 s |
 | `best` | recipe `v1` of `qwen3-embedding-8b` with `rerank-3-lite` — the highest R@5 measured | 90.0 % / 0.761 | 0.14, plus the query's embedding | 1 434 ms / 9.5 s |
 
-`best` is the highest recall measured, whatever it costs; `cheap` is the least expensive arm within three questions of it. For the former default, `qwen3-embedding-8b`, `cheap` is 88.6 % / 0.749, 0.033 USD per 1,000 searches and 0.9 s / 1.8 s at 1024 wide under recipe `v2`. **The default model is `pplx-embed-v2` since 2026-12-06, by the owner's decision and not by the rule**: the rule moves a default for a model that gains three questions at R@5 or 0.03 of MRR over the default at twice its price at most, and this one finds 84.3 % / 0.701 against 88.6 % / 0.739 — one question won and four lost of 70. The reasons, in the owner's order: open weights under MIT, so the same model runs on a host of one's own; the fastest arm of the line-up; about 0.02 USD a million tokens.
+`best` is the highest recall measured, whatever it costs — an arm with the cross-encoder, which is not adopted: it stays opt-in and off by default (the owner's decision of 2026-12-07). `cheap` is the default's arm, and **its rule is read among the first eight distinct files of an answer** (2026-12-05 and 2026-12-07, «The first eight distinct files» below): the arm that finds within one question of the best measured cut — 64 of 70 against 65 — at the lowest latency of the line-up, 679 ms at p50, with weights small enough to run on a CPU. A page of eight hits holds fewer distinct files when two chunks of one concept are among its first five: among the first five the default is three questions behind, 59 against 62, and the page the tool answers by default is between the two cuts, not measured. It is **not** the least expensive arm a token: `qwen3-embedding-8b` lists at 0.01 USD per 1M against its 0.02. For the former default, `qwen3-embedding-8b`, `cheap` is 88.6 % / 0.749, 0.033 USD per 1,000 searches and 0.9 s / 1.8 s at 1024 wide under recipe `v2`. **The default model is `pplx-embed-v2` since 2026-12-06**, by the owner's decision of that day: open weights under MIT, so the same model runs on a host of one's own; the fastest arm of the line-up; about 0.02 USD a million tokens. **The owner's ruling of 2026-12-07 keeps it**: among the first five it finds R@5 84.3 % and MRR@10 0.701 against the former default's 88.6 % and 0.739 — one question won and four lost of 70 — and among the first eight distinct files no measured arm is ahead of it by more than one question, the 9b of its own family included (R@5 88.6 % and MRR@10 0.732; 63 of 70 at that cut; 688.5 ms at p50).
 
 **The local weights and the hosted service give the same vectors** (2026-12-06): a cosine of 0.997 at the median between the two on the probe's texts, and the same six of nine misses on the probe's questions — a difference of serving, named; no text reaches 0.999.
 
@@ -81,11 +81,12 @@ The first place is lost on seven questions of 70 and won on none (0 / 34 / 7 at 
 
 ## The line-up of embedding models
 
-Seven models on the graph, each on a server of its own; recipe `v2`, 1024 wide, no reranker, the private corpus; one run on 2026-12-05 (21:17–21:55 UTC), `google/gemini-embedding-001` the night after. W / T / L is paired at R@5 against `qwen3-embedding-8b`, the default of that day, over the 70 answerable questions. Prices are the hosted router's list, USD per 1M input tokens, read on 2026-12-05; tokens and cost are counted at the endpoint.
+Seven models on the graph, each on a server of its own; recipe `v2`, 1024 wide, no reranker, the private corpus; one run on 2026-12-05 (21:17–21:55 UTC), `google/gemini-embedding-001` the night after — and the 9b of the default's family on 2026-12-07 (21:37–21:42 UTC), one run under the same recipe, width and conditions. W / T / L is paired at R@5 against `qwen3-embedding-8b`, the default of that day, over the 70 answerable questions; the 9b's is against `pplx-embed-v2-context-0.6b`, the default. Prices are the hosted router's list, USD per 1M input tokens, read on 2026-12-05, the 9b's on 2026-12-07; tokens and cost are counted at the endpoint.
 
 | Model | R@5 / MRR@10 | W / T / L of 70 | A search, p50 / p95 | The corpus embedded | USD per 1M | The query's embedding, USD per 1,000 |
 |---|---|---|---|---|---|---|
 | `qwen/qwen3-embedding-8b` | 88.6 % / 0.739 | — | 891 ms / 1 827 ms | 350 s, 0.0205 USD | 0.01 | 0.0005 |
+| `perplexity/pplx-embed-v2-context-9b` — measured 2026-12-07 | 88.6 % / 0.732 | 3 / 59 / 0, against the 0.6b | 688.5 ms / 773.3 ms | 195.8 s, 0.2089 USD | 0.12 | 0.0035 |
 | `google/gemini-embedding-2` | 85.7 % / 0.707 | 3 / 57 / 5 | 879 ms / 1 009 ms | 232 s, 0.3528 USD | 0.20 | 0.0069 |
 | `google/gemini-embedding-001` | 85.7 % / 0.669 | 2 / 58 / 4 | 1 272 ms / 1 353 ms | 376 s, 0.2646 USD | 0.15 | 0.0041 |
 | `perplexity/pplx-embed-v2-context-0.6b` | 84.3 % / 0.701 | 1 / 58 / 4 | **679 ms / 913 ms** | **165 s**, 0.0348 USD | 0.02 | 0.0006 |
@@ -93,9 +94,39 @@ Seven models on the graph, each on a server of its own; recipe `v2`, 1024 wide, 
 | `qwen/qwen3-embedding-4b` | 80.0 % / 0.672 | 0 / 56 / 6 | 1 276 ms / 3 331 ms | 337 s, 0.0380 USD | 0.02 | 0.0010 |
 | `mongodb/voyage-4-lite` | 78.6 % / 0.652 | 0 / 55 / 7 | 751 ms / 888 ms | 212 s, 0.0377 USD | 0.02 | 0.0006 |
 
-Every cut of the same run (R@1 · R@3 · R@5 · R@10, MRR@10): `qwen3-embedding-8b` 62.9 · 87.1 · 88.6 · 94.3, 0.739; `gemini-embedding-2` 58.6 · 81.4 · 85.7 · 91.4, 0.707; `gemini-embedding-001` 52.9 · 80.0 · 85.7 · 88.6, 0.669; `pplx-embed-v2-context-0.6b` 58.6 · 78.6 · 84.3 · 92.9, 0.701; `bge-m3` 55.7 · 75.7 · 82.9 · 90.0, 0.668; `qwen3-embedding-4b` 55.7 · 78.6 · 80.0 · 90.0, 0.672; `voyage-4-lite` 54.3 · 71.4 · 78.6 · 88.6, 0.652. No model served that day found as much at any cut as `qwen3-embedding-8b`: the nearest in quality is twenty times its price, the nearest at twice its price loses four questions. `pplx-embed-v2` is the fastest arm of the day — 165 s for the corpus against 350 s, 679 ms against 891 ms at p50. Six questions no arm of any pair finds at R@5. The five unanswerable questions got an answer from every model: no model tells them apart.
+Every cut of the same run (R@1 · R@3 · R@5 · R@10, MRR@10): `qwen3-embedding-8b` 62.9 · 87.1 · 88.6 · 94.3, 0.739; `gemini-embedding-2` 58.6 · 81.4 · 85.7 · 91.4, 0.707; `gemini-embedding-001` 52.9 · 80.0 · 85.7 · 88.6, 0.669; `pplx-embed-v2-context-0.6b` 58.6 · 78.6 · 84.3 · 92.9, 0.701; `bge-m3` 55.7 · 75.7 · 82.9 · 90.0, 0.668; `qwen3-embedding-4b` 55.7 · 78.6 · 80.0 · 90.0, 0.672; `voyage-4-lite` 54.3 · 71.4 · 78.6 · 88.6, 0.652. Of the seven served that day no model found as much at any cut as `qwen3-embedding-8b`: the nearest in quality is twenty times its price, the nearest at twice its price loses four questions. `pplx-embed-v2` is the fastest arm of the day — 165 s for the corpus against 350 s, 679 ms against 891 ms at p50. Six questions no arm of any pair finds at R@5. The five unanswerable questions got an answer from every model: no model tells them apart.
+
+**The 9b of the default's family** (2026-12-07): every cut 58.6 · 87.1 · 88.6 · 94.3, 0.732 — the one arm that draws with `qwen3-embedding-8b`, equal at three, five and ten and behind it at one (58.6 against 62.9, MRR@10 0.732 against 0.739), at twelve times its price a token; it embeds the corpus in 195.8 s against 350 s and answers in 773.3 ms at p95 against 1 827 ms. Paired against the 0.6b of 2026-12-05 (`capsa eval compare`): at R@5 59 found by both, 3 by the 9b alone, none by the 0.6b alone; at R@1 37 · 4 · 4; at R@10 65 · 1 · 0; 21 ranks moved of 70, no regression. By category at R@5 (0.6b → 9b): exact 73.3 → 80, morph 73.3 → 80, current 80 → 100; paraphrase 93.3, xling 90 and multi 100 as they were. Its measured cost was 0.209 USD: the documents 0.2089, the 75 queries 0.0003 — 0.0035 USD a thousand searches. `pplx-embed-v2` stays the fastest arm of the line-up: 679 ms against the 9b's 688.5 ms at p50.
 
 **The price per 1M tokens written** is measured for the two defaults: 0.0108 USD for `qwen3-embedding-8b` (a pass of 1.899M tokens, 0.0205 USD) and 0.020 for `pplx-embed-v2` (a pass of 1,742,892 prompt tokens, 0.0349 USD, in the width's run of 2026-12-06). With a local endpoint it is 0.
+
+### The first eight distinct files
+
+R@k counts a hit wherever the gold file sits among the first *k* **distinct files** of an answer (`internal/eval/score.go`: the rank of the gold among the distinct paths of the fifty hits a question gets with `limit: 50`). An agent reads a page, so the same runs are read again by that rank — hits of 70 at each cut, the private corpus, recipe `v2`, 1024 wide, no reranker, one `memory_search` a question with `limit: 50`: the line-up of 2026-12-05, the 9b on 2026-12-07. **A page of eight hits is not this cut.** `memory_search` answers chunk hits (`limit`, 1 to 50, eight by default: [mcp.md](mcp.md) §6), and among its first five `diversify` lets two chunks of one concept through (`internal/service/search.go`), so eight hits may hold fewer than eight distinct files: the eighth distinct file is reached by a page of more than eight. The page as the tool returns it at eight hits is not measured.
+
+| Cut — the gold's rank among the distinct files, at most | `pplx-embed-v2-context-0.6b`, the default | `pplx-embed-v2-context-9b` | `qwen3-embedding-8b` |
+|---|---|---|---|
+| 1 | 41 | 41 | 44 |
+| 3 | 55 | 61 | 61 |
+| 5 | 59 | 62 | 62 |
+| 8 | **64** | 63 | 65 |
+| 10 | 65 | 66 | 66 |
+| 50 | 66 | 67 | 67 |
+
+| Arm of the line-up | Hits of 70 among the first eight distinct files |
+|---|---|
+| `qwen/qwen3-embedding-8b` | 65 |
+| `perplexity/pplx-embed-v2-context-0.6b` — the default | 64 |
+| `google/gemini-embedding-2` | 63 |
+| `perplexity/pplx-embed-v2-context-9b` | 63 |
+| `google/gemini-embedding-001` | 62 |
+| `baai/bge-m3` | 62 |
+| `mongodb/voyage-4-lite` | 60 |
+| `qwen/qwen3-embedding-4b` | 58 |
+
+Paired at eight, the 9b against the 0.6b: one won, 67 tied, two lost. The word search (BM25) is 35 at three, 41 at five and 47 at ten — its R@3, R@5 and R@10 in the first table of this page. The arm of the cross-encoder — `qwen3-embedding-8b`, recipe `v1`, with `rerank-3-lite`, 2026-12-05: conditions no row of this section's tables has — finds 63 at five and 63 at ten. Two questions no arm of the line-up finds in its first fifty; at five, four.
+
+**The reading.** The cuts up to five differ by where in the answer the gold file sits: at fifty the three arms find 66, 67 and 67 of 70, so a short cut measures the order as much as the finding. Among the first eight distinct files the default is behind `qwen3-embedding-8b` by one question (64 against 65) and ahead of every other arm; among the first five it is behind by three (59 against 62); and the page of eight hits the tool answers by default falls between the two — nearer five when two chunks of one concept are among its first five. The word search is eighteen questions behind it at ten (47 against 65).
 
 ## Latency and price of a search
 
