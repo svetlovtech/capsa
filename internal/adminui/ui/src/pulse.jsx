@@ -72,7 +72,10 @@ function rank(sorted, p) {
   return sorted.length ? sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] : 0
 }
 
-// countQueries is the service's QueriesByHour on the client.
+// countQueries is the service's QueriesByHour on the client: the cells, the
+// hours' lines, and the latency of the window whole — p50_ms and p95_ms, the
+// nearest rank over every search of the window together. The head of
+// Activity reads the two there, whether this page counted or the server did.
 function countQueries(rows, days) {
   const cells = Array.from({ length: 7 * 24 }, (_, i) => ({ weekday: i / 24 | 0, hour: i % 24, queries: 0, empty: 0 }))
   const latency = Array.from({ length: 24 }, () => [])
@@ -93,24 +96,11 @@ function countQueries(rows, days) {
     const empty = cells.filter((c) => c.hour === hour).reduce((sum, c) => sum + c.empty, 0)
     return { hour, queries, empty, p50_ms: rank(sample, 0.5), p95_ms: rank(sample, 0.95) }
   })
-  return { from: first, cells, hours, rows: n, cut: false }
-}
-
-// latencyOf is the latency of a window whole: the searches the listing holds
-// in it — the first day is windowDays(days)[0] — ranked p50 and p95 by the
-// nearest rank, as the service ranks. Activity's head reads it; this page
-// draws the latency an hour of the day. A listing the server counted holds
-// no sample: the caller shows none rather than a figure of a part.
-export function latencyOf(rows, days) {
-  const first = windowDays(days)[0]
-  const sample = []
-  for (const row of rows) {
-    const at = new Date(row.created_at)
-    if (Number.isNaN(at.getTime()) || dayOf(row.created_at) < first) continue
-    sample.push(row.latency_ms || 0)
-  }
-  sample.sort((a, b) => a - b)
-  return { rows: sample.length, p50_ms: rank(sample, 0.5), p95_ms: rank(sample, 0.95) }
+  // The window's two figures are the hours' samples together, as the service
+  // ranks them — never a figure of the listing's page alone.
+  const window = latency.flat()
+  window.sort((a, b) => a - b)
+  return { from: first, cells, hours, rows: n, cut: false, p50_ms: rank(window, 0.5), p95_ms: rank(window, 0.95) }
 }
 
 // loadPulse reads the two listings and counts them; the server counts when a

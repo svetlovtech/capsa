@@ -20,7 +20,7 @@ import { Link, NavContext } from './router.jsx'
 import { browseTo } from './reader.jsx'
 import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
-import { Timeline, emptyCells, latencyOf, loadPulse, pct } from './pulse.jsx'
+import { Timeline, emptyCells, loadPulse, pct } from './pulse.jsx'
 import './logs.css'
 
 const enc = encodeURIComponent
@@ -354,12 +354,14 @@ function QueryLog({ refresh = 0 }) {
 // Figures is the head of Activity: the last DAYS days in four figures and the
 // change feed's timeline, read as Pulse reads them (loadPulse of pulse.jsx:
 // the two listings, counted on the page while they are whole; the server's
-// own count when one is cut or may not be read) — no count is made twice.
-// The writes and the empty searches are Pulse's counts; the latency's p50 and
-// p95 are taken over the searches the listing holds in the window, and are
-// not shown when the server counted, whose count carries the latency an hour
-// of the day alone. Each figure carries the age of its read; the screen's
-// Refresh reads them again. A day of the timeline opens Pulse on that day.
+// own count when one is cut or may not be read) — no count is made twice,
+// and no figure is made here: the writes, the empty searches and the
+// latency's p50 and p95 are the pulse's own (`queries.p50_ms`, `p95_ms`: the
+// nearest rank over every search of the window), so they hold where the
+// listing is cut and the server counted. A window without a search says «—»,
+// the reason under the pointer. Each figure carries the age of its read; the
+// screen's Refresh reads them again. A day of the timeline opens Pulse on
+// that day.
 function Figures({ refresh }) {
   const [data, setData] = useState(null)
   const [at, setAt] = useState(null)
@@ -382,15 +384,17 @@ function Figures({ refresh }) {
   }, [refresh, again])
   if (error) return <Failure error={error} onRetry={() => setAgain(again + 1)} />
   if (!data) return <Loading what={`the figures of the last ${DAYS} days`} />
-  const { pulse, queries, byServer, listingError } = data
+  const { pulse, byServer, listingError } = data
   const changes = pulse?.changes
   const hours = pulse?.queries
   const empty = hours ? emptyCells(hours.cells) : 0
-  // The sample is the listing's rows: none when the server counted.
-  const latency = byServer ? { rows: 0 } : latencyOf(queries || [], DAYS)
-  const latencyNote = byServer
-    ? 'Not shown: capsa counted the window, and its count carries the latency an hour of the day — in Pulse.'
-    : 'No search in the window.'
+  // The latency's sample is the pulse's count: every search of the window —
+  // the newest of them when the server's walk was cut.
+  const searches = hours?.rows || 0
+  const latencyNote = searches
+    ? `Over ${hours.cut ? `the newest ${count(searches)}` : count(searches)} searches, the nearest rank.`
+    : `No search in the last ${DAYS} days.`
+  const latency = (p) => (searches ? `${hours[p]} ms` : <span title={latencyNote}>—</span>)
   return (
     <section className="logs-head" aria-labelledby="logs-head-title">
       <h2 id="logs-head-title">The last {DAYS} days</h2>
@@ -409,11 +413,11 @@ function Figures({ refresh }) {
             {hours?.cut && ` The window holds more searches than capsa read: the newest ${count(hours.rows)} are counted, from ${hours.oldest}.`}
           </p>
         </Figure>
-        <Figure term="Latency, p50" value={latency.rows ? `${latency.p50_ms} ms` : '—'} at={at}>
-          <p>{latency.rows ? `Over ${count(latency.rows)} searches, the nearest rank.` : latencyNote}</p>
+        <Figure term="Latency, p50" value={latency('p50_ms')} at={at}>
+          <p>{latencyNote}</p>
         </Figure>
-        <Figure term="Latency, p95" value={latency.rows ? `${latency.p95_ms} ms` : '—'} at={at}>
-          <p>{latency.rows ? 'The same searches.' : latencyNote}</p>
+        <Figure term="Latency, p95" value={latency('p95_ms')} at={at}>
+          <p>{searches ? 'The same searches.' : latencyNote}</p>
         </Figure>
       </dl>
       {changes && <Timeline counts={changes} day={null} onDay={(day) => navigate(`/pulse?day=${day}`)} />}
