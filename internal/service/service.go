@@ -23,8 +23,10 @@ var (
 	ErrInvalidConcept = errors.New("capsa: not a concept")
 	ErrInvalidScope   = errors.New("capsa: unknown scope")
 	ErrInvalidPath    = errors.New("capsa: invalid concept path")
-	// ErrExists marks a bundle slug that is taken.
-	ErrExists = errors.New("capsa: bundle already exists")
+	// ErrExists marks a thing another already holds — a bundle's slug, a concept
+	// at a task's path, or a token's name. errors.Is is what the admin API and
+	// the tools match on; the maker's tail says which of the three it was.
+	ErrExists = errors.New("capsa: already exists")
 	// ErrNoEmbeddings is returned by IndexPending when no provider is configured.
 	ErrNoEmbeddings = errors.New("capsa: no embedding provider configured")
 )

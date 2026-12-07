@@ -87,7 +87,7 @@ func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string,
 // write never comes here.
 func mintRefused(name string, err error) error {
 	if errors.Is(err, store.ErrTokenNameTaken) {
-		return fmt.Errorf("%w: the token name %q is taken", ErrExists, name)
+		return fmt.Errorf("%w: token name %q", ErrExists, name)
 	}
 	return wrap("create token", err)
 }
