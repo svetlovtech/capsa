@@ -38,7 +38,7 @@ func (h *Handler) createToken(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{
 		"token": plaintext, "note": "shown once; store it now",
-		"name": tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs, "id": tok.ID,
+		keyName: tok.Name, "scopes": tok.Scopes, "bundles": tok.BundleIDs, "id": tok.ID,
 	}
 	if tok.ToolGroups != nil {
 		out["tools"] = tok.ToolGroups // absent: the token has the installation's groups
