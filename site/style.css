@@ -306,6 +306,12 @@ footer a:hover {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+/* The counter's pixel for a visitor without JavaScript: out of the flow and
+   out of sight, the place its own markup gives it. */
+.metrika-pixel {
+  position: absolute;
+  left: -9999px;
+}
 
 .spread {
   display: grid;
