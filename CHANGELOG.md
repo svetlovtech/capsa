@@ -10,6 +10,9 @@
 - **ci** — The weekly CodeQL run no longer cancels a push's analysis: the workflow's concurrency group carries the event
   (`codeql-<event>-<ref>`), so a newer push still cancels an older run of its own kind on the ref, and a scheduled run
   cancels nothing of a push's or a pull request's.
+- **ci** — The CodeQL analysis is a gate: the job no longer carries `continue-on-error`, so it fails a pull request and a
+  push when it finds something. The alerts of the first day were read and fixed; a query that proves noisy is switched
+  off by id in `.github/codeql/codeql-config.yml`, never by widening the workflow.
 - **adminui** — `/board` is every bundle's board: a bundle that holds a task is a group — its name a way to its own board, its summary line and «all N» another —, the same cards, keyboard and drag in each, ten cards a column; the audit's poll is the page's (one timer, and every board reads again when the log moves), and **Refresh** leaves both routes: a failed poll keeps its **Try again**.
 
 ### Fixed
