@@ -57,6 +57,8 @@ var neverJSON = map[string]string{
 	"store.WriteOptions":   "the conditions of a concept write, built by the service",
 	"store.AuditRow":       "what a write records with itself, built by the service",
 	"store.TaskRank":       "a renumber's row — the rank a task had and the one it takes; the service applies it and the reorder's row carries a count",
+	"store.WholeLabelRead": "the list of capsa's whole-label reads: the doctor and the test of the product's paths read it, and the doctor says it in its own words",
+	"store.UnboundedScan":  "a line of the engine's diagnostics, read by the doctor and by the tests; the doctor keeps the engine's text",
 	"service.Config":       "the constructor's configuration, built in code",
 	"service.ReorderInput": "a reorder's two ways — a rank, or the task it goes before; the admin route decodes its own body and builds it",
 	"service.GraphOptions": "what a view asks of the map; the admin route reads its limit from the query and builds it",

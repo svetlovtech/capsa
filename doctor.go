@@ -201,9 +201,9 @@ func (r *Report) checkVectors(ctx context.Context, client *helixdb.Client, dim u
 
 // checkDiagnostics reads the server's own checks and repeats each failure
 // and each warning here, a skipped check left out; the two storage ones are
-// said with capsa's words by storageChecks. The bool is false when the
-// server's checks could not be read — a warning, and the report stands as
-// it is.
+// said with capsa's words by storageChecks, and the one of the unbounded
+// scans by unboundedScans. The bool is false when the server's checks could
+// not be read — a warning, and the report stands as it is.
 func (r *Report) checkDiagnostics(ctx context.Context, client *helixdb.Client) ([]helixdb.Check, bool) {
 	checks, err := client.Diagnostics(ctx)
 	if err != nil {
@@ -214,6 +214,9 @@ func (r *Report) checkDiagnostics(ctx context.Context, client *helixdb.Client) (
 		switch c.ID {
 		case "storage.durability", "storage.data_device":
 			continue
+		case checkUnboundedScans:
+			r.unboundedScans(&c)
+			continue
 		}
 		switch c.Status {
 		case "fail":
@@ -223,6 +226,70 @@ func (r *Report) checkDiagnostics(ctx context.Context, client *helixdb.Client) (
 		}
 	}
 	return checks, true
+}
+
+// checkUnboundedScans is the engine's own check of the query shapes that
+// read every element of a label.
+const checkUnboundedScans = "queries.unbounded_scans"
+
+// unboundedScans is the doctor's reading of `queries.unbounded_scans`. The
+// engine names a query shape by the label it read whole — never by a
+// request — and its fix is for whoever writes the queries, which is capsa.
+// So the check is said in capsa's words: every line the engine names on the
+// list of capsa's whole-label reads (store.WholeLabelReads) is `ok`, the
+// labels and their reasons said and nothing to run; a line of any other
+// label — a read of capsa's that is not listed, or another client's query —
+// is a `warn` that keeps the engine's lines, the labels and their counts.
+// A failure is repeated as it is.
+func (r *Report) unboundedScans(c *helixdb.Check) {
+	switch c.Status {
+	case "fail":
+		r.add(checkUnboundedScans, StatusFailed, c.Summary, c.Fix)
+	case "pass":
+		said := c.Detail
+		if said == "" {
+			said = c.Summary
+		}
+		r.add(checkUnboundedScans, StatusOK, said, "")
+	case "warn":
+		r.unboundedWarned(c)
+	}
+}
+
+// unboundedWarned reads a `warn` of the engine line by line: capsa's own
+// line with its reason beside it, any other as the engine wrote it.
+func (r *Report) unboundedWarned(c *helixdb.Check) {
+	reads := store.WholeLabelReads()
+	var own, lines []string
+	for _, scan := range store.UnboundedScans(c.Detail) {
+		reason, listed := reasonOf(reads, scan.Label)
+		if !listed {
+			lines = append(lines, scan.Line)
+			continue
+		}
+		own = append(own, scan.Line+" — "+reason)
+		lines = append(lines, scan.Line+" (capsa's own)")
+	}
+	if len(own) == len(lines) && len(lines) > 0 {
+		r.add(checkUnboundedScans, StatusOK, fmt.Sprintf("%d of the server's query shapes read a whole label, and each is a read of capsa's own: %s. Nothing is to be run.", len(lines), strings.Join(own, "; ")), "")
+		return
+	}
+	r.add(checkUnboundedScans, StatusWarn, c.Summary+" — "+strings.Join(lines, "; "), c.Fix)
+}
+
+// reasonOf is the reason a label stands on the list of capsa's whole-label
+// reads; own is false for a label that is not there — and for one no line
+// named (""), which is nobody's.
+func reasonOf(reads []store.WholeLabelRead, label string) (reason string, own bool) {
+	if label == "" {
+		return "", false
+	}
+	for _, read := range reads {
+		if read.Label == label {
+			return read.Reason, true
+		}
+	}
+	return "", false
 }
 
 // setReady: the report is ready when no check failed.
