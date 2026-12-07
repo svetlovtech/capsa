@@ -5,6 +5,10 @@
 - **adminui** — The Tokens screen takes a token's tool groups: a field «Tool groups» after Bundles on the minting form (comma-separated, the groups known proposed, `core` the placeholder; empty means the server's own), a name that is no group's said beside the field with the form keeping what was typed, the minted dialog's line naming the groups, and a second line in a token's Scopes cell — the field the old page had, on the screen that replaced it.
 - **site** — Yandex Metrika on the landing (counter 114933441), by the owner's decision: the page's one third-party script — the counter's snippet as a file, `metrika.js`, since the page carries no inline script; WebVisor, the click map and link tracking on, and one pixel for a visitor without JavaScript. The design note's constraint says so: one request leaves the page.
 
+### Changed
+
+- **adminui** — `/board` is every bundle's board: a bundle that holds a task is a group — its name a way to its own board, its summary line and «all N» another —, the same cards, keyboard and drag in each, ten cards a column; the audit's poll is the page's (one timer, and every board reads again when the log moves), and **Refresh** leaves both routes: a failed poll keeps its **Try again**.
+
 ### Fixed
 
 - **docs** — SECURITY.md's line of token groups and the README's `token create` row name `literal`, the fifth group (`memory_grep`, a literal search, off by default with the installation's `CAPSA_TOOLS`); the README's «Status» archive holds the reproduced `NOTICE` files it ships.
