@@ -547,7 +547,7 @@ v0.0.13–v0.0.21.
   HelixDB. **Measured 2026-12-05**, through the product on the
   graph: the vectors 80.0 % R@5 and MRR@10 0.641, 90.0 % / 0.761 with
   `rerank-3-lite`, the word search 58.6 % / 0.419 —
-  [`eval/helixdb.md`](eval/helixdb.md).
+  [the benchmark](benchmark.md).
 - A second bundle's weight in BM25: with one tenant partition per bundle the
   term statistics are the bundle's; on the corpus of one bundle there is
   nothing to compare.
