@@ -42,13 +42,13 @@ func newFixture(t *testing.T) *fixture {
 	repo := store.New(testdb.New(t))
 	svc := service.New(repo, embed.NewFake(store.VectorDim), slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
 	f := &fixture{svc: svc, plain: map[string]string{}}
-	f.srv = New(svc, Options{Version: "test"})
+	f.srv = New(svc, Options{Version: testVersion})
 	for name, scopes := range map[string][]string{
-		"reader": {store.ScopeRead},
-		"writer": {store.ScopeRead, store.ScopeWrite},
-		"admin":  {store.ScopeRead, store.ScopeWrite, store.ScopeAdmin},
+		tokenReader: {store.ScopeRead},
+		tokenWriter: {store.ScopeRead, store.ScopeWrite},
+		tokenAdmin:  {store.ScopeRead, store.ScopeWrite, store.ScopeAdmin},
 	} {
-		plain, _, err := svc.CreateToken(t.Context(), "test", name, scopes, nil)
+		plain, _, err := svc.CreateToken(t.Context(), testCompany, name, scopes, nil)
 		require.NoError(t, err)
 		f.plain[name] = plain
 	}
@@ -66,7 +66,7 @@ func (f *fixture) token(t *testing.T, name string) *store.Token {
 // put stores a concept through the service, as an agent's memory_store would.
 func (f *fixture) put(t *testing.T, slug, path, content string) {
 	t.Helper()
-	_, _, err := f.svc.PutConcept(t.Context(), f.token(t, "writer"), slug, path, content)
+	_, _, err := f.svc.PutConcept(t.Context(), f.token(t, tokenWriter), slug, path, content)
 	require.NoError(t, err)
 }
 
@@ -99,7 +99,7 @@ func (e *endpoint) request(method, params string) (status int, body string) {
 	fields := map[string]any{
 		"_meta": map[string]any{
 			"io.modelcontextprotocol/protocolVersion":    revision,
-			"io.modelcontextprotocol/clientInfo":         map[string]string{"name": "test", "version": "0"},
+			"io.modelcontextprotocol/clientInfo":         map[string]string{keyName: testVersion, keyVersion: "0"},
 			"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 		},
 	}
@@ -222,8 +222,8 @@ func (e *endpoint) fails(name, args string) string {
 // name is in no tools/list, so it costs the catalog nothing.
 func TestFormerNameAnswersWithTheHint(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["writer"])
-	reader := f.endpoint(t, f.plain["reader"])
+	e := f.endpoint(t, f.plain[tokenWriter])
+	reader := f.endpoint(t, f.plain[tokenReader])
 	_, list := e.rpc("tools/list", "{}")
 	for _, tool := range list.Result.Tools {
 		assert.NotContains(t, legacyNames, tool.Name, "a former name is not listed")
@@ -233,11 +233,11 @@ func TestFormerNameAnswersWithTheHint(t *testing.T) {
 	require.False(t, env.Result.IsError)
 	require.Len(t, env.Result.Content, 2, "the answer and the hint")
 	stored := mustJSON(t, env.Result.Content[0]["text"].(string))
-	assert.Equal(t, "notes/beacon", stored["path"])
-	assert.Equal(t, float64(1), stored["version"])
+	assert.Equal(t, "notes/beacon", stored[keyPath])
+	assert.EqualValues(t, 1, stored[keyVersion])
 	assert.Equal(t, "memory_put is now memory_store and is removed in the next release: call memory_store.", env.Result.Content[1]["text"])
 	// The write is the tool's own: a write under its name finds the version.
-	assert.Equal(t, float64(2), e.must("memory_store", `{"bundle":"ops","path":"notes/beacon","content":`+js(file+"More.\n")+`}`)["version"])
+	assert.EqualValues(t, 2, e.must(toolMemoryStore, `{"bundle":"ops","path":"notes/beacon","content":`+js(file+"More.\n")+`}`)[keyVersion])
 	// And the scope rule is the tool's: a reader is refused as by the name.
 	assert.Contains(t, reader.fails("memory_put", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
 }
@@ -249,14 +249,14 @@ func TestFormerNameAnswersWithTheHint(t *testing.T) {
 // bare are the argument names that need no description: the name is the
 // description, and a catalog a model reads on every turn pays for every byte.
 var bare = map[string]bool{
-	"bundle": true, "path": true, "name": true, "title": true, "description": true, "body": true, "content": true,
-	"reason": true, "superseded_by": true, "status": true, "action": true, "include_deprecated": true,
+	keyBundle: true, keyPath: true, keyName: true, keyTitle: true, keyDescription: true, "body": true, "content": true,
+	"reason": true, "superseded_by": true, keyStatus: true, "action": true, "include_deprecated": true,
 }
 
 // readTools are the tools a host may auto-approve.
 var readTools = map[string]bool{
-	"memory_search": true, "memory_get": true, "memory_list": true, "memory_changes": true, "memory_inbox": true,
-	"task_list": true, "memory_whoami": true,
+	toolMemorySearch: true, toolMemoryGet: true, toolMemoryList: true, toolMemoryChanges: true, toolMemoryInbox: true,
+	toolTaskList: true, toolMemoryWhoami: true,
 }
 
 // A token sees exactly the tools its scopes allow, in the house order, each
@@ -264,11 +264,11 @@ var readTools = map[string]bool{
 func TestToolsListPerScope(t *testing.T) {
 	f := newFixture(t)
 	for profile, want := range map[string][]string{
-		"reader": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_inbox", "okf_lint", "task_list", "memory_whoami"},
-		"writer": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
-			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "task_note", "memory_whoami"},
-		"admin": {"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
-			"memory_inbox", "memory_consolidate", "okf_lint", "task_list", "task_claim", "task_create", "task_update", "task_note", "memory_whoami"},
+		tokenReader: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryInbox, toolOKFLint, toolTaskList, toolMemoryWhoami},
+		tokenWriter: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
+			toolMemoryInbox, toolMemoryConsolidate, toolOKFLint, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
+		tokenAdmin: {toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
+			toolMemoryInbox, toolMemoryConsolidate, toolOKFLint, toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami},
 	} {
 		t.Run(profile, func(t *testing.T) {
 			e := f.endpoint(t, f.plain[profile])
@@ -279,7 +279,7 @@ func TestToolsListPerScope(t *testing.T) {
 			names := make([]string, 0, len(env.Result.Tools))
 			for _, tool := range env.Result.Tools {
 				names = append(names, tool.Name)
-				assert.Equal(t, "object", tool.OutputSchema["type"], "%s carries an output schema", tool.Name)
+				assert.Equal(t, "object", tool.OutputSchema[keyType], "%s carries an output schema", tool.Name)
 				// The derived schema without its validation-only keys: a
 				// reader needs the properties and their types, nothing else.
 				assert.NotContains(t, tool.OutputSchema, "additionalProperties", "%s's output schema carries no validation-only key", tool.Name)
@@ -307,9 +307,9 @@ func TestToolsListPerScope(t *testing.T) {
 // the refusal names the scope — not "unknown tool".
 func TestUnlistedToolIsRefused(t *testing.T) {
 	f := newFixture(t)
-	reader := f.endpoint(t, f.plain["reader"])
-	assert.Contains(t, reader.fails("memory_store", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
-	assert.Contains(t, reader.fails("task_create", `{"bundle":"ops","path":"tasks/x","title":"t"}`), `no "write" scope`)
+	reader := f.endpoint(t, f.plain[tokenReader])
+	assert.Contains(t, reader.fails(toolMemoryStore, `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
+	assert.Contains(t, reader.fails(toolTaskCreate, `{"bundle":"ops","path":"tasks/x","title":"t"}`), `no "write" scope`)
 	// A tool that does not exist is the SDK's protocol error, as everywhere.
 	status, unknown := reader.rpc("tools/call", `{"name":"no_such_tool","arguments":{}}`)
 	assert.Equal(t, http.StatusBadRequest, status)
@@ -325,22 +325,22 @@ func TestUnlistedToolIsRefused(t *testing.T) {
 // the wired and the pending ones parse.
 func TestSchemas(t *testing.T) {
 	for name, schema := range map[string]string{
-		"search": searchSchema, "get": getSchema, "list": listSchema, "remember": rememberSchema, "put": putSchema,
+		"search": searchSchema, "get": getSchema, "list": listSchema, "remember": rememberSchema, keyPut: putSchema,
 		"deprecate": deprecateSchema, "whoami": whoamiSchema, "edit": editSchema, "lint": lintSchema,
-		"task_create": taskCreateSchema, "task_list": taskListSchema, "task_claim": taskClaimSchema, "task_update": taskUpdateSchema, "task_note": taskNoteSchema,
+		toolTaskCreate: taskCreateSchema, toolTaskList: taskListSchema, toolTaskClaim: taskClaimSchema, toolTaskUpdate: taskUpdateSchema, toolTaskNote: taskNoteSchema,
 		"changes": changesSchema, "inbox": inboxSchema, "consolidate": consolidateSchema,
 	} {
 		t.Run(name, func(t *testing.T) {
 			var s map[string]any
 			require.NoError(t, json.Unmarshal([]byte(schema), &s), schema)
-			assert.Equal(t, "object", s["type"])
+			assert.Equal(t, "object", s[keyType])
 			assert.Equal(t, false, s["additionalProperties"])
 			// A property is described unless its name already says it.
 			for prop, def := range s["properties"].(map[string]any) {
 				if bare[prop] {
 					continue
 				}
-				assert.NotEmpty(t, def.(map[string]any)["description"], "property %s is described", prop)
+				assert.NotEmpty(t, def.(map[string]any)[keyDescription], "property %s is described", prop)
 			}
 			if required, ok := s["required"].([]any); ok {
 				for _, req := range required {
@@ -358,17 +358,17 @@ func TestSchemas(t *testing.T) {
 	// expected_version means one thing on every write: memory_store takes the
 	// three states (0 creates only); a deprecation or an edit of what does
 	// not exist makes no sense, so theirs starts at 1.
-	for name, schema := range map[string]string{"put": putSchema, "deprecate": deprecateSchema, "edit": editSchema} {
+	for name, schema := range map[string]string{keyPut: putSchema, "deprecate": deprecateSchema, "edit": editSchema} {
 		var s map[string]any
 		require.NoError(t, json.Unmarshal([]byte(schema), &s), name)
 		prop := s["properties"].(map[string]any)["expected_version"].(map[string]any)
-		assert.Equal(t, "integer", prop["type"], name)
-		assert.NotEmpty(t, prop["description"], name)
-		minimum := float64(1)
-		if name == "put" {
+		assert.Equal(t, "integer", prop[keyType], name)
+		assert.NotEmpty(t, prop[keyDescription], name)
+		minimum := 1
+		if name == keyPut {
 			minimum = 0
 		}
-		assert.Equal(t, minimum, prop["minimum"], name)
+		assert.EqualValues(t, minimum, prop["minimum"], name)
 	}
 	assert.Contains(t, putSchema, strings.TrimPrefix(expectedVersion, ","), "the put's property is the pinned one")
 	// The consolidation schemas: the three forms of the inbox (a page, the
@@ -376,25 +376,25 @@ func TestSchemas(t *testing.T) {
 	// the two writes gain.
 	var inbox map[string]any
 	require.NoError(t, json.Unmarshal([]byte(inboxSchema), &inbox))
-	assert.ElementsMatch(t, []string{"bundle", "limit", "cursor", "episode", "offset", "limit_bytes", "q"}, keysOf(inbox["properties"].(map[string]any)))
-	assert.Equal(t, []any{"bundle"}, inbox["required"], "every other argument is optional: the page, the words and the episode form share the schema")
-	assert.Equal(t, float64(100), inbox["properties"].(map[string]any)["limit"].(map[string]any)["maximum"])
-	assert.Equal(t, float64(1), inbox["properties"].(map[string]any)["q"].(map[string]any)["minLength"], "q is 1 to 200 characters")
-	assert.Equal(t, float64(200), inbox["properties"].(map[string]any)["q"].(map[string]any)["maxLength"], "q is 1 to 200 characters")
+	assert.ElementsMatch(t, []string{keyBundle, keyLimit, "cursor", "episode", "offset", "limit_bytes", "q"}, keysOf(inbox["properties"].(map[string]any)))
+	assert.Equal(t, []any{keyBundle}, inbox["required"], "every other argument is optional: the page, the words and the episode form share the schema")
+	assert.EqualValues(t, 100, inbox["properties"].(map[string]any)[keyLimit].(map[string]any)["maximum"])
+	assert.EqualValues(t, 1, inbox["properties"].(map[string]any)["q"].(map[string]any)["minLength"], "q is 1 to 200 characters")
+	assert.EqualValues(t, 200, inbox["properties"].(map[string]any)["q"].(map[string]any)["maxLength"], "q is 1 to 200 characters")
 	var mark map[string]any
 	require.NoError(t, json.Unmarshal([]byte(consolidateSchema), &mark))
 	props := mark["properties"].(map[string]any)
-	assert.ElementsMatch(t, []string{"bundle", "episodes", "outcome", "paths", "task"}, keysOf(props))
+	assert.ElementsMatch(t, []string{keyBundle, listingEpisodes, "outcome", keyPaths, "task"}, keysOf(props))
 	assert.ElementsMatch(t, []any{"applied", "noop", "review"}, props["outcome"].(map[string]any)["enum"])
-	assert.Equal(t, float64(1), props["episodes"].(map[string]any)["minItems"], "at least one id")
-	for _, list := range []string{"episodes", "paths"} {
+	assert.EqualValues(t, 1, props[listingEpisodes].(map[string]any)["minItems"], "at least one id")
+	for _, list := range []string{listingEpisodes, keyPaths} {
 		prop := props[list].(map[string]any)
-		assert.Equal(t, float64(200), prop["maxItems"], list)
+		assert.EqualValues(t, 200, prop["maxItems"], list)
 		assert.Equal(t, true, prop["uniqueItems"], list)
 	}
-	assert.Equal(t, float64(1), props["episodes"].(map[string]any)["items"].(map[string]any)["minimum"], "an id is 1 or more")
-	assert.Equal(t, float64(1), props["paths"].(map[string]any)["items"].(map[string]any)["minLength"], "a path is never empty")
-	assert.Equal(t, float64(1), props["task"].(map[string]any)["minLength"])
+	assert.EqualValues(t, 1, props[listingEpisodes].(map[string]any)["items"].(map[string]any)["minimum"], "an id is 1 or more")
+	assert.EqualValues(t, 1, props[keyPaths].(map[string]any)["items"].(map[string]any)["minLength"], "a path is never empty")
+	assert.EqualValues(t, 1, props["task"].(map[string]any)["minLength"])
 	// No free text: the audit row carries identifiers, an outcome word and
 	// paths — a note would be content in the log.
 	assert.NotContains(t, props, "note")
@@ -404,20 +404,20 @@ func TestSchemas(t *testing.T) {
 	// DerivedFrom: episode ids, 1 to 200.
 	var derived map[string]any
 	require.NoError(t, json.Unmarshal([]byte("{"+strings.TrimPrefix(derivedFromProperty, ",")+"}"), &derived))
-	prop := derived["derived_from"].(map[string]any)
-	assert.Equal(t, "array", prop["type"])
-	assert.Equal(t, float64(1), prop["items"].(map[string]any)["minimum"])
-	assert.Equal(t, float64(1), prop["minItems"])
-	assert.Equal(t, float64(200), prop["maxItems"])
-	assert.Contains(t, prop["description"], "x-capsa-derived-from")
-	assert.Equal(t, "memory_edit", editTool.Name)
-	assert.Equal(t, editSchema, string(editTool.InputSchema.(json.RawMessage)))
-	assert.Equal(t, "memory_changes", changesTool.Name)
-	assert.Equal(t, changesSchema, string(changesTool.InputSchema.(json.RawMessage)))
-	assert.Equal(t, true, changesTool.Annotations.ReadOnlyHint)
+	prop := derived[fieldDerivedFrom].(map[string]any)
+	assert.Equal(t, "array", prop[keyType])
+	assert.EqualValues(t, 1, prop["items"].(map[string]any)["minimum"])
+	assert.EqualValues(t, 1, prop["minItems"])
+	assert.EqualValues(t, 200, prop["maxItems"])
+	assert.Contains(t, prop[keyDescription], "x-capsa-derived-from")
+	assert.Equal(t, toolMemoryEdit, editTool.Name)
+	assert.JSONEq(t, editSchema, string(editTool.InputSchema.(json.RawMessage)))
+	assert.Equal(t, toolMemoryChanges, changesTool.Name)
+	assert.JSONEq(t, changesSchema, string(changesTool.InputSchema.(json.RawMessage)))
+	assert.True(t, changesTool.Annotations.ReadOnlyHint)
 	var feed map[string]any
 	require.NoError(t, json.Unmarshal([]byte(changesSchema), &feed))
-	assert.ElementsMatch(t, []string{"since", "limit", "bundle"}, keysOf(feed["properties"].(map[string]any)))
+	assert.ElementsMatch(t, []string{"since", keyLimit, keyBundle}, keysOf(feed["properties"].(map[string]any)))
 	assert.Empty(t, feed["required"], "every argument is optional: the newest changes by default")
 }
 
@@ -437,79 +437,79 @@ func longFile(n int) string {
 
 func TestMemoryTools(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["writer"])
+	e := f.endpoint(t, f.plain[tokenWriter])
 
-	put := e.must("memory_store", `{"bundle":"ops","path":"hosts/contabo-main","content":`+js(conceptFile)+`}`)
+	put := e.must(toolMemoryStore, `{"bundle":"ops","path":"hosts/contabo-main","content":`+js(conceptFile)+`}`)
 	assert.Equal(t, true, put["created"])
-	assert.Equal(t, "hosts/contabo-main", put["path"])
-	assert.Equal(t, float64(1), put["version"])
-	assert.Equal(t, "stable", put["status"])
+	assert.Equal(t, "hosts/contabo-main", put[keyPath])
+	assert.EqualValues(t, 1, put[keyVersion])
+	assert.Equal(t, statusStable, put[keyStatus])
 	// Unchanged content is a no-op: the same answer, created false.
-	again := e.must("memory_store", `{"bundle":"ops","path":"hosts/contabo-main","content":`+js(conceptFile)+`}`)
+	again := e.must(toolMemoryStore, `{"bundle":"ops","path":"hosts/contabo-main","content":`+js(conceptFile)+`}`)
 	assert.Equal(t, false, again["created"])
-	assert.Equal(t, put["version"], again["version"])
+	assert.Equal(t, put[keyVersion], again[keyVersion])
 
-	search := e.must("memory_search", `{"query":"какой порт у runet-ip","bundle":"ops","limit":3}`)
-	assert.Equal(t, "vector", search["mode"])
+	search := e.must(toolMemorySearch, `{"query":"какой порт у runet-ip","bundle":"ops","limit":3}`)
+	assert.Equal(t, modeVector, search["mode"])
 	assert.NotContains(t, search, "truncated", "a small answer is not cut")
 	hits := search["hits"].([]any)
 	require.Len(t, hits, 1)
 	hit := hits[0].(map[string]any)
-	assert.Equal(t, "hosts/contabo-main", hit["path"])
-	for _, key := range []string{"bundle", "path", "type", "title", "status", "trust_tier", "heading", "text", "score", "version"} {
+	assert.Equal(t, "hosts/contabo-main", hit[keyPath])
+	for _, key := range []string{keyBundle, keyPath, keyType, keyTitle, keyStatus, "trust_tier", "heading", "text", "score", keyVersion} {
 		assert.Contains(t, hit, key, "a hit carries %s", key)
 	}
 	// One object, two serializations: the text is the compact JSON of
 	// structuredContent — what OpenCode's Code Mode hands the model's code.
-	env, text := e.call("memory_search", `{"query":"порт","bundle":"ops"}`)
+	env, text := e.call(toolMemorySearch, `{"query":"порт","bundle":"ops"}`)
 	var structured map[string]any
 	require.NoError(t, json.Unmarshal(env.Result.StructuredContent, &structured))
 	assert.Equal(t, structured, mustJSON(t, text))
 	assert.NotContains(t, text, "\n", "compact: the text parses as the structured object")
 	assert.Contains(t, text, `"mode":"vector"`)
 
-	get := e.must("memory_get", `{"bundle":"ops","path":"hosts/contabo-main"}`)
+	get := e.must(toolMemoryGet, `{"bundle":"ops","path":"hosts/contabo-main"}`)
 	assert.Equal(t, conceptFile, get["content"])
-	assert.Equal(t, "Host", get["type"])
+	assert.Equal(t, "Host", get[keyType])
 	assert.Equal(t, false, get["truncated"])
 	assert.NotContains(t, get, "next_offset")
 
-	list := e.must("memory_list", `{"bundle":"ops"}`)
+	list := e.must(toolMemoryList, `{"bundle":"ops"}`)
 	assert.Len(t, list["concepts"].([]any), 1)
 	assert.NotContains(t, list, "next_cursor")
 
-	ep := e.must("memory_remember", `{"bundle":"ops","text":"проверили: порт 8115 занят"}`)
+	ep := e.must(toolMemoryRemember, `{"bundle":"ops","text":"проверили: порт 8115 занят"}`)
 	assert.Greater(t, ep["episode_id"].(float64), float64(0))
 
-	dep := e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/contabo-main","superseded_by":"hosts/other"}`)
-	assert.Equal(t, "deprecated", dep["status"])
+	dep := e.must(toolMemoryDeprecate, `{"bundle":"ops","path":"hosts/contabo-main","superseded_by":"hosts/other"}`)
+	assert.Equal(t, "deprecated", dep[keyStatus])
 	assert.Equal(t, "/hosts/other.md", dep["superseded_by"])
-	assert.Equal(t, float64(2), dep["version"])
+	assert.EqualValues(t, 2, dep[keyVersion])
 
-	who := e.must("memory_whoami", `{}`)
-	assert.Equal(t, "writer", who["name"])
+	who := e.must(toolMemoryWhoami, `{}`)
+	assert.Equal(t, tokenWriter, who[keyName])
 	assert.Equal(t, true, who["all_bundles"])
-	assert.Equal(t, []any{"ops"}, who["bundles"], "every bundle, as slugs")
+	assert.Equal(t, []any{opsBundle}, who["bundles"], "every bundle, as slugs")
 
 	// A restricted token is shown slugs, which are what the tools take.
 	f.put(t, "beta", "a", "---\ntype: Note\n---\nbeta\n")
-	restricted, _, err := f.svc.CreateToken(t.Context(), "test", "ops-only", []string{store.ScopeRead}, []string{"ops"})
+	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
-	who = f.endpoint(t, restricted).must("memory_whoami", `{}`)
+	who = f.endpoint(t, restricted).must(toolMemoryWhoami, `{}`)
 	assert.Equal(t, false, who["all_bundles"])
-	assert.Equal(t, []any{"ops"}, who["bundles"])
+	assert.Equal(t, []any{opsBundle}, who["bundles"])
 
 	// Service errors are isError answers: the text names the tool and the
 	// cause, and never a transport failure.
-	assert.Equal(t, "Error: memory_get: not found: ops/ghost; memory_search or memory_list shows the paths of ops", f.endpoint(t, f.plain["reader"]).fails("memory_get", `{"bundle":"ops","path":"ghost"}`))
-	assert.Contains(t, e.fails("memory_store", `{"bundle":"ops","path":"bad","content":"---\ntitle: no type\n---\n"}`), "Error: memory_store: capsa: not a concept")
-	assert.Contains(t, e.fails("memory_search", `{"query":"x","bundle":"ghost"}`), "Error: memory_search: capsa: bundle not found: ghost")
+	assert.Equal(t, "Error: memory_get: not found: ops/ghost; memory_search or memory_list shows the paths of ops", f.endpoint(t, f.plain[tokenReader]).fails(toolMemoryGet, `{"bundle":"ops","path":"ghost"}`))
+	assert.Contains(t, e.fails(toolMemoryStore, `{"bundle":"ops","path":"bad","content":"---\ntitle: no type\n---\n"}`), "Error: memory_store: capsa: not a concept")
+	assert.Contains(t, e.fails(toolMemorySearch, `{"query":"x","bundle":"ghost"}`), "Error: memory_search: capsa: bundle not found: ghost")
 	// A foreign bundle reads as unknown: no difference between the two.
-	assert.Contains(t, f.endpoint(t, restricted).fails("memory_get", `{"bundle":"beta","path":"a"}`), "bundle not found: beta")
+	assert.Contains(t, f.endpoint(t, restricted).fails(toolMemoryGet, `{"bundle":"beta","path":"a"}`), "bundle not found: beta")
 
 	// The reader may not write; the writer may.
-	reader := f.endpoint(t, f.plain["reader"])
-	assert.Contains(t, reader.fails("memory_store", `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
+	reader := f.endpoint(t, f.plain[tokenReader])
+	assert.Contains(t, reader.fails(toolMemoryStore, `{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n"}`), `this token (reader) has no "write" scope`)
 }
 
 // The configuration's groups decide what every token sees on top of its
@@ -518,23 +518,23 @@ func TestMemoryTools(t *testing.T) {
 // memory_whoami is every server's.
 func TestToolGroups(t *testing.T) {
 	f := newFixture(t)
-	memory := []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember", "memory_whoami"}
+	memory := []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember, toolMemoryWhoami}
 	for name, c := range map[string]struct {
 		env  string
 		want []string
 	}{
-		"memory only": {"memory", memory},
-		"memory+lint": {" lint,memory ", append(slices.Clone(memory[:8:8]), "okf_lint", "memory_whoami")},
-		"core":        {"core", []string{"memory_search", "memory_get", "memory_edit", "memory_store", "memory_whoami"}},
-		"tasks": {"tasks", []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
-			"task_list", "task_claim", "task_create", "task_update", "task_note", "memory_whoami"}},
+		"memory only":    {GroupMemory, memory},
+		groupsMemoryLint: {" lint,memory ", append(slices.Clone(memory[:8:8]), toolOKFLint, toolMemoryWhoami)},
+		GroupCore:        {GroupCore, []string{toolMemorySearch, toolMemoryGet, toolMemoryEdit, toolMemoryStore, toolMemoryWhoami}},
+		GroupTasks: {GroupTasks, []string{toolMemorySearch, toolMemoryGet, toolMemoryList, toolMemoryChanges, toolMemoryEdit, toolMemoryStore, toolMemoryDeprecate, toolMemoryRemember,
+			toolTaskList, toolTaskClaim, toolTaskCreate, toolTaskUpdate, toolTaskNote, toolMemoryWhoami}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			srv := New(f.svc, Options{Version: "test", Groups: strings.Split(c.env, ",")})
-			e := &endpoint{t: t, url: served(t, srv), token: f.plain["admin"]}
+			srv := New(f.svc, Options{Version: testVersion, Groups: strings.Split(c.env, ",")})
+			e := &endpoint{t: t, url: served(t, srv), token: f.plain[tokenAdmin]}
 			assert.Equal(t, c.want, mustNames(t, e))
 			// A disabled group's tool is an unknown tool on this server.
-			for _, tool := range []string{"okf_lint", "task_list", "memory_inbox", "memory_consolidate"} {
+			for _, tool := range []string{toolOKFLint, toolTaskList, toolMemoryInbox, toolMemoryConsolidate} {
 				if slices.Contains(c.want, tool) {
 					continue
 				}
@@ -544,19 +544,19 @@ func TestToolGroups(t *testing.T) {
 				assert.Contains(t, unknown.Error.Message, "unknown tool", tool)
 			}
 			// The memory tools still answer.
-			assert.Equal(t, "admin", e.must("memory_whoami", `{}`)["name"])
+			assert.Equal(t, tokenAdmin, e.must(toolMemoryWhoami, `{}`)[keyName])
 		})
 	}
 	// Nothing given: every group, seventeen tools.
-	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 17)
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain[tokenAdmin])), 17)
 	all, err := ParseGroups("")
 	require.NoError(t, err)
 	assert.Equal(t, AllGroups, all)
 	_, err = ParseGroups("memory,notes")
-	assert.ErrorContains(t, err, `unknown tool group "notes"`)
+	require.ErrorContains(t, err, `unknown tool group "notes"`)
 	_, err = ParseGroups("memory,skills")
 	require.Error(t, err, "the group that left with Skills is an unknown one")
-	assert.ErrorContains(t, err, `unknown tool group "skills"`)
+	require.ErrorContains(t, err, `unknown tool group "skills"`)
 	assert.ErrorContains(t, err, "removed")
 }
 
@@ -580,9 +580,9 @@ func mustNames(t *testing.T, e *endpoint) []string {
 // than one service page.
 func TestListPagesThroughTheService(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["reader"])
+	e := f.endpoint(t, f.plain[tokenReader])
 	for i := range 250 {
-		f.put(t, "ops", "notes/n"+fmt.Sprintf("%03d", i), "---\ntype: Note\ntitle: n\n---\nNote.\n")
+		f.put(t, opsBundle, "notes/n"+fmt.Sprintf("%03d", i), "---\ntype: Note\ntitle: n\n---\nNote.\n")
 	}
 	seen := map[string]bool{}
 	pages := 0
@@ -592,7 +592,7 @@ func TestListPagesThroughTheService(t *testing.T) {
 		if cursor != "" {
 			args += `,"cursor":` + js(cursor)
 		}
-		page := e.must("memory_list", args+`}`)
+		page := e.must(toolMemoryList, args+`}`)
 		slim, _ := page["slim"].(bool)
 		assert.Equal(t, len(page["concepts"].([]any)) > 50, slim, "a page of more than 50 rows, neither limit nor fields, is slim")
 		for _, c := range summaries(t, page["concepts"]) {
@@ -611,24 +611,24 @@ func TestListPagesThroughTheService(t *testing.T) {
 	assert.Equal(t, 3, pages, "the default page of 100, then 100, then 50")
 	// The limit is honoured below the default, and a foreign listing's
 	// cursor is refused.
-	assert.Len(t, e.must("memory_list", `{"bundle":"ops","prefix":"notes/","limit":7}`)["concepts"].([]any), 7)
-	assert.Contains(t, e.fails("memory_list", `{"bundle":"beta","cursor":`+js(cursor)+`}`), "another listing")
+	assert.Len(t, e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","limit":7}`)["concepts"].([]any), 7)
+	assert.Contains(t, e.fails(toolMemoryList, `{"bundle":"beta","cursor":`+js(cursor)+`}`), "another listing")
 }
 
 func TestNeighborsAreSnakeCase(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["reader"])
-	f.put(t, "ops", "hosts/a", "---\ntype: Host\ntitle: A\n---\n# A\n\nSee [B](/hosts/b.md) for the registry.\n")
-	f.put(t, "ops", "hosts/b", "---\ntype: Host\ntitle: B\n---\n# B\n\nThe registry.\n")
+	e := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "hosts/a", "---\ntype: Host\ntitle: A\n---\n# A\n\nSee [B](/hosts/b.md) for the registry.\n")
+	f.put(t, opsBundle, "hosts/b", "---\ntype: Host\ntitle: B\n---\n# B\n\nThe registry.\n")
 	for path, out := range map[string]bool{"hosts/a": true, "hosts/b": false} {
-		get := e.must("memory_get", `{"bundle":"ops","path":"`+path+`"}`)
+		get := e.must(toolMemoryGet, `{"bundle":"ops","path":"`+path+`"}`)
 		neighbors := get["neighbors"].([]any)
 		require.Len(t, neighbors, 1, path)
 		other := "hosts/b"
 		if path == other {
 			other = "hosts/a"
 		}
-		assert.Equal(t, map[string]any{"path": other, "kind": "link", "out": out}, neighbors[0], "out: the link leaves %s", path)
+		assert.Equal(t, map[string]any{keyPath: other, keyKind: "link", "out": out}, neighbors[0], "out: the link leaves %s", path)
 		for _, key := range []string{"Path", "Kind", "Out"} {
 			assert.NotContains(t, neighbors[0], key)
 		}
@@ -636,36 +636,36 @@ func TestNeighborsAreSnakeCase(t *testing.T) {
 	// The output schema says the same.
 	_, env := e.rpc("tools/list", "")
 	for _, tool := range env.Result.Tools {
-		if tool.Name != "memory_get" {
+		if tool.Name != toolMemoryGet {
 			continue
 		}
 		items := tool.OutputSchema["properties"].(map[string]any)["neighbors"].(map[string]any)["items"].(map[string]any)
-		assert.Equal(t, map[string]any{"path": map[string]any{"type": "string"}, "kind": map[string]any{"type": "string"}, "out": map[string]any{"type": "boolean"}},
+		assert.Equal(t, map[string]any{keyPath: map[string]any{keyType: "string"}, keyKind: map[string]any{keyType: "string"}, "out": map[string]any{keyType: "boolean"}},
 			items["properties"])
 	}
 	// A concept with no links carries no neighbours at all.
-	f.put(t, "ops", "hosts/alone", "---\ntype: Host\ntitle: Alone\n---\n# Alone\n")
-	assert.NotContains(t, e.must("memory_get", `{"bundle":"ops","path":"hosts/alone"}`), "neighbors")
+	f.put(t, opsBundle, "hosts/alone", "---\ntype: Host\ntitle: Alone\n---\n# Alone\n")
+	assert.NotContains(t, e.must(toolMemoryGet, `{"bundle":"ops","path":"hosts/alone"}`), "neighbors")
 }
 
 func TestInputValidation(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["writer"])
+	e := f.endpoint(t, f.plain[tokenWriter])
 	for args, want := range map[string]string{
 		`{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n","bunde":"typo"}`: "bunde",
 		`{"bundle":"ops","path":"x"}`: "content",
 		`{"bundle":"ops","path":"x","content":"---\ntype: x\n---\n","limit":"ten"}`: "",
 	} {
-		text := e.fails("memory_store", args)
+		text := e.fails(toolMemoryStore, args)
 		if want != "" {
 			assert.Contains(t, text, want, args)
 		}
 		assert.Contains(t, text, "validating", args)
 	}
-	assert.Contains(t, e.fails("memory_search", `{"query":"x","limit":999}`), "limit")
-	assert.Contains(t, e.fails("task_claim", `{"bundle":"ops"}`), "oneOf")
-	assert.Contains(t, e.fails("task_update", `{"bundle":"ops","path":"tasks/a","action":"delete"}`), "action")
-	assert.Contains(t, e.fails("okf_lint", `{}`), "bundle")
+	assert.Contains(t, e.fails(toolMemorySearch, `{"query":"x","limit":999}`), keyLimit)
+	assert.Contains(t, e.fails(toolTaskClaim, `{"bundle":"ops"}`), "oneOf")
+	assert.Contains(t, e.fails(toolTaskUpdate, `{"bundle":"ops","path":"tasks/a","action":"delete"}`), "action")
+	assert.Contains(t, e.fails(toolOKFLint, `{}`), keyBundle)
 }
 
 // ---------------------------------------------------------------------------
@@ -675,32 +675,32 @@ func TestInputValidation(t *testing.T) {
 // a hit the budget cut still carries the keys it was asked for.
 func TestSearchFields(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["reader"])
+	e := f.endpoint(t, f.plain[tokenReader])
 	for i := range 8 {
-		f.put(t, "ops", "notes/n"+pad(i), "---\ntype: Note\ntitle: n"+pad(i)+"\ndescription: note "+pad(i)+"\n---\n# n"+pad(i)+"\n\n"+strings.Repeat("Шаг "+pad(i)+" карты порта и реестра. ", 40)+"\n")
+		f.put(t, opsBundle, "notes/n"+pad(i), "---\ntype: Note\ntitle: n"+pad(i)+"\ndescription: note "+pad(i)+"\n---\n# n"+pad(i)+"\n\n"+strings.Repeat("Шаг "+pad(i)+" карты порта и реестра. ", 40)+"\n")
 	}
 
 	// Byte for byte: a hit view without a projection is the service's hit.
-	h := service.Hit{Bundle: "ops", Path: "x", Type: "Note", Title: "T", Description: "D", Status: "stable", TrustTier: "unverified", Stale: true, Heading: "H", Text: "x", Score: 0.5, Version: 2}
+	h := service.Hit{Bundle: opsBundle, Path: "x", Type: typeNote, Title: "T", Description: "D", Status: statusStable, TrustTier: tierUnverified, Stale: true, Heading: "H", Text: "x", Score: 0.5, Version: 2}
 	raw, err := json.Marshal(hitView{Hit: h})
 	require.NoError(t, err)
 	want, _ := json.Marshal(h)
 	assert.JSONEq(t, string(want), string(raw))
 	assert.Equal(t, string(want), string(raw), "the same bytes, the same order")
 	// Zero values stay as the service's type keeps them: a false, a zero.
-	zero := service.Hit{Bundle: "ops", Path: "x", Status: "stable"}
+	zero := service.Hit{Bundle: opsBundle, Path: "x", Status: statusStable}
 	raw, _ = json.Marshal(hitView{Hit: zero})
 	svcRaw, _ := json.Marshal(zero)
 	assert.Equal(t, string(svcRaw), string(raw))
 	assert.Contains(t, string(raw), `"stale":false`)
 
-	full := e.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8}`)
+	full := e.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":8}`)
 	fullText := compact(t, full)
 	require.Len(t, full["hits"].([]any), 8)
 	assert.Contains(t, fullText, `"description":"note 000"`, "every key by default")
 	// A hit on the wire is the service's hit, every key and value: the SDK
 	// encodes the object itself (its keys sorted), as it always did.
-	env2, rawAnswer := e.call("memory_search", `{"query":"реестр порта","bundle":"ops","limit":1}`)
+	env2, rawAnswer := e.call(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":1}`)
 	var first struct {
 		Hits []json.RawMessage `json:"hits"`
 	}
@@ -711,11 +711,11 @@ func TestSearchFields(t *testing.T) {
 	again, _ := json.Marshal(hit)
 	assert.JSONEq(t, string(again), string(first.Hits[0]), "every key, as the service's type encodes it")
 
-	thin := e.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8,"fields":["path","score"]}`)
+	thin := e.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":8,"fields":["path","score"]}`)
 	thinText := compact(t, thin)
 	for _, hit := range thin["hits"].([]any) {
-		assert.Equal(t, 2, len(hit.(map[string]any)), "path and score only: %v", hit)
-		assert.Contains(t, hit, "path")
+		assert.Len(t, hit.(map[string]any), 2, "path and score only: %v", hit)
+		assert.Contains(t, hit, keyPath)
 		assert.Contains(t, hit, "score")
 	}
 	ratio := float64(len(thinText)) / float64(len(fullText))
@@ -723,10 +723,10 @@ func TestSearchFields(t *testing.T) {
 	assert.Less(t, ratio, 0.1, "under a tenth of the full answer")
 	// The paths are the same, in the same order: the projection is a view.
 	for i, hit := range thin["hits"].([]any) {
-		assert.Equal(t, full["hits"].([]any)[i].(map[string]any)["path"], hit.(map[string]any)["path"])
+		assert.Equal(t, full["hits"].([]any)[i].(map[string]any)[keyPath], hit.(map[string]any)[keyPath])
 	}
 	// A projected hit on the wire: the named keys and nothing else.
-	_, thinRaw := e.call("memory_search", `{"query":"реестр порта","bundle":"ops","limit":1,"fields":["score","path"]}`)
+	_, thinRaw := e.call(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":1,"fields":["score","path"]}`)
 	var projected struct {
 		Hits []map[string]any `json:"hits"`
 	}
@@ -735,16 +735,16 @@ func TestSearchFields(t *testing.T) {
 
 	// The schema refuses what is not a key, a duplicate, and nothing.
 	for args, want := range map[string]string{
-		`"fields":["colour"]`:      "fields",
-		`"fields":["path","path"]`: "fields",
-		`"fields":[]`:              "fields",
+		`"fields":["colour"]`:      keyFields,
+		`"fields":["path","path"]`: keyFields,
+		`"fields":[]`:              keyFields,
 	} {
-		assert.Contains(t, e.fails("memory_search", `{"query":"x","bundle":"ops",`+args+`}`), want, args)
+		assert.Contains(t, e.fails(toolMemorySearch, `{"query":"x","bundle":"ops",`+args+`}`), want, args)
 	}
 	// The output schema stays the full hit.
 	_, env := e.rpc("tools/list", "")
 	for _, tool := range env.Result.Tools {
-		if tool.Name == "memory_search" {
+		if tool.Name == toolMemorySearch {
 			items := tool.OutputSchema["properties"].(map[string]any)["hits"].(map[string]any)["items"].(map[string]any)
 			assert.Len(t, items["properties"], 12, "every key of a hit")
 			assert.NotContains(t, items, "required")
@@ -752,18 +752,18 @@ func TestSearchFields(t *testing.T) {
 	}
 
 	// A hit cut by the budget keeps the keys it was asked for.
-	tight := New(f.svc, Options{Version: "test", MaxResultBytes: 900})
-	te := &endpoint{t: t, url: served(t, tight), token: f.plain["reader"]}
-	cut := te.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8,"fields":["path","text"]}`)
+	tight := New(f.svc, Options{Version: testVersion, MaxResultBytes: 900})
+	te := &endpoint{t: t, url: served(t, tight), token: f.plain[tokenReader]}
+	cut := te.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":8,"fields":["path","text"]}`)
 	assert.Equal(t, true, cut["truncated"])
 	assert.LessOrEqual(t, len(compact(t, cut)), 900)
 	for _, hit := range cut["hits"].([]any) {
-		assert.Contains(t, hit, "path")
+		assert.Contains(t, hit, keyPath)
 		assert.Contains(t, hit, "text")
 	}
-	assert.Greater(t, len(cut["hits"].([]any)), 0)
+	assert.NotEmpty(t, cut["hits"].([]any))
 	// With fewer bytes per hit, more hits fit than with every key.
-	fullCut := te.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8}`)
+	fullCut := te.must(toolMemorySearch, `{"query":"реестр порта","bundle":"ops","limit":8}`)
 	t.Logf("memory_search under a 900-byte budget, 8 hits asked: every key %d hits (%d B, truncated %v); path+text %d hits (%d B)",
 		len(fullCut["hits"].([]any)), len(compact(t, fullCut)), fullCut["truncated"] == true, len(cut["hits"].([]any)), len(compact(t, cut)))
 	assert.LessOrEqual(t, len(fullCut["hits"].([]any)), len(cut["hits"].([]any)), "a projection lets more hits fit the budget")
@@ -776,30 +776,30 @@ func TestSearchFields(t *testing.T) {
 // limit or fields gives the whole row.
 func TestListFields(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["reader"])
+	e := f.endpoint(t, f.plain[tokenReader])
 	for i := range 100 {
-		f.put(t, "ops", "services/svc"+pad(i), "---\ntype: Service\ntitle: Service "+pad(i)+"\ndescription: The service "+pad(i)+" keeps the registry of every deployed instance of its shard and reconciles it once a minute.\n---\n# Service\n\nBody.\n")
+		f.put(t, opsBundle, "services/svc"+pad(i), "---\ntype: Service\ntitle: Service "+pad(i)+"\ndescription: The service "+pad(i)+" keeps the registry of every deployed instance of its shard and reconciles it once a minute.\n---\n# Service\n\nBody.\n")
 	}
-	full := e.must("memory_list", `{"bundle":"ops","limit":100}`)
+	full := e.must(toolMemoryList, `{"bundle":"ops","limit":100}`)
 	require.Len(t, full["concepts"].([]any), 100)
 	assert.NotContains(t, full, "slim", "a page asked for by limit carries the whole row")
 	assert.Contains(t, compact(t, full["concepts"].([]any)[0]), `"bundle_id":"`, "every key with a limit")
-	slim := e.must("memory_list", `{"bundle":"ops"}`)
+	slim := e.must(toolMemoryList, `{"bundle":"ops"}`)
 	require.Len(t, slim["concepts"].([]any), 100)
 	assert.Equal(t, true, slim["slim"], "the default page names its projection")
 	for _, row := range slim["concepts"].([]any) {
 		assert.Len(t, row.(map[string]any), 5, "path, type, title, status and version only: %v", row)
-		assert.Contains(t, row.(map[string]any), "path")
-		assert.NotContains(t, row.(map[string]any), "description")
+		assert.Contains(t, row.(map[string]any), keyPath)
+		assert.NotContains(t, row.(map[string]any), keyDescription)
 	}
 	// The keys the slim page leaves out come back by fields, named.
-	late := e.must("memory_list", `{"bundle":"ops","fields":["path","description","updated_at","bundle_id"]}`)
+	late := e.must(toolMemoryList, `{"bundle":"ops","fields":["path","description","updated_at","bundle_id"]}`)
 	require.Len(t, late["concepts"].([]any), 100)
 	assert.NotContains(t, late, "slim", "fields is a projection of the caller's, never slim")
-	for _, key := range []string{"description", "updated_at", "bundle_id"} {
+	for _, key := range []string{keyDescription, "updated_at", "bundle_id"} {
 		assert.Contains(t, late["concepts"].([]any)[0].(map[string]any), key)
 	}
-	thin := e.must("memory_list", `{"bundle":"ops","fields":["path","title"]}`)
+	thin := e.must(toolMemoryList, `{"bundle":"ops","fields":["path","title"]}`)
 	require.Len(t, thin["concepts"].([]any), 100)
 	for _, row := range thin["concepts"].([]any) {
 		assert.Len(t, row, 2, "path and title only: %v", row)
@@ -809,20 +809,20 @@ func TestListFields(t *testing.T) {
 	assert.Less(t, ratio, 0.2, "a sixth of the full page")
 	assert.Less(t, len(compact(t, slim)), len(compact(t, full))/2, "the slim default page is under half of the whole one")
 	assert.NotContains(t, thin, "next_cursor", "a whole page, either way")
-	assert.Contains(t, e.fails("memory_list", `{"bundle":"ops","fields":["colour"]}`), "fields")
-	assert.Contains(t, e.fails("memory_list", `{"bundle":"ops","fields":[]}`), "fields")
+	assert.Contains(t, e.fails(toolMemoryList, `{"bundle":"ops","fields":["colour"]}`), keyFields)
+	assert.Contains(t, e.fails(toolMemoryList, `{"bundle":"ops","fields":[]}`), keyFields)
 	// With a budget the whole rows do not fit and the page is cut; the
 	// default page, slim, fits — and a projection does.
-	tight := New(f.svc, Options{Version: "test", MaxResultBytes: 20000})
-	te := &endpoint{t: t, url: served(t, tight), token: f.plain["reader"]}
-	cut := te.must("memory_list", `{"bundle":"ops","limit":100}`)
+	tight := New(f.svc, Options{Version: testVersion, MaxResultBytes: 20000})
+	te := &endpoint{t: t, url: served(t, tight), token: f.plain[tokenReader]}
+	cut := te.must(toolMemoryList, `{"bundle":"ops","limit":100}`)
 	assert.Contains(t, cut, "next_cursor", "cut by the budget: a cursor follows")
 	assert.Less(t, len(cut["concepts"].([]any)), 100)
-	fits := te.must("memory_list", `{"bundle":"ops"}`)
+	fits := te.must(toolMemoryList, `{"bundle":"ops"}`)
 	assert.Len(t, fits["concepts"].([]any), 100, "slim, the page fits the budget")
 	assert.Equal(t, true, fits["slim"])
 	assert.NotContains(t, fits, "next_cursor", "a whole page, slim")
-	assert.NotContains(t, te.must("memory_list", `{"bundle":"ops","fields":["path","title"]}`), "next_cursor", "projected, the page fits")
+	assert.NotContains(t, te.must(toolMemoryList, `{"bundle":"ops","fields":["path","title"]}`), "next_cursor", "projected, the page fits")
 }
 
 // A page says slim exactly when it has more than 50 rows and was asked for
@@ -830,26 +830,26 @@ func TestListFields(t *testing.T) {
 // row, and so does a listing of exactly 50.
 func TestListSlimFollowsTheRowCount(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["reader"])
+	e := f.endpoint(t, f.plain[tokenReader])
 	for i := range 120 {
-		f.put(t, "ops", "notes/n"+pad(i), "---\ntype: Note\ntitle: n\n---\nNote.\n")
+		f.put(t, opsBundle, "notes/n"+pad(i), "---\ntype: Note\ntitle: n\n---\nNote.\n")
 	}
 	for i := range 50 {
-		f.put(t, "ops", "half/h"+pad(i), "---\ntype: Note\ntitle: h\n---\nNote.\n")
+		f.put(t, opsBundle, "half/h"+pad(i), "---\ntype: Note\ntitle: h\n---\nNote.\n")
 	}
-	first := e.must("memory_list", `{"bundle":"ops","prefix":"notes/"}`)
+	first := e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/"}`)
 	assert.Len(t, first["concepts"].([]any), 100)
 	assert.Equal(t, true, first["slim"], "100 rows, neither limit nor fields")
-	last := e.must("memory_list", `{"bundle":"ops","prefix":"notes/","cursor":`+js(first["next_cursor"].(string))+`}`)
+	last := e.must(toolMemoryList, `{"bundle":"ops","prefix":"notes/","cursor":`+js(first["next_cursor"].(string))+`}`)
 	assert.Len(t, last["concepts"].([]any), 20)
 	assert.NotContains(t, last, "slim", "20 rows: the whole row")
 	assert.Contains(t, compact(t, last["concepts"].([]any)[0]), `"bundle_id":"`, "every key on a short page")
-	exact := e.must("memory_list", `{"bundle":"ops","prefix":"half/"}`)
+	exact := e.must(toolMemoryList, `{"bundle":"ops","prefix":"half/"}`)
 	assert.Len(t, exact["concepts"].([]any), 50)
 	assert.NotContains(t, exact, "slim", "50 rows: more than 50 is slim, 50 is not")
 	assert.Len(t, exact["concepts"].([]any)[0].(map[string]any), 8, "the whole row")
 	// A limit names the page: whole rows, however many.
-	many := e.must("memory_list", `{"bundle":"ops","limit":51}`)
+	many := e.must(toolMemoryList, `{"bundle":"ops","limit":51}`)
 	assert.Len(t, many["concepts"].([]any), 51)
 	assert.NotContains(t, many, "slim", "limit: the whole row")
 }
@@ -862,16 +862,16 @@ func TestListSlimFollowsTheRowCount(t *testing.T) {
 // a listing is a page with a cursor.
 func TestByteBudget(t *testing.T) {
 	f := newFixture(t)
-	f.srv = New(f.svc, Options{Version: "test", MaxResultBytes: 700})
-	e := f.endpoint(t, f.plain["reader"])
+	f.srv = New(f.svc, Options{Version: testVersion, MaxResultBytes: 700})
+	e := f.endpoint(t, f.plain[tokenReader])
 	content := longFile(120)
-	f.put(t, "ops", "notes/long", content)
+	f.put(t, opsBundle, "notes/long", content)
 
 	var whole strings.Builder
 	offset, windows := 0, 0
 	for range 100 {
 		windows++
-		get := e.must("memory_get", `{"bundle":"ops","path":"notes/long","offset":`+itoa(offset)+`}`)
+		get := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/long","offset":`+itoa(offset)+`}`)
 		part := get["content"].(string)
 		assert.True(t, utf8.ValidString(part), "a window never splits a character")
 		assert.LessOrEqual(e.t, len(compact(t, get)), 700, "the answer is within the budget")
@@ -880,22 +880,22 @@ func TestByteBudget(t *testing.T) {
 			assert.NotContains(t, get, "next_offset")
 			break
 		}
-		assert.Equal(t, float64(len(content)), get["content_bytes"])
+		assert.EqualValues(t, len(content), get["content_bytes"])
 		offset = int(get["next_offset"].(float64))
-		assert.Greater(t, offset, 0)
+		assert.Positive(t, offset)
 	}
 	assert.Equal(t, content, whole.String(), "the windows, end to end, are the file")
 	assert.Greater(t, windows, 15, "a window is the budget minus the concept's own fields")
 	assert.Equal(t, "Error: memory_get: offset 100000 is past the end of the file ("+itoa(len(content))+" bytes)",
-		e.fails("memory_get", `{"bundle":"ops","path":"notes/long","offset":100000}`))
+		e.fails(toolMemoryGet, `{"bundle":"ops","path":"notes/long","offset":100000}`))
 	// A caller's limit cuts a short file too, and says where to continue.
-	short := e.must("memory_get", `{"bundle":"ops","path":"notes/long","limit":10}`)
+	short := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/long","limit":10}`)
 	assert.Len(t, short["content"].(string), 10)
 	assert.Equal(t, true, short["truncated"])
-	assert.Equal(t, float64(10), short["next_offset"])
+	assert.EqualValues(t, 10, short["next_offset"])
 
 	for i := range 30 {
-		f.put(t, "ops", "notes/page-"+pad(i), "---\ntype: Note\ntitle: p"+pad(i)+"\n---\n"+strings.Repeat("x", 60)+"\n")
+		f.put(t, opsBundle, "notes/page-"+pad(i), "---\ntype: Note\ntitle: p"+pad(i)+"\n---\n"+strings.Repeat("x", 60)+"\n")
 	}
 	seen := map[string]bool{}
 	cursor := ""
@@ -904,7 +904,7 @@ func TestByteBudget(t *testing.T) {
 		if cursor != "" {
 			args += `,"cursor":` + js(cursor)
 		}
-		page := e.must("memory_list", args+`}`)
+		page := e.must(toolMemoryList, args+`}`)
 		assert.LessOrEqual(e.t, len(compact(t, page)), 700, "a page is within the budget")
 		for _, c := range summaries(t, page["concepts"]) {
 			assert.False(t, seen[c.Path], "%s twice", c.Path)
@@ -918,14 +918,14 @@ func TestByteBudget(t *testing.T) {
 	}
 	assert.Len(t, seen, 30, "every concept came through the pages")
 	// A cursor is opaque and bound to its listing.
-	assert.Contains(t, e.fails("memory_list", `{"bundle":"ops","prefix":"other","cursor":`+js(cursor)+`}`), "another listing")
-	assert.Contains(t, e.fails("memory_list", `{"bundle":"ops","cursor":"not-a-cursor"}`), "another listing")
+	assert.Contains(t, e.fails(toolMemoryList, `{"bundle":"ops","prefix":"other","cursor":`+js(cursor)+`}`), "another listing")
+	assert.Contains(t, e.fails(toolMemoryList, `{"bundle":"ops","cursor":"not-a-cursor"}`), "another listing")
 
 	// A search over the long file: five chunks, too much for the budget.
 	// The texts are shortened first, every hit kept; when even the metadata
 	// of five hits does not fit, hits go from the end and the answer says
 	// how many.
-	search := e.must("memory_search", `{"query":"line with quotes","bundle":"ops","limit":5}`)
+	search := e.must(toolMemorySearch, `{"query":"line with quotes","bundle":"ops","limit":5}`)
 	assert.Equal(t, true, search["truncated"])
 	assert.LessOrEqual(e.t, len(compact(t, search)), 700, "the answer is within the budget")
 	assert.Positive(t, search["hits_dropped"])
@@ -943,8 +943,8 @@ func TestFitSearch(t *testing.T) {
 	answer := func() *searchOutput {
 		out := &searchOutput{}
 		for i := range 5 {
-			h := service.Hit{Bundle: "ops", Path: "notes/" + pad(i), Type: "Note", Title: "n", Status: "stable",
-				TrustTier: "unverified", Text: strings.Repeat("слово ", 50), Score: 0.5, Version: 1}
+			h := service.Hit{Bundle: opsBundle, Path: "notes/" + pad(i), Type: typeNote, Title: "n", Status: statusStable,
+				TrustTier: tierUnverified, Text: strings.Repeat("слово ", 50), Score: 0.5, Version: 1}
 			out.Hits = append(out.Hits, hitView{Hit: h})
 		}
 		return out
@@ -953,7 +953,7 @@ func TestFitSearch(t *testing.T) {
 	out := answer()
 	room.fitSearch(out)
 	assert.Len(t, out.Hits, 5, "every hit stays")
-	assert.Equal(t, true, out.Truncated)
+	assert.True(t, out.Truncated)
 	assert.Zero(t, out.HitsDropped)
 	for _, h := range out.Hits {
 		assert.Contains(t, h.Text, " …(+", "a shortened text ends with a marker")
@@ -972,7 +972,7 @@ func TestFitSearch(t *testing.T) {
 	small := answer()
 	small.Hits = small.Hits[:1]
 	New(nil, Options{}).fitSearch(small)
-	assert.Equal(t, false, small.Truncated, "an answer within the budget is not touched")
+	assert.False(t, small.Truncated, "an answer within the budget is not touched")
 	assert.Equal(t, strings.Repeat("слово ", 50), small.Hits[0].Text)
 }
 
@@ -982,57 +982,57 @@ func TestFitSearch(t *testing.T) {
 
 func TestLintTool(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["writer"])
+	e := f.endpoint(t, f.plain[tokenWriter])
 
 	// A draft: one file's rules, with the fixes it could take.
-	draft := e.must("okf_lint", `{"path":"howto/deploy","content":`+js("---\ntype: How-to\n---\nDeploy it.\n")+`}`)
+	draft := e.must(toolOKFLint, `{"path":"howto/deploy","content":`+js("---\ntype: How-to\n---\nDeploy it.\n")+`}`)
 	assert.Equal(t, "content", draft["source"])
-	assert.Equal(t, float64(1), draft["files"])
+	assert.EqualValues(t, 1, draft["files"])
 	findings := draft["findings"].([]any)
 	require.NotEmpty(t, findings)
-	assert.Equal(t, float64(len(findings)), draft["errors"].(float64)+draft["warnings"].(float64)+draft["infos"].(float64))
+	assert.Equal(t, len(findings), intOf(draft["errors"])+intOf(draft["warnings"])+intOf(draft["infos"]))
 	assert.ElementsMatch(t, []any{"OKF-I001", "OKF-I002", "OKF-I003", "OKF-I012"}, rules(findings))
 
 	// A stored bundle, then one concept of it.
-	f.put(t, "ops", "howto/deploy", "---\ntype: How-to\n---\nDeploy it.\n")
-	f.put(t, "ops", "howto/clean", "---\ntype: How-to\ntitle: Clean\ndescription: A clean file.\ngenerated:\n  by: human:alex\n  at: 2026-11-01T10:00:00Z\n---\n# Clean\n\nNothing to report.\n")
-	bundle := e.must("okf_lint", `{"bundle":"ops"}`)
+	f.put(t, opsBundle, "howto/deploy", "---\ntype: How-to\n---\nDeploy it.\n")
+	f.put(t, opsBundle, "howto/clean", "---\ntype: How-to\ntitle: Clean\ndescription: A clean file.\ngenerated:\n  by: human:alex\n  at: 2026-11-01T10:00:00Z\n---\n# Clean\n\nNothing to report.\n")
+	bundle := e.must(toolOKFLint, `{"bundle":"ops"}`)
 	assert.Equal(t, "stored", bundle["source"])
 	assert.Equal(t, "0.3", bundle["okf_version"])
-	assert.Equal(t, float64(2), bundle["files"])
-	one := e.must("okf_lint", `{"bundle":"ops","path":"howto/clean.md"}`)
-	assert.Equal(t, float64(1), one["files"])
+	assert.EqualValues(t, 2, bundle["files"])
+	one := e.must(toolOKFLint, `{"bundle":"ops","path":"howto/clean.md"}`)
+	assert.EqualValues(t, 1, one["files"])
 	assert.Empty(t, one["findings"], "a concept with a title and a description lints to nothing")
-	assert.Equal(t, float64(0), one["errors"])
+	assert.EqualValues(t, 0, one["errors"])
 
 	// dry_run says what apply would change and writes nothing.
-	dry := e.must("okf_lint", `{"bundle":"ops","fix":"dry_run"}`)
+	dry := e.must(toolOKFLint, `{"bundle":"ops","fix":"dry_run"}`)
 	fixed := dry["fixes"].([]any)
 	require.Len(t, fixed, 1)
-	assert.Equal(t, "howto/deploy", fixed[0].(map[string]any)["path"])
-	assert.Equal(t, float64(0), fixed[0].(map[string]any)["version"], "a dry run writes no version")
-	get := e.must("memory_get", `{"bundle":"ops","path":"howto/deploy"}`)
+	assert.Equal(t, "howto/deploy", fixed[0].(map[string]any)[keyPath])
+	assert.EqualValues(t, 0, fixed[0].(map[string]any)[keyVersion], "a dry run writes no version")
+	get := e.must(toolMemoryGet, `{"bundle":"ops","path":"howto/deploy"}`)
 	assert.Equal(t, "---\ntype: How-to\n---\nDeploy it.\n", get["content"])
 
-	applied := e.must("okf_lint", `{"bundle":"ops","fix":"apply"}`)
+	applied := e.must(toolOKFLint, `{"bundle":"ops","fix":"apply"}`)
 	fixed = applied["fixes"].([]any)
 	require.Len(t, fixed, 1)
-	assert.Equal(t, float64(2), fixed[0].(map[string]any)["version"])
+	assert.EqualValues(t, 2, fixed[0].(map[string]any)[keyVersion])
 	assert.Zero(t, applied["warnings"], "the report is the one after the run")
-	get = e.must("memory_get", `{"bundle":"ops","path":"howto/deploy"}`)
+	get = e.must(toolMemoryGet, `{"bundle":"ops","path":"howto/deploy"}`)
 	assert.Equal(t, "---\ntype: How-to\ntitle: deploy\ndescription: Deploy it.\n---\nDeploy it.\n", get["content"],
 		"a title from the filename, a description from the first prose line, every other byte kept")
 
 	// The combinations that make no sense are refused, and so is a fix
 	// from a token without the write scope.
-	reader := f.endpoint(t, f.plain["reader"])
-	assert.Contains(t, reader.fails("okf_lint", `{"bundle":"ops","fix":"apply"}`), `no "write" scope`)
-	assert.Contains(t, e.fails("okf_lint", `{"bundle":"ops","path":"howto/clean","fix":"apply"}`), "fix works on a whole bundle")
-	assert.Contains(t, e.fails("okf_lint", `{"content":"---\ntype: x\n---\n","path":"a","fix":"dry_run"}`), "a draft cannot be fixed")
-	assert.Contains(t, e.fails("okf_lint", `{"content":"---\ntype: x\n---\n"}`), "a draft needs path")
-	assert.Contains(t, e.fails("okf_lint", `{"bundle":"ops","content":"---\ntype: x\n---\n"}`), "not both")
-	assert.Contains(t, e.fails("okf_lint", `{"bundle":"ops","path":"ghost"}`), "not found")
-	assert.Contains(t, e.fails("okf_lint", `{"bundle":"ghost"}`), "bundle not found")
+	reader := f.endpoint(t, f.plain[tokenReader])
+	assert.Contains(t, reader.fails(toolOKFLint, `{"bundle":"ops","fix":"apply"}`), `no "write" scope`)
+	assert.Contains(t, e.fails(toolOKFLint, `{"bundle":"ops","path":"howto/clean","fix":"apply"}`), "fix works on a whole bundle")
+	assert.Contains(t, e.fails(toolOKFLint, `{"content":"---\ntype: x\n---\n","path":"a","fix":"dry_run"}`), "a draft cannot be fixed")
+	assert.Contains(t, e.fails(toolOKFLint, `{"content":"---\ntype: x\n---\n"}`), "a draft needs path")
+	assert.Contains(t, e.fails(toolOKFLint, `{"bundle":"ops","content":"---\ntype: x\n---\n"}`), "not both")
+	assert.Contains(t, e.fails(toolOKFLint, `{"bundle":"ops","path":"ghost"}`), "not found")
+	assert.Contains(t, e.fails(toolOKFLint, `{"bundle":"ghost"}`), "bundle not found")
 }
 
 // ---------------------------------------------------------------------------
@@ -1041,19 +1041,19 @@ func TestLintTool(t *testing.T) {
 
 func TestTaskTools(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["writer"])
+	e := f.endpoint(t, f.plain[tokenWriter])
 
-	first := e.must("task_create", `{"bundle":"ops","title":"Write the changelog","body":"1. List the changes\n"}`)
-	assert.Equal(t, "tasks/write-the-changelog", first["path"])
-	assert.Equal(t, "open", first["status"])
-	assert.Equal(t, float64(1), first["version"])
-	second := e.must("task_create", `{"bundle":"ops","title":"Deploy the release","path":"tasks/deploy","depends_on":["tasks/write-the-changelog"],"description":"Ship it"}`)
-	assert.Equal(t, "tasks/deploy", second["path"])
-	assert.Contains(t, e.fails("task_create", `{"bundle":"ops","title":"Again","path":"tasks/deploy"}`), "Error: task_create: capsa: bundle already exists: tasks/deploy")
-	assert.Contains(t, e.fails("task_create", `{"bundle":"ops","title":"Bad","depends_on":["tasks/ghost"]}`), "not a task of the bundle")
+	first := e.must(toolTaskCreate, `{"bundle":"ops","title":"Write the changelog","body":"1. List the changes\n"}`)
+	assert.Equal(t, "tasks/write-the-changelog", first[keyPath])
+	assert.Equal(t, "open", first[keyStatus])
+	assert.EqualValues(t, 1, first[keyVersion])
+	second := e.must(toolTaskCreate, `{"bundle":"ops","title":"Deploy the release","path":"tasks/deploy","depends_on":["tasks/write-the-changelog"],"description":"Ship it"}`)
+	assert.Equal(t, "tasks/deploy", second[keyPath])
+	assert.Contains(t, e.fails(toolTaskCreate, `{"bundle":"ops","title":"Again","path":"tasks/deploy"}`), "Error: task_create: capsa: bundle already exists: tasks/deploy")
+	assert.Contains(t, e.fails(toolTaskCreate, `{"bundle":"ops","title":"Bad","depends_on":["tasks/ghost"]}`), "not a task of the bundle")
 
-	list := e.must("task_list", `{"bundle":"ops"}`)
-	tasks := list["tasks"].([]any)
+	list := e.must(toolTaskList, `{"bundle":"ops"}`)
+	tasks := list[keyTasks].([]any)
 	require.Len(t, tasks, 2)
 	// In path order: deploy, then the changelog it waits for.
 	deploy := tasks[0].(map[string]any)
@@ -1062,135 +1062,135 @@ func TestTaskTools(t *testing.T) {
 	assert.Equal(t, false, deploy["ready"])
 	assert.Equal(t, true, tasks[1].(map[string]any)["ready"])
 	// Open tasks only, in path order.
-	list = e.must("task_list", `{"bundle":"ops","status":"open","prefix":"tasks/deploy"}`)
-	assert.Len(t, list["tasks"].([]any), 1)
-	assert.Contains(t, e.fails("task_list", `{"bundle":"ops","status":"pending"}`), "pending")
+	list = e.must(toolTaskList, `{"bundle":"ops","status":"open","prefix":"tasks/deploy"}`)
+	assert.Len(t, list[keyTasks].([]any), 1)
+	assert.Contains(t, e.fails(toolTaskList, `{"bundle":"ops","status":"pending"}`), "pending")
 
 	// The queue hands out the one ready task, with the work and the lease.
-	claim := e.must("task_claim", `{"bundle":"ops","next":true}`)
+	claim := e.must(toolTaskClaim, `{"bundle":"ops","next":true}`)
 	task := claim["task"].(map[string]any)
-	assert.Equal(t, "tasks/write-the-changelog", task["path"])
-	assert.Equal(t, "in_progress", task["status"])
+	assert.Equal(t, "tasks/write-the-changelog", task[keyPath])
+	assert.Equal(t, "in_progress", task[keyStatus])
 	assert.Equal(t, "\n1. List the changes\n", strings.TrimPrefix(task["content"].(string), "---\ntype: Task\ntitle: Write the changelog\nstatus: in_progress\n---\n"),
 		"content is the task's file: the work follows the frontmatter")
-	assert.Equal(t, "writer", task["holder"])
+	assert.Equal(t, tokenWriter, task["holder"])
 	assert.Contains(t, task["lease_expires_at"], "T")
 	// Nothing else is ready: task null, not an error.
-	idle := e.must("task_claim", `{"bundle":"ops","next":true}`)
+	idle := e.must(toolTaskClaim, `{"bundle":"ops","next":true}`)
 	assert.Nil(t, idle["task"], "task: null when nothing is ready")
 	assert.Contains(t, compact(t, idle), `"task":null`)
 	// The blocked task cannot be claimed; the held one is renewed.
-	assert.Contains(t, e.fails("task_claim", `{"bundle":"ops","path":"tasks/deploy"}`), "task is not ready")
-	renewed := e.must("task_claim", `{"bundle":"ops","path":"tasks/write-the-changelog"}`)
+	assert.Contains(t, e.fails(toolTaskClaim, `{"bundle":"ops","path":"tasks/deploy"}`), "task is not ready")
+	renewed := e.must(toolTaskClaim, `{"bundle":"ops","path":"tasks/write-the-changelog"}`)
 	assert.Equal(t, true, renewed["renewed"])
-	assert.Equal(t, float64(2), renewed["task"].(map[string]any)["version"], "a renewal writes no version")
+	assert.EqualValues(t, 2, renewed["task"].(map[string]any)[keyVersion], "a renewal writes no version")
 
 	// The default listing is the open work: a claimed task is in_progress and
 	// leaves it until its status is asked for.
-	list = e.must("task_list", `{"bundle":"ops"}`)
-	tasks = list["tasks"].([]any)
+	list = e.must(toolTaskList, `{"bundle":"ops"}`)
+	tasks = list[keyTasks].([]any)
 	require.Len(t, tasks, 1, "the default is the open work")
-	assert.Equal(t, "tasks/deploy", tasks[0].(map[string]any)["path"])
+	assert.Equal(t, "tasks/deploy", tasks[0].(map[string]any)[keyPath])
 	assert.Empty(t, tasks[0].(map[string]any)["lease"], "deploy is not claimed")
-	assert.Len(t, e.must("task_list", `{"bundle":"ops","status":"all"}`)["tasks"].([]any), 2, "all is every status")
-	held := e.must("task_list", `{"bundle":"ops","status":"in_progress"}`)["tasks"].([]any)[0].(map[string]any)
-	assert.Equal(t, "tasks/write-the-changelog", held["path"])
-	assert.Equal(t, "writer", held["lease"].(map[string]any)["holder"], "the listing shows the live lease")
+	assert.Len(t, e.must(toolTaskList, `{"bundle":"ops","status":"all"}`)[keyTasks].([]any), 2, "all is every status")
+	held := e.must(toolTaskList, `{"bundle":"ops","status":"in_progress"}`)[keyTasks].([]any)[0].(map[string]any)
+	assert.Equal(t, "tasks/write-the-changelog", held[keyPath])
+	assert.Equal(t, tokenWriter, held["lease"].(map[string]any)["holder"], "the listing shows the live lease")
 	assert.Equal(t, false, held["ready"])
-	assert.Equal(t, "in_progress", held["status"])
+	assert.Equal(t, "in_progress", held[keyStatus])
 
-	done := e.must("task_update", `{"bundle":"ops","path":"tasks/write-the-changelog","action":"complete"}`)
-	assert.Equal(t, "done", done["status"])
-	assert.Equal(t, float64(3), done["version"])
-	assert.Contains(t, e.fails("task_update", `{"bundle":"ops","path":"tasks/write-the-changelog","action":"complete"}`), "not claimed by this token")
+	done := e.must(toolTaskUpdate, `{"bundle":"ops","path":"tasks/write-the-changelog","action":"complete"}`)
+	assert.Equal(t, "done", done[keyStatus])
+	assert.EqualValues(t, 3, done[keyVersion])
+	assert.Contains(t, e.fails(toolTaskUpdate, `{"bundle":"ops","path":"tasks/write-the-changelog","action":"complete"}`), "not claimed by this token")
 	// The dependency done, the second task is ready; claimed and failed.
-	list = e.must("task_list", `{"bundle":"ops","status":"open"}`)
-	assert.Equal(t, true, list["tasks"].([]any)[0].(map[string]any)["ready"])
-	claim = e.must("task_claim", `{"bundle":"ops","path":"tasks/deploy","holder":"worker-7"}`)
+	list = e.must(toolTaskList, `{"bundle":"ops","status":"open"}`)
+	assert.Equal(t, true, list[keyTasks].([]any)[0].(map[string]any)["ready"])
+	claim = e.must(toolTaskClaim, `{"bundle":"ops","path":"tasks/deploy","holder":"worker-7"}`)
 	assert.Equal(t, "worker-7", claim["task"].(map[string]any)["holder"])
-	failed := e.must("task_update", `{"bundle":"ops","path":"tasks/deploy","action":"fail","reason":"migration lock"}`)
-	assert.Equal(t, "failed", failed["status"])
-	get := e.must("memory_get", `{"bundle":"ops","path":"tasks/deploy"}`)
+	failed := e.must(toolTaskUpdate, `{"bundle":"ops","path":"tasks/deploy","action":"fail","reason":"migration lock"}`)
+	assert.Equal(t, "failed", failed[keyStatus])
+	get := e.must(toolMemoryGet, `{"bundle":"ops","path":"tasks/deploy"}`)
 	assert.Contains(t, get["content"], "## Outcome\n\nmigration lock")
 	// Release puts a claimed task back.
-	f.put(t, "ops", "tasks/third", "---\ntype: Task\ntitle: Third\n---\nThree.\n")
-	e.must("task_claim", `{"bundle":"ops","path":"tasks/third"}`)
-	released := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"release"}`)
-	assert.Equal(t, "open", released["status"])
-	f.put(t, "ops", "notes/plain", "---\ntype: Note\n---\nNot a task.\n")
-	assert.Contains(t, e.fails("task_update", `{"bundle":"ops","path":"notes/plain","action":"release"}`), "not a task: notes/plain")
-	assert.Contains(t, e.fails("task_update", `{"bundle":"ops","path":"notes/ghost","action":"release"}`), "not found")
+	f.put(t, opsBundle, "tasks/third", "---\ntype: Task\ntitle: Third\n---\nThree.\n")
+	e.must(toolTaskClaim, `{"bundle":"ops","path":"tasks/third"}`)
+	released := e.must(toolTaskUpdate, `{"bundle":"ops","path":"tasks/third","action":"release"}`)
+	assert.Equal(t, "open", released[keyStatus])
+	f.put(t, opsBundle, "notes/plain", "---\ntype: Note\n---\nNot a task.\n")
+	assert.Contains(t, e.fails(toolTaskUpdate, `{"bundle":"ops","path":"notes/plain","action":"release"}`), "not a task: notes/plain")
+	assert.Contains(t, e.fails(toolTaskUpdate, `{"bundle":"ops","path":"notes/ghost","action":"release"}`), "not found")
 
 	// Tasks stay out of memory_list; a write-only... the reader reads tasks.
 	// notes/plain (put above) is current knowledge and the only concept
 	// memory_list shows: tasks are not current knowledge.
-	assert.Len(t, e.must("memory_list", `{"bundle":"ops"}`)["concepts"].([]any), 1, "memory_list leaves tasks out")
-	assert.Len(t, e.must("memory_list", `{"bundle":"ops","include_deprecated":true}`)["concepts"].([]any), 4, "and lists them on request")
-	reader := f.endpoint(t, f.plain["reader"])
-	assert.Len(t, reader.must("task_list", `{"bundle":"ops","status":"all"}`)["tasks"].([]any), 3)
-	assert.Contains(t, reader.fails("task_claim", `{"bundle":"ops","next":true}`), `no "write" scope`)
+	assert.Len(t, e.must(toolMemoryList, `{"bundle":"ops"}`)["concepts"].([]any), 1, "memory_list leaves tasks out")
+	assert.Len(t, e.must(toolMemoryList, `{"bundle":"ops","include_deprecated":true}`)["concepts"].([]any), 4, "and lists them on request")
+	reader := f.endpoint(t, f.plain[tokenReader])
+	assert.Len(t, reader.must(toolTaskList, `{"bundle":"ops","status":"all"}`)[keyTasks].([]any), 3)
+	assert.Contains(t, reader.fails(toolTaskClaim, `{"bundle":"ops","next":true}`), `no "write" scope`)
 
 	// Cancel and reopen (journal 027): any writer cancels an open task and
 	// reopens a closed one — a new version each; the reader does neither.
-	cancelled := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"cancel"}`)
-	assert.Equal(t, "cancelled", cancelled["status"])
-	assert.Equal(t, float64(released["version"].(float64)+1), cancelled["version"])
-	assert.Contains(t, reader.fails("task_update", `{"bundle":"ops","path":"tasks/third","action":"reopen"}`), `no "write" scope`)
-	reopened := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"reopen"}`)
-	assert.Equal(t, "open", reopened["status"])
-	assert.Equal(t, float64(released["version"].(float64)+2), reopened["version"])
+	cancelled := e.must(toolTaskUpdate, `{"bundle":"ops","path":"tasks/third","action":"cancel"}`)
+	assert.Equal(t, "cancelled", cancelled[keyStatus])
+	assert.Equal(t, intOf(released[keyVersion])+1, intOf(cancelled[keyVersion]))
+	assert.Contains(t, reader.fails(toolTaskUpdate, `{"bundle":"ops","path":"tasks/third","action":"reopen"}`), `no "write" scope`)
+	reopened := e.must(toolTaskUpdate, `{"bundle":"ops","path":"tasks/third","action":"reopen"}`)
+	assert.Equal(t, "open", reopened[keyStatus])
+	assert.Equal(t, intOf(released[keyVersion])+2, intOf(reopened[keyVersion]))
 
 	// The journal (P3b): a note is a node behind the task; the holder's
 	// lands, a fresh claim's answer carries the newest back, a read-scope
 	// token cannot leave one, another token's is refused with the holder
 	// named, and the byte budget cuts the last.
 	for i := range 12 {
-		note := e.must("task_note", fmt.Sprintf(`{"bundle":"ops","path":"tasks/third","text":"note %02d %s"}`, i, strings.Repeat("x", 200)))
-		assert.Equal(t, "tasks/third", note["path"])
+		note := e.must(toolTaskNote, fmt.Sprintf(`{"bundle":"ops","path":"tasks/third","text":"note %02d %s"}`, i, strings.Repeat("x", 200)))
+		assert.Equal(t, "tasks/third", note[keyPath])
 		assert.Positive(t, note["note"].(map[string]any)["id"])
 		assert.Contains(t, note["note"].(map[string]any), "at")
 		assert.NotContains(t, note["note"], "text", "the answer does not echo the text")
 	}
-	assert.Contains(t, reader.fails("task_note", `{"bundle":"ops","path":"tasks/third","text":"x"}`), `no "write" scope`)
-	assert.Contains(t, e.fails("task_note", `{"bundle":"ops","path":"tasks/ghost","text":"x"}`), "not found")
-	assert.Contains(t, e.fails("task_note", `{"bundle":"ops","path":"notes/plain","text":"x"}`), "not a task: notes/plain")
-	rivalPlain, _, err := f.svc.CreateToken(t.Context(), "test", "rival", []string{store.ScopeRead, store.ScopeWrite}, nil)
+	assert.Contains(t, reader.fails(toolTaskNote, `{"bundle":"ops","path":"tasks/third","text":"x"}`), `no "write" scope`)
+	assert.Contains(t, e.fails(toolTaskNote, `{"bundle":"ops","path":"tasks/ghost","text":"x"}`), "not found")
+	assert.Contains(t, e.fails(toolTaskNote, `{"bundle":"ops","path":"notes/plain","text":"x"}`), "not a task: notes/plain")
+	rivalPlain, _, err := f.svc.CreateToken(t.Context(), testCompany, "rival", []string{store.ScopeRead, store.ScopeWrite}, nil)
 	require.NoError(t, err)
 	rival := f.endpoint(t, rivalPlain)
 
 	// A fresh claim reads the journal's head back in its own request.
-	claimedAgain := e.must("task_claim", `{"bundle":"ops","path":"tasks/third"}`)
+	claimedAgain := e.must(toolTaskClaim, `{"bundle":"ops","path":"tasks/third"}`)
 	notes := claimedAgain["task"].(map[string]any)["notes"].([]any)
 	assert.Equal(t, true, notes[len(notes)-1].(map[string]any)["truncated"], "the last one is cut")
 	assert.Less(t, len(notes), 12, "not every note fits")
 	assert.NotContains(t, notes[0], "truncated", "the newest ones are whole")
 	// The holder notes freely; another token's note names the holder.
-	last := e.must("task_note", `{"bundle":"ops","path":"tasks/third","text":"the last word"}`)
-	assert.Contains(t, rival.fails("task_note", `{"bundle":"ops","path":"tasks/third","text":"rival"}`), "held by writer until")
+	last := e.must(toolTaskNote, `{"bundle":"ops","path":"tasks/third","text":"the last word"}`)
+	assert.Contains(t, rival.fails(toolTaskNote, `{"bundle":"ops","path":"tasks/third","text":"rival"}`), "held by writer until")
 	// A renewal sends no request more: it carries no notes, as before.
-	renewed = e.must("task_claim", `{"bundle":"ops","path":"tasks/third"}`)
+	renewed = e.must(toolTaskClaim, `{"bundle":"ops","path":"tasks/third"}`)
 	assert.NotContains(t, renewed["task"], "notes")
 	// Released and claimed again, the newest note is the first of the page.
-	e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"release"}`)
-	claimedAgain = e.must("task_claim", `{"bundle":"ops","path":"tasks/third"}`)
+	e.must(toolTaskUpdate, `{"bundle":"ops","path":"tasks/third","action":"release"}`)
+	claimedAgain = e.must(toolTaskClaim, `{"bundle":"ops","path":"tasks/third"}`)
 	notes = claimedAgain["task"].(map[string]any)["notes"].([]any)
 	assert.Equal(t, last["note"].(map[string]any)["id"], notes[0].(map[string]any)["id"], "newest first")
 	assert.Equal(t, "the last word", notes[0].(map[string]any)["text"])
-	assert.Equal(t, f.token(t, "writer").ID, notes[0].(map[string]any)["actor"], "a note names the token by its id, as an audit row does")
+	assert.Equal(t, f.token(t, tokenWriter).ID, notes[0].(map[string]any)["actor"], "a note names the token by its id, as an audit row does")
 	// The listing counts the journal per task: the tasks without one say 0.
-	listed := reader.must("task_list", `{"bundle":"ops","status":"all"}`)["tasks"].([]any)
+	listed := reader.must(toolTaskList, `{"bundle":"ops","status":"all"}`)[keyTasks].([]any)
 	for _, row := range listed {
 		task := row.(map[string]any)
-		if task["path"] == "tasks/third" {
-			assert.Equal(t, float64(13), task["notes"], "twelve notes and the last word")
+		if task[keyPath] == "tasks/third" {
+			assert.EqualValues(t, 13, task["notes"], "twelve notes and the last word")
 		} else {
-			assert.Equal(t, float64(0), task["notes"], "%s has no journal", task["path"])
+			assert.EqualValues(t, 0, task["notes"], "%s has no journal", task[keyPath])
 		}
 	}
 
 	// Pages: a cursor walks the listing and is bound to it.
 	for i := range 25 {
-		f.put(t, "ops", "tasks/t-"+pad(i), "---\ntype: Task\ntitle: T"+pad(i)+"\n---\nT.\n")
+		f.put(t, opsBundle, "tasks/t-"+pad(i), "---\ntype: Task\ntitle: T"+pad(i)+"\n---\nT.\n")
 	}
 	seen := map[string]bool{}
 	cursor := ""
@@ -1199,9 +1199,9 @@ func TestTaskTools(t *testing.T) {
 		if cursor != "" {
 			args += `,"cursor":` + js(cursor)
 		}
-		page := e.must("task_list", args+`}`)
-		for _, task := range page["tasks"].([]any) {
-			seen[task.(map[string]any)["path"].(string)] = true
+		page := e.must(toolTaskList, args+`}`)
+		for _, task := range page[keyTasks].([]any) {
+			seen[task.(map[string]any)[keyPath].(string)] = true
 		}
 		next, _ := page["next_cursor"].(string)
 		if next == "" {
@@ -1210,7 +1210,7 @@ func TestTaskTools(t *testing.T) {
 		cursor = next
 	}
 	assert.Len(t, seen, 28, "every task came through the pages")
-	assert.Contains(t, e.fails("task_list", `{"bundle":"ops","status":"done","cursor":`+js(cursor)+`}`), "another listing")
+	assert.Contains(t, e.fails(toolTaskList, `{"bundle":"ops","status":"done","cursor":`+js(cursor)+`}`), "another listing")
 }
 
 // The listing carries the board's order (P3g): every task answers a numeric
@@ -1219,20 +1219,20 @@ func TestTaskTools(t *testing.T) {
 // the admin API's alone.
 func TestTaskListCarriesRank(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["writer"])
+	e := f.endpoint(t, f.plain[tokenWriter])
 
-	e.must("task_create", `{"bundle":"ops","title":"First","body":"1."}`)
-	e.must("task_create", `{"bundle":"ops","title":"Second","body":"2."}`)
+	e.must(toolTaskCreate, `{"bundle":"ops","title":"First","body":"1."}`)
+	e.must(toolTaskCreate, `{"bundle":"ops","title":"Second","body":"2."}`)
 
-	tasks := e.must("task_list", `{"bundle":"ops"}`)["tasks"].([]any)
+	tasks := e.must(toolTaskList, `{"bundle":"ops"}`)[keyTasks].([]any)
 	require.Len(t, tasks, 2)
 	ranks := map[string]float64{}
 	for _, item := range tasks {
 		m := item.(map[string]any)
 		rank, ok := m["rank"].(float64)
-		require.True(t, ok, "%s: rank is a number, got %v", m["path"], m["rank"])
-		assert.Positive(t, rank, "%s carries a rank from its creation", m["path"])
-		ranks[m["path"].(string)] = rank
+		require.True(t, ok, "%s: rank is a number, got %v", m[keyPath], m["rank"])
+		assert.Positive(t, rank, "%s carries a rank from its creation", m[keyPath])
+		ranks[m[keyPath].(string)] = rank
 	}
 	assert.Greater(t, ranks["tasks/second"], ranks["tasks/first"], "created later, ranked later")
 }
@@ -1242,22 +1242,22 @@ func TestTaskListCarriesRank(t *testing.T) {
 // upgrade, new instructions) from the one it cached — without a tools/list.
 func TestWhoamiTellsTheCatalog(t *testing.T) {
 	f := newFixture(t)
-	base := New(f.svc, Options{Version: "1.2.3", Instructions: "a", Groups: []string{"memory"}})
-	who := f.served(t, base, f.plain["reader"]).must("memory_whoami", `{}`)
-	assert.Equal(t, "1.2.3", who["version"])
+	base := New(f.svc, Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory}})
+	who := f.served(t, base, f.plain[tokenReader]).must(toolMemoryWhoami, `{}`)
+	assert.Equal(t, baseVersion, who[keyVersion])
 	hash, _ := who["catalog_hash"].(string)
 	require.Len(t, hash, 16, "eight bytes in hex")
 	// The same inputs: the same hash. A changed version, instructions or
 	// groups: another one.
-	same := New(f.svc, Options{Version: "1.2.3", Instructions: "a", Groups: []string{"memory"}})
-	assert.Equal(t, hash, f.served(t, same, f.plain["reader"]).must("memory_whoami", `{}`)["catalog_hash"])
+	same := New(f.svc, Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory}})
+	assert.Equal(t, hash, f.served(t, same, f.plain[tokenReader]).must(toolMemoryWhoami, `{}`)["catalog_hash"])
 	for name, srv := range map[string]*Server{
-		"version":      New(f.svc, Options{Version: "1.2.4", Instructions: "a", Groups: []string{"memory"}}),
-		"instructions": New(f.svc, Options{Version: "1.2.3", Instructions: "b", Groups: []string{"memory"}}),
-		"groups":       New(f.svc, Options{Version: "1.2.3", Instructions: "a", Groups: []string{"memory", "lint"}}),
+		keyVersion:      New(f.svc, Options{Version: "1.2.4", Instructions: "a", Groups: []string{GroupMemory}}),
+		keyInstructions: New(f.svc, Options{Version: baseVersion, Instructions: "b", Groups: []string{GroupMemory}}),
+		"groups":        New(f.svc, Options{Version: baseVersion, Instructions: "a", Groups: []string{GroupMemory, "lint"}}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.NotEqual(t, hash, f.served(t, srv, f.plain["reader"]).must("memory_whoami", `{}`)["catalog_hash"])
+			assert.NotEqual(t, hash, f.served(t, srv, f.plain[tokenReader]).must(toolMemoryWhoami, `{}`)["catalog_hash"])
 		})
 	}
 }
@@ -1265,7 +1265,7 @@ func TestWhoamiTellsTheCatalog(t *testing.T) {
 // The feed's shape is the store's Change — identifiers and a version, never
 // content — and the input reads the schema's names.
 func TestChangesShape(t *testing.T) {
-	page := changesOutput{Changes: []service.Change{{Cursor: 1725, At: time.Unix(1_765_000_000, 0).UTC(), Kind: "concept.put", Actor: "writer", Bundle: "ops", Path: "hosts/x", Version: 3}}}
+	page := changesOutput{Changes: []service.Change{{Cursor: 1725, At: time.Unix(1_765_000_000, 0).UTC(), Kind: "concept.put", Actor: tokenWriter, Bundle: opsBundle, Path: "hosts/x", Version: 3}}}
 	raw := compact(t, page)
 	for _, key := range []string{`"cursor":1725`, `"kind":"concept.put"`, `"actor":"writer"`, `"bundle":"ops"`, `"path":"hosts/x"`, `"version":3`, `"has_more":false`, `"next_cursor":0`} {
 		assert.Contains(t, raw, key)
@@ -1302,49 +1302,49 @@ func (f *fixture) served(t *testing.T, srv *Server, token string) *endpoint {
 // answered before anything is read.
 func TestMemoryEdit(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["writer"])
+	e := f.endpoint(t, f.plain[tokenWriter])
 	file := "---\ntype: How-to\ntitle: Restore\n---\n# Restore\n\n## Backup\n\nTake the backup first.\n\n## Rollback\n\nRun the rollback script.\n\n### Notes\n\nSlow on large sets.\n"
-	e.must("memory_store", `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"runbooks/restore","content":`+js(file)+`}`)
 	edit := func(args string) map[string]any {
-		return e.must("memory_edit", `{"bundle":"ops","path":"runbooks/restore",`+args+`}`)
+		return e.must(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore",`+args+`}`)
 	}
 	content := func() string {
-		return e.must("memory_get", `{"bundle":"ops","path":"runbooks/restore"}`)["content"].(string)
+		return e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)["content"].(string)
 	}
 
 	r := edit(`"section":"Rollback","content":"Run the rollback script, then verify."`)
-	assert.Equal(t, map[string]any{"bundle": "ops", "path": "runbooks/restore", "version": float64(2), "changed": true, "op": "replace"}, r)
+	assert.Equal(t, map[string]any{keyBundle: opsBundle, keyPath: "runbooks/restore", keyVersion: float64(2), "changed": true, "op": "replace"}, r)
 	assert.Contains(t, content(), "## Rollback\n\nRun the rollback script, then verify.\n\n### Notes", "a replace keeps the subsections")
 
 	r = edit(`"section":"Verify","append":true,"content":"Check the row counts."`)
-	assert.Equal(t, float64(3), r["version"])
+	assert.EqualValues(t, 3, r[keyVersion])
 	assert.Equal(t, "append", r["op"])
 	assert.True(t, strings.HasSuffix(content(), "## Verify\n\nCheck the row counts.\n"), "appended at the end of the body: %q", content())
 
 	r = edit(`"section":"Notes","rename":"Caveats"`)
 	assert.Equal(t, "rename", r["op"])
-	assert.Equal(t, float64(4), r["version"])
+	assert.EqualValues(t, 4, r[keyVersion])
 	assert.Contains(t, content(), "### Caveats\n\nSlow on large sets.", "a rename keeps the text")
 
 	// An edit that lands the text already there changes nothing and writes
 	// no version.
 	r = edit(`"section":"Verify","content":"Check the row counts."`)
 	assert.Equal(t, false, r["changed"])
-	assert.Equal(t, float64(4), r["version"])
+	assert.EqualValues(t, 4, r[keyVersion])
 
 	r = edit(`"section":"Rollback","delete":true`)
 	assert.Equal(t, "delete", r["op"])
-	assert.Equal(t, float64(5), r["version"])
+	assert.EqualValues(t, 5, r[keyVersion])
 	assert.NotContains(t, content(), "Rollback")
 	assert.NotContains(t, content(), "Caveats", "a delete takes the subsections with it")
 	assert.Contains(t, content(), "## Backup\n\nTake the backup first.", "the rest stays")
 
 	// A stale expected_version: both versions named, nothing moves.
 	before := content()
-	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"Verify","content":"x","expected_version":3}`), "is at version 5, not 3")
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"Verify","content":"x","expected_version":3}`), "is at version 5, not 3")
 	assert.Equal(t, before, content())
 	r = edit(`"section":"Verify","content":"Check the row counts, twice.","expected_version":5`)
-	assert.Equal(t, float64(6), r["version"])
+	assert.EqualValues(t, 6, r[keyVersion])
 	assert.Equal(t, true, r["changed"])
 
 	// The combinations the schema cannot refuse.
@@ -1358,24 +1358,24 @@ func TestMemoryEdit(t *testing.T) {
 		`"section":"New","append":true,"rename":"Other","content":"x"`: "append takes a heading and text, nothing else",
 	} {
 		t.Run(args, func(t *testing.T) {
-			assert.Equal(t, "Error: memory_edit: "+want, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore",`+args+`}`))
+			assert.Equal(t, "Error: memory_edit: "+want, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore",`+args+`}`))
 		})
 	}
-	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"Ghost","content":"x"}`), "Error: memory_edit: capsa: section not found: \"Ghost\"")
-	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/missing","section":"X","content":"x"}`), "not found")
-	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ghost","path":"runbooks/restore","section":"X","content":"x"}`), "bundle not found")
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"Ghost","content":"x"}`), "Error: memory_edit: capsa: section not found: \"Ghost\"")
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/missing","section":"X","content":"x"}`), "not found")
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ghost","path":"runbooks/restore","section":"X","content":"x"}`), "bundle not found")
 	// The schema refuses the rest before the handler.
-	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore"}`), "section")
-	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","expected_version":0}`), "expected_version")
-	assert.Contains(t, e.fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","bunde":"y"}`), "bunde")
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore"}`), "section")
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","expected_version":0}`), "expected_version")
+	assert.Contains(t, e.fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"X","content":"x","bunde":"y"}`), "bunde")
 
 	// The frontmatter never moves; the reader may not; the listing has it
 	// between memory_list and memory_store.
-	get := e.must("memory_get", `{"bundle":"ops","path":"runbooks/restore"}`)
-	assert.Equal(t, "How-to", get["type"])
-	assert.Equal(t, "Restore", get["title"])
-	assert.Contains(t, f.endpoint(t, f.plain["reader"]).fails("memory_edit", `{"bundle":"ops","path":"runbooks/restore","section":"Verify","content":"x"}`), `no "write" scope`)
-	assert.Contains(t, mustNames(t, e), "memory_edit")
+	get := e.must(toolMemoryGet, `{"bundle":"ops","path":"runbooks/restore"}`)
+	assert.Equal(t, "How-to", get[keyType])
+	assert.Equal(t, "Restore", get[keyTitle])
+	assert.Contains(t, f.endpoint(t, f.plain[tokenReader]).fails(toolMemoryEdit, `{"bundle":"ops","path":"runbooks/restore","section":"Verify","content":"x"}`), `no "write" scope`)
+	assert.Contains(t, mustNames(t, e), toolMemoryEdit)
 }
 
 // memory_deprecate takes expected_version: a stale one is refused with both
@@ -1383,18 +1383,18 @@ func TestMemoryEdit(t *testing.T) {
 // sense for a concept that does not exist.
 func TestDeprecateExpectedVersion(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["writer"])
-	f.put(t, "ops", "hosts/old", "---\ntype: Host\n---\nOld.\n")
-	assert.Contains(t, e.fails("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":7}`), "is at version 1, not 7")
-	get := e.must("memory_get", `{"bundle":"ops","path":"hosts/old"}`)
-	assert.Equal(t, "stable", get["status"], "a refused deprecation changed nothing")
-	assert.Contains(t, e.fails("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":0}`), "expected_version")
-	dep := e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":1}`)
-	assert.Equal(t, "deprecated", dep["status"])
-	assert.Equal(t, float64(2), dep["version"])
+	e := f.endpoint(t, f.plain[tokenWriter])
+	f.put(t, opsBundle, "hosts/old", "---\ntype: Host\n---\nOld.\n")
+	assert.Contains(t, e.fails(toolMemoryDeprecate, `{"bundle":"ops","path":"hosts/old","expected_version":7}`), "is at version 1, not 7")
+	get := e.must(toolMemoryGet, `{"bundle":"ops","path":"hosts/old"}`)
+	assert.Equal(t, statusStable, get[keyStatus], "a refused deprecation changed nothing")
+	assert.Contains(t, e.fails(toolMemoryDeprecate, `{"bundle":"ops","path":"hosts/old","expected_version":0}`), "expected_version")
+	dep := e.must(toolMemoryDeprecate, `{"bundle":"ops","path":"hosts/old","expected_version":1}`)
+	assert.Equal(t, "deprecated", dep[keyStatus])
+	assert.EqualValues(t, 2, dep[keyVersion])
 	// Repeated with the new version: the same content, no new version.
-	dep = e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":2}`)
-	assert.Equal(t, float64(2), dep["version"])
+	dep = e.must(toolMemoryDeprecate, `{"bundle":"ops","path":"hosts/old","expected_version":2}`)
+	assert.EqualValues(t, 2, dep[keyVersion])
 }
 
 // memory_changes is the feed over the audit log: a baseline at the head when
@@ -1403,28 +1403,28 @@ func TestDeprecateExpectedVersion(t *testing.T) {
 // restriction, the byte budget, and a cursor past the head.
 func TestMemoryChanges(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["writer"])
-	reader := f.endpoint(t, f.plain["reader"])
-	f.put(t, "ops", "hosts/a", "---\ntype: Host\n---\nA.\n")
+	e := f.endpoint(t, f.plain[tokenWriter])
+	reader := f.endpoint(t, f.plain[tokenReader])
+	f.put(t, opsBundle, "hosts/a", "---\ntype: Host\n---\nA.\n")
 
 	// A baseline: no changes, next_cursor at the head; the next call from
 	// there hears only what comes next.
-	base := e.must("memory_changes", `{}`)
+	base := e.must(toolMemoryChanges, `{}`)
 	assert.Empty(t, base["changes"])
 	assert.Equal(t, false, base["has_more"])
 	head, ok := base["next_cursor"].(float64)
 	require.True(t, ok)
 	assert.Greater(t, head, float64(0), "the head of the log, after the write above")
-	nothing := e.must("memory_changes", `{"since":`+jsonNumber(head)+`}`)
+	nothing := e.must(toolMemoryChanges, `{"since":`+jsonNumber(head)+`}`)
 	assert.Empty(t, nothing["changes"])
-	assert.Equal(t, head, nothing["next_cursor"])
+	assert.Equal(t, int(head), intOf(nothing["next_cursor"]))
 
 	// Writes through other tools: a put, an edit, a deprecation, a task.
-	e.must("memory_store", `{"bundle":"ops","path":"hosts/b","content":"---\ntype: Host\n---\n# B\n\nB.\n"}`)
-	e.must("memory_edit", `{"bundle":"ops","path":"hosts/b","section":"B","content":"B, edited."}`)
-	e.must("task_create", `{"bundle":"ops","title":"Check","body":"Check it."}`)
-	e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/b","superseded_by":"hosts/a"}`)
-	page := e.must("memory_changes", `{"since":`+jsonNumber(head)+`}`)
+	e.must(toolMemoryStore, `{"bundle":"ops","path":"hosts/b","content":"---\ntype: Host\n---\n# B\n\nB.\n"}`)
+	e.must(toolMemoryEdit, `{"bundle":"ops","path":"hosts/b","section":"B","content":"B, edited."}`)
+	e.must(toolTaskCreate, `{"bundle":"ops","title":"Check","body":"Check it."}`)
+	e.must(toolMemoryDeprecate, `{"bundle":"ops","path":"hosts/b","superseded_by":"hosts/a"}`)
+	page := e.must(toolMemoryChanges, `{"since":`+jsonNumber(head)+`}`)
 	rows := page["changes"].([]any)
 	require.Len(t, rows, 4, "a write that changed nothing is not a change; each change is a row")
 	assert.Equal(t, false, page["has_more"])
@@ -1432,68 +1432,68 @@ func TestMemoryChanges(t *testing.T) {
 	var last float64
 	for i, r := range rows {
 		m := r.(map[string]any)
-		kinds = append(kinds, m["kind"].(string))
-		assert.Equal(t, "ops", m["bundle"])
-		assert.Equal(t, "writer", m["actor"], "the token's name, so a client can skip itself")
+		kinds = append(kinds, m[keyKind].(string))
+		assert.Equal(t, opsBundle, m[keyBundle])
+		assert.Equal(t, tokenWriter, m["actor"], "the token's name, so a client can skip itself")
 		assert.GreaterOrEqual(t, m["cursor"].(float64), last, "oldest first")
 		if i > 0 {
 			assert.Greater(t, m["cursor"].(float64), last)
 		}
 		last = m["cursor"].(float64)
-		for _, key := range []string{"cursor", "at", "kind", "actor", "bundle", "path", "version"} {
+		for _, key := range []string{"cursor", "at", keyKind, "actor", keyBundle, keyPath, keyVersion} {
 			assert.Contains(t, m, key, key)
 		}
 		assert.NotContains(t, m, "content")
 	}
 	assert.Equal(t, []string{"concept.put", "concept.edit", "task.create", "concept.deprecate"}, kinds)
-	assert.Equal(t, "hosts/b", rows[0].(map[string]any)["path"])
-	assert.Equal(t, float64(1), rows[0].(map[string]any)["version"])
-	assert.Equal(t, float64(2), rows[1].(map[string]any)["version"], "the version after the edit")
-	assert.Equal(t, "tasks/check", rows[2].(map[string]any)["path"])
-	assert.Equal(t, last, page["next_cursor"], "the last page ends at its last row — or at the head, which is past it")
+	assert.Equal(t, "hosts/b", rows[0].(map[string]any)[keyPath])
+	assert.EqualValues(t, 1, rows[0].(map[string]any)[keyVersion])
+	assert.EqualValues(t, 2, rows[1].(map[string]any)[keyVersion], "the version after the edit")
+	assert.Equal(t, "tasks/check", rows[2].(map[string]any)[keyPath])
+	assert.Equal(t, int(last), intOf(page["next_cursor"]), "the last page ends at its last row — or at the head, which is past it")
 
 	// Pages: a limit cuts, has_more says so, and the cursor resumes right
 	// after the last row shown.
-	p1 := e.must("memory_changes", `{"since":`+jsonNumber(head)+`,"limit":3}`)
+	p1 := e.must(toolMemoryChanges, `{"since":`+jsonNumber(head)+`,"limit":3}`)
 	assert.Len(t, p1["changes"].([]any), 3)
 	assert.Equal(t, true, p1["has_more"])
 	assert.Equal(t, rows[2].(map[string]any)["cursor"], p1["next_cursor"])
-	p2 := e.must("memory_changes", `{"since":`+jsonNumber(p1["next_cursor"])+`}`)
+	p2 := e.must(toolMemoryChanges, `{"since":`+jsonNumber(p1["next_cursor"])+`}`)
 	assert.Len(t, p2["changes"].([]any), 1)
 	assert.Equal(t, false, p2["has_more"])
 
 	// Since 0 is the beginning: everything the token may see, the fixture's
 	// writes included.
-	all := e.must("memory_changes", `{"since":0,"limit":500}`)
+	all := e.must(toolMemoryChanges, `{"since":0,"limit":500}`)
 	assert.GreaterOrEqual(t, len(all["changes"].([]any)), 4)
-	assert.Equal(t, "concept.put", all["changes"].([]any)[0].(map[string]any)["kind"])
+	assert.Equal(t, "concept.put", all["changes"].([]any)[0].(map[string]any)[keyKind])
 
 	// A bundle narrows; a foreign or unknown bundle answers as unknown.
 	f.put(t, "beta", "x", "---\ntype: Note\n---\nX.\n")
-	opsOnly := e.must("memory_changes", `{"since":0,"bundle":"ops"}`)
+	opsOnly := e.must(toolMemoryChanges, `{"since":0,"bundle":"ops"}`)
 	for _, r := range opsOnly["changes"].([]any) {
-		assert.Equal(t, "ops", r.(map[string]any)["bundle"])
+		assert.Equal(t, opsBundle, r.(map[string]any)[keyBundle])
 	}
-	assert.Contains(t, e.fails("memory_changes", `{"bundle":"ghost"}`), "Error: memory_changes: capsa: bundle not found: ghost")
-	restricted, _, err := f.svc.CreateToken(t.Context(), "test", "ops-only", []string{store.ScopeRead}, []string{"ops"})
+	assert.Contains(t, e.fails(toolMemoryChanges, `{"bundle":"ghost"}`), "Error: memory_changes: capsa: bundle not found: ghost")
+	restricted, _, err := f.svc.CreateToken(t.Context(), testCompany, "ops-only", []string{store.ScopeRead}, []string{opsBundle})
 	require.NoError(t, err)
 	rw := f.endpoint(t, restricted)
-	assert.Contains(t, rw.fails("memory_changes", `{"bundle":"beta"}`), "bundle not found: beta", "a foreign bundle answers as unknown")
-	feed := rw.must("memory_changes", `{"since":0}`)
+	assert.Contains(t, rw.fails(toolMemoryChanges, `{"bundle":"beta"}`), "bundle not found: beta", "a foreign bundle answers as unknown")
+	feed := rw.must(toolMemoryChanges, `{"since":0}`)
 	for _, r := range feed["changes"].([]any) {
-		assert.Equal(t, "ops", r.(map[string]any)["bundle"], "a foreign bundle's change never appears")
+		assert.Equal(t, opsBundle, r.(map[string]any)[keyBundle], "a foreign bundle's change never appears")
 	}
 
 	// A reader may use it; the schema refuses a string and a negative.
-	assert.NotEmpty(t, reader.must("memory_changes", `{"since":0}`)["changes"])
-	assert.Contains(t, reader.fails("memory_changes", `{"since":"1725"}`), "since")
-	assert.Contains(t, reader.fails("memory_changes", `{"since":-1}`), "since")
-	assert.Contains(t, reader.fails("memory_changes", `{"limit":0}`), "limit")
+	assert.NotEmpty(t, reader.must(toolMemoryChanges, `{"since":0}`)["changes"])
+	assert.Contains(t, reader.fails(toolMemoryChanges, `{"since":"1725"}`), "since")
+	assert.Contains(t, reader.fails(toolMemoryChanges, `{"since":-1}`), "since")
+	assert.Contains(t, reader.fails(toolMemoryChanges, `{"limit":0}`), keyLimit)
 
 	// The byte budget cuts a page, and the cursor follows the last row kept.
-	tight := New(f.svc, Options{Version: "test", MaxResultBytes: 400})
-	te := &endpoint{t: t, url: served(t, tight), token: f.plain["reader"]}
-	cut := te.must("memory_changes", `{"since":0,"limit":500}`)
+	tight := New(f.svc, Options{Version: testVersion, MaxResultBytes: 400})
+	te := &endpoint{t: t, url: served(t, tight), token: f.plain[tokenReader]}
+	cut := te.must(toolMemoryChanges, `{"since":0,"limit":500}`)
 	assert.LessOrEqual(t, len(compact(t, cut)), 400)
 	assert.Equal(t, true, cut["has_more"])
 	kept := cut["changes"].([]any)
@@ -1502,15 +1502,15 @@ func TestMemoryChanges(t *testing.T) {
 
 	// A budget that cannot hold one row is refused — not an empty page a
 	// client would read as "nothing changed".
-	tiny := New(f.svc, Options{Version: "test", MaxResultBytes: 60})
-	te2 := &endpoint{t: t, url: served(t, tiny), token: f.plain["reader"]}
-	assert.Contains(t, te2.fails("memory_changes", `{"since":0}`), "cannot hold one change's row")
+	tiny := New(f.svc, Options{Version: testVersion, MaxResultBytes: 60})
+	te2 := &endpoint{t: t, url: served(t, tiny), token: f.plain[tokenReader]}
+	assert.Contains(t, te2.fails(toolMemoryChanges, `{"since":0}`), "cannot hold one change's row")
 	// A baseline needs no row: it fits anywhere.
-	assert.Empty(t, te2.must("memory_changes", `{}`)["changes"])
+	assert.Empty(t, te2.must(toolMemoryChanges, `{}`)["changes"])
 
 	// A cursor past the head comes back with the head: nothing is lost, and
 	// a client that asked too far is pulled back to where the log ends.
-	ahead := e.must("memory_changes", `{"since":`+jsonNumber(last+1000)+`}`)
+	ahead := e.must(toolMemoryChanges, `{"since":`+jsonNumber(last+1000)+`}`)
 	assert.Empty(t, ahead["changes"])
 	assert.GreaterOrEqual(t, ahead["next_cursor"].(float64), last)
 	assert.Less(t, ahead["next_cursor"].(float64), last+1000)
@@ -1539,72 +1539,72 @@ func jsonNumber(v any) string {
 // write whose content is stored is a no-op success; changed is always said.
 func TestPutExpectedVersion(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["writer"])
+	e := f.endpoint(t, f.plain[tokenWriter])
 	file := "---\ntype: Note\ntitle: N\n---\n# N\n\nOne.\n"
 
 	// Create-only: it lands, then refuses naming the stored version.
-	r := e.must("memory_store", `{"bundle":"ops","path":"notes/n","content":`+js(file)+`,"expected_version":0}`)
+	r := e.must(toolMemoryStore, `{"bundle":"ops","path":"notes/n","content":`+js(file)+`,"expected_version":0}`)
 	assert.Equal(t, true, r["created"])
 	assert.Equal(t, true, r["changed"], "always said")
-	assert.Equal(t, float64(1), r["version"])
+	assert.EqualValues(t, 1, r[keyVersion])
 	assert.Equal(t, "Error: memory_store: notes/n exists, at version 1; memory_get it, then memory_store it with expected_version 1 — or another path",
-		e.fails("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nOther.\n","expected_version":0}`))
+		e.fails(toolMemoryStore, `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nOther.\n","expected_version":0}`))
 	// An existing path is left as it was.
-	get := e.must("memory_get", `{"bundle":"ops","path":"notes/n"}`)
-	assert.Equal(t, float64(1), get["version"])
+	get := e.must(toolMemoryGet, `{"bundle":"ops","path":"notes/n"}`)
+	assert.EqualValues(t, 1, get[keyVersion])
 
 	// A retry of the same content is a no-op success, not a conflict — the
 	// write the caller meant is stored, at or past the version it read.
 	for _, ev := range []string{`,"expected_version":1`, ``} {
-		r = e.must("memory_store", `{"bundle":"ops","path":"notes/n","content":`+js(file)+ev+`}`)
+		r = e.must(toolMemoryStore, `{"bundle":"ops","path":"notes/n","content":`+js(file)+ev+`}`)
 		assert.Equal(t, false, r["changed"], ev)
-		assert.Equal(t, float64(1), r["version"], ev)
+		assert.EqualValues(t, 1, r[keyVersion], ev)
 	}
 	// Create-only is the one refusal a retry does not soften: the concept
 	// exists, identical or not.
-	assert.Contains(t, e.fails("memory_store", `{"bundle":"ops","path":"notes/n","content":`+js(file)+`,"expected_version":0}`), "notes/n exists, at version 1")
+	assert.Contains(t, e.fails(toolMemoryStore, `{"bundle":"ops","path":"notes/n","content":`+js(file)+`,"expected_version":0}`), "notes/n exists, at version 1")
 	// A stale version with other content is a conflict, both versions named.
 	assert.Equal(t, "Error: memory_store: notes/n is at version 1, not 3; memory_get it, then write with expected_version 1",
-		e.fails("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nOther.\n","expected_version":3}`))
+		e.fails(toolMemoryStore, `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nOther.\n","expected_version":3}`))
 	// n that matches lands as a new version.
-	r = e.must("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nTwo.\n","expected_version":1}`)
+	r = e.must(toolMemoryStore, `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nTwo.\n","expected_version":1}`)
 	assert.Equal(t, true, r["changed"])
-	assert.Equal(t, float64(2), r["version"])
+	assert.EqualValues(t, 2, r[keyVersion])
 	// A missing concept with n: refused, and told how to create.
 	assert.Equal(t, "Error: memory_store: notes/missing does not exist; expected version 2 — put without expected_version, or 0, to create it",
-		e.fails("memory_store", `{"bundle":"ops","path":"notes/missing","content":"---\ntype: Note\n---\nX.\n","expected_version":2}`))
+		e.fails(toolMemoryStore, `{"bundle":"ops","path":"notes/missing","content":"---\ntype: Note\n---\nX.\n","expected_version":2}`))
 	// Absent is no check: a plain put over a changed concept lands.
-	r = e.must("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nThree.\n"}`)
-	assert.Equal(t, float64(3), r["version"])
+	r = e.must(toolMemoryStore, `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nThree.\n"}`)
+	assert.EqualValues(t, 3, r[keyVersion])
 	// The schema refuses a negative; the mapping refuses it too.
-	assert.Contains(t, e.fails("memory_store", `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nX.\n","expected_version":-1}`), "expected_version")
+	assert.Contains(t, e.fails(toolMemoryStore, `{"bundle":"ops","path":"notes/n","content":"---\ntype: Note\n---\nX.\n","expected_version":-1}`), "expected_version")
 	negative := -1
 	_, err := writeOptions(&negative)
-	assert.ErrorIs(t, err, service.ErrInvalidVersion)
+	require.ErrorIs(t, err, service.ErrInvalidVersion)
 	// A claimed task is its holder's to write: another token's put is
 	// refused, the holder named.
-	other := f.endpoint(t, f.plain["admin"])
-	other.must("task_create", `{"bundle":"ops","title":"Guarded","body":"Work."}`)
-	other.must("task_claim", `{"bundle":"ops","path":"tasks/guarded"}`)
-	text := e.fails("memory_store", `{"bundle":"ops","path":"tasks/guarded","content":"---\ntype: Task\ntitle: Guarded\nstatus: done\n---\nDone, by someone else.\n"}`)
+	other := f.endpoint(t, f.plain[tokenAdmin])
+	other.must(toolTaskCreate, `{"bundle":"ops","title":"Guarded","body":"Work."}`)
+	other.must(toolTaskClaim, `{"bundle":"ops","path":"tasks/guarded"}`)
+	text := e.fails(toolMemoryStore, `{"bundle":"ops","path":"tasks/guarded","content":"---\ntype: Task\ntitle: Guarded\nstatus: done\n---\nDone, by someone else.\n"}`)
 	assert.Contains(t, text, "Error: memory_store: capsa: the task is held by another token: tasks/guarded is held by admin until ", "the lease refused the write, the holder named: %s", text)
 	assert.Contains(t, text, "the task tools write a claimed task", text)
 	// memory_edit refuses every Task, saying who writes one.
 	assert.Equal(t, "Error: memory_edit: tasks/guarded is a task: its body is written by the task tools (task_update; task_create), not memory_edit",
-		e.fails("memory_edit", `{"bundle":"ops","path":"tasks/guarded","section":"Guarded","content":"x"}`))
+		e.fails(toolMemoryEdit, `{"bundle":"ops","path":"tasks/guarded","section":"Guarded","content":"x"}`))
 }
 
 // A deprecation of what is deprecated already changes nothing and says so.
 func TestDeprecateChanged(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["writer"])
-	f.put(t, "ops", "hosts/old", "---\ntype: Host\n---\nOld.\n")
-	d := e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old"}`)
+	e := f.endpoint(t, f.plain[tokenWriter])
+	f.put(t, opsBundle, "hosts/old", "---\ntype: Host\n---\nOld.\n")
+	d := e.must(toolMemoryDeprecate, `{"bundle":"ops","path":"hosts/old"}`)
 	assert.Equal(t, true, d["changed"])
-	assert.Equal(t, float64(2), d["version"])
-	d = e.must("memory_deprecate", `{"bundle":"ops","path":"hosts/old","expected_version":2}`)
+	assert.EqualValues(t, 2, d[keyVersion])
+	d = e.must(toolMemoryDeprecate, `{"bundle":"ops","path":"hosts/old","expected_version":2}`)
 	assert.Equal(t, false, d["changed"])
-	assert.Equal(t, float64(2), d["version"])
+	assert.EqualValues(t, 2, d[keyVersion])
 }
 
 // ---------------------------------------------------------------------------
@@ -1616,22 +1616,22 @@ func TestDeprecateChanged(t *testing.T) {
 // era.
 func TestServeTransport(t *testing.T) {
 	f := newFixture(t)
-	f.put(t, "ops", "hosts/contabo-main", conceptFile)
+	f.put(t, opsBundle, "hosts/contabo-main", conceptFile)
 	for _, version := range []string{revision, "2025-06-18"} {
 		t.Run(version, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
-			tok := f.token(t, "writer")
+			tok := f.token(t, tokenWriter)
 			ct, st := gomcp.NewInMemoryTransports()
 			done := make(chan error, 1)
 			go func() { done <- f.srv.Serve(ctx, tok, st) }()
-			client := gomcp.NewClient(&gomcp.Implementation{Name: "test", Version: "0"}, nil)
+			client := gomcp.NewClient(&gomcp.Implementation{Name: testVersion, Version: "0"}, nil)
 			cs, err := client.Connect(ctx, ct, &gomcp.ClientSessionOptions{ProtocolVersion: version})
 			require.NoError(t, err)
 			tools, err := cs.ListTools(ctx, nil)
 			require.NoError(t, err)
 			require.Len(t, tools.Tools, 17, "the writer's tools")
-			assert.Equal(t, "memory_search", tools.Tools[0].Name, "in the house order")
-			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: "memory_get", Arguments: map[string]any{"bundle": "ops", "path": "hosts/contabo-main"}})
+			assert.Equal(t, toolMemorySearch, tools.Tools[0].Name, "in the house order")
+			res, err := cs.CallTool(ctx, &gomcp.CallToolParams{Name: toolMemoryGet, Arguments: map[string]any{keyBundle: opsBundle, keyPath: "hosts/contabo-main"}})
 			require.NoError(t, err)
 			require.False(t, res.IsError)
 			text := res.Content[0].(*gomcp.TextContent).Text
@@ -1651,13 +1651,13 @@ func TestServeTransport(t *testing.T) {
 
 func TestDiscover(t *testing.T) {
 	f := newFixture(t)
-	status, env := f.endpoint(t, f.plain["reader"]).rpc("server/discover", "")
+	status, env := f.endpoint(t, f.plain[tokenReader]).rpc("server/discover", "")
 	require.Equal(t, http.StatusOK, status)
 	assert.Equal(t, "complete", env.Result.ResultType, "every result carries resultType")
 	assert.Contains(t, env.Result.SupportedVersions, revision)
 	info, _ := env.Result.Meta["io.modelcontextprotocol/serverInfo"].(map[string]any)
-	assert.Equal(t, "capsa", info["name"])
-	assert.Equal(t, "test", info["version"])
+	assert.Equal(t, "capsa", info[keyName])
+	assert.Equal(t, testVersion, info[keyVersion])
 	assert.Equal(t, cacheTTL, 60*1000, "a minute: an edited CAPSA_TOOLS or an upgrade is seen within minutes")
 	assert.Equal(t, DefaultInstructions, env.Result.Instructions)
 	assert.Equal(t, cacheTTL, env.Result.TTLMs)
@@ -1665,7 +1665,7 @@ func TestDiscover(t *testing.T) {
 
 	// A client on a version the server does not speak is told which ones it
 	// does: a JSON-RPC error for a modern version, 400 for an old one.
-	e := f.endpoint(t, f.plain["reader"])
+	e := f.endpoint(t, f.plain[tokenReader])
 	ask := func(version string) (int, string) {
 		body := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` + version + `",` +
 			`"io.modelcontextprotocol/clientInfo":{"name":"t","version":"0"},"io.modelcontextprotocol/clientCapabilities":{}}}}`
@@ -1695,7 +1695,7 @@ func TestDiscover(t *testing.T) {
 // (the acceptance test of 2026-12-06 met that one).
 func TestUnknownMethodIsAJSONRPCError(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["reader"])
+	e := f.endpoint(t, f.plain[tokenReader])
 	body := []byte(`{"jsonrpc":"2.0","id":1,"method":"memory_nothing","params":{"query":"x"}}`)
 	status, raw := e.post("memory_nothing", body, nil)
 	assert.Equal(t, http.StatusNotFound, status, raw)
@@ -1706,7 +1706,7 @@ func TestUnknownMethodIsAJSONRPCError(t *testing.T) {
 
 func TestTransportRules(t *testing.T) {
 	f := newFixture(t)
-	e := f.endpoint(t, f.plain["reader"])
+	e := f.endpoint(t, f.plain[tokenReader])
 
 	// The gate comes first: no token, the transport is never reached.
 	status, _ := f.endpoint(t, "").request("tools/list", "")
@@ -1767,11 +1767,11 @@ func TestSDKLogger(t *testing.T) {
 		err   error
 		quiet bool
 	}{
-		"a cancelled run":    {"server run cancelled", context.Canceled, true},
+		"a cancelled run":    {errRunCancelled, context.Canceled, true},
 		"a real error":       {"failed to connect", io.ErrUnexpectedEOF, false},
 		"another line":       {"server session ended with error", context.Canceled, false},
-		"a run that failed":  {"server run cancelled", errors.New("boom"), false},
-		"no error attribute": {"server run cancelled", nil, false},
+		"a run that failed":  {errRunCancelled, errors.New("boom"), false},
+		"no error attribute": {errRunCancelled, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs.Reset()
@@ -1790,7 +1790,7 @@ func TestSDKLogger(t *testing.T) {
 	// Through a group and attributes, the rule holds.
 	grouped := h.WithGroup("sdk").WithAttrs([]slog.Attr{slog.String("server", "capsa")})
 	logs.Reset()
-	r := slog.NewRecord(time.Now(), slog.LevelError, "server run cancelled", 0)
+	r := slog.NewRecord(time.Now(), slog.LevelError, errRunCancelled, 0)
 	r.AddAttrs(slog.Any("error", context.Canceled))
 	require.NoError(t, grouped.Handle(t.Context(), r))
 	assert.Empty(t, logs.String())
@@ -1811,6 +1811,9 @@ func itoa(n int) string {
 }
 
 func pad(i int) string { return fmt.Sprintf("%03d", i) }
+
+// intOf reads a whole number the JSON carried as a float64.
+func intOf(v any) int { return int(v.(float64)) }
 
 func compact(t *testing.T, v any) string {
 	t.Helper()
