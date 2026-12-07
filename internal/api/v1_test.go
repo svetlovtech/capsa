@@ -29,7 +29,7 @@ type v1Fix struct {
 func newV1Fix(t *testing.T) v1Fix {
 	t.Helper()
 	svc, h, admin := adminAPI(t)
-	for _, slug := range []string{"ops", "else"} {
+	for _, slug := range []string{slugOps, "else"} {
 		r := call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"`+slug+`"}`)
 		require.Equal(t, http.StatusCreated, r.status, r.raw)
 	}
@@ -50,7 +50,7 @@ func newV1Fix(t *testing.T) v1Fix {
 		_, _, err := svc.PutConcept(t.Context(), tok, slug, "howto/x", "---\ntype: How-to\n---\nДеплой\nШаг один.\n")
 		require.NoError(t, err)
 	}
-	_, err = svc.TaskCreate(t.Context(), tok, "ops", service.TaskInput{Path: "tasks/first", Title: "First", Body: "1. Do it"})
+	_, err = svc.TaskCreate(t.Context(), tok, slugOps, service.TaskInput{Path: "tasks/first", Title: titleFirst, Body: "1. Do it"})
 	require.NoError(t, err)
 	f.episode, err = svc.Remember(t.Context(), tok, "ops", "a note waiting in the queue")
 	require.NoError(t, err)
@@ -67,7 +67,7 @@ func v1Body(rt route) string {
 	case "/bundles/{slug}/lint/fix POST":
 		return `{}`
 	case "/bundles/{slug}/tasks POST":
-		return `{"title":"Second","path":"tasks/second"}`
+		return bodyTaskSecond
 	case "/bundles/{slug}/tasks/claim-next POST":
 		return ``
 	case "/bundles/{slug}/tasks/notes POST":
