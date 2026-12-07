@@ -10,6 +10,10 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
+// removedLine stands in for the line of a key that was removed: it is
+// dropped, never stored.
+const removedLine = "\x00"
+
 // setFrontmatterKeys returns the content with the top-level frontmatter keys
 // set, rewriting only the lines that change so a diff stays small (§4:
 // a producer should not re-serialize what it did not change). An empty value
@@ -17,50 +21,58 @@ import (
 // endings, a byte order mark — stays byte for byte.
 func setFrontmatterKeys(content string, kv map[string]string) (string, error) {
 	return editFrontmatter(content, func(lines []string, nl string) []string {
-		// Edit existing top-level lines in place, in a fixed order; collect
-		// the new keys. A removed line becomes removed and is dropped below.
-		const removed = "\x00"
-		var missing []string
-		for _, key := range slices.Sorted(maps.Keys(kv)) {
-			val, found := kv[key], false
-			for i, line := range lines {
-				if !strings.HasPrefix(line, key+":") {
-					continue
-				}
-				found = true
-				if val == "" {
-					lines[i] = removed
-				} else {
-					lines[i] = key + ": " + val + lineBreak(line)
-				}
-			}
-			if !found && val != "" {
-				missing = append(missing, key+": "+val)
-			}
-		}
-		out := make([]string, 0, len(lines)+len(missing))
-		for _, line := range lines {
-			if line != removed {
-				out = append(out, line)
-			}
-		}
-		// New keys go right after `type:`, else at the end of the block, with
-		// the line break of the line they follow.
-		at, br := len(out), nl
-		for i, line := range out {
-			if strings.HasPrefix(line, "type:") {
-				at, br = i+1, lineBreak(line)
-				break
-			}
-		}
-		if at == len(out) && len(out) > 0 {
-			br = lineBreak(out[len(out)-1])
-		}
-		for i, l := range missing {
-			out = slices.Insert(out, at+i, l+br)
-		}
-		return out
+		lines, missing := setKeyLines(lines, kv)
+		return insertKeyLines(lines, missing, nl)
 	})
+}
+
+// setKeyLines rewrites the lines of the keys that are already there, in a
+// fixed order, and answers the lines without the removed ones and the keys
+// that are missing — `key: value`, to be inserted by insertKeyLines.
+func setKeyLines(lines []string, kv map[string]string) (out, missing []string) {
+	for _, key := range slices.Sorted(maps.Keys(kv)) {
+		val, found := kv[key], false
+		for i, line := range lines {
+			if !strings.HasPrefix(line, key+":") {
+				continue
+			}
+			found = true
+			if val == "" {
+				lines[i] = removedLine
+			} else {
+				lines[i] = key + ": " + val + lineBreak(line)
+			}
+		}
+		if !found && val != "" {
+			missing = append(missing, key+": "+val)
+		}
+	}
+	out = make([]string, 0, len(lines))
+	for _, line := range lines {
+		if line != removedLine {
+			out = append(out, line)
+		}
+	}
+	return out, missing
+}
+
+// insertKeyLines puts the missing keys right after `type:`, else at the end
+// of the block, each with the line break of the line it follows.
+func insertKeyLines(out, missing []string, nl string) []string {
+	at, br := len(out), nl
+	for i, line := range out {
+		if strings.HasPrefix(line, "type:") {
+			at, br = i+1, lineBreak(line)
+			break
+		}
+	}
+	if at == len(out) && len(out) > 0 {
+		br = lineBreak(out[len(out)-1])
+	}
+	for i, l := range missing {
+		out = slices.Insert(out, at+i, l+br)
+	}
+	return out
 }
 
 // editFrontmatter returns the content with the lines of its frontmatter
