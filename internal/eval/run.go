@@ -244,6 +244,37 @@ var ErrNoBundle = errors.New("capsa eval: the bundle is not stored")
 // search is logged like any agent's. A failed import leaves what it wrote,
 // as every import does, and the error says how far it came.
 func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, error) {
+	rep := newReport(opts)
+	if err := refuseArm(opts); err != nil {
+		return nil, err
+	}
+	// The gate is recorded before anything is asked of the store: its sum
+	// is the file's from before the import.
+	if opts.Gate != nil {
+		rep.Gate = opts.Gate.Record()
+	}
+	// No memory returns here: nothing of the corpus is its to read.
+	if opts.Baseline == BaselineNone {
+		return runBaseline(ctx, svc, opts, rep)
+	}
+	if err := scanCorpus(opts, rep); err != nil {
+		return nil, err
+	}
+	if err := importCorpus(ctx, svc, opts, rep); err != nil {
+		return nil, err
+	}
+	// The full context reads the bundle the import stored — or the one that
+	// was there — and asks no search.
+	if opts.Baseline != "" {
+		return runBaseline(ctx, svc, opts, rep)
+	}
+	return runArm(ctx, svc, opts, rep)
+}
+
+// newReport is the report before anything ran: its arm as the options name it
+// — the door, the hits asked (DefaultLimit for none), the fusion and the prior
+// as they name themselves — and the binary.
+func newReport(opts *Options) *Report {
 	rep := &Report{
 		Schema: Schema, At: time.Now().UTC(),
 		Arm:    Arm{Mode: opts.Mode, Reranker: opts.Reranker, Limit: max(opts.Limit, 1), Modes: map[string]int{}, Configuration: opts.Configuration},
@@ -259,71 +290,95 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 	if opts.Prior != nil {
 		rep.Arm.Prior = opts.Prior.String()
 	}
+	return rep
+}
+
+// refuseArm is the arm that cannot score, refused before the import costs
+// anything: a fusion by an absolute bound with no BM25Max, the substring arm
+// without the engine's literal lookup, a full-context arm with no window to
+// fill. nil: the arm can be asked.
+func refuseArm(opts *Options) error {
 	// An arm that cannot score is refused before the import costs anything.
 	if opts.Arm != nil && opts.Arm.Fusion == ArmFusionAbs && opts.BM25Max == nil {
-		return nil, ErrNoBM25Max
+		return ErrNoBM25Max
 	}
 	// So is the substring arm without the engine's literal lookup.
 	if opts.Arm != nil && IsSubstring(opts.Arm.Fusion) && opts.Literal == nil {
-		return nil, ErrNoLiteral
+		return ErrNoLiteral
 	}
 	// So is a full-context arm with no window to fill.
 	if opts.Baseline == BaselineFull && opts.ContextTokens < 1 {
-		return nil, ErrNoWindow
+		return ErrNoWindow
 	}
-	// The gate is recorded before anything is asked of the store: its sum
-	// is the file's from before the import.
-	if opts.Gate != nil {
-		rep.Gate = opts.Gate.Record()
-	}
-	// No memory returns here: nothing of the corpus is its to read.
-	if opts.Baseline == BaselineNone {
-		return runBaseline(ctx, svc, opts, rep)
-	}
-	// With NoImport and no directory there is nothing to scan: the bundle is
-	// Slug's, and Files stays 0 — nothing was counted.
+	return nil
+}
+
+// scanCorpus counts the directory's files into the report. With NoImport and
+// no directory there is nothing to scan: the bundle is Slug's, and Files
+// stays 0 — nothing was counted.
+func scanCorpus(opts *Options, rep *Report) error {
 	rep.Corpus = Corpus{Slug: opts.Slug}
 	if opts.Corpus != "" || !opts.NoImport {
 		b, err := okf.ScanBundle(opts.Corpus)
 		if err != nil {
-			return nil, fmt.Errorf("the corpus: %w", err)
+			return fmt.Errorf("the corpus: %w", err)
 		}
 		rep.Corpus.Files = len(b.Concepts) + len(b.NonConcepts)
 	}
+	return nil
+}
+
+// importCorpus imports the corpus unless NoImport reads the bundle as stored,
+// then finds the bundle among the installation's: the report's Import is what
+// the import did, its Corpus what the bundle holds. A bundle that is not
+// stored is ErrNoBundle.
+func importCorpus(ctx context.Context, svc *service.Service, opts *Options, rep *Report) error {
 	if !opts.NoImport {
-		start := time.Now()
-		st, err := svc.ImportBundle(ctx, opts.Actor, opts.Corpus, opts.Slug, false, opts.Wrap)
-		if st != nil {
-			rep.Import = Import{Ran: true, Concepts: st.Concepts, Created: st.Created, Updated: st.Updated,
-				Unchanged: st.Unchanged, PendingChunks: st.Pending}
+		if err := importAndIndex(ctx, svc, opts, rep); err != nil {
+			return err
 		}
-		if err != nil {
-			return nil, fmt.Errorf("%w — created %d, updated %d, unchanged %d of %d concepts; what it wrote stands, and the same run finishes it: an import is not atomic",
-				err, rep.Import.Created, rep.Import.Updated, rep.Import.Unchanged, rep.Import.Concepts)
-		}
-		if opts.IndexStep != nil {
-			step, err := opts.IndexStep(ctx)
-			rep.Import.Embedded, rep.Import.Failed = step.Embedded, step.Failed
-			if err != nil {
-				return nil, fmt.Errorf("the import's indexing step: %w", err)
-			}
-		}
-		rep.Import.WallSeconds = round1(float64(time.Since(start)) / float64(time.Second))
 	}
 	bundles, err := svc.ListBundles(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list bundles: %w", err)
+		return fmt.Errorf("list bundles: %w", err)
 	}
 	i := slices.IndexFunc(bundles, func(b service.BundleInfo) bool { return b.Slug == opts.Slug })
 	if i < 0 {
-		return nil, fmt.Errorf("%w: %s (import it: the same command without --no-import)", ErrNoBundle, opts.Slug)
+		return fmt.Errorf("%w: %s (import it: the same command without --no-import)", ErrNoBundle, opts.Slug)
 	}
 	rep.Corpus.Concepts, rep.Corpus.PendingChunks = bundles[i].Concepts, bundles[i].Pending
-	// The full context reads the bundle the import stored — or the one that
-	// was there — and asks no search.
-	if opts.Baseline != "" {
-		return runBaseline(ctx, svc, opts, rep)
+	return nil
+}
+
+// importAndIndex is the import of the corpus and its indexing step, in one
+// wall. A failed import leaves what it wrote, as every import does, and the
+// error says how far it came.
+func importAndIndex(ctx context.Context, svc *service.Service, opts *Options, rep *Report) error {
+	start := time.Now()
+	st, err := svc.ImportBundle(ctx, opts.Actor, opts.Corpus, opts.Slug, false, opts.Wrap)
+	if st != nil {
+		rep.Import = Import{Ran: true, Concepts: st.Concepts, Created: st.Created, Updated: st.Updated,
+			Unchanged: st.Unchanged, PendingChunks: st.Pending}
 	}
+	if err != nil {
+		return fmt.Errorf("%w — created %d, updated %d, unchanged %d of %d concepts; what it wrote stands, and the same run finishes it: an import is not atomic",
+			err, rep.Import.Created, rep.Import.Updated, rep.Import.Unchanged, rep.Import.Concepts)
+	}
+	if opts.IndexStep != nil {
+		step, err := opts.IndexStep(ctx)
+		rep.Import.Embedded, rep.Import.Failed = step.Embedded, step.Failed
+		if err != nil {
+			return fmt.Errorf("the import's indexing step: %w", err)
+		}
+	}
+	rep.Import.WallSeconds = round1(float64(time.Since(start)) / float64(time.Second))
+	return nil
+}
+
+// runArm is the run that asks: a prior is fed first, every question is one
+// search, and the answers are scored — the shape, the nDCG@10 and the prior's
+// figures beside the metrics, the columns of a split when the run names one.
+func runArm(ctx context.Context, svc *service.Service, opts *Options, rep *Report) (*Report, error) {
 	// The process itself asks: every bundle, no token of the installation.
 	tok := &store.Token{Name: opts.Actor}
 	// A prior is fed first: the dev half's answers, for its counter or its
@@ -333,53 +388,18 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 			return nil, err
 		}
 	}
-	arm := make(map[string]Hits, len(opts.Questions))
-	walls := make([]float64, 0, len(opts.Questions))
-	hits, bytes := 0, 0
-	for i, q := range opts.Questions {
-		start := time.Now()
-		var res *service.Result
-		switch {
-		case opts.Arm != nil && IsSubstring(opts.Arm.Fusion):
-			res, err = askSubstring(ctx, svc, tok, q.Question, rep.Arm.Limit, opts.Arm.Fusion, opts.Literal)
-		case opts.Arm != nil && IsShape(opts.Arm.Fusion):
-			res, err = askShape(ctx, svc, tok, q, rep.Arm.Limit, opts.Arm.Fusion, opts.Shape)
-		default:
-			res, err = ask(ctx, svc, tok, q.Question, rep.Arm.Limit, opts.Arm, opts.BM25Max)
-		}
-		walls = append(walls, float64(time.Since(start).Microseconds())/1e3)
-		if err != nil {
-			// A question is private material: an error quoting it is not
-			// shown — the product's never do (rule 1), and this holds it.
-			if q.Question != "" && strings.Contains(err.Error(), q.Question) {
-				err = errors.New("the search failed")
-			}
-			return nil, fmt.Errorf("question %d of %d: %w", i+1, len(opts.Questions), err)
-		}
-		if opts.Prior != nil {
-			if err := opts.Prior.rerank(ctx, res.Hits); err != nil {
-				return nil, fmt.Errorf("question %d of %d: %w", i+1, len(opts.Questions), err)
-			}
-		}
-		hits, bytes = hits+len(res.Hits), bytes+answerBytes(res.Hits)
-		paths := make([]string, 0, len(res.Hits))
-		for i := range res.Hits {
-			paths = append(paths, res.Hits[i].Path)
-		}
-		arm[q.ID] = Hits{Paths: paths, Mode: res.Mode}
-		rep.Arm.Modes[res.Mode]++
-		if res.Reranker != "" {
-			rep.Arm.Reranker = res.Reranker
-		}
-	}
-	s, err := Score(opts.Questions, arm)
+	a, err := askAll(ctx, svc, opts, rep, tok)
 	if err != nil {
 		return nil, err
 	}
-	rep.record(s, arm, walls)
-	rep.Answer = Answer{Hits: mean(float64(hits), len(walls)), Bytes: mean(float64(bytes), len(walls))}
-	rep.Shape = shapeFigures(arm, opts.Shape)
-	rep.NDCG10 = ndcg10(opts.Questions, arm, opts.Split)
+	s, err := Score(opts.Questions, a.arm)
+	if err != nil {
+		return nil, err
+	}
+	rep.record(s, a.arm, a.walls)
+	rep.Answer = Answer{Hits: mean(float64(a.hits), len(a.walls)), Bytes: mean(float64(a.bytes), len(a.walls))}
+	rep.Shape = shapeFigures(a.arm, opts.Shape)
+	rep.NDCG10 = ndcg10(opts.Questions, a.arm, opts.Split)
 	if opts.Prior != nil {
 		rep.Prior = opts.Prior.figures()
 	}
@@ -390,6 +410,74 @@ func Run(ctx context.Context, svc *service.Service, opts *Options) (*Report, err
 		}
 	}
 	return rep, nil
+}
+
+// asked is what the questions' answers gave: each answer's paths and mode in
+// the arm, the wall of each search, and the hits and the bytes of them all.
+type asked struct {
+	arm   map[string]Hits
+	walls []float64
+	hits  int
+	bytes int
+}
+
+// askAll asks every question of the arm, a prior re-ranking each answer before
+// it is kept, and keeps the walls of the searches.
+func askAll(ctx context.Context, svc *service.Service, opts *Options, rep *Report, tok *store.Token) (asked, error) {
+	a := asked{arm: make(map[string]Hits, len(opts.Questions)), walls: make([]float64, 0, len(opts.Questions))}
+	for i, q := range opts.Questions {
+		start := time.Now()
+		res, err := askOne(ctx, svc, tok, q, rep.Arm.Limit, opts)
+		a.walls = append(a.walls, float64(time.Since(start).Microseconds())/1e3)
+		if err != nil {
+			return a, hiddenQuestion(i, len(opts.Questions), q.Question, err)
+		}
+		if opts.Prior != nil {
+			if err := opts.Prior.rerank(ctx, res.Hits); err != nil {
+				return a, fmt.Errorf("question %d of %d: %w", i+1, len(opts.Questions), err)
+			}
+		}
+		a.keep(res, q.ID, rep)
+	}
+	return a, nil
+}
+
+// askOne is one question's search by the arm it is asked of: the substring's,
+// the shape's or the door's own.
+func askOne(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, opts *Options) (*service.Result, error) {
+	switch {
+	case opts.Arm != nil && IsSubstring(opts.Arm.Fusion):
+		return askSubstring(ctx, svc, tok, q.Question, limit, opts.Arm.Fusion, opts.Literal)
+	case opts.Arm != nil && IsShape(opts.Arm.Fusion):
+		return askShape(ctx, svc, tok, q, limit, opts.Arm.Fusion, opts.Shape)
+	default:
+		return ask(ctx, svc, tok, q.Question, limit, opts.Arm, opts.BM25Max)
+	}
+}
+
+// hiddenQuestion is a question's error with the question hidden. A question
+// is private material: an error quoting it is not shown — the product's never
+// do (rule 1), and this holds it.
+func hiddenQuestion(i, n int, question string, err error) error {
+	if question != "" && strings.Contains(err.Error(), question) {
+		err = errors.New("the search failed")
+	}
+	return fmt.Errorf("question %d of %d: %w", i+1, n, err)
+}
+
+// keep keeps one answer: its paths and its mode in the arm, its hits and its
+// bytes in the sums, and the reranker the search named.
+func (a *asked) keep(res *service.Result, id string, rep *Report) {
+	a.hits, a.bytes = a.hits+len(res.Hits), a.bytes+answerBytes(res.Hits)
+	paths := make([]string, 0, len(res.Hits))
+	for i := range res.Hits {
+		paths = append(paths, res.Hits[i].Path)
+	}
+	a.arm[id] = Hits{Paths: paths, Mode: res.Mode}
+	rep.Arm.Modes[res.Mode]++
+	if res.Reranker != "" {
+		rep.Arm.Reranker = res.Reranker
+	}
 }
 
 // runBaseline is a run of one of the two baselines (baselines.go): no

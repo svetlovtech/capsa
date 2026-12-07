@@ -126,31 +126,8 @@ func Fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit,
 	for _, c := range u {
 		vmax, fmax = max(vmax, unit(c.v)), max(fmax, c.f)
 	}
-	switch a.Fusion {
-	case ArmFusionAbs:
-		for _, c := range u {
-			c.score = 0.5*unit(c.v) + 0.5*unit(ratio(c.f, bm25max))
-		}
-	case ArmRRF60:
-		for _, c := range u {
-			if c.rv > 0 {
-				c.score += 1 / (rrfK + float64(c.rv))
-			}
-			if c.rf > 0 {
-				c.score += 1 / (rrfK + float64(c.rf))
-			}
-		}
-	case ArmW06:
-		for _, c := range u {
-			c.score = 0.6*ratio(c.v, vmax) + 0.4*ratio(c.f, fmax)
-		}
-	case ArmMaxMin03:
-		for _, c := range u {
-			v, f := unit(c.v), ratio(c.f, fmax)
-			c.score = max(v, f) + 0.3*min(v, f)
-		}
-	default:
-		return nil, fmt.Errorf("%w: %q — %s", ErrUnknownArm, a.Fusion, strings.Join(Arms, ", "))
+	if err := scoreBy(a, u, bm25max, vmax, fmax); err != nil {
+		return nil, err
 	}
 	slices.SortStableFunc(u, func(x, y *candidate) int { return cmp.Compare(y.score, x.score) })
 	out := make([]service.Hit, 0, len(u))
@@ -162,6 +139,63 @@ func Fuse(a Fusion, vector, word []service.Hit, bm25max float64) ([]service.Hit,
 		out = Cut(out, CutTop, CutShare)
 	}
 	return out, nil
+}
+
+// scoreBy gives every chunk of the union its fused score by the fusion: the
+// bound is fusion-abs's alone, vmax and fmax the legs' best. A fusion that is
+// no arm is ErrUnknownArm.
+func scoreBy(a Fusion, u []*candidate, bm25max, vmax, fmax float64) error {
+	switch a.Fusion {
+	case ArmFusionAbs:
+		scoreAbs(u, bm25max)
+	case ArmRRF60:
+		scoreRRF(u)
+	case ArmW06:
+		scoreWeighted(u, vmax, fmax)
+	case ArmMaxMin03:
+		scoreMaxMin(u, fmax)
+	default:
+		return fmt.Errorf("%w: %q — %s", ErrUnknownArm, a.Fusion, strings.Join(Arms, ", "))
+	}
+	return nil
+}
+
+// scoreAbs is fusion-abs: a half of the vector score in [0, 1] and a half of
+// the word score over the query's BM25 bound, in [0, 1].
+func scoreAbs(u []*candidate, bm25max float64) {
+	for _, c := range u {
+		c.score = 0.5*unit(c.v) + 0.5*unit(ratio(c.f, bm25max))
+	}
+}
+
+// scoreRRF is rrf-60: a reciprocal of each rank the chunk has in a leg — the
+// one it has none in adds nothing.
+func scoreRRF(u []*candidate) {
+	for _, c := range u {
+		if c.rv > 0 {
+			c.score += 1 / (rrfK + float64(c.rv))
+		}
+		if c.rf > 0 {
+			c.score += 1 / (rrfK + float64(c.rf))
+		}
+	}
+}
+
+// scoreWeighted is w-06: 0.6 of the vector score over the vector leg's best
+// and 0.4 of the word score over the word leg's.
+func scoreWeighted(u []*candidate, vmax, fmax float64) {
+	for _, c := range u {
+		c.score = 0.6*ratio(c.v, vmax) + 0.4*ratio(c.f, fmax)
+	}
+}
+
+// scoreMaxMin is max-min-03: the greater of the unit vector score and the word
+// score over the word leg's best, and three tenths of the lesser.
+func scoreMaxMin(u []*candidate, fmax float64) {
+	for _, c := range u {
+		v, f := unit(c.v), ratio(c.f, fmax)
+		c.score = max(v, f) + 0.3*min(v, f)
+	}
 }
 
 // Cut keeps, of the first top hits in their order, the ones scoring at least
@@ -270,25 +304,12 @@ func ask(ctx context.Context, svc *service.Service, tok *store.Token, text strin
 		}
 		return askPPR(ctx, svc, tok, text, limit, a.Fusion)
 	}
-	// A leg is asked by the name the query takes and answers by the
-	// service's own: the words are asked as "word" and answer as "fts".
-	var legs [2][]service.Hit
-	for i, leg := range [2][2]string{{service.ModeVector, "vector"}, {service.ModeWord, "fts"}} {
-		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: leg[0], SkipRerank: true})
-		if err != nil {
-			return nil, fmt.Errorf("the %s leg: %w", leg[0], err)
-		}
-		if res.Mode != leg[1] {
-			// The product's fallback is the vector arm's own; a fusion
-			// of the words with the words is no arm. The reason names
-			// no query.
-			return nil, fmt.Errorf("%w: the %s leg answered as %s", ErrLegFellBack, leg[0], res.Mode)
-		}
-		legs[i] = res.Hits
+	legs, err := twoLegs(ctx, svc, tok, text, limit)
+	if err != nil {
+		return nil, err
 	}
 	var bound float64
 	if a.Fusion == ArmFusionAbs {
-		var err error
 		if bound, err = bm25max(ctx, text); err != nil {
 			return nil, err
 		}
@@ -298,6 +319,29 @@ func ask(ctx context.Context, svc *service.Service, tok *store.Token, text strin
 		return nil, err
 	}
 	return &service.Result{Mode: FusionMode, Hits: fused}, nil
+}
+
+// twoLegs asks a fusion's two legs apart: a leg is asked by the name the
+// query takes and answers by the service's own — the vector leg by name, so
+// that a fallback is seen — as a server without a reranker answers them
+// (SkipRerank: the fusion is without a model). A leg that answered as another
+// refuses the arm.
+func twoLegs(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int) ([2][]service.Hit, error) {
+	var legs [2][]service.Hit
+	for i, leg := range [2][2]string{{service.ModeVector, ModeVector}, {service.ModeWord, ModeFTS}} {
+		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: leg[0], SkipRerank: true})
+		if err != nil {
+			return legs, fmt.Errorf("the %s leg: %w", leg[0], err)
+		}
+		if res.Mode != leg[1] {
+			// The product's fallback is the vector arm's own; a fusion
+			// of the words with the words is no arm. The reason names
+			// no query.
+			return legs, fmt.Errorf("%w: the %s leg answered as %s", ErrLegFellBack, leg[0], res.Mode)
+		}
+		legs[i] = res.Hits
+	}
+	return legs, nil
 }
 
 // Answer is what an answer holds, as a mean over the questions asked: its
