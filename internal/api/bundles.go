@@ -45,7 +45,7 @@ func (h *Handler) createBundle(w http.ResponseWriter, r *http.Request) {
 		respond(w, nil, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": out.ID, "slug": out.Slug, "title": out.Title, "description": out.Description})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"id": out.ID, "slug": out.Slug, keyTitle: out.Title, keyDescription: out.Description})
 }
 
 func (h *Handler) deleteBundle(w http.ResponseWriter, r *http.Request) {

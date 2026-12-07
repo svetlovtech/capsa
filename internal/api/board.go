@@ -60,7 +60,7 @@ func (h *Handler) taskEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"bundle": v.Bundle, "path": v.Path, "title": v.Title, "status": v.Status, "version": v.Version, "changed": v.Changed,
+		keyBundle: v.Bundle, keyPath: v.Path, keyTitle: v.Title, keyStatus: v.Status, keyVersion: v.Version, "changed": v.Changed,
 	})
 }
 
@@ -88,7 +88,7 @@ func (h *Handler) taskMove(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := h.svc.MoveTask(service.WithCaller(r.Context(), entryCaller()), actorToken(r), slug, req)
 	if err == nil {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"bundle": v.Bundle, "path": v.Path, "status": v.Status, "version": v.Version})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{keyBundle: v.Bundle, keyPath: v.Path, keyStatus: v.Status, keyVersion: v.Version})
 		return
 	}
 	// The card as it is now: read after the refusal, so a move that landed
