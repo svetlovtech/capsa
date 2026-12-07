@@ -17,17 +17,17 @@ func TestSearchGrepFindsAnIdentifierAsWritten(t *testing.T) {
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
 	for path, chunk := range map[string]*chunkSpec{
-		"notes/changes": {heading: "The queue", text: "The worker calls memoryChanges before the mark."},
-		"notes/setting": {heading: "Settings", text: "CAPSA_FTS_NORM=1 normalises the words."},
-		"notes/other":   {heading: "Other", text: "Nothing of an identifier here."},
+		pathNotesChanges: {heading: "The queue", text: "The worker calls memoryChanges before the mark."},
+		"notes/setting":  {heading: "Settings", text: "CAPSA_FTS_NORM=1 normalises the words."},
+		"notes/other":    {heading: "Other", text: "Nothing of an identifier here."},
 	} {
 		seedChunk(t, r, seedFull(t, r, kb, &conceptSpec{path: path}), chunk)
 	}
 	require.NoError(t, r.EnsureSubstring(ctx))
 	for needle, want := range map[string][]string{
-		"memoryChanges": {"notes/changes"},
-		"MEMORYCHANGES": {"notes/changes"}, // whatever the case
-		"Changes":       {"notes/changes"}, // a part of the identifier: no term of the index
+		"memoryChanges": {pathNotesChanges},
+		"MEMORYCHANGES": {pathNotesChanges},
+		"Changes":       {pathNotesChanges},
 		"CAPSA_FTS_":    {"notes/setting"}, // the tokeniser cuts at `_`; the text keeps it
 		"trmlpqx":       nil,
 	} {
@@ -41,7 +41,7 @@ func TestSearchGrepFindsAnIdentifierAsWritten(t *testing.T) {
 
 	// A bundle outside the restriction answers nothing and sends no request;
 	// a needle of nothing asks nothing.
-	other := seedBundle(t, r, "other")
+	other := seedBundle(t, r, slugOther)
 	hits, err = r.SearchGrep(ctx, "memoryChanges", &Filter{BundleIDs: []string{other.ID}}, 10)
 	require.NoError(t, err)
 	assert.Empty(t, hits, "the restriction holds on the literal lookup")
