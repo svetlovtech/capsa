@@ -184,7 +184,6 @@ export default function StateScreen() {
   if (!health && !status && !error) {
     return (
       <View title="State">
-        <ScreenSwitch screens={SYSTEM_SCREENS} />
         <Loading what="the state of the instance" />
       </View>
     )
