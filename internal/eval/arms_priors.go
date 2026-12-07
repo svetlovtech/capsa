@@ -173,24 +173,34 @@ func (p *Prior) prepare(ctx context.Context, svc *service.Service, tok *store.To
 		if !slices.Contains(o.Split.Dev, q.ID) {
 			continue
 		}
-		res, err := svc.Search(ctx, tok, &service.Query{Text: q.Question, Limit: limit})
-		if err != nil {
-			// A question is private material: an error quoting it is not
-			// shown, as in Run.
-			if q.Question != "" && strings.Contains(err.Error(), q.Question) {
-				err = errors.New("the feed search failed")
-			}
-			return fmt.Errorf("the prior's feed, question %d: %w", p.fed+1, err)
+		if err := p.feed(ctx, svc, tok, q, limit); err != nil {
+			return err
 		}
-		p.fed++
-		for i := range res.Hits {
-			if p.Name == PriorUse {
-				p.counts[priorKey(&res.Hits[i])]++
-				continue
-			}
-			if _, err := p.concept(ctx, &res.Hits[i]); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+// feed asks one question of the dev half and feeds the prior with its answer:
+// use counts what its first hits gave, age reads each hit's concept for its
+// date. An error names the count of questions fed before it, never a question.
+func (p *Prior) feed(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int) error {
+	res, err := svc.Search(ctx, tok, &service.Query{Text: q.Question, Limit: limit})
+	if err != nil {
+		// A question is private material: an error quoting it is not
+		// shown, as in Run.
+		if q.Question != "" && strings.Contains(err.Error(), q.Question) {
+			err = errors.New("the feed search failed")
+		}
+		return fmt.Errorf("the prior's feed, question %d: %w", p.fed+1, err)
+	}
+	p.fed++
+	for i := range res.Hits {
+		if p.Name == PriorUse {
+			p.counts[priorKey(&res.Hits[i])]++
+			continue
+		}
+		if _, err := p.concept(ctx, &res.Hits[i]); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -212,45 +222,67 @@ func (p *Prior) rerank(ctx context.Context, hits []service.Hit) error {
 			keys = append(keys, k)
 		}
 	}
-	bonus := make(map[string]float64, len(keys))
-	if p.Name != PriorAge {
-		// The count and the links are divided by the answer's best.
-		best := 0.0
-		for _, k := range keys {
-			v := float64(p.counts[k])
-			if p.Name == PriorLinks {
-				c, err := p.concept(ctx, &service.Hit{Bundle: bundleOf(k), Path: pathOf(k)})
-				if err != nil {
-					return err
-				}
-				v = float64(c.in)
-			}
-			bonus[k] = p.Lambda * v
-			best = max(best, v)
-		}
-		if best > 0 {
-			for k := range bonus {
-				bonus[k] /= best
-			}
-		}
-	} else {
-		for _, k := range keys {
-			c, err := p.concept(ctx, &service.Hit{Bundle: bundleOf(k), Path: pathOf(k)})
-			if err != nil {
-				return err
-			}
-			days := 0.0
-			if !c.date.IsZero() && !p.reference.IsZero() {
-				days = max(p.reference.Sub(c.date).Hours()/24, 0)
-			}
-			bonus[k] = math.Exp(-p.Lambda * days)
-		}
+	bonus, err := p.bonusOf(ctx, keys)
+	if err != nil {
+		return err
 	}
 	for i := range hits {
 		hits[i].Score += float32(bonus[priorKey(&hits[i])])
 	}
 	slices.SortStableFunc(hits, func(a, b service.Hit) int { return cmp.Compare(b.Score, a.Score) })
 	return nil
+}
+
+// bonusOf is the prior's bonus for each key, by its kind: the count and the
+// links are divided by the answer's best; age is the exponential of its days.
+func (p *Prior) bonusOf(ctx context.Context, keys []string) (map[string]float64, error) {
+	if p.Name == PriorAge {
+		return p.ageBonus(ctx, keys)
+	}
+	return p.countBonus(ctx, keys)
+}
+
+// countBonus is the count's or the links' bonus, each multiplied by λ and
+// divided by the answer's best.
+func (p *Prior) countBonus(ctx context.Context, keys []string) (map[string]float64, error) {
+	bonus := make(map[string]float64, len(keys))
+	best := 0.0
+	for _, k := range keys {
+		v := float64(p.counts[k])
+		if p.Name == PriorLinks {
+			c, err := p.concept(ctx, &service.Hit{Bundle: bundleOf(k), Path: pathOf(k)})
+			if err != nil {
+				return nil, err
+			}
+			v = float64(c.in)
+		}
+		bonus[k] = p.Lambda * v
+		best = max(best, v)
+	}
+	if best > 0 {
+		for k := range bonus {
+			bonus[k] /= best
+		}
+	}
+	return bonus, nil
+}
+
+// ageBonus is the age's bonus: exp(−λ · days) from the concept's newest date
+// to the prior's clock, a date either side leaves at zero days.
+func (p *Prior) ageBonus(ctx context.Context, keys []string) (map[string]float64, error) {
+	bonus := make(map[string]float64, len(keys))
+	for _, k := range keys {
+		c, err := p.concept(ctx, &service.Hit{Bundle: bundleOf(k), Path: pathOf(k)})
+		if err != nil {
+			return nil, err
+		}
+		days := 0.0
+		if !c.date.IsZero() && !p.reference.IsZero() {
+			days = max(p.reference.Sub(c.date).Hours()/24, 0)
+		}
+		bonus[k] = math.Exp(-p.Lambda * days)
+	}
+	return bonus, nil
 }
 
 // concept reads a concept once: its incoming links and its date, through the
@@ -395,29 +427,10 @@ func ndcg10(qs []Question, arm map[string]Hits, sp *Split) *NDCGColumns {
 		if !ok {
 			continue
 		}
-		want := make(map[string]struct{}, len(q.Gold))
-		for _, g := range q.Gold {
-			_, rest, found := strings.Cut(g, "/")
-			if !found {
-				continue
-			}
-			want[strings.TrimSuffix(rest, ".md")] = struct{}{}
-		}
-		files := distinct(hits.Paths)
-		dcg := 0.0
-		for i, f := range files[:min(len(files), 10)] {
-			if _, gold := want[f]; gold {
-				dcg += 1 / math.Log2(float64(i+2))
-			}
-		}
-		idcg := 0.0
-		for i := range min(len(want), 10) {
-			idcg += 1 / math.Log2(float64(i+2))
-		}
-		if idcg == 0 {
+		x, ok := ndcgOf(q, hits)
+		if !ok {
 			continue
 		}
-		x := dcg / idcg
 		all = append(all, x)
 		if sp != nil {
 			if slices.Contains(sp.Dev, q.ID) {
@@ -429,6 +442,36 @@ func ndcg10(qs []Question, arm map[string]Hits, sp *Split) *NDCGColumns {
 	}
 	out.All, out.Dev, out.Holdout = pct(all), pct(dev), pct(holdout)
 	return out
+}
+
+// ndcgOf is a question's nDCG@10: its DCG over its ideal, a gain of 1 for a
+// gold file among the first ten distinct files of its answer. ok is false
+// when there is no ideal to divide by — no gold file the tool's spelling
+// names — and the question is left out of the samples.
+func ndcgOf(q Question, hits Hits) (x float64, ok bool) {
+	want := make(map[string]struct{}, len(q.Gold))
+	for _, g := range q.Gold {
+		_, rest, found := strings.Cut(g, "/")
+		if !found {
+			continue
+		}
+		want[strings.TrimSuffix(rest, ".md")] = struct{}{}
+	}
+	files := distinct(hits.Paths)
+	dcg := 0.0
+	for i, f := range files[:min(len(files), 10)] {
+		if _, gold := want[f]; gold {
+			dcg += 1 / math.Log2(float64(i+2))
+		}
+	}
+	idcg := 0.0
+	for i := range min(len(want), 10) {
+		idcg += 1 / math.Log2(float64(i+2))
+	}
+	if idcg == 0 {
+		return 0, false
+	}
+	return dcg / idcg, true
 }
 
 // pct is the mean of the samples as a share, to one decimal; 0 without one.

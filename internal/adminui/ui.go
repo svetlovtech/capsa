@@ -42,6 +42,10 @@ const CSP = "default-src 'self'; connect-src 'self'; img-src 'self' data:; base-
 // cannot fail.
 var assets = sub(content, "static")
 
+// indexHTML is the console's page: what the root answers, what a path with no
+// extension answers, and what is revalidated on every load.
+const indexHTML = "index.html"
+
 func sub(fsys fs.FS, dir string) fs.FS {
 	s, err := fs.Sub(fsys, dir)
 	if err != nil {
@@ -80,8 +84,8 @@ func Handler() http.Handler {
 		name := cleanPath(r.URL.Path)
 		var file, cache string
 		switch {
-		case name == "" || name == "index.html":
-			file, cache = "index.html", "no-cache"
+		case name == "" || name == indexHTML:
+			file, cache = indexHTML, "no-cache"
 		case strings.HasPrefix(name, "assets/"):
 			file, cache = name, "public, max-age=31536000, immutable"
 		case name == "favicon.svg":
@@ -91,7 +95,7 @@ func Handler() http.Handler {
 			return
 		case !strings.Contains(name, "."):
 			// A route of the application: the page, and the History API does the rest.
-			file, cache = "index.html", "no-cache"
+			file, cache = indexHTML, "no-cache"
 		default:
 			http.Error(w, "not found", http.StatusNotFound)
 			return

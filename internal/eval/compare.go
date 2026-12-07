@@ -196,37 +196,59 @@ func Compare(before, after *Scored, beforeName, afterName string) (*Comparison, 
 		return nil, fmt.Errorf("%w: %s and %s, %d ids in both", ErrDifferentQuestions, beforeName, afterName, common(before.Rank, after.Rank))
 	}
 	c := &Comparison{Schema: Schema, Before: beforeName, After: afterName, Answerable: before.Answerable}
-	diffs := []struct {
-		name          string
-		before, after float64
-	}{
+	c.Metrics = metricDiffs(before, after)
+	c.ByCategory = categoryDiffs(before, after)
+	c.pair(before, after)
+	return c, nil
+}
+
+// metricDiff is one metric's value on each side.
+type metricDiff struct {
+	name          string
+	before, after float64
+}
+
+// metricDiffs is every metric before and after, with its difference at the
+// metric's decimals. A negative has no rank: a column of a split counts the
+// negatives returned as well.
+func metricDiffs(before, after *Scored) []MetricDiff {
+	vals := []metricDiff{
 		{"R@1", before.Metrics.R1, after.Metrics.R1},
 		{"R@3", before.Metrics.R3, after.Metrics.R3},
 		{"R@5", before.Metrics.R5, after.Metrics.R5},
 		{"R@10", before.Metrics.R10, after.Metrics.R10},
-		{"MRR@10", before.Metrics.MRR10, after.Metrics.MRR10},
+		{mrr10Metric, before.Metrics.MRR10, after.Metrics.MRR10},
 	}
 	if !before.column {
-		// A negative has no rank: a column of a split counts none.
-		diffs = append(diffs, struct {
-			name          string
-			before, after float64
-		}{"negative_returned", float64(before.Metrics.NegativesReturned), float64(after.Metrics.NegativesReturned)})
+		vals = append(vals, metricDiff{"negative_returned", float64(before.Metrics.NegativesReturned), float64(after.Metrics.NegativesReturned)})
 	}
-	for _, m := range diffs {
-		c.Metrics = append(c.Metrics, MetricDiff{Metric: m.name, Before: m.before, After: m.after, Diff: difference(m.after, m.before, decimalsOf(m.name))})
+	out := make([]MetricDiff, 0, len(vals))
+	for _, m := range vals {
+		out = append(out, MetricDiff{Metric: m.name, Before: m.before, After: m.after, Diff: difference(m.after, m.before, decimalsOf(m.name))})
 	}
+	return out
+}
+
+// categoryDiffs is R@5 by category for the categories both documents have, in
+// before's order.
+func categoryDiffs(before, after *Scored) []CategoryDiff {
 	afterBy := make(map[string]CategoryScore, len(after.ByCategory))
 	for _, cat := range after.ByCategory {
 		afterBy[cat.Category] = cat
 	}
+	var out []CategoryDiff
 	for _, b := range before.ByCategory {
 		if a, ok := afterBy[b.Category]; ok {
-			c.ByCategory = append(c.ByCategory, CategoryDiff{Category: b.Category, Before: b.R5, After: a.R5, Diff: difference(a.R5, b.R5, 1), N: b.N})
+			out = append(out, CategoryDiff{Category: b.Category, Before: b.R5, After: a.R5, Diff: difference(a.R5, b.R5, 1), N: b.N})
 		}
 	}
-	// In the order of the ids: a sum of reciprocals depends on it at the
-	// last digit.
+	return out
+}
+
+// pair fills the ranks changed, the paired counts of each cut and the drop
+// from one walk of the ids, in their order: a sum of reciprocals depends on
+// it at the last digit.
+func (c *Comparison) pair(before, after *Scored) {
 	var withinBefore, withinAfter, both [len(cuts)]int
 	var reciprocal [2]float64
 	for _, id := range slices.Sorted(maps.Keys(before.Rank)) {
@@ -247,7 +269,6 @@ func Compare(before, after *Scored, beforeName, afterName string) (*Comparison, 
 		c.Paired = append(c.Paired, Paired{Cut: k, Both: both[i], OnlyBefore: withinBefore[i] - both[i], OnlyAfter: withinAfter[i] - both[i]})
 	}
 	c.Drop = Drop{R5: withinBefore[1] - withinAfter[1], MRR10: rounded(reciprocal[0]-reciprocal[1], 3)}
-	return c, nil
 }
 
 // OnHoldout sets the same comparison over the holdout's questions alone, by a
@@ -378,9 +399,13 @@ func figure(v float64, decimals int) string { return strconv.FormatFloat(v, 'f',
 
 // decimalsOf is the decimals a metric is recorded with: MRR@10 three, a
 // count none, a recall one.
+// mrr10Metric is the mean reciprocal rank at ten: the name a gate judges
+// it by, a comparison's column and the metric's decimals.
+const mrr10Metric = "MRR@10"
+
 func decimalsOf(metric string) int {
 	switch metric {
-	case "MRR@10":
+	case mrr10Metric:
 		return 3
 	case "negative_returned":
 		return 0

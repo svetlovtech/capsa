@@ -99,16 +99,28 @@ func (g *Gate) whole() error {
 		return errors.New("no name")
 	case g.Set == "":
 		return errors.New("no set")
-	case g.Metric != "R@5" && g.Metric != "MRR@10":
+	case !judgedMetric(g.Metric):
 		return errors.New("the metric is R@5 or MRR@10")
 	case g.Arm == "":
 		return errors.New("no arm")
-	case g.MaxDrop < 0 || math.IsNaN(g.MaxDrop) || math.IsInf(g.MaxDrop, 0):
+	case !countOfQuestions(g.MaxDrop):
 		return errors.New("max_drop_questions is a number of questions, 0 or more")
 	case strings.TrimSpace(g.Decision) == "":
 		return errors.New("no decision")
 	}
 	return nil
+}
+
+// judgedMetric says whether a gate judges by a metric this binary knows: R@5
+// or MRR@10.
+func judgedMetric(metric string) bool {
+	return metric == "R@5" || metric == mrr10Metric
+}
+
+// countOfQuestions says whether a gate's max_drop_questions is what it names:
+// a number of questions, 0 or more — neither NaN nor infinite.
+func countOfQuestions(v float64) bool {
+	return v >= 0 && !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
 // Record is what a run's JSON carries of the gate as read at its start.
@@ -173,7 +185,7 @@ func (c *Comparison) Judge(g *Gate, split *Split, after *Scored) error {
 	}
 	hold := c.Holdout
 	drop := float64(hold.Drop.R5)
-	if g.Metric == "MRR@10" {
+	if g.Metric == mrr10Metric {
 		drop = rounded(hold.Drop.MRR10, 3)
 	}
 	hold.MaxDrop, hold.Regression = g.MaxDrop, drop > g.MaxDrop
