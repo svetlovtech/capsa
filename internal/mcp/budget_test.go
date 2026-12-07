@@ -87,5 +87,5 @@ func TestSearchUnderOneHitOverMCP(t *testing.T) {
 	assert.LessOrEqual(t, len(compact(t, answer)), budgetFloor, "the answer is within the budget")
 	assert.Empty(t, answer["hits"], "not one hit fits: the answer holds none")
 	assert.Equal(t, true, answer["truncated"], "the answer says it was cut")
-	assert.Equal(t, float64(1), answer["hits_dropped"], "and how many hits it left out")
+	assert.EqualValues(t, 1, answer["hits_dropped"], "and how many hits it left out")
 }
