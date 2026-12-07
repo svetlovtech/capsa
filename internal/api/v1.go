@@ -43,8 +43,8 @@ const paramLimit = "limit"
 // route is one line of the table: a method, a pattern under a prefix, the
 // handler, and where the line is mounted. A line is under /api/admin behind
 // the admin scope, under /api/v1 behind scope — the least that fits it — or
-// under both. A planned line is in the table and in the document and mounted
-// nowhere: what the next step builds.
+// under both. A planned line (none today) is in the table and in the
+// document and mounted nowhere: what a next step builds.
 type route struct {
 	method, pattern string
 	scope           string
@@ -145,12 +145,15 @@ func (h *Handler) routes() []route {
 		both("GET", "/changes", store.ScopeRead, h.changes, &opDoc{summary: "The change feed, one page", kind: "changes", answer: reflect.TypeFor[*service.ChangePage](),
 			query: []queryDoc{{"since", typeInteger, "the cursor; absent is a baseline at the head, 0 the beginning"}, {keyBundle, typeString, "one bundle by its slug"}, {paramLimit, typeInteger, defaultPageDoc}, {"newest", "boolean", "the newest rows first, with no cursor: true"}}}),
 		adminOnly("GET", "/audit", h.audit),
-		// Planned, mounted nowhere — the three operations MCP has and the admin
-		// API has not. Their place in the table and in the document; the next
-		// step builds them.
-		{method: "POST", pattern: "/bundles/{slug}/episodes", scope: store.ScopeWrite, planned: true, doc: &opDoc{summary: "An episode appended to the log (memory_remember)", kind: kindEpisodes}},
-		{method: "PATCH", pattern: "/bundles/{slug}/concepts/{path...}", scope: store.ScopeWrite, planned: true, doc: &opDoc{summary: "A section's edit (memory_edit)", kind: kindConcepts}},
-		{method: "DELETE", pattern: "/bundles/{slug}/concepts/{path...}", scope: store.ScopeWrite, planned: true, doc: &opDoc{summary: "A concept deprecated, kept and readable (memory_deprecate)", kind: kindConcepts}},
+		// The three writes MCP has and the admin API has not: /api/v1 alone,
+		// their bodies the memory tools' inputs without the bundle.
+		v1Only("POST", "/bundles/{slug}/episodes", store.ScopeWrite, h.remember, &opDoc{summary: "An episode appended to the log (memory_remember)", kind: kindEpisodes, status: http.StatusCreated,
+			body: reflect.TypeFor[rememberBody](), answer: reflect.TypeFor[rememberView]()}),
+		v1Only("PATCH", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.editConcept, &opDoc{summary: "A section's edit (memory_edit)", kind: kindConcepts,
+			body: reflect.TypeFor[conceptPatchBody](), answer: reflect.TypeFor[conceptEditView]()}),
+		v1Only("DELETE", "/bundles/{slug}/concepts/{path...}", store.ScopeWrite, h.deprecateConcept, &opDoc{summary: "A concept deprecated, kept and readable (memory_deprecate)", kind: kindConcepts,
+			answer: reflect.TypeFor[*service.ConceptView](),
+			query:  []queryDoc{{keySupersededBy, typeString, "the replacement's path; empty: none"}, {keyExpectedNumber, typeInteger, "the stored version the write expects, 1 or more; absent is no check"}}}),
 	}
 }
 
