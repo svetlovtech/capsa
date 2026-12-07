@@ -12,6 +12,7 @@
   it — `read` for a read, `write` for a write — with the token's bundle restriction on every route, an index at `GET /api/v1` naming the
   routes the calling token may call, and a contract that is one document, [`docs/api/openapi.yaml`](docs/api/openapi.yaml), generated from
   the handlers' own types and kept true by a test ([`docs/api.md`](docs/api.md), [`docs/journal/043`](docs/journal/043-2026-12-07-the-automations-door-is-a-contract-generated-from-the-code.md)).
+- **eval** — [ConvoMem and BEAM](docs/eval/convomem-beam.md) add checksum-verified conversation groups and chance and literal-grep baselines.
 - **adminui** — **Notes** (`/admin/queue`): the episode log is the screen — a row a remembered note with its text on the row (two lines, the whole in the
   dialog), its age and its actor, under a bar: a window (a day, a week, a month, all), an actor, a text and «waiting only». The tick is on the row, and the
   mark is three outcomes with a line of help each — written into a concept, no change, review; a marked note carries its outcome in words and the concepts
