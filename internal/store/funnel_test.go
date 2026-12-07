@@ -60,6 +60,11 @@ func TestFunnelWalks(t *testing.T) {
 	// not 1: it is whatever the insert answered.
 	otherID, err := r.InsertEpisode(ctx, other.ID, pathElsewhere, "test", nil)
 	require.NoError(t, err)
+	// What the two pages add to the engine's diagnostics is judged from here:
+	// the diagnostics are the installation's, and what an earlier test asked
+	// of a property no index covers is not theirs.
+	const named = "the two pages filter on indexed properties alone"
+	before := engineQueries(ctx, t, r.client, "Episode.happened_at", "Audit.detail", "every Episode node", "every Audit node")
 
 	ticks, cut, err := r.WaitingTicks(ctx, b.ID, 100)
 	require.NoError(t, err)
@@ -111,7 +116,7 @@ func TestFunnelWalks(t *testing.T) {
 	assert.False(t, cut)
 
 	// Both walks stand on indexes: the engine's diagnostics name neither of
-	// their reads — not a filter on when an episode happened, not a whole label.
-	assert.Empty(t, engineNames(ctx, t, r.client, "Episode.happened_at", "Audit.detail", "every Episode node", "every Audit node"),
-		"the two pages filter on indexed properties alone")
+	// their reads — not a filter on when an episode happened, not a whole
+	// label.
+	assert.Empty(t, engineAdded(before, engineQueries(ctx, t, r.client, "Episode.happened_at", "Audit.detail", "every Episode node", "every Audit node")), named)
 }
