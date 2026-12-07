@@ -4,15 +4,15 @@ package okf
 // package may use them, and no fixture literal repeats them.
 const (
 	// Bundle file names.
-	indexName   = "index.md"
-	logName     = "log.md"
-	aName       = "a.md"
-	bName       = "b.md"
-	cName       = "c.md"
-	dName       = "d.md"
-	sName       = "s.md"
-	uName       = "u.md"
-	readmeName  = "README.md"
+	indexName  = "index.md"
+	logName    = "log.md"
+	aName      = "a.md"
+	bName      = "b.md"
+	cName      = "c.md"
+	dName      = "d.md"
+	sName      = "s.md"
+	uName      = "u.md"
+	readmeName = "README.md"
 
 	// Concept ids and link targets.
 	tasksA      = "tasks/a"
@@ -35,11 +35,11 @@ const (
 	reasonEmpty   = "empty"
 
 	// Frontmatter fragments and MIME types.
-	fmOpen       = "---\n"
-	fmCRLF       = "---\r\n"
-	fmBadType    = "---\ntype: [oops\n---\n"
-	fmTypeX      = "type: x\n"
-	fmTypeXDoc   = "---\ntype: x\n---\n"
+	fmOpen     = "---\n"
+	fmCRLF     = "---\r\n"
+	fmBadType  = "---\ntype: [oops\n---\n"
+	fmTypeX    = "type: x\n"
+	fmTypeXDoc = "---\ntype: x\n---\n"
 
 	// Rule ids and finding keys named more than twice.
 	ruleW006      = "OKF-W006"
