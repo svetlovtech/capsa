@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 func texts(hits []Hit) []string {
@@ -46,27 +47,27 @@ func TestSearchVectorRanksTheConfiguredModelsChunks(t *testing.T) {
 	r := NewDim(testdb.NewDim(t, FirstVectorDim), FirstVectorDim) // a graph made before the model was recorded is 1024 wide
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
-	ops := seedBundle(t, r, "ops")
-	chat := seedFull(t, r, kb, &conceptSpec{path: "services/chat", typ: "Playbook", title: "chat", description: "the bridge"})
+	ops := seedBundle(t, r, slugOps)
+	chat := seedFull(t, r, kb, &conceptSpec{path: "services/chat", typ: typePlaybook, title: chatName, description: "the bridge"})
 	joy := seedFull(t, r, kb, &conceptSpec{path: "services/joy"})
 	lab := seedFull(t, r, ops, &conceptSpec{path: "hosts/dev-lab"})
 	legacy := seedFull(t, r, kb, &conceptSpec{path: "old/legacy"})
 	foreign := seedFull(t, r, kb, &conceptSpec{path: "other/model"})
-	seedChunk(t, r, chat, &chunkSpec{heading: "chat", text: "chat chunk", vec: unitAt(FirstVectorDim, 0), model: "m"})
-	seedChunk(t, r, chat, &chunkSpec{ord: 1, heading: "chat", text: "second chunk", vec: unitAt(FirstVectorDim, 7), model: "m"})
+	seedChunk(t, r, chat, &chunkSpec{heading: chatName, text: textChatChunk, vec: unitAt(FirstVectorDim, 0), model: "m"})
+	seedChunk(t, r, chat, &chunkSpec{ord: 1, heading: chatName, text: textSecondChunk, vec: unitAt(FirstVectorDim, 7), model: "m"})
 	seedChunk(t, r, chat, &chunkSpec{ord: 2, text: "pending chunk"})
-	seedChunk(t, r, joy, &chunkSpec{text: "joy chunk", vec: unitAt(FirstVectorDim, 7), model: "m"})
-	seedChunk(t, r, lab, &chunkSpec{text: "lab chunk", vec: unitAt(FirstVectorDim, 0), model: "m"})
-	seedChunk(t, r, legacy, &chunkSpec{text: "legacy chunk", vec: unitAt(FirstVectorDim, 7)}) // made before the model was recorded
-	seedChunk(t, r, foreign, &chunkSpec{text: "other chunk", vec: unitAt(FirstVectorDim, 7), model: "other"})
+	seedChunk(t, r, joy, &chunkSpec{text: textJoyChunk, vec: unitAt(FirstVectorDim, 7), model: "m"})
+	seedChunk(t, r, lab, &chunkSpec{text: textLabChunk, vec: unitAt(FirstVectorDim, 0), model: "m"})
+	seedChunk(t, r, legacy, &chunkSpec{text: textLegacyChunk, vec: unitAt(FirstVectorDim, 7)}) // made before the model was recorded
+	seedChunk(t, r, foreign, &chunkSpec{text: "other chunk", vec: unitAt(FirstVectorDim, 7), model: modelOther})
 
 	q := unitAt(FirstVectorDim, 7)
 	hits, err := r.SearchVector(ctx, q, &Filter{EmbeddingModel: "m"}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 5, "every chunk of the model's and of no recorded model; pending and another model's are left out")
-	assert.Equal(t, []string{"second chunk", "joy chunk", "legacy chunk", "chat chunk", "lab chunk"}, texts(hits))
-	assert.Equal(t, Hit{ConceptID: chat, BundleID: kb.ID, BundleSlug: "kb", Path: "services/chat", Type: "Playbook", Title: "chat",
-		Description: "the bridge", Status: "stable", Ord: 1, Heading: "chat", Text: "second chunk", Version: 1, Score: 1, EmbeddingModel: "m"}, hits[0])
+	assert.Equal(t, []string{textSecondChunk, textJoyChunk, textLegacyChunk, textChatChunk, textLabChunk}, texts(hits))
+	assert.Equal(t, Hit{ConceptID: chat, BundleID: kb.ID, BundleSlug: "kb", Path: "services/chat", Type: typePlaybook, Title: chatName,
+		Description: "the bridge", Status: okf.StatusStable, Ord: 1, Heading: chatName, Text: textSecondChunk, Version: 1, Score: 1, EmbeddingModel: "m"}, hits[0])
 	assert.InDelta(t, 0.0, hits[3].Score, 1e-6, "orthogonal: a cosine of zero")
 	assert.Nil(t, hits[3].StaleAfter)
 	assert.Equal(t, "m", hits[0].EmbeddingModel, "a hit names the model that made its vector")
@@ -81,15 +82,15 @@ func TestSearchVectorRanksTheConfiguredModelsChunks(t *testing.T) {
 		models[h.Text] = h.EmbeddingModel
 	}
 	assert.Equal(t, map[string]string{
-		"chat chunk": "m", "second chunk": "m", "joy chunk": "m", "lab chunk": "m", "other chunk": "other",
-		"pending chunk": "", "legacy chunk": "",
+		textChatChunk: "m", textSecondChunk: "m", textJoyChunk: "m", textLabChunk: "m", "other chunk": modelOther,
+		"pending chunk": "", textLegacyChunk: "",
 	}, models)
 
 	hits, err = r.SearchVector(ctx, q, &Filter{BundleID: ops.ID, EmbeddingModel: "m"}, 10)
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
-	assert.Equal(t, Hit{ConceptID: lab, BundleID: ops.ID, BundleSlug: "ops", Path: "hosts/dev-lab", Type: "", Status: "stable",
-		Text: "lab chunk", Version: 1, EmbeddingModel: "m"}, hits[0], "the one bundle asked for; its uuid is the concept's own property")
+	assert.Equal(t, Hit{ConceptID: lab, BundleID: ops.ID, BundleSlug: slugOps, Path: "hosts/dev-lab", Type: "", Status: okf.StatusStable,
+		Text: textLabChunk, Version: 1, EmbeddingModel: "m"}, hits[0], "the one bundle asked for; its uuid is the concept's own property")
 	hits, err = r.SearchVector(ctx, q, &Filter{EmbeddingModel: "m"}, 2)
 	require.NoError(t, err)
 	assert.Len(t, hits, 2, "the limit is the candidate pool's width")
@@ -99,13 +100,13 @@ func TestSearchVectorRanksTheConfiguredModelsChunks(t *testing.T) {
 
 	for name, bad := range map[string][]float32{"short": {1, 2, 3}} {
 		_, err := r.SearchVector(ctx, bad, &Filter{EmbeddingModel: "m"}, 10)
-		assert.ErrorContains(t, err, "dimensions, want", name)
+		require.ErrorContains(t, err, "dimensions, want", name)
 	}
 	nanWide := unitAt(FirstVectorDim, 0)
 	nanWide[0] = float32(math.NaN())
 	for name, bad := range map[string][]float32{"NaN": nanWide, "zero": make([]float32, FirstVectorDim)} {
 		_, err := r.SearchVector(ctx, bad, &Filter{EmbeddingModel: "m"}, 10)
-		assert.ErrorContains(t, err, "unusable", name)
+		require.ErrorContains(t, err, "unusable", name)
 	}
 	_, err = r.SearchVector(ctx, q, &Filter{}, 10)
 	assert.ErrorContains(t, err, "needs the model", "a vector search without the model is refused: another model's chunks would be ranked beside it")
@@ -118,11 +119,11 @@ func TestSearchFiltersHoldInBothModes(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
-	ops := seedBundle(t, r, "ops")
-	ssh := seedFull(t, r, kb, &conceptSpec{path: "conventions/deploy", typ: "Playbook"})
-	port := seedFull(t, r, kb, &conceptSpec{path: "hosts/contabo-main", typ: "Host"})
-	stale := seedFull(t, r, kb, &conceptSpec{path: "conventions/old", status: "deprecated"})
-	far := seedFull(t, r, ops, &conceptSpec{path: "elsewhere"})
+	ops := seedBundle(t, r, slugOps)
+	ssh := seedFull(t, r, kb, &conceptSpec{path: pathConventionsDeploy, typ: typePlaybook})
+	port := seedFull(t, r, kb, &conceptSpec{path: pathHostsContaboMain, typ: "Host"})
+	stale := seedFull(t, r, kb, &conceptSpec{path: "conventions/old", status: okf.StatusDeprecated})
+	far := seedFull(t, r, ops, &conceptSpec{path: pathElsewhere})
 	seedChunk(t, r, ssh, &chunkSpec{text: "Прямой SSH запрещён, всё деплоится ansible'ом из репо.", vec: unit(1), model: "m"})
 	seedChunk(t, r, port, &chunkSpec{text: "Порт 8115 занят сервисом runet-ip, контейнер backend_runet_ip.", vec: unit(2), model: "m"})
 	seedChunk(t, r, stale, &chunkSpec{text: "сервисом и ansible по-старому", vec: unit(3), model: "m"})
@@ -134,7 +135,7 @@ func TestSearchFiltersHoldInBothModes(t *testing.T) {
 		name string
 		run  func(f *Filter, limit int) ([]Hit, error)
 	}{
-		{"vector", func(f *Filter, limit int) ([]Hit, error) {
+		{modeVector, func(f *Filter, limit int) ([]Hit, error) {
 			f.EmbeddingModel = "m"
 			return r.SearchVector(ctx, unit(2), f, limit)
 		}},
@@ -147,17 +148,17 @@ func TestSearchFiltersHoldInBothModes(t *testing.T) {
 		filter Filter
 		want   []string
 	}{
-		{"every bundle", Filter{}, []string{"conventions/deploy", "elsewhere", "hosts/contabo-main"}},
-		{"not current on request", Filter{IncludeNotCurrent: true}, []string{"conventions/deploy", "conventions/old", "elsewhere", "hosts/contabo-main"}},
-		{"a type", Filter{Type: "Host"}, []string{"hosts/contabo-main"}},
-		{"a tag", Filter{Tags: []string{"prod"}}, []string{"conventions/deploy"}},
-		{"another tag", Filter{Tags: []string{"dev"}}, []string{"hosts/contabo-main"}},
-		{"two tags", Filter{Tags: []string{"prod", "dev"}}, []string{"conventions/deploy", "hosts/contabo-main"}},
-		{"the restriction, no bundle named", Filter{BundleIDs: []string{kb.ID}}, []string{"conventions/deploy", "hosts/contabo-main"}},
-		{"the other restricted bundle", Filter{BundleIDs: []string{ops.ID}}, []string{"elsewhere"}},
-		{"a bundle inside the restriction", Filter{BundleID: kb.ID, BundleIDs: []string{kb.ID, ops.ID}}, []string{"conventions/deploy", "hosts/contabo-main"}},
+		{"every bundle", Filter{}, []string{pathConventionsDeploy, pathElsewhere, pathHostsContaboMain}},
+		{"not current on request", Filter{IncludeNotCurrent: true}, []string{pathConventionsDeploy, "conventions/old", pathElsewhere, pathHostsContaboMain}},
+		{"a type", Filter{Type: "Host"}, []string{pathHostsContaboMain}},
+		{"a tag", Filter{Tags: []string{"prod"}}, []string{pathConventionsDeploy}},
+		{"another tag", Filter{Tags: []string{"dev"}}, []string{pathHostsContaboMain}},
+		{"two tags", Filter{Tags: []string{"prod", "dev"}}, []string{pathConventionsDeploy, pathHostsContaboMain}},
+		{"the restriction, no bundle named", Filter{BundleIDs: []string{kb.ID}}, []string{pathConventionsDeploy, pathHostsContaboMain}},
+		{"the other restricted bundle", Filter{BundleIDs: []string{ops.ID}}, []string{pathElsewhere}},
+		{"a bundle inside the restriction", Filter{BundleID: kb.ID, BundleIDs: []string{kb.ID, ops.ID}}, []string{pathConventionsDeploy, pathHostsContaboMain}},
 		{"a bundle outside the restriction", Filter{BundleID: kb.ID, BundleIDs: []string{ops.ID}}, nil},
-		{"a bundle nobody restricted", Filter{BundleID: ops.ID}, []string{"elsewhere"}},
+		{"a bundle nobody restricted", Filter{BundleID: ops.ID}, []string{pathElsewhere}},
 	} {
 		for _, mode := range modes {
 			hits, err := mode.run(&tc.filter, 50)
@@ -181,22 +182,22 @@ func TestSearchFTSNamesNoLanguage(t *testing.T) {
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
 	for path, chunk := range map[string]*chunkSpec{
-		"notes/latin":    {heading: "Before the upgrade", text: "Take a backup of the database first."},
+		pathNotesLatin:   {heading: "Before the upgrade", text: "Take a backup of the database first."},
 		"notes/cyrillic": {heading: "Оновлення", text: "Перед оновленням зробіть резервну копію бази даних."},
-		"notes/unspaced": {heading: "升级", text: "创建备份之前先停止服务"},
+		"notes/unspaced": {heading: "升级", text: wordStopBackup},
 		"notes/rtl":      {heading: "الترقية", text: "أنشئ نسخة احتياقية قبل الترقية"},
 	} {
 		seedChunk(t, r, seedFull(t, r, kb, &conceptSpec{path: path}), chunk)
 	}
 	for query, want := range map[string]string{
-		"backup":      "notes/latin",
-		"BACKUP":      "notes/latin", // lowercased
-		"копію":       "notes/cyrillic",
-		"الترقية":     "notes/rtl",
-		"database":    "notes/latin",
-		"创建备份之前先停止服务": "notes/unspaced", // the whole run is one term
-		"备份":          "",               // …and a part of it is no term
-		"份":           "",
+		"backup":       pathNotesLatin,
+		"BACKUP":       pathNotesLatin,
+		"копію":        "notes/cyrillic",
+		"الترقية":      "notes/rtl",
+		"database":     pathNotesLatin,
+		wordStopBackup: "notes/unspaced", // the whole run is one term
+		"备份":           "",               // …and a part of it is no term
+		"份":            "",
 	} {
 		hits, err := r.SearchFTS(ctx, query, &Filter{}, 10)
 		require.NoError(t, err, query)
@@ -223,14 +224,14 @@ func TestSearchFTSMatchesWordsAsTheIndexTokenises(t *testing.T) {
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
 	hosts := seedFull(t, r, kb, &conceptSpec{path: "hosts/main"})
-	ssh := seedFull(t, r, kb, &conceptSpec{path: "conventions/deploy"})
+	ssh := seedFull(t, r, kb, &conceptSpec{path: pathConventionsDeploy})
 	seedChunk(t, r, hosts, &chunkSpec{heading: "Hosts", text: "Порт 8115 занят сервисом runet-ip, контейнер backend_runet_ip."})
 	seedChunk(t, r, ssh, &chunkSpec{heading: "Recovery", text: "Restoring the service: deployWithAnsible, всё деплоится ansible'ом."})
 
 	// An identifier splits at `_` and at `-`: `backend_runet_ip` is three
 	// terms.
 	for query, want := range map[string]int{
-		"backend_runet_ip": 1, "backend": 1, "runet": 1, "runet-ip": 1, "ip": 1, "8115": 1,
+		termBackendRunetIP: 1, queryBackend: 1, "runet": 1, "runet-ip": 1, "ip": 1, "8115": 1,
 		"backen": 0, "por": 0, // whole words: no prefix
 	} {
 		hits, err := r.SearchFTS(ctx, query, &Filter{}, 10)
@@ -238,12 +239,12 @@ func TestSearchFTSMatchesWordsAsTheIndexTokenises(t *testing.T) {
 		assert.Len(t, hits, want, "%q", query)
 	}
 	for query, want := range map[string]string{
-		"restoring": "conventions/deploy", "restore": "", "restor": "", // no stemming either
-		"recovery":          "",                   // the heading alone is not matched
-		"deployWithAnsible": "conventions/deploy", // camelCase is not split…
-		"deploy":            "",                   // …so its parts are no terms
+		"restoring": pathConventionsDeploy, "restore": "", "restor": "", // no stemming either
+		"recovery":          "", // the heading alone is not matched
+		"deployWithAnsible": pathConventionsDeploy,
+		"deploy":            "", // …so its parts are no terms
 		"WithAnsible":       "",
-		"ansible":           "conventions/deploy", "ом": "conventions/deploy", // an apostrophe separates
+		"ansible":           pathConventionsDeploy, "ом": pathConventionsDeploy,
 	} {
 		hits, err := r.SearchFTS(ctx, query, &Filter{}, 10)
 		require.NoError(t, err, query)

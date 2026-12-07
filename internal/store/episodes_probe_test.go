@@ -17,13 +17,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // episodeSource is the label's nodes of the bundle that wait: the three
 // equality filters every episode page and count stands on.
 func episodeSource(b *Bundle, preds ...helix.SourcePredicate) helix.SourcePredicate {
 	all := append([]helix.SourcePredicate{
-		helix.SourceEq("bundle_id", literal(b.ID)), helix.SourceEq("pending", true),
+		helix.SourceEq("bundle_id", literal(b.ID)), helix.SourceEq(chunkPendingProp, true),
 	}, preds...)
 	return helix.SourceAnd(all...)
 }
@@ -43,9 +44,9 @@ func probeEpisodes(t *testing.T, r *Repo, b *Bundle, n, embedded int) {
 			name := fmt.Sprintf("e%d", i)
 			props := helix.Props{
 				helix.Prop("bundle", w.Str("_b"+name, b.Slug)), helix.Prop("bundle_id", w.Str("_i"+name, b.ID)),
-				helix.Prop("content", w.Str("_c"+name, "note")), helix.Prop("actor", helix.ExprVal("agent")),
-				helix.Prop("happened_at", helix.ExprTimestamp()), helix.Prop("seq", helix.F64(float64(i+1))),
-				helix.Prop("pending", helix.ExprVal(true)), helix.Prop("embedded", helix.ExprVal(i < embedded)),
+				helix.Prop("content", w.Str("_c"+name, "note")), helix.Prop("actor", helix.ExprVal(actorAgent)),
+				helix.Prop("happened_at", helix.ExprTimestamp()), helix.Prop(auditSeqProp, helix.F64(float64(i+1))),
+				helix.Prop(chunkPendingProp, helix.ExprVal(true)), helix.Prop("embedded", helix.ExprVal(i < embedded)),
 			}
 			if i < embedded {
 				props = append(props, helix.Prop("embedding", unit(0)), helix.Prop("embedding_model", helix.ExprVal("m")))
@@ -89,27 +90,27 @@ func TestProbeEpisodeCountAndPages(t *testing.T) {
 	assert.Equal(t, int64(300), n, "count() over bundle_id, pending and embedded")
 	t.Logf("count() of 300 among 1200: %v, answered %s", time.Since(start), raw)
 	start = time.Now()
-	n, raw, err = probeCount(ctx, r, helix.SourceEq("pending", true))
+	n, raw, err = probeCount(ctx, r, helix.SourceEq(chunkPendingProp, true))
 	require.NoError(t, err)
 	assert.Equal(t, int64(1200), n)
 	t.Logf("count() of 1200 by pending: %v, answered %s", time.Since(start), raw)
 
 	start = time.Now()
-	rows, err := r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", b.ID).After("seq", 0).Desc("seq").Limit(50).
-		Props("seq", "content", "actor", "happened_at"))
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", b.ID).After(auditSeqProp, 0).Desc(auditSeqProp).Limit(50).
+		Props(auditSeqProp, "content", "actor", "happened_at"))
 	require.NoError(t, err)
 	require.Len(t, rows, 50)
-	assert.Equal(t, int64(1200), rows[0].Int64("seq"), "the newest first")
+	assert.Equal(t, int64(1200), rows[0].Int64(auditSeqProp), "the newest first")
 	t.Logf("newest 50 of 1200: %v", time.Since(start))
 
 	for _, after := range []int64{0, 600, 1150} {
 		start = time.Now()
-		rows, err = r.Rows(ctx, NewPage(helixdb.LabelEpisode).After("seq", after).
-			Where(helix.SourceEq("bundle_id", literal(b.ID))).Where(helix.SourceEq("pending", true)).Asc("seq").Limit(51).
-			Props("seq", "content", "actor", "happened_at", "embedding", "embedding_model"))
+		rows, err = r.Rows(ctx, NewPage(helixdb.LabelEpisode).After(auditSeqProp, after).
+			Where(helix.SourceEq("bundle_id", literal(b.ID))).Where(helix.SourceEq(chunkPendingProp, true)).Asc(auditSeqProp).Limit(51).
+			Props(auditSeqProp, "content", "actor", "happened_at", "embedding", "embedding_model"))
 		require.NoError(t, err)
 		require.Len(t, rows, min(51, int(1200-after)))
-		assert.Equal(t, after+1, rows[0].Int64("seq"))
+		assert.Equal(t, after+1, rows[0].Int64(auditSeqProp))
 		require.NoError(t, rows[0].Err())
 		t.Logf("queue page after %d: %v (first: embedding %v, model %q)", after, time.Since(start), rows[0].Has("embedding"), rows[0].Str("embedding_model"))
 	}
@@ -119,17 +120,17 @@ func TestProbeEpisodeCountAndPages(t *testing.T) {
 		ids = append(ids, int64(i))
 	}
 	start = time.Now()
-	rows, err = r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", b.ID).InInts("seq", ids).Props("seq"))
+	rows, err = r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", b.ID).InInts(auditSeqProp, ids).Props(auditSeqProp))
 	require.NoError(t, err)
 	assert.Len(t, rows, 200, "200 ids of the bundle")
 	t.Logf("is_in of 200 ids: %v", time.Since(start))
 	start = time.Now()
-	row, found, err := r.One(ctx, helixdb.LabelEpisode, "seq", 3, "seq", "content")
+	row, found, err := r.One(ctx, helixdb.LabelEpisode, auditSeqProp, 3, auditSeqProp, "content")
 	require.NoError(t, err)
 	require.True(t, found, "an i64 parameter finds an f64 seq")
-	assert.Equal(t, int64(3), row.Int64("seq"))
+	assert.Equal(t, int64(3), row.Int64(auditSeqProp))
 	t.Logf("one eq on seq (i64 param, f64 key): %v", time.Since(start))
-	rows, err = r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", b.ID).InInts("seq", nil).Props("seq"))
+	rows, err = r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", b.ID).InInts(auditSeqProp, nil).Props(auditSeqProp))
 	require.NoError(t, err)
 	assert.Empty(t, rows, "an empty parameter list answers no rows")
 }
@@ -149,16 +150,16 @@ func TestProbeEpisodeInsert(t *testing.T) {
 		counter, fresh := episodeCounter(w, "b")
 		props := helix.Props{
 			helix.Prop("bundle", w.Str("_slug", b.Slug)), helix.Prop("bundle_id", w.Str("_bid", b.ID)),
-			helix.Prop("content", w.Str("_content", "note")), helix.Prop("actor", w.Str("_actor", "agent")),
-			helix.Prop("happened_at", helix.ExprTimestamp()), helix.Prop("seq", helix.ExprInput(helix.ExprProp("value"))),
-			helix.Prop("pending", helix.ExprVal(true)), helix.Prop("embedded", helix.ExprVal(false)),
+			helix.Prop("content", w.Str("_content", "note")), helix.Prop("actor", w.Str("_actor", actorAgent)),
+			helix.Prop("happened_at", helix.ExprTimestamp()), helix.Prop(auditSeqProp, helix.ExprInput(helix.ExprProp("value"))),
+			helix.Prop(chunkPendingProp, helix.ExprVal(true)), helix.Prop("embedded", helix.ExprVal(false)),
 		}
 		w.When("e1", "ecb", helix.G().N(helix.NodeVar(counter)).AddN(helixdb.LabelEpisode, props))
 		w.When("e2", "ecf", helix.G().N(helix.NodeVar(fresh)).AddN(helixdb.LabelEpisode, props))
 		w.Edge("x1", "e1", "b", helixdb.EdgeHasEpisode, "e1", nil)
 		w.Edge("x2", "e2", "b", helixdb.EdgeHasEpisode, "e2", nil)
-		w.Project("s1", "e1", "seq")
-		w.Project("s2", "e2", "seq")
+		w.Project("s1", "e1", auditSeqProp)
+		w.Project("s2", "e2", auditSeqProp)
 		ans, err := r.Send(ctx, w)
 		require.NoError(t, err)
 		seq, ok := episodeSeqOf(ans)
@@ -171,11 +172,11 @@ func TestProbeEpisodeInsert(t *testing.T) {
 	w := newWrite("insert_episode")
 	w.Lookup("b", helixdb.LabelBundle, "id", w.Str("_id", "00000000-0000-0000-0000-000000000000"))
 	counter, fresh := episodeCounter(w, "b")
-	only := helix.Props{helix.Prop("seq", helix.ExprInput(helix.ExprProp("value")))}
+	only := helix.Props{helix.Prop(auditSeqProp, helix.ExprInput(helix.ExprProp("value")))}
 	w.When("e1", "ecb", helix.G().N(helix.NodeVar(counter)).AddN(helixdb.LabelEpisode, only))
 	w.When("e2", "ecf", helix.G().N(helix.NodeVar(fresh)).AddN(helixdb.LabelEpisode, only))
-	w.Project("s1", "e1", "seq")
-	w.Project("s2", "e2", "seq")
+	w.Project("s1", "e1", auditSeqProp)
+	w.Project("s2", "e2", auditSeqProp)
 	ans, err := r.Send(ctx, w)
 	require.NoError(t, err)
 	assert.False(t, ans.Has("b"))
@@ -200,18 +201,18 @@ func TestProbeEpisodeVector(t *testing.T) {
 		name := fmt.Sprintf("e%d", i)
 		w.Bind(name, helix.G().AddN(helixdb.LabelEpisode, helix.Props{
 			helix.Prop("bundle", w.Str("_s"+name, b.Slug)), helix.Prop("bundle_id", w.Str("_i"+name, b.ID)),
-			helix.Prop("content", w.Str("_c"+name, "note")), helix.Prop("actor", helix.ExprVal("agent")),
-			helix.Prop("happened_at", helix.ExprTimestamp()), helix.Prop("seq", helix.F64(float64(i+1))),
-			helix.Prop("pending", helix.ExprVal(true)), helix.Prop("embedded", helix.ExprVal(true)),
+			helix.Prop("content", w.Str("_c"+name, "note")), helix.Prop("actor", helix.ExprVal(actorAgent)),
+			helix.Prop("happened_at", helix.ExprTimestamp()), helix.Prop(auditSeqProp, helix.F64(float64(i+1))),
+			helix.Prop(chunkPendingProp, helix.ExprVal(true)), helix.Prop("embedded", helix.ExprVal(true)),
 			helix.Prop("embedding", unit(axis)), helix.Prop("embedding_model", helix.ExprVal("m")),
 		}))
 	}
 	w.Bind("e3", helix.G().AddN(helixdb.LabelEpisode, helix.Props{ // another model's vector, along axis 0 too
 		helix.Prop("bundle", w.Str("_s3", b.Slug)), helix.Prop("bundle_id", w.Str("_i3", b.ID)),
-		helix.Prop("content", w.Str("_c3", "note")), helix.Prop("actor", helix.ExprVal("agent")),
-		helix.Prop("happened_at", helix.ExprTimestamp()), helix.Prop("seq", helix.F64(4)),
-		helix.Prop("pending", helix.ExprVal(true)), helix.Prop("embedded", helix.ExprVal(true)),
-		helix.Prop("embedding", unit(0)), helix.Prop("embedding_model", helix.ExprVal("other")),
+		helix.Prop("content", w.Str("_c3", "note")), helix.Prop("actor", helix.ExprVal(actorAgent)),
+		helix.Prop("happened_at", helix.ExprTimestamp()), helix.Prop(auditSeqProp, helix.F64(4)),
+		helix.Prop(chunkPendingProp, helix.ExprVal(true)), helix.Prop("embedded", helix.ExprVal(true)),
+		helix.Prop("embedding", unit(0)), helix.Prop("embedding_model", helix.ExprVal(modelOther)),
 	}))
 	mustSend(t, r, w)
 
@@ -223,7 +224,7 @@ func TestProbeEpisodeVector(t *testing.T) {
 			NWithLabelWhere(helixdb.LabelEpisode, episodeSource(b, helix.SourceEq("embedded", true))).
 			Where(helix.PredEq("embedding_model", model)).
 			VectorSearchNodesWithin(helixdb.LabelEpisode, "embedding", vector, kk).
-			ValueMap("$id", "seq", "$distance"))
+			ValueMap("$id", auditSeqProp, "$distance"))
 		var out map[string]json.RawMessage
 		require.NoError(t, r.read(ctx, q.Returning("hits"), &out))
 		rows, err := Rows(out["hits"])
@@ -237,27 +238,27 @@ func TestProbeEpisodeVector(t *testing.T) {
 	hits := search(unit(0), 4)
 	t.Logf("a search over 3 candidates: %v", time.Since(start))
 	require.Len(t, hits, 3, "the other model's vector is not a candidate")
-	assert.Equal(t, int64(1), hits[0].Int64("seq"), "closest first: itself, the lowest seq first among equals")
+	assert.Equal(t, int64(1), hits[0].Int64(auditSeqProp), "closest first: itself, the lowest seq first among equals")
 	assert.InDelta(t, 0, hits[0].Float64("$distance"), 1e-6, "identical vectors: distance 0")
 	assert.InDelta(t, 0.5, hits[2].Float64("$distance"), 1e-6, "orthogonal: distance 0.5")
-	t.Logf("hits (seq, distance): %d/%v %d/%v %d/%v", hits[0].Int64("seq"), hits[0].Float64("$distance"),
-		hits[1].Int64("seq"), hits[1].Float64("$distance"), hits[2].Int64("seq"), hits[2].Float64("$distance"))
+	t.Logf("hits (seq, distance): %d/%v %d/%v %d/%v", hits[0].Int64(auditSeqProp), hits[0].Float64("$distance"),
+		hits[1].Int64(auditSeqProp), hits[1].Float64("$distance"), hits[2].Int64(auditSeqProp), hits[2].Float64("$distance"))
 	hits = search(unit(1), 2)
 	require.Len(t, hits, 2)
-	assert.Equal(t, int64(3), hits[0].Int64("seq"))
+	assert.Equal(t, int64(3), hits[0].Int64(auditSeqProp))
 
 	w = newWrite("mark")
-	w.Bind("q", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceEq("seq", w.F64("_seq", 1))))
+	w.Bind("q", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceEq(auditSeqProp, w.F64("_seq", 1))))
 	w.If("m", helix.VarMinSize("q", 1), helix.G().N(helix.NodeVar("q")).
-		SetProperty("pending", helix.ExprVal(false)).SetProperty("outcome", helix.ExprVal("noop")).
+		SetProperty(chunkPendingProp, helix.ExprVal(false)).SetProperty("outcome", helix.ExprVal("noop")).
 		RemoveProperty("embedding").RemoveProperty("embedding_model").SetProperty("embedded", helix.ExprVal(false)))
 	ans, err := r.Send(ctx, w)
 	require.NoError(t, err)
 	assert.True(t, ans.Has("m"), "the lane ran")
-	row, found, err := r.One(ctx, helixdb.LabelEpisode, "seq", 1, "pending", "embedded", "outcome")
+	row, found, err := r.One(ctx, helixdb.LabelEpisode, auditSeqProp, 1, chunkPendingProp, "embedded", "outcome")
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.False(t, row.Bool("pending"))
+	assert.False(t, row.Bool(chunkPendingProp))
 	assert.False(t, row.Has("embedding"), "the vector is gone")
 	assert.Len(t, search(unit(0), 4), 2, "the marked episode is no candidate")
 
@@ -265,15 +266,15 @@ func TestProbeEpisodeVector(t *testing.T) {
 	before := countNodes(ctx, t, r, helixdb.LabelAudit)
 	w = newWrite("mark")
 	w.Bind("q", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(
-		helix.SourceEq("seq", w.F64("_seq", 1)), helix.SourceEq("pending", true))))
+		helix.SourceEq(auditSeqProp, w.F64("_seq", 1)), helix.SourceEq(chunkPendingProp, true))))
 	w.If("m", helix.VarMinSize("q", 1), helix.G().N(helix.NodeVar("q")).SetProperty("outcome", helix.ExprVal("review")))
 	w.CounterIf("m", helixdb.AuditCounter)
-	w.AuditIf("m", AuditRow{Actor: "agent", Action: "episode.consolidate"}, nil, "", nil)
+	w.AuditIf("m", AuditRow{Actor: actorAgent, Action: actionEpisodeConsolidate}, nil, "", nil)
 	ans, err = r.Send(ctx, w)
 	require.NoError(t, err)
 	assert.False(t, ans.Has("m"), "VarMinSize refused the lane")
 	assert.Equal(t, before, countNodes(ctx, t, r, helixdb.LabelAudit), "no row under a refused lane")
-	row, found, err = r.One(ctx, helixdb.LabelEpisode, "seq", 1, "outcome")
+	row, found, err = r.One(ctx, helixdb.LabelEpisode, auditSeqProp, 1, "outcome")
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, "noop", row.Str("outcome"), "nothing was written")
@@ -294,17 +295,17 @@ func TestProbeEpisodeCites(t *testing.T) {
 		eps = append(eps, name)
 		w.Bind(name, helix.G().AddN(helixdb.LabelEpisode, helix.Props{
 			helix.Prop("bundle", w.Str("_s"+name, b.Slug)), helix.Prop("bundle_id", w.Str("_i"+name, b.ID)),
-			helix.Prop("content", w.Str("_c"+name, "note")), helix.Prop("actor", helix.ExprVal("agent")),
-			helix.Prop("happened_at", helix.ExprTimestamp()), helix.Prop("seq", helix.F64(float64(i))),
-			helix.Prop("pending", helix.ExprVal(true)), helix.Prop("embedded", helix.ExprVal(false)),
+			helix.Prop("content", w.Str("_c"+name, "note")), helix.Prop("actor", helix.ExprVal(actorAgent)),
+			helix.Prop("happened_at", helix.ExprTimestamp()), helix.Prop(auditSeqProp, helix.F64(float64(i))),
+			helix.Prop(chunkPendingProp, helix.ExprVal(true)), helix.Prop("embedded", helix.ExprVal(false)),
 		}))
 	}
 	for _, path := range []string{"z", "a"} {
 		w.Bind("c"+path, helix.G().AddN(helixdb.LabelConcept, helix.Props{
-			helix.Prop("key", w.Str("_k"+path, b.Slug+"/"+path)), helix.Prop("bundle", w.Str("_bs"+path, b.Slug)),
+			helix.Prop(conceptKeyProp, w.Str("_k"+path, b.Slug+"/"+path)), helix.Prop("bundle", w.Str("_bs"+path, b.Slug)),
 			helix.Prop("bundle_id", w.Str("_bi"+path, b.ID)), helix.Prop("path", helix.ExprVal(path)),
-			helix.Prop("type", helix.ExprVal("Note")), helix.Prop("status", helix.ExprVal("stable")),
-			helix.Prop("version", helix.ExprVal(int64(1))),
+			helix.Prop("type", helix.ExprVal(typeNote)), helix.Prop("status", helix.ExprVal(okf.StatusStable)),
+			helix.Prop(extraVersion, helix.ExprVal(int64(1))),
 		}))
 	}
 	made := mustSend(t, r, w)
@@ -332,7 +333,7 @@ func TestProbeEpisodeCites(t *testing.T) {
 		source := episodeSourceLiteral(q, b)
 		q.VarAs("cites", next(q, source).
 			Bind("e").Out(helixdb.EdgeCites).Where(helix.PredEq("bundle_id", q.ParamString("_bb", b.ID))).
-			ProjectBindings(helix.ProjectNamedBinding("e", "seq", "episode"), helix.ProjectCurrentBinding("path", "path")))
+			ProjectBindings(helix.ProjectNamedBinding("e", auditSeqProp, "episode"), helix.ProjectCurrentBinding("path", "path")))
 		var out map[string]json.RawMessage
 		require.NoError(t, r.read(ctx, q.Returning("cites"), &out))
 		rows, err := Rows(out["cites"])
@@ -342,7 +343,7 @@ func TestProbeEpisodeCites(t *testing.T) {
 	start := time.Now()
 	rows := cites(func(q *helix.ReadQueryBuilder, source helix.SourcePredicate) *helix.Traversal {
 		return helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(source,
-			helix.SourceIsIn("seq", q.ParamArray("_ids", []int64{1, 2, 3}, helix.ParamTypeI64()))))
+			helix.SourceIsIn(auditSeqProp, q.ParamArray("_ids", []int64{1, 2, 3}, helix.ParamTypeI64()))))
 	})
 	t.Logf("cited by, 3 ids: %v, %d rows", time.Since(start), len(rows))
 	require.Len(t, rows, 3)
@@ -354,18 +355,18 @@ func TestProbeEpisodeCites(t *testing.T) {
 	// A page and its citations in one read, on one source: the newest two.
 	q := helix.ReadQuery("states")
 	lim := q.ParamI64("limit", int64(2))
-	source := helix.SourceAnd(helix.SourceGt("seq", q.ParamI64("_zero", 0)), helix.SourceEq("bundle_id", q.ParamString("_b", b.ID)))
-	q.VarAs("rows", helix.G().NWithLabelWhere(helixdb.LabelEpisode, source).OrderBy("seq", helix.OrderDesc).Limit(lim).
-		ValueMap("seq", "content", "actor", "happened_at"))
-	q.VarAs("cites", helix.G().NWithLabelWhere(helixdb.LabelEpisode, source).OrderBy("seq", helix.OrderDesc).Limit(lim).
+	source := helix.SourceAnd(helix.SourceGt(auditSeqProp, q.ParamI64("_zero", 0)), helix.SourceEq("bundle_id", q.ParamString("_b", b.ID)))
+	q.VarAs("rows", helix.G().NWithLabelWhere(helixdb.LabelEpisode, source).OrderBy(auditSeqProp, helix.OrderDesc).Limit(lim).
+		ValueMap(auditSeqProp, "content", "actor", "happened_at"))
+	q.VarAs("cites", helix.G().NWithLabelWhere(helixdb.LabelEpisode, source).OrderBy(auditSeqProp, helix.OrderDesc).Limit(lim).
 		Bind("e").Out(helixdb.EdgeCites).Where(helix.PredEq("bundle_id", q.ParamString("_bb", b.ID))).
-		ProjectBindings(helix.ProjectNamedBinding("e", "seq", "episode"), helix.ProjectCurrentBinding("path", "path")))
+		ProjectBindings(helix.ProjectNamedBinding("e", auditSeqProp, "episode"), helix.ProjectCurrentBinding("path", "path")))
 	var out map[string]json.RawMessage
 	require.NoError(t, r.read(ctx, q.Returning("rows", "cites"), &out))
 	page, err := Rows(out["rows"])
 	require.NoError(t, err)
 	require.Len(t, page, 2)
-	assert.Equal(t, int64(3), page[0].Int64("seq"))
+	assert.Equal(t, int64(3), page[0].Int64(auditSeqProp))
 	cited, err := Rows(out["cites"])
 	require.NoError(t, err)
 	assert.Len(t, cited, 1, "only the page's citations: %s", out["cites"])
@@ -382,5 +383,5 @@ func TestProbeEpisodeCites(t *testing.T) {
 
 // episodeSourceLiteral is episodeSource with the bundle's id as a parameter.
 func episodeSourceLiteral(q *helix.ReadQueryBuilder, b *Bundle) helix.SourcePredicate {
-	return helix.SourceAnd(helix.SourceEq("bundle_id", q.ParamString("_b", b.ID)), helix.SourceEq("pending", true))
+	return helix.SourceAnd(helix.SourceEq("bundle_id", q.ParamString("_b", b.ID)), helix.SourceEq(chunkPendingProp, true))
 }

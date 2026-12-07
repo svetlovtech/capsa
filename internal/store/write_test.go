@@ -31,9 +31,9 @@ func TestWriteLanes(t *testing.T) {
 	put := func() *writeBatch {
 		w := newWrite("put")
 		k := w.Str("_key", key)
-		w.Lookup("c", helixdb.LabelConcept, "key", k)
+		w.Lookup("c", helixdb.LabelConcept, conceptKeyProp, k)
 		w.Create("n", "c", helixdb.LabelConcept, helix.Props{
-			helix.Prop("key", k), helix.Prop("version", helix.ExprVal(int64(1))),
+			helix.Prop(conceptKeyProp, k), helix.Prop(extraVersion, helix.ExprVal(int64(1))),
 			helix.Prop("title", helix.ExprVal("one")), helix.Prop("created_at", helix.ExprTimestamp()),
 		})
 		return w
@@ -52,14 +52,14 @@ func TestWriteLanes(t *testing.T) {
 
 	update := func(expected, next int64) *writeBatch {
 		w := newWrite("update")
-		w.Lookup("c", helixdb.LabelConcept, "key", w.Str("_key", key))
-		w.When("u", "c", Of("c", helix.PredEq("version", w.I64("_expected", expected))))
+		w.Lookup("c", helixdb.LabelConcept, conceptKeyProp, w.Str("_key", key))
+		w.When("u", "c", Of("c", helix.PredEq(extraVersion, w.I64("_expected", expected))))
 		w.Set("s", "u", "u", helix.Props{
-			helix.Prop("title", w.Str("_title", "two")), helix.Prop("version", w.I64("_new", next)),
+			helix.Prop("title", w.Str("_title", textTwo)), helix.Prop(extraVersion, w.I64("_new", next)),
 			helix.Prop("updated_at", helix.ExprTimestamp()),
 		})
 		// The read inside the request sees the set: what an answer is read from.
-		w.Project("v", "u", "$id", "version", "title")
+		w.Project("v", "u", "$id", extraVersion, "title")
 		return w
 	}
 	ans = mustSend(t, r, update(1, 2))
@@ -69,19 +69,19 @@ func TestWriteLanes(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, id, row.ID())
-	assert.Equal(t, int64(2), row.Int64("version"), "read back after the set, in the same request")
-	assert.Equal(t, "two", row.Str("title"))
+	assert.Equal(t, int64(2), row.Int64(extraVersion), "read back after the set, in the same request")
+	assert.Equal(t, textTwo, row.Str("title"))
 	require.NoError(t, row.Err())
 
 	ans = mustSend(t, r, update(1, 3))
 	assert.False(t, ans.Has("u"), "a stale version: the lane is empty")
 	assert.False(t, ans.Has("s"))
 	assert.Equal(t, 0, ans.Len("v"))
-	stored, found, err := r.One(ctx, helixdb.LabelConcept, "key", key, "version", "title")
+	stored, found, err := r.One(ctx, helixdb.LabelConcept, conceptKeyProp, key, extraVersion, "title")
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, int64(2), stored.Int64("version"), "nothing was written over it")
-	assert.Equal(t, "two", stored.Str("title"))
+	assert.Equal(t, int64(2), stored.Int64(extraVersion), "nothing was written over it")
+	assert.Equal(t, textTwo, stored.Str("title"))
 }
 
 // What hangs under a concept is replaced inside its write: the old children
@@ -93,25 +93,25 @@ func TestChildrenReplacedInsideTheWrite(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	w := newWrite("concept")
-	w.Bind("c", helix.G().AddN(helixdb.LabelConcept, helix.Props{helix.Prop("key", helix.ExprVal("kb/a")), helix.Prop("version", helix.ExprVal(int64(1)))}))
+	w.Bind("c", helix.G().AddN(helixdb.LabelConcept, helix.Props{helix.Prop(conceptKeyProp, helix.ExprVal("kb/a")), helix.Prop(extraVersion, helix.ExprVal(int64(1)))}))
 	mustSend(t, r, w)
 
 	chunks := func(name string, texts ...string) *writeBatch {
 		w := newWrite(name)
 		rows := make([]map[string]any, len(texts))
 		for i, text := range texts {
-			rows[i] = map[string]any{"ord": int64(i), "heading": "", "text": text}
+			rows[i] = map[string]any{chunkOrdProp: int64(i), chunkHeadingProp: "", chunkTextProp: text}
 		}
 		w.Rows("_chunks", rows, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{
-			"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString(),
+			chunkOrdProp: helix.ParamTypeI64(), chunkHeadingProp: helix.ParamTypeString(), chunkTextProp: helix.ParamTypeString(),
 		}))
-		w.Lookup("c", helixdb.LabelConcept, "key", helix.ExprVal("kb/a"))
+		w.Lookup("c", helixdb.LabelConcept, conceptKeyProp, helix.ExprVal("kb/a"))
 		w.Children("_chunks", "c", helixdb.LabelChunk, helixdb.EdgeHasChunk, helix.Props{
-			helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")), helix.Prop("text", helix.ExprParam("text")),
+			helix.Prop(chunkOrdProp, helix.ExprParam(chunkOrdProp)), helix.Prop(chunkHeadingProp, helix.ExprParam(chunkHeadingProp)), helix.Prop(chunkTextProp, helix.ExprParam(chunkTextProp)),
 		})
 		return w
 	}
-	mustSend(t, r, chunks("three", "first", "second", "third"))
+	mustSend(t, r, chunks(textThree, "first", "second", "third"))
 	assert.Equal(t, int64(3), countNodes(ctx, t, r, helixdb.LabelChunk))
 	assert.Equal(t, int64(3), countEdges(ctx, t, r, helixdb.EdgeHasChunk))
 
@@ -119,12 +119,12 @@ func TestChildrenReplacedInsideTheWrite(t *testing.T) {
 	// entries run in order, and a drop takes what exists when it runs —
 	// then the new ones written, in the same request.
 	w = newWrite("replaced")
-	w.Lookup("c", helixdb.LabelConcept, "key", helix.ExprVal("kb/a"))
+	w.Lookup("c", helixdb.LabelConcept, conceptKeyProp, helix.ExprVal("kb/a"))
 	w.DropChildren("_old", "c", "c", helixdb.EdgeHasChunk)
-	w.Rows("_chunks", []map[string]any{{"ord": int64(0), "heading": "", "text": "second"}, {"ord": int64(1), "heading": "", "text": "fourth"}},
-		helix.ParamTypeObjectFields(map[string]helix.QueryParamType{"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString()}))
+	w.Rows("_chunks", []map[string]any{{chunkOrdProp: int64(0), chunkHeadingProp: "", chunkTextProp: "second"}, {chunkOrdProp: int64(1), chunkHeadingProp: "", chunkTextProp: "fourth"}},
+		helix.ParamTypeObjectFields(map[string]helix.QueryParamType{chunkOrdProp: helix.ParamTypeI64(), chunkHeadingProp: helix.ParamTypeString(), chunkTextProp: helix.ParamTypeString()}))
 	w.Children("_chunks", "c", helixdb.LabelChunk, helixdb.EdgeHasChunk, helix.Props{
-		helix.Prop("ord", helix.ExprParam("ord")), helix.Prop("heading", helix.ExprParam("heading")), helix.Prop("text", helix.ExprParam("text")),
+		helix.Prop(chunkOrdProp, helix.ExprParam(chunkOrdProp)), helix.Prop(chunkHeadingProp, helix.ExprParam(chunkHeadingProp)), helix.Prop(chunkTextProp, helix.ExprParam(chunkTextProp)),
 	})
 	mustSend(t, r, w)
 	assert.Equal(t, int64(2), countNodes(ctx, t, r, helixdb.LabelChunk), "three gone, two written")
@@ -136,7 +136,7 @@ func TestChildrenReplacedInsideTheWrite(t *testing.T) {
 	w.Set("_touched", "c", "c", helix.Props{helix.Prop("title", helix.ExprVal("touched"))})
 	mustSend(t, r, w)
 	assert.Equal(t, int64(2), countNodes(ctx, t, r, helixdb.LabelChunk))
-	touched, found, err := r.One(ctx, helixdb.LabelConcept, "key", "kb/a", "title")
+	touched, found, err := r.One(ctx, helixdb.LabelConcept, conceptKeyProp, "kb/a", "title")
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, "touched", touched.Str("title"))
@@ -144,10 +144,10 @@ func TestChildrenReplacedInsideTheWrite(t *testing.T) {
 	// A lane that found nothing writes no children — the for_each's source
 	// is empty, and its body adds nothing.
 	w = newWrite("refused")
-	w.Rows("_chunks", []map[string]any{{"ord": int64(0), "heading": "", "text": "fifth"}},
-		helix.ParamTypeObjectFields(map[string]helix.QueryParamType{"ord": helix.ParamTypeI64(), "heading": helix.ParamTypeString(), "text": helix.ParamTypeString()}))
-	w.Lookup("c", helixdb.LabelConcept, "key", helix.ExprVal("kb/nowhere"))
-	w.Children("_chunks", "c", helixdb.LabelChunk, helixdb.EdgeHasChunk, helix.Props{helix.Prop("text", helix.ExprParam("text"))})
+	w.Rows("_chunks", []map[string]any{{chunkOrdProp: int64(0), chunkHeadingProp: "", chunkTextProp: "fifth"}},
+		helix.ParamTypeObjectFields(map[string]helix.QueryParamType{chunkOrdProp: helix.ParamTypeI64(), chunkHeadingProp: helix.ParamTypeString(), chunkTextProp: helix.ParamTypeString()}))
+	w.Lookup("c", helixdb.LabelConcept, conceptKeyProp, helix.ExprVal("kb/nowhere"))
+	w.Children("_chunks", "c", helixdb.LabelChunk, helixdb.EdgeHasChunk, helix.Props{helix.Prop(chunkTextProp, helix.ExprParam(chunkTextProp))})
 	mustSend(t, r, w)
 	assert.Equal(t, int64(2), countNodes(ctx, t, r, helixdb.LabelChunk))
 }
@@ -160,20 +160,20 @@ func TestEdgesAreRemovedAlone(t *testing.T) {
 	ctx := t.Context()
 	w := newWrite("concepts")
 	for _, key := range []string{"kb/a", "kb/b", "kb/c"} {
-		w.Bind("n"+key[len("kb/"):], helix.G().AddN(helixdb.LabelConcept, helix.Props{helix.Prop("key", helix.ExprVal(key)), helix.Prop("version", helix.ExprVal(int64(1)))}))
+		w.Bind("n"+key[len("kb/"):], helix.G().AddN(helixdb.LabelConcept, helix.Props{helix.Prop(conceptKeyProp, helix.ExprVal(key)), helix.Prop(extraVersion, helix.ExprVal(int64(1)))}))
 	}
 	mustSend(t, r, w)
 
 	link := func() {
 		w := newWrite("links")
-		w.Lookup("a", helixdb.LabelConcept, "key", helix.ExprVal("kb/a"))
+		w.Lookup("a", helixdb.LabelConcept, conceptKeyProp, helix.ExprVal("kb/a"))
 		w.Rows("_links", []map[string]any{
-			{"key": "kb/b", "kind": "link"}, {"key": "kb/c", "kind": "source"}, {"key": "kb/nowhere", "kind": "link"},
-		}, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{"key": helix.ParamTypeString(), "kind": helix.ParamTypeString()}))
+			{conceptKeyProp: "kb/b", kindProp: kindLink}, {conceptKeyProp: "kb/c", kindProp: kindSource}, {conceptKeyProp: "kb/nowhere", kindProp: kindLink},
+		}, helix.ParamTypeObjectFields(map[string]helix.QueryParamType{conceptKeyProp: helix.ParamTypeString(), kindProp: helix.ParamTypeString()}))
 		w.Each("_links", func(b *writeBody) {
-			b.Bind("t", helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq("key", helix.ExprParam("key"))))
+			b.Bind("t", helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq(conceptKeyProp, helix.ExprParam(conceptKeyProp))))
 			b.When("e", "t", helix.G().N(helix.NodeVar("a")).AddE(helixdb.EdgeLinks, helix.NodeVar("t"),
-				helix.Props{helix.Prop("kind", helix.ExprParam("kind"))}))
+				helix.Props{helix.Prop(kindProp, helix.ExprParam(kindProp))}))
 		})
 		mustSend(t, r, w)
 	}
@@ -184,7 +184,7 @@ func TestEdgesAreRemovedAlone(t *testing.T) {
 	require.Len(t, kinds.Rows, 2)
 
 	w = newWrite("drop_edges")
-	w.Lookup("a", helixdb.LabelConcept, "key", helix.ExprVal("kb/a"))
+	w.Lookup("a", helixdb.LabelConcept, conceptKeyProp, helix.ExprVal("kb/a"))
 	w.DropEdges("_old", "a", "a", helixdb.EdgeLinks)
 	ans := mustSend(t, r, w)
 	assert.True(t, ans.Has("a"))
@@ -195,7 +195,7 @@ func TestEdgesAreRemovedAlone(t *testing.T) {
 	// The trap, on purpose: Drop() over the relationship deletes the target.
 	link()
 	w = newWrite("the_trap")
-	w.Lookup("a", helixdb.LabelConcept, "key", helix.ExprVal("kb/a"))
+	w.Lookup("a", helixdb.LabelConcept, conceptKeyProp, helix.ExprVal("kb/a"))
 	w.DropChildren("_gone", "a", "a", helixdb.EdgeLinks)
 	mustSend(t, r, w)
 	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelConcept), "b and c are gone with the edges")
@@ -208,17 +208,17 @@ func TestAWriteTooLargeIsNotSent(t *testing.T) {
 	ctx := t.Context()
 	w := newWrite("huge")
 	w.Bind("n", helix.G().AddN(helixdb.LabelConcept, helix.Props{
-		helix.Prop("key", helix.ExprVal("kb/huge")), helix.Prop("body", w.Str("_body", strings.Repeat("<", 4<<20))),
+		helix.Prop(conceptKeyProp, helix.ExprVal("kb/huge")), helix.Prop("body", w.Str("_body", strings.Repeat("<", 4<<20))),
 	}))
 	_, err := r.Send(ctx, w)
 	require.ErrorIs(t, err, ErrRequestTooLarge)
-	assert.ErrorContains(t, err, "24.0 MiB of at most 15")
+	require.ErrorContains(t, err, "24.0 MiB of at most 15")
 	assert.Zero(t, countNodes(ctx, t, r, helixdb.LabelConcept), "nothing reached the server")
 
 	// What measures is the body on the wire, not the value: the same four
 	// mebibytes of a plain character are under the line.
 	w = newWrite("plain")
-	w.Bind("n", helix.G().AddN(helixdb.LabelConcept, helix.Props{helix.Prop("key", helix.ExprVal("kb/plain")), helix.Prop("body", w.Str("_body", strings.Repeat("a", 4<<20)))}))
+	w.Bind("n", helix.G().AddN(helixdb.LabelConcept, helix.Props{helix.Prop(conceptKeyProp, helix.ExprVal("kb/plain")), helix.Prop("body", w.Str("_body", strings.Repeat("a", 4<<20)))}))
 	req, err := w.request()
 	require.NoError(t, err)
 	body, err := helix.MarshalRequest(req)
@@ -245,7 +245,7 @@ func TestABuildingMistakeIsNotSent(t *testing.T) {
 		},
 		"a parameter declared twice": func(w *writeBatch) {
 			w.Str("id", "one")
-			w.Str("id", "two")
+			w.Str("id", textTwo)
 		},
 		"an audit row without its counter": func(w *writeBatch) {
 			w.AuditIf("u", AuditRow{}, nil, "", nil)
@@ -253,7 +253,7 @@ func TestABuildingMistakeIsNotSent(t *testing.T) {
 		"an audit row under another lane": func(w *writeBatch) {
 			w.Lookup("_t", helixdb.LabelToken, "id", helix.ExprVal("x"))
 			w.CounterIf("_t", helixdb.AuditCounter)
-			w.AuditIf("other", AuditRow{}, nil, "", nil)
+			w.AuditIf(slugOther, AuditRow{}, nil, "", nil)
 		},
 		"no traversal": func(w *writeBatch) {
 			w.Bind("n", nil)
@@ -315,7 +315,7 @@ func fakeServer(t *testing.T, answers ...answer) (*helixdb.Client, *[]answer) {
 		if msg == "" {
 			msg = "fake: " + answers[i].code
 		}
-		body, _ := json.Marshal(map[string]any{"error": answers[i].code, "msg": msg, "retryable": answers[i].code == "transaction_conflict"})
+		body, _ := json.Marshal(map[string]any{"error": answers[i].code, "msg": msg, "retryable": answers[i].code == codeTransactionConflict})
 		_, _ = w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
@@ -326,7 +326,7 @@ func fakeServer(t *testing.T, answers ...answer) (*helixdb.Client, *[]answer) {
 
 func tokenWrite() *writeBatch {
 	w := newWrite("fake_token")
-	w.Bind("_t", helix.G().AddN(helixdb.LabelToken, helix.Props{helix.Prop("id", w.Str("_id", newUUID())), helix.Prop("name", w.Str("_name", "agent"))}))
+	w.Bind("_t", helix.G().AddN(helixdb.LabelToken, helix.Props{helix.Prop("id", w.Str("_id", newUUID())), helix.Prop("name", w.Str("_name", actorAgent))}))
 	return w
 }
 
@@ -336,7 +336,7 @@ func tokenWrite() *writeBatch {
 // UniqueViolationError naming its index; and only Unawaited sends the header.
 func TestSendRetriesAConflictAlone(t *testing.T) {
 	ctx := t.Context()
-	conflict := answer{status: http.StatusConflict, code: "transaction_conflict"}
+	conflict := answer{status: http.StatusConflict, code: codeTransactionConflict}
 	// What the server writes (v0.0.21): the value is hashed in its text.
 	duplicate := answer{status: http.StatusConflict, code: "unique_constraint_violation",
 		msg: "db error: Unique constraint violated for " + helixdb.LabelToken + ".name on value <hashed secondary value>: existing node 6018, attempted node 6019"}
@@ -360,7 +360,7 @@ func TestSendRetriesAConflictAlone(t *testing.T) {
 		_, err := r.Send(ctx, tokenWrite())
 		var ce *ConflictError
 		require.ErrorAs(t, err, &ce)
-		assert.ErrorIs(t, err, ErrConflict)
+		require.ErrorIs(t, err, ErrConflict)
 		assert.Equal(t, 4, ce.Attempts)
 		assert.Len(t, *seen, 4, "sent the bounded number of times, and no more")
 		assert.True(t, helixdb.IsConflict(ce.Err), "the server's text is kept")
@@ -413,8 +413,8 @@ func TestAnUnawaitedSequenceEndsInOneInterval(t *testing.T) {
 
 	write := func(opts ...SendOption) time.Duration {
 		start := time.Now()
-		w := newWrite("seq")
-		w.Bind("n", helix.G().AddN("TestSequence", helix.Props{helix.Prop("key", w.Str("_key", newUUID()))}))
+		w := newWrite(auditSeqProp)
+		w.Bind("n", helix.G().AddN("TestSequence", helix.Props{helix.Prop(conceptKeyProp, w.Str("_key", newUUID()))}))
 		_, err := r.Send(ctx, w, opts...)
 		require.NoError(t, err)
 		return time.Since(start)

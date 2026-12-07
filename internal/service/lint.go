@@ -85,7 +85,29 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 	// Nothing is written until every fix is known to apply: a refused write
 	// changes nothing — rather than the concepts before it, and no row for
 	// the run.
-	fixed, planned := []FixedConcept{}, []plannedFix{}
+	fixed, planned, err := planFixes(scan)
+	if err != nil {
+		return nil, nil, err
+	}
+	if apply {
+		wrote, err := s.storeFixes(ctx, tok, slug, b, planned, fixed)
+		if err != nil {
+			return nil, fixed[:wrote], err
+		}
+	}
+	report, err := s.LintBundle(ctx, tok, slug, okf.LintOptions{})
+	if err != nil {
+		return nil, nil, err
+	}
+	return report, fixed, nil
+}
+
+// planFixes is what a run would store, in the scan's order: every concept
+// with the fixes the linter's fixer applies to its content, and the file it
+// becomes. A concept with nothing to fix is in neither; the first list is
+// empty, not nil, when there is none — it is the answer of a dry run.
+func planFixes(scan *okf.Bundle) (fixed []FixedConcept, planned []plannedFix, err error) {
+	fixed, planned = []FixedConcept{}, []plannedFix{}
 	for _, r := range scan.Concepts {
 		content, applied, err := okf.FixContent(r.ID, r.Dir, []byte(r.Content), okf.LintOptions{})
 		if err != nil {
@@ -97,23 +119,24 @@ func (s *Service) fixBundleWith(ctx context.Context, tok *store.Token, slug stri
 		fixed = append(fixed, FixedConcept{Path: r.ID, Applied: applied})
 		planned = append(planned, plannedFix{concept: r, content: string(content)})
 	}
-	if apply {
-		wrote, err := s.applyFixes(ctx, tok, slug, planned, fixed)
-		if err != nil {
-			return nil, fixed[:wrote], err
-		}
-		paths := make([]string, len(fixed))
-		for i, f := range fixed {
-			paths[i] = f.Path
-		}
-		s.audit(ctx, tok.ID, tok.Name, "bundle.lint_fix", b.ID, "", map[string]any{"fixed": len(fixed), "paths": paths})
-		s.logger.Info("capsa: bundle fixed", "bundle", slug, "concepts", len(fixed), "actor", tok.Name)
-	}
-	report, err := s.LintBundle(ctx, tok, slug, okf.LintOptions{})
+	return fixed, planned, nil
+}
+
+// storeFixes stores the planned fixes and records the run: one audit row
+// (bundle.lint_fix, the paths and their count) and a log line. It returns
+// how many were written — the concepts before a refused write.
+func (s *Service) storeFixes(ctx context.Context, tok *store.Token, slug string, b *store.Bundle, planned []plannedFix, fixed []FixedConcept) (int, error) {
+	wrote, err := s.applyFixes(ctx, tok, slug, planned, fixed)
 	if err != nil {
-		return nil, nil, err
+		return wrote, err
 	}
-	return report, fixed, nil
+	paths := make([]string, len(fixed))
+	for i, f := range fixed {
+		paths[i] = f.Path
+	}
+	s.audit(ctx, tok.ID, tok.Name, "bundle.lint_fix", b.ID, "", map[string]any{"fixed": len(fixed), "paths": paths})
+	s.logger.Info("capsa: bundle fixed", "bundle", slug, "concepts", len(fixed), "actor", tok.Name)
+	return wrote, nil
 }
 
 // plannedFix is one fix a run will store: the concept and its fixed file.
@@ -151,20 +174,9 @@ func (s *Service) FixConcept(ctx context.Context, tok *store.Token, slug, concep
 			return nil, err
 		}
 	}
-	b, err := s.bundle(ctx, slug)
+	p, c, err := s.storedConcept(ctx, tok, slug, conceptPath)
 	if err != nil {
 		return nil, err
-	}
-	if err := visible(tok, b); err != nil {
-		return nil, err
-	}
-	p := NormalizePath(conceptPath)
-	if err := ValidatePath(p); err != nil {
-		return nil, err
-	}
-	c, err := s.repo.GetConcept(ctx, b.ID, p)
-	if err != nil {
-		return nil, fmt.Errorf("fix %s: %w", p, err)
 	}
 	content, applied, err := okf.FixContent(p, path.Dir(p), []byte(c.Content), okf.LintOptions{})
 	if err != nil {
@@ -177,6 +189,27 @@ func (s *Service) FixConcept(ctx context.Context, tok *store.Token, slug, concep
 		return nil, err
 	}
 	return applied, nil
+}
+
+// storedConcept is the one stored concept a fix names: its path normalised
+// and validated, a bundle the token may read, the concept read.
+func (s *Service) storedConcept(ctx context.Context, tok *store.Token, slug, conceptPath string) (p string, c *store.Concept, err error) {
+	b, err := s.bundle(ctx, slug)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := visible(tok, b); err != nil {
+		return "", nil, err
+	}
+	p = NormalizePath(conceptPath)
+	if err := ValidatePath(p); err != nil {
+		return "", nil, err
+	}
+	c, err = s.repo.GetConcept(ctx, b.ID, p)
+	if err != nil {
+		return "", nil, fmt.Errorf("fix %s: %w", p, err)
+	}
+	return p, c, nil
 }
 
 // LintContent is the inline check before a memory_put: the rules of one

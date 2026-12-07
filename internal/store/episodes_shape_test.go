@@ -98,7 +98,7 @@ func assertAsked(t *testing.T, shapes []requestShape, indexed, walked int, msg s
 func line(shapes []requestShape) string {
 	parts := make([]string, len(shapes))
 	for i, s := range shapes {
-		if s.name != "page" {
+		if s.name != shapePage {
 			parts[i] = s.name
 			continue
 		}
@@ -158,7 +158,7 @@ func shapeOf(body []byte) requestShape {
 		Name  string          `json:"query_name"`
 		Query json.RawMessage `json:"query"`
 	}
-	if err := json.Unmarshal(body, &top); err != nil || top.Name != "page" || len(top.Query) == 0 {
+	if err := json.Unmarshal(body, &top); err != nil || top.Name != shapePage || len(top.Query) == 0 {
 		return requestShape{name: top.Name}
 	}
 	var read struct {
@@ -177,7 +177,7 @@ func shapeOf(body []byte) requestShape {
 	if err := json.Unmarshal(read.Read.Entries[0].Query.Root, &root); err != nil {
 		return requestShape{name: "?"}
 	}
-	s := requestShape{name: "page"}
+	s := requestShape{name: shapePage}
 	collect(root, "", false, &s)
 	slices.Sort(s.by)
 	slices.Sort(s.props)

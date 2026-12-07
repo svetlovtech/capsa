@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // Five tasks, one lease state each: free, live (another token's), ran out
@@ -20,14 +21,14 @@ func seededTasks(t *testing.T, r *Repo) []seededTask {
 	b := seedBundle(t, r, "kb")
 	tasks := make([]seededTask, 0, 5)
 	byPath := map[string]int64{}
-	for _, path := range []string{"free", "live", "mine", "mine-old", "ranout"} {
+	for _, path := range []string{pathFree, pathLive, pathMine, pathMineOld, pathRanout} {
 		byPath[path], _ = seedTask(t, r, b, path)
 		tasks = append(tasks, seededTask{path: path, id: byPath[path]})
 	}
-	lease(t, r, byPath["live"], "other", 60_000)
-	lease(t, r, byPath["ranout"], "other", -60_000) // into the past: no sleep, no timing
-	lease(t, r, byPath["mine"], "me", 60_000)
-	lease(t, r, byPath["mine-old"], "me", -60_000)
+	lease(t, r, byPath[pathLive], slugOther, 60_000)
+	lease(t, r, byPath[pathRanout], slugOther, -60_000) // into the past: no sleep, no timing
+	lease(t, r, byPath[pathMine], "me", 60_000)
+	lease(t, r, byPath[pathMineOld], "me", -60_000)
 	return tasks
 }
 
@@ -44,7 +45,7 @@ type seededTask struct {
 // filter without an index, and the store sends it on looked-up nodes.
 func matching(t *testing.T, r *Repo, pred helix.Predicate) []string {
 	t.Helper()
-	rows, err := r.Rows(t.Context(), NewPage(helixdb.LabelConcept).Eq("type", "Task").Where(pred).Asc("key").Limit(0).Props("path"))
+	rows, err := r.Rows(t.Context(), NewPage(helixdb.LabelConcept).Eq("type", okf.TaskType).Where(pred).Asc(conceptKeyProp).Limit(0).Props("path"))
 	require.NoError(t, err)
 	out := make([]string, len(rows))
 	for i := range rows {
@@ -85,20 +86,20 @@ func TestLeasePredicates(t *testing.T) {
 	tasks := seededTasks(t, r)
 
 	t.Run("a claim's view", func(t *testing.T) {
-		assert.Equal(t, []string{"free", "mine-old", "ranout"}, matching(t, r, leaseFree()), "no lease, or one that ran out: a claim takes it")
-		assert.Equal(t, []string{"live", "mine"}, matching(t, r, leaseLive()), "a lease that has not run out")
-		assert.Equal(t, []string{"live", "ranout"}, matching(t, r, leaseOfAnother("me")), "another token's, ran out or not")
-		assert.Equal(t, []string{"live", "mine", "mine-old", "ranout"}, matching(t, r, leaseOfAnother("nobody")), "every lease is somebody else's")
-		assert.Equal(t, []string{"mine"}, keptOnNodes(t, r, tasks, leaseHeldBy("me")), "the holder's own, while live: a renewal's")
-		assert.Equal(t, []string{"live"}, keptOnNodes(t, r, tasks, leaseHeldBy("other")))
+		assert.Equal(t, []string{pathFree, pathMineOld, pathRanout}, matching(t, r, leaseFree()), "no lease, or one that ran out: a claim takes it")
+		assert.Equal(t, []string{pathLive, pathMine}, matching(t, r, leaseLive()), "a lease that has not run out")
+		assert.Equal(t, []string{pathLive, pathRanout}, matching(t, r, leaseOfAnother("me")), "another token's, ran out or not")
+		assert.Equal(t, []string{pathLive, pathMine, pathMineOld, pathRanout}, matching(t, r, leaseOfAnother("nobody")), "every lease is somebody else's")
+		assert.Equal(t, []string{pathMine}, keptOnNodes(t, r, tasks, leaseHeldBy("me")), "the holder's own, while live: a renewal's")
+		assert.Equal(t, []string{pathLive}, keptOnNodes(t, r, tasks, leaseHeldBy(slugOther)))
 		assert.Empty(t, keptOnNodes(t, r, tasks, leaseHeldBy("nobody")))
-		assert.Equal(t, []string{"mine-old", "ranout"}, matching(t, r, leaseRanOut()), "the janitor's")
+		assert.Equal(t, []string{pathMineOld, pathRanout}, matching(t, r, leaseRanOut()), "the janitor's")
 	})
 	t.Run("a write's view", func(t *testing.T) {
-		assert.Equal(t, []string{"free", "mine", "mine-old"}, matching(t, r, exceptLeaseOf("me")),
+		assert.Equal(t, []string{pathFree, pathMine, pathMineOld}, matching(t, r, exceptLeaseOf("me")),
 			"another token's lease refuses, ran out or not; the holder's own never does")
-		assert.Equal(t, []string{"free"}, matching(t, r, exceptLeaseOf("nobody")))
-		assert.Equal(t, []string{"free", "mine-old", "ranout"}, matching(t, r, anyLeaseRefuses()),
+		assert.Equal(t, []string{pathFree}, matching(t, r, exceptLeaseOf("nobody")))
+		assert.Equal(t, []string{pathFree, pathMineOld, pathRanout}, matching(t, r, anyLeaseRefuses()),
 			"only a live lease refuses a writer that can claim nothing")
 	})
 }
@@ -111,12 +112,12 @@ func TestLeaseGuardChoosesTheRule(t *testing.T) {
 	assert.False(t, ok, "no rule asked, none given")
 	_, ok = leaseGuard(WriteOptions{ExpectedVersion: 3})
 	assert.False(t, ok)
-	assert.Equal(t, []helix.Predicate{exceptLeaseOf("tok")}, laneGuard(WriteOptions{ExceptLeaseOf: "tok"}))
+	assert.Equal(t, []helix.Predicate{exceptLeaseOf(tokenTok)}, laneGuard(WriteOptions{ExceptLeaseOf: tokenTok}))
 	assert.Equal(t, []helix.Predicate{anyLeaseRefuses()}, laneGuard(WriteOptions{AnyLeaseRefuses: true}))
-	assert.Equal(t, []helix.Predicate{anyLeaseRefuses()}, laneGuard(WriteOptions{AnyLeaseRefuses: true, ExceptLeaseOf: "tok"}), "the rule without a token wins, as the service chooses one")
-	version := helix.PredEq("version", int64(3))
+	assert.Equal(t, []helix.Predicate{anyLeaseRefuses()}, laneGuard(WriteOptions{AnyLeaseRefuses: true, ExceptLeaseOf: tokenTok}), "the rule without a token wins, as the service chooses one")
+	version := helix.PredEq(extraVersion, int64(3))
 	assert.Equal(t, []helix.Predicate{version}, laneGuard(WriteOptions{}, version), "the lane's own predicates, untouched")
-	assert.Len(t, laneGuard(WriteOptions{ExceptLeaseOf: "tok"}, version), 2)
+	assert.Len(t, laneGuard(WriteOptions{ExceptLeaseOf: tokenTok}, version), 2)
 }
 
 // touchedPaths is the paths, in key order, of the tasks the last write
@@ -126,7 +127,7 @@ func TestLeaseGuardChoosesTheRule(t *testing.T) {
 // none behind.
 func touchedPaths(t *testing.T, r *Repo) []string {
 	t.Helper()
-	rows, err := r.Rows(t.Context(), NewPage(helixdb.LabelConcept).Eq("type", "Task").Asc("key").Limit(0).Props("path", "touched"))
+	rows, err := r.Rows(t.Context(), NewPage(helixdb.LabelConcept).Eq("type", okf.TaskType).Asc(conceptKeyProp).Limit(0).Props("path", "touched"))
 	require.NoError(t, err)
 	var out []string
 	for i := range rows {
@@ -147,31 +148,31 @@ func TestALaneCarriesTheLeaseRule(t *testing.T) {
 
 	touched := func(rule helix.Predicate) []string {
 		w := newWrite("touch")
-		w.Bind("tasks", All(helixdb.LabelConcept, helix.SourceEq("type", "Task")))
-		w.When("u", "tasks", Of("tasks", rule))
+		w.Bind(aliasTasks, All(helixdb.LabelConcept, helix.SourceEq("type", okf.TaskType)))
+		w.When("u", aliasTasks, Of(aliasTasks, rule))
 		w.Set("s", "u", "u", helix.Props{helix.Prop("touched", helix.ExprVal(true))})
 		mustSend(t, r, w)
 		return touchedPaths(t, r)
 	}
 	untouch := func() {
 		w := newWrite("clear")
-		w.Bind("tasks", All(helixdb.LabelConcept, helix.SourceEq("type", "Task")))
-		w.Set("s", "tasks", "tasks", nil, "touched")
+		w.Bind(aliasTasks, All(helixdb.LabelConcept, helix.SourceEq("type", okf.TaskType)))
+		w.Set("s", aliasTasks, aliasTasks, nil, "touched")
 		mustSend(t, r, w)
 	}
 
-	assert.Equal(t, []string{"free", "mine", "mine-old"}, touched(exceptLeaseOf("me")))
+	assert.Equal(t, []string{pathFree, pathMine, pathMineOld}, touched(exceptLeaseOf("me")))
 	untouch()
-	assert.Equal(t, []string{"free", "mine-old", "ranout"}, touched(anyLeaseRefuses()))
+	assert.Equal(t, []string{pathFree, pathMineOld, pathRanout}, touched(anyLeaseRefuses()))
 	untouch()
 
 	w := newWrite("token") // the token as a parameter, the way a write names it
 	tok := w.Str("_token", "me")
-	rule := laneGuard(WriteOptions{ExceptLeaseOf: "me"}, helix.PredEq("status", "open"))
-	w.Bind("tasks", All(helixdb.LabelConcept, helix.SourceEq("type", "Task")))
-	w.When("u", "tasks", Of("tasks", append(rule, exceptLeaseOf(tok))...))
+	rule := laneGuard(WriteOptions{ExceptLeaseOf: "me"}, helix.PredEq("status", okf.TaskOpen))
+	w.Bind(aliasTasks, All(helixdb.LabelConcept, helix.SourceEq("type", okf.TaskType)))
+	w.When("u", aliasTasks, Of(aliasTasks, append(rule, exceptLeaseOf(tok))...))
 	w.Set("s", "u", "u", helix.Props{helix.Prop("touched", helix.ExprVal(true))})
 	mustSend(t, r, w)
-	assert.Equal(t, []string{"free", "mine", "mine-old"}, touchedPaths(t, r), "a literal and a parameter are one rule")
+	assert.Equal(t, []string{pathFree, pathMine, pathMineOld}, touchedPaths(t, r), "a literal and a parameter are one rule")
 	assert.Empty(t, engineNames(ctx, t, r.client, "Concept.touched"), "the marked tasks are read through the index on type, not by a filter on touched")
 }

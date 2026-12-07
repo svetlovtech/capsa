@@ -178,27 +178,8 @@ func (r *Repo) QueryStats(ctx context.Context) ([]QueryStats, error) {
 	if err != nil {
 		return nil, err
 	}
-	bound := queryLogBound(counters.watermark)
-	for {
-		rows, err := r.Rows(ctx, NewPage(helixdb.LabelQueryLog).After("at", bound).Asc("at").
-			Limit(queryLogTailRows).Props("tool", "mode", "latency_ms", "results", "at"))
-		if err != nil {
-			return nil, opErr("query stats", err)
-		}
-		for i := range rows {
-			if err := rows[i].Err(); err != nil {
-				return nil, fmt.Errorf("query stats: %w", err)
-			}
-		}
-		full := len(rows) == queryLogTailRows
-		if full {
-			rows = cutQueryLogBefore(rows, rows[len(rows)-1].Time("at"))
-		}
-		addQueryLogRows(counters.tools, rows)
-		if !full {
-			break
-		}
-		bound = Millis(rows[len(rows)-1].Time("at"))
+	if err := r.addQueryLogTail(ctx, counters); err != nil {
+		return nil, err
 	}
 	out := make([]QueryStats, 0, len(counters.tools))
 	for tool, s := range counters.tools {
@@ -214,4 +195,34 @@ func (r *Repo) QueryStats(ctx context.Context) ([]QueryStats, error) {
 	}
 	slices.SortFunc(out, func(a, b QueryStats) int { return strings.Compare(a.Tool, b.Tool) })
 	return out, nil
+}
+
+// addQueryLogTail reads the unfolded tail of the query log into the counters:
+// the rows after the fold's watermark, page by page in the order of `at` — a
+// full page is cut at a whole millisecond and the next one is bound after its
+// last row kept; a short page is the last. Every row is read before it is
+// added.
+func (r *Repo) addQueryLogTail(ctx context.Context, counters *queryLogCounters) error {
+	bound := queryLogBound(counters.watermark)
+	for {
+		rows, err := r.Rows(ctx, NewPage(helixdb.LabelQueryLog).After("at", bound).Asc("at").
+			Limit(queryLogTailRows).Props("tool", "mode", "latency_ms", "results", "at"))
+		if err != nil {
+			return opErr("query stats", err)
+		}
+		for i := range rows {
+			if err := rows[i].Err(); err != nil {
+				return fmt.Errorf("query stats: %w", err)
+			}
+		}
+		full := len(rows) == queryLogTailRows
+		if full {
+			rows = cutQueryLogBefore(rows, rows[len(rows)-1].Time("at"))
+		}
+		addQueryLogRows(counters.tools, rows)
+		if !full {
+			return nil
+		}
+		bound = Millis(rows[len(rows)-1].Time("at"))
+	}
 }

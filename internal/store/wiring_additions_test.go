@@ -11,7 +11,7 @@ import (
 func TestUpsertConceptInSeqUnawaitedIsReadByTheNextRequest(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
-	draft := DraftBundle("seq", "Seq", "", "0.3", nil)
+	draft := DraftBundle(auditSeqProp, "Seq", "", "0.3", nil)
 	var made int
 	for i, path := range []string{"a", "b", "c"} {
 		opts := []SendOption{Unawaited()}
@@ -30,7 +30,7 @@ func TestUpsertConceptInSeqUnawaitedIsReadByTheNextRequest(t *testing.T) {
 		require.Equal(t, 1, again.Version)
 	}
 	require.Equal(t, 3, made)
-	b, err := r.GetBundle(ctx, "seq")
+	b, err := r.GetBundle(ctx, auditSeqProp)
 	require.NoError(t, err)
 	for _, path := range []string{"a", "b", "c"} {
 		c, err := r.GetConcept(ctx, b.ID, path)

@@ -28,12 +28,12 @@ import (
 // that names the sends, the time and the task, and the context ends them
 // first when it is the sooner bound.
 func TestAClaimIsSentAgainWithinABudgetOfTime(t *testing.T) {
-	conflict := answer{status: http.StatusConflict, code: "transaction_conflict"}
+	conflict := answer{status: http.StatusConflict, code: codeTransactionConflict}
 
 	t.Run("conflicts that end inside the budget: the claim lands", func(t *testing.T) {
 		c, seen := fakeServer(t, conflict, conflict)
 		r := New(c)
-		_, ok, err := r.ClaimTask(t.Context(), 7, "token-a", "holder", testLease)
+		_, ok, err := r.ClaimTask(t.Context(), 7, "token-a", claimantHolder, testLease)
 		require.NoError(t, err)
 		assert.False(t, ok, "the scripted answer is not a lease: the lane wrote nothing")
 		assert.Len(t, *seen, 3, "sent again after each conflict")
@@ -48,13 +48,13 @@ func TestAClaimIsSentAgainWithinABudgetOfTime(t *testing.T) {
 		c, seen := fakeServer(t, answers...)
 		r := New(c)
 		r.claimRetry = helixdb.RetryPolicy{Base: time.Millisecond, Max: 4 * time.Millisecond, Budget: 40 * time.Millisecond}
-		_, ok, err := r.ClaimTask(t.Context(), 7, "token-a", "holder", testLease)
+		_, ok, err := r.ClaimTask(t.Context(), 7, "token-a", claimantHolder, testLease)
 		require.Error(t, err)
 		assert.False(t, ok)
 		var ce *ConflictError
 		require.ErrorAs(t, err, &ce)
-		assert.ErrorIs(t, err, ErrConflict)
-		assert.NotErrorIs(t, err, ErrVersionConflict)
+		require.ErrorIs(t, err, ErrConflict)
+		require.NotErrorIs(t, err, ErrVersionConflict)
 		// No least count of sends here: a slow first answer may spend the
 		// budget whole, and Retry returns after that one send — the sends
 		// after a conflict are counted in the case above.
@@ -81,10 +81,10 @@ func TestAClaimIsSentAgainWithinABudgetOfTime(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 		defer cancel()
 		started := time.Now()
-		_, _, err := r.ClaimTask(ctx, 7, "token-a", "holder", testLease)
+		_, _, err := r.ClaimTask(ctx, 7, "token-a", claimantHolder, testLease)
 		require.Error(t, err)
 		assert.Less(t, time.Since(started), 2*time.Second, "the budget is ten seconds: the deadline ended the sends")
-		assert.Error(t, ctx.Err(), "the deadline passed while the claim was being sent: it ended the sends")
+		require.Error(t, ctx.Err(), "the deadline passed while the claim was being sent: it ended the sends")
 		assert.Zero(t, r.Resends().Exhausted, "a budget of ten seconds was not exhausted")
 	})
 }
@@ -127,10 +127,10 @@ func buildClaim(variant claimVariant, conceptID int64, tokenID string) *writeBat
 	w.Bind("t", taskNode(conceptID))
 	switch variant {
 	case claimPlainSet:
-		w.Set("s", "t", "t", helix.Props{helix.Prop("version", helix.ExprVal(int64(2)))})
+		w.Set("s", "t", "t", helix.Props{helix.Prop(extraVersion, helix.ExprVal(int64(2)))})
 		return w
 	case claimNewProps:
-		who := Claimant{Holder: "holder"}
+		who := Claimant{Holder: claimantHolder}
 		props, absent := who.props(w, tokenID, testLease)
 		w.Set("s", "t", "t", props, absent...)
 		return w
@@ -145,18 +145,18 @@ func buildClaim(variant claimVariant, conceptID int64, tokenID string) *writeBat
 	case claimPredLease:
 		pred = leaseFree()
 	case claimPredPlain:
-		pred = helix.PredEq("version", w.I64("v", 1))
+		pred = helix.PredEq(extraVersion, w.I64("v", 1))
 	default: // the production lane, whole
 	}
-	w.When("free", "t", Of("t", pred))
-	who := Claimant{Holder: "holder"}
+	w.When(pathFree, "t", Of("t", pred))
+	who := Claimant{Holder: claimantHolder}
 	props, absent := who.props(w, tokenID, testLease)
-	w.Set("s", "free", "free", props, absent...)
+	w.Set("s", pathFree, pathFree, props, absent...)
 	if variant != claimSetOnly {
-		w.When("got", "free", helix.G().N(helix.NodeVar("free")).ValueMap(leaseProps...))
+		w.When("got", pathFree, helix.G().N(helix.NodeVar(pathFree)).ValueMap(leaseProps...))
 	}
 	if variant == claimFull {
-		w.When("notes", "free", headOf("free", claimNotes).ValueMap(noteProps...))
+		w.When("notes", pathFree, headOf(pathFree, claimNotes).ValueMap(noteProps...))
 	}
 	return w
 }
@@ -178,7 +178,7 @@ func TestTheClaimUnderContentionLandsOnOneServer(t *testing.T) {
 	// The budget the cells give a claim: short, so a claim that outlives it
 	// costs the suite a second; what is asserted is its shape.
 	const budget = 1500 * time.Millisecond
-	loads := []string{"no writes beside", "concepts with an audit row", "new nodes whole"}
+	loads := []string{"no writes beside", "concepts with an audit row", loadNewNodesWhole}
 	variants := []claimVariant{claimFull, claimSetOnly, claimPlainSet, claimPredType, claimPredStatus, claimPredLease, claimPredPlain}
 	cell := 0
 	for _, load := range loads {
@@ -265,7 +265,7 @@ func TestTheClaimUnderContentionLandsOnOneServer(t *testing.T) {
 				if load == "no writes beside" && variant == claimFull {
 					assert.Zero(t, conflicts, "nothing else in flight")
 				}
-				if load == "new nodes whole" && variant == claimPlainSet {
+				if load == loadNewNodesWhole && variant == claimPlainSet {
 					assert.Zero(t, conflicts, "a set that reads no index conflicts with no node created elsewhere")
 				}
 				// A claim that outlived its budget: bounded in time and in
@@ -288,24 +288,24 @@ func TestTheClaimUnderContentionLandsOnOneServer(t *testing.T) {
 func oneLoadWrite(ctx context.Context, r *Repo, b *Bundle, load string, cell, w, n int, own []int64) error {
 	switch load {
 	case "concepts with an audit row":
-		_, err := r.UpsertConceptIf(ctx, concept(b.ID, fmt.Sprintf("load/c%d-%d-%d", cell, w, n), "load"), "loader", WriteOptions{Audit: &AuditRow{Actor: "loader", Action: "concept.put"}})
+		_, err := r.UpsertConceptIf(ctx, concept(b.ID, fmt.Sprintf("load/c%d-%d-%d", cell, w, n), "load"), "loader", WriteOptions{Audit: &AuditRow{Actor: "loader", Action: actionConceptPut}})
 		return err
-	case "new nodes whole":
+	case loadNewNodesWhole:
 		bw := newWrite("load_node")
 		path := fmt.Sprintf("load/c%d-%d-%d", cell, w, n)
 		key := b.Slug + "/" + path
 		bw.Bind("c", helix.G().AddN(helixdb.LabelConcept, helix.Props{
-			helix.Prop("key", bw.Str("_key", key)), helix.Prop("bundle", bw.Str("_bundle", b.Slug)),
+			helix.Prop(conceptKeyProp, bw.Str("_key", key)), helix.Prop("bundle", bw.Str("_bundle", b.Slug)),
 			helix.Prop("bundle_id", bw.Str("_bundle_id", b.ID)), helix.Prop("path", bw.Str("_path", path)),
-			helix.Prop("type", helix.ExprVal("Task")), helix.Prop("status", helix.ExprVal("open")),
-			helix.Prop("version", helix.ExprVal(int64(1))),
+			helix.Prop("type", helix.ExprVal(okf.TaskType)), helix.Prop("status", helix.ExprVal(okf.TaskOpen)),
+			helix.Prop(extraVersion, helix.ExprVal(int64(1))),
 		}))
 		_, err := r.Send(ctx, bw)
 		return err
 	case "a property set on own nodes":
 		bw := newWrite("load_set")
 		bw.Bind("t", taskNode(own[w]))
-		bw.Set("s", "t", "t", helix.Props{helix.Prop("version", helix.ExprVal(int64(n%100+2)))})
+		bw.Set("s", "t", "t", helix.Props{helix.Prop(extraVersion, helix.ExprVal(int64(n%100+2)))})
 		_, err := r.Send(ctx, bw)
 		return err
 	}

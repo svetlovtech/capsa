@@ -65,7 +65,7 @@ func (r *Repo) SearchFTS(ctx context.Context, text string, f *Filter, limit int)
 		// is ranked, the query made by the same normaliser (fts_norm.go).
 		return r.search(ctx, f, limit, wordsMode(normWords(text), PropTextNorm), "word search")
 	}
-	return r.search(ctx, f, limit, wordsMode(text, "text"), "word search")
+	return r.search(ctx, f, limit, wordsMode(text, propText), "word search")
 }
 
 // searchMode is how one search ranks the candidate chunks: the property the
@@ -121,14 +121,26 @@ func (r *Repo) search(ctx context.Context, f *Filter, limit int, m searchMode, o
 	if !ok || limit <= 0 {
 		return nil, nil // a bundle outside the token's restriction, or nothing asked: no request
 	}
+	q := searchQuery(f, limit, m, allowed)
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("hits"), &out); err != nil {
+		return nil, opErr(op, codedError{err})
+	}
+	return searchHits(out["hits"], m, op)
+}
+
+// searchQuery is the request of either mode: the allowed bundles' concepts
+// (under the type and the status filters), their chunks (under the mode's),
+// the ranking, and each hit with its chunk, its concept and the score.
+func searchQuery(f *Filter, limit int, m searchMode, allowed []string) *helix.ReadQueryBuilder {
 	q := helix.ReadQuery("search")
 	k := q.ParamI64("k", int64(limit))
 	concepts := allowedConcepts(q, f, allowed)
 	if f.Type != "" {
-		concepts = concepts.Where(helix.PredEq("type", q.ParamString("type", f.Type)))
+		concepts = concepts.Where(helix.PredEq(propType, q.ParamString(propType, f.Type)))
 	}
 	if !f.IncludeNotCurrent {
-		concepts = concepts.Where(helix.PredIsIn("status", currentStatuses))
+		concepts = concepts.Where(helix.PredIsIn(propStatus, currentStatuses))
 	}
 	chunks := concepts.Out(helixdb.EdgeHasChunk)
 	if m.keep != nil {
@@ -141,26 +153,29 @@ func (r *Repo) search(ctx context.Context, f *Filter, limit int, m searchMode, o
 			helix.ProjectNamedBinding("hit", m.score, "score"),
 			helix.ProjectNamedBinding("hit", "ord", "ord"),
 			helix.ProjectNamedBinding("hit", "heading", "heading"),
-			helix.ProjectNamedBinding("hit", "text", "text"),
+			helix.ProjectNamedBinding("hit", propText, propText),
 			helix.ProjectNamedBinding("hit", "embedding_model", "embedding_model"),
-			helix.ProjectCurrentBinding("$id", "concept_id"),
-			helix.ProjectCurrentBinding("path", "path"),
-			helix.ProjectCurrentBinding("type", "type"),
-			helix.ProjectCurrentBinding("title", "title"),
-			helix.ProjectCurrentBinding("description", "description"),
-			helix.ProjectCurrentBinding("status", "status"),
+			helix.ProjectCurrentBinding(propID, "concept_id"),
+			helix.ProjectCurrentBinding(propPath, propPath),
+			helix.ProjectCurrentBinding(propType, propType),
+			helix.ProjectCurrentBinding(propTitle, propTitle),
+			helix.ProjectCurrentBinding(propDescription, propDescription),
+			helix.ProjectCurrentBinding(propStatus, propStatus),
 			helix.ProjectCurrentBinding("trust_tier", "trust_tier"),
 			helix.ProjectCurrentBinding("stale_after", "stale_after"),
 			helix.ProjectCurrentBinding("stale_malformed", "stale_malformed"),
-			helix.ProjectCurrentBinding("version", "version"),
+			helix.ProjectCurrentBinding(propVersion, propVersion),
 			helix.ProjectCurrentBinding("bundle", "bundle"),
 			helix.ProjectCurrentBinding("bundle_id", "bundle_id"),
 		))
-	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("hits"), &out); err != nil {
-		return nil, opErr(op, codedError{err})
-	}
-	rows, err := Rows(out["hits"])
+	return q
+}
+
+// searchHits is the answer of either mode: each row a hit, and the order of
+// the mode — the vectors by the score once cosine's distance is made a score
+// again, the words by BM25.
+func searchHits(raw json.RawMessage, m searchMode, op string) ([]Hit, error) {
+	rows, err := Rows(raw)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
@@ -194,7 +209,7 @@ func allowedConcepts(q *helix.ReadQueryBuilder, f *Filter, allowed []string) *he
 	bundles := func() helix.ParamRef { return q.ParamArray("bundles", allowed, helix.ParamTypeString()) }
 	if len(f.Tags) > 0 {
 		tags := q.ParamArray("tags", f.Tags, helix.ParamTypeString())
-		concepts := helix.G().NWithLabelWhere(helixdb.LabelTag, helix.SourceIsIn("name", tags)).In(helixdb.EdgeHasTag).Dedup()
+		concepts := helix.G().NWithLabelWhere(helixdb.LabelTag, helix.SourceIsIn(propName, tags)).In(helixdb.EdgeHasTag).Dedup()
 		if len(allowed) > 0 {
 			return concepts.Where(helix.PredIsIn("bundle_id", bundles()))
 		}
@@ -238,18 +253,18 @@ func hitOf(row *Row) (Hit, error) {
 		ConceptID:      present.Int64("concept_id"),
 		BundleID:       present.Str("bundle_id"),
 		BundleSlug:     present.Str("bundle"),
-		Path:           present.Str("path"),
-		Type:           present.Str("type"),
-		Title:          present.Str("title"),
-		Description:    present.Str("description"),
-		Status:         present.Str("status"),
+		Path:           present.Str(propPath),
+		Type:           present.Str(propType),
+		Title:          present.Str(propTitle),
+		Description:    present.Str(propDescription),
+		Status:         present.Str(propStatus),
 		TrustTier:      present.Str("trust_tier"),
 		StaleAfter:     present.TimePtr("stale_after"),
 		StaleMalformed: present.Bool("stale_malformed"),
 		Ord:            present.Int("ord"),
 		Heading:        present.Str("heading"),
-		Text:           present.Str("text"),
-		Version:        present.Int("version"),
+		Text:           present.Str(propText),
+		Version:        present.Int(propVersion),
 		Score:          present.Float32("score"),
 		EmbeddingModel: present.Str("embedding_model"),
 	}

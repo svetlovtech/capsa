@@ -24,7 +24,7 @@ func engineNames(ctx context.Context, t *testing.T, c *helixdb.Client, texts ...
 	require.NoError(t, err)
 	var named []string
 	for _, ch := range checks {
-		if ch.ID != "queries.missing_indexes" && ch.ID != "queries.unbounded_scans" {
+		if ch.ID != diagMissingIndexes && ch.ID != diagUnboundedScans {
 			continue
 		}
 		for line := range strings.Lines(ch.Detail) {

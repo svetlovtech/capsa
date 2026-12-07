@@ -122,13 +122,22 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, 
 	if err != nil {
 		return nil, fmt.Errorf("changes by day: %w", err)
 	}
+	return countChanges(ticks, since, n, cut), nil
+}
+
+// countChanges is the feed's ticks counted: the days of the window laid out
+// first, oldest first, the empty days among them; a day by its kinds; every
+// kind a day counts, in the feed's order; who wrote — the busiest first,
+// PulseActors at most; and, when the walk cut the window, the first day
+// counted. A tick of a day the window does not hold is not drawn, and is
+// counted in the kinds and the actors all the same.
+func countChanges(ticks []store.ChangeTick, since time.Time, n int, cut bool) *ChangeDays {
 	out := &ChangeDays{
-		From:   since.Format(pulseDay),
-		Days:   make([]ChangeDay, n),
-		Kinds:  []string{},
-		Actors: []ActorCount{},
-		Rows:   len(ticks),
-		Cut:    cut,
+		From:  since.Format(pulseDay),
+		Days:  make([]ChangeDay, n),
+		Kinds: []string{},
+		Rows:  len(ticks),
+		Cut:   cut,
 	}
 	byDay := make(map[string]*ChangeDay, n)
 	for i := range out.Days {
@@ -151,22 +160,27 @@ func (s *Service) ChangesByDay(ctx context.Context, tok *store.Token, days int, 
 			out.Kinds = append(out.Kinds, kind)
 		}
 	}
-	for actor, n := range actors {
-		out.Actors = append(out.Actors, ActorCount{Actor: actor, Changes: n})
+	out.Actors = busiestActors(actors)
+	if cut && len(ticks) > 0 {
+		out.Oldest = ticks[len(ticks)-1].At.UTC().Format(pulseDay)
 	}
-	slices.SortFunc(out.Actors, func(a, b ActorCount) int {
+	return out
+}
+
+// busiestActors is who wrote a window, the busiest first and by name among
+// equals, PulseActors at most — empty, not nil, when nobody did.
+func busiestActors(actors map[string]int) []ActorCount {
+	out := make([]ActorCount, 0, len(actors))
+	for actor, n := range actors {
+		out = append(out, ActorCount{Actor: actor, Changes: n})
+	}
+	slices.SortFunc(out, func(a, b ActorCount) int {
 		if a.Changes != b.Changes {
 			return b.Changes - a.Changes // the busiest first
 		}
 		return strings.Compare(a.Actor, b.Actor)
 	})
-	if len(out.Actors) > PulseActors {
-		out.Actors = out.Actors[:PulseActors]
-	}
-	if cut && len(ticks) > 0 {
-		out.Oldest = ticks[len(ticks)-1].At.UTC().Format(pulseDay)
-	}
-	return out, nil
+	return out[:min(len(out), PulseActors)]
 }
 
 // QueriesByHour counts the query log by weekday and hour and by hour of the
@@ -182,10 +196,16 @@ func (s *Service) QueriesByHour(ctx context.Context, tok *store.Token, days int,
 	if err != nil {
 		return nil, fmt.Errorf("queries by hour: %w", err)
 	}
+	return countQueries(ticks, since, cut), nil
+}
+
+// countQueries is the log's ticks counted: a cell a weekday and hour — how
+// many searches fell there, how many came back empty — and the lines of
+// hourLines over them; Rows, Cut and Oldest as in countChanges.
+func countQueries(ticks []store.QueryTick, since time.Time, cut bool) *QueryHours {
 	out := &QueryHours{
 		From:  since.Format(pulseDay),
 		Cells: make([]HourCell, 7*24),
-		Hours: make([]HourLine, 24),
 		Rows:  len(ticks),
 		Cut:   cut,
 	}
@@ -203,23 +223,32 @@ func (s *Service) QueriesByHour(ctx context.Context, tok *store.Token, days int,
 		}
 		latency[hour] = append(latency[hour], t.LatencyMs)
 	}
-	for h := range out.Hours {
+	out.Hours = hourLines(out.Cells, latency)
+	if cut && len(ticks) > 0 {
+		out.Oldest = ticks[len(ticks)-1].At.UTC().Format(pulseDay)
+	}
+	return out
+}
+
+// hourLines is the 24 lines under the heat map: an hour's queries and empty
+// answers over the week, and its latency's p50 and p95 (the nearest rank)
+// over the window.
+func hourLines(cells []HourCell, latency [][]int) []HourLine {
+	hours := make([]HourLine, 24)
+	for h := range hours {
 		line := HourLine{Hour: h}
 		for wd := range 7 {
-			line.Queries += out.Cells[wd*24+h].Queries
-			line.Empty += out.Cells[wd*24+h].Empty
+			line.Queries += cells[wd*24+h].Queries
+			line.Empty += cells[wd*24+h].Empty
 		}
 		if len(latency[h]) > 0 {
 			sorted := latency[h]
 			slices.Sort(sorted)
 			line.P50Ms, line.P95Ms = nearestRank(sorted, 0.50), nearestRank(sorted, 0.95)
 		}
-		out.Hours[h] = line
+		hours[h] = line
 	}
-	if cut && len(ticks) > 0 {
-		out.Oldest = ticks[len(ticks)-1].At.UTC().Format(pulseDay)
-	}
-	return out, nil
+	return hours
 }
 
 // nearestRank is a sorted sample's percentile by the nearest rank: the value
