@@ -454,7 +454,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 		if linkPaths != nil {
 			props = append(props, helix.Prop("link_paths", *linkPaths))
 		}
-		props = append(props, taskRankProps(c, w, true)...) // a Task's rank (tasks.go, P3g)
+		props = append(props, taskRankProps(c, w, true)...) // a Task's rank (task_rank.go, P3g)
 		w.When("n", "cx", helix.G().AddN(helixdb.LabelConcept, props))
 		w.Edge("ce", "n", "cx", helixdb.EdgeHasConcept, "n", nil)
 		under("n", false)
@@ -518,7 +518,7 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	if c.Type == okf.TaskType && c.Rank == nil && p.createdAt != nil {
 		// A concept rewritten into a Task gets its default rank in the same
 		// write — the creation's instant, as the create lane gives it
-		// (tasks.go, P3g): a task without a rank is on no page of the queue.
+		// (task_rank.go, P3g): a task without a rank is on no page of the queue.
 		// Guarded by "no rank yet": one set meanwhile — a reorder's — stays.
 		w.When("ur", "set", Of("set", helix.PredNot(helix.PredHasKey(taskRank))))
 		w.Set("rk", "ur", "ur", helix.Props{helix.Prop(taskRank, w.I64("rank_r", Millis(*p.createdAt)))})

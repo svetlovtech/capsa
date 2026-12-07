@@ -31,7 +31,7 @@ type conceptRead struct {
 	hash    string
 	chunks  []storedChunk
 	// createdAt is the node's when it carries one: a concept rewritten
-	// into a Task takes it as its default rank (tasks.go, P3g).
+	// into a Task takes it as its default rank (task_rank.go, P3g).
 	createdAt *time.Time
 }
 
