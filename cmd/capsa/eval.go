@@ -140,55 +140,17 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("eval compare: %w", err)
 			}
-			switch {
-			case g != nil && cmd.Flags().Changed("max-drop-r5"):
-				// The threshold is written in one place: the file, before
-				// the run, or the command line.
-				return usagef("--gate carries its threshold: --max-drop-r5 is not given with it")
-			case g != nil && split == "":
-				return usagef("--gate judges the holdout's column: name the split with --split")
+			if err := compareUsage(g, cmd, split); err != nil {
+				return err
 			}
-			before := args[0]
-			// AFTER defaults to the last run under BEFORE's directory.
-			after := filepath.Join(filepath.Dir(before), eval.LastFile)
-			if len(args) == 2 {
-				after = args[1]
-			}
-			a, err := eval.LoadScored(before)
+			cmp, err := compareDocuments(args, split, maxDrop, g)
 			if err != nil {
-				return fmt.Errorf("eval compare: %w", err)
+				return err
 			}
-			b, err := eval.LoadScored(after)
-			if err != nil {
-				return fmt.Errorf("eval compare: %w", err)
+			if err := printCompare(asJSON, cmp); err != nil {
+				return err
 			}
-			cmp, err := eval.Compare(a, b, filepath.Base(before), filepath.Base(after))
-			if err != nil {
-				return fmt.Errorf("eval compare: %w", err)
-			}
-			cmp.Gate(maxDrop)
-			sp, err := loadSplit(split)
-			if err != nil {
-				return fmt.Errorf("eval compare: %w", err)
-			}
-			if sp != nil {
-				// The gate is on the holdout: the exit code is its verdict.
-				if err := cmp.OnHoldout(sp, a, b, maxDrop); err != nil {
-					return fmt.Errorf("eval compare: %w", err)
-				}
-			}
-			if g != nil {
-				// The gate file's threshold, on its metric, over the holdout.
-				if err := cmp.Judge(g, sp, b); err != nil {
-					return fmt.Errorf("eval compare: %w", err)
-				}
-			}
-			if asJSON {
-				printJSON(cmp)
-			} else if _, err := fmt.Fprint(os.Stdout, cmp.Text()); err != nil {
-				return fmt.Errorf("eval compare: write the comparison: %w", err)
-			}
-			if cmp.Holdout != nil && cmp.Holdout.Regression || cmp.Holdout == nil && cmp.Regression {
+			if regressed(cmp) {
 				return fmt.Errorf("eval compare: %s", strings.TrimSuffix(cmp.Verdict(), "\n"))
 			}
 			return nil
@@ -200,6 +162,88 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the gate is on the holdout's questions")
 	f.StringVar(&gate, "gate", "", "the gate file the after document was run under (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its metric and threshold on the holdout are the exit code")
 	return cmd
+}
+
+// compareUsage refuses a gate file without the split whose holdout it
+// judges, and a threshold given twice: the file's and the flag's.
+func compareUsage(g *eval.Gate, cmd *cobra.Command, split string) error {
+	switch {
+	case g != nil && cmd.Flags().Changed("max-drop-r5"):
+		// The threshold is written in one place: the file, before the run,
+		// or the command line.
+		return usagef("--gate carries its threshold: --max-drop-r5 is not given with it")
+	case g != nil && split == "":
+		return usagef("--gate judges the holdout's column: name the split with --split")
+	}
+	return nil
+}
+
+// compareDocuments compares BEFORE with AFTER — the second argument, or the
+// last run under BEFORE's directory — and judges the comparison by what the
+// flags name: the gate on the holdout's questions, and the gate file.
+func compareDocuments(args []string, split string, maxDrop float64, g *eval.Gate) (*eval.Comparison, error) {
+	before := args[0]
+	// AFTER defaults to the last run under BEFORE's directory.
+	after := filepath.Join(filepath.Dir(before), eval.LastFile)
+	if len(args) == 2 {
+		after = args[1]
+	}
+	a, err := eval.LoadScored(before)
+	if err != nil {
+		return nil, fmt.Errorf("eval compare: %w", err)
+	}
+	b, err := eval.LoadScored(after)
+	if err != nil {
+		return nil, fmt.Errorf("eval compare: %w", err)
+	}
+	cmp, err := eval.Compare(a, b, filepath.Base(before), filepath.Base(after))
+	if err != nil {
+		return nil, fmt.Errorf("eval compare: %w", err)
+	}
+	cmp.Gate(maxDrop)
+	if err := judge(cmp, a, b, split, maxDrop, g); err != nil {
+		return nil, err
+	}
+	return cmp, nil
+}
+
+// judge applies to a comparison what its files say: with a split, the gate
+// is on the holdout — the exit code is its verdict; with a gate file, its
+// threshold, on its metric, over the holdout.
+func judge(cmp *eval.Comparison, a, b *eval.Scored, split string, maxDrop float64, g *eval.Gate) error {
+	sp, err := loadSplit(split)
+	if err != nil {
+		return fmt.Errorf("eval compare: %w", err)
+	}
+	if sp != nil {
+		if err := cmp.OnHoldout(sp, a, b, maxDrop); err != nil {
+			return fmt.Errorf("eval compare: %w", err)
+		}
+	}
+	if g != nil {
+		if err := cmp.Judge(g, sp, b); err != nil {
+			return fmt.Errorf("eval compare: %w", err)
+		}
+	}
+	return nil
+}
+
+// printCompare prints the comparison: one JSON document, or its text.
+func printCompare(asJSON bool, cmp *eval.Comparison) error {
+	if asJSON {
+		printJSON(cmp)
+		return nil
+	}
+	if _, err := fmt.Fprint(os.Stdout, cmp.Text()); err != nil {
+		return fmt.Errorf("eval compare: write the comparison: %w", err)
+	}
+	return nil
+}
+
+// regressed tells whether the comparison's verdict is a regression — on the
+// holdout when there is one, else on the whole set: the exit code.
+func regressed(cmp *eval.Comparison) bool {
+	return cmp.Holdout != nil && cmp.Holdout.Regression || cmp.Holdout == nil && cmp.Regression
 }
 
 // newEvalRunCmd is `capsa eval run`: a corpus is imported under --slug and a
