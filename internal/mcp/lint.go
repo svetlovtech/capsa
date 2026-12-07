@@ -24,6 +24,10 @@ const lintSourceContent = "content"
 // only show them.
 const fixApply = "apply"
 
+// fixDryRun is the fix mode that only shows the safe fixes; none shows
+// nothing.
+const fixDryRun = "dry_run"
+
 var lintTool = &gomcp.Tool{
 	Name: "okf_lint",
 	Description: "Check OKF conformance of a stored bundle, one concept (bundle and path) or a draft (content, with path as its id): errors are non-conformance, warnings what an agent trips on. " +
@@ -80,7 +84,7 @@ func (s *Server) lint(ctx context.Context, _ *gomcp.CallToolRequest, in lintInpu
 // lintFixMode refuses a fix mode the tool does not know: none, dry_run or apply.
 func lintFixMode(fix string) *gomcp.CallToolResult {
 	switch fix {
-	case "", "none", "dry_run", fixApply:
+	case "", "none", fixDryRun, fixApply:
 		return nil
 	}
 	return invalid("okf_lint", "unknown fix %q: none, dry_run or apply", fix)
@@ -90,7 +94,7 @@ func lintFixMode(fix string) *gomcp.CallToolResult {
 // around it. A draft is never fixed here — a fix is stored, and a draft is not.
 func (s *Server) lintDraft(in lintInput) (*gomcp.CallToolResult, lintOutput, error) {
 	var out lintOutput
-	fixing := in.Fix == "dry_run" || in.Fix == fixApply
+	fixing := in.Fix == fixDryRun || in.Fix == fixApply
 	if in.Bundle != "" {
 		return invalid("okf_lint", "give content (a draft) or bundle (a stored bundle), not both"), out, nil
 	}
@@ -118,7 +122,7 @@ func (s *Server) lintBundle(ctx context.Context, tok *store.Token, in lintInput,
 		fixed []service.FixedConcept
 		err   error
 	)
-	if in.Fix == "dry_run" || in.Fix == fixApply {
+	if in.Fix == fixDryRun || in.Fix == fixApply {
 		if in.Path != "" {
 			return invalid("okf_lint", "fix works on a whole bundle: drop path, or lint the concept without fix")
 		}
