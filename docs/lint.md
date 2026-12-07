@@ -38,7 +38,10 @@ usage error (no target, both targets, an unknown format, `--yes` without
 The text format is `path:line: severity [rule] message`; the bundle itself is
 `-`, and a finding about a file as a whole has no line. The last line is the
 verdict: `7 files checked: 3 errors, 11 warnings, 5 info. The bundle is not
-conformant.`
+conformant.` A bundle whose links name targets that are not in it gets one line
+after the verdict — the missing targets, ranked by the links that point at them,
+the first five: `3 link targets nobody wrote; the most wanted: gone.md (4
+references), pic.png (2 references), wants.md (1 reference)`.
 
 A file whose frontmatter does not parse is a finding, not the end of the lint:
 the scan runs leniently for the linter (`okf.ScanBundleWith` with
@@ -115,13 +118,19 @@ and fixing a fixed file changes nothing.
 | `CAPSA-W002` | warning | capsa: Task | A Task status is not one of open, in_progress, done, failed, cancelled. |  |
 | `CAPSA-W003` | warning | capsa: Task | x-capsa-depends-on names a concept that is missing from the bundle, or one that is not a Task. |  |
 | `CAPSA-W004` | warning | capsa: Task | A Task's x-capsa-rank is not an integer. |  |
+| `CAPSA-W005` | warning | §4.1 | A top-level frontmatter key is neither in OKF v0.3's vocabulary nor x-prefixed: capsa keeps it as written and never reads it. |  |
+| `CAPSA-W006` | warning | capsa: hygiene | The body is over 32 KiB: larger than one answer's budget, so a reader meets it in parts. |  |
+| `CAPSA-I015` | info | capsa: hygiene | A current concept has no link in and no link out: it is found by its own words alone. |  |
+| `CAPSA-I016` | info | capsa: hygiene | The title is one word: not distinctive beside its likes in search and the console. |  |
+| `CAPSA-I017` | info | capsa: hygiene | Two current concepts share a title once case and whitespace are normalised. |  |
 
-45 rules: 5 errors, 26 warnings, 14 infos. `capsa lint --rules` prints the same
+50 rules: 5 errors, 28 warnings, 17 infos. `capsa lint --rules` prints the same
 table from the registry (`okf.Rules()`); the ids never change and are never
-reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task
-model of capsa: `type: Task` with `x-capsa-depends-on: [ids]` (concept
-ids, bundle-relative, without `.md`) and the statuses `open`, `in_progress`,
-`done`, `failed`, `cancelled`.
+reused. The `OKF-` rules cite the spec; the `CAPSA-` rules cite the Task model
+of capsa or its hygiene (`capsa: hygiene`: what capsa knows of a bundle the
+spec is silent about). The Task model is `type: Task` with
+`x-capsa-depends-on: [ids]` (concept ids, bundle-relative, without `.md`) and
+the statuses `open`, `in_progress`, `done`, `failed`, `cancelled`.
 
 **Retired ids, never to be used again:** `CAPSA-E001` (`skill-name`) and
 `CAPSA-W001` (`skill-description`) left the registry with the Skill feature
@@ -132,6 +141,52 @@ ordinary concept: the spec's rules alone apply to it.
 A finding may quote a heading, a key, a link target, an actor string or a
 vocabulary value of the file it names — never body prose — and it goes back to
 the caller and never into a log line. The service logs the slug and the counts.
+
+### The hygiene rules
+
+The five `capsa: hygiene` rules — and `CAPSA-W005`, which cites §4.1 — see what
+the spec leaves open and an agent trips on. None is an error.
+
+- **`CAPSA-W005`, an unknown key.** The vocabulary is the top-level keys of OKF
+  v0.3: `type`, `title`, `description`, `resource`, `tags` (§4.1), the families
+  of §5 (`sources`, `generated`, `verified`, `status`, `superseded_by`,
+  `stale_after`), the contract fields of §10.2 (`runtime`, `parameters`,
+  `computation`, `executor`, `attester`), `usage_window` (§5.1) and the legacy
+  `timestamp` of v0.1 (Appendix B). Anything else that does not start with `x-`
+  is one finding a key, at the key's line. §4.1 says: "Producers SHOULD name
+  their own keys `x-<producer>-<name>`" — a SHOULD, so a warning. What capsa
+  makes of such a key: it stays in the file as written and is neither read nor
+  ranked; an extension takes `x-`. (Read on 2026-12-07 in the upstream v0.3
+  `SPEC.md`; the spec's own example of §10.2 carries `usage_window` beside
+  `sources`, which is why that key is in the vocabulary.)
+- **`CAPSA-W006`, a giant body.** Over 32,768 bytes after the frontmatter —
+  the default byte budget of one answer (`CAPSA_MCP_MAX_RESULT_BYTES`), so
+  `memory_get` pages it and a reader meets it in parts. Two ways out: split
+  the concept, or give it headings so that its chunks follow its structure.
+- **`CAPSA-I015`, an island.** A current concept (draft or stable; a Task is
+  never one) with no link in and no link out. The edges are the body links that
+  resolve to a concept of the bundle — what capsa makes on its graph; a path
+  field makes none, a link to a file that is not a concept makes none, and a
+  link to itself is no neighbour. An index entry is not an edge either. Found by
+  its own words alone: link it to what it belongs with, or deprecate it.
+- **`CAPSA-I016`, a title of one word.** One field after trimming — the way the
+  engine's word search tokenises too, where a run of Han or kana characters is
+  one term. Not distinctive beside its likes in search and the console. No
+  title at all is `OKF-I001`.
+- **`CAPSA-I017`, a title shared.** Two current concepts whose titles are equal
+  once case and whitespace are normalised; the finding is on each of them, at
+  its `title:` line, and names the others.
+
+**The missing targets.** `LintReport.MissingTargets` is what `OKF-I007` reports
+one finding at a time, counted: each link target that is not in the bundle, by
+the bundle path the links resolve to, with how many links point at it — the
+most wanted first, a tie in target order. It is demand made visible: the
+knowledge the bundle itself asks for. An absent list means every link resolved;
+the JSON carries the whole list, the text format names the first five.
+
+A bundle of stored concepts sees the same rules with the caveats above: a link
+to an asset or a plain `.md` file leaves a concept an island and counts as a
+missing target, because capsa does not store what it points at.
 
 ### Directory or stored bundle
 
@@ -155,9 +210,11 @@ The report says which it is: `"source": "directory"` or `"source": "stored"`.
 ### One file, no bundle
 
 `okf.LintContent(id, dir, content, opts)` is the check before a `memory_put`.
-The rules of the file run; the rules that need the neighbors do not: a broken
-link, a path field that names a missing concept, Task dependencies, the index,
-the version.
+The rules of the file run — the hygiene of one file too: an unknown key, a
+giant body, a title of one word; a write's `lint` counts the first as a
+warning — and the rules that need the neighbors do not: a broken link, a path
+field that names a missing concept, Task dependencies, the index, the version,
+an island, a shared title, the missing targets.
 
 ## Service
 
@@ -187,7 +244,7 @@ type LintReport struct {
 	Bundle     string `json:"bundle"`
 	OKFVersion string `json:"okf_version,omitempty"`
 	Source     string `json:"source"` // "directory" | "stored"
-	okf.LintReport          // findings, errors, warnings, infos, files
+	okf.LintReport          // findings, errors, warnings, infos, files, missing_targets
 }
 
 type FixedConcept struct {
@@ -262,6 +319,16 @@ list:
 in because an agent writes them and a consumer silently reads them wrong: one
 tag named `deploy, ansible`, a footnote that cannot tell two sources apart.
 
+The hygiene rules are warnings and infos, never errors: an unknown key is
+conformant (§11.2: consumers must not reject keys they do not know), and a
+giant body, an island and a poor title are nothing the spec speaks about. The
+unknown key is a warning and not an info because §4.1 has a SHOULD for it;
+the other four have no word in the spec, and are infos but the giant body — a
+reader meets a giant in parts, which is something an agent trips on. A real
+bundle was measured before the rules were written (2026-12-07, 898 concepts):
+the linter called it clean while most of its concepts carried keys capsa never
+reads, half were islands, and 268 links asked for 80 concepts nobody wrote.
+
 ## Go API
 
 ```go
@@ -280,7 +347,15 @@ func ApplyFixes(fixable []Finding, files map[string][]byte) (changed map[string]
 func FixContent(id, dir string, content []byte, opts LintOptions) (fixed []byte, applied []string, err error)
 func Rules() []Rule
 func RuleByID(id string) (Rule, bool)
+
+type MissingTarget struct {
+    Target     string `json:"target"`     // the bundle path the links resolve to
+    References int    `json:"references"` // how many links point at it
+}
 ```
+
+`LintReport.MissingTargets` (`json:"missing_targets,omitempty"`) is ranked —
+references first, then target — and absent when there is none.
 
 `LintOptions{Now, OKFVersion}`: `Now` is the clock of the staleness rule (the
 zero value is now); `OKFVersion` overrides the declared version. The report is

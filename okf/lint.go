@@ -37,7 +37,7 @@ const (
 // file it names, so it goes back to the caller and never into a log line.
 type Finding struct {
 	// Rule is a stable id of the registry, such as OKF-W006. OKF- rules cite
-	// the spec; CAPSA- rules cite the Task model of capsa.
+	// the spec; CAPSA- rules cite the Task model of capsa or its hygiene.
 	Rule     string   `json:"rule"`
 	Severity Severity `json:"severity"`
 	// Path is bundle-relative; "" is the bundle itself.
@@ -59,7 +59,8 @@ type Rule struct {
 	Name string
 	// Severity is the rule's severity; a Finding carries the same.
 	Severity Severity
-	// Section is the part of the OKF v0.3 spec the rule cites.
+	// Section is the part of the OKF v0.3 spec the rule cites, "capsa: Task"
+	// for the Task model, or "capsa: hygiene" for a rule of capsa's own.
 	Section string
 	// Description is one line.
 	Description string
@@ -68,9 +69,10 @@ type Rule struct {
 // The parts of the OKF v0.3 spec, and of the Task model, that more than two
 // rules cite.
 const (
-	sectionBody   = "§4.2"        // the document's body: headings, code fences
-	sectionStatus = "§5.4"        // status and superseded_by
-	sectionTask   = "capsa: Task" // the capsa Task model, not the spec
+	sectionBody    = "§4.2"           // the document's body: headings, code fences
+	sectionStatus  = "§5.4"           // status and superseded_by
+	sectionTask    = "capsa: Task"    // the capsa Task model, not the spec
+	sectionHygiene = "capsa: hygiene" // what capsa knows of a bundle the spec is silent about
 )
 
 // The registry, in id order. Ids never change and are never reused: an
@@ -166,6 +168,16 @@ var registry = []Rule{
 		Description: "x-capsa-depends-on names a concept that is missing from the bundle, or one that is not a Task."},
 	{ID: "CAPSA-W004", Name: "task-rank", Severity: SeverityWarning, Section: sectionTask,
 		Description: "A Task's x-capsa-rank is not an integer."},
+	{ID: "CAPSA-W005", Name: "frontmatter-unknown-key", Severity: SeverityWarning, Section: "§4.1",
+		Description: "A top-level frontmatter key is neither in OKF v0.3's vocabulary nor x-prefixed: capsa keeps it as written and never reads it."},
+	{ID: "CAPSA-W006", Name: "body-giant", Severity: SeverityWarning, Section: sectionHygiene,
+		Description: "The body is over 32 KiB: larger than one answer's budget, so a reader meets it in parts."},
+	{ID: "CAPSA-I015", Name: "concept-island", Severity: SeverityInfo, Section: sectionHygiene,
+		Description: "A current concept has no link in and no link out: it is found by its own words alone."},
+	{ID: "CAPSA-I016", Name: "title-one-word", Severity: SeverityInfo, Section: sectionHygiene,
+		Description: "The title is one word: not distinctive beside its likes in search and the console."},
+	{ID: "CAPSA-I017", Name: "title-repeated", Severity: SeverityInfo, Section: sectionHygiene,
+		Description: "Two current concepts share a title once case and whitespace are normalised."},
 }
 
 // Rules lists the registry in id order: what `capsa lint --rules` and the
@@ -205,6 +217,35 @@ type LintReport struct {
 	Infos    int       `json:"infos"`
 	// Files is how many files were linted.
 	Files int `json:"files"`
+	// MissingTargets are the link targets that are not in the bundle — what
+	// OKF-I007 reports one finding at a time — counted by the links that
+	// point at them: the most wanted first, a tie in target order. Absent
+	// when every link resolves.
+	MissingTargets []MissingTarget `json:"missing_targets,omitempty"`
+}
+
+// MissingTarget is one link target the bundle asks for and nobody wrote.
+type MissingTarget struct {
+	// Target is the bundle path the links resolve to.
+	Target string `json:"target"`
+	// References is how many links point at it.
+	References int `json:"references"`
+}
+
+// GiantBodyBytes is the size over which a body is a giant (CAPSA-W006): the
+// default byte budget of one answer (CAPSA_MCP_MAX_RESULT_BYTES, 32 KiB).
+const GiantBodyBytes = 32 * 1024
+
+// knownKeys is the top-level frontmatter vocabulary of OKF v0.3: the keys of
+// §4.1, the families of §5, the contract fields of §10.2, `usage_window`
+// (§5.1) and the legacy `timestamp` of v0.1 that Appendix B still lets a
+// consumer read. Anything else is an extension key, which §4.1 says to
+// name x-<producer>-<name>.
+var knownKeys = map[string]bool{
+	"type": true, "title": true, "description": true, "resource": true, "tags": true,
+	"sources": true, "generated": true, "verified": true, "status": true, "superseded_by": true,
+	"stale_after": true, "runtime": true, "parameters": true, "computation": true, "executor": true,
+	"attester": true, "usage_window": true, "timestamp": true,
 }
 
 // Fixable returns the findings that carry a fix, in report order.
@@ -259,6 +300,8 @@ func LintBundle(b *Bundle, opts LintOptions) (*LintReport, error) {
 	}
 	l.indexEntries(b)
 	l.resolvePending()
+	l.islands()
+	l.sharedTitles()
 	l.caseCollisions()
 	l.versionRules()
 	return l.report(), nil
@@ -283,6 +326,11 @@ const dependsOnKey = "x-capsa-depends-on"
 // every file is linted.
 type conceptSummary struct {
 	id, dir, typ string
+	// current tells whether the concept belongs to current knowledge (draft
+	// or stable); title and titleLine are its title and the line it is on.
+	current   bool
+	title     string
+	titleLine int
 	// pending holds the path fields and the link targets of the concept,
 	// to resolve once the bundle is known.
 	pending []pendingTarget
@@ -318,6 +366,11 @@ type linter struct {
 	// versionSeen tells whether a root index.md was linted: its findings
 	// about the version are the bundle's.
 	versionSeen bool
+	// linked holds, per concept, the concepts its body links resolve to and
+	// those whose links resolve to it; missing counts, per resolved path, the
+	// links to a target that is not in the bundle.
+	linked  map[string]map[string]bool
+	missing map[string]int
 }
 
 func newLinter(opts LintOptions, version string) *linter {
@@ -329,7 +382,8 @@ func newLinter(opts LintOptions, version string) *linter {
 		version = opts.OKFVersion
 	}
 	return &linter{now: now, version: version, counted: map[string]bool{},
-		files: map[string]bool{}, dirs: map[string]bool{}, concepts: map[string]*conceptSummary{}}
+		files: map[string]bool{}, dirs: map[string]bool{}, concepts: map[string]*conceptSummary{},
+		linked: map[string]map[string]bool{}, missing: map[string]int{}}
 }
 
 func (l *linter) emit(id, p string, line int, msg, fix string) {
@@ -346,8 +400,80 @@ func (l *linter) emitf(id, p string, line int, format string, args ...any) {
 }
 
 func (l *linter) report() *LintReport {
-	return &LintReport{Findings: l.sortFindings(), Errors: l.count(SeverityError),
+	rep := &LintReport{Findings: l.sortFindings(), Errors: l.count(SeverityError),
 		Warnings: l.count(SeverityWarning), Infos: l.count(SeverityInfo), Files: l.linted}
+	for target, n := range l.missing {
+		rep.MissingTargets = append(rep.MissingTargets, MissingTarget{Target: target, References: n})
+	}
+	slices.SortStableFunc(rep.MissingTargets, func(a, b MissingTarget) int {
+		if a.References != b.References {
+			return b.References - a.References // the most wanted first
+		}
+		return strings.Compare(a.Target, b.Target)
+	})
+	return rep
+}
+
+// link records an edge of the bundle graph (§6.4) between two concepts: a
+// body link that resolves to a concept. A link to itself is no neighbour.
+func (l *linter) link(from, to string) {
+	if from == to {
+		return
+	}
+	if l.linked[from] == nil {
+		l.linked[from] = map[string]bool{}
+	}
+	if l.linked[to] == nil {
+		l.linked[to] = map[string]bool{}
+	}
+	l.linked[from][to], l.linked[to][from] = true, true
+}
+
+// islands reports a current concept with no link in and no link out
+// (CAPSA-I015): the edges are the body links that resolve to a concept of
+// the bundle; a path field makes none, and a Task's dependencies are the
+// Task model's, so a Task is never an island.
+func (l *linter) islands() {
+	for _, id := range l.conceptIDs() {
+		c := l.concepts[id]
+		if c.typ == TaskType || !c.current || len(l.linked[id]) > 0 {
+			continue
+		}
+		l.emitf("CAPSA-I015", c.id+".md", 0, "an island: no link in and no link out, so it is found by its own words alone; link it to what it belongs with, or deprecate it")
+	}
+}
+
+// sharedTitles reports the current concepts that share a title once case and
+// whitespace are normalised (CAPSA-I017): a finding on each, naming the
+// others.
+func (l *linter) sharedTitles() {
+	groups := map[string][]*conceptSummary{}
+	for _, id := range l.conceptIDs() {
+		c := l.concepts[id]
+		if k := titleKey(c.title); c.current && k != "" {
+			groups[k] = append(groups[k], c)
+		}
+	}
+	for _, g := range groups {
+		if len(g) < 2 {
+			continue
+		}
+		for _, c := range g {
+			var others []string
+			for _, o := range g {
+				if o != c {
+					others = append(others, o.id+".md")
+				}
+			}
+			l.emitf("CAPSA-I017", c.id+".md", c.titleLine, "the title %q is also the title of %s: a title shared is not distinctive in search and the console", c.title, quoteList(others))
+		}
+	}
+}
+
+// titleKey normalises a title the way CAPSA-I017 compares titles: case and
+// whitespace do not count.
+func titleKey(title string) string {
+	return strings.ToLower(strings.Join(strings.Fields(title), " "))
 }
 
 func (l *linter) sortFindings() []Finding {
@@ -691,7 +817,10 @@ func (l *linter) pendingTarget(c *conceptSummary, t pendingTarget) {
 			l.emitf("OKF-W008", file, t.line, "%s names a file that is not in the bundle (§6.2)", t.key)
 		}
 	case !l.exists(resolved) && !l.dirs[resolved]:
+		l.missing[resolved]++
 		l.emitf("OKF-I007", file, t.line, "the link target %q is not in the bundle: knowledge that nobody has written yet (§6.1)", t.target)
+	case t.key == "" && l.isConcept(resolved):
+		l.link(c.id, strings.TrimSuffix(resolved, ".md"))
 	}
 }
 

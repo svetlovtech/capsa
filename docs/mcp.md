@@ -483,18 +483,18 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 
 | Group set | Scope profile | Tools | Bytes | A token's groups |
 | --- | --- | --- | --- | --- | --- |
-| `all` | `read` | 8 | 13 478 | 13 478 |
-| `all` | `write` | 17 | 24 676 | 24 676 |
-| `all` | `all` | 17 | 24 676 | 24 676 |
+| `all` | `read` | 8 | 13 622 | 13 622 |
+| `all` | `write` | 17 | 24 820 | 24 820 |
+| `all` | `all` | 17 | 24 820 | 24 820 |
 | `memory` | `read` | 5 | 6 803 | 6 803 |
 | `memory` | `write` | 9 | 11 378 | 11 378 |
 | `memory` | `all` | 9 | 11 378 | 11 378 |
 | `memory+consolidate` | `read` | 6 | 10 194 | 10 194 |
 | `memory+consolidate` | `write` | 11 | 16 253 | 16 253 |
 | `memory+consolidate` | `all` | 11 | 16 253 | 16 253 |
-| `memory+lint` | `read` | 6 | 8 484 | 8 484 |
-| `memory+lint` | `write` | 10 | 13 059 | 13 059 |
-| `memory+lint` | `all` | 10 | 13 059 | 13 059 |
+| `memory+lint` | `read` | 6 | 8 628 | 8 628 |
+| `memory+lint` | `write` | 10 | 13 203 | 13 203 |
+| `memory+lint` | `all` | 10 | 13 203 | 13 203 |
 | `memory+tasks` | `read` | 6 | 8 406 | 8 406 |
 | `memory+tasks` | `write` | 14 | 18 120 | 18 120 |
 | `memory+tasks` | `all` | 14 | 18 120 | 18 120 |
@@ -503,7 +503,9 @@ second net. This table is held to the file by `TestCatalogBytesDocument`:
 | `core` | `all` | 5 | 7 174 | 7 174 |
 | — | `instructions` | — | 844 |
 
-The six cells with the `consolidate` group carry 402 B more than on 2026-12-05 (2026-12-06, the merged tree: `q` with its `score`, the banner and the fold of equal episodes on one page — §3, §6b). Before the merge the fold alone took `memory+consolidate` three bytes over a ceiling of `TestCatalogRatchet`; on the merged tree no ceiling moved.
+The six cells with the `consolidate` group carry 402 B more than on 2026-12-05 (2026-12-06, the merged tree: `q` with its `score`, the banner and the fold of equal episodes on one page — §3, §6b).
+
+The six cells with the `lint` group carry 144 B more than on 2026-12-07 (the hygiene rules of the linter): `okf_lint`'s answer carries `missing_targets`, the ranked link targets that are not in the bundle (§6). Before the merge the fold alone took `memory+consolidate` three bytes over a ceiling of `TestCatalogRatchet`; on the merged tree no ceiling moved.
 
 On 2026-12-06, with Skills gone (§3), the table was rewritten with the procedure above: every group is 13 478 / 24 676 / 24 676 B (8 / 17 / 17 tools; was 16 089 / 27 325 / 29 676, 10 / 19 / 21); `memory+skills` left the table. Two descriptions lost a clause — `memory_changes` no longer names skills among the kinds (−8 B on every cell that lists it) and `memory_store` no longer says a Skill needs the `skills` scope (−38 B on every cell that lists it) — so the other cells moved by 8, 38 or 46 B: `memory` 6 803, 11 378, 11 378; `memory+consolidate` 10 194, 16 253, 16 253; `memory+lint` 8 484, 13 059, 13 059; `memory+tasks` 8 406, 18 120, 18 120; `core` 4 089, 7 174, 7 174. The instructions are as they were.
 
@@ -564,7 +566,8 @@ What is cut, and how the rest is fetched:
   follows the last row kept.
 - **`okf_lint`**: the service lints a whole bundle; a cut report
   says `truncated: true` and its total (`findings_total`), and the lint of
-  one `path` narrows a report.
+  one `path` narrows a report. The ranked `missing_targets` are a part of the
+  answer's size: when they alone are over the budget, the least wanted go.
 
 ## 5. Pagination
 
@@ -659,7 +662,7 @@ an agent follows is §6b.
 
 | Tool | Scope | Parameters | Result |
 | --- | --- | --- | --- |
-| `okf_lint` | read; write for `fix: apply` | `bundle` or `content` (required; `content` needs `path`), `path`, `fix`: `none` \| `dry_run` \| `apply` | `{bundle?, okf_version?, source (stored \| content), errors, warnings, infos, files, findings[{rule, severity, path, line, message, fix?}], fixes?[{path, applied[], version}], truncated?, findings_total?}`. A draft (`content`) runs one file's rules and cannot be fixed here; `fix` works on a whole bundle, with no `path`. Not read-only on purpose (§3). |
+| `okf_lint` | read; write for `fix: apply` | `bundle` or `content` (required; `content` needs `path`), `path`, `fix`: `none` \| `dry_run` \| `apply` | `{bundle?, okf_version?, source (stored \| content), errors, warnings, infos, files, findings[{rule, severity, path, line, message, fix?}], missing_targets?[{target, references}], fixes?[{path, applied[], version}], truncated?, findings_total?}`. A draft (`content`) runs one file's rules and cannot be fixed here; `fix` works on a whole bundle, with no `path`. `missing_targets` ranks — by the links that point at them, the most wanted first — the link targets that are not in the bundle (what `OKF-I007` reports one finding at a time); it is the whole bundle's demand, so it comes with the report of a bundle and never with the report of one `path`, and it is absent when every link resolves. Not read-only on purpose (§3). |
 
 ### Tasks
 
