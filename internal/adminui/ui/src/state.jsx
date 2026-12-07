@@ -39,6 +39,43 @@ function Issue({ children }) {
   )
 }
 
+// A configured provider that does not embed — why, a class a line: the cause
+// in plain words, then the remedy, which names a setting only where that
+// setting can do it, and the command after. The class is the status's own
+// (`provider_error`): a provider's message is never shown here, for it can
+// echo a key or an address. A class this page does not know reads as `other`.
+const PROVIDER_ISSUE = {
+  unauthorized: (
+    <>
+      the embeddings endpoint refused the key. Set <code>CAPSA_EMBEDDINGS_API_KEY</code> to a key it takes, then run <code>capsa index</code>.
+    </>
+  ),
+  unreachable: (
+    <>
+      nothing answers at the embeddings address. Check <code>CAPSA_EMBEDDINGS_BASE_URL</code> — no server listens there, or its name does not resolve —
+      then run <code>capsa index</code>.
+    </>
+  ),
+  timeout: (
+    <>
+      a request to the embeddings endpoint ran out of its time. Check that <code>CAPSA_EMBEDDINGS_BASE_URL</code> answers, give{' '}
+      <code>CAPSA_EMBEDDINGS_TIMEOUT_SECONDS</code> more time or serve a model this host can answer in time, then run <code>capsa index</code>.
+    </>
+  ),
+  refused: (
+    <>
+      the embeddings endpoint would not take the request — a model it does not serve, or a text it will not take. Check{' '}
+      <code>CAPSA_EMBEDDINGS_MODEL</code> and the newest rows in <Link to="/logs">Logs</Link>, then run <code>capsa index</code>.
+    </>
+  ),
+  other: (
+    <>
+      the embeddings provider failed in a way this page does not name. Check <code>CAPSA_EMBEDDINGS_MODEL</code> against what the endpoint serves and the
+      newest rows in <Link to="/logs">Logs</Link>, then run <code>capsa index</code>.
+    </>
+  ),
+}
+
 // A figure of the strip: its value, under it its note or its issue. The age
 // is the figure's own — the time of the route it was read from — with the
 // stamp in the title: two figures come from two routes, read at two times,
@@ -193,16 +230,20 @@ export default function StateScreen() {
                 <code>capsa index</code>.
               </Issue>
             )}
+            {s.embeddings && s.provider_error && <Issue>{PROVIDER_ISSUE[s.provider_error] || PROVIDER_ISSUE.other}</Issue>}
           </Figure>
           <Figure term="Chunks with a vector" value={`${count(s.chunks_indexed)} of ${count(s.chunks_total)}${share === null ? '' : ` · ${share}%`}`} at={status.at}>
-            {/* With no provider the chunks are not a second issue: the cause is Search's, said there once. */}
+            {/* With no provider — or a provider that does not embed — the chunks are not a second issue: the cause is Search's, said there once. */}
             {!s.embeddings && (pending > 0 || s.stale_embeddings > 0) && <p>The same cause as Search: nothing makes a vector until a provider is set.</p>}
-            {s.embeddings && s.stale_embeddings > 0 && (
+            {s.embeddings && s.provider_error && (pending > 0 || s.stale_embeddings > 0) && (
+              <p>The same cause as Search: no vector is made until the provider embeds again.</p>
+            )}
+            {s.embeddings && !s.provider_error && s.stale_embeddings > 0 && (
               <Issue>
                 {count(s.stale_embeddings)} carry a vector another model made — run <code>capsa index</code> to make them again.
               </Issue>
             )}
-            {s.embeddings && pending > 0 && (
+            {s.embeddings && !s.provider_error && pending > 0 && (
               <Issue>
                 {count(pending)} wait for a vector — the worker makes them, and <code>capsa index</code> makes them now.
               </Issue>
