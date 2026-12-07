@@ -398,20 +398,8 @@ func hitPaths(hits []service.Hit) []string {
 // share of every arm, and the counts of the shape arm it ran, if one did.
 func shapeFigures(arm map[string]Hits, sh *Shape) *ShapeFigures {
 	f := &ShapeFigures{}
-	many := 0
-	for _, h := range arm {
-		if len(h.Paths) == 0 {
-			continue
-		}
-		f.Answers++
-		folders := map[string]struct{}{}
-		for _, p := range h.Paths[:min(TopFolders, len(h.Paths))] {
-			folders[folderOf(p)] = struct{}{}
-		}
-		if len(folders) >= 2 {
-			many++
-		}
-	}
+	answers, many := answersSpanningFolders(arm)
+	f.Answers = answers
 	if f.Answers > 0 {
 		f.Folders2Top5 = rounded(100*float64(many)/float64(f.Answers), 1)
 	}
@@ -432,6 +420,26 @@ func shapeFigures(arm map[string]Hits, sh *Shape) *ShapeFigures {
 		f.KwMin = &KwMinFigures{Keywords: sh.asked, Failed: sh.failed, None: sh.none}
 	}
 	return f
+}
+
+// answersSpanningFolders counts an arm's answers that carry paths and those
+// of them whose first folders name two or more: what Folders2Top5 is a share
+// of.
+func answersSpanningFolders(arm map[string]Hits) (answers, many int) {
+	for _, h := range arm {
+		if len(h.Paths) == 0 {
+			continue
+		}
+		answers++
+		folders := map[string]struct{}{}
+		for _, p := range h.Paths[:min(TopFolders, len(h.Paths))] {
+			folders[folderOf(p)] = struct{}{}
+		}
+		if len(folders) >= 2 {
+			many++
+		}
+	}
+	return answers, many
 }
 
 // recallN is a count of questions within the first five as R@5, to one
