@@ -2,8 +2,7 @@
 
 Everything on this page was read from the engine's documentation or measured
 on its server image, and each block says which and when. A number here is a
-number of that day: the engine moves between point releases ([journal
-026](journal/026-2026-12-04-the-storage-is-helixdb-and-capsa-stays-in-go.md)),
+number of that day: the engine moves between point releases,
 so anything that decides a design is looked up and measured again before it is
 relied on (AGENTS.md §0). The probes' scripts and raw outputs are not in the
 repository; a measurement that was not made is not claimed.
@@ -91,7 +90,7 @@ listing is a Cypher `ORDER BY … LIMIT` with a projection.
 
 **A node without the indexed property is not in a range index**: a page on
 that index never returns it, bound or unbound — so an unbound page is never
-read as "all" ([journal 036](journal/036-2026-12-05-a-node-without-the-property-is-on-no-page-of-that-index.md)).
+read as "all".
 Read on v0.0.21, 2026-12-05: a page `ORDER BY rank` with no bound, over
 tasks without `rank` beside ranked ones, handed the rank-less nodes back
 first in one run and left them out in another of the same setup; which of
@@ -302,8 +301,8 @@ Measured through the Go SDK on the image (2026-12-04):
 
 ## 5. Search
 
-On the benchmark corpus, through the engine and not through the product (the
-spike of [journal 026](journal/026-2026-12-04-the-storage-is-helixdb-and-capsa-stays-in-go.md));
+On the benchmark corpus, through the engine and not through the product (a
+spike's own loader);
 75 questions, the product's own vectors.
 
 | Arm | p50 | R@5 | MRR |
@@ -344,7 +343,7 @@ spike of [journal 026](journal/026-2026-12-04-the-storage-is-helixdb-and-capsa-s
   property. HNSW with `m = 16` and `ef = max(k, 100)`: two builds over one
   data differ in the tail (top-20 identical on 73 of 75 questions).
 - **No fusion and no reranking in the engine**: the application fuses and
-  reranks ([docs/design.md](design.md), journal 024).
+  reranks ([docs/design.md](design.md)).
 
 ## 6. Durability and operations
 
@@ -433,8 +432,7 @@ v0.0.13–v0.0.21.
   ¹ A put every 100 ms, each its own concept: the server's CPU (utime +
   stime) over the window, divided by the puts that fitted it. Another disk
   was not measured. A search is not in the table: it waits for no flush —
-  its two writes record use and go unawaited ([journal
-  035](journal/035-2026-12-05-a-write-that-records-use-is-never-awaited.md))
+  its two writes record use and go unawaited
   — 13.8 / 21.4 at 5 ms and 13.3 / 19.1 at 100, the same day.
 - **Without the header a success means durable** — on a volume
   (`HELIX_DATA_DIR`) or S3-compatible storage, GCS or Azure. In memory, the
@@ -495,8 +493,7 @@ v0.0.13–v0.0.21.
   they were before the first call: `queries.unbounded_scans` warns from the
   server's start, in both runs. The synthetic corpus was not measured
   again.
-- **No built-in backup or point-in-time recovery** ([journal
-  025](journal/025-2026-12-04-the-pillars-are-quality-effort-and-cost.md)).
+- **No built-in backup or point-in-time recovery**.
 - **`GET /v2/diagnostics`** names a filter that scans without an index and a
   dropped generation that waits for compaction; `helix doctor --url <URL>`
   is the same report from the CLI, exit 1 on a failure.
@@ -547,7 +544,7 @@ v0.0.13–v0.0.21.
 - The product's own numbers on this store: the 80 % R@5 of the vectors and
   the 56 % of the word search are PostgreSQL's, through `memory_search`. The
   baseline is re-measured through the product before any of it is quoted for
-  HelixDB (journal 026). **Measured 2026-12-05**, through the product on the
+  HelixDB. **Measured 2026-12-05**, through the product on the
   graph: the vectors 80.0 % R@5 and MRR@10 0.641, 90.0 % / 0.761 with
   `rerank-3-lite`, the word search 58.6 % / 0.419 —
   [`eval/helixdb.md`](eval/helixdb.md).
