@@ -65,6 +65,14 @@ type Rule struct {
 	Description string
 }
 
+// The parts of the OKF v0.3 spec, and of the Task model, that more than two
+// rules cite.
+const (
+	sectionBody   = "§4.2"        // the document's body: headings, code fences
+	sectionStatus = "§5.4"        // status and superseded_by
+	sectionTask   = "capsa: Task" // the capsa Task model, not the spec
+)
+
 // The registry, in id order. Ids never change and are never reused: an
 // agent may filter on them and a CI may pin them.
 var registry = []Rule{
@@ -88,9 +96,9 @@ var registry = []Rule{
 		Description: "A generated, verified, sources or parameters entry lacks its REQUIRED key; consumers ignore it."},
 	{ID: "OKF-W005", Name: "actor-form", Severity: SeverityWarning, Section: "§7",
 		Description: "generated.by, verified[].by or sources[].author is not in actor form."},
-	{ID: "OKF-W006", Name: "status-unknown", Severity: SeverityWarning, Section: "§5.4",
+	{ID: "OKF-W006", Name: "status-unknown", Severity: SeverityWarning, Section: sectionStatus,
 		Description: "status is not draft, stable or deprecated; capsa excludes the concept from current knowledge."},
-	{ID: "OKF-W007", Name: "superseded-by-misplaced", Severity: SeverityWarning, Section: "§5.4",
+	{ID: "OKF-W007", Name: "superseded-by-misplaced", Severity: SeverityWarning, Section: sectionStatus,
 		Description: "superseded_by on a concept whose status is not deprecated."},
 	{ID: "OKF-W008", Name: "path-missing", Severity: SeverityWarning, Section: "§5.4, §6.2, §10",
 		Description: "A path field names a concept or a file that is not in the bundle."},
@@ -102,9 +110,9 @@ var registry = []Rule{
 		Description: "Two paths differ only by case; paths are case-sensitive."},
 	{ID: "OKF-W012", Name: "footnote-no-source", Severity: SeverityWarning, Section: "§5.1",
 		Description: "A footnote label has no sources entry with that id."},
-	{ID: "OKF-W013", Name: "code-fence-unbalanced", Severity: SeverityWarning, Section: "§4.2",
+	{ID: "OKF-W013", Name: "code-fence-unbalanced", Severity: SeverityWarning, Section: sectionBody,
 		Description: "A code fence is never closed: everything after it is code, with no headings."},
-	{ID: "OKF-W014", Name: "empty-body", Severity: SeverityWarning, Section: "§4.2",
+	{ID: "OKF-W014", Name: "empty-body", Severity: SeverityWarning, Section: sectionBody,
 		Description: "The concept has no body: nothing to read, chunk or embed."},
 	{ID: "OKF-W015", Name: "index-entry-missing", Severity: SeverityWarning, Section: "§8",
 		Description: "An index entry points at a file that is not in the bundle."},
@@ -134,7 +142,7 @@ var registry = []Rule{
 		Description: "No verification is current: every verified event is older than generated.at."},
 	{ID: "OKF-I005", Name: "stale", Severity: SeverityInfo, Section: "§5.5",
 		Description: "now is past stale_after: check the content again; stale does not mean false."},
-	{ID: "OKF-I006", Name: "deprecated-without-successor", Severity: SeverityInfo, Section: "§5.4",
+	{ID: "OKF-I006", Name: "deprecated-without-successor", Severity: SeverityInfo, Section: sectionStatus,
 		Description: "A deprecated concept names no superseded_by, so a consumer cannot offer a replacement."},
 	{ID: "OKF-I007", Name: "broken-link", Severity: SeverityInfo, Section: "§6.1",
 		Description: "A link target is not in the bundle: knowledge that nobody has written yet."},
@@ -144,19 +152,19 @@ var registry = []Rule{
 		Description: "An index entry has no description."},
 	{ID: "OKF-I010", Name: "bom-crlf", Severity: SeverityInfo, Section: "§4",
 		Description: "The file starts with a byte order mark or uses CRLF line endings."},
-	{ID: "OKF-I011", Name: "heading-skip", Severity: SeverityInfo, Section: "§4.2",
+	{ID: "OKF-I011", Name: "heading-skip", Severity: SeverityInfo, Section: sectionBody,
 		Description: "Heading levels skip a level; structure helps agents."},
-	{ID: "OKF-I012", Name: "no-heading", Severity: SeverityInfo, Section: "§4.2",
+	{ID: "OKF-I012", Name: "no-heading", Severity: SeverityInfo, Section: sectionBody,
 		Description: "The body has no heading."},
 	{ID: "OKF-I013", Name: "okf-version-legacy", Severity: SeverityInfo, Section: "§12, §12.1",
 		Description: "The bundle declares no okf_version, or one before 0.3: capsa reads it with the v0.3 rules and applies no earlier-version fallback."},
 	{ID: "OKF-I014", Name: "no-frontmatter", Severity: SeverityInfo, Section: "§3.2",
 		Description: "A .md file has no frontmatter: it is not a concept; capsa skips it on import, and memory_put refuses it."},
-	{ID: "CAPSA-W002", Name: "task-status", Severity: SeverityWarning, Section: "capsa: Task",
+	{ID: "CAPSA-W002", Name: "task-status", Severity: SeverityWarning, Section: sectionTask,
 		Description: "A Task status is not one of open, in_progress, done, failed, cancelled."},
-	{ID: "CAPSA-W003", Name: "task-depends-on", Severity: SeverityWarning, Section: "capsa: Task",
+	{ID: "CAPSA-W003", Name: "task-depends-on", Severity: SeverityWarning, Section: sectionTask,
 		Description: "x-capsa-depends-on names a concept that is missing from the bundle, or one that is not a Task."},
-	{ID: "CAPSA-W004", Name: "task-rank", Severity: SeverityWarning, Section: "capsa: Task",
+	{ID: "CAPSA-W004", Name: "task-rank", Severity: SeverityWarning, Section: sectionTask,
 		Description: "A Task's x-capsa-rank is not an integer."},
 }
 
@@ -457,30 +465,33 @@ func (l *linter) logFile(r ReservedFile) {
 }
 
 func (l *linter) indexFile(r ReservedFile) {
-	root := r.Path == "index.md"
+	root := r.Path == indexFile
 	d := l.openDoc(r.Path, path.Dir(r.Path), r.Content)
 	if d.fatal != nil {
 		l.findings = append(l.findings, *d.fatal)
 		return
 	}
-	if !root {
-		if d.hasFrontmatter {
-			l.emitf("OKF-E004", r.Path, 1, "an index.md below the bundle root has no frontmatter (§8)")
-			return
-		}
-	} else {
-		l.versionSeen = true
-		if d.hasFrontmatter {
-			if !l.parse(d) {
-				return
-			}
-			l.rootVersion(d, r.Path)
-		} else {
-			l.versionFindings("", 0, "")
-		}
+	if root {
+		l.rootIndexVersion(d, r.Path)
+	} else if d.hasFrontmatter {
+		l.emitf("OKF-E004", r.Path, 1, "an index.md below the bundle root has no frontmatter (§8)")
+		return
 	}
 	if d.bomOrCRLF != "" {
 		l.emitf("OKF-I010", r.Path, 1, "%s (§4: a line that is exactly --- is the frontmatter delimiter)", d.bomOrCRLF)
+	}
+}
+
+// rootIndexVersion reads the okf_version of the bundle root's index.md
+// (§8.1, §12); a root index without frontmatter is the legacy form.
+func (l *linter) rootIndexVersion(d *fileDoc, p string) {
+	l.versionSeen = true
+	if !d.hasFrontmatter {
+		l.versionFindings("", 0, "")
+		return
+	}
+	if l.parse(d) {
+		l.rootVersion(d, p)
 	}
 }
 
@@ -488,7 +499,7 @@ func (l *linter) indexFile(r ReservedFile) {
 // the root index.md.
 func (l *linter) rootVersion(d *fileDoc, p string) {
 	k, v := d.key("okf_version")
-	if v == nil || v.Tag == "!!null" {
+	if v == nil || v.Tag == tagNull {
 		l.versionFindings("", 0, "")
 		return
 	}
@@ -580,13 +591,13 @@ func quoteList(ss []string) string {
 // concept an info, and so is a concept the index of its directory skips.
 func (l *linter) indexEntries(b *Bundle) {
 	for _, r := range b.Reserved {
-		if path.Base(r.Path) == "index.md" {
+		if path.Base(r.Path) == indexFile {
 			l.indexFileEntries(r)
 		}
 	}
 	var root *ReservedFile
 	for i := range b.Reserved {
-		if b.Reserved[i].Path == "index.md" {
+		if b.Reserved[i].Path == indexFile {
 			root = &b.Reserved[i]
 		}
 	}
@@ -597,29 +608,35 @@ func (l *linter) indexEntries(b *Bundle) {
 
 func (l *linter) indexFileEntries(r ReservedFile) {
 	d := l.openDoc(r.Path, path.Dir(r.Path), r.Content)
-	if d.fatal != nil || (r.Path != "index.md" && d.hasFrontmatter) {
+	if d.fatal != nil || (r.Path != indexFile && d.hasFrontmatter) {
 		return // already reported: unreadable, or frontmatter where none belongs
 	}
 	sc := scanBody(d.bodyLines(), d.bodyLine())
 	for _, ln := range sc.links {
-		state, p := resolveTarget(d.dir, ln.target)
-		switch state {
-		case targetSkip:
-			// an empty target, a fragment or an absolute URL: nothing to check
-		case targetEscapes:
-			l.emitf("OKF-W019", r.Path, ln.line, "the index entry %q resolves outside the bundle root: it is external, and capsa never resolves it (§6)", ln.target)
-		case targetBadEncoding:
-			l.emitf("OKF-W010", r.Path, ln.line, "the index entry %q contains an unencoded space or a bad escape: percent-encode it, as in my%%20concept.md (§6)", ln.target)
-		case targetInBundle:
-			if !l.exists(p) && !l.dirs[p] {
-				l.emitf("OKF-W015", r.Path, ln.line, "the index entry %q points at a file that is not in the bundle (§8)", ln.target)
-			} else if l.isConcept(p) && !hasDescription(ln.tail) {
-				l.emitf("OKF-I009", r.Path, ln.line, "the index entry for %q has no description (§8: entries SHOULD include the description of the concept)", ln.target)
-			}
-		}
+		l.indexEntry(r, d, ln)
 	}
 	for _, w := range sc.wikilinks {
 		l.emit("OKF-W009", r.Path, w.line, wikilinkMessage, "")
+	}
+}
+
+// indexEntry judges one entry of an index.md against the bundle (§8): the
+// file it points at is in the bundle, and the entry says what its concept is.
+func (l *linter) indexEntry(r ReservedFile, d *fileDoc, ln bodyLink) {
+	state, p := resolveTarget(d.dir, ln.target)
+	switch state {
+	case targetSkip:
+		// an empty target, a fragment or an absolute URL: nothing to check
+	case targetEscapes:
+		l.emitf("OKF-W019", r.Path, ln.line, "the index entry %q resolves outside the bundle root: it is external, and capsa never resolves it (§6)", ln.target)
+	case targetBadEncoding:
+		l.emitf("OKF-W010", r.Path, ln.line, "the index entry %q contains an unencoded space or a bad escape: percent-encode it, as in my%%20concept.md (§6)", ln.target)
+	case targetInBundle:
+		if !l.exists(p) && !l.dirs[p] {
+			l.emitf("OKF-W015", r.Path, ln.line, "the index entry %q points at a file that is not in the bundle (§8)", ln.target)
+		} else if l.isConcept(p) && !hasDescription(ln.tail) {
+			l.emitf("OKF-I009", r.Path, ln.line, "the index entry for %q has no description (§8: entries SHOULD include the description of the concept)", ln.target)
+		}
 	}
 }
 
@@ -713,22 +730,27 @@ func actorOK(s string) bool {
 	return slash && tool != "" && model != "" && !strings.ContainsAny(s, " \t")
 }
 
-// validScheme reports whether s is a URI scheme (RFC 3986), as `human:` is.
+// validScheme reports whether s is a URI scheme (RFC 3986), as `human:` is:
+// a letter, then letters, digits, `+`, `-` and `.`.
 func validScheme(s string) bool {
 	if s == "" {
 		return false
 	}
 	for i, r := range s {
-		alpha := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
-		later := r >= '0' && r <= '9' || r == '+' || r == '-' || r == '.'
-		switch {
-		case alpha:
-		case i > 0 && later:
-		default:
+		if !isASCIILetter(r) && (i == 0 || !isSchemeTail(r)) {
 			return false
 		}
 	}
 	return true
+}
+
+func isASCIILetter(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+}
+
+// isSchemeTail tells whether r may follow the first character of a URI scheme.
+func isSchemeTail(r rune) bool {
+	return r >= '0' && r <= '9' || r == '+' || r == '-' || r == '.'
 }
 
 // looksLikePath reports whether a `resource` value is a path in the bundle
