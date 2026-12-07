@@ -2,6 +2,9 @@
 
 ### Added
 
+- **adminui** — **Tokens** (`/admin/tokens`): a preset above the scopes — reads only, reads and writes, custom — the checkboxes following the choice and
+  still settable one by one; a bundle's deletion asks for its slug to be typed before the button opens (`internal/adminui/DESIGN.md`, "System — the tokens
+  and the bundles").
 - **api** — An HTTP API for automations under `/api/v1`: the admin API's handlers mounted a second time, each behind the least scope that fits
   it — `read` for a read, `write` for a write — with the token's bundle restriction on every route, an index at `GET /api/v1` naming the
   routes the calling token may call, and a contract that is one document, [`docs/api/openapi.yaml`](docs/api/openapi.yaml), generated from
@@ -18,6 +21,10 @@
 
 ### Changed
 
+- **adminui** — **State** (`/admin/state`): one cause, one remedy — an «Issue» line stands once, under the figure the cause belongs to, naming the setting to
+  give and the command to run after (a command only where it can do it); with no embeddings provider «Chunks with a vector» names Search's cause and carries no
+  line of its own, and notes waiting are never an issue. Every figure carries its own age. The mint form's 409 is the Name field's own: described by the field,
+  invalid while it holds the rejected name, both cleared when it is corrected (`internal/adminui/DESIGN.md`, "System — the state").
 - **adminui** — The first screen is **Today**: before a section is chosen it says whether capsa is answering and how the search stands (its legs, the chunks with a
   vector, the notes that wait), lists the newest eight changes with a way into what each changed, and each bundle's newest remembered notes with their
   first line — the first place in the console where an episode's text can be read without a click. Every stamp is an age. The nine sections follow with
