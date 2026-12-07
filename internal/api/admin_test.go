@@ -595,7 +595,7 @@ func TestAdminTasks(t *testing.T) {
 	assert.InDelta(t, float64(2), r.obj()["version"], 0, "a renewal writes no version")
 	r = call(t, h, methodPOST, "/api/admin/bundles/ops/tasks/fail", admin, `{"path":"tasks/first","reason":"the migration lock"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, "failed", r.obj()["status"])
+	assert.Equal(t, statusFailed, r.obj()["status"])
 	assert.InDelta(t, float64(3), r.obj()["version"], 0)
 	r = call(t, h, methodGET, "/api/admin/bundles/ops/concepts/tasks/first", admin, "")
 	assert.Contains(t, r.obj()["content"], "## Outcome\n\nthe migration lock")

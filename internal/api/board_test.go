@@ -70,14 +70,14 @@ func TestAdminTaskBoard(t *testing.T) {
 	for _, c := range listed {
 		statuses = append(statuses, c.(map[string]any)["status"].(string))
 	}
-	assert.Equal(t, []string{"open", "in_progress", "done", "failed", statusCancelled}, statuses, "the five columns, in order")
+	assert.Equal(t, []string{statusOpen, statusInProgress, statusDone, statusFailed, statusCancelled}, statuses, "the five columns, in order")
 	assert.InDelta(t, float64(3), r.obj()["total"], 0)
-	assert.Equal(t, "tasks/c", r.obj()["next"], "the first ready card of Open in the board's order")
-	open := cols["open"]
+	assert.Equal(t, pathTaskC, r.obj()["next"], "the first ready card of Open in the board's order")
+	open := cols[statusOpen]
 	assert.InDelta(t, float64(3), open["count"], 0)
-	assert.Equal(t, []string{"tasks/c", pathTaskA, pathTaskB}, open["paths"], "by rank, not by path")
+	assert.Equal(t, []string{pathTaskC, pathTaskA, pathTaskB}, open["paths"], "by rank, not by path")
 	assert.Equal(t, false, open["more"])
-	for _, st := range []string{"in_progress", "done", "failed", statusCancelled} {
+	for _, st := range []string{statusInProgress, statusDone, statusFailed, statusCancelled} {
 		assert.InDelta(t, float64(0), cols[st]["count"], 0, st)
 		assert.Empty(t, cols[st]["paths"], "%s answers an empty list, not null", st)
 	}
@@ -85,8 +85,8 @@ func TestAdminTaskBoard(t *testing.T) {
 	assert.Equal(t, false, b["ready"])
 	assert.Equal(t, []any{map[string]any{"path": pathTaskA, "title": "First"}}, b["waits_for"], "what it waits for, by the name")
 	assert.InDelta(t, float64(0), b["notes"], 0)
-	assert.InDelta(t, float64(1), cardOf(t, open, "tasks/c")["rank"], 0)
-	assert.Equal(t, true, cardOf(t, open, "tasks/c")["ready"])
+	assert.InDelta(t, float64(1), cardOf(t, open, pathTaskC)["rank"], 0)
+	assert.Equal(t, true, cardOf(t, open, pathTaskC)["ready"])
 	_, hasLease := b["lease"]
 	assert.False(t, hasLease, "a card nobody holds carries no lease")
 	assert.NotContains(t, r.raw, "content", "the board carries no body")
@@ -102,7 +102,7 @@ func TestAdminTaskBoard(t *testing.T) {
 	}
 	r = call(t, h, methodGET, "/api/admin/bundles/ops/tasks/board", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	open = columnsOf(t, r.obj()["columns"])["open"]
+	open = columnsOf(t, r.obj()["columns"])[statusOpen]
 	b = cardOf(t, open, pathTaskB)
 	assert.InDelta(t, float64(2), b["notes"], 0)
 	note := b["last_note"].(map[string]any)
@@ -110,7 +110,7 @@ func TestAdminTaskBoard(t *testing.T) {
 	assert.Equal(t, newest["id"], note["id"], "the newest, not the first")
 	assert.Equal(t, newest["at"], note["at"])
 	assert.Equal(t, newest["actor"], note["actor"])
-	_, hasNote := cardOf(t, open, "tasks/c")["last_note"]
+	_, hasNote := cardOf(t, open, pathTaskC)["last_note"]
 	assert.False(t, hasNote, "a card without a note carries none")
 	assert.NotContains(t, r.raw, "first note", "the older notes are the journal's page")
 	assert.NotContains(t, r.raw, "content", "the board carries no body")
@@ -119,9 +119,9 @@ func TestAdminTaskBoard(t *testing.T) {
 	r = call(t, h, methodGET, "/api/admin/bundles/ops/tasks/board?limit=1", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	cols = columnsOf(t, r.obj()["columns"])
-	assert.Equal(t, []string{"tasks/c"}, cols["open"]["paths"])
-	assert.Equal(t, true, cols["open"]["more"])
-	assert.InDelta(t, float64(3), cols["open"]["count"], 0, "the count is the column's, not the page's")
+	assert.Equal(t, []string{pathTaskC}, cols[statusOpen]["paths"])
+	assert.Equal(t, true, cols[statusOpen]["more"])
+	assert.InDelta(t, float64(3), cols[statusOpen]["count"], 0, "the count is the column's, not the page's")
 }
 
 // A move is the transition its arrow means. The claim is the session's
@@ -141,16 +141,16 @@ func TestAdminTaskMove(t *testing.T) {
 	r := move(`{"path":"tasks/b","to":"in_progress"}`)
 	require.Equal(t, http.StatusBadRequest, r.status, r.raw)
 	assert.Contains(t, r.obj()["detail"], "waits for tasks/a")
-	assert.Equal(t, "open", r.obj()["task"].(map[string]any)["status"])
+	assert.Equal(t, statusOpen, r.obj()["task"].(map[string]any)["status"])
 
 	// Open → in progress: a claim by the session's token.
 	r = move(`{"path":"tasks/a","to":"in_progress"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, "in_progress", r.obj()["status"])
+	assert.Equal(t, statusInProgress, r.obj()["status"])
 	cols := board(t, h, admin)
-	assert.Equal(t, []string{pathTaskB, "tasks/c"}, cols["open"]["paths"])
-	assert.Equal(t, "tasks/c", nextOf(t, h, admin, slugOps))
-	a := cardOf(t, cols["in_progress"], pathTaskA)
+	assert.Equal(t, []string{pathTaskB, pathTaskC}, cols[statusOpen]["paths"])
+	assert.Equal(t, pathTaskC, nextOf(t, h, admin, slugOps))
+	a := cardOf(t, cols[statusInProgress], pathTaskA)
 	lease := a["lease"].(map[string]any)
 	assert.True(t, strings.HasPrefix(lease["holder"].(string), "admin:"), "the session's token holds it: %v", lease["holder"])
 	assert.Equal(t, "admin-api", lease["harness"], "the route names the entry (P3c)")
@@ -171,16 +171,16 @@ func TestAdminTaskMove(t *testing.T) {
 	// open: its card does not move for the session — it comes back.
 	_, agent, err := svc.CreateToken(t.Context(), nameTest, "worker", []string{store.ScopeWrite}, nil)
 	require.NoError(t, err)
-	_, err = svc.ClaimTask(t.Context(), agent, slugOps, "tasks/c", "")
+	_, err = svc.ClaimTask(t.Context(), agent, slugOps, pathTaskC, "")
 	require.NoError(t, err)
 	cols = board(t, h, admin)
-	assert.Equal(t, []string{pathTaskA, "tasks/c"}, cols["in_progress"]["paths"])
-	assert.Equal(t, "worker", cardOf(t, cols["in_progress"], "tasks/c")["lease"].(map[string]any)["holder"])
+	assert.Equal(t, []string{pathTaskA, pathTaskC}, cols[statusInProgress]["paths"])
+	assert.Equal(t, "worker", cardOf(t, cols[statusInProgress], pathTaskC)["lease"].(map[string]any)["holder"])
 	r = move(`{"path":"tasks/c","to":"done"}`)
 	require.Equal(t, http.StatusForbidden, r.status, r.raw)
 	assert.Contains(t, r.obj()["detail"], "held by another token (worker)")
 	back := r.obj()["task"].(map[string]any)
-	assert.Equal(t, "in_progress", back["status"], "the card as it is, not as it was dropped")
+	assert.Equal(t, statusInProgress, back["status"], "the card as it is, not as it was dropped")
 	assert.Equal(t, "worker", back["lease"].(map[string]any)["holder"])
 	r = move(`{"path":"tasks/c","to":"cancelled"}`)
 	assert.Equal(t, http.StatusForbidden, r.status, r.raw)
@@ -189,18 +189,18 @@ func TestAdminTaskMove(t *testing.T) {
 	r = move(`{"path":"tasks/a","to":"done"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	cols = board(t, h, admin)
-	assert.Equal(t, []string{pathTaskB}, cols["open"]["paths"])
-	assert.Equal(t, true, cardOf(t, cols["open"], pathTaskB)["ready"])
+	assert.Equal(t, []string{pathTaskB}, cols[statusOpen]["paths"])
+	assert.Equal(t, true, cardOf(t, cols[statusOpen], pathTaskB)["ready"])
 	assert.Equal(t, pathTaskB, nextOf(t, h, admin, slugOps))
-	assert.Equal(t, []any{}, cardOf(t, cols["open"], pathTaskB)["waits_for"], "nothing to wait for now")
+	assert.Equal(t, []any{}, cardOf(t, cols[statusOpen], pathTaskB)["waits_for"], "nothing to wait for now")
 
 	// Cancel, reopen, a claim, a fail, a reopen again: a version each.
 	for i, step := range []struct{ body, status string }{
 		{`{"path":"tasks/b","to":"cancelled"}`, statusCancelled},
-		{`{"path":"tasks/b","to":"open"}`, "open"},
-		{`{"path":"tasks/b","to":"in_progress"}`, "in_progress"},
-		{`{"path":"tasks/b","to":"failed","reason":"gave up"}`, "failed"},
-		{`{"path":"tasks/b","to":"open"}`, "open"},
+		{`{"path":"tasks/b","to":"open"}`, statusOpen},
+		{`{"path":"tasks/b","to":"in_progress"}`, statusInProgress},
+		{`{"path":"tasks/b","to":"failed","reason":"gave up"}`, statusFailed},
+		{`{"path":"tasks/b","to":"open"}`, statusOpen},
 	} {
 		r = move(step.body)
 		require.Equal(t, http.StatusOK, r.status, step.body+" "+r.raw)
@@ -212,11 +212,11 @@ func TestAdminTaskMove(t *testing.T) {
 	// card lands where it was dropped, and the session holds it.
 	r = move(`{"path":"tasks/a","to":"in_progress"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, "in_progress", r.obj()["status"])
+	assert.Equal(t, statusInProgress, r.obj()["status"])
 	cols = board(t, h, admin)
-	assert.Equal(t, []string{pathTaskA, "tasks/c"}, cols["in_progress"]["paths"])
-	assert.True(t, strings.HasPrefix(cardOf(t, cols["in_progress"], pathTaskA)["lease"].(map[string]any)["holder"].(string), "admin:"), "the session holds it again")
-	assert.Empty(t, cols["done"]["paths"])
+	assert.Equal(t, []string{pathTaskA, pathTaskC}, cols[statusInProgress]["paths"])
+	assert.True(t, strings.HasPrefix(cardOf(t, cols[statusInProgress], pathTaskA)["lease"].(map[string]any)["holder"].(string), "admin:"), "the session holds it again")
+	assert.Empty(t, cols[statusDone]["paths"])
 }
 
 // nextOf is the board's first ready card of Open.
@@ -312,7 +312,7 @@ func TestAdminTaskEdit(t *testing.T) {
 	assert.Equal(t, "second", f["description"])
 	assert.Equal(t, "Do it", f["body"])
 	assert.Equal(t, []any{pathTaskA}, f["depends_on"])
-	assert.Equal(t, "open", f["status"])
+	assert.Equal(t, statusOpen, f["status"])
 	assert.InDelta(t, float64(1), f["version"], 0)
 
 	// The whole form: a title with a colon, the dependencies removed, a body.
@@ -320,7 +320,7 @@ func TestAdminTaskEdit(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, "Second: revised", r.obj()["title"])
 	assert.Equal(t, pathTaskB, r.obj()["path"], "the path is the task's id: it does not follow the title")
-	assert.Equal(t, "open", r.obj()["status"])
+	assert.Equal(t, statusOpen, r.obj()["status"])
 	assert.InDelta(t, float64(2), r.obj()["version"], 0)
 	assert.Equal(t, true, r.obj()["changed"])
 	f = form()
@@ -328,7 +328,7 @@ func TestAdminTaskEdit(t *testing.T) {
 	assert.Equal(t, "Do it again", f["body"])
 	assert.Equal(t, []any{}, f["depends_on"], "no dependency: an empty list, not null")
 	cols := board(t, h, admin)
-	assert.Equal(t, true, cardOf(t, cols["open"], pathTaskB)["ready"], "nothing to wait for any more")
+	assert.Equal(t, true, cardOf(t, cols[statusOpen], pathTaskB)["ready"], "nothing to wait for any more")
 	r = call(t, h, methodGET, "/api/admin/bundles/ops/concepts/tasks/b", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	content := r.obj()["content"].(string)
@@ -353,14 +353,14 @@ func TestAdminTaskEdit(t *testing.T) {
 	require.Equal(t, http.StatusOK, call(t, h, methodPOST, urlTasksReorder, admin, `{"path":"tasks/b","rank":7}`).status)
 	r = edit(`{"path":"tasks/b","title":"Third time"}`)
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, "in_progress", r.obj()["status"], "a claimed task stays claimed by a session that holds it")
+	assert.Equal(t, statusInProgress, r.obj()["status"], "a claimed task stays claimed by a session that holds it")
 	f = form()
 	assert.Equal(t, "Third time", f["title"])
 	assert.Equal(t, "Do it again", f["body"], "an absent field stays as it is")
 	assert.Equal(t, "the second", f["description"])
 	cols = board(t, h, admin)
-	assert.InDelta(t, float64(7), cardOf(t, cols["in_progress"], pathTaskB)["rank"], 0)
-	assert.Equal(t, "in_progress", cardOf(t, cols["in_progress"], pathTaskB)["status"])
+	assert.InDelta(t, float64(7), cardOf(t, cols[statusInProgress], pathTaskB)["rank"], 0)
+	assert.Equal(t, statusInProgress, cardOf(t, cols[statusInProgress], pathTaskB)["status"])
 
 	// The same text again: a success that changes nothing.
 	r = edit(`{"path":"tasks/b","title":"Third time"}`)

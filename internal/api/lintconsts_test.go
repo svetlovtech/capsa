@@ -32,14 +32,19 @@ const (
 	// login tests try.
 	credentialSession = "session"
 	credentialBearer  = "bearer"
-	// statusAll is the task filter's "every column"; statusCancelled is
-	// the task status of the same name.
-	statusAll       = "all"
-	statusCancelled = "cancelled"
+	// statusAll is the task filter's "every column"; the rest are the task
+	// statuses of the same names.
+	statusAll        = "all"
+	statusOpen       = "open"
+	statusInProgress = "in_progress"
+	statusDone       = "done"
+	statusCancelled  = "cancelled"
+	statusFailed     = "failed"
 	// fieldLogin is the "login" field of the console's answers.
 	fieldLogin = "login"
-	// pathTaskB is the second fixture task's path.
+	// pathTaskB is the second fixture task's path; pathTaskC the third's.
 	pathTaskB = "tasks/b"
+	pathTaskC = "tasks/c"
 	// userAlice is the console user the login tests sign in as.
 	userAlice = "alice"
 	// headerSecFetchSite and headerOrigin are the fetch-metadata headers
