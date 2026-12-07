@@ -232,6 +232,63 @@ func (r *Repo) ListTaskNotes(ctx context.Context, conceptID, before int64, limit
 // (`$from`) and the note (`$to`).
 type noteEdge struct{ from, to int64 }
 
+// handoffOf is the handoff a concept write carries (WriteOptions.Handoff)
+// as it is stored — trimmed, 1 to MaxTaskNoteText characters; "" when the
+// write carries none — and its refusals, before anything is sent: a handoff
+// is a note that the write of a stored Task leaves, with its audit row and
+// the token that notes — the note's actor, the journal's rule — so a
+// creation, a concept of another type and a write without its row leave
+// none (ErrInvalidTaskNote).
+func handoffOf(o *WriteOptions, c *Concept, b *Bundle) (string, error) {
+	if o.Handoff == "" {
+		return "", nil
+	}
+	if o.MustNotExist || c.Type != okf.TaskType || o.Audit == nil || o.Audit.TokenID == "" {
+		return "", fmt.Errorf("%w: a handoff is a note the write of a stored Task leaves, with its audit row and the token that notes", ErrInvalidTaskNote)
+	}
+	return noteText(o.Handoff, b, c.Path)
+}
+
+// handoff is the note a concept write carries with it, under the lane that
+// changed the concept (concepts_write.go, changedLane) — after the version,
+// before the audit row: one request holds them, so the lane's guards, the
+// version and the lease rule, are the note's, and a refused write leaves no
+// note. The node, its HAS_NOTE edge and its nid are written as AddTaskNote
+// writes them; the row comes back for the answer (handoffWrote). The actor
+// is the token's id, as every note's is.
+func (x *conceptRequest) handoff(lane string) {
+	w := x.w
+	if x.o.Handoff == "" {
+		return
+	}
+	w.When("handoff", lane, helix.G().N(helix.NodeVar(lane)).AddN(helixdb.LabelTaskNote, helix.Props{
+		helix.Prop("at", now()),
+		helix.Prop("actor", w.Str("handoff_actor", x.o.Audit.TokenID)),
+		helix.Prop(propText, w.Str("handoff_text", strings.TrimSpace(x.o.Handoff))),
+	}))
+	w.Edge("handoff_edge", "handoff", lane, helixdb.EdgeHasNote, "handoff", nil)
+	w.When("handoff_nid", "handoff", helix.G().N(helix.NodeVar("handoff")).SetProperty("nid", helix.ExprID()))
+	w.Project("handoff_got", "handoff", propID, "at")
+}
+
+// handoffWrote is the note the changed lane wrote (conceptRequest.handoff),
+// as its own request answered it. The lane wrote, so the note's row is
+// there: one that is not is an error, never a note guessed.
+func handoffWrote(ans *Answer, o *WriteOptions) (*TaskNote, error) {
+	const op = "upsert concept"
+	row, found, err := ans.Row("handoff_got")
+	if err != nil {
+		return nil, fmt.Errorf("%s: the handoff did not come back: %w", op, err)
+	}
+	if !found {
+		return nil, fmt.Errorf("%s: the changed write left no handoff: %w", op, ErrInvalidTaskNote)
+	}
+	if err := row.Err(); err != nil {
+		return nil, fmt.Errorf("%s: the handoff: %w", op, err)
+	}
+	return &TaskNote{ID: row.ID(), At: row.Time("at"), Actor: o.Audit.TokenID, Text: strings.TrimSpace(o.Handoff)}, nil
+}
+
 // taskNoteEdges is one native read of the HAS_NOTE edges that leave the
 // tasks conceptIDs, each with its `$from` (the shape ListDependsOn reads
 // links in). No ids, no request; no edge, nil. The read is bounded by the
