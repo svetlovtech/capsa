@@ -153,21 +153,31 @@ func identifierLike(tok string) bool {
 		} else if unicode.IsDigit(r) {
 			digits++
 		}
-		if r == '_' && i > 0 && i < len(rs)-1 {
+		if identifierShape(rs, i) {
 			return true
-		}
-		if i == 0 {
-			continue
-		}
-		prev := rs[i-1]
-		if unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsDigit(prev)) {
-			return true // memoryChanges, HTTPServer
-		}
-		if unicode.IsLower(r) && i > 1 && unicode.IsUpper(prev) && unicode.IsUpper(rs[i-2]) {
-			return true // HTTPServer: the word after a run of capitals
 		}
 	}
 	return letters > 0 && digits > 0
+}
+
+// identifierShape says whether the rune at i makes the token an identifier: an
+// underscore inside it, or — never the first rune — a case border.
+func identifierShape(rs []rune, i int) bool {
+	if rs[i] == '_' && i > 0 && i < len(rs)-1 {
+		return true
+	}
+	return i > 0 && caseBorder(rs, i)
+}
+
+// caseBorder says whether the rune at i, not the first, is written as an
+// identifier's: a capital after a small letter or a digit (memoryChanges,
+// HTTPServer), or a small letter after a run of capitals.
+func caseBorder(rs []rune, i int) bool {
+	prev := rs[i-1]
+	if unicode.IsUpper(rs[i]) && (unicode.IsLower(prev) || unicode.IsDigit(prev)) {
+		return true // memoryChanges, HTTPServer
+	}
+	return unicode.IsLower(rs[i]) && i > 1 && unicode.IsUpper(prev) && unicode.IsUpper(rs[i-2]) // HTTPServer: the word after a run of capitals
 }
 
 // conceptsOf is the distinct concepts of a lookup's chunks.
@@ -185,15 +195,46 @@ func conceptsOf(hits []store.Hit) map[string]struct{} {
 // answer's own hits of a literal concept, in the answer's order; then the
 // rest, in the answer's order. The answer keeps its size.
 func RankSubstring(answer []service.Hit, matches []store.Hit) []service.Hit {
-	count := map[string]int{}
-	best := map[string]store.Hit{}
+	t := tallyMatches(matches)
+	fresh := freshPaths(t.count, answer)
+	out := make([]service.Hit, 0, len(answer)+len(fresh))
+	for _, p := range fresh {
+		b := t.best[p]
+		out = append(out, service.Hit{Path: p, Heading: b.Heading, Text: b.Text, Score: float32(t.count[p])})
+	}
+	held, rest := splitByLiteral(answer, t.count)
+	out = append(out, held...)
+	out = append(out, rest...)
+	if len(out) > len(answer) {
+		out = out[:len(answer)]
+	}
+	return out
+}
+
+// matchTally is a literal lookup's chunks by concept: how many, and the
+// best-matching one of each.
+type matchTally struct {
+	count map[string]int
+	best  map[string]store.Hit
+}
+
+// tallyMatches counts the lookup's chunks by concept and keeps each concept's
+// best-matching chunk: the higher score before, then the lower order.
+func tallyMatches(matches []store.Hit) matchTally {
+	t := matchTally{count: map[string]int{}, best: map[string]store.Hit{}}
 	for i := range matches {
 		m := &matches[i]
-		count[m.Path]++
-		if b, ok := best[m.Path]; !ok || m.Score > b.Score || (m.Score == b.Score && m.Ord < b.Ord) {
-			best[m.Path] = *m
+		t.count[m.Path]++
+		if b, ok := t.best[m.Path]; !ok || m.Score > b.Score || (m.Score == b.Score && m.Ord < b.Ord) {
+			t.best[m.Path] = *m
 		}
 	}
+	return t
+}
+
+// freshPaths is the literal's concepts the answer does not hold — the one
+// with more matching chunks before, then by path.
+func freshPaths(count map[string]int, answer []service.Hit) []string {
 	inAnswer := map[string]bool{}
 	for i := range answer {
 		inAnswer[answer[i].Path] = true
@@ -207,25 +248,20 @@ func RankSubstring(answer []service.Hit, matches []store.Hit) []service.Hit {
 	slices.SortFunc(fresh, func(a, b string) int {
 		return cmp.Or(cmp.Compare(count[b], count[a]), cmp.Compare(a, b))
 	})
-	out := make([]service.Hit, 0, len(answer)+len(fresh))
-	for _, p := range fresh {
-		b := best[p]
-		out = append(out, service.Hit{Path: p, Heading: b.Heading, Text: b.Text, Score: float32(count[p])})
-	}
+	return fresh
+}
+
+// splitByLiteral splits the answer's hits in two, each in the answer's order:
+// those of a concept the literal holds, then the rest.
+func splitByLiteral(answer []service.Hit, count map[string]int) (held, rest []service.Hit) {
 	for i := range answer {
 		if count[answer[i].Path] > 0 {
-			out = append(out, answer[i])
+			held = append(held, answer[i])
+		} else {
+			rest = append(rest, answer[i])
 		}
 	}
-	for i := range answer {
-		if count[answer[i].Path] == 0 {
-			out = append(out, answer[i])
-		}
-	}
-	if len(out) > len(answer) {
-		out = out[:len(answer)]
-	}
-	return out
+	return held, rest
 }
 
 // askSubstring is one question's answer under the arm: the word search's —
@@ -243,9 +279,23 @@ func askSubstring(ctx context.Context, svc *service.Service, tok *store.Token, t
 		// The reason names no query.
 		return nil, fmt.Errorf("%w: the words answered as %s", ErrLegFellBack, res.Mode)
 	}
+	matches, err := literalMatchesOf(ctx, text, arm, lookup)
+	if err != nil {
+		return nil, err
+	}
+	if len(matches) == 0 {
+		return res, nil
+	}
+	return &service.Result{Mode: SubstrMode, Hits: RankSubstring(res.Hits, matches)}, nil
+}
+
+// literalMatchesOf is the literal lookup's chunks for a question's needles,
+// kept by the arm (leftOut): none when the question has no needle, or when
+// the arm left them all out.
+func literalMatchesOf(ctx context.Context, text, arm string, lookup Literal) ([]store.Hit, error) {
 	needles := Needles(text)
 	if len(needles) == 0 {
-		return res, nil
+		return nil, nil
 	}
 	var matches []store.Hit
 	for _, n := range needles {
@@ -253,17 +303,23 @@ func askSubstring(ctx context.Context, svc *service.Service, tok *store.Token, t
 		if err != nil {
 			return nil, fmt.Errorf("the literal lookup: %w", err)
 		}
-		switch {
-		case arm == ArmSubstringRare && len(m) >= SubstrRare:
-			// a word of the corpus, however it is written
-		case arm == ArmSubstringFew && len(conceptsOf(m)) > SubstrFewConcepts:
-			// carried by more concepts than an identifier of the set
-		default:
+		if !leftOut(m, arm) {
 			matches = append(matches, m...)
 		}
 	}
-	if len(matches) == 0 {
-		return res, nil
+	return matches, nil
+}
+
+// leftOut says whether the arm leaves a needle's matches out of the re-rank.
+func leftOut(m []store.Hit, arm string) bool {
+	switch {
+	case arm == ArmSubstringRare && len(m) >= SubstrRare:
+		// a word of the corpus, however it is written
+		return true
+	case arm == ArmSubstringFew && len(conceptsOf(m)) > SubstrFewConcepts:
+		// carried by more concepts than an identifier of the set
+		return true
+	default:
+		return false
 	}
-	return &service.Result{Mode: SubstrMode, Hits: RankSubstring(res.Hits, matches)}, nil
 }
