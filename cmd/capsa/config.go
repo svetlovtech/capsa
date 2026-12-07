@@ -95,6 +95,8 @@ var configSettings = []setting{
 	{name: "CAPSA_INDEX_INTERVAL_SECONDS", value: func(c *capsa.Config) string { return seconds(c.IndexInterval) }, scope: shared},
 	{name: "CAPSA_TASK_LEASE_SECONDS", value: func(c *capsa.Config) string { return seconds(c.TaskLease) }, scope: shared,
 		note: "how long a claim holds a task"},
+	{name: "CAPSA_QUERYLOG_RETENTION_DAYS", value: func(c *capsa.Config) string { return strconv.Itoa(c.QueryLogRetentionDays) }, scope: shared,
+		note: "how many days the query log keeps a logged search; 0 keeps every row"},
 	{name: "CAPSA_RERANK_BASE_URL", value: func(c *capsa.Config) string { return c.RerankBaseURL }, scope: shared,
 		note: "reranking: the order a search answers in"},
 	{name: "CAPSA_RERANK_API_KEY", value: func(c *capsa.Config) string { return c.RerankAPIKey }, secret: true, scope: shared},
