@@ -20,6 +20,14 @@
   vertical-align: baseline;
 }
 
+/* A second line of a cell: a token's tool groups under the chips of its
+   scopes — a line of its own, in the muted ink. */
+.cell-note {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--color-muted);
+}
+
 /* The Actions column is named for a screen reader and takes the width of
    its button. */
 .sr-only {
