@@ -365,7 +365,7 @@ func TestConsolidationGroup(t *testing.T) {
 	// Without the group: absent, and unknown when called.
 	plain := New(f.svc, Options{Version: "test", Groups: []string{GroupMemory}})
 	pe := &endpoint{t: t, url: served(t, plain), token: f.plain["admin"]}
-	assert.Equal(t, 9, len(mustNames(t, pe)))
+	assert.Len(t, mustNames(t, pe), 9)
 	for _, tool := range []string{"memory_inbox", "memory_consolidate"} {
 		status, unknown := pe.rpc("tools/call", `{"name":"`+tool+`","arguments":{}}`)
 		assert.Equal(t, http.StatusBadRequest, status, tool)
@@ -377,7 +377,7 @@ func TestConsolidationGroup(t *testing.T) {
 	assert.Equal(t, []string{"memory_search", "memory_get", "memory_list", "memory_changes", "memory_edit", "memory_store", "memory_deprecate", "memory_remember",
 		"memory_inbox", "memory_consolidate", "memory_whoami"}, mustNames(t, oe))
 	// Every group: seventeen, in the house order.
-	assert.Equal(t, 17, len(mustNames(t, f.endpoint(t, f.plain["admin"]))))
+	assert.Len(t, mustNames(t, f.endpoint(t, f.plain["admin"])), 17)
 }
 
 // derived_from on the two writes records provenance: the key in the file,

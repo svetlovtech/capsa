@@ -411,10 +411,10 @@ func TestSchemas(t *testing.T) {
 	assert.Equal(t, float64(200), prop["maxItems"])
 	assert.Contains(t, prop["description"], "x-capsa-derived-from")
 	assert.Equal(t, "memory_edit", editTool.Name)
-	assert.Equal(t, editSchema, string(editTool.InputSchema.(json.RawMessage)))
+	assert.JSONEq(t, editSchema, string(editTool.InputSchema.(json.RawMessage)))
 	assert.Equal(t, "memory_changes", changesTool.Name)
-	assert.Equal(t, changesSchema, string(changesTool.InputSchema.(json.RawMessage)))
-	assert.Equal(t, true, changesTool.Annotations.ReadOnlyHint)
+	assert.JSONEq(t, changesSchema, string(changesTool.InputSchema.(json.RawMessage)))
+	assert.True(t, changesTool.Annotations.ReadOnlyHint)
 	var feed map[string]any
 	require.NoError(t, json.Unmarshal([]byte(changesSchema), &feed))
 	assert.ElementsMatch(t, []string{"since", "limit", "bundle"}, keysOf(feed["properties"].(map[string]any)))
@@ -714,7 +714,7 @@ func TestSearchFields(t *testing.T) {
 	thin := e.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8,"fields":["path","score"]}`)
 	thinText := compact(t, thin)
 	for _, hit := range thin["hits"].([]any) {
-		assert.Equal(t, 2, len(hit.(map[string]any)), "path and score only: %v", hit)
+		assert.Len(t, hit.(map[string]any), 2, "path and score only: %v", hit)
 		assert.Contains(t, hit, "path")
 		assert.Contains(t, hit, "score")
 	}
@@ -761,7 +761,7 @@ func TestSearchFields(t *testing.T) {
 		assert.Contains(t, hit, "path")
 		assert.Contains(t, hit, "text")
 	}
-	assert.Greater(t, len(cut["hits"].([]any)), 0)
+	assert.NotEmpty(t, cut["hits"].([]any))
 	// With fewer bytes per hit, more hits fit than with every key.
 	fullCut := te.must("memory_search", `{"query":"реестр порта","bundle":"ops","limit":8}`)
 	t.Logf("memory_search under a 900-byte budget, 8 hits asked: every key %d hits (%d B, truncated %v); path+text %d hits (%d B)",
@@ -882,7 +882,7 @@ func TestByteBudget(t *testing.T) {
 		}
 		assert.Equal(t, float64(len(content)), get["content_bytes"])
 		offset = int(get["next_offset"].(float64))
-		assert.Greater(t, offset, 0)
+		assert.Positive(t, offset)
 	}
 	assert.Equal(t, content, whole.String(), "the windows, end to end, are the file")
 	assert.Greater(t, windows, 15, "a window is the budget minus the concept's own fields")
@@ -953,7 +953,7 @@ func TestFitSearch(t *testing.T) {
 	out := answer()
 	room.fitSearch(out)
 	assert.Len(t, out.Hits, 5, "every hit stays")
-	assert.Equal(t, true, out.Truncated)
+	assert.True(t, out.Truncated)
 	assert.Zero(t, out.HitsDropped)
 	for _, h := range out.Hits {
 		assert.Contains(t, h.Text, " …(+", "a shortened text ends with a marker")
@@ -972,7 +972,7 @@ func TestFitSearch(t *testing.T) {
 	small := answer()
 	small.Hits = small.Hits[:1]
 	New(nil, Options{}).fitSearch(small)
-	assert.Equal(t, false, small.Truncated, "an answer within the budget is not touched")
+	assert.False(t, small.Truncated, "an answer within the budget is not touched")
 	assert.Equal(t, strings.Repeat("слово ", 50), small.Hits[0].Text)
 }
 

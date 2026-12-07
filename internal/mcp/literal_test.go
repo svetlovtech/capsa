@@ -253,7 +253,7 @@ func TestGrepIsRefusedAndOptIn(t *testing.T) {
 			at = i
 		}
 	}
-	require.Greater(t, at, 0)
+	require.Positive(t, at)
 	assert.Equal(t, "memory_changes", names[at-1], "a reader's catalog: after the memory tools")
 	assert.Equal(t, "memory_inbox", names[at+1], "and before the queue")
 	writer := mustNames(t, f.grepServer(t, f.plain["writer"]))
