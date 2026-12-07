@@ -37,12 +37,11 @@ and what was left out.
 `GET /api/v1` answers every active token, whatever its scopes:
 
 ```json
-{"version":"v1","routes":[{"method":"GET","path":"/api/v1/search","scope":"read","summary":"A search, the answer memory_search gives"}],"planned":[…],"not_in_v1":[…]}
+{"version":"v1","routes":[{"method":"GET","path":"/api/v1/search","scope":"read","summary":"A search, the answer memory_search gives"}],"not_in_v1":[…]}
 ```
 
-`routes` are the lines the calling token may call — a method, a path, a scope each; `planned`
-the ones it would be allowed once they are built (below); `not_in_v1` what the door has not.
-An automation finds its way without the document.
+`routes` are the lines the calling token may call — a method, a path, a scope each; `not_in_v1`
+what the door has not. An automation finds its way without the document.
 
 ## The routes, by resource
 
@@ -55,12 +54,15 @@ The authoritative list is the document; this is its map. Every path is under `/a
 | **concepts** | `GET /bundles/{slug}/concepts` (`?prefix=`, `?include_deprecated=true`) | `read` | `{concepts: […]}` |
 | | `GET /bundles/{slug}/concepts/{path}` | `read` | the current file: `content`, `version`, `status`, `trust_tier`, `neighbors` |
 | | `PUT /bundles/{slug}/concepts/{path}` — `{"content", "expected_version"}` | `write` | `bundle`, `path`, `version`, `created`, `status`, `trust_tier`; **201** when created, 200 when stored over |
+| | `PATCH /bundles/{slug}/concepts/{path}` — `memory_edit`'s `section`, `content`, `append`, `delete`, `rename`, with `expected_version`, `derived_from` | `write` | the same without `created`, and `changed`, `op` (`replace`, `append`, `delete`, `rename`); the edit of a task's body is 400 |
+| | `DELETE /bundles/{slug}/concepts/{path}` (`?superseded_by=`, `?expected_version=`) | `write` | the deprecated concept, still readable: `status: deprecated`, `superseded_by`, `version`; the parameters are in the query — a body on `DELETE` has no defined semantics |
 | | `GET /bundles/{slug}/versions/{path}` (`?before=`, `?limit=`) | `read` | `versions` — number, actor, time, size, hash; never the content |
 | | `GET /bundles/{slug}/version/{n}/{path}` | `read` | one version as it was written |
 | | `GET /bundles/{slug}/chunks/{path}` (`?after=`, `?limit=`) | `read` | `chunks` — ordinal, heading, size, hash, the state of the vector |
 | **episodes** | `GET /bundles/{slug}/episodes` (`?limit=`, `?since=`, `?actor=`, `?q=`, `?waiting=`) | `read` | the episode log behind a window, an actor, a text and the waiting alone — every one optional — the newest first, with `total` over every note the filters match |
 | | `GET /bundles/{slug}/episodes/inbox` (`?after=`, `?limit=`; or `?q=` by words) | `read` | the consolidation queue as `memory_inbox` sees it: groups, a suggestion, candidates |
 | | `GET /bundles/{slug}/episodes/{id}` (`?offset=`, `?limit=`) | `read` | one waiting episode in a window of its text |
+| | `POST /bundles/{slug}/episodes` — `{"text"}` | `write` | `{"episode_id"}`; **201** — the episode waits in the queue for an agent; the bundle must exist |
 | | `POST /bundles/{slug}/episodes/consolidate` — `{"episodes", "outcome", "paths", "task"}` | `write` | what `memory_consolidate` answers |
 | **lint** | `GET /bundles/{slug}/lint` | `read` | a stored bundle against the OKF rules (`docs/lint.md`) |
 | | `POST /bundles/{slug}/lint/fix` — `{"apply": true}` | `write` | the report and `fixes`; without `apply` a dry run |
@@ -87,7 +89,10 @@ It means on this door what it means on `memory_put` and `memory_edit`: **absent 
 **409** and is left alone; a write of unchanged content is a success (`created: false`), never a
 conflict. The check is a read before the write, not an atomic compare-and-set — it catches a
 stale automation, not two writes landing together. The same value is `0` on `PUT` for «only if
-new», which is how an automation makes a concept once.
+new», which is how an automation makes a concept once. `PATCH` takes it in the body as `PUT`
+does — an edit of a concept that is there with `0` is 409, since it would create only. The
+deprecation takes it in the query, and a version under `1` is refused with 400: a deprecation
+needs a stored version.
 
 ## Errors
 
@@ -95,11 +100,11 @@ Every error is JSON `{"detail": "…"}`, with the status the admin API answers f
 
 | Status | When |
 | --- | --- |
-| 400 | an invalid argument (`rerank=maybe`, a cursor that is not a number, `newest` with `since`), an invalid concept, path or task body |
+| 400 | an invalid argument (`rerank=maybe`, a cursor that is not a number, `newest` with `since`), an invalid concept, path or task body; an edit that cannot be made (two operations at once, a task's body); an episode text that is empty or over 64 KiB; an `expected_version` under `0` |
 | 401 | no `Authorization` header — a session cookie alone is 401 here: the door reads no cookie |
 | 403 | an inactive or unknown token; a token without the route's scope; a write into a bundle outside a restricted token's list |
-| 404 | a bundle or a concept not there — or outside the token's restriction, on a read: the same answer |
-| 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses |
+| 404 | a bundle or a concept not there — or outside the token's restriction, on a read: the same answer; a heading an edit names that the body has not |
+| 409 | a version conflict (`expected_version`), a task claimed or held under another token's lease, a transition the task's state refuses; a write citing episodes (`derived_from`) onto a human-reviewed concept |
 | 413 / 422 | a body over 4 MiB / a malformed one |
 | 503 | the token store or the graph is not answering — the token is fine, try again |
 
@@ -122,8 +127,7 @@ a method, a scope, a parameter, a field. `go test ./internal/api/ -run TestOpenA
 -update-openapi` rewrites the file after a change, and the diff is read in the pull request.
 `TestV1Routes` walks every line with a token that has its scope and validates each answer
 against the document's schema; `TestRouteTable` pins that a line of `/api/v1` carries the least
-scope — a `GET` never `write`, another method never `read` — and that a planned line is on no
-server.
+scope — a `GET` never `write`, another method never `read`.
 
 What the document does not check: that a handler reads every query parameter its line
 declares. The declaration is beside the route, in one table, and a parameter the handler reads
@@ -139,10 +143,6 @@ that the line does not name is a defect of the line — caught in review, not by
   the login, status, stats, the query log, the audit log, the pulse, the graph, the funnel,
   the task board and its move, the reorder, and the creating and the deleting of a bundle.
 - **The lease route** (`GET …/lease/{path}`): the answer is the task's own through a claim.
-- **Three operations MCP has and no HTTP route has yet** — `memory_remember` (an episode
-  appended), `memory_edit` (a section's edit), `memory_deprecate`. They have their place in the
-  table and in the document (marked `x-planned`, and `planned` in the index) and are built by
-  the next step; on a server today they answer 404.
 
 ## Three calls
 
