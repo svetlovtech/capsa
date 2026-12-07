@@ -22,7 +22,7 @@ import (
 // caches and refetches exactly what moved.
 var changesTool = &gomcp.Tool{
 	Name: "memory_changes",
-	Description: "List what changed since a cursor — concepts put, edited, deprecated, removed; tasks, skills, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
+	Description: "List what changed since a cursor — concepts put, edited, deprecated, removed; tasks, imports — oldest first: cursor, time, kind, actor, bundle, path, version. " +
 		"Identifiers only, never content; nothing is pushed. Absent since: a baseline at the head.",
 	Annotations: &readOnly,
 	InputSchema: json.RawMessage(changesSchema),
@@ -86,7 +86,7 @@ var (
 	putTool = &gomcp.Tool{
 		Name: "memory_store",
 		Description: "Store a concept as an OKF file: YAML frontmatter with at least a type, then markdown. A new path creates it, changed content is a new version. " +
-			"For knowledge that must be found later; does not edit one section (memory_edit). A type: Skill needs the skills scope.",
+			"For knowledge that must be found later; does not edit one section (memory_edit).",
 		Annotations: &versionedAdditive,
 		InputSchema: json.RawMessage(putSchema),
 	}

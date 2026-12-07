@@ -249,11 +249,10 @@ func TestLoginSessionAndLogout(t *testing.T) {
 	require.Len(t, stored.Hash, 64)
 
 	// A live session is a token with the admin scope alone and no bundle
-	// restriction: skills is not implied.
+	// restriction.
 	tok, err := svc.SessionToken(ctx, token)
 	require.NoError(t, err)
 	require.Equal(t, []string{store.ScopeAdmin}, tok.Scopes)
-	require.False(t, tok.HasScope(store.ScopeSkills))
 	require.False(t, tok.HasScope(store.ScopeRead))
 	require.True(t, tok.AllowsBundle("any-bundle"))
 	require.Equal(t, sess.ID, tok.ID)

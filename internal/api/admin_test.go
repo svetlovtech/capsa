@@ -939,65 +939,6 @@ func TestAdminReorderTaskBundleRestriction(t *testing.T) {
 	assert.Equal(t, float64(1), r.obj()["rank"])
 }
 
-// The skill routes: writing a skill through the admin API takes the skills
-// scope on top of admin, and expected_version is honoured.
-func TestAdminSkills(t *testing.T) {
-	svc, h, admin := adminAPI(t)
-	assert.Equal(t, http.StatusNotFound, call(t, h, "PUT", "/api/admin/bundles/ops/skills/deploy", admin, `{"description":"d","body":"b"}`).status, "an unknown bundle is not created")
-	require.Equal(t, http.StatusCreated, call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"ops"}`).status)
-	r := call(t, h, "PUT", "/api/admin/bundles/ops/skills/deploy", admin, `{"description":"d","body":"b"}`)
-	assert.Equal(t, http.StatusForbidden, r.status, r.raw)
-	assert.Contains(t, r.obj()["detail"], `writing a Skill needs the "skills" scope`)
-
-	skills, _, err := svc.CreateToken(t.Context(), "test", "skills-admin", []string{store.ScopeAdmin, store.ScopeSkills}, nil)
-	require.NoError(t, err)
-	r = call(t, h, "PUT", "/api/admin/bundles/ops/skills/deploy", skills, `{"description":"How to deploy","body":"1. Tag the commit"}`)
-	require.Equal(t, http.StatusCreated, r.status, r.raw)
-	assert.Equal(t, "skills/deploy", r.obj()["path"])
-	assert.Equal(t, true, r.obj()["created"])
-	assert.Equal(t, float64(1), r.obj()["version"])
-	r = call(t, h, "PUT", "/api/admin/bundles/ops/skills/deploy", skills, `{"description":"How to deploy","body":"1. Tag the commit"}`)
-	assert.Equal(t, http.StatusOK, r.status, "unchanged content is a no-op")
-	assert.Equal(t, false, r.obj()["created"])
-	r = call(t, h, "PUT", "/api/admin/bundles/ops/skills/deploy", skills, `{"description":"How to deploy","body":"1. Tag\n2. Push","expected_version":1}`)
-	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, float64(2), r.obj()["version"])
-	for name, c := range map[string]struct {
-		body, detail string
-		status       int
-	}{
-		"stale version":  {`{"description":"x","body":"y","expected_version":1}`, "version conflict", http.StatusConflict},
-		"no description": {`{"body":"y"}`, "needs a description", http.StatusBadRequest},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := call(t, h, "PUT", "/api/admin/bundles/ops/skills/deploy", skills, c.body)
-			assert.Equal(t, c.status, r.status, r.raw)
-			assert.Contains(t, r.obj()["detail"], c.detail)
-		})
-	}
-	assert.Equal(t, http.StatusBadRequest, call(t, h, "PUT", "/api/admin/bundles/ops/skills/Bad%20Name", skills, `{"description":"d","body":"b"}`).status)
-
-	r = call(t, h, "GET", "/api/admin/bundles/ops/skills", skills, "")
-	require.Equal(t, http.StatusOK, r.status, r.raw)
-	listed := r.obj()["skills"].([]any)
-	require.Len(t, listed, 1)
-	assert.Equal(t, "deploy", listed[0].(map[string]any)["name"])
-	r = call(t, h, "GET", "/api/admin/bundles/ops/skills/deploy", skills, "")
-	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, "Skill", r.obj()["type"])
-	assert.Equal(t, "How to deploy", r.obj()["description"])
-	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/ops/skills/ghost", skills, "").status)
-	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/ghost/skills", skills, "").status)
-
-	r = call(t, h, "POST", "/api/admin/bundles/ops/skills/deprecate", skills, `{"name":"deploy","superseded_by":"release"}`)
-	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, "deprecated", r.obj()["status"])
-	assert.Equal(t, "/release.md", r.obj()["superseded_by"])
-	assert.Empty(t, call(t, h, "GET", "/api/admin/bundles/ops/skills", skills, "").obj()["skills"], "a deprecated skill leaves the list")
-	assert.Equal(t, http.StatusOK, call(t, h, "GET", "/api/admin/bundles/ops/skills/deploy", skills, "").status, "and stays readable")
-	assert.Equal(t, http.StatusForbidden, call(t, h, "POST", "/api/admin/bundles/ops/skills/deprecate", admin, `{"name":"deploy"}`).status, "admin alone may not")
-}
-
 // The lint routes: the report of a stored bundle, and its fixes — a dry run
 // unless apply is asked for.
 func TestAdminLint(t *testing.T) {
