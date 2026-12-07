@@ -109,7 +109,7 @@ func (s *Service) pathIsFree(ctx context.Context, b *store.Bundle, p string) err
 	_, err := s.repo.GetConceptOf(ctx, b, p)
 	switch {
 	case err == nil:
-		return fmt.Errorf("%w: %s", ErrExists, p)
+		return fmt.Errorf("%w: path %s", ErrExists, p)
 	case !errors.Is(err, store.ErrNotFound):
 		return wrap("create task", err)
 	}
