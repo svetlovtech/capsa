@@ -357,3 +357,216 @@ step:
 - **The cut on one leg** is the question the cut's figures leave open; it is a small arm to add beside these.
 - **`w-06` is 0,6 points under the gate on NFCorpus.** A gate is never edited after its run; another threshold is
   another gate, under its own name — the owner's to write.
+
+## The default model, 2026-12-06
+
+The owner's word of 2026-12-06 ([#165](https://github.com/svetlovtech/capsa/issues/165)) asked for a hybrid search on
+capsa's own data. The first measurement answers it on a model nobody ships — MiniLM, the public table's — and never
+on the benchmark corpus: 898 concepts, 5,758 chunks, 75 questions, 70 answerable. This section asks the same
+question on **the default model** — `perplexity/pplx-embed-v2-context-0.6b`, 1024 wide, recipe `v2` — on three
+corpora: the benchmark corpus, which was never in a fusion run; SciFact and NFCorpus, `test`; LoCoMo pooled and
+its ten conversations. **Is a fusion ahead of each leg alone, and by the gate?** The arms, the legs and the recipe
+are the page's, unchanged: one chain, one `capsa eval run` a stage, every arm of a set asked in one process, the
+two legs with `SkipRerank`, the embeddings through OpenRouter, the reranker off, one in-memory server of the pinned
+image a set.
+
+### The gate, written before the run
+
+The three lines above stand as they were written. A fourth is added for the benchmark corpus, which no split
+divides — every figure of it is read on the whole set — and committed here before its run:
+
+4. **On the benchmark corpus an arm stays** when it is not below the vector leg at R@5 by more than **one question
+   of 70**, nor at R@1 by more than **two**. The paired counts are read at both cuts — the vector leg alone, both,
+   the arm alone — and MRR@10 with its interval. The line does not make a fusion a default: with line 1 it says
+   whether a fusion is ahead of both legs where the first measurement never looked.
+
+`[hy1-rrf-60](gates/hy1-rrf-60.json)` · `[hy1-rrf-60+cut-05](gates/hy1-rrf-60+cut-05.json)` ·
+`[hy1-w-06](gates/hy1-w-06.json)` · `[hy1-w-06+cut-05](gates/hy1-w-06+cut-05.json)` ·
+`[hy1-maxmin-03](gates/hy1-maxmin-03.json)` · `[hy1-maxmin-03+cut-05](gates/hy1-maxmin-03+cut-05.json)`
+
+A gate file judges one metric on a holdout's column ([capsa-eval.md](capsa-eval.md)), and this set has no split: the
+runs record the files' SHA-256, the R@5 half is `capsa eval compare` over all 70 at the file's threshold, and the
+R@1 half is read from its paired counts. `fusion-abs` has no gate file and no run here: `Options.BM25Max` is not
+exported on `main`.
+
+
+### The benchmark corpus — the first set measured
+
+Measured 2026-12-06, 22:49 → 22:57 UTC on the tree `cc15afa`: one in-memory server, the import in the vector run (898
+concepts, 5,758 chunks embedded, none failed or pending), the embeddings through OpenRouter at **0,035 USD** for the set. The
+two legs reproduce the published figures **to the decimal**: the vector leg is `models.md` §7's row of 1024 (58,6 / 78,6 /
+84,3 / 92,9, MRR@10 0,701), the word leg X1's (30,0 / 50,0 / 58,6 / 67,1, 0,419). Questions are the 70 answerable, read on
+the whole set. The paired counts are `capsa eval compare`'s, **the vector leg alone · both · the arm alone**; the interval is a
+paired bootstrap of the difference over the questions (10 000 resamples, seed 42); Δ is in points of R@5 against each leg.
+
+| arm | R@1 | R@3 | R@5 | R@10 | MRR@10 | R@1 paired | R@5 paired | Δ R@5 vs vectors | Δ R@5 vs words | Δ MRR@10 vs vectors [95 %] | Δ MRR@10 vs words [95 %] | hits | bytes | the fourth line |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `vector` | 58.6 | 78.6 | 84.3 | 92.9 | 0.701 | — | — | — | +25.7 | — | +0.282 [+0.164, +0.399] | 50 | 58052 | — |
+| `fts` | 30.0 | 50.0 | 58.6 | 67.1 | 0.419 | — | — | -25.7 | — | -0.282 [-0.398, -0.164] | — | 50 | 60765 | — |
+| `rrf-60` | 40.0 | 71.4 | 78.6 | 88.6 | 0.566 | 16 · 25 · 3 | 8 · 51 · 4 | -5.7 | +20.0 | -0.136 [-0.220, -0.055] | +0.147 [+0.076, +0.219] | 86.9 | 103245 | **no**: R@5 -4, R@1 -13 |
+| `w-06` | 44.3 | 72.9 | 77.1 | 88.6 | 0.604 | 15 · 26 · 5 | 8 · 51 · 3 | -7.1 | +18.6 | -0.098 [-0.186, -0.010] | +0.185 [+0.116, +0.256] | 86.9 | 103245 | **no**: R@5 -5, R@1 -10 |
+| `maxmin-03` | 37.1 | 60.0 | 70.0 | 75.7 | 0.497 | 24 · 17 · 9 | 13 · 46 · 3 | -14.3 | +11.4 | -0.204 [-0.318, -0.089] | +0.078 [+0.043, +0.117] | 86.9 | 103245 | **no**: R@5 -10, R@1 -15 |
+| `rrf-60+cut-05` | 40.0 | 71.4 | 78.6 | 80.0 | 0.556 | 16 · 25 · 3 | 8 · 51 · 4 | -5.7 | +20.0 | -0.145 [-0.232, -0.062] | +0.137 [+0.067, +0.210] | 9.4 | 10883 | **no**: R@5 -4, R@1 -13 |
+| `w-06+cut-05` | 44.3 | 72.9 | 77.1 | 84.3 | 0.599 | 15 · 26 · 5 | 8 · 51 · 3 | -7.1 | +18.6 | -0.103 [-0.192, -0.013] | +0.180 [+0.111, +0.252] | 9.6 | 10852 | **no**: R@5 -5, R@1 -10 |
+| `maxmin-03+cut-05` | 37.1 | 60.0 | 70.0 | 75.7 | 0.497 | 24 · 17 · 9 | 13 · 46 · 3 | -14.3 | +11.4 | -0.204 [-0.318, -0.089] | +0.078 [+0.043, +0.117] | 9.5 | 11168 | **no**: R@5 -10, R@1 -15 |
+
+**On the benchmark corpus no fusion is ahead of the vector leg: all six fail the fourth line.** Every arm is 5,7 to 14,3
+points of R@5 under it — four to ten questions of 70 where one is allowed — and ten to fifteen questions under at R@1 where
+two are; every interval of MRR@10 against the vector leg lies below zero. They are ahead of the word leg everywhere, but the
+word leg is 25,7 points under the vector one: the fusion lands between the two legs and nearer the words. `rrf-60` is the
+least behind at R@5 (one question over `w-06`), `w-06` at R@1 and MRR@10; `maxmin-03` is the most behind at every cut. The
+cut changes nothing at R@1 and R@5 and costs MRR@10: the first five are its own arm's.
+
+### The run — the thirteen other sets
+
+Measured after it, 2026-12-06, 22:57 → 2026-12-07, 01:36 UTC (167 minutes), on the same tree `cc15afa`, by the same
+script: SciFact and NFCorpus, `test`, 300 and 323 questions; LoCoMo pooled (1 535 answerable) and its ten conversations.
+conv-30 was the rehearsal's set — measured at 22:42 UTC, before the chain, on the same tree and the same model — and
+the chain skipped it. **In all 112 documents: 14 sets × the two legs and the six arms, 0,11 USD** — 0,035 the benchmark
+corpus, 0,028 NFCorpus, 0,036 SciFact, 0,006 LoCoMo pooled and 0,005 its conversations, which ask stored vectors.
+**The legs reproduce the published figures**: the word leg to every decimal on SciFact, NFCorpus and LoCoMo, as in the
+first measurement (72,7 and 61,6 of R@5, nDCG@10 0,64156 and 0,29745; 84,9 pooled); the vector leg 1,2 and 1,3 points
+of R@5 over `models.md` §6's rows of the default model on NFCorpus and SciFact (71,5 against 70,3; 84,0 against 82,7) and 0,5 and 0,4 of nDCG@10
+over (0,384 against 0,379; 0,759 against 0,755) — another import, and the vectors made again.
+
+In every table below the columns are the page's, and **Δ is against each leg** — in points of R@5 and of nDCG@10 on the
+BEIR sets, in points of R@5 and in MRR@10 on LoCoMo; Δ R@5 is exact, from the rank documents. On pooled LoCoMo the Δ
+MRR@10 carries its interval — the benchmark's paired bootstrap, over the questions the three documents share.
+
+### SciFact and NFCorpus — the `test` split, graded
+
+| set | arm | questions | R@5 | R@5 holdout | R@5 dev | R@10 | MRR@10 | nDCG@10 | Δ nDCG@10 vs vectors | Δ nDCG@10 vs words | Δ R@5 vs vectors | Δ R@5 vs words | hits | bytes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| scifact | `vector` | 300 | 84.0 | 82.9 | 88.3 | 88.0 | 0.729 | 0.75919 | — | +11.76 | — | +11.3 | 50.0 | 55251 |
+| scifact | `fts` | 300 | 72.7 | 72.5 | 73.3 | 79.0 | 0.605 | 0.64156 | -11.76 | — | -11.3 | — | 50.0 | 60569 |
+| scifact | `rrf-60` | 300 | 77.3 | 76.7 | 80.0 | 85.3 | 0.675 | 0.70851 | -5.07 | +6.69 | -6.7 | +4.7 | 84.0 | 96450 |
+| scifact | `w-06` | 300 | 80.7 | 80.0 | 83.3 | 85.0 | 0.685 | 0.71746 | -4.17 | +7.59 | -3.3 | +8.0 | 84.0 | 96450 |
+| scifact | `maxmin-03` | 300 | 77.7 | 77.5 | 78.3 | 82.0 | 0.644 | 0.67845 | -8.07 | +3.69 | -6.3 | +5.0 | 84.0 | 96450 |
+| scifact | `rrf-60+cut-05` | 300 | 77.3 | 76.7 | 80.0 | 84.0 | 0.674 | 0.70392 | -5.53 | +6.24 | -6.7 | +4.7 | 9.6 | 11714 |
+| scifact | `w-06+cut-05` | 300 | 80.3 | 79.6 | 83.3 | 83.7 | 0.683 | 0.71262 | -4.66 | +7.11 | -3.7 | +7.7 | 8.9 | 10742 |
+| scifact | `maxmin-03+cut-05` | 300 | 77.0 | 76.7 | 78.3 | 81.0 | 0.641 | 0.67363 | -8.56 | +3.21 | -7.0 | +4.3 | 8.2 | 9936 |
+| nfcorpus | `vector` | 323 | 71.5 | 70.5 | 75.4 | 76.5 | 0.597 | 0.38428 | — | +8.68 | — | +9.9 | 50.0 | 49888 |
+| nfcorpus | `fts` | 323 | 61.6 | 62.0 | 60.0 | 68.1 | 0.497 | 0.29745 | -8.68 | — | -9.9 | — | 36.0 | 40863 |
+| nfcorpus | `rrf-60` | 323 | 69.7 | 69.8 | 69.2 | 75.5 | 0.580 | 0.36485 | -1.94 | +6.74 | -1.9 | +8.0 | 73.6 | 76417 |
+| nfcorpus | `w-06` | 323 | 70.0 | 70.2 | 69.2 | 75.9 | 0.578 | 0.36731 | -1.70 | +6.99 | -1.5 | +8.4 | 73.6 | 76417 |
+| nfcorpus | `maxmin-03` | 323 | 66.9 | 67.8 | 63.1 | 72.4 | 0.543 | 0.34238 | -4.19 | +4.49 | -4.6 | +5.3 | 73.6 | 76417 |
+| nfcorpus | `rrf-60+cut-05` | 323 | 68.7 | 69.4 | 66.2 | 73.4 | 0.576 | 0.34507 | -3.92 | +4.76 | -2.8 | +7.1 | 8.8 | 9817 |
+| nfcorpus | `w-06+cut-05` | 323 | 70.0 | 70.2 | 69.2 | 74.6 | 0.577 | 0.34775 | -3.65 | +5.03 | -1.5 | +8.4 | 9.0 | 9860 |
+| nfcorpus | `maxmin-03+cut-05` | 323 | 65.9 | 67.1 | 61.5 | 69.7 | 0.537 | 0.31694 | -6.73 | +1.95 | -5.6 | +4.3 | 8.2 | 9134 |
+
+**On both BEIR sets every arm is ahead of the word leg and behind the vector leg** — at R@5, R@10, MRR@10 and nDCG@10.
+NFCorpus, where the first measurement's arms fell short of the gate, is now where the vector leg's lead is the
+smallest: `w-06` is 1,5 points of R@5 and 1,7 of nDCG@10 under it, `rrf-60` 1,9 and 1,9, `maxmin-03` 4,6 and 4,2; on
+SciFact no arm is nearer than `w-06`'s 3,3 and 4,2. The cut costs nDCG@10 — half a point on SciFact, 2,0 to 2,5 on
+NFCorpus, against its own arm without it — and little R@5. **The first measurement's gains were the weaker vectors':**
+MiniLM's vector leg was 2,0 and 1,9 points of R@5 over its word leg on SciFact and NFCorpus and the arms were ahead of
+it by 0,3 to 2,6 of nDCG@10; the default's is 11,3 and 9,9 over, and every arm is behind it.
+
+### LoCoMo — pooled and per conversation
+
+| set | arm | questions | R@5 | R@5 holdout | R@5 dev | R@10 | MRR@10 | Δ R@5 vs vectors | Δ R@5 vs words | Δ MRR@10 vs vectors [95 %] | Δ MRR@10 vs words [95 %] | hits | bytes |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| locomo | `vector` | 1535 | 90.8 | 90.8 | 90.8 | 96.0 | 0.758 | — | +5.9 | — | +0.034 | 50.0 | 59235 |
+| locomo | `fts` | 1535 | 84.9 | 85.5 | 82.2 | 92.6 | 0.724 | -5.9 | — | -0.034 | — | 50.0 | 64453 |
+| locomo | `rrf-60` | 1535 | 92.1 | 92.4 | 91.1 | 96.4 | 0.772 | +1.3 | +7.2 | +0.013 [-0.000, +0.027] | +0.048 [+0.034, +0.061] | 73.0 | 89231 |
+| locomo | `w-06` | 1535 | 92.2 | 92.5 | 91.1 | 96.5 | 0.796 | +1.4 | +7.4 | +0.038 [+0.023, +0.052] | +0.072 [+0.060, +0.084] | 73.0 | 89231 |
+| locomo | `maxmin-03` | 1535 | 88.1 | 89.0 | 84.5 | 94.5 | 0.741 | -2.7 | +3.2 | -0.017 [-0.036, +0.001] | +0.017 [+0.012, +0.022] | 73.0 | 89231 |
+| locomo | `rrf-60+cut-05` | 1535 | 92.1 | 92.4 | 91.1 | 95.1 | 0.770 | +1.3 | +7.2 | +0.012 [-0.002, +0.026] | +0.046 [+0.033, +0.060] | 10.0 | 12864 |
+| locomo | `w-06+cut-05` | 1535 | 92.2 | 92.5 | 91.1 | 95.8 | 0.795 | +1.4 | +7.4 | +0.037 [+0.022, +0.052] | +0.071 [+0.059, +0.083] | 9.8 | 12558 |
+| locomo | `maxmin-03+cut-05` | 1535 | 88.1 | 89.0 | 84.5 | 93.7 | 0.740 | -2.7 | +3.2 | -0.018 [-0.037, +0.000] | +0.016 [+0.011, +0.021] | 8.6 | 11132 |
+| conv-30 | `vector` | 81 | 87.7 | 89.2 | 81.2 | 98.8 | 0.746 | — | +0.0 | — | +0.016 | 47.0 | 53480 |
+| conv-30 | `fts` | 81 | 87.7 | 89.2 | 81.2 | 95.1 | 0.730 | +0.0 | — | -0.016 | — | 46.5 | 53452 |
+| conv-30 | `rrf-60` | 81 | 90.1 | 92.3 | 81.2 | 96.3 | 0.744 | +2.5 | +2.5 | -0.002 | +0.014 | 47.0 | 53493 |
+| conv-30 | `w-06` | 81 | 90.1 | 92.3 | 81.2 | 95.1 | 0.767 | +2.5 | +2.5 | +0.021 | +0.037 | 47.0 | 53493 |
+| conv-30 | `maxmin-03` | 81 | 90.1 | 92.3 | 81.2 | 96.3 | 0.743 | +2.5 | +2.5 | -0.003 | +0.013 | 47.0 | 53493 |
+| conv-30 | `rrf-60+cut-05` | 81 | 90.1 | 92.3 | 81.2 | 96.3 | 0.744 | +2.5 | +2.5 | -0.002 | +0.014 | 10.0 | 12969 |
+| conv-30 | `w-06+cut-05` | 81 | 90.1 | 92.3 | 81.2 | 93.8 | 0.766 | +2.5 | +2.5 | +0.020 | +0.036 | 9.1 | 11714 |
+| conv-30 | `maxmin-03+cut-05` | 81 | 90.1 | 92.3 | 81.2 | 96.3 | 0.743 | +2.5 | +2.5 | -0.003 | +0.013 | 6.7 | 8677 |
+
+A conversation's 81 questions carry no interval: against the vector leg every one of conv-30's straddles zero.
+
+**Pooled LoCoMo is the one corpus where a fusion is ahead of both legs.** `rrf-60` and `w-06` — and their cuts, which
+change nothing at R@5 — find R@5 for 20 and 22 more questions of 1 535 than the vector leg (1,3 and 1,4 points) and
+111 and 113 more than the word leg; at MRR@10 `w-06` is +0,038 over the vector leg, its interval above zero, and
+`rrf-60` +0,013, its interval touching it. `maxmin-03` is behind the vector leg (42 questions) and ahead of the word
+leg. **conv-30:** its two legs answer alike — 87,7 of R@5 both, on the holdout and on the whole set — and every arm is
+two questions of 81 above them (90,1; 92,3 on the holdout); at MRR@10 only `w-06` is ahead of both legs (0,767 against
+0,746 and 0,730), `rrf-60` and `maxmin-03` level with the vector leg and ahead of the words.
+
+The ten conversations, all their questions; each arm's cell is its R@5 and **Δ against the vectors · against the words**
+in points. `rrf-60+cut-05` and `w-06+cut-05` are their own arms at R@5 on every conversation; `maxmin-03+cut-05` is
+the one cut that differs, and is the last column.
+
+| set | questions | `vector` | `fts` | `rrf-60` | `w-06` | `maxmin-03` | `maxmin-03+cut-05` |
+|---|---|---|---|---|---|---|---|
+| conv-26 | 150 | 94.0 | 90.7 | 94.7 (+0.7 · +4.0) | 92.7 (-1.3 · +2.0) | 91.3 (-2.7 · +0.7) | 90.7 (-3.3 · +0.0) |
+| conv-30 | 81 | 87.7 | 87.7 | 90.1 (+2.5 · +2.5) | 90.1 (+2.5 · +2.5) | 90.1 (+2.5 · +2.5) | 90.1 (+2.5 · +2.5) |
+| conv-41 | 152 | 90.8 | 84.2 | 90.1 (-0.7 · +5.9) | 90.1 (-0.7 · +5.9) | 88.2 (-2.6 · +3.9) | 87.5 (-3.3 · +3.3) |
+| conv-42 | 199 | 91.0 | 84.9 | 90.5 (-0.5 · +5.5) | 91.5 (+0.5 · +6.5) | 87.4 (-3.5 · +2.5) | 86.9 (-4.0 · +2.0) |
+| conv-43 | 178 | 93.8 | 90.4 | 94.4 (+0.6 · +3.9) | 93.3 (-0.6 · +2.8) | 92.1 (-1.7 · +1.7) | 92.1 (-1.7 · +1.7) |
+| conv-44 | 123 | 88.6 | 86.2 | 88.6 (+0.0 · +2.4) | 90.2 (+1.6 · +4.1) | 87.0 (-1.6 · +0.8) | 87.0 (-1.6 · +0.8) |
+| conv-47 | 149 | 94.0 | 88.6 | 95.3 (+1.3 · +6.7) | 96.0 (+2.0 · +7.4) | 92.6 (-1.3 · +4.0) | 92.6 (-1.3 · +4.0) |
+| conv-48 | 191 | 90.1 | 92.1 | 93.7 (+3.7 · +1.6) | 95.3 (+5.2 · +3.1) | 94.8 (+4.7 · +2.6) | 94.8 (+4.7 · +2.6) |
+| conv-49 | 156 | 91.7 | 85.3 | 89.7 (-1.9 · +4.5) | 91.7 (+0.0 · +6.4) | 87.2 (-4.5 · +1.9) | 86.5 (-5.1 · +1.3) |
+| conv-50 | 156 | 93.6 | 84.0 | 92.3 (-1.3 · +8.3) | 90.4 (-3.2 · +6.4) | 85.9 (-7.7 · +1.9) | 85.9 (-7.7 · +1.9) |
+
+**The conversations split the arms, as they did on MiniLM.** The vector leg is ahead of the word leg on eight of the
+ten, level on conv-30 and behind on conv-48 — the one where the word leg is the stronger, and every arm ahead of both.
+`rrf-60` is ahead of both legs on five conversations, behind the vector leg on four and level with it on conv-44;
+`w-06` ahead of both on five, behind on four and level on conv-49; `maxmin-03` ahead of both on two and behind on
+eight;
+`maxmin-03+cut-05` ahead of neither on conv-26 — five questions of 150 under the vector leg and level with the words.
+
+### The gate
+
+`capsa eval compare <vector> <arm> --split docs/eval/splits/locomo.json --gate docs/eval/gates/cx2-<arm>.json` on the
+eleven LoCoMo sets — the first measurement's files — and `--max-drop-r5 1` over all 70 on the benchmark corpus, at the
+`hy1` files' threshold: 72 verdicts, every exit code 0 or 1, no file refused. The twelve files are as committed, their
+SHA-256 as the runs recorded it. A drop written negative is a gain.
+
+| arm | Δ nDCG@10 SciFact | Δ nDCG@10 NFCorpus | ≥ +2 on both | LoCoMo pooled, holdout | the ten conversations, holdout | the benchmark corpus, all 70 |
+|---|---|---|---|---|---|---|
+| `rrf-60` | -5.07 | -1.94 | **no** | exit 0; R@5 -19 questions | exit 0 on 8; R@5 -5 to +2 questions | **no**: R@5 -4, R@1 -13 |
+| `w-06` | -4.17 | -1.70 | **no** | exit 0; R@5 -21 questions | exit 0 on 7; R@5 -8 to +3 questions | **no**: R@5 -5, R@1 -10 |
+| `maxmin-03` | -8.07 | -4.19 | **no** | exit 1; R@5 +23 questions | exit 0 on 4; R@5 -6 to +7 questions | **no**: R@5 -10, R@1 -15 |
+| `rrf-60+cut-05` | -5.53 | -3.92 | **no** | exit 0; R@5 -19 questions | exit 0 on 8; R@5 -5 to +2 questions | **no**: R@5 -4, R@1 -13 |
+| `w-06+cut-05` | -4.66 | -3.65 | **no** | exit 0; R@5 -21 questions | exit 0 on 7; R@5 -8 to +3 questions | **no**: R@5 -5, R@1 -10 |
+| `maxmin-03+cut-05` | -8.56 | -6.73 | **no** | exit 1; R@5 +23 questions | exit 0 on 4; R@5 -6 to +7 questions | **no**: R@5 -10, R@1 -15 |
+
+1. **No arm wins.** No arm is +2 points nDCG@10 above the vector leg on either BEIR set — every one is under it on
+   both, uncut by 1,7 to 4,2 points on NFCorpus and 4,2 to 8,1 on SciFact. **The LoCoMo half splits the arms:**
+   `rrf-60` and `w-06` pass on pooled LoCoMo — 19 and 21 more questions of 1 231 on the holdout, where one may drop —
+   and the file refuses them on two conversations of ten (`rrf-60`: conv-41 and conv-50, two questions each) and three
+   (`w-06`: conv-26, conv-41 and conv-50, three each); `maxmin-03` and its cut fail on pooled LoCoMo, 23 questions
+   fewer, and on six conversations of ten.
+2. **The cut stays a candidate, on an arm yet to be chosen.** R@5 lost to the cut, by `capsa eval compare` against its
+   own arm without it: none on the benchmark corpus (of 70), on pooled LoCoMo (of 1 535) and on conv-30; one question
+   on SciFact (`w-06+cut-05`) and two (`maxmin-03+cut-05`) of 300; three on NFCorpus (`rrf-60+cut-05` and
+   `maxmin-03+cut-05`; `w-06+cut-05` none) of 323; at most one on any conversation. For 76–90 % of the bytes, against
+   the 30 % the gate asks.
+3. **Nothing is asked for the search** — line 3 stands by its own word.
+4. **All six fail on the benchmark corpus**: R@5 four to ten questions of 70 under the vector leg, R@1 ten to fifteen.
+
+### The verdict on the default model
+
+**No arm wins, and the first measurement's sentence — a fusion ahead of the vector leg on R@5 on all thirteen sets —
+does not hold on the default model.** Said plainly, corpus by corpus:
+
+- **Ahead of both legs:** pooled LoCoMo, by `rrf-60` and `w-06` and their cuts — 1,3 and 1,4 points of R@5, +0,013
+  and +0,038 of MRR@10 over the vector leg — and five conversations of ten by each of them; conv-30 by all six. That
+  is all.
+- **Ahead of one leg, the words, and behind the vectors:** SciFact and NFCorpus, every arm at R@5 and at nDCG@10; the
+  benchmark corpus, every arm; pooled LoCoMo by `maxmin-03`; four conversations of ten by `rrf-60` and by `w-06`
+  (level with the vectors on a fifth), eight by `maxmin-03`.
+- **Ahead of neither:** `maxmin-03+cut-05` on conv-26.
+
+**The stronger the vectors, the less the words add.** MiniLM's vector leg was the weaker leg on LoCoMo (13,4 points of
+R@5 under its word leg) and the stronger by two on the BEIR sets, and the fusion was above it on every set; the default
+model's is the stronger leg on all four corpora — 5,9 points over the words on LoCoMo, 9,9 on NFCorpus, 11,3 on
+SciFact, 25,7 on the benchmark corpus — and the fusion lands between the two legs on three of the four corpora; on
+LoCoMo, where the two are nearest, `rrf-60` and `w-06` stand a point and a half above both. The
+answer it gives the owner ([#165](https://github.com/svetlovtech/capsa/issues/165)) is not the one he hoped for: on
+capsa's own corpus the vector leg alone finds more than any fusion of it with the words, at every cut and at R@1 most
+of all. The RRF question stays closed, on the default model too. **The arms stay in the runner and nothing in the search
+changes.** Not measured, as before: `fusion-abs`, and the cut on one leg alone — the vector leg's own ten hits, which
+is what the cut arms should be set against.
