@@ -317,7 +317,6 @@ export default function PulseScreen() {
   if (!data && !error) {
     return (
       <View title="Pulse">
-        <ScreenSwitch screens={ACTIVITY_SCREENS} />
         <Loading what="the pulse of the instance" />
       </View>
     )
