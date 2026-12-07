@@ -39,7 +39,7 @@ const (
 )
 
 // episodeColumns are what a row of the queue carries.
-var episodeColumns = []string{"seq", "content", "actor", "happened_at", "embedding", "embedding_model"}
+var episodeColumns = []string{"seq", propContent, "actor", "happened_at", "embedding", "embedding_model"}
 
 // InsertEpisode stores a raw memory and, when audit is given, records its
 // row in the same request. The episode takes its id from the episode
@@ -56,7 +56,7 @@ func (r *Repo) InsertEpisode(ctx context.Context, bundleID, content, actor strin
 	counter, fresh := episodeCounter(w, "b")
 	props := helix.Props{
 		helix.Prop("bundle", w.Str("_bundle", slug)), helix.Prop("bundle_id", w.Str("_bundle_id", bundleID)),
-		helix.Prop("content", w.Str("_content", content)), helix.Prop("actor", w.Str("_actor", actor)),
+		helix.Prop(propContent, w.Str("_content", content)), helix.Prop("actor", w.Str("_actor", actor)),
 		helix.Prop("happened_at", helix.ExprTimestamp()),
 		helix.Prop("seq", helix.ExprInput(helix.ExprProp("value"))), // the counter's, read on its own node
 		helix.Prop("pending", helix.ExprVal(true)), helix.Prop("embedded", helix.ExprVal(false)),
@@ -93,13 +93,13 @@ func (r *Repo) InsertEpisode(ctx context.Context, bundleID, content, actor strin
 // makes it, at 1): a node created from either reads the counter's value.
 func episodeCounter(w *writeBatch, lane string) (counter, fresh string) {
 	name := w.Str("_ec", helixdb.EpisodeCounter)
-	w.Bind("ec", helix.G().NWithLabelWhere(helixdb.LabelCounter, helix.SourceEq("name", name)))
+	w.Bind("ec", helix.G().NWithLabelWhere(helixdb.LabelCounter, helix.SourceEq(propName, name)))
 	w.When("ecl", lane, helix.G().N(helix.NodeVar("ec")).Limit(1))
 	w.When("ecb", "ecl", helix.G().N(helix.NodeVar("ec")).
 		SetProperty("value", helix.ExprProp("value").Add(helix.ExprVal(int64(1)))))
 	w.Unless("ecn", "ec", helix.G().N(helix.NodeVar(lane)).Limit(1))
 	w.When("ecf", "ecn", helix.G().AddN(helixdb.LabelCounter, helix.Props{
-		helix.Prop("name", name), helix.Prop("value", helix.F64(1)),
+		helix.Prop(propName, name), helix.Prop("value", helix.F64(1)),
 	}))
 	return "ec", "ecf"
 }
@@ -122,13 +122,13 @@ func (r *Repo) ListEpisodes(ctx context.Context, bundleID string, limit int) ([]
 		return nil, nil
 	}
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelEpisode).Eq("bundle_id", bundleID).
-		After("seq", 0).Desc("seq").Limit(limit).Props("seq", "content", "actor", "happened_at"))
+		After("seq", 0).Desc("seq").Limit(limit).Props("seq", propContent, "actor", "happened_at"))
 	if err != nil {
 		return nil, opErr("list episodes", err)
 	}
 	out := make([]Episode, len(rows))
 	for i := range rows {
-		out[i] = Episode{ID: rows[i].Int64("seq"), Content: rows[i].Str("content"),
+		out[i] = Episode{ID: rows[i].Int64("seq"), Content: rows[i].Str(propContent),
 			Actor: rows[i].Str("actor"), HappenedAt: rows[i].Time("happened_at")}
 		if err := rows[i].Err(); err != nil {
 			return nil, fmt.Errorf("list episodes: %w", err)

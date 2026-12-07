@@ -260,7 +260,7 @@ type counterLane struct {
 // because the server's add makes one and every seq is written one way.
 func (c *counterLane) freshCounter(name helix.ParamRef) *helix.Traversal {
 	return helix.G().AddN(helixdb.LabelCounter, helix.Props{
-		helix.Prop("name", name), helix.Prop("value", helix.F64(1)),
+		helix.Prop(propName, name), helix.Prop("value", helix.F64(1)),
 	})
 }
 
@@ -294,7 +294,7 @@ func (c *counterLane) firstVar() string { return "_first" + c.suffix() }
 func (w *writeBatch) CounterIf(lane, name string) *writeBatch {
 	c := &counterLane{lane: lane, n: len(w.audits)}
 	param := w.Str("_counter"+c.suffix(), name)
-	w.Bind(c.ctr(), helix.G().NWithLabelWhere(helixdb.LabelCounter, helix.SourceEq("name", param)))
+	w.Bind(c.ctr(), helix.G().NWithLabelWhere(helixdb.LabelCounter, helix.SourceEq(propName, param)))
 	// The lane wrote and the counter is there: one node, the bump's gate.
 	gate := c.ctr()
 	if lane != "" {
@@ -353,8 +353,8 @@ func (w *writeBatch) AuditIf(lane string, a AuditRow, b *Bundle, path string, de
 	if path != "" {
 		props = append(props, helix.Prop("path", w.Str("_a_path"+s, path)))
 	}
-	if changed, ok := detail["changed"].(bool); ok {
-		props = append(props, helix.Prop("changed", helix.ExprVal(changed)))
+	if changed, ok := detail[propChanged].(bool); ok {
+		props = append(props, helix.Prop(propChanged, helix.ExprVal(changed)))
 	}
 	// The row's seq is the counter's value as this request left it: read on
 	// the counter's own node, after the bump — or on the one just made.
@@ -478,7 +478,7 @@ func (r *Repo) OneByID(ctx context.Context, id int64, props ...string) (*Row, bo
 	q := helix.ReadQuery("node_by_id")
 	ids := q.ParamArray("ids", []int64{id}, helix.ParamTypeI64())
 	if len(props) == 0 {
-		props = []string{"$id"}
+		props = []string{propID}
 	}
 	q.VarAs("row", ByID(ids).ValueMap(props...))
 	var out map[string]json.RawMessage

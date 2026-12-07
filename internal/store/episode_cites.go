@@ -95,7 +95,7 @@ func (r *Repo) ListEpisodeStates(ctx context.Context, bundleID string, limit int
 	lim := q.ParamI64("limit", int64(limit))
 	q.VarAs("rows", helix.G().NWithLabelWhere(helixdb.LabelEpisode, source).
 		OrderBy("seq", helix.OrderDesc).Limit(lim).
-		ValueMap("seq", "content", "actor", "happened_at", "consolidated_at", "outcome"))
+		ValueMap("seq", propContent, "actor", "happened_at", "consolidated_at", "outcome"))
 	q.VarAs("cites", helix.G().NWithLabelWhere(helixdb.LabelEpisode, source).
 		OrderBy("seq", helix.OrderDesc).Limit(lim).
 		Bind("e").Out(helixdb.EdgeCites).Where(helix.PredEq("bundle_id", bundle)).
@@ -123,7 +123,7 @@ func (r *Repo) ListEpisodeStates(ctx context.Context, bundleID string, limit int
 	out := make([]EpisodeState, len(rows))
 	for i := range rows {
 		s := EpisodeState{
-			ID: rows[i].Int64("seq"), Content: rows[i].Str("content"), Actor: rows[i].Str("actor"),
+			ID: rows[i].Int64("seq"), Content: rows[i].Str(propContent), Actor: rows[i].Str("actor"),
 			HappenedAt: rows[i].Time("happened_at"), ConsolidatedAt: rows[i].TimePtr("consolidated_at"),
 			Outcome: rows[i].Str("outcome"), CitedBy: []string{},
 		}

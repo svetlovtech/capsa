@@ -42,15 +42,15 @@ func (r *Repo) staleTasks(ctx context.Context, limit int) (staleRead, error) {
 	task := helix.SourceEq("type", okf.TaskType)
 	live := helix.SourceEq("status", okf.TaskInProgress)
 	q.VarAs("ran", All(helixdb.LabelConcept, helix.SourceAnd(task, live, leaseRanOut())).
-		OrderBy("$id", helix.OrderAsc).Limit(lim).
-		ValueMap("$id", "path", "bundle_id", "bundle", leaseHolder, leaseToken))
+		OrderBy(propID, helix.OrderAsc).Limit(lim).
+		ValueMap(propID, "path", "bundle_id", "bundle", leaseHolder, leaseToken))
 	q.VarAs("none", All(helixdb.LabelConcept, helix.SourceAnd(task, live, helix.SourceNot(helix.PredHasKey(leaseToken)))).
-		OrderBy("$id", helix.OrderAsc).Limit(lim).
-		ValueMap("$id", "path", "bundle_id", "bundle"))
+		OrderBy(propID, helix.OrderAsc).Limit(lim).
+		ValueMap(propID, "path", "bundle_id", "bundle"))
 	q.VarAs("hygiene", All(helixdb.LabelConcept, helix.SourceAnd(task,
 		helix.SourceNeq("status", okf.TaskInProgress), leaseRanOut())).
-		OrderBy("$id", helix.OrderAsc).Limit(lim).
-		ValueMap("$id", leaseToken))
+		OrderBy(propID, helix.OrderAsc).Limit(lim).
+		ValueMap(propID, leaseToken))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("ran", "none", "hygiene"), &out); err != nil {
 		return staleRead{}, opErr(op, err)

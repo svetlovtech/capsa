@@ -88,7 +88,7 @@ func (r *Repo) ListTaskLeases(ctx context.Context, bundleID string) ([]TaskLease
 	read, err := r.readLeases(ctx, func(pred helix.Predicate) *helix.Traversal {
 		return All(helixdb.LabelConcept, helix.SourceAnd(
 			helix.SourceEq("bundle_id", bundleID), helix.SourceEq("type", okf.TaskType), pred,
-		)).OrderBy("$id", helix.OrderAsc)
+		)).OrderBy(propID, helix.OrderAsc)
 	}, "list task leases")
 	if err != nil {
 		return nil, err
@@ -126,21 +126,21 @@ func (r *Repo) ListHeldTasks(ctx context.Context, bundleID string) ([]HeldTask, 
 	for {
 		// The equalities are literals here: Page.Eq names every parameter the
 		// same, and two of them in one page are refused (page.go, to fix).
-		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After("key", after).
+		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After(propKey, after).
 			Where(helix.SourceAnd(helix.SourceEq("bundle_id", bundleID), helix.SourceEq("type", okf.TaskType), leaseLive())).
-			Asc("key").Limit(heldPage).Props("$id", "key", "path", "content"))
+			Asc(propKey).Limit(heldPage).Props(propID, propKey, "path", propContent))
 		if err != nil {
 			return nil, opErr(op, err)
 		}
 		for i := range rows {
-			if !strings.HasPrefix(rows[i].Str("key"), prefix) {
+			if !strings.HasPrefix(rows[i].Str(propKey), prefix) {
 				return out, rows[i].Err()
 			}
-			out = append(out, HeldTask{ID: rows[i].ID(), Path: rows[i].Str("path"), Content: rows[i].Str("content")})
+			out = append(out, HeldTask{ID: rows[i].ID(), Path: rows[i].Str("path"), Content: rows[i].Str(propContent)})
 			if err := rows[i].Err(); err != nil {
 				return nil, fmt.Errorf("%s: %w", op, err)
 			}
-			after = rows[i].Str("key")
+			after = rows[i].Str(propKey)
 		}
 		if len(rows) < heldPage {
 			return out, nil

@@ -33,7 +33,7 @@ import (
 // leaseProps are what a read of a task's lease asks of its node: the four
 // properties, the three of the holder's identity (absent when no source named
 // them), and what identifies the task.
-var leaseProps = []string{"$id", "path", "version", leaseToken, leaseHolder, leaseClaimedAt, leaseUntil, leaseSession, leaseHarness, leaseMachine}
+var leaseProps = []string{propID, "path", "version", leaseToken, leaseHolder, leaseClaimedAt, leaseUntil, leaseSession, leaseHarness, leaseMachine}
 
 // Claimant is who takes a lease: the holder — a free name, the token's
 // unless the caller passes one — and beside it the session, the harness and

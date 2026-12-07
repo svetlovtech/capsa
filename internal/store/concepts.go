@@ -35,9 +35,9 @@ type conceptRead struct {
 	createdAt *time.Time
 }
 
-var conceptProps = []string{"$id", "bundle_id", "path", "type", "title", "description", "tags", "status", "stale_after",
-	"stale_malformed", "superseded_by", "trust_tier", "frontmatter", "body", "content", "content_hash",
-	"version", "created_by", "created_at", "updated_at", taskRank}
+var conceptProps = []string{propID, "bundle_id", "path", "type", "title", "description", "tags", "status", "stale_after",
+	"stale_malformed", "superseded_by", "trust_tier", "frontmatter", "body", propContent, "content_hash",
+	"version", "created_by", propCreatedAt, "updated_at", taskRank}
 
 // readConcept is the concept under the key with its chunks — their vectors
 // and the models that made them, in one snapshot: a seam for
@@ -47,7 +47,7 @@ var conceptProps = []string{"$id", "bundle_id", "path", "type", "title", "descri
 // product sends a vector back. A concept that is not there is a zero read,
 // not an error.
 func (r *Repo) readConcept(ctx context.Context, key string) (conceptRead, error) { //nolint:unparam // a seam for the tests alone
-	return r.readConceptAs(ctx, key, "ord", "heading", "text", "embedding", "embedding_model", "pending")
+	return r.readConceptAs(ctx, key, "ord", "heading", propText, "embedding", "embedding_model", "pending")
 }
 
 // readConceptOf is readConcept as a write sends it: the concept and its
@@ -57,16 +57,16 @@ func (r *Repo) readConcept(ctx context.Context, key string) (conceptRead, error)
 // is the stored one the request carries no row at all; otherwise a row
 // takes a stored chunk of the lane's by its heading and text.
 func (r *Repo) readConceptOf(ctx context.Context, key string) (conceptRead, error) {
-	return r.readConceptAs(ctx, key, "ord", "heading", "text")
+	return r.readConceptAs(ctx, key, "ord", "heading", propText)
 }
 
 // readConceptAs is the one read; chunkProps is what it asks of a chunk.
 func (r *Repo) readConceptAs(ctx context.Context, key string, chunkProps ...string) (rd conceptRead, err error) {
 	at := func() *helix.Traversal {
-		return helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq("key", helix.ExprVal(key)))
+		return helix.G().NWithLabelWhere(helixdb.LabelConcept, helix.SourceEq(propKey, helix.ExprVal(key)))
 	}
 	q := helix.ReadQuery("concept_read")
-	q.VarAs("cn", at().ValueMap("$id", "version", "content_hash", "created_at"))
+	q.VarAs("cn", at().ValueMap(propID, "version", "content_hash", propCreatedAt))
 	q.VarAs("k", at().Out(helixdb.EdgeHasChunk).ValueMap(chunkProps...))
 	var out map[string]json.RawMessage
 	if err = r.read(ctx, q.Returning("cn", "k"), &out); err != nil {
@@ -81,8 +81,8 @@ func (r *Repo) readConceptAs(ctx context.Context, key string, chunkProps ...stri
 	}
 	if len(rows) == 1 {
 		rd.found, rd.version, rd.hash = true, rows[0].Int("version"), rows[0].Str("content_hash")
-		if rows[0].Has("created_at") {
-			at := rows[0].Time("created_at")
+		if rows[0].Has(propCreatedAt) {
+			at := rows[0].Time(propCreatedAt)
 			rd.createdAt = &at
 		}
 		if err := rows[0].Err(); err != nil {
@@ -95,7 +95,7 @@ func (r *Repo) readConceptAs(ctx context.Context, key string, chunkProps ...stri
 	}
 	for i := range chunks {
 		rd.chunks = append(rd.chunks, storedChunk{
-			ord: chunks[i].Int("ord"), heading: chunks[i].Str("heading"), text: chunks[i].Str("text"),
+			ord: chunks[i].Int("ord"), heading: chunks[i].Str("heading"), text: chunks[i].Str(propText),
 			vector: chunks[i].Vec("embedding"), model: chunks[i].Str("embedding_model"), pending: chunks[i].Bool("pending"),
 		})
 	}
@@ -109,9 +109,9 @@ func conceptOf(row *Row) (*Concept, error) {
 		ID: row.ID(), BundleID: row.Str("bundle_id"), Path: row.Str("path"), Type: row.Str("type"),
 		Title: row.Str("title"), Description: row.Str("description"), Tags: row.Strs("tags"), Status: row.Str("status"),
 		StaleAfter: row.TimePtr("stale_after"), StaleMalformed: row.Bool("stale_malformed"), SupersededBy: row.Str("superseded_by"),
-		TrustTier: row.Str("trust_tier"), Frontmatter: []byte(row.Str("frontmatter")), Body: row.Str("body"), Content: row.Str("content"),
+		TrustTier: row.Str("trust_tier"), Frontmatter: []byte(row.Str("frontmatter")), Body: row.Str("body"), Content: row.Str(propContent),
 		ContentHash: row.Str("content_hash"), Version: row.Int("version"), CreatedBy: row.Str("created_by"),
-		CreatedAt: row.Time("created_at"), UpdatedAt: row.Time("updated_at"),
+		CreatedAt: row.Time(propCreatedAt), UpdatedAt: row.Time("updated_at"),
 	}
 	if row.Has(taskRank) {
 		rank := row.Int64(taskRank)
@@ -137,7 +137,7 @@ func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept,
 	if err := b.Err(); err != nil {
 		return nil, fmt.Errorf("get concept: %w", err)
 	}
-	rows, err := r.Lookup(ctx, helixdb.LabelConcept, "key", b.Str("slug")+"/"+path, conceptProps...)
+	rows, err := r.Lookup(ctx, helixdb.LabelConcept, propKey, b.Str("slug")+"/"+path, conceptProps...)
 	if err != nil {
 		return nil, opErr("get concept", err)
 	}
@@ -156,7 +156,7 @@ func (r *Repo) GetConcept(ctx context.Context, bundleID, path string) (*Concept,
 // to learn the slug the caller holds. A path that is not there answers
 // ErrNotFound.
 func (r *Repo) GetConceptOf(ctx context.Context, b *Bundle, path string) (*Concept, error) {
-	rows, err := r.Lookup(ctx, helixdb.LabelConcept, "key", b.Slug+"/"+path, conceptProps...)
+	rows, err := r.Lookup(ctx, helixdb.LabelConcept, propKey, b.Slug+"/"+path, conceptProps...)
 	if err != nil {
 		return nil, opErr("get concept", err)
 	}

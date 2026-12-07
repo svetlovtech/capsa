@@ -45,7 +45,7 @@ func (f *bundleFields) props() helix.Props {
 	return helix.Props{
 		helix.Prop("id", f.id), helix.Prop("slug", f.slug), helix.Prop("title", f.title), helix.Prop("description", f.description),
 		helix.Prop("okf_version", f.version), helix.Prop("settings", f.settings),
-		helix.Prop("created_at", helix.ExprTimestamp()), helix.Prop("updated_at", helix.ExprTimestamp()),
+		helix.Prop(propCreatedAt, helix.ExprTimestamp()), helix.Prop("updated_at", helix.ExprTimestamp()),
 	}
 }
 
@@ -74,7 +74,7 @@ func (b *Bundle) readTimes(ans *Answer, made, kept string) error {
 	if row.Has("id") {
 		b.ID = row.Str("id") // a bundle another request made meanwhile keeps its own uuid
 	}
-	b.CreatedAt, b.UpdatedAt = row.Time("created_at"), row.Time("updated_at")
+	b.CreatedAt, b.UpdatedAt = row.Time(propCreatedAt), row.Time("updated_at")
 	return row.Err()
 }
 
@@ -87,7 +87,7 @@ func bundleRow(row *Row) (*Bundle, error) {
 		Description: row.Str("description"),
 		OKFVersion:  row.Str("okf_version"),
 		Settings:    json.RawMessage(row.Str("settings")),
-		CreatedAt:   row.Time("created_at"),
+		CreatedAt:   row.Time(propCreatedAt),
 		UpdatedAt:   row.Time("updated_at"),
 	}
 	if len(b.Settings) == 0 {
@@ -112,8 +112,8 @@ func (r *Repo) UpsertBundle(ctx context.Context, slug, title, description, versi
 		w.Lookup("c", helixdb.LabelBundle, "slug", f.slug)
 		w.Create("n", "c", helixdb.LabelBundle, f.props())
 		w.Set("u", "c", "c", f.refresh())
-		w.Project("made", "n", "created_at", "updated_at")
-		w.Project("kept", "u", "id", "created_at", "updated_at")
+		w.Project("made", "n", propCreatedAt, "updated_at")
+		w.Project("kept", "u", "id", propCreatedAt, "updated_at")
 		ans, err := r.Send(ctx, w, opts...)
 		taken, lost := errors.AsType[*UniqueViolationError](err)
 		switch {
@@ -154,7 +154,7 @@ func (r *Repo) CreateBundle(ctx context.Context, slug, title, description, versi
 	f := w.bundleParams(b.ID, slug, title, description, version, settings)
 	w.Lookup("c", helixdb.LabelBundle, "slug", f.slug)
 	w.Create("n", "c", helixdb.LabelBundle, f.props())
-	w.Project("made", "n", "created_at", "updated_at")
+	w.Project("made", "n", propCreatedAt, "updated_at")
 	if audit != nil {
 		w.CounterIf("n", helixdb.AuditCounter)
 		w.AuditIf("n", *audit, b, slug, audit.Extra)
@@ -175,7 +175,7 @@ func (r *Repo) CreateBundle(ctx context.Context, slug, title, description, versi
 // GetBundle returns the bundle by slug.
 func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
 	row, found, err := r.One(ctx, helixdb.LabelBundle, "slug", slug,
-		"id", "slug", "title", "description", "okf_version", "settings", "created_at", "updated_at")
+		"id", "slug", "title", "description", "okf_version", "settings", propCreatedAt, "updated_at")
 	if err != nil {
 		return nil, opErr("get bundle", err)
 	}
@@ -203,7 +203,7 @@ func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount
 	const op = "list bundles"
 	q := helix.ReadQuery("list_bundles")
 	q.VarAs("bundles", helix.G().NWithLabel(helixdb.LabelBundle).OrderBy("slug", helix.OrderAsc).
-		ValueMap("id", "slug", "title", "description", "okf_version", "settings", "created_at", "updated_at"))
+		ValueMap("id", "slug", "title", "description", "okf_version", "settings", propCreatedAt, "updated_at"))
 	under := func() *helix.Traversal {
 		return helix.G().NWithLabel(helixdb.LabelBundle).Out(helixdb.EdgeHasConcept)
 	}

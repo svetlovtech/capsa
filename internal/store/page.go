@@ -122,7 +122,7 @@ func (p *Page) Limit(n int) *Page {
 // absent from its row (Row.Has says so).
 func (p *Page) Props(names ...string) *Page {
 	if len(names) == 0 {
-		names = []string{"$id"}
+		names = []string{propID}
 	}
 	p.props = names
 	return p
@@ -204,7 +204,7 @@ func (p *Page) request() (helix.Request, error) {
 		t = t.Limit(p.limit)
 	}
 	if len(p.props) == 0 {
-		p.props = []string{"$id"}
+		p.props = []string{propID}
 	}
 	t = t.ValueMap(p.props...)
 	p.q.VarAs("rows", t)

@@ -42,7 +42,7 @@ const TaskNotePage = 50
 const ActionTaskNote = "task.note"
 
 // noteProps are what a read of the journal asks of a note.
-var noteProps = []string{"$id", "nid", "at", "actor", "text"}
+var noteProps = []string{propID, "nid", "at", "actor", propText}
 
 // headOf is the head of the journal of the nodes of from: the newest notes
 // behind them, at most limit, newest first — the newest-first page's one
@@ -70,7 +70,7 @@ func notesOfRows(rows []Row) ([]TaskNote, error) {
 		if err := rows[i].Err(); err != nil {
 			return nil, err
 		}
-		out = append(out, TaskNote{ID: rows[i].ID(), At: rows[i].Time("at"), Actor: rows[i].Str("actor"), Text: rows[i].Str("text")})
+		out = append(out, TaskNote{ID: rows[i].ID(), At: rows[i].Time("at"), Actor: rows[i].Str("actor"), Text: rows[i].Str(propText)})
 	}
 	return out, nil
 }
@@ -135,7 +135,7 @@ func (r *Repo) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text s
 	w.When("n", "ok", helix.G().N(helix.NodeVar("ok")).AddN(helixdb.LabelTaskNote, helix.Props{
 		helix.Prop("at", now()),
 		helix.Prop("actor", token),
-		helix.Prop("text", w.Str("text", text)),
+		helix.Prop(propText, w.Str(propText, text)),
 	}))
 	w.Edge("e", "n", "ok", helixdb.EdgeHasNote, "n", nil)
 	// nid is the node's own id (ExprID() inside the add_n is not it: the
@@ -146,11 +146,11 @@ func (r *Repo) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text s
 	w.Bind("held", taskNode(conceptID).
 		Where(helix.PredAnd(helix.PredEq("type", okf.TaskType), leaseOfAnother(token))).
 		ValueMap(leaseHolder, leaseUntil))
-	w.Project("got", "n", "$id", "at")
+	w.Project("got", "n", propID, "at")
 	// The row's action is the store's to name, whatever the caller passed.
 	audit.Action = ActionTaskNote
 	w.CounterIf("n", helixdb.AuditCounter)
-	w.AuditIf("n", audit, b, path, map[string]any{"task": conceptID, "changed": true})
+	w.AuditIf("n", audit, b, path, map[string]any{"task": conceptID, propChanged: true})
 	ans, err := r.Send(ctx, w)
 	if err != nil {
 		return TaskNote{}, fmt.Errorf("%s: %w", op, err)

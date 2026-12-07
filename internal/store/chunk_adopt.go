@@ -29,7 +29,7 @@ func (r *Repo) adoptModel(ctx context.Context, model string) error {
 		return nil
 	}
 	const op = "adopt embedding model"
-	row, found, err := r.One(ctx, helixdb.LabelMeta, "name", embeddingModelMarker, "model")
+	row, found, err := r.One(ctx, helixdb.LabelMeta, propName, embeddingModelMarker, "model")
 	if err != nil {
 		return opErr(op, err)
 	}
@@ -39,7 +39,7 @@ func (r *Repo) adoptModel(ctx context.Context, model string) error {
 	var after string
 	var batch []staleChunk
 	for {
-		page, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After("key", after).Asc("key").Limit(adoptConcepts).Props("$id", "key"))
+		page, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After(propKey, after).Asc(propKey).Limit(adoptConcepts).Props(propID, propKey))
 		if err != nil {
 			return opErr(op, err)
 		}
@@ -64,7 +64,7 @@ func (r *Repo) adoptModel(ctx context.Context, model string) error {
 			}
 			batch = batch[adoptFlags:]
 		}
-		after = page[len(page)-1].Str("key")
+		after = page[len(page)-1].Str(propKey)
 	}
 	if len(batch) > 0 {
 		if err := r.flagStale(ctx, batch, model); err != nil {
@@ -76,14 +76,14 @@ func (r *Repo) adoptModel(ctx context.Context, model string) error {
 		prev = row.Str("model")
 	}
 	w := newWrite("adopt_embedding_model")
-	name := w.Str("name", embeddingModelMarker)
+	name := w.Str(propName, embeddingModelMarker)
 	m := w.Str("model", model)
 	// Beside the model, the one this adoption replaced ("" when none was
 	// adopted before): the episodes' queue is asked by it after a switch.
 	was := w.Str("replaced", prev)
-	w.Lookup("mk", helixdb.LabelMeta, "name", embeddingModelMarker)
+	w.Lookup("mk", helixdb.LabelMeta, propName, embeddingModelMarker)
 	w.Unless("new_marker", "mk", helix.G().AddN(helixdb.LabelMeta, helix.Props{
-		helix.Prop("name", name), helix.Prop("model", m), helix.Prop("replaced", was),
+		helix.Prop(propName, name), helix.Prop("model", m), helix.Prop("replaced", was),
 	}))
 	w.Set("set_marker", "mk", "mk", helix.Props{helix.Prop("model", m), helix.Prop("replaced", was)})
 	if _, err := r.Send(ctx, w); err != nil {
@@ -108,8 +108,8 @@ func (r *Repo) staleChunksOf(ctx context.Context, ids []int64, model string) ([]
 	cn := q.ParamArray("ids", ids, helix.ParamTypeI64())
 	m := q.ParamString("stale_model", model)
 	q.VarAs("k", helix.G().N(helix.NodeParam(cn.Name)).Out(helixdb.EdgeHasChunk).Where(staleFor(m)))
-	q.VarAs("kr", helix.G().N(helix.NodeVar("k")).ValueMap("$id", "ord"))
-	q.VarAs("ck", helix.G().N(helix.NodeVar("k")).In(helixdb.EdgeHasChunk).ValueMap("key"))
+	q.VarAs("kr", helix.G().N(helix.NodeVar("k")).ValueMap(propID, "ord"))
+	q.VarAs("ck", helix.G().N(helix.NodeVar("k")).In(helixdb.EdgeHasChunk).ValueMap(propKey))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("kr", "ck"), &out); err != nil {
 		return nil, err
@@ -127,7 +127,7 @@ func (r *Repo) staleChunksOf(ctx context.Context, ids []int64, model string) ([]
 	}
 	stale := make([]staleChunk, 0, len(k))
 	for i := range k {
-		stale = append(stale, staleChunk{id: k[i].ID(), queued: queuedOf(ck[i].Str("key"), k[i].Int("ord"))})
+		stale = append(stale, staleChunk{id: k[i].ID(), queued: queuedOf(ck[i].Str(propKey), k[i].Int("ord"))})
 	}
 	return stale, errors.Join(rowErr(k), rowErr(ck))
 }

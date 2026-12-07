@@ -90,8 +90,8 @@ func (r *Repo) ClaimNextReadyTaskIn(ctx context.Context, b *Bundle, prefix, toke
 			helix.SourceEq("bundle_id", bundleID),
 			helix.SourceEq("type", okf.TaskType),
 			helix.SourceIsIn("status", queueStatuses),
-			helix.SourceStartsWith("key", keyPrefix),
-		)).Asc(taskRank).Limit(candidatePage).Props("$id", "key", taskRank)
+			helix.SourceStartsWith(propKey, keyPrefix),
+		)).Asc(taskRank).Limit(candidatePage).Props(propID, propKey, taskRank)
 		if first {
 			first = false
 		} else {
@@ -115,7 +115,7 @@ func (r *Repo) ClaimNextReadyTaskIn(ctx context.Context, b *Bundle, prefix, toke
 				continue // the inclusive bound brought back a tie that was shown
 			}
 			shown[rows[i].ID()] = true
-			candidates = append(candidates, candidate{id: rows[i].ID(), key: rows[i].Str("key"), rank: rows[i].Int64(taskRank)})
+			candidates = append(candidates, candidate{id: rows[i].ID(), key: rows[i].Str(propKey), rank: rows[i].Int64(taskRank)})
 		}
 		// The engine's order inside a tie is not promised: a page makes it
 		// one — by rank, then by path.
