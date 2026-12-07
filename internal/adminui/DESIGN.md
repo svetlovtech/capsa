@@ -350,6 +350,29 @@ the wireframes above:
   vector another model made (`capsa index` makes it again). The Issue keeps
   its word «Issue:» where the wireframe draws a warning sign: the rule beside
   it is the warning ink.
+- **State, a provider that does not embed.** A provider can be set and still
+  make no vector: the key refused, nothing answering at the address, a
+  request out of its time, a request the endpoint will not take. «Search»
+  keeps «vector and word» — what is configured — and carries the Issue, a
+  class a line: `/status` answers the class of the last indexing pass's first
+  failure as `provider_error`, one of five and never a message, for a
+  provider's message can echo a key or an address (AGENTS.md §5, rule 1). It
+  is the server's own memory of its run — a restart forgets it until a pass
+  runs again. The remedy names a setting only where that setting can do it.
+
+  | `provider_error` | The Issue under «Search» |
+  |---|---|
+  | `unauthorized` | the embeddings endpoint refused the key. Set `CAPSA_EMBEDDINGS_API_KEY` to a key it takes, then run `capsa index`. |
+  | `unreachable` | nothing answers at the embeddings address. Check `CAPSA_EMBEDDINGS_BASE_URL` — no server listens there, or its name does not resolve — then run `capsa index`. |
+  | `timeout` | a request to the embeddings endpoint ran out of its time. Check that `CAPSA_EMBEDDINGS_BASE_URL` answers, give `CAPSA_EMBEDDINGS_TIMEOUT_SECONDS` more time or serve a model this host can answer in time, then run `capsa index`. |
+  | `refused` | the embeddings endpoint would not take the request — a model it does not serve, or a text it will not take. Check `CAPSA_EMBEDDINGS_MODEL` and the newest rows in Logs, then run `capsa index`. |
+  | `other` | the embeddings provider failed in a way this page does not name. Check `CAPSA_EMBEDDINGS_MODEL` against what the endpoint serves and the newest rows in Logs, then run `capsa index`. |
+
+  While a pass fails, «Chunks with a vector» says «the same cause as Search:
+  no vector is made until the provider embeds again» — the worker does not
+  make them, and the page no longer says it does — and its own two Issues
+  wait until the provider embeds again. A class the page does not know reads
+  as `other`.
 - **Tokens.** The preset stands above the scopes as three radios; the preset
   is read back from the checkboxes, so a checkbox set by hand makes the choice
   «custom». A name that is taken is the Name field's own alert — described by

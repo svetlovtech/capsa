@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/svetlovtech/capsa/internal/embed"
@@ -97,6 +98,10 @@ type Service struct {
 	cfg    Config
 	// throttle counts the failed logins (users.go).
 	throttle *loginThrottle
+	// providerFailure is the class of the last indexing pass's first
+	// failure, an embed.FailureClass ("" when the pass refused nothing):
+	// read by the status from under any request, written by the worker.
+	providerFailure atomic.Value
 }
 
 // New creates the service. provider may be nil: the service then searches
