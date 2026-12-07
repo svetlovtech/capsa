@@ -270,30 +270,66 @@ func start(ctx context.Context) (*server, error) {
 		return adopt(ctx, raw)
 	}
 	if runtime.GOOS == "linux" {
-		bin := os.Getenv("HELIX_BIN")
-		if bin == "" {
-			var err error
-			if bin, err = cached(ctx); err != nil && !errors.Is(err, errNoServer) {
-				return nil, fmt.Errorf("copy the server out of the image: %w", err)
-			}
-		}
-		if bin != "" {
-			p, err := freePorts(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("the server's ports: %w", err)
-			}
-			srv, err := spawn(ctx, bin, p, settings{flushEvery: defaultFlush})
-			if err == nil {
-				return srv, nil
-			}
-			// A binary that will not run here (another architecture, a
-			// broken file) is no better than none: the container may be.
-			if _, dockerErr := exec.LookPath("docker"); dockerErr != nil {
-				return nil, errors.Join(errNoServer, fmt.Errorf("the server binary %s did not start: %w", bin, err))
-			}
-			return runContainer(ctx)
-		}
+		return startLinux(ctx)
 	}
+	return startContainer(ctx)
+}
+
+// startLinux runs the server as a child process of the test binary: the
+// binary HELIX_BIN names, or the one copied out of the image. Where no
+// binary can be had, or the one there is will not run (another
+// architecture, a broken file), the container decides — it may run where
+// the binary cannot.
+func startLinux(ctx context.Context) (*server, error) {
+	bin, err := linuxBinary(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if bin == "" {
+		return startContainer(ctx)
+	}
+	return spawnOrContainer(ctx, bin)
+}
+
+// linuxBinary is the binary the child runs: the one HELIX_BIN names, or the
+// one copied out of the image once. "" and no error: none can be had —
+// HELIX_BIN is unset and Docker, which would copy one out of the image, is
+// missing; the container way answers the same errNoServer with the three
+// ways to give a test a server.
+func linuxBinary(ctx context.Context) (string, error) {
+	if bin := os.Getenv("HELIX_BIN"); bin != "" {
+		return bin, nil
+	}
+	bin, err := cached(ctx)
+	if err != nil && !errors.Is(err, errNoServer) {
+		return "", fmt.Errorf("copy the server out of the image: %w", err)
+	}
+	return bin, nil
+}
+
+// spawnOrContainer spawns the binary as a child process; a binary that will
+// not run here (another architecture, a broken file) is no better than
+// none: the container way is taken when it exists, and the spawn's failure
+// is the answer when it does not.
+func spawnOrContainer(ctx context.Context, bin string) (*server, error) {
+	p, err := freePorts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the server's ports: %w", err)
+	}
+	srv, err := spawn(ctx, bin, p, settings{flushEvery: defaultFlush})
+	if err == nil {
+		return srv, nil
+	}
+	if _, dockerErr := exec.LookPath("docker"); dockerErr != nil {
+		return nil, errors.Join(errNoServer, fmt.Errorf("the server binary %s did not start: %w", bin, err))
+	}
+	return runContainer(ctx)
+}
+
+// startContainer runs the server in one container of the image. Without
+// Docker it names the three ways to give a test a server: the errNoServer
+// a test reads as a skip.
+func startContainer(ctx context.Context) (*server, error) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		return nil, fmt.Errorf("%w: set HELIX_URL to a server that keeps its data in memory, HELIX_BIN to a helix-server binary, or install Docker to copy it out of %s",
 			errNoServer, image())
@@ -354,6 +390,14 @@ func cached(ctx context.Context) (string, error) {
 	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
 		return path, nil
 	}
+	return copyBinary(ctx, path)
+}
+
+// copyBinary copies the server binary out of the image into path, through a
+// temporary name: two test binaries may copy at once, and neither reads the
+// other's half of a file. It needs Docker and answers errNoServer without
+// it.
+func copyBinary(ctx context.Context, path string) (string, error) {
 	docker, err := exec.LookPath("docker")
 	if err != nil {
 		return "", errNoServer
@@ -361,8 +405,6 @@ func cached(ctx context.Context) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return "", fmt.Errorf("the cache directory: %w", err)
 	}
-	// Into a temporary name, renamed into place: two test binaries may copy
-	// at once, and neither reads the other's half of a file.
 	tmp := path + fmt.Sprintf(".%d.tmp", os.Getpid())
 	name := fmt.Sprintf("capsa-helix-extract-%d", os.Getpid())
 	defer func() { _ = os.Remove(tmp) }()
@@ -665,34 +707,57 @@ func (s *server) indexes(ctx context.Context, tb testing.TB, c *helixdb.Client, 
 	tb.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.dim > 0 && s.dim != int(dim) {
-		for _, ix := range helixdb.VectorIndexes(uint(s.dim)) {
-			if err := c.Drop(ctx, ix); err != nil {
-				tb.Fatalf("testdb: drop the index %s of width %d: %v", ix.Name, s.dim, err)
-			}
-		}
-	}
+	s.dropWidth(ctx, tb, c, dim)
 	_, err := c.Ensure(ctx, dim)
 	var conflict *helixdb.DefinitionConflictError
 	if errors.As(err, &conflict) && s.dim < 0 {
 		// An adopted server, and the vector indexes are at a width this
 		// binary did not set: another test binary's, at the default — the
 		// only width any harness leaves behind. Dropped, and built at dim's.
-		for _, ix := range helixdb.VectorIndexes(DefaultDim) {
-			if err := c.Drop(ctx, ix); err != nil {
-				tb.Fatalf("testdb: drop the index %s of the default width: %v", ix.Name, err)
-			}
-		}
+		s.dropDefault(ctx, tb, c)
 		_, err = c.Ensure(ctx, dim)
 	}
 	if err != nil {
-		if errors.As(err, &conflict) {
-			tb.Fatalf("testdb: the server at HELIX_URL holds the index %s at a width nobody set here: %v — point HELIX_URL at a server with no vector index, or drop it",
-				conflict.Index, err)
-		}
-		tb.Fatalf("testdb: the indexes: %v", err)
+		s.ensureFailed(tb, conflict, err)
 	}
 	s.dim = int(dim)
+}
+
+// dropWidth removes the vector indexes of the width the binary last left
+// them at, when the test asks for another.
+func (s *server) dropWidth(ctx context.Context, tb testing.TB, c *helixdb.Client, dim uint) {
+	tb.Helper()
+	if s.dim <= 0 || s.dim == int(dim) {
+		return
+	}
+	for _, ix := range helixdb.VectorIndexes(uint(s.dim)) {
+		if err := c.Drop(ctx, ix); err != nil {
+			tb.Fatalf("testdb: drop the index %s of width %d: %v", ix.Name, s.dim, err)
+		}
+	}
+}
+
+// dropDefault removes the vector indexes of the default width — the only
+// width any harness leaves behind.
+func (s *server) dropDefault(ctx context.Context, tb testing.TB, c *helixdb.Client) {
+	tb.Helper()
+	for _, ix := range helixdb.VectorIndexes(DefaultDim) {
+		if err := c.Drop(ctx, ix); err != nil {
+			tb.Fatalf("testdb: drop the index %s of the default width: %v", ix.Name, err)
+		}
+	}
+}
+
+// ensureFailed is how a failed Ensure ends the test: a conflict names the
+// index at a width nobody set here and the way out, anything else is
+// reported as it is.
+func (s *server) ensureFailed(tb testing.TB, conflict *helixdb.DefinitionConflictError, err error) {
+	tb.Helper()
+	if errors.As(err, &conflict) {
+		tb.Fatalf("testdb: the server at HELIX_URL holds the index %s at a width nobody set here: %v — point HELIX_URL at a server with no vector index, or drop it",
+			conflict.Index, err)
+	}
+	tb.Fatalf("testdb: the indexes: %v", err)
 }
 
 // stop ends the server: the child, or the container. An adopted server
