@@ -270,25 +270,12 @@ func ask(ctx context.Context, svc *service.Service, tok *store.Token, text strin
 		}
 		return askPPR(ctx, svc, tok, text, limit, a.Fusion)
 	}
-	// A leg is asked by the name the query takes and answers by the
-	// service's own: the words are asked as "word" and answer as "fts".
-	var legs [2][]service.Hit
-	for i, leg := range [2][2]string{{service.ModeVector, ModeVector}, {service.ModeWord, ModeFTS}} {
-		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: leg[0], SkipRerank: true})
-		if err != nil {
-			return nil, fmt.Errorf("the %s leg: %w", leg[0], err)
-		}
-		if res.Mode != leg[1] {
-			// The product's fallback is the vector arm's own; a fusion
-			// of the words with the words is no arm. The reason names
-			// no query.
-			return nil, fmt.Errorf("%w: the %s leg answered as %s", ErrLegFellBack, leg[0], res.Mode)
-		}
-		legs[i] = res.Hits
+	legs, err := twoLegs(ctx, svc, tok, text, limit)
+	if err != nil {
+		return nil, err
 	}
 	var bound float64
 	if a.Fusion == ArmFusionAbs {
-		var err error
 		if bound, err = bm25max(ctx, text); err != nil {
 			return nil, err
 		}
@@ -298,6 +285,29 @@ func ask(ctx context.Context, svc *service.Service, tok *store.Token, text strin
 		return nil, err
 	}
 	return &service.Result{Mode: FusionMode, Hits: fused}, nil
+}
+
+// twoLegs asks a fusion's two legs apart: a leg is asked by the name the
+// query takes and answers by the service's own — the vector leg by name, so
+// that a fallback is seen — as a server without a reranker answers them
+// (SkipRerank: the fusion is without a model). A leg that answered as another
+// refuses the arm.
+func twoLegs(ctx context.Context, svc *service.Service, tok *store.Token, text string, limit int) ([2][]service.Hit, error) {
+	var legs [2][]service.Hit
+	for i, leg := range [2][2]string{{service.ModeVector, ModeVector}, {service.ModeWord, ModeFTS}} {
+		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: leg[0], SkipRerank: true})
+		if err != nil {
+			return legs, fmt.Errorf("the %s leg: %w", leg[0], err)
+		}
+		if res.Mode != leg[1] {
+			// The product's fallback is the vector arm's own; a fusion
+			// of the words with the words is no arm. The reason names
+			// no query.
+			return legs, fmt.Errorf("%w: the %s leg answered as %s", ErrLegFellBack, leg[0], res.Mode)
+		}
+		legs[i] = res.Hits
+	}
+	return legs, nil
 }
 
 // Answer is what an answer holds, as a mean over the questions asked: its
