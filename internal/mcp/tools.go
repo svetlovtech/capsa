@@ -585,14 +585,9 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 	if res != nil {
 		return res, out, nil
 	}
-	after := ""
-	if in.Cursor != "" {
-		c, err := decodeCursor(in.Cursor)
-		same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated
-		if !same {
-			return invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix or include_deprecated); start again without it"), out, nil
-		}
-		after = c.After
+	after, res := listAfter(&in)
+	if res != nil {
+		return res, out, nil
 	}
 	limit := in.Limit
 	if limit <= 0 {
@@ -602,9 +597,32 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 	if err != nil {
 		return fail("memory_list", err), out, nil
 	}
+	return nil, *listPage(s, &in, page), nil
+}
+
+// listAfter is where the page starts: after the row its cursor names when the
+// cursor is this listing's own, the start of the listing without a cursor —
+// and a cursor of another listing is refused, not ignored.
+func listAfter(in *listInput) (string, *gomcp.CallToolResult) {
+	if in.Cursor == "" {
+		return "", nil
+	}
+	c, err := decodeCursor(in.Cursor)
+	same := err == nil && c.Bundle == in.Bundle && c.Prefix == in.Prefix && c.Status == "" && c.All == in.IncludeDeprecated
+	if !same {
+		return "", invalid("memory_list", "the cursor belongs to another listing (another bundle, prefix or include_deprecated); start again without it")
+	}
+	return c.After, nil
+}
+
+// listPage is the listing's answer for the service's page: each row as the
+// call's fields name them — slim when neither limit nor fields came and the
+// page is long; decided on the service's page, so the answer says it even
+// when the budget cuts rows — then cut to the byte budget, the cursor
+// following the last row kept. A page the budget did not cut, that is the
+// service's last, has no cursor.
+func listPage(s *Server, in *listInput, page *service.ConceptPage) *listOutput {
 	keep := projection(in.Fields)
-	// Neither limit nor fields, and a long page: slim. Decided on the
-	// service's page, so the answer says it even when the budget cuts rows.
 	slim := in.Limit <= 0 && len(in.Fields) == 0 && len(page.Concepts) > slimAbove
 	if slim {
 		keep = projection(slimKeys)
@@ -623,11 +641,11 @@ func (s *Server) list(ctx context.Context, _ *gomcp.CallToolRequest, in listInpu
 		return &o
 	}
 	kept := fitRows(s, rows, func(rows []rowView) any { return pageOf(rows) })
-	out = *pageOf(kept)
+	out := *pageOf(kept)
 	if len(kept) == len(rows) && page.NextCursor == "" {
 		out.NextCursor = ""
 	}
-	return nil, out, nil
+	return &out
 }
 
 const defaultListPage = 100
@@ -708,19 +726,8 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 	if res != nil {
 		return res, out, nil
 	}
-	renames := strings.TrimSpace(in.Rename) != ""
-	text := strings.TrimSpace(in.Content) != ""
-	switch {
-	case in.Delete && renames:
-		return invalid("memory_edit", "a section is deleted or renamed, not both"), out, nil
-	case in.Append && (in.Delete || renames):
-		return invalid("memory_edit", "append takes a heading and text, nothing else"), out, nil
-	case (in.Delete || renames) && text:
-		return invalid("memory_edit", "a delete or a rename takes no content"), out, nil
-	case in.Append && !text:
-		return invalid("memory_edit", "an append needs the new section's text in content"), out, nil
-	case !in.Append && !in.Delete && !renames && !text:
-		return invalid("memory_edit", "a replace needs the section's new text in content"), out, nil
+	if res := refuseEdit(&in); res != nil {
+		return res, out, nil
 	}
 	opts, err := writeOptions(in.ExpectedVersion)
 	if err != nil {
@@ -730,27 +737,86 @@ func (s *Server) edit(ctx context.Context, _ *gomcp.CallToolRequest, in editInpu
 	v, _, err := s.svc.EditConcept(ctx, tok, in.Bundle, in.Path, &service.Edit{
 		Section: in.Section, Content: in.Content, Append: in.Append, Delete: in.Delete, Rename: in.Rename,
 	}, opts...)
-	switch {
-	case errors.Is(err, service.ErrTaskBody):
-		return invalid("memory_edit", "%s is a task: its body is written by the task tools (task_update; task_create), not memory_edit", in.Path), out, nil
-	case errors.Is(err, store.ErrNotFound):
-		return notFound("memory_edit", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err), out, nil
-	case err != nil:
-		return fail("memory_edit", s.conflict(in.Path, err)), out, nil
+	if res := s.editFailure(&in, err); res != nil {
+		return res, out, nil
 	}
 	out = editOutput{Bundle: v.Bundle, Path: v.Path, Version: v.Version, Changed: v.Changed}
 	out.Lint = s.lintCounts(v)
+	out.Op = editOperation(&in)
+	return nil, out, nil
+}
+
+// notBlank says whether a string says something: not empty, not spaces only.
+func notBlank(s string) bool { return strings.TrimSpace(s) != "" }
+
+// refuseEdit is the answer to an edit the schema cannot refuse — two
+// operations at once, or text where there must be none and none where there
+// must be text — in that order; nil for an edit that says one thing.
+func refuseEdit(in *editInput) *gomcp.CallToolResult {
+	if res := refuseEditOps(in); res != nil {
+		return res
+	}
+	return refuseEditText(in)
+}
+
+// refuseEditOps refuses an edit that carries two operations at once: a
+// delete that is a rename too, an append beside a delete or a rename.
+func refuseEditOps(in *editInput) *gomcp.CallToolResult {
+	renames := notBlank(in.Rename)
+	switch {
+	case in.Delete && renames:
+		return invalid("memory_edit", "a section is deleted or renamed, not both")
+	case in.Append && (in.Delete || renames):
+		return invalid("memory_edit", "append takes a heading and text, nothing else")
+	}
+	return nil
+}
+
+// refuseEditText refuses an edit whose content is wrong for its one
+// operation: a delete or a rename that carries text, an append or a replace
+// without it.
+func refuseEditText(in *editInput) *gomcp.CallToolResult {
+	text := notBlank(in.Content)
+	renames := notBlank(in.Rename)
+	switch {
+	case (in.Delete || renames) && text:
+		return invalid("memory_edit", "a delete or a rename takes no content")
+	case in.Append && !text:
+		return invalid("memory_edit", "an append needs the new section's text in content")
+	case !in.Append && !in.Delete && !renames && !text:
+		return invalid("memory_edit", "a replace needs the section's new text in content")
+	}
+	return nil
+}
+
+// editFailure is the answer to an edit the service refused: a task's body,
+// a concept not there for this token — and any other error, a version
+// conflict in the words the caller needs. Nil when the edit was made.
+func (s *Server) editFailure(in *editInput, err error) *gomcp.CallToolResult {
+	switch {
+	case errors.Is(err, service.ErrTaskBody):
+		return invalid("memory_edit", "%s is a task: its body is written by the task tools (task_update; task_create), not memory_edit", in.Path)
+	case errors.Is(err, store.ErrNotFound):
+		return notFound("memory_edit", in.Bundle, in.Path, "memory_search or memory_list shows the paths of "+in.Bundle, err)
+	case err != nil:
+		return fail("memory_edit", s.conflict(in.Path, err))
+	}
+	return nil
+}
+
+// editOperation names what the edit did, for the answer: an append, a
+// delete, a rename — and a replace, which carries no flag of its own.
+func editOperation(in *editInput) string {
 	switch {
 	case in.Append:
-		out.Op = "append"
+		return "append"
 	case in.Delete:
-		out.Op = "delete"
-	case renames:
-		out.Op = "rename"
+		return "delete"
+	case notBlank(in.Rename):
+		return "rename"
 	default:
-		out.Op = "replace"
+		return "replace"
 	}
-	return nil, out, nil
 }
 
 // changes is the feed: a page after a cursor, or a baseline at the head.
