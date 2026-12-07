@@ -20,14 +20,14 @@ import (
 // not set one wants it unset: the developer's shell must not leak in.
 var settings = []string{
 	"ENV_FILE", "READINESS_ADDR",
-	"CAPSA_HELIX_URL", "CAPSA_HELIX_API_KEY", "CAPSA_HTTP_ADDR", "CAPSA_LOG_LEVEL", "CAPSA_LOG_FORMAT",
-	"CAPSA_EMBEDDINGS_BASE_URL", "CAPSA_EMBEDDINGS_API_KEY", "CAPSA_EMBEDDINGS_MODEL", "CAPSA_EMBEDDINGS_DIM",
+	envHelixURL, envHelixAPIKey, envHTTPAddr, envLogLevel, envLogFormat,
+	"CAPSA_EMBEDDINGS_BASE_URL", envEmbeddingsAPIKey, envEmbeddingsModel, "CAPSA_EMBEDDINGS_DIM",
 	"CAPSA_EMBEDDINGS_QUERY_INSTRUCTION", "CAPSA_EMBEDDINGS_DOC_PREFIX", "CAPSA_EMBEDDINGS_INPUT_TYPE", "CAPSA_EMBEDDINGS_DATA_COLLECTION", "CAPSA_EMBEDDINGS_FALLBACK_URL", "CAPSA_EMBEDDINGS_FALLBACK_API_KEY",
 	"CAPSA_EMBEDDINGS_TIMEOUT_SECONDS",
 	"CAPSA_INDEX_INTERVAL_SECONDS", "CAPSA_TASK_LEASE_SECONDS",
-	"CAPSA_RERANK_BASE_URL", "CAPSA_RERANK_API_KEY", "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
+	"CAPSA_RERANK_BASE_URL", envRerankAPIKey, "CAPSA_RERANK_MODEL", "CAPSA_RERANK_API",
 	"CAPSA_RERANK_CANDIDATES", "CAPSA_RERANK_MIN_SCORE",
-	"CAPSA_INSTRUCTIONS_FILE", "CAPSA_MCP_MAX_RESULT_BYTES", "CAPSA_TOOLS", "CAPSA_TOKEN",
+	envInstructionsFile, "CAPSA_MCP_MAX_RESULT_BYTES", envTools, tokenEnv,
 }
 
 // clearSettings unsets every setting for the test and restores the
@@ -92,7 +92,7 @@ func runArgs(t *testing.T, args ...string) (int, captured) {
 func scratch(t *testing.T) string {
 	t.Helper()
 	client := testdb.New(t)
-	t.Setenv("CAPSA_HELIX_URL", client.URL())
+	t.Setenv(envHelixURL, client.URL())
 	return client.URL()
 }
 
@@ -141,7 +141,7 @@ func closedServer(t *testing.T) *helixdb.Client {
 func anotherServer(t *testing.T) string {
 	t.Helper()
 	client := testdb.Another(t)
-	t.Setenv("CAPSA_HELIX_URL", client.URL())
+	t.Setenv(envHelixURL, client.URL())
 	return client.URL()
 }
 
@@ -164,7 +164,7 @@ func TestIndexWithoutAProviderSaysSoAndAnswers(t *testing.T) {
 	smoke, err := filepath.Abs("../../testdata/smoke")
 	require.NoError(t, err)
 	scratch(t)
-	code, out := runArgs(t, "import", "--dir", smoke, "--slug", "smoke")
+	code, out := runArgs(t, cmdImport, flagDir, smoke, flagSlug, slugSmoke)
 	require.Equal(t, 0, code, out.stderr)
 
 	code, out = runArgs(t, "index")

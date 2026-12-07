@@ -2,7 +2,6 @@ package eval
 
 import (
 	"encoding/json"
-	"errors"
 	"math"
 	"os"
 	"path/filepath"
@@ -13,27 +12,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	goldPathA        = "made/a.md"
+	categoryExact    = "exact"
+	categoryMorph    = "morph"
+	categoryXling    = "xling"
+	categoryNegative = "negative"
+)
+
 // A made-up set of six questions — five answerable and one negative — and
 // one arm over it. The numbers are written by hand next to the test.
 func madeUp() (set []Question, arm map[string]Hits) {
 	set = []Question{
-		{ID: "q1", Question: "one", Category: "exact", Gold: []string{"made/a.md"}},
-		{ID: "q2", Question: "two", Category: "exact", Gold: []string{"made/b.md", "made/c.md"}},
-		{ID: "q3", Question: "three", Category: "morph", Gold: []string{"made/d.md"}},
-		{ID: "q4", Question: "four", Category: "morph", Gold: []string{"made/e.md"}},
-		{ID: "q5", Question: "five", Category: "xling", Gold: []string{"made/f.md"}},
-		{ID: "n1", Question: "six", Category: "negative"},
+		{ID: "q1", Question: "one", Category: categoryExact, Gold: []string{goldPathA}},
+		{ID: "q2", Question: "two", Category: categoryExact, Gold: []string{"made/b.md", "made/c.md"}},
+		{ID: "q3", Question: "three", Category: categoryMorph, Gold: []string{"made/d.md"}},
+		{ID: "q4", Question: "four", Category: categoryMorph, Gold: []string{"made/e.md"}},
+		{ID: "q5", Question: "five", Category: categoryXling, Gold: []string{"made/f.md"}},
+		{ID: "n1", Question: "six", Category: categoryNegative},
 	}
 	arm = map[string]Hits{
 		// A file twice counts once: the gold is the second distinct file.
-		"q1": {Paths: []string{"x", "a", "x", "b"}, Mode: "vector"},
+		"q1": {Paths: []string{"x", "a", "x", "b"}, Mode: ModeVector},
 		// Any gold file is a hit: c is one.
-		"q2": {Paths: []string{"c", "b"}, Mode: "vector"},
-		"q3": {Paths: []string{"x", "y", "z", "d"}, Mode: "vector"},
-		"q4": {Paths: []string{"x", "y", "z", "w", "v", "e"}, Mode: "vector"},
+		"q2": {Paths: []string{"c", "b"}, Mode: ModeVector},
+		"q3": {Paths: []string{"x", "y", "z", "d"}, Mode: ModeVector},
+		"q4": {Paths: []string{"x", "y", "z", "w", "v", "e"}, Mode: ModeVector},
 		// An empty answer.
-		"q5": {Paths: []string{}, Mode: "vector"},
-		"n1": {Paths: []string{"x"}, Mode: "vector"},
+		"q5": {Paths: []string{}, Mode: ModeVector},
+		"n1": {Paths: []string{"x"}, Mode: ModeVector},
 	}
 	return set, arm
 }
@@ -46,12 +53,12 @@ func TestScoreOnAMadeUpSet(t *testing.T) {
 	// The ranks: q1 2, q2 1, q3 4, q4 6, q5 0 — of five answerable questions.
 	require.Equal(t, map[string]int{"q1": 2, "q2": 1, "q3": 4, "q4": 6, "q5": 0}, s.Ranks)
 	// R@1 1/5, R@3 2/5, R@5 3/5, R@10 4/5.
-	assert.Equal(t, 20.0, s.R1)
-	assert.Equal(t, 40.0, s.R3)
-	assert.Equal(t, 60.0, s.R5)
-	assert.Equal(t, 80.0, s.R10)
+	assert.InDelta(t, 20.0, s.R1, 1e-9)
+	assert.InDelta(t, 40.0, s.R3, 1e-9)
+	assert.InDelta(t, 60.0, s.R5, 1e-9)
+	assert.InDelta(t, 80.0, s.R10, 1e-9)
 	// (1/2 + 1/1 + 1/4 + 1/6) / 5 = 0.3833…
-	assert.Equal(t, 0.383, s.MRR10)
+	assert.InDelta(t, 0.383, s.MRR10, 1e-9)
 	assert.Equal(t, 6, s.Questions)
 	assert.Equal(t, 5, s.Answerable)
 	assert.Equal(t, 1, s.Negative)
@@ -59,7 +66,7 @@ func TestScoreOnAMadeUpSet(t *testing.T) {
 	// exact 2 of 2, morph 1 of 2, xling 0 of 1; multi and current have no
 	// question and are named by no row.
 	require.Len(t, s.ByCategory, 3)
-	assert.Equal(t, []CategoryScore{{"exact", 100.0, 2}, {"morph", 50.0, 2}, {"xling", 0.0, 1}}, s.ByCategory)
+	assert.Equal(t, []CategoryScore{{categoryExact, 100.0, 2}, {categoryMorph, 50.0, 2}, {categoryXling, 0.0, 1}}, s.ByCategory)
 }
 
 // The figures print as the script's do: to one decimal, and the MRR to three.
@@ -92,7 +99,7 @@ func TestRoundedIsPythonsRound(t *testing.T) {
 		{0.4191156462585033, 3, 0.419},
 		{80, 1, 80},
 	} {
-		assert.Equal(t, tc.want, rounded(tc.x, tc.n), "round(%v, %d)", tc.x, tc.n)
+		assert.InDelta(t, tc.want, rounded(tc.x, tc.n), 1e-9, "round(%v, %d)", tc.x, tc.n)
 	}
 }
 
@@ -129,29 +136,29 @@ func TestScoreRefusesWhatTheScriptWouldNotRead(t *testing.T) {
 // reads it (`per_q.get(qid, …)`): only the answerable must all be there.
 func TestANegativeMissingFromTheArmReturnedNothing(t *testing.T) {
 	qs := []Question{
-		{ID: "q1", Category: "exact", Gold: []string{"made/a.md"}},
-		{ID: "n1", Category: "negative"},
-		{ID: "n2", Category: "negative"},
+		{ID: "q1", Category: categoryExact, Gold: []string{goldPathA}},
+		{ID: "n1", Category: categoryNegative},
+		{ID: "n2", Category: categoryNegative},
 	}
 	s, err := Score(qs, map[string]Hits{"q1": {Paths: []string{"a"}}, "n2": {Paths: []string{"x"}}})
 	require.NoError(t, err)
 	assert.Equal(t, 2, s.Negative)
 	assert.Equal(t, 1, s.NegativesReturned)
-	assert.Equal(t, 100.0, s.R5)
-	assert.Equal(t, 1.0, s.MRR10)
+	assert.InDelta(t, 100.0, s.R5, 1e-9)
+	assert.InDelta(t, 1.0, s.MRR10, 1e-9)
 }
 
 func TestScoreOrdersNewCategoriesAfterTheOriginalCategories(t *testing.T) {
 	qs := []Question{
-		{ID: "q1", Category: "2", Gold: []string{"made/a.md"}},
-		{ID: "q2", Category: "exact", Gold: []string{"made/b.md"}},
+		{ID: "q1", Category: "2", Gold: []string{goldPathA}},
+		{ID: "q2", Category: categoryExact, Gold: []string{"made/b.md"}},
 		{ID: "q3", Category: "1", Gold: []string{"made/c.md"}},
 		{ID: "q4", Category: "5"},
 	}
 	s, err := Score(qs, map[string]Hits{"q1": {Paths: []string{"a"}}, "q2": {Paths: []string{"x"}}, "q3": {}})
 	require.NoError(t, err)
-	assert.Equal(t, 33.3, s.R1)
-	assert.Equal(t, []CategoryScore{{"exact", 0, 1}, {"1", 0, 1}, {"2", 100, 1}}, s.ByCategory)
+	assert.InDelta(t, 33.3, s.R1, 1e-9)
+	assert.Equal(t, []CategoryScore{{categoryExact, 0, 1}, {"1", 0, 1}, {"2", 100, 1}}, s.ByCategory)
 }
 
 func TestLoadQuestionsAndLoadArm(t *testing.T) {
@@ -180,7 +187,7 @@ func TestLoadRefusesWithoutQuotingTheFile(t *testing.T) {
 	secret := "a private question nobody may read"
 	for name, load := range map[string]func(string) error{
 		"questions": func(p string) error { _, err := LoadQuestions(p); return err },
-		"arm":       func(p string) error { _, err := LoadArm(p); return err },
+		fieldArm:    func(p string) error { _, err := LoadArm(p); return err },
 	} {
 		path := filepath.Join(dir, name+".json")
 		for _, body := range []string{"{\"q9\": \"" + secret + "\"}", secret + " @"} {
@@ -200,7 +207,7 @@ func TestLoadRefusesWithoutQuotingTheFile(t *testing.T) {
 	// A file that is not there.
 	_, err = LoadQuestions(filepath.Join(dir, "missing.json"))
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, os.ErrNotExist))
+	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
 // The metrics marshal as the figures print — numbers that are numbers, never

@@ -49,43 +49,43 @@ func serviceOn(t *testing.T, url string) *service.Service {
 func TestUserCommands(t *testing.T) {
 	clearSettings(t)
 	url := scratch(t)
-	t.Setenv("CAPSA_HELIX_URL", url)
-	t.Setenv("CAPSA_HTTP_ADDR", "127.0.0.1:8116")
+	t.Setenv(envHelixURL, url)
+	t.Setenv(envHTTPAddr, addrLoopback8116)
 	const password = "correct horse battery"
 	const other = "a second password"
 
 	// A wrong invocation is a usage error, before any password is asked.
-	code, out := runArgs(t, "user", "add")
+	code, out := runArgs(t, cmdUser, cmdUserAdd)
 	assert.Equal(t, exitUsage, code, out.stderr)
 	assert.Contains(t, out.stderr, "user add needs --login")
-	for _, args := range [][]string{{"user", "passwd"}, {"user", "disable", "a", "b"}, {"user", "enable"}, {"user", "list", "extra"}} {
+	for _, args := range [][]string{{cmdUser, "passwd"}, {cmdUser, "disable", "a", "b"}, {cmdUser, "enable"}, {cmdUser, "list", argExtra}} {
 		code, _ = runArgs(t, args...)
 		assert.Equal(t, exitUsage, code, "%v", args)
 	}
 
 	// No user: the list is empty and one line says how the first is made.
-	code, out = runArgsStdin(t, "", "user", "list")
+	code, out = runArgsStdin(t, "", cmdUser, "list")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.Equal(t, "[]", strings.TrimSpace(out.stdout))
 	assert.Contains(t, out.stderr, "`capsa user add --login NAME`")
-	assert.Contains(t, out.stderr, "http://127.0.0.1:8116/admin/")
+	assert.Contains(t, out.stderr, urlAdminConsole)
 
 	// A standard input that is not a terminal: the password is refused with
 	// the way out, and nothing is written.
-	code, out = runArgs(t, "user", "add", "--login", "alice")
+	code, out = runArgs(t, cmdUser, cmdUserAdd, flagLogin, "alice")
 	assert.Equal(t, exitFail, code)
 	assert.Empty(t, out.stdout)
-	assert.Contains(t, out.stderr, "--password-stdin")
+	assert.Contains(t, out.stderr, flagPasswordStdin)
 
 	// The first user: read from the standard input with --password-stdin,
 	// stored in lowercase,
 	// with one line on how to sign in — and the password in no output.
-	code, out = runArgsStdin(t, password+"\n", "user", "add", "--login", "Alice", "--password-stdin")
+	code, out = runArgsStdin(t, password+"\n", cmdUser, cmdUserAdd, flagLogin, "Alice", flagPasswordStdin)
 	require.Equal(t, exitOK, code, out.stderr)
 	got := mustJSON(t, out)
 	assert.Equal(t, "alice", got["login"])
 	assert.Contains(t, got["note"], "the first user")
-	assert.Contains(t, got["note"], "http://127.0.0.1:8116/admin/")
+	assert.Contains(t, got["note"], urlAdminConsole)
 	assert.NotContains(t, out.stdout+out.stderr, password, "a password reaches no output")
 
 	// The bounds are the service's, and a name is taken however it is typed.
@@ -94,9 +94,9 @@ func TestUserCommands(t *testing.T) {
 		in   string
 		want string
 	}{
-		{[]string{"user", "add", "--login", "bob", "--password-stdin"}, "short\n", "8 to 1024 bytes"},
-		{[]string{"user", "add", "--login", "bad login!", "--password-stdin"}, password + "\n", "a login is 1 to 64 bytes"},
-		{[]string{"user", "add", "--login", "ALICE", "--password-stdin"}, password + "\r\n", "taken"},
+		{[]string{cmdUser, cmdUserAdd, flagLogin, "bob", flagPasswordStdin}, "short\n", "8 to 1024 bytes"},
+		{[]string{cmdUser, cmdUserAdd, flagLogin, "bad login!", flagPasswordStdin}, password + "\n", "a login is 1 to 64 bytes"},
+		{[]string{cmdUser, cmdUserAdd, flagLogin, "ALICE", flagPasswordStdin}, password + "\r\n", "taken"},
 	} {
 		code, out = runArgsStdin(t, c.in, c.args...)
 		assert.Equal(t, exitFail, code, "%v", c.args)
@@ -105,12 +105,12 @@ func TestUserCommands(t *testing.T) {
 	}
 
 	// A second user: no note — the line is the first's alone.
-	code, out = runArgsStdin(t, other, "user", "add", "--login", "bob", "--password-stdin")
+	code, out = runArgsStdin(t, other, cmdUser, cmdUserAdd, flagLogin, "bob", flagPasswordStdin)
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, "bob", got["login"])
 	assert.NotContains(t, got, "note")
-	code, out = runArgs(t, "user", "list")
+	code, out = runArgs(t, cmdUser, "list")
 	require.Equal(t, exitOK, code, out.stderr)
 	users := usersOf(t, out)
 	require.Len(t, users, 2)
@@ -124,13 +124,13 @@ func TestUserCommands(t *testing.T) {
 	// passwd: an unknown login is an error; a new password signs in where the
 	// service checks it — the command line has no login of its own.
 	svc := serviceOn(t, url)
-	code, out = runArgsStdin(t, other, "user", "passwd", "--password-stdin", "nobody")
+	code, out = runArgsStdin(t, other, cmdUser, "passwd", flagPasswordStdin, "nobody")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "not found")
-	code, out = runArgsStdin(t, "short\n", "user", "passwd", "--password-stdin", "alice")
+	code, out = runArgsStdin(t, "short\n", cmdUser, "passwd", flagPasswordStdin, "alice")
 	assert.Equal(t, exitFail, code)
 	assert.Contains(t, out.stderr, "8 to 1024 bytes")
-	code, out = runArgsStdin(t, other+"\n", "user", "passwd", "--password-stdin", "Alice")
+	code, out = runArgsStdin(t, other+"\n", cmdUser, "passwd", flagPasswordStdin, "Alice")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, "alice", got["login"])
@@ -142,13 +142,13 @@ func TestUserCommands(t *testing.T) {
 	// from the call on, and the list carries the date.
 	_, _, err = svc.Login(t.Context(), "alice", other, "127.0.0.1")
 	require.NoError(t, err)
-	code, out = runArgs(t, "user", "disable", "Alice")
+	code, out = runArgs(t, cmdUser, "disable", "Alice")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, "alice", got["login"])
 	assert.Equal(t, true, got["disabled"])
 	assert.EqualValues(t, 2, got["sessions_deleted"])
-	code, out = runArgs(t, "user", "list")
+	code, out = runArgs(t, cmdUser, "list")
 	require.Equal(t, exitOK, code, out.stderr)
 	users = usersOf(t, out)
 	assert.NotEmpty(t, users[0]["disabled_at"])
@@ -157,7 +157,7 @@ func TestUserCommands(t *testing.T) {
 
 	// enable: the door back — the same password signs in again; its answer
 	// says `enabled`, and carries no `disabled`.
-	code, out = runArgs(t, "user", "enable", "alice")
+	code, out = runArgs(t, cmdUser, "enable", "alice")
 	require.Equal(t, exitOK, code, out.stderr)
 	got = mustJSON(t, out)
 	assert.Equal(t, "alice", got["login"])
@@ -165,12 +165,12 @@ func TestUserCommands(t *testing.T) {
 	assert.NotContains(t, got, "disabled")
 	_, _, err = svc.Login(t.Context(), "alice", other, "127.0.0.1")
 	require.NoError(t, err)
-	code, out = runArgs(t, "user", "list")
+	code, out = runArgs(t, cmdUser, "list")
 	require.Equal(t, exitOK, code, out.stderr)
 	assert.NotContains(t, usersOf(t, out)[0], "disabled_at")
 
 	// An unknown login is refused by each command that names one.
-	for _, args := range [][]string{{"user", "disable", "nobody"}, {"user", "enable", "nobody"}} {
+	for _, args := range [][]string{{cmdUser, "disable", "nobody"}, {cmdUser, "enable", "nobody"}} {
 		code, out = runArgs(t, args...)
 		assert.Equal(t, exitFail, code, "%v", args)
 		assert.Contains(t, out.stderr, "not found", "%v", args)
@@ -190,10 +190,10 @@ func usersOf(t *testing.T, out captured) []map[string]any {
 // loopback peer alone.
 func TestConsoleAddress(t *testing.T) {
 	for _, c := range []struct{ addr, want string }{
-		{"127.0.0.1:8116", "http://127.0.0.1:8116/admin/"},
-		{"0.0.0.0:8116", "http://127.0.0.1:8116/admin/"},
-		{":8116", "http://127.0.0.1:8116/admin/"},
-		{"[::1]:8116", "http://[::1]:8116/admin/"},
+		{addrLoopback8116, urlAdminConsole},
+		{addrWildcard8116, urlAdminConsole},
+		{":8116", urlAdminConsole},
+		{addrIPv6Loopback8116, "http://[::1]:8116/admin/"},
 		{"localhost:8116", "http://localhost:8116/admin/"},
 	} {
 		assert.Equal(t, c.want, consoleAddress(c.addr), c.addr)

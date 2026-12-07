@@ -3,7 +3,6 @@ package rerank
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +11,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+)
+
+const (
+	urlVoyage = "https://api.voyageai.com/v1"
+	urlCohere = "https://api.cohere.com/v2"
 )
 
 // server answers one rerank request and records what it got.
@@ -32,7 +36,10 @@ func (r *recorded) handler(t *testing.T) http.Handler {
 		r.auth = req.Header.Get("Authorization")
 		r.apiKey = req.Header.Get("x-api-key")
 		raw, _ := io.ReadAll(req.Body)
-		require.NoError(t, json.Unmarshal(raw, &r.body))
+		if err := json.Unmarshal(raw, &r.body); err != nil {
+			t.Errorf("decode the recorded request body: %v", err)
+			return
+		}
 		status := r.status
 		if status == 0 {
 			status = http.StatusOK
@@ -57,15 +64,15 @@ func TestNewAndAPIForHost(t *testing.T) {
 	assert.Nil(t, none, "a blank endpoint is no endpoint")
 	_, err = New(&Config{BaseURL: "https://x.example/v1", API: "weird"})
 	require.Error(t, err)
-	_, err = New(&Config{BaseURL: "https://api.voyageai.com/v1", Model: ""})
+	_, err = New(&Config{BaseURL: urlVoyage, Model: ""})
 	require.Error(t, err, "voyage names its model")
 
 	cases := map[string]API{
 		"https://openrouter.ai/api/v1": APIGeneric,
 		"https://api.jina.ai/v1":       APIGeneric,
 		"http://127.0.0.1:8080/v1":     APIGeneric,
-		"https://api.voyageai.com/v1":  APIVoyage,
-		"https://api.cohere.com/v2":    APICohere,
+		urlVoyage:                      APIVoyage,
+		urlCohere:                      APICohere,
 	}
 	for base, want := range cases {
 		assert.Equal(t, want, APIForHost(base), base)
@@ -86,10 +93,10 @@ func TestAPIForHostMatchesOnADomainBoundary(t *testing.T) {
 	cases := map[string]API{
 		// the providers' own domains, in any case, with or without a port
 		"https://voyageai.com/v1":                 APIVoyage,
-		"https://api.voyageai.com/v1":             APIVoyage,
+		urlVoyage:                                 APIVoyage,
 		"https://API.VOYAGEAI.COM:443/v1":         APIVoyage,
 		"http://voyageai.com:8080/v1":             APIVoyage,
-		"https://api.cohere.com/v2":               APICohere,
+		urlCohere:                                 APICohere,
 		"https://cohere.ai/v1":                    APICohere,
 		"https://Cohere.com:8443":                 APICohere,
 		"https://dashboard.api.cohere.com/rerank": APICohere,
@@ -114,8 +121,8 @@ func TestAPIForHostMatchesOnADomainBoundary(t *testing.T) {
 	lookAlike, err := New(&Config{BaseURL: "https://notvoyageai.com/v1"})
 	require.NoError(t, err)
 	assert.Equal(t, "rerank:notvoyageai.com", lookAlike.Name(), "generic: the host is the name")
-	_, err = New(&Config{BaseURL: "https://api.voyageai.com/v1"})
-	assert.Error(t, err, "voyage names its model")
+	_, err = New(&Config{BaseURL: urlVoyage})
+	require.Error(t, err, "voyage names its model")
 }
 
 func TestRequestShapesAndResponseParses(t *testing.T) {
@@ -135,22 +142,22 @@ func TestRequestShapesAndResponseParses(t *testing.T) {
 			check: func(t *testing.T, b map[string]any) {
 				t.Helper()
 				assert.Equal(t, "qwen/qwen3-reranker", b["model"])
-				assert.Equal(t, float64(2), b["top_n"])
+				assert.InDelta(t, 2.0, b["top_n"], 1e-9)
 				assert.Equal(t, []any{"a", "b"}, b["documents"])
 			},
 		},
 		{
-			name: "voyage", cfg: Config{BaseURL: "https://api.voyageai.com/v1", Model: "rerank-3-lite", APIKey: "vk"},
+			name: "voyage", cfg: Config{BaseURL: urlVoyage, Model: "rerank-3-lite", APIKey: "vk"},
 			reply: `{"data":[{"index":1,"relevance_score":0.7}]}`,
 			want:  []Score{{1, 0.7}}, apiKey: "vk",
 			check: func(t *testing.T, b map[string]any) {
 				t.Helper()
 				assert.Equal(t, true, b["truncation"])
-				assert.Equal(t, float64(2), b["top_k"])
+				assert.InDelta(t, 2.0, b["top_k"], 1e-9)
 			},
 		},
 		{
-			name: "cohere", cfg: Config{BaseURL: "https://api.cohere.com/v2", Model: "rerank-v4", APIKey: "ck"},
+			name: "cohere", cfg: Config{BaseURL: urlCohere, Model: "rerank-v4", APIKey: "ck"},
 			reply: `{"results":[{"index":1,"relevance_score":0.5}]}`,
 			want:  []Score{{1, 0.5}}, auth: "Bearer ck",
 			check: func(t *testing.T, b map[string]any) {
@@ -222,7 +229,7 @@ func TestErrorsAndEmpties(t *testing.T) {
 	cancel()
 	rec.status, rec.reply = 0, `{"data":[{"index":0,"relevance_score":1}]}`
 	_, err = p.Rerank(cancelled, "q", []string{"a"})
-	require.True(t, errors.Is(err, context.Canceled), "the context bounds the call: %v", err)
+	require.ErrorIs(t, err, context.Canceled, "the context bounds the call: %v", err)
 }
 
 // What the client refuses: an answer it cannot read, a body it cannot
@@ -268,7 +275,10 @@ func TestRerankFailureShapes(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[`))
 		w.(http.Flusher).Flush()
 		conn, _, err := w.(http.Hijacker).Hijack()
-		require.NoError(t, err)
+		if err != nil {
+			t.Errorf("hijack the connection: %v", err)
+			return
+		}
 		_ = conn.Close()
 	}))
 	t.Cleanup(cut.Close)
@@ -282,5 +292,5 @@ func TestRerankFailureShapes(t *testing.T) {
 	p, err = New(&Config{BaseURL: "http://tei.internal:8080/v1"})
 	require.NoError(t, err)
 	assert.Equal(t, "rerank:tei.internal", p.Name())
-	assert.Equal(t, "", hostOf("http://[::1"), "a URL that does not parse has no host")
+	assert.Empty(t, hostOf("http://[::1"), "a URL that does not parse has no host")
 }
