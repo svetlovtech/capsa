@@ -995,15 +995,25 @@ func TestLintTool(t *testing.T) {
 
 	// A stored bundle, then one concept of it.
 	f.put(t, opsBundle, "howto/deploy", "---\ntype: How-to\n---\nDeploy it.\n")
-	f.put(t, opsBundle, "howto/clean", "---\ntype: How-to\ntitle: Clean\ndescription: A clean file.\ngenerated:\n  by: human:alex\n  at: 2026-11-01T10:00:00Z\n---\n# Clean\n\nNothing to report.\n")
+	// The clean file links to the other one, so that neither is an island, and its title is of two words.
+	f.put(t, opsBundle, "howto/clean", "---\ntype: How-to\ntitle: A clean file\ndescription: Nothing to report.\ngenerated:\n  by: human:alex\n  at: 2026-11-01T10:00:00Z\n---\n# Clean\n\nSee [deploy](deploy.md): nothing to report.\n")
 	bundle := e.must(toolOKFLint, `{"bundle":"ops"}`)
 	assert.Equal(t, "stored", bundle["source"])
 	assert.Equal(t, "0.3", bundle["okf_version"])
 	assert.EqualValues(t, 2, bundle["files"])
+	assert.NotContains(t, bundle, "missing_targets", "every link resolves: nothing is added to carry")
 	one := e.must(toolOKFLint, `{"bundle":"ops","path":"howto/clean.md"}`)
 	assert.EqualValues(t, 1, one["files"])
-	assert.Empty(t, one["findings"], "a concept with a title and a description lints to nothing")
+	assert.Empty(t, one["findings"], "a concept with a title and a description, linked, lints to nothing")
 	assert.EqualValues(t, 0, one["errors"])
+
+	// The missing targets are the bundle's demand, ranked by the links that point at them.
+	f.put(t, opsBundle, "howto/wants", "---\ntype: How-to\ntitle: What the bundle wants\ndescription: D.\n---\n# Wants\n\nSee [gone](/gone.md) and, [again](/gone.md), [pic](/pic.png).\n")
+	bundle = e.must(toolOKFLint, `{"bundle":"ops"}`)
+	assert.Equal(t, []any{map[string]any{"target": "gone.md", "references": float64(1)}, map[string]any{"target": "pic.png", "references": float64(1)}},
+		bundle["missing_targets"], "the report of the bundle carries them, ranked")
+	one = e.must(toolOKFLint, `{"bundle":"ops","path":"howto/wants.md"}`)
+	assert.NotContains(t, one, "missing_targets", "the demand is the bundle's, not the concept's")
 
 	// dry_run says what apply would change and writes nothing.
 	dry := e.must(toolOKFLint, `{"bundle":"ops","fix":"dry_run"}`)

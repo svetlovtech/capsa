@@ -2,6 +2,13 @@
 
 ### Added
 
+- **lint** — five hygiene rules, none an error: `CAPSA-W005` a frontmatter key that is neither in OKF v0.3's
+  vocabulary nor `x-`-prefixed (a warning: §4.1 asks producers to name their own keys `x-<producer>-<name>`),
+  `CAPSA-W006` a body over 32 KiB, `CAPSA-I015` an island — a current concept with no link in and no link out —,
+  `CAPSA-I016` a title of one word and `CAPSA-I017` a title two current concepts share. The registry is 50 rules.
+  `okf.LintReport.MissingTargets` ranks, by the links that point at them, the targets `OKF-I007` reports one
+  finding at a time: `capsa lint` names the five most wanted after its verdict, the JSON and `okf_lint` carry the
+  list. A write's `lint` counts an unknown key as a warning, as an import does.
 - **tasks** — A handoff goes with the release: `task_update` with `action: release` takes `handoff` — where the holder stopped and what is next, 1–2 000 characters — and the route `tasks/release` the same; the note is written to the task's journal in the same request as the release's version, so a refused release leaves no version, no note and no row, and the next `task_claim` reads it first among the notes. The answer names the note (`note: {id, at}`).
 
 ### Changed
