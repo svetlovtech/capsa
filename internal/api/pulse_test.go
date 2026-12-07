@@ -70,8 +70,9 @@ func TestAdminPulse(t *testing.T) {
 	// rows — every search of the window, read as the console reads them.
 	r = call(t, h, methodGET, "/api/admin/queries?limit=1000", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	sample := []float64{}
-	for _, row := range r.obj()["queries"].([]any) {
+	listed := r.obj()["queries"].([]any)
+	sample := make([]float64, 0, len(listed))
+	for _, row := range listed {
 		latency, ok := row.(map[string]any)["latency_ms"].(float64)
 		require.True(t, ok, "a row of the listing carries its latency")
 		sample = append(sample, latency)

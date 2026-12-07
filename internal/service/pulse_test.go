@@ -117,12 +117,13 @@ func TestPulseCountsInsideTheTokensBundles(t *testing.T) {
 // latency; the hours without their empties would say 40 and 70).
 func TestPulseWindowLatencyIsTheNearestRankOverEverySearch(t *testing.T) {
 	since := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	var ticks []store.QueryTick
-	for _, q := range []struct{ day, hour, latency, results int }{
+	sample := []struct{ day, hour, latency, results int }{
 		{0, 10, 10, 5}, {0, 10, 900, 0},
 		{1, 14, 40, 3}, {1, 14, 50, 0}, {1, 14, 60, 2},
 		{2, 23, 70, 1}, {2, 23, 80, 0},
-	} {
+	}
+	ticks := make([]store.QueryTick, 0, len(sample))
+	for _, q := range sample {
 		ticks = append(ticks, store.QueryTick{At: since.AddDate(0, 0, q.day).Add(time.Duration(q.hour) * time.Hour), LatencyMs: q.latency, Results: q.results})
 	}
 
@@ -180,7 +181,7 @@ func TestPulseWindowLatencyHoldsBeyondTheListingsPage(t *testing.T) {
 
 	// The same rows, read by the listing: the newest page alone says
 	// otherwise; the whole window says what the pulse says.
-	newest, every := []int{}, []int{}
+	newest, every := make([]int, 0, page), make([]int, 0, len(rows))
 	byHour := map[int][]int{}
 	empties := map[int]int{}
 	for i, row := range rows {
