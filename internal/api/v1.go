@@ -161,12 +161,12 @@ func viaV1(r *http.Request) bool {
 
 // v1IndexView is the index's answer: the version, and the routes the calling
 // token may call — a method, a path and a scope each. A scope absent is a
-// route of every active token.
+// route of every active token. The document itself is in the repository
+// (docs/api/openapi.yaml): no route serves it.
 type v1IndexView struct {
-	Version  string        `json:"version"`
-	Routes   []v1RouteView `json:"routes"`
-	Planned  []v1RouteView `json:"planned,omitempty"`
-	Document string        `json:"document"`
+	Version string        `json:"version"`
+	Routes  []v1RouteView `json:"routes"`
+	Planned []v1RouteView `json:"planned,omitempty"`
 	// NotInV1 names what the door has not ...
 	NotInV1 []string `json:"not_in_v1"`
 }
@@ -183,7 +183,7 @@ type v1RouteView struct {
 // allow, and the ones planned that it would be allowed once they are built.
 func (h *Handler) v1Index(w http.ResponseWriter, r *http.Request) {
 	tok := bearer.From(r.Context())
-	view := v1IndexView{Version: APIVersion, Document: V1Prefix + "/openapi.yaml", Routes: []v1RouteView{},
+	view := v1IndexView{Version: APIVersion, Routes: []v1RouteView{},
 		NotInV1: []string{"CORS", "rate limits beyond the login's", "webhooks", "the console's session cookie",
 			"the installation's routes of /api/admin: tokens, status, stats, queries, audit, the pulse, the graph, the funnel, the board, the reorder, creating and deleting a bundle"}}
 	for _, rt := range h.routes() {
