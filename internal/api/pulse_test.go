@@ -1,7 +1,9 @@
 package api
 
 import (
+	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,11 +22,19 @@ func pulsePart(t *testing.T, r resp, name string) map[string]any {
 	return m
 }
 
+// rankOf is a sorted sample's percentile by the nearest rank, as the pulse
+// takes it — for reading the listing's own rows against the pulse's figure.
+func rankOf(sorted []float64, p float64) float64 {
+	i := min(max(int(math.Ceil(p*float64(len(sorted))))-1, 0), len(sorted)-1)
+	return sorted[i]
+}
+
 // The pulse's route answers both counts — the change feed by day, the query
-// log by weekday and hour — as identifiers and counters: no body, no query's
-// text. A bundle outside the token's list is in no count, and a restricted
-// token is answered, not refused: the listings it cannot read are whole
-// installation, these counts are its bundles'.
+// log by weekday and hour, with the latency of the window whole — as
+// identifiers and counters: no body, no query's text. A bundle outside the
+// token's list is in no count, and a restricted token is answered, not
+// refused: the listings it cannot read are whole installation, these counts
+// are its bundles'.
 func TestAdminPulse(t *testing.T) {
 	svc, h, admin := adminAPI(t)
 	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeWrite}}
@@ -55,6 +65,25 @@ func TestAdminPulse(t *testing.T) {
 	for _, part := range []map[string]any{changes, queries} {
 		assert.Len(t, strings.Split(part["from"].(string), "-"), 3)
 	}
+
+	// The window's p50 and p95 are the nearest rank over the listing's own
+	// rows — every search of the window, read as the console reads them.
+	r = call(t, h, methodGET, "/api/admin/queries?limit=1000", admin, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	sample := []float64{}
+	for _, row := range r.obj()["queries"].([]any) {
+		latency, ok := row.(map[string]any)["latency_ms"].(float64)
+		require.True(t, ok, "a row of the listing carries its latency")
+		sample = append(sample, latency)
+	}
+	require.Len(t, sample, 3)
+	slices.Sort(sample)
+	pulse := call(t, h, methodGET, "/api/admin/pulse", admin, "")
+	require.Equal(t, http.StatusOK, pulse.status, pulse.raw)
+	queries = pulsePart(t, pulse, "queries")
+	assert.InDelta(t, rankOf(sample, 0.50), queries["p50_ms"], 0, "the second of three")
+	assert.InDelta(t, rankOf(sample, 0.95), queries["p95_ms"], 0, "the third of three: the slowest")
+	assert.LessOrEqual(t, queries["p50_ms"].(float64), queries["p95_ms"].(float64))
 
 	r = call(t, h, methodGET, "/api/admin/pulse?days=7", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)

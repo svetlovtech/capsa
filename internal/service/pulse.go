@@ -72,13 +72,17 @@ type HourLine struct {
 }
 
 // QueryHours is the query log counted by weekday and hour and by hour of the
-// day. A row that searched every bundle is in the count of an unrestricted
-// token alone.
+// day, and — P50Ms and P95Ms — the latency of the window whole: the nearest
+// rank over every search of the window, an empty one among them, as the hours
+// count them; zero when the window holds none. A row that searched every
+// bundle is in the count of an unrestricted token alone.
 type QueryHours struct {
 	From   string     `json:"from"`
 	Cells  []HourCell `json:"cells"`
 	Hours  []HourLine `json:"hours"`
 	Rows   int        `json:"rows"`
+	P50Ms  int        `json:"p50_ms"`
+	P95Ms  int        `json:"p95_ms"`
 	Cut    bool       `json:"cut"`
 	Oldest string     `json:"oldest,omitempty"`
 }
@@ -184,9 +188,10 @@ func busiestActors(actors map[string]int) []ActorCount {
 }
 
 // QueriesByHour counts the query log by weekday and hour and by hour of the
-// day over the window, in the token's bundles. Cells is 7 × 24, the weekday
-// first; Hours is the 24 lines under the heat map. Cut and Oldest are as in
-// ChangesByDay, whose clock this takes too.
+// day over the window, in the token's bundles, and the latency of the window
+// whole. Cells is 7 × 24, the weekday first; Hours is the 24 lines under the
+// heat map. Cut and Oldest are as in ChangesByDay, whose clock this takes
+// too.
 func (s *Service) QueriesByHour(ctx context.Context, tok *store.Token, days int, now time.Time) (*QueryHours, error) {
 	bundleIDs, since, _, err := pulseWindow(tok, days, now)
 	if err != nil {
@@ -200,8 +205,11 @@ func (s *Service) QueriesByHour(ctx context.Context, tok *store.Token, days int,
 }
 
 // countQueries is the log's ticks counted: a cell a weekday and hour — how
-// many searches fell there, how many came back empty — and the lines of
-// hourLines over them; Rows, Cut and Oldest as in countChanges.
+// many searches fell there, how many came back empty — the lines of
+// hourLines over them, and the latency of the window whole: P50Ms and P95Ms,
+// the nearest rank over every tick the hours count, the empty searches among
+// them — one figure for every search, whatever day or hour it fell in. Rows,
+// Cut and Oldest as in countChanges.
 func countQueries(ticks []store.QueryTick, since time.Time, cut bool) *QueryHours {
 	out := &QueryHours{
 		From:  since.Format(pulseDay),
@@ -224,6 +232,11 @@ func countQueries(ticks []store.QueryTick, since time.Time, cut bool) *QueryHour
 		latency[hour] = append(latency[hour], t.LatencyMs)
 	}
 	out.Hours = hourLines(out.Cells, latency)
+	// The hours' samples together, sorted once more: the window's two figures
+	// are the ranks over all of them, not a mean of the hours'.
+	window := slices.Concat(latency...)
+	slices.Sort(window)
+	out.P50Ms, out.P95Ms = nearestRank(window, 0.50), nearestRank(window, 0.95)
 	if cut && len(ticks) > 0 {
 		out.Oldest = ticks[len(ticks)-1].At.UTC().Format(pulseDay)
 	}
