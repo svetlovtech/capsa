@@ -33,18 +33,10 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 	if err := mayWrite(tok); err != nil {
 		return nil, err
 	}
-	title := strings.TrimSpace(in.Title)
-	if title == "" {
-		return nil, fmt.Errorf("%w: a task needs a title", ErrInvalidTask)
+	title, p, err := taskPath(&in)
+	if err != nil {
+		return nil, err
 	}
-	p := strings.TrimSpace(in.Path)
-	if p == "" {
-		p = tasksDir + "/" + titleSlug(title)
-	}
-	if err := ValidatePath(p); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidTask, err)
-	}
-	p = NormalizePath(p)
 	// The form of a dependency is checked before anything is resolved: a bad
 	// value is a bad request whatever the bundle. Then an existing task is
 	// needed, so an existing bundle: the check runs before the bundle would
@@ -53,23 +45,15 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 	if err != nil {
 		return nil, err
 	}
-	b, err := s.bundle(ctx, slug)
-	if errors.Is(err, ErrNoBundle) && len(deps) == 0 {
-		b, err = s.bundleForWrite(ctx, tok, slug)
-	}
+	b, err := s.bundleForNewTask(ctx, tok, slug, deps)
 	if err != nil {
-		return nil, err
-	}
-	if err := allowed(tok, b); err != nil {
 		return nil, err
 	}
 	if err := s.dependenciesExist(ctx, b.ID, deps); err != nil {
 		return nil, err
 	}
-	if _, err := s.repo.GetConceptOf(ctx, b, p); err == nil {
-		return nil, fmt.Errorf("%w: %s", ErrExists, p)
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return nil, wrap("create task", err)
+	if err := s.pathIsFree(ctx, b, p); err != nil {
+		return nil, err
 	}
 	// The write's own audit row is the transition's: one row, in the write's
 	// transaction (as for every task transition). The bundle is resolved
@@ -82,6 +66,54 @@ func (s *Service) TaskCreate(ctx context.Context, tok *store.Token, slug string,
 		return nil, err
 	}
 	return v, nil
+}
+
+// taskPath is the title and the path a new task is stored as: the path asked
+// for, or `tasks/` and a slug of the title. A task needs a title, and the
+// path must be a concept's.
+func taskPath(in *TaskInput) (title, p string, err error) {
+	title = strings.TrimSpace(in.Title)
+	if title == "" {
+		return "", "", fmt.Errorf("%w: a task needs a title", ErrInvalidTask)
+	}
+	if p = strings.TrimSpace(in.Path); p == "" {
+		p = tasksDir + "/" + titleSlug(title)
+	}
+	if err := ValidatePath(p); err != nil {
+		return "", "", fmt.Errorf("%w: %w", ErrInvalidTask, err)
+	}
+	return title, NormalizePath(p), nil
+}
+
+// bundleForNewTask is the bundle a new task goes into, and which the token
+// may write: an existing one — a dependency needs one — and, when there is
+// none and nothing is depended on, the one the write creates. A refused task
+// leaves no empty bundle behind.
+func (s *Service) bundleForNewTask(ctx context.Context, tok *store.Token, slug string, deps []string) (*store.Bundle, error) {
+	b, err := s.bundle(ctx, slug)
+	if errors.Is(err, ErrNoBundle) && len(deps) == 0 {
+		b, err = s.bundleForWrite(ctx, tok, slug)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := allowed(tok, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// pathIsFree refuses the path of a concept that exists already (ErrExists);
+// any other failure of the read is the read's.
+func (s *Service) pathIsFree(ctx context.Context, b *store.Bundle, p string) error {
+	_, err := s.repo.GetConceptOf(ctx, b, p)
+	switch {
+	case err == nil:
+		return fmt.Errorf("%w: %s", ErrExists, p)
+	case !errors.Is(err, store.ErrNotFound):
+		return wrap("create task", err)
+	}
+	return nil
 }
 
 // normalizeDependencies turns the dependency values into concept ids and

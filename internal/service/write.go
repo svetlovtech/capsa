@@ -83,23 +83,12 @@ const writeAttempts = 4
 // again, and the first round decides on what it saw — a stored bundle's
 // pre-read and its slug are round trips for nothing otherwise (step H1d).
 func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p string, c *okf.Concept, o writeOptions) (*store.Bundle, *store.Concept, store.UpsertConceptResult, error) {
-	var (
-		res      store.UpsertConceptResult
-		b        *store.Bundle
-		row      *store.Concept
-		stored   *store.Concept
-		err      error
-		known    *store.Concept // the caller's read: the first round alone
-		knownNow bool
-	)
-	if r := o.resolved; r != nil {
-		b, known, knownNow = r.bundle, r.stored, r.read
+	var res store.UpsertConceptResult
+	b, known, knownNow, err := s.writeBundle(ctx, tok, slug, o)
+	if err != nil {
+		return nil, nil, res, err
 	}
-	if b == nil {
-		if b, err = s.bundleForWrite(ctx, tok, slug); err != nil {
-			return nil, nil, res, err
-		}
-	}
+	var row, stored *store.Concept
 	for range writeAttempts {
 		c, row, stored, err = s.decideConcept(ctx, tok, b, p, c, o, known, knownNow)
 		known, knownNow = nil, false
@@ -112,22 +101,52 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 		}
 		// An unchecked write that met another: read again, decide again.
 	}
+	if err != nil {
+		return nil, nil, res, s.writeAnswer(ctx, tok, stored, err)
+	}
+	return s.storedBundleOf(ctx, slug, b), row, res, nil
+}
+
+// writeBundle is the bundle a write goes into, and what the caller read of
+// the path: the bundle and the read it hands (o.resolved), else the bundle
+// looked up for a write — a stored one, or the draft the request creates.
+func (s *Service) writeBundle(ctx context.Context, tok *store.Token, slug string, o writeOptions) (b *store.Bundle, known *store.Concept, knownNow bool, err error) {
+	if r := o.resolved; r != nil {
+		b, known, knownNow = r.bundle, r.stored, r.read
+	}
+	if b == nil {
+		b, err = s.bundleForWrite(ctx, tok, slug)
+	}
+	return b, known, knownNow, err
+}
+
+// writeAnswer is the error of a write that did not land, as the caller reads
+// it: a lease another token holds names the holder; a version conflict is
+// the write's own answer; anything else is the store's, named.
+func (s *Service) writeAnswer(ctx context.Context, tok *store.Token, stored *store.Concept, err error) error {
 	switch {
-	case err == nil:
 	case errors.Is(err, store.ErrLeaseHeld):
-		return nil, nil, res, s.leaseHeldOn(ctx, stored, tok)
+		return s.leaseHeldOn(ctx, stored, tok)
 	case errors.Is(err, store.ErrVersionConflict):
-		return nil, nil, res, err //nolint:wrapcheck // an answer of the write, worded already: a prefix would bury the conflict
+		// The write's own answer, worded already: a prefix would bury the
+		// conflict.
+		return err
 	default:
-		return nil, nil, res, fmt.Errorf("put concept: %w", err)
+		return fmt.Errorf("put concept: %w", err)
 	}
-	if fresh(b) {
-		// Created by the write itself; its id is the request's to give.
-		if made, err := s.bundle(ctx, slug); err == nil {
-			b = made
-		}
+}
+
+// storedBundleOf is the bundle as stored: one the write itself created is a
+// draft no request knows the id of, so it is read again; any other is the
+// one given.
+func (s *Service) storedBundleOf(ctx context.Context, slug string, b *store.Bundle) *store.Bundle {
+	if !fresh(b) {
+		return b
 	}
-	return b, row, res, nil
+	if made, err := s.bundle(ctx, slug); err == nil {
+		return made
+	}
+	return b
 }
 
 // decideConcept reads what a write meets — the concept it overwrites, if
@@ -138,9 +157,32 @@ func (s *Service) writeConcept(ctx context.Context, tok *store.Token, slug, p st
 // the read: of a stored bundle the concept is read by its key alone, and of
 // a draft — whose id no request knows — by the bundle, as before.
 func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.Bundle, p string, c *okf.Concept, o writeOptions, known *store.Concept, knownNow bool) (next *okf.Concept, row, stored *store.Concept, err error) {
+	stored, err = s.metConcept(ctx, b, p, known, knownNow)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := mayVerify(tok, stored, c); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := s.checkCitedEpisodes(ctx, b, p, o, stored); err != nil {
+		return nil, nil, nil, err
+	}
+	c, row, err = s.rowToWrite(tok, b, p, c, stored)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return c, row, stored, nil
+}
+
+// metConcept is what a write meets — the concept it overwrites, if there is
+// one; nil for a new path. What the caller read a moment ago (known, when
+// knownNow) is the read: of a stored bundle the concept is read by its key
+// alone, and of a draft — whose id no request knows — by the bundle, as
+// before.
+func (s *Service) metConcept(ctx context.Context, b *store.Bundle, p string, known *store.Concept, knownNow bool) (stored *store.Concept, err error) {
 	switch {
 	case knownNow:
-		stored = known
+		return known, nil
 	case fresh(b):
 		stored, err = s.repo.GetConcept(ctx, b.ID, p)
 	default:
@@ -151,46 +193,57 @@ func (s *Service) decideConcept(ctx context.Context, tok *store.Token, b *store.
 	case errors.Is(err, store.ErrNotFound):
 		stored = nil // a new path
 	default:
-		return nil, nil, nil, fmt.Errorf("put concept: %w", err)
+		return nil, fmt.Errorf("put concept: %w", err)
 	}
-	if err := mayVerify(tok, stored, c); err != nil {
-		return nil, nil, nil, err
+	return stored, nil
+}
+
+// checkCitedEpisodes is the two rules a write that cites episodes
+// (DerivedFrom) meets: every id is an episode of this bundle — a foreign one
+// is not provenance, and the write is refused with nothing stored — and a
+// human-reviewed concept is not rewritten by it (ErrHumanReviewed).
+func (s *Service) checkCitedEpisodes(ctx context.Context, b *store.Bundle, p string, o writeOptions, stored *store.Concept) error {
+	if o.derivedFrom == nil {
+		return nil
 	}
-	// A write that cites episodes (DerivedFrom) meets two rules here: every
-	// id is an episode of this bundle — a foreign one is not provenance, and
-	// the write is refused with nothing stored — and a human-reviewed concept
-	// is not rewritten by it (ErrHumanReviewed).
-	if o.derivedFrom != nil {
-		if stored != nil && stored.TrustTier == okf.TrustHumanReviewed {
-			return nil, nil, nil, fmt.Errorf("%w: %s; write the new claim as a draft beside it (memory_put with "+
-				"expected_version 0 and status draft, x-capsa-conflicts-with naming %s) and open a review task with task_create for both paths",
-				ErrHumanReviewed, p, p)
-		}
-		ids := o.episodes()
-		mine, err := s.repo.EpisodeIDsOfBundle(ctx, b.ID, ids)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("put concept: %w", err)
-		}
-		if len(mine) != len(ids) {
-			return nil, nil, nil, fmt.Errorf("%w: an episode cited in derived_from is not an episode of bundle %s", store.ErrNotFound, b.Slug)
-		}
+	if stored != nil && stored.TrustTier == okf.TrustHumanReviewed {
+		return fmt.Errorf("%w: %s; write the new claim as a draft beside it (memory_put with "+
+			"expected_version 0 and status draft, x-capsa-conflicts-with naming %s) and open a review task with task_create for both paths",
+			ErrHumanReviewed, p, p)
 	}
+	ids := o.episodes()
+	mine, err := s.repo.EpisodeIDsOfBundle(ctx, b.ID, ids)
+	if err != nil {
+		return fmt.Errorf("put concept: %w", err)
+	}
+	if len(mine) != len(ids) {
+		return fmt.Errorf("%w: an episode cited in derived_from is not an episode of bundle %s", store.ErrNotFound, b.Slug)
+	}
+	return nil
+}
+
+// rowToWrite is the concept to store and its row, under the generation rule:
+// a put whose text differs from the stored file while `generated.at` did not
+// move is a generation capsa stamps — the file is read again with its stamp,
+// and stored as that.
+func (s *Service) rowToWrite(tok *store.Token, b *store.Bundle, p string, c *okf.Concept, stored *store.Concept) (next *okf.Concept, row *store.Concept, err error) {
 	row = s.conceptRow(b.ID, c)
-	if stored != nil {
-		content, stamp, err := s.newGeneration(tok, stored, row.Content, c)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		if stamp {
-			// capsa authors this generation: the file is read again with its
-			// stamp, and stored as that.
-			if c, err = parse(p, content); err != nil {
-				return nil, nil, nil, fmt.Errorf("stamp generation: %w", err)
-			}
-			row = s.conceptRow(b.ID, c)
-		}
+	if stored == nil {
+		return c, row, nil
 	}
-	return c, row, stored, nil
+	content, stamp, err := s.newGeneration(tok, stored, row.Content, c)
+	if err != nil {
+		return nil, nil, err
+	}
+	if stamp {
+		// capsa authors this generation: the file is read again with its
+		// stamp, and stored as that.
+		if c, err = parse(p, content); err != nil {
+			return nil, nil, fmt.Errorf("stamp generation: %w", err)
+		}
+		row = s.conceptRow(b.ID, c)
+	}
+	return c, row, nil
 }
 
 // storeWrite is the repository's view of the write: the caller's options,
