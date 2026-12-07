@@ -37,7 +37,7 @@ and what was left out.
 `GET /api/v1` answers every active token, whatever its scopes:
 
 ```json
-{"version":"v1","document":"/api/v1/openapi.yaml","routes":[{"method":"GET","path":"/api/v1/search","scope":"read","summary":"A search, the answer memory_search gives"}],"planned":[…],"not_in_v1":[…]}
+{"version":"v1","routes":[{"method":"GET","path":"/api/v1/search","scope":"read","summary":"A search, the answer memory_search gives"}],"planned":[…],"not_in_v1":[…]}
 ```
 
 `routes` are the lines the calling token may call — a method, a path, a scope each; `planned`
