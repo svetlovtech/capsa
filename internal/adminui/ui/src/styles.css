@@ -905,8 +905,15 @@ code {
   background: var(--color-bg);
 }
 
+/* A table takes its content's width: no column narrows below what its
+   content needs, and a table wider than its wrapper scrolls inside it — the
+   automatic layout gave an over-wide table's columns their least width, and a
+   path that may break anywhere was cut to a character a line. `min-width`
+   keeps a table that fits as wide as its wrapper, its columns as `width:
+   100%` laid them out. */
 .table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-size: var(--text-sm);
 }
@@ -928,6 +935,18 @@ code {
 .table th.num,
 .table td.num {
   text-align: right;
+}
+
+/* A cell's content wraps past a most — the smaller of 24rem and nine tenths
+   of the viewport: a path, a hash or a line of scopes breaks inside the cell,
+   and on a phone no column is wider than the screen (the wrapper is the
+   viewport less its 14px a side, from 280 up). A cell that never wraps
+   (`.nowrap`) is left alone: its content would spill into the next column,
+   not break. The most is not read from the wrapper: a query container
+   reports no width of its own, and a wrapper inside a box that sizes itself
+   by its content collapsed on the concept's page. */
+.table td:not(.nowrap) {
+  max-width: min(24rem, 90vw);
 }
 
 .query-cell {

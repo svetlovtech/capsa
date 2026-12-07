@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Fixed
+
+- **adminui** — A table wider than its wrapper keeps its columns' width: it takes its content's width (`width: max-content`, `min-width: 100%`) and scrolls inside the wrapper, where the automatic layout gave an over-wide table's columns their least width — Activity's Path and the audit rows' hash were cut to two or three characters a line on a phone, Tokens' «Tool groups» to a word. A cell's content wraps past a most, the smaller of 24rem and nine tenths of the viewport, so on a phone no column is wider than the screen; a table whose content fits is as it was. A table that fitted only by wrapping a long column — the concept's catalogue — is cut from now on, and scrolls.
+
 ## [0.3.2] - 2026-12-07
 
 The console on a narrow screen, and Activity's latency read from the server. **In short, by lane** — what a reader
