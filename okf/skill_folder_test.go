@@ -229,7 +229,7 @@ func TestValidateSkillFile(t *testing.T) {
 	assert.NoError(t, ValidateSkillFile("a.txt", []byte("x")))
 	assert.NoError(t, ValidateSkillFile("a.txt", nil), "an empty file is a file")
 	for _, c := range []struct{ path, content, want string }{
-		{"../a.txt", "private body", "escapes"},
+		{escapesName, "private body", "escapes"},
 		{"a.txt", string([]byte{0xff}) + "private body", "not text"},
 		{"a.txt", "private\x00body", "not text"},
 	} {
@@ -240,16 +240,16 @@ func TestValidateSkillFile(t *testing.T) {
 		assert.Contains(t, err.Error(), c.want)
 		assert.NotContains(t, err.Error(), c.content, "the content is not in the message")
 	}
-	one := ValidateSkillFiles([]SkillFile{{Path: "../a.txt", Content: []byte("x")}})
-	assert.Equal(t, one.Error(), ValidateSkillFile("../a.txt", []byte("x")).Error(), "the set of one answers the same")
+	one := ValidateSkillFiles([]SkillFile{{Path: escapesName, Content: []byte("x")}})
+	assert.Equal(t, one.Error(), ValidateSkillFile(escapesName, []byte("x")).Error(), "the set of one answers the same")
 }
 
 func TestValidateSkillFiles(t *testing.T) {
 	assert.NoError(t, ValidateSkillFiles(nil))
 	assert.NoError(t, ValidateSkillFiles([]SkillFile{{Path: txtName, Content: []byte("x")}}))
-	err := ValidateSkillFiles([]SkillFile{{Path: "../a.txt", Content: []byte("x")}})
+	err := ValidateSkillFiles([]SkillFile{{Path: escapesName, Content: []byte("x")}})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "../a.txt")
+	assert.Contains(t, err.Error(), escapesName)
 	err = ValidateSkillFiles([]SkillFile{{Path: txtName, Content: []byte{0xff}}, {Path: "b.txt", Content: []byte("x")}})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), txtName, "the first bad file is named")
