@@ -905,15 +905,13 @@ code {
   background: var(--color-bg);
 }
 
-/* A table takes its content's width: no column narrows below what its
-   content needs, and a table wider than its wrapper scrolls inside it — the
-   automatic layout gave an over-wide table's columns their least width, and a
-   path that may break anywhere was cut to a character a line. `min-width`
-   keeps a table that fits as wide as its wrapper, its columns as `width:
-   100%` laid them out. */
+/* A table is laid out at the width of its wrapper, as before. What was broken
+   on a narrow screen was a column's least width: the automatic layout gives an
+   over-wide table's columns their least width, and a cell that breaks anywhere
+   let its column shrink to a character a line. A cell's least width is the
+   knob (below). */
 .table {
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
   border-collapse: collapse;
   font-size: var(--text-sm);
 }
@@ -937,16 +935,16 @@ code {
   text-align: right;
 }
 
-/* A cell's content wraps past a most — the smaller of 24rem and nine tenths
-   of the viewport: a path, a hash or a line of scopes breaks inside the cell,
-   and on a phone no column is wider than the screen (the wrapper is the
-   viewport less its 14px a side, from 280 up). A cell that never wraps
-   (`.nowrap`) is left alone: its content would spill into the next column,
-   not break. The most is not read from the wrapper: a query container
-   reports no width of its own, and a wrapper inside a box that sizes itself
-   by its content collapsed on the concept's page. */
-.table td:not(.nowrap) {
-  max-width: min(24rem, 90vw);
+/* A cell never narrows below its least width: four of its characters and its
+   side padding. A table whose columns fit in their least widths is laid out
+   as before; one whose columns do not scrolls inside its wrapper, every
+   column at its least width or wider — never collapsed. A longer least width
+   is a class of its own (`logs.css`: a path; `tokens.css`: the tool groups);
+   `--cell-pad` is the cell's side padding, here and under 760px. `:where`
+   keeps this the floor: a class's own `min-width` wins over it. */
+:where(.table th, .table td) {
+  --cell-pad: var(--space-3);
+  min-width: calc(4ch + 2 * var(--cell-pad));
 }
 
 .query-cell {
@@ -959,6 +957,10 @@ code {
    large one cut the table by a pixel and the edge said so. (After the cells'
    rule: the same weight, the later one wins.) */
 @media (max-width: 760px) {
+  :where(.table th, .table td) {
+    --cell-pad: var(--space-2);
+  }
+
   .table th,
   .table td {
     padding-right: var(--space-2);
