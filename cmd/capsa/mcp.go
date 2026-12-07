@@ -23,7 +23,7 @@ const tokenEnv = "CAPSA_TOKEN"
 // rights than a token grants.
 func newMCPCmd(c *cli) *cobra.Command {
 	return &cobra.Command{
-		Use:   "mcp",
+		Use:   mcpCommand,
 		Short: "Run the MCP server over stdio (the token from CAPSA_TOKEN)",
 		Long: "capsa mcp speaks MCP over stdin and stdout (newline-delimited JSON-RPC) with the same tools\n" +
 			"as /mcp, made as the token in CAPSA_TOKEN — mint one with\n" +
