@@ -148,7 +148,7 @@ export function Shell({ login, onSignOut, route }) {
         >
           {section ? `Menu · ${section.label}` : 'Menu'}
         </button>
-        <nav id="sections" aria-label="Sections" onKeyDown={escape} onClick={chose}>
+        <nav id="sections" className="rail-nav" aria-label="Sections" onKeyDown={escape} onClick={chose}>
           <ul className="nav">
             {SECTIONS.map((s) => (
               <li key={s.path}>
