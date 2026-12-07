@@ -267,7 +267,7 @@ func BenchmarkH1UsagePreread(b *testing.B) {
 		if n <= 1000 {
 			// One ordinal on for every chunk — down on an odd take, up on an
 			// even one — so every call is a full move against the last.
-			shapes = append(shapes, shape{"moved", false, func(take int) []ChunkInput {
+			shapes = append(shapes, shape{textMoved, false, func(take int) []ChunkInput {
 				in := make([]ChunkInput, n)
 				for i := range in {
 					ord := (i + 1) % n

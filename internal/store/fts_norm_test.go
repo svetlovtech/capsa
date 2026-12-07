@@ -18,9 +18,9 @@ func TestStemRUInflectionsShareAStem(t *testing.T) {
 		{"настройка", "настройки", "настройку", "настройкой"},
 		{"сервер", "сервера", "серверу", "сервером", "сервере", "серверы", "серверов", "серверами"},
 		{"база", "базы", "базе", "базу", "базой", "базах"},
-		{"резервная", "резервное", "резервные", "резервной", "резервных", "резервным"},
+		{wordReserve, "резервное", "резервные", wordReservnoy, "резервных", "резервным"},
 		{"установить", "установил", "установила", "установили", "установим"},
-		{"ошибка", "ошибки", "ошибке", "ошибку", "ошибкой", "ошибкам"},
+		{wordError, "ошибки", "ошибке", "ошибку", "ошибкой", "ошибкам"},
 		{"человек", "человека", "человеку", "человеком"},
 		{"специальность", "специальности", "специальностью"},
 		{"проверить", "проверил", "проверит", "проверь"},
@@ -31,7 +31,7 @@ func TestStemRUInflectionsShareAStem(t *testing.T) {
 		{"журнал", "журнала", "журналы"},
 		{"новость", "новости"},
 		{"обновление", "обновления", "обновлению", "обновлением"},
-		{"файл", "файла", "файлы", "файлов"},
+		{wordFile, "файла", "файлы", "файлов"},
 		{"архив", "архива", "архиве", "архивов"},
 	} {
 		stem := stemRU(family[0])
@@ -43,7 +43,7 @@ func TestStemRUInflectionsShareAStem(t *testing.T) {
 
 // A stem is not a lemma: these words differ, and their stems do.
 func TestStemRUKeepsWordsApart(t *testing.T) {
-	words := []string{"сервер", "сервис", "база", "данные", "порт", "хост", "ошибка", "лог"}
+	words := []string{"сервер", "сервис", "база", "данные", "порт", "хост", wordError, "лог"}
 	stems := map[string]string{}
 	for _, w := range words {
 		s := stemRU(w)
@@ -61,7 +61,7 @@ func TestStemRUKeepsWordsApart(t *testing.T) {
 		"ум":     "ум",
 		"год":    "год",
 		"план":   "пла",
-		"файл":   "файл",
+		wordFile: wordFile,
 		"домен":  "доме",
 		"логин":  "логин",
 		"данные": "данн",
@@ -78,12 +78,12 @@ func TestNormWords(t *testing.T) {
 	for text, want := range map[string]string{
 		"ПЕРЕД Оновленням":                            "перед оновле", // Ukrainian: Cyrillic, stemmed by the Russian tables alike
 		"Настройкой Сервера":                          "настройк сервер",
-		"backend_runet_ip":                            "backend runet ip",
+		termBackendRunetIP:                            "backend runet ip",
 		"deployWithAnsible, всё деплоится ansible'ом": "deploywithansible все депло ansible ом",
 		"ЁЖ, Порт-8115":                               "еж порт 8115",
 		"":                                            "",
 		"  —— !!! ":                                   "",
-		"创建备份之前先停止服务":                                 "创建备份之前先停止服务",
+		wordStopBackup:                                wordStopBackup,
 	} {
 		assert.Equal(t, want, normWords(text), "%q", text)
 	}
@@ -127,10 +127,10 @@ func TestNormalisedWordsOnAndOff(t *testing.T) {
 
 	// Off.
 	off := concept(kb.ID, "off/one", text)
-	_, err = r.UpsertConceptIn(ctx, off, kb, "agent", WriteOptions{Chunks: chunks(text)})
+	_, err = r.UpsertConceptIn(ctx, off, kb, actorAgent, WriteOptions{Chunks: chunks(text)})
 	require.NoError(t, err)
 	assert.False(t, chunkRows(t, r)[0].Has(PropTextNorm), "the property is absent")
-	for query, want := range map[string]int{"резервная": 1, "backend": 1, "резервной": 0, "копией": 0, "H": 0} {
+	for query, want := range map[string]int{wordReserve: 1, queryBackend: 1, wordReservnoy: 0, "копией": 0, "H": 0} {
 		hits, err := r.SearchFTS(ctx, query, in, 10)
 		require.NoError(t, err, query)
 		assert.Len(t, hits, want, "off: %q", query)
@@ -139,12 +139,12 @@ func TestNormalisedWordsOnAndOff(t *testing.T) {
 	// On: the write carries the property, made from the heading and the text.
 	r.SetNormalisedWords(true)
 	on := concept(kb.ID, "on/one", text)
-	_, err = r.UpsertConceptIn(ctx, on, kb, "agent", WriteOptions{Chunks: []ChunkInput{{Ord: 0, Heading: "Ошибки восстановления", Text: text}}})
+	_, err = r.UpsertConceptIn(ctx, on, kb, actorAgent, WriteOptions{Chunks: []ChunkInput{{Ord: 0, Heading: "Ошибки восстановления", Text: text}}})
 	require.NoError(t, err)
 	rows := chunkRows(t, r)
 	require.Len(t, rows, 2, "a chunk for each write")
 	for _, row := range rows {
-		switch row.Str("heading") {
+		switch row.Str(chunkHeadingProp) {
 		case "H":
 			assert.False(t, row.Has(PropTextNorm), "the chunk written off keeps no property")
 		case "Ошибки восстановления":
@@ -154,10 +154,10 @@ func TestNormalisedWordsOnAndOff(t *testing.T) {
 		}
 	}
 	for query, want := range map[string]int{
-		"резервной": 1, "копией": 1, "журналом": 1, "настраиваются": 1, // another case, another form
-		"восстановлении": 1, "ошибка": 1, // the heading, which `text` never matched
-		"backend": 1, "backend_runet_ip": 1, "runet-ip": 1, // an identifier as before
-		"резервная": 1, // the chunk written off is not seen: it has no property
+		wordReservnoy: 1, "копией": 1, "журналом": 1, "настраиваются": 1, // another case, another form
+		"восстановлении": 1, wordError: 1, // the heading, which `text` never matched
+		queryBackend: 1, termBackendRunetIP: 1, "runet-ip": 1, // an identifier as before
+		wordReserve: 1, // the chunk written off is not seen: it has no property
 	} {
 		hits, err := r.SearchFTS(ctx, query, in, 10)
 		require.NoError(t, err, query)
@@ -170,7 +170,7 @@ func TestNormalisedWordsOnAndOff(t *testing.T) {
 	// Off again: the search reads `text`, and sees the chunk written on by
 	// its words as they are.
 	r.SetNormalisedWords(false)
-	for query, want := range map[string]int{"резервной": 0, "резервная": 2, "восстановлении": 0} {
+	for query, want := range map[string]int{wordReservnoy: 0, wordReserve: 2, "восстановлении": 0} {
 		hits, err := r.SearchFTS(ctx, query, in, 10)
 		require.NoError(t, err, query)
 		assert.Len(t, hits, want, "off again: %q", query)
@@ -189,9 +189,9 @@ func TestFillTextNormOverAMixedBundle(t *testing.T) {
 	kb := seedBundle(t, r, "kb")
 	in := &Filter{BundleID: kb.ID}
 	const text = "Нормализация текста настроена"
-	seedChunk(t, r, seedFull(t, r, kb, &conceptSpec{path: "old/one"}), &chunkSpec{heading: "Нормализация", text: text})
+	seedChunk(t, r, seedFull(t, r, kb, &conceptSpec{path: pathOldOne}), &chunkSpec{heading: "Нормализация", text: text})
 	seedChunk(t, r, seedFull(t, r, kb, &conceptSpec{path: "old/two"}), &chunkSpec{heading: "Zagolovok", text: "Архив журналов обновляется"})
-	assert.Equal(t, []string{"old/one"}, hitPaths(mustFTS(t, r, "нормализация", in)), "off: the word as written")
+	assert.Equal(t, []string{pathOldOne}, hitPaths(mustFTS(t, r, "нормализация", in)), "off: the word as written")
 
 	// On: neither chunk is seen by the normalised search — both were written
 	// before the setting.
@@ -213,15 +213,15 @@ func TestFillTextNormOverAMixedBundle(t *testing.T) {
 	assert.Zero(t, made, "nothing left")
 	assert.False(t, more, "an empty page is the end")
 	for _, row := range chunkRows(t, r) {
-		assert.Equal(t, normChunkText(row.Str("heading"), row.Str("text")), row.Str(PropTextNorm))
+		assert.Equal(t, normChunkText(row.Str(chunkHeadingProp), row.Str(chunkTextProp)), row.Str(PropTextNorm))
 	}
-	assert.Equal(t, []string{"old/one"}, hitPaths(mustFTS(t, r, "нормализации", in)), "another case, after the pass")
+	assert.Equal(t, []string{pathOldOne}, hitPaths(mustFTS(t, r, "нормализации", in)), "another case, after the pass")
 	assert.Equal(t, []string{"old/two"}, hitPaths(mustFTS(t, r, "архивом журналов", in)))
 
 	// Off again: the search reads `text`.
 	r.SetNormalisedWords(false)
 	assert.Empty(t, mustFTS(t, r, "нормализации", in))
-	assert.Equal(t, []string{"old/one"}, hitPaths(mustFTS(t, r, "нормализация", in)))
+	assert.Equal(t, []string{pathOldOne}, hitPaths(mustFTS(t, r, "нормализация", in)))
 	// A page of nothing is nothing.
 	made, last, more, err = r.FillTextNorm(ctx, "kb", 0)
 	require.NoError(t, err)
@@ -251,11 +251,11 @@ func TestFillTextNormSplitsALargeConceptAcrossRequests(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, made)
 	assert.False(t, more, "nothing stands after it")
-	rows, err := r.Rows(ctx, NewPage(helixdb.LabelChunk).Limit(0).Props("ord", PropTextNorm))
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelChunk).Limit(0).Props(chunkOrdProp, PropTextNorm))
 	require.NoError(t, err)
 	require.Len(t, rows, each)
 	for i := range rows {
-		assert.True(t, rows[i].Has(PropTextNorm), "chunk %d", rows[i].Int("ord"))
+		assert.True(t, rows[i].Has(PropTextNorm), "chunk %d", rows[i].Int(chunkOrdProp))
 	}
 }
 
@@ -263,7 +263,7 @@ func TestFillTextNormSplitsALargeConceptAcrossRequests(t *testing.T) {
 // names.
 func chunkRows(t *testing.T, r *Repo) []Row {
 	t.Helper()
-	rows, err := r.Rows(t.Context(), NewPage(helixdb.LabelChunk).Asc("$id").Limit(50).Props("$id", "heading", "text", PropTextNorm))
+	rows, err := r.Rows(t.Context(), NewPage(helixdb.LabelChunk).Asc("$id").Limit(50).Props("$id", chunkHeadingProp, chunkTextProp, PropTextNorm))
 	require.NoError(t, err)
 	require.NotEmpty(t, rows)
 	for i := range rows {

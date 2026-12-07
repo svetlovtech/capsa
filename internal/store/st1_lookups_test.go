@@ -13,6 +13,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The exact lookups of the store — a read by a full key — are index hits on
@@ -44,13 +45,13 @@ func newExactStand(t *testing.T, r *Repo, b *Bundle) *exactStand {
 	t.Helper()
 	ctx := t.Context()
 	s := &exactStand{bundle: b, board: newLeaseBoard(t, r)}
-	s.free = seedTyped(t, r, b, "notes/free", "Playbook", "stable")
+	s.free = seedTyped(t, r, b, "notes/free", typePlaybook, okf.StatusStable)
 	if _, err := h1WriteChunks(ctx, r, b.ID, "notes/chunked", 3, 0); err != nil {
 		t.Fatal(err)
 	}
 	// Three writes: two versions stand under the concept.
 	for i := range 3 {
-		if _, err := r.UpsertConcept(ctx, concept(b.ID, "notes/versioned", fmt.Sprintf("the body, write %d", i)), "agent"); err != nil {
+		if _, err := r.UpsertConcept(ctx, concept(b.ID, "notes/versioned", fmt.Sprintf("the body, write %d", i)), actorAgent); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -59,7 +60,7 @@ func newExactStand(t *testing.T, r *Repo, b *Bundle) *exactStand {
 		t.Fatal(err)
 	}
 	s.versioned = versioned.ID
-	res, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/triage", "the triage skill"), "agent", fileSet("a.md", "b.md"), WriteOptions{})
+	res, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/triage", "the triage skill"), actorAgent, fileSet(pathAMD, pathBMD), WriteOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +71,7 @@ func newExactStand(t *testing.T, r *Repo, b *Bundle) *exactStand {
 	}
 	s.chunkID = chunks[0].ID()
 	const hash = "0000000000000000000000000000000000000000000000000000000000000001"
-	s.token, err = r.CreateToken(ctx, "exact", hash, "ex", []string{"read"}, nil, nil)
+	s.token, err = r.CreateToken(ctx, "exact", hash, "ex", []string{ScopeRead}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,11 +109,11 @@ func exactLookups() []exactLookup {
 			return err
 		}},
 		{"a concept by its id", func(ctx context.Context, r *Repo, s *exactStand) error {
-			_, _, err := r.OneByID(ctx, s.free, "path", "version")
+			_, _, err := r.OneByID(ctx, s.free, "path", extraVersion)
 			return err
 		}},
 		{"a chunk by its id", func(ctx context.Context, r *Repo, s *exactStand) error {
-			_, _, err := r.OneByID(ctx, s.chunkID, "ord", "heading")
+			_, _, err := r.OneByID(ctx, s.chunkID, chunkOrdProp, chunkHeadingProp)
 			return err
 		}},
 		{"a version by its number", func(ctx context.Context, r *Repo, s *exactStand) error {
@@ -144,7 +145,7 @@ func exactLookups() []exactLookup {
 			return err
 		}},
 		{"a skill's file by its path", func(ctx context.Context, r *Repo, s *exactStand) error {
-			_, err := r.GetSkillFile(ctx, s.skill, "a.md")
+			_, err := r.GetSkillFile(ctx, s.skill, pathAMD)
 			return err
 		}},
 	}

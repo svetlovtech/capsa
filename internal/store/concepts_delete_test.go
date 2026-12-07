@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The import's prune: what the directory no longer names goes, with
@@ -17,27 +18,27 @@ func TestDeleteConceptsNotInKeepsWhatALeaseHolds(t *testing.T) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	putConcept(t, r, b, "a", "a-0", "a-1")
-	putConcept(t, r, b, "kept")
-	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "a-linked"), "agent", WriteOptions{
-		ExpectedVersion: 1, Links: []LinkInput{{Kind: "link", Path: "kept"}}})
+	putConcept(t, r, b, pathKept)
+	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "a-linked"), actorAgent, WriteOptions{
+		ExpectedVersion: 1, Links: []LinkInput{{Kind: kindLink, Path: pathKept}}})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), countEdges(ctx, t, r, helixdb.EdgeLinks))
 
 	task := func(path string) int64 {
 		c := concept(b.ID, path, path)
-		c.Type = "Task"
-		res, err := r.UpsertConcept(ctx, c, "agent")
+		c.Type = okf.TaskType
+		res, err := r.UpsertConcept(ctx, c, actorAgent)
 		require.NoError(t, err)
 		return res.ID
 	}
-	held := task("tasks/held")
-	lease(t, r, held, "holder-token", 60_000)
+	held := task(pathTasksHeld)
+	lease(t, r, held, tokenHolder, 60_000)
 	free := task("tasks/free")
-	lease(t, r, free, "holder-token", 60_000)
+	lease(t, r, free, tokenHolder, 60_000)
 	expire(t, r, free)
 
-	audit := AuditRow{TokenID: "tok", Actor: "importer", Action: "concept.delete"}
-	deleted, _, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"kept", "tasks/held"}, &audit)
+	audit := AuditRow{TokenID: tokenTok, Actor: "importer", Action: actionConceptDelete}
+	deleted, _, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{pathKept, pathTasksHeld}, &audit)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), deleted, "a and the free task — its lease ran out")
 
@@ -55,14 +56,14 @@ func TestDeleteConceptsNotInKeepsWhatALeaseHolds(t *testing.T) {
 	require.NoError(t, err)
 	paths := map[string]bool{}
 	for _, row := range rows {
-		assert.Equal(t, "concept.delete", row.Action)
+		assert.Equal(t, actionConceptDelete, row.Action)
 		assert.Equal(t, "importer", row.Actor)
 		paths[row.Path] = true
 		detail := auditDetail(t, &row)
 		assert.Equal(t, true, detail["deleted"])
-		assert.Equal(t, true, detail["changed"])
+		assert.Equal(t, true, detail[extraChanged])
 		if row.Path == "a" {
-			assert.EqualValues(t, 2, detail["version"], "the version it had")
+			assert.EqualValues(t, 2, detail[extraVersion], "the version it had")
 		}
 	}
 	assert.Equal(t, map[string]bool{"a": true, "tasks/free": true}, paths, "a row per deleted concept")
@@ -77,11 +78,11 @@ func TestDeleteConceptsNotInKeepsWhatALeaseHolds(t *testing.T) {
 	rows, err = r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
 	assert.Len(t, rows, 2, "no new row without an audit")
-	_, err = r.GetConcept(ctx, b.ID, "tasks/held")
+	_, err = r.GetConcept(ctx, b.ID, pathTasksHeld)
 	require.NoError(t, err)
 
 	// Nothing to delete, and an unknown bundle.
-	deleted, keptCount, err = r.DeleteConceptsNotIn(ctx, b.ID, []string{"tasks/held"}, nil)
+	deleted, keptCount, err = r.DeleteConceptsNotIn(ctx, b.ID, []string{pathTasksHeld}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), deleted)
 	assert.Equal(t, int64(0), keptCount, "named, so not a candidate")

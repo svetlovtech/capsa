@@ -36,7 +36,7 @@ func TestCreateTokenAndLookItUp(t *testing.T) {
 	b := seedBundle(t, r, "kb")
 	before := time.Now()
 	created, err := r.CreateToken(ctx, "agent-1", "hash-1", "mem_abc", []string{ScopeRead, ScopeWrite}, []string{b.ID},
-		&AuditRow{Actor: "admin", Action: "token.create", Extra: map[string]any{"scopes": []string{ScopeRead}}})
+		&AuditRow{Actor: ScopeAdmin, Action: "token.create", Extra: map[string]any{"scopes": []string{ScopeRead}}})
 	require.NoError(t, err)
 	assert.True(t, isUUID(created.ID), "a uuid, as every API hands out: %s", created.ID)
 	assert.Equal(t, "agent-1", created.Name)
@@ -51,9 +51,9 @@ func TestCreateTokenAndLookItUp(t *testing.T) {
 	assert.WithinDuration(t, before, created.CreatedAt, time.Second, "the server's clock, read back in the request")
 
 	for name, get := range map[string]func() (*Token, error){
-		"by hash": func() (*Token, error) { return r.GetTokenByHash(ctx, "hash-1") },
-		"by id":   func() (*Token, error) { return r.GetToken(ctx, created.ID) },
-		"by name": func() (*Token, error) { return r.GetTokenByName(ctx, "agent-1") },
+		caseByHash: func() (*Token, error) { return r.GetTokenByHash(ctx, "hash-1") },
+		caseByID:   func() (*Token, error) { return r.GetToken(ctx, created.ID) },
+		caseByName: func() (*Token, error) { return r.GetTokenByName(ctx, "agent-1") },
 		"by list": func() (*Token, error) {
 			tokens, err := r.ListTokens(ctx)
 			if err != nil {
@@ -76,9 +76,9 @@ func TestCreateTokenAndLookItUp(t *testing.T) {
 		})
 	}
 	for name, get := range map[string]func() (*Token, error){
-		"by hash": func() (*Token, error) { return r.GetTokenByHash(ctx, "nobody") },
-		"by id":   func() (*Token, error) { return r.GetToken(ctx, "00000000-0000-0000-0000-000000000000") },
-		"by name": func() (*Token, error) { return r.GetTokenByName(ctx, "nobody") },
+		caseByHash: func() (*Token, error) { return r.GetTokenByHash(ctx, "nobody") },
+		caseByID:   func() (*Token, error) { return r.GetToken(ctx, "00000000-0000-0000-0000-000000000000") },
+		caseByName: func() (*Token, error) { return r.GetTokenByName(ctx, "nobody") },
 	} {
 		_, err := get()
 		require.ErrorIs(t, err, ErrNotFound, name)
@@ -103,14 +103,14 @@ func TestCreateTokenAndLookItUp(t *testing.T) {
 	assert.Nil(t, free.ToolGroups)
 
 	// A token's own tool groups: written as given, read back by every lookup.
-	lean, err := r.CreateTokenWithGroups(ctx, "agent-3", "hash-3", "mem_", []string{ScopeRead, ScopeWrite}, nil, []string{"core", "tasks"}, nil)
+	lean, err := r.CreateTokenWithGroups(ctx, "agent-3", "hash-3", "mem_", []string{ScopeRead, ScopeWrite}, nil, []string{groupCore, groupTasks}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"core", "tasks"}, lean.ToolGroups)
+	assert.Equal(t, []string{groupCore, groupTasks}, lean.ToolGroups)
 	assert.True(t, lean.AllBundles)
 	for name, get := range map[string]func() (*Token, error){
-		"by hash": func() (*Token, error) { return r.GetTokenByHash(ctx, "hash-3") },
-		"by id":   func() (*Token, error) { return r.GetToken(ctx, lean.ID) },
-		"by name": func() (*Token, error) { return r.GetTokenByName(ctx, "agent-3") },
+		caseByHash: func() (*Token, error) { return r.GetTokenByHash(ctx, "hash-3") },
+		caseByID:   func() (*Token, error) { return r.GetToken(ctx, lean.ID) },
+		caseByName: func() (*Token, error) { return r.GetTokenByName(ctx, "agent-3") },
 		"by list": func() (*Token, error) {
 			tokens, err := r.ListTokens(ctx)
 			if err != nil {
@@ -127,7 +127,7 @@ func TestCreateTokenAndLookItUp(t *testing.T) {
 		t.Run("tool groups "+name, func(t *testing.T) {
 			got, err := get()
 			require.NoError(t, err)
-			assert.Equal(t, []string{"core", "tasks"}, got.ToolGroups)
+			assert.Equal(t, []string{groupCore, groupTasks}, got.ToolGroups)
 		})
 	}
 	// An empty list is no list of the token's own: nothing is written.
@@ -140,10 +140,10 @@ func TestCreateTokenAndLookItUp(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	assert.Equal(t, "token.create", entries[0].Action)
-	assert.Equal(t, "admin", entries[0].Actor)
+	assert.Equal(t, ScopeAdmin, entries[0].Actor)
 	assert.Equal(t, "agent-1", entries[0].Path)
 	assert.JSONEq(t, `{"scopes":["read"]}`, string(entries[0].Detail))
-	auditRow, found, err := r.One(ctx, helixdb.LabelAudit, "seq", entries[0].ID, "token_id", "bundle", "bundle_id")
+	auditRow, found, err := r.One(ctx, helixdb.LabelAudit, auditSeqProp, entries[0].ID, "token_id", "bundle", "bundle_id")
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, created.ID, auditRow.Str("token_id"))
@@ -167,7 +167,7 @@ func TestATakenNameIsRefusedByItsIndex(t *testing.T) {
 		"the hash": {"agent-2", "hash-1", helixdb.IdxTokenHash},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := r.CreateToken(ctx, tc.name, tc.hash, "mem_", []string{ScopeRead}, nil, &AuditRow{Actor: "admin", Action: "token.create"})
+			_, err := r.CreateToken(ctx, tc.name, tc.hash, "mem_", []string{ScopeRead}, nil, &AuditRow{Actor: ScopeAdmin, Action: "token.create"})
 			require.Error(t, err)
 			var violation *UniqueViolationError
 			require.ErrorAs(t, err, &violation)
@@ -195,7 +195,7 @@ func TestRevokeToken(t *testing.T) {
 	require.NoError(t, err)
 	b, err := r.CreateToken(ctx, "agent-b", "hash-b", "mem_", []string{ScopeRead}, nil, nil)
 	require.NoError(t, err)
-	audit := &AuditRow{Actor: "admin", Action: "token.revoke"}
+	audit := &AuditRow{Actor: ScopeAdmin, Action: "token.revoke"}
 
 	require.NoError(t, r.RevokeToken(ctx, a.ID, audit))
 	got, err := r.GetToken(ctx, a.ID)
@@ -304,7 +304,7 @@ func TestScopesAreWhatTheBearerGateChecks(t *testing.T) {
 	assert.True(t, (&Token{}).AllowsBundle("anything"), "no restriction")
 	restricted := &Token{BundleIDs: []string{"one"}}
 	assert.True(t, restricted.AllowsBundle("one"))
-	assert.False(t, restricted.AllowsBundle("two"))
+	assert.False(t, restricted.AllowsBundle(textTwo))
 
 	raw, err := json.Marshal(&Token{ID: "i", Name: "n", TokenHash: "secret-hash", Prefix: "mem_x", Scopes: []string{ScopeRead}})
 	require.NoError(t, err)

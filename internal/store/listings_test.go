@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 func listed(rows []ConceptSummary) []string {
@@ -41,16 +42,16 @@ func TestListConceptsPageIsAKeysetOnTheKey(t *testing.T) {
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
 	seedBundle(t, r, "zz") // its rows are what a page past kb's end walks into
-	for _, p := range []string{"a/1", "a/2", "a/3", "a/4", "a/5"} {
-		seedFull(t, r, kb, &conceptSpec{path: p, typ: "Note", title: p, description: "note " + p, content: "body " + p, version: 3})
+	for _, p := range []string{pathA1, pathA2, pathA3, pathA4, pathA5} {
+		seedFull(t, r, kb, &conceptSpec{path: p, typ: typeNote, title: p, description: "note " + p, content: "body " + p, version: 3})
 	}
 
 	page, err := r.ListConceptsPage(ctx, "kb", "", "", 2, false)
 	require.NoError(t, err)
 	require.Len(t, page, 2)
-	assert.Equal(t, []string{"a/1", "a/2"}, listed(page))
-	assert.Equal(t, ConceptSummary{BundleID: kb.ID, Path: "a/1", Type: "Note", Title: "a/1", Description: "note a/1",
-		Status: "stable", Version: 3, UpdatedAt: page[0].UpdatedAt}, page[0], "the bundle's uuid is the concept's own property")
+	assert.Equal(t, []string{pathA1, pathA2}, listed(page))
+	assert.Equal(t, ConceptSummary{BundleID: kb.ID, Path: pathA1, Type: typeNote, Title: pathA1, Description: "note a/1",
+		Status: okf.StatusStable, Version: 3, UpdatedAt: page[0].UpdatedAt}, page[0], "the bundle's uuid is the concept's own property")
 	assert.False(t, page[0].UpdatedAt.IsZero(), "the write's time")
 
 	for _, tc := range []struct {
@@ -58,10 +59,10 @@ func TestListConceptsPageIsAKeysetOnTheKey(t *testing.T) {
 		limit         int
 		want          []string
 	}{
-		{"", "a/2", 2, []string{"a/3", "a/4"}},
-		{"", "a/4", 2, []string{"a/5"}},
-		{"", "a/5", 2, nil},                                     // a cursor past the end is an empty page
-		{"a/", "a/1", 10, []string{"a/2", "a/3", "a/4", "a/5"}}, // the prefix narrows, the cursor skips
+		{"", pathA2, 2, []string{pathA3, pathA4}},
+		{"", pathA4, 2, []string{pathA5}},
+		{"", pathA5, 2, nil}, // a cursor past the end is an empty page
+		{"a/", pathA1, 10, []string{pathA2, pathA3, pathA4, pathA5}},
 	} {
 		page, err = r.ListConceptsPage(ctx, "kb", tc.prefix, tc.after, tc.limit, false)
 		require.NoError(t, err, tc.after)
@@ -70,11 +71,11 @@ func TestListConceptsPageIsAKeysetOnTheKey(t *testing.T) {
 
 	all, err := r.ListConcepts(ctx, "kb", "", false)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"a/1", "a/2", "a/3", "a/4", "a/5"}, listed(all), "ListConcepts is the whole bundle")
+	assert.Equal(t, []string{pathA1, pathA2, pathA3, pathA4, pathA5}, listed(all), "ListConcepts is the whole bundle")
 	page, err = r.ListConceptsPage(ctx, "kb", "", "", 0, false)
 	require.NoError(t, err)
 	assert.Len(t, page, 5, "a limit of zero is no limit")
-	assert.Empty(t, mustList(t, r, "nowhere", ""), "an unknown bundle lists nothing")
+	assert.Empty(t, mustList(t, r, pathNowhere, ""), "an unknown bundle lists nothing")
 }
 
 func mustList(t *testing.T, r *Repo, slug, prefix string) []ConceptSummary {
@@ -93,34 +94,34 @@ func TestListConceptsShowCurrentKnowledgeInByteOrder(t *testing.T) {
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
 	for _, c := range []conceptSpec{
-		{path: "Zeta", status: "draft"}, {path: "adam", status: "draft"},
-		{path: "notes/dep", status: "stable"}, {path: "notes/deploy/x", status: "draft"}, {path: "notes/dep/y", status: "stable"},
-		{path: "old", status: "deprecated"},
+		{path: pathZeta, status: okf.StatusDraft}, {path: pathAdam, status: okf.StatusDraft},
+		{path: pathNotesDep, status: okf.StatusStable}, {path: pathNotesDeployX, status: okf.StatusDraft}, {path: pathNotesDepY, status: okf.StatusStable},
+		{path: pathOld, status: okf.StatusDeprecated},
 	} {
 		seedFull(t, r, kb, &c)
 	}
 	rows, err := r.ListConcepts(ctx, "kb", "", false)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"Zeta", "adam", "notes/dep", "notes/dep/y", "notes/deploy/x"}, listed(rows), "byte order: no collation, and a deprecated concept is left out")
+	assert.Equal(t, []string{pathZeta, pathAdam, pathNotesDep, pathNotesDepY, pathNotesDeployX}, listed(rows), "byte order: no collation, and a deprecated concept is left out")
 	rows, err = r.ListConcepts(ctx, "kb", "", true)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"Zeta", "adam", "notes/dep", "notes/dep/y", "notes/deploy/x", "old"}, listed(rows), "asked for, the deprecated one is back")
+	assert.Equal(t, []string{pathZeta, pathAdam, pathNotesDep, pathNotesDepY, pathNotesDeployX, pathOld}, listed(rows), "asked for, the deprecated one is back")
 
-	assert.Equal(t, []string{"notes/dep", "notes/dep/y", "notes/deploy/x"}, listed(mustList(t, r, "kb", "notes/dep")), "a raw string prefix, as LIKE was — and the prefix itself first")
-	rows, err = r.ListConceptsPage(ctx, "kb", "notes/dep", "notes/dep", 0, false)
+	assert.Equal(t, []string{pathNotesDep, pathNotesDepY, pathNotesDeployX}, listed(mustList(t, r, "kb", pathNotesDep)), "a raw string prefix, as LIKE was — and the prefix itself first")
+	rows, err = r.ListConceptsPage(ctx, "kb", pathNotesDep, pathNotesDep, 0, false)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"notes/dep/y", "notes/deploy/x"}, listed(rows))
-	rows, err = r.ListConceptsPage(ctx, "kb", "notes/dep", "notes/dep/y", 0, false)
+	assert.Equal(t, []string{pathNotesDepY, pathNotesDeployX}, listed(rows))
+	rows, err = r.ListConceptsPage(ctx, "kb", pathNotesDep, pathNotesDepY, 0, false)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"notes/deploy/x"}, listed(rows))
-	rows, err = r.ListConceptsPage(ctx, "kb", "notes/dep", "", 1, false)
+	assert.Equal(t, []string{pathNotesDeployX}, listed(rows))
+	rows, err = r.ListConceptsPage(ctx, "kb", pathNotesDep, "", 1, false)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"notes/dep"}, listed(rows), "a limit of one is one")
+	assert.Equal(t, []string{pathNotesDep}, listed(rows), "a limit of one is one")
 	assert.Empty(t, mustList(t, r, "kb", "notes/deX"), "no such path")
-	assert.Empty(t, mustList(t, r, "kb", "old"), "the row read by its key goes through the page's filters: a deprecated concept is not current")
-	rows, err = r.ListConceptsPage(ctx, "kb", "old", "", 0, true)
+	assert.Empty(t, mustList(t, r, "kb", pathOld), "the row read by its key goes through the page's filters: a deprecated concept is not current")
+	rows, err = r.ListConceptsPage(ctx, "kb", pathOld, "", 0, true)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"old"}, listed(rows))
+	assert.Equal(t, []string{pathOld}, listed(rows))
 }
 
 // A listing without a limit of its own reads page after page until the
@@ -166,43 +167,43 @@ func TestListConceptsByTypeListsEveryStatusOfAType(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
-	seedFull(t, r, kb, &conceptSpec{path: "tasks/b", typ: "Task", status: "open", title: "tasks/b", version: 2,
+	seedFull(t, r, kb, &conceptSpec{path: pathTasksB, typ: okf.TaskType, status: okf.TaskOpen, title: pathTasksB, version: 2,
 		frontmatter: `{"type": "Task", "status": "open"}`, content: "---\ntype: Task\n---\nb\n"})
-	a := seedFull(t, r, kb, &conceptSpec{path: "tasks/a", typ: "Task", status: "in_progress", title: "tasks/a", version: 4,
+	a := seedFull(t, r, kb, &conceptSpec{path: pathTasksA, typ: okf.TaskType, status: okf.TaskInProgress, title: pathTasksA, version: 4,
 		frontmatter: `{"type": "Task", "status": "in_progress"}`, content: "---\ntype: Task\n---\na\n"})
-	seedFull(t, r, kb, &conceptSpec{path: "tasks/c", typ: "Task", status: "done"})
-	seedFull(t, r, kb, &conceptSpec{path: "skills/x", typ: skillType, title: "deploy", description: "when deploying",
-		frontmatter: `{"type": "Skill", "name": "deploy"}`, content: "---\ntype: Skill\n---\nx\n"})
-	seedFull(t, r, kb, &conceptSpec{path: "notes/playbook", typ: "Playbook"})
-	seedFull(t, r, kb, &conceptSpec{path: "tasks", typ: "Note", status: "deprecated"}) // the prefix itself, of another type
+	seedFull(t, r, kb, &conceptSpec{path: pathTasksC, typ: okf.TaskType, status: okf.TaskDone})
+	seedFull(t, r, kb, &conceptSpec{path: pathSkillsX, typ: skillType, title: "deploy", description: "when deploying",
+		frontmatter: `{"type": "Skill", "name": "deploy"}`, content: skillContentStub})
+	seedFull(t, r, kb, &conceptSpec{path: "notes/playbook", typ: typePlaybook})
+	seedFull(t, r, kb, &conceptSpec{path: pathTasks, typ: typeNote, status: okf.StatusDeprecated}) // the prefix itself, of another type
 	seedMany(t, r, kb, 60, func(i int) string { return fmt.Sprintf("notes/n%03d", i) })
 
-	tasks, err := r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{})
+	tasks, err := r.ListConceptsByType(ctx, "kb", okf.TaskType, TypedQuery{})
 	require.NoError(t, err)
 	require.Len(t, tasks, 3)
-	assert.Equal(t, TypedConcept{ID: a, Path: "tasks/a", Type: "Task", Title: "tasks/a", Status: "in_progress", Version: 4,
+	assert.Equal(t, TypedConcept{ID: a, Path: pathTasksA, Type: okf.TaskType, Title: pathTasksA, Status: okf.TaskInProgress, Version: 4,
 		UpdatedAt: tasks[0].UpdatedAt, Frontmatter: []byte(`{"type": "Task", "status": "in_progress"}`)}, tasks[0])
-	assert.Equal(t, "open", tasks[1].Status, "tasks/b: every status is listed, not-current ones too")
+	assert.Equal(t, okf.TaskOpen, tasks[1].Status, "tasks/b: every status is listed, not-current ones too")
 	assert.Nil(t, tasks[2].Frontmatter, "an absent frontmatter is nil, not empty bytes")
 
-	tasks, err = r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{Statuses: []string{"open", "stable"}})
+	tasks, err = r.ListConceptsByType(ctx, "kb", okf.TaskType, TypedQuery{Statuses: []string{okf.TaskOpen, okf.StatusStable}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"tasks/b"}, typedPaths(tasks))
-	tasks, err = r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{Prefix: "tasks", Limit: 2})
+	assert.Equal(t, []string{pathTasksB}, typedPaths(tasks))
+	tasks, err = r.ListConceptsByType(ctx, "kb", okf.TaskType, TypedQuery{Prefix: pathTasks, Limit: 2})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"tasks/a", "tasks/b"}, typedPaths(tasks))
-	tasks, err = r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{Prefix: "tasks", Limit: 2, After: "tasks/b"})
+	assert.Equal(t, []string{pathTasksA, pathTasksB}, typedPaths(tasks))
+	tasks, err = r.ListConceptsByType(ctx, "kb", okf.TaskType, TypedQuery{Prefix: pathTasks, Limit: 2, After: pathTasksB})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"tasks/c"}, typedPaths(tasks), "the page after the cursor")
-	tasks, err = r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{Limit: -3})
+	assert.Equal(t, []string{pathTasksC}, typedPaths(tasks), "the page after the cursor")
+	tasks, err = r.ListConceptsByType(ctx, "kb", okf.TaskType, TypedQuery{Limit: -3})
 	require.NoError(t, err)
 	assert.Len(t, tasks, 3, "a negative limit is every concept of the type")
-	tasks, err = r.ListConceptsByType(ctx, "kb", "Task", TypedQuery{Prefix: "tasks"})
+	tasks, err = r.ListConceptsByType(ctx, "kb", okf.TaskType, TypedQuery{Prefix: pathTasks})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"tasks/a", "tasks/b", "tasks/c"}, typedPaths(tasks), "the row whose path is the prefix is read through the type's filter, and left out")
-	notes, err := r.ListConceptsByType(ctx, "kb", "Note", TypedQuery{Prefix: "tasks"})
+	assert.Equal(t, []string{pathTasksA, pathTasksB, pathTasksC}, typedPaths(tasks), "the row whose path is the prefix is read through the type's filter, and left out")
+	notes, err := r.ListConceptsByType(ctx, "kb", typeNote, TypedQuery{Prefix: pathTasks})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"tasks"}, typedPaths(notes), "and kept for its own type, whatever its status")
+	assert.Equal(t, []string{pathTasks}, typedPaths(notes), "and kept for its own type, whatever its status")
 
 	skills, err := r.ListConceptsByType(ctx, "kb", skillType, TypedQuery{})
 	require.NoError(t, err)
@@ -210,10 +211,10 @@ func TestListConceptsByTypeListsEveryStatusOfAType(t *testing.T) {
 	assert.Equal(t, "deploy", skills[0].Title)
 	assert.Equal(t, "when deploying", skills[0].Description)
 	assert.JSONEq(t, `{"type": "Skill", "name": "deploy"}`, string(skills[0].Frontmatter))
-	allNotes, err := r.ListConceptsByType(ctx, "kb", "Note", TypedQuery{})
+	allNotes, err := r.ListConceptsByType(ctx, "kb", typeNote, TypedQuery{})
 	require.NoError(t, err)
 	assert.Len(t, allNotes, 61, "no default of 50: a listing that asks for nothing gets every concept")
-	playbooks, err := r.ListConceptsByType(ctx, "kb", "Playbook", TypedQuery{})
+	playbooks, err := r.ListConceptsByType(ctx, "kb", typePlaybook, TypedQuery{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"notes/playbook"}, typedPaths(playbooks), "and only the type asked for")
 	ghosts, err := r.ListConceptsByType(ctx, "kb", "Ghost", TypedQuery{})
@@ -229,15 +230,15 @@ func TestListConceptContentsAndSkills(t *testing.T) {
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
 	seedBundle(t, r, "zz")
-	x := seedFull(t, r, kb, &conceptSpec{path: "skills/x", typ: skillType, status: "deprecated", content: "---\ntype: Skill\n---\nx\n"})
-	a := seedFull(t, r, kb, &conceptSpec{path: "a", typ: "Note", content: "---\ntype: Note\n---\na\n"})
-	seedFull(t, r, kb, &conceptSpec{path: "tasks/t", typ: "Task", status: "done", content: "---\ntype: Task\n---\nt\n"})
+	x := seedFull(t, r, kb, &conceptSpec{path: pathSkillsX, typ: skillType, status: okf.StatusDeprecated, content: skillContentStub})
+	a := seedFull(t, r, kb, &conceptSpec{path: "a", typ: typeNote, content: "---\ntype: Note\n---\na\n"})
+	seedFull(t, r, kb, &conceptSpec{path: pathTasksT, typ: okf.TaskType, status: okf.TaskDone, content: "---\ntype: Task\n---\nt\n"})
 	seedFull(t, r, kb, &conceptSpec{path: "skills/y", typ: skillType, content: "---\ntype: Skill\n---\ny\n"})
 
 	files, err := r.ListConceptContents(ctx, "kb")
 	require.NoError(t, err)
 	require.Len(t, files, 4)
-	assert.Equal(t, []string{"a", "skills/x", "skills/y", "tasks/t"}, func() []string {
+	assert.Equal(t, []string{"a", pathSkillsX, "skills/y", pathTasksT}, func() []string {
 		out := make([]string, len(files))
 		for i := range files {
 			out[i] = files[i].Path
@@ -250,9 +251,9 @@ func TestListConceptContentsAndSkills(t *testing.T) {
 	skills, err := r.ListSkillConcepts(ctx, "kb")
 	require.NoError(t, err)
 	require.Len(t, skills, 2)
-	assert.Equal(t, SkillConcept{ID: x, Path: "skills/x", Content: "---\ntype: Skill\n---\nx\n"}, skills[0], "any status: a deprecated skill is stored still")
+	assert.Equal(t, SkillConcept{ID: x, Path: pathSkillsX, Content: skillContentStub}, skills[0], "any status: a deprecated skill is stored still")
 	assert.Equal(t, "skills/y", skills[1].Path)
-	none, err := r.ListSkillConcepts(ctx, "nowhere")
+	none, err := r.ListSkillConcepts(ctx, pathNowhere)
 	require.NoError(t, err)
 	assert.Empty(t, none)
 }

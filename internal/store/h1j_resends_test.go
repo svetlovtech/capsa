@@ -25,7 +25,7 @@ func quickRetry() helixdb.RetryPolicy {
 // the process, whatever the request (H1j).
 func TestResendsAreCountedOnTheRepository(t *testing.T) {
 	ctx := t.Context()
-	conflict := answer{status: http.StatusConflict, code: "transaction_conflict"}
+	conflict := answer{status: http.StatusConflict, code: codeTransactionConflict}
 
 	t.Run("a write that commits at once: one send, no resend", func(t *testing.T) {
 		c, seen := fakeServer(t)
@@ -83,7 +83,7 @@ func TestResendsAreCountedOnTheRepository(t *testing.T) {
 // do: nothing committed, and the same request can be sent again — a
 // retryable answer, in the text an agent reads.
 func TestErrConflictIsTypedAndRetryable(t *testing.T) {
-	conflict := answer{status: http.StatusConflict, code: "transaction_conflict"}
+	conflict := answer{status: http.StatusConflict, code: codeTransactionConflict}
 	c, _ := fakeServer(t, conflict, conflict, conflict)
 	r := New(c)
 	r.retry = helixdb.RetryPolicy{Attempts: 3, Base: time.Millisecond, Max: time.Millisecond}

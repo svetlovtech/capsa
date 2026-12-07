@@ -15,7 +15,7 @@ import (
 // noted writes a note as the service does: the audit row names the token.
 func noted(t *testing.T, r *Repo, b *Bundle, task int64, path, token, text string) (TaskNote, error) {
 	t.Helper()
-	return r.AddTaskNote(t.Context(), task, token, text, AuditRow{TokenID: token, Actor: "agent"}, b, path)
+	return r.AddTaskNote(t.Context(), task, token, text, AuditRow{TokenID: token, Actor: actorAgent}, b, path)
 }
 
 // notesOf is the task's whole journal, read through the traversal.
@@ -29,10 +29,10 @@ func notesOf(t *testing.T, r *Repo, task int64) []TaskNote {
 // versionOf is the task's stored version.
 func versionOf(t *testing.T, r *Repo, task int64) int64 {
 	t.Helper()
-	row, found, err := r.OneByID(t.Context(), task, "version")
+	row, found, err := r.OneByID(t.Context(), task, extraVersion)
 	require.NoError(t, err)
 	require.True(t, found)
-	return row.Int64("version")
+	return row.Int64(extraVersion)
 }
 
 // auditRowsOf counts the audit rows of the action.
@@ -104,7 +104,7 @@ func TestAddTaskNote(t *testing.T) {
 		}, token: me, text: "still not mine", refused: ErrLeaseHeld, held: true},
 		{name: "a concept that is not a task", arrange: func(t *testing.T) arranged {
 			t.Helper()
-			id := seedTyped(t, r, b, "notes/target", "Playbook", okf.StatusStable)
+			id := seedTyped(t, r, b, "notes/target", typePlaybook, okf.StatusStable)
 			return arranged{id, "notes/target"}
 		}, token: me, text: "not a task", refused: ErrNotFound},
 		{name: "another path", arrange: func(t *testing.T) arranged {
@@ -142,9 +142,9 @@ func TestAddTaskNote(t *testing.T) {
 				var held *LeaseHeldError
 				if c.held {
 					require.ErrorAs(t, err, &held)
-					assert.Equal(t, "holder", held.Holder)
+					assert.Equal(t, claimantHolder, held.Holder)
 					assert.False(t, held.Until.IsZero())
-					assert.Contains(t, err.Error(), "holder")
+					assert.Contains(t, err.Error(), claimantHolder)
 				} else {
 					assert.NotErrorAs(t, err, &held)
 				}
@@ -278,7 +278,7 @@ func TestTaskDeleteDropsItsNotes(t *testing.T) {
 	kept, _ := seedTask(t, r, b, "tasks/kept")
 	me := tokenID(1)
 	for _, task := range []int64{task, kept} {
-		_, err := noted(t, r, b, task, "tasks/"+map[int64]string{task: "one", kept: "kept"}[task], me, "a note")
+		_, err := noted(t, r, b, task, "tasks/"+map[int64]string{task: "one", kept: pathKept}[task], me, "a note")
 		require.NoError(t, err)
 	}
 	require.Len(t, notesOf(t, r, task), 1)
@@ -332,7 +332,7 @@ func TestClaimReadsTheJournalBack(t *testing.T) {
 	bare, _ := seedTask(t, r, b, "tasks/bare")
 	me := tokenID(1)
 
-	got, ok, err := r.ClaimTaskRow(ctx, bare, me, "worker", testLease)
+	got, ok, err := r.ClaimTaskRow(ctx, bare, me, claimantWorker, testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Nil(t, got.Notes, "a task with no journal answers as before")
@@ -341,7 +341,7 @@ func TestClaimReadsTheJournalBack(t *testing.T) {
 		_, err := noted(t, r, b, task, "tasks/one", me, "note "+string(rune('1'+i)))
 		require.NoError(t, err)
 	}
-	got, ok, err = r.ClaimTaskRow(ctx, task, me, "worker", testLease)
+	got, ok, err = r.ClaimTaskRow(ctx, task, me, claimantWorker, testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Len(t, got.Notes, 10)
