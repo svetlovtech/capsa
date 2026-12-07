@@ -284,7 +284,7 @@ func (s *Service) EditConcept(ctx context.Context, tok *store.Token, slug, conce
 	if err != nil {
 		return nil, false, fmt.Errorf("get concept: %w", err)
 	}
-	if err := mayPutType(tok, c.Type); err != nil {
+	if err := mayWrite(tok); err != nil {
 		return nil, false, err
 	}
 	if c.Type == okf.TaskType {

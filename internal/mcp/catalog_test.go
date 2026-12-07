@@ -27,7 +27,7 @@ import (
 // TestCatalogKeptBytes holds the very bytes to a kept file.
 
 // allScopes is a token that may call everything.
-var allScopes = &store.Token{Name: "all", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeSkills, store.ScopeAdmin}}
+var allScopes = &store.Token{Name: "all", Scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}}
 
 // scopeProfile is a scope profile the catalog is measured under.
 type scopeProfile struct {
@@ -42,7 +42,7 @@ type scopeProfile struct {
 var scopeProfiles = []scopeProfile{
 	{name: "read", fixture: "reader", scopes: []string{store.ScopeRead}},
 	{name: "write", fixture: "writer", scopes: []string{store.ScopeRead, store.ScopeWrite}},
-	{name: "all", fixture: "admin", scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeSkills, store.ScopeAdmin}},
+	{name: "all", fixture: "admin", scopes: []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}},
 }
 
 // token is a token of the profile, for a measurement that needs no service.
@@ -133,7 +133,6 @@ var groupSets = []struct {
 	{"memory+consolidate", []string{GroupMemory, GroupConsolidate}, []string{GroupMemory, GroupConsolidate}},
 	{"memory+lint", []string{GroupMemory, GroupLint}, []string{GroupMemory, GroupLint}},
 	{"memory+tasks", []string{GroupMemory, GroupTasks}, []string{GroupMemory, GroupTasks}},
-	{"memory+skills", []string{GroupMemory, GroupSkills}, []string{GroupMemory, GroupSkills}},
 	{"core", []string{GroupCore}, []string{GroupCore}},
 }
 
@@ -264,13 +263,12 @@ const maxDescriptionWords = 50
 type catalogCeiling struct{ total, descriptions, input, output, annotations int }
 
 var catalogCeilings = map[string]catalogCeiling{
-	"all":                {30160, 4970, 11320, 10140, 1730}, // 29 272 B (21 tools), 2026-12-05, the merge of the task tools: descriptions 4 818, input 10 987, output 9 842, annotations 1 670 — task_note joined and the task tools carry the holder, the rank and cancel/reopen (P3b, P3c, P3g); every ceiling, the total too, moved by what it measured, as the parts' rule says
-	"memory":             {11500, 2090, 4650, 3360, 710},    // 11 423 (9 tools): descriptions 2 024, input 4 512, output 3 255, annotations 686
-	"memory+consolidate": {16650, 2750, 6340, 5480, 870},    // 16 165 (11 tools), 2026-12-06: memory_inbox took q (the waiting episodes by their words, opt-in) and its page a score — input 6 147, output 5 348; descriptions 2 707, annotations 841. The total and the input moved by what they measured, as the parts' rule says
-	"memory+lint":        {13200, 2340, 5210, 4100, 810},    // 13 104 (10 tools): descriptions 2 268, input 5 054, output 3 978, annotations 777
-	"memory+tasks":       {18730, 3330, 7540, 5320, 1150},   // 18 181 (14 tools), 2026-12-05, the merge of the task tools: descriptions 3 227, input 7 311, output 5 165, annotations 1 115 — task_note joined and task_list carries the holder and the rank, task_update cancel and reopen (P3b, P3c, P3g); the total moved with them, by the parts' rule
-	"memory+skills":      {16450, 2810, 6430, 5310, 1030},   // 16 387 (13 tools): descriptions 2 726, input 6 236, output 5 149, annotations 995
-	"core":               {7440, 1190, 2940, 2310, 390},     // 7 217 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-06 — the core profile as a group list; the parts are its measured bytes plus 3 %
+	"all":                {25440, 4250, 9780, 8350, 1410}, // 24 691 B (17 tools), 2026-12-06, Skills gone: descriptions 4 120, input 9 488, output 8 102, annotations 1 361 — the four skill tools left and two descriptions lost a clause; every ceiling, the total too, moved down to what it measured, as the parts' rule says
+	"memory":             {11500, 2090, 4650, 3360, 710},  // 11 423 (9 tools): descriptions 2 024, input 4 512, output 3 255, annotations 686
+	"memory+consolidate": {16650, 2750, 6340, 5480, 870},  // 16 165 (11 tools), 2026-12-06: memory_inbox took q (the waiting episodes by their words, opt-in) and its page a score — input 6 147, output 5 348; descriptions 2 707, annotations 841. The total and the input moved by what they measured, as the parts' rule says
+	"memory+lint":        {13200, 2340, 5210, 4100, 810},  // 13 104 (10 tools): descriptions 2 268, input 5 054, output 3 978, annotations 777
+	"memory+tasks":       {18730, 3330, 7540, 5320, 1150}, // 18 181 (14 tools), 2026-12-05, the merge of the task tools: descriptions 3 227, input 7 311, output 5 165, annotations 1 115 — task_note joined and task_list carries the holder and the rank, task_update cancel and reopen (P3b, P3c, P3g); the total moved with them, by the parts' rule
+	"core":               {7440, 1190, 2940, 2310, 390},   // 7 217 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-06 — the core profile as a group list; the parts are its measured bytes plus 3 %
 }
 
 // everyTool is every tool, registered or waiting for the service: the cap
@@ -278,7 +276,7 @@ var catalogCeilings = map[string]catalogCeiling{
 func everyTool() []*gomcp.Tool {
 	return []*gomcp.Tool{searchTool, getTool, listTool, putTool, deprecateTool, rememberTool, whoamiTool, editTool, changesTool,
 		inboxTool, consolidateTool,
-		lintTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, taskNoteTool, skillListTool, skillGetTool, skillPutTool, skillDeprecateTool}
+		lintTool, taskListTool, taskClaimTool, taskCreateTool, taskUpdateTool, taskNoteTool}
 }
 
 func TestCatalogRatchet(t *testing.T) {
@@ -294,11 +292,10 @@ func TestCatalogRatchet(t *testing.T) {
 		searchTool:      {"episode log", "any language", "low_confidence"},
 		getTool:         {"trimmed", "offset=next_offset"},
 		rememberTool:    {"does not search", "memory_store"},
-		putTool:         {"frontmatter", "new version", "skills scope"},
+		putTool:         {"frontmatter", "new version"},
 		changesTool:     {"since a cursor", "never content"},
 		lintTool:        {"Changes nothing unless fix is apply"},
 		taskClaimTool:   {"renewed", "task:null", "lease_expires_at"},
-		skillPutTool:    {"skills scope", "expected_version"},
 		editTool:        {"derived_from"},
 		inboxTool:       {"suggestions, not decisions", "duplicates folded", "q: waiting episodes by words", "does not consolidate, search concepts or mark", "memory_consolidate marks"},
 		consolidateTool: {"Changes no concept", "deletes nothing", "derived_from"},
@@ -400,10 +397,6 @@ func TestParameterRatchet(t *testing.T) {
 		"task_create":        {"bundle", "bundle title"},
 		"task_update":        {"action bundle path", "bundle path action"},
 		"task_note":          {"bundle path", "bundle path text"}, // the task journal's tool, as its step wrote it (P3b; the runs with real agents are P3f's)
-		"skill_list":         {"bundle", "bundle"},
-		"skill_get":          {"bundle", "bundle name"},
-		"skill_put":          {"bundle name", "bundle name description body"},
-		"skill_deprecate":    {"bundle name", "bundle name"},
 	}
 	require.Len(t, table, len(everyTool()))
 	undescribed, withBundle := 0, 0
@@ -437,8 +430,8 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 28, undescribed, "the parameters without a description") // 26 + task_note's bundle and path (P3b)
-	assert.Equal(t, 17, withBundle, "the tools that require bundle")         // 16 + task_note
+	assert.Equal(t, 22, undescribed, "the parameters without a description") // 20 + task_note's bundle and path (P3b)
+	assert.Equal(t, 13, withBundle, "the tools that require bundle")         // 12 + task_note
 }
 
 // ---------------------------------------------------------------------------

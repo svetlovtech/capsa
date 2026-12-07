@@ -33,9 +33,6 @@ const (
 // current knowledge is draft and stable (OKF §5.4).
 var currentStatuses = []string{"draft", "stable"}
 
-// skillType is the concept type of a skill, as a file spells it.
-const skillType = "Skill"
-
 // The properties of the two listings' rows: the bundle's uuid is a property
 // of the concept, so one read carries it.
 var (
@@ -80,7 +77,7 @@ func (r *Repo) ListConceptsPage(ctx context.Context, slug, prefix, after string,
 // lifecycle, not its currency, so not-current concepts are listed here on
 // purpose), after the cursor TypedQuery.After. TypedQuery.Limit caps the
 // page; zero or less is every concept of the type (the old store's default of
-// 50 capped the skill listing, inventory ⚠5).
+// 50 capped the listing, inventory ⚠5).
 func (r *Repo) ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error) {
 	l := bundleListing[TypedConcept]{
 		page: func() *Page {
@@ -112,23 +109,6 @@ func (r *Repo) ListConceptContents(ctx context.Context, slug string) ([]ConceptC
 	out, err := l.read(ctx, r, slug, "", "", 0)
 	if err != nil {
 		return nil, opErr("list concept contents", err)
-	}
-	return out, nil
-}
-
-// ListSkillConcepts returns every Skill concept of the bundle with its whole
-// file, in path order: the SKILL.md of each skill, wherever it is stored.
-func (r *Repo) ListSkillConcepts(ctx context.Context, slug string) ([]SkillConcept, error) {
-	l := bundleListing[SkillConcept]{
-		page: func() *Page {
-			return NewPage(helixdb.LabelConcept).Eq("type", skillType).Asc("key").Props(contentProps...)
-		},
-		size: contentPage,
-		of:   skillOf,
-	}
-	out, err := l.read(ctx, r, slug, "", "", 0)
-	if err != nil {
-		return nil, opErr("list skill concepts", err)
 	}
 	return out, nil
 }
@@ -239,7 +219,7 @@ func summaryOf(row *Row) (ConceptSummary, error) {
 	return s, row.Err()
 }
 
-// typedOf is a concept as the task and skill listings read it; the frontmatter
+// typedOf is a concept as the task listing reads it; the frontmatter
 // is stored as JSON text and read as its bytes.
 func typedOf(row *Row) (TypedConcept, error) {
 	c := TypedConcept{
@@ -269,11 +249,5 @@ func contentOf(row *Row) (ConceptContent, error) {
 		rank := row.Int64(taskRank)
 		c.Rank = &rank
 	}
-	return c, row.Err()
-}
-
-// skillOf is a Skill concept's identity and its whole file.
-func skillOf(row *Row) (SkillConcept, error) {
-	c := SkillConcept{ID: row.ID(), Path: row.Str("path"), Content: row.Str("content")}
 	return c, row.Err()
 }

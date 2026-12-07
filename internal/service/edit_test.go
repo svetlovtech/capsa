@@ -189,37 +189,6 @@ func TestPutConceptMustNotExist(t *testing.T) {
 	assert.ErrorIs(t, err, ErrInvalidVersion)
 }
 
-// skill_put's expected_version moves to the same words: the option
-// MustNotExist is a creation only; the plain zero of PutSkill's own argument
-// stays what skill_put called so far — no check.
-func TestPutSkillMustNotExist(t *testing.T) {
-	f := newServiceFixture(t)
-	svc := f.svc
-	skilled := token(t, svc, store.ScopeSkills)
-	_, created, err := svc.PutSkill(t.Context(), skilled, f.slug, "deploy", "Deploy a service", "Run it.", 0, MustNotExist())
-	require.NoError(t, err)
-	assert.True(t, created)
-	_, created, err = svc.PutSkill(t.Context(), skilled, f.slug, "deploy", "Deploy a service", "Run it.", 0, MustNotExist())
-	require.ErrorIs(t, err, ErrVersionConflict)
-	assert.False(t, created)
-	stored, _, _ := StoredVersion(err)
-	assert.Equal(t, 1, stored)
-
-	// Zero alone is no check; a stored version must match.
-	_, created, err = svc.PutSkill(t.Context(), skilled, f.slug, "deploy", "Deploy a service", "Run it again.", 0)
-	require.NoError(t, err)
-	assert.False(t, created)
-	_, _, err = svc.PutSkill(t.Context(), skilled, f.slug, "deploy", "Deploy a service", "Run it.", 1)
-	require.ErrorIs(t, err, ErrVersionConflict)
-	files := []SkillFileInput{{Path: "run.sh", Content: "echo run\n"}}
-	_, created, err = svc.PutSkillWithFiles(t.Context(), skilled, f.slug, "release", "Release", "Ship it.", files, 0, MustNotExist())
-	require.NoError(t, err)
-	assert.True(t, created)
-	_, created, err = svc.PutSkillWithFiles(t.Context(), skilled, f.slug, "release", "Release", "Ship it.", files, 0, MustNotExist())
-	require.ErrorIs(t, err, ErrVersionConflict)
-	assert.False(t, created)
-}
-
 // A retried write — the first landed and its answer was lost, which the
 // protocol makes a client re-issue — answers a no-op success with the stored
 // version, for a put and for an edit. A conflict only when the stored
@@ -638,14 +607,14 @@ func TestEditConceptUnchanged(t *testing.T) {
 }
 
 // The scope and the bundle rule hold on an edit: a read token edits nothing,
-// a Skill takes `skills`, a foreign bundle reads as not found, a write into
-// it is forbidden.
+// a foreign bundle reads as not found, a write into it is forbidden. A
+// stored Skill is a concept like any other: `write` stores it and edits it.
 func TestEditConceptScopeAndBundle(t *testing.T) {
 	svc, writer, _, f := newEditor(t)
 	_, _, err := svc.PutConcept(t.Context(), writer, f.slug, "notes/a", "---\ntype: Note\n---\n## One\n\ntext\n")
 	require.NoError(t, err)
-	_, _, err = svc.PutConcept(t.Context(), token(t, svc, store.ScopeWrite, store.ScopeSkills), f.slug, "skills/deploy", "---\ntype: Skill\nname: deploy\ndescription: d\n---\n## Steps\n\nbody\n")
-	require.NoError(t, err)
+	_, _, err = svc.PutConcept(t.Context(), writer, f.slug, "skills/deploy", "---\ntype: Skill\nname: deploy\ndescription: d\n---\n## Steps\n\nbody\n")
+	require.NoError(t, err, "a Skill is a concept like any other")
 	_, restricted, err := svc.CreateToken(t.Context(), "admin", "editor", []string{store.ScopeRead, store.ScopeWrite}, []string{f.slug})
 	require.NoError(t, err)
 	editor := func(tok *store.Token, slug, path string) error {
@@ -658,9 +627,7 @@ func TestEditConceptScopeAndBundle(t *testing.T) {
 	_, _, err = svc.PutConcept(t.Context(), writer, "other", notePathB, "---\ntype: Note\n---\n## One\n\ntext\n")
 	require.NoError(t, err)
 	require.ErrorIs(t, editor(restricted, "other", notePathB), ErrForbidden, "a foreign bundle is refused on a write")
-	_, _, err = svc.EditConcept(t.Context(), writer, f.slug, "skills/deploy", &Edit{Section: fixtureSteps, Content: "x"})
-	require.ErrorIs(t, err, ErrForbidden, "write alone does not rewrite a Skill")
-	v, _, err := svc.EditConcept(t.Context(), token(t, svc, store.ScopeSkills), f.slug, "skills/deploy", &Edit{Section: fixtureSteps, Content: "x"})
+	v, _, err := svc.EditConcept(t.Context(), writer, f.slug, "skills/deploy", &Edit{Section: fixtureSteps, Content: "x"})
 	require.NoError(t, err)
 	assert.Contains(t, v.Content, "## Steps\n\nx\n")
 }

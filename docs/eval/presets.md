@@ -20,7 +20,7 @@ these columns ([agentops_okf.md](agentops_okf.md)).
 | `v2` · 1024 · `rerank-3-lite` | 64.3 | 84.3 | 85.7 | 85.7 | 0.737 | run A |
 | `v1` · 512 · none | 50.0 | 74.3 | 80.0 | 85.7 | 0.630 | run B |
 | `v1` · 256 · none | 44.3 | 72.9 | 78.6 | 84.3 | 0.591 | run C |
-| `v2` · 512 · none — the shipped values | — | — | **not measured** | — | — | — |
+| `v2` · 512 · none — the width shipped from the commit of the width until 2026-12-06 | — | — | **not measured here** — of the default model since, 81.4 % / 0.633 ([models.md](models.md) §7) | — | — | — |
 | the words (BM25), `CAPSA_FTS_NORM` off | 30.0 | 50.0 | 58.6 | 67.1 | 0.419 | [helixdb.md](helixdb.md) |
 | the words, `CAPSA_FTS_NORM` on | 30.0 | 52.9 | 61.4 | 68.6 | 0.429 | run D |
 | the words, on, + `rerank-3-lite` | 52.9 | 74.3 | 75.7 | 77.1 | 0.638 | run D |
@@ -101,7 +101,9 @@ it costs: 90.0 %, the vectors of `v1` with `rerank-3-lite`. `cheap` is the least
 expensive arm within three questions of it: `v2` alone, 88.6 % — one question
 under `best`, no reranker to pay. No preset is offered today by the letter of
 the rule: the price per 1M tokens written is measured for none, `cheap` has no
-latency and no row at its width, `local` has nothing on the graph.
+latency and no row at its width, `local` has nothing on the graph. (Written on
+2026-12-05. Since the default moved to `pplx-embed-v2`, `cheap` has its row and
+its latency in the table above — §5.)
 
 **What was measured and not taken.** The reranker on `v2` found less than `v2`
 alone (85.7 against 88.6) at 0.14 USD a thousand queries: it is not in `cheap`,
@@ -136,7 +138,7 @@ only by the rule of its own step:
 | setting | shipped | the rule | measured |
 |---|---|---|---|
 | `CAPSA_EMBEDDINGS_RECIPE` | `v2` — since the commit that followed this page's first one; `v1` before it | both R@5 and MRR better, at most one question lost | 88.6 against 80.0, 0.749 against 0.641, one lost of 70 — holds |
-| `CAPSA_EMBEDDINGS_DIM` | `512` — since the commit of its own; 1024 before it | the narrowest width within one question and 0.02 of MRR | 512: equal at R@5, −0.011 — holds; 256 fails on MRR |
+| `CAPSA_EMBEDDINGS_DIM` | `1024` — unset, the model's own width, since the default moved on 2026-12-06; `512` from the commit of the width until that day; 1024 before it | the narrowest width within one question and 0.02 of MRR | of `qwen3-embedding-8b`: 512 was equal at R@5, −0.011 — it held; 256 fails on MRR. Of `pplx-embed-v2` ([models.md](models.md) §7): 512 loses 2.9 points at R@5 and 0.065 at MRR, seven of the first place — 1024 holds, by the owner's decision |
 | `CAPSA_RERANK_BASE_URL` | unset — opt-in | not below `v2` alone | 85.7 against 88.6 — stays off |
 | `CAPSA_FTS_NORM` | `0` — opt-in | both better, at most one question lost | loses two — stays off |
 
@@ -148,8 +150,9 @@ MIT, so the same model runs on a host of one's own and nothing leaves it; the
 fastest arm of the line-up (679 ms at p50 for a query); about 0.02 USD a
 million tokens. **The shipped values are `cheap`'s
 still, and `cheap` is `pplx-embed-v2`'s row now**, measured at the shipped
-width, 1024 — its own. The width is not 512 any more: the lines that say
-«not measured at 512» are history. What a user who wants the last four
+width, 1024 — its own. The width is not 512 any more: the default's own two
+widths are [models.md](models.md) §7 — 81.4 % / 0.633 at 512 against 84.3 % /
+0.701 at 1024. What a user who wants the last four
 points sets: `CAPSA_EMBEDDINGS_MODEL=qwen/qwen3-embedding-8b`, then `capsa
 index`. The decision is [journal 040](../journal/040-2026-12-06-the-default-model-is-pplx-embed-v2.md).
 
@@ -159,21 +162,24 @@ first: every stored vector is another identity's (`<model>` is `v1`; `<model>@v2
 `v2`) and is not ranked until `capsa index` has made it again — `capsa doctor`
 names the count while they wait. The width's: nothing of the kind — a vector's
 identity carries no width at 1024, the width every graph had before the width
-was a setting, nor at the shipped 512, so no stored vector is renamed; but a
-graph that already holds 1024-wide vectors cannot take a 512-wide index until
-the old vectors are cleared, which no command does yet: such an installation
-keeps `CAPSA_EMBEDDINGS_DIM=1024`, and nothing changes for it. The figures of
-§2–4 are at 1024 wide; at 512 one arm was measured against 1024 (§2: both 55
-of 70, one lost and one gained; MRR −0.011) and the shipped one — `v2` at
-512 — was not.
+was a setting, nor at 512, so no stored vector is renamed; but a graph that
+holds 512-wide vectors — the width shipped between 2026-12-05 and
+2026-12-06 — cannot take a 1024-wide index until the old vectors are cleared,
+which no command does yet: such an installation keeps
+`CAPSA_EMBEDDINGS_DIM=512`, and nothing changes for it. The figures of §2–4 are
+at 1024 wide; at 512 one arm was measured against 1024 (§2: both 55 of 70, one
+lost and one gained; MRR −0.011), and the default's own 512 is
+[models.md](models.md) §7.
 
 ## What is still not measured
 
-- `v2` at 512 — the shipped values as one arm: its quality, its latency, its
-  price per 1,000 searches.
+- `v2` at 512 under `qwen3-embedding-8b` — its price per 1,000 searches; its
+  quality and its latency are §2's. The default model's own 512 is
+  [models.md](models.md) §7.
 - The reranker on the shipped values: above `v2` alone or not.
-- The service's p50 / p95 of `v2` at 512; at 1024 wide it is measured (0.9 s / 1.8 s,
-  [models.md](models.md)).
+- The service's p50 / p95 of `v2` at 512; at 1024 wide it is measured (0.68 s /
+  0.91 s for the default, [models.md](models.md)); a search at 512 of the default
+  is 474 / 615 ms ([models.md](models.md) §7).
 - The price per 1M tokens written for a preset but `cheap`: the default's is measured
   ([models.md](models.md)).
 - `local` through the product: the host has no Ollama; the harness's rows stand.
