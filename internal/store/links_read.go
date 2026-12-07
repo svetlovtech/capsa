@@ -96,7 +96,7 @@ func (r *Repo) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]Depende
 	ids := q.ParamArray("ids", conceptIDs, helix.ParamTypeI64())
 	q.VarAs("edges", helix.G().N(helix.NodeParam(ids.Name)).OutE(helixdb.EdgeLinks).ValueMap("$from", "$to", propKind))
 	q.VarAs("sources", helix.G().N(helix.NodeParam(ids.Name)).ValueMap(propID, propPath))
-	q.VarAs("targets", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeLinks).ValueMap(propID, propPath, "status"))
+	q.VarAs("targets", helix.G().N(helix.NodeParam(ids.Name)).Out(helixdb.EdgeLinks).ValueMap(propID, propPath, propStatus))
 	var out map[string]json.RawMessage
 	if err := r.read(ctx, q.Returning("edges", "sources", "targets"), &out); err != nil {
 		return nil, opErr("list dependencies", err)
@@ -116,7 +116,7 @@ func (r *Repo) ListDependsOn(ctx context.Context, conceptIDs []int64) ([]Depende
 			continue
 		}
 		src, dst := sources[e.from], targets[e.to]
-		d := DependencyEdge{SrcPath: src.Str(propPath), DstPath: dst.Str(propPath), DstStatus: dst.Str("status")}
+		d := DependencyEdge{SrcPath: src.Str(propPath), DstPath: dst.Str(propPath), DstStatus: dst.Str(propStatus)}
 		if err := src.Err(); err != nil {
 			return nil, opErr("list dependencies", err)
 		}

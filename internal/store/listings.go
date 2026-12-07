@@ -36,8 +36,8 @@ var currentStatuses = []string{"draft", "stable"}
 // The properties of the two listings' rows: the bundle's uuid is a property
 // of the concept, so one read carries it.
 var (
-	summaryProps = []string{propID, propKey, propPath, "type", "title", propDescription, "status", propVersion, propUpdatedAt, "bundle_id"}
-	typedProps   = []string{propID, propKey, propPath, "type", "title", propDescription, "status", propVersion, propUpdatedAt, "frontmatter", taskRank}
+	summaryProps = []string{propID, propKey, propPath, propType, propTitle, propDescription, propStatus, propVersion, propUpdatedAt, "bundle_id"}
+	typedProps   = []string{propID, propKey, propPath, propType, propTitle, propDescription, propStatus, propVersion, propUpdatedAt, "frontmatter", taskRank}
 	contentProps = []string{propID, propKey, propPath, propContent, taskRank}
 )
 
@@ -57,7 +57,7 @@ func (r *Repo) ListConceptsPage(ctx context.Context, slug, prefix, after string,
 		page: func() *Page {
 			p := NewPage(helixdb.LabelConcept)
 			if !includeNotCurrent {
-				p.In("status", currentStatuses)
+				p.In(propStatus, currentStatuses)
 			}
 			return p.Asc(propKey).Props(summaryProps...)
 		},
@@ -81,9 +81,9 @@ func (r *Repo) ListConceptsPage(ctx context.Context, slug, prefix, after string,
 func (r *Repo) ListConceptsByType(ctx context.Context, slug, typ string, q TypedQuery) ([]TypedConcept, error) {
 	l := bundleListing[TypedConcept]{
 		page: func() *Page {
-			p := NewPage(helixdb.LabelConcept).Eq("type", typ)
+			p := NewPage(helixdb.LabelConcept).Eq(propType, typ)
 			if len(q.Statuses) > 0 {
-				p.In("status", q.Statuses)
+				p.In(propStatus, q.Statuses)
 			}
 			return p.Asc(propKey).Props(typedProps...)
 		},
@@ -209,10 +209,10 @@ func summaryOf(row *Row) (ConceptSummary, error) {
 	s := ConceptSummary{
 		BundleID:    row.Str("bundle_id"),
 		Path:        row.Str(propPath),
-		Type:        row.Str("type"),
-		Title:       row.Str("title"),
+		Type:        row.Str(propType),
+		Title:       row.Str(propTitle),
 		Description: row.Str(propDescription),
-		Status:      row.Str("status"),
+		Status:      row.Str(propStatus),
 		Version:     row.Int(propVersion),
 		UpdatedAt:   row.Time(propUpdatedAt),
 	}
@@ -225,10 +225,10 @@ func typedOf(row *Row) (TypedConcept, error) {
 	c := TypedConcept{
 		ID:          row.ID(),
 		Path:        row.Str(propPath),
-		Type:        row.Str("type"),
-		Title:       row.Str("title"),
+		Type:        row.Str(propType),
+		Title:       row.Str(propTitle),
 		Description: row.Str(propDescription),
-		Status:      row.Str("status"),
+		Status:      row.Str(propStatus),
 		Version:     row.Int(propVersion),
 		UpdatedAt:   row.Time(propUpdatedAt),
 	}

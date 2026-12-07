@@ -43,7 +43,7 @@ func (w *writeBatch) bundleParams(id, slug, title, description, version string, 
 // times from the server's clock.
 func (f *bundleFields) props() helix.Props {
 	return helix.Props{
-		helix.Prop("id", f.id), helix.Prop("slug", f.slug), helix.Prop("title", f.title), helix.Prop(propDescription, f.description),
+		helix.Prop("id", f.id), helix.Prop("slug", f.slug), helix.Prop(propTitle, f.title), helix.Prop(propDescription, f.description),
 		helix.Prop("okf_version", f.version), helix.Prop("settings", f.settings),
 		helix.Prop(propCreatedAt, helix.ExprTimestamp()), helix.Prop(propUpdatedAt, helix.ExprTimestamp()),
 	}
@@ -52,7 +52,7 @@ func (f *bundleFields) props() helix.Props {
 // refresh is the update lane's sets: the metadata as a whole, and the time.
 func (f *bundleFields) refresh() helix.Props {
 	return helix.Props{
-		helix.Prop("title", f.title), helix.Prop(propDescription, f.description), helix.Prop("okf_version", f.version),
+		helix.Prop(propTitle, f.title), helix.Prop(propDescription, f.description), helix.Prop("okf_version", f.version),
 		helix.Prop("settings", f.settings), helix.Prop(propUpdatedAt, helix.ExprTimestamp()),
 	}
 }
@@ -83,7 +83,7 @@ func bundleRow(row *Row) (*Bundle, error) {
 	b := &Bundle{
 		ID:          row.Str("id"),
 		Slug:        row.Str("slug"),
-		Title:       row.Str("title"),
+		Title:       row.Str(propTitle),
 		Description: row.Str(propDescription),
 		OKFVersion:  row.Str("okf_version"),
 		Settings:    json.RawMessage(row.Str("settings")),
@@ -175,7 +175,7 @@ func (r *Repo) CreateBundle(ctx context.Context, slug, title, description, versi
 // GetBundle returns the bundle by slug.
 func (r *Repo) GetBundle(ctx context.Context, slug string) (*Bundle, error) {
 	row, found, err := r.One(ctx, helixdb.LabelBundle, "slug", slug,
-		"id", "slug", "title", propDescription, "okf_version", "settings", propCreatedAt, propUpdatedAt)
+		"id", "slug", propTitle, propDescription, "okf_version", "settings", propCreatedAt, propUpdatedAt)
 	if err != nil {
 		return nil, opErr("get bundle", err)
 	}
@@ -203,7 +203,7 @@ func (r *Repo) ListBundles(ctx context.Context, model string) ([]BundleWithCount
 	const op = "list bundles"
 	q := helix.ReadQuery("list_bundles")
 	q.VarAs("bundles", helix.G().NWithLabel(helixdb.LabelBundle).OrderBy("slug", helix.OrderAsc).
-		ValueMap("id", "slug", "title", propDescription, "okf_version", "settings", propCreatedAt, propUpdatedAt))
+		ValueMap("id", "slug", propTitle, propDescription, "okf_version", "settings", propCreatedAt, propUpdatedAt))
 	under := func() *helix.Traversal {
 		return helix.G().NWithLabel(helixdb.LabelBundle).Out(helixdb.EdgeHasConcept)
 	}

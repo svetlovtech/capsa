@@ -276,8 +276,8 @@ func conceptWrite(c *Concept, b *Bundle, draft bool, actor string, o WriteOption
 	content := w.Str(propContent, c.Content)
 	hash := w.Str("content_hash", c.ContentHash)
 	common := helix.Props{
-		helix.Prop("type", w.Str("type", c.Type)), helix.Prop("title", w.Str("title", c.Title)),
-		helix.Prop(propDescription, w.Str(propDescription, c.Description)), helix.Prop("status", w.Str("status", c.Status)),
+		helix.Prop(propType, w.Str(propType, c.Type)), helix.Prop(propTitle, w.Str(propTitle, c.Title)),
+		helix.Prop(propDescription, w.Str(propDescription, c.Description)), helix.Prop(propStatus, w.Str(propStatus, c.Status)),
 		helix.Prop("stale_malformed", w.Bool("stale_malformed", c.StaleMalformed)),
 		helix.Prop("superseded_by", w.Str("superseded_by", c.SupersededBy)), helix.Prop("trust_tier", w.Str("trust_tier", c.TrustTier)),
 		helix.Prop("frontmatter", w.Str("frontmatter", string(c.Frontmatter))), helix.Prop("body", w.Str("body", c.Body)),

@@ -39,8 +39,8 @@ func (r *Repo) staleTasks(ctx context.Context, limit int) (staleRead, error) {
 	const op = "expire task leases"
 	q := helix.ReadQuery("stale_tasks")
 	lim := q.ParamI64("limit", int64(max(limit, 0)))
-	task := helix.SourceEq("type", okf.TaskType)
-	live := helix.SourceEq("status", okf.TaskInProgress)
+	task := helix.SourceEq(propType, okf.TaskType)
+	live := helix.SourceEq(propStatus, okf.TaskInProgress)
 	q.VarAs("ran", All(helixdb.LabelConcept, helix.SourceAnd(task, live, leaseRanOut())).
 		OrderBy(propID, helix.OrderAsc).Limit(lim).
 		ValueMap(propID, propPath, "bundle_id", "bundle", leaseHolder, leaseToken))
@@ -48,7 +48,7 @@ func (r *Repo) staleTasks(ctx context.Context, limit int) (staleRead, error) {
 		OrderBy(propID, helix.OrderAsc).Limit(lim).
 		ValueMap(propID, propPath, "bundle_id", "bundle"))
 	q.VarAs("hygiene", All(helixdb.LabelConcept, helix.SourceAnd(task,
-		helix.SourceNeq("status", okf.TaskInProgress), leaseRanOut())).
+		helix.SourceNeq(propStatus, okf.TaskInProgress), leaseRanOut())).
 		OrderBy(propID, helix.OrderAsc).Limit(lim).
 		ValueMap(propID, leaseToken))
 	var out map[string]json.RawMessage
@@ -140,9 +140,9 @@ func (r *Repo) clearLease(ctx context.Context, c *staleCandidate, status string)
 	w.Bind("t", taskNode(c.id))
 	preds := []helix.Predicate{leaseRanOut(), helix.PredEq(leaseToken, w.Str("token", c.token))}
 	if status == okf.TaskInProgress {
-		preds = append(preds, helix.PredEq("status", status))
+		preds = append(preds, helix.PredEq(propStatus, status))
 	} else {
-		preds = append(preds, helix.PredNeq("status", okf.TaskInProgress))
+		preds = append(preds, helix.PredNeq(propStatus, okf.TaskInProgress))
 	}
 	w.When("stale", "t", Of("t", preds...))
 	w.Set("s", "stale", "stale", nil, append([]string{leaseToken, leaseHolder, leaseClaimedAt, leaseUntil}, leaseIdentity...)...)

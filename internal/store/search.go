@@ -137,10 +137,10 @@ func searchQuery(f *Filter, limit int, m searchMode, allowed []string) *helix.Re
 	k := q.ParamI64("k", int64(limit))
 	concepts := allowedConcepts(q, f, allowed)
 	if f.Type != "" {
-		concepts = concepts.Where(helix.PredEq("type", q.ParamString("type", f.Type)))
+		concepts = concepts.Where(helix.PredEq(propType, q.ParamString(propType, f.Type)))
 	}
 	if !f.IncludeNotCurrent {
-		concepts = concepts.Where(helix.PredIsIn("status", currentStatuses))
+		concepts = concepts.Where(helix.PredIsIn(propStatus, currentStatuses))
 	}
 	chunks := concepts.Out(helixdb.EdgeHasChunk)
 	if m.keep != nil {
@@ -157,10 +157,10 @@ func searchQuery(f *Filter, limit int, m searchMode, allowed []string) *helix.Re
 			helix.ProjectNamedBinding("hit", "embedding_model", "embedding_model"),
 			helix.ProjectCurrentBinding(propID, "concept_id"),
 			helix.ProjectCurrentBinding(propPath, propPath),
-			helix.ProjectCurrentBinding("type", "type"),
-			helix.ProjectCurrentBinding("title", "title"),
+			helix.ProjectCurrentBinding(propType, propType),
+			helix.ProjectCurrentBinding(propTitle, propTitle),
 			helix.ProjectCurrentBinding(propDescription, propDescription),
-			helix.ProjectCurrentBinding("status", "status"),
+			helix.ProjectCurrentBinding(propStatus, propStatus),
 			helix.ProjectCurrentBinding("trust_tier", "trust_tier"),
 			helix.ProjectCurrentBinding("stale_after", "stale_after"),
 			helix.ProjectCurrentBinding("stale_malformed", "stale_malformed"),
@@ -254,10 +254,10 @@ func hitOf(row *Row) (Hit, error) {
 		BundleID:       present.Str("bundle_id"),
 		BundleSlug:     present.Str("bundle"),
 		Path:           present.Str(propPath),
-		Type:           present.Str("type"),
-		Title:          present.Str("title"),
+		Type:           present.Str(propType),
+		Title:          present.Str(propTitle),
 		Description:    present.Str(propDescription),
-		Status:         present.Str("status"),
+		Status:         present.Str(propStatus),
 		TrustTier:      present.Str("trust_tier"),
 		StaleAfter:     present.TimePtr("stale_after"),
 		StaleMalformed: present.Bool("stale_malformed"),

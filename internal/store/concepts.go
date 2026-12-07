@@ -35,7 +35,7 @@ type conceptRead struct {
 	createdAt *time.Time
 }
 
-var conceptProps = []string{propID, "bundle_id", propPath, "type", "title", propDescription, "tags", "status", "stale_after",
+var conceptProps = []string{propID, "bundle_id", propPath, propType, propTitle, propDescription, "tags", propStatus, "stale_after",
 	"stale_malformed", "superseded_by", "trust_tier", "frontmatter", "body", propContent, "content_hash",
 	propVersion, "created_by", propCreatedAt, propUpdatedAt, taskRank}
 
@@ -106,8 +106,8 @@ func (r *Repo) readConceptAs(ctx context.Context, key string, chunkProps ...stri
 // node: the bundle's uuid, as the service names it.
 func conceptOf(row *Row) (*Concept, error) {
 	c := &Concept{
-		ID: row.ID(), BundleID: row.Str("bundle_id"), Path: row.Str(propPath), Type: row.Str("type"),
-		Title: row.Str("title"), Description: row.Str(propDescription), Tags: row.Strs("tags"), Status: row.Str("status"),
+		ID: row.ID(), BundleID: row.Str("bundle_id"), Path: row.Str(propPath), Type: row.Str(propType),
+		Title: row.Str(propTitle), Description: row.Str(propDescription), Tags: row.Strs("tags"), Status: row.Str(propStatus),
 		StaleAfter: row.TimePtr("stale_after"), StaleMalformed: row.Bool("stale_malformed"), SupersededBy: row.Str("superseded_by"),
 		TrustTier: row.Str("trust_tier"), Frontmatter: []byte(row.Str("frontmatter")), Body: row.Str("body"), Content: row.Str(propContent),
 		ContentHash: row.Str("content_hash"), Version: row.Int(propVersion), CreatedBy: row.Str("created_by"),

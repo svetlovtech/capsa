@@ -30,4 +30,10 @@ const (
 	propUpdatedAt = "updated_at"
 	// description is the description of a concept.
 	propDescription = "description"
+	// status is the status of a concept.
+	propStatus = "status"
+	// title is the title of a concept.
+	propTitle = "title"
+	// type is the type of a concept.
+	propType = "type"
 )

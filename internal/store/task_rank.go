@@ -96,7 +96,7 @@ type rankTodo struct {
 // take them; whether the page is the last one; and the key the next page
 // starts past (nothing, on the last one).
 func (r *Repo) ranklessAfter(ctx context.Context, op, after string) (todos []rankTodo, last bool, next string, err error) {
-	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq("type", okf.TaskType).
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).Eq(propType, okf.TaskType).
 		After(propKey, after).Asc(propKey).Limit(rankFillPage).
 		Where(helix.SourceNot(helix.PredHasKey(taskRank))).
 		Props(propID, propKey, propCreatedAt))
@@ -141,7 +141,7 @@ func (r *Repo) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID s
 	token := w.Str("token", tokenID)
 	w.Bind("t", taskNode(conceptID))
 	w.When("ok", "t", Of("t",
-		helix.PredEq("type", okf.TaskType),
+		helix.PredEq(propType, okf.TaskType),
 		helix.PredEq("bundle", w.Str("bundle", b.Slug)),
 		helix.PredEq(propPath, w.Str(propPath, path)),
 		exceptLeaseOf(token),
@@ -150,7 +150,7 @@ func (r *Repo) SetTaskRank(ctx context.Context, conceptID, rank int64, tokenID s
 	// The lease that refused the lane, read in the same request, so the
 	// refusal names the holder and the end.
 	w.Bind("held", taskNode(conceptID).
-		Where(helix.PredAnd(helix.PredEq("type", okf.TaskType), leaseOfAnother(token))).
+		Where(helix.PredAnd(helix.PredEq(propType, okf.TaskType), leaseOfAnother(token))).
 		ValueMap(leaseHolder, leaseUntil))
 	audit.Action = ActionTaskReorder
 	detail := map[string]any{"task": conceptID, "rank": rank, propChanged: true}
@@ -204,7 +204,7 @@ func (r *Repo) RenumberTaskRanks(ctx context.Context, ranks []TaskRank) (written
 		if tr.Was != nil {
 			guard = helix.PredEq(taskRank, w.I64("was", *tr.Was))
 		}
-		w.When("s", "t", Of("t", helix.PredEq("type", okf.TaskType), guard))
+		w.When("s", "t", Of("t", helix.PredEq(propType, okf.TaskType), guard))
 		w.Set("r", "s", "s", helix.Props{helix.Prop(taskRank, w.I64("rank", tr.Becomes))})
 		ans, err := r.Send(ctx, w, opts...)
 		if err != nil {

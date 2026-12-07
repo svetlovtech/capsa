@@ -22,7 +22,7 @@ import (
 
 // graphProps are what the map reads of a concept: identifiers, the facts a
 // star encodes and the time of its version — never its file.
-var graphProps = []string{propID, propPath, "type", "title", "status", "trust_tier", propVersion, propUpdatedAt}
+var graphProps = []string{propID, propPath, propType, propTitle, propStatus, "trust_tier", propVersion, propUpdatedAt}
 
 // GraphNode is a concept of the map, with its counts. LinksIn and LinksOut
 // count the links between the bundle's concepts that reach it and leave it,
@@ -141,9 +141,9 @@ func graphNodes(rows []Row, chunks, waiting map[string]int64) ([]GraphNode, erro
 		n := GraphNode{
 			ID:        rows[i].ID(),
 			Path:      rows[i].Str(propPath),
-			Type:      rows[i].Str("type"),
-			Title:     rows[i].Str("title"),
-			Status:    rows[i].Str("status"),
+			Type:      rows[i].Str(propType),
+			Title:     rows[i].Str(propTitle),
+			Status:    rows[i].Str(propStatus),
 			TrustTier: rows[i].Str("trust_tier"),
 			Version:   rows[i].Int64(propVersion),
 			UpdatedAt: rows[i].Time(propUpdatedAt),
