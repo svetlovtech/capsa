@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -35,19 +34,21 @@ const (
 	checkUnbounded = "queries.unbounded_scans"
 )
 
-// unboundedLine is the engine's own line, as written on 2026-12-05 by
-// HelixDB v0.0.21: "every Token node: 4 queries, last seen 14 s ago". The
-// engine names a label, never a request.
-var unboundedLine = regexp.MustCompile(`^every (\S+) node: `)
+// labelWide is the allowlist: capsa's whole-label reads, each with its
+// reason — once, in production code (store.WholeLabelReads), read by this
+// test and by `capsa doctor`. A line stays while any read of the product
+// makes it, so the test fails two ways: on a label that is not here (a read
+// came over a whole label), and on a label of the list that no call made the
+// engine name (the read is gone: the line goes with its reason).
+var labelWide = labelWideOf()
 
-// labelWide is what `queries.unbounded_scans` may name on the paths of the
-// product: a label, and the reason beside its line. A line stays while any
-// read of the product makes it, so the test fails two ways: on a label that
-// is not here (a read came over a whole label), and on a label of this map
-// that no call made the engine name (the read is gone: the line goes with
-// its reason).
-var labelWide = map[string]string{
-	"Concept": "a search over every bundle with include_deprecated filters nothing — no bundle, no status (H1a, measured: 20 such searches, «every Concept node: 20»)",
+// labelWideOf is the allowlist as a map, for the test's lookups.
+func labelWideOf() map[string]string {
+	m := map[string]string{}
+	for _, read := range store.WholeLabelReads() {
+		m[read.Label] = read.Reason
+	}
+	return m
 }
 
 // NoWarningOnThePathsOfAWriteAndASearch drives the product's paths through
@@ -154,7 +155,7 @@ func TestNoWarningOnThePathsOfAWriteAndASearch(t *testing.T) {
 	require.NoError(t, err)
 	missing, unbounded := engineLines(ctx, t, c)
 	assert.Contains(t, strings.Join(missing, "\n"), "Concept.version", "the control's filter is named:\n%s", strings.Join(missing, "\n"))
-	assert.Contains(t, strings.Join(unbounded, "\n"), "every Version node", "the control's page is named:\n%s", strings.Join(unbounded, "\n"))
+	assert.Contains(t, unbounded, "every Version node", "the control's page is named:\n%s", unbounded)
 }
 
 // quiet is the rule, asked of the engine after one call: `missing_indexes`
@@ -167,28 +168,26 @@ func quiet(ctx context.Context, t *testing.T, c *helixdb.Client, step string, na
 	if len(missing) > 0 {
 		t.Errorf("after %s: %s is not pass — the engine's own lines:\n%s", step, checkMissing, strings.Join(missing, "\n"))
 	}
-	for _, line := range unbounded {
-		m := unboundedLine.FindStringSubmatch(line)
-		if m == nil {
-			t.Errorf("after %s: a line of %s this test cannot read: %q", step, checkUnbounded, line)
+	for _, scan := range store.UnboundedScans(unbounded) {
+		if scan.Label == "" {
+			t.Errorf("after %s: a line of %s this test cannot read: %q", step, checkUnbounded, scan.Line)
 			continue
 		}
-		_, ok := labelWide[m[1]]
-		if !ok {
-			t.Errorf("after %s: a read over the whole %s label, and the allowlist carries no reason for it — the engine's own line: %q", step, m[1], line)
+		if _, ok := labelWide[scan.Label]; !ok {
+			t.Errorf("after %s: a read over the whole %s label, and the allowlist carries no reason for it — the engine's own line: %q", step, scan.Label, scan.Line)
 			continue
 		}
-		named[m[1]] = true
+		named[scan.Label] = true
 	}
 }
 
 // engineLines is what the engine wrote in the two checks that speak of the
-// requests: the lines of `queries.missing_indexes` and of
-// `queries.unbounded_scans` — none when a check is `pass` (its detail is
+// requests: the lines of `queries.missing_indexes` and the detail of
+// `queries.unbounded_scans` — empty when a check is `pass` (its detail is
 // then the engine's own sentence, «No unbounded scan in 86 recent queries»).
 // The other checks are no business of these tests: an in-memory test server
 // always warns about its storage.
-func engineLines(ctx context.Context, t *testing.T, c *helixdb.Client) (missing, unbounded []string) {
+func engineLines(ctx context.Context, t *testing.T, c *helixdb.Client) (missing []string, unbounded string) {
 	t.Helper()
 	checks, err := c.Diagnostics(ctx)
 	require.NoError(t, err)
@@ -204,7 +203,7 @@ func engineLines(ctx context.Context, t *testing.T, c *helixdb.Client) (missing,
 		case checkUnbounded:
 			seen[checkUnbounded] = true
 			if ch.Status != "pass" {
-				unbounded = append(unbounded, linesOf(ch.Detail)...)
+				unbounded = ch.Detail
 			}
 		}
 	}
