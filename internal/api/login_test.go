@@ -41,7 +41,7 @@ func from(t *testing.T, method, path, body string, headers ...string) *http.Requ
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:4000"
-	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set(headerSecFetchSite, "same-origin")
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
@@ -86,7 +86,7 @@ func sessionCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 
 func TestLoginSetsTheSessionCookie(t *testing.T) {
 	svc, h, _ := adminAPI(t)
-	add(t, svc, "alice")
+	add(t, svc, userAlice)
 
 	// No credential: the gate's own 401.
 	assert.Equal(t, http.StatusUnauthorized, get(t, h, from(t, http.MethodGet, "/api/admin/me", "")).status)
@@ -110,7 +110,7 @@ func TestLoginSetsTheSessionCookie(t *testing.T) {
 	// /me answers the login; the admin API admits the cookie as an admin.
 	me := get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), token))
 	require.Equal(t, http.StatusOK, me.status, me.raw)
-	assert.Equal(t, map[string]any{"login": "alice"}, me.obj())
+	assert.Equal(t, map[string]any{fieldLogin: userAlice}, me.obj())
 	assert.Equal(t, http.StatusOK, get(t, h, carrying(from(t, http.MethodGet, "/api/admin/bundles", ""), token)).status,
 		"the rest of the admin API admits the session as an admin")
 
@@ -130,7 +130,7 @@ func TestLoginSetsTheSessionCookie(t *testing.T) {
 
 func TestLoginRefused(t *testing.T) {
 	svc, h, _ := adminAPI(t)
-	add(t, svc, "alice")
+	add(t, svc, userAlice)
 
 	tests := []struct {
 		name   string
@@ -155,27 +155,27 @@ func TestLoginRefused(t *testing.T) {
 	// a sandbox, from no site at all — a script — are refused, and nothing
 	// is read: no cookie is set.
 	origins := [][]string{
-		{"Sec-Fetch-Site", "cross-site"},
-		{"Sec-Fetch-Site", "same-site"},
-		{"Sec-Fetch-Site", "", "Origin", "https://evil.example"},
-		{"Sec-Fetch-Site", "", "Origin", "null"},
-		{"Sec-Fetch-Site", ""},
+		{headerSecFetchSite, "cross-site"},
+		{headerSecFetchSite, "same-site"},
+		{headerSecFetchSite, "", headerOrigin, "https://evil.example"},
+		{headerSecFetchSite, "", headerOrigin, "null"},
+		{headerSecFetchSite, ""},
 	}
 	for _, headers := range origins {
 		req := from(t, http.MethodPost, "/api/admin/login", aliceGood, headers...)
 		rec := write(h, req)
 		assert.Equal(t, http.StatusForbidden, rec.Code, "%v", req.Header)
-		assert.Equal(t, `{"detail":"the login is accepted from the console's own origin only"}`, strings.TrimSpace(rec.Body.String()))
+		assert.JSONEq(t, `{"detail":"the login is accepted from the console's own origin only"}`, rec.Body.String())
 		assert.Empty(t, rec.Header().Values("Set-Cookie"))
 	}
 	// The three routes alike: a session's cookie from another site is 403.
-	req := from(t, http.MethodGet, "/api/admin/me", "", "Sec-Fetch-Site", "cross-site")
+	req := from(t, http.MethodGet, "/api/admin/me", "", headerSecFetchSite, "cross-site")
 	assert.Equal(t, http.StatusForbidden, write(h, carrying(req, "anything")).Code)
 
 	// The pin of the loopback rule: good credentials from a peer outside are
 	// 404, and no session is made.
 	outside := httptest.NewRequest(http.MethodPost, "/api/admin/login", strings.NewReader(aliceGood))
-	outside.Header.Set("Sec-Fetch-Site", "same-origin") // httptest's peer: 192.0.2.1, not loopback
+	outside.Header.Set(headerSecFetchSite, "same-origin") // httptest's peer: 192.0.2.1, not loopback
 	rec := write(h, outside)
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 	assert.Empty(t, rec.Header().Values("Set-Cookie"))
@@ -187,7 +187,7 @@ func TestLoginRefused(t *testing.T) {
 
 func TestLoginRoutesAnswerLoopbackAlone(t *testing.T) {
 	svc, h, jwt := adminAPI(t)
-	add(t, svc, "alice")
+	add(t, svc, userAlice)
 	rec := write(h, from(t, http.MethodPost, "/api/admin/login", aliceGood))
 	require.Equal(t, http.StatusNoContent, rec.Code)
 	token := sessionCookie(t, rec).Value
@@ -196,35 +196,35 @@ func TestLoginRoutesAnswerLoopbackAlone(t *testing.T) {
 	// nothing. The bearer routes answer as they did.
 	outside := func(method, path, credential string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, http.NoBody)
-		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.Header.Set(headerSecFetchSite, "same-origin")
 		switch credential {
-		case "session":
+		case credentialSession:
 			carrying(req, token)
-		case "bearer":
+		case credentialBearer:
 			req.Header.Set("Authorization", "Bearer "+jwt)
 		}
 		return write(h, req)
 	}
 	for _, path := range []string{"/api/admin/login", "/api/admin/logout"} {
-		for _, credential := range []string{"", "session", "bearer"} {
+		for _, credential := range []string{"", credentialSession, credentialBearer} {
 			assert.Equal(t, http.StatusNotFound, outside(http.MethodPost, path, credential).Code, "%s %s", credential, path)
 		}
 	}
-	for _, credential := range []string{"", "session", "bearer"} {
+	for _, credential := range []string{"", credentialSession, credentialBearer} {
 		assert.Equal(t, http.StatusNotFound, outside(http.MethodGet, "/api/admin/me", credential).Code, credential)
 	}
 	assert.Equal(t, http.StatusUnauthorized, outside(http.MethodGet, "/api/admin/bundles", "").Code)
-	assert.Equal(t, http.StatusOK, outside(http.MethodGet, "/api/admin/bundles", "bearer").Code)
+	assert.Equal(t, http.StatusOK, outside(http.MethodGet, "/api/admin/bundles", credentialBearer).Code)
 
 	// A session from outside is admitted nowhere, even on a bearer route.
 	req := httptest.NewRequest(http.MethodGet, "/api/admin/bundles", http.NoBody)
-	req.Header.Set("Sec-Fetch-Site", "same-origin") // the site named: the peer is what refuses
+	req.Header.Set(headerSecFetchSite, "same-origin") // the site named: the peer is what refuses
 	carrying(req, token)
 	assert.Equal(t, http.StatusUnauthorized, write(h, req).Code)
 
 	// A bearer on the three: exempt from the origin check; /me is for a
 	// session alone, /logout clears what there is and asks nothing.
-	req = from(t, http.MethodGet, "/api/admin/me", "", "Authorization", "Bearer "+jwt, "Sec-Fetch-Site", "cross-site")
+	req = from(t, http.MethodGet, "/api/admin/me", "", "Authorization", "Bearer "+jwt, headerSecFetchSite, "cross-site")
 	assert.Equal(t, http.StatusUnauthorized, write(h, req).Code)
 	rec = write(h, from(t, http.MethodPost, "/api/admin/logout", "", "Authorization", "Bearer "+jwt))
 	assert.Equal(t, http.StatusNoContent, rec.Code)
@@ -237,7 +237,7 @@ func TestLoginRoutesAnswerLoopbackAlone(t *testing.T) {
 // peer; the peer's key is what refuses another login that never failed.
 func TestLoginIsThrottled(t *testing.T) {
 	svc, h, _ := adminAPI(t)
-	add(t, svc, "alice")
+	add(t, svc, userAlice)
 	for i := 1; i <= 4; i++ {
 		r := get(t, h, from(t, http.MethodPost, "/api/admin/login", aliceBad))
 		assert.Equal(t, http.StatusUnauthorized, r.status, "failure %d", i)
@@ -247,7 +247,7 @@ func TestLoginIsThrottled(t *testing.T) {
 		rec := write(h, req)
 		assert.Equal(t, http.StatusTooManyRequests, rec.Code, body)
 		assert.Equal(t, "60", rec.Header().Get("Retry-After"))
-		assert.Equal(t, `{"detail":"too many failed logins; try again in a minute"}`, strings.TrimSpace(rec.Body.String()))
+		assert.JSONEq(t, `{"detail":"too many failed logins; try again in a minute"}`, rec.Body.String())
 		assert.Empty(t, rec.Header().Values("Set-Cookie"))
 	}
 }
@@ -283,7 +283,7 @@ func TestTheConsoleWithNoUser(t *testing.T) {
 
 	// The first user, as the command line makes it: the console opens on it —
 	// from another peer, for this one spent its failures above.
-	add(t, svc, "alice")
+	add(t, svc, userAlice)
 	req := from(t, http.MethodPost, "/api/admin/login", aliceGood)
 	req.RemoteAddr = "127.0.0.2:4000"
 	rec = write(h, req)
@@ -291,7 +291,7 @@ func TestTheConsoleWithNoUser(t *testing.T) {
 	token := sessionCookie(t, rec).Value
 	me := get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), token))
 	require.Equal(t, http.StatusOK, me.status)
-	assert.Equal(t, map[string]any{"login": "alice"}, me.obj())
+	assert.Equal(t, map[string]any{fieldLogin: userAlice}, me.obj())
 }
 
 // A page of another site cannot spend a session. With the cookie, a write on
@@ -302,7 +302,7 @@ func TestTheConsoleWithNoUser(t *testing.T) {
 // the gate is capsa's.
 func TestASessionIsNotSpentByAnotherSite(t *testing.T) {
 	svc, h, _ := adminAPI(t)
-	add(t, svc, "alice")
+	add(t, svc, userAlice)
 	token := sessionCookie(t, write(h, from(t, http.MethodPost, "/api/admin/login", aliceGood))).Value
 	tokens := func() int {
 		r := get(t, h, carrying(from(t, http.MethodGet, "/api/admin/tokens", ""), token))
@@ -312,10 +312,10 @@ func TestASessionIsNotSpentByAnotherSite(t *testing.T) {
 	before := tokens()
 
 	sites := [][]string{
-		{"Sec-Fetch-Site", "cross-site"},
-		{"Sec-Fetch-Site", "same-site"},
-		{"Sec-Fetch-Site", "", "Origin", "https://evil.example"},
-		{"Sec-Fetch-Site", ""},
+		{headerSecFetchSite, "cross-site"},
+		{headerSecFetchSite, "same-site"},
+		{headerSecFetchSite, "", headerOrigin, "https://evil.example"},
+		{headerSecFetchSite, ""},
 	}
 	for _, headers := range sites {
 		for _, w := range []struct{ path, body string }{
@@ -330,7 +330,7 @@ func TestASessionIsNotSpentByAnotherSite(t *testing.T) {
 	assert.Equal(t, before, tokens(), "nothing was minted")
 	me := get(t, h, carrying(from(t, http.MethodGet, "/api/admin/me", ""), token))
 	require.Equal(t, http.StatusOK, me.status, "the session still opens the admin API")
-	assert.Equal(t, map[string]any{"login": "alice"}, me.obj())
+	assert.Equal(t, map[string]any{fieldLogin: userAlice}, me.obj())
 }
 
 // deadStore is a store whose server is a port nobody listens on: every
@@ -423,9 +423,9 @@ func TestAFailingStoreCarriesNoSecretToTheLogOrTheAnswer(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = client.Close() })
 	live := service.New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), service.Config{})
-	_, err = live.AddUser(t.Context(), "cli", "alice", alicePassword)
+	_, err = live.AddUser(t.Context(), "cli", userAlice, alicePassword)
 	require.NoError(t, err)
-	issued, _, err := live.Login(t.Context(), "alice", alicePassword, "127.0.0.1")
+	issued, _, err := live.Login(t.Context(), userAlice, alicePassword, "127.0.0.1")
 	require.NoError(t, err)
 	secrets = append(secrets, issued)
 	sum = sha256.Sum256([]byte(issued))

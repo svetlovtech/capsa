@@ -3,10 +3,6 @@ package service
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -30,6 +26,12 @@ var ErrInvalidMode = errors.New("capsa: unknown search mode (vector or word)")
 const (
 	ModeVector = "vector"
 	ModeWord   = "word"
+	// modeFTS is what an answer calls the word leg — Result.Mode and the
+	// query log's row — whoever chose it: the caller, or a provider that
+	// could not answer.
+	modeFTS = "fts"
+	// rerankSuffix closes the mode of an answer a reranker ordered.
+	rerankSuffix = "+rerank"
 )
 
 // Query is one search.
@@ -106,121 +108,182 @@ type Result struct {
 	LatencyMs int `json:"-"`
 }
 
+// searchState is a search between its stages: what the leg answered — the
+// hits and the mode — and what the answer says of it: the fallback reason,
+// and the leg's score of every chunk when a reranker ordered them.
+type searchState struct {
+	hits     []store.Hit
+	mode     string
+	fallback string
+	before   map[[2]int64]float32
+}
+
 // Search ranks the chunks of the allowed bundles against the query. Every
-// call is logged: the query log is what the experiment is measured by.
+// call is logged: the query log is what the experiment is measured by. It
+// is the stages in order, each a function that says one thing: the query
+// read, the one filter, the leg that answers, the reranker's, the cut to
+// the limit, the answer's view, the record of the call.
 func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Result, error) {
 	start := time.Now()
-	text := strings.TrimSpace(q.Text)
-	if text == "" {
-		return nil, ErrInvalidQuery
+	text, err := q.textOf()
+	if err != nil {
+		return nil, err
 	}
 	limit := s.answerLimit(q.Limit)
-	if q.Mode != "" && q.Mode != ModeVector && q.Mode != ModeWord {
-		return nil, ErrInvalidMode
+	filter, err := s.searchFilter(ctx, tok, q)
+	if err != nil {
+		return nil, err
 	}
-	// A token restricted to some bundles searches only those, whether or not
-	// the request names a bundle: the restriction belongs to the one filter
-	// both search modes share, not to the branch that resolves a bundle name.
-	filter := store.Filter{Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs}
-	if q.Bundle != "" {
-		b, err := s.bundle(ctx, q.Bundle)
-		if err != nil {
-			return nil, err
-		}
-		if err := visible(tok, b); err != nil {
-			return nil, err
-		}
-		filter.BundleID = b.ID
+	st, err := s.searchLeg(ctx, text, &filter, q.Mode, limit)
+	if err != nil {
+		return nil, err
 	}
+	s.rerankStage(ctx, text, &st, q.SkipRerank, limit)
+	st.order(text, limit)
+	res := s.hitsView(st, start)
+	s.logSearch(ctx, tok, text, filter.BundleID, st, len(res.Hits), start)
+	return res, nil
+}
 
-	var (
-		hits     []store.Hit
-		err      error
-		mode     = "vector"
-		fallback string
-	)
+// textOf is a query's text, trimmed, once the query is one: ErrInvalidQuery
+// when nothing is left of the text, ErrInvalidMode for a mode that names no
+// leg of the search.
+func (q *Query) textOf() (string, error) {
+	text := strings.TrimSpace(q.Text)
+	if text == "" {
+		return "", ErrInvalidQuery
+	}
+	if q.Mode != "" && q.Mode != ModeVector && q.Mode != ModeWord {
+		return "", ErrInvalidMode
+	}
+	return text, nil
+}
+
+// searchFilter is the one filter both legs of a search read through. A
+// token restricted to some bundles searches only those, whether or not the
+// request names a bundle: the restriction belongs to the filter, not to the
+// branch that resolves a bundle name. A bundle named narrows it to that
+// bundle, which the token must be allowed to read.
+func (s *Service) searchFilter(ctx context.Context, tok *store.Token, q *Query) (store.Filter, error) {
+	filter := store.Filter{Type: q.Type, Tags: q.Tags, IncludeNotCurrent: q.IncludeNotCurrent, BundleIDs: tok.BundleIDs}
+	if q.Bundle == "" {
+		return filter, nil
+	}
+	b, err := s.bundle(ctx, q.Bundle)
+	if err != nil {
+		return filter, err
+	}
+	if err := visible(tok, b); err != nil {
+		return filter, err
+	}
+	filter.BundleID = b.ID
+	return filter, nil
+}
+
+// searchLeg is the leg that answers a search, and how the answer will name
+// it: the words when the caller asked for them, and when no provider is
+// configured — the reason names what is off; the vectors otherwise, falling
+// to the words when the provider fails. Only the vector leg names the
+// identity whose chunks are ranked.
+func (s *Service) searchLeg(ctx context.Context, text string, filter *store.Filter, asked string, limit int) (searchState, error) {
+	var st searchState
 	switch {
-	case q.Mode == ModeWord:
+	case asked == ModeWord:
 		// The caller asked for the words: not a fallback, so no reason is
 		// named. The word search needs no vector, with a provider or without.
-		mode = "fts"
+		st.mode = modeFTS
 	case s.embed == nil:
 		// The words alone answer: the word search index has every chunk
 		// (helixdb.Ensure, at every start), and the reason names what is
 		// off. (Until 0.2.0 a second case was flagged here — a repository
 		// holding a key, whose sealed rows had no vector to find.)
-		mode, fallback = "fts", "no embedding provider configured"
+		st.mode, st.fallback = modeFTS, "no embedding provider configured"
 	default:
-		vecs, e := s.embed.Embed(ctx, []string{text}, embed.Query)
-		if e != nil {
-			mode, fallback = "fts", "embedding provider failed: "+shortErr(e)
-			s.logger.Warn("capsa: embedding provider failed, searching by words", "error", e)
-		} else {
+		vecs, err := s.embed.Embed(ctx, []string{text}, embed.Query)
+		if err == nil {
 			// Chunks this identity — the model and the recipe — made, and
 			// those of no recorded model, are the candidates: a vector another
 			// left is refused, never mixed (Filter.EmbeddingModel).
 			filter.EmbeddingModel = s.chunkIdentity()
-			hits, err = s.repo.SearchVector(ctx, vecs[0], &filter, s.candidateWidth(limit))
-			err = wrap("vector search", err)
+			st.mode = ModeVector
+			st.hits, err = s.repo.SearchVector(ctx, vecs[0], filter, s.candidateWidth(limit))
+			return st, wrap("vector search", err)
 		}
+		st.mode, st.fallback = modeFTS, "embedding provider failed: "+shortErr(err)
+		s.logger.Warn("capsa: embedding provider failed, searching by words", "error", err)
 	}
-	if mode == "fts" {
-		// The word search ranks no vector: a chunk waiting for one, or made
-		// by another model, is still found by its words. The query goes as
-		// it is: the index's tokeniser splits it (store.SearchFTS).
-		filter.EmbeddingModel = ""
-		hits, err = s.repo.SearchFTS(ctx, text, &filter, s.candidateWidth(limit))
-		err = wrap("word search", err)
+	// The word search ranks no vector: a chunk waiting for one, or made
+	// by another model, is still found by its words. The query goes as
+	// it is: the index's tokeniser splits it (store.SearchFTS).
+	filter.EmbeddingModel = ""
+	hits, err := s.repo.SearchFTS(ctx, text, filter, s.candidateWidth(limit))
+	st.hits = hits
+	return st, wrap("word search", err)
+}
+
+// rerankStage is the reranker's: it sees the best candidates before anything
+// is cut to the limit, and its scores replace the leg's — the mode gains
+// "+rerank". The leg's scores are kept by the chunk they belong to — a
+// concept and the chunk's place in it — so a reranked hit shows both. With
+// no reranker configured, one candidate alone or the stage skipped, the
+// order stands as it is; when the reranker fails, the cheap lexical pass
+// stands and the answer says so.
+func (s *Service) rerankStage(ctx context.Context, text string, st *searchState, skip bool, limit int) {
+	if s.cfg.Reranker == nil || len(st.hits) <= 1 || skip {
+		return
 	}
+	st.before = make(map[[2]int64]float32, len(st.hits))
+	for i := range st.hits {
+		st.before[[2]int64{st.hits[i].ConceptID, int64(st.hits[i].Ord)}] = st.hits[i].Score
+	}
+	reranked, err := s.rerank(ctx, text, st.hits, limit)
 	if err != nil {
-		return nil, err
+		st.fallback = "reranker failed: " + shortErr(err)
+		s.logger.Warn("capsa: reranker failed, keeping the search order", "error", err)
+		return
 	}
-	// The reranker sees the best candidates before anything is cut to the
-	// limit; when it fails, the cheap lexical pass stands and the answer
-	// says so.
-	//
-	// The source's scores are kept by the chunk they belong to — a concept
-	// and the chunk's place in it — so a reranked hit shows both.
-	var before map[[2]int64]float32
-	if s.cfg.Reranker != nil && len(hits) > 1 && !q.SkipRerank {
-		before = make(map[[2]int64]float32, len(hits))
-		for i := range hits {
-			before[[2]int64{hits[i].ConceptID, int64(hits[i].Ord)}] = hits[i].Score
-		}
-		reranked, rerr := s.rerank(ctx, text, hits, limit)
-		if rerr != nil {
-			fallback = "reranker failed: " + shortErr(rerr)
-			s.logger.Warn("capsa: reranker failed, keeping the search order", "error", rerr)
-		} else {
-			mode, hits = mode+"+rerank", reranked
-		}
+	st.mode, st.hits = st.mode+rerankSuffix, reranked
+}
+
+// order cuts a leg's answer to the limit the way of its mode: the
+// provider's order with the lexical tweaks on top of it, or — BM25 being a
+// ranking by the words themselves — the diversity rule alone. A reranked
+// order is final.
+func (st *searchState) order(text string, limit int) {
+	switch {
+	case strings.HasSuffix(st.mode, rerankSuffix):
+		return
+	case st.mode == ModeVector:
+		// The provider's order, with the lexical tweaks on top of it.
+		st.hits = lexRerank(st.hits, Terms(text), limit)
+	default:
+		// BM25 is a ranking by the words themselves: the key-term boost
+		// is a vector-mode correction on a cosine's scale (+0.02 a
+		// term), and on a BM25 score it would reorder by hand what the
+		// score already weighs. The diversity rule is all that is
+		// applied here.
+		st.hits = diversify(st.hits, limit)
 	}
-	if !strings.HasSuffix(mode, "+rerank") {
-		if mode == "vector" {
-			// The provider's order, with the lexical tweaks on top of it.
-			hits = lexRerank(hits, Terms(text), limit)
-		} else {
-			// BM25 is a ranking by the words themselves: the key-term boost
-			// is a vector-mode correction on a cosine's scale (+0.02 a
-			// term), and on a BM25 score it would reorder by hand what the
-			// score already weighs. The diversity rule is all that is
-			// applied here.
-			hits = diversify(hits, limit)
-		}
-	}
-	res := &Result{Mode: mode, Hits: make([]Hit, 0, len(hits)), Fallback: fallback, Reranker: s.cfg.RerankerName()}
+}
+
+// hitsView is the answer's hits: one Hit per chunk in the final order, with
+// what explains a hit's place — the leg that placed it, the leg's score
+// before a reranker ordered it, the model that made its vector and whether
+// that vector waits to be made again.
+func (s *Service) hitsView(st searchState, start time.Time) *Result {
+	res := &Result{Mode: st.mode, Hits: make([]Hit, 0, len(st.hits)), Fallback: st.fallback, Reranker: s.cfg.RerankerName()}
 	source := ModeWord
-	if strings.TrimSuffix(mode, "+rerank") == "vector" {
+	if strings.TrimSuffix(st.mode, rerankSuffix) == ModeVector {
 		source = ModeVector
 	}
 	// identity is the configured model's: a chunk whose vector another
 	// identity made — or none, or an unrecorded one — is pending. Without a
 	// provider nothing is pending: there is no identity to make it again.
 	identity := s.chunkIdentity()
-	for i := range hits {
-		h := &hits[i]
+	for i := range st.hits {
+		h := &st.hits[i]
 		var search *float32
-		if sc, ok := before[[2]int64{h.ConceptID, int64(h.Ord)}]; ok {
+		if sc, ok := st.before[[2]int64{h.ConceptID, int64(h.Ord)}]; ok {
 			search = &sc
 		}
 		res.Hits = append(res.Hits, Hit{Bundle: h.BundleSlug, Path: h.Path, Type: h.Type, Title: h.Title,
@@ -237,23 +300,25 @@ func (s *Service) Search(ctx context.Context, tok *store.Token, q *Query) (*Resu
 			Pending:        identity != "" && h.EmbeddingModel != identity,
 		})
 	}
-	res.LowConfidence = mode == "vector" && lowConfidence(hits)
+	res.LowConfidence = st.mode == ModeVector && lowConfidence(st.hits)
 	res.LatencyMs = int(time.Since(start).Milliseconds())
+	return res
+}
 
+// logSearch writes what ends a search — a row of the query log and the
+// token's `last_used_at` — and both record use, so neither is awaited: a
+// flush of the write-ahead log on every search cost 78.5 ms p50 against 12.9
+// (2026-12-05, a durable server at the engine's default interval). The
+// answer is final; the record is in the log's buffer when the call returns
+// (store/doc.go, "A sequence of requests"). Nothing reads either back to
+// decide anything.
+func (s *Service) logSearch(ctx context.Context, tok *store.Token, text, bundleID string, st searchState, answered int, start time.Time) {
 	var top *float32
-	if len(hits) > 0 {
-		top = &hits[0].Score
+	if len(st.hits) > 0 {
+		top = &st.hits[0].Score
 	}
-	// Two writes end a search, and both record use — a row of the query
-	// log and the token's `last_used_at` — so neither is awaited: a flush
-	// of the write-ahead log on every search cost 78.5 ms p50 against 12.9
-	// (2026-12-05, a durable server at the engine's default interval). The
-	// answer is final; the record is in the log's buffer when the call
-	// returns (store/doc.go, "A sequence of requests"). Nothing reads
-	// either back to decide anything.
-	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, filter.BundleID, mode, time.Since(start), len(res.Hits), top, store.Unawaited())
+	_ = s.repo.QueryLog(ctx, tok.ID, "memory_search", text, bundleID, st.mode, time.Since(start), answered, top, store.Unawaited())
 	_ = s.repo.TouchToken(ctx, tok.ID)
-	return res, nil
 }
 
 // answerLimit is how many hits a search answers with: the limit asked for,
@@ -446,600 +511,4 @@ func wrap(op string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("%s: %w", op, err)
-}
-
-// ---------------------------------------------------------------------------
-// Episodes
-// ---------------------------------------------------------------------------
-
-// Remember stores a raw memory of an agent; a later phase consolidates
-// episodes into concepts.
-func (s *Service) Remember(ctx context.Context, tok *store.Token, slug, text string) (int64, error) {
-	text = strings.TrimSpace(text)
-	switch {
-	case text == "":
-		return 0, errors.New("capsa: episode text is empty")
-	case len(text) > 64<<10:
-		return 0, errors.New("capsa: episode text exceeds 64 KiB")
-	}
-	if err := mayWrite(tok); err != nil {
-		return 0, err
-	}
-	b, err := s.bundleForWrite(ctx, tok, slug)
-	if err != nil {
-		return 0, err
-	}
-	if fresh(b) {
-		// The episode hangs under its bundle: a bundle that is not there is
-		// stored first, one request of its own — what the concept write does
-		// in its own. A refused episode leaves the empty bundle, as a refused
-		// concept leaves the one its request created.
-		if _, err := s.repo.UpsertBundle(ctx, slug, "", "", "0.3", s.bundleSettings()); err != nil {
-			return 0, fmt.Errorf("ensure bundle %s: %w", slug, err)
-		}
-		b, err = s.bundle(ctx, slug)
-		if err != nil {
-			return 0, err
-		}
-	}
-	// The row is written in the episode's transaction.
-	id, err := s.repo.InsertEpisode(ctx, b.ID, text, tok.Name, &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: "episode.remember"})
-	if err != nil {
-		return 0, wrap("remember", err)
-	}
-	return id, nil
-}
-
-// ListEpisodes returns the newest episodes of a bundle.
-func (s *Service) ListEpisodes(ctx context.Context, tok *store.Token, slug string, limit int) ([]store.Episode, error) {
-	b, err := s.bundle(ctx, slug)
-	if err != nil {
-		return nil, err
-	}
-	if err := visible(tok, b); err != nil {
-		return nil, err
-	}
-	episodes, err := s.repo.ListEpisodes(ctx, b.ID, min(max(limit, 20), 200))
-	return episodes, wrap("list episodes", err)
-}
-
-// ---------------------------------------------------------------------------
-// Tokens
-// ---------------------------------------------------------------------------
-
-var allScopes = []string{store.ScopeRead, store.ScopeWrite, store.ScopeAdmin}
-
-// removedScopeSkills is the scope of the Skill feature, which left capsa
-// (CHANGELOG, «Removed»): refused by name, as removed. A token of a past
-// build that carries it keeps working — the gate never asks for it.
-const removedScopeSkills = "skills"
-
-// CreateToken issues a bearer token and returns its plaintext once: a token
-// of the installation's tool groups.
-func (s *Service) CreateToken(ctx context.Context, actor, name string, scopes, bundles []string) (string, *store.Token, error) {
-	return s.CreateTokenWithGroups(ctx, actor, name, scopes, bundles, nil)
-}
-
-// TokenGroups is every name a token's own tool groups may hold: the groups
-// of CAPSA_TOOLS — the four that are on by default and `literal`, which is
-// not — and `core`, the tools every agent needs (docs/mcp.md §3). The MCP
-// package cannot be imported here — it imports this one — so a test there
-// holds the two lists equal.
-var TokenGroups = []string{"memory", "consolidate", "tasks", "lint", "core", "literal"}
-
-// ErrInvalidToolGroup is a token's tool group that is no group's name.
-var ErrInvalidToolGroup = errors.New("invalid tool group")
-
-// CreateTokenWithGroups is CreateToken with the token's own tool groups
-// (Token.ToolGroups, `token create --tools`): the catalog the token is
-// shown is the installation's groups met with these. nil or empty is the
-// installation's. The names are trimmed, sorted, deduplicated and each must
-// be one of TokenGroups.
-func (s *Service) CreateTokenWithGroups(ctx context.Context, actor, name string, scopes, bundles, tools []string) (string, *store.Token, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 100 {
-		return "", nil, fmt.Errorf("token name must be 1..100 characters, got %q", name)
-	}
-	if len(scopes) == 0 {
-		scopes = []string{store.ScopeRead}
-	}
-	slices.Sort(scopes)
-	scopes = slices.Compact(scopes)
-	for _, sc := range scopes {
-		if sc == removedScopeSkills {
-			return "", nil, fmt.Errorf("%w: %q (the skills scope was removed: Skills left capsa)", ErrInvalidScope, sc)
-		}
-		if !slices.Contains(allScopes, sc) {
-			return "", nil, fmt.Errorf("%w: %q", ErrInvalidScope, sc)
-		}
-	}
-	tools, err := normalizeToolGroups(tools)
-	if err != nil {
-		return "", nil, err
-	}
-	ids := make([]string, 0, len(bundles))
-	for _, slug := range bundles {
-		b, err := s.bundle(ctx, slug)
-		if err != nil {
-			return "", nil, err
-		}
-		ids = append(ids, b.ID)
-	}
-	raw := make([]byte, 24)
-	if _, err := rand.Read(raw); err != nil {
-		return "", nil, fmt.Errorf("token randomness: %w", err)
-	}
-	plaintext := "mem_" + base64.RawURLEncoding.EncodeToString(raw)
-	// The row is written in the token's transaction; the plaintext exists
-	// once, so a token that could not be recorded is not minted at all.
-	extra := map[string]any{"scopes": scopes, "bundles": ids}
-	if len(tools) > 0 {
-		extra["tools"] = tools // the audit detail carries identifiers, never a secret
-	}
-	tok, err := s.repo.CreateTokenWithGroups(ctx, name, hashToken(plaintext), plaintext[:12], scopes, ids, tools,
-		&store.AuditRow{Actor: actor, Action: "token.create", Extra: extra})
-	if err != nil {
-		return "", nil, wrap("create token", err)
-	}
-	return plaintext, tok, nil
-}
-
-// normalizeToolGroups reads a token's tool groups as given: trimmed, the
-// empty names dropped, sorted and deduplicated; an empty list is none (nil).
-// A name that is no group's is ErrInvalidToolGroup.
-func normalizeToolGroups(tools []string) ([]string, error) {
-	var out []string
-	for _, name := range tools {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	out = slices.Compact(out)
-	for _, name := range out {
-		if !slices.Contains(TokenGroups, name) {
-			return nil, fmt.Errorf("%w: %q (%s)", ErrInvalidToolGroup, name, strings.Join(TokenGroups, ", "))
-		}
-	}
-	return out, nil
-}
-
-// Authenticate resolves a bearer token; an unknown token is store.ErrNotFound
-// and a revoked one ErrForbidden.
-func (s *Service) Authenticate(ctx context.Context, plaintext string) (*store.Token, error) {
-	plaintext = strings.TrimSpace(plaintext)
-	if plaintext == "" {
-		return nil, store.ErrNotFound
-	}
-	tok, err := s.repo.GetTokenByHash(ctx, hashToken(plaintext))
-	if err != nil {
-		return nil, wrap("authenticate", err)
-	}
-	if !tok.Active() {
-		return nil, fmt.Errorf("%w: token %s is revoked", ErrForbidden, tok.Name)
-	}
-	return tok, nil
-}
-
-// ListTokens returns every token.
-func (s *Service) ListTokens(ctx context.Context) ([]store.Token, error) {
-	tokens, err := s.repo.ListTokens(ctx)
-	return tokens, wrap("list tokens", err)
-}
-
-// RevokeToken revokes a token.
-func (s *Service) RevokeToken(ctx context.Context, actor, id string) error {
-	return wrap("revoke token", s.repo.RevokeToken(ctx, id, &store.AuditRow{Actor: actor, Action: "token.revoke"}))
-}
-
-// RevokeTokenByName revokes the token with that name.
-func (s *Service) RevokeTokenByName(ctx context.Context, actor, name string) error {
-	tok, err := s.repo.GetTokenByName(ctx, name)
-	if err != nil {
-		return wrap("revoke token", err)
-	}
-	return s.RevokeToken(ctx, actor, tok.ID)
-}
-
-func hashToken(plaintext string) string {
-	h := sha256.Sum256([]byte(plaintext))
-	return hex.EncodeToString(h[:])
-}
-
-// ---------------------------------------------------------------------------
-// Indexing and logs
-// ---------------------------------------------------------------------------
-
-// indexProbe is how many chunks one by one a failed batch is retried before
-// the provider is taken for down — the episodes queue's rule
-// (embedEpisodeProbe). It is what tells one text a model cannot take from a
-// model that cannot take any: the first texts alone are tried, and if none
-// is stored the provider is down and the rest are not tried, since against
-// an endpoint that times out every text alone would cost three timeouts.
-const indexProbe = embedEpisodeProbe
-
-// IndexResult is what an attempt to embed the pending chunks did. A chunk
-// the provider refused is not an error of the attempt: it stays pending, as
-// an unembedded chunk does, and the next pass tries it again.
-type IndexResult struct {
-	// Embedded is how many chunks were stored.
-	Embedded int `json:"embedded"`
-	// Failed is how many chunks the provider refused — each tried alone,
-	// once its batch failed — and First says why the first of them was. When
-	// the attempt gave up on the provider, these are the ones it had tried
-	// alone before it did: a fact the error does not carry.
-	Failed int   `json:"failed,omitempty"`
-	First  error `json:"-"`
-	// FailedPaths are the concepts whose chunks were refused, each once, in
-	// the listing's order: identifiers for a log line, never a text.
-	FailedPaths []string `json:"-"`
-}
-
-// refuse counts a chunk the provider would not take.
-func (r *IndexResult) refuse(c *store.PendingChunk, err error) {
-	r.Failed++
-	if r.First == nil {
-		r.First = err
-	}
-	// The listing is in concept order, so a concept's refused chunks are
-	// neighbours: the path is named once.
-	if n := len(r.FailedPaths); n == 0 || r.FailedPaths[n-1] != c.Path {
-		r.FailedPaths = append(r.FailedPaths, c.Path)
-	}
-}
-
-// add sums another step's outcome into r.
-func (r *IndexResult) add(o IndexResult) {
-	r.Embedded += o.Embedded
-	r.Failed += o.Failed
-	if r.First == nil {
-		r.First = o.First
-	}
-	// A concept's chunks can straddle two batches: its path once.
-	if n := len(r.FailedPaths); n > 0 && len(o.FailedPaths) > 0 && r.FailedPaths[n-1] == o.FailedPaths[0] {
-		o.FailedPaths = o.FailedPaths[1:]
-	}
-	r.FailedPaths = append(r.FailedPaths, o.FailedPaths...)
-}
-
-// IndexPending embeds up to batch chunks that still have no embedding, the
-// first in order — one step of IndexPass, and the worker's and the CLI's way
-// to finish what a write or an import left pending. A batch the provider
-// refuses is tried again one chunk at a time, at most indexProbe before the
-// provider is taken for down: a chunk the model cannot embed — alone, after
-// the client's split narrowed the batch to it — does not hold the others
-// back. They are stored, it stays pending, and the result counts it under
-// Failed. The error is nil unless the attempt ended before the batch was
-// through: no provider, the provider not embedding (nothing stored once
-// indexProbe texts were tried alone), the caller's context over, or a store
-// failure; the refused chunks are still counted and named.
-func (s *Service) IndexPending(ctx context.Context, batch int) (IndexResult, error) {
-	step, err := s.indexBatch(ctx, batch, store.ChunkKey{})
-	return step.result, err
-}
-
-// indexStep is one step of a pass: what it did, how many chunks it was
-// given, and where the pass resumes.
-type indexStep struct {
-	result IndexResult
-	// listed is how many chunks the step was given: fewer than the batch is
-	// the end of the pending chunks.
-	listed int
-	// last is the key of the last chunk listed.
-	last store.ChunkKey
-}
-
-// IndexPass is one pass over the pending chunks — the worker's, at start and
-// at every interval, and `capsa index`'s: IndexPending batch by batch in the
-// listing's order, until the end of them. A chunk the provider refused is
-// still pending and sits behind the pass, which does not come back to it:
-// the next pass tries it again. So one slow chunk costs its pass one attempt
-// in one batch, not every batch after it. The error is nil unless the pass
-// ended before the end — the provider down, the caller's context over, or a
-// store failure — and then the result holds what the pass had done, the
-// chunks refused alone counted and named.
-func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error) {
-	if batch <= 0 {
-		batch = 256
-	}
-	var (
-		total IndexResult
-		after store.ChunkKey
-	)
-	for {
-		step, err := s.indexBatch(ctx, batch, after)
-		total.add(step.result)
-		if step.result.Embedded > 0 {
-			s.logger.Info("capsa: embedded pending chunks", "count", step.result.Embedded)
-		}
-		if err != nil || step.listed < batch {
-			return total, err
-		}
-		after = step.last
-	}
-}
-
-// NormalisedWordsPass is one pass over the chunks that have no `text_norm`
-// — written while the word search's normalisation was off (CAPSA_FTS_NORM=1
-// turns it on), and so invisible to the normalised search — page by page,
-// the concepts in key order (page of them at a time), until the end of them:
-// `capsa index`'s, before the vectors. It answers how many it made. With the setting off it does nothing: no
-// property is written. The error is nil unless the pass ended before the
-// end — the caller's context over, or a store failure — and then the count
-// is what it had made. Every page's write is awaited, as any request: the
-// command that runs the pass may exit right after it.
-func (s *Service) NormalisedWordsPass(ctx context.Context, page int) (int, error) {
-	if !s.cfg.NormalisedWords {
-		return 0, nil
-	}
-	if page <= 0 {
-		page = 256
-	}
-	total, after := 0, ""
-	for {
-		made, last, more, err := s.repo.FillTextNorm(ctx, after, page)
-		total += made
-		if err != nil {
-			return total, fmt.Errorf("fill the chunks' normalised words: %w", err)
-		}
-		if !more {
-			return total, nil
-		}
-		after = last
-	}
-}
-
-// indexBatch is one step of a pass: the batch of pending chunks after
-// after, in the listing's order.
-func (s *Service) indexBatch(ctx context.Context, batch int, after store.ChunkKey) (indexStep, error) {
-	if s.embed == nil {
-		return indexStep{}, ErrNoEmbeddings
-	}
-	if batch <= 0 {
-		batch = 256
-	}
-	pending, err := s.repo.ListPendingChunksAfter(ctx, batch, s.chunkIdentity(), after)
-	if err != nil {
-		return indexStep{}, wrap("list pending chunks", err)
-	}
-	step := indexStep{listed: len(pending)}
-	if len(pending) == 0 {
-		return step, nil
-	}
-	last := pending[len(pending)-1]
-	step.last = store.ChunkKey{ConceptID: last.ConceptID, Ord: last.Ord}
-	texts := make([]string, len(pending))
-	for i := range pending {
-		texts[i] = s.chunkInput(&pending[i])
-	}
-	vecs, batchErr := s.embed.Embed(ctx, texts, embed.Document)
-	if batchErr == nil {
-		n, err := s.storeVectors(ctx, pending, vecs)
-		step.result.Embedded = n
-		return step, err
-	}
-	if ctx.Err() != nil {
-		// The caller's own time is over: nothing more is tried.
-		return step, fmt.Errorf("embed pending chunks: %w", ctx.Err())
-	}
-	if len(pending) == 1 {
-		// The batch was that one text, and it failed: tried alone already.
-		// This is the steady state of a chunk the model cannot take, once all
-		// the others have their vectors — every pass finds it, alone, and
-		// refuses it once, not twice.
-		step.result.refuse(&pending[0], batchErr)
-		return step, fmt.Errorf("embed pending chunks: %w", batchErr)
-	}
-	// The batch failed and the caller has time: one chunk at a time. A
-	// provider that is down fails the first few too, and the pass gives up
-	// on it; one that answers stores what it takes, and the rest are refused.
-	for i := range pending {
-		if i >= indexProbe && step.result.Embedded == 0 {
-			return step, fmt.Errorf("embed pending chunks: %w", batchErr)
-		}
-		one, err := s.embed.Embed(ctx, []string{texts[i]}, embed.Document)
-		if ctx.Err() != nil {
-			return step, fmt.Errorf("embed pending chunks: %w", ctx.Err())
-		}
-		if err != nil {
-			step.result.refuse(&pending[i], err)
-			continue
-		}
-		n, err := s.storeVectors(ctx, pending[i:i+1], one)
-		if err != nil {
-			return step, err
-		}
-		step.result.Embedded += n
-	}
-	if step.result.Embedded == 0 {
-		// Nothing was stored, one by one either: the provider is not
-		// embedding, whatever it said. What it refused alone stays counted.
-		return step, fmt.Errorf("embed pending chunks: %w", batchErr)
-	}
-	return step, nil
-}
-
-// storeVectors stores the vectors of the chunks, per concept: its ords with
-// their vectors, and the version its chunks were cut from — the store takes
-// a vector only under that version. Returns how many were stored.
-func (s *Service) storeVectors(ctx context.Context, pending []store.PendingChunk, vecs [][]float32) (int, error) {
-	if len(vecs) != len(pending) {
-		// A provider answers one vector per text or an error (Provider); one
-		// that answers less is refused here, not read past its end.
-		return 0, fmt.Errorf("store embeddings: %d vectors for %d chunks", len(vecs), len(pending))
-	}
-	byConcept := map[int64][]int{}
-	vecsBy := map[int64][][]float32{}
-	versionBy := map[int64]int{}
-	for i, p := range pending {
-		byConcept[p.ConceptID] = append(byConcept[p.ConceptID], p.Ord)
-		vecsBy[p.ConceptID] = append(vecsBy[p.ConceptID], vecs[i])
-		versionBy[p.ConceptID] = p.Version
-	}
-	n := 0
-	for conceptID, ords := range byConcept {
-		stored, err := s.repo.SetChunkEmbeddings(ctx, conceptID, versionBy[conceptID], s.chunkIdentity(), ords, vecsBy[conceptID])
-		if err != nil {
-			return n, fmt.Errorf("store embeddings: %w", err)
-		}
-		n += stored // a concept written again meanwhile kept its old vectors out: those chunks are the new write's to embed
-	}
-	return n, nil
-}
-
-// Stats is the experiment's dashboard: bundles and their indexing state, the
-// query log aggregates, and the token count.
-type Stats struct {
-	Bundles []BundleInfo       `json:"bundles"`
-	Queries []store.QueryStats `json:"queries"`
-	Tokens  int                `json:"tokens"`
-	// StaleEmbeddings counts the chunks whose vector the configured model
-	// did not make — another model's (not ranked), or of no recorded model
-	// (ranked as if the configured model made it) — waiting to be made again
-	// by the worker or `capsa index`. Zero without a provider.
-	StaleEmbeddings int `json:"stale_embeddings"`
-	// Resends is what this process's write sender counted: the requests it
-	// took, the sends that followed a transaction conflict (another writer
-	// grew the audit counter first), and the writes that ended in ErrConflict.
-	// A counter of the process — the server's own through the admin API, a
-	// command's own through `capsa stats` — never of the graph.
-	Resends store.ResendStats `json:"resends"`
-}
-
-// Stats returns the aggregates. It folds a small page of the query log
-// first (foldQueryLogAt), so the statistics are read off the counters.
-func (s *Service) Stats(ctx context.Context) (*Stats, error) {
-	bundles, err := s.ListBundles(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s.foldQueryLogAt(ctx, time.Now())
-	queries, err := s.repo.QueryStats(ctx)
-	if err != nil {
-		return nil, wrap("query stats", err)
-	}
-	tokens, err := s.ListTokens(ctx)
-	if err != nil {
-		return nil, err
-	}
-	stale, err := s.StaleEmbeddings(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return &Stats{Bundles: bundles, Queries: queries, Tokens: len(tokens), StaleEmbeddings: stale, Resends: s.repo.Resends()}, nil
-}
-
-// Stats' fold of the query log: a page of statsFoldRows rows while a page
-// comes back full, at most statsFoldPages. The janitor's pass folds the
-// log's bulk (store.QueryLogFoldPage a pass); this one keeps the fold
-// moving between two passes. It does not make a backlog cheap: the
-// statistics walk every unfolded row — Stats is 5.3 s over 100,000 of them
-// and 4.8 ms once they are folded (2026-12-05,
-// BenchmarkH1StatsAfterFold) — so the janitor's pass is what clears one. A
-// page of this size is 12.6 / 16.6 ms p50 / p95 behind 10,000 rows
-// (BenchmarkH1FoldSmall): its requests more than its rows.
-const (
-	statsFoldRows  = 100
-	statsFoldPages = 5
-)
-
-// FoldQueryLog folds at most limit rows of the query log into its counters
-// and returns how many it took — the janitor's pass. Rows younger than the
-// store's grace stay for the next page, and a page that landed already is
-// 0 rows and no error.
-func (s *Service) FoldQueryLog(ctx context.Context, limit int) (int, error) {
-	n, err := s.repo.FoldQueryLog(ctx, limit, time.Now())
-	if err != nil {
-		return 0, wrap("the query log's fold", err)
-	}
-	return n, nil
-}
-
-// prunePages bounds a pass of the retention: pages of
-// store.QueryLogPrunePage rows while one comes back full, at most this
-// many — ten thousand rows a pass.
-const prunePages = 10
-
-// PruneQueryLog deletes the query log's rows older than before — folded
-// rows only, the store's rule — and returns how many it deleted: the
-// janitor's retention. A pass takes at most prunePages pages; the rest is
-// the next pass's.
-func (s *Service) PruneQueryLog(ctx context.Context, before time.Time) (int, error) {
-	deleted := 0
-	for range prunePages {
-		n, err := s.repo.PruneQueryLog(ctx, before, store.QueryLogPrunePage)
-		if err != nil {
-			return deleted, wrap("the query log's prune", err)
-		}
-		deleted += n
-		if n < store.QueryLogPrunePage {
-			break
-		}
-	}
-	return deleted, nil
-}
-
-// foldQueryLogAt is Stats' fold, on the clock it is given. It never fails
-// Stats: with nothing folded the statistics are read off the unfolded tail,
-// and a fold that fails is logged — by the error, which carries a code.
-func (s *Service) foldQueryLogAt(ctx context.Context, now time.Time) {
-	for page := range statsFoldPages {
-		n, err := s.repo.FoldQueryLog(ctx, statsFoldRows, now)
-		if err != nil {
-			s.logger.Warn("capsa: the query log's fold failed", "page", page, "error", err)
-			return
-		}
-		if n < statsFoldRows {
-			return
-		}
-	}
-}
-
-// RecentQueries returns the newest logged searches (the admin log view).
-func (s *Service) RecentQueries(ctx context.Context, limit int) ([]store.QueryLogEntry, error) {
-	queries, err := s.repo.RecentQueries(ctx, min(max(limit, 1), 1000))
-	return queries, wrap("recent queries", err)
-}
-
-// QueryPage is one page of the query log, newest first, with the cursor of
-// the next page: the last row's id when more follow, 0 at the end.
-type QueryPage struct {
-	Queries []store.QueryLogEntry `json:"queries"`
-	Next    int64                 `json:"next"`
-	HasMore bool                  `json:"has_more"`
-}
-
-// Queries returns the newest logged searches, newest first — below the id
-// before when it is above zero — of one tool and one mode when named. The
-// log carries no bundle, so nothing filters by one. limit as on the feed.
-func (s *Service) Queries(ctx context.Context, before int64, tool, mode string, limit int) (*QueryPage, error) {
-	limit = feedLimit(limit)
-	rows, err := s.repo.QueriesBefore(ctx, before, tool, mode, limit+1)
-	if err != nil {
-		return nil, wrap("queries", err)
-	}
-	page := &QueryPage{Queries: []store.QueryLogEntry{}}
-	if len(rows) > limit {
-		rows, page.HasMore = rows[:limit], true
-	}
-	page.Queries = rows
-	if page.HasMore {
-		page.Next = rows[len(rows)-1].ID
-	}
-	return page, nil
-}
-
-// QueryByID is one logged search by its id: what a history row re-runs
-// from, read by its number. ErrNotFound when no row has the id.
-func (s *Service) QueryByID(ctx context.Context, id int64) (store.QueryLogEntry, error) {
-	entry, err := s.repo.QueryByID(ctx, id)
-	return entry, wrap("query by id", err)
-}
-
-// RecentAudit returns the newest audit rows.
-func (s *Service) RecentAudit(ctx context.Context, limit int) ([]store.AuditEntry, error) {
-	audit, err := s.repo.RecentAudit(ctx, min(max(limit, 1), 1000))
-	return audit, wrap("recent audit", err)
 }

@@ -260,7 +260,7 @@ func TestFreePorts(t *testing.T) {
 	require.NotEqual(t, a.http, a.grpc)
 	b, err := freePorts(context.Background())
 	require.NoError(t, err)
-	require.False(t, a == b, "the first pair was released")
+	require.NotEqual(t, a, b, "the first pair was released")
 }
 
 // The tail keeps the last lines of a process's output, for a failure's

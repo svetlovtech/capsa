@@ -53,12 +53,12 @@ func TestAdminChanges(t *testing.T) {
 	svc, h, admin, _ := inboxAPI(t, nil)
 	tok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
-	for _, slug := range []string{"ops", "beta"} {
+	for _, slug := range []string{slugOps, slugBeta} {
 		_, err = svc.CreateBundle(t.Context(), "admin", slug, "", "")
 		require.NoError(t, err)
 	}
 
-	r := call(t, h, "GET", "/api/admin/changes", admin, "")
+	r := call(t, h, methodGET, "/api/admin/changes", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body := r.obj()
 	assert.Empty(t, body["changes"], "the baseline is not a replay of the log")
@@ -66,10 +66,10 @@ func TestAdminChanges(t *testing.T) {
 	head := num(t, body["next"])
 	assert.Positive(t, head, "the bundles' rows are the log's, and are not changes")
 
-	putNote(t, svc, tok, "ops", "notes/a", "first")
-	putNote(t, svc, tok, "beta", "notes/b", "second")
+	putNote(t, svc, tok, slugOps, "notes/a", "first")
+	putNote(t, svc, tok, slugBeta, "notes/b", "second")
 
-	r = call(t, h, "GET", fmt.Sprintf("/api/admin/changes?since=%d", head), admin, "")
+	r = call(t, h, methodGET, fmt.Sprintf("/api/admin/changes?since=%d", head), admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body = r.obj()
 	changes := rowsOf(t, body["changes"])
@@ -77,16 +77,16 @@ func TestAdminChanges(t *testing.T) {
 	first := changes[0]
 	assert.Equal(t, "concept.put", first["kind"])
 	assert.Equal(t, "notes/a", first["path"])
-	assert.Equal(t, "ops", first["bundle"])
+	assert.Equal(t, slugOps, first["bundle"])
 	assert.Equal(t, "admin", first["actor"], "the token's name, an identifier")
-	assert.Equal(t, float64(1), first["version"])
+	assert.InDelta(t, float64(1), first["version"], 0)
 	assert.Contains(t, first, "cursor")
 	assert.Contains(t, first, "at")
 	assert.NotContains(t, first, "detail", "a row of the feed opens no body")
 	assert.Equal(t, false, body["has_more"])
 	assert.Equal(t, changes[1]["cursor"], body["next"], "the page ends at its last change")
 
-	r = call(t, h, "GET", fmt.Sprintf("/api/admin/changes?since=%d&limit=1", head), admin, "")
+	r = call(t, h, methodGET, fmt.Sprintf("/api/admin/changes?since=%d&limit=1", head), admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body = r.obj()
 	changes = rowsOf(t, body["changes"])
@@ -95,7 +95,7 @@ func TestAdminChanges(t *testing.T) {
 	assert.Equal(t, true, body["has_more"])
 	assert.Equal(t, changes[0]["cursor"], body["next"])
 
-	r = call(t, h, "GET", "/api/admin/changes?since=0&bundle=beta", admin, "")
+	r = call(t, h, methodGET, "/api/admin/changes?since=0&bundle=beta", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	changes = rowsOf(t, r.obj()["changes"])
 	require.Len(t, changes, 1, "the page is the bundle's, from the beginning")
@@ -103,7 +103,7 @@ func TestAdminChanges(t *testing.T) {
 
 	// The first page of a filter is the filter's own newest: newest first,
 	// whatever other bundles wrote after it; next is the head of the whole log.
-	r = call(t, h, "GET", "/api/admin/changes?newest&bundle=beta", admin, "")
+	r = call(t, h, methodGET, "/api/admin/changes?newest&bundle=beta", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body = r.obj()
 	changes = rowsOf(t, body["changes"])
@@ -112,7 +112,7 @@ func TestAdminChanges(t *testing.T) {
 	assert.Equal(t, false, body["has_more"])
 	assert.GreaterOrEqual(t, num(t, body["next"]), head, "the head of the whole log, where a poll resumes")
 
-	r = call(t, h, "GET", "/api/admin/changes?newest&limit=1", admin, "")
+	r = call(t, h, methodGET, "/api/admin/changes?newest&limit=1", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body = r.obj()
 	changes = rowsOf(t, body["changes"])
@@ -120,34 +120,34 @@ func TestAdminChanges(t *testing.T) {
 	assert.Equal(t, "notes/b", changes[0]["path"], "the newest first")
 	assert.Equal(t, true, body["has_more"])
 
-	reader, _, err := svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
 	for name, tc := range map[string]struct {
 		path, bearer string
 		want         int
 	}{
-		"a cursor that is no number": {"/api/admin/changes?since=x", admin, http.StatusBadRequest},
-		"a cursor beside newest":     {"/api/admin/changes?newest&since=0", admin, http.StatusBadRequest},
-		"an unknown bundle":          {"/api/admin/changes?bundle=ghost", admin, http.StatusNotFound},
-		"a read token":               {"/api/admin/changes", reader, http.StatusForbidden},
+		detailCursorNotANumber:   {"/api/admin/changes?since=x", admin, http.StatusBadRequest},
+		"a cursor beside newest": {"/api/admin/changes?newest&since=0", admin, http.StatusBadRequest},
+		caseUnknownBundle:        {"/api/admin/changes?bundle=ghost", admin, http.StatusNotFound},
+		caseReadToken:            {"/api/admin/changes", reader, http.StatusForbidden},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, call(t, h, "GET", tc.path, tc.bearer, "").status)
+			assert.Equal(t, tc.want, call(t, h, methodGET, tc.path, tc.bearer, "").status)
 		})
 	}
 
-	restricted, _, err := svc.CreateToken(t.Context(), "test", "restricted", []string{store.ScopeAdmin}, []string{"ops"})
+	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "restricted", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
-	r = call(t, h, "GET", "/api/admin/changes?since=0", restricted, "")
+	r = call(t, h, methodGET, "/api/admin/changes?since=0", restricted, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	changes = rowsOf(t, r.obj()["changes"])
 	require.Len(t, changes, 1, "only its own bundle's change")
 	assert.Equal(t, "notes/a", changes[0]["path"])
-	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/changes?bundle=beta", restricted, "").status)
-	changes = rowsOf(t, call(t, h, "GET", "/api/admin/changes?newest", restricted, "").obj()["changes"])
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/changes?bundle=beta", restricted, "").status)
+	changes = rowsOf(t, call(t, h, methodGET, "/api/admin/changes?newest", restricted, "").obj()["changes"])
 	require.Len(t, changes, 1, "the newest page holds the token's restriction too")
 	assert.Equal(t, "notes/a", changes[0]["path"])
-	assert.Equal(t, http.StatusForbidden, call(t, h, "GET", "/api/admin/audit", restricted, "").status,
+	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, urlAudit, restricted, "").status,
 		"the audit log stays the whole installation's")
 }
 
@@ -159,10 +159,10 @@ func TestAdminAuditFromCursor(t *testing.T) {
 	svc, h, admin, _ := inboxAPI(t, nil)
 	tok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
-	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
+	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
 	require.NoError(t, err)
 
-	r := call(t, h, "GET", "/api/admin/audit?limit=2", admin, "")
+	r := call(t, h, methodGET, "/api/admin/audit?limit=2", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body := r.obj()
 	rows := rowsOf(t, body["audit"])
@@ -172,11 +172,11 @@ func TestAdminAuditFromCursor(t *testing.T) {
 	assert.Equal(t, rows[0]["id"], body["next"])
 	assert.NotContains(t, body, "has_more", "the first page is the newest rows, cut by the limit")
 
-	putNote(t, svc, tok, "ops", "notes/a", "first")
-	putNote(t, svc, tok, "ops", "notes/b", "second")
+	putNote(t, svc, tok, slugOps, "notes/a", "first")
+	putNote(t, svc, tok, slugOps, "notes/b", "second")
 
 	since := num(t, rows[0]["id"])
-	r = call(t, h, "GET", fmt.Sprintf("/api/admin/audit?since=%d", since), admin, "")
+	r = call(t, h, methodGET, fmt.Sprintf("/api/admin/audit?since=%d", since), admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body = r.obj()
 	fresh := rowsOf(t, body["audit"])
@@ -187,7 +187,7 @@ func TestAdminAuditFromCursor(t *testing.T) {
 	assert.Equal(t, false, body["has_more"])
 	assert.Equal(t, fresh[1]["id"], body["next"])
 
-	r = call(t, h, "GET", fmt.Sprintf("/api/admin/audit?since=%d&limit=1", since), admin, "")
+	r = call(t, h, methodGET, fmt.Sprintf("/api/admin/audit?since=%d&limit=1", since), admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body = r.obj()
 	require.Len(t, body["audit"], 1)
@@ -195,28 +195,28 @@ func TestAdminAuditFromCursor(t *testing.T) {
 	assert.Equal(t, fresh[0]["id"], body["next"])
 
 	end := num(t, fresh[1]["id"])
-	r = call(t, h, "GET", fmt.Sprintf("/api/admin/audit?since=%d", end), admin, "")
+	r = call(t, h, methodGET, fmt.Sprintf("/api/admin/audit?since=%d", end), admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body = r.obj()
 	assert.Empty(t, body["audit"], "nothing after the last row")
 	assert.Equal(t, false, body["has_more"])
-	assert.Equal(t, float64(end), body["next"], "an empty page stays at its cursor")
+	assert.InDelta(t, float64(end), body["next"], 0, "an empty page stays at its cursor")
 
-	reader, _, err := svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	restricted, _, err := svc.CreateToken(t.Context(), "test", "restricted", []string{store.ScopeAdmin}, []string{"ops"})
+	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "restricted", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	for name, tc := range map[string]struct {
 		path, bearer string
 		want         int
 	}{
-		"a cursor that is no number": {"/api/admin/audit?since=x", admin, http.StatusBadRequest},
-		"a read token":               {"/api/admin/audit", reader, http.StatusForbidden},
-		"a restricted admin token":   {"/api/admin/audit", restricted, http.StatusForbidden},
-		"a restricted token's page":  {"/api/admin/audit?since=0", restricted, http.StatusForbidden},
+		detailCursorNotANumber:      {"/api/admin/audit?since=x", admin, http.StatusBadRequest},
+		caseReadToken:               {urlAudit, reader, http.StatusForbidden},
+		"a restricted admin token":  {urlAudit, restricted, http.StatusForbidden},
+		"a restricted token's page": {"/api/admin/audit?since=0", restricted, http.StatusForbidden},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, call(t, h, "GET", tc.path, tc.bearer, "").status)
+			assert.Equal(t, tc.want, call(t, h, methodGET, tc.path, tc.bearer, "").status)
 		})
 	}
 }
@@ -229,24 +229,24 @@ func TestAdminChangesLogsNoContent(t *testing.T) {
 	svc, h, admin, logs := inboxAPI(t, nil)
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "notes.md"), []byte(fmt.Sprintf(feedNote, secret)), 0o644))
-	_, err := svc.ImportBundle(t.Context(), "import", root, "ops", false, false)
+	_, err := svc.ImportBundle(t.Context(), "import", root, slugOps, false, false)
 	require.NoError(t, err)
 	require.Contains(t, logs.String(), "capsa: bundle imported", "the service's lines are captured")
 
-	r := call(t, h, "GET", "/api/admin/changes?since=0", admin, "")
+	r := call(t, h, methodGET, "/api/admin/changes?since=0", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	require.NotEmpty(t, rowsOf(t, r.obj()["changes"]))
 	assert.NotContains(t, r.raw, secret, "the feed carries no body")
 	assert.NotContains(t, r.raw, `"detail"`, "nor a detail: identifiers and a version")
 	for name, path := range map[string]string{
 		"the feed":        "/api/admin/changes?since=0",
-		"the first page":  "/api/admin/audit",
+		"the first page":  urlAudit,
 		"the audit page":  "/api/admin/audit?since=0",
 		"the audit limit": "/api/admin/audit?since=0&limit=1",
 	} {
-		assert.Equal(t, http.StatusOK, call(t, h, "GET", path, admin, "").status, name)
+		assert.Equal(t, http.StatusOK, call(t, h, methodGET, path, admin, "").status, name)
 	}
-	r = call(t, h, "GET", "/api/admin/audit?since=0", admin, "")
+	r = call(t, h, methodGET, "/api/admin/audit?since=0", admin, "")
 	assert.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.NotContains(t, r.raw, secret, "the audit's detail opens no body either")
 	assert.NotContains(t, logs.String(), secret)

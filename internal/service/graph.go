@@ -96,38 +96,82 @@ func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = defaultGraphNodes
-	}
-	limit = min(limit, maxGraphNodes)
 	nodes, edges, err := s.repo.BundleGraph(ctx, b.ID)
 	if err != nil {
 		return nil, wrap("graph", err)
 	}
-	pathOf := make(map[int64]string, len(nodes))
-	drawn := make([]*store.GraphNode, 0, len(nodes))
-	// aStar is the set of the concepts the map draws.
-	aStar := make(map[int64]bool, len(nodes))
-	g := &Graph{Bundle: b.Slug, Nodes: []GraphNode{}, Links: []GraphLink{}}
+	return graphOf(b.Slug, nodes, edges, graphLimit(opts.Limit)), nil
+}
+
+// graphLimit is how many stars the map draws at most: the default for 0 or a
+// negative number, and never more than the largest.
+func graphLimit(limit int) int {
+	if limit <= 0 {
+		return defaultGraphNodes
+	}
+	return min(limit, maxGraphNodes)
+}
+
+// graphOf is the map of a bundle's graph as the store read it: whole and in
+// path order under the limit, ranked by degree and cut over it, with the
+// counts the answer carries.
+func graphOf(slug string, nodes []store.GraphNode, edges []store.GraphLink, limit int) *Graph {
+	g := &Graph{Bundle: slug, Nodes: []GraphNode{}, Links: []GraphLink{}}
+	drawn, pathOf := drawnNodes(nodes, g)
+	rank := rankAmong(drawn, edges)
+	g.Total = len(drawn)
+	drawn = cutDrawn(drawn, rank, limit, g)
+	g.LeftOut = g.Total - len(drawn)
+	stars, at := graphStars(drawn)
+	g.Links = linkLines(edges, pathOf, at, stars)
+	countStars(stars, g)
+	// The lines in path order — by their ends, a kind the tie — as the stars
+	// are: the engine's order of its edges is nobody's.
+	slices.SortFunc(g.Links, func(a, b GraphLink) int {
+		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To), cmp.Compare(a.Kind, b.Kind))
+	})
+	g.Nodes = stars
+	return g
+}
+
+// drawnNodes is the concepts the map draws — current or deprecated, in the
+// store's order — and every node's path by its id, which a line needs for an
+// end that is not drawn. A task is not drawn and is counted apart, in the
+// map's Tasks.
+func drawnNodes(nodes []store.GraphNode, g *Graph) (drawn []*store.GraphNode, pathOf map[int64]string) {
+	pathOf = make(map[int64]string, len(nodes))
+	drawn = make([]*store.GraphNode, 0, len(nodes))
 	for i := range nodes {
 		pathOf[nodes[i].ID] = nodes[i].Path
 		switch {
 		case nodes[i].Type == okf.TaskType:
 			g.Tasks++
-		case nodes[i].Status == okf.StatusDraft || nodes[i].Status == okf.StatusStable || nodes[i].Status == okf.StatusDeprecated:
+		case isDrawn(nodes[i].Status):
 			drawn = append(drawn, &nodes[i])
-			aStar[nodes[i].ID] = true
 		}
 		// Anything else — a concept that is neither a task nor current nor
 		// deprecated — is not drawn and not counted: its links end in a stub.
 	}
-	g.Total = len(drawn)
-	// rank is a concept's links to the other concepts the map draws, tasks
-	// apart and before anything is cut — the degree the map shows when the
-	// whole bundle fits, and what the cut ranks by. The store's own counts
-	// include the links to and from a task, which is not drawn.
-	rank := make(map[int64]int, len(nodes))
+	return drawn, pathOf
+}
+
+// isDrawn says whether a concept's status is one the map draws: draft,
+// stable or deprecated.
+func isDrawn(status string) bool {
+	return status == okf.StatusDraft || status == okf.StatusStable || status == okf.StatusDeprecated
+}
+
+// rankAmong is a concept's links to the other concepts the map draws — tasks
+// apart and before anything is cut — the degree the map shows when the whole
+// bundle fits, and what the cut ranks by. The store's own counts include the
+// links to and from a task, which is not drawn. An edge the store answers
+// twice counts once.
+func rankAmong(drawn []*store.GraphNode, edges []store.GraphLink) map[int64]int {
+	aStar := make(map[int64]bool, len(drawn))
+	for _, n := range drawn {
+		aStar[n.ID] = true
+	}
+	rank := make(map[int64]int, len(drawn))
 	seen := make(map[store.GraphLink]bool, len(edges))
 	for _, e := range edges {
 		if seen[e] || !aStar[e.From] || !aStar[e.To] {
@@ -137,16 +181,29 @@ func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts
 		rank[e.From]++
 		rank[e.To]++
 	}
+	return rank
+}
+
+// cutDrawn is the concepts the map draws when the bundle is over the limit:
+// ranked by degree — the most linked first, a tie in path order — and cut to
+// the limit, the map saying so (truncated). Under the limit they stay in
+// path order, whole.
+func cutDrawn(drawn []*store.GraphNode, rank map[int64]int, limit int, g *Graph) []*store.GraphNode {
 	g.Truncated = len(drawn) > limit
-	if g.Truncated {
-		slices.SortFunc(drawn, func(a, b *store.GraphNode) int {
-			return cmp.Or(cmp.Compare(rank[b.ID], rank[a.ID]), cmp.Compare(a.Path, b.Path))
-		})
-		drawn = drawn[:limit]
+	if !g.Truncated {
+		return drawn
 	}
-	g.LeftOut = g.Total - len(drawn)
-	at := make(map[string]int, len(drawn))
-	stars := make([]GraphNode, len(drawn))
+	slices.SortFunc(drawn, func(a, b *store.GraphNode) int {
+		return cmp.Or(cmp.Compare(rank[b.ID], rank[a.ID]), cmp.Compare(a.Path, b.Path))
+	})
+	return drawn[:limit]
+}
+
+// graphStars is one star per concept drawn, in their order, and each star's
+// place by the concept's path.
+func graphStars(drawn []*store.GraphNode) (stars []GraphNode, at map[string]int) {
+	at = make(map[string]int, len(drawn))
+	stars = make([]GraphNode, len(drawn))
 	for i, n := range drawn {
 		at[n.Path] = i
 		stars[i] = GraphNode{
@@ -154,7 +211,16 @@ func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts
 			Chunks: n.Chunks, WaitingEpisode: n.Waiting, Version: int(n.Version), UpdatedAt: n.UpdatedAt,
 		}
 	}
-	seenPath := make(map[GraphLink]bool, len(edges))
+	return stars, at
+}
+
+// linkLines is the map's lines — only between two drawn concepts, an edge
+// the store answers twice once — and each star's ends counted with them: a
+// link in and a link out, and a stub for an edge with one end outside the
+// map (a task, a concept not drawn, or one the cut left out).
+func linkLines(edges []store.GraphLink, pathOf map[int64]string, at map[string]int, stars []GraphNode) []GraphLink {
+	seen := make(map[GraphLink]bool, len(edges))
+	links := []GraphLink{}
 	for _, e := range edges {
 		from, to := pathOf[e.From], pathOf[e.To]
 		fi, fromDrawn := at[from]
@@ -162,11 +228,11 @@ func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts
 		switch {
 		case fromDrawn && toDrawn:
 			l := GraphLink{From: from, To: to, Kind: e.Kind}
-			if seenPath[l] {
+			if seen[l] {
 				continue
 			}
-			seenPath[l] = true
-			g.Links = append(g.Links, l)
+			seen[l] = true
+			links = append(links, l)
 			stars[fi].LinksOut++
 			stars[ti].LinksIn++
 		case fromDrawn:
@@ -175,17 +241,16 @@ func (s *Service) Graph(ctx context.Context, tok *store.Token, slug string, opts
 			stars[ti].Stubs++
 		}
 	}
+	return links
+}
+
+// countStars gives each star its degree and counts the map's islands — the
+// drawn concepts with no link and no stub.
+func countStars(stars []GraphNode, g *Graph) {
 	for i := range stars {
 		stars[i].Degree = stars[i].LinksIn + stars[i].LinksOut
 		if stars[i].Degree == 0 && stars[i].Stubs == 0 {
 			g.Islands++
 		}
 	}
-	// The lines in path order — by their ends, a kind the tie — as the stars
-	// are: the engine's order of its edges is nobody's.
-	slices.SortFunc(g.Links, func(a, b GraphLink) int {
-		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To), cmp.Compare(a.Kind, b.Kind))
-	})
-	g.Nodes = stars
-	return g, nil
 }

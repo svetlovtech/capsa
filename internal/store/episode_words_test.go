@@ -17,7 +17,7 @@ import (
 func TestSearchEpisodeWordsFindsTheWaitingEpisodes(t *testing.T) {
 	r := New(testdb.New(t))
 	ctx := t.Context()
-	b, other := seedBundle(t, r, "kb"), seedBundle(t, r, "other")
+	b, other := seedBundle(t, r, "kb"), seedBundle(t, r, slugOther)
 	harbor := insertEpisode(t, r, b.ID, "harbor lighthouse registry instance health")
 	twice := insertEpisode(t, r, b.ID, "harbor harbor lighthouse registry") //nolint:dupword // said twice on purpose: the term frequency ranks it first
 	rent := insertEpisode(t, r, b.ID, "rent apartments port eight thousand")

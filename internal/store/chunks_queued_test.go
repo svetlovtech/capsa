@@ -25,9 +25,9 @@ import (
 // its ordinal, the flag and its place in the order.
 func chunkFlags(t *testing.T, r *Repo) []Row {
 	t.Helper()
-	rows, err := r.Rows(t.Context(), NewPage(helixdb.LabelChunk).Limit(0).Props("$id", "ord", "pending", "queued", "embedding_model"))
+	rows, err := r.Rows(t.Context(), NewPage(helixdb.LabelChunk).Limit(0).Props("$id", chunkOrdProp, chunkPendingProp, "queued", "embedding_model"))
 	require.NoError(t, err)
-	slices.SortFunc(rows, func(a, b Row) int { return a.Int("ord") - b.Int("ord") })
+	slices.SortFunc(rows, func(a, b Row) int { return a.Int(chunkOrdProp) - b.Int(chunkOrdProp) })
 	for i := range rows {
 		require.NoError(t, rows[i].Err())
 	}
@@ -48,7 +48,7 @@ func TestAPendingChunkCarriesItsPlaceAndLosesItWithItsVector(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page, 2, "listed after its write")
 	for i, row := range chunkFlags(t, r) {
-		assert.True(t, row.Bool("pending"))
+		assert.True(t, row.Bool(chunkPendingProp))
 		assert.Equal(t, queuedOf("kb/a", i), row.Str("queued"), "chunk %d", i)
 	}
 
@@ -59,7 +59,7 @@ func TestAPendingChunkCarriesItsPlaceAndLosesItWithItsVector(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, page, "not after its vector")
 	for i, row := range chunkFlags(t, r) {
-		assert.False(t, row.Bool("pending"), "chunk %d", i)
+		assert.False(t, row.Bool(chunkPendingProp), "chunk %d", i)
 		assert.False(t, row.Has("queued"), "chunk %d: the place goes with the flag", i)
 	}
 
@@ -68,8 +68,8 @@ func TestAPendingChunkCarriesItsPlaceAndLosesItWithItsVector(t *testing.T) {
 	w := newWrite("seed_a_chunk_without_a_place")
 	w.Bind("cn", ByID(w.I64s("ids", []int64{res.ID})))
 	w.Bind("k", helix.G().N(helix.NodeVar("cn")).AddN(helixdb.LabelChunk, helix.Props{
-		helix.Prop("ord", helix.ExprVal(int64(5))), helix.Prop("heading", helix.ExprVal("h")),
-		helix.Prop("text", helix.ExprVal("t")), helix.Prop("pending", helix.ExprVal(true)),
+		helix.Prop(chunkOrdProp, helix.ExprVal(int64(5))), helix.Prop(chunkHeadingProp, helix.ExprVal("h")),
+		helix.Prop(chunkTextProp, helix.ExprVal("t")), helix.Prop(chunkPendingProp, helix.ExprVal(true)),
 	}))
 	w.Bind("e", helix.G().N(helix.NodeVar("cn")).AddE(helixdb.EdgeHasChunk, helix.NodeVar("k"), nil))
 	mustSend(t, r, w)
@@ -94,7 +94,7 @@ func TestAKeptChunkKeepsItsPlaceWhilePending(t *testing.T) {
 	n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0}, [][]float32{unit(1)})
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
-	n, err = r.SetChunkEmbeddings(ctx, res.ID, 1, "old", []int{1}, [][]float32{unit(2)})
+	n, err = r.SetChunkEmbeddings(ctx, res.ID, 1, pathOld, []int{1}, [][]float32{unit(2)})
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 	// For the model m, y's vector is another model's: the listing adopts and
@@ -113,12 +113,12 @@ func TestAKeptChunkKeepsItsPlaceWhilePending(t *testing.T) {
 	require.Equal(t, 2, rewritten.Version)
 	rows := chunkFlags(t, r)
 	require.Len(t, rows, 2, "the old chunks are replaced")
-	assert.False(t, rows[0].Bool("pending"), "x keeps a vector of the model's: not pending")
+	assert.False(t, rows[0].Bool(chunkPendingProp), "x keeps a vector of the model's: not pending")
 	assert.False(t, rows[0].Has("queued"), "and has no place")
 	assert.Equal(t, "m", rows[0].Str("embedding_model"))
-	assert.True(t, rows[1].Bool("pending"), "y keeps a vector to be made again: pending")
+	assert.True(t, rows[1].Bool(chunkPendingProp), "y keeps a vector to be made again: pending")
 	assert.Equal(t, "kb/a 000001", rows[1].Str("queued"), "with its place")
-	assert.Equal(t, "old", rows[1].Str("embedding_model"), "and the vector is kept")
+	assert.Equal(t, pathOld, rows[1].Str("embedding_model"), "and the vector is kept")
 	page, err = r.ListPendingChunks(ctx, 10, "m")
 	require.NoError(t, err)
 	require.Len(t, page, 1, "y again, after the rewrite")
@@ -147,16 +147,16 @@ func TestTheAdoptPassFlagsMoreChunksThanOneRequestHolds(t *testing.T) {
 		res, err := h1WriteChunks(ctx, r, kb.ID, fmt.Sprintf("h1-adopt/%02d", i), each, 0)
 		require.NoError(t, err)
 		ids[i] = res.ID
-		n, err := r.SetChunkEmbeddings(ctx, res.ID, res.Version, "old", ordsOf(each), unitsOf(each))
+		n, err := r.SetChunkEmbeddings(ctx, res.ID, res.Version, pathOld, ordsOf(each), unitsOf(each))
 		require.NoError(t, err)
 		require.Equal(t, each, n)
 	}
-	page, err := r.ListPendingChunks(ctx, 1, "new")
+	page, err := r.ListPendingChunks(ctx, 1, modelNew)
 	require.NoError(t, err)
 	require.Len(t, page, 1)
 	assert.Equal(t, "h1-adopt/00", page[0].Path, "the first key")
 
-	rows, err := r.Rows(ctx, NewPage(helixdb.LabelChunk).Eq("pending", true).Limit(0).Props("queued"))
+	rows, err := r.Rows(ctx, NewPage(helixdb.LabelChunk).Eq(chunkPendingProp, true).Limit(0).Props("queued"))
 	require.NoError(t, err)
 	require.Len(t, rows, concepts*each)
 	for i := range rows {
@@ -165,7 +165,7 @@ func TestTheAdoptPassFlagsMoreChunksThanOneRequestHolds(t *testing.T) {
 	}
 	seen, after, total := map[string]bool{}, ChunkKey{}, 0
 	for {
-		page, err = r.ListPendingChunksAfter(ctx, 64, "new", after)
+		page, err = r.ListPendingChunksAfter(ctx, 64, modelNew, after)
 		require.NoError(t, err)
 		for _, c := range page {
 			assert.False(t, seen[queuedOf("kb/"+c.Path, c.Ord)], "a chunk is listed once")
@@ -180,7 +180,7 @@ func TestTheAdoptPassFlagsMoreChunksThanOneRequestHolds(t *testing.T) {
 	assert.Equal(t, concepts*each, total, "the whole corpus is listed again for the new model")
 	// And nothing is left to flag: a second adoption of the same model is
 	// the marker's one read, and the chunks keep what the first one wrote.
-	n, err := r.CountStaleEmbeddings(ctx, "", "old")
+	n, err := r.CountStaleEmbeddings(ctx, "", pathOld)
 	require.NoError(t, err)
 	assert.Equal(t, 0, n, "nothing is stale for the model that made the vectors")
 }
@@ -241,7 +241,7 @@ func TestThePendingPageIsASeekAtDepth(t *testing.T) {
 	checks, err := r.client.Diagnostics(ctx)
 	require.NoError(t, err)
 	for _, check := range checks {
-		if check.Category == "queries" {
+		if check.Category == categoryQueries {
 			t.Logf("diagnostics %s [%s]: %s", check.ID, check.Status, check.Detail)
 			assert.NotContains(t, check.Detail, "Chunk.$id", "%s: no query of the store ranges over the chunk nodes' ids", check.ID)
 		}

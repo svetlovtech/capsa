@@ -4,7 +4,6 @@ package testlock
 
 import (
 	"bufio"
-	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -56,7 +55,7 @@ func TestTheLockOfAServerIsHeldAcrossProcesses(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = probe.Close() })
 	err = syscall.Flock(int(probe.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	require.True(t, errors.Is(err, syscall.EWOULDBLOCK), "the lock is the helper's: %v", err)
+	require.ErrorIs(t, err, syscall.EWOULDBLOCK, "the lock is the helper's: %v", err)
 
 	// The test's lock waits — in its own goroutine, since it blocks — and
 	// takes the lock once the helper lets go.

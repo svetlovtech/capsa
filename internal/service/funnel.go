@@ -102,41 +102,82 @@ func (s *Service) QueueFunnel(ctx context.Context, tok *store.Token, slug string
 	if err := visible(tok, b); err != nil {
 		return nil, err
 	}
+	days, err = funnelDays(days)
+	if err != nil {
+		return nil, err
+	}
+	w := dayWindow(now, days)
+	waiting, cutWaiting, err := s.repo.WaitingTicks(ctx, b.ID, MaxFunnelRows)
+	if err != nil {
+		return nil, fmt.Errorf("queue funnel: %w", err)
+	}
+	marks, cutMarks, err := s.repo.MarkTicks(ctx, b.ID, w.since, w.until, MaxFunnelRows)
+	if err != nil {
+		return nil, fmt.Errorf("queue funnel: %w", err)
+	}
+	out := &QueueFunnel{
+		Bundle: b.Slug, Waiting: len(waiting), Ages: ageCounts(), Outcomes: map[string]int{},
+		Marks: len(marks), From: w.since.Format(funnelDay), Days: w.days, Cut: cutWaiting || cutMarks,
+	}
+	countWaiting(out, waiting, now)
+	countMarks(out, marks, w.byDay)
+	return out, nil
+}
+
+// funnelDays is the window's length in days: DefaultFunnelDays for 0, and
+// anything else clamped to the funnel's bounds.
+func funnelDays(days int) (int, error) {
 	if days == 0 {
 		days = DefaultFunnelDays
 	}
 	days = min(max(days, 1), MaxFunnelDays)
 	// The clamp holds; the check is made again where days sizes the two
-	// allocations below — a bound counts where it is spent.
+	// allocations of the window — a bound counts where it is spent.
 	if days < 1 || days > MaxFunnelDays {
-		return nil, fmt.Errorf("queue funnel: a window of %d days", days)
+		return 0, fmt.Errorf("queue funnel: a window of %d days", days)
 	}
-	u := now.UTC() // the window's days are the UTC calendar's, whatever zone the server keeps
+	return days, nil
+}
+
+// funnelWindow is the funnel's window: its first day and the day after its
+// last, a count for each of its days, and each day's count by the day's name.
+type funnelWindow struct {
+	since time.Time
+	until time.Time
+	days  []OutcomeDay
+	byDay map[string]*OutcomeDay
+}
+
+// dayWindow is the window of days ending today, now on the caller's clock
+// and on the UTC calendar whatever zone the server keeps: since is its first
+// day and until the day after its last — a mark of a day after the window is
+// not the window's.
+func dayWindow(now time.Time, days int) funnelWindow {
+	u := now.UTC()
 	today := time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
-	since := today.AddDate(0, 0, -(days - 1))
-	until := today.AddDate(0, 0, 1) // a mark of a day after the window is not the window's
-	waiting, cutWaiting, err := s.repo.WaitingTicks(ctx, b.ID, MaxFunnelRows)
-	if err != nil {
-		return nil, fmt.Errorf("queue funnel: %w", err)
+	w := funnelWindow{
+		since: today.AddDate(0, 0, -(days - 1)), until: today.AddDate(0, 0, 1),
+		days: make([]OutcomeDay, days), byDay: make(map[string]*OutcomeDay, days),
 	}
-	marks, cutMarks, err := s.repo.MarkTicks(ctx, b.ID, since, until, MaxFunnelRows)
-	if err != nil {
-		return nil, fmt.Errorf("queue funnel: %w", err)
+	for i := range w.days {
+		w.days[i] = OutcomeDay{Day: w.since.AddDate(0, 0, i).Format(funnelDay), Outcomes: map[string]int{}}
+		w.byDay[w.days[i].Day] = &w.days[i]
 	}
-	out := &QueueFunnel{
-		Bundle: b.Slug, Waiting: len(waiting),
-		Ages: make([]AgeCount, len(funnelAges)), Outcomes: map[string]int{},
-		Marks: len(marks), From: since.Format(funnelDay),
-		Days: make([]OutcomeDay, days), Cut: cutWaiting || cutMarks,
-	}
+	return w
+}
+
+// ageCounts is the queue's age classes, one count each, named by its class.
+func ageCounts() []AgeCount {
+	ages := make([]AgeCount, len(funnelAges))
 	for i, class := range funnelAges {
-		out.Ages[i].Age = class.Age
+		ages[i].Age = class.Age
 	}
-	byDay := make(map[string]*OutcomeDay, days)
-	for i := range out.Days {
-		out.Days[i] = OutcomeDay{Day: since.AddDate(0, 0, i).Format(funnelDay), Outcomes: map[string]int{}}
-		byDay[out.Days[i].Day] = &out.Days[i]
-	}
+	return ages
+}
+
+// countWaiting sorts the waiting episodes into the queue's age classes —
+// their age against now — and names when the oldest happened.
+func countWaiting(out *QueueFunnel, waiting []time.Time, now time.Time) {
 	for _, at := range waiting {
 		out.Ages[ageClass(now.Sub(at))].Count++
 	}
@@ -144,6 +185,11 @@ func (s *Service) QueueFunnel(ctx context.Context, tok *store.Token, slug string
 		oldest := waiting[0].UTC()
 		out.OldestAt = &oldest
 	}
+}
+
+// countMarks counts the marks of the window by outcome, over the window and
+// on each of its days.
+func countMarks(out *QueueFunnel, marks []store.MarkTick, byDay map[string]*OutcomeDay) {
 	for _, m := range marks {
 		out.Outcomes[m.Outcome] += m.Episodes
 		if d := byDay[m.At.UTC().Format(funnelDay)]; d != nil { // a day the window does not hold is not drawn
@@ -151,5 +197,4 @@ func (s *Service) QueueFunnel(ctx context.Context, tok *store.Token, slug string
 			d.Total += m.Episodes
 		}
 	}
-	return out, nil
 }
