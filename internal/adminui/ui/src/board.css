@@ -80,7 +80,8 @@
 }
 
 /* The columns: five, side by side from 1200px; under that they scroll
-   inside this wrapper and never widen the page (390px: one column shown). */
+   inside this wrapper and never widen the page (390px: one column shown) —
+   until 760px, where the board is a list by a status (below). */
 .board-scroll {
   min-width: 0;
   overflow-x: auto;
@@ -294,4 +295,55 @@
   color: var(--color-fg);
   font: var(--text-sm) / 1.5 var(--font-mono);
   resize: vertical;
+}
+
+/* Under 760px the board is a list by a status (board.jsx): a select with the
+   columns' names and counts in the toolbar, and that column's cards as rows,
+   full width — the lease line whole, a row growing with it, the list in the
+   page's own scroll. Over it the select is not drawn and the columns are
+   the board's. */
+.board-status {
+  display: none;
+}
+
+.board-status select {
+  min-height: 32px;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-fg);
+  font: inherit;
+}
+
+@media (max-width: 760px) {
+  .board-status {
+    display: flex;
+    align-items: center;
+  }
+
+  .board-scroll {
+    overflow: visible;
+    padding-bottom: 0;
+  }
+
+  .columns {
+    display: block;
+  }
+
+  .column {
+    display: none;
+    padding: 0;
+  }
+
+  .column.is-shown {
+    display: block;
+  }
+
+  .cards {
+    max-height: none;
+    padding: 0;
+    overflow: visible;
+  }
 }

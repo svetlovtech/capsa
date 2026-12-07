@@ -2,7 +2,7 @@
 
 ### Changed
 
-- **adminui** — Under 760px the rail is one control: «Menu · <the current section>» in the bar's one row, with the brand and Sign out, opening the seven sections as a list under it — Escape and a choice close it, the focus returns to the control or goes to the screen's heading — where the links wrapped to two and three rows and took half of a phone's first screen.
+- **adminui** — Under 760px the rail is one control: «Menu · <the current section>» in the bar's one row, with the brand and Sign out, opening the seven sections as a list under it — Escape and a choice close it, the focus returns to the control or goes to the screen's heading — where the links wrapped to two and three rows and took half of a phone's first screen. The board under it is a list by a status: a select with the columns' names and counts, one column's cards as full-width rows with the lease line whole.
 
 ## [0.3.1] - 2026-12-07
 
