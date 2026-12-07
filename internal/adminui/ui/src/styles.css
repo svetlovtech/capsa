@@ -905,6 +905,11 @@ code {
   background: var(--color-bg);
 }
 
+/* A table is laid out at the width of its wrapper, as before. What was broken
+   on a narrow screen was a column's least width: the automatic layout gives an
+   over-wide table's columns their least width, and a cell that breaks anywhere
+   let its column shrink to a character a line. A cell's least width is the
+   knob (below). */
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -930,6 +935,18 @@ code {
   text-align: right;
 }
 
+/* A cell never narrows below its least width: four of its characters and its
+   side padding. A table whose columns fit in their least widths is laid out
+   as before; one whose columns do not scrolls inside its wrapper, every
+   column at its least width or wider — never collapsed. A longer least width
+   is a class of its own (`logs.css`: a path; `tokens.css`: the tool groups);
+   `--cell-pad` is the cell's side padding, here and under 760px. `:where`
+   keeps this the floor: a class's own `min-width` wins over it. */
+:where(.table th, .table td) {
+  --cell-pad: var(--space-3);
+  min-width: calc(4ch + 2 * var(--cell-pad));
+}
+
 .query-cell {
   min-width: 16rem;
   overflow-wrap: anywhere;
@@ -940,6 +957,10 @@ code {
    large one cut the table by a pixel and the edge said so. (After the cells'
    rule: the same weight, the later one wins.) */
 @media (max-width: 760px) {
+  :where(.table th, .table td) {
+    --cell-pad: var(--space-2);
+  }
+
   .table th,
   .table td {
     padding-right: var(--space-2);

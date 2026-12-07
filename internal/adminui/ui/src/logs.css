@@ -55,9 +55,13 @@
   margin: 0 0 var(--space-3);
 }
 
-/* A path breaks only between segments; an identifier never breaks. */
+/* A path breaks only between segments; an identifier never breaks — and a
+   path's cell is never narrower than twelve of its characters: the automatic
+   layout gave an over-wide table's Path column its least width, and a path
+   that may break anywhere was cut to a character a line. */
 .logs-path {
   overflow-wrap: anywhere;
+  min-width: calc(12ch + 2 * var(--cell-pad));
 }
 
 .logs-detail summary {
