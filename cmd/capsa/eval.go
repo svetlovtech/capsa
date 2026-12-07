@@ -84,7 +84,7 @@ func newEvalScoreCmd(_ *cli) *cobra.Command {
 	f := cmd.Flags()
 	f.StringVar(&questions, "questions", "", "the question set: a JSON list of {id, question, category, gold}")
 	f.StringVarP(&out, "out", "o", "", "also write the document to this file")
-	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
+	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
 	return cmd
 }
 
@@ -159,7 +159,7 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 	f := cmd.Flags()
 	f.BoolVar(&asJSON, "json", false, "the comparison as one JSON document")
 	f.Float64Var(&maxDrop, "max-drop-r5", eval.DefaultMaxDrop, "the most a run may drop, in questions (0: a gate on one import); not with --gate")
-	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the gate is on the holdout's questions")
+	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (eval/splits/<set>.json): the gate is on the holdout's questions")
 	f.StringVar(&gate, "gate", "", "the gate file the after document was run under (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its metric and threshold on the holdout are the exit code")
 	return cmd
 }
@@ -280,7 +280,7 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.IntVarP(&in.limit, "limit", "l", eval.DefaultLimit, "hits a question asks for, 1 to 50")
 	f.StringVarP(&in.out, "out", "o", "", "write <UTC time>-<mode>.json and last.json under this directory")
 	f.BoolVar(&in.noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
-	f.StringVar(&in.split, "split", "", "the dev/holdout split of the question set (docs/eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
+	f.StringVar(&in.split, "split", "", "the dev/holdout split of the question set (eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
 	f.StringVar(&in.arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms, eval.SubstrArms, eval.ShapeArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process (docs/eval/arms_fusion.md, docs/eval/arms_ppr.md, docs/eval/arms_shape.md); the fusions ask the vectors and the words")
 	f.StringVar(&in.gate, "gate", "", "the gate file the run is judged by (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its SHA-256 is recorded in the run's JSON; with a list of arms or of priors, as many files as of them, apart by commas")
 	f.StringVar(&in.prior, "prior", "", "a second ranking over the door's own answer, no model in it: "+strings.Join(eval.Priors, "|")+", each with a dash and λ of the grid (00, 05, 10, 20), or several apart by commas, asked in one process (docs/eval/arms_priors.md); use and age are fed by the dev half of the questions")
