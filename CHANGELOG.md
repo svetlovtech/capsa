@@ -15,7 +15,7 @@
   push when it finds something. The alerts of the first day were read and fixed; a query that proves noisy is switched
   off by id in `.github/codeql/codeql-config.yml`, never by widening the workflow.
 - **adminui** — `/board` is every bundle's board: a bundle that holds a task is a group — its name a way to its own board, its summary line and «all N» another —, the same cards, keyboard and drag in each, ten cards a column; the audit's poll is the page's (one timer, and every board reads again when the log moves), and **Refresh** leaves both routes: a failed poll keeps its **Try again**.
-- **docs** — `docs/benchmark.md` is the one document behind the README's figures — the method, the gate and every table with its conditions — and the README, the setup skill, the landing and the settings' comments cite it instead of a report; the committed dev/holdout splits are at `eval/splits/` and the scorer's reference script is `scripts/recompute_agentops.py`, the help of `capsa eval --split` and `scripts/eval_split.py` naming the new places
+- **docs** — `docs/benchmark.md` is the one document behind the README's figures — the method, the gate and every table with its conditions — and the README, the setup skill, the landing and the settings' comments cite it instead of a report; the committed dev/holdout splits are at `eval/splits/` and the scorer's reference script is `scripts/recompute_agentops.py`, the help of `capsa eval --split` and `scripts/eval_split.py` naming the new places; `docs/journal/` (44 entries) and `docs/eval/` (23 reports, 26 gate files and two scripts) leave the repository — they were the working paper of the runs, and no document links them now
 
 ### Fixed
 

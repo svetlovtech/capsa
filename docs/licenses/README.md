@@ -1,6 +1,6 @@
 # Licence texts that travel with the tree
 
-capsa is Apache-2.0 ([`LICENSE`](../../LICENSE), the [journal's entry 007](../journal/007-2026-12-02-license-apache-2.0.md)).
+capsa is Apache-2.0 ([`LICENSE`](../../LICENSE)).
 This directory holds the texts of the other licences under which parts of the
 tree are distributed, so that a copy of the repository is a copy of every
 licence it needs.
