@@ -311,10 +311,9 @@ revoke behind a question — with three changes. A **preset** above the
 scopes: «reads only», «reads and writes», «custom» — the least scope is one
 choice, the checkboxes follow it and can still be set one by one. A token's
 name already taken is **a 409 in the form with its reason**, never a 500
-with the engine's message (the store's answer; until it is changed the
-console says that the name may be taken and keeps what was typed). A
-bundle's deletion asks for **its slug to be typed** — the one destructive
-mass operation of the console.
+with the engine's message: the store answers `ErrExists`, and the alert is
+the Name field's own. A bundle's deletion asks for **its slug to be typed**
+— the one destructive mass operation of the console.
 
 ```
 ┌──────────┬────────────────────────────────────────────────────────────────┐
@@ -331,6 +330,32 @@ mass operation of the console.
 │          │                                        └───────────────────┘   │
 └──────────┴────────────────────────────────────────────────────────────────┘
 ```
+
+**The two System pages as built** (2026-12-07), a line a difference from
+the wireframes above:
+
+- **State.** The nine figures as they were, each with **its own age** beside
+  its label — the time of the route it was read from, in the body's words
+  with the stamp in the title (`ago`, the screen's own; `When` is lane (3)'s)
+  — and the head keeps its «Updated», which is the poll's. The second figure
+  is «Chunks with a vector»; the third «Notes waiting», and its line — «the
+  queue's normal state — read them in Notes» — stands whenever notes wait:
+  never an Issue. With no embeddings provider the Search figure says «words
+  only» and carries the Issue — the two settings, then `capsa index` — and
+  «Chunks with a vector» says «0 of N» over «the same cause as Search»: no
+  line of its own. With a provider set, a chunk that waits carries its own
+  Issue (the worker makes it, and `capsa index` makes it now), and so does a
+  vector another model made (`capsa index` makes it again). The Issue keeps
+  its word «Issue:» where the wireframe draws a warning sign: the rule beside
+  it is the warning ink.
+- **Tokens.** The preset stands above the scopes as three radios; the preset
+  is read back from the checkboxes, so a checkbox set by hand makes the choice
+  «custom». A name that is taken is the Name field's own alert — described by
+  the field (`aria-describedby`), the field invalid (`aria-invalid`) while it
+  holds the rejected name, both gone when it is corrected, the typed name
+  kept. The deletion's dialog takes the slug in a field of its own: the button
+  is closed until the typed text is the slug, and what is typed goes with the
+  dialog.
 
 ### The states
 

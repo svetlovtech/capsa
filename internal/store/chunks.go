@@ -181,7 +181,7 @@ func pendingRowsOf(out map[string]json.RawMessage, chunks, concepts string, one 
 // concept's row, or the row of its own order — and the fields of both read;
 // a row that did not decode is an error.
 func pendingListOf(k, cn []Row, one bool) ([]PendingChunk, error) {
-	var errs []error
+	errs := make([]error, 0, len(cn)+len(k))
 	for i := range cn {
 		errs = append(errs, cn[i].Err())
 	}

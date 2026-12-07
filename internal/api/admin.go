@@ -164,14 +164,19 @@ func respond(w http.ResponseWriter, v any, err error) {
 // errorStatus is the HTTP status of a service's error: ErrNoBundle and
 // ErrNotFound 404, ErrForbidden 403, the invalid ones 400, the conflicts
 // 409 — ErrLeaseHeld is a task write refused by another token's live lease —
-// and 500 for one this package does not know, so add it here with the method.
+// and 500 for one this package does not know, so add it here with the
+// method: ErrInvalidVersion is an expected_version that makes no sense
+// where it was given, ErrInvalidSection an edit that cannot be made,
+// ErrTaskBody a section edit of a task, ErrInvalidEpisode a text
+// memory_remember cannot store; ErrSectionNotFound — a heading the body
+// does not have — is 404, like a version that is no version.
 func errorStatus(err error) int {
 	status := http.StatusInternalServerError
 	if code, ok := httpx.StatusCodeOf(err); ok {
 		status = code // 413 for an oversized body, 422 for a malformed one
 	}
 	switch {
-	case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, service.ErrNoBundle), errors.Is(err, store.ErrNotFound), errors.Is(err, service.ErrSectionNotFound):
 		status = http.StatusNotFound
 	case errors.Is(err, service.ErrForbidden):
 		status = http.StatusForbidden
@@ -180,7 +185,9 @@ func errorStatus(err error) int {
 		errors.Is(err, service.ErrInvalidTask), errors.Is(err, service.ErrNotATask),
 		errors.Is(err, service.ErrTaskNotReady), errors.Is(err, service.ErrInvalidInbox),
 		errors.Is(err, service.ErrInvalidConsolidation), errors.Is(err, service.ErrInvalidDerivedFrom),
-		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup):
+		errors.Is(err, service.ErrInvalidMode), errors.Is(err, service.ErrInvalidToolGroup),
+		errors.Is(err, service.ErrInvalidVersion), errors.Is(err, service.ErrTaskBody),
+		errors.Is(err, service.ErrInvalidSection), errors.Is(err, service.ErrInvalidEpisode):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrExists), errors.Is(err, service.ErrTaskClaimed),
 		errors.Is(err, service.ErrTaskNotClaimed), errors.Is(err, service.ErrLeaseExpired),

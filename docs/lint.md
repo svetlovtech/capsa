@@ -227,7 +227,7 @@ version}]` with a fix, and `truncated`, `findings_total` when the byte budget
 cut the findings. A finding may quote a heading, a key or a link target, never
 body prose; the report goes back to the caller and never into a log line.
 
-The admin routes (`internal/api/admin.go`): `GET
+The admin routes (`internal/api/lint.go`): `GET
 /api/admin/bundles/{slug}/lint` answers the report of a stored bundle, and
 `POST /api/admin/bundles/{slug}/lint/fix` answers `{report, fixes}` — a dry
 run unless the body says `{"apply": true}`, which stores the fixes. Both are
