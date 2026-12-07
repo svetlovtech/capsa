@@ -134,17 +134,22 @@ function Minted({ minted, slugs, onClose }) {
 }
 
 // MintForm is the old page's form as it was: a name, the three scopes, and
-// the bundles the token may touch. None checked means read.
+// the bundles the token may touch. None checked means read. A name another
+// token has is said beside the field — from this route a 409 is that and
+// nothing else — and the form keeps what was typed: another name is one
+// edit away, and no retry would help.
 function MintForm({ slugs, onMinted, onError }) {
   const [name, setName] = useState('')
   const [checked, setChecked] = useState(['read'])
   const [bundles, setBundles] = useState('')
   const [busy, setBusy] = useState(false)
+  const [taken, setTaken] = useState(null)
 
   async function submit(event) {
     event.preventDefault()
     setBusy(true)
     onError(null)
+    setTaken(null)
     try {
       const out = await api.post('/api/admin/tokens', {
         name: name.trim(),
@@ -158,7 +163,8 @@ function MintForm({ slugs, onMinted, onError }) {
       setBundles('')
       onMinted(out)
     } catch (err) {
-      onError(err, 'The token was not minted.')
+      if (err.status === 409) setTaken(name.trim())
+      else onError(err, 'The token was not minted.')
     }
     setBusy(false)
   }
@@ -172,6 +178,13 @@ function MintForm({ slugs, onMinted, onError }) {
           Shown in the audit trail. An agent's name, not a person's.
         </p>
       </div>
+      {taken && (
+        <Alert tone="warn">
+          <p>
+            <strong>The name “{taken}” is taken.</strong> Another token has it — choose another name and mint again.
+          </p>
+        </Alert>
+      )}
       <fieldset className="fields" aria-describedby="tokens-scopes-help">
         <legend>Scopes</legend>
         {SCOPES.map((s) => (
