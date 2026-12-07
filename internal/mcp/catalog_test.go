@@ -267,7 +267,7 @@ var catalogCeilings = map[string]catalogCeiling{
 	GroupMemory:          {11500, 2090, 4650, 3360, 710},  // 11 423 (9 tools): descriptions 2 024, input 4 512, output 3 255, annotations 686
 	"memory+consolidate": {16650, 2750, 6340, 5480, 870},  // 16 165 (11 tools), 2026-12-06: memory_inbox took q (the waiting episodes by their words, opt-in) and its page a score — input 6 147, output 5 348; descriptions 2 707, annotations 841. The total and the input moved by what they measured, as the parts' rule says
 	groupsMemoryLint:     {13200, 2340, 5210, 4100, 810},  // 13 104 (10 tools): descriptions 2 268, input 5 054, output 3 978, annotations 777
-	"memory+tasks":       {18730, 3330, 7540, 5320, 1150}, // 18 181 (14 tools), 2026-12-05, the merge of the task tools: descriptions 3 227, input 7 311, output 5 165, annotations 1 115 — task_note joined and task_list carries the holder and the rank, task_update cancel and reopen (P3b, P3c, P3g); the total moved with them, by the parts' rule
+	"memory+tasks":       {18730, 3330, 7540, 5320, 1150}, // 18 181 (14 tools), 2026-12-05, the merge of the task tools: descriptions 3 227, input 7 311, output 5 165, annotations 1 115 — task_note joined and task_list carries the holder and the rank, task_update cancel and reopen; the total moved with them, by the parts' rule
 	GroupCore:            {7440, 1190, 2940, 2310, 390},   // 7 217 (5 tools: memory_search, memory_get, memory_edit, memory_store, memory_whoami), 2026-12-06 — the core profile as a group list; the parts are its measured bytes plus 3 %
 }
 
@@ -396,7 +396,7 @@ func TestParameterRatchet(t *testing.T) {
 		toolTaskClaim:         {keyBundle, keyBundle},
 		toolTaskCreate:        {keyBundle, "bundle title"},
 		toolTaskUpdate:        {"action bundle path", "bundle path action"},
-		toolTaskNote:          {hintBundlePath, "bundle path text"}, // the task journal's tool, as its step wrote it (P3b; the runs with real agents are P3f's)
+		toolTaskNote:          {hintBundlePath, "bundle path text"}, // the task journal's tool
 	}
 	require.Len(t, table, len(everyTool()))
 	undescribed, withBundle := 0, 0
@@ -430,7 +430,7 @@ func TestParameterRatchet(t *testing.T) {
 			withBundle++
 		}
 	}
-	assert.Equal(t, 22, undescribed, "the parameters without a description") // 20 + task_note's bundle and path (P3b)
+	assert.Equal(t, 22, undescribed, "the parameters without a description") // 20 + task_note's bundle and path
 	assert.Equal(t, 13, withBundle, "the tools that require bundle")         // 12 + task_note
 }
 

@@ -24,7 +24,7 @@ func (r *Repo) CountPendingChunks(ctx context.Context, bundleID, model string) (
 // installation pairs it with CountPendingChunks — indexed is the difference
 // — where the listing's rows would walk every chunk. Alone on purpose: two
 // counts in one request once came back under each other's names, and that
-// was not understood (the report of step U1g has the numbers).
+// was not understood, so it is not asked.
 func (r *Repo) CountChunks(ctx context.Context) (int64, error) {
 	const op = "count chunks"
 	q := helix.ReadQuery("count_chunks_total")

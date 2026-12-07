@@ -22,8 +22,7 @@ func writeFile(root, rel, content string) error {
 	return os.WriteFile(p, []byte(content), 0o644)
 }
 
-// An import is a sequence of requests, not one transaction (ANSWERS.md,
-// "an import is not atomic"): a run that fails leaves what it wrote, its
+// An import is a sequence of requests, not one transaction: a run that fails leaves what it wrote, its
 // audit row says so with the counts, the stats come back with the error,
 // and the same command again finishes the work — the late link of an edge
 // into a path it stores with it. The prune runs only after every write

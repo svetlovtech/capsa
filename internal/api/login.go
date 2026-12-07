@@ -11,7 +11,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The console's login (journal 027, 2–3; P3e): three routes outside the
+// The console's login: three routes outside the
 // bearer — the door a person comes in by. They answer a loopback peer alone
 // (404 to any other: access from outside is the operator's tunnel or proxy,
 // never a port of capsa's) and the console's own origin alone (403 to any

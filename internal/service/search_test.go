@@ -146,7 +146,7 @@ func TestOnePerConcept(t *testing.T) {
 // each of the first RerankCandidates concepts. A long concept whose chunks
 // fill the top of the vector order sends one chunk, and the other candidates
 // are other concepts — under the first-twenty-chunks rule they could not be
-// judged at all (docs/eval/rerank.md).
+// judged at all.
 func TestSearchRerankerSeesOneChunkPerConcept(t *testing.T) {
 	rr := &fakeReranker{order: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}}
 	svc := quietService(t, embed.NewFake(store.VectorDim), Config{Reranker: rr, RerankCandidates: 20})

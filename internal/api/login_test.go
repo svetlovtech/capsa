@@ -25,7 +25,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The console's login over HTTP (P3e): the cookie, the origin check, the
+// The console's login over HTTP: the cookie, the origin check, the
 // loopback rule and the throttle — the four pins.
 
 const (

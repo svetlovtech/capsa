@@ -45,7 +45,7 @@ type Repo struct {
 // conflicted, and the client's default of eight sends failed two of 200
 // writes in one run where twenty and forty sent none. Thirty-two with a
 // pause of 1 ms doubling to 25 ms is about 0.9 s in the worst case.
-// Through the product (2026-12-05, step H1j): 45 % of memory_put's requests
+// Through the product (2026-12-05): 45 % of memory_put's requests
 // were resent at eight writers and 69 % at forty, none of 4,131 was lost,
 // and a write that carries no audit row was resent 0 times in 5,200.
 // Repo.Resends counts them.

@@ -39,7 +39,7 @@ func viewOf(login string, createdAt time.Time, disabledAt *time.Time) userView {
 }
 
 // newUserCmd is `capsa user add|list|passwd|disable|enable`: the logins of
-// the console (journal 027). The first user is made here — no route does it
+// the console. The first user is made here — no route does it
 // — and a password never rides a flag: it is typed twice at a terminal, or
 // read from the standard input.
 func newUserCmd(c *cli) *cobra.Command {
@@ -132,7 +132,7 @@ func newUserListCmd(c *cli) *cobra.Command {
 }
 
 // newUserPasswdCmd is `capsa user passwd LOGIN`. The user's sessions live
-// on (a default taken, P3e): `capsa user disable` is what ends them.
+// on (a default taken): `capsa user disable` is what ends them.
 func newUserPasswdCmd(c *cli) *cobra.Command {
 	var fromStdin bool
 	cmd := &cobra.Command{
@@ -167,7 +167,7 @@ func newUserDisableCmd(c *cli) *cobra.Command {
 
 // newUserEnableCmd is `capsa user enable LOGIN`: the door back from
 // `capsa user disable` — without it a user disabled by mistake would never
-// sign in again (a default taken, P3e: the task lists four commands).
+// sign in again (a default taken).
 func newUserEnableCmd(c *cli) *cobra.Command {
 	return newUserSetCmd(c, false)
 }
@@ -243,7 +243,7 @@ func readPassword(fromStdin bool) (string, error) {
 
 // consoleAddress is where a browser on this machine reaches the console,
 // from CAPSA_HTTP_ADDR: a wildcard bound is read as 127.0.0.1 — the console
-// answers a loopback peer alone (P3e).
+// answers a loopback peer alone.
 func consoleAddress(addr string) string {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {

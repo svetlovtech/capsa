@@ -14,7 +14,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// ReorderInput is a reorder of one task (P3g): the rank it takes, or the
+// ReorderInput is a reorder of one task: the rank it takes, or the
 // task of its column it goes before — exactly one of the two.
 type ReorderInput struct {
 	Rank   *int64
@@ -31,7 +31,7 @@ type ReorderResult struct {
 // rankStep is the step of a renumbered column: 10 000 between neighbours.
 const rankStep = 10_000
 
-// ReorderTask moves a task in the board's order (P3g; journal 027): the
+// ReorderTask moves a task in the board's order: the
 // board is the only hand that arranges the queue — agents honour it. A rank
 // given is taken as it is. A task named in Before stands for a place: the
 // moved task takes a rank between it and the task before it in the column —
@@ -167,7 +167,7 @@ func taskColumn(rows []store.TypedConcept) []store.TypedConcept {
 }
 
 // FillTaskRanks is the pass at the server's start that gives every task
-// written before the rank existed its rank (P3g): `created_at`, so the
+// written before the rank existed its rank: `created_at`, so the
 // board is in creation order where nobody arranged it — the queue hands out
 // the lowest rank first. Idempotent: a second start finds nothing. It
 // writes no content and no transition, so — as the relink pass — no row.

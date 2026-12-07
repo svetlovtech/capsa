@@ -178,7 +178,7 @@ func (p *OpenAI) Embed(ctx context.Context, texts []string, kind Kind) ([][]floa
 // cannot answer sixty-four, and the smaller request fits the time. One text
 // that still runs out of time keeps the retries of any exchange that did not
 // complete; a caller whose own deadline has passed gets the error at once,
-// since every smaller request would fail alike. Journal 022 is the record.
+// since every smaller request would fail alike.
 func (p *OpenAI) embedBatch(ctx context.Context, batch []string, inputType string) ([][]float32, error) {
 	vecs, err := p.request(ctx, batch, inputType)
 	if err == nil || !ranOutOfTime(ctx, err, len(batch)) {

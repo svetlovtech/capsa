@@ -13,9 +13,9 @@ import (
 	"github.com/svetlovtech/capsa/internal/store"
 )
 
-// The measurement of P3g (Do 4): what one `task_claim next` costs the
+// What one `task_claim next` costs the
 // store, counted by the engine's own counter — the N of `/v2/diagnostics`
-// («… in N recent queries», H1d's counter) before and after a call — on a
+// («… in N recent queries») before and after a call — on a
 // board of 20 and on 1,000 half blocked, and which task «next» takes in
 // three orders of a board. Printed with -v; asserted on what must hold in
 // every order (a drain takes each task once), never on a number: a count of
@@ -179,9 +179,9 @@ func TestClaimNextRequestsMeasured(t *testing.T) {
 	}
 
 	// What the server says of its queries once the boards were read: the
-	// lines of the `queries` checks, printed for the report. The diagnostics
+	// lines of the `queries` checks, printed as the test runs. The diagnostics
 	// remember the queries of the whole test binary: run after other tests,
-	// they name those tests' scans too — the report's line is from a run of
+	// they name those tests' scans too — the lines quoted here are from a run of
 	// this test alone.
 	f := newServiceFixture(t)
 	checks, err := f.client.Diagnostics(t.Context())

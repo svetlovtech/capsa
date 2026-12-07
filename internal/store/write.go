@@ -469,7 +469,7 @@ func All(label string, preds ...helix.SourcePredicate) *helix.Traversal {
 	}
 }
 
-// H1f: a concept read back by its node id — a page on `$id` walks the label
+// A concept read back by its node id — a page on `$id` walks the label
 // (the node's own id is no indexed property). OneByID reads the one node of
 // an id through the id parameter, the lookup of docs/helixdb.md §3: found is
 // false when the id is not there, and props is what the row carries — `$id`

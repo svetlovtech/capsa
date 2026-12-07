@@ -6,7 +6,7 @@ import (
 
 // The lease of a task is four properties on the task's own node, absent
 // when nobody holds it (internal/helixdb/schema.go). Their predicates have
-// this one home: the concepts agent puts journal 021's pair on the lane of a
+// this one home: the concept write puts the lease rule's pair on the lane of a
 // changed write, the tasks agent the claim's — and nobody writes a lease
 // rule of their own.
 const (
@@ -15,7 +15,7 @@ const (
 	leaseClaimedAt = "lease_claimed_at"
 	leaseUntil     = "lease_until"
 	// The three that say who holds a task — a session, a harness and a
-	// machine — as the claim's source told them (P3c). Absent when no source
+	// machine — as the claim's source told them. Absent when no source
 	// did: never guessed, never a null (doc.go).
 	leaseSession = "lease_session"
 	leaseHarness = "lease_harness"
@@ -67,7 +67,7 @@ func leaseRanOut() helix.Predicate {
 	return helix.PredAnd(hasLease(), helix.PredLte(leaseUntil, now()))
 }
 
-// A WRITE'S VIEW — journal 021's pair: the guard on the lane of a CHANGED
+// A WRITE'S VIEW — the lease rule's pair: the guard on the lane of a CHANGED
 // write. The two rules count different things on purpose (TestLeaseGuard-
 // CountsRowsForATokenAndLiveLeasesWithoutOne). They are the conditions that
 // LET a write through, so a lane carries one as it is, with no `not`.
@@ -90,7 +90,7 @@ func anyLeaseRefuses() helix.Predicate {
 	return helix.PredOr(helix.PredNot(hasLease()), helix.PredLte(leaseUntil, now()))
 }
 
-// leaseGuard is the lease rule of a changed write under o: journal 021's
+// leaseGuard is the lease rule of a changed write under o: the lease rule's
 // pair, and ok is false when the write carries no rule (a Predicate is never
 // nil: laneGuard is the form a lane is written with).
 //

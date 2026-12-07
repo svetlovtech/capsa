@@ -21,8 +21,7 @@ import (
 // term». The terms are cut as the engine's tokeniser cuts them
 // (docs/design.md §3): lowercased runs of Unicode letters and digits,
 // everything else separating terms; a test holds the rule against the engine
-// itself (arms_ppr_test.go). The forms are HippoRAG's as ideas, never a line
-// ([docs/eval/arms_ppr.md]).
+// itself (arms_ppr_test.go). The forms are HippoRAG's as ideas, never a line.
 //
 // How wide the graph is: the product answers at most 50 hits a call, so the
 // graph holds the leg's top 50 and their terms alone — a chunk outside them is

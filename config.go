@@ -35,7 +35,7 @@ import (
 )
 
 // Defaults. The embeddings model is pplx-embed-v2 at its own width — the
-// owner's decision of 2026-12-06 (docs/journal/040), against the rule of a
+// owner's decision of 2026-12-06, against the rule of a
 // default: open weights under MIT, the same vectors from a host of one's own
 // and from the hosted service, the fastest of the line-up, about a cent a
 // million tokens, for four questions of 70 under the former default,
@@ -134,7 +134,7 @@ type Config struct {
 	// endpoints get it. A request that runs out of it has its batch split in
 	// halves down to one text, so a slow model still embeds a few chunks
 	// where it cannot embed sixty-four; and a request that goes nowhere
-	// holds a write this long. Journal 022 is the record.
+	// holds a write this long.
 	EmbeddingsTimeout time.Duration
 	// EmbeddingsRecipe is what text a chunk is embedded as: service.RecipeV2
 	// (the default, also when empty) the concept's title before the chunk's

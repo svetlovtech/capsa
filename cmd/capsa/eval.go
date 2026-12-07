@@ -160,7 +160,7 @@ func newEvalCompareCmd(_ *cli) *cobra.Command {
 	f.BoolVar(&asJSON, "json", false, "the comparison as one JSON document")
 	f.Float64Var(&maxDrop, "max-drop-r5", eval.DefaultMaxDrop, "the most a run may drop, in questions (0: a gate on one import); not with --gate")
 	f.StringVar(&split, "split", "", "the dev/holdout split of the question set (eval/splits/<set>.json): the gate is on the holdout's questions")
-	f.StringVar(&gate, "gate", "", "the gate file the after document was run under (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its metric and threshold on the holdout are the exit code")
+	f.StringVar(&gate, "gate", "", "the gate file the after document was run under (a JSON file written before the run, as docs/benchmark.md, \"The gate\", says): its metric and threshold on the holdout are the exit code")
 	return cmd
 }
 
@@ -249,11 +249,11 @@ func regressed(cmp *eval.Comparison) bool {
 // newEvalRunCmd is `capsa eval run`: a corpus is imported under --slug and a
 // question set is asked of the service's search — the call `memory_search`
 // makes, in process: no server, no token — and the answers are scored by the
-// definitions of docs/eval/recompute_agentops.py. The arm's knobs are the
+// definitions of scripts/recompute_agentops.py. The arm's knobs are the
 // server's own settings: the command sets none, and its JSON records the
 // configuration it ran under (secrets masked). `--baseline` asks one of the
 // two arms beside the product's — no memory, the full context — and no
-// search (docs/eval/locomo.md, "The two baselines").
+// search (docs/benchmark.md, "The answer quality").
 func newEvalRunCmd(c *cli) *cobra.Command {
 	in := &evalRunFlags{mode: eval.ModeVector, wrap: true, limit: eval.DefaultLimit}
 	cmd := &cobra.Command{
@@ -281,11 +281,11 @@ func newEvalRunCmd(c *cli) *cobra.Command {
 	f.StringVarP(&in.out, "out", "o", "", "write <UTC time>-<mode>.json and last.json under this directory")
 	f.BoolVar(&in.noImport, "no-import", false, "the bundle is stored already: ask the questions, import nothing")
 	f.StringVar(&in.split, "split", "", "the dev/holdout split of the question set (eval/splits/<set>.json): the figures over dev, over holdout and over the whole set")
-	f.StringVar(&in.arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms, eval.SubstrArms, eval.ShapeArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process (docs/eval/arms_fusion.md, docs/eval/arms_ppr.md, docs/eval/arms_shape.md); the fusions ask the vectors and the words")
-	f.StringVar(&in.gate, "gate", "", "the gate file the run is judged by (docs/eval/capsa-eval.md, \"The gate is written before the run\"): its SHA-256 is recorded in the run's JSON; with a list of arms or of priors, as many files as of them, apart by commas")
-	f.StringVar(&in.prior, "prior", "", "a second ranking over the door's own answer, no model in it: "+strings.Join(eval.Priors, "|")+", each with a dash and λ of the grid (00, 05, 10, 20), or several apart by commas, asked in one process (docs/eval/arms_priors.md); use and age are fed by the dev half of the questions")
+	f.StringVar(&in.arm, "arm", "", "a second ranking over what the search returned, no model in it: "+strings.Join(slices.Concat(eval.Arms, eval.PPRArms, eval.SubstrArms, eval.ShapeArms), "|")+", the fusions each with +"+eval.Cut05+", or several apart by commas, asked in one process; the fusions ask the vectors and the words")
+	f.StringVar(&in.gate, "gate", "", "the gate file the run is judged by (a JSON file written before the run, as docs/benchmark.md, \"The gate\", says): its SHA-256 is recorded in the run's JSON; with a list of arms or of priors, as many files as of them, apart by commas")
+	f.StringVar(&in.prior, "prior", "", "a second ranking over the door's own answer, no model in it: "+strings.Join(eval.Priors, "|")+", each with a dash and λ of the grid (00, 05, 10, 20), or several apart by commas; use and age are fed by the dev half of the questions")
 	f.BoolVarP(&in.wrap, "wrap", "w", true, "the directory's plain markdown becomes concepts, as an import's --wrap does")
-	f.StringVar(&in.baseline, "baseline", "", "a baseline beside the product's arm, no search asked: "+strings.Join(eval.Baselines, "|")+" (docs/eval/locomo.md, \"The two baselines\")")
+	f.StringVar(&in.baseline, "baseline", "", "a baseline beside the product's arm, no search asked: "+strings.Join(eval.Baselines, "|")+" (docs/benchmark.md, \"The answer quality\")")
 	f.IntVar(&in.contextTokens, "context-tokens", 0, "with --baseline "+eval.BaselineFull+": the answering model's context window, in tokens — the concepts are taken longest first until it is full")
 	f.StringVar(&in.raw, "raw", "", "also write the answers (the paths: private) in the runner's shape to this file, 0600")
 	return cmd
