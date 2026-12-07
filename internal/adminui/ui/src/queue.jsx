@@ -252,8 +252,10 @@ function BundleQueue({ slug }) {
   // total is the server's: how many notes the bar's filters match, without
   // the limit.
   const total = typeof entry?.total === 'number' ? entry.total : every.length
-  // none is the page the bar's default answers on a bundle where nothing
-  // waits: no window, no actor, no text — «waiting only» alone.
+  // An empty page is one of three: the bundle has no note (nothing is asked),
+  // nothing waits («waiting only» alone is asked), or the bar's other filters
+  // match nothing — each says its own sentence.
+  const noNote = every.length === 0 && asked.length === 0
   const none = every.length === 0 && asked.length === 1 && asked[0] === 'waiting only'
 
   // marked is what a mark did: an alert with the counts, then the pages are
@@ -352,19 +354,28 @@ function BundleQueue({ slug }) {
               </div>
             </div>
             <p className="help" role="status">
-              {none
-                ? `No note of ${slug} waits.`
-                : total === 0
-                  ? `No note of ${slug} is ${asked.join(' · ')}.`
+              {noNote
+                ? `No note yet in ${slug}.`
+                : none
+                  ? `No note of ${slug} waits.`
+                  : total === 0
+                    ? `No note of ${slug} is ${asked.join(' · ')}.`
                   : `${total > every.length ? `The newest ${count(every.length)} of ${count(total)} notes` : `${count(total) === 1 ? 'The one note' : `All ${count(total)} notes`}, the newest first`}${asked.length > 0 ? `: ${asked.join(' · ')}` : ''}.`}
               {!waitingOnly && waiting.length > 0 ? ` ${count(waiting.length)} of this page wait.` : ''}
               {logFilter ? ` The funnel keeps this page's rows marked ${outcomeWords}: ${count(rows.length)}.` : ''}
             </p>
             {rows.length === 0 ? (
               <p className="state">
-                {none ? (
+                {noNote ? (
                   <>
-                    Nothing waits in this bundle: every note is marked, or there is none yet. Agents add notes through <span className="mono">memory_remember</span>; they are listed here until an agent or a person marks them.
+                    No note yet in this bundle. Agents add notes through <span className="mono">memory_remember</span>; they are listed here until an agent or a person marks them.
+                  </>
+                ) : none ? (
+                  <>
+                    Nothing waits in this bundle: every note is marked.{' '}
+                    <button type="button" className="btn btn-quiet btn-sm" onClick={() => setWaitingOnly(false)}>
+                      Every note
+                    </button>
                   </>
                 ) : every.length === 0 ? (
                   <>
