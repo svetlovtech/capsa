@@ -177,7 +177,7 @@ func TestServerWiresEverything(t *testing.T) {
 	assert.Contains(t, err.Error(), "512")
 }
 
-// The gate before the method match (finding P9): against the server, over
+// The gate before the method match: against the server, over
 // the bearer's one list, every method on every loopback-only route from a
 // peer that is not loopback reads as an unknown path — the status, the
 // headers, the body — and from loopback the route's own method reaches its
