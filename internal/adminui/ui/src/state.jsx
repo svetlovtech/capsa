@@ -2,9 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
-import { Failure, Loading, View, When } from './ui.jsx'
+import { Failure, Figure, Loading, View, When } from './ui.jsx'
 import { SYSTEM_SCREENS, ScreenSwitch } from './switcher.jsx'
-import './state.css'
 
 // The state of the instance: the strip's figures, the indexing a bundle a
 // row, capsa's own memory and the tools' averages. A figure that is wrong
@@ -77,25 +76,7 @@ const PROVIDER_ISSUE = {
   ),
 }
 
-// A figure of the strip: its value, under it its note or its issue. The age
-// is the figure's own — the time of the route it was read from — with the
-// stamp in the title: two figures come from two routes, read at two times,
-// and one «updated» for the screen would be true of neither. The age is read
-// as the page renders — a mount reads, a refresh reads again, no timer redraws.
-function Figure({ term, value, at, children }) {
-  return (
-    <div className="figure">
-      <dt>
-        {term}
-        {at && <When at={at} className="figure-age" />}
-      </dt>
-      <dd>
-        <span className="num figure-value">{value}</span>
-        {children}
-      </dd>
-    </div>
-  )
-}
+// A figure of the strip (Figure of ui.jsx) carries its age beside its term.
 
 export default function StateScreen() {
   // health: { data, at } | null. status: { data, at } | { restricted, at } | null.

@@ -139,6 +139,27 @@ export const dayKey = (date) => {
   return Number.isNaN(d.getTime()) ? null : d.toISOString().slice(0, 10)
 }
 
+// Figure is one figure of a screen's strip (a dl of the `figures` class):
+// its value, under it its note or its issue. The age is the figure's own —
+// the time of the route it was read from — with the stamp in the title: two
+// figures can come from two routes, read at two times, and one «updated» for
+// the screen would be true of neither. The age is read as the page renders —
+// a mount reads, a refresh reads again, no timer redraws.
+export function Figure({ term, value, at, children }) {
+  return (
+    <div className="figure">
+      <dt>
+        {term}
+        {at && <When at={at} className="figure-age" />}
+      </dt>
+      <dd>
+        <span className="num figure-value">{value}</span>
+        {children}
+      </dd>
+    </div>
+  )
+}
+
 // View is one screen: its heading is the page's h1, and a render moves focus
 // to it — a route change is announced. focus: false is a view whose first
 // control takes the focus itself (the login form).

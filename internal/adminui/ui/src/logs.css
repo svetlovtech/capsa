@@ -1,4 +1,5 @@
-/* The logs: the change feed, the audit rows and the query log. */
+/* Activity, The feed: the head of figures over the last 30 days, the change
+   feed, the query log and the audit rows. */
 
 .logs-toolbar {
   display: flex;
@@ -75,4 +76,23 @@
 
 .logs-more {
   margin: var(--space-3) 0 0;
+}
+
+/* The head of Activity: the window's title, the strip of figures (styles.css)
+   and the change feed's timeline (pulse.css) — rules, not cards. */
+.logs-head {
+  margin-bottom: var(--space-6);
+}
+
+.logs-head > h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-lg);
+}
+
+.logs-head > .figures {
+  margin-bottom: var(--space-4);
+}
+
+.logs-head > .help {
+  margin: var(--space-2) 0 0;
 }

@@ -924,6 +924,17 @@ code {
   color: var(--color-muted);
 }
 
+/* Each figure carries its own age beside its term — the time of the route it
+   was read from. The term is in capitals and the age is not: a time reads as
+   words. */
+.figure-age {
+  margin-left: var(--space-2);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+}
+
 .figure dd {
   margin: var(--space-1) 0 0;
   font-size: var(--text-sm);
