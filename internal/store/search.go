@@ -121,6 +121,18 @@ func (r *Repo) search(ctx context.Context, f *Filter, limit int, m searchMode, o
 	if !ok || limit <= 0 {
 		return nil, nil // a bundle outside the token's restriction, or nothing asked: no request
 	}
+	q := searchQuery(f, limit, m, allowed)
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("hits"), &out); err != nil {
+		return nil, opErr(op, codedError{err})
+	}
+	return searchHits(out["hits"], m, op)
+}
+
+// searchQuery is the request of either mode: the allowed bundles' concepts
+// (under the type and the status filters), their chunks (under the mode's),
+// the ranking, and each hit with its chunk, its concept and the score.
+func searchQuery(f *Filter, limit int, m searchMode, allowed []string) *helix.ReadQueryBuilder {
 	q := helix.ReadQuery("search")
 	k := q.ParamI64("k", int64(limit))
 	concepts := allowedConcepts(q, f, allowed)
@@ -156,11 +168,14 @@ func (r *Repo) search(ctx context.Context, f *Filter, limit int, m searchMode, o
 			helix.ProjectCurrentBinding("bundle", "bundle"),
 			helix.ProjectCurrentBinding("bundle_id", "bundle_id"),
 		))
-	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("hits"), &out); err != nil {
-		return nil, opErr(op, codedError{err})
-	}
-	rows, err := Rows(out["hits"])
+	return q
+}
+
+// searchHits is the answer of either mode: each row a hit, and the order of
+// the mode — the vectors by the score once cosine's distance is made a score
+// again, the words by BM25.
+func searchHits(raw json.RawMessage, m searchMode, op string) ([]Hit, error) {
+	rows, err := Rows(raw)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
