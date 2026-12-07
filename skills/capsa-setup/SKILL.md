@@ -433,7 +433,9 @@ curl -s http://127.0.0.1:8116/healthz
 
 Routes: MCP at `/mcp` and over stdio (`capsa mcp`), admin API at
 `/api/admin`, the HTTP API for automations at `/api/v1` (a `read,write` token;
-`docs/api.md`), the admin console at `/admin/`, health at `/healthz` and
+`docs/api.md` — the memory tools' reads and writes over HTTP, among them
+`POST …/episodes` to remember, `PATCH …/concepts/{path}` to edit a section and
+`DELETE` to deprecate), the admin console at `/admin/`, health at `/healthz` and
 `/readyz`. Everything but health and the
 console's static page needs a bearer token. The console works by task — a
 status strip (health, version, how the stored content sits, vector search, pending
