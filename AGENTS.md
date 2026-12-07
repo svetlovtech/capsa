@@ -548,8 +548,9 @@ what follows the release is listed as *next*.
    Voyage arms ([the benchmark](docs/benchmark.md), "The store before the graph"). **The
    embedding recipe `v2` is shipped** (0.2.0): the concept's title goes before the
    chunk's text, it is the default (`CAPSA_EMBEDDINGS_RECIPE`, `service.RecipeV2`), and
-   the recipe is a part of every vector's identity beside the model's — a switch makes
-   every stored vector again (`capsa index`). Measured through the product on the former
+   the recipe is a part of every chunk vector's identity beside the model's — a switch
+   makes every stored chunk vector again (`capsa index`); an episode's backlog vector
+   carries none. Measured through the product on the former
    default model, with no reranker: 88.6 % R@5 against 80.0 % for `v1`; the cross-encoder
    over `v2` measured 85.7 % — below it ([the benchmark](docs/benchmark.md), the recipes
    table); on the default model `v2` measures 84.3 % (the presets). **The reranker is
