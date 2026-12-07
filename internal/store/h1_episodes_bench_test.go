@@ -115,7 +115,7 @@ func BenchmarkH1EpisodePage(b *testing.B) {
 				b.Fatal(err)
 			}
 			for _, check := range checks {
-				if check.Category == "queries" {
+				if check.Category == categoryQueries {
 					b.Logf("diagnostics %s [%s]: %s", check.ID, check.Status, check.Detail)
 				}
 			}

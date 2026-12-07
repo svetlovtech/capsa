@@ -10,6 +10,7 @@ import (
 	helix "github.com/helixdb/helix-db/sdks/go"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // The seeds of the reads' tests: a concept, a chunk, a link and a tag stored
@@ -37,17 +38,17 @@ func seedFull(t *testing.T, r *Repo, b *Bundle, s *conceptSpec) int64 {
 		s.version = 1
 	}
 	if s.status == "" {
-		s.status = "stable"
+		s.status = okf.StatusStable
 	}
 	w := newWrite("seed_concept_full")
 	w.Lookup("_b", helixdb.LabelBundle, "id", w.Str("_bid", b.ID))
 	props := helix.Props{
-		helix.Prop("key", helix.ExprVal(b.Slug+"/"+s.path)), helix.Prop("bundle", helix.ExprVal(b.Slug)),
+		helix.Prop(conceptKeyProp, helix.ExprVal(b.Slug+"/"+s.path)), helix.Prop("bundle", helix.ExprVal(b.Slug)),
 		helix.Prop("bundle_id", helix.ExprVal(b.ID)), helix.Prop("path", helix.ExprVal(s.path)),
 		helix.Prop("type", helix.ExprVal(s.typ)), helix.Prop("status", helix.ExprVal(s.status)),
 		helix.Prop("title", helix.ExprVal(s.title)), helix.Prop("description", helix.ExprVal(s.description)),
 		helix.Prop("content", helix.ExprVal(s.content)), helix.Prop("tags", w.Strs("_tags", s.tags)),
-		helix.Prop("link_paths", w.Strs("_links", s.linkPaths)), helix.Prop("version", helix.ExprVal(s.version)),
+		helix.Prop("link_paths", w.Strs("_links", s.linkPaths)), helix.Prop(extraVersion, helix.ExprVal(s.version)),
 		helix.Prop("trust_tier", helix.ExprVal(s.trustTier)), helix.Prop("stale_malformed", helix.ExprVal(s.staleMalformed)),
 		helix.Prop("created_at", helix.ExprTimestamp()), helix.Prop("updated_at", helix.ExprTimestamp()),
 	}
@@ -78,10 +79,10 @@ func seedMany(t *testing.T, r *Repo, b *Bundle, n int, pathOf func(i int) string
 			path := pathOf(i)
 			name := fmt.Sprintf("c%d", i)
 			w.Bind(name, helix.G().AddN(helixdb.LabelConcept, helix.Props{
-				helix.Prop("key", helix.ExprVal(b.Slug+"/"+path)), helix.Prop("bundle", helix.ExprVal(b.Slug)),
+				helix.Prop(conceptKeyProp, helix.ExprVal(b.Slug+"/"+path)), helix.Prop("bundle", helix.ExprVal(b.Slug)),
 				helix.Prop("bundle_id", helix.ExprVal(b.ID)), helix.Prop("path", helix.ExprVal(path)),
-				helix.Prop("type", helix.ExprVal("Note")), helix.Prop("status", helix.ExprVal("draft")),
-				helix.Prop("title", helix.ExprVal(path)), helix.Prop("version", helix.ExprVal(int64(1))),
+				helix.Prop("type", helix.ExprVal(typeNote)), helix.Prop("status", helix.ExprVal(okf.StatusDraft)),
+				helix.Prop("title", helix.ExprVal(path)), helix.Prop(extraVersion, helix.ExprVal(int64(1))),
 			}))
 			w.Bind("e"+name, helix.G().N(helix.NodeVar("_b")).AddE(helixdb.EdgeHasConcept, helix.NodeVar(name), nil))
 		}
@@ -106,8 +107,8 @@ func seedChunk(t *testing.T, r *Repo, concept int64, s *chunkSpec) int64 {
 	t.Helper()
 	pending := s.vec == nil || (s.model != "" && s.model != "m")
 	props := helix.Props{
-		helix.Prop("ord", helix.ExprVal(int64(s.ord))), helix.Prop("heading", helix.ExprVal(s.heading)),
-		helix.Prop("text", helix.ExprVal(s.text)), helix.Prop("pending", helix.ExprVal(pending)),
+		helix.Prop(chunkOrdProp, helix.ExprVal(int64(s.ord))), helix.Prop(chunkHeadingProp, helix.ExprVal(s.heading)),
+		helix.Prop(chunkTextProp, helix.ExprVal(s.text)), helix.Prop(chunkPendingProp, helix.ExprVal(pending)),
 	}
 	if s.vec != nil {
 		props = append(props, helix.Prop("embedding", helix.F32Array(s.vec...)))
@@ -148,7 +149,7 @@ func linkConcepts(t *testing.T, r *Repo, from, to int64, kind string) {
 	w := newWrite("seed_link")
 	w.Bind("a", ByID(w.I64s("_a", []int64{from})))
 	w.Bind("b", ByID(w.I64s("_b", []int64{to})))
-	w.Bind("e", helix.G().N(helix.NodeVar("a")).AddE(helixdb.EdgeLinks, helix.NodeVar("b"), helix.Props{helix.Prop("kind", helix.ExprVal(kind))}))
+	w.Bind("e", helix.G().N(helix.NodeVar("a")).AddE(helixdb.EdgeLinks, helix.NodeVar("b"), helix.Props{helix.Prop(kindProp, helix.ExprVal(kind))}))
 	mustSend(t, r, w)
 }
 
@@ -158,11 +159,11 @@ func conceptKeyOf(t *testing.T, r *Repo, concept int64) string {
 	t.Helper()
 	q := helix.ReadQuery("seed_concept_key")
 	ids := q.ParamArray("ids", []int64{concept}, helix.ParamTypeI64())
-	q.VarAs("cn", helix.G().N(helix.NodeParam(ids.Name)).ValueMap("key"))
+	q.VarAs("cn", helix.G().N(helix.NodeParam(ids.Name)).ValueMap(conceptKeyProp))
 	var out map[string]json.RawMessage
 	require.NoError(t, r.read(t.Context(), q.Returning("cn"), &out))
 	rows, err := Rows(out["cn"])
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	return rows[0].Str("key")
+	return rows[0].Str(conceptKeyProp)
 }

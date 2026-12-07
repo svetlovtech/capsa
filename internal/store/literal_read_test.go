@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // lines is a page as a test reads it: each line's path and number.
@@ -31,12 +32,12 @@ func TestSearchLiteralPagesInKeyOrder(t *testing.T) {
 	ko := seedBundle(t, r, "ko")
 	// Written out of the keys' order. The chunks say "a.b" on their second
 	// line; the files say otherwise.
-	z := seedFull(t, r, kb, &conceptSpec{path: "z.md", typ: "Note", title: "z", content: "---\ntype: Note\ntitle: z\n---\na.b in z\n"})
-	a := seedFull(t, r, kb, &conceptSpec{path: "a.md", typ: "Note", title: "a", status: "deprecated",
+	z := seedFull(t, r, kb, &conceptSpec{path: pathZMD, typ: typeNote, title: "z", content: "---\ntype: Note\ntitle: z\n---\na.b in z\n"})
+	a := seedFull(t, r, kb, &conceptSpec{path: pathAMD, typ: typeNote, title: "a", status: okf.StatusDeprecated,
 		content: "---\ntype: Note\ntitle: a\nstatus: deprecated\n---\nline 0\na.b here (0)\nplain 0\nline 1\na.b here (1)\nplain 1\nline 2\na.b here (2)\nplain 2\n"})
-	m := seedFull(t, r, kb, &conceptSpec{path: "m.md", typ: "Task", title: "m", status: "in_progress",
+	m := seedFull(t, r, kb, &conceptSpec{path: pathMMD, typ: okf.TaskType, title: "m", status: okf.TaskInProgress,
 		content: "---\ntype: Task\ntitle: m\nstatus: in_progress\n---\nnothing here\na.b in the second part\na.b twice\n"})
-	x := seedFull(t, r, kb, &conceptSpec{path: "x.md", typ: "Note", title: "x", content: "---\ntype: Note\ntitle: x\n---\naxb is not it\nstar * here\n"})
+	x := seedFull(t, r, kb, &conceptSpec{path: "x.md", typ: typeNote, title: "x", content: "---\ntype: Note\ntitle: x\n---\naxb is not it\nstar * here\n"})
 	for i := range 3 {
 		seedChunk(t, r, a, &chunkSpec{ord: i, text: "line\na.b here\nplain\n"})
 	}
@@ -44,12 +45,12 @@ func TestSearchLiteralPagesInKeyOrder(t *testing.T) {
 	seedChunk(t, r, m, &chunkSpec{ord: 1, text: "a.b in the second chunk\na.b twice\n"})
 	seedChunk(t, r, z, &chunkSpec{ord: 0, text: "a.b in z"})
 	seedChunk(t, r, x, &chunkSpec{ord: 0, text: "axb is not it\nstar * here"})
-	o := seedFull(t, r, ko, &conceptSpec{path: "a.md", typ: "Note", title: "foreign", content: "---\n---\na.b in a foreign bundle\n"})
+	o := seedFull(t, r, ko, &conceptSpec{path: pathAMD, typ: typeNote, title: "foreign", content: "---\n---\na.b in a foreign bundle\n"})
 	seedChunk(t, r, o, &chunkSpec{ord: 0, text: "a.b in a foreign bundle"})
 
 	one := func(path string, n int) [][2]any { return [][2]any{{path, n}} }
-	whole := [][2]any{{"a.md", 7}, {"a.md", 10}, {"a.md", 13}, {"m.md", 7}, {"m.md", 8}, {"z.md", 5}}
-	q := LiteralQuery{Needle: "a.b", IgnoreCase: true, Context: 1}
+	whole := [][2]any{{pathAMD, 7}, {pathAMD, 10}, {pathAMD, 13}, {pathMMD, 7}, {pathMMD, 8}, {pathZMD, 5}}
+	q := LiteralQuery{Needle: needleAB, IgnoreCase: true, Context: 1}
 	in := &Filter{BundleID: kb.ID}
 
 	// One page holds it all; nothing follows.
@@ -94,14 +95,14 @@ func TestSearchLiteralPagesInKeyOrder(t *testing.T) {
 		needle string
 		want   [][2]any
 	}{
-		{"a.b", whole},
+		{needleAB, whole},
 		{"axb", one("x.md", 5)},
 		{"A.B", whole},
 		{"(", whole[:3]},
 		{"*", one("x.md", 6)},
 		{"zz", nil},
-		{"IN Z", one("z.md", 5)},
-		{"deprecated", one("a.md", 4)},
+		{"IN Z", one(pathZMD, 5)},
+		{okf.StatusDeprecated, one(pathAMD, 4)},
 	} {
 		page, err := r.SearchLiteral(ctx, kb.Slug, LiteralQuery{Needle: tc.needle, IgnoreCase: true}, in, LiteralPos{}, 20)
 		require.NoError(t, err, tc.needle)
@@ -121,13 +122,13 @@ func TestSearchLiteralPagesInKeyOrder(t *testing.T) {
 	assert.Empty(t, page.Matches)
 	page, err = r.SearchLiteral(ctx, ko.Slug, q, &Filter{BundleID: ko.ID, BundleIDs: []string{ko.ID}}, LiteralPos{}, 20)
 	require.NoError(t, err)
-	assert.Equal(t, [][2]any{{"a.md", 3}}, lines(page))
+	assert.Equal(t, [][2]any{{pathAMD, 3}}, lines(page))
 
 	// A cursor is not signed: a position naming another bundle's concept
 	// answers nothing of it.
 	page, err = r.SearchLiteral(ctx, ko.Slug, q, &Filter{BundleID: ko.ID}, LiteralPos{Key: "kb/a.md"}, 20)
 	require.NoError(t, err)
-	assert.Equal(t, [][2]any{{"a.md", 3}}, lines(page))
+	assert.Equal(t, [][2]any{{pathAMD, 3}}, lines(page))
 }
 
 // The literal search reads the stored source and never the chunks' text: a
@@ -143,16 +144,16 @@ func TestSearchLiteralReadsTheStoredSource(t *testing.T) {
 	// The concept of the review: a first heading, then ordinary text. Its
 	// chunk holds the text without the heading, as the chunker leaves it,
 	// and the frontmatter names a dependency.
-	u := seedFull(t, r, kb, &conceptSpec{path: "u.md", typ: "Note", title: "u",
+	u := seedFull(t, r, kb, &conceptSpec{path: pathUMD, typ: typeNote, title: "u",
 		content: "---\ntype: Note\ntitle: u\nx-capsa-depends-on: ops/backup\n---\n# UniqueSetting\nOrdinary text under it.\n"})
 	seedChunk(t, r, u, &chunkSpec{ord: 0, text: "Ordinary text under it."})
 	// One heading and nothing else: no chunk at all.
-	seedFull(t, r, kb, &conceptSpec{path: "h.md", typ: "Note", title: "h", content: "---\ntype: Note\ntitle: h\n---\n# OnlyHeading\n"})
+	seedFull(t, r, kb, &conceptSpec{path: "h.md", typ: typeNote, title: "h", content: "---\ntype: Note\ntitle: h\n---\n# OnlyHeading\n"})
 	// A line two chunks share.
-	c := seedFull(t, r, kb, &conceptSpec{path: "c.md", typ: "Note", title: "c", content: "---\ntype: Note\n---\nalpha beta\ngamma delta\nepsilon\n"})
+	c := seedFull(t, r, kb, &conceptSpec{path: "c.md", typ: typeNote, title: "c", content: "---\ntype: Note\n---\nalpha beta\ngamma delta\nepsilon\n"})
 	seedChunk(t, r, c, &chunkSpec{ord: 0, text: "alpha beta\ngamma "})
 	seedChunk(t, r, c, &chunkSpec{ord: 1, text: "delta\nepsilon"})
-	seedFull(t, r, ko, &conceptSpec{path: "f.md", typ: "Note", title: "f", content: "---\n---\n# UniqueSetting\nforeign\n"})
+	seedFull(t, r, ko, &conceptSpec{path: "f.md", typ: typeNote, title: "f", content: "---\n---\n# UniqueSetting\nforeign\n"})
 
 	for _, tc := range []struct {
 		needle     string
@@ -163,10 +164,10 @@ func TestSearchLiteralReadsTheStoredSource(t *testing.T) {
 		after      []string
 		restricted bool
 	}{
-		{"UniqueSetting", "u.md", 6, "# UniqueSetting", []string{"x-capsa-depends-on: ops/backup", "---"}, []string{"Ordinary text under it."}, true},
-		{"OnlyHeading", "h.md", 5, "# OnlyHeading", []string{"title: h", "---"}, nil, false},
-		{"ops/backup", "u.md", 4, "x-capsa-depends-on: ops/backup", []string{"type: Note", "title: u"}, []string{"---", "# UniqueSetting"}, false},
-		{"gamma delta", "c.md", 5, "gamma delta", []string{"---", "alpha beta"}, []string{"epsilon"}, false},
+		{"UniqueSetting", pathUMD, 6, "# UniqueSetting", []string{"x-capsa-depends-on: ops/backup", yamlDivider}, []string{"Ordinary text under it."}, true},
+		{"OnlyHeading", "h.md", 5, "# OnlyHeading", []string{"title: h", yamlDivider}, nil, false},
+		{"ops/backup", pathUMD, 4, "x-capsa-depends-on: ops/backup", []string{"type: Note", "title: u"}, []string{yamlDivider, "# UniqueSetting"}, false},
+		{"gamma delta", "c.md", 5, "gamma delta", []string{yamlDivider, "alpha beta"}, []string{"epsilon"}, false},
 	} {
 		page, err := r.SearchLiteral(ctx, kb.Slug, LiteralQuery{Needle: tc.needle, Context: 2}, &Filter{BundleID: kb.ID, BundleIDs: []string{kb.ID, ko.ID}}, LiteralPos{}, 20)
 		require.NoError(t, err, tc.needle)

@@ -113,7 +113,7 @@ func TestPendingChunksWalkTheInstallationInKeyOrder(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
-	other := seedBundle(t, r, "other")
+	other := seedBundle(t, r, slugOther)
 	putConcept(t, r, kb, "a", "a-0", "a-1", "a-2")
 	putConcept(t, r, other, "b", "b-0", "b-1")
 
@@ -162,10 +162,10 @@ func TestAModelSwitchFlagsTheOldVectors(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	kb := seedBundle(t, r, "kb")
-	other := seedBundle(t, r, "other")
+	other := seedBundle(t, r, slugOther)
 	res := putConcept(t, r, kb, "a", "x", "y", "z")
 	putConcept(t, r, other, "b", "w")
-	n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "old", []int{0, 1, 2}, [][]float32{unit(1), unit(2), unit(3)})
+	n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, pathOld, []int{0, 1, 2}, [][]float32{unit(1), unit(2), unit(3)})
 	require.NoError(t, err)
 	require.Equal(t, 3, n)
 
@@ -173,20 +173,20 @@ func TestAModelSwitchFlagsTheOldVectors(t *testing.T) {
 	// are the new model's to make again; b's chunk, with no vector, is
 	// pending for every model and stale for none.
 	for name, count := range map[string]func(context.Context, string, string) (int, error){
-		"pending": r.CountPendingChunks, "stale": r.CountStaleEmbeddings,
+		chunkPendingProp: r.CountPendingChunks, chunkStaleProp: r.CountStaleEmbeddings,
 	} {
-		n, err = count(ctx, "", "new")
+		n, err = count(ctx, "", modelNew)
 		require.NoError(t, err, name)
-		assert.Equal(t, map[string]int{"pending": 4, "stale": 3}[name], n, "%s for the new model", name)
-		n, err = count(ctx, kb.ID, "new")
+		assert.Equal(t, map[string]int{chunkPendingProp: 4, chunkStaleProp: 3}[name], n, "%s for the new model", name)
+		n, err = count(ctx, kb.ID, modelNew)
 		require.NoError(t, err, name)
 		assert.Equal(t, 3, n, "%s in the bundle", name)
-		n, err = count(ctx, other.ID, "new")
+		n, err = count(ctx, other.ID, modelNew)
 		require.NoError(t, err, name)
-		assert.Equal(t, map[string]int{"pending": 1, "stale": 0}[name], n, "%s in the other bundle", name)
-		n, err = count(ctx, "", "old")
+		assert.Equal(t, map[string]int{chunkPendingProp: 1, chunkStaleProp: 0}[name], n, "%s in the other bundle", name)
+		n, err = count(ctx, "", pathOld)
 		require.NoError(t, err, name)
-		assert.Equal(t, map[string]int{"pending": 1, "stale": 0}[name], n, "%s for the model that made them", name)
+		assert.Equal(t, map[string]int{chunkPendingProp: 1, chunkStaleProp: 0}[name], n, "%s for the model that made them", name)
 	}
 	// With no model named only a missing vector counts: b's chunk.
 	n, err = r.CountPendingChunks(ctx, "", "")
@@ -197,7 +197,7 @@ func TestAModelSwitchFlagsTheOldVectors(t *testing.T) {
 	assert.Equal(t, 0, n)
 	assert.Equal(t, int64(0), countNodes(ctx, t, r, helixdb.LabelMeta), "a status read writes nothing")
 
-	pending, err := r.ListPendingChunks(ctx, 10, "new")
+	pending, err := r.ListPendingChunks(ctx, 10, modelNew)
 	require.NoError(t, err)
 	assert.Len(t, pending, 4, "the whole corpus again, b's vectorless chunk among it")
 	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelMeta))
@@ -205,25 +205,25 @@ func TestAModelSwitchFlagsTheOldVectors(t *testing.T) {
 	require.NoError(t, err)
 	for _, c := range rd.chunks {
 		assert.NotNil(t, c.vector, "a flagged chunk keeps its vector")
-		assert.Equal(t, "old", c.model)
+		assert.Equal(t, pathOld, c.model)
 		assert.True(t, c.pending)
 	}
-	n, err = r.CountPendingChunks(ctx, kb.ID, "new")
+	n, err = r.CountPendingChunks(ctx, kb.ID, modelNew)
 	require.NoError(t, err)
 	assert.Equal(t, 3, n, "flagged is still pending by the exact rule")
 
 	// The pass heals.
-	n, err = r.SetChunkEmbeddings(ctx, res.ID, 1, "new", []int{0, 1, 2}, [][]float32{unit(4), unit(5), unit(6)})
+	n, err = r.SetChunkEmbeddings(ctx, res.ID, 1, modelNew, []int{0, 1, 2}, [][]float32{unit(4), unit(5), unit(6)})
 	require.NoError(t, err)
 	assert.Equal(t, 3, n, "a flagged chunk is written over: made again by the configured model")
 	// The cursor is a's first chunk: what stands after it in the listing is
 	// b's vectorless chunk, and a's made chunks are past.
-	pending, err = r.ListPendingChunksAfter(ctx, 10, "new", ChunkKey{res.ID, 0})
+	pending, err = r.ListPendingChunksAfter(ctx, 10, modelNew, ChunkKey{res.ID, 0})
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	assert.Equal(t, "b", pending[0].Path)
-	assert.Empty(t, r.mustPendingOf(t, res.ID, "new"))
-	n, err = r.CountStaleEmbeddings(ctx, "", "new")
+	assert.Empty(t, r.mustPendingOf(t, res.ID, modelNew))
+	n, err = r.CountStaleEmbeddings(ctx, "", modelNew)
 	require.NoError(t, err)
 	assert.Equal(t, 0, n)
 }
@@ -235,13 +235,13 @@ func TestAnEditCarriesTheStoredVectors(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	res := putConcept(t, r, b, "a", "same", "gone")
+	res := putConcept(t, r, b, "a", textSame, "gone")
 	n, err := r.SetChunkEmbeddings(ctx, res.ID, 1, "m", []int{0, 1}, [][]float32{unit(1), unit(2)})
 	require.NoError(t, err)
 	require.Equal(t, 2, n)
 
-	edited, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "a-edited"), "agent", WriteOptions{
-		ExpectedVersion: 1, Chunks: []ChunkInput{{Ord: 0, Heading: "a", Text: "same"}, {Ord: 1, Heading: "a", Text: "new"}}})
+	edited, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "a-edited"), actorAgent, WriteOptions{
+		ExpectedVersion: 1, Chunks: []ChunkInput{{Ord: 0, Heading: "a", Text: textSame}, {Ord: 1, Heading: "a", Text: "new"}}})
 	require.NoError(t, err)
 	assert.Equal(t, 2, edited.Version)
 	rd, err := r.readConcept(ctx, "kb/a")
@@ -251,11 +251,11 @@ func TestAnEditCarriesTheStoredVectors(t *testing.T) {
 	for _, c := range rd.chunks {
 		byText[c.text] = c
 	}
-	assert.Equal(t, unit(1), byText["same"].vector)
-	assert.Equal(t, "m", byText["same"].model)
-	assert.False(t, byText["same"].pending)
-	assert.Nil(t, byText["new"].vector)
-	assert.True(t, byText["new"].pending)
+	assert.Equal(t, unit(1), byText[textSame].vector)
+	assert.Equal(t, "m", byText[textSame].model)
+	assert.False(t, byText[textSame].pending)
+	assert.Nil(t, byText[modelNew].vector)
+	assert.True(t, byText[modelNew].pending)
 	pending := r.mustPendingOf(t, res.ID, "m")
 	require.Len(t, pending, 1)
 	assert.Equal(t, 1, pending[0].Ord)
@@ -306,7 +306,7 @@ func unitsOf(n int) [][]float32 {
 func TestCountAnswersANumber(t *testing.T) {
 	r := newRepo(t)
 	seedBundle(t, r, "kb")
-	seedBundle(t, r, "other")
+	seedBundle(t, r, slugOther)
 	q := helix.ReadQuery("count")
 	q.VarAs("n", helix.G().NWithLabel(helixdb.LabelBundle).Count())
 	var out map[string]json.RawMessage

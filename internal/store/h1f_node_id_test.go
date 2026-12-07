@@ -8,6 +8,7 @@ import (
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
 	"github.com/svetlovtech/capsa/internal/testdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 // H1f pins the concept's read-back by its node id.
@@ -20,11 +21,11 @@ func TestOneByID(t *testing.T) {
 	b := seedBundle(t, r, "kb")
 	res := putConcept(t, r, b, "a", "a-0")
 
-	row, found, err := r.OneByID(ctx, res.ID, "path", "version")
+	row, found, err := r.OneByID(ctx, res.ID, "path", extraVersion)
 	require.NoError(t, err)
 	require.True(t, found, "the concept is there")
 	assert.Equal(t, "a", row.Str("path"))
-	assert.Equal(t, 1, row.Int("version"))
+	assert.Equal(t, 1, row.Int(extraVersion))
 	assert.False(t, row.Has("title"), "exactly the asked properties")
 
 	row, found, err = r.OneByID(ctx, res.ID)
@@ -51,42 +52,42 @@ func TestPruneLeavesNoConceptIDScan(t *testing.T) {
 	b := seedBundle(t, r, "kb")
 
 	// kept is linked into; a hangs on it and goes with the prune.
-	putConcept(t, r, b, "kept")
+	putConcept(t, r, b, pathKept)
 	putConcept(t, r, b, "a", "a-0")
-	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "a-linked"), "agent", WriteOptions{
-		ExpectedVersion: 1, Links: []LinkInput{{Kind: "link", Path: "kept"}}})
+	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "a", "a-linked"), actorAgent, WriteOptions{
+		ExpectedVersion: 1, Links: []LinkInput{{Kind: kindLink, Path: pathKept}}})
 	require.NoError(t, err)
 
 	task := func(path string) int64 {
 		tc := concept(b.ID, path, path)
-		tc.Type = "Task"
-		res, err := r.UpsertConcept(ctx, tc, "agent")
+		tc.Type = okf.TaskType
+		res, err := r.UpsertConcept(ctx, tc, actorAgent)
 		require.NoError(t, err)
 		return res.ID
 	}
-	held := task("tasks/held")
+	held := task(pathTasksHeld)
 	free := task("tasks/free")
-	lease(t, r, held, "holder", 60_000)
-	lease(t, r, free, "holder", 60_000)
+	lease(t, r, held, claimantHolder, 60_000)
+	lease(t, r, free, claimantHolder, 60_000)
 
 	// A skill with a file: the skills twin of the prune deletes it whole.
-	droppedSkill, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/drop", "drop"), "import", fileSet("c.md"), WriteOptions{})
+	droppedSkill, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/drop", "drop"), actorImport, fileSet("c.md"), WriteOptions{})
 	require.NoError(t, err)
 
-	audit := AuditRow{TokenID: "tok", Actor: "importer", Action: "concept.delete"}
+	audit := AuditRow{TokenID: tokenTok, Actor: "importer", Action: actionConceptDelete}
 	// skills/drop is a concept too: named, so the skills twin deletes it.
-	gone, keptCount, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{"kept", "tasks/held", "skills/drop"}, &audit)
+	gone, keptCount, err := r.DeleteConceptsNotIn(ctx, b.ID, []string{pathKept, pathTasksHeld, "skills/drop"}, &audit)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), gone, "a went; the free task is held by its lease")
 	assert.Equal(t, int64(1), keptCount, "tasks/free stays")
-	gone, err = r.DeleteSkillsNotIn(ctx, b.ID, []string{"kept", "tasks/held"}, &audit)
+	gone, err = r.DeleteSkillsNotIn(ctx, b.ID, []string{pathKept, pathTasksHeld}, &audit)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), gone, "the skill went, with its file")
 	gone, keptCount, err = r.DeleteConceptsNotIn(ctx, b.ID, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), gone, "kept goes now")
 	assert.Equal(t, int64(2), keptCount, "both tasks stay under their leases")
-	_, err = r.GetConcept(ctx, b.ID, "tasks/held")
+	_, err = r.GetConcept(ctx, b.ID, pathTasksHeld)
 	require.NoError(t, err)
 	list, err := r.ListSkillFiles(ctx, droppedSkill.ID)
 	require.NoError(t, err)
@@ -96,7 +97,7 @@ func TestPruneLeavesNoConceptIDScan(t *testing.T) {
 	checks, err := c.Diagnostics(ctx)
 	require.NoError(t, err)
 	for i := range checks {
-		if checks[i].ID == "queries.missing_indexes" {
+		if checks[i].ID == diagMissingIndexes {
 			missing = &checks[i]
 		}
 	}

@@ -48,7 +48,7 @@ func TestClaimCarriesTheHoldersIdentity(t *testing.T) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "who")
 	task, _ := seedTask(t, r, b, "tasks/one")
-	who := Claimant{Holder: "worker", Session: "ses_abc123", Harness: "opencode@2.4.1", Machine: "vps-1"}
+	who := Claimant{Holder: claimantWorker, Session: "ses_abc123", Harness: harnessOpencode, Machine: "vps-1"}
 	want := [3]string{who.Session, who.Harness, who.Machine}
 
 	// The claim's own request wrote them and read them back.
@@ -98,7 +98,7 @@ func TestAnEmptyIdentifierIsAbsent(t *testing.T) {
 
 	// A claim that names nobody — the holder alone, as every claim before
 	// this step: the three are unknown, and absent on the node.
-	got, ok, err := r.ClaimTaskRow(ctx, task, tokenID(1), "worker", testLease)
+	got, ok, err := r.ClaimTaskRow(ctx, task, tokenID(1), claimantWorker, testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, [3]string{}, identityOf(&got.TaskLease))
@@ -143,7 +143,7 @@ func TestJanitorClearsTheHoldersIdentity(t *testing.T) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "janitor")
 	task := seedTaskStatus(t, r, b, "tasks/dead", okf.TaskInProgress)
-	who := Claimant{Holder: "worker", Session: "ses_1", Harness: "cli", Machine: "host-1"}
+	who := Claimant{Holder: claimantWorker, Session: "ses_1", Harness: harnessCLI, Machine: "host-1"}
 	_, ok, err := r.ClaimTaskRowBy(ctx, task, tokenID(1), who, testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -167,8 +167,8 @@ func TestJanitorClearsTheHoldersIdentity(t *testing.T) {
 func TestClaimNextReadyCarriesTheHoldersIdentity(t *testing.T) {
 	r := newRepo(t)
 	b := seedBundle(t, r, "queue")
-	seedTask(t, r, b, "tasks/a")
-	who := Claimant{Holder: "w1", Session: "ses_q", Harness: "opencode@2.4.1", Machine: "m"}
+	seedTask(t, r, b, pathTasksA)
+	who := Claimant{Holder: "w1", Session: "ses_q", Harness: harnessOpencode, Machine: "m"}
 
 	// The queue's claim is the same request as a claim by id.
 	got, ok, err := r.ClaimNextReadyTaskBy(t.Context(), b.ID, "", tokenID(1), who, testLease)
@@ -180,8 +180,8 @@ func TestClaimNextReadyCarriesTheHoldersIdentity(t *testing.T) {
 	}
 
 	// And one by the old door names nobody.
-	seedTask(t, r, b, "tasks/b")
-	next, ok, err := r.ClaimNextReadyTask(t.Context(), b.ID, "tasks/b", tokenID(2), "w2", testLease)
+	seedTask(t, r, b, pathTasksB)
+	next, ok, err := r.ClaimNextReadyTask(t.Context(), b.ID, pathTasksB, tokenID(2), "w2", testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, [3]string{}, identityOf(&next.TaskLease))
@@ -203,7 +203,7 @@ func TestClaimRefusesAnIdentifierOutsideTheGrammar(t *testing.T) {
 		{"a hundred and one", strings.Repeat("a", 101)},
 	} {
 		for _, who := range []Claimant{{Session: tc.value}, {Harness: tc.value}, {Machine: tc.value}} {
-			who.Holder = "worker"
+			who.Holder = claimantWorker
 			_, ok, err := r.ClaimTaskRowBy(ctx, task, tokenID(1), who, testLease)
 			require.ErrorIs(t, err, ErrBadClaimant, "%s: the claim by id", tc.name)
 			assert.False(t, ok)
@@ -219,13 +219,13 @@ func TestClaimRefusesAnIdentifierOutsideTheGrammar(t *testing.T) {
 
 	// The grammar's whole alphabet passes, a hundred characters included —
 	// and `@`, the transport's form of a harness.
-	for _, value := range []string{"a", "A0._@:-", "opencode@2.4.1", strings.Repeat("a", 100)} {
+	for _, value := range []string{"a", "A0._@:-", harnessOpencode, strings.Repeat("a", 100)} {
 		ok, err := r.ReleaseTaskLease(ctx, task, tokenID(1))
 		require.NoError(t, err)
 		if has {
 			require.True(t, ok)
 		}
-		who := Claimant{Holder: "worker", Session: value, Harness: value, Machine: value}
+		who := Claimant{Holder: claimantWorker, Session: value, Harness: value, Machine: value}
 		got, ok, err := r.ClaimTaskRowBy(ctx, task, tokenID(1), who, testLease)
 		require.NoError(t, err)
 		require.True(t, ok)

@@ -35,7 +35,7 @@ func skill(bundleID, path, body string) *Concept {
 func fileSet(paths ...string) []SkillFileInput {
 	out := make([]SkillFileInput, 0, len(paths))
 	for _, p := range paths {
-		out = append(out, SkillFileInput{Path: p, MediaType: "text/plain", Content: "content of " + p})
+		out = append(out, SkillFileInput{Path: p, MediaType: mimeTextPlain, Content: "content of " + p})
 	}
 	return out
 }
@@ -69,7 +69,7 @@ func actions(rows []AuditEntry) []string {
 // quotes — size bytes of it, cut where it lands.
 func bigFile(path string, size int) SkillFileInput {
 	const pattern = "héllo мир 世界 <b>&\"x\"\x01\x1f\x7f\t\n\r\\ end; "
-	return SkillFileInput{Path: path, MediaType: "text/plain", Content: strings.Repeat(pattern, size/len(pattern)+1)[:size]}
+	return SkillFileInput{Path: path, MediaType: mimeTextPlain, Content: strings.Repeat(pattern, size/len(pattern)+1)[:size]}
 }
 
 // A skill and three files from ONE request: each file a node behind a
@@ -88,8 +88,8 @@ func TestSkillWithThreeFilesInOneRequest(t *testing.T) {
 		large,
 		{Path: "assets/logo.svg", MediaType: "image/svg+xml", Content: "<svg/>\n"},
 	}
-	audit := AuditRow{TokenID: "tok", Actor: "agent", Action: "skill.put"}
-	res, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/triage", "the triage skill"), "agent", files, WriteOptions{Audit: &audit})
+	audit := AuditRow{TokenID: tokenTok, Actor: actorAgent, Action: actionSkillPut}
+	res, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/triage", "the triage skill"), actorAgent, files, WriteOptions{Audit: &audit})
 	require.NoError(t, err)
 	assert.True(t, res.Created)
 	assert.Equal(t, 1, res.Version)
@@ -123,8 +123,8 @@ func TestSkillWithThreeFilesInOneRequest(t *testing.T) {
 	rows, err := r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 2, "the skill and its files: one request, two rows")
-	assert.Equal(t, []string{"skill.put", skillFilesAction}, actions(rows), "the files' row first, newest last")
-	assert.Equal(t, true, auditDetail(t, &rows[1])["changed"])
+	assert.Equal(t, []string{actionSkillPut, skillFilesAction}, actions(rows), "the files' row first, newest last")
+	assert.Equal(t, true, auditDetail(t, &rows[1])[extraChanged])
 	assert.JSONEq(t, `{"changed":true,"files":[
 		{"path":"assets/logo.svg","sha256":"`+sha256Of("<svg/>\n")+`"},
 		{"path":"references/big.md","sha256":"`+sha256Of(large.Content)+`"},
@@ -148,14 +148,14 @@ func TestSkillFileReplaced(t *testing.T) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	sk := skill(b.ID, "skills/triage", "the triage skill")
-	audit := AuditRow{Actor: "agent", Action: "skill.put"}
-	res, err := r.PutSkillWithFiles(ctx, sk, "agent", fileSet("a.md", "b.md", "d.txt"), WriteOptions{Audit: &audit})
+	audit := AuditRow{Actor: actorAgent, Action: actionSkillPut}
+	res, err := r.PutSkillWithFiles(ctx, sk, actorAgent, fileSet(pathAMD, pathBMD, "d.txt"), WriteOptions{Audit: &audit})
 	require.NoError(t, err)
 	before, err := r.ListSkillFiles(ctx, res.ID)
 	require.NoError(t, err)
 
-	changed := []SkillFileInput{fileSet("a.md")[0], {Path: "b.md", MediaType: "text/plain", Content: "rewritten"}}
-	res, err = r.PutSkillWithFiles(ctx, sk, "agent", changed, WriteOptions{Audit: &audit})
+	changed := []SkillFileInput{fileSet(pathAMD)[0], {Path: pathBMD, MediaType: mimeTextPlain, Content: "rewritten"}}
+	res, err = r.PutSkillWithFiles(ctx, sk, actorAgent, changed, WriteOptions{Audit: &audit})
 	require.NoError(t, err)
 	assert.False(t, res.Changed, "the SKILL.md did not change")
 	assert.Equal(t, 1, res.Version, "no version for the files alone")
@@ -166,7 +166,7 @@ func TestSkillFileReplaced(t *testing.T) {
 
 	after, err := r.ListSkillFiles(ctx, res.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"a.md", "b.md"}, pathsOfFiles(after))
+	assert.Equal(t, []string{pathAMD, pathBMD}, pathsOfFiles(after))
 	oldIDs := map[int64]bool{}
 	for _, f := range before {
 		oldIDs[f.ID] = true
@@ -174,7 +174,7 @@ func TestSkillFileReplaced(t *testing.T) {
 	for _, f := range after {
 		assert.False(t, oldIDs[f.ID], "file %s is a new node: the set is written whole", f.Path)
 	}
-	assert.Equal(t, "rewritten", mustFile(t, r, res.ID, "b.md").Content)
+	assert.Equal(t, "rewritten", mustFile(t, r, res.ID, pathBMD).Content)
 	assert.Equal(t, sha256Of("rewritten"), after[1].SHA256)
 	_, err = r.GetSkillFile(ctx, res.ID, "d.txt")
 	require.ErrorIs(t, err, ErrNotFound, "the dropped file is gone")
@@ -182,23 +182,23 @@ func TestSkillFileReplaced(t *testing.T) {
 	rows, err := r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 4)
-	assert.Equal(t, []string{"skill.put", skillFilesAction, "skill.put", skillFilesAction}, actions(rows),
+	assert.Equal(t, []string{actionSkillPut, skillFilesAction, actionSkillPut, skillFilesAction}, actions(rows),
 		"each write: the files' row, then the skill's own saying it changed nothing")
-	assert.Equal(t, false, auditDetail(t, &rows[0])["changed"])
+	assert.Equal(t, false, auditDetail(t, &rows[0])[extraChanged])
 	detail := auditDetail(t, &rows[1])
 	assert.Equal(t, []any{"d.txt"}, detail["removed"])
-	assert.Equal(t, true, detail["changed"])
+	assert.Equal(t, true, detail[extraChanged])
 
 	// An empty set removes every file, and its row says so with `files: []`
 	// — an empty list, never null — and the paths that went.
-	res, err = r.PutSkillWithFiles(ctx, sk, "agent", nil, WriteOptions{Audit: &audit})
+	res, err = r.PutSkillWithFiles(ctx, sk, actorAgent, nil, WriteOptions{Audit: &audit})
 	require.NoError(t, err)
-	assert.Equal(t, &SkillsAudit{Removed: []string{"a.md", "b.md"}}, res.Files)
+	assert.Equal(t, &SkillsAudit{Removed: []string{pathAMD, pathBMD}}, res.Files)
 	assert.Empty(t, mustFileList(t, r, res.ID))
 	rows, err = r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 6)
-	assert.Equal(t, []string{"skill.put", skillFilesAction}, actions(rows[:2]), "the files' row, then the skill's own")
+	assert.Equal(t, []string{actionSkillPut, skillFilesAction}, actions(rows[:2]), "the files' row, then the skill's own")
 	assert.JSONEq(t, `{"changed":true,"files":[],"removed":["a.md","b.md"]}`, string(rows[1].Detail))
 }
 
@@ -211,16 +211,16 @@ func TestAnUnchangedSkillWritesNoFileAgain(t *testing.T) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	sk := skill(b.ID, "skills/triage", "the triage skill")
-	audit := AuditRow{Actor: "agent", Action: "skill.put"}
-	res, err := r.PutSkillWithFiles(ctx, sk, "agent", fileSet("a.md", "b.md"), WriteOptions{Audit: &audit})
+	audit := AuditRow{Actor: actorAgent, Action: actionSkillPut}
+	res, err := r.PutSkillWithFiles(ctx, sk, actorAgent, fileSet(pathAMD, pathBMD), WriteOptions{Audit: &audit})
 	require.NoError(t, err)
 	before, err := r.ListSkillFiles(ctx, res.ID)
 	require.NoError(t, err)
 
 	// The same content under another media type is still the same set: the
 	// set is compared by path and sha256.
-	again := []SkillFileInput{fileSet("b.md")[0], {Path: "a.md", MediaType: "text/other", Content: "content of a.md"}}
-	res, err = r.PutSkillWithFiles(ctx, sk, "agent", again, WriteOptions{Audit: &audit})
+	again := []SkillFileInput{fileSet(pathBMD)[0], {Path: pathAMD, MediaType: "text/other", Content: "content of a.md"}}
+	res, err = r.PutSkillWithFiles(ctx, sk, actorAgent, again, WriteOptions{Audit: &audit})
 	require.NoError(t, err)
 	assert.Equal(t, &SkillsAudit{Written: 0}, res.Files)
 	assert.False(t, res.Changed)
@@ -229,15 +229,15 @@ func TestAnUnchangedSkillWritesNoFileAgain(t *testing.T) {
 	assert.Equal(t, before, after, "the same nodes, untouched")
 	rows, err := r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"skill.put", "skill.put", skillFilesAction}, actions(rows),
+	assert.Equal(t, []string{actionSkillPut, actionSkillPut, skillFilesAction}, actions(rows),
 		"one row, the skill's own saying it changed nothing: no files row")
-	assert.Equal(t, false, auditDetail(t, &rows[0])["changed"])
+	assert.Equal(t, false, auditDetail(t, &rows[0])[extraChanged])
 
 	// One file changed under the same SKILL.md.
-	res, err = r.PutSkillWithFiles(ctx, sk, "agent", fileSet("a.md", "c.md"), WriteOptions{Audit: &audit})
+	res, err = r.PutSkillWithFiles(ctx, sk, actorAgent, fileSet(pathAMD, "c.md"), WriteOptions{Audit: &audit})
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.Version)
-	assert.Equal(t, &SkillsAudit{Written: 2, Removed: []string{"b.md"}}, res.Files)
+	assert.Equal(t, &SkillsAudit{Written: 2, Removed: []string{pathBMD}}, res.Files)
 }
 
 // A refused write leaves the files alone — no node, no edge, no row, the
@@ -250,20 +250,20 @@ func TestAFailedSkillWriteLeavesNothing(t *testing.T) {
 		call func(ctx context.Context, r *Repo, b *Bundle, sk *Concept, audit *AuditRow) error
 	}{
 		{"a creation only of a skill that is there", func(ctx context.Context, r *Repo, _ *Bundle, sk *Concept, audit *AuditRow) error {
-			_, err := r.PutSkillWithFiles(ctx, sk, "agent", fileSet("new.md"), WriteOptions{MustNotExist: true, Audit: audit})
+			_, err := r.PutSkillWithFiles(ctx, sk, actorAgent, fileSet("new.md"), WriteOptions{MustNotExist: true, Audit: audit})
 			return err
 		}},
 		{"a stale version on a skill that is not there", func(ctx context.Context, r *Repo, b *Bundle, _ *Concept, audit *AuditRow) error {
-			_, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/other", "other"), "agent", fileSet("a.md"), WriteOptions{ExpectedVersion: 3, Audit: audit})
+			_, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/other", slugOther), actorAgent, fileSet(pathAMD), WriteOptions{ExpectedVersion: 3, Audit: audit})
 			return err
 		}},
 		{"two files of one path", func(ctx context.Context, r *Repo, _ *Bundle, sk *Concept, audit *AuditRow) error {
-			_, err := r.PutSkillWithFiles(ctx, sk, "agent", fileSet("a.md", "a.md"), WriteOptions{Audit: audit})
+			_, err := r.PutSkillWithFiles(ctx, sk, actorAgent, fileSet(pathAMD, pathAMD), WriteOptions{Audit: audit})
 			return err
 		}},
 		{"an audit detail that does not marshal", func(ctx context.Context, r *Repo, _ *Bundle, sk *Concept, _ *AuditRow) error {
-			bad := AuditRow{Actor: "agent", Action: "skill.put", Extra: map[string]any{"bad": make(chan int)}}
-			_, err := r.PutSkillWithFiles(ctx, sk, "agent", fileSet("c.md"), WriteOptions{Audit: &bad})
+			bad := AuditRow{Actor: actorAgent, Action: actionSkillPut, Extra: map[string]any{extraBad: make(chan int)}}
+			_, err := r.PutSkillWithFiles(ctx, sk, actorAgent, fileSet("c.md"), WriteOptions{Audit: &bad})
 			return err
 		}},
 	}
@@ -272,9 +272,9 @@ func TestAFailedSkillWriteLeavesNothing(t *testing.T) {
 			r := newRepo(t)
 			ctx := t.Context()
 			b := seedBundle(t, r, "kb")
-			audit := AuditRow{Actor: "agent", Action: "skill.put"}
+			audit := AuditRow{Actor: actorAgent, Action: actionSkillPut}
 			sk := skill(b.ID, "skills/triage", "the triage skill")
-			res, err := r.PutSkillWithFiles(ctx, sk, "agent", fileSet("a.md"), WriteOptions{Audit: &audit})
+			res, err := r.PutSkillWithFiles(ctx, sk, actorAgent, fileSet(pathAMD), WriteOptions{Audit: &audit})
 			require.NoError(t, err)
 			sk.ID = res.ID
 			before, err := r.ListSkillFiles(ctx, res.ID)
@@ -309,18 +309,18 @@ func TestARefusedWriteLeavesAnExistingSkillsFiles(t *testing.T) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	sk := skill(b.ID, "skills/triage", "the triage skill")
-	res, err := r.PutSkillWithFiles(ctx, sk, "agent", fileSet("a.md"), WriteOptions{})
+	res, err := r.PutSkillWithFiles(ctx, sk, actorAgent, fileSet(pathAMD), WriteOptions{})
 	require.NoError(t, err)
 	before, err := r.ListSkillFiles(ctx, res.ID)
 	require.NoError(t, err)
 
-	_, err = r.PutSkillWithFiles(ctx, sk, "agent", fileSet("b.md"), WriteOptions{ExpectedVersion: 5})
+	_, err = r.PutSkillWithFiles(ctx, sk, actorAgent, fileSet(pathBMD), WriteOptions{ExpectedVersion: 5})
 	require.ErrorIs(t, err, ErrVersionConflict)
 	after, err := r.ListSkillFiles(ctx, res.ID)
 	require.NoError(t, err)
 	assert.Equal(t, before, after, "a refused write leaves the files alone")
 	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelSkillFile), "no file node was written")
-	_, err = r.GetSkillFile(ctx, res.ID, "b.md")
+	_, err = r.GetSkillFile(ctx, res.ID, pathBMD)
 	assert.ErrorIs(t, err, ErrNotFound, "the refused write's file is not there")
 }
 
@@ -338,15 +338,15 @@ func TestALeaseGuardsAChangedSkillsFilesNeverAnUnchangedOnes(t *testing.T) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	sk := skill(b.ID, "skills/triage", "the triage skill")
-	res, err := r.PutSkillWithFiles(ctx, sk, "agent", fileSet("a.md"), WriteOptions{})
+	res, err := r.PutSkillWithFiles(ctx, sk, actorAgent, fileSet(pathAMD), WriteOptions{})
 	require.NoError(t, err)
-	lease(t, r, res.ID, "holder-token", 60_000)
+	lease(t, r, res.ID, tokenHolder, 60_000)
 	rules := []struct {
 		name string
 		o    WriteOptions
 	}{
-		{"another token", WriteOptions{ExceptLeaseOf: "other-token"}},
-		{"the janitor", WriteOptions{AnyLeaseRefuses: true}},
+		{"another token", WriteOptions{ExceptLeaseOf: tokenOther}},
+		{actorJanitor, WriteOptions{AnyLeaseRefuses: true}},
 	}
 	version := func() int {
 		stored, err := r.GetConcept(ctx, b.ID, "skills/triage")
@@ -354,12 +354,12 @@ func TestALeaseGuardsAChangedSkillsFilesNeverAnUnchangedOnes(t *testing.T) {
 		return stored.Version
 	}
 	// Unchanged: the same SKILL.md, other files — written under both rules.
-	prev := "a.md"
+	prev := pathAMD
 	for i, rule := range rules {
 		o := rule.o
 		o.ExpectedVersion = 1
 		next := fmt.Sprintf("%d.md", i+2)
-		got, err := r.PutSkillWithFiles(ctx, sk, "agent", fileSet(next), o)
+		got, err := r.PutSkillWithFiles(ctx, sk, actorAgent, fileSet(next), o)
 		require.NoError(t, err, rule.name)
 		assert.False(t, got.Changed, rule.name)
 		assert.Equal(t, &SkillsAudit{Written: 1, Removed: []string{prev}}, got.Files, rule.name)
@@ -375,7 +375,7 @@ func TestALeaseGuardsAChangedSkillsFilesNeverAnUnchangedOnes(t *testing.T) {
 	for _, rule := range rules {
 		o := rule.o
 		o.ExpectedVersion = 1
-		_, err := r.PutSkillWithFiles(ctx, changed, "agent", fileSet("z.md"), o)
+		_, err := r.PutSkillWithFiles(ctx, changed, actorAgent, fileSet(pathZMD), o)
 		require.ErrorIs(t, err, ErrLeaseHeld, rule.name)
 	}
 	after, err := r.ListSkillFiles(ctx, res.ID)
@@ -385,7 +385,7 @@ func TestALeaseGuardsAChangedSkillsFilesNeverAnUnchangedOnes(t *testing.T) {
 
 	// A stale expected version through a rule that passes — the holder's
 	// own: refused as well, and the files with it.
-	_, err = r.PutSkillWithFiles(ctx, changed, "agent", fileSet("z.md"), WriteOptions{ExceptLeaseOf: "holder-token", ExpectedVersion: 5})
+	_, err = r.PutSkillWithFiles(ctx, changed, actorAgent, fileSet(pathZMD), WriteOptions{ExceptLeaseOf: tokenHolder, ExpectedVersion: 5})
 	require.ErrorIs(t, err, ErrVersionConflict)
 	after, err = r.ListSkillFiles(ctx, res.ID)
 	require.NoError(t, err)
@@ -394,7 +394,7 @@ func TestALeaseGuardsAChangedSkillsFilesNeverAnUnchangedOnes(t *testing.T) {
 
 	// The holder itself, at the stored version: a changed SKILL.md takes
 	// its files with it.
-	got, err := r.PutSkillWithFiles(ctx, changed, "agent", fileSet("z.md"), WriteOptions{ExceptLeaseOf: "holder-token", ExpectedVersion: 1})
+	got, err := r.PutSkillWithFiles(ctx, changed, actorAgent, fileSet(pathZMD), WriteOptions{ExceptLeaseOf: tokenHolder, ExpectedVersion: 1})
 	require.NoError(t, err)
 	assert.True(t, got.Changed)
 	assert.Equal(t, 2, version())
@@ -414,7 +414,7 @@ func TestAFileSetTooLargeForOneRequest(t *testing.T) {
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
 	sk := skill(b.ID, "skills/triage", "the triage skill")
-	_, err := r.PutSkillWithFiles(ctx, sk, "agent", big, WriteOptions{})
+	_, err := r.PutSkillWithFiles(ctx, sk, actorAgent, big, WriteOptions{})
 	require.ErrorIs(t, err, ErrRequestTooLarge)
 	assert.Contains(t, err.Error(), "skills/triage", "the error names the skill, never a byte of it")
 	assert.Equal(t, int64(0), countNodes(ctx, t, r, helixdb.LabelConcept), "nothing was stored")
@@ -426,13 +426,13 @@ func TestAFileSetTooLargeForOneRequest(t *testing.T) {
 	down := downRepo(t)
 	ctx2, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	_, err = down.PutSkillWithFiles(ctx2, sk, "agent", big, WriteOptions{})
+	_, err = down.PutSkillWithFiles(ctx2, sk, actorAgent, big, WriteOptions{})
 	require.ErrorIs(t, err, ErrRequestTooLarge, "the same answer with nothing sent")
 	err = down.ReplaceSkillFiles(ctx2, 1, big, nil)
 	require.ErrorIs(t, err, ErrRequestTooLarge)
 	// A set that fits is sent: the server that is down answers, and the
 	// answer is an error — never a quiet nothing.
-	_, err = down.PutSkillWithFiles(ctx2, sk, "agent", fileSet("a.md"), WriteOptions{})
+	_, err = down.PutSkillWithFiles(ctx2, sk, actorAgent, fileSet(pathAMD), WriteOptions{})
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrRequestTooLarge, "a set that fits is the server's to refuse: %v", err)
 }
@@ -456,7 +456,7 @@ func TestSkillFilesConcurrentWriters(t *testing.T) {
 	sets := make([][]SkillFileInput, 4)
 	for w := range sets {
 		for f := 0; f <= w; f++ {
-			sets[w] = append(sets[w], SkillFileInput{Path: fmt.Sprintf("set%d/%d.md", w, f), MediaType: "text/plain", Content: fmt.Sprintf("writer %d file %d", w, f)})
+			sets[w] = append(sets[w], SkillFileInput{Path: fmt.Sprintf("set%d/%d.md", w, f), MediaType: mimeTextPlain, Content: fmt.Sprintf("writer %d file %d", w, f)})
 		}
 	}
 	var wg sync.WaitGroup
@@ -465,7 +465,7 @@ func TestSkillFilesConcurrentWriters(t *testing.T) {
 		go func(w int) {
 			defer wg.Done()
 			for range 3 {
-				if _, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/triage", "the triage skill"), "agent", sets[w], WriteOptions{}); err != nil {
+				if _, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/triage", "the triage skill"), actorAgent, sets[w], WriteOptions{}); err != nil {
 					t.Errorf("writer %d: %v", w, err)
 					return
 				}
@@ -473,7 +473,7 @@ func TestSkillFilesConcurrentWriters(t *testing.T) {
 		}(w)
 	}
 	wg.Wait()
-	rows, err := r.Lookup(ctx, helixdb.LabelConcept, "key", "kb/skills/triage", "$id")
+	rows, err := r.Lookup(ctx, helixdb.LabelConcept, conceptKeyProp, "kb/skills/triage", "$id")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	list, err := r.ListSkillFiles(ctx, rows[0].ID())
@@ -516,20 +516,20 @@ func TestDeleteSkillsNotIn(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	other := seedBundle(t, r, "other")
-	kept, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/keep", "keep"), "import", fileSet("a.md", "b.md"), WriteOptions{})
+	other := seedBundle(t, r, slugOther)
+	kept, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/keep", "keep"), actorImport, fileSet(pathAMD, pathBMD), WriteOptions{})
 	require.NoError(t, err)
-	dropped, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/drop", "drop"), "import", fileSet("c.md", "d.md"), WriteOptions{})
+	dropped, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/drop", "drop"), actorImport, fileSet("c.md", "d.md"), WriteOptions{})
 	require.NoError(t, err)
-	leased, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/leased", "leased"), "import", fileSet("e.md"), WriteOptions{})
+	leased, err := r.PutSkillWithFiles(ctx, skill(b.ID, "skills/leased", "leased"), actorImport, fileSet("e.md"), WriteOptions{})
 	require.NoError(t, err)
-	lease(t, r, leased.ID, "tok", 60_000)
-	_, err = r.UpsertConcept(ctx, concept(b.ID, "notes/plain", "a note, not a skill"), "import")
+	lease(t, r, leased.ID, tokenTok, 60_000)
+	_, err = r.UpsertConcept(ctx, concept(b.ID, "notes/plain", "a note, not a skill"), actorImport)
 	require.NoError(t, err)
-	_, err = r.UpsertConcept(ctx, skill(other.ID, "skills/drop", "elsewhere"), "import")
+	_, err = r.UpsertConcept(ctx, skill(other.ID, "skills/drop", pathElsewhere), actorImport)
 	require.NoError(t, err)
 
-	audit := AuditRow{Actor: "import", Action: "concept.delete"}
+	audit := AuditRow{Actor: actorImport, Action: actionConceptDelete}
 	gone, err := r.DeleteSkillsNotIn(ctx, b.ID, []string{"skills/keep", "notes/plain", "skills/leased"}, &audit)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), gone)
@@ -547,7 +547,7 @@ func TestDeleteSkillsNotIn(t *testing.T) {
 	rows, err := r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1, "one row for the skill that went")
-	assert.Equal(t, "concept.delete", rows[0].Action)
+	assert.Equal(t, actionConceptDelete, rows[0].Action)
 	assert.Equal(t, "skills/drop", rows[0].Path)
 	assert.Equal(t, true, auditDetail(t, &rows[0])["deleted"])
 
@@ -586,25 +586,25 @@ func TestSkillFileReads(t *testing.T) {
 	kb := seedBundle(t, r, "kb")
 	kb2 := seedBundle(t, r, "kb2")
 	run := fileSet("run.sh")[0]
-	one, err := r.PutSkillWithFiles(ctx, skill(kb.ID, "skills/one", "one"), "agent", []SkillFileInput{
-		{Path: "z.md", MediaType: "text/plain", Content: "one z"}, {Path: "a.md", MediaType: "text/plain", Content: "one a"}, run,
+	one, err := r.PutSkillWithFiles(ctx, skill(kb.ID, "skills/one", "one"), actorAgent, []SkillFileInput{
+		{Path: pathZMD, MediaType: mimeTextPlain, Content: "one z"}, {Path: pathAMD, MediaType: mimeTextPlain, Content: "one a"}, run,
 	}, WriteOptions{})
 	require.NoError(t, err)
-	two, err := r.PutSkillWithFiles(ctx, skill(kb.ID, "skills/two", "two"), "agent", []SkillFileInput{
+	two, err := r.PutSkillWithFiles(ctx, skill(kb.ID, "skills/two", textTwo), actorAgent, []SkillFileInput{
 		run, {Path: "deep/notes.md", MediaType: "text/markdown", Content: "two deep"},
 	}, WriteOptions{})
 	require.NoError(t, err)
-	_, err = r.UpsertConcept(ctx, skill(kb.ID, "skills/bare", "no files"), "agent")
+	_, err = r.UpsertConcept(ctx, skill(kb.ID, "skills/bare", "no files"), actorAgent)
 	require.NoError(t, err)
-	_, err = r.PutSkillWithFiles(ctx, skill(kb2.ID, "skills/elsewhere", "elsewhere"), "agent", fileSet("x.md"), WriteOptions{})
+	_, err = r.PutSkillWithFiles(ctx, skill(kb2.ID, "skills/elsewhere", pathElsewhere), actorAgent, fileSet("x.md"), WriteOptions{})
 	require.NoError(t, err)
-	_, err = r.UpsertConcept(ctx, concept(kb.ID, "notes/plain", "a note"), "agent")
+	_, err = r.UpsertConcept(ctx, concept(kb.ID, "notes/plain", "a note"), actorAgent)
 	require.NoError(t, err)
 
 	_, err = r.GetSkillFile(ctx, one.ID, "missing.sh")
 	require.ErrorIs(t, err, ErrNotFound)
 	assert.Contains(t, err.Error(), "get skill file: capsa: not found")
-	assert.Equal(t, "one a", mustFile(t, r, one.ID, "a.md").Content)
+	assert.Equal(t, "one a", mustFile(t, r, one.ID, pathAMD).Content)
 	assert.Equal(t, "content of run.sh", mustFile(t, r, one.ID, "run.sh").Content, "one path, two skills: this is one's")
 	assert.Equal(t, "content of run.sh", mustFile(t, r, two.ID, "run.sh").Content, "and this is two's")
 	assert.NotEqual(t, mustFile(t, r, one.ID, "run.sh").ID, mustFile(t, r, two.ID, "run.sh").ID)
@@ -654,37 +654,37 @@ func TestReplaceSkillFilesOnItsOwn(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	res, err := r.UpsertConcept(ctx, skill(b.ID, "skills/triage", "the triage skill"), "agent")
+	res, err := r.UpsertConcept(ctx, skill(b.ID, "skills/triage", "the triage skill"), actorAgent)
 	require.NoError(t, err)
-	audit := &SkillFilesAudit{TokenID: "tok", Actor: "agent", BundleID: b.ID, Path: "skills/triage"}
+	audit := &SkillFilesAudit{TokenID: tokenTok, Actor: actorAgent, BundleID: b.ID, Path: "skills/triage"}
 
-	require.NoError(t, r.ReplaceSkillFiles(ctx, res.ID, fileSet("a.md", "b.md"), audit))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, res.ID, fileSet(pathAMD, pathBMD), audit))
 	first := mustFileList(t, r, res.ID)
-	assert.Equal(t, []string{"a.md", "b.md"}, pathsOfFiles(first))
+	assert.Equal(t, []string{pathAMD, pathBMD}, pathsOfFiles(first))
 	rows, err := r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1, "the skill's own write records nothing here; the files' row is one")
 	assert.Equal(t, skillFilesAction, rows[0].Action)
-	assert.Equal(t, "agent", rows[0].Actor)
+	assert.Equal(t, actorAgent, rows[0].Actor)
 	assert.JSONEq(t, `{"changed":true,"files":[{"path":"a.md","sha256":"`+sha256Of("content of a.md")+`"},{"path":"b.md","sha256":"`+sha256Of("content of b.md")+`"}]}`,
 		string(rows[0].Detail))
 
 	// The same set again: nothing — the same nodes, no row.
-	require.NoError(t, r.ReplaceSkillFiles(ctx, res.ID, fileSet("b.md", "a.md"), audit))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, res.ID, fileSet(pathBMD, pathAMD), audit))
 	assert.Equal(t, first, mustFileList(t, r, res.ID))
 	rows, err = r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
 	assert.Len(t, rows, 1, "no row for the same set")
 
 	// One replaced, one dropped, no version moved.
-	require.NoError(t, r.ReplaceSkillFiles(ctx, res.ID, []SkillFileInput{fileSet("a.md")[0], {Path: "c.txt", MediaType: "text/plain", Content: "new"}}, audit))
+	require.NoError(t, r.ReplaceSkillFiles(ctx, res.ID, []SkillFileInput{fileSet(pathAMD)[0], {Path: "c.txt", MediaType: mimeTextPlain, Content: modelNew}}, audit))
 	second := mustFileList(t, r, res.ID)
-	assert.Equal(t, []string{"a.md", "c.txt"}, pathsOfFiles(second))
+	assert.Equal(t, []string{pathAMD, "c.txt"}, pathsOfFiles(second))
 	assert.NotEqual(t, first[0].ID, second[0].ID, "the set is written whole: every file a new node")
 	rows, err = r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
-	assert.JSONEq(t, `{"changed":true,"files":[{"path":"a.md","sha256":"`+sha256Of("content of a.md")+`"},{"path":"c.txt","sha256":"`+sha256Of("new")+`"}],"removed":["b.md"]}`,
+	assert.JSONEq(t, `{"changed":true,"files":[{"path":"a.md","sha256":"`+sha256Of("content of a.md")+`"},{"path":"c.txt","sha256":"`+sha256Of(modelNew)+`"}],"removed":["b.md"]}`,
 		string(rows[0].Detail))
 	stored, err := r.GetConcept(ctx, b.ID, "skills/triage")
 	require.NoError(t, err)
@@ -701,10 +701,10 @@ func TestReplaceSkillFilesOnItsOwn(t *testing.T) {
 	assert.JSONEq(t, `{"changed":true,"files":[],"removed":["a.md","c.txt"]}`, string(rows[0].Detail))
 	assert.Equal(t, int64(1), countNodes(ctx, t, r, helixdb.LabelVersion), "no version for the files: the skill's own alone")
 
-	err = r.ReplaceSkillFiles(ctx, 1<<40, fileSet("a.md"), nil)
+	err = r.ReplaceSkillFiles(ctx, 1<<40, fileSet(pathAMD), nil)
 	require.ErrorIs(t, err, ErrNotFound)
 	assert.Contains(t, err.Error(), "replace skill files")
-	err = r.ReplaceSkillFiles(ctx, res.ID, fileSet("a.md", "a.md"), nil)
+	err = r.ReplaceSkillFiles(ctx, res.ID, fileSet(pathAMD, pathAMD), nil)
 	require.Error(t, err, "two files of one path")
 	assert.Empty(t, mustFileList(t, r, res.ID), "nothing was written")
 }
@@ -725,7 +725,7 @@ func TestSkillFilesAgainstADownServer(t *testing.T) {
 		{"ReplaceSkillFiles", func() error { return r.ReplaceSkillFiles(ctx, 1, fileSet("a"), nil) }},
 		{"DeleteSkillsNotIn", func() error { _, err := r.DeleteSkillsNotIn(ctx, newUUID(), nil, nil); return err }},
 		{"PutSkillWithFiles", func() error {
-			_, err := r.PutSkillWithFiles(ctx, skill(newUUID(), "skills/x", "x"), "agent", fileSet("a"), WriteOptions{})
+			_, err := r.PutSkillWithFiles(ctx, skill(newUUID(), pathSkillsX, "x"), actorAgent, fileSet("a"), WriteOptions{})
 			return err
 		}},
 	}

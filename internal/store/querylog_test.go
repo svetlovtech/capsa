@@ -24,26 +24,26 @@ func TestQueryLogListsTheNewestAndCountsPerTool(t *testing.T) {
 	assert.Empty(t, queries)
 
 	score := float32(0.7)
-	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "как задеплоить", "", "vector", 150*time.Millisecond, 3, &score))
-	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "деплой", "", "fts", 20*time.Millisecond, 0, nil))
-	require.NoError(t, r.QueryLog(ctx, "tok", "admin_search", "x y", "bundle-id", "vector+rerank", 5*time.Millisecond, 1, nil))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "как задеплоить", "", modeVector, 150*time.Millisecond, 3, &score))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "деплой", "", modeFTS, 20*time.Millisecond, 0, nil))
+	require.NoError(t, r.QueryLog(ctx, tokenTok, toolAdminSearch, "x y", "bundle-id", modeVectorRerank, 5*time.Millisecond, 1, nil))
 
 	queries, err = r.RecentQueries(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, queries, 3)
-	assert.Equal(t, QueryLogEntry{ID: queries[0].ID, Tool: "admin_search", Query: "x y", Mode: "vector+rerank", LatencyMs: 5, Results: 1, CreatedAt: queries[0].CreatedAt}, queries[0], "newest first")
+	assert.Equal(t, QueryLogEntry{ID: queries[0].ID, Tool: toolAdminSearch, Query: "x y", Mode: modeVectorRerank, LatencyMs: 5, Results: 1, CreatedAt: queries[0].CreatedAt}, queries[0], "newest first")
 	assert.Nil(t, queries[0].TopScore)
-	assert.Equal(t, QueryLogEntry{ID: queries[2].ID, Tool: "memory_search", Query: "как задеплоить", Mode: "vector", LatencyMs: 150, Results: 3,
+	assert.Equal(t, QueryLogEntry{ID: queries[2].ID, Tool: toolMemorySearch, Query: "как задеплоить", Mode: modeVector, LatencyMs: 150, Results: 3,
 		TopScore: &score, CreatedAt: queries[2].CreatedAt}, queries[2], "as written, the score kept")
 	assert.Equal(t, "деплой", queries[1].Query)
 	assert.Nil(t, queries[1].TopScore)
 	assert.Greater(t, queries[0].ID, queries[2].ID, "the node's own id: unique where a millisecond ties")
 	assert.False(t, queries[0].CreatedAt.Before(queries[2].CreatedAt), "the server's clock, one way")
-	row, found, err := r.One(ctx, helixdb.LabelQueryLog, "tool", "admin_search", "$id", "nid", "token_id", "bundle")
+	row, found, err := r.One(ctx, helixdb.LabelQueryLog, "tool", toolAdminSearch, "$id", "nid", "token_id", "bundle")
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, row.Int64("$id"), row.Int64("nid"), "nid is the node's own id")
-	assert.Equal(t, "tok", row.Str("token_id"))
+	assert.Equal(t, tokenTok, row.Str("token_id"))
 	assert.Equal(t, "bundle-id", row.Str("bundle"))
 
 	queries, err = r.RecentQueries(ctx, 2)
@@ -62,14 +62,14 @@ func TestQueryLogListsTheNewestAndCountsPerTool(t *testing.T) {
 	stats, err := r.QueryStats(ctx)
 	require.NoError(t, err)
 	require.Len(t, stats, 2)
-	assert.Equal(t, "admin_search", stats[0].Tool, "by tool")
-	assert.Equal(t, QueryStats{Tool: "admin_search", Calls: 1, VectorCalls: 0, AvgLatencyMs: 5, AvgResults: 1, LastUsedAt: stats[0].LastUsedAt}, stats[0],
+	assert.Equal(t, toolAdminSearch, stats[0].Tool, "by tool")
+	assert.Equal(t, QueryStats{Tool: toolAdminSearch, Calls: 1, VectorCalls: 0, AvgLatencyMs: 5, AvgResults: 1, LastUsedAt: stats[0].LastUsedAt}, stats[0],
 		"vector+rerank is not the vector mode")
 	require.NotNil(t, stats[0].LastUsedAt)
-	assert.Equal(t, QueryStats{Tool: "memory_search", Calls: 2, VectorCalls: 1, AvgLatencyMs: 85, AvgResults: 1.5, LastUsedAt: stats[1].LastUsedAt}, stats[1])
+	assert.Equal(t, QueryStats{Tool: toolMemorySearch, Calls: 2, VectorCalls: 1, AvgLatencyMs: 85, AvgResults: 1.5, LastUsedAt: stats[1].LastUsedAt}, stats[1])
 
 	// A pass may write its rows without waiting for the write-ahead log.
-	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "ещё", "", "fts", 0, 0, nil, Unawaited()))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "ещё", "", modeFTS, 0, 0, nil, Unawaited()))
 	queries, err = r.RecentQueries(ctx, 10)
 	require.NoError(t, err)
 	assert.Len(t, queries, 4)

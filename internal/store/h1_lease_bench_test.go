@@ -53,16 +53,16 @@ func h1gSeed(b *testing.B, r *Repo) *Bundle {
 		case i < h1gRanOut:
 			status, leaseState = okf.TaskInProgress, "ran-out"
 		case i < h1gLeased:
-			status, leaseState = okf.TaskInProgress, "live"
+			status, leaseState = okf.TaskInProgress, leaseStateLive
 		case i < h1gLeased+h1gZombie:
 			status = okf.TaskInProgress
 		}
 		w := newWrite("seed_task")
 		w.Bind("c", helix.G().AddN(helixdb.LabelConcept, helix.Props{
-			helix.Prop("key", w.Str("_key", bun.Slug+"/"+path)), helix.Prop("bundle", w.Str("_bundle", bun.Slug)),
+			helix.Prop(conceptKeyProp, w.Str("_key", bun.Slug+"/"+path)), helix.Prop("bundle", w.Str("_bundle", bun.Slug)),
 			helix.Prop("bundle_id", w.Str("_bundle_id", bun.ID)), helix.Prop("path", w.Str("_path", path)),
 			helix.Prop("type", helix.ExprVal(okf.TaskType)), helix.Prop("status", w.Str("_status", status)),
-			helix.Prop("version", helix.ExprVal(int64(1))), helix.Prop("content", helix.ExprVal("---\ntype: Task\n---\n")),
+			helix.Prop(extraVersion, helix.ExprVal(int64(1))), helix.Prop("content", helix.ExprVal("---\ntype: Task\n---\n")),
 		}))
 		if leaseState != "" {
 			ms := int64(3_600_000)
@@ -70,7 +70,7 @@ func h1gSeed(b *testing.B, r *Repo) *Bundle {
 				ms = -ms
 			}
 			w.Set("s", "c", "c", helix.Props{
-				helix.Prop(leaseToken, w.Str("_token", tokenID(i))), helix.Prop(leaseHolder, helix.ExprVal("holder")),
+				helix.Prop(leaseToken, w.Str("_token", tokenID(i))), helix.Prop(leaseHolder, helix.ExprVal(claimantHolder)),
 				helix.Prop(leaseClaimedAt, helix.ExprTimestamp()),
 				helix.Prop(leaseUntil, helix.ExprTimestamp().Add(helix.ExprVal(ms))),
 			})
@@ -126,7 +126,7 @@ func BenchmarkH1LeaseReads(b *testing.B) {
 			b.Fatal(err)
 		}
 		for _, check := range checks {
-			if check.Category == "queries" {
+			if check.Category == categoryQueries {
 				b.Logf("%s: diagnostics %s [%s] %s", at, check.ID, check.Status, check.Detail)
 			}
 		}

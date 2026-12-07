@@ -115,7 +115,7 @@ func TestUserIsReadByEveryDoor(t *testing.T) {
 	assert.WithinDuration(t, time.Now(), ada.CreatedAt, time.Minute, "the server's clock")
 
 	for name, get := range map[string]func() (*User, error){
-		"by id":    func() (*User, error) { return r.GetUser(ctx, ada.ID) },
+		caseByID:   func() (*User, error) { return r.GetUser(ctx, ada.ID) },
 		"by login": func() (*User, error) { return r.GetUserByLogin(ctx, "ada") },
 	} {
 		got, err := get()
@@ -176,7 +176,7 @@ func TestUserIsReadByEveryDoor(t *testing.T) {
 	require.ErrorIs(t, r.SetUserDisabled(ctx, "nobody", true, nil), ErrNotFound)
 
 	// The rows name the user by its id, and carry no hash.
-	row := &AuditRow{Actor: "cli", Action: "user.password"}
+	row := &AuditRow{Actor: harnessCLI, Action: "user.password"}
 	require.NoError(t, r.SetUserPassword(ctx, ada.ID, hashOfAda, row))
 	row.Action = "user.disable"
 	require.NoError(t, r.SetUserDisabled(ctx, ada.ID, true, row))
@@ -185,7 +185,7 @@ func TestUserIsReadByEveryDoor(t *testing.T) {
 	require.Len(t, entries, 2, "no row for a state the user was in already")
 	for _, e := range entries {
 		assert.Equal(t, ada.ID, e.Path)
-		assert.Equal(t, "cli", e.Actor)
+		assert.Equal(t, harnessCLI, e.Actor)
 		assert.NotContains(t, string(e.Detail), hashOfAda)
 	}
 	require.NoError(t, r.SetUserDisabled(ctx, ada.ID, false, nil))
@@ -343,7 +343,7 @@ func TestDeleteSessionAndUserSessions(t *testing.T) {
 
 	// A user's sessions go together — the ran-out one among them — with
 	// one row, naming the user; another user's stay.
-	row := &AuditRow{Actor: "cli", Action: "user.sessions.delete"}
+	row := &AuditRow{Actor: harnessCLI, Action: "user.sessions.delete"}
 	n, err := r.DeleteUserSessions(ctx, ada.ID, row)
 	require.NoError(t, err)
 	assert.Equal(t, 2, n)

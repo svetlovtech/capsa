@@ -17,47 +17,47 @@ func TestSetTaskRank(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "board")
-	id, key := seedTask(t, r, b, "tasks/a")
+	id, key := seedTask(t, r, b, pathTasksA)
 	rows := auditRowsOf(t, r, ActionTaskReorder)
-	audit := AuditRow{TokenID: tokenID(1), Actor: "board", Extra: map[string]any{"renumbered": 3, "before": "tasks/b"}}
+	audit := AuditRow{TokenID: tokenID(1), Actor: "board", Extra: map[string]any{"renumbered": 3, "before": pathTasksB}}
 
-	require.NoError(t, r.SetTaskRank(ctx, id, 5000, tokenID(1), audit, b, "tasks/a"))
+	require.NoError(t, r.SetTaskRank(ctx, id, 5000, tokenID(1), audit, b, pathTasksA))
 	assert.Equal(t, int64(5000), rankOf(t, r, id))
-	c, err := r.GetConcept(ctx, b.ID, "tasks/a")
+	c, err := r.GetConcept(ctx, b.ID, pathTasksA)
 	require.NoError(t, err)
 	require.NotNil(t, c.Rank, "a concept read carries the rank")
 	assert.Equal(t, int64(5000), *c.Rank)
 	assert.Equal(t, 1, c.Version, "no version is written")
 	assert.Equal(t, rows+1, auditRowsOf(t, r, ActionTaskReorder), "one row, under the lane")
 	entry := auditOfAction(t, r, ActionTaskReorder)
-	assert.Equal(t, "tasks/a", entry.Path)
+	assert.Equal(t, pathTasksA, entry.Path)
 	assert.Contains(t, string(entry.Detail), `"rank":5000`)
 	assert.Contains(t, string(entry.Detail), `"renumbered":3`)
 	assert.Contains(t, string(entry.Detail), `"task":`+strconv.FormatInt(id, 10))
 	var detail map[string]any
 	require.NoError(t, json.Unmarshal(entry.Detail, &detail))
-	assert.ElementsMatch(t, []string{"task", "rank", "renumbered", "changed", "before"},
+	assert.ElementsMatch(t, []string{"task", "rank", "renumbered", extraChanged, "before"},
 		mapKeys(detail), "identifiers and the rank alone: no title, no body, no holder")
 
 	// A lease of another token refuses it, naming the holder; the holder's
 	// own passes.
 	lease(t, r, id, tokenID(2), 60_000)
-	err = r.SetTaskRank(ctx, id, 7, tokenID(1), audit, b, "tasks/a")
+	err = r.SetTaskRank(ctx, id, 7, tokenID(1), audit, b, pathTasksA)
 	require.ErrorIs(t, err, ErrLeaseHeld)
 	var held *LeaseHeldError
 	require.ErrorAs(t, err, &held, "the refusal names the holder")
 	assert.NotEmpty(t, held.Holder)
 	assert.Equal(t, int64(5000), rankOf(t, r, id), "a refused reorder writes nothing")
 	assert.Equal(t, rows+1, auditRowsOf(t, r, ActionTaskReorder), "and no row")
-	require.NoError(t, r.SetTaskRank(ctx, id, 7, tokenID(2), audit, b, "tasks/a"))
+	require.NoError(t, r.SetTaskRank(ctx, id, 7, tokenID(2), audit, b, pathTasksA))
 	assert.Equal(t, int64(7), rankOf(t, r, id))
 
 	// Anything else is not found: another bundle's, another path's, an
 	// unknown id.
-	other := seedBundle(t, r, "other")
-	require.ErrorIs(t, r.SetTaskRank(ctx, id, 9, tokenID(2), audit, other, "tasks/a"), ErrNotFound)
+	other := seedBundle(t, r, slugOther)
+	require.ErrorIs(t, r.SetTaskRank(ctx, id, 9, tokenID(2), audit, other, pathTasksA), ErrNotFound)
 	require.ErrorIs(t, r.SetTaskRank(ctx, id, 9, tokenID(2), audit, b, "tasks/elsewhere"), ErrNotFound)
-	require.ErrorIs(t, r.SetTaskRank(ctx, 999_999, 9, tokenID(2), audit, b, "tasks/a"), ErrNotFound)
+	require.ErrorIs(t, r.SetTaskRank(ctx, 999_999, 9, tokenID(2), audit, b, pathTasksA), ErrNotFound)
 	assert.Equal(t, int64(7), rankOf(t, r, id))
 	assert.Equal(t, key, b.Slug+"/tasks/a")
 }
@@ -82,17 +82,17 @@ func TestRenumberTaskRanks(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "spread")
-	first := seedOldTask(t, r, b, "tasks/a", 1_700_000_000_000, true)
-	second := seedOldTask(t, r, b, "tasks/b", 1_700_000_000_001, true)
-	third := seedOldTask(t, r, b, "tasks/c", 1_700_000_000_002, true)
+	first := seedOldTask(t, r, b, pathTasksA, 1_700_000_000_000, true)
+	second := seedOldTask(t, r, b, pathTasksB, 1_700_000_000_001, true)
+	third := seedOldTask(t, r, b, pathTasksC, 1_700_000_000_002, true)
 	// The second and the third carry a rank already — the first does not.
-	require.NoError(t, r.SetTaskRank(ctx, second, 1_700_000_000_001, tokenID(1), AuditRow{}, b, "tasks/b"))
-	require.NoError(t, r.SetTaskRank(ctx, third, 1_700_000_000_002, tokenID(1), AuditRow{}, b, "tasks/c"))
+	require.NoError(t, r.SetTaskRank(ctx, second, 1_700_000_000_001, tokenID(1), AuditRow{}, b, pathTasksB))
+	require.NoError(t, r.SetTaskRank(ctx, third, 1_700_000_000_002, tokenID(1), AuditRow{}, b, pathTasksC))
 	rows := len(mustAuditRows(t, r))
 
-	moves := []TaskRank{{ID: first, Path: "tasks/a", Becomes: 10_000},
-		{ID: second, Path: "tasks/b", Was: new(int64(1_700_000_000_001)), Becomes: 20_000},
-		{ID: third, Path: "tasks/c", Was: new(int64(1_700_000_000_002)), Becomes: 30_000}}
+	moves := []TaskRank{{ID: first, Path: pathTasksA, Becomes: 10_000},
+		{ID: second, Path: pathTasksB, Was: new(int64(1_700_000_000_001)), Becomes: 20_000},
+		{ID: third, Path: pathTasksC, Was: new(int64(1_700_000_000_002)), Becomes: 30_000}}
 	written, err := r.RenumberTaskRanks(ctx, moves)
 	require.NoError(t, err)
 	assert.Equal(t, 3, written)
@@ -123,7 +123,7 @@ func TestUpdateIntoTaskGetsTheDefaultRank(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "into")
-	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "tasks/x", "a note"), "agent", WriteOptions{})
+	_, err := r.UpsertConceptIf(ctx, concept(b.ID, "tasks/x", "a note"), actorAgent, WriteOptions{})
 	require.NoError(t, err)
 	stored, err := r.GetConcept(ctx, b.ID, "tasks/x")
 	require.NoError(t, err)
@@ -132,7 +132,7 @@ func TestUpdateIntoTaskGetsTheDefaultRank(t *testing.T) {
 
 	task := concept(b.ID, "tasks/x", "a note, and now a task")
 	task.Type, task.Status = okf.TaskType, okf.TaskOpen
-	_, err = r.UpsertConceptIf(ctx, task, "agent", WriteOptions{})
+	_, err = r.UpsertConceptIf(ctx, task, actorAgent, WriteOptions{})
 	require.NoError(t, err)
 	stored, err = r.GetConcept(ctx, b.ID, "tasks/x")
 	require.NoError(t, err)
@@ -142,12 +142,12 @@ func TestUpdateIntoTaskGetsTheDefaultRank(t *testing.T) {
 	again := concept(b.ID, "tasks/x", "a note, and now a task, edited")
 	again.Type, again.Status = okf.TaskType, okf.TaskOpen
 	again.Rank = new(int64(42))
-	_, err = r.UpsertConceptIf(ctx, again, "agent", WriteOptions{})
+	_, err = r.UpsertConceptIf(ctx, again, actorAgent, WriteOptions{})
 	require.NoError(t, err)
 	again.Rank = nil
 	again.Body, again.Content = "a note, and now a task, edited again", task.Content+" again"
 	again.ContentHash = standInHash(again.Body)
-	_, err = r.UpsertConceptIf(ctx, again, "agent", WriteOptions{})
+	_, err = r.UpsertConceptIf(ctx, again, actorAgent, WriteOptions{})
 	require.NoError(t, err)
 	stored, err = r.GetConcept(ctx, b.ID, "tasks/x")
 	require.NoError(t, err)
@@ -165,7 +165,7 @@ func TestTaskWithARankIsWrittenThroughBothLanes(t *testing.T) {
 	b := seedBundle(t, r, "lanes")
 	c := concept(b.ID, "tasks/ranked", "a ranked task")
 	c.Type, c.Status, c.Rank = okf.TaskType, okf.TaskOpen, new(int64(77))
-	_, err := r.UpsertConceptIf(ctx, c, "agent", WriteOptions{})
+	_, err := r.UpsertConceptIf(ctx, c, actorAgent, WriteOptions{})
 	require.NoError(t, err)
 	stored, err := r.GetConcept(ctx, b.ID, "tasks/ranked")
 	require.NoError(t, err)
@@ -175,7 +175,7 @@ func TestTaskWithARankIsWrittenThroughBothLanes(t *testing.T) {
 	c.Body, c.Content = "a ranked task, edited", c.Content+" again"
 	c.ContentHash = standInHash(c.Body)
 	c.Rank = new(int64(88))
-	_, err = r.UpsertConceptIf(ctx, c, "agent", WriteOptions{})
+	_, err = r.UpsertConceptIf(ctx, c, actorAgent, WriteOptions{})
 	require.NoError(t, err)
 	stored, err = r.GetConcept(ctx, b.ID, "tasks/ranked")
 	require.NoError(t, err)

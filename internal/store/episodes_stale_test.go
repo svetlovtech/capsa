@@ -64,12 +64,12 @@ func TestStaleEpisodesComeBackThroughTheIndex(t *testing.T) {
 	// them: with a model, the page through the index; without, the walk.
 	embedded := func(model string) *Page {
 		p := NewPage(helixdb.LabelEpisode).
-			Where(helix.SourceEq("pending", true)).Where(helix.SourceEq("embedded", true)).
+			Where(helix.SourceEq(chunkPendingProp, true)).Where(helix.SourceEq("embedded", true)).
 			Where(helix.SourceEq("bundle_id", b.ID))
 		if model != "" {
 			p = p.Where(helix.SourceEq("embedding_model", model))
 		}
-		return p.After("seq", 0).Asc("seq")
+		return p.After(auditSeqProp, 0).Asc(auditSeqProp)
 	}
 	const samples = 15
 	indexed, walk, listing := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
@@ -79,11 +79,11 @@ func TestStaleEpisodesComeBackThroughTheIndex(t *testing.T) {
 			call func() error
 		}{
 			{&indexed, func() error {
-				rows, err := r.Rows(ctx, embedded("m").Limit(h1Page).Props("seq"))
+				rows, err := r.Rows(ctx, embedded("m").Limit(h1Page).Props(auditSeqProp))
 				return errors.Join(err, rowErr(rows))
 			}},
 			{&walk, func() error {
-				rows, err := r.Rows(ctx, embedded("").Props("seq", "embedding_model"))
+				rows, err := r.Rows(ctx, embedded("").Props(auditSeqProp, "embedding_model"))
 				return errors.Join(err, rowErr(rows))
 			}},
 			{&listing, func() error {
@@ -110,7 +110,7 @@ func TestStaleEpisodesComeBackThroughTheIndex(t *testing.T) {
 	checks, err := r.client.Diagnostics(ctx)
 	require.NoError(t, err)
 	for _, check := range checks {
-		if check.Category == "queries" {
+		if check.Category == categoryQueries {
 			t.Logf("diagnostics %s [%s]: %s", check.ID, check.Status, check.Detail)
 			assert.NotContains(t, check.Detail, "Episode.embedding_model", "%s: the page's filter stands under an index", check.ID)
 		}

@@ -28,18 +28,18 @@ func TestRowReadsWhatTheNodeHas(t *testing.T) {
 	row := &rows[0]
 
 	assert.Equal(t, int64(145348), row.ID())
-	assert.Equal(t, "ann", row.Str("name"))
-	assert.Equal(t, int64(20), row.Int64("seq"), "the server's f64 is the integer it is")
-	assert.Equal(t, 20, row.Int("seq"))
-	assert.Equal(t, 1, row.Int("version"))
+	assert.Equal(t, actorAnn, row.Str("name"))
+	assert.Equal(t, int64(20), row.Int64(auditSeqProp), "the server's f64 is the integer it is")
+	assert.Equal(t, 20, row.Int(auditSeqProp))
+	assert.Equal(t, 1, row.Int(extraVersion))
 	assert.Equal(t, TimeAt(1796417049447), row.Time("at"))
 	assert.Equal(t, time.UnixMilli(1796417139447).UTC(), row.Time("until"))
-	assert.Equal(t, []string{"read", "write"}, row.Strs("scopes"))
-	assert.False(t, row.Bool("pending"))
+	assert.Equal(t, []string{ScopeRead, "write"}, row.Strs("scopes"))
+	assert.False(t, row.Bool(chunkPendingProp))
 	assert.InEpsilon(t, 0.75, row.Float32("score"), 1e-6)
 	assert.JSONEq(t, `{"version":3}`, string(row.JSON("detail")))
 	require.NoError(t, row.Err())
-	assert.Equal(t, []string{"$id", "at", "detail", "name", "pending", "scopes", "score", "seq", "until", "version"}, row.Keys())
+	assert.Equal(t, []string{"$id", "at", "detail", "name", chunkPendingProp, "scopes", "score", auditSeqProp, "until", extraVersion}, row.Keys())
 
 	// Absent properties: the zero value, and no error — an absent property
 	// is how the graph says "none".
@@ -132,7 +132,7 @@ func TestDecodeIntoStructs(t *testing.T) {
 		{"$id":2,"id":"b","n":21,"count":4}]`), &nodes)
 	require.NoError(t, err)
 	require.Len(t, nodes, 2)
-	assert.Equal(t, tokenNode{ID: "a", N: 20, Count: 3, At: 1796417049447, Scopes: []string{"read"}, Active: true, Model: "bge-m3"}, nodes[0])
+	assert.Equal(t, tokenNode{ID: "a", N: 20, Count: 3, At: 1796417049447, Scopes: []string{ScopeRead}, Active: true, Model: "bge-m3"}, nodes[0])
 	assert.Equal(t, tokenNode{ID: "b", N: 21, Count: 4}, nodes[1], "the node's missing properties are zero values")
 
 	for _, raw := range []string{"", "null", "[]"} {
