@@ -22,7 +22,7 @@ const LIMIT = 1000
 const KINDS = [
   'concept.put', 'concept.edit', 'concept.deprecate', 'concept.delete',
   'task.create', 'task.claim', 'task.complete', 'task.fail', 'task.release', 'task.cancel', 'task.reopen', 'task.reorder',
-  'skill.put', 'skill.replace_files', 'bundle.import', 'bundle.import_skills', 'bundle.delete', 'episode.consolidate',
+  'bundle.import', 'bundle.delete', 'episode.consolidate',
 ]
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const ROWS_SHOWN = 50

@@ -30,8 +30,7 @@ const AUDIT_PAGES = 5
 const KINDS = [
   { group: 'Concepts', prefix: 'concept.', kinds: ['concept.put', 'concept.edit', 'concept.deprecate', 'concept.delete'] },
   { group: 'Tasks', prefix: 'task.', kinds: ['task.create', 'task.claim', 'task.complete', 'task.fail', 'task.release'] },
-  { group: 'Skills', prefix: 'skill.', kinds: ['skill.put', 'skill.replace_files'] },
-  { group: 'Bundles', prefix: 'bundle.', kinds: ['bundle.import', 'bundle.import_skills', 'bundle.delete'] },
+  { group: 'Bundles', prefix: 'bundle.', kinds: ['bundle.import', 'bundle.delete'] },
   { group: 'Episodes', prefix: 'episode.', kinds: ['episode.consolidate'] },
 ]
 
