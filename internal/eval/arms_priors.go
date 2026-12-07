@@ -417,29 +417,10 @@ func ndcg10(qs []Question, arm map[string]Hits, sp *Split) *NDCGColumns {
 		if !ok {
 			continue
 		}
-		want := make(map[string]struct{}, len(q.Gold))
-		for _, g := range q.Gold {
-			_, rest, found := strings.Cut(g, "/")
-			if !found {
-				continue
-			}
-			want[strings.TrimSuffix(rest, ".md")] = struct{}{}
-		}
-		files := distinct(hits.Paths)
-		dcg := 0.0
-		for i, f := range files[:min(len(files), 10)] {
-			if _, gold := want[f]; gold {
-				dcg += 1 / math.Log2(float64(i+2))
-			}
-		}
-		idcg := 0.0
-		for i := range min(len(want), 10) {
-			idcg += 1 / math.Log2(float64(i+2))
-		}
-		if idcg == 0 {
+		x, ok := ndcgOf(q, hits)
+		if !ok {
 			continue
 		}
-		x := dcg / idcg
 		all = append(all, x)
 		if sp != nil {
 			if slices.Contains(sp.Dev, q.ID) {
@@ -451,6 +432,36 @@ func ndcg10(qs []Question, arm map[string]Hits, sp *Split) *NDCGColumns {
 	}
 	out.All, out.Dev, out.Holdout = pct(all), pct(dev), pct(holdout)
 	return out
+}
+
+// ndcgOf is a question's nDCG@10: its DCG over its ideal, a gain of 1 for a
+// gold file among the first ten distinct files of its answer. ok is false
+// when there is no ideal to divide by — no gold file the tool's spelling
+// names — and the question is left out of the samples.
+func ndcgOf(q Question, hits Hits) (x float64, ok bool) {
+	want := make(map[string]struct{}, len(q.Gold))
+	for _, g := range q.Gold {
+		_, rest, found := strings.Cut(g, "/")
+		if !found {
+			continue
+		}
+		want[strings.TrimSuffix(rest, ".md")] = struct{}{}
+	}
+	files := distinct(hits.Paths)
+	dcg := 0.0
+	for i, f := range files[:min(len(files), 10)] {
+		if _, gold := want[f]; gold {
+			dcg += 1 / math.Log2(float64(i+2))
+		}
+	}
+	idcg := 0.0
+	for i := range min(len(want), 10) {
+		idcg += 1 / math.Log2(float64(i+2))
+	}
+	if idcg == 0 {
+		return 0, false
+	}
+	return dcg / idcg, true
 }
 
 // pct is the mean of the samples as a share, to one decimal; 0 without one.
