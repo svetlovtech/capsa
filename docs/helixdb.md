@@ -2,8 +2,7 @@
 
 Everything on this page was read from the engine's documentation or measured
 on its server image, and each block says which and when. A number here is a
-number of that day: the engine moves between point releases ([journal
-026](journal/026-2026-12-04-the-storage-is-helixdb-and-capsa-stays-in-go.md)),
+number of that day: the engine moves between point releases,
 so anything that decides a design is looked up and measured again before it is
 relied on (AGENTS.md §0). The probes' scripts and raw outputs are not in the
 repository; a measurement that was not made is not claimed.
@@ -91,7 +90,7 @@ listing is a Cypher `ORDER BY … LIMIT` with a projection.
 
 **A node without the indexed property is not in a range index**: a page on
 that index never returns it, bound or unbound — so an unbound page is never
-read as "all" ([journal 036](journal/036-2026-12-05-a-node-without-the-property-is-on-no-page-of-that-index.md)).
+read as "all".
 Read on v0.0.21, 2026-12-05: a page `ORDER BY rank` with no bound, over
 tasks without `rank` beside ranked ones, handed the rank-less nodes back
 first in one run and left them out in another of the same setup; which of
@@ -146,7 +145,10 @@ rest are within 9 % either way. The engine says the same: after the 4,000
 sends `queries.missing_indexes` was `pass`, "No missing index in 8234 recent
 queries". (`queries.unbounded_scans` named two shapes that read every
 element of a label — every Bundle node and every Token node, one query each —
-which no lookup sends.) Nothing in the table had to
+which no lookup sends: the two listings. Since 2026-12-07 they read under a
+limit that stands first, and the engine names them no more — the rule, and
+what the doctor says of a line that stays, are in section 6, under
+`GET /v2/diagnostics`.) Nothing in the table had to
 be rewritten, and the schema takes no index for it.
 
 Two tests hold it. `TestExactLookupsAreIndexHits` sends each lookup to a
@@ -302,8 +304,8 @@ Measured through the Go SDK on the image (2026-12-04):
 
 ## 5. Search
 
-On the benchmark corpus, through the engine and not through the product (the
-spike of [journal 026](journal/026-2026-12-04-the-storage-is-helixdb-and-capsa-stays-in-go.md));
+On the benchmark corpus, through the engine and not through the product (a
+spike's own loader);
 75 questions, the product's own vectors.
 
 | Arm | p50 | R@5 | MRR |
@@ -344,7 +346,7 @@ spike of [journal 026](journal/026-2026-12-04-the-storage-is-helixdb-and-capsa-s
   property. HNSW with `m = 16` and `ef = max(k, 100)`: two builds over one
   data differ in the tail (top-20 identical on 73 of 75 questions).
 - **No fusion and no reranking in the engine**: the application fuses and
-  reranks ([docs/design.md](design.md), journal 024).
+  reranks ([docs/design.md](design.md)).
 
 ## 6. Durability and operations
 
@@ -433,8 +435,7 @@ v0.0.13–v0.0.21.
   ¹ A put every 100 ms, each its own concept: the server's CPU (utime +
   stime) over the window, divided by the puts that fitted it. Another disk
   was not measured. A search is not in the table: it waits for no flush —
-  its two writes record use and go unawaited ([journal
-  035](journal/035-2026-12-05-a-write-that-records-use-is-never-awaited.md))
+  its two writes record use and go unawaited
   — 13.8 / 21.4 at 5 ms and 13.3 / 19.1 at 100, the same day.
 - **Without the header a success means durable** — on a volume
   (`HELIX_DATA_DIR`) or S3-compatible storage, GCS or Azure. In memory, the
@@ -478,7 +479,7 @@ v0.0.13–v0.0.21.
   measured above for what it is. The figures that follow were taken through
   the tool by the code that walked the chunks' text (2026-12-06, a
   throwaway server of the pinned image on a rotational disk, no substring
-  index; the report of step GR1) and stand for that code alone — the walk
+  index) and stand for that code alone — the walk
   behind the key bound was the price, about 25–33 µs a chunk: on the eval
   corpus (898 concepts, 5,758 chunks) p50 was 159–187 ms and p95 184–229 ms
   whatever the needle, a page cut well before the end or nothing matching
@@ -486,7 +487,7 @@ v0.0.13–v0.0.21.
   answered in 12–32 ms, and a needle scattered through the bundle or absent
   walked it whole — p50 0.51–0.63 s, p95 up to 1.5 s. The walk over the
   sources is measured on the eval corpus alone, by the same stand and the
-  same needles (2026-12-06; the report of step RV150): a page filled by the
+  same needles (2026-12-06): a page filled by the
   first concepts answers in 31 ms p50 and 38–42 ms p95 (case-sensitive /
   folded), where the chunks' walk took 174–176 ms; a needle that is rare
   (48–52 lines) walks most of the bundle — p50 507 / 778 ms, p95 585 / 956
@@ -495,11 +496,31 @@ v0.0.13–v0.0.21.
   they were before the first call: `queries.unbounded_scans` warns from the
   server's start, in both runs. The synthetic corpus was not measured
   again.
-- **No built-in backup or point-in-time recovery** ([journal
-  025](journal/025-2026-12-04-the-pillars-are-quality-effort-and-cost.md)).
+- **No built-in backup or point-in-time recovery**.
 - **`GET /v2/diagnostics`** names a filter that scans without an index and a
   dropped generation that waits for compaction; `helix doctor --url <URL>`
-  is the same report from the CLI, exit 1 on a failure.
+  is the same report from the CLI, exit 1 on a failure. Its
+  `queries.unbounded_scans` names a query shape by the label it read whole —
+  «every Bundle node: 5 queries, last seen 2 min ago» — never by a request,
+  and after an ordinary day it named two: the listings of the bundles and of
+  the tokens, which `capsa doctor` repeated as the operator's, with no query
+  of theirs to change (measured 2026-12-07 on v0.0.21). Of the three ways
+  the engine names, the limit is a read's own, and it bounds a read of a
+  whole label only when it stands **first** — `Limit(1)`, `Limit(5)` and
+  `Limit(10001)` on Bundle and on Token alike — while an order before the
+  limit is named whatever the limit is (the engine reads the whole label to
+  sort it), and a range on `slug` or on `name` is a scan without an index:
+  a unique index alone serves no range, and an index there is a schema's
+  step. So both listings take `Limit(10001)` before their order and refuse
+  past 10,000 (`internal/store/listing.go`). The reads of the product that
+  still read a whole label are on one list, with their reasons
+  (`store.WholeLabelReads` — today a search over every bundle with
+  `include_deprecated`), and `capsa doctor` reads it: every line of the
+  engine's on the list is `ok`, with its reason and nothing to run; a line
+  of any other label is a `warn` that keeps the engine's lines, the labels
+  and their counts. The test of the product's paths reads the same list, so
+  a read that comes over a whole label fails it, and a read that leaves the
+  list takes its line with it.
 - **The query log: counters for the statistics, a retention for the rows**
   (measured 2026-12-05, `BenchmarkH1QueryLog`, `BenchmarkH1SearchRows`,
   `BenchmarkH1StatsAfterFold` and `BenchmarkH1Prune` in the tree). Every
@@ -552,10 +573,10 @@ v0.0.13–v0.0.21.
 - The product's own numbers on this store: the 80 % R@5 of the vectors and
   the 56 % of the word search are PostgreSQL's, through `memory_search`. The
   baseline is re-measured through the product before any of it is quoted for
-  HelixDB (journal 026). **Measured 2026-12-05**, through the product on the
+  HelixDB. **Measured 2026-12-05**, through the product on the
   graph: the vectors 80.0 % R@5 and MRR@10 0.641, 90.0 % / 0.761 with
   `rerank-3-lite`, the word search 58.6 % / 0.419 —
-  [`eval/helixdb.md`](eval/helixdb.md).
+  [the benchmark](benchmark.md).
 - A second bundle's weight in BM25: with one tenant partition per bundle the
   term statistics are the bundle's; on the corpus of one bundle there is
   nothing to compare.

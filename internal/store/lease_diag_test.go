@@ -16,12 +16,12 @@ import (
 )
 
 // The engine's diagnostics name no filter of a lease without an index
-// behind it (queue step H1g; found by H1a: after the store suite a fresh
+// behind it (after the store suite a fresh
 // server said "Concept.lease_token (node equality): 3 queries"). The schema
 // has no index on a lease property, and none is needed: measured on
 // 2026-12-05, every request of the store that carries a lease predicate
 // leaves `queries.missing_indexes` quiet about `lease_token` and
-// `lease_until`. The three queries H1a saw were a test's own — an equality
+// `lease_until`. The three queries named here were a test's own — an equality
 // with a token laid over the label's rows, a shape the store never sends
 // (it asks it of one looked-up node). The check is read as
 // TestLiveQueryLogPageByMode reads it, and the control is that shape: on

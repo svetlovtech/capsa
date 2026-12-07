@@ -62,7 +62,7 @@ func writeConceptFile(root *os.Root, r store.ConceptContent, changedOnly bool) (
 	if r.Rank != nil {
 		// A task's rank travels as x-capsa-rank — on every task, also one
 		// whose rank is the default: else a round trip moves it behind
-		// its explicitly ranked neighbours (P3g).
+		// its explicitly ranked neighbours.
 		var err error
 		if content, err = setFrontmatterKeys(content, map[string]string{okf.RankKey: strconv.FormatInt(*r.Rank, 10)}); err != nil {
 			return false, fmt.Errorf("export %s: %w", r.Path, err)

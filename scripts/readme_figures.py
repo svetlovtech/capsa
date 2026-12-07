@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
-"""The figures of README's «Quality and cost», assembled from the reports under docs/eval/.
+"""The figures of README's «Quality and cost», read against docs/benchmark.md.
 
-The tree keeps no JSON of a run: what a public number rests on is the report that
-measured it. Of the reports, nine are read — the ones that section links for its
-numbers: helixdb.md, rerank.md, fts_bm25.md, resources.md, public_benchmark.md,
-presets.md, agentops_okf.md and models.md, and journal 040, the record in the tree of
-the cosine between the hosted service and the local weights of the default model (a
-path relative to docs/eval/). Every figure of the section is named here with the
-reports that carry it: a decimal as the README rounds it, a thousands separator
-dropped, a latency the report gives in milliseconds. A figure no report carries
-fails the run — unless it is not a report's to hold (a price, a date, a pointer
-into a document: blanked before the figures are read; or one of NOT_A_REPORTS,
-each with its reason). Which report a figure comes from, in the report's own
-words, is held by name in cmd/capsa/eval_test.go (TestReadmeQuotesTheEvalReports);
-this is the census that says the README quotes no figure the reports do not carry.
+The tree keeps no JSON of a run: what a public number rests on is the benchmark
+document, which holds every figure the section quotes with the conditions it was
+measured under. Every figure of the section is named here with the document that
+carries it: a decimal as the README rounds it, a thousands separator dropped, a
+latency the document gives in milliseconds. A figure the document does not carry
+fails the run — unless it is not a measurement's to hold (a price, a date, a
+version, a pointer into a document: blanked before the figures are read; or one
+of NOT_A_FIGURES, each with its reason). Which sentence of the document a figure
+comes from, in the document's own words, is held by name in cmd/capsa/eval_test.go
+(TestReadmeQuotesTheBenchmark); this is the census that says the README quotes no
+figure the document does not carry.
 
 Usage: python3 scripts/readme_figures.py [--json]
 """
@@ -25,23 +23,14 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REPORTS = (
-    "helixdb.md",
-    "rerank.md",
-    "fts_bm25.md",
-    "resources.md",
-    "public_benchmark.md",
-    "presets.md",
-    "agentops_okf.md",
-    "models.md",
-    "../journal/040-2026-12-06-the-default-model-is-pplx-embed-v2.md",
-)
-# Figures of the section that no page of the tree measured: what another's page
-# claims, or a step's report that is not a page of the tree. Blank like a price,
-# and say why. A figure here that the section no longer quotes fails the run, so
-# the list does not outlive its figures; one that a page of the tree comes to
-# carry leaves it.
+BENCHMARK = "benchmark.md"
+# Figures of the section that no measurement of the tree holds: what another's
+# page claims, a run's record the benchmark does not keep, or a version. Blank
+# like a price, and say why. A figure here that the section no longer quotes
+# fails the run, so the list does not outlive its figures; one that the
+# benchmark comes to carry leaves it.
 NOT_A_REPORTS = {
+    "3.9": "HelixDB's version in the section's first sentence — a version, not a figure",
     "0.005": "Supermemory's billing page — its claim, the unit in the table's header",
     "34.7": "Helixir's design rationale, read from its repository — its claim",
     "218": "tokens a chunk under recipe v1 through one hosted router — a step's report, not a page of the tree",
@@ -118,8 +107,7 @@ def assemble(root: Path = ROOT) -> tuple[list[dict], list[dict], list[str]]:
     excused = set()
     text = FIGURE.sub(lambda m: _blank(m, excused), text)
     reports = {
-        name: squashed((root / "docs" / "eval" / name).read_text(encoding="utf-8"))
-        for name in REPORTS
+        BENCHMARK: squashed((root / "docs" / BENCHMARK).read_text(encoding="utf-8"))
     }
     figures, missing, seen = [], [], set()
     for match in FIGURE.finditer(text):
@@ -141,7 +129,7 @@ def main(argv: list[str]) -> int:
     if "--json" in argv:
         json.dump(
             {
-                "reports": REPORTS,
+                "document": BENCHMARK,
                 "figures": figures,
                 "not_carried": missing,
                 "not_a_reports": NOT_A_REPORTS,
@@ -166,7 +154,7 @@ def main(argv: list[str]) -> int:
         )
     for row in missing:
         print(
-            f"README's «Quality and cost» quotes {row['figure']}: no report under docs/eval/ carries it",
+            f"README's «Quality and cost» quotes {row['figure']}: docs/{BENCHMARK} does not carry it",
             file=sys.stderr,
         )
     for figure in unquoted:

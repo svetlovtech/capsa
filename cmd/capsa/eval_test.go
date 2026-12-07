@@ -19,28 +19,23 @@ import (
 )
 
 // Command and flag names of `capsa eval`, the names of its two baselines and
-// of the search mode, and the reports under docs/eval/ the README quotes.
+// of the search mode.
 const (
-	fileQuestions         = "q.json"
-	flagQuestions         = "--questions"
-	cmdEval               = "eval"
-	cmdEvalCompare        = "compare"
-	cmdEvalRun            = "run"
-	cmdEvalScore          = "score"
-	flagCorpus            = "--corpus"
-	flagArm               = "--arm"
-	flagMode              = "--mode"
-	flagBaseline          = "--baseline"
-	flagLimit             = "--limit"
-	flagContextTokens     = "--context-tokens"
-	modeFTS               = "fts"
-	baselineFullContext   = "full-context"
-	baselineNoMemory      = "no-memory"
-	reportHelixDB         = "helixdb.md"
-	reportModels          = "models.md"
-	reportPublicBenchmark = "public_benchmark.md"
-	reportPresets         = "presets.md"
-	reportResources       = "resources.md"
+	fileQuestions       = "q.json"
+	flagQuestions       = "--questions"
+	cmdEval             = "eval"
+	cmdEvalCompare      = "compare"
+	cmdEvalRun          = "run"
+	cmdEvalScore        = "score"
+	flagCorpus          = "--corpus"
+	flagArm             = "--arm"
+	flagMode            = "--mode"
+	flagBaseline        = "--baseline"
+	flagLimit           = "--limit"
+	flagContextTokens   = "--context-tokens"
+	modeFTS             = "fts"
+	baselineFullContext = "full-context"
+	baselineNoMemory    = "no-memory"
 )
 
 // `capsa eval run --help` is under 40 lines.
@@ -512,92 +507,100 @@ func TestEvalCompareByAGateFile(t *testing.T) {
 	assert.Contains(t, out.stderr, "--gate is written for the set another and --split is made's")
 }
 
-// quoted is a figure the README's «Quality and cost» takes from a report
-// under docs/eval/: how the README writes it, and the report. A price or a
-// competitor's claim is not a report's to hold, and is not here.
-var quoted = []struct{ readme, report, says string }{
-	{"| 30 % | 50 % | 59 % | 67 % | 0.419 |", reportHelixDB, "| 30% | 50% | **59%** | 67% | 0.419 |"},
-	{"| 51 % | 74 % | 80 % | 86 % | 0.641 |", reportHelixDB, "| 51% | 74% | **80%** | 86% | 0.641 |"},
-	{"| 64 % | 89 % | 90 % | 90 % | 0.761 |", reportHelixDB, "| 64% | 89% | **90%** | 90% | 0.761 |"},
-	{"61.6 % and 72.7 % by words", reportPublicBenchmark, "word search reached 61.6% and 72.7%"},
-	{"64.4 % and 75.3 % by vectors", reportPublicBenchmark, "64.4% of NFCorpus questions and 75.3% of SciFact claims"},
-	{"898 concepts", reportHelixDB, "898 concepts"},
-	{"5,758 chunks", reportHelixDB, "5,758 chunks"},
-	{"70 answerable", reportHelixDB, "70 answerable"},
-	{"55 ms", reportHelixDB, "the word search's 55 ms"},
-	{"293 ms", reportHelixDB, "The vector search is 293 ms"},
-	{"3.0 ms", reportHelixDB, "**3.0 ms**"},
-	{"101 ms", reportHelixDB, "the store's 101 ms"},
-	{"1.1 ms", reportHelixDB, "unawaited row 1.1 ms"},
-	{"829 ms", reportHelixDB, "the vector arm's 829 ms"},
-	{"46 s", reportHelixDB, "the slowest call took 46 s"},
-	{"116 ms", reportHelixDB, "the same search is 116 ms"},
-	{"80 %", "rerank.md", "is 80 % R@5"},
-	{"89 %", "rerank.md", "(89 %)"},
-	{"56 %", "fts_bm25.md", "56 % R@5"},
-	{"1 434 ms", reportPresets, "1 434 ms / 9.5 s"},
-	// The `cheap` row is the default model's since 2026-12-06 (the owner's decision,
-	// journal 040): its three figures against presets.md's row, as PX1 wrote both.
-	{"84.3 % / 0.701", reportPresets, "84.3 % / 0.701 — `pplx-embed-v2`"},
-	{"0.68 s / 0.91 s", reportPresets, "0.68 s / 0.91 s for `pplx-embed-v2`"},
-	{"0.04", reportPresets, "0.04 for `pplx-embed-v2`"},
-	{"90.0 % / 0.761", reportPresets, "90.0 % / 0.761"},
-	{"11.8 MB", reportPresets, "A 512-wide vector is 11.8 MB"},
-	{"23.6 MB", reportPresets, "against 23.6 MB"},
-	{"28 %", reportPresets, "(−28 %)"},
-	// The width of the default model (docs/eval/models.md §7, 2026-12-06): the
-	// README's reason for 1024 against the page's paired count at R@1.
-	{"the first place is lost on seven questions of 70 and won on none", reportModels, "0 / 34 / 7 at R@1"},
-	// The default model's own public figures (docs/eval/models.md §6 and §7,
-	// 2026-12-06): its two rows beside the former default's, and the width's
-	// recommendation as it stands on the two public sets.
-	{"the default model reaches 0.379 and 0.755", reportModels, "0.379 on NFCorpus and 0.755 on SciFact"},
-	{"0.379 against 0.369", reportModels, "0.379 against 0.369"},
-	{"0.755 against 0.756", reportModels, "0.755 against 0.756"},
-	// The reports give these to more decimals than the README prints.
-	{"nDCG@10 0.297", reportPublicBenchmark, "0.29745"},
-	{"on SciFact 0.642", reportPublicBenchmark, "0.64156"},
-	{"reaches 0.325 and", reportPublicBenchmark, "0.32486"},
-	{"0.671", reportPublicBenchmark, "0.67097"},
-	// The resource benchmark: the README rounds, and writes seconds where the
-	// report writes milliseconds.
-	{"capsa 16 to 37 MiB", reportResources, "16.2"},
-	{"HelixDB 68 to 831 MiB", reportResources, "830.6"},
-	{"a search by words at p95", reportResources, "Word | 37.2 | 522.5 | 1189.96"},
+// quoted is a figure the README's «Quality and cost» takes from the benchmark
+// document (docs/benchmark.md): how the README writes it, and how the document
+// does. A price or a competitor's claim is not a measurement's to hold, and is
+// not here.
+var quoted = []struct{ readme, says string }{
+	{"| 30 % | 50 % | 59 % | 67 % | 0.419 |", "| 30 % | 50 % | **59 %** | 67 % | 0.419 |"},
+	{"| 51 % | 74 % | 80 % | 86 % | 0.641 |", "| 51 % | 74 % | **80 %** | 86 % | 0.641 |"},
+	{"| 64 % | 89 % | 90 % | 90 % | 0.761 |", "| 64 % | 89 % | **90 %** | 90 % | 0.761 |"},
+	{"61.6 %", "| Word | 61.6 % | 68.1 % |"},
+	{"72.7 % by words", "| Word | 72.7 % | 79.0 % |"},
+	{"64.4 %", "| Vector | 64.4 % | 70.6 % |"},
+	{"75.3 % by vectors", "| Vector | 75.3 % | 81.3 % |"},
+	{"898 concepts", "imported as 898 concepts, 5,758 chunks"},
+	{"70 answerable", "70 answerable, each with one gold file"},
+	{"55 ms", "the word search's 55 ms"},
+	{"293 ms", "The vector search is 293 ms against the word search's 55 ms"},
+	{"3.0 ms", "| A page, 20 rows | **3.0 ms** | 3.8 ms |"},
+	{"101 ms", "a `memory_put` is the store's 101 ms to the millisecond"},
+	{"1.1 ms", "| **1.1 ms** | 1.5 ms |"},
+	{"829 ms", "the vector arm's 829 ms is the store's 293 ms"},
+	{"46 s", "The slowest call of that morning took 46 s"},
+	{"116 ms", "the word search is 116 ms through the product and 55 ms at the store"},
+	{"89 %", "| + `rerank-3-lite`, the best chunk of 20 concepts | 63 % | 87 % | 89 % | 89 % | 0.746 |"},
+	{"80 %", "| Vectors, no reranker | 51 % | 71 % | 80 % | 86 % | 0.634 |"},
+	{"56 %", "| The words: BM25 through pg_search | 29 % | 47 % | 56 % | 60 % | 0.390 |"},
+	// The `cheap` row is the default model's since 2026-12-06: its three figures
+	// and the `best` row's, as the benchmark's presets table writes them.
+	{"1 434 ms", "| `v1` · 1024 · `rerank-3-lite` | 1 434 ms / 9.5 s |"},
+	{"84.3 % / 0.701", "| **84.3 % / 0.701** | 0.04 | 0.68 s / 0.91 s |"},
+	{"0.68 s / 0.91 s", "| **84.3 % / 0.701** | 0.04 | 0.68 s / 0.91 s |"},
+	{"0.04", "| **84.3 % / 0.701** | 0.04 | 0.68 s / 0.91 s |"},
+	{"90.0 % / 0.761", "| 90.0 % / 0.761 | 0.14, plus the query's embedding | 1 434 ms / 9.5 s |"},
+	{"11.8 MB", "11.8 MB for the benchmark's 5,758 chunks"},
+	{"23.6 MB", "against 23.6 MB at 1024"},
+	{"28 %", "293 (−28 %) under"},
+	// The width of the default model (512 against 1024, 2026-12-06): the
+	// README's reason for 1024, and the default model's two rows on the public
+	// sets beside the former default's.
+	{"the first place is lost on seven questions of 70 and won on none", "The first place is lost on seven questions of 70 and won on none (0 / 34 / 7 at R@1)"},
+	{"the default model reaches 0.379 and 0.755", "NFCorpus nDCG@10 0.379 at 1024 against 0.369 at 512, SciFact 0.755 against 0.756"},
+	{"0.379 against 0.369", "NFCorpus nDCG@10 0.379 at 1024 against 0.369 at 512"},
+	{"0.755 against 0.756", "SciFact 0.755 against 0.756"},
+	// The benchmark gives the public sets' nDCG@10 to more decimals than the
+	// README prints.
+	{"nDCG@10 0.297", "the word search 0.297 and 0.642"},
+	{"on SciFact 0.642", "and 0.642"},
+	{"reaches 0.325 and 0.671", "A small local model reaches nDCG@10 0.325 and 0.671"},
+	// The resource benchmark: the README rounds, and writes the 32-client stage.
+	{"capsa 16 to 37 MiB", "capsa goes from 16.2 MiB to 37.2"},
+	{"HelixDB 68 to 831 MiB", "HelixDB from 68.2 MiB (the 10,000 vector run, idle) to 830.6"},
+	{"a search by words at p95", "| 1,000 | Word | 37.2 | 522.5 | 1189.96 |"},
 }
 
 // decimalFigure is a number written with a decimal point.
 var decimalFigure = regexp.MustCompile(`\d+(?:[ ,]\d{3})*\.\d+`)
 
-// decimalsAgree holds that every decimal of the README's form is its report's
-// in order, rounded to the decimals the README prints — the report may carry
-// decimals the README does not quote.
-func decimalsAgree(t *testing.T, q struct{ readme, report, says string }) {
+// decimalsAgree holds, for one quoted figure, that every decimal of the
+// README's form is the benchmark's: found in order in the document's string,
+// which may carry other figures between them, and equal to the decimals the
+// README prints — the document may carry decimals the README does not quote.
+func decimalsAgree(t *testing.T, q struct{ readme, says string }) {
 	t.Helper()
 	a, b := decimalFigure.FindAllString(q.readme, -1), decimalFigure.FindAllString(q.says, -1)
-	require.GreaterOrEqual(t, len(b), len(a), "%s, which README.md's «Quality and cost» quotes", q.report)
-	for i := range a {
-		d := len(a[i]) - strings.IndexByte(a[i], '.') - 1
+	next := 0
+	for _, form := range a {
+		d := len(form) - strings.IndexByte(form, '.') - 1
 		scale := math.Pow(10, float64(d))
-		want, err := strconv.ParseFloat(a[i], 64)
-		require.NoError(t, err)
-		got, err := strconv.ParseFloat(b[i], 64)
-		require.NoError(t, err)
-		assert.InDelta(t, want, math.Round(got*scale)/scale, 1e-9,
-			"%s: the README prints %s, the report %s", q.report, a[i], b[i])
+		want := figure(t, form)
+		found := false
+		for ; next < len(b) && !found; next++ {
+			found = math.Abs(want-math.Round(figure(t, b[next])*scale)/scale) < 1e-9
+		}
+		assert.True(t, found, "the benchmark: the README prints %s, the document's string holds %v", form, b)
 	}
 }
 
-// The README's numbers are held by the reports they quote: each figure is
-// read in README.md and in its report, written as each writes it (spaces and
-// a report's emphasis aside) — a number changed on one side alone fails here
-// and names both. Files alone: no server, no configuration.
-func TestReadmeQuotesTheEvalReports(t *testing.T) {
+// figure is a decimal as a number, its thousands' separators aside.
+func figure(t *testing.T, s string) float64 {
+	t.Helper()
+	v, err := strconv.ParseFloat(strings.NewReplacer(" ", "", ",", "").Replace(s), 64)
+	require.NoError(t, err)
+	return v
+}
+
+// The README's numbers are held by the benchmark document: each figure is
+// read in README.md and in docs/benchmark.md, written as each writes it
+// (spaces and a document's emphasis aside) — a number changed on one side
+// alone fails here and names both. Files alone: no server, no configuration.
+func TestReadmeQuotesTheBenchmark(t *testing.T) {
 	readme := squashed(readmeBytes(t, "../../README.md"))
+	benchmark := squashed(readmeBytes(t, filepath.Join("..", "..", "docs", "benchmark.md")))
 	for _, q := range quoted {
-		report := squashed(readmeBytes(t, filepath.Join("..", "..", "docs", "eval", q.report)))
-		assert.Contains(t, readme, squashed(q.readme), "README.md, «Quality and cost», against %s", q.report)
-		assert.Contains(t, report, squashed(q.says), "%s, which README.md's «Quality and cost» quotes", q.report)
+		assert.Contains(t, readme, squashed(q.readme), "README.md, «Quality and cost», against docs/benchmark.md")
+		assert.Contains(t, benchmark, squashed(q.says), "docs/benchmark.md, which README.md's «Quality and cost» quotes: %s", q.readme)
 		decimalsAgree(t, q)
 	}
 }

@@ -77,7 +77,7 @@ func (f serviceFixture) versions(t *testing.T, conceptPath string) []store.Versi
 
 // expire moves a task's lease into the past: one statement on the graph, of
 // the kind the store has no way of its own to make — the server's clock
-// decides a lease's end (run/tasks T1), so a test borrows its clock by
+// decides a lease's end, so a test borrows its clock by
 // writing an instant an hour back. The type is the store's own: a claim
 // writes `lease_until` as epoch milliseconds (a number), so the fixture
 // writes a number too — a datetime there would never compare Lte a number.
@@ -237,7 +237,7 @@ func TestTaskCreateAndList(t *testing.T) {
 	assert.Equal(t, []string{taskPathDeployThing}, byPath[workPathB].BlockedBy)
 	assert.False(t, byPath[workPathB].Ready)
 	// With the board's order: a task whose file named no rank carries the
-	// instant of its creation (P3g).
+	// instant of its creation.
 	assert.Greater(t, byPath[taskPathC].Rank, int64(1_000_000_000_000), "the default rank is the creation's instant")
 	assert.JSONEq(t, `{"path":"tasks/c","title":"c","status":"open","version":1,"rank":`+strconv.FormatInt(byPath[taskPathC].Rank, 10)+`,"depends_on":["work/b"],"blocked_by":["work/b"],"ready":false,"notes":0}`,
 		mustJSON(t, byPath[taskPathC]), "depends_on and blocked_by are arrays; the lease is absent when there is none")
@@ -644,7 +644,7 @@ func withoutRank(t *testing.T, text string) (body string, rank int64) {
 }
 
 // Export writes a task exactly as stored, extension key included — and its
-// rank as `x-capsa-rank` on every task, the default too (P3g), so that the
+// rank as `x-capsa-rank` on every task, the default too, so that the
 // board's order survives the round trip. A file written without the key gains
 // the line once: an import of that export stores it, the rank kept, and from
 // then on the same bytes round-trip unchanged.
@@ -914,7 +914,7 @@ func (f serviceFixture) setStatusNative(t *testing.T, conceptPath, status string
 	require.NoError(t, err)
 }
 
-// Cancel and reopen (journal 027): both transitions from each status, by
+// Cancel and reopen: both transitions from each status, by
 // whom, and what the lease rule says of them — table-driven over the state a
 // task is in before. An open task is cancelled by any writer; a claimed one
 // by its holder alone, ran out or not, and its lease goes with the write; a
@@ -1069,7 +1069,7 @@ func TestTaskCancelAndReopen(t *testing.T) {
 	}
 
 	// A lease another token left on a closed task refuses the reopen until
-	// the janitor's hygiene clears it: the rule of every put (journal 021).
+	// the janitor's hygiene clears it: the rule of every put.
 	_, err = svc.TaskCreate(t.Context(), worker, "kb", TaskInput{Path: "tasks/reopen-leased", Title: "leased"})
 	require.NoError(t, err)
 	_, err = svc.ClaimTask(t.Context(), rival, "kb", "tasks/reopen-leased", "")

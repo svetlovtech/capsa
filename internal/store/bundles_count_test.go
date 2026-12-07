@@ -10,7 +10,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The listing of the bundles counts in one request (step H1l). It was 1 + N:
+// The listing of the bundles counts in one request. It was 1 + N:
 // a page of every bundle, then a page of the ids of each bundle's concepts —
 // every concept's id over the wire, to learn a number — and the service a
 // count of pending chunks a bundle more: 1 + 2N. Now both counts are the
@@ -33,7 +33,7 @@ func TestListBundlesCountsInOneRequest(t *testing.T) {
 		seedChunk(t, r, id, &chunkSpec{ord: 1, heading: "h", text: textModels, vec: unit(0), model: "m"})
 		seedChunk(t, r, id, &chunkSpec{ord: 2, heading: "h", text: "another model's", vec: unit(1), model: slugOther})
 	}
-	// CountChunks is the strip's pair over every bundle (step U1g): one
+	// CountChunks is the strip's pair over every bundle: one
 	// request, and the totals the listing's rows add up to.
 	for _, tc := range []struct {
 		model       string

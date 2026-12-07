@@ -77,7 +77,7 @@ func keptOnNodes(t *testing.T, r *Repo, tasks []seededTask, pred helix.Predicate
 }
 
 // A claim's view says which tasks a claim, a renewal or the janitor may
-// touch; a write's view (journal 021) says which a changed write may land
+// touch; a write's view says which a changed write may land
 // on. The two "free"s look alike and mean different things: a task whose
 // lease ran out is free to a claim and writable by a token-less writer, and
 // still its holder's own for that holder's write.
@@ -104,7 +104,7 @@ func TestLeasePredicates(t *testing.T) {
 	})
 }
 
-// leaseGuard is journal 021's choice on a lane: the token's rule when the
+// leaseGuard is the lease rule's choice on a lane: the token's rule when the
 // write carries a token, the live-lease rule when it carries none, and
 // nothing when neither — an unchanged write's lane takes none.
 func TestLeaseGuardChoosesTheRule(t *testing.T) {

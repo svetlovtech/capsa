@@ -11,7 +11,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// H1f pins the concept's read-back by its node id.
+// These tests pin the concept's read-back by its node id.
 
 // OneByID is the one node of an id, with exactly the asked properties; an
 // unknown id is no row, and no error.
@@ -40,7 +40,7 @@ func TestOneByID(t *testing.T) {
 
 // The prune's paths a test can reach, and the engine's diagnostics: a linked
 // concept deleted, two tasks kept under live leases — and `missing_indexes`
-// names no `Concept.$id` (H1f: a concept is
+// names no `Concept.$id` (a concept is
 // read back by its node id; a page on `$id` walks the label). The delete's
 // retry branch — the concept moved on since the page — has no deterministic
 // trigger without concurrency (a version bump between the page and the

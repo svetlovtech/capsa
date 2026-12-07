@@ -1,9 +1,0 @@
-{
- "schema": 1,
- "name": "the fusion arm rrf-60+cut-05 on LoCoMo",
- "set": "locomo",
- "metric": "R@5",
- "arm": "vector+rrf-60+cut-05",
- "max_drop_questions": 1,
- "decision": "the CX2 gate of the fusion arms (docs/eval/arms_fusion.md, written before the first run): an arm wins when it is at least +2 points nDCG@10 above the vector arm on both BEIR sets and its R@5 on LoCoMo is not below the vector arm's by more than one question — this file judges the LoCoMo half on the holdout; a win goes under «Needed: the owner's word»: a new default is his and nothing in the search changes; no win: the arm stays in the runner, the report says what was measured, and the RRF question is closed a third time"
-}

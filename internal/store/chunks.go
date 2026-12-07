@@ -20,8 +20,8 @@ import (
 // label-wide read, the indexer's page, walks a cursor of the store's own:
 // `queued`, a range-indexed string that stands on a chunk only while it is
 // pending (queuedOf) — beside the flag `pending`. The chunk nodes' `$id` is
-// no cursor: it has no index, and one built on it lists nothing (the queue's
-// step H1e). So the page adopts the model first: when the marker of the
+// no cursor: it has no index, and one built on it lists nothing.
+// So the page adopts the model first: when the marker of the
 // installation names another model, the stale chunks are flagged — the
 // concepts walked on their `key`, `queued` set with the flag — and the marker
 // is written last. The two label-wide walks page the concepts, never the

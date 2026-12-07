@@ -17,7 +17,7 @@ import (
 // for the next holder. A note is a node behind the task — the owner's choice
 // was open, and "a node behind the task" is the default taken (the store's,
 // task_notes.go) — never a part of the body, so an export writes none of it.
-// The lane is journal 021's lease rule of a put: the holder notes freely,
+// The lane is the lease rule of a put: the holder notes freely,
 // and while a lease of ANOTHER token sits on the task — ran out or not — the
 // note is refused with store.ErrLeaseHeld, naming the holder and the end. A
 // token that holds no lease notes an open task; one whose own lease ran out

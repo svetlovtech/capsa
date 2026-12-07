@@ -25,7 +25,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The console's login over HTTP (P3e): the cookie, the origin check, the
+// The console's login over HTTP: the cookie, the origin check, the
 // loopback rule and the throttle — the four pins.
 
 const (
@@ -216,7 +216,7 @@ func TestLoginRoutesAnswerLoopbackAlone(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, outside(http.MethodGet, "/api/admin/bundles", "").Code)
 	assert.Equal(t, http.StatusOK, outside(http.MethodGet, "/api/admin/bundles", credentialBearer).Code)
 
-	// Every other method too (finding P9): the mux's own 405 named the route
+	// Every other method too: the mux's own 405 named the route
 	// before the gate ran. From outside each method now reads as an unknown
 	// path — the status, the headers, the body — and from loopback a wrong
 	// one keeps the mux's 405 with Allow. The routes are mounted from the

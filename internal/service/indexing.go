@@ -37,7 +37,7 @@ type IndexingRow struct {
 
 // IndexingRows is the indexing of each bundle, a row a bundle, by slug: the
 // listing's one request. Its groupCounts walk every chunk of the graph —
-// 75 ms at 1,003 chunks (the report of step U1g) — so a screen asks it on a
+// 75 ms at 1,003 chunks — so a screen asks it on a
 // refresh, never on a poll.
 func (s *Service) IndexingRows(ctx context.Context) ([]IndexingRow, error) {
 	bundles, err := s.ListBundles(ctx)
@@ -57,8 +57,8 @@ func (s *Service) IndexingRows(ctx context.Context) ([]IndexingRow, error) {
 // them — the total less the ones pending for it, the rule of the listing's
 // rows. Two counts over the label, a request each, for the poll: never a
 // count of the whole label beside a filtered one (two in one request once
-// came back under each other's names — not understood, so not asked; the
-// report of step U1g has the numbers), and never a counter a write keeps.
+// came back under each other's names — not understood, so not asked), and
+// never a counter a write keeps.
 func (s *Service) IndexingTotals(ctx context.Context) (indexed, total int64, err error) {
 	total, err = s.repo.CountChunks(ctx)
 	if err != nil {

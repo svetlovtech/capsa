@@ -121,8 +121,8 @@ func fresh(b *store.Bundle) bool { return b.CreatedAt.IsZero() }
 // of a refresh: the request of a refresh keeps the node it found.
 //
 // The refresh goes Unawaited: it is one of the import's own requests, and
-// the sequence's one awaited write is the audit row that ends it (ANSWERS.md,
-// "Bulk sequences"). A run that writes no row leaves the refresh to the
+// the sequence's one awaited write is the audit row that ends it (store/doc.go,
+// "A sequence of requests"). A run that writes no row leaves the refresh to the
 // log's next flush, and nothing is lost that the next import does not write
 // again: the metadata as the directory has it.
 func (s *Service) importTarget(ctx context.Context, slug, title, description, version string) (*store.Bundle, error) {

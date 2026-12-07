@@ -80,7 +80,7 @@ func h1hTime(b *testing.B, prepare, call func() error) (p50, p95 float64) {
 }
 
 // BenchmarkH1StatsAfterFold is Stats against the query log's size once the
-// fold exists (queue step H1h: «under 20 ms p95 at 100,000 rows»). The rows
+// fold exists («under 20 ms p95 at 100,000 rows» is the bound). The rows
 // are the store's own request, unawaited, as a search writes them. At each
 // size: Stats with nothing folded — a backlog: Stats folds its five pages
 // and the statistics walk the rest — then the log folded to its end on a

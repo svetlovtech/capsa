@@ -1,9 +1,0 @@
-{
- "schema": 1,
- "name": "the PPR arm ppr-passage on nfcorpus",
- "set": "nfcorpus",
- "metric": "R@5",
- "arm": "vector+ppr-passage",
- "max_drop_questions": 1,
- "decision": "the CX3 gate of the PPR arms (docs/eval/arms_ppr.md, written before the first run): an arm wins when it is at least +2 points R@5 above the best arm on multi-hop in both LoCoMo pools — pooled and per conversation — and loses nothing on BEIR beyond one question; this file judges the BEIR half on nfcorpus: R@5 on the holdout at most one question under the best measured arm's, `rrf-60`, taken as BEFORE; a win goes under «Needed: the owner's word»: a new default is his and nothing in the search changes; no win: the arm stays in the runner and the report says what was measured"
-}

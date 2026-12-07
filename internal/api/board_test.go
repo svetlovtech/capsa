@@ -153,7 +153,7 @@ func TestAdminTaskMove(t *testing.T) {
 	a := cardOf(t, cols[statusInProgress], pathTaskA)
 	lease := a["lease"].(map[string]any)
 	assert.True(t, strings.HasPrefix(lease["holder"].(string), "admin:"), "the session's token holds it: %v", lease["holder"])
-	assert.Equal(t, "admin-api", lease["harness"], "the route names the entry (P3c)")
+	assert.Equal(t, "admin-api", lease["harness"], "the route names the entry")
 	assert.NotEmpty(t, lease["expires_at"])
 	r = call(t, h, methodGET, "/api/admin/audit?limit=100", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
@@ -285,7 +285,7 @@ func TestAdminTaskBoardBundleRestriction(t *testing.T) {
 // them at; the save changes the fields given — an absent one stays — and the
 // type, the status and the rank stay as written. One audit row, concept.edit,
 // names the fields and never their text. A card another token holds is
-// refused with the holder (journal 021), and a version that moved is a
+// refused with the holder, and a version that moved is a
 // conflict, never an overwrite.
 func TestAdminTaskEdit(t *testing.T) {
 	svc, h, admin := adminAPI(t)

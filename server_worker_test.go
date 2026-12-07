@@ -115,7 +115,7 @@ func TestWorkerRunsTheJanitorWithoutAProvider(t *testing.T) {
 }
 
 // The worker runs the session janitor beside the lease one, with no provider
-// (P3e): a session whose end passed is removed at start, without waiting an
+// a session whose end passed is removed at start, without waiting an
 // interval, and one that runs out while the server is up at the next pass. A
 // live one stands.
 func TestWorkerExpiresSessions(t *testing.T) {
