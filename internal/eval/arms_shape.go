@@ -331,13 +331,9 @@ func askShape(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 // whether the question's own gold is within the first five. A word search
 // is one call, no model; the terms are never written anywhere.
 func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Token, q Question, candidates []service.Hit, limit int) error {
-	want := map[string]struct{}{}
-	for _, g := range q.Gold {
-		_, rest, found := strings.Cut(g, "/")
-		if !found {
-			return fmt.Errorf("%w: question %s", ErrGoldPath, q.ID)
-		}
-		want[strings.TrimSuffix(rest, ".md")] = struct{}{}
+	want, err := goldFilesOf(q)
+	if err != nil {
+		return err
 	}
 	for _, n := range RareCounts {
 		words := rareTerms(q.Question, candidates, n)
@@ -366,23 +362,30 @@ func (sh *Shape) rare(ctx context.Context, svc *service.Service, tok *store.Toke
 		if !ok {
 			kept = res.Hits
 		}
-		f.Questions++
-		f.HitsAny += float64(len(res.Hits))
-		f.HitsAll += float64(len(kept))
-		if !ok {
-			f.Fallback++
-		}
-		if len(want) > 0 {
-			f.Answerable++
-			if rank(distinct(hitPaths(res.Hits)), want) <= 5 {
-				f.R5Any++
-			}
-			if rank(distinct(hitPaths(kept)), want) <= 5 {
-				f.R5All++
-			}
-		}
+		f.countRare(res, kept, ok, want)
 	}
 	return nil
+}
+
+// countRare counts one answer of the rare words: its hits, a fallback of the
+// "all" arm, and, for a question with gold, whether the gold is within the
+// first five.
+func (f *RareFigures) countRare(res *service.Result, kept []service.Hit, all bool, want map[string]struct{}) {
+	f.Questions++
+	f.HitsAny += float64(len(res.Hits))
+	f.HitsAll += float64(len(kept))
+	if !all {
+		f.Fallback++
+	}
+	if len(want) > 0 {
+		f.Answerable++
+		if rank(distinct(hitPaths(res.Hits)), want) <= 5 {
+			f.R5Any++
+		}
+		if rank(distinct(hitPaths(kept)), want) <= 5 {
+			f.R5All++
+		}
+	}
 }
 
 // hitPaths is the paths of a list of hits.
