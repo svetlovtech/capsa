@@ -5,9 +5,9 @@ the screens as they are. `ui/src/styles.css` is its projection; when they
 drift, this file wins. The landing page under `site/` is a sibling voice (the
 same words, the same ink) with its own `site/DESIGN.md`.
 
-The console is a React application with nine screens, behind a login — seven
-sections in the design of «By the user's tasks», whose first one, Today, is
-built. The page it
+The console is a React application with ten screens, behind a login — seven
+sections in the rail, as «By the user's tasks» says, a section of two screens
+carrying a switcher between them. The page it
 replaces — one page without a framework, behind a token pasted into
 the tab, at `/admin/legacy/` — is removed with its mount, its files and its
 tests; a bookmark of it opens the application. What it carried is each
@@ -17,7 +17,9 @@ screen's now, and "Checking the page" says which drive holds each check.
 
 The console was walked as its user on 2026-12-06 — nine screens, seven tasks,
 1440 and 390 wide — and reviewed by what each friction costs. **Built from
-this section today: the first screen, Today.** The rest is the design the
+this section: the first screen, Today, and the rail of seven** (2026-12-07:
+nine sections became seven, every route keeping its name, and a section of two
+screens carrying its switcher). The rest is the design the
 lanes build in the review's order, a screen a lane, each leaving the tree
 green. Until a lane lands, «Navigation, by task» and «The screens» below say
 what the binary serves; where they differ from this section, this is the
@@ -93,8 +95,8 @@ does not show is as «The screens» below describe it.
 clause, each a way into the screen that says more — the one that needs the
 person in the warning ink with its word beside it (a waiting note is a
 queue's normal state, never a warning).
-Its list of the sections is the rail's: nine today, seven when the lanes
-land.
+Its list is the rail's: the six sections after Today, with the task each
+answers.
 
 ```
 ┌──────────┬────────────────────────────────────────────────────────────────┐
@@ -569,14 +571,15 @@ again** — the typed slug, the preset.
 The sources are under `ui/`: `main.jsx` (the entry), then `api.js` (every
 request to the admin API), `router.jsx` (the History API; a route is the path
 under `/admin`), `icons.jsx`, `ui.jsx` (the shared pieces — the view, the dialog, the
-alert, the loading and the failure states, the two panes), `app.jsx` (the session: who is
+alert, the loading and the failure states, the two panes), `switcher.jsx`
+(the two screens of a section and the switcher between them), `app.jsx` (the session: who is
 signed in, the 401, the shell) and a file a screen — `login.jsx`,
 `shell.jsx`, `home.jsx` (Today, the first screen), `search.jsx`, `browse.jsx`
 with `reader.jsx` (the reader and the editor), `board.jsx`, `queue.jsx`,
 `state.jsx`, `logs.jsx`, `tokens.jsx`. The tokens are the `:root` of
 `styles.css`, which carries the shared pieces too; a screen whose own pieces
 outgrow it has a stylesheet beside it (`home.css`, `browse.css`, `board.css`,
-`queue.css`, `logs.css`, `tokens.css`).
+`queue.css`, `logs.css`, `tokens.css`, `switcher.css`).
 
 `npm run build` there (Vite, Node v22) writes `static/`: `index.html`,
 `assets/` (one script and one stylesheet, each named with a hash of its
@@ -636,24 +639,29 @@ never a coloured bar or a pulsing dot.
 
 ## Navigation, by task
 
-The navigation is by the three users' tasks, not by the API. Nine sections in
-`ui/src/shell.jsx` (`SECTIONS`), a route and a screen each (`SCREENS`); the
-home page is Today («The first screen is Today», below) and lists the
-sections with the task each answers. A screen's own routes live
-under its section (`/browse/<slug>/…`, `/board/<slug>`, `/queue/<slug>`), so a
-link to a concept or a hit survives a reload.
+The navigation is by the users' tasks, not by the API — built 2026-12-07.
+Seven sections in `ui/src/shell.jsx` (`SECTIONS`), each a task in the rail
+under the words of what it answers; ten screens, a route each (`SCREENS`). A
+section of two screens keeps both routes as they were: the first is the
+section's own, the second stands beside it (`screens`, the pair in
+`ui/src/switcher.jsx`) — `/map` is Memory's, `/pulse` Activity's, `/tokens`
+System's. **The rail marks the section on either screen, the switcher under
+the screen's lede names the two and marks the route's own, and a screen keeps
+its heading.** No route moved and no redirect exists: a bookmark opens what it
+did. The home page is Today («The first screen is Today», below) and lists the
+six sections with the task each answers. A screen's own routes live
+under its section (`/browse/<slug>/…`, `/map/<slug>`, `/board/<slug>`,
+`/queue/<slug>`), so a link to a concept or a hit survives a reload.
 
-| Section | Route | The task | What it reads |
+| Section | Routes — the heading a screen keeps | The task | What it reads |
 |---|---|---|---|
-| Search | `/search` | Run the query an agent sent and read each hit: its score, its source, its latency | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
-| Browse | `/browse`, `/browse/<slug>/…` | Is it healthy, what is in it: the bundles, a concept, its chunks and versions, the editor | `/bundles`, a bundle's concepts, a concept, its chunks, versions and lease |
-| Board | `/board`, `/board/<slug>` | Who holds which task, until when, and what is blocked by what — every bundle at once | the bundles, every bundle's board (ten cards a column on `/board`, fifty on a bundle's own), the transitions, `/audit` for the poll |
-| Queue | `/queue`, `/queue/<slug>` | What waits to be consolidated, and with which candidates | `/status`, `/bundles`, a bundle's inbox and episodes, the mark |
-| Map | `/map`, `/map/<slug>` | What is in a bundle at a glance: its concepts as stars, its links as lines, its islands | `/bundles`, a bundle's graph, a concept |
-| Pulse | `/pulse` | Is the memory alive: who writes, when, how much, and what the queries fail to find | `/audit`, `/queries`, `/pulse` |
-| State | `/state` | The figures of the instance and the state of its indexing | `/healthz`, `/status`, `/status?rows=1`, `/stats` |
-| Logs | `/logs` | The change feed, the audit rows and what the agents asked | `/changes`, `/audit`, `/queries` |
-| Tokens | `/tokens` | Mint a token for an agent, revoke one; make or delete a bundle | `/tokens`, `/bundles` |
+| Today | `/` — Today | What happened since I was here | `/healthz`, `/status`, `/changes`, `/bundles`, a bundle's episodes |
+| Search | `/search` — Search | Is the search any good for Y; what the agent gets | `/search?mode=…`, `/status`, `/bundles`, `/queries` |
+| Memory | `/browse`, `/browse/<slug>/…` — Browse, the catalogue; `/map`, `/map/<slug>` — Map: the switcher's **Catalogue · Map** | What is in it — find a concept, read it, fix it; a bundle at a glance | `/bundles`, a bundle's concepts, a concept, its chunks, versions and lease; a bundle's graph |
+| Tasks | `/board` — Board; `/board/<slug>` — `Board · <slug>` | Who holds which task, until when; what is blocked by what | the bundles, every bundle's board (ten cards a column on `/board`, fifty on a bundle's own), the transitions, `/audit` for the poll |
+| Notes | `/queue` — Queue; `/queue/<slug>` — `Notes · <slug>` | What did my agent remember; what waits, and triage it | `/status`, `/bundles`, a bundle's inbox and episodes, the mark |
+| Activity | `/logs` — Logs, the feed; `/pulse` — Pulse: the switcher's **The feed · Pulse** | Who changed what, when; what the agents asked; is the memory alive | `/changes`, `/audit`, `/queries`; `/pulse` |
+| System | `/state` — State; `/tokens` — Tokens: the switcher's **State · Tokens** | Is it healthy; a token; a bundle | `/healthz`, `/status`, `/status?rows=1`, `/stats`; `/tokens`, `/bundles` |
 
 The shell: the brand at the top, the sections under it with the current one
 marked (`aria-current`), who is signed in and Sign out at the foot — it asks
@@ -1014,7 +1022,9 @@ than a day: the three older columns were seen as hairlines, never lit.
   `static/`; the bundle's hash fails the test otherwise.
 - The navigation is by task, not by the API: a screen is added to `SECTIONS`
   and `SCREENS` in `ui/src/shell.jsx`, a route each, with its loading, empty
-  and error states.
+  and error states. A second screen of a section already there is a view
+  beside its first (`ui/src/switcher.jsx` carries the pair and the switcher):
+  the rail names the section, the switcher names the two, and no route moves.
 - A component a page uses is imported: `TestEveryJsxComponentIsBound` reads
   every page's sources (a page once used `Link` and never imported it — the
   first render threw).
@@ -1081,10 +1091,11 @@ failures; every check of the old page's drives has its home here.
 
 **The login and the shell.** Against a stub of the login's three routes: the
 form first, the focus and the keyboard order, a wrong password (one answer,
-the focus back on the password), the shell and its nine sections, the route
-is the URL, `aria-current`, the focus on the view's heading, one primary
-button, a reload keeps the route, an unknown route has a way home, no link to
-the old page (every section has its screen), the sign-out asks once in the
+the focus back on the password), the shell and its sections (nine on the day
+of these counts, seven since), the route is the URL, `aria-current`, the focus
+on the view's heading, one primary button, a reload keeps the route, an
+unknown route has a way home, no link to the old page (every section has its
+screen), the sign-out asks once in the
 dialog, a 401 on a route returns to the form; without JavaScript the page is
 one notice and 390 is not wider than the viewport. The same against a live
 instance, the browser sent to the binary itself, and three more: the cookie is

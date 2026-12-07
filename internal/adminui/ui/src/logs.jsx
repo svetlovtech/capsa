@@ -16,6 +16,7 @@ import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
 import { Failure, Loading, View, When } from './ui.jsx'
+import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import './logs.css'
 
 const enc = encodeURIComponent
@@ -480,6 +481,7 @@ export default function LogsScreen() {
   return (
     <View title="Logs">
       <p className="lede">What changed in the knowledge, who changed it, and what the agents asked — each list one page from its own cursor.</p>
+      <ScreenSwitch screens={ACTIVITY_SCREENS} />
       <div className="state-actions">
         <button type="button" className="btn btn-quiet" onClick={() => setRevision(revision + 1)}>
           {icon('refresh')}Refresh
