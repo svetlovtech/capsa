@@ -260,6 +260,12 @@ code {
   font-weight: 600;
 }
 
+/* The narrow screen's one control (shell.jsx): not drawn while the rail shows
+   the sections; under 760px the bar's row holds it (below). */
+.rail .rail-menu {
+  display: none;
+}
+
 .rail-foot {
   display: grid;
   gap: var(--space-2);
@@ -574,7 +580,10 @@ code {
   }
 }
 
-/* The rail becomes a bar: the sections wrap, nothing scrolls sideways. */
+/* The rail is one control: the bar takes one row — the brand, the control
+   named for the current section, Sign out — and the seven sections are a list
+   under it while the control says open (aria-expanded, `.menu-open` on the
+   rail). Nothing scrolls sideways. */
 @media (max-width: 760px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
@@ -584,19 +593,32 @@ code {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2) var(--space-4);
+    gap: var(--space-2);
     border-right: 0;
     border-bottom: 1px solid var(--color-border);
   }
 
-  .nav {
-    flex-direction: row;
-    flex-wrap: wrap;
+  .rail .rail-menu {
+    display: inline-flex;
+  }
+
+  .rail .nav {
+    display: none;
+    flex: 0 0 100%;
+    order: 3;
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--color-border);
+  }
+
+  .rail.menu-open .nav {
+    display: flex;
   }
 
   .rail-foot {
+    display: flex;
     flex-direction: row;
     align-items: center;
+    order: 2;
     margin-top: 0;
     margin-left: auto;
   }
