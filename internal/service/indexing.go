@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/svetlovtech/capsa/internal/embed"
@@ -140,6 +141,11 @@ type IndexResult struct {
 	FailedPaths []string `json:"-"`
 }
 
+// Class is why the first refused chunk was refused: one of the classes the
+// client names its failures by (embed.Classify), "" when nothing was. A
+// class and never a message — First carries the message, for a log line.
+func (r *IndexResult) Class() embed.FailureClass { return embed.Classify(r.First) }
+
 // refuse counts a chunk the provider would not take.
 func (r *IndexResult) refuse(c *store.PendingChunk, err error) {
 	r.Failed++
@@ -202,7 +208,8 @@ type indexStep struct {
 // in one batch, not every batch after it. The error is nil unless the pass
 // ended before the end — the provider down, the caller's context over, or a
 // store failure — and then the result holds what the pass had done, the
-// chunks refused alone counted and named.
+// chunks refused alone counted and named. The pass leaves behind the class
+// of its first failure, for the status (ProviderFailure).
 func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error) {
 	if batch <= 0 {
 		batch = 256
@@ -218,10 +225,32 @@ func (s *Service) IndexPass(ctx context.Context, batch int) (IndexResult, error)
 			s.logger.Info("capsa: embedded pending chunks", "count", step.result.Embedded)
 		}
 		if err != nil || step.listed < batch {
+			s.rememberPass(ctx, total, err)
 			return total, err
 		}
 		after = step.last
 	}
+}
+
+// rememberPass keeps what a finished pass's first failure was — its class,
+// never its message: the status answers it (ProviderFailure) until a pass
+// embeds everything it tries. A pass the caller cut short is not finished:
+// what was kept stays, since the provider was not the one that stopped it.
+func (s *Service) rememberPass(ctx context.Context, pass IndexResult, err error) {
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return
+	}
+	s.providerFailure.Store(pass.Class())
+}
+
+// ProviderFailure is the class of the last indexing pass's first failure —
+// why the embeddings provider did not embed. "" when the last pass embedded
+// everything it tried, and until a pass has run in this process: nothing is
+// stored, and a restart forgets it. In memory alone, and a class alone: a
+// provider's message never reaches the status.
+func (s *Service) ProviderFailure() embed.FailureClass {
+	class, _ := s.providerFailure.Load().(embed.FailureClass)
+	return class
 }
 
 // NormalisedWordsPass is one pass over the chunks that have no `text_norm`
