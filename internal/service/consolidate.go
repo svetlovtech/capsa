@@ -63,20 +63,49 @@ type ConsolidateResult struct {
 // safe. The mark and its audit row (`episode.consolidate`, identifiers
 // only) are one transaction.
 func (s *Service) Consolidate(ctx context.Context, tok *store.Token, slug string, ids []int64, outcome string, paths []string, task string) (*ConsolidateResult, error) {
+	if err := checkMark(ids, outcome); err != nil {
+		return nil, err
+	}
+	paths = slices.Compact(slices.Sorted(slices.Values(paths)))
+	b, err := s.bundleToMark(ctx, tok, slug)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkMarkNames(ctx, b, outcome, paths, task); err != nil {
+		return nil, err
+	}
+	audit := &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: "episode.consolidate", Extra: markExtra(paths, task)}
+	marked, already, err := s.repo.MarkEpisodesConsolidated(ctx, b.ID, ids, outcome, audit)
+	if err != nil {
+		return nil, wrap("consolidate", err)
+	}
+	return s.markResult(ctx, b, slug, outcome, marked, already)
+}
+
+// checkMark is what a mark must hold before anything is read: its episodes —
+// one to MaxConsolidate ids, each 1 or more — and its outcome, one of the
+// three.
+func checkMark(ids []int64, outcome string) error {
 	if len(ids) == 0 || len(ids) > MaxConsolidate {
-		return nil, fmt.Errorf("%w: 1..%d episodes, got %d", ErrInvalidConsolidation, MaxConsolidate, len(ids))
+		return fmt.Errorf("%w: 1..%d episodes, got %d", ErrInvalidConsolidation, MaxConsolidate, len(ids))
 	}
 	for _, id := range ids {
 		if id <= 0 {
-			return nil, fmt.Errorf("%w: an episode id is 1 or more, got %d", ErrInvalidConsolidation, id)
+			return fmt.Errorf("%w: an episode id is 1 or more, got %d", ErrInvalidConsolidation, id)
 		}
 	}
 	switch outcome {
 	case OutcomeApplied, OutcomeNoop, OutcomeReview:
 	default:
-		return nil, fmt.Errorf("%w: an outcome is %q, %q or %q; got %q", ErrInvalidConsolidation, OutcomeApplied, OutcomeNoop, OutcomeReview, outcome)
+		return fmt.Errorf("%w: an outcome is %q, %q or %q; got %q", ErrInvalidConsolidation, OutcomeApplied, OutcomeNoop, OutcomeReview, outcome)
 	}
-	paths = slices.Compact(slices.Sorted(slices.Values(paths)))
+	return nil
+}
+
+// bundleToMark is the bundle a mark is of, for a token that may write and
+// may write in it: the scope first, then the bundle — an unknown one answers
+// not found — then the restriction, which refuses.
+func (s *Service) bundleToMark(ctx context.Context, tok *store.Token, slug string) (*store.Bundle, error) {
 	if err := mayWrite(tok); err != nil {
 		return nil, err
 	}
@@ -87,43 +116,71 @@ func (s *Service) Consolidate(ctx context.Context, tok *store.Token, slug string
 	if err := allowed(tok, b); err != nil {
 		return nil, err
 	}
+	return b, nil
+}
+
+// checkMarkNames is what an outcome names, once the bundle is known:
+// `applied` the concepts written for the episodes, `review` the task that
+// holds them; `noop` names nothing.
+func (s *Service) checkMarkNames(ctx context.Context, b *store.Bundle, outcome string, paths []string, task string) error {
 	switch outcome {
 	case OutcomeApplied:
-		if len(paths) == 0 {
-			return nil, fmt.Errorf("%w: %s names the concepts written for the episodes, and none was given", ErrInvalidConsolidation, OutcomeApplied)
-		}
-		for _, p := range paths {
-			if err := ValidatePath(p); err != nil {
-				return nil, fmt.Errorf("%w: %q", ErrInvalidConsolidation, p)
-			}
-			if _, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(p)); err != nil {
-				return nil, fmt.Errorf("%w: %s is not a concept of bundle %s", store.ErrNotFound, p, b.Slug)
-			}
-		}
+		return s.checkMarkPaths(ctx, b, paths)
 	case OutcomeReview:
-		if task == "" {
-			return nil, fmt.Errorf("%w: %s names the review task that holds the episodes, and none was given", ErrInvalidConsolidation, OutcomeReview)
+		return s.checkMarkTask(ctx, b, task)
+	}
+	return nil
+}
+
+// checkMarkPaths is what `applied` names: at least one path, each a valid
+// path and a concept of the bundle.
+func (s *Service) checkMarkPaths(ctx context.Context, b *store.Bundle, paths []string) error {
+	if len(paths) == 0 {
+		return fmt.Errorf("%w: %s names the concepts written for the episodes, and none was given", ErrInvalidConsolidation, OutcomeApplied)
+	}
+	for _, p := range paths {
+		if err := ValidatePath(p); err != nil {
+			return fmt.Errorf("%w: %q", ErrInvalidConsolidation, p)
 		}
-		if err := ValidatePath(task); err != nil {
-			return nil, fmt.Errorf("%w: %q", ErrInvalidConsolidation, task)
-		}
-		t, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(task))
-		if err != nil {
-			return nil, fmt.Errorf("%w: the review task %s is not a concept of bundle %s", store.ErrNotFound, task, b.Slug)
-		}
-		if t.Type != okf.TaskType {
-			return nil, fmt.Errorf("%w: the review task %s is a %s, not a Task", ErrNotATask, t.Path, t.Type)
+		if _, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(p)); err != nil {
+			return fmt.Errorf("%w: %s is not a concept of bundle %s", store.ErrNotFound, p, b.Slug)
 		}
 	}
+	return nil
+}
+
+// checkMarkTask is what `review` names: the task that holds the episodes —
+// a valid path, a concept of the bundle, and a Task.
+func (s *Service) checkMarkTask(ctx context.Context, b *store.Bundle, task string) error {
+	if task == "" {
+		return fmt.Errorf("%w: %s names the review task that holds the episodes, and none was given", ErrInvalidConsolidation, OutcomeReview)
+	}
+	if err := ValidatePath(task); err != nil {
+		return fmt.Errorf("%w: %q", ErrInvalidConsolidation, task)
+	}
+	t, err := s.repo.GetConcept(ctx, b.ID, NormalizePath(task))
+	if err != nil {
+		return fmt.Errorf("%w: the review task %s is not a concept of bundle %s", store.ErrNotFound, task, b.Slug)
+	}
+	if t.Type != okf.TaskType {
+		return fmt.Errorf("%w: the review task %s is a %s, not a Task", ErrNotATask, t.Path, t.Type)
+	}
+	return nil
+}
+
+// markExtra is what the mark's audit row says beside the outcome: the paths,
+// and the task when one is named — identifiers only.
+func markExtra(paths []string, task string) map[string]any {
 	extra := map[string]any{"paths": paths}
 	if task != "" {
 		extra["task"] = NormalizePath(task)
 	}
-	audit := &store.AuditRow{TokenID: tok.ID, Actor: tok.Name, Action: "episode.consolidate", Extra: extra}
-	marked, already, err := s.repo.MarkEpisodesConsolidated(ctx, b.ID, ids, outcome, audit)
-	if err != nil {
-		return nil, wrap("consolidate", err)
-	}
+	return extra
+}
+
+// markResult is the answer of a mark made: what it marked and what was
+// marked before, with the queue it leaves, and the log line.
+func (s *Service) markResult(ctx context.Context, b *store.Bundle, slug, outcome string, marked, already []int64) (*ConsolidateResult, error) {
 	remaining, oldest, err := s.repo.CountEpisodeQueue(ctx, b.ID)
 	if err != nil {
 		return nil, wrap("count episode queue", err)
