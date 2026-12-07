@@ -70,24 +70,41 @@ func (r *Repo) FoldQueryLog(ctx context.Context, limit int, now time.Time) (int,
 	if err != nil {
 		return 0, err
 	}
+	rows, err := r.queryLogFoldPage(ctx, limit, wm, now)
+	if err != nil || len(rows) == 0 {
+		return 0, err
+	}
+	return r.foldQueryLogRows(ctx, wm, rows)
+}
+
+// queryLogFoldPage is the page a fold takes: limit rows after the watermark
+// by `at`, cut in Go at its end — rows younger than the grace stay for the
+// next page, and a millisecond the limit cut in two stays whole — and read
+// whole: a row that did not decode is an error. An empty page folds nothing.
+func (r *Repo) queryLogFoldPage(ctx context.Context, limit int, wm int64, now time.Time) ([]Row, error) {
 	rows, err := r.Rows(ctx, NewPage(helixdb.LabelQueryLog).After("at", queryLogBound(wm)).Asc("at").Limit(limit).
 		Props("tool", "mode", "latency_ms", "results", "at"))
 	if err != nil {
-		return 0, opErr("the fold's page", err)
+		return nil, opErr("the fold's page", err)
 	}
 	rows = cutQueryLogPage(rows, len(rows) == limit, now.Add(-queryLogFoldGrace))
-	if len(rows) == 0 {
-		return 0, nil
-	}
 	for i := range rows {
 		if err := rows[i].Err(); err != nil {
-			return 0, fmt.Errorf("the fold's page: %w", err)
+			return nil, fmt.Errorf("the fold's page: %w", err)
 		}
 	}
+	return rows, nil
+}
+
+// foldQueryLogRows writes one page's fold in one guarded request: the sums of
+// its rows go into the counters of the tools it names — made before the
+// write, an idempotent request sent as often as it pleases — and the
+// watermark moves to the page's last row. It answers how many rows it took:
+// 0 and no error when the guard refused it (a page sent again, or by two
+// processes at once, lands once).
+func (r *Repo) foldQueryLogRows(ctx context.Context, wm int64, rows []Row) (int, error) {
 	// The page is in the order of `at`: its last row is the newest.
 	last := rows[len(rows)-1].Time("at")
-	// The nodes the page writes are made before the guarded write — an
-	// idempotent request, sent as often as it pleases: what is there stays.
 	sums := make(map[string]*queryLogSum)
 	addQueryLogRows(sums, rows)
 	tools := make([]string, 0, len(sums))
