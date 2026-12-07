@@ -72,19 +72,22 @@ func (s *Service) WaitingEpisodes(ctx context.Context) (int, error) {
 }
 
 // EpisodeLog is a bundle's episode log as the console lists it: the newest
-// episodes, waiting or not, each with its state and the concepts that cite
-// it, and how many still wait.
+// episodes behind a filter, waiting or not, each with its state and the
+// concepts that cite it, how many the filter matches without the limit, and
+// how many still wait in the bundle.
 type EpisodeLog struct {
 	Bundle    string               `json:"bundle"`
 	Episodes  []store.EpisodeState `json:"episodes"`
+	Total     int                  `json:"total"`
 	Remaining int                  `json:"remaining"`
 	OldestAt  *time.Time           `json:"oldest_at,omitempty"`
 }
 
 // Episodes lists a bundle's log for the console: up to limit episodes (0:
-// 50; at most 200), newest first. A bundle the token may not read answers
+// 50; at most 200) behind the filter, newest first, and how many notes the
+// filter matches without the limit. A bundle the token may not read answers
 // not found, like an unknown one.
-func (s *Service) Episodes(ctx context.Context, tok *store.Token, slug string, limit int) (*EpisodeLog, error) {
+func (s *Service) Episodes(ctx context.Context, tok *store.Token, slug string, f store.EpisodeFilter, limit int) (*EpisodeLog, error) {
 	b, err := s.bundle(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -98,7 +101,7 @@ func (s *Service) Episodes(ctx context.Context, tok *store.Token, slug string, l
 	default:
 		limit = min(max(limit, 1), 200)
 	}
-	states, err := s.repo.ListEpisodeStates(ctx, b.ID, limit)
+	states, total, err := s.repo.ListEpisodeStates(ctx, b.ID, f, limit)
 	if err != nil {
 		return nil, wrap("list episode states", err)
 	}
@@ -106,7 +109,7 @@ func (s *Service) Episodes(ctx context.Context, tok *store.Token, slug string, l
 	if err != nil {
 		return nil, wrap("count episode queue", err)
 	}
-	out := &EpisodeLog{Bundle: b.Slug, Episodes: states, Remaining: remaining}
+	out := &EpisodeLog{Bundle: b.Slug, Episodes: states, Total: total, Remaining: remaining}
 	if !oldest.IsZero() {
 		at := oldest.UTC()
 		out.OldestAt = &at
