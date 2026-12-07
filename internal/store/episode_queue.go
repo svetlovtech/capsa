@@ -44,6 +44,37 @@ func (r *Repo) ListUnembeddedEpisodes(ctx context.Context, bundleID, model strin
 	if limit <= 0 {
 		return nil, nil
 	}
+	q := unembeddedQuery(bundleID, model, limit)
+	var out map[string]json.RawMessage
+	if err := r.read(ctx, q.Returning("waiting", "fresh", "meta", "rows"), &out); err != nil {
+		return nil, opErr("list unembedded episodes", err)
+	}
+	page, err := queueOf(out["rows"], bundleID, "list unembedded episodes")
+	if err != nil {
+		return nil, err
+	}
+	waitingN, freshN, err := unembeddedCounts(out)
+	if err != nil {
+		return nil, err
+	}
+	if waitingN == freshN || len(page) >= limit {
+		return page, nil
+	}
+	// Some waiting vectors are another model's: the model the store was
+	// last indexed with names the usual one — an indexed page — and the
+	// walk is for the rest.
+	rest, err := r.staleEpisodes(ctx, bundleID, model, out["meta"], limit-len(page), waitingN-freshN)
+	if err != nil {
+		return nil, err
+	}
+	return append(page, rest...), nil
+}
+
+// unembeddedQuery is the listing's request: two counts first — index-only,
+// the waiting that have a vector and those of them the model made — the
+// marker of the adoption, and the page of the waiting without a vector, in
+// id order, bounded from the low end so the page is an index-ordered read.
+func unembeddedQuery(bundleID, model string, limit int) *helix.ReadQueryBuilder {
 	q := helix.ReadQuery("unembedded_episodes")
 	waiting := helix.SourceEq("pending", true)
 	if bundleID != "" {
@@ -63,53 +94,55 @@ func (r *Repo) ListUnembeddedEpisodes(ctx context.Context, bundleID, model strin
 	q.VarAs("rows", helix.G().NWithLabelWhere(helixdb.LabelEpisode, helix.SourceAnd(waiting,
 		helix.SourceEq("embedded", false), helix.SourceGt("seq", q.ParamI64("_zero", 0)))).
 		OrderBy("seq", helix.OrderAsc).Limit(q.ParamI64("limit", int64(limit))).ValueMap(episodeColumns...))
-	var out map[string]json.RawMessage
-	if err := r.read(ctx, q.Returning("waiting", "fresh", "meta", "rows"), &out); err != nil {
+	return q
+}
+
+// unembeddedCounts reads the listing's two counts: the waiting episodes that
+// have a vector, and those of them the model made.
+func unembeddedCounts(out map[string]json.RawMessage) (waitingN, freshN int64, err error) {
+	waitingN, err = episodeCount(out["waiting"], "waiting")
+	if err != nil {
+		return 0, 0, fmt.Errorf("list unembedded episodes: %w", err)
+	}
+	freshN, err = episodeCount(out["fresh"], "fresh")
+	if err != nil {
+		return 0, 0, fmt.Errorf("list unembedded episodes: %w", err)
+	}
+	return waitingN, freshN, nil
+}
+
+// staleEpisodes are up to need waiting episodes, in id order, whose vector a
+// model other than model made — found by staleEpisodeSeqs, read by their
+// ids, and kept in the order they were found; total is how many such
+// episodes there are, meta the marker's row the request brought back.
+func (r *Repo) staleEpisodes(ctx context.Context, bundleID, model string, meta json.RawMessage, need int, total int64) ([]QueueEpisode, error) {
+	staleSeqs, err := r.staleEpisodeSeqs(ctx, bundleID, model, meta, need, total)
+	if err != nil {
+		return nil, fmt.Errorf("list unembedded episodes: %w", err)
+	}
+	if len(staleSeqs) == 0 {
+		return nil, nil
+	}
+	stale := NewPage(helixdb.LabelEpisode).Where(helix.SourceEq("pending", true)).InInts("seq", staleSeqs)
+	if bundleID != "" {
+		stale = stale.Where(helix.SourceEq("bundle_id", bundleID))
+	}
+	rows, err := r.Rows(ctx, stale.Props(episodeColumns...))
+	if err != nil {
 		return nil, opErr("list unembedded episodes", err)
 	}
-	page, err := queueOf(out["rows"], bundleID, "list unembedded episodes")
+	rest, err := queueEpisodes(rows, bundleID, "list unembedded episodes")
 	if err != nil {
 		return nil, err
 	}
-	waitingN, err := episodeCount(out["waiting"], "waiting")
-	if err != nil {
-		return nil, fmt.Errorf("list unembedded episodes: %w", err)
+	byID := make(map[int64]QueueEpisode, len(rest))
+	for _, e := range rest {
+		byID[e.ID] = e
 	}
-	freshN, err := episodeCount(out["fresh"], "fresh")
-	if err != nil {
-		return nil, fmt.Errorf("list unembedded episodes: %w", err)
-	}
-	if waitingN == freshN || len(page) >= limit {
-		return page, nil
-	}
-	// Some waiting vectors are another model's: the model the store was
-	// last indexed with names the usual one — an indexed page — and the
-	// walk is for the rest.
-	staleSeqs, err := r.staleEpisodeSeqs(ctx, bundleID, model, out["meta"], limit-len(page), waitingN-freshN)
-	if err != nil {
-		return nil, fmt.Errorf("list unembedded episodes: %w", err)
-	}
-	if len(staleSeqs) > 0 {
-		stale := NewPage(helixdb.LabelEpisode).Where(helix.SourceEq("pending", true)).InInts("seq", staleSeqs)
-		if bundleID != "" {
-			stale = stale.Where(helix.SourceEq("bundle_id", bundleID))
-		}
-		rows, err := r.Rows(ctx, stale.Props(episodeColumns...))
-		if err != nil {
-			return nil, opErr("list unembedded episodes", err)
-		}
-		rest, err := queueEpisodes(rows, bundleID, "list unembedded episodes")
-		if err != nil {
-			return nil, err
-		}
-		byID := make(map[int64]QueueEpisode, len(rest))
-		for _, e := range rest {
-			byID[e.ID] = e
-		}
-		for _, id := range staleSeqs {
-			if e, ok := byID[id]; ok {
-				page = append(page, e)
-			}
+	page := make([]QueueEpisode, 0, len(staleSeqs))
+	for _, id := range staleSeqs {
+		if e, ok := byID[id]; ok {
+			page = append(page, e)
 		}
 	}
 	return page, nil
