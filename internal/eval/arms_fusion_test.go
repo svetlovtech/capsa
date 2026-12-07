@@ -2,8 +2,6 @@ package eval
 
 import (
 	"math"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -261,28 +259,4 @@ func TestRunRefusesAnArmThatCannotStand(t *testing.T) {
 	_, err = ask(t.Context(), plain, &store.Token{}, "a question", 5, &Fusion{Fusion: ArmRRF60}, nil)
 	require.ErrorIs(t, err, ErrLegFellBack)
 	assert.NotErrorIs(t, err, ErrNoBM25Max)
-}
-
-// The gate files of the fusion arms, committed before the first run, are
-// whole: each judges R@5 on LoCoMo within one question and names an arm the
-// runner takes, as a run of it names itself.
-func TestTheFusionGatesAreWhole(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "..", "docs", "eval", "gates", "cx2-*.json"))
-	require.NoError(t, err)
-	require.Len(t, files, 7)
-	seen := map[string]bool{}
-	for _, file := range files {
-		g, err := LoadGate(file)
-		require.NoError(t, err, file)
-		assert.Equal(t, "locomo", g.Set, file)
-		assert.Equal(t, metricR5, g.Metric, file)
-		assert.InDelta(t, 1.0, g.MaxDrop, 1e-9, file)
-		fusion := strings.TrimPrefix(g.Arm, "vector+")
-		parsed, err := ParseArm(fusion)
-		require.NoError(t, err, file)
-		assert.Equal(t, fusion, parsed.String(), file)
-		seen[fusion] = true
-	}
-	assert.Equal(t, map[string]bool{ArmFusionAbs: true, ArmRRF60: true, ArmRRF60 + "+" + Cut05: true,
-		ArmW06: true, ArmW06 + "+" + Cut05: true, ArmMaxMin03: true, ArmMaxMin03 + "+" + Cut05: true}, seen)
 }

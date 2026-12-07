@@ -19,7 +19,7 @@ import (
 // x-<producer>-<name>), and not `sources`: an entry there costs some 170
 // bytes an episode in every memory_get against about 15 for an id here, and
 // an episode is in no bundle directory that a `sources.resource` could name
-// until episodes export (journal 016).
+// until episodes export.
 const DerivedFromKey = "x-capsa-derived-from"
 
 // MaxDerivedFrom is the most episodes one write may cite.
@@ -27,7 +27,7 @@ const MaxDerivedFrom = 200
 
 // ErrHumanReviewed marks a write refused because the concept it cites
 // episodes onto is human-reviewed. A whole-file put does not restamp
-// generated.at (journal 010), so a verified concept could otherwise change
+// generated.at, so a verified concept could otherwise change
 // under a person's verification and keep its tier; the draft-and-task path
 // is the only one a consolidated write has to a verified concept.
 var ErrHumanReviewed = errors.New("capsa: a human-reviewed concept is not rewritten by a write that cites episodes")

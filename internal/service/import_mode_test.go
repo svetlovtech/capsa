@@ -17,10 +17,10 @@ import (
 )
 
 // An import is a sequence of requests with ONE awaited write — its audit row
-// (ANSWERS.md, "Bulk sequences"; store/doc.go, "A sequence of requests"):
+// (store/doc.go, "A sequence of requests"):
 // every awaited write costs one flush interval of the write-ahead log, about
 // 100 ms at the server's default. Counted through the product on 2026-12-05
-// (step H1c), an import of a new bundle awaited two — the relink pass's last
+// an import of a new bundle awaited two — the relink pass's last
 // request and the row — and one into a stored bundle three, its metadata
 // refresh first. These tests count what leaves: one awaited write a run, the
 // row, and nothing else.

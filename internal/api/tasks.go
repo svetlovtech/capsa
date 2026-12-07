@@ -164,7 +164,7 @@ func (h *Handler) listTaskNotes(w http.ResponseWriter, r *http.Request) {
 
 // addTaskNote appends a note to a task's journal under the admin actor: 201
 // with the note's id and the time the server wrote it. The lease rule holds
-// as on every write of a task (journal 021): the admin token holds no lease
+// as on every write of a task: the admin token holds no lease
 // here unless it claimed the task itself, so a live lease of another token
 // refuses the note (409) naming the holder and the end.
 func (h *Handler) addTaskNote(w http.ResponseWriter, r *http.Request) {
@@ -249,7 +249,7 @@ func (h *Handler) releaseTask(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// cancelTask and reopenTask are the board's two transitions (journal 027):
+// cancelTask and reopenTask are the board's two transitions:
 // an open task is cancelled and a closed one reopened by any admin token; a
 // claimed one is cancelled by the token that holds it.
 func (h *Handler) cancelTask(w http.ResponseWriter, r *http.Request) {
@@ -264,7 +264,7 @@ func (h *Handler) reopenTask(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// reorderTask moves a task in the board's order (P3g): the body names the
+// reorderTask moves a task in the board's order: the body names the
 // task's path and the rank it takes, or the path and the task it goes
 // before. The admin API alone arranges the queue: agents honour it. Answers
 // the rank and how many tasks of the column were renumbered to make room.

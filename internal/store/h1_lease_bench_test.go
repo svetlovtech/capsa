@@ -13,8 +13,7 @@ import (
 	"github.com/svetlovtech/capsa/okf"
 )
 
-// The three lease reads at a thousand tasks (queue step H1g; the table is
-// the queue's report H1g.md): the leases of a bundle (ListTaskLeases), the
+// The three lease reads at a thousand tasks: the leases of a bundle (ListTaskLeases), the
 // held tasks (ListHeldTasks) and the janitor's read (staleTasks) — without
 // an index on a lease property, as the schema has none, and with the two the
 // engine's diagnostics would recommend built by hand on the same server:

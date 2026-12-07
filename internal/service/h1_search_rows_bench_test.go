@@ -18,7 +18,7 @@ import (
 const h1Searches = 1000
 
 // BenchmarkH1SearchRows is what a thousand searches of the product add to
-// the query log (queue step H1h): the service's own writes — one call of
+// the query log: the service's own writes — one call of
 // Search each, in the two modes a search ends in without a reranker (the
 // vector mode through the fake provider, the word search with no provider;
 // the opt-in hybrid this benchmark also measured left the tree on

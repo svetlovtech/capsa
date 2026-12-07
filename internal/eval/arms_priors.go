@@ -20,8 +20,8 @@ import (
 // gave before (use), how old a concept is (age) and how many links point at
 // it (links) — added to the score of each hit of an answer, a second ranking
 // over what the search returned. Nothing here changes the search. The counter
-// lives in the run's memory alone and nothing is written to the store
-// ([docs/eval/arms_priors.md]): a counter in the store is a change of the
+// lives in the run's memory alone and nothing is written to the store:
+// a counter in the store is a change of the
 // schema, the owner's to give.
 //
 // The forms are competitors': use is MemOS's `importance_score` (its own

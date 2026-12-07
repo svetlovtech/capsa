@@ -25,7 +25,7 @@ import (
 //
 // An import is the one sequence: its concepts' requests carry no rows, and
 // its own row — the awaited one — is refused. What the sequence wrote
-// stands (ANSWERS.md, "an import is not atomic"); only the row is lost, and
+// stands — an import is not atomic; only the row is lost, and
 // the run says so. import_tx_test.go holds the whole story.
 func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	var logs bytes.Buffer

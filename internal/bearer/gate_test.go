@@ -19,7 +19,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The console's session cookie (P3e): admitted by the admin API alone, from
+// The console's session cookie: admitted by the admin API alone, from
 // the console's own origin, from loopback. /mcp keeps Wrap, which reads no
 // cookie.
 
@@ -259,7 +259,7 @@ func TestWrapAdminStoreUnavailable(t *testing.T) {
 	assert.Empty(t, rec.Header().Values("Set-Cookie"), "a store that failed does not end the session")
 }
 
-// The pin (P3e, item 1): /mcp keeps Wrap, and Wrap reads no cookie. A live
+// The pin: /mcp keeps Wrap, and Wrap reads no cookie. A live
 // session's token in the cookie, no bearer: the 401 of a missing header, and
 // the session lives on — the same cookie opens the admin API.
 func TestWrapNeverReadsACookie(t *testing.T) {

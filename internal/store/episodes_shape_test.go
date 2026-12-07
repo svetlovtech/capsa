@@ -18,7 +18,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/testdb"
 )
 
-// The listing's own requests after a switch (the queue's step H1k), as a
+// The listing's own requests after a switch, as a
 // transport of the test's own sees them leave. With the marker of the
 // adoption in the graph the stale page is one read that filters on
 // `embedding_model` — the equality index — and no walk is sent: the walk

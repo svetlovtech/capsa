@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The bundles row carries the queue and the date (step U1j): /bundles
+// The bundles row carries the queue and the date: /bundles
 // answers, with the indexing's counts, how many of a bundle's episodes wait
 // and when the bundle was made — every bundle in one answer.
 func TestAdminBundlesCarryTheQueueAndTheDate(t *testing.T) {

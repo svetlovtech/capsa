@@ -117,7 +117,7 @@ type taskClaimInput struct {
 	Prefix string `json:"prefix"`
 	Holder string `json:"holder"`
 	// Session, Harness and Machine name who takes the lease when the
-	// transport could not (P3c): they fill what it left empty, and a value
+	// transport could not: they fill what it left empty, and a value
 	// outside the lease's grammar is invalid.
 	Session string `json:"session"`
 	Harness string `json:"harness"`
@@ -163,7 +163,7 @@ type taskNoteView struct {
 }
 
 // claimNotesBytes is how much of the byte budget a claim's answer spends on
-// the journal's notes (P3b's bound): the newest that fit in it, the last one
+// the journal's notes (a bound of bytes): the newest that fit in it, the last one
 // cut with truncated.
 const claimNotesBytes = 1500
 
