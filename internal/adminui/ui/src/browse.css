@@ -79,7 +79,35 @@
 }
 
 .catalogue-table td:first-child {
-  min-width: 11rem;
+  min-width: 9.5rem;
+}
+
+/* The table fits its pane: a column the pane cannot hold whole is not shown —
+   Version under 27.1rem, Type under 21.9rem — and under 16.6rem the title
+   column gives its width to the chip. The order is Path, Status, Type,
+   Version, so what a row is and its chip are never the ones hidden. The
+   bounds are the table's least widths with a margin for another platform's
+   fonts (measured: 364, 295 and 223px at the console's 14px root). */
+.catalogue {
+  container-type: inline-size;
+}
+
+@container (width < 27.1rem) {
+  .catalogue-table tr > :last-child {
+    display: none;
+  }
+}
+
+@container (width < 21.9rem) {
+  .catalogue-table tr > :nth-child(3) {
+    display: none;
+  }
+}
+
+@container (width < 16.6rem) {
+  .catalogue-table td:first-child {
+    min-width: 7rem;
+  }
 }
 
 .catalogue-table .cat-path {

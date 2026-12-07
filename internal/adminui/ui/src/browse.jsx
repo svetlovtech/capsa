@@ -16,10 +16,12 @@ const enc = (s) => encodeURIComponent(s)
 const encPath = (p) => String(p || '').split('/').map(enc).join('/')
 const apiBase = (slug) => `/api/admin/bundles/${enc(slug)}`
 const NEW_CONCEPT = '---\ntype: How-to\ntitle: \ndescription: \ntags: []\nstatus: draft\n---\n\n# Title\n\nBody.\n'
+// The columns in their order: the chip follows the title, so it is never the
+// column a narrow pane hides (browse.css).
 const SORTS = [
   ['path', 'Path'],
-  ['type', 'Type'],
   ['status', 'Status'],
+  ['type', 'Type'],
   ['version', 'Version'],
 ]
 
@@ -671,7 +673,8 @@ function Catalogue({ slug, current, refreshKey }) {
       {rows.length > 0 && (
         // Every table of the console scrolls inside its pane (table-wrap); the
         // catalogue's was the one that widened the page when a pane was narrower
-        // than its least width (390px, a task «in progress» among the rows).
+        // than its least width (390px, a task «in progress» among the rows). A
+        // column the pane cannot hold whole is not shown at all (browse.css).
         <div className="table-wrap">
           <table className="table catalogue-table">
             <thead>
@@ -699,10 +702,10 @@ function Catalogue({ slug, current, refreshKey }) {
                     </Link>
                     <span className="cat-path mono">{c.path}</span>
                   </td>
-                  <td>{c.type || '—'}</td>
                   <td>
                     <Chip status={c.status} type={c.type} />
                   </td>
+                  <td>{c.type || '—'}</td>
                   <td className="num">{c.version}</td>
                 </tr>
               ))}
