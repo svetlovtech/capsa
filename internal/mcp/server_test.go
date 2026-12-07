@@ -990,7 +990,7 @@ func TestLintTool(t *testing.T) {
 	assert.EqualValues(t, 1, draft["files"])
 	findings := draft["findings"].([]any)
 	require.NotEmpty(t, findings)
-	assert.EqualValues(t, len(findings), draft["errors"].(float64)+draft["warnings"].(float64)+draft["infos"].(float64))
+	assert.Equal(t, len(findings), intOf(draft["errors"])+intOf(draft["warnings"])+intOf(draft["infos"]))
 	assert.ElementsMatch(t, []any{"OKF-I001", "OKF-I002", "OKF-I003", "OKF-I012"}, rules(findings))
 
 	// A stored bundle, then one concept of it.
@@ -1134,11 +1134,11 @@ func TestTaskTools(t *testing.T) {
 	// reopens a closed one — a new version each; the reader does neither.
 	cancelled := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"cancel"}`)
 	assert.Equal(t, "cancelled", cancelled["status"])
-	assert.EqualValues(t, released["version"].(float64)+1, cancelled["version"])
+	assert.Equal(t, intOf(released["version"])+1, intOf(cancelled["version"]))
 	assert.Contains(t, reader.fails("task_update", `{"bundle":"ops","path":"tasks/third","action":"reopen"}`), `no "write" scope`)
 	reopened := e.must("task_update", `{"bundle":"ops","path":"tasks/third","action":"reopen"}`)
 	assert.Equal(t, "open", reopened["status"])
-	assert.EqualValues(t, released["version"].(float64)+2, reopened["version"])
+	assert.Equal(t, intOf(released["version"])+2, intOf(reopened["version"]))
 
 	// The journal (P3b): a note is a node behind the task; the holder's
 	// lands, a fresh claim's answer carries the newest back, a read-scope
@@ -1417,7 +1417,7 @@ func TestMemoryChanges(t *testing.T) {
 	assert.Greater(t, head, float64(0), "the head of the log, after the write above")
 	nothing := e.must("memory_changes", `{"since":`+jsonNumber(head)+`}`)
 	assert.Empty(t, nothing["changes"])
-	assert.EqualValues(t, head, nothing["next_cursor"])
+	assert.Equal(t, int(head), intOf(nothing["next_cursor"]))
 
 	// Writes through other tools: a put, an edit, a deprecation, a task.
 	e.must("memory_store", `{"bundle":"ops","path":"hosts/b","content":"---\ntype: Host\n---\n# B\n\nB.\n"}`)
@@ -1450,7 +1450,7 @@ func TestMemoryChanges(t *testing.T) {
 	assert.EqualValues(t, 1, rows[0].(map[string]any)["version"])
 	assert.EqualValues(t, 2, rows[1].(map[string]any)["version"], "the version after the edit")
 	assert.Equal(t, "tasks/check", rows[2].(map[string]any)["path"])
-	assert.EqualValues(t, last, page["next_cursor"], "the last page ends at its last row — or at the head, which is past it")
+	assert.Equal(t, int(last), intOf(page["next_cursor"]), "the last page ends at its last row — or at the head, which is past it")
 
 	// Pages: a limit cuts, has_more says so, and the cursor resumes right
 	// after the last row shown.
@@ -1811,6 +1811,9 @@ func itoa(n int) string {
 }
 
 func pad(i int) string { return fmt.Sprintf("%03d", i) }
+
+// intOf reads a whole number the JSON carried as a float64.
+func intOf(v any) int { return int(v.(float64)) }
 
 func compact(t *testing.T, v any) string {
 	t.Helper()
