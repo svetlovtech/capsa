@@ -17,34 +17,34 @@ import (
 // like an unknown one; the window is a day at least and a year at most.
 func TestAdminFunnel(t *testing.T) {
 	svc, h, admin := adminAPI(t)
-	writer := &store.Token{Name: "test", Scopes: []string{store.ScopeRead, store.ScopeWrite}}
-	_, _, err := svc.PutConcept(t.Context(), writer, "ops", "notes/a", "---\ntype: Note\n---\n# Title\n\nThe body of the note.\n")
+	writer := &store.Token{Name: nameTest, Scopes: []string{store.ScopeRead, store.ScopeWrite}}
+	_, _, err := svc.PutConcept(t.Context(), writer, slugOps, "notes/a", "---\ntype: Note\n---\n# Title\n\nThe body of the note.\n")
 	require.NoError(t, err)
 	ids := map[string][]int64{}
-	for _, slug := range []string{"ops", "beta"} {
+	for _, slug := range []string{slugOps, slugBeta} {
 		for _, text := range []string{"zzzfunnel one", "zzzfunnel two"} {
 			id, err := svc.Remember(t.Context(), writer, slug, text)
 			require.NoError(t, err, slug)
 			ids[slug] = append(ids[slug], id)
 		}
 	}
-	_, err = svc.Consolidate(t.Context(), writer, "ops", ids["ops"][:1], service.OutcomeApplied, []string{"notes/a"}, "")
+	_, err = svc.Consolidate(t.Context(), writer, slugOps, ids[slugOps][:1], service.OutcomeApplied, []string{"notes/a"}, "")
 	require.NoError(t, err)
-	_, err = svc.Consolidate(t.Context(), writer, "beta", ids["beta"], service.OutcomeNoop, nil, "")
+	_, err = svc.Consolidate(t.Context(), writer, slugBeta, ids[slugBeta], service.OutcomeNoop, nil, "")
 	require.NoError(t, err)
 
-	r := call(t, h, "GET", "/api/admin/bundles/ops/episodes/funnel", admin, "")
+	r := call(t, h, methodGET, "/api/admin/bundles/ops/episodes/funnel", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	fun := r.obj()
-	assert.Equal(t, "ops", fun["bundle"])
-	assert.Equal(t, float64(1), fun["waiting"], "one of the two still waits")
-	assert.Equal(t, float64(1), fun["marks"])
+	assert.Equal(t, slugOps, fun["bundle"])
+	assert.InDelta(t, float64(1), fun["waiting"], 0, "one of the two still waits")
+	assert.InDelta(t, float64(1), fun["marks"], 0)
 	assert.Equal(t, map[string]any{"applied": float64(1)}, fun["outcomes"], "the other bundle's noop is in no count")
 	assert.Equal(t, false, fun["cut"])
 	ages := fun["ages"].([]any)
 	require.Len(t, ages, 4, "under a day, a day to a week, a week to a month, over a month")
 	assert.Equal(t, "under_a_day", ages[0].(map[string]any)["age"])
-	assert.Equal(t, float64(1), ages[0].(map[string]any)["count"])
+	assert.InDelta(t, float64(1), ages[0].(map[string]any)["count"], 0)
 	assert.Equal(t, "over_a_month", ages[3].(map[string]any)["age"])
 	days := fun["days"].([]any)
 	assert.Len(t, days, service.DefaultFunnelDays, "the empty days are among them")
@@ -62,23 +62,23 @@ func TestAdminFunnel(t *testing.T) {
 		query string
 		days  int
 	}{{"?days=7", 7}, {"?days=-5", 1}, {"?days=999999", service.MaxFunnelDays}} {
-		r = call(t, h, "GET", "/api/admin/bundles/ops/episodes/funnel"+c.query, admin, "")
+		r = call(t, h, methodGET, "/api/admin/bundles/ops/episodes/funnel"+c.query, admin, "")
 		require.Equal(t, http.StatusOK, r.status, r.raw)
 		assert.Len(t, r.obj()["days"].([]any), c.days, c.query)
 	}
 
 	// A bundle outside the token's list is in no count: it answers like an
 	// unknown one.
-	restricted, _, err := svc.CreateToken(t.Context(), "test", "ops-admin", []string{store.ScopeAdmin}, []string{"ops"})
+	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "ops-admin", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
-	r = call(t, h, "GET", "/api/admin/bundles/ops/episodes/funnel", restricted, "")
+	r = call(t, h, methodGET, "/api/admin/bundles/ops/episodes/funnel", restricted, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
-	assert.Equal(t, float64(1), r.obj()["waiting"])
-	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/beta/episodes/funnel", restricted, "").status)
-	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/missing/episodes/funnel", admin, "").status)
+	assert.InDelta(t, float64(1), r.obj()["waiting"], 0)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/beta/episodes/funnel", restricted, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/missing/episodes/funnel", admin, "").status)
 
-	reader, _, err := svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusForbidden, call(t, h, "GET", "/api/admin/bundles/ops/episodes/funnel", reader, "").status, "the admin scope")
-	assert.Equal(t, http.StatusUnauthorized, call(t, h, "GET", "/api/admin/bundles/ops/episodes/funnel", "", "").status)
+	assert.Equal(t, http.StatusForbidden, call(t, h, methodGET, "/api/admin/bundles/ops/episodes/funnel", reader, "").status, "the admin scope")
+	assert.Equal(t, http.StatusUnauthorized, call(t, h, methodGET, "/api/admin/bundles/ops/episodes/funnel", "", "").status)
 }

@@ -27,7 +27,7 @@ func inboxAPI(t *testing.T, provider embed.Provider) (*service.Service, http.Han
 	h := NewHandler(svc)
 	mux := http.NewServeMux()
 	h.Register(mux)
-	plaintext, _, err := svc.CreateToken(t.Context(), "test", "admin", []string{store.ScopeAdmin}, nil)
+	plaintext, _, err := svc.CreateToken(t.Context(), nameTest, "admin", []string{store.ScopeAdmin}, nil)
 	require.NoError(t, err)
 	return svc, mux, plaintext, logs
 }
@@ -40,21 +40,21 @@ func TestAdminInboxInTimeMode(t *testing.T) {
 	svc, h, admin, _ := inboxAPI(t, nil)
 	tok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
-	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
+	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
 	require.NoError(t, err)
 	ids := make([]int64, 3)
 	for i := range ids {
-		ids[i], err = svc.Remember(t.Context(), tok, "ops", fmt.Sprintf("note number %d", i))
+		ids[i], err = svc.Remember(t.Context(), tok, slugOps, fmt.Sprintf("note number %d", i))
 		require.NoError(t, err)
 	}
 	_, err = svc.Remember(t.Context(), tok, "other", "another bundle's note")
 	require.NoError(t, err)
 
-	r := call(t, h, "GET", "/api/admin/bundles/ops/episodes/inbox", admin, "")
+	r := call(t, h, methodGET, "/api/admin/bundles/ops/episodes/inbox", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body := r.obj()
-	assert.Equal(t, "ops", body["bundle"])
-	assert.Equal(t, float64(3), body["remaining"])
+	assert.Equal(t, slugOps, body["bundle"])
+	assert.InDelta(t, float64(3), body["remaining"], 0)
 	assert.Contains(t, body, "oldest_at")
 	assert.Equal(t, "time", body["mode"])
 	assert.Contains(t, body["fallback_reason"], "no embedding provider")
@@ -70,47 +70,47 @@ func TestAdminInboxInTimeMode(t *testing.T) {
 	episodes, _ := body["episodes"].([]any)
 	require.Len(t, episodes, 3)
 	first, _ := episodes[0].(map[string]any)
-	assert.Equal(t, float64(ids[0]), first["id"])
+	assert.InDelta(t, float64(ids[0]), first["id"], 0)
 	assert.Equal(t, "note number 0", first["text"])
 	assert.Equal(t, "admin", first["actor"], "the token that remembered it")
-	assert.Equal(t, float64(len("note number 0")), first["bytes"])
+	assert.InDelta(t, float64(len("note number 0")), first["bytes"], 0)
 	assert.Empty(t, body["candidates"])
 
 	// The cursor and the limit.
-	r = call(t, h, "GET", fmt.Sprintf("/api/admin/bundles/ops/episodes/inbox?after=%d&limit=1", ids[0]), admin, "")
+	r = call(t, h, methodGET, fmt.Sprintf("/api/admin/bundles/ops/episodes/inbox?after=%d&limit=1", ids[0]), admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body = r.obj()
 	episodes, _ = body["episodes"].([]any)
 	require.Len(t, episodes, 1)
-	assert.Equal(t, float64(ids[1]), episodes[0].(map[string]any)["id"])
+	assert.InDelta(t, float64(ids[1]), episodes[0].(map[string]any)["id"], 0)
 	assert.Equal(t, true, body["truncated"], "one more waits")
-	assert.Equal(t, float64(ids[1]), body["next_cursor"])
-	assert.Equal(t, float64(3), body["remaining"], "the count is the queue's, not the page's")
+	assert.InDelta(t, float64(ids[1]), body["next_cursor"], 0)
+	assert.InDelta(t, float64(3), body["remaining"], 0, "the count is the queue's, not the page's")
 
 	for name, tc := range map[string]struct {
 		path string
 		want int
 	}{
 		"a negative cursor": {"ops/episodes/inbox?after=-1", http.StatusBadRequest},
-		"an unknown bundle": {"ghost/episodes/inbox", http.StatusNotFound},
-		"a read token":      {"ops/episodes/inbox", http.StatusForbidden},
+		caseUnknownBundle:   {"ghost/episodes/inbox", http.StatusNotFound},
+		caseReadToken:       {"ops/episodes/inbox", http.StatusForbidden},
 	} {
 		t.Run(name, func(t *testing.T) {
 			bearer := admin
 			if tc.want == http.StatusForbidden {
-				bearer, _, err = svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
+				bearer, _, err = svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 				require.NoError(t, err)
 			}
-			assert.Equal(t, tc.want, call(t, h, "GET", "/api/admin/bundles/"+tc.path, bearer, "").status)
+			assert.Equal(t, tc.want, call(t, h, methodGET, "/api/admin/bundles/"+tc.path, bearer, "").status)
 		})
 	}
 
 	// A restricted admin token: its own bundle answers, a foreign one is
 	// not found — as the log answers.
-	restricted, _, err := svc.CreateToken(t.Context(), "test", "restricted", []string{store.ScopeAdmin}, []string{"ops"})
+	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "restricted", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, call(t, h, "GET", "/api/admin/bundles/ops/episodes/inbox", restricted, "").status)
-	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", "/api/admin/bundles/other/episodes/inbox", restricted, "").status)
+	assert.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/episodes/inbox", restricted, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, "/api/admin/bundles/other/episodes/inbox", restricted, "").status)
 }
 
 // With q the route is memory_inbox's own read by words: the waiting episodes
@@ -122,25 +122,25 @@ func TestAdminInboxByWords(t *testing.T) {
 	svc, h, admin, _ := inboxAPI(t, nil)
 	tok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
-	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
+	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
 	require.NoError(t, err)
-	harbor, err := svc.Remember(t.Context(), tok, "ops", "the harbor bridge opens at dawn: harbor at dawn")
+	harbor, err := svc.Remember(t.Context(), tok, slugOps, "the harbor bridge opens at dawn: harbor at dawn")
 	require.NoError(t, err)
-	_, err = svc.Remember(t.Context(), tok, "ops", "a wholly different matter about tax forms")
+	_, err = svc.Remember(t.Context(), tok, slugOps, "a wholly different matter about tax forms")
 	require.NoError(t, err)
 	_, err = svc.Remember(t.Context(), tok, "other", "a harbor in another bundle")
 	require.NoError(t, err)
 
-	r := call(t, h, "GET", "/api/admin/bundles/ops/episodes/inbox?q=harbor", admin, "")
+	r := call(t, h, methodGET, "/api/admin/bundles/ops/episodes/inbox?q=harbor", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body := r.obj()
-	assert.Equal(t, "ops", body["bundle"])
+	assert.Equal(t, slugOps, body["bundle"])
 	assert.Equal(t, "time", body["mode"])
-	assert.Equal(t, float64(2), body["remaining"], "the count is the queue's, not the hits'")
+	assert.InDelta(t, float64(2), body["remaining"], 0, "the count is the queue's, not the hits'")
 	episodes, _ := body["episodes"].([]any)
 	require.Len(t, episodes, 1, "the one episode of the bundle that says the word", r.raw)
 	first, _ := episodes[0].(map[string]any)
-	assert.Equal(t, float64(harbor), first["id"])
+	assert.InDelta(t, float64(harbor), first["id"], 0)
 	assert.Greater(t, first["score"], float64(0))
 	assert.Equal(t, "the harbor bridge opens at dawn: harbor at dawn", first["text"])
 	assert.NotContains(t, body, "next_cursor", "the words' page has no cursor")
@@ -148,25 +148,25 @@ func TestAdminInboxByWords(t *testing.T) {
 	// The words alone: the terms are ORed and the episode that says more of
 	// them ranks first; a text with no letter or digit finds nothing; an
 	// episode of another bundle is never a hit; a marked one is in no answer.
-	other, err := svc.Remember(t.Context(), tok, "ops", "the harbor pilot retired in may")
+	other, err := svc.Remember(t.Context(), tok, slugOps, "the harbor pilot retired in may")
 	require.NoError(t, err)
-	body = call(t, h, "GET", "/api/admin/bundles/ops/episodes/inbox?q=harbor+may", admin, "").obj()
+	body = call(t, h, methodGET, "/api/admin/bundles/ops/episodes/inbox?q=harbor+may", admin, "").obj()
 	episodes, _ = body["episodes"].([]any)
 	require.Len(t, episodes, 2, "both episodes of the bundle that say harbor")
-	assert.Equal(t, float64(other), episodes[0].(map[string]any)["id"], "it says both words")
-	assert.Equal(t, float64(harbor), episodes[1].(map[string]any)["id"])
-	body = call(t, h, "GET", "/api/admin/bundles/ops/episodes/inbox?q=%22%3F%21%22", admin, "").obj()
+	assert.InDelta(t, float64(other), episodes[0].(map[string]any)["id"], 0, "it says both words")
+	assert.InDelta(t, float64(harbor), episodes[1].(map[string]any)["id"], 0)
+	body = call(t, h, methodGET, "/api/admin/bundles/ops/episodes/inbox?q=%22%3F%21%22", admin, "").obj()
 	episodes, _ = body["episodes"].([]any)
 	assert.Empty(t, episodes)
-	_, err = svc.Consolidate(t.Context(), tok, "ops", []int64{other}, service.OutcomeNoop, nil, "")
+	_, err = svc.Consolidate(t.Context(), tok, slugOps, []int64{other}, service.OutcomeNoop, nil, "")
 	require.NoError(t, err)
-	body = call(t, h, "GET", "/api/admin/bundles/ops/episodes/inbox?q=may", admin, "").obj()
+	body = call(t, h, methodGET, "/api/admin/bundles/ops/episodes/inbox?q=may", admin, "").obj()
 	episodes, _ = body["episodes"].([]any)
 	assert.Empty(t, episodes, "the marked episode is in no answer")
 
-	reader, _, err := svc.CreateToken(t.Context(), "test", "reader", []string{store.ScopeRead}, nil)
+	reader, _, err := svc.CreateToken(t.Context(), nameTest, "reader", []string{store.ScopeRead}, nil)
 	require.NoError(t, err)
-	restricted, _, err := svc.CreateToken(t.Context(), "test", "restricted", []string{store.ScopeAdmin}, []string{"ops"})
+	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "restricted", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
 	for name, tc := range map[string]struct {
 		path   string
@@ -175,12 +175,12 @@ func TestAdminInboxByWords(t *testing.T) {
 	}{
 		"q with a cursor":    {fmt.Sprintf("ops/episodes/inbox?q=harbor&after=%d", harbor), admin, http.StatusBadRequest},
 		"q past its 200":     {"ops/episodes/inbox?q=" + strings.Repeat("a", 201), admin, http.StatusBadRequest},
-		"an unknown bundle":  {"ghost/episodes/inbox?q=harbor", admin, http.StatusNotFound},
-		"a read token":       {"ops/episodes/inbox?q=harbor", reader, http.StatusForbidden},
+		caseUnknownBundle:    {"ghost/episodes/inbox?q=harbor", admin, http.StatusNotFound},
+		caseReadToken:        {"ops/episodes/inbox?q=harbor", reader, http.StatusForbidden},
 		"a restricted token": {"other/episodes/inbox?q=harbor", restricted, http.StatusNotFound},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, call(t, h, "GET", "/api/admin/bundles/"+tc.path, tc.bearer, "").status)
+			assert.Equal(t, tc.want, call(t, h, methodGET, "/api/admin/bundles/"+tc.path, tc.bearer, "").status)
 		})
 	}
 }
@@ -193,16 +193,16 @@ func TestAdminInboxInVectorMode(t *testing.T) {
 	svc, h, admin, _ := inboxAPI(t, embed.NewFake(store.VectorDim))
 	tok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
-	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
+	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
 	require.NoError(t, err)
-	_, _, err = svc.PutConcept(t.Context(), tok, "ops", "notes/harbor", "---\ntype: Note\n---\nthe harbor bridge opens at dawn\n")
+	_, _, err = svc.PutConcept(t.Context(), tok, slugOps, "notes/harbor", "---\ntype: Note\n---\nthe harbor bridge opens at dawn\n")
 	require.NoError(t, err)
-	_, err = svc.Remember(t.Context(), tok, "ops", "the harbor bridge opens at dawn")
+	_, err = svc.Remember(t.Context(), tok, slugOps, "the harbor bridge opens at dawn")
 	require.NoError(t, err)
-	_, err = svc.Remember(t.Context(), tok, "ops", "a wholly different matter about tax forms")
+	_, err = svc.Remember(t.Context(), tok, slugOps, "a wholly different matter about tax forms")
 	require.NoError(t, err)
 
-	r := call(t, h, "GET", "/api/admin/bundles/ops/episodes/inbox", admin, "")
+	r := call(t, h, methodGET, "/api/admin/bundles/ops/episodes/inbox", admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body := r.obj()
 	assert.Equal(t, "vector", body["mode"])
@@ -234,47 +234,47 @@ func TestAdminInboxEpisode(t *testing.T) {
 	svc, h, admin, _ := inboxAPI(t, nil)
 	tok, err := svc.Authenticate(t.Context(), admin)
 	require.NoError(t, err)
-	_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
+	_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
 	require.NoError(t, err)
-	short, err := svc.Remember(t.Context(), tok, "ops", "a short note")
+	short, err := svc.Remember(t.Context(), tok, slugOps, "a short note")
 	require.NoError(t, err)
-	long, err := svc.Remember(t.Context(), tok, "ops", strings.Repeat("é", 3000))
+	long, err := svc.Remember(t.Context(), tok, slugOps, strings.Repeat("é", 3000))
 	require.NoError(t, err)
-	done, err := svc.Remember(t.Context(), tok, "ops", "junk to clear")
+	done, err := svc.Remember(t.Context(), tok, slugOps, "junk to clear")
 	require.NoError(t, err)
 	foreign, err := svc.Remember(t.Context(), tok, "other", "another bundle's note")
 	require.NoError(t, err)
-	_, err = svc.Consolidate(t.Context(), tok, "ops", []int64{done}, service.OutcomeNoop, nil, "")
+	_, err = svc.Consolidate(t.Context(), tok, slugOps, []int64{done}, service.OutcomeNoop, nil, "")
 	require.NoError(t, err)
 
-	r := call(t, h, "GET", fmt.Sprintf("/api/admin/bundles/ops/episodes/%d", short), admin, "")
+	r := call(t, h, methodGET, fmt.Sprintf("/api/admin/bundles/ops/episodes/%d", short), admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body := r.obj()
-	assert.Equal(t, "ops", body["bundle"])
-	assert.Equal(t, float64(short), body["id"])
+	assert.Equal(t, slugOps, body["bundle"])
+	assert.InDelta(t, float64(short), body["id"], 0)
 	assert.Equal(t, "a short note", body["text"])
-	assert.Equal(t, float64(len("a short note")), body["bytes"])
+	assert.InDelta(t, float64(len("a short note")), body["bytes"], 0)
 	assert.Equal(t, "admin", body["actor"], "the token that remembered it")
 	assert.NotContains(t, body, "truncated")
 	assert.Empty(t, body["cited_by"])
 
 	// A long one: 4 KiB at a character's edge — é is two bytes, so 2048 of
 	// them — then the rest from the offset the answer names.
-	r = call(t, h, "GET", fmt.Sprintf("/api/admin/bundles/ops/episodes/%d", long), admin, "")
+	r = call(t, h, methodGET, fmt.Sprintf("/api/admin/bundles/ops/episodes/%d", long), admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body = r.obj()
-	assert.Equal(t, 4096, len(body["text"].(string)))
+	assert.Len(t, body["text"].(string), 4096)
 	assert.Equal(t, strings.Repeat("é", 2048), body["text"])
 	assert.Equal(t, true, body["truncated"])
-	assert.Equal(t, float64(4096), body["next_offset"])
+	assert.InDelta(t, float64(4096), body["next_offset"], 0)
 	next := int(body["next_offset"].(float64))
-	r = call(t, h, "GET", fmt.Sprintf("/api/admin/bundles/ops/episodes/%d?offset=%d", long, next), admin, "")
+	r = call(t, h, methodGET, fmt.Sprintf("/api/admin/bundles/ops/episodes/%d?offset=%d", long, next), admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	body = r.obj()
 	assert.Equal(t, strings.Repeat("é", 952), body["text"])
-	assert.Equal(t, float64(next), body["offset"])
+	assert.InDelta(t, float64(next), body["offset"], 0)
 	assert.NotContains(t, body, "truncated", "the end of the episode")
-	r = call(t, h, "GET", fmt.Sprintf("/api/admin/bundles/ops/episodes/%d?limit=10", short), admin, "")
+	r = call(t, h, methodGET, fmt.Sprintf("/api/admin/bundles/ops/episodes/%d?limit=10", short), admin, "")
 	require.Equal(t, http.StatusOK, r.status, r.raw)
 	assert.Equal(t, "a short no", r.obj()["text"], "the limit is bytes")
 
@@ -288,18 +288,18 @@ func TestAdminInboxEpisode(t *testing.T) {
 		"zero":                    {"ops/episodes/0", http.StatusBadRequest},
 		"no such episode":         {"ops/episodes/999", http.StatusNotFound},
 		"a consolidated episode":  {fmt.Sprintf("ops/episodes/%d", done), http.StatusNotFound},
-		"an unknown bundle":       {"ghost/episodes/1", http.StatusNotFound},
+		caseUnknownBundle:         {"ghost/episodes/1", http.StatusNotFound},
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tc.want, call(t, h, "GET", "/api/admin/bundles/"+tc.path, admin, "").status)
+			assert.Equal(t, tc.want, call(t, h, methodGET, "/api/admin/bundles/"+tc.path, admin, "").status)
 		})
 	}
 	// Another bundle's episode answers not found through its own bundle,
 	// and a foreign bundle is not found to a restricted token.
-	restricted, _, err := svc.CreateToken(t.Context(), "test", "restricted", []string{store.ScopeAdmin}, []string{"ops"})
+	restricted, _, err := svc.CreateToken(t.Context(), nameTest, "restricted", []string{store.ScopeAdmin}, []string{slugOps})
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", fmt.Sprintf("/api/admin/bundles/ops/episodes/%d", foreign), admin, "").status)
-	assert.Equal(t, http.StatusNotFound, call(t, h, "GET", fmt.Sprintf("/api/admin/bundles/other/episodes/%d", foreign), restricted, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, fmt.Sprintf("/api/admin/bundles/ops/episodes/%d", foreign), admin, "").status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodGET, fmt.Sprintf("/api/admin/bundles/other/episodes/%d", foreign), restricted, "").status)
 }
 
 // An episode's text is content a signed-in person reads; it never reaches a
@@ -312,14 +312,14 @@ func TestAdminInboxLogsNoEpisodeText(t *testing.T) {
 			svc, h, admin, logs := inboxAPI(t, provider)
 			tok, err := svc.Authenticate(t.Context(), admin)
 			require.NoError(t, err)
-			_, err = svc.CreateBundle(t.Context(), "admin", "ops", "", "")
+			_, err = svc.CreateBundle(t.Context(), "admin", slugOps, "", "")
 			require.NoError(t, err)
-			id, err := svc.Remember(t.Context(), tok, "ops", secret)
+			id, err := svc.Remember(t.Context(), tok, slugOps, secret)
 			require.NoError(t, err)
-			require.Equal(t, http.StatusOK, call(t, h, "GET", "/api/admin/bundles/ops/episodes/inbox", admin, "").status)
-			require.Equal(t, http.StatusOK, call(t, h, "GET", fmt.Sprintf("/api/admin/bundles/ops/episodes/%d", id), admin, "").status)
-			require.Equal(t, http.StatusOK, call(t, h, "GET", "/api/admin/bundles/ops/episodes", admin, "").status)
-			require.Equal(t, http.StatusOK, call(t, h, "POST", "/api/admin/bundles/ops/episodes/consolidate", admin,
+			require.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/episodes/inbox", admin, "").status)
+			require.Equal(t, http.StatusOK, call(t, h, methodGET, fmt.Sprintf("/api/admin/bundles/ops/episodes/%d", id), admin, "").status)
+			require.Equal(t, http.StatusOK, call(t, h, methodGET, "/api/admin/bundles/ops/episodes", admin, "").status)
+			require.Equal(t, http.StatusOK, call(t, h, methodPOST, "/api/admin/bundles/ops/episodes/consolidate", admin,
 				fmt.Sprintf(`{"episodes":[%d],"outcome":"noop"}`, id)).status)
 			require.Contains(t, logs.String(), "capsa: episodes consolidated", "the service's lines are captured")
 			assert.NotContains(t, logs.String(), secret)
