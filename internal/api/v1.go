@@ -112,6 +112,8 @@ func (h *Handler) routes() []route {
 		both("GET", "/bundles/{slug}/lint", store.ScopeRead, h.lintBundle, &opDoc{summary: "A stored bundle against the OKF rules", kind: "lint", answer: reflect.TypeFor[*service.LintReport]()}),
 		both("POST", "/bundles/{slug}/lint/fix", store.ScopeWrite, h.lintFix, &opDoc{summary: "The safe fixes: a dry run unless the body says apply", kind: "lint",
 			body: reflect.TypeFor[lintFixBody](), answer: reflect.TypeFor[lintFixView]()}),
+		both("GET", "/bundles/{slug}/hygiene", store.ScopeRead, h.bundleHygiene, &opDoc{summary: "The hygiene of a stored bundle: where its mess is, by folder, type and writer", kind: "lint",
+			answer: reflect.TypeFor[hygieneView]()}),
 		both("GET", "/bundles/{slug}/tasks", store.ScopeRead, h.listTasks, &opDoc{summary: "A bundle's tasks, one page", kind: kindTasks, answer: reflect.TypeFor[taskListView](),
 			query: []queryDoc{{keyStatus, typeString, "one status"}, {"prefix", typeString, "the paths under it"}, {paramLimit, typeInteger, defaultPageDoc}, {"cursor", typeString, "where the last page stopped"}}}),
 		adminOnly("GET", "/bundles/{slug}/tasks/board", h.taskBoard),
