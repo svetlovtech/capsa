@@ -2,6 +2,7 @@
 
 ### Added
 
+- **api** — `GET /status` names why the embeddings provider did not embed: `provider_error`, the class of the last indexing pass's first failure — `unauthorized`, `timeout`, `unreachable`, `refused` or `other` — a class and never a message, since a provider's message can echo a key or an address. Absent until a pass has run in this process and after a clean one, while `embeddings` stays what it was: a provider is configured.
 - **adminui** — **Tokens** (`/admin/tokens`): a preset above the scopes — reads only, reads and writes, custom — the checkboxes following the choice and
   still settable one by one; a bundle's deletion asks for its slug to be typed before the button opens (`internal/adminui/DESIGN.md`, "System — the tokens
   and the bundles").
