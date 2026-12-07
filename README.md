@@ -505,7 +505,7 @@ Errors are JSON `{"detail": "…"}`: 401 no header; 403 an invalid or revoked to
 
 ### The console behind a login
 
-A person signs in with a login and a password, and the admin API answers with a session in a cookie. Nothing of capsa's is reached from outside: `/admin/`, its files and the three routes of the login answer 404 to a peer that is not loopback (`127.0.0.0/8`, `::1`). The server binds `127.0.0.1:8116` by default; from another machine the console is reached through the operator's own tunnel or proxy on that machine, never through a port of capsa's.
+A person signs in with a login and a password, and the admin API answers with a session in a cookie. Nothing of capsa's is reached from outside: `/admin/`, its files and the three routes of the login answer 404 to a peer that is not loopback (`127.0.0.0/8`, `::1`) — whatever the method, read as an unknown path is. The server binds `127.0.0.1:8116` by default; from another machine the console is reached through the operator's own tunnel or proxy on that machine, never through a port of capsa's.
 
 ```bash
 capsa user add --login NAME   # the password is asked twice, with no echo; --password-stdin reads the first line of stdin instead

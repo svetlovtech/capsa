@@ -12,6 +12,7 @@
 ### Fixed
 
 - **adminui** — A bundle without a task is watched on `/board`: its board is read again, one card a column, each time the poll asks, so the first task made in it mounts its group while the page is open — before, such a bundle was no group and no mounted board, and its first task showed only after the page was opened again. The opening reads every board once under one loading line until every board has answered, and a board that mounts while the poll has already asked is not read twice.
+- **api** — `GET /api/admin/login` from a peer that is not loopback is 404, not 405: the loopback gate stands before the method match. The five loopback-only routes (`/api/admin/login`, `/logout`, `/me`, `/admin`, `/admin/`) answer every method from outside as an unknown path does — the status, the body and the `Content-Type` — through one list (`bearer.LoopbackRoutes`) that mounts a method-less twin of each pattern beside it; from loopback a wrong method keeps the mux's 405 with `Allow`.
 - **docs** — SECURITY.md's line of token groups and the README's `token create` row name `literal`, the fifth group (`memory_grep`, a literal search, off by default with the installation's `CAPSA_TOOLS`); the README's «Status» archive holds the reproduced `NOTICE` files it ships.
 
 ## [0.3.0] - 2026-12-07
