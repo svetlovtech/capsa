@@ -21,7 +21,7 @@ type statusView struct {
 	// full-text only.
 	Embeddings bool `json:"embeddings"`
 	// ProviderError is why the embeddings provider did not embed in the last
-	// indexing pass of this process: the class of the pass's first failure,
+	// indexing pass of this process: the class of the pass's first refusal,
 	// one of embed.Classes — a class and never a message, which can echo a
 	// key or an address. Absent when the last pass embedded everything it
 	// tried, and until a pass has run here. Embeddings says a provider is
@@ -86,8 +86,8 @@ func processMemory() memoryView {
 // status reports whether vector search is available, how many episodes wait,
 // how many chunks carry a stale vector, the indexing — the chunks with a
 // vector of the configured identity over all of them — and the process's
-// memory, and — when the last indexing pass failed — why the embeddings
-// provider did not embed: a class, never a message. The screen polls it
+// memory, and — when the provider refused something in the last indexing
+// pass — why it did not embed: a class, never a message. The screen polls it
 // bare: two counts, no walk over the chunks.
 // `?rows=1` adds a row a bundle, the listing that walks every chunk (75 ms
 // at 1,003 chunks), which the screen asks on a mount and on a refresh alone.
