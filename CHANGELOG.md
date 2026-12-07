@@ -66,6 +66,9 @@
   **the application** where it was the server's bare 404: no rail, no way back. The router strips a trailing `.md` and opens the concept; an unknown
   dotted route is the application's own «no screen lives here», with the way home. `assets/` is as it was (an unknown asset stays 404) and a name
   beginning with a dot is never served ([#201](https://github.com/svetlovtech/capsa/issues/201)).
+- **service** — The two warnings of a stored concept (a relink that failed, an indexing that failed) carry the path and the error's
+  text on one line: a line break the caller wrote into a path would forge a line of the log (CodeQL's `go/log-injection`,
+  alerts 106 and 107).
 - **service** — `ErrExists` says what is taken — a bundle's slug, a concept at a task's path, or a token's name — where the one
   text marked all three: creating a task over a taken path or minting a token under a taken name answered «bundle already exists»,
   naming a bundle no one asked for.
