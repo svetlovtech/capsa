@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { Link } from './router.jsx'
 import { targetOf } from './logs.jsx'
-import { Failure, View } from './ui.jsx'
+import { Failure, View, When } from './ui.jsx'
 import './home.css'
 
 // Today — the first screen. The owner's case is a person who works through
@@ -34,29 +34,6 @@ function useGet(url) {
     }
   }, [url, tick])
   return { ...state, again: () => setTick((n) => n + 1) }
-}
-
-// ago says how long ago a stamp is, in the words of a person back after weeks;
-// the stamp itself stays in the title, in UTC.
-function ago(t, now) {
-  const ms = now - new Date(t).getTime()
-  if (!Number.isFinite(ms)) return '—'
-  const s = Math.max(0, Math.round(ms / 1000))
-  if (s < 60) return `${s} s ago`
-  const m = Math.round(s / 60)
-  if (m < 60) return `${m} min ago`
-  const h = Math.round(m / 60)
-  if (h < 48) return `${h} h ago`
-  const d = Math.round(h / 24)
-  return d < 60 ? `${d} d ago` : `${Math.round(d / 30)} mo ago`
-}
-
-function When({ at, now }) {
-  return (
-    <time dateTime={at} title={new Date(at).toISOString()}>
-      {ago(at, now)}
-    </time>
-  )
 }
 
 // Health is one sentence: capsa answering, the search's legs, the chunks with
@@ -97,7 +74,7 @@ function Health({ live, status }) {
   )
 }
 
-function Changes({ now }) {
+function Changes() {
   const q = useGet(`/api/admin/changes?newest&limit=${CHANGES}`)
   return (
     <section className="today-part" aria-labelledby="today-changes">
@@ -112,7 +89,7 @@ function Changes({ now }) {
             return (
               <li key={c.cursor}>
                 <span className="num">
-                  <When at={c.at} now={now} />
+                  <When at={c.at} />
                 </span>
                 <span className="mono">{c.actor || '—'}</span>
                 <span className="today-what">
@@ -133,7 +110,7 @@ function Changes({ now }) {
 
 // Notes is a bundle's newest remembered episodes: the first line of each, who
 // remembered it, how long ago — the queue holds the whole of them.
-function Notes({ slug, now }) {
+function Notes({ slug }) {
   const q = useGet(`/api/admin/bundles/${enc(slug)}/episodes?limit=${NOTES}`)
   if (q.error) return <Failure error={q.error} onRetry={q.again} />
   if (!q.data) return <p className="muted">Reading…</p>
@@ -144,7 +121,7 @@ function Notes({ slug, now }) {
         {q.data.episodes.map((e) => (
           <li key={e.id}>
             <span className="num">
-              <When at={e.happened_at} now={now} />
+              <When at={e.happened_at} />
             </span>
             <span className="mono">{e.actor || '—'}</span>
             <Link to={`/queue/${enc(slug)}`} className="today-note">
@@ -157,7 +134,7 @@ function Notes({ slug, now }) {
   )
 }
 
-function Remembered({ now, waiting }) {
+function Remembered({ waiting }) {
   const bundles = useGet('/api/admin/bundles')
   const slugs = (bundles.data || []).map((b) => b.slug)
   return (
@@ -174,7 +151,7 @@ function Remembered({ now, waiting }) {
           <h3>
             <Link to={`/queue/${enc(slug)}`}>{slug}</Link>
           </h3>
-          <Notes slug={slug} now={now} />
+          <Notes slug={slug} />
         </div>
       ))}
       <p className="today-more">
@@ -187,13 +164,12 @@ function Remembered({ now, waiting }) {
 export default function Home({ sections }) {
   const live = useGet('/healthz')
   const status = useGet('/api/admin/status')
-  const now = Date.now()
   return (
     <View title="Today">
       <Health live={live} status={status} />
       <div className="today">
-        <Changes now={now} />
-        <Remembered now={now} waiting={status.data?.episodes_waiting || 0} />
+        <Changes />
+        <Remembered waiting={status.data?.episodes_waiting || 0} />
       </div>
       <section className="today-part" aria-labelledby="today-sections">
         <h2 id="today-sections">The sections</h2>

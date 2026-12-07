@@ -16,7 +16,7 @@ import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Link } from './router.jsx'
 import { browseTo } from './reader.jsx'
-import { Alert, Dialog, Failure, Loading, View } from './ui.jsx'
+import { Alert, Dialog, Failure, Loading, View, When } from './ui.jsx'
 import './queue.css'
 
 const enc = (s) => encodeURIComponent(s)
@@ -49,30 +49,6 @@ const STACK = ['review', 'noop', 'applied']
 
 const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : '—')
 const pct = (n, of) => (of ? `${Math.round((100 * n) / of)}%` : '—')
-
-// when is a time of the API as a line of a table: ISO, UTC, to the minute.
-function when(t) {
-  const d = t instanceof Date ? t : new Date(t)
-  return Number.isNaN(d.getTime()) ? String(t ?? '—') : d.toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
-}
-
-// age is how long ago a time was, in words, to the larger unit.
-function age(t) {
-  const ms = Date.now() - new Date(t).getTime()
-  if (!Number.isFinite(ms) || ms < 45000) return 'just now'
-  const units = [
-    [86400000, 'day'],
-    [3600000, 'hour'],
-    [60000, 'minute'],
-  ]
-  for (const [size, name] of units) {
-    if (ms >= size) {
-      const n = Math.round(ms / size)
-      return `${n} ${name}${n === 1 ? '' : 's'} ago`
-    }
-  }
-  return 'just now'
-}
 
 // ageClass is the service's four classes, on the client's clock: the first
 // class an episode's age is under — a day, a week, a month — and the last
@@ -261,7 +237,7 @@ function BundleQueue({ slug }) {
                 <span className="num queue-value">{count(page.remaining)}</span> note{page.remaining === 1 ? '' : 's'} wait{page.remaining === 1 ? 's' : ''}
                 {page.oldest_at ? (
                   <>
-                    , the oldest <span className="num" title={when(page.oldest_at)}>{age(page.oldest_at)}</span>
+                    , the oldest <When at={page.oldest_at} className="num" />
                   </>
                 ) : null}
                 .
@@ -468,9 +444,7 @@ function NoteRow({ slug, note: e, ticked, onTick, onOpen }) {
       </span>
       <button type="button" className="note-main" onClick={() => onOpen(e)} aria-label={`Open note #${count(e.id)} whole`}>
         <span className="note-meta">
-          <span className="note-age num" title={when(e.happened_at)}>
-            {age(e.happened_at)}
-          </span>
+          <When at={e.happened_at} className="note-age num" />
           <span className="note-actor">{e.actor || '—'}</span>
         </span>
         <span className="note-text">
@@ -495,7 +469,7 @@ function NearbyNote({ item: e, onOpen }) {
     <button type="button" className="episode" onClick={() => onOpen({ id: e.id, content: e.text, actor: e.actor, happened_at: e.happened_at, cited_by: e.cited_by })}>
       <span className="num">#{count(e.id)}</span>
       <span>{e.actor || '—'}</span>
-      <span className="num">{age(e.happened_at)}</span>
+      <When at={e.happened_at} className="num" />
       <span className="episode-line">{line}</span>
     </button>
   )
@@ -521,13 +495,18 @@ function NoteDialog({ slug, note, onClose }) {
         <dt>Actor</dt>
         <dd className="mono">{note.actor || '—'}</dd>
         <dt>Happened</dt>
-        <dd className="num" title={when(note.happened_at)}>
-          {age(note.happened_at)}
+        <dd className="num">
+          <When at={note.happened_at} />
         </dd>
         <dt>State</dt>
         <dd>
           {note.outcome ? OUTCOMES.find((o) => o.value === note.outcome)?.said || note.outcome : 'waiting'}
-          {note.consolidated_at && ` · marked ${age(note.consolidated_at)}`}
+          {note.consolidated_at && (
+            <>
+              {' · marked '}
+              <When at={note.consolidated_at} />
+            </>
+          )}
         </dd>
         {data?.related?.length > 0 && (
           <>
@@ -828,7 +807,12 @@ function Funnel({ read, ageFilter, onAge, logFilter, onOutcome }) {
       {f.cut && <p className="help">More rows than the count reads: the ages are of the oldest episodes, the outcomes of the newest marks.</p>}
         <div className="table-wrap">
           <table className="table">
-            <caption>Waiting episodes by age — {count(f.waiting)} in all{f.oldest_at ? `, the oldest since ${when(f.oldest_at)}` : ''}</caption>
+            <caption>Waiting episodes by age — {count(f.waiting)} in all{f.oldest_at ? (
+                <>
+                  {', the oldest '}
+                  <When at={f.oldest_at} />
+                </>
+              ) : ''}</caption>
             <thead>
               <tr>
                 <th scope="col">Age</th>
