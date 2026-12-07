@@ -159,45 +159,79 @@ func (r *Repo) staleEpisodes(ctx context.Context, bundleID, model string, meta j
 // is the index's from the first listing. A graph that never adopted a model
 // has no marker: its stale page is the walk's.
 func (r *Repo) staleEpisodeSeqs(ctx context.Context, bundleID, model string, meta json.RawMessage, need int, total int64) ([]int64, error) {
-	embedded := func() *Page {
-		p := NewPage(helixdb.LabelEpisode).
-			Where(helix.SourceEq("pending", true)).Where(helix.SourceEq("embedded", true))
-		if bundleID != "" {
-			p = p.Where(helix.SourceEq("bundle_id", bundleID))
-		}
-		return p
-	}
-	metaRows, err := Rows(meta)
-	if err != nil || len(metaRows) > 1 {
-		return nil, fmt.Errorf("the model the store was last indexed with: %w", err)
+	marker, last, err := markerRow(meta, model)
+	if err != nil {
+		return nil, err
 	}
 	var seqs []int64
-	last := ""
-	if len(metaRows) == 1 {
-		last = lastIndexedModel(metaRows[0], model)
-	}
 	if last != "" && last != model {
-		rows, err := r.Rows(ctx, embedded().
-			Where(helix.SourceEq("embedding_model", last)).
-			After("seq", 0).Asc("seq").Limit(need).Props("seq"))
-		if err != nil {
-			return nil, err
+		// Asked first through the equality index on embedding_model; when
+		// it names fewer than there are, the walk finds the rest.
+		found, done, err := r.staleByIndex(ctx, embeddedWaiting(bundleID), last, marker, need, total)
+		if done || err != nil {
+			return found, err
 		}
-		for i := range rows {
-			seqs = append(seqs, rows[i].Int64("seq"))
-		}
-		if err := rowsErr(rows); err != nil {
-			return nil, err
-		}
-		if err := metaRows[0].Err(); err != nil {
-			return nil, err
-		}
-		if len(seqs) >= need || int64(len(seqs)) >= total {
-			return seqs, nil
-		}
+		seqs = found
 	}
 	// The walk: every embedded waiting episode of the scope, two properties a row.
-	rows, err := r.Rows(ctx, embedded().After("seq", 0).Asc("seq").Props("seq", "embedding_model"))
+	return r.staleByWalk(ctx, embeddedWaiting(bundleID), model, seqs, need)
+}
+
+// embeddedWaiting is the page of the embedded waiting episodes of the
+// bundle's scope ("" every bundle): what both of staleEpisodeSeqs' requests
+// read, each with its own filters, order and properties.
+func embeddedWaiting(bundleID string) *Page {
+	p := NewPage(helixdb.LabelEpisode).
+		Where(helix.SourceEq("pending", true)).Where(helix.SourceEq("embedded", true))
+	if bundleID != "" {
+		p = p.Where(helix.SourceEq("bundle_id", bundleID))
+	}
+	return p
+}
+
+// markerRow is the marker of the adoption as meta carries it — one row, or
+// none (a graph that never adopted a model has no marker) — and with it the
+// model the store was last indexed with for model (lastIndexedModel): ""
+// when nothing stands as one.
+func markerRow(meta json.RawMessage, model string) (marker *Row, last string, err error) {
+	rows, err := Rows(meta)
+	if err != nil || len(rows) > 1 {
+		return nil, "", fmt.Errorf("the model the store was last indexed with: %w", err)
+	}
+	if len(rows) != 1 {
+		return nil, "", nil
+	}
+	return &rows[0], lastIndexedModel(rows[0], model), nil
+}
+
+// staleByIndex asks the equality index on embedding_model for the page: up
+// to need embedded waiting episodes of p's scope whose vector last made,
+// in id order. done says the page is the answer — it names need of them, or
+// every one there is (total); else its seqs are a start for the walk.
+func (r *Repo) staleByIndex(ctx context.Context, p *Page, last string, marker *Row, need int, total int64) (seqs []int64, done bool, err error) {
+	rows, err := r.Rows(ctx, p.
+		Where(helix.SourceEq("embedding_model", last)).
+		After("seq", 0).Asc("seq").Limit(need).Props("seq"))
+	if err != nil {
+		return nil, false, err
+	}
+	for i := range rows {
+		seqs = append(seqs, rows[i].Int64("seq"))
+	}
+	if err := rowsErr(rows); err != nil {
+		return nil, false, err
+	}
+	if err := marker.Err(); err != nil {
+		return nil, false, err
+	}
+	return seqs, len(seqs) >= need || int64(len(seqs)) >= total, nil
+}
+
+// staleByWalk is the fallback: every embedded waiting episode of p's scope
+// walked, two properties a row, and the ones kept whose vector a model other
+// than model made — seqs already in, never twice — in id order, up to need.
+func (r *Repo) staleByWalk(ctx context.Context, p *Page, model string, seqs []int64, need int) ([]int64, error) {
+	rows, err := r.Rows(ctx, p.After("seq", 0).Asc("seq").Props("seq", "embedding_model"))
 	if err != nil {
 		return nil, err
 	}
