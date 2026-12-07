@@ -277,7 +277,32 @@ func (s *Service) inboxPage(ctx context.Context, tok *store.Token, b *store.Bund
 	if err != nil {
 		return nil, wrap("count episode queue", err)
 	}
-	mode, fallback := ModeVector, ""
+	mode, fallback := s.inboxMode(b, episodes, embedRefused, embedErr)
+	page := &InboxPage{Bundle: b.Slug, Remaining: remaining, Mode: mode, FallbackReason: fallback,
+		Clusters: []EpisodeCluster{}, Episodes: []InboxEpisodeItem{}, Candidates: []InboxCandidate{}}
+	if !oldest.IsZero() {
+		at := oldest.UTC()
+		page.OldestAt = &at
+	}
+	if len(episodes) > 0 {
+		if err := s.fillPage(ctx, tok, b, page, episodes, scores, stale, more); err != nil {
+			return nil, err
+		}
+	}
+	// The touch records use, not knowledge, and is never awaited: the page
+	// does not wait for a flush of the write-ahead log (a search's two
+	// writes are the same exception; store/doc.go, "A sequence of requests").
+	_ = s.repo.TouchToken(ctx, tok.ID)
+	return page, nil
+}
+
+// inboxMode is the mode a page is read in and, when it is not by likeness,
+// the reason it fell back to time: no provider, one that failed (logged —
+// the page is an answer, the failure is an event) or one that refused some
+// waiting episodes; and a page whose episodes have no vector to group by is
+// by time too.
+func (s *Service) inboxMode(b *store.Bundle, episodes []store.QueueEpisode, embedRefused int, embedErr error) (mode, fallback string) {
+	mode, fallback = ModeVector, ""
 	switch {
 	case s.embed == nil:
 		mode, fallback = "time", "no embedding provider configured"
@@ -290,77 +315,93 @@ func (s *Service) inboxPage(ctx context.Context, tok *store.Token, b *store.Bund
 	if s.embed != nil && len(episodes) > 0 && !anyVector(episodes) {
 		mode = "time" // nothing on the page has a vector: nothing to group by
 	}
-	page := &InboxPage{Bundle: b.Slug, Remaining: remaining, Mode: mode, FallbackReason: fallback,
-		Clusters: []EpisodeCluster{}, Episodes: []InboxEpisodeItem{}, Candidates: []InboxCandidate{}}
-	if !oldest.IsZero() {
-		at := oldest.UTC()
-		page.OldestAt = &at
+	return mode, fallback
+}
+
+// fillPage puts on a page with episodes what they make: each one's item,
+// scored on the page found by words; the groups of the window, each with the
+// concepts it is nearest to; and the cut to the byte budget.
+func (s *Service) fillPage(ctx context.Context, tok *store.Token, b *store.Bundle, page *InboxPage,
+	episodes []store.QueueEpisode, scores []float32, stale map[int64]bool, more bool,
+) error {
+	items, err := s.inboxItems(ctx, b.ID, episodes, page.Mode)
+	if err != nil {
+		return wrap("inbox page", err)
 	}
-	if len(episodes) > 0 {
-		items, err := s.inboxItems(ctx, b.ID, episodes, mode)
-		if err != nil {
-			return nil, wrap("inbox page", err)
+	for i := range items {
+		if scores != nil {
+			items[i].Score = scores[i] // the words' page alone: nil on a listing
 		}
-		for i := range items {
-			if scores != nil {
-				items[i].Score = scores[i] // the words' page alone: nil on a listing
-			}
-		}
-		withoutStaleRefs(items, stale)
-		// The groups of the window, each with the concepts it is nearest
-		// to. Their lookups cost no provider call: a group's centroid — the
-		// mean of its backlog vectors — is the query, already in the
-		// embeddings' space.
-		groups := clusterEpisodes(episodes, ClusterTau)
-		found := make([][]InboxCandidate, len(groups))
-		suggest := make([]string, len(groups))
+	}
+	withoutStaleRefs(items, stale)
+	// The groups of the window, each with the concepts it is nearest to.
+	// Their lookups cost no provider call: a group's centroid — the mean of
+	// its backlog vectors — is the query, already in the embeddings' space.
+	groups := clusterEpisodes(episodes, ClusterTau)
+	found, suggest := make([][]InboxCandidate, len(groups)), make([]string, len(groups))
+	if page.Mode == ModeVector {
 		for k, group := range groups {
-			if mode != ModeVector {
-				continue // by time: a group an episode, and no suggestion
-			}
-			centroid := centroidOf(episodes, group)
-			if centroid == nil {
-				continue // no vector to search by: a stale episode, alone
-			}
-			suggest[k] = "new"
-			// The candidates are the configured model's chunks: the centroid
-			// is made of that model's vectors, as every query vector is.
-			hits, err := s.repo.SearchVector(ctx, centroid, &store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs, EmbeddingModel: s.chunkIdentity()},
-				inboxCandidatesPerCluster)
+			found[k], suggest[k], err = s.clusterCandidates(ctx, tok, b, episodes, group)
 			if err != nil {
-				return nil, wrap("inbox candidates", err)
-			}
-			found[k] = collapseCandidates(hits)
-			if len(found[k]) > 0 && found[k][0].Score >= UpdateTau {
-				suggest[k] = "update"
-			}
-		}
-		// The page is a prefix of the window, in id order: the longest
-		// whose answer fits the byte budget, at least one episode. The
-		// groups are the window's, restricted to the prefix — each keeps
-		// the candidates it found — so a group that straddles the cut shows
-		// here with the episodes it has on the page and forms again, whole,
-		// on the next. No episode is skipped or repeated: the cursor is the
-		// last episode of the prefix.
-		kept := len(episodes)
-		for kept > 1 && pageSize(assembleInbox(page, episodes, items, groups, found, suggest, kept)) > s.cfg.InboxPageBytes {
-			kept--
-		}
-		*page = *assembleInbox(page, episodes, items, groups, found, suggest, kept)
-		if kept < len(episodes) || more {
-			page.Truncated = true
-			if scores == nil {
-				// A listing continues after its last episode; the words'
-				// page has no cursor (its order moves with every write).
-				page.NextCursor = episodes[kept-1].ID
+				return err
 			}
 		}
 	}
-	// The touch records use, not knowledge, and is never awaited: the page
-	// does not wait for a flush of the write-ahead log (a search's two
-	// writes are the same exception; store/doc.go, "A sequence of requests").
-	_ = s.repo.TouchToken(ctx, tok.ID)
-	return page, nil
+	s.cutPage(page, episodes, items, groups, found, suggest, more, scores)
+	return nil
+}
+
+// clusterCandidates is one group's candidates — the concepts nearest to the
+// group's centroid, a concept once with its best chunk — and the suggestion
+// they make: "new", or "update" when the best of them scores UpdateTau or
+// more. The candidates are the configured model's chunks: the centroid is
+// made of that model's vectors, as every query vector is. A group with no
+// vector to search by — a stale episode, alone — has none and suggests
+// nothing.
+func (s *Service) clusterCandidates(ctx context.Context, tok *store.Token, b *store.Bundle,
+	episodes []store.QueueEpisode, group []int,
+) ([]InboxCandidate, string, error) {
+	centroid := centroidOf(episodes, group)
+	if centroid == nil {
+		return nil, "", nil
+	}
+	suggest := "new"
+	hits, err := s.repo.SearchVector(ctx, centroid, &store.Filter{BundleID: b.ID, BundleIDs: tok.BundleIDs, EmbeddingModel: s.chunkIdentity()},
+		inboxCandidatesPerCluster)
+	if err != nil {
+		return nil, "", wrap("inbox candidates", err)
+	}
+	found := collapseCandidates(hits)
+	if len(found) > 0 && found[0].Score >= UpdateTau {
+		suggest = "update"
+	}
+	return found, suggest, nil
+}
+
+// cutPage keeps on the page the longest prefix of the window, in id order,
+// whose answer fits the byte budget, at least one episode. The groups are
+// the window's, restricted to the prefix — each keeps the candidates it
+// found — so a group that straddles the cut shows here with the episodes it
+// has on the page and forms again, whole, on the next. No episode is
+// skipped or repeated: a listing's cursor is the last episode of the
+// prefix; the words' page (it carries scores) has no cursor, its order
+// moving with every write.
+func (s *Service) cutPage(page *InboxPage, episodes []store.QueueEpisode, items []InboxEpisodeItem, groups [][]int,
+	found [][]InboxCandidate, suggest []string, more bool, scores []float32,
+) {
+	kept := len(episodes)
+	for kept > 1 && pageSize(assembleInbox(page, episodes, items, groups, found, suggest, kept)) > s.cfg.InboxPageBytes {
+		kept--
+	}
+	*page = *assembleInbox(page, episodes, items, groups, found, suggest, kept)
+	if kept < len(episodes) || more {
+		page.Truncated = true
+		if scores == nil {
+			// A listing continues after its last episode; the words' page
+			// has no cursor (its order moves with every write).
+			page.NextCursor = episodes[kept-1].ID
+		}
+	}
 }
 
 // assembleInbox is the page for the first kept episodes of the window: the
@@ -487,47 +528,53 @@ func (s *Service) InboxEpisode(ctx context.Context, tok *store.Token, slug strin
 		return nil, fmt.Errorf("%w: an episode id is 1 or more, an offset and a limit 0 or more; got id %d, offset %d, limit %d",
 			ErrInvalidInbox, id, offset, limit)
 	}
-	b, err := s.bundle(ctx, slug)
+	b, err := s.inboxBundle(ctx, tok, slug)
 	if err != nil {
 		return nil, err
 	}
-	if err := visible(tok, b); err != nil {
+	e, err := s.queuedEpisode(ctx, b, id)
+	if err != nil {
 		return nil, err
 	}
-	switch limit {
-	case 0:
-		limit = inboxEpisodeWhole
-	default:
-		limit = min(limit, maxEpisodeBytes)
-	}
+	return s.episodeWindow(ctx, b, &e, offset, limit)
+}
+
+// queuedEpisode is the episode a bundle's queue names by id: the first
+// waiting episode at or after it must be it, so a consolidated one — no
+// longer the inbox's — answers not found.
+func (s *Service) queuedEpisode(ctx context.Context, b *store.Bundle, id int64) (store.QueueEpisode, error) {
 	queue, err := s.repo.ListEpisodeQueue(ctx, b.ID, id-1, 1)
 	if err != nil {
-		return nil, wrap("list episode queue", err)
+		return store.QueueEpisode{}, wrap("list episode queue", err)
 	}
 	if len(queue) == 0 || queue[0].ID != id {
-		return nil, fmt.Errorf("%w: episode %d is not waiting in bundle %s", store.ErrNotFound, id, b.Slug)
+		return store.QueueEpisode{}, fmt.Errorf("%w: episode %d is not waiting in bundle %s", store.ErrNotFound, id, b.Slug)
 	}
-	e := queue[0]
+	return queue[0], nil
+}
+
+// episodeWindow is one waiting episode's window of text — from offset, up
+// to limit bytes (0: inboxEpisodeWhole), at a character's edge — with the
+// episodes near it and the concepts that cite it.
+func (s *Service) episodeWindow(ctx context.Context, b *store.Bundle, e *store.QueueEpisode, offset, limit int) (*InboxEpisode, error) {
 	if offset > len(e.Content) {
 		return nil, fmt.Errorf("%w: offset %d is past the end of the episode (%d bytes)", ErrInvalidInbox, offset, len(e.Content))
 	}
+	if limit == 0 {
+		limit = inboxEpisodeWhole
+	} else {
+		limit = min(limit, maxEpisodeBytes)
+	}
+	text, next := cutText(e.Content, offset, limit)
 	out := &InboxEpisode{Bundle: b.Slug, ID: e.ID, Actor: e.Actor, HappenedAt: e.HappenedAt, Bytes: len(e.Content), Offset: offset,
-		Related: []store.EpisodeRef{}, CitedBy: []string{}}
-	var next int
-	out.Text, next = cutText(e.Content, offset, limit)
+		Text: text, Related: []store.EpisodeRef{}, CitedBy: []string{}}
 	if next < len(e.Content) {
 		out.Truncated, out.NextOffset = true, next
 	}
-	if len(e.Vector) > 0 && e.Model == s.episodeIdentity() {
-		refs, err := s.repo.EpisodeNeighbors(ctx, b.ID, []int64{e.ID}, inboxRelated)
-		if err != nil {
-			return nil, wrap("episode neighbors", err)
-		}
-		for _, ref := range refs[e.ID] {
-			if ref.Score >= RelatedTau {
-				out.Related = append(out.Related, ref)
-			}
-		}
+	var err error
+	out.Related, err = s.relatedEpisodes(ctx, b, e)
+	if err != nil {
+		return nil, err
 	}
 	cited, err := s.repo.CitedBy(ctx, b.ID, []int64{e.ID})
 	if err != nil {
@@ -535,6 +582,27 @@ func (s *Service) InboxEpisode(ctx context.Context, tok *store.Token, slug strin
 	}
 	out.CitedBy = cited[e.ID]
 	return out, nil
+}
+
+// relatedEpisodes is the episodes waiting near one — those named within
+// RelatedTau — by the vector the configured model made of it; one without
+// such a vector (none yet, or another model's, which groups with nothing)
+// has none.
+func (s *Service) relatedEpisodes(ctx context.Context, b *store.Bundle, e *store.QueueEpisode) ([]store.EpisodeRef, error) {
+	if len(e.Vector) == 0 || e.Model != s.episodeIdentity() {
+		return []store.EpisodeRef{}, nil
+	}
+	refs, err := s.repo.EpisodeNeighbors(ctx, b.ID, []int64{e.ID}, inboxRelated)
+	if err != nil {
+		return nil, wrap("episode neighbors", err)
+	}
+	near := []store.EpisodeRef{}
+	for _, ref := range refs[e.ID] {
+		if ref.Score >= RelatedTau {
+			near = append(near, ref)
+		}
+	}
+	return near, nil
 }
 
 // cutText is text[from:] cut to at most max bytes, ending at a character's
