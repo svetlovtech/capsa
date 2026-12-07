@@ -13,30 +13,48 @@ import MapScreen from './map.jsx'
 import PulseScreen from './pulse.jsx'
 import LogsScreen from './logs.jsx'
 import TokensScreen from './tokens.jsx'
+import { ACTIVITY_SCREENS, MEMORY_SCREENS, SYSTEM_SCREENS } from './switcher.jsx'
 
-// The navigation is by the users' tasks, not by the API: nine sections, each
-// with a route and a screen of its own, under a first screen that answers
-// before a section is chosen (home.jsx). The page as it was before — one page
-// at /admin/legacy/ behind a pasted token — is gone.
+// The navigation is by the users' tasks, not by the API: seven sections in the
+// rail — the tasks of DESIGN.md's table, Today first — where nine listings
+// stood. A section of two screens (Memory, Activity, System) keeps both routes
+// as they were: the first is the section's own, the second stands beside it in
+// `screens`, the rail marks the section on either, and the screen's switcher
+// names the two (switcher.jsx). No path moved and no bookmark broke. The page
+// as it was before — one page at /admin/legacy/ behind a pasted token — is gone.
 export const SECTIONS = [
-  { path: '/search', label: 'Search', task: 'Run the query an agent sent and read each hit: its score, its source, its latency.' },
-  { path: '/browse', label: 'Browse', task: 'Is it healthy, what is in it: the bundles, a concept, its chunks and versions, the editor.' },
-  { path: '/board', label: 'Board', task: 'Who holds which task, until when, and what is blocked by what.' },
-  { path: '/queue', label: 'Notes', task: 'What the agents remembered; what waits, and triage it.' },
-  { path: '/map', label: 'Map', task: 'What is in a bundle at a glance: its concepts as stars, its links as lines, its islands.' },
-  { path: '/pulse', label: 'Pulse', task: 'Is the memory alive: who writes, when, how much, and what the queries fail to find.' },
-  { path: '/state', label: 'State', task: 'The figures of the instance and the state of its indexing.' },
-  { path: '/logs', label: 'Logs', task: 'The change feed, the audit rows and what the agents asked.' },
-  { path: '/tokens', label: 'Tokens', task: 'Mint a token for an agent, revoke one; make or delete a bundle.' },
+  { path: '/', label: 'Today', task: 'What happened since I was here.' },
+  { path: '/search', label: 'Search', task: 'Is the search any good for Y; what the agent gets.' },
+  {
+    path: '/browse',
+    label: 'Memory',
+    screens: MEMORY_SCREENS,
+    task: 'What is in it — find a concept, read it, fix it; a bundle at a glance.',
+  },
+  { path: '/board', label: 'Tasks', task: 'Who holds which task, until when; what is blocked by what.' },
+  { path: '/queue', label: 'Notes', task: 'What did my agent remember; what waits, and triage it.' },
+  {
+    path: '/logs',
+    label: 'Activity',
+    screens: ACTIVITY_SCREENS,
+    task: 'Who changed what, when; what the agents asked; is the memory alive.',
+  },
+  { path: '/state', label: 'System', screens: SYSTEM_SCREENS, task: 'Is it healthy; a token; a bundle.' },
 ]
 
-// SCREENS maps a section's path to its screen: every section has one.
-const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/board': BoardScreen, '/queue': QueueScreen, '/map': MapScreen, '/pulse': PulseScreen, '/state': StateScreen, '/logs': LogsScreen, '/tokens': TokensScreen }
+// screensOf is a section's screens: its own route alone, or the two of its switcher.
+const screensOf = (section) => section.screens || [{ path: section.path }]
 
-// sectionOf is the section a route belongs to: the section's own path, or a
-// screen's route under it (/browse/<slug>/<path…>). The nav marks the same.
+// SCREENS maps every screen's path to its component: a section's second screen has one of its own.
+const SCREENS = { '/search': SearchScreen, '/browse': BrowseScreen, '/map': MapScreen, '/board': BoardScreen, '/queue': QueueScreen, '/logs': LogsScreen, '/pulse': PulseScreen, '/state': StateScreen, '/tokens': TokensScreen }
+
+// isScreen says whether a route is a screen's own or runs under it (/browse/<slug>/<path…>, /map/<slug>).
+const isScreen = (route, path) => route === path || route.startsWith(path + '/')
+
+// sectionOf is the section a route belongs to: the section's own screen, its
+// second one (/map is Memory's), or a route under either. The nav marks the same.
 export function sectionOf(route) {
-  return SECTIONS.find((s) => s.path === route || route.startsWith(s.path + '/'))
+  return SECTIONS.find((section) => screensOf(section).some((screen) => isScreen(route, screen.path)))
 }
 
 function NotFound({ route }) {
@@ -56,7 +74,9 @@ export function Shell({ login, onSignOut, route }) {
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState(null)
   const section = sectionOf(route)
-  const Screen = section && SCREENS[section.path]
+  // The screen is the route's own: /map is Memory's second screen.
+  const screen = section && screensOf(section).find((s) => isScreen(route, s.path))
+  const Screen = screen && SCREENS[screen.path]
 
   async function signOut() {
     setAsking(false)

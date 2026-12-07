@@ -42,12 +42,14 @@ import (
 // qwen/qwen3-embedding-8b, which stays a setting away. A local endpoint sets
 // its own.
 const (
-	defaultEmbeddingsModel     = "perplexity/pplx-embed-v2-context-0.6b"
-	defaultEmbeddingsInputType = true
-	defaultHTTPAddr            = "127.0.0.1:8116"
-	defaultIndexInterval       = 2 * time.Minute
-	defaultTaskLease           = 900 * time.Second
-	qwenQueryInstruction       = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
+	defaultEmbeddingsModel       = "perplexity/pplx-embed-v2-context-0.6b"
+	defaultEmbeddingsInputType   = true
+	defaultHTTPAddr              = "127.0.0.1:8116"
+	defaultIndexInterval         = 2 * time.Minute
+	defaultTaskLease             = 900 * time.Second
+	defaultQueryLogRetentionDays = 30
+	maxQueryLogRetentionDays     = 3650
+	qwenQueryInstruction         = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: "
 	// qwenFamily spells the Qwen3 embedding models as their names do, on any
 	// provider: qwen/qwen3-embedding-8b, Qwen/Qwen3-Embedding-4B, and the
 	// Ollama tag qwen3-embedding:0.6b.
@@ -153,6 +155,13 @@ type Config struct {
 	// TaskLease is how long a claim holds a task (CAPSA_TASK_LEASE_SECONDS;
 	// 0: the default of 15 minutes).
 	TaskLease time.Duration
+	// QueryLogRetentionDays is how many days the query log keeps a logged
+	// search (CAPSA_QUERYLOG_RETENTION_DAYS; defaultQueryLogRetentionDays by
+	// default): the worker folds the log's rows into the statistics' counters
+	// and deletes the folded rows older than this. 0 keeps every row — the
+	// fold still runs, for the statistics need it — and a Config built by
+	// hand at zero keeps every row too.
+	QueryLogRetentionDays int
 	// RerankBaseURL is the base of a rerank endpoint: OpenRouter
 	// (https://openrouter.ai/api/v1, model qwen/qwen3-reranker or
 	// voyage/rerank-3-lite), Voyage, Cohere, Jina, or a local vLLM / Text
@@ -244,6 +253,7 @@ func defaultConfig() Config {
 		EmbeddingsRecipe:           envOr("CAPSA_EMBEDDINGS_RECIPE", service.RecipeV2),
 		IndexInterval:              defaultIndexInterval,
 		TaskLease:                  defaultTaskLease,
+		QueryLogRetentionDays:      defaultQueryLogRetentionDays,
 		RerankBaseURL:              strings.TrimSpace(os.Getenv("CAPSA_RERANK_BASE_URL")),
 		RerankAPIKey:               os.Getenv("CAPSA_RERANK_API_KEY"),
 		RerankModel:                strings.TrimSpace(os.Getenv("CAPSA_RERANK_MODEL")),
@@ -309,8 +319,9 @@ func (c *Config) readSearch() error {
 	return nil
 }
 
-// readWorker reads the settings of the worker's passes: the interval and,
-// like the request time, a lease that is a length or a mistake.
+// readWorker reads the settings of the worker's passes: the interval, the
+// task lease — like the request time, a length or a mistake — and the query
+// log's retention in days.
 func (c *Config) readWorker() error {
 	var err error
 	if c.IndexInterval, err = durationEnv("CAPSA_INDEX_INTERVAL_SECONDS", defaultIndexInterval); err != nil {
@@ -326,7 +337,13 @@ func (c *Config) readWorker() error {
 		return fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", lease)
 	}
 	c.TaskLease = time.Duration(lease) * time.Second
-	return nil
+	// The retention is a number of days, 0 among them: every row is kept.
+	days, err := intEnv("CAPSA_QUERYLOG_RETENTION_DAYS", defaultQueryLogRetentionDays)
+	if err != nil {
+		return err
+	}
+	c.QueryLogRetentionDays = days
+	return c.validateRetention()
 }
 
 // readRerank reads the reranker's settings: the candidates it sees and the
@@ -377,6 +394,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.validateLease(); err != nil {
+		return err
+	}
+	if err := c.validateRetention(); err != nil {
 		return err
 	}
 	if err := c.validateMCP(); err != nil {
@@ -486,6 +506,16 @@ func (c *Config) validateLogFormat() error {
 func (c *Config) validateLease() error {
 	if c.TaskLease < 0 {
 		return fmt.Errorf("CAPSA_TASK_LEASE_SECONDS must be greater than 0, got %d", int(c.TaskLease.Seconds()))
+	}
+	return nil
+}
+
+// validateRetention: the query log's retention is a number of days from 0 —
+// every row is kept — to ten years; outside is a mistake, loaded or built
+// by hand, and is refused as the lease's is.
+func (c *Config) validateRetention() error {
+	if c.QueryLogRetentionDays < 0 || c.QueryLogRetentionDays > maxQueryLogRetentionDays {
+		return fmt.Errorf("CAPSA_QUERYLOG_RETENTION_DAYS must be from 0 to %d, got %d", maxQueryLogRetentionDays, c.QueryLogRetentionDays)
 	}
 	return nil
 }

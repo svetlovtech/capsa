@@ -18,6 +18,7 @@ import (
 	"github.com/svetlovtech/capsa/internal/httpx"
 	"github.com/svetlovtech/capsa/internal/mcp"
 	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
 )
 
 // Version is the release the binary was built from. GoReleaser sets it with
@@ -70,6 +71,9 @@ type Server struct {
 	// instructions is what the MCP server tells its clients: the file named
 	// by CAPSA_INSTRUCTIONS_FILE, or "" for the built-in text.
 	instructions string
+	// prunedAt is when the worker last ran the query log's retention; zero
+	// until its first pass. The worker's goroutine alone reads and writes it.
+	prunedAt time.Time
 }
 
 // NewServer builds a server. provider nil means the configured embeddings
@@ -196,8 +200,11 @@ func (s *Server) Handler() http.Handler {
 // what ran out while the server was down without waiting an interval,
 // relinks every bundle once (relinkOnce), gives the tasks written before
 // the rank existed theirs (fillRanksOnce) and says when nobody can sign in
-// to the console (noteNoUser). Nothing is rebuilt here: a chunk's words are in the
-// word search index from its write.
+// to the console (noteNoUser). The query log is kept too: each pass folds a
+// page of it into the statistics' counters, and the retention
+// (CAPSA_QUERYLOG_RETENTION_DAYS) deletes the folded rows older than it —
+// on the first pass, then once an hour. Nothing is rebuilt here: a chunk's
+// words are in the word search index from its write.
 func (s *Server) RunWorker(ctx context.Context) error {
 	// A hand-built Config may leave the interval at zero: then the start pass
 	// is the only one, and the worker still ends with ctx.
@@ -210,6 +217,8 @@ func (s *Server) RunWorker(ctx context.Context) error {
 	for first := true; ; first = false {
 		s.releaseExpiredTasks(ctx)
 		s.expireSessions(ctx)
+		s.foldQueryLog(ctx)
+		s.pruneQueryLog(ctx)
 		if first {
 			s.relinkOnce(ctx)
 			s.fillRanksOnce(ctx)
@@ -223,6 +232,60 @@ func (s *Server) RunWorker(ctx context.Context) error {
 			return nil
 		case <-ticks:
 		}
+	}
+}
+
+// queryLogPruneInterval is how often the worker runs the query log's
+// retention: on the first pass, then not more than once an hour. A delete's
+// page costs more than a read's, and more as the label is large — 56 ms
+// behind 1,000 rows, 205 / 320 ms p50 / p95 behind 100,000, where the fold's
+// is 55 ms at any depth (docs/helixdb.md §6, 2026-12-05) — and once the log
+// is kept there is little to delete: ten pages an hour is ten thousand rows,
+// and the rest is the next hour's.
+const queryLogPruneInterval = time.Hour
+
+// foldQueryLog is one pass of the query log's fold: a page of rows
+// (store.QueryLogFoldPage) goes into the statistics' counters, whatever the
+// retention — 0 keeps every row and still folds, for the statistics need
+// it. Rows younger than the store's minute of grace stay for the next page.
+// A failure is one line with the error's code, as the lease janitor's is,
+// and never stops the worker: the next pass folds. It needs no embeddings
+// provider.
+func (s *Server) foldQueryLog(ctx context.Context) {
+	n, err := s.svc.FoldQueryLog(ctx, store.QueryLogFoldPage)
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.logger.Warn("capsa: folding the query log", "error", err)
+		}
+		return
+	}
+	if n > 0 {
+		s.logger.Info("capsa: query log rows folded", "count", n)
+	}
+}
+
+// pruneQueryLog is the retention's pass, after the fold: the folded rows
+// older than CAPSA_QUERYLOG_RETENTION_DAYS are deleted — at most ten pages a
+// run, the rest the next one's — and a row no fold counted is never deleted
+// (the store's rule). It runs on the first pass and then once an hour
+// (queryLogPruneInterval); at 0 nothing is deleted. A failure is one line
+// with the error's code and never stops the worker.
+func (s *Server) pruneQueryLog(ctx context.Context) {
+	days := s.cfg.QueryLogRetentionDays
+	if days <= 0 || (!s.prunedAt.IsZero() && time.Since(s.prunedAt) < queryLogPruneInterval) {
+		return
+	}
+	now := time.Now()
+	s.prunedAt = now
+	n, err := s.svc.PruneQueryLog(ctx, now.Add(-time.Duration(days)*24*time.Hour))
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			s.logger.Warn("capsa: pruning the query log", "error", err)
+		}
+		return
+	}
+	if n > 0 {
+		s.logger.Info("capsa: query log rows pruned", "count", n)
 	}
 }
 

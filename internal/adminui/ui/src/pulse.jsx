@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { icon } from './icons.jsx'
 import { Failure, Loading, View, When, dayKey } from './ui.jsx'
+import { ACTIVITY_SCREENS, ScreenSwitch } from './switcher.jsx'
 import './pulse.css'
 
 // The pulse: is the memory alive — who writes, when, how much — and what do
@@ -335,6 +336,7 @@ export default function PulseScreen() {
       <p className="lede">
         Is the memory alive — who writes, when, how much — and what do the queries fail to find? The last {days} days by the server&apos;s calendar (UTC).
       </p>
+      <ScreenSwitch screens={ACTIVITY_SCREENS} />
       <div className="state-actions">
         <label className="pulse-window">
           Window{' '}
