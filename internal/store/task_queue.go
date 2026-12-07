@@ -88,8 +88,8 @@ func (r *Repo) ClaimNextReadyTaskIn(ctx context.Context, b *Bundle, prefix, toke
 	for {
 		page := NewPage(helixdb.LabelConcept).Where(helix.SourceAnd(
 			helix.SourceEq("bundle_id", bundleID),
-			helix.SourceEq("type", okf.TaskType),
-			helix.SourceIsIn("status", queueStatuses),
+			helix.SourceEq(propType, okf.TaskType),
+			helix.SourceIsIn(propStatus, queueStatuses),
 			helix.SourceStartsWith(propKey, keyPrefix),
 		)).Asc(taskRank).Limit(candidatePage).Props(propID, propKey, taskRank)
 		if first {

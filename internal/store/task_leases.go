@@ -87,7 +87,7 @@ func (r *Repo) GetTaskLease(ctx context.Context, conceptID int64) (TaskLease, bo
 func (r *Repo) ListTaskLeases(ctx context.Context, bundleID string) ([]TaskLease, error) {
 	read, err := r.readLeases(ctx, func(pred helix.Predicate) *helix.Traversal {
 		return All(helixdb.LabelConcept, helix.SourceAnd(
-			helix.SourceEq("bundle_id", bundleID), helix.SourceEq("type", okf.TaskType), pred,
+			helix.SourceEq("bundle_id", bundleID), helix.SourceEq(propType, okf.TaskType), pred,
 		)).OrderBy(propID, helix.OrderAsc)
 	}, "list task leases")
 	if err != nil {
@@ -127,7 +127,7 @@ func (r *Repo) ListHeldTasks(ctx context.Context, bundleID string) ([]HeldTask, 
 		// The equalities are literals here: Page.Eq names every parameter the
 		// same, and two of them in one page are refused (page.go, to fix).
 		rows, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After(propKey, after).
-			Where(helix.SourceAnd(helix.SourceEq("bundle_id", bundleID), helix.SourceEq("type", okf.TaskType), leaseLive())).
+			Where(helix.SourceAnd(helix.SourceEq("bundle_id", bundleID), helix.SourceEq(propType, okf.TaskType), leaseLive())).
 			Asc(propKey).Limit(heldPage).Props(propID, propKey, propPath, propContent))
 		if err != nil {
 			return nil, opErr(op, err)

@@ -124,7 +124,7 @@ func (r *Repo) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text s
 	token := w.Str("token", tokenID)
 	w.Bind("t", taskNode(conceptID))
 	w.When("ok", "t", Of("t",
-		helix.PredEq("type", okf.TaskType),
+		helix.PredEq(propType, okf.TaskType),
 		helix.PredEq("bundle", w.Str("bundle", b.Slug)),
 		helix.PredEq(propPath, w.Str(propPath, path)),
 		exceptLeaseOf(token),
@@ -141,7 +141,7 @@ func (r *Repo) AddTaskNote(ctx context.Context, conceptID int64, tokenID, text s
 	// The lease that refused the lane — another token's, ran out or not —
 	// read in the same request, so the refusal names the holder and the end.
 	w.Bind("held", taskNode(conceptID).
-		Where(helix.PredAnd(helix.PredEq("type", okf.TaskType), leaseOfAnother(token))).
+		Where(helix.PredAnd(helix.PredEq(propType, okf.TaskType), leaseOfAnother(token))).
 		ValueMap(leaseHolder, leaseUntil))
 	w.Project("got", "n", propID, "at")
 	// The row's action is the store's to name, whatever the caller passed.

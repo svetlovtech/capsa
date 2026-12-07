@@ -107,8 +107,8 @@ func until(w *writeBatch, lease time.Duration) helix.Expr {
 // whose holder died or ran out of time (lease.go: leaseFree).
 func claimable() helix.Predicate {
 	return helix.PredAnd(
-		helix.PredEq("type", okf.TaskType),
-		helix.PredIsIn("status", []string{okf.TaskOpen, okf.StatusStable, okf.TaskInProgress}),
+		helix.PredEq(propType, okf.TaskType),
+		helix.PredIsIn(propStatus, []string{okf.TaskOpen, okf.StatusStable, okf.TaskInProgress}),
 		leaseFree(),
 	)
 }
