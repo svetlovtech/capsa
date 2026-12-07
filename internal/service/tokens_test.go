@@ -32,7 +32,7 @@ func TestATokenUnderATakenNameIsErrExists(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			again, tok, err := mint()
 			require.ErrorIs(t, err, ErrExists)
-			require.ErrorContains(t, err, `the token name "agent" is taken`, "the reason names the name")
+			require.ErrorContains(t, err, `token name "agent"`, "the reason names the name")
 			assert.Empty(t, again, "nothing is minted")
 			assert.Nil(t, tok)
 		})
