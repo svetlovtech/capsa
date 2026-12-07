@@ -21,7 +21,7 @@ func TestListBundlesCountsInOneRequest(t *testing.T) {
 	ctx := t.Context()
 	r, wire := wiredRepo(t, testdb.New(t))
 	kb := seedBundle(t, r, "kb")
-	other := seedBundle(t, r, "other")
+	other := seedBundle(t, r, slugOther)
 	seedBundle(t, r, "empty")
 	for i, b := range []*Bundle{kb, kb, other} {
 		// A concept as a write hangs it: under the bundle's edge — the listing
@@ -30,8 +30,8 @@ func TestListBundlesCountsInOneRequest(t *testing.T) {
 		require.NoError(t, err)
 		id := res.ID
 		seedChunk(t, r, id, &chunkSpec{ord: 0, heading: "h", text: "no vector"})
-		seedChunk(t, r, id, &chunkSpec{ord: 1, heading: "h", text: "the model's", vec: unit(0), model: "m"})
-		seedChunk(t, r, id, &chunkSpec{ord: 2, heading: "h", text: "another model's", vec: unit(1), model: "other"})
+		seedChunk(t, r, id, &chunkSpec{ord: 1, heading: "h", text: textModels, vec: unit(0), model: "m"})
+		seedChunk(t, r, id, &chunkSpec{ord: 2, heading: "h", text: "another model's", vec: unit(1), model: slugOther})
 	}
 	// CountChunks is the strip's pair over every bundle (step U1g): one
 	// request, and the totals the listing's rows add up to.
@@ -51,7 +51,7 @@ func TestListBundlesCountsInOneRequest(t *testing.T) {
 			assert.Equal(t, "list_bundles", seen[0].name)
 		}
 		require.Len(t, list, 3)
-		assert.Equal(t, []string{"empty", "kb", "other"}, wireSlugs(list), "by slug")
+		assert.Equal(t, []string{"empty", "kb", slugOther}, wireSlugs(list), "by slug")
 		assert.Equal(t, []int64{0, 2, 1}, wireConcepts(list))
 		assert.Equal(t, []int64{0, tc.kb, tc.pending}, wirePendings(list))
 		// Chunks and indexed — the pair of the strip, a row a bundle.

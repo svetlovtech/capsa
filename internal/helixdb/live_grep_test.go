@@ -32,7 +32,7 @@ func TestLiveGrepIsLiteralAndAnIndexHit(t *testing.T) {
 		{"c", "a.b is ( not * a pattern here"},
 	}
 	for _, row := range texts {
-		_, err := c.Cypher(ctx, "probe_ins", "CREATE (n:"+probeLabel+" {key: $key, text: $text})", map[string]any{"key": row.key, "text": row.text})
+		_, err := c.Cypher(ctx, "probe_ins", "CREATE (n:"+probeLabel+" {key: $key, text: $text})", map[string]any{keyProp: row.key, "text": row.text})
 		require.NoError(t, err)
 	}
 
@@ -49,7 +49,7 @@ func TestLiveGrepIsLiteralAndAnIndexHit(t *testing.T) {
 			GrepNodesWithin(probeLabel, "text", pattern).
 			Bind("m").
 			ProjectBindings(
-				helix.ProjectCurrentBinding("key", "key"),
+				helix.ProjectCurrentBinding(keyProp, keyProp),
 				helix.ProjectNamedBinding("m", "$match_count", "n"),
 				helix.ProjectNamedBinding("m", "$matches", "ms"),
 			))
@@ -58,7 +58,7 @@ func TestLiveGrepIsLiteralAndAnIndexHit(t *testing.T) {
 		var rows []map[string]json.RawMessage
 		require.NoError(t, json.Unmarshal(out["rows"], &rows), "raw %s", out["rows"])
 		for _, row := range rows {
-			keys = append(keys, strings.Trim(string(row["key"]), `"`))
+			keys = append(keys, strings.Trim(string(row[keyProp]), `"`))
 			if n == 0 {
 				_ = json.Unmarshal(row["n"], &n)
 				span = string(row["ms"])
@@ -87,7 +87,9 @@ func TestLiveGrepIsLiteralAndAnIndexHit(t *testing.T) {
 		keys, n, span := grep("CAPSA_EMBEDDINGS_MODEL", true)
 		require.Equal(t, []string{"a"}, keys)
 		require.EqualValues(t, 1, n)
-		require.Equal(t, `[{"end":45,"start":23,"text":"CAPSA_EMBEDDINGS_MODEL"}]`, span)
+		// The spans' bytes: the start and the end are the meaning, and the
+		// JSON compare keeps it when the engine reorders the fields.
+		require.JSONEq(t, `[{"end":45,"start":23,"text":"CAPSA_EMBEDDINGS_MODEL"}]`, span)
 	}
 
 	// scans is what the diagnostics say of unbounded scans: the shapes and
@@ -119,7 +121,7 @@ func TestLiveGrepIsLiteralAndAnIndexHit(t *testing.T) {
 	assertLiterals("with the index")
 
 	// A node written after the index was built is found by it.
-	_, err = c.Cypher(ctx, "probe_ins", "CREATE (n:"+probeLabel+" {key: $key, text: $text})", map[string]any{"key": "d", "text": "fresh CAPSA_EMBEDDINGS_MODEL row"})
+	_, err = c.Cypher(ctx, "probe_ins", "CREATE (n:"+probeLabel+" {key: $key, text: $text})", map[string]any{keyProp: "d", "text": "fresh CAPSA_EMBEDDINGS_MODEL row"})
 	require.NoError(t, err)
 	keys, _, _ := grep("CAPSA_EMBEDDINGS_MODEL", true)
 	require.True(t, slices.Contains(keys, "d"), "keys %v", keys)

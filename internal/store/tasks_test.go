@@ -36,7 +36,7 @@ func seedTyped(t *testing.T, r *Repo, b *Bundle, path, typ, status string) int64
 		return id
 	}
 	w := newWrite("seed_concept_as")
-	w.Lookup("c", helixdb.LabelConcept, "key", w.Str("_key", key))
+	w.Lookup("c", helixdb.LabelConcept, conceptKeyProp, w.Str("_key", key))
 	w.Set("s", "c", "c", helix.Props{helix.Prop("type", w.Str("_type", typ)), helix.Prop("status", w.Str("_status", status))})
 	mustSend(t, r, w)
 	return id
@@ -49,7 +49,7 @@ func link(t *testing.T, r *Repo, from, to int64, kind string) {
 	w := newWrite("seed_link")
 	w.Bind("a", taskNode(from))
 	w.Bind("b", taskNode(to))
-	w.Edge("e", "a", "a", helixdb.EdgeLinks, "b", helix.Props{helix.Prop("kind", w.Str("_kind", kind))})
+	w.Edge("e", "a", "a", helixdb.EdgeLinks, "b", helix.Props{helix.Prop(kindProp, w.Str("_kind", kind))})
 	mustSend(t, r, w)
 }
 
@@ -255,7 +255,7 @@ func TestRenewAndReleaseAreTheHolders(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, has, "the lease is still there")
 	assert.Equal(t, "owner", got.TokenID)
-	assert.Equal(t, "holder", got.Holder)
+	assert.Equal(t, claimantHolder, got.Holder)
 
 	// A ran-out lease still names its holder, and only that holder releases it.
 	ok, err = r.ReleaseTaskLease(ctx, ranOut, "rival")
@@ -281,19 +281,19 @@ func TestListHeldTasks(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	held := seedTaskStatus(t, r, b, "tasks/held", okf.TaskInProgress)
+	held := seedTaskStatus(t, r, b, pathTasksHeld, okf.TaskInProgress)
 	ranOut := seedTaskStatus(t, r, b, "tasks/ran-out", okf.TaskInProgress)
-	lease(t, r, held, "worker", 60_000)
-	lease(t, r, ranOut, "worker", -60_000)
+	lease(t, r, held, claimantWorker, 60_000)
+	lease(t, r, ranOut, claimantWorker, -60_000)
 	seedTaskStatus(t, r, b, "tasks/open", okf.TaskOpen)
 	setContent(t, r, held, "---\ntype: Task\nstatus: in_progress\n---\nthe work\n")
 	setContent(t, r, ranOut, "---\ntype: Task\nstatus: in_progress\n---\nthe work\n")
 
 	tasks, err := r.ListHeldTasks(ctx, b.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []HeldTask{{ID: held, Path: "tasks/held", Content: "---\ntype: Task\nstatus: in_progress\n---\nthe work\n"}}, tasks,
+	assert.Equal(t, []HeldTask{{ID: held, Path: pathTasksHeld, Content: "---\ntype: Task\nstatus: in_progress\n---\nthe work\n"}}, tasks,
 		"a live lease with the stored file; a ran-out one is free")
-	other := seedBundle(t, r, "other")
+	other := seedBundle(t, r, slugOther)
 	tasks, err = r.ListHeldTasks(ctx, other.ID)
 	require.NoError(t, err)
 	assert.Empty(t, tasks, "another bundle's held task is not this bundle's")
@@ -344,7 +344,7 @@ func TestExpireTaskLeases(t *testing.T) {
 	stale, err = r.ExpireTaskLeases(ctx, 100)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []StaleTask{
-		{ConceptID: dead, BundleID: b.ID, Slug: "kb", Path: "tasks/dead", Holder: "holder"},
+		{ConceptID: dead, BundleID: b.ID, Slug: "kb", Path: "tasks/dead", Holder: claimantHolder},
 		{ConceptID: zombie, BundleID: b.ID, Slug: "kb", Path: "tasks/zombie", Holder: ""},
 	}, stale)
 	_, has, err := r.GetTaskLease(ctx, dead)
@@ -386,7 +386,7 @@ func TestExpireTaskLeases(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, stale, 1)
 	assert.Equal(t, "tasks/alive", stale[0].Path)
-	assert.Equal(t, "holder", stale[0].Holder)
+	assert.Equal(t, claimantHolder, stale[0].Holder)
 	setStatus(t, r, alive, okf.TaskOpen)
 	stale, err = r.ExpireTaskLeases(ctx, 1)
 	require.NoError(t, err)
@@ -407,7 +407,7 @@ func TestExpireTaskLeasesSeesATakeover(t *testing.T) {
 	read, err := r.staleTasks(ctx, 100)
 	require.NoError(t, err)
 	require.Len(t, read.ran, 1)
-	_, ok, err := r.ClaimTask(ctx, task, "new-worker", "new", time.Minute)
+	_, ok, err := r.ClaimTask(ctx, task, "new-worker", modelNew, time.Minute)
 	require.NoError(t, err)
 	require.True(t, ok, "an in_progress task whose lease ran out is claimable")
 
@@ -434,8 +434,8 @@ func TestClaimNextReadyTask(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "queue")
-	other := seedBundle(t, r, "elsewhere")
-	seedTyped(t, r, b, "tasks/not-a-task", "Playbook", "") // a Playbook in the tasks directory
+	other := seedBundle(t, r, pathElsewhere)
+	seedTyped(t, r, b, "tasks/not-a-task", typePlaybook, "") // a Playbook in the tasks directory
 	dep := seedTaskStatus(t, r, b, "tasks/00-dependency", okf.TaskInProgress)
 	blockedTask := seedTaskStatus(t, r, b, "tasks/01-blocked", okf.TaskOpen)
 	readyA := seedTaskStatus(t, r, b, "tasks/02-ready", okf.TaskOpen)
@@ -509,7 +509,7 @@ func TestClaimNextReadyTaskConcurrently(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "queue")
-	for _, p := range []string{"tasks/a", "tasks/b", "tasks/c"} {
+	for _, p := range []string{pathTasksA, pathTasksB, pathTasksC} {
 		seedTaskStatus(t, r, b, p, okf.TaskOpen)
 	}
 	const workers = 3
@@ -533,7 +533,7 @@ func TestClaimNextReadyTaskConcurrently(t *testing.T) {
 	for p := range paths {
 		got = append(got, p)
 	}
-	assert.ElementsMatch(t, []string{"tasks/a", "tasks/b", "tasks/c"}, got, "every worker got a task, no two the same")
+	assert.ElementsMatch(t, []string{pathTasksA, pathTasksB, pathTasksC}, got, "every worker got a task, no two the same")
 	leases, err := r.ListTaskLeases(ctx, b.ID)
 	require.NoError(t, err)
 	assert.Len(t, leases, 3)
@@ -561,7 +561,7 @@ func TestClaimNextReadyTaskDrainsTheQueue(t *testing.T) {
 			<-start
 			for {
 				got, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(i), "", testLease)
-				assert.NoError(t, err)
+				require.NoError(t, err)
 				if !ok {
 					return
 				}
@@ -629,11 +629,11 @@ func TestListDependsOn(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "kb")
-	a := seedTaskStatus(t, r, b, "tasks/a", okf.TaskInProgress)
-	taskB := seedTaskStatus(t, r, b, "tasks/b", okf.TaskOpen)
-	c := seedTaskStatus(t, r, b, "tasks/c", okf.TaskDone)
+	a := seedTaskStatus(t, r, b, pathTasksA, okf.TaskInProgress)
+	taskB := seedTaskStatus(t, r, b, pathTasksB, okf.TaskOpen)
+	c := seedTaskStatus(t, r, b, pathTasksC, okf.TaskDone)
 	d := seedTaskStatus(t, r, b, "tasks/d", okf.TaskOpen)
-	other := seedBundle(t, r, "elsewhere")
+	other := seedBundle(t, r, pathElsewhere)
 	foreign := seedTaskStatus(t, r, other, "tasks/foreign", okf.TaskOpen)
 	link(t, r, a, taskB, okf.EdgeDependsOn)
 	link(t, r, a, c, okf.EdgeDependsOn)
@@ -643,8 +643,8 @@ func TestListDependsOn(t *testing.T) {
 	deps, err := r.ListDependsOn(ctx, []int64{a, taskB})
 	require.NoError(t, err)
 	assert.Equal(t, []DependencyEdge{
-		{SrcPath: "tasks/a", DstPath: "tasks/b", DstStatus: okf.TaskOpen},
-		{SrcPath: "tasks/a", DstPath: "tasks/c", DstStatus: okf.TaskDone},
+		{SrcPath: pathTasksA, DstPath: pathTasksB, DstStatus: okf.TaskOpen},
+		{SrcPath: pathTasksA, DstPath: pathTasksC, DstStatus: okf.TaskDone},
 	}, deps, "only the depends_on edges, with the status of each dependency")
 	deps, err = r.ListDependsOn(ctx, []int64{a, taskB, d})
 	require.NoError(t, err)
@@ -683,10 +683,10 @@ func seedOldTask(t *testing.T, r *Repo, b *Bundle, path string, createdAt int64,
 	t.Helper()
 	w := newWrite("seed_old_task")
 	props := helix.Props{
-		helix.Prop("key", w.Str("_key", b.Slug+"/"+path)), helix.Prop("bundle", w.Str("_bundle", b.Slug)),
+		helix.Prop(conceptKeyProp, w.Str("_key", b.Slug+"/"+path)), helix.Prop("bundle", w.Str("_bundle", b.Slug)),
 		helix.Prop("bundle_id", w.Str("_bundle_id", b.ID)), helix.Prop("path", w.Str("_path", path)),
 		helix.Prop("type", helix.ExprVal(okf.TaskType)), helix.Prop("status", helix.ExprVal(okf.TaskOpen)),
-		helix.Prop("version", helix.ExprVal(int64(1))),
+		helix.Prop(extraVersion, helix.ExprVal(int64(1))),
 	}
 	if withTime {
 		props = append(props, helix.Prop("created_at", w.I64("_at", createdAt)))
@@ -718,24 +718,24 @@ func TestClaimNextReadyTaskIsTheBoardsOrder(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	b := seedBundle(t, r, "board")
-	a := seedTaskStatus(t, r, b, "tasks/a", okf.TaskOpen)
-	c := seedTaskStatus(t, r, b, "tasks/c", okf.TaskOpen)
-	mid := seedTaskStatus(t, r, b, "tasks/b", okf.TaskOpen)
+	a := seedTaskStatus(t, r, b, pathTasksA, okf.TaskOpen)
+	c := seedTaskStatus(t, r, b, pathTasksC, okf.TaskOpen)
+	mid := seedTaskStatus(t, r, b, pathTasksB, okf.TaskOpen)
 	setRank(t, r, c, 1)
 	setRank(t, r, a, 2)
 	setRank(t, r, mid, 3)
 	got, ok, err := r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, "tasks/c", got.Path, "the lowest rank is the queue's first, whatever the path")
+	assert.Equal(t, pathTasksC, got.Path, "the lowest rank is the queue's first, whatever the path")
 	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, "tasks/a", got.Path)
+	assert.Equal(t, pathTasksA, got.Path)
 	got, ok, err = r.ClaimNextReadyTask(ctx, b.ID, "", tokenID(1), "w1", testLease)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, "tasks/b", got.Path, "the path order — the creation order of the seeds — is the default")
+	assert.Equal(t, pathTasksB, got.Path, "the path order — the creation order of the seeds — is the default")
 
 	// A tie: two tasks at one rank come in path order, and before a higher one.
 	x := seedTaskStatus(t, r, b, "tasks/x-tie", okf.TaskOpen)
@@ -879,7 +879,7 @@ func TestClaimNextReadyTaskEndsPastAPageOfOneRank(t *testing.T) {
 func TestFillTaskRanks(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
-	b := seedBundle(t, r, "old")
+	b := seedBundle(t, r, pathOld)
 	const base = 1_700_000_000_000
 	older := seedOldTask(t, r, b, "tasks/older", base, true)
 	newer := seedOldTask(t, r, b, "tasks/newer", base+5_000, true)
@@ -914,7 +914,7 @@ func TestFillTaskRanks(t *testing.T) {
 func TestFillTaskRanksKeepsWhatIsThere(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
-	b := seedBundle(t, r, "kept")
+	b := seedBundle(t, r, pathKept)
 	const base = 1_700_000_000_000
 	kept := seedOldTask(t, r, b, "tasks/kept", base, true)
 	setRank(t, r, kept, 7)

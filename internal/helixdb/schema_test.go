@@ -13,14 +13,19 @@ import (
 	"testing"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// statusField is the JSON field of an operation's status, as the server
+// spells it.
+const statusField = "status"
 
 // operationStatus is a server's answer to GET-the-status, shaped as the
 // server shapes it: every field the SDK requires.
 func operationStatus(status string, extra map[string]any) map[string]any {
 	body := map[string]any{
-		"status": status, "operation_id": "9d15bc54-da37-4558-9cef-6a947ac3d87a",
+		statusField: status, "operation_id": "9d15bc54-da37-4558-9cef-6a947ac3d87a",
 		"index_id": "1", "generation": "1", "operation_kind": "build",
 		"family": "secondary", "stage": "activate", "attempt": 1,
 		"progress": map[string]any{"entities": "0", "input_bytes": "0", "output_operations": "0", "output_bytes": "0"},
@@ -89,7 +94,7 @@ func TestEnsureWaitsForTheBuildAndEnds(t *testing.T) {
 			}
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, err := io.ReadAll(r.Body)
-				require.NoError(t, err)
+				assert.NoError(t, err)
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case strings.Contains(string(body), `"request_type":"write"`):
@@ -102,7 +107,7 @@ func TestEnsureWaitsForTheBuildAndEnds(t *testing.T) {
 					}
 					_, _ = w.Write([]byte(`{"index": {"kind": "already_active", "index_id": "1", "generation": "1"}}`))
 				case polls < len(tc.statuses):
-					out, _ := json.Marshal(map[string]any{"status": tc.statuses[polls]})
+					out, _ := json.Marshal(map[string]any{statusField: tc.statuses[polls]})
 					polls++
 					_, _ = w.Write(out)
 				default:
@@ -179,9 +184,9 @@ func TestDropWaitsForTheRemoval(t *testing.T) {
 			_, _ = w.Write([]byte(`{"index": {"kind": "existing_operation", "operation_id": "` + id + `"}}`))
 			return
 		}
-		require.Contains(t, req.Query.Read.Entries[0].Query.Root, "get_index_operation")
+		assert.Contains(t, req.Query.Read.Entries[0].Query.Root, "get_index_operation")
 		if polls < len(statuses) {
-			body, _ := json.Marshal(map[string]any{"status": statuses[polls]})
+			body, _ := json.Marshal(map[string]any{statusField: statuses[polls]})
 			polls++
 			_, _ = w.Write(body)
 			return
@@ -238,7 +243,7 @@ func TestIndexOfAndConstraintOf(t *testing.T) {
 	_, ok = IndexOf(LabelToken, "key")
 	require.False(t, ok, "the label must match too")
 
-	violation := &helix.HelixError{Kind: helix.ErrorRemote, Code: "unique_constraint_violation",
+	violation := &helix.HelixError{Kind: helix.ErrorRemote, Code: codeUniqueViolation,
 		Details: "db error: Unique constraint violated for Token.name on value <hashed secondary value>: existing node 6018, attempted node 6019"}
 	label, property, ok := ConstraintOf(violation)
 	require.True(t, ok)
@@ -248,9 +253,9 @@ func TestIndexOfAndConstraintOf(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, IdxTokenName, ix.Name)
 
-	_, _, ok = ConstraintOf(&helix.HelixError{Kind: helix.ErrorRemote, Code: "transaction_conflict", Details: "Unique constraint violated for Token.name on value"})
+	_, _, ok = ConstraintOf(&helix.HelixError{Kind: helix.ErrorRemote, Code: codeConflict, Details: "Unique constraint violated for Token.name on value"})
 	require.False(t, ok, "another code is not a violation")
-	_, _, ok = ConstraintOf(&helix.HelixError{Kind: helix.ErrorRemote, Code: "unique_constraint_violation", Details: "a message of a later server"})
+	_, _, ok = ConstraintOf(&helix.HelixError{Kind: helix.ErrorRemote, Code: codeUniqueViolation, Details: "a message of a later server"})
 	require.False(t, ok, "a shape this binary does not read names nothing: the text is the caller's to show")
 	_, _, ok = ConstraintOf(nil)
 	require.False(t, ok)

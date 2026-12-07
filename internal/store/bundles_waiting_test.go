@@ -18,7 +18,7 @@ func TestListBundlesCountsTheWaitingEpisodes(t *testing.T) {
 	ctx := t.Context()
 	r, wire := wiredRepo(t, testdb.New(t))
 	kb := seedBundle(t, r, "kb")
-	other := seedBundle(t, r, "other")
+	other := seedBundle(t, r, slugOther)
 	seedBundle(t, r, "empty")
 	var first int64
 	for i, b := range []*Bundle{kb, kb, other} {
@@ -44,7 +44,7 @@ func TestListBundlesCountsTheWaitingEpisodes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(count), rowOf(t, list).Waiting, "the listing's count is the queue's own")
 
-	marked, already, err := r.MarkEpisodesConsolidated(ctx, kb.ID, []int64{first}, "noop", &AuditRow{Actor: "seeder", Action: "episode.consolidate"})
+	marked, already, err := r.MarkEpisodesConsolidated(ctx, kb.ID, []int64{first}, "noop", &AuditRow{Actor: "seeder", Action: actionEpisodeConsolidate})
 	require.NoError(t, err)
 	assert.Equal(t, []int64{first}, marked)
 	assert.Empty(t, already)

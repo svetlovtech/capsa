@@ -13,11 +13,12 @@ import (
 	helix "github.com/helixdb/helix-db/sdks/go"
 
 	"github.com/svetlovtech/capsa/internal/helixdb"
+	"github.com/svetlovtech/capsa/okf"
 )
 
 func insertEpisode(t *testing.T, r *Repo, bundleID, content string) int64 {
 	t.Helper()
-	id, err := r.InsertEpisode(t.Context(), bundleID, content, "agent", nil)
+	id, err := r.InsertEpisode(t.Context(), bundleID, content, actorAgent, nil)
 	require.NoError(t, err)
 	return id
 }
@@ -26,11 +27,11 @@ func insertEpisode(t *testing.T, r *Repo, bundleID, content string) int64 {
 // pending, whether it has a vector.
 func episodeState(t *testing.T, r *Repo, id int64) (outcome string, pending, vector bool) {
 	t.Helper()
-	row, found, err := r.One(t.Context(), helixdb.LabelEpisode, "seq", id, "outcome", "pending", "embedded", "embedding")
+	row, found, err := r.One(t.Context(), helixdb.LabelEpisode, auditSeqProp, id, "outcome", chunkPendingProp, "embedded", "embedding")
 	require.NoError(t, err)
 	require.True(t, found, "episode %d", id)
 	require.NoError(t, row.Err())
-	return row.Str("outcome"), row.Bool("pending"), row.Has("embedding")
+	return row.Str("outcome"), row.Bool(chunkPendingProp), row.Has("embedding")
 }
 
 // seedConceptNode stores a Concept node of the bundle — the target of a
@@ -40,10 +41,10 @@ func seedConceptNode(t *testing.T, r *Repo, b *Bundle, path string) int64 {
 	t.Helper()
 	w := newWrite("seed_concept")
 	w.Bind("c", helix.G().AddN(helixdb.LabelConcept, helix.Props{
-		helix.Prop("key", w.Str("_key", b.Slug+"/"+path)), helix.Prop("bundle", w.Str("_bundle", b.Slug)),
+		helix.Prop(conceptKeyProp, w.Str("_key", b.Slug+"/"+path)), helix.Prop("bundle", w.Str("_bundle", b.Slug)),
 		helix.Prop("bundle_id", w.Str("_bundle_id", b.ID)), helix.Prop("path", w.Str("_path", path)),
-		helix.Prop("type", helix.ExprVal("Note")), helix.Prop("status", helix.ExprVal("stable")),
-		helix.Prop("version", helix.ExprVal(int64(1))),
+		helix.Prop("type", helix.ExprVal(typeNote)), helix.Prop("status", helix.ExprVal(okf.StatusStable)),
+		helix.Prop(extraVersion, helix.ExprVal(int64(1))),
 	}))
 	id, ok := mustSend(t, r, w).ID("c")
 	require.True(t, ok)
@@ -56,7 +57,7 @@ func seedConceptNode(t *testing.T, r *Repo, b *Bundle, path string) int64 {
 func cite(t *testing.T, r *Repo, episode, concept int64) {
 	t.Helper()
 	w := newWrite("cite")
-	w.Lookup("e", helixdb.LabelEpisode, "seq", w.I64("_seq", episode))
+	w.Lookup("e", helixdb.LabelEpisode, auditSeqProp, w.I64("_seq", episode))
 	w.Bind("c", ByID(w.I64s("_ids", []int64{concept})))
 	w.Edge("l", "e", "e", helixdb.EdgeCites, "c", nil)
 	ans := mustSend(t, r, w)
@@ -88,7 +89,7 @@ func TestEpisodeQueue(t *testing.T) {
 	assert.Equal(t, []int64{1, 2, 3}, idsOf(queue), "the episode counter numbers them from 1, the oldest first")
 	assert.Equal(t, one, queue[0].ID)
 	assert.Equal(t, "Прямой SSH запрещён, всё через ansible", queue[0].Content)
-	assert.Equal(t, "agent", queue[0].Actor)
+	assert.Equal(t, actorAgent, queue[0].Actor)
 	assert.Equal(t, b.ID, queue[0].BundleID)
 	assert.Nil(t, queue[0].Vector, "no vector yet")
 	assert.False(t, queue[0].HappenedAt.IsZero())
@@ -158,7 +159,7 @@ func TestEpisodeQueue(t *testing.T) {
 	// The guard: a late answer of the same model changes nothing; another
 	// model's vector is made again.
 	require.NoError(t, r.SetEpisodeEmbeddings(ctx, []int64{one}, "fake-a", [][]float32{unit(5)}))
-	row, found, err := r.One(ctx, helixdb.LabelEpisode, "seq", one, "embedding")
+	row, found, err := r.One(ctx, helixdb.LabelEpisode, auditSeqProp, one, "embedding")
 	require.NoError(t, err)
 	require.True(t, found)
 	kept := row.Vec("embedding")
@@ -191,9 +192,9 @@ func TestEpisodeQueue(t *testing.T) {
 
 	// Citations: a concept cites two episodes; a concept of another bundle
 	// is never named, whatever edge points at it.
-	c := seedConceptNode(t, r, b, "ops/deploy")
+	c := seedConceptNode(t, r, b, pathOpsDeploy)
 	cFirst := seedConceptNode(t, r, b, "a/first")
-	other := seedBundle(t, r, "ops")
+	other := seedBundle(t, r, slugOps)
 	foreign := insertEpisode(t, r, other.ID, "another bundle's episode")
 	cForeign := seedConceptNode(t, r, other, "x")
 	cite(t, r, one, c)
@@ -202,7 +203,7 @@ func TestEpisodeQueue(t *testing.T) {
 	cite(t, r, one, cForeign)
 	paths, err := r.CitedBy(ctx, b.ID, []int64{one, two, three, foreign})
 	require.NoError(t, err)
-	assert.Equal(t, map[int64][]string{one: {"ops/deploy"}, three: {"a/first", "ops/deploy"}}, paths, "in path order; nobody else's")
+	assert.Equal(t, map[int64][]string{one: {pathOpsDeploy}, three: {"a/first", pathOpsDeploy}}, paths, "in path order; nobody else's")
 	paths, err = r.CitedBy(ctx, b.ID, nil)
 	require.NoError(t, err)
 	assert.Empty(t, paths)
@@ -220,8 +221,8 @@ func TestEpisodeQueue(t *testing.T) {
 	for _, s := range states {
 		byID[s.ID] = s
 	}
-	assert.Equal(t, []string{"a/first", "ops/deploy"}, byID[three].CitedBy)
-	assert.Equal(t, []string{"ops/deploy"}, byID[one].CitedBy)
+	assert.Equal(t, []string{"a/first", pathOpsDeploy}, byID[three].CitedBy)
+	assert.Equal(t, []string{pathOpsDeploy}, byID[one].CitedBy)
 	assert.Equal(t, []string{}, byID[two].CitedBy, "an empty list, never nil")
 	assert.Nil(t, byID[three].ConsolidatedAt)
 	assert.Empty(t, byID[three].Outcome, "waiting")
@@ -234,7 +235,7 @@ func TestEpisodeQueue(t *testing.T) {
 	// The mark: once, with the outcome and no vector; the row names the
 	// episodes, the outcome and the paths the service hands in.
 	marked, already, err := r.MarkEpisodesConsolidated(ctx, b.ID, []int64{two, one, two}, "applied",
-		&AuditRow{Actor: "agent", Action: "episode.consolidate", Extra: map[string]any{"paths": []string{"ops/deploy"}}})
+		&AuditRow{Actor: actorAgent, Action: actionEpisodeConsolidate, Extra: map[string]any{"paths": []string{pathOpsDeploy}}})
 	require.NoError(t, err)
 	assert.Equal(t, []int64{one, two}, marked, "in id order, each once")
 	assert.Empty(t, already)
@@ -245,8 +246,8 @@ func TestEpisodeQueue(t *testing.T) {
 	audit, err := r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, audit, 1)
-	assert.Equal(t, "episode.consolidate", audit[0].Action)
-	assert.Equal(t, "agent", audit[0].Actor)
+	assert.Equal(t, actionEpisodeConsolidate, audit[0].Action)
+	assert.Equal(t, actorAgent, audit[0].Actor)
 	assert.JSONEq(t, `{"episodes": [1, 2], "outcome": "applied", "paths": ["ops/deploy"]}`, string(audit[0].Detail),
 		"identifiers only")
 	marked, already, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{one, two}, "applied", nil)
@@ -266,7 +267,7 @@ func TestEpisodeQueue(t *testing.T) {
 	_, pending, _ = episodeState(t, r, foreign)
 	assert.True(t, pending)
 	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, []int64{1 << 40}, "noop", nil)
-	assert.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, err, ErrNotFound)
 	_, _, err = r.MarkEpisodesConsolidated(ctx, b.ID, nil, "noop", nil)
 	require.Error(t, err)
 
@@ -283,7 +284,7 @@ func TestEpisodeQueue(t *testing.T) {
 
 	// A mark with an audit row on an unknown bundle writes nothing.
 	_, _, err = r.MarkEpisodesConsolidated(ctx, "00000000-0000-0000-0000-000000000000", []int64{three}, "noop",
-		&AuditRow{Actor: "agent", Action: "episode.consolidate"})
+		&AuditRow{Actor: actorAgent, Action: actionEpisodeConsolidate})
 	require.Error(t, err)
 	_, pending, _ = episodeState(t, r, three)
 	assert.True(t, pending)
@@ -307,7 +308,7 @@ func TestEpisodeIdsAreTheCounters(t *testing.T) {
 		wg.Go(func() {
 			<-start
 			for i := range each {
-				id, err := r.InsertEpisode(ctx, b.ID, fmt.Sprintf("note %d", i), "agent", &AuditRow{Actor: "agent", Action: "episode.remember"})
+				id, err := r.InsertEpisode(ctx, b.ID, fmt.Sprintf("note %d", i), actorAgent, &AuditRow{Actor: actorAgent, Action: "episode.remember"})
 				if err != nil {
 					failures <- err
 					return
@@ -480,7 +481,7 @@ func TestEpisodeMarkUnderConcurrentMarks(t *testing.T) {
 	for range writers {
 		wg.Go(func() {
 			<-start
-			marked, already, err := r.MarkEpisodesConsolidated(ctx, b.ID, ids, "noop", &AuditRow{Actor: "agent", Action: "episode.consolidate"})
+			marked, already, err := r.MarkEpisodesConsolidated(ctx, b.ID, ids, "noop", &AuditRow{Actor: actorAgent, Action: actionEpisodeConsolidate})
 			results <- outcome{marked, already, err}
 		})
 	}
@@ -504,7 +505,7 @@ func TestEpisodeMarkUnderConcurrentMarks(t *testing.T) {
 	audit, err := r.RecentAudit(ctx, 10)
 	require.NoError(t, err)
 	require.Len(t, audit, 1, "one row: the lane refused the rest")
-	assert.Equal(t, "episode.consolidate", audit[0].Action)
+	assert.Equal(t, actionEpisodeConsolidate, audit[0].Action)
 	n, _, err := r.CountEpisodeQueue(ctx, b.ID)
 	require.NoError(t, err)
 	assert.Zero(t, n)
@@ -516,9 +517,9 @@ func TestEpisodeMethodsAgainstADownServer(t *testing.T) {
 	require.NoError(t, err)
 	r := New(c)
 	ctx := t.Context()
-	audit := &AuditRow{Actor: "agent", Action: "episode.consolidate"}
+	audit := &AuditRow{Actor: actorAgent, Action: actionEpisodeConsolidate}
 	for name, call := range map[string]func() error{
-		"InsertEpisode":          func() error { _, err := r.InsertEpisode(ctx, "b", "note", "agent", nil); return err },
+		"InsertEpisode":          func() error { _, err := r.InsertEpisode(ctx, "b", "note", actorAgent, nil); return err },
 		"ListEpisodes":           func() error { _, err := r.ListEpisodes(ctx, "b", 1); return err },
 		"ListEpisodeQueue":       func() error { _, err := r.ListEpisodeQueue(ctx, "b", 0, 1); return err },
 		"ListUnembeddedEpisodes": func() error { _, err := r.ListUnembeddedEpisodes(ctx, "", "m", 1); return err },

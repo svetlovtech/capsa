@@ -36,7 +36,7 @@ func loggedN(ctx context.Context, t *testing.T, r *Repo, n int) []QueryStats {
 			byTool[e.Tool] = s
 		}
 		s.Calls++
-		if e.Mode == "vector" {
+		if e.Mode == modeVector {
 			s.VectorCalls++
 		}
 		s.AvgLatencyMs += float64(e.LatencyMs)
@@ -69,13 +69,13 @@ func writeLog(t *testing.T, r *Repo) {
 		latency    time.Duration
 		results    int
 	}{
-		{"memory_search", "vector", 150 * time.Millisecond, 3},
-		{"memory_search", "fts", 20 * time.Millisecond, 0},
-		{"admin_search", "vector+rerank", 5 * time.Millisecond, 1},
-		{"memory_search", "vector", 10 * time.Millisecond, 2},
-		{"memory_search", "fts", 30 * time.Millisecond, 4},
-		{"admin_search", "fts", 8 * time.Millisecond, 1},
-		{"memory_search", "vector", 40 * time.Millisecond, 5},
+		{toolMemorySearch, modeVector, 150 * time.Millisecond, 3},
+		{toolMemorySearch, modeFTS, 20 * time.Millisecond, 0},
+		{toolAdminSearch, modeVectorRerank, 5 * time.Millisecond, 1},
+		{toolMemorySearch, modeVector, 10 * time.Millisecond, 2},
+		{toolMemorySearch, modeFTS, 30 * time.Millisecond, 4},
+		{toolAdminSearch, modeFTS, 8 * time.Millisecond, 1},
+		{toolMemorySearch, modeVector, 40 * time.Millisecond, 5},
 	} {
 		require.NoError(t, r.QueryLog(t.Context(), "", e.tool, "q", "", e.mode, e.latency, e.results, nil))
 	}
@@ -131,17 +131,17 @@ func TestQueryLogFoldKeepsTheStatisticsTrue(t *testing.T) {
 	counters, err := r.queryLogCounters(ctx)
 	require.NoError(t, err)
 	assert.True(t, counters.watermarkSet, "the watermark is there")
-	require.Contains(t, counters.tools, "memory_search")
-	require.Contains(t, counters.tools, "admin_search")
-	assert.Equal(t, int64(5), counters.tools["memory_search"].calls)
-	assert.Equal(t, int64(3), counters.tools["memory_search"].vector)
-	assert.Equal(t, int64(250), counters.tools["memory_search"].latency)
-	assert.Equal(t, int64(14), counters.tools["memory_search"].results)
-	assert.Equal(t, int64(2), counters.tools["admin_search"].calls)
-	assert.Equal(t, int64(0), counters.tools["admin_search"].vector)
-	assert.Equal(t, int64(13), counters.tools["admin_search"].latency)
-	assert.Equal(t, int64(2), counters.tools["admin_search"].results)
-	assert.False(t, counters.tools["memory_search"].last.Before(counters.watermarkTime()), "a tool's last use is not older than the watermark")
+	require.Contains(t, counters.tools, toolMemorySearch)
+	require.Contains(t, counters.tools, toolAdminSearch)
+	assert.Equal(t, int64(5), counters.tools[toolMemorySearch].calls)
+	assert.Equal(t, int64(3), counters.tools[toolMemorySearch].vector)
+	assert.Equal(t, int64(250), counters.tools[toolMemorySearch].latency)
+	assert.Equal(t, int64(14), counters.tools[toolMemorySearch].results)
+	assert.Equal(t, int64(2), counters.tools[toolAdminSearch].calls)
+	assert.Equal(t, int64(0), counters.tools[toolAdminSearch].vector)
+	assert.Equal(t, int64(13), counters.tools[toolAdminSearch].latency)
+	assert.Equal(t, int64(2), counters.tools[toolAdminSearch].results)
+	assert.False(t, counters.tools[toolMemorySearch].last.Before(counters.watermarkTime()), "a tool's last use is not older than the watermark")
 
 	// The log folded whole: a page again takes nothing, and the nodes stand.
 	n, err = r.FoldQueryLog(ctx, 3, later)
@@ -152,7 +152,7 @@ func TestQueryLogFoldKeepsTheStatisticsTrue(t *testing.T) {
 	assert.Equal(t, counters, again)
 
 	// A row written after the fold is the tail: counted, and folded next.
-	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "q", "", "fts", 7*time.Millisecond, 1, nil))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "q", "", modeFTS, 7*time.Millisecond, 1, nil))
 	agrees("a row after the fold is the tail")
 	n, err = r.FoldQueryLog(ctx, 1000, later)
 	require.NoError(t, err)
@@ -169,7 +169,7 @@ func TestQueryLogFoldLandsAPageOnce(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	writeLog(t, r)
-	require.NoError(t, r.ensureQueryLogCounters(ctx, []string{"memory_search", "admin_search"}))
+	require.NoError(t, r.ensureQueryLogCounters(ctx, []string{toolMemorySearch, toolAdminSearch}))
 	wm, folded, err := r.queryLogWatermark(ctx)
 	require.NoError(t, err)
 	require.True(t, folded)
@@ -276,12 +276,12 @@ func TestQueryStatsWalksAnUnfoldedTailToEnd(t *testing.T) {
 	ctx := t.Context()
 	const rows = 2 * queryLogTailRows
 	for i := range rows {
-		tool, mode := "memory_search", "fts"
+		tool, mode := toolMemorySearch, modeFTS
 		if i%5 == 0 {
-			tool = "admin_search"
+			tool = toolAdminSearch
 		}
 		if i%3 == 0 {
-			mode = "vector"
+			mode = modeVector
 		}
 		require.NoError(t, r.QueryLog(ctx, "", tool, "q", "", mode, time.Duration(i%7)*time.Millisecond, i%4, nil, Unawaited()))
 	}
@@ -407,7 +407,7 @@ func TestPruneQueryLogDeletesFoldedRowsOnly(t *testing.T) {
 
 	// A row written after the fold is the tail: older than the bound as the
 	// clock sees it, it stays until a fold has counted it.
-	require.NoError(t, r.QueryLog(ctx, "", "memory_search", "q", "", "fts", 7*time.Millisecond, 1, nil))
+	require.NoError(t, r.QueryLog(ctx, "", toolMemorySearch, "q", "", modeFTS, 7*time.Millisecond, 1, nil))
 	n, err = r.PruneQueryLog(ctx, later, 1000)
 	require.NoError(t, err)
 	assert.Zero(t, n, "an unfolded row stays")

@@ -9,22 +9,22 @@ import (
 func TestCutLiteralTakesLinesWithTheirContext(t *testing.T) {
 	q := LiteralQuery{Needle: "CAPSA_EMBEDDINGS_MODEL", IgnoreCase: true, Context: 1}
 	concepts := []literalConcept{
-		{Key: "b/a.md", Path: "a.md", Content: "---\ntitle: a\n---\nintro\nthe CAPSA_EMBEDDINGS_MODEL line\nafter\n"},
-		{Key: "b/z.md", Path: "z.md", Content: "nothing here"},
+		{Key: "b/a.md", Path: pathAMD, Content: "---\ntitle: a\n---\nintro\nthe CAPSA_EMBEDDINGS_MODEL line\nafter\n"},
+		{Key: "b/z.md", Path: pathZMD, Content: "nothing here"},
 	}
 	out, pos, more := cutLiteral(concepts, q, LiteralPos{}, 10)
 	if assert.Len(t, out, 1) && assert.False(t, more) {
-		assert.Equal(t, LiteralMatch{Path: "a.md", Line: 5, Text: "the CAPSA_EMBEDDINGS_MODEL line", Before: []string{"intro"}, After: []string{"after"}, Pos: LiteralPos{Key: "b/a.md", Lines: 1}}, out[0])
+		assert.Equal(t, LiteralMatch{Path: pathAMD, Line: 5, Text: "the CAPSA_EMBEDDINGS_MODEL line", Before: []string{"intro"}, After: []string{"after"}, Pos: LiteralPos{Key: "b/a.md", Lines: 1}}, out[0])
 		assert.Equal(t, 5, out[0].Line, "the frontmatter's lines are counted: the file's number, not a chunk's")
 	}
 	assert.Equal(t, LiteralPos{Key: "b/z.md", Lines: 0}, pos, "a page that ran through every concept ends after the last")
 
 	// Case-sensitive, a metacharacter is itself: a dot is a dot.
-	out, _, _ = cutLiteral([]literalConcept{{Key: "k", Path: "p", Content: "a.b\naxb\nA.B\n"}}, LiteralQuery{Needle: "a.b"}, LiteralPos{}, 10)
+	out, _, _ = cutLiteral([]literalConcept{{Key: "k", Path: "p", Content: "a.b\naxb\nA.B\n"}}, LiteralQuery{Needle: needleAB}, LiteralPos{}, 10)
 	if assert.Len(t, out, 1) {
-		assert.Equal(t, "a.b", out[0].Text)
+		assert.Equal(t, needleAB, out[0].Text)
 	}
-	for _, meta := range []string{"(", "*", "a.b", "[x]", `a|b`} {
+	for _, meta := range []string{"(", "*", needleAB, "[x]", `a|b`} {
 		out, _, _ = cutLiteral([]literalConcept{{Key: "k", Path: "p", Content: "x " + meta + " y\nplain\n"}}, LiteralQuery{Needle: meta}, LiteralPos{}, 10)
 		assert.Len(t, out, 1, "%q matches itself", meta)
 	}
@@ -84,8 +84,8 @@ func TestCutLiteralContextIsTheFiles(t *testing.T) {
 		}
 		assert.Equal(t, "needle", out[0].Text, "no carriage return in a line")
 		assert.Equal(t, 6, out[0].Line)
-		assert.Equal(t, min(context, 5), len(out[0].Before), "context %d: five lines are before the match", context)
-		assert.Equal(t, min(context, 4), len(out[0].After), "context %d: four are after it", context)
+		assert.Len(t, out[0].Before, min(context, 5), "context %d: five lines are before the match", context)
+		assert.Len(t, out[0].After, min(context, 4), "context %d: four are after it", context)
 		if context == 2 {
 			assert.Equal(t, []string{"1", "2"}, out[0].Before)
 			assert.Equal(t, []string{"4", "5"}, out[0].After)
