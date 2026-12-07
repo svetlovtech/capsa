@@ -63,25 +63,40 @@ function ageClass(t) {
 }
 
 // useFetch reads one route into state: data, error, and a reload. key is
-// what makes the same route read again (a write the screen made).
-function useFetch(url, key) {
+// what makes the same route read again (a write the screen made). keep holds
+// the last answer on the screen while the route is read again — a bar's
+// filter moved — and busy says so; without it the screen waits as before.
+function useFetch(url, key, keep = false) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [tick, setTick] = useState(0)
+  const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (!url) return
     let live = true
-    setData(null)
-    setError(null)
+    if (!keep) {
+      setData(null)
+      setError(null)
+    }
+    setBusy(true)
     api.get(url).then(
-      (d) => live && setData(d),
-      (e) => live && setError(e),
+      (d) => {
+        if (!live) return
+        setData(d)
+        setError(null)
+        setBusy(false)
+      },
+      (e) => {
+        if (!live) return
+        setError(e)
+        setBusy(false)
+      },
     )
     return () => {
       live = false
     }
   }, [url, key, tick])
-  return { data, error, reload: () => setTick((n) => n + 1) }
+  return { data, error, busy, reload: () => setTick((n) => n + 1) }
 }
 
 // QueueHead is /queue: how many episodes wait over every bundle, and the
@@ -144,8 +159,10 @@ function QueueHead() {
 // the head (how many wait, the oldest since when) and the funnel's two
 // figures, a bar — a window, an actor, a text, «waiting only» — and the log:
 // a row a note with its text on the row, the tick on the same row, a marked
-// note with its outcome in words and the concepts that cite it. The bar
-// filters the page the log answered, here: the route takes a limit alone.
+// note with its outcome in words and the concept the mark named. The bar
+// asks the server: a window, an actor, a text and «waiting only» go to the
+// log's route, which answers the page and how many notes the same filters
+// match — the page filters nothing of its own but the funnel's outcome.
 // Below, «Nearby» — the groups by likeness with their candidates when a
 // provider makes them, by time without — and the mark: three outcomes with a
 // line of help. The whole of a note is in the dialog, from the row itself.
@@ -153,20 +170,35 @@ function BundleQueue({ slug }) {
   const [limit, setLimit] = useState(LOG)
   const [revision, setRevision] = useState(0)
   const inbox = useFetch(`${apiBase(slug)}/episodes/inbox?limit=${PAGE}`, revision)
-  const log = useFetch(`${apiBase(slug)}/episodes?limit=${limit}`, revision)
+  // window is the bar's window as the route takes it: its start fixed when
+  // it was chosen (a start that moved with the clock would read again on
+  // every render).
+  const [window, setWindow] = useState({ days: 0, at: 0 }) // 0 days: every time
+  const [actor, setActor] = useState('') // '': every actor
+  const [text, setText] = useState('')
+  const [words, setWords] = useState('') // the text asked of the server, after a pause in typing
+  const [waitingOnly, setWaitingOnly] = useState(true)
+  const query = new URLSearchParams({ limit: String(limit), waiting: String(waitingOnly) })
+  if (window.days) query.set('since', new Date(window.at - window.days * 86400000).toISOString())
+  if (actor) query.set('actor', actor)
+  if (words) query.set('q', words)
+  const log = useFetch(`${apiBase(slug)}/episodes?${query}`, revision, true)
   const funnel = useFetch(`${apiBase(slug)}/episodes/funnel`, revision)
   const [open, setOpen] = useState(null) // the episode open in the dialog
   const [notice, setNotice] = useState(null) // what the last mark did
   const [ticked, setTicked] = useState(() => [])
-  const [windowDays, setWindowDays] = useState(0) // 0: every time
-  const [actor, setActor] = useState('') // '': every actor
-  const [text, setText] = useState('')
-  const [waitingOnly, setWaitingOnly] = useState(true)
   const [ageFilter, setAgeFilter] = useState(null) // a class of age: Nearby keeps its episodes alone
   const [logFilter, setLogFilter] = useState(null) // an outcome: the log keeps its rows alone
   const reload = () => setRevision((n) => n + 1)
+  useEffect(() => {
+    const t = setTimeout(() => setWords(text.trim()), 250)
+    return () => clearTimeout(t)
+  }, [text])
 
-  if ((!log.data && !log.error) || (!inbox.data && !inbox.error)) {
+  // An answer belongs to the bundle it names: under another slug the screen
+  // waits, as on a first read.
+  const entry = log.data?.bundle === slug ? log.data : null
+  if ((!entry && !log.error) || (!inbox.data && !inbox.error)) {
     return (
       <View title={`Notes · ${slug}`}>
         <Loading what={`the notes of ${slug}`} />
@@ -174,20 +206,14 @@ function BundleQueue({ slug }) {
     )
   }
   const page = inbox.data
-  const entry = log.data
   const every = entry?.episodes || []
-  const actors = [...new Set(every.map((e) => e.actor).filter(Boolean))].sort()
-  // inBar keeps a note of the bar's window, actor, text and state, and of
-  // the funnel's outcome: the page the log answered, filtered here.
-  const since = windowDays ? Date.now() - windowDays * 86400000 : 0
-  const words = text.trim().toLowerCase()
-  const inBar = (e) =>
-    (!windowDays || new Date(e.happened_at).getTime() >= since) &&
-    (!actor || e.actor === actor) &&
-    (!words || e.content.toLowerCase().includes(words)) &&
-    (!waitingOnly || !e.outcome) &&
-    (!logFilter || e.outcome === logFilter)
-  const rows = every.filter(inBar)
+  // The actors offered are those of the notes on the screen — the inbox's
+  // and, while the bar names none, the log's — and the one chosen, so the
+  // list keeps it while the route answers its notes alone.
+  const actors = [...new Set([...(page?.episodes || []).map((e) => e.actor), ...(actor ? [] : every.map((e) => e.actor)), actor])].filter(Boolean).sort()
+  const windowDays = window.days
+  // The funnel's outcome keeps rows of the page: the one filter left here.
+  const rows = logFilter ? every.filter((e) => e.outcome === logFilter) : every
   const waiting = every.filter((e) => !e.outcome)
   const live = ticked.filter((id) => waiting.some((e) => e.id === id))
   const item = (id) => page?.episodes?.find((e) => e.id === id)
@@ -195,7 +221,18 @@ function BundleQueue({ slug }) {
   const inClass = (e) => !ageFilter || ageClass(e.happened_at) === ageFilter
   const ageWords = AGES.find((c) => c.age === ageFilter)?.days
   const windowWords = WINDOWS.find((w) => w.days === windowDays)?.label.toLowerCase()
-  const filtering = Boolean(windowDays || actor || words || waitingOnly || logFilter)
+  // asked is what the bar asks of the server, in words — the sentence of the
+  // page and of its empty state.
+  const asked = [windowWords, actor, words && `«${words}»`, waitingOnly && 'waiting only'].filter(Boolean)
+  const outcomeWords = OUTCOMES.find((o) => o.value === logFilter)?.said
+  // total is the server's: how many notes the bar's filters match, without
+  // the limit.
+  const total = typeof entry?.total === 'number' ? entry.total : every.length
+  // An empty page is one of three: the bundle has no note (nothing is asked),
+  // nothing waits («waiting only» alone is asked), or the bar's other filters
+  // match nothing — each says its own sentence.
+  const noNote = every.length === 0 && asked.length === 0
+  const none = every.length === 0 && asked.length === 1 && asked[0] === 'waiting only'
 
   // marked is what a mark did: an alert with the counts, then the pages are
   // read again.
@@ -250,20 +287,20 @@ function BundleQueue({ slug }) {
       )}
       <Funnel read={funnel} ageFilter={ageFilter} onAge={setAgeFilter} logFilter={logFilter} onOutcome={setLogFilter} />
 
-      {!entry && log.error && (
+      {log.error && (
         <Failure error={log.error} onRetry={log.reload}>
           <p>The notes of this bundle were not answered.</p>
         </Failure>
       )}
       {entry && (
         <>
-          <section className="notes-block" aria-labelledby="notes-h">
+          <section className="notes-block" aria-labelledby="notes-h" aria-busy={log.busy}>
             <div className="notes-bar">
               <h2 id="notes-h">The notes</h2>
               <div className="notes-controls">
                 <label className="bar-field">
                   <span>Window</span>
-                  <select value={windowDays} onChange={(e) => setWindowDays(Number(e.target.value))}>
+                  <select value={windowDays} onChange={(e) => setWindow({ days: Number(e.target.value), at: Date.now() })}>
                     {WINDOWS.map((w) => (
                       <option key={w.days} value={w.days}>
                         {w.label}
@@ -293,30 +330,37 @@ function BundleQueue({ slug }) {
               </div>
             </div>
             <p className="help" role="status">
-              {every.length === 0
+              {noNote
                 ? `No note yet in ${slug}.`
-                : filtering
-                  ? `${count(rows.length)} of the ${count(every.length)} newest notes: ${[windowWords, actor, words && `«${text.trim()}»`, waitingOnly && 'waiting only', OUTCOMES.find((o) => o.value === logFilter)?.said]
-                      .filter(Boolean)
-                      .join(' · ')}.`
-                  : `The newest ${count(every.length)} notes, the newest first.`}
-              {!filtering && waiting.length > 0 ? ` ${count(waiting.length)} of them wait.` : ''}
+                : none
+                  ? `No note of ${slug} waits.`
+                  : total === 0
+                    ? `No note of ${slug} is ${asked.join(' · ')}.`
+                  : `${total > every.length ? `The newest ${count(every.length)} of ${count(total)} notes` : `${count(total) === 1 ? 'The one note' : `All ${count(total)} notes`}, the newest first`}${asked.length > 0 ? `: ${asked.join(' · ')}` : ''}.`}
+              {!waitingOnly && waiting.length > 0 ? ` ${count(waiting.length)} of this page wait.` : ''}
+              {logFilter ? ` The funnel keeps this page's rows marked ${outcomeWords}: ${count(rows.length)}.` : ''}
             </p>
             {rows.length === 0 ? (
               <p className="state">
-                {every.length === 0 ? (
+                {noNote ? (
                   <>
-                    Agents add notes through <span className="mono">memory_remember</span>; they are listed here until an agent or a person marks them.
+                    No note yet in this bundle. Agents add notes through <span className="mono">memory_remember</span>; they are listed here until an agent or a person marks them.
                   </>
-                ) : filtering ? (
+                ) : none ? (
                   <>
-                    Nothing of the {count(every.length)} newest notes is{' '}
-                    {[windowWords, actor, words && `«${text.trim()}»`, waitingOnly && 'waiting', OUTCOMES.find((o) => o.value === logFilter)?.said].filter(Boolean).join(', ') || 'here'}
-                    . An older note is found by widening the window.
+                    Nothing waits in this bundle: every note is marked.{' '}
+                    <button type="button" className="btn btn-quiet btn-sm" onClick={() => setWaitingOnly(false)}>
+                      Every note
+                    </button>
+                  </>
+                ) : every.length === 0 ? (
+                  <>
+                    Nothing in {slug} is {asked.join(', ')}. An older note is found by widening the window; another actor&apos;s, or another wording, by the bar.
                     <button type="button" className="btn btn-quiet btn-sm" onClick={() => {
-                      setWindowDays(0)
+                      setWindow({ days: 0, at: 0 })
                       setActor('')
                       setText('')
+                      setWords('')
                       setWaitingOnly(false)
                       setLogFilter(null)
                     }}>
@@ -324,7 +368,7 @@ function BundleQueue({ slug }) {
                     </button>
                   </>
                 ) : (
-                  'No note yet in this bundle.'
+                  <>No note of this page is marked {outcomeWords}.</>
                 )}
               </p>
             ) : (
@@ -334,15 +378,17 @@ function BundleQueue({ slug }) {
                 ))}
               </ul>
             )}
-            {entry.episodes.length === limit && limit < MOST && (
+            {total > every.length && limit < MOST && (
               <p className="state-actions">
                 <button type="button" className="btn btn-quiet" onClick={() => setLimit(MOST)}>
-                  More (the newest {count(MOST)})
+                  More — the newest {count(MOST)} of {count(total)}
                 </button>
               </p>
             )}
-            {limit === MOST && entry.episodes.length === MOST && (
-              <p className="help">The newest {count(MOST)} are on this page; an older note is found by its number in the episode log of the API.</p>
+            {limit === MOST && total > every.length && (
+              <p className="help">
+                The newest {count(every.length)} of {count(total)} are on this page, the most the log&apos;s route answers; an older note is found by a narrower window, an actor or a text.
+              </p>
             )}
           </section>
           <MarkBar slug={slug} waiting={waiting} ticked={live} onTick={toggle} onMarked={marked} />
@@ -432,11 +478,13 @@ const MOST = 200
 function NoteRow({ slug, note: e, ticked, onTick, onOpen }) {
   const isWaiting = !e.outcome
   const out = OUTCOMES.find((o) => o.value === e.outcome)
-  // said is a marked note's outcome in words; became is the concept it
-  // became — the concepts that cite it (the mark's own paths are not on the
-  // log's row, and the row says so when none cites it).
+  // said is a marked note's outcome in words; named is the concept the mark
+  // itself named — the paths of an applied mark, the task of a review — and,
+  // failing that, the concepts that cite it (cited_by); an applied mark that
+  // names none says so.
   const said = !isWaiting && out ? `${e.outcome === 'applied' ? '✓ ' : e.outcome === 'review' ? '? ' : ''}${out.said}` : ''
-  const became = e.cited_by?.length ? e.cited_by.join(', ') : e.outcome === 'applied' ? 'the concept is not named on this row' : ''
+  const named = e.paths?.length ? e.paths.join(', ') : e.task ? e.task : ''
+  const became = named || (e.cited_by?.length ? `cited by ${e.cited_by.join(', ')}` : e.outcome === 'applied' ? 'the concept is not named on this row' : '')
   return (
     <li className={`note-row${isWaiting ? '' : ' note-marked'}`}>
       <span className="note-tick">
@@ -518,6 +566,27 @@ function NoteDialog({ slug, note, onClose }) {
                 </span>
               ))}
             </dd>
+          </>
+        )}
+        {note.paths?.length > 0 && (
+          <>
+            <dt>Written into</dt>
+            <dd>
+              {note.paths.map((path, i) => (
+                <span key={path} className="nowrap">
+                  {i > 0 && ', '}
+                  <Link className="mono" to={browseTo(slug, path)}>
+                    {path}
+                  </Link>
+                </span>
+              ))}
+            </dd>
+          </>
+        )}
+        {note.task && (
+          <>
+            <dt>Review task</dt>
+            <dd className="mono">{note.task}</dd>
           </>
         )}
         {note.cited_by?.length > 0 && (

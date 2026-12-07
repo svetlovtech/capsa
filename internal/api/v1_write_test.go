@@ -80,7 +80,7 @@ func TestV1Remember(t *testing.T) {
 	assert.Greater(t, int64(id), f.episode, "a new episode, after the fixture's")
 	w, err := f.svc.Authenticate(t.Context(), f.writer)
 	require.NoError(t, err)
-	log, err := f.svc.Episodes(t.Context(), w, slugOps, 50)
+	log, err := f.svc.Episodes(t.Context(), w, slugOps, store.EpisodeFilter{}, 50)
 	require.NoError(t, err)
 	found := false
 	for _, e := range log.Episodes {

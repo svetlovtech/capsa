@@ -66,7 +66,7 @@ func TestAuditFailureTakesTheWriteBack(t *testing.T) {
 	// A mark is a write too: its row refused, the episode stays in the queue.
 	_, err = svc.Consolidate(t.Context(), writer, "early-bundle", []int64{earlyEpisode}, OutcomeNoop, nil, "")
 	require.Error(t, err, "no mark without its row")
-	states, err := svc.Episodes(t.Context(), writer, "early-bundle", 10)
+	states, err := svc.Episodes(t.Context(), writer, "early-bundle", store.EpisodeFilter{}, 10)
 	require.NoError(t, err)
 	require.Len(t, states.Episodes, 1)
 	assert.Nil(t, states.Episodes[0].ConsolidatedAt, "the mark went back")

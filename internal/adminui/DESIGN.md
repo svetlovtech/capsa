@@ -242,13 +242,15 @@ count and age, and the funnel's two figures **as keys on one line** — the wire
 Out in 30 days …» — with the charts and the tables behind them: above the fold at 1440 the bar
 and the first six rows. The differences, a line each:
 
-- **The bar filters the page, not the server.** The log's route takes a limit alone; the window,
-  the actor and the text keep the rows the page has — the newest fifty, «More» to two hundred.
-  A window over the whole log is the route's to take (`?since=`, `?actor=`, `?q=` over every
-  note, marked or not; the inbox's `q` finds the waiting ones alone).
-- **«The concept it became» is the concepts that cite it.** A marked row carries `cited_by`;
-  the mark's own `paths` and `task` are not on the log's row, and a note marked written with no
-  concept citing it says so.
+- **The bar is the server's** (2026-12-07; it filtered the page before). The log's route takes
+  `since`, `actor`, `q` and `waiting` over every note, marked or not, and answers `total` — how
+  many the same filters match: the page says «the newest 50 of N», «More» goes to two hundred
+  and then names where it stops (the route's most). The text is asked after a pause in typing,
+  and the page keeps the last answer while the next is read. The one filter left on the page is
+  the funnel's outcome — the rows it holds.
+- **«The concept it became» is the mark's own.** A marked row carries the mark's `paths` (an
+  applied mark) or `task` (a review); `cited_by` stays beside them — the concepts that cite the
+  note — and an applied mark that names none says so.
 - **The narrow screen's bar is one column**, its four controls stacked — not one control.
 - **The rail says Notes**, the route stays `/queue`; Today's and State's ways in say notes.
 
