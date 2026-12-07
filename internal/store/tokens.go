@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	helix "github.com/helixdb/helix-db/sdks/go"
 
@@ -101,18 +102,29 @@ func (r *Repo) CreateTokenWithGroups(ctx context.Context, name, hash, prefix str
 	if err != nil {
 		return nil, fmt.Errorf("create token: %w", err)
 	}
-	made, _, err := ans.Row("_made")
+	tok.CreatedAt, err = createdAtOf(ans, "_made")
 	if err != nil {
-		return nil, fmt.Errorf("create token: the token's creation time did not come back: %w", err)
+		return nil, err
+	}
+	return tok, nil
+}
+
+// createdAtOf reads the creation time a create answers in the same request —
+// the server's clock set it — from the node the request projected under
+// name: the row and its `created_at`, or an error when the answer did not
+// bring it back.
+func createdAtOf(ans *Answer, name string) (time.Time, error) {
+	made, _, err := ans.Row(name)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("create token: the token's creation time did not come back: %w", err)
 	}
 	if made == nil {
-		return nil, errors.New("create token: the token's creation time did not come back")
+		return time.Time{}, errors.New("create token: the token's creation time did not come back")
 	}
 	if err := made.Err(); err != nil {
-		return nil, fmt.Errorf("create token: %w", err)
+		return time.Time{}, fmt.Errorf("create token: %w", err)
 	}
-	tok.CreatedAt = made.Time("created_at")
-	return tok, nil
+	return made.Time("created_at"), nil
 }
 
 // GetTokenByHash resolves a plaintext token's hash: the bearer gate's read,
