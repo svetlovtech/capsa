@@ -208,12 +208,6 @@ func TestDerivedFromWrite(t *testing.T) {
 	_, err = svc.bundle(ctx, "fresh")
 	assert.ErrorIs(t, err, ErrNoBundle, "a refused write creates no bundle")
 
-	// The scope rule holds as for every write: a Skill takes `skills`.
-	_, _, err = svc.PutConcept(ctx, writer, "kb", "skills/s", "---\ntype: Skill\nname: s\ndescription: d\n---\n", DerivedFrom([]int64{one}))
-	assert.ErrorIs(t, err, ErrForbidden)
-	_, err = svc.GetConcept(ctx, writer, "kb", "skills/s")
-	assert.ErrorIs(t, err, store.ErrNotFound)
-
 	// An import follows the file: the ids that are episodes of the bundle
 	// are linked, those of another installation are not.
 	four := remember(t, svc, writer, "imported", "a note of the bundle an import lands in")

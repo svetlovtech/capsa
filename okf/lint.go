@@ -37,7 +37,7 @@ const (
 // file it names, so it goes back to the caller and never into a log line.
 type Finding struct {
 	// Rule is a stable id of the registry, such as OKF-W006. OKF- rules cite
-	// the spec; CAPSA- rules cite the Task and Skill model of capsa.
+	// the spec; CAPSA- rules cite the Task model of capsa.
 	Rule     string   `json:"rule"`
 	Severity Severity `json:"severity"`
 	// Path is bundle-relative; "" is the bundle itself.
@@ -152,10 +152,6 @@ var registry = []Rule{
 		Description: "The bundle declares no okf_version, or one before 0.3: capsa reads it with the v0.3 rules and applies no earlier-version fallback."},
 	{ID: "OKF-I014", Name: "no-frontmatter", Severity: SeverityInfo, Section: "§3.2",
 		Description: "A .md file has no frontmatter: it is not a concept; capsa skips it on import, and memory_put refuses it."},
-	{ID: "CAPSA-E001", Name: "skill-name", Severity: SeverityError, Section: "capsa: Skill",
-		Description: "A Skill has no name: capsa cannot find or list it."},
-	{ID: "CAPSA-W001", Name: "skill-description", Severity: SeverityWarning, Section: "capsa: Skill",
-		Description: "A Skill has no description: an agent cannot tell when to use it. Fixable from the first prose line."},
 	{ID: "CAPSA-W002", Name: "task-status", Severity: SeverityWarning, Section: "capsa: Task",
 		Description: "A Task status is not one of open, in_progress, done, failed, cancelled."},
 	{ID: "CAPSA-W003", Name: "task-depends-on", Severity: SeverityWarning, Section: "capsa: Task",

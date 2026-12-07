@@ -319,11 +319,11 @@ func TestToolGroupsConfig(t *testing.T) {
 		"one group":  {"memory", []string{"memory"}},
 		"padded":     {" memory , lint ", []string{"lint", "memory"}},
 		"duplicate":  {"lint,lint", []string{"lint", "memory"}},
-		"two groups": {"tasks,skills", []string{"memory", "skills", "tasks"}},
+		"two groups": {"tasks,lint", []string{"lint", "memory", "tasks"}},
 		// The consolidation queue is a group of its own: on by default, out
 		// of the catalog for an installation whose agents never consolidate.
 		"the queue alone":   {" consolidate ,memory", []string{"consolidate", "memory"}},
-		"without the queue": {"memory,tasks,skills,lint", []string{"lint", "memory", "skills", "tasks"}},
+		"without the queue": {"memory,tasks,lint", []string{"lint", "memory", "tasks"}},
 		"empty":             {",", mcp.AllGroups},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -335,6 +335,10 @@ func TestToolGroupsConfig(t *testing.T) {
 	}
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_TOOLS": "memory,notes"}), `unknown tool group "notes"`)
 	assert.Contains(t, refusal(t, map[string]string{"CAPSA_TOOLS": "Memory"}), `unknown tool group "Memory"`)
+	// The group that left with Skills is an unknown one, and the message says it was removed.
+	removed := refusal(t, map[string]string{"CAPSA_TOOLS": "memory,skills"})
+	assert.Contains(t, removed, `unknown tool group "skills"`)
+	assert.Contains(t, removed, "removed")
 	// A Config built by hand: nothing is every group, an unknown one is refused.
 	assert.NoError(t, (&Config{HelixURL: "http://127.0.0.1:6969"}).Validate())
 	assert.ErrorContains(t, (&Config{HelixURL: "http://127.0.0.1:6969", Tools: []string{"memory", "notes"}}).Validate(), "unknown tool group")

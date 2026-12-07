@@ -83,7 +83,7 @@ func TestWrapAdminAdmitsASession(t *testing.T) {
 			require.Equal(t, http.StatusOK, rec.Code, "admitted: %s", rec.Body.String())
 			require.NotNil(t, got, "the token is in the context")
 			assert.NotEmpty(t, got.ID, "the session's id: a task it claims is held by that session")
-			assert.Equal(t, []string{store.ScopeAdmin}, got.Scopes, "the admin scope alone: skills is not implied")
+			assert.Equal(t, []string{store.ScopeAdmin}, got.Scopes, "the admin scope alone")
 			assert.True(t, got.AllBundles, "no bundle restriction")
 			assert.Equal(t, "user:", got.Name[:5], "named by the user's id, not read on the request path")
 			assert.Empty(t, rec.Header().Values("Set-Cookie"), "a live session is left as it is")
@@ -97,11 +97,11 @@ func TestWrapAdminAdmitsASession(t *testing.T) {
 	require.NotNil(t, got)
 
 	// A scope the session does not carry is refused, as a token's would be.
-	strict := WrapAdmin(svc, store.ScopeSkills, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		t.Error("a session has no skills scope")
+	strict := WrapAdmin(svc, store.ScopeWrite, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("a session has no write scope")
 	}))
 	assertRefusal(t, send(t, strict, "127.0.0.1:8116", "127.0.0.1:4000", theCookie(token)), http.StatusForbidden,
-		`this token (`+got.Name+`) has no "skills" scope`)
+		`this token (`+got.Name+`) has no "write" scope`)
 }
 
 // originOnly carries the cookie with an Origin header and no fetch header.
