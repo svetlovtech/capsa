@@ -267,63 +267,87 @@ func askShape(ctx context.Context, svc *service.Service, tok *store.Token, q Que
 	if sh == nil {
 		sh = NewShape(arm)
 	}
-	leg := func(mode, text string) (*service.Result, error) {
-		res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: mode, SkipRerank: true})
-		if err != nil {
-			// The reason names no query: the service's never do (rule 1).
-			return nil, fmt.Errorf("the search: %w", err)
-		}
-		want := ModeVector
-		if mode == service.ModeWord {
-			want = ModeFTS
-		}
-		if res.Mode != want {
-			return nil, fmt.Errorf("%w: the %s leg answered as %s", ErrLegFellBack, mode, res.Mode)
-		}
-		return res, nil
-	}
 	switch arm {
 	case ArmCap2:
-		res, err := leg(service.ModeVector, q.Question)
-		if err != nil {
-			return nil, err
-		}
-		res.Hits, res.Mode = Cap(res.Hits, CapPerFolder), CapMode
-		return res, nil
+		return shapeCap(ctx, svc, tok, q, limit)
 	case ArmAll:
-		res, err := leg(service.ModeWord, q.Question)
-		if err != nil {
-			return nil, err
-		}
-		leg := res.Hits
-		if kept, ok := All(leg, q.Question); ok {
-			res.Hits, res.Mode = kept, AllMode
-		} else {
-			sh.fallback++
-		}
-		if err := sh.rare(ctx, svc, tok, q, leg, limit); err != nil {
-			return nil, err
-		}
-		return res, nil
+		return shapeAll(ctx, svc, tok, q, limit, sh)
 	case ArmKwMin:
-		var answers [][]service.Hit
-		for kw := range strings.FieldsSeq(q.Question) {
-			res, err := leg(service.ModeVector, kw)
-			if err != nil {
-				// A keyword the provider could not embed: counted, and the
-				// minimum is taken over the ones embedded.
-				sh.failed++
-				continue
-			}
-			sh.asked++
-			answers = append(answers, res.Hits)
-		}
-		if len(answers) == 0 {
-			sh.none++
-		}
-		return &service.Result{Mode: KwMinMode, Hits: KwMin(answers)}, nil
+		return shapeKwMin(ctx, svc, tok, q, limit, sh)
 	}
 	return nil, fmt.Errorf("%w: %q — %s", ErrUnknownArm, arm, strings.Join(ShapeArms, ", "))
+}
+
+// askLeg is one leg's search under a shape arm: by name, as a server without
+// a reranker answers it (SkipRerank: the arm is without a model), and a leg
+// that answered as another refuses the arm.
+func askLeg(ctx context.Context, svc *service.Service, tok *store.Token, mode, text string, limit int) (*service.Result, error) {
+	res, err := svc.Search(ctx, tok, &service.Query{Text: text, Limit: limit, Mode: mode, SkipRerank: true})
+	if err != nil {
+		// The reason names no query: the service's never do (rule 1).
+		return nil, fmt.Errorf("the search: %w", err)
+	}
+	want := ModeVector
+	if mode == service.ModeWord {
+		want = ModeFTS
+	}
+	if res.Mode != want {
+		return nil, fmt.Errorf("%w: the %s leg answered as %s", ErrLegFellBack, mode, res.Mode)
+	}
+	return res, nil
+}
+
+// shapeCap is the cap arm's answer: the vector leg's, capped per folder.
+func shapeCap(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int) (*service.Result, error) {
+	res, err := askLeg(ctx, svc, tok, service.ModeVector, q.Question, limit)
+	if err != nil {
+		return nil, err
+	}
+	res.Hits, res.Mode = Cap(res.Hits, CapPerFolder), CapMode
+	return res, nil
+}
+
+// shapeAll is the all arm's answer: the word leg's, kept where every keyword
+// of the question is met — or the leg's own, the fallback counted — and the
+// question's rare words asked apart.
+func shapeAll(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, sh *Shape) (*service.Result, error) {
+	res, err := askLeg(ctx, svc, tok, service.ModeWord, q.Question, limit)
+	if err != nil {
+		return nil, err
+	}
+	leg := res.Hits
+	if kept, ok := All(leg, q.Question); ok {
+		res.Hits, res.Mode = kept, AllMode
+	} else {
+		sh.fallback++
+	}
+	if err := sh.rare(ctx, svc, tok, q, leg, limit); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// shapeKwMin is the keywords arm's answer: the vector leg asked for each
+// keyword of the question, the minimum over the answers. A keyword the
+// provider could not embed is counted, and the minimum is taken over the ones
+// embedded.
+func shapeKwMin(ctx context.Context, svc *service.Service, tok *store.Token, q Question, limit int, sh *Shape) (*service.Result, error) {
+	var answers [][]service.Hit
+	for kw := range strings.FieldsSeq(q.Question) {
+		res, err := askLeg(ctx, svc, tok, service.ModeVector, kw, limit)
+		if err != nil {
+			// A keyword the provider could not embed: counted, and the
+			// minimum is taken over the ones embedded.
+			sh.failed++
+			continue
+		}
+		sh.asked++
+		answers = append(answers, res.Hits)
+	}
+	if len(answers) == 0 {
+		sh.none++
+	}
+	return &service.Result{Mode: KwMinMode, Hits: KwMin(answers)}, nil
 }
 
 // rare asks a question's rare words apart — two, then three — of the words
