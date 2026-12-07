@@ -46,6 +46,13 @@ export function statusKind(status, type) {
   return ''
 }
 
+// isCurrent says whether a concept is current knowledge — the store's own
+// rule of a listing: draft or stable, and not a Task, whose status is a
+// lifecycle and so never one of the two.
+export function isCurrent(status, type) {
+  return type !== 'Task' && (status === 'draft' || status === 'stable')
+}
+
 // conceptLink resolves a markdown link against the concept it sits in: a
 // bundle-relative path to a .md file, or to a path without an extension (an
 // OKF concept id). Anything else — other schemes, anchors, files of another

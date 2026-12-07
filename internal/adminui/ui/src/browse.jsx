@@ -8,7 +8,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { api, ApiError } from './api.js'
 import { Link, NavContext, setLeaveGuard } from './router.jsx'
-import { Frontmatter, Reader, browseTo, derivedFrom, splitFile, statusKind, statusWord } from './reader.jsx'
+import { Frontmatter, Reader, browseTo, derivedFrom, isCurrent, splitFile, statusKind, statusWord } from './reader.jsx'
 import { Alert, Dialog, Failure, Loading, Panes, View, When } from './ui.jsx'
 import './browse.css'
 
@@ -577,21 +577,31 @@ function ConceptPane({ slug, path, refreshKey, editing, onEdit, onEditEnd, onSav
   )
 }
 
-// Catalogue is the bundle's concepts: filtered by type, status and prefix,
-// the current ones unless "Include not current" is on, sorted in place.
+// Catalogue is the bundle, whole: its concepts and its tasks, each with its
+// chip. The listing is always read whole (include_deprecated=true carries the
+// deprecated and the tasks), and the filters are the page's own over the rows
+// it read — type, status and prefix, and «Current only» (isCurrent), off by
+// default — sorted in place.
 function Catalogue({ slug, current, refreshKey }) {
   const [typed, setTyped] = useState('')
   const [prefix, setPrefix] = useState('')
   const [type, setType] = useState('')
   const [status, setStatus] = useState('')
-  const [all, setAll] = useState(false)
+  const [currentOnly, setCurrentOnly] = useState(false)
   const [sort, setSort] = useState({ key: 'path', dir: 1 })
-  const q = useFetch(`${apiBase(slug)}/concepts?prefix=${enc(prefix)}&include_deprecated=${all}`, refreshKey)
+  const q = useFetch(`${apiBase(slug)}/concepts?prefix=${enc(prefix)}&include_deprecated=true`, refreshKey)
   useEffect(() => setSort({ key: 'path', dir: 1 }), [slug])
-  const types = [...new Set((q.data?.concepts || []).map((c) => c.type).filter(Boolean))].sort()
-  const statuses = [...new Set((q.data?.concepts || []).map((c) => statusWord(c.status, c.type)).filter(Boolean))].sort()
-  const rows = (q.data?.concepts || [])
-    .filter((c) => (!type || c.type === type) && (!status || statusWord(c.status, c.type) === status))
+  const read = q.data?.concepts || []
+  const filtered = Boolean(prefix || type || status || currentOnly)
+  const types = [...new Set(read.map((c) => c.type).filter(Boolean))].sort()
+  const statuses = [...new Set(read.map((c) => statusWord(c.status, c.type)).filter(Boolean))].sort()
+  const rows = read
+    .filter(
+      (c) =>
+        (!type || c.type === type) &&
+        (!status || statusWord(c.status, c.type) === status) &&
+        (!currentOnly || isCurrent(c.status, c.type)),
+    )
     .sort((a, b) => {
       const x = a[sort.key]
       const y = b[sort.key]
@@ -629,21 +639,21 @@ function Catalogue({ slug, current, refreshKey }) {
             ))}
           </select>
         </div>
-        <label className="check">
-          <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
-          Include not current
+        <label className="check" title="Draft and stable concepts; a task's status is its lifecycle, so no task is current">
+          <input type="checkbox" checked={currentOnly} onChange={(e) => setCurrentOnly(e.target.checked)} />
+          Current only
         </label>
       </form>
       {q.error && <Failure error={q.error} onRetry={q.reload} />}
       {!q.error && !q.data && <Loading what="the catalogue" />}
       {q.data && rows.length === 0 && (
         <p className="state">
-          {prefix || type || status
-            ? 'Nothing matches these filters. Include the concepts that are not current, or clear them.'
+          {filtered
+            ? 'Nothing matches these filters. Clear them to see the whole bundle.'
             : 'This bundle has no concept yet. New concept is the way in.'}
         </p>
       )}
-      {q.data && rows.length === 0 && (prefix || type || status) && (
+      {q.data && rows.length === 0 && filtered && (
         <button
           type="button"
           className="btn btn-quiet"
@@ -652,6 +662,7 @@ function Catalogue({ slug, current, refreshKey }) {
             setPrefix('')
             setType('')
             setStatus('')
+            setCurrentOnly(false)
           }}
         >
           Clear the filters
