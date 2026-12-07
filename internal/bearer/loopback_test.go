@@ -49,7 +49,7 @@ func takes(route LoopbackRoute, method string) bool {
 	return method == route.Method || (route.Method == http.MethodGet && method == http.MethodHead)
 }
 
-// The gate before the method match (the acceptance test's finding P9): from
+// The gate before the method match: from
 // a peer that is not loopback, every method on every loopback-only route
 // answers what an unknown path answers — the status, the headers, the body
 // — and nothing of the route's runs. Before the twin, GET /api/admin/login
