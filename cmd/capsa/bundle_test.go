@@ -32,7 +32,6 @@ const (
 	cmdImport    = "import"
 	cmdExport    = "export"
 	flagDir      = "--dir"
-	flagSkills   = "--skills"
 	slugSmoke    = "smoke"
 	keyEmbedding = "embedding"
 	keyData      = "data"
@@ -188,7 +187,6 @@ func TestExportSinceCommand(t *testing.T) {
 	}{
 		{"a cursor that is not one", []string{cmdExport, flagSlug, slugSmoke, flagDir, mirror, "--since=yesterday"}},
 		{"a negative cursor", []string{cmdExport, flagSlug, slugSmoke, flagDir, mirror, "--since=-1"}},
-		{"with --skills", []string{cmdExport, flagSlug, slugSmoke, flagDir, mirror, "--since", "5", flagSkills}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			code, out := runArgs(t, tt.args...)
@@ -453,107 +451,6 @@ func TestIndexAnswersWhatItDidBeforeItFails(t *testing.T) {
 	bundles, _ := mustJSON(t, out)["bundles"].([]any)
 	require.Len(t, bundles, 1)
 	assert.InDelta(t, pending-128, bundles[0].(map[string]any)["pending_chunks"], 1e-9, "the rest still waits")
-}
-
-// skillsFixture is the directory of Agent Skills under testdata.
-func skillsFixture(t *testing.T) string {
-	t.Helper()
-	dir, err := filepath.Abs("../../testdata/skills")
-	require.NoError(t, err)
-	return dir
-}
-
-// `capsa import --skills` and `capsa export --skills`: the flags, the usage
-// errors, one JSON document each, and the empty-directory rule of the export.
-func TestImportExportSkillsCommands(t *testing.T) {
-	clearSettings(t)
-	scratch(t)
-	src := skillsFixture(t)
-
-	for name, args := range map[string][]string{
-		"skills with wrap":      {cmdImport, flagDir, src, flagSlug, "harbor", flagSkills, "--wrap"},
-		"skills without a slug": {cmdImport, flagDir, src, flagSkills},
-		"skills without a dir":  {cmdExport, flagSlug, "harbor", flagSkills},
-	} {
-		t.Run(name, func(t *testing.T) {
-			code, out := runArgs(t, args...)
-			assert.Equal(t, exitUsage, code)
-			assert.Empty(t, out.stdout)
-		})
-	}
-
-	code, out := runArgs(t, cmdImport, flagDir, src, flagSlug, "harbor", flagSkills, "--index=false")
-	require.Equal(t, exitOK, code, out.stderr)
-	got := oneJSONDocument(t, out)
-	assert.EqualValues(t, 3, got["skills"])
-	assert.EqualValues(t, 3, got["created"])
-	assert.EqualValues(t, 6, got["files"])
-	assert.EqualValues(t, 0, got["embedded"])
-	assert.EqualValues(t, 3, got["pending_chunks"])
-	assert.NotContains(t, out.stdout, "concepts", "the skills report has no bundle fields")
-
-	// With the indexing step and no endpoint: one document, the reason on stderr.
-	code, out = runArgs(t, cmdImport, flagDir, src, flagSlug, "harbor", "-k")
-	require.Equal(t, exitOK, code, out.stderr)
-	got = oneJSONDocument(t, out)
-	assert.EqualValues(t, 3, got["unchanged"], "the same folders again")
-	assert.EqualValues(t, 0, got["embedded"])
-	assert.EqualValues(t, 3, got["pending_chunks"])
-	assert.Contains(t, out.stderr, "no embeddings endpoint configured")
-
-	// export --skills: an empty directory, or none yet.
-	out1 := filepath.Join(t.TempDir(), "harbor")
-	code, out = runArgs(t, cmdExport, flagSlug, "harbor", flagDir, out1, flagSkills)
-	require.Equal(t, exitOK, code, out.stderr)
-	got = oneJSONDocument(t, out)
-	assert.EqualValues(t, 3, got["skills"])
-	assert.EqualValues(t, 6, got["files"])
-	assert.Equal(t, "harbor", got["slug"])
-	for _, rel := range []string{"deploy/SKILL.md", "deploy/scripts/rollout.sh", "triage/SKILL.md", "triage/assets/.env.example", "release-notes/SKILL.md"} {
-		_, err := os.Stat(filepath.Join(out1, filepath.FromSlash(rel)))
-		require.NoError(t, err, rel)
-	}
-	same, err := os.ReadFile(filepath.Join(out1, "deploy", "SKILL.md"))
-	require.NoError(t, err)
-	source, err := os.ReadFile(filepath.Join(src, "deploy", "SKILL.md"))
-	require.NoError(t, err)
-	assert.Equal(t, source, same, "a SKILL.md that had the type comes back byte for byte")
-
-	// A directory that is not empty: refused with exit 1 unless --yes; the
-	// shorthand works for the flag too.
-	out2 := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(out2, "mine.txt"), []byte("keep"), 0o600))
-	code, out = runArgs(t, cmdExport, flagSlug, "harbor", flagDir, out2, flagSkills)
-	assert.Equal(t, exitFail, code)
-	assert.Contains(t, out.stderr, "export: capsa: directory is not empty")
-	assert.Contains(t, out.stderr, "rerun with --yes")
-	assert.Empty(t, out.stdout)
-	entries, err := os.ReadDir(out2)
-	require.NoError(t, err)
-	assert.Len(t, entries, 1, "nothing was written")
-	code, out = runArgs(t, cmdExport, flagSlug, "harbor", flagDir, out2, "-k", "-y")
-	require.Equal(t, exitOK, code, out.stderr)
-	assert.EqualValues(t, 3, oneJSONDocument(t, out)["skills"])
-	kept, err := os.ReadFile(filepath.Join(out2, "mine.txt"))
-	require.NoError(t, err)
-	assert.Equal(t, "keep", string(kept), "what was there stays")
-
-	// A bad file in the directory, an unknown bundle.
-	bad := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(bad, "s"), 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(bad, "s", "SKILL.md"), []byte("---\ndescription: d\n---\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(bad, "s", "logo.png"), []byte{0x89, 'P', 'N', 'G', 0}, 0o600))
-	code, out = runArgs(t, cmdImport, flagDir, bad, flagSlug, "ghost", flagSkills)
-	assert.Equal(t, exitFail, code)
-	assert.Contains(t, out.stderr, "error: import:")
-	assert.Contains(t, out.stderr, "skill folder s: okf: skill folder: logo.png: not text", "the folder and the file are named, once each")
-	assert.Empty(t, out.stdout)
-	code, out = runArgs(t, "stats")
-	require.Equal(t, exitOK, code)
-	assert.NotContains(t, out.stdout, "ghost")
-	code, out = runArgs(t, cmdExport, flagSlug, "ghost", flagDir, t.TempDir(), flagSkills)
-	assert.Equal(t, exitFail, code)
-	assert.Contains(t, out.stderr, "export:")
 }
 
 // `capsa import` leaves a claimed task alone and says so: the document on

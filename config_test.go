@@ -361,11 +361,11 @@ func TestToolGroupsConfig(t *testing.T) {
 		"one group":  {groupMemory, []string{groupMemory}},
 		"padded":     {" memory , lint ", []string{groupLint, groupMemory}},
 		"duplicate":  {"lint,lint", []string{groupLint, groupMemory}},
-		"two groups": {"tasks,skills", []string{groupMemory, "skills", "tasks"}},
+		"two groups": {"tasks,lint", []string{groupLint, groupMemory, "tasks"}},
 		// The consolidation queue is a group of its own: on by default, out
 		// of the catalog for an installation whose agents never consolidate.
 		"the queue alone":   {" consolidate ,memory", []string{"consolidate", groupMemory}},
-		"without the queue": {"memory,tasks,skills,lint", []string{groupLint, groupMemory, "skills", "tasks"}},
+		"without the queue": {"memory,tasks,lint", []string{groupLint, groupMemory, "tasks"}},
 		"empty":             {",", mcp.AllGroups},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -377,6 +377,10 @@ func TestToolGroupsConfig(t *testing.T) {
 	}
 	assert.Contains(t, refusal(t, map[string]string{envTools: "memory,notes"}), `unknown tool group "notes"`)
 	assert.Contains(t, refusal(t, map[string]string{envTools: "Memory"}), `unknown tool group "Memory"`)
+	// The group that left with Skills is an unknown one, and the message says it was removed.
+	removed := refusal(t, map[string]string{envTools: "memory,skills"})
+	assert.Contains(t, removed, `unknown tool group "skills"`)
+	assert.Contains(t, removed, "removed")
 	// A Config built by hand: nothing is every group, an unknown one is refused.
 	require.NoError(t, (&Config{HelixURL: urlLocalHelix}).Validate())
 	require.ErrorContains(t, (&Config{HelixURL: urlLocalHelix, Tools: []string{groupMemory, "notes"}}).Validate(), "unknown tool group")

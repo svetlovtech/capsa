@@ -57,7 +57,7 @@ type GrepPage struct {
 }
 
 // Grep finds the lines of the bundle's concepts that hold the needle as
-// written — current or not, a Task or a Skill alike: a literal match has no
+// written — current or not, a Task alike: a literal match has no
 // status. The needle's bounds are refused before any request. The token's
 // restriction holds as in every search: a bundle it may not read answers
 // ErrNoBundle, like an unknown one, and the store searches the bundle asked

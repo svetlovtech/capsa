@@ -65,15 +65,14 @@ func TestMCPCmdOverStdio(t *testing.T) {
 	require.NoError(t, err)
 	tools, err := cs.ListTools(t.Context(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 19, "a read+write token's tools: task_note joined the writer's (P3b)")
+	require.Len(t, tools.Tools, 17, "a read+write token's tools")
 	assert.Equal(t, "memory_search", tools.Tools[0].Name)
 	res, err := cs.CallTool(t.Context(), &gomcp.CallToolParams{Name: "memory_whoami", Arguments: map[string]any{}})
 	require.NoError(t, err)
 	require.False(t, res.IsError)
 	assert.Contains(t, res.Content[0].(*gomcp.TextContent).Text, `"name":"agent"`)
-	res, err = cs.CallTool(t.Context(), &gomcp.CallToolParams{Name: "skill_put", Arguments: map[string]any{"bundle": "ops", "name": "x", "description": "d", "body": "b"}})
-	require.NoError(t, err)
-	assert.True(t, res.IsError, "a tool the token's scopes leave out is refused")
+	_, err = cs.CallTool(t.Context(), &gomcp.CallToolParams{Name: "memory_grep", Arguments: map[string]any{}})
+	require.ErrorContains(t, err, "unknown tool", "a tool of a group the server does not hold is not callable")
 
 	// The client goes away (closing its ends of the pipes): the server ends
 	// with success.

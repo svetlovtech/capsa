@@ -13,9 +13,6 @@ const (
 	sName       = "s.md"
 	uName       = "u.md"
 	readmeName  = "README.md"
-	txtName     = "a.txt"
-	escapesName = "../a.txt"
-	envExPath   = "assets/.env.example"
 
 	// Concept ids and link targets.
 	tasksA      = "tasks/a"
@@ -28,24 +25,14 @@ const (
 	joyPath     = "services/joy.md"
 	joyName     = "joy.md"
 	pctName     = "my%20concept.md"
-	rolloutPath = "scripts/rollout.sh"
 
-	// Types, skills and headings.
+	// Types and headings.
 	skillDeploy   = "deploy"
-	deployCap     = "Deploy"
 	playbookType  = "Playbook"
 	headingTitle  = "Title"
 	noFrontmatter = "no frontmatter"
-	descRequired  = "a description is required"
 	wantAbsent    = "absent"
-
-	// The wants of the skill-folder path checks.
-	reasonEmpty      = "empty"
-	reasonEscapes    = "escapes"
-	reasonNormalForm = "normal form"
-	reasonControl    = "control character"
-	reasonNotText    = "not text"
-	reasonSymlink    = "symbolic link"
+	reasonEmpty   = "empty"
 
 	// Frontmatter fragments and MIME types.
 	fmOpen       = "---\n"
@@ -53,9 +40,6 @@ const (
 	fmBadType    = "---\ntype: [oops\n---\n"
 	fmTypeX      = "type: x\n"
 	fmTypeXDoc   = "---\ntype: x\n---\n"
-	skillPathS   = "s/SKILL.md"
-	mimeMarkdown = "text/markdown"
-	mimePlain    = "text/plain"
 
 	// Rule ids and finding keys named more than twice.
 	ruleW006      = "OKF-W006"

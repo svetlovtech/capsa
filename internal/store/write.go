@@ -288,9 +288,9 @@ func (c *counterLane) firstVar() string { return "_first" + c.suffix() }
 // lane is a variable of this request; "" stands for a write that is never
 // refused — an audit row on its own.
 //
-// A request can record more than one row — a skill's files, then the skill
-// itself: one CounterIf and one AuditIf per row, each pair under its lane,
-// the rows in the order the feed must show them.
+// A request can record more than one row: one CounterIf and one AuditIf per
+// row, each pair under its lane, the rows in the order the feed must show
+// them.
 func (w *writeBatch) CounterIf(lane, name string) *writeBatch {
 	c := &counterLane{lane: lane, n: len(w.audits)}
 	param := w.Str("_counter"+c.suffix(), name)

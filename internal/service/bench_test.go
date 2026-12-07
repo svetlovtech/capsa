@@ -21,7 +21,7 @@ import (
 func BenchmarkFixBundle1000(b *testing.B) {
 	client := testdb.New(b)
 	svc := New(store.New(client), nil, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{})
-	writer := &store.Token{Name: "bench", Scopes: []string{store.ScopeWrite, store.ScopeSkills}}
+	writer := &store.Token{Name: "bench", Scopes: []string{store.ScopeWrite}}
 	bundle, err := svc.CreateBundle(context.Background(), "bench", "bench", "", "")
 	if err != nil {
 		b.Fatal(err)

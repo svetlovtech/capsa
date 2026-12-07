@@ -1,6 +1,8 @@
 package bearer
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -143,6 +145,38 @@ func TestWrapAccepts(t *testing.T) {
 			assert.Equal(t, "through", rec.Body.String())
 		})
 	}
+}
+
+// A token is never locked out by a removed scope (Skills left capsa,
+// CHANGELOG, «Removed»): the token of a past build whose stored scopes carry
+// `skills` still authenticates, and its other scopes hold — the gate asks of
+// a token a scope that exists, and a name that matches none is never asked
+// for. A scope the token never had is refused as before.
+func TestWrapIgnoresAScopeThatNoLongerExists(t *testing.T) {
+	client := testdb.New(t)
+	r := store.New(client)
+	svc := service.New(r, embed.NewFake(store.VectorDim), slog.New(slog.DiscardHandler), service.Config{})
+	const plaintext = "mem_legacy0000000000000000000000"
+	sum := sha256.Sum256([]byte(plaintext))
+	tok, err := r.CreateToken(t.Context(), "legacy", hex.EncodeToString(sum[:]), plaintext[:12],
+		[]string{store.ScopeRead, store.ScopeWrite, "skills"}, nil, nil)
+	require.NoError(t, err)
+	got, err := svc.Authenticate(t.Context(), plaintext)
+	require.NoError(t, err, "a stored scope that no longer exists refuses nothing")
+	assert.Equal(t, tok.ID, got.ID)
+	assert.Equal(t, []string{store.ScopeRead, store.ScopeWrite, "skills"}, got.Scopes, "the scopes as they were stored")
+
+	var through *store.Token
+	h := Wrap(svc, store.ScopeWrite, http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		through = From(req.Context())
+	}))
+	rec := call(t, h, "Bearer "+plaintext)
+	require.NotNil(t, through, "its other scopes hold")
+	assert.Equal(t, http.StatusOK, rec.Code)
+	none := Wrap(svc, store.ScopeAdmin, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("a scope the token never had is refused")
+	}))
+	assertRefusal(t, call(t, none, "Bearer "+plaintext), http.StatusForbidden, `this token (legacy) has no "admin" scope`)
 }
 
 // A token store that fails answers 503, not 403: "invalid token" made agents

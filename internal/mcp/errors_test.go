@@ -22,7 +22,6 @@ func TestErrorsSayWhatToDoNext(t *testing.T) {
 	f.put(t, "ops", "tasks/third", "---\ntype: Task\ntitle: Third\n---\nThree.\n")
 	reader := f.endpoint(t, f.plain["reader"])
 	writer := f.endpoint(t, f.plain["writer"])
-	f.endpoint(t, f.plain["skill"]).must("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b"}`)
 	one, _, err := f.svc.CreateToken(t.Context(), "test", "ops-only", []string{store.ScopeRead}, []string{"ops"})
 	require.NoError(t, err)
 
@@ -35,8 +34,6 @@ func TestErrorsSayWhatToDoNext(t *testing.T) {
 			"Error: memory_get: not found: ops/Beacon; " + paths, reader},
 		{"a wrong path form", "memory_get", `{"bundle":"ops","path":" Notes/Beacon.md "}`,
 			"Error: memory_get: not found: ops/Notes/Beacon; " + paths, reader},
-		{"an unknown skill", "skill_get", `{"bundle":"ops","name":"ghost"}`,
-			"Error: skill_get: not found: ops/ghost; skill_list shows the skills of ops", reader},
 		{"an edit of a missing path", "memory_edit", `{"bundle":"ops","path":"notes/ghost","section":"X","content":"x"}`,
 			"Error: memory_edit: not found: ops/notes/ghost; " + paths, writer},
 		{"a deprecate of a missing path", "memory_deprecate", `{"bundle":"ops","path":"notes/ghost"}`,
@@ -111,6 +108,4 @@ func TestWriteAnswerCarriesLintCounts(t *testing.T) {
 	appended := e.must("memory_edit", `{"bundle":"ops","path":"notes/ugly","section":"More","content":"y","append":true}`)
 	assert.Equal(t, warned, appended["lint"], "counted on the file as the edit left it")
 
-	skill := f.endpoint(t, f.plain["skill"]).must("skill_put", `{"bundle":"ops","name":"deploy","description":"d","body":"b"}`)
-	assert.NotContains(t, skill, "lint")
 }

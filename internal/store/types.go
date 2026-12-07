@@ -127,20 +127,6 @@ type UpsertConceptResult struct {
 	Version int   `json:"version"`
 	// Created is true when the concept did not exist before the write.
 	Created bool `json:"created"`
-	// Files says what the replacement of the skill's files did, as the
-	// request itself answers it: nil when the write carried no files.
-	Files *SkillsAudit `json:"files,omitempty"`
-}
-
-// SkillsAudit is what a replacement of a skill's files did — the counts the
-// audit row `skill.replace_files` carries, read from the request and never
-// from the read before it.
-type SkillsAudit struct {
-	// Written is how many files the write stored.
-	Written int `json:"written"`
-	// Removed are the paths of the files that were there and are gone, in
-	// path order.
-	Removed []string `json:"removed,omitempty"`
 }
 
 // LinkInput is one OKF link of a concept — link, source, resource,
@@ -149,13 +135,6 @@ type SkillsAudit struct {
 type LinkInput struct {
 	Kind string `json:"kind"`
 	Path string `json:"path"`
-}
-
-// SkillFileSet is a skill's files as a write carries them: they replace the
-// skill's files in the same request as the skill. An empty set removes every
-// file.
-type SkillFileSet struct {
-	Files []SkillFileInput `json:"files"`
 }
 
 // WriteOptions is what a concept write is made conditional on, and what it
@@ -197,9 +176,6 @@ type WriteOptions struct {
 	// each to the concept is written in the same request and the old ones
 	// are replaced (nil: the edges stay as they are).
 	DerivedFrom []int64
-	// Files, when not nil, replaces the skill's files in the same request
-	// (nil: they stay).
-	Files *SkillFileSet
 	// Audit, when set, is the row the write records with itself, in the same
 	// request: a change the feed shows is never without its row, and a row
 	// that cannot be written takes the write back with it.
@@ -374,8 +350,9 @@ type Change struct {
 	At time.Time `json:"at"`
 	// Kind is the action: concept.put, concept.edit, concept.deprecate,
 	// concept.delete, task.create, task.claim, task.complete, task.fail,
-	// task.release, skill.put, skill.replace_files, bundle.import,
-	// bundle.import_skills, bundle.delete, episode.consolidate.
+	// task.release, bundle.import, bundle.delete, episode.consolidate —
+	// and, for a row of a past build only, skill.put, skill.replace_files
+	// and bundle.import_skills (names no write records any more).
 	Kind string `json:"kind"`
 	// Actor is whose write it was — a token's name, an identifier, never
 	// content — so that a client can skip its own. Empty for a row that
@@ -420,12 +397,13 @@ const (
 	ScopeRead  = "read"  // memory_search, memory_get, memory_list
 	ScopeWrite = "write" // memory_put, memory_remember, memory_deprecate
 	ScopeAdmin = "admin" // the admin API: tokens, bundles, logs
-	// ScopeSkills writes concepts of type Skill — the text an agent runs
-	// under. It is a write scope of its own: `write` alone does not change
-	// a skill, `skills` alone does not change anything else, and `admin`
-	// does not imply it.
-	ScopeSkills = "skills"
 )
+
+// The scope `skills` left with the Skill feature (CHANGELOG, «Removed»). A
+// token whose stored scopes carry it — of a past build — still authenticates,
+// and its other scopes hold: the gate asks of a token a scope that exists,
+// and a name that matches none is never asked for. A token created with it is
+// refused by name (service.ErrInvalidScope).
 
 // Token is an agent's bearer token. The plaintext exists only at creation.
 // BundleIDs is nil for every bundle — and AllBundles is read from that.
@@ -516,8 +494,8 @@ type StaleTask struct {
 	Holder string
 }
 
-// TypedQuery selects the concepts of one type for the task and skill
-// listings, in path order.
+// TypedQuery selects the concepts of one type for the task listing, in
+// path order.
 type TypedQuery struct {
 	// Prefix is a path prefix ("" is the whole bundle).
 	Prefix string
@@ -529,9 +507,9 @@ type TypedQuery struct {
 	Limit int
 }
 
-// TypedConcept is a concept of one type as the task and skill listings read
-// it: the structural columns, the opened title and description, and the
-// opened frontmatter (a skill's name lives there). Not-current concepts are
+// TypedConcept is a concept of one type as the task listing reads it: the
+// structural columns, the opened title and description, and the opened
+// frontmatter. Not-current concepts are
 // included on purpose: a task's status is its lifecycle, not its currency,
 // and the default listing (ListConcepts) is where that rule lives.
 type TypedConcept struct {
@@ -596,54 +574,4 @@ type EpisodeState struct {
 	ConsolidatedAt *time.Time `json:"consolidated_at,omitempty"`
 	Outcome        string     `json:"outcome,omitempty"`
 	CitedBy        []string   `json:"cited_by"`
-}
-
-// SkillFileInput is a skill file to store. The size and the hash are the
-// store's to compute, from the content: a caller cannot get them wrong.
-type SkillFileInput struct {
-	Path      string `json:"path"`
-	MediaType string `json:"media_type"`
-	Content   string `json:"content"`
-}
-
-// SkillFileInfo is one file of a skill as a listing shows it: no content.
-type SkillFileInfo struct {
-	ID        int64     `json:"id"`
-	Path      string    `json:"path"`
-	MediaType string    `json:"media_type"`
-	Size      int       `json:"size"`
-	SHA256    string    `json:"sha256"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-// SkillFile is one file of a skill with its content, read. ConceptID is the
-// skill it belongs to.
-type SkillFile struct {
-	SkillFileInfo
-	ConceptID int64  `json:"concept_id"`
-	Content   string `json:"content"`
-}
-
-// SkillFileContent is a skill file with its content and the path of the
-// skill (the concept) it belongs to: what an export writes back as folders.
-type SkillFileContent struct {
-	ConceptPath string `json:"concept_path"`
-	SkillFile
-}
-
-// SkillConcept is a Skill concept of a bundle: its id, its path and its
-// whole file — the SKILL.md of a skill, wherever it is stored.
-type SkillConcept struct {
-	ID      int64  `json:"id"`
-	Path    string `json:"path"`
-	Content string `json:"content"`
-}
-
-// SkillFilesAudit is the audit row a write of a skill's files records; the
-// row commits with the files or not at all.
-type SkillFilesAudit struct {
-	TokenID  string `json:"token_id"`
-	Actor    string `json:"actor"`
-	BundleID string `json:"bundle_id"`
-	Path     string `json:"path"`
 }
