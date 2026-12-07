@@ -2,6 +2,8 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -151,39 +153,73 @@ func TestCreateTokenAndLookItUp(t *testing.T) {
 }
 
 // A name or a hash that is taken is refused by its unique index: the request
-// fails, nothing is written, and the error names the index. It is not a
-// typed answer — a caller's mistake, as the violation was.
+// fails and nothing is written — no token, no row, not even the counter. A
+// taken NAME is the typed answer ErrTokenNameTaken, naming the name: a mint
+// under a taken name is a mistake to correct, and the engine's text is not
+// the answer. A taken HASH is not typed — no minted token shares one, so it
+// is a caller's bug — and the error names the index.
 func TestATakenNameIsRefusedByItsIndex(t *testing.T) {
 	r := newRepo(t)
 	ctx := t.Context()
 	_, err := r.CreateToken(ctx, "agent-1", "hash-1", "mem_", []string{ScopeRead}, nil, nil)
 	require.NoError(t, err)
+	audit := &AuditRow{Actor: ScopeAdmin, Action: "token.create"}
 
-	for name, tc := range map[string]struct {
-		name, hash string
-		index      string
-	}{
-		"the name": {"agent-1", "hash-2", helixdb.IdxTokenName},
-		"the hash": {"agent-2", "hash-1", helixdb.IdxTokenHash},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := r.CreateToken(ctx, tc.name, tc.hash, "mem_", []string{ScopeRead}, nil, &AuditRow{Actor: ScopeAdmin, Action: "token.create"})
-			require.Error(t, err)
-			var violation *UniqueViolationError
-			require.ErrorAs(t, err, &violation)
-			assert.Equal(t, tc.index, violation.Index)
-			require.ErrorContains(t, err, "create token: capsa: the index "+tc.index)
-			require.NotErrorIs(t, err, ErrNotFound)
-			assert.False(t, helixdb.IsConflict(err), "never sent again")
-			// The hashed value is the server's own text: nothing of the token's.
-			assert.Contains(t, err.Error(), "<hashed secondary value>")
-		})
-	}
+	_, err = r.CreateToken(ctx, "agent-1", "hash-2", "mem_", []string{ScopeRead}, nil, audit)
+	require.ErrorIs(t, err, ErrTokenNameTaken)
+	assert.Equal(t, "create token: capsa: the token name is taken: agent-1", err.Error())
+	var violation *UniqueViolationError
+	assert.NotErrorAs(t, err, &violation, "typed: the engine's refusal is not the answer")
+	require.NotErrorIs(t, err, ErrNotFound)
+	assert.False(t, helixdb.IsConflict(err), "never sent again")
+
+	_, err = r.CreateToken(ctx, "agent-2", "hash-1", "mem_", []string{ScopeRead}, nil, audit)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrTokenNameTaken, "a taken hash is not a taken name")
+	require.ErrorAs(t, err, &violation)
+	assert.Equal(t, helixdb.IdxTokenHash, violation.Index)
+	require.ErrorContains(t, err, "create token: capsa: the index "+helixdb.IdxTokenHash)
+	assert.Contains(t, err.Error(), "<hashed secondary value>") // the server's own text: the value is hashed
+	require.NotErrorIs(t, err, ErrNotFound)
+	assert.False(t, helixdb.IsConflict(err), "never sent again")
+
 	tokens, err := r.ListTokens(ctx)
 	require.NoError(t, err)
 	assert.Len(t, tokens, 1, "nothing was written")
 	assert.Zero(t, countNodes(ctx, t, r, helixdb.LabelAudit), "and no row")
 	assert.Zero(t, countNodes(ctx, t, r, helixdb.LabelCounter), "not even the counter")
+}
+
+// Only the name's index makes a taken name: a violation of another index, a
+// conflict that outlived its sends and a server that did not answer pass as
+// they are — none of them is read as "the name is taken".
+func TestOnlyTheNamesIndexIsATakenName(t *testing.T) {
+	for name, err := range map[string]error{
+		"another index": &UniqueViolationError{Index: helixdb.IdxTokenHash, Err: errors.New("refused")},
+		"a conflict":    &ConflictError{Attempts: 3, Err: errors.New("transaction_conflict")},
+		"a server down": errors.New("connection refused"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Same(t, err, nameTakenFrom("agent-1", err))
+			require.NotErrorIs(t, nameTakenFrom("agent-1", err), ErrTokenNameTaken)
+		})
+	}
+	taken := nameTakenFrom("agent-1", &UniqueViolationError{Index: helixdb.IdxTokenName, Err: errors.New("refused")})
+	require.ErrorIs(t, taken, ErrTokenNameTaken)
+	require.ErrorContains(t, taken, "agent-1", "the answer names the name")
+}
+
+// A server that fails is not a taken name: through the create the answer is
+// the engine's failure as it is, under the operation, and the request is not
+// sent again.
+func TestAFailingServerIsNotATakenName(t *testing.T) {
+	c, seen := fakeServer(t, answer{status: http.StatusInternalServerError, code: "storage_unavailable"})
+	_, err := New(c).CreateToken(t.Context(), "agent-1", "hash-1", "mem_", []string{ScopeRead}, nil, nil)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrTokenNameTaken)
+	require.ErrorContains(t, err, "create token: ")
+	require.ErrorContains(t, err, "storage_unavailable")
+	assert.Len(t, *seen, 1, "not sent again")
 }
 
 // Revoking sets the time, records one row that names the token by its id,

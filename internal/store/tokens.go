@@ -15,6 +15,14 @@ import (
 // tokenProps are a token node's properties, as its rows are read.
 var tokenProps = []string{"id", propName, "hash", "prefix", "scopes", "bundle_ids", "tool_groups", propCreatedAt, "last_used_at", "revoked_at"}
 
+// ErrTokenNameTaken marks a token that was not created: its name is another
+// token's already. The name's unique index refused the write — nothing
+// committed, no audit row — and the store answers it typed, naming the name.
+// Only that refusal is: a hash that is taken (no minted token shares one), a
+// conflict that outlived its sends and a server that did not answer each
+// stay the error it is.
+var ErrTokenNameTaken = errors.New("capsa: the token name is taken")
+
 // tokenOf is the token of a row that carries tokenProps. A token with no
 // `bundle_ids` is restricted to nothing: every bundle (BundleIDs nil); one
 // with no `tool_groups` has the installation's groups (ToolGroups nil).
@@ -56,8 +64,9 @@ func (r *Repo) token(ctx context.Context, prop, value, op string) (*Token, error
 // the token's name as its path. bundleIDs nil is every bundle: no
 // `bundle_ids` is written then (an absent property is "all of them"; an
 // empty array would be "none"). Only the SHA-256 and a prefix are stored,
-// never the plaintext. A name or a hash that is taken is refused by its
-// unique index: the request fails, and the error names the index.
+// never the plaintext. A name that is taken is refused by its unique index
+// and answered ErrTokenNameTaken; a hash that is taken is refused by its
+// index too, and that error names the index.
 func (r *Repo) CreateToken(ctx context.Context, name, hash, prefix string, scopes, bundleIDs []string, audit *AuditRow) (*Token, error) {
 	return r.CreateTokenWithGroups(ctx, name, hash, prefix, scopes, bundleIDs, nil, audit)
 }
@@ -100,13 +109,25 @@ func (r *Repo) CreateTokenWithGroups(ctx context.Context, name, hash, prefix str
 	}
 	ans, err := r.Send(ctx, w)
 	if err != nil {
-		return nil, fmt.Errorf("create token: %w", err)
+		return nil, fmt.Errorf("create token: %w", nameTakenFrom(name, err))
 	}
 	tok.CreatedAt, err = createdAtOf(ans, "_made")
 	if err != nil {
 		return nil, err
 	}
 	return tok, nil
+}
+
+// nameTakenFrom answers a failed create: ErrTokenNameTaken, naming the name,
+// when the name's unique index refused it — and any other error as it is. A
+// violation of another index (the hash's), a conflict that outlived its
+// sends and a server that did not answer are never taken for a taken name.
+func nameTakenFrom(name string, err error) error {
+	taken, ok := errors.AsType[*UniqueViolationError](err)
+	if ok && taken.Index == helixdb.IdxTokenName {
+		return fmt.Errorf("%w: %s", ErrTokenNameTaken, name)
+	}
+	return err
 }
 
 // createdAtOf reads the creation time a create answers in the same request —
