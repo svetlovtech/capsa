@@ -248,7 +248,7 @@ func (l *linter) file(id, dir string, raw []byte, c *Concept) {
 	if d.bomOrCRLF != "" {
 		l.emitf("OKF-I010", p, 1, "the %s (§4: a line that is exactly --- is the frontmatter delimiter)", d.bomOrCRLF)
 	}
-	s := &conceptSummary{id: id, dir: d.dir, typ: c.Type}
+	s := &conceptSummary{id: id, dir: d.dir, typ: c.Type, current: c.IsCurrent(), title: c.Title, titleLine: d.keyLine("title")}
 	l.concepts[id] = s
 	f := &fileLint{l: l, d: d, c: c, s: s, p: p, sc: scanBody(d.bodyLines(), d.bodyLine())}
 	f.frontmatter()
@@ -269,7 +269,8 @@ type fileLint struct {
 // frontmatter lints the frontmatter of one concept, a rule group at a time
 // and in the order of the spec: the title and the description (§4.1), the
 // status and its successor (§5.4), the freshness (§5.5), the trust (§5.2,
-// §5.3), the provenance (§5.1), the tags (§4.1) and the keys of its type.
+// §5.3), the provenance (§5.1), the tags (§4.1), the keys of its type, and
+// last the keys that are nobody's (CAPSA-W005).
 func (f *fileLint) frontmatter() {
 	f.identifiers()
 	f.status()
@@ -281,6 +282,23 @@ func (f *fileLint) frontmatter() {
 	f.provenance()
 	f.tags()
 	f.typeKeys()
+	f.unknownKeys()
+}
+
+// unknownKeys reports every top-level key that is neither in the vocabulary
+// of OKF v0.3 nor an `x-` extension key (CAPSA-W005). §4.1 asks producers
+// to name their own keys x-<producer>-<name>; a key with another name stays
+// in the file as written, and capsa neither reads nor ranks it.
+func (f *fileLint) unknownKeys() {
+	if f.d.root == nil {
+		return
+	}
+	for i := 0; i+1 < len(f.d.root.Content); i += 2 {
+		k := f.d.root.Content[i]
+		if !knownKeys[k.Value] && !strings.HasPrefix(k.Value, "x-") {
+			f.l.emitf("CAPSA-W005", f.p, f.d.fileLine(k), "the key %q is neither in OKF v0.3's frontmatter vocabulary nor x-prefixed: capsa keeps it in the file as written and neither reads nor ranks it; name your own keys x-<producer>-<name> (§4.1)", k.Value)
+		}
+	}
 }
 
 // identifiers lints the title and the description (§4.1): recommended, and
@@ -293,6 +311,8 @@ func (f *fileLint) identifiers() {
 			fix = "add title from the first heading"
 		}
 		l.emit("OKF-I001", p, d.typeLine(), "no title: capsa shows the filename in listings and search results (§4.1)", fix)
+	} else if len(strings.Fields(c.Title)) == 1 {
+		l.emitf("CAPSA-I016", p, d.keyLine("title"), "the title %q is one word: not distinctive beside its likes in search and the console", c.Title)
 	}
 	if c.Description == "" {
 		fix := ""
@@ -565,6 +585,9 @@ func (f *fileLint) body() {
 	if strings.TrimSpace(d.body()) == "" {
 		l.emit("OKF-W014", p, d.close+1, "the body is empty: there is nothing to read, chunk or embed (§4.2)", "")
 		return
+	}
+	if n := len(d.body()); n > GiantBodyBytes {
+		l.emitf("CAPSA-W006", p, d.bodyLine(), "the body is %d bytes, over the %d KiB budget of one answer (CAPSA_MCP_MAX_RESULT_BYTES, 32 KiB by default): memory_get pages it and a reader meets it in parts; split it, or give it headings so that its chunks follow its structure", n, GiantBodyBytes/1024)
 	}
 	if len(sc.headings) == 0 {
 		l.emit("OKF-I012", p, sc.firstLine, "the body has no heading: structure helps agents (§4.2)", "")
