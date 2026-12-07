@@ -50,3 +50,9 @@
 .pane-side .btn-primary {
   margin-bottom: var(--space-2);
 }
+
+/* The scopes are one group of two rows: the presets' radios, and under them
+   the checkboxes that follow the choice. */
+.fields + .fields {
+  margin-top: calc(-1 * var(--space-2));
+}

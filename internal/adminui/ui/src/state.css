@@ -1,0 +1,10 @@
+/* The state screen: each figure carries its own age beside its label — the
+   time of the route it was read from — in the body's words, the stamp in the
+   title. The label is in capitals and the age is not: a time reads as words. */
+.figure-age {
+  margin-left: var(--space-2);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+}
