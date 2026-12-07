@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- **adminui** — A bundle without a task is watched on `/board`: its board is read again, one card a column, each time the poll asks, so the first task made in it mounts its group while the page is open — before, such a bundle was no group and no mounted board, and its first task showed only after the page was opened again. The opening reads every board once under one loading line until every board has answered, and a board that mounts while the poll has already asked is not read twice.
 - **docs** — SECURITY.md's line of token groups and the README's `token create` row name `literal`, the fifth group (`memory_grep`, a literal search, off by default with the installation's `CAPSA_TOOLS`); the README's «Status» archive holds the reproduced `NOTICE` files it ships.
 
 ## [0.3.0] - 2026-12-07
