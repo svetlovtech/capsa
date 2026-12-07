@@ -36,22 +36,30 @@ func (r *Repo) adoptModel(ctx context.Context, model string) error {
 	if found && row.Str("model") == model {
 		return row.Err()
 	}
+	if err := r.flagForeignVectors(ctx, op, model); err != nil {
+		return err
+	}
+	prev := ""
+	if found {
+		prev = row.Str("model")
+	}
+	return r.writeAdoption(ctx, op, model, prev)
+}
+
+// flagForeignVectors is the adopt pass's walk: a page of concepts on the key
+// range at a time, each page's stale chunks read under them and flagged
+// adoptFlags at a time, unawaited — a corpus of any size is a sequence of
+// bounded requests — and what the last page leaves flagged at the end.
+func (r *Repo) flagForeignVectors(ctx context.Context, op, model string) error {
 	var after string
 	var batch []staleChunk
 	for {
-		page, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After(propKey, after).Asc(propKey).Limit(adoptConcepts).Props(propID, propKey))
+		ids, next, err := r.conceptKeyPage(ctx, after)
 		if err != nil {
 			return opErr(op, err)
 		}
-		if err := rowErr(page); err != nil {
-			return opErr(op, err)
-		}
-		if len(page) == 0 {
+		if len(ids) == 0 {
 			break
-		}
-		ids := make([]int64, len(page))
-		for i := range page {
-			ids[i] = page[i].ID()
 		}
 		stale, err := r.staleChunksOf(ctx, ids, model)
 		if err != nil {
@@ -59,22 +67,53 @@ func (r *Repo) adoptModel(ctx context.Context, model string) error {
 		}
 		batch = append(batch, stale...)
 		if len(batch) >= adoptFlags {
-			if err := r.flagStale(ctx, batch[:adoptFlags], model); err != nil {
-				return opErr(op, err)
+			if err := r.flagBatch(ctx, op, model, batch[:adoptFlags]); err != nil {
+				return err
 			}
 			batch = batch[adoptFlags:]
 		}
-		after = page[len(page)-1].Str(propKey)
+		after = next
 	}
 	if len(batch) > 0 {
-		if err := r.flagStale(ctx, batch, model); err != nil {
-			return opErr(op, err)
+		if err := r.flagBatch(ctx, op, model, batch); err != nil {
+			return err
 		}
 	}
-	prev := ""
-	if found {
-		prev = row.Str("model")
+	return nil
+}
+
+// conceptKeyPage reads one page of the concepts on the key range, past a
+// key: their ids, and the key the next page starts past (nothing, on a page
+// that is empty). A row that did not decode is an error.
+func (r *Repo) conceptKeyPage(ctx context.Context, after string) (ids []int64, next string, err error) {
+	page, err := r.Rows(ctx, NewPage(helixdb.LabelConcept).After(propKey, after).Asc(propKey).Limit(adoptConcepts).Props(propID, propKey))
+	if err != nil {
+		return nil, "", err
 	}
+	if err := rowErr(page); err != nil {
+		return nil, "", err
+	}
+	if len(page) == 0 {
+		return nil, "", nil
+	}
+	ids = make([]int64, len(page))
+	for i := range page {
+		ids[i] = page[i].ID()
+	}
+	return ids, page[len(page)-1].Str(propKey), nil
+}
+
+// flagBatch flags one batch of stale chunks, as flagStale sends it.
+func (r *Repo) flagBatch(ctx context.Context, op, model string, batch []staleChunk) error {
+	if err := r.flagStale(ctx, batch, model); err != nil {
+		return opErr(op, err)
+	}
+	return nil
+}
+
+// writeAdoption writes the marker, last and awaited: the model, and beside
+// it the one this adoption replaced ("" when none was adopted before).
+func (r *Repo) writeAdoption(ctx context.Context, op, model, prev string) error {
 	w := newWrite("adopt_embedding_model")
 	name := w.Str(propName, embeddingModelMarker)
 	m := w.Str("model", model)
