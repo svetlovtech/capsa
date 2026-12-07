@@ -1,0 +1,287 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/svetlovtech/capsa/internal/service"
+	"github.com/svetlovtech/capsa/internal/store"
+)
+
+// v1Fix is a mounted server with two bundles and four tokens: full (read and
+// write), reader (read), writer (write) and other (read and write, restricted
+// to ops — else is a foreign bundle to it). A concept stands in each bundle,
+// a task and an episode in ops.
+type v1Fix struct {
+	svc                                *service.Service
+	h                                  http.Handler
+	admin, full, reader, writer, other string
+	episode                            int64
+}
+
+func newV1Fix(t *testing.T) v1Fix {
+	t.Helper()
+	svc, h, admin := adminAPI(t)
+	for _, slug := range []string{"ops", "else"} {
+		r := call(t, h, "POST", "/api/admin/bundles", admin, `{"slug":"`+slug+`"}`)
+		require.Equal(t, http.StatusCreated, r.status, r.raw)
+	}
+	mint := func(name string, scopes, bundles []string) string {
+		plaintext, _, err := svc.CreateToken(t.Context(), "test", name, scopes, bundles)
+		require.NoError(t, err)
+		return plaintext
+	}
+	f := v1Fix{svc: svc, h: h, admin: admin,
+		full:   mint("full", []string{store.ScopeRead, store.ScopeWrite}, nil),
+		reader: mint("reader", []string{store.ScopeRead}, nil),
+		writer: mint("writer", []string{store.ScopeWrite}, nil),
+		other:  mint("other", []string{store.ScopeRead, store.ScopeWrite}, []string{"ops"}),
+	}
+	tok, err := svc.Authenticate(t.Context(), f.writer)
+	require.NoError(t, err)
+	for _, slug := range []string{"ops", "else"} {
+		_, _, err := svc.PutConcept(t.Context(), tok, slug, "howto/x", "---\ntype: How-to\n---\nДеплой\nШаг один.\n")
+		require.NoError(t, err)
+	}
+	_, err = svc.TaskCreate(t.Context(), tok, "ops", service.TaskInput{Path: "tasks/first", Title: "First", Body: "1. Do it"})
+	require.NoError(t, err)
+	f.episode, err = svc.Remember(t.Context(), tok, "ops", "a note waiting in the queue")
+	require.NoError(t, err)
+	return f
+}
+
+// v1Body is the body the seeded flow sends a write of /api/v1.
+func v1Body(rt route) string {
+	switch rt.pattern + " " + rt.method {
+	case "/bundles/{slug}/concepts/{path...} PUT":
+		return `{"content":"---\ntype: How-to\n---\nДеплой\nШаг один, изменён.\n","expected_version":1}`
+	case "/bundles/{slug}/episodes/consolidate POST":
+		return `{}`
+	case "/bundles/{slug}/lint/fix POST":
+		return `{}`
+	case "/bundles/{slug}/tasks POST":
+		return `{"title":"Second","path":"tasks/second"}`
+	case "/bundles/{slug}/tasks/claim-next POST":
+		return ``
+	case "/bundles/{slug}/tasks/notes POST":
+		return `{"path":"tasks/first","text":"where a worker stopped"}`
+	default: // the claim, the renewal and the transitions: the task's path
+		return `{"path":"tasks/first"}`
+	}
+}
+
+// v1Path fills a pattern with the seeded names; slug else makes it a foreign
+// bundle for the token restricted to ops.
+func (f *v1Fix) path(pattern, slug string) string {
+	path := strings.ReplaceAll(pattern, "{slug}", slug)
+	path = strings.ReplaceAll(path, "{path...}", "howto/x")
+	path = strings.ReplaceAll(path, "{n}", "1")
+	path = strings.ReplaceAll(path, "{id}", strconv.FormatInt(f.episode, 10))
+	return V1Prefix + path
+}
+
+// TestV1Routes walks every line of /api/v1: with a token that has its scope
+// the answer's status is the documented one and its body validates against
+// the document's schema; without the scope it is 403; and for a token
+// restricted to another bundle a read of it is 404 and a write into it 403.
+func TestV1Routes(t *testing.T) {
+	f := newV1Fix(t)
+	// The seeded flow's statuses where the task's state decides: the claim
+	// takes the task, the renewal and the completion follow; a fail, a
+	// release and a cancel of what is done answer 409, and the reopen 200.
+	want := map[string]int{
+		"POST /bundles/{slug}/tasks/fail": http.StatusConflict, "POST /bundles/{slug}/tasks/release": http.StatusConflict,
+		"POST /bundles/{slug}/tasks/reopen": http.StatusOK,
+		// the seeded concept exists: the put stores over it
+		"PUT /bundles/{slug}/concepts/{path...}": http.StatusOK,
+		// an empty list of episodes is refused: 1..200
+		"POST /bundles/{slug}/episodes/consolidate": http.StatusBadRequest,
+		// a task that is done is neither open nor in progress: an invalid request
+		"POST /bundles/{slug}/tasks/cancel": http.StatusBadRequest,
+	}
+	for _, rt := range (&Handler{}).routes() {
+		if !rt.v1 {
+			continue
+		}
+		status := rt.doc.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		if w, ok := want[rt.method+" "+rt.pattern]; ok {
+			status = w
+		}
+		path := f.path(rt.pattern, "ops")
+		if rt.method == http.MethodGet {
+			path += v1Query(rt.pattern)
+		}
+		r := call(t, f.h, rt.method, path, f.full, v1Body(rt))
+		require.Equal(t, status, r.status, "%s %s: %s", rt.method, rt.pattern, r.raw)
+		derived, err := schemaType(rt.doc.answer)
+		require.NoError(t, err)
+		validator, err := derived.Resolve(nil)
+		require.NoError(t, err)
+		if status >= 300 {
+			continue // an error answers the error schema; its status is checked above
+		}
+		var answer any // the numbers as float64, as a client's library reads them
+		require.NoError(t, json.Unmarshal([]byte(r.raw), &answer), "%s %s: the answer is JSON", rt.method, rt.pattern)
+		require.NoError(t, validator.Validate(answer), "%s %s: the answer against the document's schema", rt.method, rt.pattern)
+		if strings.Contains(r.raw, " \"detail\"") && status < 300 {
+			t.Fatalf("%s %s: an error body on a success: %s", rt.method, rt.pattern, r.raw)
+		}
+
+		// The version check: 0 creates only, n must match, absent is no check.
+		if rt.pattern == "/bundles/{slug}/concepts/{path...}" && rt.method == http.MethodPut {
+			fresh := V1Prefix + "/bundles/ops/concepts/howto/new"
+			assert.Equal(t, http.StatusCreated, call(t, f.h, "PUT", fresh, f.full, `{"content":"---\ntype: How-to\n---\nНовый\n"}`).status)
+			assert.Equal(t, http.StatusConflict, call(t, f.h, "PUT", fresh, f.full, `{"content":"x","expected_version":0}`).status, "0 creates only")
+			assert.Equal(t, http.StatusConflict, call(t, f.h, "PUT", fresh, f.full, `{"content":"x","expected_version":7}`).status, "n must match")
+			assert.Equal(t, http.StatusOK, call(t, f.h, "PUT", fresh, f.full, `{"content":"---\ntype: How-to\n---\nНовый\n"}`).status, "unchanged content is a success")
+			assert.Equal(t, http.StatusNotFound, call(t, f.h, "PUT", V1Prefix+"/bundles/ghost/concepts/a", f.full, `{"content":"x"}`).status, "the admin API's rule: no bundle is created here")
+		}
+
+		// Without the scope: a read needs read, a write needs write.
+		without := f.writer
+		if rt.method != http.MethodGet {
+			without = f.reader
+		}
+		assert.Equal(t, http.StatusForbidden, call(t, f.h, rt.method, path, without, v1Body(rt)).status, "%s %s without the scope", rt.method, rt.pattern)
+	}
+}
+
+// v1Query is what a read of the seeded flow asks beside its path.
+func v1Query(pattern string) string {
+	switch pattern {
+	case "/search":
+		return "?q=деплой"
+	case "/changes":
+		return "?since=0"
+	case "/bundles/{slug}/tasks/notes":
+		return "?path=tasks/first"
+	case "/bundles/{slug}/episodes/inbox":
+		return "?limit=5"
+	}
+	return ""
+}
+
+// TestV1BundleRestriction: a token restricted to ops reads else as not found
+// (404), lists its bundles alone, and writes into else as refused (403).
+func TestV1BundleRestriction(t *testing.T) {
+	f := newV1Fix(t)
+	for _, rt := range (&Handler{}).routes() {
+		if !rt.v1 {
+			continue
+		}
+		path := f.path(rt.pattern, "else")
+		if !strings.Contains(rt.pattern, "{slug}") {
+			continue // below: the reads that name no bundle
+		}
+		want := http.StatusNotFound
+		if rt.method != http.MethodGet {
+			want = http.StatusForbidden
+		}
+		assert.Equal(t, want, call(t, f.h, rt.method, path+v1Query(rt.pattern), f.other, v1Body(rt)).status, "%s %s of a foreign bundle", rt.method, rt.pattern)
+	}
+	// A read that names a foreign bundle answers 404, named in the query as
+	// in the path; one that names no bundle answers the token's own view.
+	r := call(t, f.h, "GET", V1Prefix+"/search?q=деплой&bundle=else", f.other, "")
+	assert.Equal(t, http.StatusNotFound, r.status, "a search of a foreign bundle: %s", r.raw)
+	r = call(t, f.h, "GET", V1Prefix+"/search?q=деплой", f.other, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Len(t, r.obj()["hits"], 1, "the search of what the token may see")
+	assert.Equal(t, http.StatusNotFound, call(t, f.h, "GET", V1Prefix+"/changes?bundle=else&since=0", f.other, "").status, "the change feed of a foreign bundle")
+	assert.Equal(t, http.StatusOK, call(t, f.h, "GET", V1Prefix+"/changes?since=0", f.other, "").status, "the change feed of what the token may see")
+
+	r = call(t, f.h, "GET", "/api/v1/bundles", f.other, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	list, _ := r.body.([]any)
+	require.Len(t, list, 1, "the restriction holds on the listing")
+	assert.Equal(t, "ops", list[0].(map[string]any)["slug"])
+}
+
+// TestV1Index: the index answers every active token — whatever its scopes —
+// the routes it may call, and the planned ones it would; no token is 401.
+func TestV1Index(t *testing.T) {
+	f := newV1Fix(t)
+	for _, tok := range []struct {
+		name, plaintext string
+		reads, writes   int
+	}{{"full", f.full, 14, 13}, {"reader", f.reader, 14, 0}, {"writer", f.writer, 0, 13}, {"other", f.other, 14, 13}} {
+		r := call(t, f.h, "GET", "/api/v1", tok.plaintext, "")
+		require.Equal(t, http.StatusOK, r.status, r.raw)
+		require.Equal(t, APIVersion, r.obj()["version"], tok.name)
+		routes, _ := r.obj()["routes"].([]any)
+		reads, writes := 0, 0
+		for _, line := range routes {
+			m := line.(map[string]any)
+			require.True(t, strings.HasPrefix(m["path"].(string), "/api/v1/"), tok.name)
+			if m["method"] == http.MethodGet {
+				reads++
+				assert.Equal(t, store.ScopeRead, m["scope"], tok.name)
+			} else {
+				writes++
+				assert.Equal(t, store.ScopeWrite, m["scope"], tok.name)
+			}
+		}
+		assert.Equal(t, tok.reads, reads, "%s: the reads it may call", tok.name)
+		assert.Equal(t, tok.writes, writes, "%s: the writes it may call", tok.name)
+		planned, _ := r.obj()["planned"].([]any)
+		if tok.writes == 0 {
+			assert.Empty(t, planned, "%s: no planned write for a token that may not write", tok.name)
+		} else {
+			assert.Len(t, planned, 3, tok.name)
+		}
+	}
+	assert.Equal(t, http.StatusUnauthorized, call(t, f.h, "GET", V1Prefix+"/bundles", "", "").status, "no token")
+	assert.Equal(t, http.StatusForbidden, call(t, f.h, "GET", V1Prefix+"/bundles", "not-a-token", "").status, "an unknown token")
+	// A session cookie is nobody's on this door: a browser is not an automation.
+	req := httptest.NewRequest(http.MethodGet, V1Prefix+"/bundles", http.NoBody)
+	req.AddCookie(&http.Cookie{Name: "capsa_session", Value: "whatever"})
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+}
+
+// TestV1Actor: a write through /api/v1 is audited and versioned under the
+// door's name — api:<token> — and a claim is held from http-api; through the
+// admin API the same write is admin:<token>, as before.
+func TestV1Actor(t *testing.T) {
+	f := newV1Fix(t)
+	r := call(t, f.h, "PUT", f.path("/bundles/{slug}/concepts/{path...}", "ops"), f.full, `{"content":"---\ntype: How-to\n---\nДеплой\nШаг два.\n"}`)
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	tok, err := f.svc.Authenticate(t.Context(), f.full)
+	require.NoError(t, err)
+	page, err := f.svc.ConceptVersions(t.Context(), tok, "ops", "howto/x", 0, 0)
+	require.NoError(t, err)
+	require.NotEmpty(t, page.Versions)
+	assert.Equal(t, "api:full", page.Versions[0].Actor)
+
+	r = call(t, f.h, "POST", f.path("/bundles/{slug}/tasks/claim-next", "ops"), f.full, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	task := r.obj()["task"].(map[string]any)
+	assert.Equal(t, "http-api", task["harness"])
+}
+
+// TestV1SearchIsTheAgentsAnswer: /api/v1/search answers the service's Result
+// — what memory_search answers — and none of the playground's explanation,
+// which stays the admin route's.
+func TestV1SearchIsTheAgentsAnswer(t *testing.T) {
+	f := newV1Fix(t)
+	v1 := call(t, f.h, "GET", V1Prefix+"/search?q=деплой&bundle=ops", f.reader, "")
+	require.Equal(t, http.StatusOK, v1.status, v1.raw)
+	require.Len(t, v1.obj()["hits"], 1)
+	assert.NotContains(t, v1.raw, "agent_answer")
+	assert.NotContains(t, v1.raw, "latency_ms")
+	admin := call(t, f.h, "GET", Prefix+"/search?q=деплой&bundle=ops", f.admin, "")
+	require.Equal(t, http.StatusOK, admin.status, admin.raw)
+	assert.Contains(t, admin.raw, "agent_answer")
+	// An argument the schema could not refuse.
+	assert.Equal(t, http.StatusBadRequest, call(t, f.h, "GET", V1Prefix+"/search?q=x&rerank=maybe", f.reader, "").status)
+}

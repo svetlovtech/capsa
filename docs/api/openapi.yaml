@@ -1,0 +1,1891 @@
+openapi: 3.1.0
+info:
+  title: capsa — the HTTP API for automations
+  version: v1
+  description: >-
+    The routes of /api/v1, each behind the least scope that fits it: read for a read, write for a write. A token restricted to some bundles sees those alone: a foreign bundle answers 404 on a read and 403 on a write. GET /api/v1 answers the routes the calling token may call. An error is {"detail": …}. Not in v1: CORS (a bearer token has no place in a browser), rate limits beyond the login's, webhooks, and the console's session cookie. A route marked planned is in this document and on no server yet.
+security:
+  - bearerAuth: []
+tags:
+  - name: bundles
+  - name: concepts
+  - name: episodes
+  - name: search
+  - name: lint
+  - name: tasks
+  - name: changes
+paths:
+  /api/v1/bundles:
+    get:
+      operationId: get-bundles
+      summary: The bundles the token may see
+      tags:
+        - bundles
+      security:
+        - bearerAuth: []
+      x-scope: read
+      responses:
+        "200":
+          description: The bundles the token may see
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    slug:
+                      type: string
+                    title:
+                      type: string
+                    description:
+                      type: string
+                    okf_version:
+                      type: string
+                    concepts:
+                      type: integer
+                    pending_chunks:
+                      type: integer
+                    chunks:
+                      type: integer
+                    indexed:
+                      type: integer
+                    episodes_waiting:
+                      type: integer
+                    settings: true
+                    created_at:
+                      type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/concepts:
+    get:
+      operationId: get-bundles-slug-concepts
+      summary: >-
+        A bundle's concepts
+      tags:
+        - concepts
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: prefix
+          in: query
+          required: false
+          description: only the paths under it
+          schema:
+            type: string
+        - name: include_deprecated
+          in: query
+          required: false
+          description: 'deprecated concepts too: true'
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: >-
+            A bundle's concepts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  concepts:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        bundle_id:
+                          type: string
+                        path:
+                          type: string
+                        type:
+                          type: string
+                        title:
+                          type: string
+                        description:
+                          type: string
+                        status:
+                          type: string
+                        version:
+                          type: integer
+                        updated_at:
+                          type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/concepts/{path}:
+    delete:
+      operationId: delete-bundles-slug-concepts-path
+      summary: A concept deprecated, kept and readable (memory_deprecate)
+      tags:
+        - concepts
+      security:
+        - bearerAuth: []
+      x-scope: write
+      x-planned: not on a server yet
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          description: >-
+            the concept's path under the bundle
+          schema:
+            type: string
+  /api/v1/bundles/{slug}/versions/{path}:
+    get:
+      operationId: get-bundles-slug-versions-path
+      summary: >-
+        A concept's versions, newest first
+      tags:
+        - concepts
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          description: >-
+            the concept's path under the bundle
+          schema:
+            type: string
+        - name: before
+          in: query
+          required: false
+          description: the lowest version the last page showed
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          required: false
+          description: '0: the default page'
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: >-
+            A concept's versions, newest first
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  versions:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        version:
+                          type: integer
+                        actor:
+                          type: string
+                        created_at:
+                          type: string
+                        size:
+                          type: integer
+                        content_hash:
+                          type: string
+                  next_before:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/version/{n}/{path}:
+    get:
+      operationId: get-bundles-slug-version-n-path
+      summary: One version of a concept, as it was written
+      tags:
+        - concepts
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: n
+          in: path
+          required: true
+          description: >-
+            the version's number, from 1
+          schema:
+            type: integer
+        - name: path
+          in: path
+          required: true
+          description: >-
+            the concept's path under the bundle
+          schema:
+            type: string
+      responses:
+        "200":
+          description: One version of a concept, as it was written
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  version:
+                    type: integer
+                  content:
+                    type: string
+                  content_hash:
+                    type: string
+                  actor:
+                    type: string
+                  created_at:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/chunks/{path}:
+    get:
+      operationId: get-bundles-slug-chunks-path
+      summary: >-
+        A concept's chunks in ordinal order
+      tags:
+        - concepts
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: true
+          description: >-
+            the concept's path under the bundle
+          schema:
+            type: string
+        - name: after
+          in: query
+          required: false
+          description: the last ordinal the previous page showed
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          required: false
+          description: '0: the default page'
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: >-
+            A concept's chunks in ordinal order
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  chunks:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        ord:
+                          type: integer
+                        heading:
+                          type: string
+                        size:
+                          type: integer
+                        hash:
+                          type: string
+                        embedding_model:
+                          type: string
+                        pending:
+                          type: boolean
+                  next_after:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/episodes:
+    post:
+      operationId: post-bundles-slug-episodes
+      summary: An episode appended to the log (memory_remember)
+      tags:
+        - episodes
+      security:
+        - bearerAuth: []
+      x-scope: write
+      x-planned: not on a server yet
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+  /api/v1/bundles/{slug}/episodes/inbox:
+    get:
+      operationId: get-bundles-slug-episodes-inbox
+      summary: >-
+        The consolidation queue as the agent's inbox reads it
+      tags:
+        - episodes
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: after
+          in: query
+          required: false
+          description: 'an episode id: the queue after it; 0 the start'
+          schema:
+            type: integer
+        - name: q
+          in: query
+          required: false
+          description: finds one page by words instead, with no cursor
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: '0: the default page'
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: >-
+            The consolidation queue as the agent's inbox reads it
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  bundle:
+                    type: string
+                  remaining:
+                    type: integer
+                  oldest_at:
+                    type:
+                      - "null"
+                      - string
+                  next_cursor:
+                    type: integer
+                  truncated:
+                    type: boolean
+                  mode:
+                    type: string
+                  fallback_reason:
+                    type: string
+                  clusters:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        episodes:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: integer
+                        suggest:
+                          type: string
+                        candidates:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: string
+                  episodes:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        actor:
+                          type: string
+                        happened_at:
+                          type: string
+                        bytes:
+                          type: integer
+                        text:
+                          type: string
+                        truncated:
+                          type: boolean
+                        next_offset:
+                          type: integer
+                        related:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: integer
+                              score:
+                                type: number
+                        cited_by:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: string
+                        score:
+                          type: number
+                  candidates:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        type:
+                          type: string
+                        title:
+                          type: string
+                        description:
+                          type: string
+                        status:
+                          type: string
+                        trust_tier:
+                          type: string
+                        version:
+                          type: integer
+                        score:
+                          type: number
+                        heading:
+                          type: string
+                        excerpt:
+                          type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/episodes/{id}:
+    get:
+      operationId: get-bundles-slug-episodes-id
+      summary: One waiting episode in a window of its text
+      tags:
+        - episodes
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+        - name: id
+          in: path
+          required: true
+          description: >-
+            the episode's id
+          schema:
+            type: integer
+        - name: offset
+          in: query
+          required: false
+          description: where the window starts, in characters
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          required: false
+          description: >-
+            0: the window's size, 4 KiB at most
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: One waiting episode in a window of its text
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  bundle:
+                    type: string
+                  id:
+                    type: integer
+                  actor:
+                    type: string
+                  happened_at:
+                    type: string
+                  bytes:
+                    type: integer
+                  offset:
+                    type: integer
+                  text:
+                    type: string
+                  truncated:
+                    type: boolean
+                  next_offset:
+                    type: integer
+                  related:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        score:
+                          type: number
+                  cited_by:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/episodes/consolidate:
+    post:
+      operationId: post-bundles-slug-episodes-consolidate
+      summary: Episodes marked consolidated
+      tags:
+        - episodes
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                episodes:
+                  type:
+                    - "null"
+                    - array
+                  items:
+                    type: integer
+                outcome:
+                  type: string
+                paths:
+                  type:
+                    - "null"
+                    - array
+                  items:
+                    type: string
+                task:
+                  type: string
+      responses:
+        "200":
+          description: Episodes marked consolidated
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  bundle:
+                    type: string
+                  marked:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: integer
+                  already:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: integer
+                  remaining:
+                    type: integer
+                  oldest_at:
+                    type:
+                      - "null"
+                      - string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/search:
+    get:
+      operationId: get-search
+      summary: A search, the answer memory_search gives
+      tags:
+        - search
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: what to find
+          schema:
+            type: string
+        - name: bundle
+          in: query
+          required: false
+          description: one bundle by its slug
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: '0: the default'
+          schema:
+            type: integer
+        - name: mode
+          in: query
+          required: false
+          description: >-
+            vector or word; empty is the server's choice
+          schema:
+            type: string
+        - name: rerank
+          in: query
+          required: false
+          description: >-
+            on or off; empty is the server's
+          schema:
+            type: string
+      responses:
+        "200":
+          description: A search, the answer memory_search gives
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  mode:
+                    type: string
+                  hits:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        bundle:
+                          type: string
+                        path:
+                          type: string
+                        type:
+                          type: string
+                        title:
+                          type: string
+                        description:
+                          type: string
+                        status:
+                          type: string
+                        trust_tier:
+                          type: string
+                        stale:
+                          type: boolean
+                        heading:
+                          type: string
+                        text:
+                          type: string
+                        score:
+                          type: number
+                        version:
+                          type: integer
+                  low_confidence:
+                    type: boolean
+                  fallback_reason:
+                    type: string
+                  reranker:
+                    type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/lint:
+    get:
+      operationId: get-bundles-slug-lint
+      summary: A stored bundle against the OKF rules
+      tags:
+        - lint
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      responses:
+        "200":
+          description: A stored bundle against the OKF rules
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  bundle:
+                    type: string
+                  okf_version:
+                    type: string
+                  source:
+                    type: string
+                  findings:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        rule:
+                          type: string
+                        severity:
+                          type: string
+                        path:
+                          type: string
+                        line:
+                          type: integer
+                        message:
+                          type: string
+                        fix:
+                          type: string
+                  errors:
+                    type: integer
+                  warnings:
+                    type: integer
+                  infos:
+                    type: integer
+                  files:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/lint/fix:
+    post:
+      operationId: post-bundles-slug-lint-fix
+      summary: 'The safe fixes: a dry run unless the body says apply'
+      tags:
+        - lint
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                apply:
+                  type: boolean
+      responses:
+        "200":
+          description: 'The safe fixes: a dry run unless the body says apply'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle:
+                    type: string
+                  okf_version:
+                    type: string
+                  source:
+                    type: string
+                  findings:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        rule:
+                          type: string
+                        severity:
+                          type: string
+                        path:
+                          type: string
+                        line:
+                          type: integer
+                        message:
+                          type: string
+                        fix:
+                          type: string
+                  errors:
+                    type: integer
+                  warnings:
+                    type: integer
+                  infos:
+                    type: integer
+                  files:
+                    type: integer
+                  fixes:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        applied:
+                          type:
+                            - "null"
+                            - array
+                          items:
+                            type: string
+                        version:
+                          type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/tasks:
+    post:
+      operationId: post-bundles-slug-tasks
+      summary: A task created
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                title:
+                  type: string
+                description:
+                  type: string
+                body:
+                  type: string
+                depends_on:
+                  type:
+                    - "null"
+                    - array
+                  items:
+                    type: string
+      responses:
+        "201":
+          description: A task created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle:
+                    type: string
+                  path:
+                    type: string
+                  title:
+                    type: string
+                  status:
+                    type: string
+                  version:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/tasks/claim:
+    post:
+      operationId: post-bundles-slug-tasks-claim
+      summary: A task claimed, and the lease renewed
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                holder:
+                  type: string
+                reason:
+                  type: string
+                text:
+                  type: string
+      responses:
+        "200":
+          description: A task claimed, and the lease renewed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      bundle:
+                        type: string
+                      path:
+                        type: string
+                      type:
+                        type: string
+                      title:
+                        type: string
+                      description:
+                        type: string
+                      tags:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: string
+                      status:
+                        type: string
+                      trust_tier:
+                        type: string
+                      stale:
+                        type: boolean
+                      stale_after:
+                        type:
+                          - "null"
+                          - string
+                      superseded_by:
+                        type: string
+                      version:
+                        type: integer
+                      content:
+                        type: string
+                      neighbors:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            path:
+                              type: string
+                            kind:
+                              type: string
+                            out:
+                              type: boolean
+                      changed:
+                        type: boolean
+                      holder:
+                        type: string
+                      session:
+                        type: string
+                      harness:
+                        type: string
+                      machine:
+                        type: string
+                      claimed_at:
+                        type: string
+                      lease_expires_at:
+                        type: string
+                      notes:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            at:
+                              type: string
+                            actor:
+                              type: string
+                            text:
+                              type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/tasks/claim-next:
+    post:
+      operationId: post-bundles-slug-tasks-claim-next
+      summary: The next ready task claimed; task null when none is
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                prefix:
+                  type: string
+                holder:
+                  type: string
+      responses:
+        "200":
+          description: The next ready task claimed; task null when none is
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      bundle:
+                        type: string
+                      path:
+                        type: string
+                      type:
+                        type: string
+                      title:
+                        type: string
+                      description:
+                        type: string
+                      tags:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: string
+                      status:
+                        type: string
+                      trust_tier:
+                        type: string
+                      stale:
+                        type: boolean
+                      stale_after:
+                        type:
+                          - "null"
+                          - string
+                      superseded_by:
+                        type: string
+                      version:
+                        type: integer
+                      content:
+                        type: string
+                      neighbors:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            path:
+                              type: string
+                            kind:
+                              type: string
+                            out:
+                              type: boolean
+                      changed:
+                        type: boolean
+                      holder:
+                        type: string
+                      session:
+                        type: string
+                      harness:
+                        type: string
+                      machine:
+                        type: string
+                      claimed_at:
+                        type: string
+                      lease_expires_at:
+                        type: string
+                      notes:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            at:
+                              type: string
+                            actor:
+                              type: string
+                            text:
+                              type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/tasks/renew:
+    post:
+      operationId: post-bundles-slug-tasks-renew
+      summary: The lease of a claimed task renewed
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                holder:
+                  type: string
+                reason:
+                  type: string
+                text:
+                  type: string
+      responses:
+        "200":
+          description: The lease of a claimed task renewed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task:
+                    type:
+                      - "null"
+                      - object
+                    properties:
+                      bundle:
+                        type: string
+                      path:
+                        type: string
+                      type:
+                        type: string
+                      title:
+                        type: string
+                      description:
+                        type: string
+                      tags:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: string
+                      status:
+                        type: string
+                      trust_tier:
+                        type: string
+                      stale:
+                        type: boolean
+                      stale_after:
+                        type:
+                          - "null"
+                          - string
+                      superseded_by:
+                        type: string
+                      version:
+                        type: integer
+                      content:
+                        type: string
+                      neighbors:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            path:
+                              type: string
+                            kind:
+                              type: string
+                            out:
+                              type: boolean
+                      changed:
+                        type: boolean
+                      holder:
+                        type: string
+                      session:
+                        type: string
+                      harness:
+                        type: string
+                      machine:
+                        type: string
+                      claimed_at:
+                        type: string
+                      lease_expires_at:
+                        type: string
+                      notes:
+                        type:
+                          - "null"
+                          - array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: integer
+                            at:
+                              type: string
+                            actor:
+                              type: string
+                            text:
+                              type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/tasks/complete:
+    post:
+      operationId: post-bundles-slug-tasks-complete
+      summary: A claimed task completed
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                holder:
+                  type: string
+                reason:
+                  type: string
+                text:
+                  type: string
+      responses:
+        "200":
+          description: A claimed task completed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle:
+                    type: string
+                  path:
+                    type: string
+                  status:
+                    type: string
+                  version:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/tasks/fail:
+    post:
+      operationId: post-bundles-slug-tasks-fail
+      summary: A claimed task failed, with its reason
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                holder:
+                  type: string
+                reason:
+                  type: string
+                text:
+                  type: string
+      responses:
+        "200":
+          description: A claimed task failed, with its reason
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle:
+                    type: string
+                  path:
+                    type: string
+                  status:
+                    type: string
+                  version:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/tasks/release:
+    post:
+      operationId: post-bundles-slug-tasks-release
+      summary: A claimed task released
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                holder:
+                  type: string
+                reason:
+                  type: string
+                text:
+                  type: string
+      responses:
+        "200":
+          description: A claimed task released
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle:
+                    type: string
+                  path:
+                    type: string
+                  status:
+                    type: string
+                  version:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/tasks/cancel:
+    post:
+      operationId: post-bundles-slug-tasks-cancel
+      summary: An open task cancelled
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                holder:
+                  type: string
+                reason:
+                  type: string
+                text:
+                  type: string
+      responses:
+        "200":
+          description: An open task cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle:
+                    type: string
+                  path:
+                    type: string
+                  status:
+                    type: string
+                  version:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/tasks/reopen:
+    post:
+      operationId: post-bundles-slug-tasks-reopen
+      summary: A closed task reopened
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                holder:
+                  type: string
+                reason:
+                  type: string
+                text:
+                  type: string
+      responses:
+        "200":
+          description: A closed task reopened
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle:
+                    type: string
+                  path:
+                    type: string
+                  status:
+                    type: string
+                  version:
+                    type: integer
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/bundles/{slug}/tasks/notes:
+    post:
+      operationId: post-bundles-slug-tasks-notes
+      summary: >-
+        A note appended to a task's journal
+      tags:
+        - tasks
+      security:
+        - bearerAuth: []
+      x-scope: write
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            the bundle's slug
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                holder:
+                  type: string
+                reason:
+                  type: string
+                text:
+                  type: string
+      responses:
+        "201":
+          description: >-
+            A note appended to a task's journal
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  bundle:
+                    type: string
+                  path:
+                    type: string
+                  note:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                      at:
+                        type: string
+                      actor:
+                        type: string
+                      text:
+                        type: string
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+  /api/v1/changes:
+    get:
+      operationId: get-changes
+      summary: The change feed, one page
+      tags:
+        - changes
+      security:
+        - bearerAuth: []
+      x-scope: read
+      parameters:
+        - name: since
+          in: query
+          required: false
+          description: the cursor; absent is a baseline at the head, 0 the beginning
+          schema:
+            type: integer
+        - name: bundle
+          in: query
+          required: false
+          description: one bundle by its slug
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: '0: the default page'
+          schema:
+            type: integer
+        - name: newest
+          in: query
+          required: false
+          description: 'the newest rows first, with no cursor: true'
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: The change feed, one page
+          content:
+            application/json:
+              schema:
+                type:
+                  - "null"
+                  - object
+                properties:
+                  changes:
+                    type:
+                      - "null"
+                      - array
+                    items:
+                      type: object
+                      properties:
+                        cursor:
+                          type: integer
+                        at:
+                          type: string
+                        kind:
+                          type: string
+                        actor:
+                          type: string
+                        bundle:
+                          type: string
+                        path:
+                          type: string
+                        version:
+                          type: integer
+                  next:
+                    type: integer
+                  has_more:
+                    type: boolean
+        default:
+          description: >-
+            An error with {"detail": …}: 400 an invalid argument or body, 401 no token or an inactive one, 403 a scope or a bundle the token may not write, 404 a bundle or a concept not there for this token, 409 a conflict (expected_version, a lease held, a version), 413 a body too large, 422 a malformed one.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  detail:
+                    type: string
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
