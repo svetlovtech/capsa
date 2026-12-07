@@ -1121,3 +1121,25 @@ func TestAdminTokenToolGroups(t *testing.T) {
 	r = call(t, h, methodGET, "/api/admin/tokens", jwt, "")
 	assert.NotContains(t, r.raw, `"never"`, "a refused list mints no token")
 }
+
+// A token minted under a name another token has is answered 409 with its
+// reason — the name is taken — where the unique index's refusal was 500 with
+// the engine's message. Nothing is minted, and no second token is listed;
+// the refusals before the write keep their statuses.
+func TestAdminTokenNameTakenIs409(t *testing.T) {
+	_, h, jwt := adminAPI(t)
+	r := call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","scopes":["read"]}`)
+	require.Equal(t, http.StatusCreated, r.status, r.raw)
+
+	r = call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","scopes":["read"]}`)
+	require.Equal(t, http.StatusConflict, r.status, r.raw)
+	assert.Equal(t, map[string]any{"detail": `capsa: bundle already exists: the token name "agent" is taken`}, r.body)
+	assert.NotContains(t, r.raw, "Unique constraint", "the engine's message is not the answer")
+
+	assert.Equal(t, http.StatusBadRequest, call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","scopes":["root"]}`).status)
+	assert.Equal(t, http.StatusNotFound, call(t, h, methodPOST, "/api/admin/tokens", jwt, `{"name":"agent","bundles":["ghost"]}`).status)
+
+	r = call(t, h, methodGET, "/api/admin/tokens", jwt, "")
+	require.Equal(t, http.StatusOK, r.status, r.raw)
+	assert.Len(t, r.obj()["tokens"], 2, "the admin's and the agent's: no third")
+}
